@@ -14,6 +14,19 @@ Its pid is in `.data/supervisor.pid`, and its log is `.data/supervisor.log`. `ma
 
 The supervisor reports `PUT /supervisor` with its pid each minute. The web app disables the ops buttons when it has no current report. `POST /ops` gives 400 for a team other than `WT` with no current supervisor report of that team. A report is current for 2 minutes (`SUPERVISOR_STALE_MS`), in the api and in the web app. Only a supervisor claims an ops run: with no supervisor, the run stays queued.
 
+## The team
+
+Each supervisor works for one team ([ADR 0033](adrs/0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md), Ops). It reads the team from `WATCHTOWER_TEAM` through `teamFromEnv` of `packages/runner/src/team.ts`, as the runner does, and sends it on each call to a route of one team (`teamClient`). The supervisor itself has no default: when `WATCHTOWER_TEAM` is not set or is empty, or is not the key of a Linear team, `cli.ts supervise` stops with exit 1 and a log line. `make supervisor` and `make up` give it `WT` when the shell and the command line have no `WATCHTOWER_TEAM`. The start line of the log has the team.
+
+The supervisor sends the team on each api call that has a team:
+
+- `PUT /supervisor?team`: the report of its team only.
+- `POST /runs/claim` and `GET /wakeups`: only the ops runs of its team and their wakeups.
+- `GET /runs?status=running&team`: the stale check interrupts only a stale ops run of its team. For `pull` and `runner`, `op_check` and the `go-on` check of `op_execute` list only the running runs of its team. For `up` and `release`, they send no team and list the running runs of each team: these actions restart the api that the runner of each team uses.
+- `GET /runner?team`: `op_execute` and `op_health` read the runner lease of its team.
+
+Only the supervisor of `WT` runs `pull`, `up` and `release`. `POST /ops` makes such a run only for `WT`. When a supervisor of another team claims or resumes one, the run fails with "Only the supervisor of WT runs pull, up and release." (`NOT_WT_ACTION`), and no turn starts.
+
 ## The actions
 
 | Action | Command |

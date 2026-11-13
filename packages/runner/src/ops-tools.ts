@@ -1,9 +1,10 @@
 import { tool, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
-import { type Client, type OpsAction, type OpsFollowUp, type PutRelease, type Run, type RunnerLease, type RunStackService, type UnreadableRunError } from "@watchtower/contract";
+import { type Client, type OpsAction, type OpsFollowUp, type PutRelease, type Run, type RunnerLease, type RunStackService, type Team, type UnreadableRunError } from "@watchtower/contract";
 import { z } from "zod";
 import { changesSupervisor, commandsText, commandText, FETCH_STEP, FF_MERGE_STEP, MERGE_STEP, PUSH_STEP, type CheckoutFacts, type ExecuteResult, type MainLine, type OpsPort, pullFollowUp, serviceProblem } from "./ops.ts";
 import { unreadableLine } from "./errors.ts";
 import { maskStrings } from "./run-env.ts";
+import { teamClient } from "./team.ts";
 import { ASK_QUESTION, askQuestionTool } from "./tools.ts";
 import { logOnce } from "./unreadable.ts";
 
@@ -54,6 +55,9 @@ export type OpsToolContext = {
   // The same api with no retry: op_health reports an api that does not answer.
   probe: Client;
   run: Run & { opsAction: OpsAction };
+  // The team of the supervisor: the runner lease, and the running runs of pull and runner, are of this team. The
+  // tools send it on each call to a route of one team (teamClient).
+  team: Team;
   ops: OpsPort;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -105,9 +109,10 @@ const FinishInput = z.object({
 });
 
 export function createOpsTools({
-  client,
-  probe,
+  client: apiClient,
+  probe: apiProbe,
   run: r,
+  team,
   ops,
   now = Date.now,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -116,6 +121,8 @@ export function createOpsTools({
   healthPollMs = HEALTH_POLL_MS,
   log = console.error,
 }: OpsToolContext): OpsToolset {
+  const client = teamClient(apiClient, team);
+  const probe = teamClient(apiProbe, team);
   const action = r.opsAction;
   let asked = false;
   let finished: OpsFinish | null = null;
@@ -139,9 +146,12 @@ export function createOpsTools({
   const logUnreadable = logOnce(log);
 
   // The running runs other than this one. A run that the contract cannot read stays in the list with the raw
-  // fields that it has, so that op_execute still refuses while it runs: a newer runner can run it.
+  // fields that it has, so that op_execute still refuses while it runs: a newer runner can run it. up and release
+  // restart the api that the runner of each team uses, so they list the runs of each team. pull and runner list
+  // only the runs of the team of the supervisor. The list of each team goes through the client with no team.
+  const everyTeam = action === "up" || action === "release";
   const runningRuns = async (): Promise<RunningRun[]> => {
-    const { runs, unreadable } = await client.runs.listReadable({ status: "running" });
+    const { runs, unreadable } = await (everyTeam ? apiClient : client).runs.listReadable({ status: "running" });
     const readable = runs
       .filter((x) => x.id !== r.id && x.status === "running")
       .map((x) => ({ id: x.id, kind: x.kind, issue: x.issue, watchId: x.watchId }));

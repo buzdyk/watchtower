@@ -1,6 +1,6 @@
 import { type Client, Team } from "@watchtower/contract";
 
-// The Linear team of the runner (ADR 0033). Only this module reads it.
+// The Linear team of the runner and of the supervisor (ADR 0033). Only this module reads it.
 export const TEAM_ENV = "WATCHTOWER_TEAM";
 
 // The team of WATCHTOWER_TEAM. Throws when it is not set, or is not a team key of the contract: a runner of no
@@ -20,16 +20,19 @@ export function teamIfSet(env: NodeJS.ProcessEnv): Team | undefined {
   return team.data;
 }
 
-// The client of the runner of the team: each call to a route that keeps one state for each team, or that gives the
-// work of one team, sends the team (ADR 0033). The team of the runner replaces a team in the arguments.
+// The client of the runner or the supervisor of the team: each call to a route that keeps one state for each team, or that gives the
+// work of one team, sends the team (ADR 0033). The team of the client replaces a team in the arguments.
 export function teamClient(client: Client, team: Team): Client {
-  const { runner, checkout, disk, stacks, runs, wakeups, issues, extractions, sightings } = client;
+  const { runner, supervisor, checkout, disk, stacks, runs, wakeups, issues, extractions, sightings } = client;
   return withCalls(client, {
     runner: withCalls(runner, {
       report: (input, options = {}) => client.runner.report(input, { ...options, team }),
       get: (options = {}) => client.runner.get({ ...options, team }),
       lease: (input, options = {}) => client.runner.lease(input, { ...options, team }),
       release: (input, options = {}) => client.runner.release(input, { ...options, team }),
+    }),
+    supervisor: withCalls(supervisor, {
+      report: (input, options = {}) => client.supervisor.report(input, { ...options, team }),
     }),
     checkout: withCalls(checkout, {
       report: (input, options = {}) => client.checkout.report(input, { ...options, team }),

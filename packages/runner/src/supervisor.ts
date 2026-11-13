@@ -8,6 +8,7 @@ import {
   type PutRelease,
   RELEASE_IS,
   type Run,
+  type Team,
   UnreadableRunError,
   type Wakeup,
   WAKEUP_NOT_PENDING,
@@ -22,6 +23,7 @@ import { answersPrompt, OPS_RESTART_PROMPT, opsPrompt, opsSystemPrompt } from ".
 import { rawKind } from "./errors.ts";
 import { ACTIVITY_FLUSH_MS, type QueryFn } from "./runner.ts";
 import { masked, sessionEnv } from "./run-env.ts";
+import { teamClient } from "./team.ts";
 import { activityLog } from "./tool-activity.ts";
 import { ASK_QUESTION } from "./tools.ts";
 import { failUnfailed as failUnreadable, unreadableSkipper } from "./unreadable.ts";
@@ -35,6 +37,11 @@ const TOOL_TIMEOUT_MS = 60 * 60_000;
 export const SUPERVISOR_STOPPED = "The supervisor stopped before the turn ended.";
 export const SUPERVISOR_NO_HEARTBEAT = "No heartbeat. The supervisor stopped without a clean shutdown.";
 export const NO_FINISH = "The agent ended the turn without op_finish.";
+// The error of a pull, up or release run that a supervisor of a team other than WT claims or resumes (ADR 0033,
+// Ops). POST /ops makes such a run only for WT, so this is the second wall.
+export const NOT_WT_ACTION = "Only the supervisor of WT runs pull, up and release.";
+// The ops actions that only the supervisor of WT runs.
+const WT_ACTIONS: readonly OpsAction[] = ["pull", "up", "release"];
 export const RELEASE_NOT_DONE = "The run ends failed, not done: the api did not record the done release.";
 // The log line when the contract of the supervisor is not the contract of the api. The runner action of the
 // Ops page does not restart the supervisor, so the supervisor claims the ops runs also with another contract.
@@ -58,6 +65,9 @@ export type SupervisorDeps = {
   ops: OpsPort;
   // The checkout of the stack. The agent runs there.
   cwd: string;
+  // The team of this supervisor (ADR 0033), from teamFromEnv. It reports, claims, resumes and stale-checks only the
+  // ops runs of the team: each call to a route of one team sends it (teamClient).
+  team: Team;
   env?: NodeJS.ProcessEnv;
   pid?: number;
   // The ID of this supervisor process, new for each process. The claim, the change to running, the end and the
@@ -76,11 +86,12 @@ type OpsRun = Run & { opsAction: OpsAction };
 
 // The supervisor claims the ops runs and their wakeups, one run at a time, and runs the ops agent (ADR 0017).
 export function createSupervisor({
-  client,
-  probe = client,
+  client: apiClient,
+  probe: apiProbe = apiClient,
   query,
   ops,
   cwd,
+  team,
   env = process.env,
   pid = process.pid,
   id = randomUUID(),
@@ -91,6 +102,9 @@ export function createSupervisor({
   log = console.error,
   opsTools = createOpsTools,
 }: SupervisorDeps) {
+  // Each call of the supervisor to a route of one team sends the team of the supervisor.
+  const client = teamClient(apiClient, team);
+  const probe = teamClient(apiProbe, team);
   // The work on the one ops run of this process: a start or a resume.
   let busy: Promise<void> | null = null;
   let current: string | null = null;
@@ -210,10 +224,13 @@ export function createSupervisor({
     const all = await client.wakeups.pending({ kind: "ops" });
     const ids = new Set(all.map((w) => w.id));
     for (const id of delivered) if (!ids.has(id)) delivered.delete(id);
+    // A wakeup that this tick acks is not pending: all was read before the ack.
+    const acked = new Set<string>();
     for (const w of all.filter((w) => delivered.has(w.id))) {
       try {
         await client.wakeups.ack(w.id);
         delivered.delete(w.id);
+        acked.add(w.id);
       } catch (err) {
         log(`ack ${w.reason} ${w.refId}: ${err}`);
       }
@@ -224,7 +241,7 @@ export function createSupervisor({
       const err = await client.runs.get(runId).then(() => null, (e: unknown) => e);
       if (!(err instanceof UnreadableRunError)) unreadableSkipped.delete(runId);
     }
-    const pending = all.filter((w) => !delivered.has(w.id) && !unreadableSkipped.has(w.runId));
+    const pending = all.filter((w) => !delivered.has(w.id) && !acked.has(w.id) && !unreadableSkipped.has(w.runId));
     for (const w of pending) {
       if (w.reason === "chat-reply") await client.wakeups.ack(w.id, { delivered: false });
       else if (w.reason !== "runner-restarted" && w.reason !== "question-answered") await client.wakeups.ack(w.id);
@@ -237,10 +254,22 @@ export function createSupervisor({
     return null;
   }
 
+  // True when the action is of WT only and this supervisor is of another team.
+  const notOfTeam = (action: OpsAction) => team !== "WT" && WT_ACTIONS.includes(action);
+
+  async function failNotOfTeam(runId: string, action: OpsAction): Promise<void> {
+    await client.runs.update(runId, { status: "failed", error: NOT_WT_ACTION, summary: NOT_WT_ACTION, runner: id });
+    log(`ops run ${runId}: ${action} failed: ${NOT_WT_ACTION}`);
+  }
+
   async function start(claimed: Run): Promise<void> {
     const action = OpsAction.safeParse(claimed.opsAction);
     if (claimed.kind !== "ops" || !action.success) {
       await client.runs.update(claimed.id, { status: "failed", error: "The supervisor runs only ops runs with an action.", runner: id });
+      return;
+    }
+    if (notOfTeam(action.data)) {
+      await failNotOfTeam(claimed.id, action.data);
       return;
     }
     const r: OpsRun = { ...claimed, opsAction: action.data };
@@ -304,7 +333,22 @@ export function createSupervisor({
       }
       throw err;
     }
-    // Only a running run can wait, so the change to running comes first: it is also the lock of the run.
+    // The change to running comes first: it is the lock of the run, and the api refuses a change with a runner of an
+    // interrupted run. The run fails, so each answer of the run is acked: no later turn reads it. A failed ack does
+    // not stop the other acks.
+    if (notOfTeam(action.data)) {
+      await failNotOfTeam(found.id, action.data);
+      const failed = [...new Set([...wakeups, ...others])];
+      const acks = await Promise.allSettled(failed.map((x) => client.wakeups.ack(x.id)));
+      acks.forEach((ack, i) => {
+        if (ack.status === "fulfilled") return;
+        const x = failed[i]!;
+        delivered.add(x.id);
+        log(`ack ${x.reason} ${x.refId}: ${ack.reason}. A later tick acks it.`);
+      });
+      return;
+    }
+    // Only a running run can wait.
     if (asked) {
       await client.runs.update(found.id, { status: "waiting", runner: id }).catch((err) => log(`wait run ${found.id}: ${err}`));
       for (const x of wakeups) await client.wakeups.ack(x.id);
@@ -328,7 +372,7 @@ export function createSupervisor({
   async function turn(r: OpsRun, prompt: string, resumeId: string | null, onStart?: () => Promise<void>): Promise<void> {
     const abortController = new AbortController();
     const beats = beat(r.id, abortController.signal);
-    const tools: OpsToolset = opsTools({ client, probe, run: r, ops, mask, log });
+    const tools: OpsToolset = opsTools({ client: apiClient, probe: apiProbe, run: r, team, ops, mask, log });
     controllers.set(abortController, tools);
     // A stop can come after the stop checks of tick and before the turn is in controllers. The turn then runs no
     // query, and its run is interrupted.
