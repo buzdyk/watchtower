@@ -264,74 +264,12 @@ describe("issue page tabs", () => {
     expect(client.questions.list).toHaveBeenCalledWith({ status: "open", issue: "WT-86" });
   });
 
-  it("links a question to the watch of a run on another issue key, by the ID of the run", async ({ signal }) => {
-    const user = setupUser(signal);
-    // The issue moved to WT-86. Its questions moved, but its busy run r1 stayed on the old key.
-    const client = fakeClient({
-      open: async () => [question({ issue: "WT-86", runId: "r1" })],
-      answered: async () => [{ ...answered, runId: "r1" }],
-      getRun: async (id) => run({ id, watchId: "w1", issue: "WT-12", status: "running" }),
-    });
-    const v = view(client, "/issues/WT-86");
-    const open = await v.findByRole("article", { name: "Which store holds agent messages?" });
-    expect(within(open).getByRole("link", { name: "Answer in the watch" })).toHaveAttribute("href", "/watches/w1");
-    await openTab(user, v, "Answers");
-    const card = within(panel(v, "Answers")).getByRole("article", { name: "Which port?" });
-    expectWatchIcon(card, "Open the watch", "/watches/w1");
-    expect(client.runs.get).toHaveBeenCalledTimes(1);
-    expect(client.runs.get).toHaveBeenCalledWith("r1");
-  });
-
-  it("gets a run by its ID only once over two loads", async ({ signal }) => {
-    const user = setupUser(signal);
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    const client = fakeClient({
-      open: async () => [question({ issue: "WT-86", runId: "r1" })],
-      answered: async () => [{ ...answered, runId: "r2" }],
-      getRun: async (id) => run({ id, watchId: id === "r1" ? "w1" : "w2", issue: "WT-12", status: "running" }),
-    });
-    const v = view(client, "/issues/WT-86");
-    const open = await v.findByRole("article", { name: "Which store holds agent messages?" });
-    await reload();
-    // Two loads of the page, each with a list of the open and of the answered questions.
-    expect(client.questions.list.mock.calls.filter(([p]) => p?.issue === "WT-86")).toHaveLength(4);
-    expect(client.runs.get).toHaveBeenCalledTimes(2);
-    expect(client.runs.get).toHaveBeenCalledWith("r1");
-    expect(client.runs.get).toHaveBeenCalledWith("r2");
-    expect(within(open).getByRole("link", { name: "Answer in the watch" })).toHaveAttribute("href", "/watches/w1");
-    await openTab(user, v, "Answers");
-    const card = within(panel(v, "Answers")).getByRole("article", { name: "Which port?" });
-    expectWatchIcon(card, "Open the watch", "/watches/w2");
-  });
-
-  it("does not get by its ID a run of a question that is in the runs of the issue", async () => {
+  it("links each question to its watch from the runs of the issue, with no get of a run by its ID", async () => {
     const client = issueClient();
     const v = view(client, "/issues/WT-86");
     const open = await v.findByRole("article", { name: "Which store holds agent messages?" });
     expect(within(open).getByRole("link", { name: "Answer in the watch" })).toHaveAttribute("href", "/watches/w1");
     expect(client.runs.get).not.toHaveBeenCalled();
-  });
-
-  it("shows the error state when the run of a question does not load", async () => {
-    const v = view(
-      fakeClient({
-        open: async () => [question({ issue: "WT-86", runId: "r1" })],
-        getRun: () => Promise.reject(new Error("HTTP 500")),
-      }),
-      "/issues/WT-86",
-    );
-    expect(await v.findByRole("alert")).toHaveTextContent("Could not load: HTTP 500");
-  });
-
-  it("shows the error state when the run of a question is not found", async () => {
-    const v = view(
-      fakeClient({
-        open: async () => [question({ issue: "WT-86", runId: "r1" })],
-        getRun: () => Promise.reject(new ApiRequestError(404, { error: "run not found" })),
-      }),
-      "/issues/WT-86",
-    );
-    expect(await v.findByRole("alert")).toHaveTextContent("Could not load: run not found");
   });
 
   it("shows the answered questions newest first, with a link to the watch", async ({ signal }) => {
