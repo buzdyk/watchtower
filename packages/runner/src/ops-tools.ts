@@ -570,8 +570,8 @@ export function createOpsTools({
   // change of an earlier run (restartPending).
   function change(): { state: Exclude<SupervisorChange, null>; reason: string } | null {
     if (!executed) {
-      if (supervisorChanged && !restartPending) return { state: "installed", reason: EARLIER_REASON };
-      return supervisorChanged || supervisorNotInstalled ? { state: "not-installed", reason: EARLIER_REASON } : null;
+      if (supervisorChanged) return restartPending ? { state: "not-installed", reason: LATER_FAILED_REASON } : { state: "installed", reason: EARLIER_REASON };
+      return supervisorNotInstalled ? { state: "not-installed", reason: EARLIER_REASON } : null;
     }
     const reason = changeReason();
     if (!installed()) return reason ? { state: "not-installed", reason } : null;
@@ -629,6 +629,7 @@ const NOT_INSTALLED_NOT_IN_LOOP =
 const PULL_REASON = "The pull changed the supervisor.";
 const RELEASE_REASON = "The files since the previous release change the supervisor.";
 const EARLIER_REASON = "The steps of this run changed the supervisor.";
+const LATER_FAILED_REASON = "The steps of this run changed the supervisor, and the make install of a later run did not succeed.";
 const PENDING_REASON = "An earlier pull or release changed the supervisor, and the make install of this run succeeded.";
 const PULL_FILES_REASON = "The files of the pull are not known.";
 const RELEASE_FILES_REASON = "The files since the previous release are not known.";

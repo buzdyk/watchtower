@@ -2088,7 +2088,7 @@ describe("the restart of the supervisor after a run that changed it", () => {
     await s.answer();
     expect(s.fake.runs.update).toHaveBeenLastCalledWith(
       "ops1",
-      expect.objectContaining({ status: "failed", summary: expect.stringContaining(`The steps of this run changed the supervisor. ${NOT_INSTALLED}`) }),
+      expect.objectContaining({ status: "failed", summary: expect.stringContaining(`The steps of this run changed the supervisor, and the make install of a later run did not succeed. ${NOT_INSTALLED}`) }),
     );
     expect(s.fake.runs.update).not.toHaveBeenLastCalledWith("ops1", expect.objectContaining({ summary: expect.stringContaining(SUPERVISOR_RESTART) }));
     expect(s.supervisor.restarting()).toBe(false);
