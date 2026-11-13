@@ -98,11 +98,11 @@ const SERVER = "watchtower";
 export const NO_TURN = new Set<string>(["scoping-complete", "file-extraction", "send-replies", "run-stopped"]);
 const BASE_TOOLS = ["Read", "Glob", "Grep"];
 const IMPLEMENTATION_TOOLS = [...BASE_TOOLS, "Edit", "Write", "Bash"];
-// A handoff run starts subagents and runs the skills that the steps of its shape call (ADR 0009, ADR 0031). The names
-// are of skills of the bundle (ADR 0034).
+// A handoff run starts subagents and runs the skills that the steps of its shape call (ADR 0009, ADR 0031).
 const HANDOFF_TOOLS = [...IMPLEMENTATION_TOOLS, "Agent", "Skill"];
 // The skills of a handoff run with no stored shape: it started with /handoff-pr before the runner picked shapes, and
-// keeps them on each resume (ADR 0009, ADR 0031).
+// keeps them on each resume (ADR 0009, ADR 0031). The names in the lists of skills are of skills of the bundle
+// (ADR 0034).
 const HANDOFF_PR_SKILLS = ["handoff-pr", "grill-pr", "grill-pr-review", "proof-pr"];
 // An answer run has the tools of a handoff run, and only the skills of /wt:answer-pr (ADR 0025).
 const ANSWER_SKILLS = ["answer-pr", "grill-pr"];
