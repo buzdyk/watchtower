@@ -89,14 +89,35 @@ describe("bundles page", () => {
 
   it("lists the teams of GET /runners, then each other team that a bundle has", async () => {
     const v = view(
-      wt({ runners: async () => [runnerState("WT")], bundles: async () => [bundle({ teams: ["WT", "AB"] })] }),
+      wt({ runners: async () => [runnerState("CD"), runnerState("WT")], bundles: async () => [bundle({ teams: ["WT", "AB"] })] }),
       "/bundles",
     );
     const teams = await main(v).findByRole("list", { name: "Teams" });
     await waitFor(() =>
-      expect(within(teams).getAllByRole("form").map((f) => f.getAttribute("aria-label"))).toEqual(["Bundle of team WT", "Bundle of team AB"]),
+      expect(within(teams).getAllByRole("form").map((f) => f.getAttribute("aria-label"))).toEqual([
+        "Bundle of team CD",
+        "Bundle of team WT",
+        "Bundle of team AB",
+      ]),
     );
     expect(main(v).queryByRole("form", { name: "Bundle of team NS" })).not.toBeInTheDocument();
+    expect(main(v).queryByText(/^Could not load the teams/)).not.toBeInTheDocument();
+  });
+
+  it("says why the list has only WT and the teams of the bundles when the runners do not load", async () => {
+    const v = view(
+      wt({
+        runners: async () => {
+          throw new Error("down");
+        },
+      }),
+      "/bundles",
+    );
+    expect(await main(v).findByText(/^Could not load the teams/)).toHaveTextContent(
+      "Could not load the teams: the list has only WT and the teams of the bundles.",
+    );
+    const teams = main(v).getByRole("list", { name: "Teams" });
+    expect(within(teams).getAllByRole("form").map((f) => f.getAttribute("aria-label"))).toEqual(["Bundle of team WT"]);
   });
 
   it("a team with no bundle shows No bundle in its picker", async () => {

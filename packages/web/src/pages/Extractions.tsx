@@ -23,7 +23,7 @@ import {
   type Run,
 } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
-import { useTeams } from "../runners.tsx";
+import { useTeams, useTeamsFailed } from "../runners.tsx";
 import { NewCount } from "../components/Announce.tsx";
 import { CopySha } from "../components/CopyButton.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
@@ -707,11 +707,13 @@ type FormProps = {
 const SUBMIT: Record<FileAction, string> = { file: "File to Linear", scope: "File and scope", dev: "File and dev" };
 
 // The teams of GET /runners that the api takes for an extraction (ExtractionTeam), as record_extraction gives them
-// (ADR 0033). The team of the extraction stays in the list, so that the select shows it.
-function useExtractionTeams(current: ExtractionTeam): ExtractionTeam[] {
+// (ADR 0033). The picked team of the form stays in the list, so that the select shows it: at first the team of the
+// extraction. A picked team that has no runner report leaves the list when the user picks another team. The api
+// refuses to file to a team other than WT that has no runner report, and the form shows that error.
+function useExtractionTeams(picked: ExtractionTeam): ExtractionTeam[] {
   const teams = useTeams();
   const taken = ExtractionTeam.options.filter((t) => teams.includes(t));
-  return taken.includes(current) ? taken : [...taken, current];
+  return taken.includes(picked) ? taken : [...taken, picked];
 }
 
 // The user can change the title, the body and the team before the runner files the extraction. Scope and
@@ -725,6 +727,7 @@ function FileForm({ extraction, action, draft, autoFocus, onDraft, sending, onCa
   }));
   const { title, body, team } = fields;
   const teams = useExtractionTeams(team);
+  const failed = useTeamsFailed();
   const edit = (change: Partial<typeof fields>) => {
     const next = { ...fields, ...change };
     setFields(next);
@@ -758,6 +761,11 @@ function FileForm({ extraction, action, draft, autoFocus, onDraft, sending, onCa
               </option>
             ))}
           </select>
+          {failed && (
+            <p className="card-meta" role="status">
+              Could not load the teams: the list has only WT and the picked team.
+            </p>
+          )}
         </div>
       </fieldset>
       <div className="actions">

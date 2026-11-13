@@ -49,5 +49,11 @@ export function useTeams(): string[] {
   return teamsOf(useRunners().live.data);
 }
 
+// True after a failed first load of GET /runners: then the web app knows only WT, and a list of the teams tells why.
+export function useTeamsFailed(): boolean {
+  const { live } = useRunners();
+  return !live.data && live.error !== undefined;
+}
+
 // The team of an issue: the prefix of its key.
 export const teamOfIssue = (issue: string) => issue.slice(0, issue.lastIndexOf("-"));

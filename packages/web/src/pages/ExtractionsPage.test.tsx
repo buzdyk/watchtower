@@ -307,16 +307,55 @@ describe("extractions page", () => {
       expect(await options(v, user, "Retry the Linear sync")).toEqual(["WT"]);
     });
 
-    it("keeps the team of the extraction in the list when its runner has no report", async ({ signal }) => {
+    it("lists NS when GET /runners has it", async ({ signal }) => {
+      const user = setupUser(signal);
+      const client = fakeClient({
+        allExtractions: async () => [extraction()],
+        watches: async () => [watch()],
+        runners: async () => [runnerState("AB"), runnerState("NS"), runnerState("WT")],
+      });
+      const v = view(client, "/inbox/extractions");
+      await waitFor(() => expect(client.runners.list).toHaveBeenCalled());
+      await act(async () => {
+        await client.runners.list.mock.results[0]!.value;
+      });
+      expect(await options(v, user, "Retry the Linear sync")).toEqual(["NS", "WT"]);
+    });
+
+    it("keeps the picked team in the list until the user picks another, when its runner has no report", async ({ signal }) => {
       const user = setupUser(signal);
       const client = fakeClient({
         allExtractions: async () => [extraction({ team: "NS" })],
         watches: async () => [watch()],
-        runners: async () => [runnerState("WT")],
+        runners: async () => [runnerState("AB"), runnerState("WT")],
+      });
+      const v = view(client, "/inbox/extractions");
+      await waitFor(() => expect(client.runners.list).toHaveBeenCalled());
+      await act(async () => {
+        await client.runners.list.mock.results[0]!.value;
+      });
+      expect(await options(v, user, "Retry the Linear sync")).toEqual(["WT", "NS"]);
+      const select = within(page(v)).getByLabelText("Team");
+      expect(select).toHaveValue("NS");
+      await user.selectOptions(select, "WT");
+      expect(within(select).getAllByRole("option").map((o) => o.textContent)).toEqual(["WT"]);
+      expect(within(page(v)).queryByText(/^Could not load the teams/)).not.toBeInTheDocument();
+    });
+
+    it("says why the list has only WT and the picked team when the runners do not load", async ({ signal }) => {
+      const user = setupUser(signal);
+      const client = fakeClient({
+        allExtractions: async () => [extraction({ team: "NS" })],
+        watches: async () => [watch()],
+        runners: async () => {
+          throw new Error("down");
+        },
       });
       const v = view(client, "/inbox/extractions");
       expect(await options(v, user, "Retry the Linear sync")).toEqual(["WT", "NS"]);
-      expect(within(page(v)).getByLabelText("Team")).toHaveValue("NS");
+      expect(await within(page(v)).findByText(/^Could not load the teams/)).toHaveTextContent(
+        "Could not load the teams: the list has only WT and the picked team.",
+      );
     });
   });
 
