@@ -37,6 +37,16 @@ describe("bundles", () => {
     expect((await call("GET", "/bundles")).body).toEqual([{ name: "wt", current: null, teams: [] }]);
   });
 
+  it("GET /bundles lists the bundles in the order of their create, with no seq", async () => {
+    const { call } = await setup();
+    for (const name of ["wt", "light", "a"]) await call("POST", "/bundles", { name });
+    await call("POST", "/bundles/light/versions", { base: null, note: "", files });
+    const res = await call("GET", "/bundles");
+    expect(res.body.map((b: { name: string }) => b.name)).toEqual(["wt", "light", "a"]);
+    expect(Object.keys(res.body[1])).not.toContain("seq");
+    expect(Object.keys(res.body[1].current)).not.toContain("seq");
+  });
+
   it("POST /bundles with a name that exists gives 409", async () => {
     const { call } = await setup();
     await call("POST", "/bundles", { name: "wt" });
@@ -193,8 +203,8 @@ describe("the bundle of a team", () => {
     await call("PUT", "/teams/WT/bundle", { bundle: "wt" });
     await call("PUT", "/teams/NS/bundle", { bundle: "wt" });
     expect((await call("GET", "/bundles")).body.map((b: { name: string; teams: string[] }) => [b.name, b.teams])).toEqual([
-      ["light", []],
       ["wt", ["NS", "WT"]],
+      ["light", []],
     ]);
     const res = await call("PUT", "/teams/WT/bundle", { bundle: "light" });
     expect(res.body).toMatchObject({ name: "light", current: { number: 1 }, teams: ["WT"] });

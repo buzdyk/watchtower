@@ -863,6 +863,7 @@ export const draftDocs = pgTable(
 // The instructions of the runs (ADR 0034). A bundle is a named set of files. Each write makes a new version, and
 // a version does not change: the api has no update and no delete of a version or of its files.
 export const bundles = pgTable("bundles", {
+  seq,
   name: text("name").primaryKey(),
   createdAt: timestamptz("created_at").notNull(),
 });
@@ -871,6 +872,7 @@ export const bundles = pgTable("bundles", {
 export const bundleVersions = pgTable(
   "bundle_versions",
   {
+    seq,
     id: text("id").primaryKey(),
     bundle: text("bundle")
       .notNull()

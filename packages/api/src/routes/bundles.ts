@@ -60,21 +60,20 @@ async function withFiles(store: Reader, version: BundleVersionSummary): Promise<
   return { ...version, files: await versionFiles(store, version.id) };
 }
 
-// The bundles with these names, in name order, each with its current version and its teams.
+// The bundles with these names, in the order of the names, each with its current version and its teams.
 async function toBundles(store: Reader, names: string[]): Promise<Bundle[]> {
   if (names.length === 0) return [];
-  const sorted = [...names].sort();
   const currents = await store
     .selectDistinctOn([bundleVersions.bundle], summary)
     .from(bundleVersions)
-    .where(inArray(bundleVersions.bundle, sorted))
+    .where(inArray(bundleVersions.bundle, names))
     .orderBy(bundleVersions.bundle, desc(bundleVersions.number));
   const teams = await store
     .select({ team: teamBundles.team, bundle: teamBundles.bundle })
     .from(teamBundles)
-    .where(inArray(teamBundles.bundle, sorted))
+    .where(inArray(teamBundles.bundle, names))
     .orderBy(asc(teamBundles.team));
-  return sorted.map((name) => ({
+  return names.map((name) => ({
     name,
     current: currents.find((v) => v.bundle === name) ?? null,
     teams: teams.filter((t) => t.bundle === name).map((t) => t.team),
@@ -157,8 +156,9 @@ async function requireVersion(store: Reader, name: string, param: string): Promi
 
 export function bundleRoutes(db: Api) {
   return new Hono()
+    // In the order of their create.
     .get("/", async (c) => {
-      const rows = await db.select({ name: bundles.name }).from(bundles);
+      const rows = await db.select({ name: bundles.name }).from(bundles).orderBy(asc(bundles.seq));
       return c.json((await toBundles(db, rows.map((r) => r.name))) satisfies Bundle[]);
     })
     .post("/", async (c) => {
