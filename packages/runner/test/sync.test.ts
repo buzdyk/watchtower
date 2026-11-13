@@ -227,6 +227,48 @@ describe("sync", () => {
     expect(order(store.upsert)).toBeGreaterThan(order(store.remove));
   });
 
+  // A team with no change keeps an old cursor. The pages of the other teams then start at the last sync with no
+  // error, less MOVED_SKEW_MS, so each sync does not read all the changes of the other teams since the old cursor.
+  it("reads the pages of the other teams from the start of the last sync with no error, and from the cursor after a restart", async () => {
+    const old = "2026-10-01T00:00:00.000Z";
+    const store = fakeStore([{ ...linearIssue({ key: "NS-1", team: "NS", updatedAt: old }), syncedAt: old, blockers: [] }]);
+    const listIssues = vi.fn(async ({ updatedSince, after }: ListIssuesInput) => ({
+      issues: [],
+      gone: [],
+      next: updatedSince && after === null ? "moved:" : null,
+    }));
+    const linear = { listIssues, listBlockings: vi.fn(async () => ({ blockings: [], next: null })) };
+    const since = () => listIssues.mock.calls.map(([input]) => [input.after, input.updatedSince]);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const first = "2026-10-24T10:00:00.000Z";
+      vi.setSystemTime(first);
+      const { sync } = createSync({ team: "NS", client: store.client, linear });
+      await sync();
+      expect(since()).toEqual([
+        [null, old],
+        ["moved:", old],
+      ]);
+
+      listIssues.mockClear();
+      vi.setSystemTime("2026-10-24T10:10:00.000Z");
+      await sync();
+      expect(since()).toEqual([
+        [null, old],
+        ["moved:", "2026-10-24T09:59:00.000Z"],
+      ]);
+
+      listIssues.mockClear();
+      await createSync({ team: "NS", client: store.client, linear }).sync();
+      expect(since()).toEqual([
+        [null, old],
+        ["moved:", old],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("removes the gone keys of all the pages in one call", async () => {
     const { state, linear } = fakeLinearIssues([linearIssue({ key: "WT-1" }), linearIssue({ key: "WT-2" }), linearIssue({ key: "WT-3" })]);
     const store = fakeStore();

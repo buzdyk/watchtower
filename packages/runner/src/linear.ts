@@ -52,7 +52,8 @@ export type IssuePage = { issues: UpsertIssue[]; gone: string[]; next: string | 
 export type ListIssuesInput = {
   teams: readonly Team[];
   // Only the issues with this updatedAt or a later one. Null: all the issues of the teams. When it is set,
-  // the pages of the teams come first, then the pages of the other teams, for the issues that moved out.
+  // the pages of the teams come first, then the pages of the other teams, for the issues that moved out. A page of
+  // the other teams (isMovedCursor) can get a later time than the pages of the teams.
   updatedSince: string | null;
   // The cursor of the page to get. Null: the first page.
   after: string | null;
@@ -181,6 +182,9 @@ const MOVED_QUERY = `
 
 // The prefix of a cursor of MOVED_QUERY. A cursor of ISSUES_QUERY has no such prefix.
 const MOVED = "moved:";
+
+// The cursor is of a page of the other teams (MOVED_QUERY).
+export const isMovedCursor = (after: string | null): after is string => after?.startsWith(MOVED) ?? false;
 
 // All the relations of the workspace. Linear has no filter for them.
 const RELATIONS_QUERY = `
@@ -579,7 +583,7 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
   return {
     async listIssues({ teams, updatedSince, after, signal }) {
       const since = updatedSince ? { updatedAt: { gte: updatedSince } } : {};
-      if (updatedSince && after?.startsWith(MOVED)) {
+      if (updatedSince && isMovedCursor(after)) {
         // An issue of another team that has a previous key of the teams moved out of the teams.
         const filter = { team: { key: { nin: teams } }, ...since };
         const variables = { filter, after: after.slice(MOVED.length) || null };

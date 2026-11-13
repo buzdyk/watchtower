@@ -1,9 +1,13 @@
 import type { Client, IssueBlocking, Team, UpsertIssue } from "@watchtower/contract";
 import { abortable } from "./abort.ts";
-import type { BlockingPage, IssuePage, LinearPort } from "./linear.ts";
+import { type BlockingPage, type IssuePage, isMovedCursor, type LinearPort } from "./linear.ts";
 
 // The most issues in one PUT /issues.
 const CHUNK = 100;
+
+// The pages of the other teams start this much before the start of the last sync with no error: the clock of
+// Linear and the clock of the runner can differ.
+const MOVED_SKEW_MS = 60_000;
 
 // team: the team of the runner (ADR 0033). The sync reads and stores only the issues of the team.
 export type SyncDeps = { client: Client; linear: Pick<LinearPort, "listIssues" | "listBlockings">; team: Team };
@@ -19,20 +23,28 @@ type Cursor = { at: string | null; keys: Set<string> };
 // always change the updatedAt of the issue.
 export function createSync({ client, linear, team }: SyncDeps) {
   const teams = [team];
+  // The start of the last sync of this process that ended with no error. After it, the pages of the other teams get
+  // the later of this time and the cursor of the team: the cursor of a team with no change stays old, and the
+  // other teams change all the time. A restart reads the pages of the other teams from the cursor again.
+  let lastStart: number | null = null;
   // When the signal aborts, the sync stops at once. It does not wait for a Linear request.
   async function sync(signal?: AbortSignal): Promise<void> {
+    const started = Date.now();
     // Each call reads the cursor of the team from the API, so a restart or an emptied store continues from it.
     const cursor = await client.issues.cursor({ team });
     const from: Cursor = { at: cursor.at, keys: new Set(cursor.keys) };
     // On a fetch of all the issues of the team, the API can set the first sync of the team to this time, so an issue that Linear creates
     // during the fetch comes after the first sync.
     const opts = from.at ? {} : { fetchStartedAt: new Date().toISOString() };
+    const movedSince =
+      from.at && lastStart !== null ? new Date(Math.max(time(from.at), lastStart - MOVED_SKEW_MS)).toISOString() : from.at;
     let fetched: UpsertIssue[] = [];
     const gone: string[] = [];
     let after: string | null = null;
     do {
       signal?.throwIfAborted();
-      const page: IssuePage = await abortable(linear.listIssues({ teams, updatedSince: from.at, after, signal }), signal);
+      const updatedSince = isMovedCursor(after) ? movedSince : from.at;
+      const page: IssuePage = await abortable(linear.listIssues({ teams, updatedSince, after, signal }), signal);
       // A gone key drops the copies of its issue from the earlier pages: Linear deleted the issue or moved
       // it out after those pages. A copy on a later page is newer, for example after a restore, and stays.
       const goneNow = new Set(page.gone);
@@ -69,6 +81,7 @@ export function createSync({ client, linear, team }: SyncDeps) {
     // Only a sync with no error gets here, so the stored time tells a reader how old the copy is.
     signal?.throwIfAborted();
     await client.issues.synced({ team });
+    lastStart = started;
   }
 
   return { sync };
