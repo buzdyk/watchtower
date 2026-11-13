@@ -84,7 +84,7 @@ async function serve(): Promise<void> {
   }
 
   const repo = await repoRoot();
-  // One line: the stack mode of the target repo, or the error of a partial set of targets (docs/target-repo.md).
+  // One line: the stack mode of the target repo, or the error of its Makefile (docs/target-repo.md).
   console.error(await targetRepoLine(repo));
   const prBase = process.env.WATCHTOWER_PR_BASE || "main";
   const worktrees = createWorktrees({

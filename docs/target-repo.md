@@ -4,7 +4,7 @@ The runner works in a target repo: `WATCHTOWER_REPO` ([ADR 0033](adrs/0033-each-
 
 ## How the runner reads the targets
 
-The runner reads the targets as explicit rules in `Makefile` at the root of `WATCHTOWER_REPO`: a line that matches `^<target>\s*:`. An assignment (`up := 1`, `up ::= 1`, `up :::= 1`), a `.PHONY` line and an indented line are not rules. A double-colon rule (`up::`) is a rule. The runner reads the Makefile before each `make worktree`, before each pass of the sweep and of the stack report, and once at its start for the log (`packages/runner/src/makefile.ts`).
+The runner reads the targets as explicit rules in `Makefile` at the root of `WATCHTOWER_REPO`: a line that matches `^<target>\s*:`. An assignment (`up := 1`, `up ::= 1`, `up :::= 1`), a `.PHONY` line and an indented line are not rules. A double-colon rule (`up::`) is a rule. A target-specific variable (`down: FLAGS := -v`) and a line in a `define` block are not rules. The runner reads the Makefile before each `make worktree`, before each pass of the sweep and of the stack report, and once at its start for the log (`packages/runner/src/makefile.ts`).
 
 The runner does not read these targets:
 
@@ -24,7 +24,7 @@ make worktree   required. cwd: the main checkout. Env in: NAME, BRANCH, BASE, WO
                 stdout: the last WORKTREE=<absolute path> line names the worktree. With no such line, the runner uses .worktrees/$NAME.
                 stderr: WARN: lines are logged, and the run starts.
                 Non-zero exit: the run fails with stderr. A stack repo writes COMPOSE_PROJECT_NAME, one for each worktree, to the .env of the worktree.
-make up         optional, with down. The agent of a run runs it in a worktree. With WATCHTOWER_RUN set, it starts no runner.
+make up         optional, with down. The agent of a run runs it in a worktree, with WATCHTOWER_RUN=1 in its env.
 make down       optional, with up. The sweep runs it in a worktree with WATCHTOWER_RUN=1, no COMPOSE_FILE and no COMPOSE_PROJECT_NAME, for at most 2 min. It stops only the stack.
 make install    optional. The agent runs it when the deps of a worktree are missing.
 ```

@@ -100,7 +100,6 @@ export function createWorktrees({
   base: string;
   exec?: ExecFn;
   exists?: (path: string) => boolean;
-  // The read of the make targets of the repo. By default it reads the Makefile of the repo.
   targets?: () => Promise<MakeTargets>;
   // The runner log. It gets each WARN line of a make worktree that succeeds.
   log?: (message: string) => void;
