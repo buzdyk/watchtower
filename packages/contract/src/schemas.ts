@@ -1734,8 +1734,7 @@ export const RecordExtraction = z.object({
   runId: Id,
   title: z.string().trim().min(1),
   body: z.string().default(""),
-  // WT, or a team of ExtractionTeam with a runner report. The runner offers the teams of GET /runners that are in
-  // ExtractionTeam (ADR 0033).
+  // WT, or a team of ExtractionTeam with a runner report (ADR 0033).
   team: ExtractionTeam,
   // As in CreateQuestion.
   toolCallId: z.string().min(1).optional(),

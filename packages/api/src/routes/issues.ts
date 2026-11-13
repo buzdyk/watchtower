@@ -51,8 +51,8 @@ const listOrder = [desc(issues.updatedAt), desc(issues.key)] as const;
 
 // When the first sync of the team started. The first call for the team sets it to the earlier of fetchStartedAt
 // and at. With no fetchStartedAt, the first call sets it to the earliest first sync of the other teams, when there
-// is one: the runner of today syncs all its teams with no team, and sends fetchStartedAt only when the cursor of
-// the store is null.
+// is one. The runner sends its team (ADR 0033), and sends fetchStartedAt when the cursor of its team is null. A team
+// with no row and a cursor that is not null has issues from a runner that synced all the teams with no team.
 async function firstSync(store: Store, team: Team, at: string, fetchStartedAt: string | undefined): Promise<string> {
   const row = await first(store.select().from(issueSync).where(eq(issueSync.team, team)).limit(1));
   if (row) return row.firstSyncAt;
@@ -79,9 +79,9 @@ async function deleteWatchedSightingsOf(tx: Store, keys: string[]) {
 // The issue of each key left its team (ADR 0033). The open watch of the key ends with doneAt, and its active runs
 // stop with ISSUE_LEFT_TEAM (stopRun). A publish of a draft of the run that waits for the runner fails first with
 // PUBLISH_ISSUE_LEFT_TEAM (failPublishesOf): the runner of the old team cannot write the issue. The watch keeps the
-// key: a move back does not open it again, and reopen gives 409 while the issue has another key. As in Mark done, the waits close (closeWaits), and a
-// watch with no PR drops its waiting checks (dropChecks). The caller deletes the watched sighting of the watch before
-// this call (deleteWatchedSightingsOf).
+// key: a move back does not open it again, and reopen gives 409 while the issue has another key. As in Mark done,
+// the waits close (closeWaits), and a watch with no PR drops its waiting checks (dropChecks). The caller deletes the
+// watched sighting of the watch before this call (deleteWatchedSightingsOf).
 async function endWatchesOf(tx: Store, keys: string[]) {
   if (!keys.length) return;
   const open = await tx
@@ -200,11 +200,11 @@ export function issueRoutes(db: Api) {
       });
       return c.json(written satisfies Issue[]);
     })
-    // Replaces the stored "blocks" relations, so a relation that is not in the input goes. With no team, it replaces
-    // all the stored relations: the runner of today sends the relations of all its teams with no team (WT-427).
-    // With a team, it replaces only the relations whose blocked issue is of the team. A relation of the input to an
-    // issue of another team is written too. Only the difference with the stored rows is written: a set with no
-    // change writes no row, so GET /events sends no change of issue_blockers.
+    // Replaces the stored "blocks" relations, so a relation that is not in the input goes. The runner sends its team
+    // (ADR 0033): the call replaces only the relations whose blocked issue is of the team. With no team, it replaces
+    // all the stored relations. A relation of the input to an issue of another team is written too. Only the
+    // difference with the stored rows is written: a set with no change writes no row, so GET /events sends no change
+    // of issue_blockers.
     .put("/blockers", async (c) => {
       const team = teamOrAll(c);
       const input = await readBody(c, SetIssueBlockers);
@@ -275,8 +275,8 @@ export function issueRoutes(db: Api) {
       });
       return c.json(removed.sort() satisfies string[]);
     })
-    // The cursor of the issues of the team. With no team, the cursor of all the issues: the runner of today syncs
-    // all its teams with no team (WT-427).
+    // The cursor of the issues of the team. The runner sends its team (ADR 0033). With no team, the cursor of all the
+    // issues.
     .get("/cursor", async (c) => {
       const team = teamOrAll(c);
       const ofTeam = team === undefined ? undefined : eq(issues.team, team);
