@@ -441,6 +441,29 @@ describe("the editor", () => {
     window.dispatchEvent(unload);
     expect(unload.defaultPrevented).toBe(true);
   });
+
+  it("a restore with no edit does not ask before a link leaves the page", async ({ signal }) => {
+    const user = setupUser(signal);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const v = view(wt(), "/bundles/wt/edit?restore=1");
+    await editor(v);
+    expect(main(v).getByRole("textbox", { name: "Note" })).toHaveValue("Restore of v1");
+    await user.click(within(v.getByRole("navigation", { name: "Main" })).getByRole("link", { name: "Bundles" }));
+    expect(confirm).not.toHaveBeenCalled();
+    await main(v).findByRole("heading", { level: 1, name: "Bundles" });
+  });
+
+  it("a confirm of the prompt leaves the page", async ({ signal }) => {
+    const user = setupUser(signal);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const v = view(wt(), "/bundles/wt/edit");
+    await editor(v);
+    await user.click(fileButton(v, "scripts/prose-lint"));
+    await user.click(main(v).getByRole("checkbox", { name: "Executable" }));
+    await user.click(within(v.getByRole("navigation", { name: "Main" })).getByRole("link", { name: "Bundles" }));
+    expect(confirm).toHaveBeenCalledWith("Leave the page? Your edits are not saved.");
+    await main(v).findByRole("heading", { level: 1, name: "Bundles" });
+  });
 });
 
 describe("the diff of two versions", () => {
