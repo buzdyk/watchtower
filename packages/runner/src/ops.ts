@@ -94,6 +94,9 @@ export const STEP_TIMEOUTS: Readonly<Record<string, number>> = {
   [PUSH_STEP]: PUSH_TIMEOUT_MS,
   "make install": INSTALL_TIMEOUT_MS,
 };
+// The read of the files with a conflict of a merge in progress. With -z, git gives each path as it is, with no quotes,
+// also a path with a character that is not ASCII. core.quotePath=false also stops these quotes.
+export const CONFLICTS_READ = ["-c", "core.quotePath=false", "diff", "--name-only", "-z", "--diff-filter=U"];
 // The env of the push: git asks for no user name or password. The push uses the git credentials of the checkout.
 const PUSH_ENV = { GIT_TERMINAL_PROMPT: "0" };
 
@@ -289,9 +292,9 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
     async function abortMerge(): Promise<Pick<ExecuteResult, "conflicts" | "aborted">> {
       const inProgress = await run("git", "rev-parse", "-q", "--verify", "MERGE_HEAD");
       if (inProgress.exitCode !== 0) return {};
-      const unmerged = await run("git", "diff", "--name-only", "--diff-filter=U");
-      if (unmerged.exitCode !== 0) output += `$ git diff --name-only --diff-filter=U\n${unmerged.output}`;
-      const conflicts = unmerged.exitCode === 0 ? lines(unmerged.output) : [];
+      const unmerged = await exec("git", CONFLICTS_READ, { ...options, whole: true });
+      if (unmerged.exitCode !== 0) output += `$ git ${CONFLICTS_READ.join(" ")}\n${unmerged.output}`;
+      const conflicts = unmerged.exitCode === 0 ? unmerged.output.split("\0").filter((f) => f !== "") : [];
       const abort = await run("git", "merge", "--abort");
       output += `$ git merge --abort\n${abort.output}${abort.exitCode !== 0 ? `git merge --abort exited with ${abort.exitCode}.\n` : ""}`;
       return { conflicts, aborted: abort.exitCode === 0 };

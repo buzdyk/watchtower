@@ -101,7 +101,7 @@ export function fakeExec(over: Partial<ExecState> = {}) {
       return out("Merge made by the 'ort' strategy.\n");
     }
     if (line === "git rev-parse -q --verify MERGE_HEAD") return state.mergeInProgress ? out(`${"e".repeat(40)}\n`) : { exitCode: 1, output: "" };
-    if (line === "git diff --name-only --diff-filter=U") return out(state.conflicts.map((f) => `${f}\n`).join(""));
+    if (line === "git -c core.quotePath=false diff --name-only -z --diff-filter=U") return out(state.conflicts.map((f) => `${f}\0`).join(""));
     if (line === "git merge --abort") {
       if (!state.mergeInProgress) return { exitCode: 128, output: "fatal: There is no merge to abort (MERGE_HEAD missing).\n" };
       state.mergeInProgress = false;
@@ -136,6 +136,7 @@ export const READS = [
   "git rev-parse HEAD",
   "git remote get-url origin",
   "git rev-parse -q --verify MERGE_HEAD",
+  "git -c core.quotePath=false diff --name-only -z --diff-filter=U",
 ];
 export const isRead = (line: string) =>
   READS.includes(line) || line.startsWith("git diff --name-only ") || line.startsWith("git log --date-order ") || line.startsWith("docker compose ps ");

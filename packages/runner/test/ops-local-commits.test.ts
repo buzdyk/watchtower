@@ -148,7 +148,7 @@ for (const action of ACTIONS) {
       expect(res.json.outputTail).toContain(`$ ${ABORT}`);
       expect(actions(exec)).toEqual([FETCH, FETCH, MERGE_STEP, ABORT]);
       // The files come before the abort: after it, git has no conflicts to give.
-      expect(exec.lines().indexOf("git diff --name-only --diff-filter=U")).toBeLessThan(exec.lines().indexOf(ABORT));
+      expect(exec.lines().indexOf("git -c core.quotePath=false diff --name-only -z --diff-filter=U")).toBeLessThan(exec.lines().indexOf(ABORT));
       expect(exec.state).toMatchObject({ head: HEAD, mergeInProgress: false, ahead: 1 });
       expect(exec.lines().some((l) => /reset|stash|--force|checkout|rebase/.test(l))).toBe(false);
       expect((await call(OP_FINISH, { status: "done", summary: "Done." })).error).toBe(true);
@@ -354,6 +354,17 @@ describe("a pull with local commits in a git repo", () => {
     expect(execFileSync("cat", [join(checkout, "a.txt")], { encoding: "utf8" })).toBe("ours\n");
     expect(() => git(checkout, "rev-parse", "-q", "--verify", "MERGE_HEAD")).toThrow();
     expect(git(origin, "rev-parse", "main")).toBe(originMain);
+  });
+
+  it("gives a file with a conflict and a name that is not ASCII as it is, not in the quotes of git", async () => {
+    const { git, commit, ops, checkout, other } = await gitOrigin();
+    await commit(other, "ü.txt", "theirs\n");
+    git(other, "push", "-q", "origin", "main");
+    await commit(checkout, "ü.txt", "ours\n");
+    await ops.fetch();
+    const res = await ops.execute("pull", null, (await ops.checkout()).ahead);
+    expect(res).toMatchObject({ failedStep: MERGE_STEP, conflicts: ["ü.txt"], aborted: true });
+    expect(git(checkout, "status", "--porcelain")).toBe("");
   });
 
   it("refuses the merge of a person in progress with a clean status, and does not abort it", async () => {
