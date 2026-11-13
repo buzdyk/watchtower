@@ -15,7 +15,7 @@ import { runnerRepos } from "./repos.ts";
 import { createRunner, serveThenExit } from "./runner.ts";
 import { stackReportFromEnv } from "./stack-report.ts";
 import { stackSweepFromEnv } from "./stacks.ts";
-import { createSupervisor, patientClient, stopOnSignals } from "./supervisor.ts";
+import { createSupervisor, patientClient, stopOnSignals, superviseThenExit } from "./supervisor.ts";
 import { createWorktrees, repoRoot } from "./worktree.ts";
 
 const usage = `Usage:
@@ -155,7 +155,9 @@ async function supervise(): Promise<void> {
   });
   stopOnSignals(process, () => void supervisor.stop().then(() => shutdown.abort()));
   console.error(`supervisor: team ${team}, pid ${process.pid}, checkout ${checkout}, api ${api.baseUrl}`);
-  await supervisor.serve(shutdown.signal);
+  // After the end of a runner run of a project, the supervisor exits with SUPERVISOR_RESTART_EXIT, and the start
+  // script of the runner package starts it again on the new package (ADR 0033, Runner package).
+  await superviseThenExit(supervisor, shutdown.signal);
 }
 
 function fail(message: string): never {

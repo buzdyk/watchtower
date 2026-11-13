@@ -171,6 +171,62 @@ describe("serveThenExit at the stop", () => {
   }, 60_000);
 });
 
+// A process with the supervisor of NS on a stub api and a stub query, as cli supervise runs it: superviseThenExit
+// (src/cli.ts). The stub api gives one runner run to the claim. The turn of the agent ends with no op_finish, so
+// the run ends failed. Each call of the stub api goes to stderr, as "call <path>".
+const projectSupervise = `
+import { CONTRACT_VERSION } from "@watchtower/contract/version";
+import { createOps } from "./src/ops.ts";
+import { createSupervisor, superviseThenExit } from "./src/supervisor.ts";
+const at = new Date().toISOString();
+const run = {
+  id: "ops1", watchId: "wops", issue: null, kind: "ops", status: "running", opsAction: "runner", prompt: "", error: null,
+  summary: null, sdkSessionId: null, claimedAt: at, lastHeartbeatAt: at, createdAt: at, startedAt: at, endedAt: null,
+};
+let claims = 0;
+const answers = {
+  health: () => ({ ok: true, contract: CONTRACT_VERSION }),
+  "runs.claim": () => (claims++ === 0 ? run : null),
+  "runs.listReadable": () => ({ runs: [], unreadable: [] }),
+  "wakeups.pending": () => [],
+  "runs.update": () => run,
+};
+const stub = (path) =>
+  new Proxy(async () => {}, {
+    get: (_t, key) => stub(path ? path + "." + String(key) : String(key)),
+    apply: async () => {
+      console.error("call " + path);
+      return answers[path]?.() ?? null;
+    },
+  });
+const query = () => (async function* () {
+  yield { type: "result", subtype: "success", is_error: false, result: "" };
+})();
+const supervisor = createSupervisor({
+  client: stub(""), query, team: "NS", cwd: process.cwd(), pollMs: 50, log: (line) => console.error(line),
+  ops: createOps({ exec: async () => ({ exitCode: 127, output: "" }), cwd: process.cwd() }),
+});
+void superviseThenExit(supervisor, new AbortController().signal);
+`;
+
+describe("cli supervise in a project", () => {
+  it("exits 75 after the end of a runner run", async () => {
+    const child = spawn(join(dir, "node_modules/.bin/tsx"), ["-e", projectSupervise], { cwd: dir, stdio: ["ignore", "ignore", "pipe"] });
+    let stderr = "";
+    child.stderr.on("data", (chunk) => (stderr += chunk));
+    const exited = new Promise<number | null>((resolve) => child.on("exit", (code) => resolve(code)));
+    try {
+      const code = await Promise.race([exited, new Promise<string>((resolve) => setTimeout(() => resolve("no exit"), childMs))]);
+      expect(code, stderr).toBe(75);
+      // The supervisor posts the end of the run before it exits.
+      expect(stderr).toContain("call runs.update");
+      expect(stderr).toContain("supervisor: the runner action ended. The supervisor stops and exits with 75");
+    } finally {
+      child.kill("SIGKILL");
+    }
+  }, 60_000);
+});
+
 // The process groups of the started supervisors. afterEach and the exit of the worker kill each one that
 // is still up. A SIGKILL of the worker can still leave a group.
 const groups = new Set<number>();

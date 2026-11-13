@@ -1,6 +1,7 @@
-import type { Check, Client, Finding, FindingAnswer, OpsAction, Question, Review, RunKind, Wakeup } from "@watchtower/contract";
+import type { Check, Client, Finding, FindingAnswer, OpsAction, Question, Review, RunKind, Team, Wakeup } from "@watchtower/contract";
 import { DISK_PATHS } from "./disk.ts";
 import type { LinearIssue } from "./linear.ts";
+import { PROJECT_RUNNER_COMMAND } from "./ops.ts";
 
 // record_decision does not stop the run. It logs a choice that the agent took without asking.
 const RECORD_BAR =
@@ -558,9 +559,19 @@ function stopsRunsSteps(why: string): string[] {
   ];
 }
 
-// The first message of an ops run.
-export function opsPrompt(action: OpsAction): string {
-  return [...OPS_STEPS[action], "Do the steps in this order."].join("\n");
+// runner in a project devcontainer, a team other than WT (ADR 0033, Ops and Runner package).
+const PROJECT_RUNNER_STEPS: string[] = [
+  `The action is runner. The command is \`${PROJECT_RUNNER_COMMAND}\`. <contract> is the contract version of the api.`,
+  "It installs the runner package again at the contract version of the api, and starts the runner again on it. After the run ends, the supervisor starts again on the new package.",
+  ...stopsRunsSteps("The restart stops the turns of these runs. They resume after the restart."),
+  "4. Call op_health. It waits up to 1 minute for the new runner to take the runner lease.",
+  "5. Call op_finish. Use status done when op_execute gave exit code 0 and op_health gave healthy true. Else use status failed with the reason.",
+];
+
+// The first message of an ops run of a supervisor of the team.
+export function opsPrompt(action: OpsAction, team: Team = "WT"): string {
+  const steps = team !== "WT" && action === "runner" ? PROJECT_RUNNER_STEPS : OPS_STEPS[action];
+  return [...steps, "Do the steps in this order."].join("\n");
 }
 
 // The first message of a resume after the supervisor stopped before the turn of the ops run ended.
