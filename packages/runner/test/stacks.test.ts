@@ -5,7 +5,7 @@ import { existsSync, realpathSync, rmSync } from "node:fs";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import type { Exec, ExecResult } from "../src/ops.ts";
+import { type Exec, EXEC_OUTPUT_MAX, type ExecResult } from "../src/ops.ts";
 import { createRunner } from "../src/runner.ts";
 import {
   COMPOSE_LS_TIMEOUT_MS,
@@ -413,7 +413,7 @@ describe("createStackSweep", () => {
   it("logs a failed make down once with the tail of the output, and tries again on the next sweep", async () => {
     const repo = await repoWith(["wt-1"]);
     const dir = join(repo, ".worktrees", "wt-1");
-    const results: Record<string, ExecResult> = { "make down": { exitCode: 124, output: `${"x".repeat(2000)}make down timed out after 120 s\n` } };
+    const results: Record<string, ExecResult> = { "make down": { exitCode: 124, output: `${"x".repeat(2000)}\nmake down timed out after 120 s\n` } };
     const { exec, calls } = fakeExec(results, lsOf(repo, ["wt-1"]));
     const runs = [run({ id: "r1", watchId: "w1", status: "done", worktree: dir })];
     const { sweep, log } = sweepWith(repo, runs, [watch("w1", DONE)], exec);
@@ -450,6 +450,38 @@ describe("createStackSweep", () => {
     expect(line).toContain("exited with 2");
     expect(line).toContain("GH_TOKEN=[redacted]");
     for (const value of Object.values(tokens)) expect(line).not.toContain(value);
+  });
+
+  it("runs the checks, the removal, git worktree prune and rm of the trash with no token of the runner after a make down that exits 0", async () => {
+    const repo = await repoWith(["wt-1"]);
+    const dir = join(repo, ".worktrees", "wt-1");
+    const tokens = { GH_TOKEN: "gh-secret-1", LINEAR_TOKEN: "lin-secret-2", WATCHTOWER_TOKEN: "wt-secret-3", JEV_API_TOKEN: "jev-secret-4" };
+    const { exec, calls } = fakeExec({}, lsOf(repo, ["wt-1"]));
+    const runs = [run({ id: "r1", watchId: "w1", status: "done", worktree: dir })];
+    const { sweep } = sweepWith(repo, runs, [watch("w1", DONE)], exec, [repo], { env: tokens });
+    await sweep.sweep();
+    expect(existsSync(dir)).toBe(false);
+    expect(calls.map((c) => c.line)).toEqual(expect.arrayContaining([TOP, STATUS, UNPUSHED, "git worktree prune", `rm -rf -- ${join(repo, TRASH)}`]));
+    for (const call of calls) for (const key of Object.keys(tokens)) expect(call.env[key], `${call.line} ${key}`).toBeUndefined();
+  });
+
+  // The mask runs before the cut of the tail: a cut after the mask can split a token, and its part then goes to the log.
+  it.each([
+    // The token is at characters 50 to 90 of 568, and the cut of the tail falls at 69.
+    ["the cut of the tail", (token: string) => `${"x".repeat(40)} GH_TOKEN=${token}\n${"y ".repeat(239)}\n`],
+    // spawnExec kept the end of the token and blank lines, EXEC_OUTPUT_MAX characters.
+    ["the cut of spawnExec", (token: string) => `${token.slice(10)}${"\n".repeat(EXEC_OUTPUT_MAX - token.length + 10)}`],
+  ])("logs no part of a token that %s splits in the output of a failed make down", async (_, output) => {
+    const token = "ghp_0123456789abcdefghijklmnopqrstuvwxyz";
+    const repo = await repoWith(["wt-1"]);
+    const dir = join(repo, ".worktrees", "wt-1");
+    const { exec } = fakeExec({ "make down": { exitCode: 2, output: output(token) } }, lsOf(repo, ["wt-1"]));
+    const runs = [run({ id: "r1", watchId: "w1", status: "done", worktree: dir })];
+    const { sweep, log } = sweepWith(repo, runs, [watch("w1", DONE)], exec, [repo], { env: { GH_TOKEN: token } });
+    await sweep.sweep();
+    const line = log.mock.calls.map(([m]) => m).find((m) => m.includes("make down in"))!;
+    expect(line).toContain("exited with 2: …");
+    for (let i = 0; i + 8 <= token.length; i++) expect(line, token.slice(i, i + 8)).not.toContain(token.slice(i, i + 8));
   });
 
   it("removes each worktree after a make down that exits 0, then runs git worktree prune once", async () => {

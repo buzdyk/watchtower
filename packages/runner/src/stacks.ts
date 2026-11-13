@@ -5,7 +5,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { Run, Watch } from "@watchtower/contract";
 import { message } from "./errors.ts";
 import { readMakeTargets, stackMode } from "./makefile.ts";
-import { commandEnv, composeJson, type Exec, spawnExec, tail } from "./ops.ts";
+import { commandEnv, composeJson, type Exec, EXEC_OUTPUT_MAX, spawnExec } from "./ops.ts";
 import { masked, withoutSecrets } from "./run-env.ts";
 import { worktreeName, worktreeOf } from "./worktree.ts";
 import { checkWorktree, emptyTrash, type Kept, pruneWorktrees, removalLine, removeWorktree, TRASH } from "./worktree-removal.ts";
@@ -163,6 +163,17 @@ export function createStackSweep({
   // the worktree.
   const env = withoutSecrets(runnerEnv);
   const log = (line: string) => write(masked(line, runnerEnv));
+  // The end of the output of a command, for a line of the log. The mask runs before the cut: a cut after the mask
+  // can split a token, and its part then does not match. A cut output drops its text up to the first space, which
+  // can be the end of a token that the cut split. spawnExec also cuts at EXEC_OUTPUT_MAX, so a full output counts
+  // as cut.
+  const outputTail = (output: string) => {
+    const text = masked(output, runnerEnv).trim();
+    if (text.length <= OUTPUT_TAIL && output.length < EXEC_OUTPUT_MAX) return text || "no output";
+    const end = text.slice(-(OUTPUT_TAIL - 1));
+    const space = end.search(/\s/);
+    return `…${space === -1 ? "" : end.slice(space + 1)}`;
+  };
   // The env of each down has no compose file and no project of the shell. make down then takes the project of the
   // .env of the worktree, or the name of its directory, not the project of the runner. An orphan down names the
   // project with -p.
@@ -245,7 +256,7 @@ export function createStackSweep({
       logged.delete("ls");
       return projects;
     }
-    once("ls", `docker compose ls ${error}: ${tail(ls.output.trim(), OUTPUT_TAIL) || "no output"}. The sweep runs make down in each worktree of a done watch, and stops no orphan stack`);
+    once("ls", `docker compose ls ${error}: ${outputTail(ls.output)}. The sweep runs make down in each worktree of a done watch, and stops no orphan stack`);
     return undefined;
   }
 
@@ -287,7 +298,7 @@ export function createStackSweep({
     const result = await emptyTrash({ exec, repo, env, signal: stopped.signal });
     if (!result || stopped.signal.aborted) return;
     if (result.exitCode === 0) logged.delete("trash");
-    else once("trash", `rm -rf of the trash exited with ${result.exitCode}: ${tail(result.output.trim(), OUTPUT_TAIL) || "no output"}`);
+    else once("trash", `rm -rf of the trash exited with ${result.exitCode}: ${outputTail(result.output)}`);
   }
 
   async function stopDone(kept: Set<string>, listed: Set<string> | undefined): Promise<void> {
@@ -301,7 +312,7 @@ export function createStackSweep({
     const prune = await pruneWorktrees({ exec, repo, env, signal: stopped.signal });
     if (stopped.signal.aborted) return;
     if (prune.exitCode === 0) logged.delete("prune");
-    else once("prune", `git worktree prune exited with ${prune.exitCode}: ${tail(prune.output.trim(), OUTPUT_TAIL) || "no output"}`);
+    else once("prune", `git worktree prune exited with ${prune.exitCode}: ${outputTail(prune.output)}`);
     if (removed > 0) await clearTrash();
   }
 
@@ -362,7 +373,7 @@ export function createStackSweep({
           if (stopped.signal.aborted) return;
           if (result.exitCode !== 0) {
             held.delete(dir);
-            once(`down:${dir}`, `make down in ${dir} (project ${project}) exited with ${result.exitCode}: ${tail(result.output.trim(), OUTPUT_TAIL) || "no output"}`);
+            once(`down:${dir}`, `make down in ${dir} (project ${project}) exited with ${result.exitCode}: ${outputTail(result.output)}`);
             return;
           }
           downNow.add(project);
@@ -429,7 +440,7 @@ export function createStackSweep({
           logged.delete(`orphan:${name}`);
           log(`stacks: docker compose -p ${name} down -v: done, ${dir} is gone`);
         } else {
-          once(`orphan:${name}`, `docker compose -p ${name} down -v exited with ${result.exitCode}: ${tail(result.output.trim(), OUTPUT_TAIL) || "no output"}`);
+          once(`orphan:${name}`, `docker compose -p ${name} down -v exited with ${result.exitCode}: ${outputTail(result.output)}`);
         }
       });
     }
