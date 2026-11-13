@@ -1140,6 +1140,15 @@ describe("mergedPrs: the main line of a release in a git repo", () => {
     expect(git("log", "--first-parent", "--format=%s", `${prev}..HEAD`)).not.toContain("Merge pull request");
   });
 
+  it("reads each commit of a log longer than EXEC_OUTPUT_MAX, also after a body that long", async () => {
+    const { git, commit, ops } = await gitRepo();
+    const prev = commit("base");
+    git("commit", "-q", "--allow-empty", "-m", "long body", "-m", "x".repeat(EXEC_OUTPUT_MAX + 100));
+    const long = git("rev-parse", "HEAD");
+    const last = commit("after");
+    expect(await ops.mergedPrs(prev)).toEqual({ prs: [], commits: [commitOf(long, "long body"), commitOf(last, "after")] });
+  });
+
   it("lists nothing when HEAD is prevSha", async () => {
     const { commit, ops } = await gitRepo();
     const prev = commit("base");
