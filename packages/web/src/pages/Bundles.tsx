@@ -140,7 +140,10 @@ function NewBundle({ bundles }: { bundles: Bundle[] }) {
   const id = useId();
   const sources = bundles.filter((b) => b.current);
   const [name, setName] = useState("");
-  const [source, setSource] = useState(sources[0]?.name ?? "");
+  const [source, setSource] = useState("");
+  // The source of the files: the pick of the user while it has a version, else the first bundle with a version. The
+  // list can get its first bundle with a version after the mount.
+  const picked = sources.some((b) => b.name === source) ? source : (sources[0]?.name ?? "");
   const [nameError, setNameError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -153,8 +156,11 @@ function NewBundle({ bundles }: { bundles: Bundle[] }) {
       return;
     }
     setNameError(null);
-    const from = sources.find((b) => b.name === source)?.current;
-    if (!from) return;
+    const from = sources.find((b) => b.name === picked)?.current;
+    if (!from) {
+      setError("No bundle has a version to give the files.");
+      return;
+    }
     setSending(true);
     try {
       await client.bundles.create({ name: parsed.data });
@@ -165,8 +171,8 @@ function NewBundle({ bundles }: { bundles: Bundle[] }) {
       return;
     }
     try {
-      const { files } = await client.bundles.version(source, from.number);
-      const version = await client.bundles.write(parsed.data, { base: null, note: `From ${source} v${from.number}`, files });
+      const { files } = await client.bundles.version(picked, from.number);
+      const version = await client.bundles.write(parsed.data, { base: null, note: `From ${picked} v${from.number}`, files });
       navigate(versionPath(parsed.data, version.number));
     } catch (err) {
       setError(`The bundle ${parsed.data} exists, but could not write its version 1: ${errorText(err)}`);
@@ -200,7 +206,7 @@ function NewBundle({ bundles }: { bundles: Bundle[] }) {
         </div>
         <div className="field">
           <label htmlFor={`${id}-source`}>Files from</label>
-          <select id={`${id}-source`} value={source} onChange={(e) => setSource(e.target.value)} disabled={sending}>
+          <select id={`${id}-source`} value={picked} onChange={(e) => setSource(e.target.value)} disabled={sending}>
             {sources.map((b) => (
               <option key={b.name} value={b.name}>
                 {b.name} v{b.current!.number}

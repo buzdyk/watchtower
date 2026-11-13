@@ -1,8 +1,8 @@
-import { waitFor, within } from "@testing-library/react";
+import { act, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, type BundleFile, type BundleVersion } from "@watchtower/contract";
 import { bundle, bundleSummary, bundleVersion, run, watch } from "../test/fixtures.ts";
-import { fakeClient, setupUser, view, type View } from "../test/render.tsx";
+import { changes, fakeClient, setupUser, view, type View } from "../test/render.tsx";
 
 const main = (v: View) => within(v.getByRole("main"));
 
@@ -101,6 +101,25 @@ describe("bundles page", () => {
     const form = await main(v).findByRole("form", { name: "New bundle" });
     await user.type(within(form).getByRole("textbox", { name: "Name" }), "light");
     expect(within(form).getByRole("combobox", { name: "Files from" })).toHaveDisplayValue("wt v2");
+    await user.click(within(form).getByRole("button", { name: "Create bundle" }));
+    expect(createBundle).toHaveBeenCalledWith({ name: "light" });
+    expect(writeBundle).toHaveBeenCalledWith("light", { base: null, note: "From wt v2", files: v2.files });
+    await main(v).findByRole("heading", { level: 1, name: "light v1" });
+  });
+
+  it("a new bundle takes its files from a source that the list gets after the mount", async ({ signal }) => {
+    const user = setupUser(signal);
+    let loaded = false;
+    const bundles = async () => (loaded ? [bundle()] : [bundle({ current: null })]);
+    const createBundle = vi.fn(async () => bundle({ name: "light", current: null, teams: [] }));
+    const writeBundle = vi.fn(async () => bundleVersion({ bundle: "light", number: 1, note: "From wt v2" }));
+    const v = view(wt({ bundles, createBundle, writeBundle }), "/bundles");
+    const form = await main(v).findByRole("form", { name: "New bundle" });
+    expect(within(form).getByRole("button", { name: "Create bundle" })).toBeDisabled();
+    loaded = true;
+    await act(async () => changes.change("bundles"));
+    await waitFor(() => expect(within(form).getByRole("combobox", { name: "Files from" })).toHaveDisplayValue("wt v2"));
+    await user.type(within(form).getByRole("textbox", { name: "Name" }), "light");
     await user.click(within(form).getByRole("button", { name: "Create bundle" }));
     expect(createBundle).toHaveBeenCalledWith({ name: "light" });
     expect(writeBundle).toHaveBeenCalledWith("light", { base: null, note: "From wt v2", files: v2.files });
