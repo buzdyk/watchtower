@@ -34,6 +34,8 @@ A release then runs its follow-up, as in ADR 0023. No input of the agent goes in
   they were. The run fails at the merge step, and the summary lists the files. Nothing is pushed.
   The supervisor aborts only a merge that the run started: `MERGE_HEAD` did not exist before the
   merge step.
+- When git cannot read `MERGE_HEAD` before the merge step, the merge does not run, and no abort
+  runs. The run fails at the merge step, and the output has the read.
 - The ops agent resolves no conflict. A person merges, resolves the conflict and pushes `main`.
 - When the push is rejected, the run fails at the push step. The merge commit stays, and nothing
   resets it. The next `pull` or `release` merges `origin/main` again, and pushes again.
@@ -62,6 +64,9 @@ Rejected:
 
 - A release with local commits on `main` makes a merge commit that is not a PR merge. The release
   record lists the PRs of its second parent and the commits with no PR (ADR 0023).
+- A release that fails at the fetch, the merge or the push with local commits leaves HEAD with
+  commits that `origin/main` does not have. Its record lists the main line to `origin/main`, not to
+  HEAD, so GitHub has a page for each commit. The `sha` of the record stays the sha of HEAD.
 - `main` on `origin` gets merge commits and direct commits from the checkout of the supervisor.
   When branch protection on `main` rejects the push, the run fails at the push step.
 - The note of `op_execute` names the steps that run. A later turn finds the note of either command.
