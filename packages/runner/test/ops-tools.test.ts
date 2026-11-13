@@ -826,6 +826,30 @@ describe("a pull that changes the supervisor", () => {
     expect(tools.supervisorChange()).toBeNull();
   });
 
+  // op_finish of a release awaits the end of the release before it sets finished. An op_execute in that time would
+  // run each step after a summary that has no result of them (WT-800).
+  it("refuses op_execute that starts with op_finish of a release, and runs no step", async () => {
+    const PREV = "c".repeat(40);
+    const { call, tools, exec, fake } = await opsSetup("release", { diffs: { [`${PREV}..${"b".repeat(40)}`]: ["packages/runner/src/ops.ts"] } });
+    fake.releases.list.mockResolvedValue([release({ prevSha: PREV })]);
+    const [finish, execute] = await Promise.all([call(OP_FINISH, { status: "failed", summary: "Stopped by the user." }), call(OP_EXECUTE)]);
+    expect(finish.error).toBe(false);
+    expect(execute).toMatchObject({ error: true, text: "op_finish already ran in this run, so op_execute does not run. Nothing ran." });
+    expect(exec.lines().filter((l) => !isRead(l))).toEqual([]);
+    expect(tools.supervisorChange()).toBeNull();
+  });
+
+  it("refuses a second op_finish that starts with op_finish of a release", async () => {
+    const { call, tools } = await opsSetup("release");
+    const [first, second] = await Promise.all([
+      call(OP_FINISH, { status: "failed", summary: "First." }),
+      call(OP_FINISH, { status: "failed", summary: "Second." }),
+    ]);
+    expect(first.error).toBe(false);
+    expect(second).toMatchObject({ error: true, text: "op_finish already ran in this run." });
+    expect(tools.finished()!.summary).toContain("First.");
+  });
+
   // The supervisor gives supervisorChanged to the turn after an answer, when op_execute of an earlier turn changed it.
   it("says it in a later turn of the run with no op_execute, when an earlier turn changed the supervisor", async () => {
     const { call, tools } = await opsSetup("pull", {}, { supervisorChanged: true });

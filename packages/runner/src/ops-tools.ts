@@ -143,6 +143,9 @@ export function createOpsTools({
   const action = r.opsAction;
   let asked = false;
   let finished: OpsFinish | null = null;
+  // True from the last refusal of op_finish until it sets finished: op_finish of a release awaits the end of the
+  // release. In that time, op_execute and a second op_finish refuse as after op_finish.
+  let finishing = false;
   let lastCheck: { blockers: string[] } | null = null;
   // The result of op_execute in this process. A restart of the supervisor loses it: the command then has no
   // result that the agent can report as done.
@@ -234,7 +237,7 @@ export function createOpsTools({
       if (executing) return refuse(IN_PROGRESS);
       if (executed) return refuse(ONCE);
       // The summary of op_finish has no result of steps after it.
-      if (finished) return refuse(AFTER_FINISH);
+      if (finished || finishing) return refuse(AFTER_FINISH);
       let done!: () => void;
       executing = new Promise((resolve) => (done = resolve));
       try {
@@ -350,7 +353,7 @@ export function createOpsTools({
     async (args) => {
       const parsed = FinishInput.safeParse(args);
       if (!parsed.success) return refuse(`Invalid input. ${parsed.error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; ")}`);
-      if (finished) return refuse("op_finish already ran in this run.");
+      if (finished || finishing) return refuse("op_finish already ran in this run.");
       // The summary and the report of a release need the result of the steps.
       if (executing) return refuse(FINISH_WAITS);
       const { status, summary } = parsed.data;
@@ -369,7 +372,15 @@ export function createOpsTools({
       }
       // Only a pull names a follow-up, from the files of its fast-forward (ADR 0017, ADR 0023).
       const followUp = finishFollowUp();
-      const release = action === "release" ? await releaseEnd(status) : undefined;
+      finishing = true;
+      let release: ReleaseEnd | undefined;
+      try {
+        release = action === "release" ? await releaseEnd(status) : undefined;
+      } catch (err) {
+        // With no end of the release, op_finish did not run: a new call can end the run.
+        finishing = false;
+        throw err;
+      }
       // A done release has a sha (ADR 0023). With no sha of HEAD there is no report, and the api ends the release
       // failed, so the run ends failed too, with the facts of a failed release.
       const end = status === "done" && release?.put === null ? "failed" : status;
