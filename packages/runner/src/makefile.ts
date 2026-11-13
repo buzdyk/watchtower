@@ -14,8 +14,9 @@ export type StackMode = { mode: "stack" } | { mode: "no-stack" } | { mode: "part
 
 export const TARGET_REPO_DOC = "docs/target-repo.md";
 
-// The error of a target repo that a run in a worktree cannot use: a Makefile that does not read. The run fails with it
-// before make worktree.
+// The error of a target repo that a run in a worktree cannot use: a partial set of targets, or a Makefile that does not
+// read. The run fails with it before make worktree. A failed fetch of origin is not its cause, so the error does not
+// name the fetch.
 export class TargetRepoError extends Error {}
 
 // True when text has an explicit rule of target: a line that starts with the target and a colon. An assignment

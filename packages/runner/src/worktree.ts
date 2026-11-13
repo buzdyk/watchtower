@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { type MakeTargets, partialError, readMakeTargets, stackMode } from "./makefile.ts";
+import { type MakeTargets, partialError, readMakeTargets, stackMode, TargetRepoError } from "./makefile.ts";
 
 export type ExecFn = (
   file: string,
@@ -133,7 +133,7 @@ export function createWorktrees({
     // A repo with a partial set of targets fails the run before make worktree (docs/target-repo.md).
     const read = await targets();
     const mode = stackMode(read);
-    if (mode.mode === "partial") throw new Error(partialError(repo, read, mode.missing));
+    if (mode.mode === "partial") throw new TargetRepoError(partialError(repo, read, mode.missing));
     let stdout: string;
     let stderr: string;
     try {

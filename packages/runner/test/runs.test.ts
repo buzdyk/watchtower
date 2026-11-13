@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
@@ -228,6 +228,39 @@ describe("claim", () => {
       expect(error).toContain(where);
       expect(error).toContain(`misses the make targets ${missing}.`);
       expect(error).toContain("See docs/target-repo.md");
+    });
+
+    // The partial set is the cause, not the fetch: the error does not name the fetch.
+    it("fails a dev run with the error of a partial set alone when the fetch of origin also fails", async () => {
+      const { repo, make, worktreePort } = repoWithMakefile("worktree:\nup:\n");
+      const { fake, runner, github } = setup({ worktreePort });
+      github.fetch.mockRejectedValueOnce(new Error("git fetch failed: fatal: unable to access"));
+      await runner.claim();
+      await runner.idle();
+      expect(make).not.toHaveBeenCalled();
+      const failed = fake.runs.update.mock.calls.find(([, set]) => (set as { status?: string }).status === "failed");
+      expect((failed![1] as { error: string }).error).toBe(
+        `The Makefile of ${repo} misses the make targets down. A target repo has worktree, up and down, or worktree only. ` +
+          "See docs/target-repo.md of Watch Tower.",
+      );
+    });
+
+    // The claim reads the Makefile before the fetch. A Makefile that stops to read during the fetch fails the read of
+    // make worktree.
+    it("fails a dev run with the error of a Makefile that does not read alone when the fetch of origin also fails", async () => {
+      const { repo, worktreePort } = repoWithMakefile("worktree:\n");
+      const { fake, runner, github } = setup({ worktreePort });
+      github.fetch.mockImplementationOnce(async () => {
+        rmSync(join(repo, "Makefile"));
+        mkdirSync(join(repo, "Makefile"));
+        throw new Error("git fetch failed: fatal: unable to access");
+      });
+      await runner.claim();
+      await runner.idle();
+      const failed = fake.runs.update.mock.calls.find(([, set]) => (set as { status?: string }).status === "failed");
+      const error = (failed![1] as { error: string }).error;
+      expect(error).toMatch(new RegExp(`^The Makefile of ${repo} does not read: EISDIR`));
+      expect(error).not.toContain("git fetch origin failed");
     });
 
     it("fails a dev run before make worktree with the error of a Makefile that does not read", async () => {
