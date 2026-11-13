@@ -228,13 +228,15 @@ function QuestionHolds({ shown }: { shown: OpenQuestion[] }) {
   );
 }
 
-function ChatWatches({ onLoad }: { onLoad: (teams: WatchTeams) => void }) {
+// The load ends with the last chat question, and its teams go: a new chat question waits for a new load.
+function ChatWatches({ onLoad }: { onLoad: (teams: WatchTeams | null) => void }) {
   const client = useClient();
   const { data, error } = useLive(() => client.watches.list(), topicsOf("watches"));
   useEffect(() => {
     if (data) onLoad(new Map(data.map((w) => [w.id, w.team] as const)));
     else if (error) onLoad("failed");
   }, [data, error, onLoad]);
+  useEffect(() => () => onLoad(null), [onLoad]);
   return null;
 }
 
