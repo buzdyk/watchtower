@@ -109,6 +109,13 @@ describe("extractions", () => {
     expect(status).toBe(400);
   });
 
+  it("returns 400 when a file names a team other than NS and WT", async () => {
+    const { client, call, run } = await running();
+    const e = await client.extractions.record({ runId: run.id, ...extraction });
+    expect((await call("POST", `/extractions/${e.id}/file`, { team: "ZZ" })).status).toBe(400);
+    expect(await client.wakeups.pending()).toEqual([]);
+  });
+
   it("files with the changes of the user: a file-extraction wakeup, and no run starts", async () => {
     const { client, run } = await running();
     await client.runner.report({ claimStop: null, usageLimit: null }, { team: "NS" });
@@ -967,6 +974,8 @@ describe("fix here", () => {
 
     it("returns 409 on a done watch, and works after the user reopens the watch", async () => {
       const { call, client, run, e } = await inWorktree();
+      // A reopen needs the issue in the issue store.
+      await client.issues.upsert([issueInput({ key: "WT-1" })]);
       await client.runs.update(run.id, { status: "done" });
       await client.extractions.fixHere(e.id);
       const [wakeup] = await client.wakeups.pending();

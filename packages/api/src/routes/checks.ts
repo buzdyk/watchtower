@@ -4,10 +4,10 @@ import { Hono } from "hono";
 import {
   type Check,
   type DropReason,
+  ExtractionTeam,
   RecordCheck,
   RecordCheckResult,
   type Release,
-  Team,
   type WaitingChecks,
   type Watch,
 } from "@watchtower/contract";
@@ -107,7 +107,7 @@ async function drop(tx: Store, watchId: string, reason: DropReason | "no-pr"): P
 // The watch closed with no PR: no release can bring a PR, so each waiting check is dropped. A watch with a PR keeps
 // its waiting checks also when no merge is known: the merged-PR poll of the runner reads the PR of a done watch with
 // waiting checks. The release that brings the PR starts them.
-export async function dropChecks(tx: Store, watch: Watch): Promise<void> {
+export async function dropChecks(tx: Store, watch: Pick<Watch, "id" | "prUrl">): Promise<void> {
   if (watch.prUrl) return;
   await drop(tx, watch.id, "no-pr");
 }
@@ -151,10 +151,10 @@ async function facts(tx: Reader, check: CheckRow): Promise<string> {
   ].join("\n");
 }
 
-// The team of the issue of the watch of the check, else WT.
-async function teamOf(tx: Reader, check: CheckRow): Promise<Team> {
+// The team of the issue of the watch of the check when an extraction takes it (ExtractionTeam), else WT.
+async function teamOf(tx: Reader, check: CheckRow): Promise<ExtractionTeam> {
   const { issue } = await requireWatch(tx, check.watchId);
-  const parsed = Team.safeParse(issue?.split("-")[0]);
+  const parsed = ExtractionTeam.safeParse(issue?.split("-")[0]);
   return parsed.success ? parsed.data : "WT";
 }
 

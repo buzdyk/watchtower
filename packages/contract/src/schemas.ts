@@ -9,15 +9,15 @@ export const Timestamp = z
   .string()
   .datetime()
   .refine((at) => !at.startsWith("0000-"), "a year from 0001 to 9999");
-export const IssueKey = z.string().regex(/^[A-Z]+-\d+$/, "Linear issue key, for example WT-12");
+// The key of a team can have a digit after its first letter, for example AB2-3.
+export const IssueKey = z.string().regex(/^[A-Z][A-Z0-9]*-\d+$/, "Linear issue key, for example WT-12");
 
 // The key of a Linear team. The teams of the api are the teams that have a runner report (ADR 0033), not a fixed
-// list. options lists the teams of the web app until it reads the teams from the api (WT-431). It is not in the
-// shape.
-export const Team = Object.assign(z.string().regex(/^[A-Z]+$/), { options: ["NS", "WT"] as const });
-// The key of a blocker. The blocker can be in a team that Watch Tower does not store, and the key of
-// such a team can have a digit, for example AB2-3. Only an IssueKey has an issue page.
-export const BlockerKey = z.string().regex(/^[A-Z][A-Z0-9]*-\d+$/, "Linear issue key, for example AB2-3");
+// list. options lists the teams of the web app and of ExtractionTeam until they read the teams from the api (WT-431).
+// It is not in the shape.
+export const Team = Object.assign(z.string().regex(/^[A-Z][A-Z0-9]*$/), { options: ["NS", "WT"] as const });
+// The key of a blocker. The blocker can be in a team that Watch Tower does not store.
+export const BlockerKey = IssueKey;
 // The largest value of an integer column of the store (a Postgres integer has 32 bits).
 export const INT4_MAX = 2_147_483_647;
 
@@ -661,6 +661,9 @@ export const Watch = z.object({
     .nullable(),
   // Who started the watch. Null for a watch from before the store recorded it.
   startedBy: Actor.nullable(),
+  // True: each handoff run of the watch gets the shape shots and full, each with the reason user, and the runner
+  // does not call Jev (ADR 0031). POST /watches/:id/full-handoff sets it. False for a watch from before the flag.
+  fullHandoff: z.boolean(),
 });
 
 // --- Runs --------------------------------------------------------------------
@@ -671,9 +674,66 @@ export const OpsAction = z.enum(["runner", "pull", "up", "release"]);
 // in its own run and names none (ADR 0023).
 export const OpsFollowUp = OpsAction.extract(["runner", "up"]);
 
+// The proof of a handoff run (ADR 0031). shots: the proof of /proof-pr. output: commands and their output only.
+export const HandoffProof = z.enum(["shots", "output"]);
+// The review of a handoff run (ADR 0031). light: one reviewer subagent, the fixes of the main agent and the verdicts
+// of a new reviewer subagent. full: steps 1 to 3 of /handoff-pr.
+export const HandoffReview = z.enum(["light", "full"]);
+// Why an axis of the shape took its value: Jev was sure, Jev was not sure, no Jev answer, a merge hold path, or the
+// fullHandoff flag of the watch.
+export const ShapeReason = z.enum(["jev", "jev-unsure", "no-jev", "hold-path", "user"]);
+// The reasons that end the pick (ADR 0031, rules 1 and 2): both axes have the same one, and no Jev answer.
+const pickEnds: ReadonlySet<string> = new Set(["user", "no-jev"]);
+// The threshold of each axis (ADR 0031, rule 3): at or above it, the axis takes its cheap value. The eval of
+// packages/runner/eval/handoff tunes them. A change goes to ADR 0031 too.
+export const HANDOFF_OUTPUT_THRESHOLD = 0.8;
+export const HANDOFF_LIGHT_THRESHOLD = 0.8;
+// The shape of a handoff run (ADR 0031). The safe side is shots and full. The refine accepts only a shape that the
+// rules of the pick can give. It does not check the threshold.
+export const HandoffShape = z
+  .object({
+    proof: HandoffProof,
+    proofReason: ShapeReason,
+    review: HandoffReview,
+    reviewReason: ShapeReason,
+    // The Jev model that answered, for example "jev-latest@1.14.0". Null when no Jev answer.
+    model: z.string().min(1).nullable(),
+    // The probability that output proof is enough. Null when no Jev answer.
+    pOutput: z.number().min(0).max(1).nullable(),
+    // The probability that light review is enough. Null when no Jev answer.
+    pLight: z.number().min(0).max(1).nullable(),
+  })
+  .superRefine((shape, ctx) => {
+    const fail = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
+    const axes = [
+      { key: "proof", value: shape.proof, reason: shape.proofReason, safe: "shots", cheap: "output" },
+      { key: "review", value: shape.review, reason: shape.reviewReason, safe: "full", cheap: "light" },
+    ] as const;
+    if (pickEnds.has(shape.proofReason) || pickEnds.has(shape.reviewReason)) {
+      // Rules 1 and 2: the pick ends with the safe value of each axis, the same reason on both, and no Jev answer.
+      if (shape.proofReason !== shape.reviewReason) fail("reviewReason", "user and no-jev apply to both axes");
+      for (const axis of axes) if (axis.value !== axis.safe) fail(axis.key, "user and no-jev give the safe value");
+      for (const key of ["model", "pOutput", "pLight"] as const) {
+        if (shape[key] !== null) fail(key, "a shape with no Jev answer has no Jev model and no probabilities");
+      }
+      return;
+    }
+    // Rules 3 and 4: Jev answered.
+    for (const key of ["model", "pOutput", "pLight"] as const) {
+      if (shape[key] === null) fail(key, "a shape with a Jev answer has the Jev model and the probabilities");
+    }
+    for (const axis of axes) {
+      if (axis.reason === "jev" && axis.value !== axis.cheap) fail(axis.key, "jev gives the cheap value");
+      if (axis.reason === "jev-unsure" && axis.value !== axis.safe) fail(axis.key, "jev-unsure gives the safe value");
+    }
+    if (shape.proofReason === "hold-path") fail("proofReason", "hold-path applies only to the review");
+    if (shape.reviewReason === "hold-path" && shape.review !== "full") fail("review", "hold-path gives the full review");
+  });
+
 // A run is one agent conversation inside a watch, from the claim to its end, and each resume after it.
 // The web app creates it. The runner claims it, starts the agent and reports back on the run.
-// handoff: /handoff-pr on the PR of the watch, which must be the open PR of the branch of the issue (ADR 0009).
+// handoff: the steps of the shape that the runner picks, on the PR of the watch, which must be the open PR of the
+// branch of the issue (ADR 0009, ADR 0031).
 // merge: merges the base into the PR of the watch, and pushes it (ADR 0013).
 // answer: /answer-pr on the PR of the watch, as a handoff run. It saves the draft replies as a reply round, and
 // pushes and posts nothing (ADR 0025).
@@ -821,6 +881,9 @@ export const Run = z.object({
   // When the user stopped the run (POST /runs/:id/stop). A stopped run is failed, and no later write makes it
   // active again. Null: the user did not stop the run.
   stoppedAt: Timestamp.nullable(),
+  // The shape of a handoff run (ADR 0031). Null for a run that is not a handoff run, and null until the runner
+  // picks the shape.
+  handoffShape: HandoffShape.nullable(),
 });
 
 // The query of GET /runs. team: only the runs of the watches of the team. Without it: the runs of all the teams.
@@ -848,8 +911,8 @@ export const CreateWatch = z
     kind: StartKind.optional(),
     // Who starts the watch. Without it: the user.
     startedBy: Actor.default("user"),
-    // The team of the watch. With an issue: the prefix of its key, and another team gives 400. A chat takes a team
-    // that has a runner report, or WT. Without it: the team of the issue, else WT.
+    // The team of the watch. With an issue: the prefix of its key, and another team gives 400. Without it: the team
+    // of the issue, else WT. A team other than WT with no runner report gives 400, also for a watch with an issue.
     team: Team.optional(),
   })
   .refine((w) => w.team === undefined || w.issue === null || w.issue.startsWith(`${w.team}-`), {
@@ -896,6 +959,9 @@ export const SetWatchPr = z.object({
   prUrl: z.string().regex(/^https:\/\/github\.com\/[^/\s?#]+\/[^/\s?#]+\/pull\/[1-9]\d*$/, "not a GitHub pull request URL"),
   openedAt: Timestamp.optional(),
 });
+
+// The body of POST /watches/:id/full-handoff: sets or clears the fullHandoff flag of the watch.
+export const SetFullHandoff = z.object({ fullHandoff: z.boolean() });
 
 // True when the two URLs name the same PR. The branch is in one repo, so the number names its PR: a rename
 // or a move of the repo changes the URL that gh gives, not the number.
@@ -981,6 +1047,9 @@ export const UpdateRun = z
     // Only on an ops run. The API drops them on the other kinds.
     summary: z.string().min(1).nullable(),
     opsFollowUp: OpsFollowUp.nullable(),
+    // Only on a running handoff run, and only once: the runner sets it with runner at the start of the run
+    // (ADR 0031). runs.update in client.ts gives the 409 answers.
+    handoffShape: HandoffShape,
     // The pending wakeup that starts the turn. Only with the change to running. The API refuses a wakeup
     // that is not pending. A retry with the wakeup and the runner of the turn of the run gets the run as it is.
     wakeupId: Id,
@@ -1028,16 +1097,27 @@ export const RUN_TURN_OF_OTHER_RUNNER = "the turn of the run is of another runne
 // status or an error, a heartbeat, a publish of the draft of the run, a question of the run, or a finding of a
 // review of the run.
 export const RUN_IS_STOPPED = "the run is stopped";
+// The error of the 409 of a PATCH with handoffShape on a run that is not a handoff run.
+export const NOT_A_HANDOFF_RUN = "the run is not a handoff run";
+// The error of the 409 of a PATCH with handoffShape on a run that has another shape: the runner sets it once.
+export const HANDOFF_SHAPE_IS_SET = "the run has a handoff shape";
 // The error of a run that the user stopped.
 export const STOPPED_BY_USER = "Stopped by the user.";
-// The error of the active run of a watch whose issue moved to another team (ADR 0033). The run stops as in a stop of
-// the user, and the watch ends.
+// The error of the active run of a watch whose issue left its team (ADR 0033): the issue moved to another team, or
+// Linear deleted it. The run stops as in a stop of the user, and the watch ends.
 export const ISSUE_LEFT_TEAM = "The issue left the team of the watch.";
+// The error of the publish failure of a draft whose publish waited for the runner when the issue of its watch left its
+// team (ADR 0033). The runner of the old team cannot write the issue, so the publish ends with this error.
+export const PUBLISH_ISSUE_LEFT_TEAM = "the issue left its team";
 
 // --- Issues ----------------------------------------------------------------
 
-// The team of a route that keeps one state for each team: the runner report and lease, the checkout, disk and
-// stacks reports, and the cursor, sync status, first sync and blockers of the issues. WT when the query has none.
+// The teams that record_extraction and the file of an extraction take, until they take only the teams that have a
+// runner report (ADR 0033).
+export const ExtractionTeam = z.enum(Team.options);
+
+// The team of a route that keeps one state for each team. WT when the query has none. The blockers and the cursor
+// of the issues act on all teams when the query has none.
 export const TeamQuery = z.object({ team: Team.default("WT") });
 
 export const IssuePr = z.object({ url: z.string().url(), title: z.string() });
@@ -1104,8 +1184,8 @@ export const isClosed = (issue: Pick<Issue, "status" | "closedAt">) =>
 export const UpsertIssue = Issue.omit({ syncedAt: true, blockers: true }).extend({
   // The createdAt of the issue in Linear. The API does not store it.
   createdAt: Timestamp,
-  // The keys the issue had before it moved to another team. The API deletes their rows and does not
-  // store these keys.
+  // The keys the issue had before it moved to another team. The API deletes their rows and stores these keys: a done
+  // watch on one of them stays done (ADR 0033).
   previousKeys: z.array(IssueKey).default([]),
   // True when the issue moved in from a team that Watch Tower does not store. Linear keeps the createdAt of
   // the issue after the move, so the API decides sightable by the updatedAt. The API does not store it.
@@ -1114,23 +1194,26 @@ export const UpsertIssue = Issue.omit({ syncedAt: true, blockers: true }).extend
 
 export const UpsertIssues = z.array(UpsertIssue);
 
-// The query of PUT /issues. fetchStartedAt: when the sync started to get all the issues from Linear. The first
-// PUT /issues sets the first sync to the earlier of fetchStartedAt and the time of the PUT.
+// The query of PUT /issues. fetchStartedAt: when the sync started to get all the issues from Linear. Each team has
+// its own first sync. The first PUT /issues with an issue of a team sets the first sync of the team to the earlier of
+// fetchStartedAt and the time of the PUT. With no fetchStartedAt, it sets it to the earliest first sync of the other
+// teams, or to the time of the PUT when no team has a first sync.
 export const UpsertIssuesQuery = z.object({ fetchStartedAt: Timestamp.optional() });
 
-// The keys of the issues that Linear deleted or moved out of the teams. The API deletes their rows.
+// The keys of the issues that Linear deleted or moved out of the teams. The API deletes their rows, and the open watch
+// of each key ends (ISSUE_LEFT_TEAM).
 export const RemoveIssues = z.array(IssueKey);
 
 // One "blocks" relation: blocker blocks issue.
 // The sync sends no title: the API reads it from the synced issues.
 export const IssueBlocking = z.object({ issue: IssueKey, blocker: IssueBlocker.omit({ title: true }) });
 
-// All the "blocks" relations to the issues of the team. They replace the stored relations whose blocked
-// issue is of the team, so a removed relation goes.
+// The "blocks" relations. With a team, they replace the stored relations whose blocked issue is of the team. With
+// no team, they replace all the stored relations. So a removed relation goes.
 export const SetIssueBlockers = z.array(IssueBlocking);
 
-// Where the sync of a team continues: the highest stored updatedAt of the issues of the team, and the keys of
-// those issues with that updatedAt. Null and no keys when no issue of the team is stored.
+// Where the sync continues: the highest stored updatedAt of the issues of the team, and the keys of those issues
+// with that updatedAt. With no team, of all the issues. Null and no keys when no such issue is stored.
 export const IssueCursor = z.object({ at: Timestamp.nullable(), keys: z.array(IssueKey) });
 
 // When the last issue sync ended with no error. Null before the first such sync. When every sync
@@ -1602,7 +1685,7 @@ export const Extraction = z.object({
   runId: Id,
   title: z.string(),
   body: z.string(),
-  team: Team,
+  team: ExtractionTeam,
   status: ExtractionStatus,
   // The Linear issue of a filed extraction.
   issue: IssueKey.nullable(),
@@ -1651,8 +1734,9 @@ export const RecordExtraction = z.object({
   runId: Id,
   title: z.string().trim().min(1),
   body: z.string().default(""),
-  // A team with a runner report, else WT. The runner offers the teams of GET /runners (ADR 0033).
-  team: Team,
+  // WT, or a team of ExtractionTeam with a runner report. The runner offers the teams of GET /runners that are in
+  // ExtractionTeam (ADR 0033).
+  team: ExtractionTeam,
   // As in CreateQuestion.
   toolCallId: z.string().min(1).optional(),
 });
@@ -1663,7 +1747,7 @@ export const FileExtraction = z
   .object({
     title: z.string().trim().min(1),
     body: z.string(),
-    team: Team,
+    team: ExtractionTeam,
     then: FileThen,
     // Only the runner sends it, when it files a leftover extraction after the merge of the PR (ADR 0016). The
     // API then files only an unfiled extraction that is not filing, and records the action as "watchtower".
@@ -2195,6 +2279,7 @@ export type FeedPage = z.infer<typeof FeedPage>;
 export type CreateWatch = z.input<typeof CreateWatch>;
 export type LinkWatch = z.input<typeof LinkWatch>;
 export type SetWatchPr = z.input<typeof SetWatchPr>;
+export type SetFullHandoff = z.input<typeof SetFullHandoff>;
 export type WatchWithRuns = z.infer<typeof WatchWithRuns>;
 export type InProgressWatch = z.infer<typeof InProgressWatch>;
 export type DoneWatch = z.infer<typeof DoneWatch>;
@@ -2205,6 +2290,10 @@ export type MergedWatch = z.input<typeof MergedWatch>;
 export type MergedWatchResult = z.infer<typeof MergedWatchResult>;
 export type ChatBefore = z.infer<typeof ChatBefore>;
 export type Run = z.infer<typeof Run>;
+export type HandoffProof = z.infer<typeof HandoffProof>;
+export type HandoffReview = z.infer<typeof HandoffReview>;
+export type ShapeReason = z.infer<typeof ShapeReason>;
+export type HandoffShape = z.infer<typeof HandoffShape>;
 export type RunStackService = z.infer<typeof RunStackService>;
 export type RunStack = z.infer<typeof RunStack>;
 export type PutRunStack = z.input<typeof PutRunStack>;
@@ -2237,6 +2326,7 @@ export type UpdateRun = z.input<typeof UpdateRun>;
 export type InterruptRun = z.input<typeof InterruptRun>;
 export type Team = z.infer<typeof Team>;
 export type TeamQuery = z.input<typeof TeamQuery>;
+export type ExtractionTeam = z.infer<typeof ExtractionTeam>;
 export type IssuePr = z.infer<typeof IssuePr>;
 export type IssueBlocker = z.infer<typeof IssueBlocker>;
 export type IssueBlocking = z.infer<typeof IssueBlocking>;

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, isNull, ne, or } from "drizzle-orm";
+import { and, asc, eq, isNull, ne, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { AckWakeup, ClaimQuery, type FileThen, type Wakeup, type WakeupReason } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
@@ -53,7 +53,7 @@ export function wakeupRoutes(db: Api) {
           and(
             isNull(wakeups.ackedAt),
             ofClaimer(kind),
-            or(and(fileExtraction, eq(extractions.team, team)), and(ne(wakeups.reason, "file-extraction"), eq(watches.team, team))),
+            or(and(fileExtraction, eq(sql`${extractions.team}`, team)), and(ne(wakeups.reason, "file-extraction"), eq(watches.team, team))),
           ),
         )
         .orderBy(asc(wakeups.createdAt), asc(wakeups.seq));

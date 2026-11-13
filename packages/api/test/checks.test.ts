@@ -272,6 +272,7 @@ describe("release checks", () => {
 
   it("the extraction of a failed check has the team of the issue of the watch of the check", async () => {
     const { client } = await setup();
+    await client.runner.report({ claimStop: null, usageLimit: null }, { team: "NS" });
     const source = await runWithPr(client, "NS-4", 7);
     const recorded = await client.checks.record({ runId: source.id, ...check });
     await release(client, "done", [7]);
@@ -279,6 +280,18 @@ describe("release checks", () => {
     await client.checks.result(recorded.id, { runId: checkRun.id, result: "failed", body: "GET /asks gave 500." });
     const [extraction] = await client.watches.extractions(checkRun.watchId);
     expect(extraction).toMatchObject({ team: "NS", title: `Release check failed: ${check.title}` });
+  });
+
+  it("the extraction of a failed check has the team WT when the issue of the watch is of a team other than NS and WT", async () => {
+    const { client } = await setup();
+    await client.runner.report({ claimStop: null, usageLimit: null }, { team: "OPS" });
+    const source = await runWithPr(client, "OPS-4", 7);
+    const recorded = await client.checks.record({ runId: source.id, ...check });
+    await release(client, "done", [7]);
+    const checkRun = await claimCheckRun(client);
+    await client.checks.result(recorded.id, { runId: checkRun.id, result: "failed", body: "GET /asks gave 500." });
+    const [extraction] = await client.watches.extractions(checkRun.watchId);
+    expect(extraction).toMatchObject({ team: "WT", title: `Release check failed: ${check.title}` });
   });
 
   it("a needs-user result makes the check needs-user, with an ask on the check watch with the steps", async () => {

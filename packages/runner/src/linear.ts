@@ -504,13 +504,11 @@ type MovedData = { issues: { nodes: { previousIdentifiers: string[] }[]; pageInf
 
 const GITHUB_PR = /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+/;
 
-// The keys that are IssueKeys and have the prefix of one of the teams. A key of another team was never stored by the
-// sync of the teams.
+// The keys that have the prefix of one of the teams. A key of another team was never stored by the sync of the teams.
 const keysOf = (keys: string[], teams: readonly Team[]) =>
   keys.filter((key) => teams.some((t) => key.startsWith(`${t}-`)) && isIssueKey(key));
 
-// An IssueKey can have a page in Watch Tower. A key with a digit in the team, for example AB2-3, is not one: the API
-// rejects a chunk that has one, so toIssue drops these keys.
+// The API rejects a chunk with a key that is not an IssueKey, so toIssue drops these keys.
 const isIssueKey = (key: string) => IssueKey.safeParse(key).success;
 
 // The issue of the sync of the teams. previousKeys: each previous key that is an IssueKey, also of another team, so that

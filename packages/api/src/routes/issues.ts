@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, max, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, max, min, notInArray, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   Issue,
@@ -8,6 +8,7 @@ import {
   IssueListQuery,
   IssueSyncStatus,
   ISSUE_LEFT_TEAM,
+  PUBLISH_ISSUE_LEFT_TEAM,
   type IssueTitle,
   RemoveIssues,
   SetIssueBlockers,
@@ -16,11 +17,14 @@ import {
   UpsertIssuesQuery,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
-import { fields, issueBlockers, issues, issueSync, issueSyncStatus, runs, sightings, suggestions, watches } from "../db/schema.ts";
-import { notFound, now, readBody, teamOf, teamOfKey, validate } from "../http.ts";
+import { fields, issueBlockers, issues, issueSync, issueSyncStatus, questions, runs, sightings, suggestions, watches } from "../db/schema.ts";
+import { notFound, now, readBody, teamOf, teamOfKey, teamOrAll, validate } from "../http.ts";
 import { blockersOf, byKey } from "./blockers.ts";
+import { failPublishesOf } from "./drafts.ts";
+import { dropChecks } from "./checks.ts";
 import { active, stopRun } from "./runs.ts";
 import { sight } from "./sightings.ts";
+import { closeWaits } from "./watches.ts";
 
 // The millisecond precision of toISOString(), so a time that a route reads back is equal to the stored time.
 const iso = (at: string) => new Date(at).toISOString();
@@ -39,32 +43,47 @@ const chunks = <T>(rows: T[]) =>
 const relation = (issue: string, blocker: string) => `${issue} ${blocker}`;
 
 // The columns of the contract Issue.
-const { sightable: _sightable, ...stored } = fields(issues);
+const { sightable: _sightable, previousKeys: _previousKeys, ...stored } = fields(issues);
 const issueColumns = { ...stored, blockers: blockersOf(issues.key) };
 
 // The order of GET /issues and GET /issues/titles: the newest update first, and the key breaks a tie.
 const listOrder = [desc(issues.updatedAt), desc(issues.key)] as const;
 
 // When the first sync of the team started. The first call for the team sets it to the earlier of fetchStartedAt
-// and at.
+// and at. With no fetchStartedAt, the first call sets it to the earliest first sync of the other teams, when there
+// is one: the runner of today syncs all its teams with no team, and sends fetchStartedAt only when the cursor of
+// the store is null.
 async function firstSync(store: Store, team: Team, at: string, fetchStartedAt: string | undefined): Promise<string> {
   const row = await first(store.select().from(issueSync).where(eq(issueSync.team, team)).limit(1));
   if (row) return row.firstSyncAt;
-  const start = fetchStartedAt && iso(fetchStartedAt) < at ? iso(fetchStartedAt) : at;
+  const earliest = fetchStartedAt
+    ? undefined
+    : (await first(store.select({ at: min(issueSync.firstSyncAt) }).from(issueSync)))?.at;
+  const start = earliest ?? (fetchStartedAt && iso(fetchStartedAt) < at ? iso(fetchStartedAt) : at);
   await store.insert(issueSync).values({ team, firstSyncAt: start });
   return start;
 }
 
-// The issue of each key left its team (ADR 0033): the runner of the team cannot read or write it in Linear. The open
-// watch of the key ends: it gets doneAt, and its active run stops with ISSUE_LEFT_TEAM, as in a stop of the user
-// (stopRun). The watch, its runs and its questions keep the key. A later move back to the team does not open the
-// watch again: the user starts a new watch.
+// The issue of each key left its team (ADR 0033). The open watch of the key ends with doneAt, and its active runs
+// stop with ISSUE_LEFT_TEAM (stopRun). A publish of a draft of the run that waits for the runner fails first with
+// PUBLISH_ISSUE_LEFT_TEAM (failPublishesOf): the runner of the old team cannot write the issue. The watch keeps the
+// key: a move back does not open it again, and reopen gives 409 while the issue has another key. As in Mark done, the waits close (closeWaits), and a
+// watch with no PR drops its waiting checks (dropChecks). On a move, the PUT deletes the watched sighting of the
+// watch before this call.
 async function endWatchesOf(tx: Store, keys: string[]) {
   if (!keys.length) return;
-  const open = await tx.select({ id: watches.id }).from(watches).where(and(inArray(watches.issue, keys), isNull(watches.doneAt)));
+  const open = await tx
+    .select({ id: watches.id, prUrl: watches.prUrl })
+    .from(watches)
+    .where(and(inArray(watches.issue, keys), isNull(watches.doneAt)));
   for (const watch of open) {
     const busy = await tx.select(fields(runs)).from(runs).where(and(eq(runs.watchId, watch.id), inArray(runs.status, active)));
-    for (const run of busy) await stopRun(tx, run, ISSUE_LEFT_TEAM);
+    for (const run of busy) {
+      await failPublishesOf(tx, run.id, PUBLISH_ISSUE_LEFT_TEAM);
+      await stopRun(tx, run, ISSUE_LEFT_TEAM);
+    }
+    await closeWaits(tx, watch.id);
+    await dropChecks(tx, watch);
     await tx.update(watches).set({ doneAt: now() }).where(eq(watches.id, watch.id));
   }
 }
@@ -74,7 +93,7 @@ export function issueRoutes(db: Api) {
     // Writes an issue only when it is new or its updatedAt is newer than the stored one.
     // An issue that moved to another team gets a new key. The rows of its previous keys go, and their children,
     // sightings and the items of the issue lists point to the new key. The open watch of a previous key ends
-    // (endWatchesOf). The watches, runs and questions keep the previous key.
+    // (endWatchesOf), and its watched sighting goes. The watches, runs and questions keep the previous key.
     .put("/", async (c) => {
       const { fetchStartedAt } = validate(UpsertIssuesQuery, c.req.query());
       const input = await readBody(c, UpsertIssues);
@@ -97,6 +116,16 @@ export function issueRoutes(db: Api) {
           if (gone.length) {
             await tx.delete(issues).where(inArray(issues.key, gone));
             await tx.update(issues).set({ parent: issue.key }).where(inArray(issues.parent, gone));
+            // On a key whose open watch ends (endWatchesOf), the watched sighting goes: of that watch, or of an
+            // earlier watch that is done. The new key then gets an open sighting (sight): the new team sees the issue
+            // as a new issue.
+            const ending = tx
+              .select({ issue: watches.issue })
+              .from(watches)
+              .where(and(inArray(watches.issue, gone), isNull(watches.doneAt)));
+            await tx
+              .delete(sightings)
+              .where(and(inArray(sightings.issue, ending), eq(sightings.status, "watched"), isNotNull(sightings.watchId)));
             // The sighting goes with the issue, so a decided issue does not come back with its new key.
             // The issue keeps one sighting: a decided one before an open one. The open sightings of the
             // previous keys that do not move go, with their hints.
@@ -127,16 +156,17 @@ export function issueRoutes(db: Api) {
           }
           const row = {
             ...issue,
+            previousKeys,
             closedAt: issue.closedAt && iso(issue.closedAt),
             updatedAt: iso(issue.updatedAt),
             syncedAt: at,
           };
           const { key: _key, ...changes } = row;
-          // A new issue is sightable when Linear created it after the first sync started. An issue that moved in
-          // from a team that Watch Tower does not store keeps its old createdAt, so it is sightable when Linear
-          // changed it after the first sync started. A stored or moved issue becomes sightable when a change after
-          // the first sync gives it another status, and never stops being sightable. A moved issue keeps the flag
-          // of its previous rows.
+          // A new issue is sightable when Linear created it after the first sync of its team started. An issue that
+          // moved in from a team that Watch Tower does not store keeps its old createdAt, so it is sightable when
+          // Linear changed it after the first sync of its new team started. A stored or moved issue becomes sightable
+          // when a change after the first sync of its team gives it another status, and never stops being sightable.
+          // A moved issue keeps the flag of its previous rows.
           const sightable = goneRows.length
             ? goneRows.some((r) => r.sightable) ||
               (row.updatedAt > firstSyncAt && goneRows.every((r) => r.status !== row.status))
@@ -167,13 +197,13 @@ export function issueRoutes(db: Api) {
       });
       return c.json(written satisfies Issue[]);
     })
-    // Replaces the stored "blocks" relations whose blocked issue is of the team, so such a relation that is not in
-    // the input goes. A relation of the input to an issue of another team is written too, and no relation of
-    // another team goes: the runner of today sends the relations of all its teams with no team (WT-427). Only the
-    // difference with the stored rows is written: a set with no change writes no row, so GET /events sends no
-    // change of issue_blockers.
+    // Replaces the stored "blocks" relations, so a relation that is not in the input goes. With no team, it replaces
+    // all the stored relations: the runner of today sends the relations of all its teams with no team (WT-427).
+    // With a team, it replaces only the relations whose blocked issue is of the team. A relation of the input to an
+    // issue of another team is written too. Only the difference with the stored rows is written: a set with no
+    // change writes no row, so GET /events sends no change of issue_blockers.
     .put("/blockers", async (c) => {
-      const team = teamOf(c);
+      const team = teamOrAll(c);
       const input = await readBody(c, SetIssueBlockers);
       // A relation that comes twice is stored once, with its first value.
       const wanted = new Map<string, typeof issueBlockers.$inferInsert>();
@@ -189,7 +219,7 @@ export function issueRoutes(db: Api) {
         for (const row of await tx.select().from(issueBlockers)) {
           const key = relation(row.issue, row.blocker);
           const next = wanted.get(key);
-          if (!next && teamOfKey(row.issue) === team) gone.push(row);
+          if (!next && (team === undefined || teamOfKey(row.issue) === team)) gone.push(row);
           else if (next && (next.status !== row.status || (next.closedAt ?? null) !== row.closedAt)) changed.push(next);
           wanted.delete(key);
         }
@@ -240,16 +270,18 @@ export function issueRoutes(db: Api) {
       });
       return c.json(removed.sort() satisfies string[]);
     })
-    // The cursor of the issues of the team only.
+    // The cursor of the issues of the team. With no team, the cursor of all the issues: the runner of today syncs
+    // all its teams with no team (WT-427).
     .get("/cursor", async (c) => {
-      const team = teamOf(c);
-      const at = (await first(db.select({ at: max(issues.updatedAt) }).from(issues).where(eq(issues.team, team))))?.at ?? null;
+      const team = teamOrAll(c);
+      const ofTeam = team === undefined ? undefined : eq(issues.team, team);
+      const at = (await first(db.select({ at: max(issues.updatedAt) }).from(issues).where(ofTeam)))?.at ?? null;
       const keys = at
         ? (
             await db
               .select({ key: issues.key })
               .from(issues)
-              .where(and(eq(issues.team, team), eq(issues.updatedAt, at)))
+              .where(and(ofTeam, eq(issues.updatedAt, at)))
               .orderBy(asc(issues.key))
           ).map((r) => r.key)
         : [];

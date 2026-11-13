@@ -524,11 +524,11 @@ describe("toIssue", () => {
     expect(UpsertIssue.safeParse(moved).success).toBe(true);
   });
 
-  it("drops a previous key and a parent that are not IssueKeys, and keeps a parent of another team", () => {
+  it("keeps a previous key and a parent of another team, also with a digit in the team key", () => {
     const moved = toIssue({ ...node, previousIdentifiers: ["WT-5", "AB2-3", "OPS-9"] }, ["WT"]);
-    expect(moved.previousKeys).toEqual(["WT-5", "OPS-9"]);
+    expect(moved.previousKeys).toEqual(["WT-5", "AB2-3", "OPS-9"]);
     expect(UpsertIssue.safeParse(moved).success).toBe(true);
-    expect(toIssue({ ...node, parent: { identifier: "AB2-3" } }, ["WT"]).parent).toBeNull();
+    expect(toIssue({ ...node, parent: { identifier: "AB2-3" } }, ["WT"]).parent).toBe("AB2-3");
     expect(toIssue({ ...node, parent: { identifier: "OPS-9" } }, ["WT"]).parent).toBe("OPS-9");
     expect(toIssue({ ...node, parent: { identifier: "NS-1" } }, ["WT"]).parent).toBe("NS-1");
   });
@@ -536,7 +536,7 @@ describe("toIssue", () => {
   it.each([
     [["OPS-5"], ["OPS-5"], true],
     [["NS-5"], ["NS-5"], true],
-    [["AB2-3"], [], true],
+    [["AB2-3"], ["AB2-3"], true],
     [["WT-3"], ["WT-3"], false],
     [[], [], false],
   ])("gives previousIdentifiers %j the previous keys %j and movedIn %s in the sync of WT", (previousIdentifiers, previousKeys, movedIn) => {

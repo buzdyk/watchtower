@@ -14,7 +14,7 @@ import { flushSync } from "react-dom";
 import {
   DEV_CUTOFF,
   EXTRACTION_PAGE_MAX,
-  Team,
+  ExtractionTeam,
   type Extraction,
   type ExtractionAction,
   type ExtractionHint,
@@ -30,6 +30,7 @@ import { WatchIconLink } from "../components/IconLinks.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { PageState } from "../components/PageBody.tsx";
 import { Time } from "../components/Time.tsx";
+import { floorPercent } from "../percent.ts";
 import { topicsOf } from "../topics.ts";
 import { useUnfiledExtractions, withChange } from "../unfiledExtractions.tsx";
 import { useLive } from "../useLive.ts";
@@ -384,7 +385,7 @@ type CardProps = {
 // The button that opens the file form, and so the start after the filing.
 type FileAction = "file" | FileThen;
 // The open form of a row: its action and the fields as the user edited them.
-type DraftFields = { action: FileAction; title: string; body: string; team: Team };
+type DraftFields = { action: FileAction; title: string; body: string; team: ExtractionTeam };
 // openedOn: the status of the row when the form opened. sending: the send of the form while the api has not
 // answered. error: the error of the last send. A row that mounts again during the send shows the send, and its
 // result.
@@ -396,10 +397,9 @@ const FILE_ACTIONS: { action: FileAction; label: string }[] = [
   { action: "file", label: "File" },
 ];
 
-// For example "94%", as the sighting hint shows its probability: it rounds down to a whole percent, after a round
-// to six decimals that removes the float error. An action that is not the answer never shows the cutoff.
+// For example "94%", rounded down to a whole percent. An action that is not the answer never shows the cutoff.
 export const percentText = (hint: ExtractionHint, action: ExtractionAction) => {
-  const shown = Math.floor(Math.round(hint.probabilities[action] * 1e6) / 1e4);
+  const shown = floorPercent(hint.probabilities[action]);
   return `${action === hint.answer ? shown : Math.min(shown, Math.round(DEV_CUTOFF * 100) - 1)}%`;
 };
 
@@ -699,7 +699,7 @@ type FormProps = {
   onDraft: ((draft: DraftFields) => void) | undefined;
   sending: boolean;
   onCancel: () => void;
-  onSubmit: (input: { title: string; body: string; team: Team }) => void;
+  onSubmit: (input: { title: string; body: string; team: ExtractionTeam }) => void;
 };
 
 // The label of the submit button for each action.
@@ -741,8 +741,8 @@ function FileForm({ extraction, action, draft, autoFocus, onDraft, sending, onCa
         </div>
         <div className="field">
           <label htmlFor={`${id}-team`}>Team</label>
-          <select id={`${id}-team`} value={team} onChange={(e) => edit({ team: Team.parse(e.target.value) })}>
-            {Team.options.map((t) => (
+          <select id={`${id}-team`} value={team} onChange={(e) => edit({ team: ExtractionTeam.parse(e.target.value) })}>
+            {ExtractionTeam.options.map((t) => (
               <option key={t} value={t}>
                 {t}
               </option>

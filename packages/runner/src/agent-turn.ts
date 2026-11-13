@@ -9,6 +9,7 @@ import {
 import { ApiRequestError, type ChatBefore, type Client, type Run, samePr, STOPPED_BY_USER, type Team } from "@watchtower/contract";
 import { message } from "./errors.ts";
 import { LINEAR_SERVER, pushGate } from "./gate.ts";
+import { handoffSkills } from "./handoff/blocks.ts";
 import type { GitHubPort, OpenPr } from "./github.ts";
 import { HAND_BACK, SAVE_ISSUE_DOCUMENT } from "./issue-tools.ts";
 import { LEASE_LAPSED } from "./lease.ts";
@@ -93,9 +94,11 @@ const SERVER = "watchtower";
 export const NO_TURN = new Set<string>(["scoping-complete", "file-extraction", "send-replies", "run-stopped"]);
 const BASE_TOOLS = ["Read", "Glob", "Grep"];
 const IMPLEMENTATION_TOOLS = [...BASE_TOOLS, "Edit", "Write", "Bash"];
-// A handoff run starts subagents and runs the skills of /handoff-pr (ADR 0009).
+// A handoff run starts subagents and runs the skills that the steps of its shape call (ADR 0009, ADR 0031).
 const HANDOFF_TOOLS = [...IMPLEMENTATION_TOOLS, "Agent", "Skill"];
-const HANDOFF_SKILLS = ["handoff-pr", "grill-pr", "grill-pr-review", "proof-pr"];
+// The skills of a handoff run with no stored shape: it started with /handoff-pr before the runner picked shapes, and
+// keeps them on each resume (ADR 0009, ADR 0031).
+const HANDOFF_PR_SKILLS = ["handoff-pr", "grill-pr", "grill-pr-review", "proof-pr"];
 // An answer run has the tools of a handoff run, and only the skills of /answer-pr (ADR 0025).
 const ANSWER_SKILLS = ["answer-pr", "grill-pr"];
 // A chat reads the checkout and writes nothing to it (ADR 0019). The disallow list is a second check on the tools list.
@@ -195,7 +198,7 @@ export function createAgentTurn({
   }
 
   // The teams of record_extraction: each team with a runner report (GET /runners, ADR 0033), and the team of this
-  // runner. When the list fails, only the team of this runner, so the run still records extractions.
+  // runner. The toolset keeps the ones that are in ExtractionTeam. When the list fails, only the team of this runner, so the run still records extractions.
   async function runnerTeams(runId: string): Promise<Team[]> {
     const listed = await client.runner.list().then(
       (runners) => runners.map((r) => r.team),
@@ -400,10 +403,11 @@ export function createAgentTurn({
                   allowDangerouslySkipPermissions: true,
                 }
               : {}),
-            // The session lists only the skills that /handoff-pr uses. The SDK enforces the limit for the main
-            // agent. It is meant for each subagent too: the first live run checks it (ADR 0009). No agents
-            // option: its skills field preloads the skills into each subagent, and does not limit them.
-            ...(r.kind === "handoff" ? { skills: HANDOFF_SKILLS } : {}),
+            // The session lists only the skills that the steps of the shape use. A resume of a run with no shape, from
+            // before the runner picked shapes, gets the skills of /handoff-pr. The SDK enforces the limit for the main
+            // agent. It is meant for each subagent too: the first live run checks it (ADR 0009). No agents option: its
+            // skills field preloads the skills into each subagent, and does not limit them.
+            ...(r.kind === "handoff" ? { skills: r.handoffShape ? handoffSkills(r.handoffShape) : HANDOFF_PR_SKILLS } : {}),
             ...(r.kind === "answer" ? { skills: ANSWER_SKILLS } : {}),
             // A scoping agent reads the repo and writes only to Watch Tower. A check run too, and the disallow list is a
             // second check, as in a chat.
@@ -417,7 +421,7 @@ export function createAgentTurn({
                 : systemAppend(
                     withLinear,
                     r.issue !== null,
-                    handoff && { pr: handoff.pr, merge: handoff.merge, answer: handoff.answer },
+                    handoff && { pr: handoff.pr, merge: handoff.merge, answer: handoff.answer, shape: r.handoffShape },
                     false,
                     null,
                     checks,

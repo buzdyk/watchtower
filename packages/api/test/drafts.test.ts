@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { RUN_IS_STOPPED, type PublishFailure } from "@watchtower/contract";
+import { ISSUE_LEFT_TEAM, PUBLISH_ISSUE_LEFT_TEAM, RUN_IS_STOPPED, type PublishFailure } from "@watchtower/contract";
 import { and, eq } from "drizzle-orm";
 import { draftDocs } from "../src/db/schema.ts";
 import { agentRun, issueInput, questionInput, setup, syncTodo } from "./helpers.ts";
@@ -743,6 +743,31 @@ describe("draft publish", () => {
     const mark = (body: Record<string, unknown>) => call("POST", "/drafts/WT-1/docs/WT-2/publish", { runId: run.id, ...body });
     expect((await mark({ step: "move", textHash: "a".repeat(64) })).status).toBe(400);
     expect((await mark({ step: "write", textHash: "not a hash" })).status).toBe(400);
+  });
+
+  it("fails a publish that waits for the runner when the issue leaves its team, then stops the run", async () => {
+    const { call, client, run, rooted } = await opened();
+    await rooted();
+    await client.drafts.complete("WT-1");
+    const [wakeup] = await client.wakeups.pending();
+    await client.issues.upsert([
+      issueInput({ key: "NS-12", team: "NS", previousKeys: ["WT-1"], updatedAt: "2026-10-30T00:00:00.000Z" }),
+    ]);
+
+    expect(await client.drafts.get("WT-1")).toMatchObject({
+      publishing: false,
+      completedAt: null,
+      publishFailure: { step: "check", ref: null, error: PUBLISH_ISSUE_LEFT_TEAM, changed: [] },
+    });
+    expect(await client.runs.get(run.id)).toMatchObject({ status: "failed", error: ISSUE_LEFT_TEAM });
+    expect((await client.wakeups.pending()).map((w) => w.reason)).toEqual(["run-stopped"]);
+    // The publish ended: the runner gets 409 for its next step.
+    const end = await call("POST", "/drafts/WT-1/publish/fail", {
+      runId: run.id,
+      wakeupId: wakeup!.id,
+      failure: { step: "relate", ref: "WT-2", error: "late", changed: [] },
+    });
+    expect(end.status).toBe(409);
   });
 
   it("stores a failure and acks the wakeup; a new click clears it, and a reopen of a later run clears it", async () => {

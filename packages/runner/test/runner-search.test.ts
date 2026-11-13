@@ -17,7 +17,7 @@ describe("the search of the runner", () => {
     const q = fakeQuery(async function* () {
       yield result();
     });
-    const jev: JevPort = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn() };
+    const jev: JevPort = { routing: vi.fn(), extraction: vi.fn(), handoff: vi.fn(), injection: vi.fn() };
     const log = vi.fn();
     const env = { PATH: "/bin" };
     createRunner({

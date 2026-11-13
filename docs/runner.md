@@ -21,7 +21,7 @@ The runner sends its team on each route that keeps one state for each team, or t
 - syncs only the Linear issues of its team. A synced issue with a previous key of another team sends that key, and the api ends the open watch of the old key.
 - makes the Jev hints only of the sightings and the extractions of its team.
 - runs the merge queue, the merged-PR check, the merge verdict and the auto-merge only on the open watches of its team. When the PR of a watch merges, the runner of the watch asks the api to file each leftover extraction, also one of another team.
-- gives `record_extraction` the teams of `GET /runners`, which it reads before each turn. When the read fails, the tool takes only the team of the runner.
+- gives `record_extraction` the teams of `GET /runners` that are in `ExtractionTeam` of the contract, as the api takes only these. It reads them before each turn. When the read fails, the tool takes only the team of the runner. When no team of the list is in `ExtractionTeam`, the tool takes each team of `ExtractionTeam`.
 
 Only the runner of `WT` records release checks (`record_check`), gives a check run its test tools, polls the waiting checks and runs the publish check. A runner of another team does none of these, also in the Watch Tower repo.
 
@@ -64,7 +64,7 @@ A `max_runs` that is not a whole number of 1 or more stops the start: `watchtowe
 
 ## The runner lease
 
-One runner of each team works at a time: the runner that holds the runner lease of the team (`PUT /runner/lease?team=<team>`). The holder renews the lease each 10 s at most, also during the work of a tick, so that a slow poll or claim does not let the lease end. The api sets the end of the lease to the time of the renew plus `LEASE_TTL_MS` (60 s). A runner that does not hold the lease waits, and takes it when the holder releases it or when it ends. A runner that sees that another runner took its lease stops, and exits 1.
+One runner of each team works at a time: the runner that holds the runner lease of its team (`PUT /runner/lease?team=<team>`, WT when the query has none). The holder renews the lease each 10 s at most, also during the work of a tick, so that a slow poll or claim does not let the lease end. The api sets the end of the lease to the time of the renew plus `LEASE_TTL_MS` (60 s). A runner that does not hold the lease waits, and takes it when the holder releases it or when it ends. A runner that sees that another runner took its lease stops, and exits 1.
 
 A runner that does not reach the api cannot renew. The turns of its runs go on until the abort deadline: `LEASE_TTL_MS` after the request of the last renew that held the lease. The runner counts the deadline on the monotonic clock, so a change of the system clock does not move it. The api gets each request after the runner sends it, so the deadline comes before the end of the lease on the api. At the deadline, the runner aborts each turn in progress, as a stop does, and claims and resumes nothing until a renew holds the lease again. A claim in progress at the deadline starts no next claim, and a poll in progress resumes no run: the wakeup stays pending. A turn that begins in that time is aborted at once. `.data/runner.log` says when the runner aborts its turns and when a renew holds the lease again. Thus no second runner takes the lease, finds the runs stale, and resumes them while their agents still run (WT-589).
 
