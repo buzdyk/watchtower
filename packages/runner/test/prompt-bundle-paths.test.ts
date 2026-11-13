@@ -29,8 +29,8 @@ const SHAPES: Shape[] = (["shots", "output"] as const).flatMap((proof) =>
 );
 // A skill of the steps of a handoff run, /<name> in backticks: the bundle line makes it /${PLUGIN}:<name>.
 const STEP_SKILL = /`\/([a-z][\w-]*)[`\s]/g;
-// A skill of the steps with no backticks, as /proof-pr. Only the text of the blocks takes it: prompts.ts names
-// /handoff-pr of the repo, and a path or a regex of a source has a slash before a word too.
+// A skill with no backticks, as /proof-pr in a block or in the description of a tool. isRepoSkill drops a path or a
+// regex of a source, such as /tmp or /g.
 const BARE_SKILL = /(?<![\w/.:$<>{])\/([a-z][\w-]*)\b/g;
 // A name of a skill of the repo. A bare match such as /tmp is a path, not a skill.
 const isRepoSkill = (name: string) => existsSync(new URL(`../../../docs/skills/${name}/SKILL.md`, import.meta.url));
@@ -84,8 +84,10 @@ describe("PROMPT_BUNDLE_PATHS", () => {
       .map((file) => readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8"))
       .join("\n");
     const blocks = Object.values(BLOCKS).join("\n");
+    const code = source.replace(/^\s*\/\/.*$/gm, "");
     const named = [
-      ...namedPaths(source.replace(/^\s*\/\/.*$/gm, ""), /\/\$\{PLUGIN\}:([\w-]+)/g),
+      ...namedPaths(code, /\/\$\{PLUGIN\}:([\w-]+)/g),
+      ...namedPaths(code, BARE_SKILL, isRepoSkill),
       ...namedPaths(blocks, BARE_SKILL, isRepoSkill),
     ];
     expect(named.filter((path) => !PROMPT_BUNDLE_PATHS.includes(path))).toEqual([]);
