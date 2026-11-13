@@ -610,7 +610,7 @@ describe("bundle:seed", () => {
   });
 
   // When it fails, a commit after SEED_COMMIT adds or changes an instruction file in git: move SEED_COMMIT to the last
-  // such commit of main. A deletion does not count: this branch deletes the files. git keeps scripts/prose-lint for CI
+  // such commit of main. A deletion does not count: git does not keep the files. git keeps scripts/prose-lint for CI
   // and the hook, and has each path of SEED_EXCLUDED at another path.
   it("pins SEED_COMMIT at the last commit that adds or changes an instruction file in git", () => {
     const paths = [
