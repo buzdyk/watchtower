@@ -33,7 +33,7 @@ After that run ends, `done` or `failed`, and after the report of a release, the 
 
 A supervisor that a Makefile without the loop started does not exit with 75. The release that brings the loop runs on such a supervisor. Its pull comes first, so its follow-up runs the new Makefile. The follow-up is `runner` or `up`, because the change touches `packages/runner/src`.
 
-`make runner` and `make up` (not with `WATCHTOWER_RUN`) look for a supervisor of the checkout that is not in the loop. Each supervisor of the loop has `SUPERVISOR_LOOP=1` in its env, and the Makefile reads `/proc/<pid>/environ`. When a supervisor has no marker and no handover runs, the target starts a handover, detached in a session of its own, and goes on at once. The handover:
+`make runner` and `make up` (not with `WATCHTOWER_RUN`) look for a supervisor of the checkout that is not in the loop. Each supervisor of the loop has `SUPERVISOR_LOOP=1` in its env, and the Makefile reads `/proc/<pid>/environ`. A supervisor whose environ cannot be read or is empty exited, for example with 75 in the loop, so it does not count. When a supervisor has no marker and no handover runs, the target starts a handover, detached in a session of its own, and goes on at once. The handover:
 
 1. Runs `cli.ts wait-ops-idle`. It reads `GET /runs?status=running` each 5 s, and exits 0 when no ops run is running. An api that does not answer gets a new read. It has no time limit.
 2. Runs `make supervisor`: it stops the old supervisor and starts the loop.
