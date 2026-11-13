@@ -10,7 +10,7 @@ import { type BundleFs, createBundles } from "./bundle.ts";
 import { createLease, LEASE_LAPSED, LEASE_RENEW_MS, LEASE_TIMEOUT_MS } from "./lease.ts";
 import type { CheckoutPort } from "./checkout.ts";
 import { createCheckoutJob } from "./checkout-job.ts";
-import { type AutoMerge, DEFAULT_CONFIG, type DevAfterScoping, type HandoffAfterDev, type MergeMain, teamFromEnv } from "./config.ts";
+import { type AutoMerge, DEFAULT_CONFIG, type DevAfterScoping, type HandoffAfterDev, type MergeMain } from "./config.ts";
 import { createClaim } from "./claim.ts";
 import type { DiskPort } from "./disk.ts";
 import { createDiskJob } from "./disk-job.ts";
@@ -55,7 +55,8 @@ export type RunnerDeps = {
   client: Client;
   // The Linear team of the runner (ADR 0033), from teamFromEnv. The runner claims, syncs, hints and runs the PR flow
   // only for this team, and sends it on each route that keeps one state for each team (teamClient). Only the WT
-  // runner records release checks, starts check runs and runs the publish check.
+  // runner records release checks, starts check runs and runs the publish check. Each turn loads the bundle of this
+  // team (ADR 0034).
   team: Team;
   query: QueryFn;
   linear: LinearPort;
@@ -152,8 +153,6 @@ export type RunnerDeps = {
   lease?: { runner: string; pid: number };
   // Kills the processes of a run that the user stopped, by the env marker of the run. Without it, the port on /proc.
   processes?: ProcessPort;
-  // The team of the runner: each turn loads the bundle of this team (ADR 0034). Without it, teamFromEnv of env.
-  team?: Team;
   // The bundle root: the plugin directory of each turn goes in it, and the runner removes each directory that is left in
   // it when it first holds the lease. Without it, a new directory under the OS temp directory for this runner.
   bundleRoot?: string;
@@ -215,7 +214,6 @@ export function createRunner({
   log = console.error,
   lease = { runner: randomUUID(), pid: process.pid },
   processes = createProcessPort(),
-  team = teamFromEnv(env),
   bundleRoot = join(tmpdir(), "watchtower-bundles", `runner-${lease.runner}`),
   bundleFs,
 }: RunnerDeps) {

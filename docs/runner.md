@@ -92,7 +92,7 @@ The runner gets its env from the shell, and `serve` needs `LINEAR_TOKEN` and `WA
 
 ## The instruction bundle
 
-Each turn loads the skills, the bindings and the scripts of its run from the store, not from the checkout ([ADR 0034](adrs/0034-the-store-holds-the-instructions-of-the-runs.md)). `WATCHTOWER_TEAM` gives the team of the runner: `WT` (the default) or `NS`. Another value stops the start of `serve`. The start log names the team.
+Each turn loads the skills, the bindings and the scripts of its run from the store, not from the checkout ([ADR 0034](adrs/0034-the-store-holds-the-instructions-of-the-runs.md)). Each turn loads the bundle of the team of the runner (see [The team of the runner](#the-team-of-the-runner)). The start log names the team.
 
 Before the agent starts, the turn reads the current version of the bundle of the team (`GET /teams/:team/bundle`), writes it to a new directory, and records the version on the run. The directory is the plugin `wt` of the session, so `/<name>` of a skill of the bundle is `/wt:<name>`. The turn writes only the files of `docs/skills/`, `docs/agents/` and `scripts/`. It skips each other file, for example `hooks/hooks.json` or `.mcp.json`, and logs it: Claude Code loads such a file as a part of the plugin. The runner writes its own `.claude-plugin/plugin.json`.
 
