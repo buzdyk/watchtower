@@ -115,7 +115,7 @@ for (const action of ACTIONS) {
       await finish(call, action, "done", "Done.");
       const finished = tools.finished()!;
       expect(finished.status).toBe("done");
-      expect(finished.summary).toContain("main had 1 commits that origin/main did not have. The commit is on origin/main now: the run merged origin/main into main and pushed main.");
+      expect(finished.summary).toContain("main had 1 commit that origin/main did not have. The commit is on origin/main now: the run pushed main.");
       if (action === "pull") expect(finished.summary).toContain("origin/main had no commits that main did not have, so the merge was a no-op.");
     });
 
@@ -130,7 +130,7 @@ for (const action of ACTIONS) {
       await finish(call, action, "done", "Done.");
       const finished = tools.finished()!;
       expect(finished.status).toBe("done");
-      expect(finished.summary).toContain("main had 2 commits that origin/main did not have. The commits are on origin/main now");
+      expect(finished.summary).toContain("main had 2 commits that origin/main did not have. The commits are on origin/main now: the run merged origin/main into main and pushed main.");
       if (action === "pull") {
         expect(finished.followUp).toBe("runner");
         expect(finished.summary).toContain("The merge changed 1 files.");

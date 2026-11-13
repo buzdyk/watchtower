@@ -432,7 +432,7 @@ export function createOpsTools({
     const out: string[] = [];
     if (status === "done") {
       // When git cannot read the files of the pull, the line of the follow-up says so.
-      if (pulls && executed?.localCommits) out.push(localLine(executed.localCommits));
+      if (pulls && executed?.localCommits) out.push(localLine(executed.localCommits, executed.headMoved !== false));
       if (action === "pull" && executed?.changedFiles) {
         const n = executed.changedFiles.length;
         const local = !!executed.localCommits;
@@ -612,9 +612,12 @@ function merged(e: ExecuteResult): boolean {
   return e.failedStep !== FETCH_STEP && !isMerge(e.failedStep);
 }
 
-// The line of a pull or a release with commits of main that origin/main did not have.
-function localLine(n: number): string {
-  return `main had ${n} commits that origin/main did not have. The ${n === 1 ? "commit is" : "commits are"} on origin/main now: the run merged origin/main into main and pushed main.`;
+// The line of a pull or a release with commits of main that origin/main did not have. After a no-op merge, HEAD did
+// not move, so the line names only the push.
+function localLine(n: number, moved: boolean): string {
+  const one = n === 1;
+  const steps = moved ? "the run merged origin/main into main and pushed main." : "the run pushed main.";
+  return `main had ${n} ${one ? "commit" : "commits"} that origin/main did not have. The ${one ? "commit is" : "commits are"} on origin/main now: ${steps}`;
 }
 
 // The line of a merge of origin/main into local commits that stopped with a merge in progress (ADR 0035). The ops
