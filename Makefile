@@ -58,8 +58,8 @@ LIST_TIMEOUT ?= 5
 RUNNER_CWD ?= $(CURDIR)/packages/runner
 # The proc filesystem that runner_pids scans. The test points it at a fake dir.
 PROC ?= /proc
-# The seed of the WT bundle (ADR 0034). make up runs it after compose up. It waits for the api, and does nothing
-# when the store has the bundle. The test points SEED at a stub.
+# The seed of the WT bundle (ADR 0034). make up runs it after compose up. It waits for the api, and writes no
+# version when the store has the bundle. The test points SEED at a stub.
 SEED ?= pnpm --filter @watchtower/api bundle:seed
 # The devcontainer CLI. Set DEVCONTAINER=devcontainer to use an installed binary in place of npx.
 DEVCONTAINER ?= npx --yes @devcontainers/cli@0.89.0

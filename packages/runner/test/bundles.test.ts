@@ -1,7 +1,14 @@
-import { createClient, RunKind } from "@watchtower/contract";
+import { createClient, OpsAction, RunKind } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
+import { OPS_TOOLS } from "../src/ops-tools.ts";
+import { searchTools, type SessionState } from "../src/search.ts";
+import { OPS_TOOL_NAMES } from "../src/supervisor.ts";
 import { createToolset } from "../src/tools.ts";
 import { fakeClient, fakeGitHub, fakeLinear } from "./fakes.ts";
+import { opsSetup } from "./ops-fakes.ts";
+
+// A tool name that writes a bundle or sets the bundle of a team.
+const bundleTool = (name: string) => /bundle|instruction|skill/i.test(name);
 
 // A run cannot write a bundle or set the bundle of a team (ADR 0034): the runner port has only the reads of the
 // bundles, and no MCP tool of a run writes one.
@@ -56,10 +63,45 @@ describe("bundles in the runner", () => {
         }
       }
     }
-    // The toolsets above give each tool of the runner.
+    // The toolsets above cover the tools of each kind: a tool of an implementation, a scoping and an answer run.
     expect(names).toContain("open_pr");
     expect(names).toContain("save_draft");
     expect(names).toContain("save_replies");
-    expect([...names].filter((name) => /bundle|instruction|skill/i.test(name))).toEqual([]);
+    expect([...names].filter(bundleTool)).toEqual([]);
+  });
+
+  it("no tool of an ops session writes a bundle or sets the bundle of a team", async () => {
+    expect(OPS_TOOLS.filter(bundleTool)).toEqual([]);
+    expect(OPS_TOOL_NAMES.filter(bundleTool)).toEqual([]);
+    for (const action of OpsAction.options) {
+      const { tools } = await opsSetup(action);
+      // The supervisor allows only OPS_TOOLS, and the toolset gives exactly them.
+      expect(tools.tools.map((t) => t.name).sort(), action).toEqual([...OPS_TOOLS].sort());
+    }
+  });
+
+  it("no tool of a search session writes a bundle or sets the bundle of a team", () => {
+    const state: SessionState = {
+      allowed: new Set(),
+      queries: [],
+      fetched: [],
+      pages: [],
+      results: [],
+      titles: new Map(),
+      webSearches: 0,
+      fetches: 0,
+      findings: null,
+    };
+    const tools = searchTools(state, {
+      httpGet: async () => {
+        throw new Error("no fetch");
+      },
+      lookup: async () => [],
+      fetchTimeoutMs: 1,
+      signal: new AbortController().signal,
+    });
+    const names = tools.map((t) => t.name);
+    expect(names.sort()).toEqual(["fetch", "record_findings"]);
+    expect(names.filter(bundleTool)).toEqual([]);
   });
 });

@@ -6,6 +6,7 @@ import { ApiRequestError, type Run } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createBundles, skillsOf } from "../src/bundle.ts";
 import { teamFromEnv } from "../src/config.ts";
+import { handoffPrompt } from "../src/prompts.ts";
 import { createRunner } from "../src/runner.ts";
 import {
   BUNDLE_FILES,
@@ -108,7 +109,7 @@ const withChecks = (fake: ReturnType<typeof setup>["fake"]) => {
 const KINDS: { name: string; run: () => Run; found?: ReturnType<typeof issue>; skills: string[]; prepare?: (fake: ReturnType<typeof setup>["fake"]) => void }[] = [
   { name: "scoping", run: () => run({ kind: "scoping" }), skills: WT_SKILLS },
   { name: "implementation", run: () => run({ kind: "implementation" }), skills: WT_SKILLS },
-  { name: "handoff", run: () => run({ kind: "handoff" }), found: inReview, skills: ["wt:handoff-pr", "wt:grill-pr", "wt:grill-pr-review", "wt:proof-pr"] },
+  { name: "handoff", run: () => run({ kind: "handoff" }), found: inReview, skills: ["wt:grill-pr", "wt:grill-pr-review", "wt:proof-pr"] },
   { name: "merge", run: () => run({ kind: "merge" }), found: inReview, skills: WT_SKILLS },
   { name: "answer", run: () => run({ kind: "answer" }), found: inReview, skills: ["wt:answer-pr", "wt:grill-pr"] },
   { name: "chat", run: () => run({ issue: null, kind: "chat", prompt: "What changed?" }), skills: WT_SKILLS },
@@ -170,11 +171,14 @@ describe("the bundle of each turn", () => {
 });
 
 describe("the first messages and the chat prompt", () => {
-  it("a handoff run starts /wt:handoff-pr, and an answer run starts /wt:answer-pr", async () => {
+  // A handoff run starts with the steps of its shape (ADR 0031). The bundle line of its system prompt reads the skill
+  // names and the paths of those steps in the plugin directory.
+  it("a handoff run starts with the steps of its shape and reads them in the plugin directory, and an answer run starts /wt:answer-pr", async () => {
     const handoff = setup({ queue: [run({ kind: "handoff" })], found: inReview });
     await handoff.runner.claim();
     await handoff.runner.idle();
-    expect(handoff.calls[0]!.prompt).toBe("/wt:handoff-pr 9");
+    expect(handoff.calls[0]!.prompt).toBe(handoffPrompt(9, { proof: "shots", review: "full" }));
+    expect(append(handoff.calls[0]!.options)).toContain("In a skill and in the steps of your first message, the paths docs/skills/, docs/agents/ and scripts/ are relative to that directory");
     const answer = setup({ queue: [run({ kind: "answer" })], found: inReview });
     await answer.runner.claim();
     await answer.runner.idle();
