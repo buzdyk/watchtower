@@ -343,19 +343,13 @@ export function createOpsTools({
       () => "answers" as const,
       () => "does not answer" as const,
     );
-    const lease = await probe.runner.get({ team, timeoutMs: PROBE_TIMEOUT_MS }).then(
-      (s) => s.lease,
-      () => null,
-    );
+    const { lease, leaseError } = await readLease();
     const runnerPid = await ops.runnerPid();
     const stackProblem = () =>
       Array.isArray(services)
         ? services.map(serviceProblem).find((p) => p !== null) ?? (api === "answers" ? null : "The api does not answer GET /health.")
         : `docker compose ps failed: ${services.error}`;
-    const leaseProblem = () => {
-      const live = lease && Date.parse(lease.expiresAt) > now() && lease.runner !== leaseBefore?.runner;
-      return live ? null : api === "answers" ? "No new runner holds the runner lease." : "The api does not answer, so the runner lease is not known.";
-    };
+    const leaseProblem = () => (isNew(lease) ? null : api === "answers" ? noNewLease(leaseError) : "The api does not answer, so the runner lease is not known.");
     let problem: string | null = null;
     if (action === "up") problem = stackProblem();
     else if (action === "runner") problem = leaseProblem();
@@ -369,14 +363,25 @@ export function createOpsTools({
       () => "answers" as const,
       () => "does not answer" as const,
     );
-    const lease = await probe.runner.get({ team, timeoutMs: PROBE_TIMEOUT_MS }).then(
-      (s) => s.lease,
-      () => null,
-    );
-    const live = lease && Date.parse(lease.expiresAt) > now() && lease.runner !== leaseBefore?.runner;
-    const problem = api !== "answers" ? "The api does not answer GET /health." : live ? null : "No new runner holds the runner lease.";
+    const { lease, leaseError } = await readLease();
+    const problem = api !== "answers" ? "The api does not answer GET /health." : isNew(lease) ? null : noNewLease(leaseError);
     return { healthy: problem === null, problem, api, lease, runnerPid: await ops.runnerPid() };
   }
+
+  // The runner lease of the team. leaseError: the error of a read that failed, then lease is null.
+  async function readLease(): Promise<{ lease: RunnerLease | null; leaseError: string | null }> {
+    return probe.runner.get({ team, timeoutMs: PROBE_TIMEOUT_MS }).then(
+      (s) => ({ lease: s.lease, leaseError: null }),
+      (err: Error) => ({ lease: null, leaseError: err.message }),
+    );
+  }
+
+  // True when a runner other than the runner before op_execute holds the lease, and the lease is live.
+  const isNew = (lease: RunnerLease | null) => !!lease && Date.parse(lease.expiresAt) > now() && lease.runner !== leaseBefore?.runner;
+
+  // The problem when no new lease is live: a read that failed is not a lease that no runner holds.
+  const noNewLease = (leaseError: string | null) =>
+    leaseError === null ? "No new runner holds the runner lease." : sentence(`The supervisor cannot read the runner lease: ${leaseError}`);
 
   const health = tool(
     OP_HEALTH,

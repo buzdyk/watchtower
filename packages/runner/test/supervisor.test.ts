@@ -2111,6 +2111,14 @@ describe("the runner action of a project", () => {
       },
       "The api does not answer GET /health.",
     ],
+    [
+      "the supervisor cannot read the runner lease",
+      (s: Awaited<ReturnType<typeof setup>>) => {
+        // The read of op_execute gives the lease before. The reads of op_health fail, and the api answers GET /health.
+        s.fake.runner.get.mockResolvedValueOnce({ report: null, lease: OLD_LEASE }).mockRejectedValue(new ApiRequestError(500, null));
+      },
+      "The supervisor cannot read the runner lease: HTTP 500.",
+    ],
   ] as const) {
     it(`op_health is not healthy when ${name}, and done is refused`, async () => {
       let health: any;

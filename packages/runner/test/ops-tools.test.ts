@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { OpsAction } from "@watchtower/contract";
+import { ApiRequestError, OpsAction } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { executeNote, GO_ON, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP } from "../src/ops-tools.ts";
 import { commandEnv, composeJson, type Exec, FETCH_TIMEOUT_MS, githubRepo, INSTALL_TIMEOUT_MS, KILL_GRACE_MS, MERGE_TIMEOUT_MS, OPS_COMMANDS, OUTPUT_TAIL, parseComposePs, parseMergedPrs, pullFollowUp, spawnExec, STEP_TIMEOUTS } from "../src/ops.ts";
@@ -1273,6 +1273,16 @@ describe("op_health", () => {
     expect(clock.at - start).toBeLessThan(70_000);
     await call(OP_FINISH, { status: "failed", summary: "The runner did not start." });
     expect(tools.finished()!.summary).toContain("The end of .data/runner.log:\n```\nline 1\nserve needs LINEAR_TOKEN");
+  });
+
+  it("runner: does not say that no new runner holds the lease when the read of the lease fails", async () => {
+    const { call, fake, tools } = await opsSetup("runner");
+    await call(OP_EXECUTE);
+    fake.runner.get.mockRejectedValue(new ApiRequestError(500, null));
+    expect((await call(OP_HEALTH)).json).toMatchObject({ healthy: false, api: "answers", lease: null, problem: "The supervisor cannot read the runner lease: HTTP 500." });
+    expect((await call(OP_FINISH, { status: "done", summary: "Done." })).error).toBe(true);
+    await call(OP_FINISH, { status: "failed", summary: "No lease." });
+    expect(tools.finished()!.summary).not.toContain("No new runner holds the runner lease.");
   });
 
   it("runner: gives healthy when a new runner takes the lease", async () => {
