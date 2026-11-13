@@ -39,5 +39,5 @@ that path, `install-whisper.sh` and `WHISPER.md` on the host tell how to add `--
 - Read the URL from the env. Do not write a host IP in code.
 - An unset URL, a connection error, a timeout and a non-2xx answer each make the service
   "unavailable". Do not return an empty transcript or an empty completion for them: an empty
-  text then reads as "the clip has no speech" ([review lens](review-lens.md) §3.2).
+  text then reads as "the clip has no speech" (the review lens, `docs/agents/review-lens.md` §3.2 of the `WT` bundle).
 - Show "unavailable" to the user, and keep it apart from a real empty result.

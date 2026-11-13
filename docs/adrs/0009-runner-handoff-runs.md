@@ -61,8 +61,9 @@ applies in a subagent.
 - Nothing merges, closes or creates a PR from a handoff run. A person merges the PR after
   review.
 - When a skill says `git push`, `gh api` for the PR body, `gh pr ready` or a Linear write, a
-  run of the runner uses the runner tool for it. A binding in `docs/agents/` will map each one,
-  as `docs/agents/issue-tracker.md` does for filing.
+  run of the runner uses the runner tool for it. A binding of the bundle of the team
+  ([ADR 0034](0034-the-store-holds-the-instructions-of-the-runs.md)) maps each one, as
+  `issue-tracker.md` does for filing.
 
 Rejected: give the agent of the run a GitHub token and open the gate for its PR branch. The
 token would reach every `Bash` command of the agent and of each subagent, and the gate is not a
@@ -81,5 +82,6 @@ sandbox (ADR 0007).
 
 ## Related
 
-- ADRs: [0007](0007-runner-implementation-runs-commit-and-push.md).
-- Skills: [`handoff-pr`](../skills/handoff-pr/SKILL.md), [`proof-pr`](../skills/proof-pr/SKILL.md).
+- ADRs: [0007](0007-runner-implementation-runs-commit-and-push.md),
+  [0034](0034-the-store-holds-the-instructions-of-the-runs.md).
+- Skills: `handoff-pr` and `proof-pr` of the `wt` bundle (`/bundles/wt` in the web app).

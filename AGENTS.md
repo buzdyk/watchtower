@@ -20,13 +20,18 @@ Ground rules are ADRs in `docs/adrs/`. Create and update them through the skill
 
 ## Agent skills
 
-Repo skills are agent-agnostic and live at `docs/skills/<name>/SKILL.md`, one
-directory per skill and nothing else in there. `.claude/skills/` holds only
-symlinks into `docs/skills/`: Claude discovers and slash-invokes through them;
-other agents read the same files via this section. Frontmatter keys beyond
-`name`/`description` (e.g. `allowed-tools`) are Claude-harness config, ignored
-elsewhere. The flat docs in `docs/agents/` are the bindings skills resolve
-against: repo facts, tool mappings and shared method (e.g. `docs/agents/review-lens.md`).
+The skills, the bindings and the scripts that they run are the `WT` bundle in the store, not
+files in git ([ADR 0034](docs/adrs/0034-the-store-holds-the-instructions-of-the-runs.md)).
+`make skills` writes the current version into the checkout as ignored files: each skill at
+`docs/skills/<name>/SKILL.md`, each binding in `docs/agents/`, and a link
+`.claude/skills/<name>` to `docs/skills/<name>`, through which Claude discovers and
+slash-invokes the skill. Other agents read the same files via this section. Run `make skills`
+again after a change to the bundle. It skips a path that git tracks: `scripts/prose-lint` stays
+in git for CI and the hook. A change to a skill or a binding goes through the web app
+(`/bundles/wt`), not through the files of the checkout: `make skills` writes over them.
+Frontmatter keys beyond `name`/`description` (e.g. `allowed-tools`) are Claude-harness config,
+ignored elsewhere. The bindings are the repo facts, tool mappings and shared method that the
+skills resolve against (e.g. `docs/agents/review-lens.md`).
 
 ### Grill the PR before review
 
