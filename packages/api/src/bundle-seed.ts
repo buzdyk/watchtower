@@ -20,7 +20,7 @@ import {
 export const SEED_BUNDLE = "wt";
 export const SEED_TEAM: Team = "WT";
 // The last commit of main with the instruction files in git (WT-793). After it, the files are only in the store.
-export const SEED_COMMIT = "727fe6848f6aa24c20002262b56090a4456c5499";
+export const SEED_COMMIT = "90d09f1b0457d238217c08d3438bd2af141fdeb7";
 // The export file of make bundle-export, from the top of the checkout. BUNDLE_SEED_FILE sets another path.
 export const SEED_FILE = ".bundles/wt.json";
 // The skills, the bindings, the scripts that the skills run, and the files that the scripts read.
