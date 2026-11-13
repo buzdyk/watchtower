@@ -6,7 +6,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { executeNote, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH } from "../src/ops-tools.ts";
 import { actionSteps, commandsText, commandText, createOps, type Exec, FETCH_STEP, FF_MERGE_STEP, MERGE_STEP, MERGE_TIMEOUT_MS, PUSH_STEP, PUSH_TIMEOUT_MS, spawnExec, STEP_TIMEOUTS } from "../src/ops.ts";
 import { message, release } from "./fakes.ts";
-import { callTool, type ExecState, fakeExec, isRead, opsSetup } from "./ops-fakes.ts";
+import { callTool, CONFLICTS, type ExecState, fakeExec, isRead, opsSetup } from "./ops-fakes.ts";
 
 // A pull and a release on main with commits that origin/main does not have (ADR 0035): the merge of origin/main into
 // these commits, then the push of main. Each row of the contract, for pull and for release.
@@ -14,7 +14,6 @@ import { callTool, type ExecState, fakeExec, isRead, opsSetup } from "./ops-fake
 const FETCH = FETCH_STEP;
 const ABORT = "git merge --abort";
 const MERGE_HEAD = "git rev-parse -q --verify MERGE_HEAD";
-const CONFLICTS = "git -c core.quotePath=false diff --name-only -z --diff-filter=U";
 const HEAD = "a".repeat(40);
 const MERGED = "d".repeat(40);
 const PREV = "c".repeat(40);

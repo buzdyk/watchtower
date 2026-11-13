@@ -4,8 +4,14 @@ import { join } from "node:path";
 import type { OpsAction, RunStackService } from "@watchtower/contract";
 import { vi } from "vitest";
 import { createOpsTools, type OpsToolContext, type OpsToolset } from "../src/ops-tools.ts";
-import { createOps, type Exec, type ExecResult, SERVICES } from "../src/ops.ts";
+import { CONFLICTS_READ, createOps, type Exec, type ExecResult, FILES_READ, SERVICES, STATUS_READ } from "../src/ops.ts";
 import { fakeClient, run } from "./fakes.ts";
+
+// The command lines of the file lists of git: the changed tracked files, the files with a conflict, and the start of
+// the diff of two revisions, which the two revisions follow.
+export const STATUS = `git ${STATUS_READ.join(" ")}`;
+export const CONFLICTS = `git ${CONFLICTS_READ.join(" ")}`;
+export const DIFF = `git ${FILES_READ.join(" ")}`;
 
 export const HEALTHY: RunStackService[] = SERVICES.map((name) => ({
   name,
@@ -21,7 +27,7 @@ export type ExecState = {
   ahead: number;
   behind: number;
   head: string;
-  // The files of the diff of the fast-forward: git diff --name-only <head before the merge> <head after it>.
+  // The files of the diff of the fast-forward: DIFF <head before the merge> <head after it>.
   files: string[];
   // The files of each other diff, by its range "<from>..<to>", with HEAD as the sha of head. A range that is in
   // neither fails as an unknown revision.
@@ -76,7 +82,7 @@ export function fakeExec(over: Partial<ExecState> = {}) {
     const failed = state.fail[line];
     if (failed) return failed;
     if (line === "git rev-parse --abbrev-ref HEAD") return out(`${state.branch}\n`);
-    if (line === "git status --porcelain --untracked-files=no") return out(state.changed.map((f) => ` M ${f}\n`).join(""));
+    if (line === STATUS) return out(state.changed.map((f) => ` M ${f}\0`).join(""));
     if (line === "git rev-list --left-right --count HEAD...origin/main") return out(`${state.ahead}\t${state.behind}\n`);
     if (line === "git rev-parse HEAD") return out(`${state.head}\n`);
     if (line === "git fetch origin main") {
@@ -105,7 +111,7 @@ export function fakeExec(over: Partial<ExecState> = {}) {
       return out("Merge made by the 'ort' strategy.\n");
     }
     if (line === "git rev-parse -q --verify MERGE_HEAD") return state.mergeInProgress ? out(`${"e".repeat(40)}\n`) : { exitCode: 1, output: "" };
-    if (line === "git -c core.quotePath=false diff --name-only -z --diff-filter=U") return out(state.conflicts.map((f) => `${f}\0`).join(""));
+    if (line === CONFLICTS) return out(state.conflicts.map((f) => `${f}\0`).join(""));
     if (line === "git merge --abort") {
       if (!state.mergeInProgress) return { exitCode: 128, output: "fatal: There is no merge to abort (MERGE_HEAD missing).\n" };
       state.mergeInProgress = false;
@@ -117,11 +123,11 @@ export function fakeExec(over: Partial<ExecState> = {}) {
     }
     if (line === "git remote get-url origin") return out(`${state.origin}\n`);
     if (line.startsWith("git log --date-order ")) return out(state.log);
-    if (line.startsWith("git diff --name-only ")) {
-      const [from, to] = args.slice(2);
+    if (line.startsWith(`${DIFF} `)) {
+      const [from, to] = args.slice(FILES_READ.length);
       const range = `${from}..${to === "HEAD" ? state.head : to}`;
       const files = state.diffs[range] ?? (range === fastForward ? state.files : null);
-      return files ? out(files.map((f) => `${f}\n`).join("")) : { exitCode: 128, output: `fatal: bad revision '${range}'\n` };
+      return files ? out(files.map((f) => `${f}\0`).join("")) : { exitCode: 128, output: `fatal: bad revision '${range}'\n` };
     }
     if (line.startsWith("docker compose ")) {
       return out(state.services.map((s) => JSON.stringify({ Service: s.name, State: s.state, Health: s.health ?? "" })).join("\n"));
@@ -135,15 +141,15 @@ export function fakeExec(over: Partial<ExecState> = {}) {
 // The read commands of op_check and op_health. Each other command line is a command of an action.
 export const READS = [
   "git rev-parse --abbrev-ref HEAD",
-  "git status --porcelain --untracked-files=no",
+  STATUS,
   "git rev-list --left-right --count HEAD...origin/main",
   "git rev-parse HEAD",
   "git remote get-url origin",
   "git rev-parse -q --verify MERGE_HEAD",
-  "git -c core.quotePath=false diff --name-only -z --diff-filter=U",
+  CONFLICTS,
 ];
 export const isRead = (line: string) =>
-  READS.includes(line) || line.startsWith("git diff --name-only ") || line.startsWith("git log --date-order ") || line.startsWith("docker compose ps ");
+  READS.includes(line) || line.startsWith(`${DIFF} `) || line.startsWith("git log --date-order ") || line.startsWith("docker compose ps ");
 
 export async function tempCheckout(): Promise<string> {
   return mkdtemp(join(tmpdir(), "ops-"));

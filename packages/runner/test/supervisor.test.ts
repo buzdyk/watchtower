@@ -35,7 +35,7 @@ import {
 } from "../src/supervisor.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
 import { assistant, deferred, fakeClient, init, question, release, result, run, serveRuns, settled, wakeup } from "./fakes.ts";
-import { callTool, fakeExec, isRead, tempCheckout } from "./ops-fakes.ts";
+import { callTool, DIFF, fakeExec, isRead, tempCheckout } from "./ops-fakes.ts";
 
 type Turn = (ctx: {
   options: Options;
@@ -271,7 +271,7 @@ describe("the supervisor", () => {
         "make install",
         "make up",
       ]);
-      expect(s.exec.lines()).toContain(`git diff --name-only ${PREV} HEAD`);
+      expect(s.exec.lines()).toContain(`${DIFF} ${PREV} HEAD`);
       expect(s.fake.releases.finish.mock.calls).toEqual([
         ["ops1", { status: "done", sha: HEAD, failedStep: null, prs: [{ number: 281, title: "Runner: send the replies", url: "https://github.com/buzdyk/watchtower/pull/281" }], commits: [{ sha: C2, subject: "docs: a typo", url: `https://github.com/buzdyk/watchtower/commit/${C2}` }], prsError: null }, { timeoutMs: POST_TIMEOUT_MS }],
       ]);

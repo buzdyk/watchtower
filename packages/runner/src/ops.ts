@@ -94,9 +94,15 @@ export const STEP_TIMEOUTS: Readonly<Record<string, number>> = {
   [PUSH_STEP]: PUSH_TIMEOUT_MS,
   "make install": INSTALL_TIMEOUT_MS,
 };
-// The read of the files with a conflict of a merge in progress. With -z, git gives each path as it is, with no quotes,
-// also a path with a character that is not ASCII. core.quotePath=false also stops these quotes.
-export const CONFLICTS_READ = ["-c", "core.quotePath=false", "diff", "--name-only", "-z", "--diff-filter=U"];
+// The reads of the file lists of git. With -z, git gives each path as it is, with no quotes, also a path with a
+// character that is not ASCII, and ends each path with NUL. core.quotePath=false also stops these quotes.
+const NO_QUOTES = ["-c", "core.quotePath=false"];
+// The read of the files that changed between two revisions: git diff --name-only -z <from> <to>.
+export const FILES_READ = [...NO_QUOTES, "diff", "--name-only", "-z"];
+// The read of the files with a conflict of a merge in progress.
+export const CONFLICTS_READ = [...FILES_READ, "--diff-filter=U"];
+// The read of the changed tracked files of the checkout.
+export const STATUS_READ = [...NO_QUOTES, "status", "--porcelain", "-z", "--untracked-files=no"];
 // The read of MERGE_HEAD: exit 0 when a merge is in progress, 1 when it is not.
 const MERGE_HEAD_READ = ["rev-parse", "-q", "--verify", "MERGE_HEAD"];
 // The env of the push: git asks for no user name or password. The push uses the git credentials of the checkout.
@@ -187,7 +193,7 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
 
   async function checkout(): Promise<CheckoutFacts> {
     const branch = await git("rev-parse", "--abbrev-ref", "HEAD");
-    const changedFiles = lines(await gitOutput(["status", "--porcelain", "--untracked-files=no"], true)).map((l) => l.slice(3));
+    const changedFiles = parseStatus(await gitOutput(STATUS_READ, true));
     const [ahead = 0, behind = 0] = (await git("rev-list", "--left-right", "--count", "HEAD...origin/main")).split(/\s+/).map(Number);
     return { branch, changedFiles, ahead, behind, mergeInProgress: await mergeHead() };
   }
@@ -316,7 +322,7 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
       if (inProgress.exitCode !== 0) return {};
       const unmerged = await exec("git", CONFLICTS_READ, { ...options, whole: true });
       if (unmerged.exitCode !== 0) output += `$ git ${CONFLICTS_READ.join(" ")}\n${unmerged.output}`;
-      const conflicts = unmerged.exitCode === 0 ? { conflicts: unmerged.output.split("\0").filter((f) => f !== "") } : {};
+      const conflicts = unmerged.exitCode === 0 ? { conflicts: nulList(unmerged.output) } : {};
       const abort = await run("git", "merge", "--abort");
       output += `$ git merge --abort\n${abort.output}${abort.exitCode !== 0 ? `git merge --abort exited with ${abort.exitCode}.\n` : ""}`;
       return { ...conflicts, aborted: abort.exitCode === 0 };
@@ -330,20 +336,21 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
       // A release takes its files from the previous SHA, not from the merge.
       if (action === "release") return { headMoved: before !== after };
       // An error of git goes in the output, as for HEAD. Then the files are not known.
-      const diff = before === after ? "" : await gitOutput(["diff", "--name-only", before, after], true).catch((err: Error) => {
+      const diff = before === after ? "" : await gitOutput([...FILES_READ, before, after], true).catch((err: Error) => {
         output += `${err.message}\n`;
         return null;
       });
-      return { ...(diff !== null ? { changedFiles: lines(diff) } : {}), headMoved: before !== after };
+      return { ...(diff !== null ? { changedFiles: nulList(diff) } : {}), headMoved: before !== after };
     }
 
     // The files between the previous SHA and HEAD after the pull (ADR 0023), also when the merge was a
     // no-op. None when the merge failed, or when the previous SHA is null. An error of git goes in the output.
     async function sinceRelease(): Promise<Pick<ExecuteResult, "changedFiles">> {
       if (!merged || prevSha === null) return {};
-      const result = await exec("git", ["diff", "--name-only", prevSha, "HEAD"], { ...options, whole: true });
-      if (result.exitCode === 0) return { changedFiles: lines(result.output) };
-      output += `$ git diff --name-only ${prevSha} HEAD\n${result.output}git exited with ${result.exitCode}, so the follow-up is up.\n`;
+      const args = [...FILES_READ, prevSha, "HEAD"];
+      const result = await exec("git", args, { ...options, whole: true });
+      if (result.exitCode === 0) return { changedFiles: nulList(result.output) };
+      output += `$ git ${args.join(" ")}\n${result.output}git exited with ${result.exitCode}, so the follow-up is up.\n`;
       return {};
     }
   }
@@ -507,6 +514,25 @@ export function serviceProblem(s: RunStackService): string | null {
 
 export function tail(text: string, max = OUTPUT_TAIL): string {
   return text.length > max ? `…${text.slice(-(max - 1))}` : text;
+}
+
+// The paths of a list of git with -z: each path ends with NUL.
+function nulList(text: string): string[] {
+  return text.split("\0").filter((f) => f !== "");
+}
+
+// The paths of git status --porcelain -z: each entry is "XY <path>" and ends with NUL. A rename or a copy (R or C in X
+// or Y) has the path before the rename as one more field after it. That field is skipped: the list has the new path.
+export function parseStatus(text: string): string[] {
+  const fields = text.split("\0");
+  const out: string[] = [];
+  for (let i = 0; i < fields.length; i++) {
+    const entry = fields[i]!;
+    if (entry === "") continue;
+    out.push(entry.slice(3));
+    if (/[RC]/.test(entry.slice(0, 2))) i++;
+  }
+  return out;
 }
 
 function lines(text: string): string[] {

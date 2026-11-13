@@ -6,10 +6,10 @@ import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { OpsAction } from "@watchtower/contract";
 import { executeNote, GO_ON, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP } from "../src/ops-tools.ts";
-import { commandEnv, composeJson, createOps, type Exec, FETCH_TIMEOUT_MS, githubRepo, INSTALL_TIMEOUT_MS, EXEC_OUTPUT_MAX, KILL_GRACE_MS, MERGE_TIMEOUT_MS, OPS_COMMANDS, MAIN_LINE_FORMAT, OUTPUT_TAIL, parseComposePs, parseMainLine, pullFollowUp, spawnExec, spawnStreams, STEP_TIMEOUTS } from "../src/ops.ts";
+import { commandEnv, composeJson, createOps, type Exec, FETCH_TIMEOUT_MS, githubRepo, INSTALL_TIMEOUT_MS, EXEC_OUTPUT_MAX, KILL_GRACE_MS, MERGE_TIMEOUT_MS, OPS_COMMANDS, MAIN_LINE_FORMAT, OUTPUT_TAIL, parseComposePs, parseMainLine, parseStatus, pullFollowUp, spawnExec, spawnStreams, STEP_TIMEOUTS } from "../src/ops.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
 import { message, question, release, run, serveRuns } from "./fakes.ts";
-import { callTool, type ExecState, HEALTHY, isRead, opsSetup } from "./ops-fakes.ts";
+import { callTool, DIFF, type ExecState, HEALTHY, isRead, opsSetup } from "./ops-fakes.ts";
 
 const running = [run({ id: "dev1", kind: "implementation", issue: "WT-7", status: "running" })];
 const answered = (optionKey: string, runId = "ops1") =>
@@ -309,7 +309,7 @@ describe("the timeouts of the pull steps", () => {
     exec.mockImplementation(async (file, args, options) => {
       const line = [file, ...args].join(" ");
       if (merged && fails === "rev-parse" && line === "git rev-parse HEAD") return { exitCode: 128, output: "fatal: cannot read HEAD\n" };
-      if (merged && fails === "diff" && line.startsWith("git diff --name-only")) return { exitCode: 128, output: "fatal: bad object\n" };
+      if (merged && fails === "diff" && line.startsWith(DIFF)) return { exitCode: 128, output: "fatal: bad object\n" };
       const result = await fake(file, args, options);
       if (line !== MERGE) return result;
       merged = true;
@@ -379,9 +379,9 @@ describe("the timeouts of the pull steps", () => {
     const res = await call(OP_EXECUTE);
     expect(res.json).toMatchObject({ exitCode: 124, failedStep: MERGE, headMoved: true, prevSha: prev });
     expect(res.json.changedFiles).toBeUndefined();
-    expect(exec.lines()).not.toContain(`git diff --name-only ${prev} HEAD`);
+    expect(exec.lines()).not.toContain(`${DIFF} ${prev} HEAD`);
     // A release reads no diff of the fast-forward: its files come from the previous SHA.
-    expect(exec.lines().filter((l) => l.startsWith("git diff --name-only "))).toEqual([]);
+    expect(exec.lines().filter((l) => l.startsWith(`${DIFF} `))).toEqual([]);
     await call(OP_FINISH, { status: "failed", summary: "The merge timed out." });
     const { summary } = tools.finished()!;
     expect(summary).toContain(
@@ -701,7 +701,7 @@ describe("a release", () => {
   ].join("");
   const LOG_LINE = `git log --date-order --reverse ${MAIN_LINE_FORMAT} ${PREV}..HEAD`;
   // The diff of the files since the previous release, as the release runs it.
-  const SINCE = `git diff --name-only ${PREV} HEAD`;
+  const SINCE = `${DIFF} ${PREV} HEAD`;
 
   // A release with the previous SHA PREV: the files of PREV..HEAD after the pull are files. The fast-forward
   // changes other files, so that a test that passes shows that the follow-up comes from the files since PREV.
@@ -768,7 +768,7 @@ describe("a release", () => {
     const res = await call(OP_EXECUTE);
     expect(res.json).toMatchObject({ exitCode: 0, followUp: "up" });
     expect(res.json.changedFiles).toBeUndefined();
-    expect(res.json.outputTail).toContain(`git diff --name-only ${PREV} HEAD`);
+    expect(res.json.outputTail).toContain(`${DIFF} ${PREV} HEAD`);
     expect(exec.lines().filter((l) => !isRead(l))).toEqual([FETCH, ...PULL, "make up"]);
     await call(OP_HEALTH);
     await call(OP_FINISH, { status: "done", summary: "Released." });
@@ -1191,7 +1191,8 @@ describe("mergedPrs: the main line of a release in a git repo", () => {
 
 // A checkout at base, with an origin one commit ahead of it. The commit adds a migration and 400 files of the web
 // app with long paths, so that the list of its files is longer than EXEC_OUTPUT_MAX and the migration comes first.
-async function longPull() {
+// name: the file name of the migration.
+async function longPull(name = "0001_x.sql") {
   const root = await mkdtemp(join(tmpdir(), "long-pull-"));
   onTestFinished(() => rm(root, { recursive: true, force: true }));
   const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@x", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@x" };
@@ -1203,7 +1204,7 @@ async function longPull() {
   git(origin, "commit", "-q", "--allow-empty", "-m", "base");
   const base = git(origin, "rev-parse", "HEAD");
   git(root, "clone", "-q", origin, cwd);
-  const migration = "packages/api/migrations/0001_x.sql";
+  const migration = `packages/api/migrations/${name}`;
   const files = [migration, ...Array.from({ length: 400 }, (_, i) => `packages/web/src/${"x".repeat(60)}-${i}.tsx`)];
   await mkdir(join(origin, "packages/api/migrations"), { recursive: true });
   await mkdir(join(origin, "packages/web/src"), { recursive: true });
@@ -1213,7 +1214,7 @@ async function longPull() {
   expect(files.join("\n").length).toBeGreaterThan(EXEC_OUTPUT_MAX);
   // Real git, and no make: the steps of make exit 0.
   const exec: Exec = (file, args, options) => (file === "make" ? Promise.resolve({ exitCode: 0, output: "" }) : spawnExec(file, args, options));
-  return { base, cwd, files, migration, ops: createOps({ exec, cwd, env: process.env }) };
+  return { base, cwd, files, git, migration, ops: createOps({ exec, cwd, env: process.env }) };
 }
 
 describe("the file lists of git in a checkout, longer than EXEC_OUTPUT_MAX", () => {
@@ -1240,6 +1241,49 @@ describe("the file lists of git in a checkout, longer than EXEC_OUTPUT_MAX", () 
     const facts = await ops.checkout();
     expect(facts.changedFiles).toContain(migration);
     expect(facts.changedFiles).toHaveLength(files.length);
+  });
+});
+
+// git quotes a path with a character that is not ASCII, as "packages/api/migrations/0001_\303\274.sql", unless the
+// read has -z or core.quotePath=false. A quoted path does not start with packages/api/migrations/.
+describe("the file lists of git in a checkout, with a path that is not ASCII", () => {
+  const NAME = "0001_ü.sql";
+
+  it("release: the files since the previous SHA give the path as it is, so the follow-up is up", async () => {
+    const { base, migration, ops } = await longPull(NAME);
+    const res = await ops.execute("release", base);
+    expect(res).toMatchObject({ exitCode: 0, followUp: "up" });
+    expect(res.changedFiles).toContain(migration);
+  });
+
+  it("pull: the files of the fast-forward give the path as it is, so the follow-up is up", async () => {
+    const { migration, ops } = await longPull(NAME);
+    const res = await ops.execute("pull");
+    expect(res).toMatchObject({ exitCode: 0, headMoved: true });
+    expect(res.changedFiles).toContain(migration);
+    expect(pullFollowUp(res.changedFiles!)).toBe("up");
+  });
+
+  it("checkout: the changed tracked files give the path as it is", async () => {
+    const { cwd, migration, ops } = await longPull(NAME);
+    await ops.execute("pull");
+    await writeFile(join(cwd, migration), "b\n");
+    expect((await ops.checkout()).changedFiles).toEqual([migration]);
+  });
+
+  it("checkout: a rename gives the new path only, as it is, and the next entry stays an entry", async () => {
+    const { cwd, git, migration, ops } = await longPull(NAME);
+    await ops.execute("pull");
+    git(cwd, "mv", migration, "packages/api/migrations/0002_ö.sql");
+    await writeFile(join(cwd, "packages/web/src", `${"x".repeat(60)}-0.tsx`), "b\n");
+    expect((await ops.checkout()).changedFiles).toEqual(["packages/api/migrations/0002_ö.sql", `packages/web/src/${"x".repeat(60)}-0.tsx`]);
+  });
+});
+
+describe("parseStatus", () => {
+  it("gives the path of each entry, and skips the field of the path before a rename or a copy", () => {
+    expect(parseStatus(" M a b.txt\0R  new.txt\0old.txt\0C  copy.txt\0src.txt\0MM  lead.txt\0")).toEqual(["a b.txt", "new.txt", "copy.txt", " lead.txt"]);
+    expect(parseStatus("")).toEqual([]);
   });
 });
 
