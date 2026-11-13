@@ -162,6 +162,9 @@ export function createOpsTools({
   // release: the release row of the run, as op_execute read it before the steps. op_finish takes the PRs from its
   // prevSha. Null until op_execute reads it.
   let releaseRow: { prevSha: string | null } | null = null;
+  // runner in a project: the contract that op_execute installs in this turn. Null until op_execute runs the steps. A
+  // restart of the supervisor loses it, as executed.
+  let installedContract: string | null = null;
 
   const ok = (value: unknown): CallToolResult => ({ content: [{ type: "text", text: JSON.stringify(maskStrings(value, mask)) }] });
   const refuse = (text: string): CallToolResult => ({ content: [{ type: "text", text: mask(text) }], isError: true });
@@ -330,6 +333,7 @@ export function createOpsTools({
           releaseRow = { prevSha: row.prevSha };
         }
         await client.runs.addMessage(r.id, { text: executeNote(action, team) });
+        installedContract = contract;
         executed = contract !== null ? await ops.executeProjectRunner(contract) : await ops.execute(action, releaseRow?.prevSha ?? null);
       } finally {
         executing = null;
@@ -362,22 +366,34 @@ export function createOpsTools({
     return { healthy: action === "pull" ? null : problem === null, problem, services, api, lease, runnerPid };
   }
 
-  // runner in a project: healthy when the api answers and a new runner lease of the team is live. No compose.
+  // runner in a project: healthy when the api answers, a new runner lease of the team is live, and the runner reports
+  // the contract that op_execute installed in this turn. A runner that reports no contract is not healthy. Before
+  // op_execute there is no installed contract to compare, and the read does not count for op_finish. No compose.
   async function readProjectHealth(): Promise<OpsHealth> {
     const api = await probe.health({ timeoutMs: PROBE_TIMEOUT_MS }).then(
       () => "answers" as const,
       () => "does not answer" as const,
     );
-    const { lease, leaseError } = await readLease();
-    const problem = api !== "answers" ? "The api does not answer GET /health." : isNew(lease) ? null : noNewLease(leaseError);
+    const { lease, leaseError, contract } = await readLease();
+    const problem =
+      api !== "answers"
+        ? "The api does not answer GET /health."
+        : !isNew(lease)
+          ? noNewLease(leaseError)
+          : installedContract === null || contract === installedContract
+            ? null
+            : contract === null
+              ? `The new runner reports no contract, not the installed contract ${installedContract}.`
+              : `The new runner runs contract ${contract}, not the installed contract ${installedContract}.`;
     return { healthy: problem === null, problem, api, lease, runnerPid: await ops.runnerPid() };
   }
 
-  // The runner lease of the team. leaseError: the error of a read that failed, then lease is null.
-  async function readLease(): Promise<{ lease: RunnerLease | null; leaseError: string | null }> {
+  // The runner lease of the team, and the contract of the last report of its runner. leaseError: the error of a read
+  // that failed, then lease and contract are null.
+  async function readLease(): Promise<{ lease: RunnerLease | null; leaseError: string | null; contract: string | null }> {
     return probe.runner.get({ team, timeoutMs: PROBE_TIMEOUT_MS }).then(
-      (s) => ({ lease: s.lease, leaseError: null }),
-      (err: Error) => ({ lease: null, leaseError: err.message }),
+      (s) => ({ lease: s.lease, leaseError: null, contract: s.report?.contract ?? null }),
+      (err: Error) => ({ lease: null, leaseError: err.message, contract: null }),
     );
   }
 
@@ -391,7 +407,7 @@ export function createOpsTools({
   const health = tool(
     OP_HEALTH,
     projectRunner
-      ? `Read the health of the api (GET /health) and of the runner (the runner lease of the team). After op_execute it waits up to ${healthWaitMs.runner / 60_000} minute for a new runner lease.`
+      ? `Read the health of the api (GET /health) and of the runner (the runner lease of the team and the contract of the runner). After op_execute it waits up to ${healthWaitMs.runner / 60_000} minute for a new runner lease and for the contract that op_execute installed.`
       : action === "release"
       ? `Read the health of the compose services, of the api (GET /health) and of the runner (the runner lease). After op_execute it waits up to ${healthWaitMs.release / 60_000} minutes for each service to be healthy, and after the follow-up runner also for a new runner lease.`
       : `Read the health of the compose services, of the api (GET /health) and of the runner (the runner lease). After op_execute of up it waits up to ${healthWaitMs.up / 60_000} minutes for each service to be healthy. After op_execute of runner it waits up to ${healthWaitMs.runner / 60_000} minute for a new runner lease.`,
