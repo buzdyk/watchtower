@@ -1936,6 +1936,16 @@ describe("the supervisor of a team", () => {
     expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", { status: "failed", error: NOT_WT_ACTION, summary: NOT_WT_ACTION, runner: SUPERVISOR_ID });
     expect(s.fake.wakeups.ack.mock.calls.map(([id]) => id)).toEqual(["wk1", "wk2"]);
     expect(s.log).toHaveBeenCalledWith("ack question-answered q1: Error: api down. A later tick acks it.");
+
+    // The next tick acks wk1 once, and does not resume the failed run for it.
+    s.fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", runId: "ops1", refId: "q1" })]);
+    s.fake.wakeups.ack.mockReset().mockImplementation(async (id: string) => wakeup({ id }));
+    s.fake.runs.update.mockClear();
+    s.fake.runs.get.mockResolvedValue(opsRun({ opsAction: "pull", status: "failed", sdkSessionId: "sdk-ops" }));
+    await tickAndWait(s.supervisor);
+    expect(s.calls).toHaveLength(0);
+    expect(s.fake.wakeups.ack.mock.calls.map(([id]) => id)).toEqual(["wk1"]);
+    expect(s.fake.runs.update).not.toHaveBeenCalledWith("ops1", expect.objectContaining({ status: "running" }));
   });
 
   it("starts the turn of a claimed runner run", async () => {

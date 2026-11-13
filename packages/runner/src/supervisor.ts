@@ -220,10 +220,13 @@ export function createSupervisor({
     const all = await client.wakeups.pending({ kind: "ops", team });
     const ids = new Set(all.map((w) => w.id));
     for (const id of delivered) if (!ids.has(id)) delivered.delete(id);
+    // A wakeup that this tick acks is not pending: all was read before the ack.
+    const acked = new Set<string>();
     for (const w of all.filter((w) => delivered.has(w.id))) {
       try {
         await client.wakeups.ack(w.id);
         delivered.delete(w.id);
+        acked.add(w.id);
       } catch (err) {
         log(`ack ${w.reason} ${w.refId}: ${err}`);
       }
@@ -234,7 +237,7 @@ export function createSupervisor({
       const err = await client.runs.get(runId).then(() => null, (e: unknown) => e);
       if (!(err instanceof UnreadableRunError)) unreadableSkipped.delete(runId);
     }
-    const pending = all.filter((w) => !delivered.has(w.id) && !unreadableSkipped.has(w.runId));
+    const pending = all.filter((w) => !delivered.has(w.id) && !acked.has(w.id) && !unreadableSkipped.has(w.runId));
     for (const w of pending) {
       if (w.reason === "chat-reply") await client.wakeups.ack(w.id, { delivered: false });
       else if (w.reason !== "runner-restarted" && w.reason !== "question-answered") await client.wakeups.ack(w.id);
