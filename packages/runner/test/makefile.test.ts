@@ -21,6 +21,23 @@ describe("readMakeTargets", () => {
     expect(await readMakeTargets(repo)).toEqual({ makefile: true, worktree: false, up: false, down: false, install: false });
   });
 
+  // POSIX make has the assignments ::= and :::=. A double-colon rule (up::) is a rule.
+  it("reads no rule from a ::= or :::= assignment, and reads a double-colon rule", async () => {
+    const assigned = repoWith("worktree:\nup ::= 1\ndown :::= 1\n");
+    const targets = await readMakeTargets(assigned);
+    expect(targets).toEqual({ makefile: true, worktree: true, up: false, down: false, install: false });
+    expect(stackMode(targets)).toEqual({ mode: "no-stack" });
+    const partial = await readMakeTargets(repoWith("worktree:\nup:\ndown ::= 1\n"));
+    expect(stackMode(partial)).toEqual({ mode: "partial", missing: ["down"] });
+    expect(await readMakeTargets(repoWith("worktree::\nup::\ndown ::\n"))).toEqual({
+      makefile: true,
+      worktree: true,
+      up: true,
+      down: true,
+      install: false,
+    });
+  });
+
   it("gives no target and no Makefile for a repo with no Makefile", async () => {
     expect(await readMakeTargets(repoWith(null))).toEqual({ makefile: false, worktree: false, up: false, down: false, install: false });
   });

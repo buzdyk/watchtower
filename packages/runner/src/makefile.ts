@@ -15,9 +15,9 @@ export type StackMode = { mode: "stack" } | { mode: "no-stack" } | { mode: "part
 export const TARGET_REPO_DOC = "docs/target-repo.md";
 
 // True when text has an explicit rule of target: a line that starts with the target and a colon. An assignment
-// (target := value) is not a rule.
+// (target := value, target ::= value, target :::= value) is not a rule. A double-colon rule (target::) is a rule.
 function hasRule(text: string, target: string): boolean {
-  return new RegExp(`^${target}\\s*:(?!=)`, "m").test(text);
+  return new RegExp(`^${target}\\s*:(?!:*=)`, "m").test(text);
 }
 
 // The one read of the targets of the repo. The worktree port, the stack report, the sweep and the start log share it.
