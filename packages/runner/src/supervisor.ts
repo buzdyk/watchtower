@@ -247,16 +247,23 @@ export function createSupervisor({
     return null;
   }
 
+  // True when the action is of WT only and this supervisor is of another team. start and resume then fail the run,
+  // and no turn starts: the agent cannot run a command of WT.
+  const notOfTeam = (action: OpsAction) => team !== "WT" && WT_ACTIONS.includes(action);
+
+  async function failNotOfTeam(runId: string, action: OpsAction): Promise<void> {
+    await client.runs.update(runId, { status: "failed", error: NOT_WT_ACTION, summary: NOT_WT_ACTION, runner: id });
+    log(`ops run ${runId}: ${action} failed: ${NOT_WT_ACTION}`);
+  }
+
   async function start(claimed: Run): Promise<void> {
     const action = OpsAction.safeParse(claimed.opsAction);
     if (claimed.kind !== "ops" || !action.success) {
       await client.runs.update(claimed.id, { status: "failed", error: "The supervisor runs only ops runs with an action.", runner: id });
       return;
     }
-    // No turn: the run fails before the agent can run a command of WT.
-    if (team !== "WT" && WT_ACTIONS.includes(action.data)) {
-      await client.runs.update(claimed.id, { status: "failed", error: NOT_WT_ACTION, summary: NOT_WT_ACTION, runner: id });
-      log(`ops run ${claimed.id}: ${action.data} failed: ${NOT_WT_ACTION}`);
+    if (notOfTeam(action.data)) {
+      await failNotOfTeam(claimed.id, action.data);
       return;
     }
     const r: OpsRun = { ...claimed, opsAction: action.data };
@@ -319,6 +326,13 @@ export function createSupervisor({
         return;
       }
       throw err;
+    }
+    // The change to running comes first: it is the lock of the run, and the api refuses a change with a runner of an
+    // interrupted run. The run fails, so each answer of the run is acked: no later turn reads it.
+    if (notOfTeam(action.data)) {
+      await failNotOfTeam(found.id, action.data);
+      for (const x of new Set([...wakeups, ...others])) await client.wakeups.ack(x.id);
+      return;
     }
     // Only a running run can wait, so the change to running comes first: it is also the lock of the run.
     if (asked) {

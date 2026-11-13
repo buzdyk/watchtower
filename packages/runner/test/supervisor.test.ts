@@ -1871,6 +1871,23 @@ describe("the supervisor of a team", () => {
     });
   }
 
+  for (const action of ["pull", "up", "release"] as const) {
+    it(`fails a resumed ${action} run with NOT_WT_ACTION, and starts no turn`, async () => {
+      const s = await setup([], { team: "NS" });
+      s.fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wr", runId: "ops1", reason: "runner-restarted", refId: "ops1" })]);
+      s.fake.runs.get.mockResolvedValue(opsRun({ opsAction: action, status: "interrupted", sdkSessionId: "sdk-ops" }));
+      await tickAndWait(s.supervisor);
+      expect(s.calls).toHaveLength(0);
+      expect(s.fake.runs.update.mock.calls).toEqual([
+        ["ops1", { status: "running", error: null, wakeupId: "wr", runner: SUPERVISOR_ID }],
+        ["ops1", { status: "failed", error: NOT_WT_ACTION, summary: NOT_WT_ACTION, runner: SUPERVISOR_ID }],
+      ]);
+      expect(s.fake.wakeups.ack).toHaveBeenCalledWith("wr");
+      expect(s.log).toHaveBeenCalledWith(`ops run ops1: ${action} failed: ${NOT_WT_ACTION}`);
+      expect(s.exec.lines()).toEqual([]);
+    });
+  }
+
   it("starts the turn of a claimed runner run", async () => {
     const s = await setup(
       [
