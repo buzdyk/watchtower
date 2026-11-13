@@ -552,18 +552,23 @@ function ReleaseRow({ release }: { release: Release }) {
           ))}
         </ul>
       )}
-      {/* The commits on the main line that no PR brought (ADR 0023). */}
+      {/* The commits on the main line that no PR brought (ADR 0023). The visible label separates them from the PRs. */}
       {release.commits.length > 0 && (
-        <ul className="release-prs" aria-label="Commits with no PR">
-          {release.commits.map((commit) => (
-            <li key={commit.sha}>
-              <a href={commit.url} target="_blank" rel="noreferrer">
-                <code>{commit.sha.slice(0, 12)}</code>
-              </a>{" "}
-              {commit.subject}
-            </li>
-          ))}
-        </ul>
+        <>
+          <p id={`${id}-commits`} className="release-list-label">
+            Commits with no PR
+          </p>
+          <ul className="release-prs" aria-labelledby={`${id}-commits`}>
+            {release.commits.map((commit) => (
+              <li key={commit.sha}>
+                <a href={commit.url} target="_blank" rel="noreferrer">
+                  <code>{commit.sha.slice(0, 12)}</code>
+                </a>{" "}
+                {commit.subject}
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </article>
   );
