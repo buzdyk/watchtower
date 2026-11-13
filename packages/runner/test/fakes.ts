@@ -65,6 +65,7 @@ import type {
   WrittenIssue,
 } from "../src/linear.ts";
 import type { CheckoutPort } from "../src/checkout.ts";
+import type { MakeTargets } from "../src/makefile.ts";
 import type { KillResult } from "../src/processes.ts";
 import { epicMember } from "../src/publish.ts";
 import type { OpenPr, PrMergeInput, PrState } from "../src/github.ts";
@@ -182,6 +183,8 @@ export function run(over: Partial<Run> = {}): Run {
     waitsForCheck: null,
     fromSighting: false,
     stoppedAt: null,
+    bundleVersionId: null,
+    bundleVersion: null,
     handoffShape: null,
     ...over,
   };
@@ -356,8 +359,13 @@ export function fakeWorktrees(path = "/repo/.worktrees/wt-12") {
     ensureWorktree: vi.fn(async (_input: { key: string; branch: string; base?: string; fetched?: boolean }) => path),
     serial: <T>(fn: () => Promise<T>) => fn(),
     present: vi.fn(async (_path: string) => true),
+    // A repo in stack mode, with make install.
+    targets: vi.fn(async (): Promise<MakeTargets> => ({ ...STACK_TARGETS })),
   };
 }
+
+// The targets of a repo in stack mode, with make install, as the Makefile of Watch Tower has them.
+export const STACK_TARGETS: MakeTargets = { makefile: true, worktree: true, up: true, down: true, install: true };
 
 // A primary checkout that is current, with no local blocker. A check, and a skip after a local blocker, give
 // a skip with the reason, 2 commits behind origin.
@@ -500,6 +508,7 @@ export function release(over: Partial<Release> = {}): Release {
     prevSha: null,
     failedStep: null,
     prs: [],
+    commits: [],
     startedAt: "2026-10-28T10:00:00.000Z",
     finishedAt: null,
     number: null,
@@ -802,6 +811,7 @@ export function fakeClient() {
         prevSha: null,
         failedStep: null,
         prs: [],
+        commits: [],
         prsError: null,
         startedAt: now,
         finishedAt: now,

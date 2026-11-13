@@ -828,6 +828,17 @@ a {
   font-size: var(--text-sm);
 }
 
+.release-list-label {
+  margin: var(--space-3) 0 0;
+  color: var(--gray-11);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.release-list-label + .release-prs {
+  margin-top: var(--space-1);
+}
+
 .checkout-state.checkout-warn {
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius);
@@ -2284,6 +2295,86 @@ button.secondary:disabled {
 .diff del {
   color: var(--danger-fg);
   background: var(--danger-muted);
+}
+
+/* Bundles */
+
+/* .field and button.link-button set font: inherit with a higher specificity, so .mono names them too. */
+.mono,
+.field .mono,
+button.link-button.mono {
+  font-family: var(--font-mono);
+}
+
+.bundle-section {
+  margin-top: var(--space-5);
+}
+
+.bundle-file-row,
+.bundle-team {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.bundle-file-row a[aria-current],
+.bundle-file-row button[aria-pressed="true"] {
+  font-weight: 600;
+}
+
+.bundle-team .state-error {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.bundle-file {
+  margin-top: var(--space-4);
+}
+
+.bundle-file h3 {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+/* The raw text of a file keeps its lines: a long line makes the box scroll to the side. */
+.bundle-text {
+  white-space: pre;
+}
+
+.bundle-file-fields {
+  width: 100%;
+  margin-top: var(--space-4);
+}
+
+.bundle-content,
+.bundle-content textarea {
+  width: 100%;
+}
+
+.bundle-check {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  font-size: var(--text-sm);
+}
+
+.badge-added {
+  color: var(--success-fg);
+  background: var(--success-muted);
+}
+
+.badge-removed {
+  color: var(--danger-fg);
+  background: var(--danger-muted);
+}
+
+.badge-changed {
+  color: var(--accent-fg);
+  background: var(--accent-muted);
 }
 
 /* Suggested issues: the rows of one list sit inside the card of the list. */

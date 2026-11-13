@@ -99,4 +99,19 @@ describe("uniqueConflict", () => {
     expect(uniqueConflict(Object.assign(new Error("x"), { code: "23503", constraint: "runs_active_issue_unique" }))).toBeUndefined();
     expect(uniqueConflict("not an error")).toBeUndefined();
   });
+
+  it("gives 409 for a second version of a bundle with the same number, and for a second bundle of a name", async () => {
+    const { db, call } = await setup();
+    await call("POST", "/bundles", { name: "wt" });
+    expect((await call("POST", "/bundles/wt/versions", { base: null, note: "", files: [{ path: "a.md", content: "", executable: false }] })).status).toBe(201);
+    // A write that skips the check of the base: a second version 1.
+    const version = await api(db)
+      .write((tx) => tx.execute(sql`INSERT INTO bundle_versions (id, bundle, number, note, created_at) VALUES ('v', 'wt', 1, '', now())`))
+      .catch((e: unknown) => e);
+    expect(uniqueConflict(version)).toMatchObject({ status: 409, body: { error: "another write made version 1 of bundle wt" } });
+    const bundle = await api(db)
+      .write((tx) => tx.execute(sql`INSERT INTO bundles (name, created_at) VALUES ('wt', now())`))
+      .catch((e: unknown) => e);
+    expect(uniqueConflict(bundle)).toMatchObject({ status: 409, body: { error: "bundle wt exists" } });
+  });
 });
