@@ -247,8 +247,7 @@ export function createSupervisor({
     return null;
   }
 
-  // True when the action is of WT only and this supervisor is of another team. start and resume then fail the run,
-  // and no turn starts: the agent cannot run a command of WT.
+  // True when the action is of WT only and this supervisor is of another team: the run fails and no turn starts.
   const notOfTeam = (action: OpsAction) => team !== "WT" && WT_ACTIONS.includes(action);
 
   async function failNotOfTeam(runId: string, action: OpsAction): Promise<void> {
@@ -334,7 +333,7 @@ export function createSupervisor({
       for (const x of new Set([...wakeups, ...others])) await client.wakeups.ack(x.id);
       return;
     }
-    // Only a running run can wait, so the change to running comes first: it is also the lock of the run.
+    // Only a running run can wait.
     if (asked) {
       await client.runs.update(found.id, { status: "waiting", runner: id }).catch((err) => log(`wait run ${found.id}: ${err}`));
       for (const x of wakeups) await client.wakeups.ack(x.id);
