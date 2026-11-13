@@ -103,9 +103,9 @@ const HANDOFF_TOOLS = [...IMPLEMENTATION_TOOLS, "Agent", "Skill"];
 // The skills of a handoff run with no stored shape: it started with /handoff-pr before the runner picked shapes, and
 // keeps them on each resume (ADR 0009, ADR 0031). The names in the lists of skills are of skills of the bundle
 // (ADR 0034).
-const HANDOFF_PR_SKILLS = ["handoff-pr", "grill-pr", "grill-pr-review", "proof-pr"];
+export const HANDOFF_PR_SKILLS = ["handoff-pr", "grill-pr", "grill-pr-review", "proof-pr"];
 // An answer run has the tools of a handoff run, and only the skills of /wt:answer-pr (ADR 0025).
-const ANSWER_SKILLS = ["answer-pr", "grill-pr"];
+export const ANSWER_SKILLS = ["answer-pr", "grill-pr"];
 // A chat reads the checkout and writes nothing to it (ADR 0019). The disallow list is a second check on the tools list.
 const CHAT_TOOLS = BASE_TOOLS;
 // A chat reads the web only through search_web (ADR 0030).
