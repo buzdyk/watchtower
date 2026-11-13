@@ -9,7 +9,7 @@ import { executeNote, GO_ON, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOO
 import { commandEnv, composeJson, createOps, type Exec, FETCH_TIMEOUT_MS, githubRepo, INSTALL_TIMEOUT_MS, EXEC_OUTPUT_MAX, KILL_GRACE_MS, MERGE_TIMEOUT_MS, OPS_COMMANDS, MAIN_LINE_FORMAT, OUTPUT_TAIL, parseComposePs, parseMainLine, parseStatus, pullFollowUp, spawnExec, spawnStreams, STEP_TIMEOUTS } from "../src/ops.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
 import { message, question, release, run, serveRuns } from "./fakes.ts";
-import { callTool, DIFF, type ExecState, HEALTHY, isRead, opsSetup } from "./ops-fakes.ts";
+import { ANCESTOR, callTool, DIFF, type ExecState, HEALTHY, isRead, opsSetup } from "./ops-fakes.ts";
 
 const running = [run({ id: "dev1", kind: "implementation", issue: "WT-7", status: "running" })];
 const answered = (optionKey: string, runId = "ops1") =>
@@ -888,6 +888,28 @@ describe("a release", () => {
     expect(tools.finished()!.summary).not.toContain("commits with no PR");
   });
 
+  it("reads the main line to origin/main when origin/main does not have HEAD", async () => {
+    const { call, exec, tools } = await since([], { log: LOG, headOnOrigin: false });
+    await call(OP_EXECUTE);
+    await call(OP_HEALTH);
+    await call(OP_FINISH, { status: "done", summary: "Released." });
+    expect(exec.lines()).toContain(ANCESTOR);
+    expect(exec.lines()).toContain(`git log --date-order --reverse ${MAIN_LINE_FORMAT} ${PREV}..origin/main`);
+    expect(exec.lines()).not.toContain(LOG_LINE);
+    expect(tools.finished()!.release!.prs).toHaveLength(2);
+  });
+
+  it("has no PR list, and prsError has the output of git, when git cannot tell whether origin/main has HEAD", async () => {
+    const { call, exec, tools } = await since([], { log: LOG, fail: { [ANCESTOR]: { exitCode: 128, output: "fatal: Not a valid object name origin/main\n" } } });
+    await call(OP_EXECUTE);
+    await call(OP_HEALTH);
+    await call(OP_FINISH, { status: "done", summary: "Released." });
+    const error = `The release has no PR list: git cannot read the PRs since ${PREV.slice(0, 12)}: ${ANCESTOR} exited with 128: fatal: Not a valid object name origin/main.`;
+    expect(tools.finished()!.release).toMatchObject({ prs: [], commits: [], prsError: error });
+    expect(tools.finished()!.summary).toContain(error);
+    expect(exec.lines().some((l) => l.startsWith("git log --date-order "))).toBe(false);
+  });
+
   it("masks the secrets of prsError as those of the summary", async () => {
     const { call, fake, tools } = await opsSetup("release", { branch: "feature" }, { mask: (t) => t.replaceAll("s3cret", "[redacted]") });
     fake.releases.list.mockRejectedValue(new Error("400 token s3cret"));
@@ -1081,7 +1103,8 @@ describe("a release", () => {
 });
 
 // A git repo on main with origin on GitHub, and the ops of the supervisor in it. Each commit is one minute after the
-// one before, so that the order of git log --date-order is fixed.
+// one before, so that the order of git log --date-order is fixed. mergedPrs first sets origin/main to HEAD, as after
+// a push of main, so that the main line goes to HEAD.
 async function gitRepo() {
   const cwd = await mkdtemp(join(tmpdir(), "main-line-"));
   onTestFinished(() => rm(cwd, { recursive: true, force: true }));
@@ -1096,7 +1119,8 @@ async function gitRepo() {
   const commit = (subject: string) => (git("commit", "-q", "--allow-empty", "-m", subject), git("rev-parse", "HEAD"));
   // A merge of the branch into the branch of HEAD, with the subject and the body.
   const merge = (branch: string, subject: string, body = "") => (git("merge", "-q", "--no-ff", "-m", subject, ...(body ? ["-m", body] : []), branch), git("rev-parse", "HEAD"));
-  const ops = createOps({ exec: spawnExec, cwd, env: process.env });
+  const base = createOps({ exec: spawnExec, cwd, env: process.env });
+  const ops = { ...base, mergedPrs: (prevSha: string) => (git("update-ref", "refs/remotes/origin/main", "HEAD"), base.mergedPrs(prevSha)) };
   return { git, commit, merge, ops };
 }
 

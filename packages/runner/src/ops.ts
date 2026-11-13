@@ -99,6 +99,8 @@ export const STEP_TIMEOUTS: Readonly<Record<string, number>> = {
 const NO_QUOTES = ["-c", "core.quotePath=false"];
 // The read of the files that changed between two revisions: git diff --name-only -z <from> <to>.
 export const FILES_READ = [...NO_QUOTES, "diff", "--name-only", "-z"];
+// Exits 0 when origin/main has HEAD, 1 when it does not.
+export const ANCESTOR_READ = ["merge-base", "--is-ancestor", "HEAD", "origin/main"];
 // The read of the files with a conflict of a merge in progress.
 export const CONFLICTS_READ = [...FILES_READ, "--diff-filter=U"];
 // The read of the changed tracked files of the checkout.
@@ -360,13 +362,23 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
     return git("rev-parse", "HEAD");
   }
 
-  // The PRs and the commits with no PR of the main line from prevSha to `to` (ADR 0023), oldest first. The URLs are
-  // on the GitHub repo of origin. to: HEAD, or origin/main when HEAD can have commits that origin/main does not have.
-  async function mergedPrs(prevSha: string, to: "HEAD" | "origin/main" = "HEAD"): Promise<MainLine> {
+  // The PRs and the commits with no PR of the main line from prevSha to the end of the range (ADR 0023), oldest
+  // first. The URLs are on the GitHub repo of origin. The end of the range is HEAD when origin/main has HEAD, else
+  // origin/main: HEAD then has commits that origin/main does not have, and GitHub has no page for them.
+  async function mergedPrs(prevSha: string): Promise<MainLine> {
     const repo = githubRepo(await git("remote", "get-url", "origin"));
     if (!repo) throw new Error("the origin of the checkout is not a GitHub repo");
-    const log = await gitOutput(["log", "--date-order", "--reverse", MAIN_LINE_FORMAT, `${prevSha}..${to}`], true);
+    const log = await gitOutput(["log", "--date-order", "--reverse", MAIN_LINE_FORMAT, `${prevSha}..${await rangeEnd()}`], true);
     return parseMainLine(log, repo);
+  }
+
+  // HEAD when HEAD is an ancestor of origin/main or is origin/main, origin/main when it is not. Throws on each other
+  // exit code of git, for example a checkout with no origin/main.
+  async function rangeEnd(): Promise<"HEAD" | "origin/main"> {
+    const { exitCode, output } = await exec("git", ANCESTOR_READ, options);
+    if (exitCode === 0) return "HEAD";
+    if (exitCode === 1) return "origin/main";
+    throw new Error(`git ${ANCESTOR_READ.join(" ")} exited with ${exitCode}: ${tail(output.trim(), 500) || "no output"}`);
   }
 
   return { fetch, checkout, services, runnerPid, runnerLogTail, execute, head, mergedPrs };
