@@ -272,6 +272,22 @@ describe("issue page tabs", () => {
     expect(client.runs.get).not.toHaveBeenCalled();
   });
 
+  it("shows a question whose run is not in the runs of the issue with no link to a watch", async ({ signal }) => {
+    const user = setupUser(signal);
+    // A row from before WT-796: the question moved to WT-86, and its run r9 stayed on the old key.
+    const client = fakeClient({
+      open: async () => [question({ issue: "WT-86", runId: "r9" })],
+      answered: async () => [{ ...answered, runId: "r9" }],
+    });
+    const v = view(client, "/issues/WT-86");
+    const open = await v.findByRole("article", { name: "Which store holds agent messages?" });
+    expect(within(open).queryByRole("link")).not.toBeInTheDocument();
+    await openTab(user, v, "Answers");
+    const card = within(panel(v, "Answers")).getByRole("article", { name: "Which port?" });
+    expect(within(card).queryByRole("link", { name: "Open the watch" })).not.toBeInTheDocument();
+    expect(client.runs.get).not.toHaveBeenCalled();
+  });
+
   it("shows the answered questions newest first, with a link to the watch", async ({ signal }) => {
     const user = setupUser(signal);
     const older = question({

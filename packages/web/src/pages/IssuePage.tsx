@@ -38,7 +38,7 @@ export function IssuePage({ issue }: { issue: string }) {
       client.watches.list({ issue }),
     ]);
     // A question, its run and its watch keep the key of the issue, also when the issue moves to a new key
-    // (WT-796). So the runs of the issue have the run of each question.
+    // (WT-796). So the runs of the issue have the run of each question, except in rows from before WT-796.
     const watchOf = new Map(runs.map((r) => [r.id, r.watchId] as const));
     return { open, answered: newestFirst(answered), runs, watches, watchOf };
   }, topicsOf("questions", "runs", "watches"));
@@ -143,7 +143,10 @@ export function IssuePage({ issue }: { issue: string }) {
                   // The new ADR shows now, before the next load.
                   state.update((d) => ({ ...d, answered: d.answered.map((a) => (a.id === updated.id ? updated : a)) }))
                 }
-                links={<WatchIconLink to={`/watches/${encodeURIComponent(watchOf(data, q))}`} label="Open the watch" size={14} />}
+                links={(() => {
+                  const watchId = watchOf(data, q);
+                  return watchId && <WatchIconLink to={`/watches/${encodeURIComponent(watchId)}`} label="Open the watch" size={14} />;
+                })()}
               />
             )}
           </Panel>
@@ -163,9 +166,9 @@ function latestRun(runs: Run[], watch: Watch): Run | null {
   return runs.find((r) => r.watchId === watch.id) ?? null;
 }
 
-// The runs of the issue have the run of each question, so watchOf has the run of each question.
-function watchOf(data: IssueData, question: Question): string {
-  return data.watchOf.get(question.runId)!;
+// Undefined for a question whose run is on another key: a row that the api wrote before WT-796 can have it.
+function watchOf(data: IssueData, question: Question): string | undefined {
+  return data.watchOf.get(question.runId);
 }
 
 function WatchLink({ watchId, children }: { watchId: string; children: ReactNode }) {
@@ -173,13 +176,15 @@ function WatchLink({ watchId, children }: { watchId: string; children: ReactNode
 }
 
 // The user answers the question on the page of its watch. The page shows no answer form.
-function OpenQuestion({ question, watchId }: { question: Question; watchId: string }) {
+function OpenQuestion({ question, watchId }: { question: Question; watchId: string | undefined }) {
   return (
     <article className="row" aria-label={question.question}>
       <h2 className="card-title">{question.question}</h2>
-      <p className="run-links">
-        <WatchLink watchId={watchId}>Answer in the watch</WatchLink>
-      </p>
+      {watchId && (
+        <p className="run-links">
+          <WatchLink watchId={watchId}>Answer in the watch</WatchLink>
+        </p>
+      )}
     </article>
   );
 }
