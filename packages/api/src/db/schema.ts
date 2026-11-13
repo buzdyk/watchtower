@@ -756,10 +756,10 @@ export const runnerReport = pgTable("runner_report", {
   leaseExpiresAt: timestamptz("lease_expires_at"),
 });
 
-// One row: the last report of the supervisor (ADR 0017). No row before the first report. A new report
-// replaces it.
+// One row for each team: the last report of the supervisor of the team (ADR 0017, ADR 0033). No row before the first
+// report. A new report of the team replaces it.
 export const supervisorReport = pgTable("supervisor_report", {
-  id: integer("id").primaryKey(),
+  team: text("team").primaryKey(),
   pid: integer("pid").notNull(),
   reportedAt: timestamptz("reported_at").notNull(),
 });

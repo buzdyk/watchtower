@@ -240,13 +240,15 @@ export const ofClaimer = (kind: "ops" | undefined) =>
 export const ofTeam = (team: Team) =>
   sql`exists (select 1 from ${watches} where ${watches.id} = ${runs.watchId} and ${watches.team} = ${team})`;
 
-// The active ops run, other than exceptId, or undefined. At most one ops run is active at a time (ADR 0017).
-// Each ops run has its own watch and no issue, so requireNoActiveRun does not see the other ops runs. Run it in
-// the write that makes a run active, so a second write sees the run of the first.
-export async function activeOpsRun(store: Reader, exceptId?: string): Promise<Run | undefined> {
+// The active ops run of the team, other than exceptId, or undefined. At most one ops run of each team is active at a
+// time (ADR 0017, ADR 0033). Each ops run has its own watch and no issue, so requireNoActiveRun does not see the other
+// ops runs. Run it in the write that makes a run active, so a second write sees the run of the first.
+export async function activeOpsRun(store: Reader, team: Team, exceptId?: string): Promise<Run | undefined> {
   const row = await first(
     selectRuns(store)
-      .where(and(eq(runs.kind, "ops"), inArray(runs.status, active), exceptId ? ne(runs.id, exceptId) : undefined))
+      .where(
+        and(eq(runs.kind, "ops"), inArray(runs.status, active), ofTeam(team), exceptId ? ne(runs.id, exceptId) : undefined),
+      )
       .orderBy(desc(runs.createdAt), desc(runs.seq))
       .limit(1),
   );
@@ -437,10 +439,11 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         if (input.status && active.includes(input.status)) {
           // A done or failed run that becomes active again, for example on a chat message or an answer,
           // is work in the watch again.
-          requireNotDone(await requireWatch(tx, run.watchId));
+          const watch = await requireWatch(tx, run.watchId);
+          requireNotDone(watch);
           await requireNoActiveRun(tx, run, run.id);
-          // An ops run also stays inactive while another ops run is active: 409 that names that run.
-          const busy = run.kind === "ops" ? await activeOpsRun(tx, run.id) : undefined;
+          // An ops run also stays inactive while another ops run of its team is active: 409 that names that run.
+          const busy = run.kind === "ops" ? await activeOpsRun(tx, watch.team, run.id) : undefined;
           if (busy) throw conflict(`another ops run is active: ${busy.id}`);
         }
         // A check run does not start while another check run is active, as in the claim (ADR 0027): 409 that

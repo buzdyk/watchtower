@@ -1333,8 +1333,9 @@ export const RunnerState = z.object({ team: Team, report: RunnerReport.nullable(
 // not of its watch. WT when the query has none.
 export const ClaimQuery = z.object({ kind: z.literal("ops").optional(), runner: z.uuid().optional(), team: Team.default("WT") });
 
-// The body of POST /ops: only the action. Strict: any other field gives 400.
-export const StartOps = z.object({ action: OpsAction }).strict();
+// The body of POST /ops: the action and the team of the ops run (ADR 0033), WT when the body has none. pull, up and
+// release are only of WT. Strict: any other field gives 400.
+export const StartOps = z.object({ action: OpsAction, team: Team.default("WT") }).strict();
 
 // The body of PUT /supervisor.
 export const PutSupervisor = z.object({ pid: z.number().int().positive().max(INT4_MAX) }).strict();

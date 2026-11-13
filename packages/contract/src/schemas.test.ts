@@ -514,9 +514,10 @@ describe("unfiledBlock", () => {
 });
 
 describe("ops", () => {
-  it("takes only an action of the list in StartOps", () => {
-    for (const action of ["runner", "pull", "up"]) expect(StartOps.parse({ action })).toEqual({ action });
-    for (const body of [{}, { action: "down" }, { action: "up", command: "make down" }]) {
+  it("takes only an action of the list and a team in StartOps, WT with no team", () => {
+    for (const action of ["runner", "pull", "up"]) expect(StartOps.parse({ action })).toEqual({ action, team: "WT" });
+    expect(StartOps.parse({ action: "runner", team: "NS" })).toEqual({ action: "runner", team: "NS" });
+    for (const body of [{}, { action: "down" }, { action: "up", command: "make down" }, { action: "up", team: "ns" }]) {
       expect(StartOps.safeParse(body).success, JSON.stringify(body)).toBe(false);
     }
   });

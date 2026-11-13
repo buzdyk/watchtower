@@ -521,8 +521,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
           throw err;
         }
       },
-      // The last report of the supervisor, and the newest ops run of each action.
-      get: () => call("GET", "/ops", s.OpsState),
+      // The last report of the supervisor of the team, and the newest ops run of the team for each action.
+      get: ({ team }: TeamOption = {}) => call("GET", `/ops${query({ team })}`, s.OpsState),
     },
     releases: {
       // The releases, newest first (ADR 0023).
@@ -541,8 +541,9 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
         call("PUT", `/releases/${id(releaseId)}/publish`, s.Release, input, options),
     },
     supervisor: {
-      // The API keeps only the last report of the supervisor, and stamps the time.
-      report: (input: s.PutSupervisor) => call("PUT", "/supervisor", s.SupervisorReport, input),
+      // The API keeps only the last report of the supervisor of each team, and stamps the time.
+      report: (input: s.PutSupervisor, { team }: TeamOption = {}) =>
+        call("PUT", `/supervisor${query({ team })}`, s.SupervisorReport, input),
     },
     inProgress: {
       // The watches that are not done, newest first, with the facts that the list shows.
