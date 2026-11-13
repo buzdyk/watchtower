@@ -11,6 +11,7 @@ import {
   CreateRun,
   CreateWatch,
   HandoffShape,
+  IssueKey,
   OpsState,
   PutPublish,
   PutRelease,
@@ -37,6 +38,7 @@ import {
   SaveDraftDoc,
   SuggestIssues,
   Timestamp,
+  Team,
   UpdateQuestion,
   UpdateRun,
   Watch,
@@ -63,6 +65,15 @@ describe("Timestamp", () => {
     for (const at of ["0001-01-01T00:00:00Z", "2026-10-29T06:00:00.000Z", "9999-12-31T23:59:59.999Z"]) {
       expect(Timestamp.safeParse(at).success).toBe(true);
     }
+  });
+});
+
+describe("Team and IssueKey", () => {
+  it("take a team key with a digit after its first letter, as Linear gives", () => {
+    for (const team of ["WT", "AB2", "A1B"]) expect(Team.safeParse(team).success).toBe(true);
+    for (const team of ["", "wt", "2B", "W-T", "W T"]) expect(Team.safeParse(team).success).toBe(false);
+    for (const key of ["WT-12", "AB2-3"]) expect(IssueKey.safeParse(key).success).toBe(true);
+    for (const key of ["2B-3", "ab2-3", "AB2", "AB2-", "AB2-x"]) expect(IssueKey.safeParse(key).success).toBe(false);
   });
 });
 

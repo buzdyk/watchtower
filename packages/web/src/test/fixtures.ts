@@ -77,6 +77,8 @@ export function run(overrides: Partial<Run> = {}): Run {
     waitsForCheck: null,
     fromSighting: false,
     stoppedAt: null,
+    bundleVersionId: null,
+    bundleVersion: null,
     handoffShape: null,
     ...overrides,
   });
