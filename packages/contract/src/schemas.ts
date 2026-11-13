@@ -1407,21 +1407,36 @@ export const OpsState = z.object({
 // The instructions of the runs (ADR 0034). A bundle is a named set of files: skills, bindings and scripts, at the
 // paths that the skills use. Each write makes a new version, and a version does not change. Each team has one bundle.
 
-// A relative path with "/" between its segments: no leading or trailing "/", no empty segment, no "." or ".."
-// segment and no "\".
-export const BundlePath = z
+// A lone UTF-16 surrogate: a string with one is not valid UTF-8 text.
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+// The text of a bundle: a path, a content or a note. The store keeps it exactly, so the api refuses text that it
+// cannot keep: the character U+0000, and a lone UTF-16 surrogate (text that is not valid UTF-8).
+export const BundleText = z
   .string()
-  .min(1)
+  .refine((text) => !text.includes("\u0000"), { message: "the text has the character U+0000" })
+  .refine((text) => !LONE_SURROGATE.test(text), { message: "the text is not valid UTF-8: it has a lone UTF-16 surrogate" });
+
+// The largest length of a path of a bundle file, in characters.
+export const BUNDLE_PATH_MAX = 1024;
+
+// A relative path with "/" between its segments: no leading or trailing "/", no empty segment, no "." or ".."
+// segment and no "\". It is BundleText, of at most BUNDLE_PATH_MAX characters.
+export const BundlePath = BundleText.min(1)
+  .max(BUNDLE_PATH_MAX)
   .refine((path) => !path.includes("\\") && path.split("/").every((s) => s !== "" && s !== "." && s !== ".."), {
     message: 'a relative path with "/" between its segments, with no "..", "." or empty segment',
   });
 
 // executable: the file has the mode 755 when a run loads it, for example a script.
-export const BundleFile = z.object({ path: BundlePath, content: z.string(), executable: z.boolean() });
+export const BundleFile = z.object({ path: BundlePath, content: BundleText, executable: z.boolean() });
 
-// The largest content of a file, and of all the files of a version, in UTF-8 bytes. A write above it gets 413.
+// The largest content of a file, in UTF-8 bytes. The largest version: the contents of its files and its note, in
+// UTF-8 bytes. A write above one of them gets 413.
 export const BUNDLE_FILE_MAX_BYTES = 1024 * 1024;
 export const BUNDLE_VERSION_MAX_BYTES = 8 * 1024 * 1024;
+// The largest count of files of a version. A write with more gets 400.
+export const BUNDLE_FILES_MAX = 1000;
 
 // number: 1 for the first version of the bundle, then 2, 3... files: in path order.
 export const BundleVersion = z.object({
@@ -1463,8 +1478,8 @@ function clashingPaths(files: { path: string }[]): string[] {
 export const WriteBundleVersion = z
   .object({
     base: z.number().int().min(1).nullable(),
-    note: z.string(),
-    files: z.array(BundleFile).min(1),
+    note: BundleText,
+    files: z.array(BundleFile).min(1).max(BUNDLE_FILES_MAX),
   })
   .superRefine((input, ctx) => {
     const clashes = clashingPaths(input.files);

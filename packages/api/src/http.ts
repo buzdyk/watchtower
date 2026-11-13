@@ -28,7 +28,23 @@ const uniqueConflicts: Record<string, (detail: unknown) => HttpError> = {
     ),
   runs_active_watch_unique: () => watchHasActiveRun(),
   watches_open_issue_unique: () => conflict("the issue already has a watch that is not done"),
+  bundles_pkey: (detail) => {
+    const name = keyOf(detail, "name");
+    return conflict(name ? `bundle ${name} exists` : "the bundle exists");
+  },
+  bundle_versions_bundle_number_unique: (detail) => {
+    const [bundle, number] = (keyOf(detail, "bundle, number") ?? "").split(", ");
+    return conflict(bundle && number ? `another write made version ${number} of bundle ${bundle}` : "another write made a version of the bundle");
+  },
 };
+
+// The value of the key in the detail of a unique violation, for example wt in "Key (name)=(wt) already exists.".
+function keyOf(detail: unknown, columns: string): string | undefined {
+  if (typeof detail !== "string") return undefined;
+  const prefix = `Key (${columns})=(`;
+  const suffix = ") already exists.";
+  return detail.startsWith(prefix) && detail.endsWith(suffix) ? detail.slice(prefix.length, -suffix.length) : undefined;
+}
 
 // The 409 for a unique violation (SQLSTATE 23505) of one of these indexes, or undefined. drizzle puts the
 // error of the driver in `cause`.
@@ -66,7 +82,7 @@ const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[
 const storable = (_key: string, value: unknown) =>
   typeof value === "string" ? value.replace(NUL, "").replace(LONE_SURROGATE, "\uFFFD") : value;
 
-// The JSON of a request body. Each route that reads a body reads it through this function.
+// The JSON of a request body. Each route that reads a body reads it through this function or readExactBody.
 export function parseJson(text: string): unknown {
   try {
     return JSON.parse(text, storable);
@@ -77,6 +93,25 @@ export function parseJson(text: string): unknown {
 
 export async function readBody<T>(c: Context, schema: Schema<T>): Promise<T> {
   return validate(schema, parseJson(await c.req.text()));
+}
+
+// The body as it is: no change to a string value, and 400 for a body that is not valid UTF-8 or not JSON. For a
+// route that stores the text exactly: its schema refuses U+0000 and a lone surrogate (BundleText), so that the
+// store does not get a changed text.
+export async function readExactBody<T>(c: Context, schema: Schema<T>): Promise<T> {
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(await c.req.arrayBuffer());
+  } catch {
+    throw new HttpError(400, { error: "the body is not valid UTF-8" });
+  }
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw new HttpError(400, { error: "invalid JSON" });
+  }
+  return validate(schema, json);
 }
 
 export const now = () => new Date().toISOString();

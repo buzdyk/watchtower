@@ -5,27 +5,31 @@ import { bodyLimit } from "hono/body-limit";
 import {
   type Bundle,
   BUNDLE_FILE_MAX_BYTES,
+  BUNDLE_FILES_MAX,
+  BUNDLE_PATH_MAX,
   BUNDLE_VERSION_MAX_BYTES,
   type BundleFile,
   type BundleVersion,
   type BundleVersionSummary,
   CreateBundle,
+  INT4_MAX,
   SetTeamBundle,
   Team,
   WriteBundleVersion,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { bundleFiles, bundles, bundleVersions, teamBundles } from "../db/schema.ts";
-import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
+import { conflict, HttpError, notFound, now, readBody, readExactBody, validate } from "../http.ts";
 
 // The instructions of the runs (ADR 0034). A person writes a bundle through the web app. The runner client and the
 // MCP tools of a run have only the reads, so a run cannot write a bundle or set the bundle of a team.
 
 const tooLarge = (error: string) => new HttpError(413, { error });
 
-// The JSON of a write can be longer than the content of its files: an escape takes two or more bytes. Above this
-// size, the api does not read the body.
-const WRITE_BODY_MAX_BYTES = 4 * BUNDLE_VERSION_MAX_BYTES;
+// The JSON of a write can be longer than the text of its version. An escape takes at most 6 bytes for 1 byte of
+// text (\u0001) or for 1 character of a path, and each file adds its keys. So a write of a version at its limits
+// fits in this size. Above this size, the api does not read the body, and gives 413.
+export const WRITE_BODY_MAX_BYTES = 6 * BUNDLE_VERSION_MAX_BYTES + BUNDLE_FILES_MAX * (6 * BUNDLE_PATH_MAX + 64) + 1024;
 
 // The rows of one insert of files. Postgres takes at most 65535 parameters in one statement.
 const FILE_ROWS_PER_INSERT = 1000;
@@ -84,15 +88,18 @@ async function toBundle(store: Reader, name: string): Promise<Bundle> {
   return (await toBundles(store, [name]))[0]!;
 }
 
-// 413 when a file or the version is above its limit, in UTF-8 bytes.
-function requireSize(files: BundleFile[]): void {
-  let total = 0;
+// 413 when the content of a file, or the version, is above its limit, in UTF-8 bytes. The version counts the
+// contents of its files and its note. The schema limits the length of a path (BUNDLE_PATH_MAX).
+function requireSize({ files, note }: WriteBundleVersion): void {
+  let total = Buffer.byteLength(note, "utf8");
   for (const file of files) {
     const bytes = Buffer.byteLength(file.content, "utf8");
     if (bytes > BUNDLE_FILE_MAX_BYTES) throw tooLarge(`the file ${file.path} has ${bytes} bytes; the limit is ${BUNDLE_FILE_MAX_BYTES}`);
     total += bytes;
   }
-  if (total > BUNDLE_VERSION_MAX_BYTES) throw tooLarge(`the files have ${total} bytes; the limit of a version is ${BUNDLE_VERSION_MAX_BYTES}`);
+  if (total > BUNDLE_VERSION_MAX_BYTES) {
+    throw tooLarge(`the contents and the note have ${total} bytes; the limit of a version is ${BUNDLE_VERSION_MAX_BYTES}`);
+  }
 }
 
 const byPath = (a: BundleFile, b: BundleFile) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
@@ -143,11 +150,12 @@ export async function setTeamBundle(tx: Store, team: Team, name: string): Promis
   return toBundle(tx, name);
 }
 
-// The version of the bundle with this number. 404 when the bundle or the version does not exist.
+// The version of the bundle with this number. 404 when the bundle or the version does not exist, also for a number
+// above INT4_MAX: the column is an integer.
 async function requireVersion(store: Reader, name: string, param: string): Promise<BundleVersion> {
   await requireBundle(store, name);
   const number = /^[1-9]\d{0,9}$/.test(param) ? Number(param) : NaN;
-  const row = Number.isSafeInteger(number)
+  const row = Number.isSafeInteger(number) && number <= INT4_MAX
     ? await first(store.select(summary).from(bundleVersions).where(and(eq(bundleVersions.bundle, name), eq(bundleVersions.number, number))).limit(1))
     : undefined;
   if (!row) throw notFound("bundle version");
@@ -183,8 +191,8 @@ export function bundleRoutes(db: Api) {
         },
       }),
       async (c) => {
-        const input = await readBody(c, WriteBundleVersion);
-        requireSize(input.files);
+        const input = await readExactBody(c, WriteBundleVersion);
+        requireSize(input);
         const version = await db.write((tx) => writeBundleVersion(tx, c.req.param("name"), input));
         return c.json(version satisfies BundleVersion, 201);
       },

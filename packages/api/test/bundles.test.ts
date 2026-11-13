@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   BUNDLE_FILE_MAX_BYTES,
+  BUNDLE_FILES_MAX,
+  BUNDLE_PATH_MAX,
   BUNDLE_VERSION_MAX_BYTES,
   createBundleWriter,
   createClient,
@@ -12,6 +14,7 @@ import {
   RUN_TURN_OF_OTHER_RUNNER,
 } from "@watchtower/contract";
 import { readSeedFiles, seedBundle } from "../src/bundle-seed.ts";
+import { WRITE_BODY_MAX_BYTES } from "../src/routes/bundles.ts";
 import { agentRun, setup, TOKEN } from "./helpers.ts";
 
 const files = [
@@ -151,6 +154,104 @@ describe("bundles", () => {
     expect(res.status).toBe(201);
   });
 
+  it("a write with a note above the limit of a version, or a note and files above it together, gives 413", async () => {
+    const { call } = await setup();
+    await call("POST", "/bundles", { name: "wt" });
+    let res = await call("POST", "/bundles/wt/versions", { base: null, note: "x".repeat(BUNDLE_VERSION_MAX_BYTES + 1), files });
+    expect(res.status).toBe(413);
+    const full = "x".repeat(BUNDLE_FILE_MAX_BYTES);
+    const count = BUNDLE_VERSION_MAX_BYTES / BUNDLE_FILE_MAX_BYTES;
+    const many = Array.from({ length: count }, (_, i) => ({ path: `f${i}.md`, content: full, executable: false }));
+    res = await call("POST", "/bundles/wt/versions", { base: null, note: "x", files: many });
+    expect(res.status).toBe(413);
+    expect(res.body.error).toBe(`the contents and the note have ${BUNDLE_VERSION_MAX_BYTES + 1} bytes; the limit of a version is ${BUNDLE_VERSION_MAX_BYTES}`);
+    expect((await call("GET", "/bundles/wt/versions")).body).toEqual([]);
+  });
+
+  it("a version at its limit goes in through the body limit, also when each byte takes the longest JSON escape", async () => {
+    const { call } = await setup();
+    await call("POST", "/bundles", { name: "wt" });
+    // U+0001 takes 6 bytes in JSON: \u0001.
+    const full = "\u0001".repeat(BUNDLE_FILE_MAX_BYTES);
+    const count = BUNDLE_VERSION_MAX_BYTES / BUNDLE_FILE_MAX_BYTES;
+    const path = (i: number) => `${i}`.padEnd(BUNDLE_PATH_MAX, "\u0001");
+    const many = Array.from({ length: count }, (_, i) => ({ path: path(i), content: full, executable: false }));
+    const body = JSON.stringify({ base: null, note: "", files: many });
+    expect(body.length).toBeGreaterThan(6 * BUNDLE_VERSION_MAX_BYTES);
+    const res = await call("POST", "/bundles/wt/versions", body);
+    expect(res.status).toBe(201);
+    expect(res.body.files).toHaveLength(count);
+  });
+
+  it("a body above the body limit gives 413 from the body limit", async () => {
+    const { call } = await setup();
+    await call("POST", "/bundles", { name: "wt" });
+    const body = JSON.stringify({ base: null, note: "x".repeat(WRITE_BODY_MAX_BYTES), files });
+    const res = await call("POST", "/bundles/wt/versions", body);
+    expect(res.status).toBe(413);
+    expect(res.body.error).toBe(`the body is above ${WRITE_BODY_MAX_BYTES} bytes`);
+    expect((await call("GET", "/bundles/wt/versions")).body).toEqual([]);
+  });
+
+  it("a write with more than BUNDLE_FILES_MAX files, or a path above BUNDLE_PATH_MAX, gives 400", async () => {
+    const { call } = await setup();
+    await call("POST", "/bundles", { name: "wt" });
+    const write = (files: unknown[]) => call("POST", "/bundles/wt/versions", { base: null, note: "", files });
+    const file = (path: string) => ({ path, content: "", executable: false });
+    expect((await write(Array.from({ length: BUNDLE_FILES_MAX + 1 }, (_, i) => file(`f${i}`)))).status).toBe(400);
+    expect((await write([file("a".repeat(BUNDLE_PATH_MAX + 1))])).status).toBe(400);
+    expect((await call("GET", "/bundles/wt/versions")).body).toEqual([]);
+    // At the limits, the write goes in.
+    expect((await write(Array.from({ length: BUNDLE_FILES_MAX }, (_, i) => file(`f${i}`)))).status).toBe(201);
+    expect((await call("POST", "/bundles/wt/versions", { base: 1, note: "", files: [file("a".repeat(BUNDLE_PATH_MAX))] })).status).toBe(201);
+  });
+
+  it("a write with U+0000 or a lone surrogate in a content, a path or the note gives 400, and the store keeps no changed text", async () => {
+    const { call } = await setup();
+    await call("POST", "/bundles", { name: "wt" });
+    // The JSON escapes stay in the body: JSON.stringify gives \u0000 and a lone \ud800 as escapes.
+    const write = (note: string, path: string, content: string) =>
+      call("POST", "/bundles/wt/versions", JSON.stringify({ base: null, note, files: [{ path, content, executable: false }] }));
+    for (const bad of ["a\u0000b", "a\ud800b", "a\udc00", "\ud800"]) {
+      expect((await write("", "a.md", bad)).status, `content ${JSON.stringify(bad)}`).toBe(400);
+      expect((await write("", `a${bad}.md`, "x")).status, `path ${JSON.stringify(bad)}`).toBe(400);
+      expect((await write(bad, "a.md", "x")).status, `note ${JSON.stringify(bad)}`).toBe(400);
+    }
+    expect((await call("GET", "/bundles/wt/versions")).body).toEqual([]);
+    // A pair of surrogates is one character: the write goes in, and the read gives it as it is.
+    const res = await write("\ud83d\ude00", "a.md", "\ud83d\ude00 \u0001");
+    expect(res.status).toBe(201);
+    expect((await call("GET", "/bundles/wt/versions/1")).body.files[0].content).toBe("\ud83d\ude00 \u0001");
+  });
+
+  it("a write with a body that is not valid UTF-8 gives 400", async () => {
+    const { app } = await setup();
+    await app.request("/bundles", {
+      method: "POST",
+      headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+      body: JSON.stringify({ name: "wt" }),
+    });
+    const head = new TextEncoder().encode('{"base":null,"note":"","files":[{"path":"a.md","executable":false,"content":"');
+    const tail = new TextEncoder().encode('"}]}');
+    const body = new Uint8Array([...head, 0xff, 0xfe, ...tail]);
+    const res = await app.request("/bundles/wt/versions", {
+      method: "POST",
+      headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+      body,
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "the body is not valid UTF-8" });
+  });
+
+  it("two writes on the same base at the same time give one 201 and one 409, not 500", async () => {
+    const { call } = await setup();
+    await call("POST", "/bundles", { name: "wt" });
+    const write = (note: string) => call("POST", "/bundles/wt/versions", { base: null, note, files });
+    const results = await Promise.all([write("one"), write("two")]);
+    expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
+    expect((await call("GET", "/bundles/wt/versions")).body).toHaveLength(1);
+  });
+
   it("a read of a version or a bundle that does not exist gives 404", async () => {
     const { call } = await setup();
     expect((await call("GET", "/bundles/nope/versions")).status).toBe(404);
@@ -158,7 +259,7 @@ describe("bundles", () => {
     expect((await call("POST", "/bundles/nope/versions", { base: null, note: "", files })).status).toBe(404);
     await call("POST", "/bundles", { name: "wt" });
     expect((await call("GET", "/bundles/wt/versions")).body).toEqual([]);
-    for (const number of ["1", "0", "-1", "x", "1.5", "99999999999"]) {
+    for (const number of ["1", "0", "-1", "x", "1.5", "99999999999", "2147483648"]) {
       expect((await call("GET", `/bundles/wt/versions/${number}`)).status, number).toBe(404);
     }
   });
