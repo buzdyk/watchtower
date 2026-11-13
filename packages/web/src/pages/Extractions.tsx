@@ -14,7 +14,7 @@ import { flushSync } from "react-dom";
 import {
   DEV_CUTOFF,
   EXTRACTION_PAGE_MAX,
-  Team,
+  ExtractionTeam,
   type Extraction,
   type ExtractionAction,
   type ExtractionHint,
@@ -385,7 +385,7 @@ type CardProps = {
 // The button that opens the file form, and so the start after the filing.
 type FileAction = "file" | FileThen;
 // The open form of a row: its action and the fields as the user edited them.
-type DraftFields = { action: FileAction; title: string; body: string; team: Team };
+type DraftFields = { action: FileAction; title: string; body: string; team: ExtractionTeam };
 // openedOn: the status of the row when the form opened. sending: the send of the form while the api has not
 // answered. error: the error of the last send. A row that mounts again during the send shows the send, and its
 // result.
@@ -699,7 +699,7 @@ type FormProps = {
   onDraft: ((draft: DraftFields) => void) | undefined;
   sending: boolean;
   onCancel: () => void;
-  onSubmit: (input: { title: string; body: string; team: Team }) => void;
+  onSubmit: (input: { title: string; body: string; team: ExtractionTeam }) => void;
 };
 
 // The label of the submit button for each action.
@@ -741,8 +741,8 @@ function FileForm({ extraction, action, draft, autoFocus, onDraft, sending, onCa
         </div>
         <div className="field">
           <label htmlFor={`${id}-team`}>Team</label>
-          <select id={`${id}-team`} value={team} onChange={(e) => edit({ team: Team.parse(e.target.value) })}>
-            {Team.options.map((t) => (
+          <select id={`${id}-team`} value={team} onChange={(e) => edit({ team: ExtractionTeam.parse(e.target.value) })}>
+            {ExtractionTeam.options.map((t) => (
               <option key={t} value={t}>
                 {t}
               </option>

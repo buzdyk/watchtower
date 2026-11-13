@@ -1,6 +1,6 @@
 import type { Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
-import type { ApiError } from "@watchtower/contract";
+import { type ApiError, TeamQuery } from "@watchtower/contract";
 
 export class HttpError extends Error {
   constructor(
@@ -115,3 +115,11 @@ export async function readExactBody<T>(c: Context, schema: Schema<T>): Promise<T
 }
 
 export const now = () => new Date().toISOString();
+
+// The team of the query of a route that keeps one state for each team (ADR 0033). WT when the query has none. 400
+// for a team that is not a team key.
+export const teamOf = (c: Context) => validate(TeamQuery, c.req.query()).team;
+
+// The team of the query, or undefined when the query has none: a route that acts on all teams with no team. 400
+// for a team that is not a team key.
+export const teamOrAll = (c: Context) => (c.req.query("team") === undefined ? undefined : teamOf(c));
