@@ -42,8 +42,8 @@ export const NOT_WT_ACTION = "Only the supervisor of WT runs pull, up and releas
 // The ops actions that only the supervisor of WT runs.
 const WT_ACTIONS: readonly OpsAction[] = ["pull", "up", "release"];
 export const RELEASE_NOT_DONE = "The run ends failed, not done: the api did not record the done release.";
-// The log line when the contract of the supervisor is not the contract of the api. The runner action of the
-// Ops page does not restart the supervisor, so the supervisor claims the ops runs also with another contract.
+// The log line in WT when the contract of the supervisor is not the contract of the api. The runner action of WT
+// does not restart the supervisor, so the supervisor claims the ops runs also with another contract.
 export const SUPERVISOR_CONTRACT =
   "supervisor: the contract of this supervisor is not the contract of the api. Restart the supervisor: make supervisor";
 // The same line in a project devcontainer: there the runner action installs the new package, and the supervisor

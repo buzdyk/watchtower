@@ -2003,7 +2003,7 @@ describe("the runner action of a project", () => {
 
   for (const [name, health] of [
     ["no contract", { ok: true as const }],
-    ["a contract that is not 64 hex characters", { ok: true as const, contract: "C".repeat(64) }],
+    ["a contract that is not 64 lowercase hex characters", { ok: true as const, contract: "C".repeat(64) }],
   ] as const) {
     it(`op_execute refuses when the api gives ${name}, and nothing runs`, async () => {
       let refused: { error: boolean; text: string } | undefined;

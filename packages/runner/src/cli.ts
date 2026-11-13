@@ -155,8 +155,7 @@ async function supervise(): Promise<void> {
   });
   stopOnSignals(process, () => void supervisor.stop().then(() => shutdown.abort()));
   console.error(`supervisor: team ${team}, pid ${process.pid}, checkout ${checkout}, api ${api.baseUrl}`);
-  // After the end of a runner run of a project, the supervisor exits with SUPERVISOR_RESTART_EXIT, and the start
-  // script of the runner package starts it again on the new package (ADR 0033, Runner package).
+  // Exits with SUPERVISOR_RESTART_EXIT after a runner run of a project, else with 0.
   await superviseThenExit(supervisor, shutdown.signal);
 }
 

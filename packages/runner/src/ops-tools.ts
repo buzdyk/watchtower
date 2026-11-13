@@ -41,8 +41,7 @@ const PROBE_TIMEOUT_MS = 5_000;
 // A team other than WT: a project devcontainer (ADR 0033, Ops). Its supervisor has only the runner action.
 export const isProject = (team: Team) => team !== "WT";
 
-// The command of the action of a supervisor of the team, as one line. runner in a project installs the runner
-// package again and starts the runner on it, and is not make runner.
+// The command of the action for a supervisor of the team, as one line.
 export const opsCommandText = (action: OpsAction, team: Team = "WT") =>
   isProject(team) && action === "runner" ? PROJECT_RUNNER_COMMAND : commandText(action);
 
@@ -281,7 +280,7 @@ export function createOpsTools({
           if (read instanceof Error) return refuse(`${command} does not run: ${sentence(`the supervisor cannot read the contract version of the api: ${read.message}`)} Nothing ran.`);
           if (read === null || !CONTRACT_PATTERN.test(read)) {
             return refuse(
-              `${command} does not run: ${read === null ? "the api gives no contract version" : `the contract version of the api, ${JSON.stringify(read)}, is not 64 hex characters`}. Nothing ran.`,
+              `${command} does not run: ${read === null ? "the api gives no contract version" : `the contract version of the api, ${JSON.stringify(read)}, is not 64 lowercase hex characters`}. Nothing ran.`,
             );
           }
           contract = read;

@@ -266,7 +266,7 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
   // Runs the steps of runner in a project, step by step, as execute does. Throws, and runs nothing, for a contract
   // that does not match CONTRACT_PATTERN.
   async function executeProjectRunner(contract: string): Promise<ExecuteResult> {
-    if (!CONTRACT_PATTERN.test(contract)) throw new Error(`the contract version ${JSON.stringify(contract)} is not 64 hex characters`);
+    if (!CONTRACT_PATTERN.test(contract)) throw new Error(`the contract version ${JSON.stringify(contract)} is not 64 lowercase hex characters`);
     let output = "";
     for (const [file, ...args] of projectRunnerSteps(contract)) {
       const step = [file, ...args].join(" ");
