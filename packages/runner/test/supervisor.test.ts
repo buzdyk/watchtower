@@ -2023,6 +2023,24 @@ describe("the runner action of a project", () => {
     });
   }
 
+  it("op_execute refuses when the read of the contract of the api fails, and nothing runs", async () => {
+    let refused: { error: boolean; text: string } | undefined;
+    const s = await project([
+      async function* ({ call }) {
+        refused = await call(OP_EXECUTE);
+        await call(OP_FINISH, { status: "failed", summary: "No contract." });
+        yield result();
+      },
+    ]);
+    // The read of the tick fails too: the tick then claims with no check.
+    s.fake.health.mockRejectedValue(new ApiRequestError(500, null));
+    await tickAndWait(s.supervisor);
+    expect(refused!.error).toBe(true);
+    expect(refused!.text).toBe("watchtower install <contract> && watchtower runner does not run: the supervisor cannot read the contract version of the api: HTTP 500. Nothing ran.");
+    expect(s.exec.lines()).toEqual([]);
+    expect(s.fake.runs.addMessage).not.toHaveBeenCalledWith("ops1", { text: executeNote("runner", "NS") });
+  });
+
   it("op_execute refuses while runs of the team are running, and runs after the answer go-on", async () => {
     let refused: { error: boolean; text: string } | undefined;
     const s = await project([

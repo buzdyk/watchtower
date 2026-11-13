@@ -7,10 +7,10 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { ApiRequestError, OpsAction } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { executeNote, GO_ON, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP } from "../src/ops-tools.ts";
-import { commandEnv, composeJson, type Exec, FETCH_TIMEOUT_MS, githubRepo, INSTALL_TIMEOUT_MS, KILL_GRACE_MS, MERGE_TIMEOUT_MS, OPS_COMMANDS, OUTPUT_TAIL, parseComposePs, parseMergedPrs, pullFollowUp, spawnExec, STEP_TIMEOUTS } from "../src/ops.ts";
+import { commandEnv, composeJson, createOps, type Exec, FETCH_TIMEOUT_MS, githubRepo, INSTALL_TIMEOUT_MS, KILL_GRACE_MS, MERGE_TIMEOUT_MS, OPS_COMMANDS, OUTPUT_TAIL, parseComposePs, parseMergedPrs, pullFollowUp, spawnExec, STEP_TIMEOUTS } from "../src/ops.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
 import { message, question, release, run, serveRuns } from "./fakes.ts";
-import { callTool, type ExecState, HEALTHY, isRead, opsSetup } from "./ops-fakes.ts";
+import { callTool, type ExecState, fakeExec, HEALTHY, isRead, opsSetup } from "./ops-fakes.ts";
 
 const running = [run({ id: "dev1", kind: "implementation", issue: "WT-7", status: "running" })];
 const answered = (optionKey: string, runId = "ops1") =>
@@ -187,6 +187,16 @@ describe("the team of the supervisor", () => {
     await call(OP_HEALTH);
     expect(fake.runs.list).toHaveBeenCalledWith({ status: "running", team: "WT" });
     expect(fake.runner.get.mock.calls.every(([o]) => (o as { team?: string }).team === "WT")).toBe(true);
+  });
+});
+
+// The second wall after the check of op_execute: the steps take only a contract that matches CONTRACT_PATTERN.
+describe("executeProjectRunner", () => {
+  it("throws for a contract that is not 64 lowercase hex characters, and runs nothing", async () => {
+    const exec = fakeExec();
+    const ops = createOps({ exec: exec.exec, cwd: "/nowhere", env: {} });
+    await expect(ops.executeProjectRunner("C".repeat(64))).rejects.toThrow("is not 64");
+    expect(exec.exec).not.toHaveBeenCalled();
   });
 });
 
