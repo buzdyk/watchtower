@@ -938,6 +938,28 @@ out=$(timeout 60 sh scripts/supervisor-loop env -C "$PWD/packages/runner" node_m
 check "the loop starts tsx again after its exit with 75, and ends after its exit with 0" \
   '[ $rc -eq 0 ] && [ "$(wc -l < "$tmp/tsx-starts")" -eq 2 ] && [ "$(sort -u "$tmp/tsx-starts")" = "$PWD/packages/runner" ] && [[ $out == *"supervisor-loop: the supervisor exited with 75. It starts again on the new code."* ]] && [[ $out == *"supervisor-loop: ends. The last exit code of the supervisor: 0."* ]]'
 
+# A pull or a release can change scripts/supervisor-loop. After the exit with 75, the loop runs the new script with
+# exec: the same pid and the same session, and the new script starts the supervisor again. The test changes a copy of
+# the script as git does: a new file in its place.
+mkdir -p "$tmp/loop"; cp scripts/supervisor-loop "$tmp/loop/supervisor-loop"
+lp="SUPERVISOR_LOOP_SCRIPT=$tmp/loop/supervisor-loop"
+rm -f "$tmp/supervisor-restarted" "$tmp/supervisor-hold" "$tmp/supervisor-stop"; : > "$tmp/supervisor-starts"; : > "$tmp/supervisor-hold-first"; : > "$tmp/supervisor.log"
+m supervisor SUPERVISOR="$once" "$lp" >/dev/null
+loop=$(cat "$tmp/supervisor.pid")
+within3 '[ "$(starts)" -eq 1 ]'
+{ head -n 1 "$tmp/loop/supervisor-loop"; echo 'echo "supervisor-loop: the new script in $$"'; tail -n +2 "$tmp/loop/supervisor-loop"; } > "$tmp/loop/new"
+mv "$tmp/loop/new" "$tmp/loop/supervisor-loop"
+rm -f "$tmp/supervisor-hold-first"
+within3 '[ "$(starts)" -eq 2 ] && [ -n "$(stub_child)" ]'
+child=$(stub_child)
+check "the loop runs the new loop script after the exit with 75, with the same pid, session and pid file" \
+  '[ "$(starts)" -eq 2 ] && grep -qx "supervisor-loop: the new script in $loop" "$tmp/supervisor.log" && [ "$(cat "$tmp/supervisor.pid")" = "$loop" ] && [ "$(cut -d" " -f2 "$tmp/supervisor-starts" | sort -u)" = "$loop" ] && [ "$(ps -o sid= -p "$child" | tr -d " ")" = "$loop" ] && inloop "$child" && [ "$(loops)" -eq 1 ]'
+out=$(m supervisor SUPERVISOR="sh test/stub-supervisor.sh $tmp fail" "$lp")
+check "supervisor stops the new loop script and its supervisor cleanly" \
+  '[[ $out == *"supervisor: stopping $loop"* ]] && [ "$(session_count "$loop")" -eq 0 ] && [ -s "$tmp/supervisor-stop" ] && grep -q "^supervisor-loop: ends. A stop signal came." "$tmp/supervisor.log"'
+within3 '[ "$(sups)" -eq 0 ]'
+rm -f "$tmp/supervisor.pid"
+
 # The handover (handover_supervisor): the supervisor of the release that brings the loop runs outside it. The stub
 # of the old supervisor starts as the Makefile without the loop started it: the pid file has its own pid.
 rm -f "$tmp/wait-started" "$tmp/ops-idle" "$tmp/supervisor-stop" "$tmp/supervisor-handover.pid"

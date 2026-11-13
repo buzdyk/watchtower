@@ -551,17 +551,12 @@ export function createOpsTools({
     return restartPending ? { state: "installed", reason: PENDING_REASON } : null;
   }
 
-  // The line about the new start of the supervisor, and the line about a change to its loop.
+  // The line about the new start of the supervisor.
   function supervisorLines(): string[] {
     const c = change();
-    const out: string[] = [];
-    if (c) {
-      const end = c.state === "installed" ? (inLoop ? SUPERVISOR_RESTART : NOT_IN_LOOP) : inLoop ? NOT_INSTALLED : NOT_INSTALLED_NOT_IN_LOOP;
-      out.push(`${c.reason} ${end}`);
-    }
-    // A pull of no-op has no files, and a release has files only after a merge that exited 0.
-    if (executed?.changedFiles?.some((f) => LOOP_FILES.includes(f))) out.push(action === "pull" ? PULL_LOOP_LINE : RELEASE_LOOP_LINE);
-    return out;
+    if (!c) return [];
+    const end = c.state === "installed" ? (inLoop ? SUPERVISOR_RESTART : NOT_IN_LOOP) : inLoop ? NOT_INSTALLED : NOT_INSTALLED_NOT_IN_LOOP;
+    return [`${c.reason} ${end}`];
   }
 
   // release: the files since the previous SHA, and how they give the follow-up.
@@ -594,7 +589,7 @@ export function createOpsTools({
   };
 }
 
-// The supervisor cannot start again in a run: it exits after the end of the run, and the loop of the Makefile starts
+// The supervisor cannot start again in a run: it exits after the end of the run, and scripts/supervisor-loop starts
 // it again. So it is a fact, not a follow-up.
 export const SUPERVISOR_RESTART = "The supervisor starts again on the new code after this run.";
 // A new start on new code with the old dependencies can fail, and then the loop ends. So the old supervisor stays.
@@ -609,11 +604,6 @@ const EARLIER_REASON = "The steps of this run changed the supervisor.";
 const PENDING_REASON = "An earlier pull or release changed the supervisor, and the make install of this run succeeded.";
 const PULL_FILES_REASON = "The files of the pull are not known.";
 const RELEASE_FILES_REASON = "The files since the previous release are not known.";
-// The loop and the make command that starts it stay as they are at a new start of the supervisor.
-const LOOP_FILES = ["scripts/supervisor-loop", "Makefile"];
-const LOOP_FIX = "A new start of the supervisor does not load them. Run `make supervisor` to load the new loop.";
-const PULL_LOOP_LINE = `The pull changed scripts/supervisor-loop or the Makefile. ${LOOP_FIX}`;
-const RELEASE_LOOP_LINE = `The files since the previous release change scripts/supervisor-loop or the Makefile. ${LOOP_FIX}`;
 // A release names no follow-up (ADR 0023). The next release takes its follow-up from the newest done release.
 const NEW_RELEASE_LINE = "After the fix, start a new release. It takes its follow-up and its PRs from the newest done release.";
 const NO_SHA_FAILED = "The run ends failed, not done: a done release needs the sha of HEAD.";

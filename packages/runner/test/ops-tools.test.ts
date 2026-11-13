@@ -665,11 +665,14 @@ describe("the follow-up of a pull", () => {
 });
 
 describe("changesSupervisor", () => {
-  it("is true for the files that the supervisor loads: its code, the contract, its dependencies and the tsconfig.json of tsx", () => {
+  it("is true for the files that the supervisor loads: its code, the contract, its dependencies, the tsconfig.json of tsx and its loop", () => {
     for (const f of ["packages/runner/src/ops.ts", "packages/contract/src/schemas.ts", "packages/runner/package.json", "packages/runner/tsconfig.json", "pnpm-lock.yaml"]) {
       expect(changesSupervisor([f]), f).toBe(true);
     }
-    for (const f of ["packages/runner/test/ops.test.ts", "packages/api/tsconfig.json", "scripts/supervisor-loop", "Makefile"]) {
+    // The loop runs scripts/supervisor-loop again before it starts the supervisor again.
+    expect(changesSupervisor(["scripts/supervisor-loop"])).toBe(true);
+    // Each make command reads the Makefile again.
+    for (const f of ["packages/runner/test/ops.test.ts", "packages/api/tsconfig.json", "Makefile"]) {
       expect(changesSupervisor([f]), f).toBe(false);
     }
   });
@@ -749,18 +752,25 @@ describe("a pull that changes the supervisor", () => {
     expect(tools.supervisorChange()).toBe("installed");
   });
 
-  // A new start of the supervisor runs the old loop, from the old make supervisor.
-  for (const f of ["scripts/supervisor-loop", "Makefile"]) {
-    it(`says to run make supervisor to load the new loop when the pull changes ${f}`, async () => {
-      const { call, tools } = await opsSetup("pull", { files: [f] });
-      await call(OP_EXECUTE);
-      await call(OP_FINISH, { status: "done", summary: "Pulled." });
-      expect(tools.finished()!.summary).toContain(
-        "The pull changed scripts/supervisor-loop or the Makefile. A new start of the supervisor does not load them. Run `make supervisor` to load the new loop.",
-      );
-      expect(tools.supervisorChange()).toBeNull();
-    });
-  }
+  // Each make command reads the Makefile again, so a change to it needs no new start and no make supervisor.
+  it("does not say make supervisor, and restarts nothing, when the pull changes only the Makefile", async () => {
+    const { call, tools } = await opsSetup("pull", { files: ["Makefile"] });
+    await call(OP_EXECUTE);
+    await call(OP_FINISH, { status: "done", summary: "Pulled." });
+    expect(tools.finished()!.summary).not.toContain("make supervisor");
+    expect(tools.finished()!.summary).not.toContain(SUPERVISOR_RESTART);
+    expect(tools.supervisorChange()).toBeNull();
+  });
+
+  // The loop runs the new scripts/supervisor-loop at the new start of the supervisor.
+  it("restarts, and does not say make supervisor, when the pull changes scripts/supervisor-loop", async () => {
+    const { call, tools } = await opsSetup("pull", { files: ["scripts/supervisor-loop"] });
+    await call(OP_EXECUTE);
+    await call(OP_FINISH, { status: "done", summary: "Pulled." });
+    expect(tools.finished()!.summary).toContain(fact);
+    expect(tools.finished()!.summary).not.toContain("make supervisor");
+    expect(tools.supervisorChange()).toBe("installed");
+  });
 
   it("does not say it when the pull changed no file that the supervisor loads", async () => {
     const { call, tools } = await opsSetup("pull", { files: ["packages/runner/test/runs.test.ts", "packages/runner/eval/extraction/run.ts", "packages/api/src/app.ts", "watchtower.yaml"] });
@@ -1159,12 +1169,14 @@ describe("a release", () => {
     expect(tools.supervisorChange()).toBe("installed");
   });
 
-  it("says to run make supervisor to load the new loop when the files since the previous release change the Makefile", async () => {
+  it("does not say make supervisor, and restarts nothing, when the files since the previous release change only the Makefile", async () => {
     const { call, tools } = await since(["Makefile"]);
     await call(OP_EXECUTE);
     await call(OP_HEALTH);
     await call(OP_FINISH, { status: "done", summary: "Released." });
-    expect(tools.finished()!.summary).toContain("The files since the previous release change scripts/supervisor-loop or the Makefile. A new start of the supervisor does not load them. Run `make supervisor` to load the new loop.");
+    expect(tools.finished()!.summary).not.toContain("make supervisor");
+    expect(tools.finished()!.summary).not.toContain(SUPERVISOR_RESTART);
+    expect(tools.supervisorChange()).toBeNull();
   });
 
   it("runs make runner when the files since the previous release change watchtower.yaml and no file of the up rule", async () => {

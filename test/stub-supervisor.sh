@@ -6,7 +6,8 @@
 # command. It writes its pid to $1/supervisor-stubborn after it sets SIGTERM to ignored, before a SIGTERM comes.
 # Each start appends a line with its pid and its session to $1/supervisor-starts.
 # With the second argument restart-once, the first start exits with 75 (SUPERVISOR_RESTART_EXIT), as a supervisor
-# after a run that changed its code. A later start waits while $1/supervisor-hold exists before it starts its child,
+# after a run that changed its code. The first start waits while $1/supervisor-hold-first exists before it exits, as a
+# run of the supervisor. A later start waits while $1/supervisor-hold exists before it starts its child,
 # as a slow start of tsx. With the second argument fail, each start exits with 3. With the second argument term-75,
 # the stub exits with 75 after the exit of its child on SIGTERM, as a supervisor whose stop came after a run that
 # changed its code.
@@ -15,6 +16,7 @@ echo "$$ $(ps -o sid= -p $$ | tr -d ' ')" >> "$STUB_DIR/supervisor-starts"
 if [ "$2" = fail ]; then echo "stub supervisor $$ exits with 3"; exit 3; fi
 if [ "$2" = restart-once ] && [ ! -e "$STUB_DIR/supervisor-restarted" ]; then
   : > "$STUB_DIR/supervisor-restarted"
+  while [ -e "$STUB_DIR/supervisor-hold-first" ]; do sleep 0.1; done
   echo "stub supervisor $$ exits with 75"
   exit 75
 fi
