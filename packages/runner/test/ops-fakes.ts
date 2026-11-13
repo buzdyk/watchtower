@@ -64,7 +64,7 @@ export function fakeExec(over: Partial<ExecState> = {}) {
     ...over,
   };
   const calls: { line: string; cwd: string; env: NodeJS.ProcessEnv }[] = [];
-  // The range of the fast-forward, after a merge that moved head.
+  // The range of the merge, after a merge that moved head.
   let fastForward: string | null = null;
   // The count of the merge commits of git merge --no-edit origin/main.
   let merges = 0;
