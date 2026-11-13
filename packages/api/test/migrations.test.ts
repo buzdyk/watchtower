@@ -1109,6 +1109,15 @@ describe("migrations", { timeout: 60_000 }, () => {
     ]);
   });
 
+  it("make the supervisor report of the store the report of WT", async () => {
+    const db = emptyDb();
+    await migrate(db, migrationsUpTo("20261113161010_watch_team"), silent);
+    const at = "2026-01-01T00:00:00.000Z";
+    await db.execute(sql`INSERT INTO supervisor_report (id, pid, reported_at) VALUES (1, 42, ${at})`);
+    await migrate(db, migrationsFolder, silent);
+    expect(await rows(db, sql`SELECT team, pid FROM supervisor_report`)).toEqual([{ team: "WT", pid: 42 }]);
+  });
+
   it("make no first sync on a store with no first sync", async () => {
     const db = emptyDb();
     await migrate(db, migrationsUpTo("20261110071046_drop_runs_worktree_idx"), silent);

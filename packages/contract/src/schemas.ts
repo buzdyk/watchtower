@@ -1431,19 +1431,24 @@ export const RunnerState = z.object({ team: Team, report: RunnerReport.nullable(
 // not of its watch. WT when the query has none.
 export const ClaimQuery = z.object({ kind: z.literal("ops").optional(), runner: z.uuid().optional(), team: Team.default("WT") });
 
-// The body of POST /ops: only the action. Strict: any other field gives 400.
-export const StartOps = z.object({ action: OpsAction }).strict();
+// The body of POST /ops: the action and the team of the ops run (ADR 0033), WT when the body has none. The API gives
+// 400 for pull, up and release of a team other than WT. It also gives 400 for a team other than WT with no current
+// supervisor report: only a supervisor claims an ops run. Strict: any other field gives 400.
+export const StartOps = z.object({ action: OpsAction, team: Team.default("WT") }).strict();
 
 // The body of PUT /supervisor.
 export const PutSupervisor = z.object({ pid: z.number().int().positive().max(INT4_MAX) }).strict();
 
-// The last report of the supervisor. The API sets reportedAt with its own clock.
+// The supervisor reports each minute (ADR 0017). A report older than this is not current: the supervisor stopped.
+export const SUPERVISOR_STALE_MS = 2 * 60_000;
+
+// The last report of the supervisor of a team. The API sets reportedAt with its own clock.
 export const SupervisorReport = PutSupervisor.extend({ reportedAt: Timestamp });
 
 export const OpsState = z.object({
-  // Null before the first report of the supervisor.
+  // Null before the first report of the supervisor of the team.
   supervisor: SupervisorReport.nullable(),
-  // The newest ops run of each action. Null when the action has no run.
+  // The newest ops run of the team for each action. Null when the action has no run.
   last: z.record(OpsAction, Run.nullable()),
 });
 
@@ -2437,7 +2442,7 @@ export type PutRelease = z.input<typeof PutRelease>;
 export type ReleaseListQuery = z.infer<typeof ReleaseListQuery>;
 export type PutPublish = z.infer<typeof PutPublish>;
 // The result of ops.start in the client. POST /ops answers only the run: 201 when it starts, 409 when another
-// ops run is active. started: false on the 409, and run is the active ops run.
+// ops run of the team is active. started: false on the 409, and run is that ops run.
 export type OpsStartResult = { started: boolean; run: Run };
 export type RunStatus = z.infer<typeof RunStatus>;
 export type CreateRun = z.input<typeof CreateRun>;
