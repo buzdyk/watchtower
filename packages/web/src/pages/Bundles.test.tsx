@@ -502,6 +502,24 @@ describe("the diff of two versions", () => {
     }
   });
 
+  it("shows the removed newline at the end of a file for two versions that differ only in it", async () => {
+    // Version 1 is version 2 with the newline at the end of its first file.
+    const [first, ...rest] = v2.files;
+    versions[1] = { ...v2, id: "bv1", number: 1, files: [{ ...first!, content: `${first!.content.replace(/\n$/, "")}\n` }, ...rest] };
+    versions[2] = { ...v2, files: [{ ...first!, content: first!.content.replace(/\n$/, "") }, ...rest] };
+    try {
+      const v = view(wt(), "/bundles/wt/diff?from=1&to=2");
+      const list = await main(v).findByRole("list", { name: "Changed files" });
+      const [file] = within(list).getAllByRole("article") as [HTMLElement];
+      expect(within(list).getAllByRole("article")).toHaveLength(1);
+      expect(within(file).getByText("changed")).toBeInTheDocument();
+      expect(within(file).getByText("newline at end: yes → no")).toBeInTheDocument();
+    } finally {
+      versions[1] = v1;
+      versions[2] = v2;
+    }
+  });
+
   it("says so when no file changed", async () => {
     const v = view(wt(), "/bundles/wt/diff?from=2&to=2");
     expect(await main(v).findByText("No file changed.")).toBeInTheDocument();

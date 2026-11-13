@@ -29,7 +29,7 @@ export function BundleDiffRoute() {
 }
 
 // The files that changed from one version to the other: added, removed, or changed with the line diff of the content
-// and the change of the executable flag. A file with no change does not show. Two versions do not change, so the
+// and the change of the executable flag and of the newline at the end. A file with no change does not show. Two versions do not change, so the
 // page loads once.
 function BundleDiffPage({ name, from, to }: { name: string; from: number; to: number }) {
   const client = useClient();
@@ -65,7 +65,7 @@ const yesNo = (value: boolean) => (value ? "yes" : "no");
 
 function FileDiff({ change }: { change: FileChange }) {
   const id = useId();
-  const { path, kind, before, after, lines } = change;
+  const { path, kind, before, after, lines, newline } = change;
   const box = useScrollBox<HTMLPreElement>(`Changes of ${path}`);
   const flag = before && after && before.executable !== after.executable;
   const executable = !flag && (after ?? before)!.executable;
@@ -82,6 +82,11 @@ function FileDiff({ change }: { change: FileChange }) {
           </span>
         )}
         {executable && <span className="badge">executable</span>}
+        {newline && (
+          <span>
+            newline at end: {yesNo(newline.before)} → {yesNo(newline.after)}
+          </span>
+        )}
       </p>
       {lines.length > 0 && (
         <pre className="spec diff" {...box}>

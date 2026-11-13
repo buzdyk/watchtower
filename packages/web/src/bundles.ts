@@ -2,13 +2,16 @@ import { BundlePath, type BundleFile, clashingPaths } from "@watchtower/contract
 import { type DiffLine, lineDiff } from "./diff.ts";
 
 // The change of one file from a version to another. A changed file has a change of its content, of its executable
-// flag, or of both. lines: the line diff of the content, empty when only the flag changed.
+// flag, or of both. lines: the line diff of the content, empty when only the flag changed. The line diff does not show
+// the newline at the end of the file, so newline gives its change: before and after are true when the content ends
+// with a newline. newline is null when that is the same, or when the file is added or removed.
 export type FileChange = {
   path: string;
   kind: "added" | "removed" | "changed";
   before: BundleFile | null;
   after: BundleFile | null;
   lines: DiffLine[];
+  newline: { before: boolean; after: boolean } | null;
 };
 
 // The files that differ from before to after, in path order. A file with no change is not in the list. With
@@ -24,7 +27,10 @@ export function diffFiles(before: BundleFile[], after: BundleFile[], withLines =
     if (a && b && a.content === b.content && a.executable === b.executable) continue;
     const kind = !a ? "added" : !b ? "removed" : "changed";
     const lines = !withLines || a?.content === b?.content ? [] : lineDiff(a?.content ?? "", b?.content ?? "");
-    changes.push({ path, kind, before: a, after: b, lines });
+    const endA = a?.content.endsWith("\n");
+    const endB = b?.content.endsWith("\n");
+    const newline = a && b && endA !== endB ? { before: endA!, after: endB! } : null;
+    changes.push({ path, kind, before: a, after: b, lines, newline });
   }
   return changes;
 }

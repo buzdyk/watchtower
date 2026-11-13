@@ -31,6 +31,13 @@ describe("diffFiles", () => {
     expect(removed!.lines).toEqual([{ kind: "del", text: "x" }]);
   });
 
+  it("gives the removed newline at the end of a file whose lines are all the same, and no newline change for other files", () => {
+    const [eol, other] = diffFiles([file("a", "x\ny\n"), file("b", "x\n")], [file("a", "x\ny"), file("b", "y\n")]);
+    expect(eol).toMatchObject({ kind: "changed", newline: { before: true, after: false } });
+    expect(eol!.lines.every((l) => l.kind === "same")).toBe(true);
+    expect(other!.newline).toBeNull();
+  });
+
   it("with withLines false, gives the changes with no lines", () => {
     expect(diffFiles([file("a", "x\n")], [file("a", "y\n")], false)).toMatchObject([{ kind: "changed", lines: [] }]);
   });
