@@ -62,14 +62,11 @@ async function firstSync(store: Store, team: Team, at: string, fetchStartedAt: s
   return start;
 }
 
-// The issue of each key left its team (ADR 0033): the runner of the team cannot read or write it in Linear. The open
-// watch of the key ends: it gets doneAt, and its active run stops with ISSUE_LEFT_TEAM, as in a stop of the user
-// (stopRun). The watch, its runs and its questions keep the key. A later move back to the team does not open the
-// watch again: the user starts a new watch. As in Mark done (markDone), the waits of the watch close (closeWaits), so
-// the runner resumes no run of the done watch, and a watch with no PR drops its waiting checks (dropChecks). Mark
-// done closes the waits only of a chat, because its doneBlocker refuses a watch with a wait. Here no check refuses
-// the end, so the waits of each watch close. The stop of the active run also ends a run that waits for the publish
-// of its draft, so the draftWaitRun step of Mark done has no work here.
+// The issue of each key left its team (ADR 0033). The open watch of the key ends with doneAt, and its active runs
+// stop with ISSUE_LEFT_TEAM (stopRun). The watch keeps the key: a move back does not open it again. While the store
+// has no row of the key, reopen gives 409 (requireIssueInStore). As in Mark done, the waits close (closeWaits), and a
+// watch with no PR drops its waiting checks (dropChecks). On a move, the PUT deletes the watched sighting of the
+// watch before this call.
 async function endWatchesOf(tx: Store, keys: string[]) {
   if (!keys.length) return;
   const open = await tx
@@ -90,7 +87,7 @@ export function issueRoutes(db: Api) {
     // Writes an issue only when it is new or its updatedAt is newer than the stored one.
     // An issue that moved to another team gets a new key. The rows of its previous keys go, and their children,
     // sightings and the items of the issue lists point to the new key. The open watch of a previous key ends
-    // (endWatchesOf). The watches, runs and questions keep the previous key.
+    // (endWatchesOf), and its watched sighting goes. The watches, runs and questions keep the previous key.
     .put("/", async (c) => {
       const { fetchStartedAt } = validate(UpsertIssuesQuery, c.req.query());
       const input = await readBody(c, UpsertIssues);
@@ -113,6 +110,13 @@ export function issueRoutes(db: Api) {
           if (gone.length) {
             await tx.delete(issues).where(inArray(issues.key, gone));
             await tx.update(issues).set({ parent: issue.key }).where(inArray(issues.parent, gone));
+            // The watched sighting of a watch that ends (endWatchesOf) goes, so the new key gets an open sighting
+            // (sight): the new team sees the issue as a new issue.
+            const ending = tx
+              .select({ id: watches.id })
+              .from(watches)
+              .where(and(inArray(watches.issue, gone), isNull(watches.doneAt)));
+            await tx.delete(sightings).where(and(inArray(sightings.issue, gone), inArray(sightings.watchId, ending)));
             // The sighting goes with the issue, so a decided issue does not come back with its new key.
             // The issue keeps one sighting: a decided one before an open one. The open sightings of the
             // previous keys that do not move go, with their hints.
