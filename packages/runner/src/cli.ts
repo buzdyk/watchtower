@@ -133,7 +133,7 @@ async function serve(): Promise<void> {
     autoMerge: config.autoMerge,
     mergeHoldPaths: config.mergeHoldPaths,
     // Only the primary runner of WT publishes (ADR 0033).
-    publishCwd: publishCwdFromCheckout(cliCheckout()),
+    publishCwd: publishCwdFromCheckout(cliCheckout(), team),
     releaseTestPr: config.releaseTestPr,
     jev: jevFromEnv(process.env),
     changes: sseChanges(api),
