@@ -265,6 +265,16 @@ describe("bundle lines", () => {
     }
   });
 
+  it("tell the main agent of a handoff and an answer run to give the plugin directory to each subagent that runs a skill", () => {
+    const line =
+      "Tell each subagent that runs a skill: the skills, the bindings and the scripts of this run are in the plugin directory /b/x. In the files of that directory, the paths docs/skills/, docs/agents/ and scripts/ are relative to that directory, not to the checkout, and /<name> is /wt:<name>. A file that is not in that directory is in the checkout.";
+    const runs: Parameters<typeof systemAppend>[2][] = [{ pr: 42, shape: { proof: "shots", review: "full" } }, { pr: 42 }, { pr: 42, answer: true }];
+    for (const run of runs) {
+      expect(systemAppend(true, true, run, false, null, true, false, "/b/x").split("\n").filter((l) => l === line)).toHaveLength(1);
+      expect(systemAppend(true, true, run, false, null, true, false, null)).not.toContain("Tell each subagent that runs a skill");
+    }
+  });
+
   it("give a chat message /<name> of a skill of the bundle the name of the plugin, and keep other messages", () => {
     const skills = ["adr", "grill-pr"];
     expect(skillPrompt("/adr", skills)).toBe("/wt:adr");

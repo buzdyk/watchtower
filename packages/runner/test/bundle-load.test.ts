@@ -138,8 +138,12 @@ describe("the bundle of each turn", () => {
       const files = seen[0]!.files;
       for (const f of BUNDLE_FILES) expect(files.get(`${dir}/${f.path}`)).toEqual({ content: f.content, mode: f.executable ? 0o755 : 0o644 });
       expect(JSON.parse(files.get(`${dir}/.claude-plugin/plugin.json`)!.content)).toEqual({ name: "wt", skills: "./docs/skills/" });
-      // One line of the system prompt names the directory.
-      expect(append(options).split("\n").filter((l) => l.includes(`plugin directory ${dir}.`))).toHaveLength(1);
+      // One line of the system prompt names the directory. In a handoff and an answer run, one more line tells the
+      // main agent to give it to each subagent that runs a skill.
+      const lines = append(options).split("\n").filter((l) => l.includes(`plugin directory ${dir}.`));
+      const subagents = kind.name === "handoff" || kind.name === "answer" ? 1 : 0;
+      expect(lines).toHaveLength(1 + subagents);
+      expect(lines.filter((l) => l.startsWith("Tell each subagent that runs a skill:"))).toHaveLength(subagents);
       // The turn ended: its directory is gone.
       expect(fs.dirs(ROOT)).toEqual([]);
     });
