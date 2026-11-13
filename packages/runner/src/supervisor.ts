@@ -16,7 +16,7 @@ import {
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { sleep } from "./abort.ts";
 import { contractReader } from "./contract-check.ts";
-import { createOpsTools, isProject, OP_FINISH, OPS_TOOLS, type OpsToolset, PROJECT_RESTART_LINE } from "./ops-tools.ts";
+import { createOpsTools, isProject, OP_FINISH, OPS_TOOLS, type OpsToolset, projectRestartLine } from "./ops-tools.ts";
 import type { OpsPort } from "./ops.ts";
 import { noAnswer, retryPost } from "./post.ts";
 import { answersPrompt, OPS_RESTART_PROMPT, opsPrompt, opsSystemPrompt } from "./prompts.ts";
@@ -51,10 +51,12 @@ export const SUPERVISOR_CONTRACT =
 export const PROJECT_SUPERVISOR_CONTRACT =
   "supervisor: the contract of this supervisor is not the contract of the api. Run the runner action of the Ops page: it installs the runner package of the api, and the supervisor starts again on it";
 // The exit code of a supervisor in a project after the end of a runner run. The start script of the runner package
-// starts the supervisor again on the new package only for this code (WT-794).
+// starts the supervisor again only for this code (WT-794).
 export const SUPERVISOR_RESTART_EXIT = 75;
-// The log line before that exit.
+// The log line before that exit, after a watchtower install that exited 0 in this process.
 export const SUPERVISOR_RESTARTS = `supervisor: the runner action ended. The supervisor stops and exits with ${SUPERVISOR_RESTART_EXIT}, to start again on the new package`;
+// The log line before that exit for each other runner run.
+export const SUPERVISOR_RESTARTS_SAME = `supervisor: the runner action ended. The supervisor stops and exits with ${SUPERVISOR_RESTART_EXIT}, to start again`;
 // The log line when a SIGINT or SIGTERM comes again while the stop waits. The stop also waits when no ops command
 // runs: for the abort of the turn and the interrupt of its run.
 export const SUPERVISOR_STOP_WAITS = "supervisor: the stop goes on. It waits for an ops command in progress and for the end of the turn";
@@ -376,12 +378,12 @@ export function createSupervisor({
     if (stopped) return;
     // No tick claims or resumes a run after this: stopped is set before the turn returns.
     stopped = true;
-    log(SUPERVISOR_RESTARTS);
+    log(ended.installed() ? SUPERVISOR_RESTARTS : SUPERVISOR_RESTARTS_SAME);
     restart.abort();
   }
 
-  // The turn, and the end of its run. True when the run ended done or failed.
-  async function runTurn(r: OpsRun, prompt: string, resumeId: string | null, onStart?: () => Promise<void>): Promise<boolean> {
+  // The turn, and the end of its run. The ops tools of the turn when the run ended done or failed, else null.
+  async function runTurn(r: OpsRun, prompt: string, resumeId: string | null, onStart?: () => Promise<void>): Promise<OpsToolset | null> {
     const abortController = new AbortController();
     const beats = beat(r.id, abortController.signal);
     const tools: OpsToolset = opsTools({ client, probe, run: r, team, ops, mask, log });
@@ -483,19 +485,23 @@ export function createSupervisor({
         runner: id,
       });
       log(`ops run ${r.id}: ${r.opsAction} ${status}${finished.followUp ? `, follow-up ${finished.followUp}` : ""}`);
-      return true;
+      return tools;
     }
     // The run waits for the answer only after the turn, so an answer during the turn starts no second turn.
     if (tools.asked()) {
       await client.runs.update(r.id, { status: "waiting", runner: id }).catch((err) => log(`wait run ${r.id}: ${err}`));
-      return false;
+      return null;
     }
     if (abortController.signal.aborted) {
       await client.runs.interrupt(r.id, SUPERVISOR_STOPPED, { runner: id }).catch((err) => log(`interrupt ${r.id}: ${err}`));
-      return false;
+      return null;
     }
     const lines = [mask(error ? `${error.replace(/\.+$/, "")}. ${NO_FINISH}` : NO_FINISH)];
-    if (isProject(team) && r.opsAction === "runner") lines.push(PROJECT_RESTART_LINE);
+    // A query that throws can leave op_execute running: the line waits for the result of the install.
+    if (isProject(team) && r.opsAction === "runner") {
+      await tools.executing();
+      lines.push(projectRestartLine(tools.installed()));
+    }
     // A release that ends with no op_finish ends failed, so its report goes out now, once, before the end of the run.
     // A query that throws can leave op_execute running: the report waits for the result of the steps, as stop() does.
     // An error here does not hold the end of the run: the summary has it, and the run ends failed.
@@ -514,7 +520,7 @@ export function createSupervisor({
     }
     const reason = lines.join("\n\n");
     await client.runs.update(r.id, { status: "failed", error: reason, summary: reason, runner: id });
-    return true;
+    return tools;
   }
 
   // PUT /runs/:id/release, with a timeout on each try (retryPost): the api answers a retry of a PUT that it wrote with

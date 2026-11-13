@@ -52,8 +52,11 @@ export const opsCommandText = (action: OpsAction, team: Team = "WT") =>
 export const executeNote = (action: OpsAction, team: Team = "WT") => `The supervisor runs \`${opsCommandText(action, team)}\`.`;
 
 // The line of the summary of each runner run in a project: the supervisor exits after the run, and the start
-// script of the runner package starts it again (ADR 0033, Runner package).
+// script of the runner package starts it again (ADR 0033, Runner package). PROJECT_RESTART_LINE is for a run whose
+// watchtower install exited 0 in this process, PROJECT_RESTART_SAME_LINE for each other run.
 export const PROJECT_RESTART_LINE = "The supervisor now stops, and the start script of the runner package starts it again on the new package.";
+export const PROJECT_RESTART_SAME_LINE = "The supervisor now stops, and the start script of the runner package starts it again.";
+export const projectRestartLine = (installed: boolean) => (installed ? PROJECT_RESTART_LINE : PROJECT_RESTART_SAME_LINE);
 
 // release: the end of the release, for PUT /runs/:id/release. Null when the supervisor cannot read the sha of HEAD.
 export type OpsFinish = { status: "done" | "failed"; summary: string; followUp: OpsFollowUp | null; release?: PutRelease | null };
@@ -95,6 +98,8 @@ export type OpsToolset = {
   finished: () => OpsFinish | null;
   // Resolves when the op_execute in progress ends, at once when none runs.
   executing: () => Promise<void>;
+  // runner in a project: true when watchtower install of op_execute in this process exited 0.
+  installed: () => boolean;
   // release: the failed report and its summary lines when a turn ends with no op_finish. release is null when the
   // sha of HEAD cannot be read.
   failedRelease: () => Promise<{ release: PutRelease | null; lines: string[] }>;
@@ -438,11 +443,16 @@ export function createOpsTools({
       const end = status === "done" && release?.put === null ? "failed" : status;
       const lines = [summary, ...facts(end, followUp), ...(release !== undefined ? releaseFacts(release) : [])];
       if (end !== status) lines.push(NO_SHA_FAILED);
-      if (projectRunner) lines.push(PROJECT_RESTART_LINE);
+      if (projectRunner) lines.push(projectRestartLine(installed()));
       finished = { status: end, summary: mask(lines.join("\n\n")), followUp, ...(release !== undefined ? { release: release.put } : {}) };
       return ok({ status: end, followUp, result: "The run ends now." });
     },
   );
+
+  // runner in a project: watchtower install is the first step, so it exited 0 when it is not the failed step.
+  function installed(): boolean {
+    return projectRunner && executed !== null && !executed.failedStep?.startsWith("watchtower install ");
+  }
 
   // pull: the follow-up of the files of the fast-forward. When git cannot read the files after the merge, whatever
   // its exit code, the follow-up is up, as for a release (ADR 0017). Null when no fast-forward happened.
@@ -625,6 +635,7 @@ export function createOpsTools({
     executing: async () => {
       while (executing) await executing;
     },
+    installed,
     failedRelease: async () => {
       const end = await releaseEnd("failed");
       return { release: end.put, lines: end.errors.map(mask) };

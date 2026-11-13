@@ -17,7 +17,7 @@ import {
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { z } from "zod";
 import { describe, expect, it, vi } from "vitest";
-import { createOpsTools, executeNote, GO_ON, PROJECT_RESTART_LINE, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP, type OpsToolset } from "../src/ops-tools.ts";
+import { createOpsTools, executeNote, GO_ON, PROJECT_RESTART_LINE, PROJECT_RESTART_SAME_LINE, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP, type OpsToolset } from "../src/ops-tools.ts";
 import { createOps } from "../src/ops.ts";
 import { noAnswer, POST_TIMEOUT_MS, POST_WAITS_MS, retryPost } from "../src/post.ts";
 import { OPS_RESTART_PROMPT, opsPrompt } from "../src/prompts.ts";
@@ -32,6 +32,7 @@ import {
   SUPERVISOR_CONTRACT,
   SUPERVISOR_RESTART_EXIT,
   SUPERVISOR_RESTARTS,
+  SUPERVISOR_RESTARTS_SAME,
   SUPERVISOR_NO_HEARTBEAT,
   SUPERVISOR_STOP_WAITS,
   SUPERVISOR_STOPPED,
@@ -2080,7 +2081,11 @@ describe("the runner action of a project", () => {
     const summary = (end as { summary: string }).summary;
     expect(summary).toContain(`\`${steps[0]}\` exited with 1.`);
     expect(summary).toContain("npm ERR! no package for this contract");
-    expect(summary).toContain(PROJECT_RESTART_LINE);
+    // No new package was installed.
+    expect(summary).toContain(PROJECT_RESTART_SAME_LINE);
+    expect(summary).not.toContain("new package");
+    expect(s.log).toHaveBeenCalledWith(SUPERVISOR_RESTARTS_SAME);
+    expect(s.log).not.toHaveBeenCalledWith(SUPERVISOR_RESTARTS);
   });
 
   it("op_health is healthy when the api answers and a new runner lease of the team is live, with no compose", async () => {
@@ -2162,7 +2167,8 @@ describe("the runner action of a project", () => {
       newRunner(s);
       expect(await s.supervisor.serve(new AbortController().signal)).toBe("restart");
       expect(statusUpdates(s).at(-1)).toEqual(["ops1", expect.objectContaining({ status })]);
-      expect(s.log).toHaveBeenCalledWith(SUPERVISOR_RESTARTS);
+      // The failed run ran no op_execute, so no new package was installed.
+      expect(s.log).toHaveBeenCalledWith(status === "done" ? SUPERVISOR_RESTARTS : SUPERVISOR_RESTARTS_SAME);
       // The supervisor stopped: no claim after the run.
       const claims = s.fake.runs.claim.mock.calls.length;
       await s.supervisor.tick();
@@ -2170,7 +2176,7 @@ describe("the runner action of a project", () => {
     });
   }
 
-  it("gives restart after a turn that ends with no op_finish, with the restart line in the summary", async () => {
+  it("gives restart after a turn that ends with no op_finish, with the restart line of no install in the summary", async () => {
     const s = await project([
       async function* () {
         yield init("sdk-ops");
@@ -2179,7 +2185,22 @@ describe("the runner action of a project", () => {
     ]);
     expect(await s.supervisor.serve(new AbortController().signal)).toBe("restart");
     const [, end] = statusUpdates(s).at(-1)!;
+    expect(end).toMatchObject({ status: "failed", summary: `${NO_FINISH}\n\n${PROJECT_RESTART_SAME_LINE}` });
+  });
+
+  it("gives the restart line of the new package after a turn with an install that exited 0 and no op_finish", async () => {
+    const s = await project([
+      async function* ({ call }) {
+        yield init("sdk-ops");
+        expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0 });
+        yield result();
+      },
+    ]);
+    newRunner(s);
+    expect(await s.supervisor.serve(new AbortController().signal)).toBe("restart");
+    const [, end] = statusUpdates(s).at(-1)!;
     expect(end).toMatchObject({ status: "failed", summary: `${NO_FINISH}\n\n${PROJECT_RESTART_LINE}` });
+    expect(s.log).toHaveBeenCalledWith(SUPERVISOR_RESTARTS);
   });
 
   it("does not give restart while the run waits for an answer, and gives stopped at the stop", async () => {
@@ -2195,6 +2216,7 @@ describe("the runner action of a project", () => {
     stop.abort();
     expect(await serving).toBe("stopped");
     expect(s.log).not.toHaveBeenCalledWith(SUPERVISOR_RESTARTS);
+    expect(s.log).not.toHaveBeenCalledWith(SUPERVISOR_RESTARTS_SAME);
   });
 
   it("does not give restart when the stop interrupts the run", async () => {
@@ -2215,6 +2237,7 @@ describe("the runner action of a project", () => {
     expect(await serving).toBe("stopped");
     expect(s.fake.runs.interrupt).toHaveBeenCalledWith("ops1", SUPERVISOR_STOPPED, { runner: SUPERVISOR_ID });
     expect(s.log).not.toHaveBeenCalledWith(SUPERVISOR_RESTARTS);
+    expect(s.log).not.toHaveBeenCalledWith(SUPERVISOR_RESTARTS_SAME);
   });
 
   // stopOnSignals: stop() first, then the abort of the signal of serve. The run ends between the two.
@@ -2238,6 +2261,7 @@ describe("the runner action of a project", () => {
     expect(exit.mock.calls).toEqual([[0]]);
     expect(statusUpdates(s).at(-1)).toEqual(["ops1", expect.objectContaining({ status: "failed" })]);
     expect(s.log).not.toHaveBeenCalledWith(SUPERVISOR_RESTARTS);
+    expect(s.log).not.toHaveBeenCalledWith(SUPERVISOR_RESTARTS_SAME);
   });
 
   it("logs the line of the runner action for another contract of the api, and claims", async () => {
@@ -2271,6 +2295,7 @@ describe("the runner action of a project", () => {
     stop.abort();
     expect(await serving).toBe("stopped");
     expect(s.log).not.toHaveBeenCalledWith(SUPERVISOR_RESTARTS);
+    expect(s.log).not.toHaveBeenCalledWith(SUPERVISOR_RESTARTS_SAME);
   });
 });
 

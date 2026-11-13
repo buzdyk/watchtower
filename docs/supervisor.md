@@ -41,9 +41,9 @@ In a project devcontainer (a team other than `WT`), `runner` installs the runner
 - `op_check` reads the running runs of the team, the runner pid, the contract version of the api and the contract version of the supervisor. It reads no git and no compose services. The contract version of the api is null when the api gives none, and the error when the api does not answer.
 - `op_execute` refuses when the api gives no contract version, or a value that is not 64 hex characters (`^[0-9a-f]{64}$`). Then nothing runs. It refuses while runs of the team are running, unless the user answered `go-on`, as in `WT`.
 - `op_health` is healthy when the api answers `GET /health` and a new runner holds the runner lease of the team. It reads no compose services. After `op_execute` it waits up to 1 minute.
-- The summary of the run says that the supervisor starts again on the new package.
+- The summary of the run says that the supervisor starts again. It says "on the new package" only when `watchtower install` exited 0 in this process of the supervisor.
 
-After the run ends, `done` or `failed`, the supervisor posts the end of the run, stops cleanly and exits with code 75 (`SUPERVISOR_RESTART_EXIT`). The start script of the runner package then starts the supervisor again on the new package. A run that waits for an answer gives no exit with 75. A stop of the supervisor interrupts the run, as in `WT`, and the supervisor exits with 0. It also exits with 0 when the run ends after the stop.
+After the run ends, `done` or `failed`, the supervisor posts the end of the run, stops cleanly and exits with code 75 (`SUPERVISOR_RESTART_EXIT`). The start script of the runner package then starts the supervisor again, on the new package when `watchtower install` exited 0. The log line before the exit says the same. A run that waits for an answer gives no exit with 75. A stop of the supervisor interrupts the run, as in `WT`, and the supervisor exits with 0. It also exits with 0 when the run ends after the stop.
 
 In `WT`, `runner` is `make runner`, and the supervisor does not exit after the run.
 
