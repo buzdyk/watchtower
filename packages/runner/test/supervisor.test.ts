@@ -1840,6 +1840,15 @@ describe("the supervisor of a team", () => {
     expect(s.fake.runs.interrupt.mock.calls).toEqual([["ops-ns", SUPERVISOR_NO_HEARTBEAT]]);
   });
 
+  it("sends its team in the query of the stale check", async () => {
+    const at = Date.parse("2026-10-28T10:00:00.000Z");
+    const s = await setup([], { now: () => at, team: "NS" });
+    const { lists } = serveRuns(s.fake, [opsRun({ id: "ops-ns", lastHeartbeatAt: new Date(at - 91_000).toISOString() })]);
+    await s.supervisor.tick();
+    expect(s.fake.runs.interrupt.mock.calls).toEqual([["ops-ns", SUPERVISOR_NO_HEARTBEAT]]);
+    expect(lists.map((q) => q.toString())).toEqual(["status=running&team=NS"]);
+  });
+
   it("resumes an ops run from a wakeup of its team, and reads the answers of its team", async () => {
     const s = await setup(
       [
