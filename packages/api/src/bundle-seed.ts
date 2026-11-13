@@ -48,7 +48,7 @@ export function readSeedFiles(cwd: string, ref = SEED_REF, paths = SEED_PATHS): 
 
 export type SeedResult = "seeded" | "exists";
 
-// Writes version 1 of the bundle from the source and sets it as the bundle of the team. It reads the source only
+// Writes version 1 of the bundle from the source. It reads the source only
 // for the write. With a version of the bundle in the store, it writes no version. A bundle with no version, for
 // example after a seed that stopped after the create, gets its version 1. When no bundle has the team, for example
 // after a seed that stopped after the write, the team gets the bundle. A team with a bundle keeps it, also when it
@@ -121,7 +121,7 @@ async function main(): Promise<void> {
   const result = await seedBundle({ client, writer: createBundleWriter(options), read: () => (source = readSeedFiles(cwd)) });
   console.log(
     result === "seeded" && source
-      ? `bundle: ${SEED_BUNDLE} version 1 from ${SEED_REF} ${source.sha.slice(0, 12)}, the bundle of ${SEED_TEAM}`
+      ? `bundle: ${SEED_BUNDLE} version 1 from ${SEED_REF} ${source.sha.slice(0, 12)}`
       : `bundle: ${SEED_BUNDLE} is in the store, no seed`,
   );
 }
