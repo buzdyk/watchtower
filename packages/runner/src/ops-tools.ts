@@ -85,6 +85,9 @@ function rawRunning(err: UnreadableRunError): RunningRun {
   return { id: err.runId, kind: text(raw.kind), issue: text(raw.issue), watchId: text(raw.watchId), unreadable: true };
 }
 
+// The count and the word, with the plural of the word for each count other than 1: "1 file", "2 files".
+const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
 // The text as one sentence: with a period at the end, but not a second one after the period of git output.
 const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
 const fetchReason = (error: string) => sentence(`git cannot fetch origin main: ${error}`);
@@ -420,7 +423,6 @@ export function createOpsTools({
   function releaseFacts({ put, errors }: ReleaseEnd): string[] {
     const out = [...errors];
     if (!put) return out;
-    const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
     const prs = put.prs.length ? `${count(put.prs.length, "PR")}: ${put.prs.map((pr) => `#${pr.number}`).join(", ")}` : "no PRs";
     const commits = put.commits?.length ? `, and ${count(put.commits.length, "commit")} with no PR: ${put.commits.map((c) => c.sha.slice(0, 12)).join(", ")}` : "";
     out.push(put.status === "done" ? `The release is at ${put.sha} with ${prs}${commits}.` : `The checkout stays at ${put.sha}. Nothing rolled back.`);
@@ -436,7 +438,7 @@ export function createOpsTools({
       if (action === "pull" && executed?.changedFiles) {
         const n = executed.changedFiles.length;
         const local = !!executed.localCommits;
-        out.push(n ? `The ${local ? "merge" : "fast-forward"} changed ${n} files.` : local ? "origin/main had no commits that main did not have, so the merge was a no-op." : "The checkout was at origin/main already.");
+        out.push(n ? `The ${local ? "merge" : "fast-forward"} changed ${count(n, "file")}.` : local ? "origin/main had no commits that main did not have, so the merge was a no-op." : "The checkout was at origin/main already.");
       }
       if (action === "release" && executed) out.push(releaseFilesLine(executed));
       if (action === "release" && executed?.followUp) out.push(`The release ran ${executed.followUp}, the follow-up of these files.`);
@@ -562,7 +564,7 @@ export function createOpsTools({
     if (!e.prevSha) return "This is the first release: there is no previous SHA, so the follow-up is up.";
     if (!e.changedFiles) return `git cannot read the files since ${e.prevSha.slice(0, 12)}, so the follow-up is up.`;
     return e.changedFiles.length
-      ? `${e.changedFiles.length} files changed since the previous release at ${e.prevSha.slice(0, 12)}.`
+      ? `${count(e.changedFiles.length, "file")} changed since the previous release at ${e.prevSha.slice(0, 12)}.`
       : `No file changed since the previous release at ${e.prevSha.slice(0, 12)}.`;
   }
 

@@ -133,7 +133,7 @@ for (const action of ACTIONS) {
       expect(finished.summary).toContain("main had 2 commits that origin/main did not have. The commits are on origin/main now: the run merged origin/main into main and pushed main.");
       if (action === "pull") {
         expect(finished.followUp).toBe("runner");
-        expect(finished.summary).toContain("The merge changed 1 files.");
+        expect(finished.summary).toContain("The merge changed 1 file.");
         expect(finished.summary).toContain("The pull changed the supervisor.");
       }
     });

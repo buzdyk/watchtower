@@ -640,6 +640,13 @@ describe("the follow-up of a pull", () => {
       summary: "Pulled 2 files.\n\nThe fast-forward changed 2 files.\n\nFollow-up: up. The pull changed the dependencies or the image of the stack. They take effect after up.\n\nThe pull changed the supervisor. Run `make supervisor` to load the new supervisor.",
     });
   });
+
+  it("says 1 file, not 1 files, for a fast-forward that changed one file", async () => {
+    const { call, tools } = await opsSetup("pull", { files: ["docs/x.md"] });
+    await call(OP_EXECUTE);
+    await call(OP_FINISH, { status: "done", summary: "Pulled." });
+    expect(tools.finished()!.summary).toBe("Pulled.\n\nThe fast-forward changed 1 file.");
+  });
 });
 
 describe("a pull that changes the supervisor", () => {
@@ -739,7 +746,7 @@ describe("a release", () => {
     expect(exec.lines().filter((l) => !isRead(l))).toEqual([FETCH, ...PULL, "make up"]);
     await call(OP_HEALTH);
     await call(OP_FINISH, { status: "done", summary: "Released." });
-    expect(tools.finished()!.summary).toContain("1 files changed since the previous release at cccccccccccc.");
+    expect(tools.finished()!.summary).toContain("1 file changed since the previous release at cccccccccccc.");
     expect(tools.finished()!.summary).not.toContain("make supervisor");
   });
 
