@@ -1,0 +1,198 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { type BundleFile, createBundleWriter, createClient } from "@watchtower/contract";
+import { exportVersion, fetchBundle, SKILLS_MANIFEST, skillsReport, writeSkills } from "../src/bundle-export.ts";
+import { readSeedFile, readSeedFiles, readSeedSource, SEED_FILE, seedBundle } from "../src/bundle-seed.ts";
+import { setup, TOKEN } from "./helpers.ts";
+
+// The top of the checkout of this test: its .gitignore and the pinned commit.
+const checkout = execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: import.meta.dirname }).toString().trim();
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+// A git repo with the .gitignore of this checkout and a tracked scripts/prose-lint, as a checkout of watchtower
+// after WT-793.
+function repo(): string {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "bundle-export-")));
+  dirs.push(dir);
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, stdio: "pipe" });
+  git("init", "-q", "-b", "main");
+  writeFileSync(join(dir, ".gitignore"), readFileSync(join(checkout, ".gitignore")));
+  mkdirSync(join(dir, "scripts"));
+  writeFileSync(join(dir, "scripts/prose-lint"), "#!/bin/sh\n# the git copy\n", { mode: 0o755 });
+  git("add", "-A");
+  git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init");
+  return dir;
+}
+
+const status = (dir: string) => execFileSync("git", ["status", "--porcelain", "--untracked-files=all"], { cwd: dir }).toString();
+const mode = (path: string) => statSync(path).mode & 0o777;
+
+const v1Files: BundleFile[] = [
+  { path: "docs/agents/prose.md", content: "Prose\n", executable: false },
+  { path: "docs/skills/adr/SKILL.md", content: "---\nname: adr\n---\n", executable: false },
+  { path: "docs/skills/adr/template.md", content: "# Template\n", executable: false },
+  { path: "docs/skills/grill-pr/SKILL.md", content: "---\nname: grill-pr\n---\n", executable: false },
+  { path: "scripts/open-threads", content: "#!/bin/sh\necho threads\n", executable: true },
+  { path: "scripts/prose-lint", content: "#!/bin/sh\n# the bundle copy\n", executable: true },
+];
+const version = (files: BundleFile[], number = 1) => ({
+  id: `v${number}`,
+  bundle: "wt",
+  number,
+  note: "",
+  createdAt: "2026-11-13T00:00:00.000Z",
+  files,
+});
+
+describe("make skills", () => {
+  it("writes each file at its path with its mode and links each skill; git status shows no change", () => {
+    const dir = repo();
+    const result = writeSkills(dir, version(v1Files));
+    expect(result.files).toEqual(v1Files.filter((f) => f.path !== "scripts/prose-lint").map((f) => f.path));
+    expect(result.links).toEqual([".claude/skills/adr", ".claude/skills/grill-pr"]);
+    for (const file of v1Files.filter((f) => f.path !== "scripts/prose-lint")) {
+      expect(readFileSync(join(dir, file.path), "utf8")).toBe(file.content);
+      expect(mode(join(dir, file.path))).toBe(file.executable ? 0o755 : 0o644);
+    }
+    expect(readlinkSync(join(dir, ".claude/skills/adr"))).toBe("../../docs/skills/adr");
+    expect(readFileSync(join(dir, ".claude/skills/grill-pr/SKILL.md"), "utf8")).toBe("---\nname: grill-pr\n---\n");
+    expect(status(dir)).toBe("");
+    expect(result.notIgnored).toEqual([]);
+  });
+
+  it("does not write a path that git tracks, and prints it as skipped", () => {
+    const dir = repo();
+    const v = version(v1Files);
+    const result = writeSkills(dir, v);
+    expect(result.skipped).toEqual(["scripts/prose-lint"]);
+    expect(readFileSync(join(dir, "scripts/prose-lint"), "utf8")).toBe("#!/bin/sh\n# the git copy\n");
+    expect(skillsReport(v, result)).toEqual([
+      "skills: version 1 of bundle wt: 5 files and 2 links",
+      "skills: skipped scripts/prose-lint, which git tracks",
+    ]);
+  });
+
+  it("after a new version, removes the files and links of the last export that it does not have, and touches no other file", () => {
+    const dir = repo();
+    writeSkills(dir, version(v1Files));
+    // Files of the person, not of the export.
+    writeFileSync(join(dir, "docs/skills/notes.md"), "mine\n");
+    writeFileSync(join(dir, "docs/skills/adr/mine.md"), "mine\n");
+    const v2Files = [
+      ...v1Files.filter((f) => !f.path.startsWith("docs/skills/adr/") && f.path !== "docs/agents/prose.md"),
+      { path: "docs/skills/commit/SKILL.md", content: "---\nname: commit\n---\n", executable: false },
+      { path: "scripts/open-threads", content: "#!/bin/sh\necho v2\n", executable: false },
+    ].filter((f, i, all) => all.findLastIndex((g) => g.path === f.path) === i);
+    const v2 = version(v2Files, 2);
+    const result = writeSkills(dir, v2);
+    expect(result.removed.sort()).toEqual([".claude/skills/adr", "docs/agents/prose.md", "docs/skills/adr/SKILL.md", "docs/skills/adr/template.md"]);
+    expect(existsSync(join(dir, "docs/agents"))).toBe(false);
+    expect(lstatSync(join(dir, ".claude/skills/adr"), { throwIfNoEntry: false })).toBeUndefined();
+    expect(readFileSync(join(dir, "docs/skills/adr/mine.md"), "utf8")).toBe("mine\n");
+    expect(readFileSync(join(dir, "docs/skills/notes.md"), "utf8")).toBe("mine\n");
+    expect(readFileSync(join(dir, "scripts/prose-lint"), "utf8")).toBe("#!/bin/sh\n# the git copy\n");
+    expect(readlinkSync(join(dir, ".claude/skills/commit"))).toBe("../../docs/skills/commit");
+    expect(readFileSync(join(dir, "scripts/open-threads"), "utf8")).toBe("#!/bin/sh\necho v2\n");
+    expect(mode(join(dir, "scripts/open-threads"))).toBe(0o644);
+    expect(JSON.parse(readFileSync(join(dir, SKILLS_MANIFEST), "utf8"))).toEqual({
+      files: v2Files.map((f) => f.path).filter((p) => p !== "scripts/prose-lint"),
+      links: [".claude/skills/grill-pr", ".claude/skills/commit"],
+    });
+    expect(skillsReport(v2, result)).toContain("skills: removed docs/agents/prose.md, which version 2 does not have");
+    expect(status(dir)).toBe("");
+  });
+
+  it("names each written path that git does not ignore", () => {
+    const dir = repo();
+    const v = version([...v1Files, { path: "tools/new", content: "x\n", executable: false }]);
+    const result = writeSkills(dir, v);
+    expect(result.notIgnored).toEqual(["tools/new"]);
+    expect(skillsReport(v, result)).toContain("skills: warning, git does not ignore tools/new");
+  });
+
+  it("fails and writes no file when a link path is not a link", () => {
+    const dir = repo();
+    mkdirSync(join(dir, ".claude/skills/adr"), { recursive: true });
+    expect(() => writeSkills(dir, version(v1Files))).toThrow(".claude/skills/adr is not a link: remove it, then run make skills again");
+    expect(existsSync(join(dir, "docs"))).toBe(false);
+    expect(existsSync(join(dir, SKILLS_MANIFEST))).toBe(false);
+  });
+
+  it("fails with the reason when the team has no bundle, or the api does not answer", async () => {
+    const { client } = await setup();
+    await expect(fetchBundle(client, "http://watchtower.test")).rejects.toThrow("team WT has no bundle, or its bundle has no version: make up seeds it");
+    const down = createClient({ baseUrl: "http://127.0.0.1:1", fetch: () => Promise.reject(new TypeError("fetch failed")) });
+    await expect(fetchBundle(down, "http://127.0.0.1:1")).rejects.toThrow("the api at http://127.0.0.1:1 did not answer: fetch failed. Start the stack with make up");
+  });
+});
+
+describe("make bundle-export and bundle:seed", () => {
+  const writerOf = (app: Awaited<ReturnType<typeof setup>>["app"]) =>
+    createBundleWriter({
+      baseUrl: "http://watchtower.test",
+      token: TOKEN,
+      fetch: ((input: RequestInfo | URL, init?: RequestInit) =>
+        Promise.resolve(app.request(input instanceof Request ? input : String(input), init))) as typeof fetch,
+    });
+
+  it("exports the current version, and a seed from the file on an empty store gives version 1 with the same files and modes", async () => {
+    const old = await setup();
+    const oldWriter = writerOf(old.app);
+    await oldWriter.create({ name: "wt" });
+    await oldWriter.write("wt", { base: null, note: "first", files: v1Files.slice(0, 2) });
+    await oldWriter.write("wt", { base: 1, note: "second", files: v1Files });
+    await oldWriter.setTeam("WT", { bundle: "wt" });
+    const dir = repo();
+    const current = await fetchBundle(old.client, "http://watchtower.test");
+    exportVersion(current, join(dir, SEED_FILE));
+    expect(JSON.parse(readFileSync(join(dir, SEED_FILE), "utf8"))).toEqual(current);
+    expect(status(dir)).toBe("");
+
+    const { client, app } = await setup();
+    expect(await seedBundle({ client, writer: writerOf(app), read: () => readSeedSource(dir, undefined) })).toBe("seeded");
+    const seeded = await client.teams.bundle("WT");
+    expect(seeded).toMatchObject({ bundle: "wt", number: 1, note: "Seed from .bundles/wt.json, version 2 of bundle wt" });
+    expect(seeded.files).toEqual(current.files);
+  });
+
+  it("reads BUNDLE_SEED_FILE from the top of the checkout when it is relative, and as it is when it is absolute", () => {
+    const dir = repo();
+    const v = version(v1Files, 3);
+    exportVersion(v, join(dir, "other/wt.json"));
+    expect(readSeedSource(dir, "other/wt.json")).toEqual({ from: "other/wt.json, version 3 of bundle wt", files: v1Files });
+    expect(readSeedSource(join(dir, "scripts"), "other/wt.json").files).toEqual(v1Files);
+    expect(readSeedSource(dir, join(dir, "other/wt.json")).files).toEqual(v1Files);
+  });
+
+  it("reads the pinned commit when the file does not exist", () => {
+    expect(readSeedSource(checkout, ".bundles/no-such-export.json")).toEqual(readSeedFiles(checkout));
+  });
+
+  it("refuses a file that is not JSON or not a bundle version", () => {
+    const dir = repo();
+    mkdirSync(join(dir, ".bundles"));
+    writeFileSync(join(dir, SEED_FILE), "{");
+    expect(() => readSeedFile(join(dir, SEED_FILE), dir)).toThrow(/^\.bundles\/wt\.json is not JSON: /);
+    writeFileSync(join(dir, SEED_FILE), JSON.stringify({ files: [] }));
+    expect(() => readSeedFile(join(dir, SEED_FILE), dir)).toThrow(/^\.bundles\/wt\.json is not a bundle version: /);
+  });
+
+  it("a seed with bundle wt in the store reads no file", async () => {
+    const { client, app } = await setup();
+    const writer = writerOf(app);
+    await writer.create({ name: "wt" });
+    await writer.write("wt", { base: null, note: "", files: v1Files });
+    const read = () => {
+      throw new Error("the seed read the file");
+    };
+    expect(await seedBundle({ client, writer, read })).toBe("exists");
+    expect(await client.bundles.versions("wt")).toHaveLength(1);
+  });
+});
