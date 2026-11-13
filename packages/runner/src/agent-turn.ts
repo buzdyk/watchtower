@@ -369,6 +369,8 @@ export function createAgentTurn({
         // A version with no skill of the list cannot run the steps of the run.
         const missing = runSkills.find((name) => !bundle!.skills.includes(name));
         if (missing) throw new NoBundleError(`No instruction bundle for team ${bundles.team}: version ${number} has no skill ${missing}.`);
+        // A stop during the load: the turn does not record the version and does not start.
+        if (abortController.signal.aborted) throw new Error(STOPPED);
         await retryPost((o) => client.runs.setBundle(r.id, { bundleVersionId: versionId, runner }, o));
       } catch (err) {
         if (abortController.signal.aborted) throw new Error(STOPPED);

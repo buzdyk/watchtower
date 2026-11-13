@@ -282,6 +282,26 @@ describe("a turn with no bundle", () => {
     expect(fs.dirs(ROOT)).toEqual([]);
   });
 
+  it("a stop of the runner during the load records no version and starts no agent", async () => {
+    const { fake, runner, calls, fs, statusWrites } = setup({ queue: [run({ kind: "implementation" })] });
+    const loaded = deferred();
+    fake.teams.bundle.mockImplementationOnce(async () => {
+      await loaded.promise;
+      return bundleVersion();
+    });
+    const claiming = runner.claim();
+    await vi.waitFor(() => expect(fake.teams.bundle).toHaveBeenCalled());
+    const stopping = runner.stop();
+    loaded.resolve();
+    await claiming;
+    await stopping;
+    expect(fake.runs.setBundle).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(0);
+    expect(statusWrites().filter(([, input]) => (input as { status: string }).status === "failed")).toEqual([]);
+    expect(fake.runs.interrupt.mock.calls.map(([id]) => id)).toEqual(["run1"]);
+    expect(fs.dirs(ROOT)).toEqual([]);
+  });
+
   it("fails the first turn when the version cannot be recorded on the run, and removes the directory", async () => {
     const { fake, runner, calls, fs, statusWrites } = setup({ queue: [run({ kind: "implementation" })] });
     fake.runs.setBundle.mockRejectedValueOnce(new ApiRequestError(409, { error: "the turn of the run is of another runner" }));
