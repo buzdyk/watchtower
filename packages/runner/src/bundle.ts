@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { chmod, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
-import type { Client, Team } from "@watchtower/contract";
+import { BUNDLE_LOADED_DIRS, type Client, type Team } from "@watchtower/contract";
 import { message } from "./errors.ts";
 
 // The instructions of the runs come from the store (ADR 0034). Each turn writes the current version of the bundle of
@@ -15,7 +15,7 @@ const SKILLS_DIR = "docs/skills/";
 // The directories of the files of a version that a turn writes. Claude Code loads other paths of a plugin as parts
 // of it, for example hooks/hooks.json (hooks run commands, also in a chat), .mcp.json, agents/ and commands/. The
 // turn skips each other file.
-const LOADED_DIRS = [SKILLS_DIR, "docs/agents/", "scripts/"];
+const LOADED_DIRS: readonly string[] = BUNDLE_LOADED_DIRS;
 const MANIFEST = ".claude-plugin/plugin.json";
 const MANIFEST_JSON = `${JSON.stringify({ name: PLUGIN, skills: `./${SKILLS_DIR}` })}\n`;
 

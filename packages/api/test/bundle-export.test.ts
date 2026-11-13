@@ -109,12 +109,40 @@ describe("make skills", () => {
     expect(status(dir)).toBe("");
   });
 
+  it("make skills writes no path outside docs/skills/, docs/agents/ and scripts/, and removes none", () => {
+    const dir = repo();
+    writeFileSync(join(dir, ".env"), "SECRET=1\n");
+    const skill = { path: "docs/skills/adr/SKILL.md", content: "---\nname: adr\n---\n", executable: false };
+    const v1 = version([
+      { path: ".env", content: "SECRET=bundle\n", executable: false },
+      { path: ".git/hooks/pre-commit", content: "#!/bin/sh\necho hook\n", executable: true },
+      skill,
+    ]);
+    const result = writeSkills(dir, v1);
+    expect(readFileSync(join(dir, ".env"), "utf8")).toBe("SECRET=1\n");
+    expect(existsSync(join(dir, ".git/hooks/pre-commit"))).toBe(false);
+    expect(result.outside).toEqual([".env", ".git/hooks/pre-commit"]);
+    expect(result.files).toEqual([skill.path]);
+    expect(result.links).toEqual([".claude/skills/adr"]);
+    expect(skillsReport(v1, result)).toEqual([
+      "skills: version 1 of bundle wt: 1 files and 1 links",
+      "skills: skipped .env, which is not in docs/skills/, docs/agents/, scripts/",
+      "skills: skipped .git/hooks/pre-commit, which is not in docs/skills/, docs/agents/, scripts/",
+    ]);
+    // A manifest of a make skills before the check, with .env in it: the next version does not remove .env.
+    writeFileSync(join(dir, SKILLS_MANIFEST), JSON.stringify({ files: [".env", skill.path], links: [".claude/skills/adr"] }));
+    const v2Result = writeSkills(dir, version([skill], 2));
+    expect(readFileSync(join(dir, ".env"), "utf8")).toBe("SECRET=1\n");
+    expect(v2Result.removed).toEqual([]);
+    expect(readlinkSync(join(dir, ".claude/skills/adr"))).toBe("../../docs/skills/adr");
+  });
+
   it("names each written path that git does not ignore", () => {
     const dir = repo();
-    const v = version([...v1Files, { path: "tools/new", content: "x\n", executable: false }]);
+    const v = version([...v1Files, { path: "scripts/new", content: "x\n", executable: false }]);
     const result = writeSkills(dir, v);
-    expect(result.notIgnored).toEqual(["tools/new"]);
-    expect(skillsReport(v, result)).toContain("skills: warning, git does not ignore tools/new");
+    expect(result.notIgnored).toEqual(["scripts/new"]);
+    expect(skillsReport(v, result)).toContain("skills: warning, git does not ignore scripts/new");
   });
 
   it("fails and writes no file when a link path is not a link", () => {

@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
-import { ApiRequestError, ApiTimeoutError, type BundleVersion, type Client, createClient } from "@watchtower/contract";
+import { ApiRequestError, ApiTimeoutError, BUNDLE_LOADED_DIRS, type BundleVersion, type Client, createClient } from "@watchtower/contract";
 import { checkoutTop, SEED_TEAM, seedFilePath } from "./bundle-seed.ts";
 
 // The bundle:export command (ADR 0034, Git): make skills writes the current version of the bundle of WT into the
@@ -22,6 +22,8 @@ export type SkillsResult = {
   links: string[];
   // The paths that git tracks: make skills does not write them, for example scripts/prose-lint.
   skipped: string[];
+  // The paths of the version that are not in BUNDLE_LOADED_DIRS, for example .env: make skills does not write them.
+  outside: string[];
   // The files and the links of the last make skills that the version does not have.
   removed: string[];
   // The written paths that git does not ignore: git status shows them.
@@ -108,6 +110,8 @@ const removeEmptyDirs = (root: string, path: string) => {
   }
 };
 
+const inLoadedDirs = (path: string) => BUNDLE_LOADED_DIRS.some((dir) => path.startsWith(dir));
+
 // The name of each skill of the version: a directory of docs/skills/ with a SKILL.md.
 const skillNames = (paths: string[]) =>
   paths.filter((p) => p.startsWith(SKILLS_DIR) && p.slice(SKILLS_DIR.length).split("/").length === 2 && p.endsWith("/SKILL.md")).map((p) => p.split("/")[2]!);
@@ -120,19 +124,25 @@ const holdsOnly = (root: string, rel: string, paths: Set<string>): boolean =>
   });
 
 // Writes each file of the version at its path in the checkout at root, with mode 0755 when it is executable, and
-// links .claude/skills/<name> to ../../docs/skills/<name> for each skill. It does not write a path that git tracks.
-// It removes each file and link of the last make skills that the version does not have, and touches no other file.
+// links .claude/skills/<name> to ../../docs/skills/<name> for each skill. It writes only the paths in
+// BUNDLE_LOADED_DIRS, as the runner, and does not write a path that git tracks. It removes each file and link of the
+// last make skills that the version does not have, in the same directories, and touches no other file.
 // The removal is before the writes, so that a file of the last version can become a directory, and the reverse.
 export function writeSkills(root: string, version: BundleVersion): SkillsResult {
   const tracked = new Set(git(root, ["ls-files", "-z"]).split("\0").filter(Boolean));
   const skipped: string[] = [];
-  const files = version.files.filter((f) => !(tracked.has(f.path) && skipped.push(f.path)));
+  const outside: string[] = [];
+  const files = version.files
+    .filter((f) => inLoadedDirs(f.path) || !outside.push(f.path))
+    .filter((f) => !(tracked.has(f.path) && skipped.push(f.path)));
   const links = skillNames(files.map((f) => f.path))
     .map((name) => `${LINKS_DIR}${name}`)
     .filter((link) => !(tracked.has(link) && skipped.push(link)));
   const { manifest: old, warning } = readManifest(root);
   const keep = new Set([...files.map((f) => f.path), ...links]);
-  const drop = new Set([...old.files, ...old.links].filter((path) => !keep.has(path) && !tracked.has(path)));
+  // A path of an old manifest outside these directories stays, for example .env of a manifest before this check.
+  const oldPaths = [...old.files.filter(inLoadedDirs), ...old.links.filter((link) => link.startsWith(LINKS_DIR))];
+  const drop = new Set(oldPaths.filter((path) => !keep.has(path) && !tracked.has(path)));
 
   // Checked before each removal and each write, so that the error leaves the checkout as it is.
   for (const link of links) {
@@ -189,13 +199,14 @@ export function writeSkills(root: string, version: BundleVersion): SkillsResult 
     ignored = new Set(git(root, ["check-ignore", "--no-index", "-z", "--stdin"], written.join("\0")).split("\0"));
   } catch {}
   const notIgnored = written.filter((p) => !ignored.has(p));
-  return { files: manifest.files, links, skipped, removed, notIgnored, warnings: warning ? [warning] : [] };
+  return { files: manifest.files, links, skipped, outside, removed, notIgnored, warnings: warning ? [warning] : [] };
 }
 
 // The lines that make skills prints.
 export function skillsReport(version: BundleVersion, result: SkillsResult): string[] {
   return [
     `skills: version ${version.number} of bundle ${version.bundle}: ${result.files.length} files and ${result.links.length} links`,
+    ...result.outside.map((p) => `skills: skipped ${p}, which is not in ${BUNDLE_LOADED_DIRS.join(", ")}`),
     ...result.skipped.map((p) => `skills: skipped ${p}, which git tracks`),
     ...result.removed.map((p) => `skills: removed ${p}, which version ${version.number} does not have`),
     ...result.notIgnored.map((p) => `skills: warning, git does not ignore ${p}`),
