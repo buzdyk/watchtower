@@ -1410,7 +1410,8 @@ export const RunnerState = z.object({ team: Team, report: RunnerReport.nullable(
 export const ClaimQuery = z.object({ kind: z.literal("ops").optional(), runner: z.uuid().optional(), team: Team.default("WT") });
 
 // The body of POST /ops: the action and the team of the ops run (ADR 0033), WT when the body has none. The API gives
-// 400 for pull, up and release of a team other than WT. Strict: any other field gives 400.
+// 400 for pull, up and release of a team other than WT, and for a team other than WT with no supervisor report: only
+// a supervisor claims an ops run. Strict: any other field gives 400.
 export const StartOps = z.object({ action: OpsAction, team: Team.default("WT") }).strict();
 
 // The body of PUT /supervisor.

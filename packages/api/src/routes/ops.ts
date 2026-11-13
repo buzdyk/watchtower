@@ -14,7 +14,6 @@ import { type Api, first, type Reader } from "../db/index.ts";
 import { fields, runs, supervisorReport, watches } from "../db/schema.ts";
 import { HttpError, now, readBody, teamOf } from "../http.ts";
 import { addRelease } from "./releases.ts";
-import { hasRunnerReport } from "./runner.ts";
 import { activeOpsRun, ofTeam, selectRuns, toRun } from "./runs.ts";
 
 // The newest ops run of the team for the action, or null.
@@ -40,12 +39,12 @@ const supervisor = async (store: Reader, team: Team): Promise<SupervisorReport |
 const badOps = (path: string, error: string) => new HttpError(400, { error, issues: [{ path, message: error }] });
 
 // Throws 400 when the team cannot run the action (ADR 0033). pull, up and release act on the stack and the release of
-// Watch Tower, so they are only of WT. A team other than WT needs a runner report or a supervisor report: else no
-// process works for it.
+// Watch Tower, so they are only of WT. A team other than WT needs a supervisor report of the team: only a supervisor
+// claims an ops run, so an ops run of a team with no supervisor stays queued.
 async function requireOpsTeam(store: Reader, team: Team, action: OpsAction) {
   if (team === "WT") return;
   if (action !== "runner") throw badOps("action", `${action} is only of team WT`);
-  if (!(await hasRunnerReport(store, team)) && !(await supervisor(store, team))) throw badOps("team", `team ${team} has no runner and no supervisor`);
+  if (!(await supervisor(store, team))) throw badOps("team", `team ${team} has no supervisor report`);
 }
 
 // The ops actions (ADR 0017, ADR 0023). Each press of a button makes an ops run in a new watch without an issue. Only the

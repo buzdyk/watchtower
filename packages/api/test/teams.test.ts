@@ -54,7 +54,7 @@ describe("the team of a watch", () => {
     const { client } = await setup();
     const { run } = await client.ops.start({ action: "pull" });
     expect(await client.watches.get(run.watchId)).toMatchObject({ team: "WT" });
-    await report(client, "NS");
+    await client.supervisor.report({ pid: 42 }, { team: "NS" });
     const { run: ns } = await client.ops.start({ action: "runner", team: "NS" });
     expect(await client.watches.get(ns.watchId)).toMatchObject({ team: "NS" });
   });
@@ -193,38 +193,38 @@ describe("the ops runs by team", () => {
     expect(await client.watches.list()).toEqual([]);
   });
 
-  it("gives 400 for a team other than WT with no runner report and no supervisor report", async () => {
+  it("gives 400 for a team other than WT with no supervisor report, also with a runner report, and makes no run", async () => {
     const { call, client } = await setup();
-    const error = "team NS has no runner and no supervisor";
+    const error = "team NS has no supervisor report";
     expect(await call("POST", "/ops", { action: "runner", team: "NS" })).toEqual({
       status: 400,
       body: { error, issues: [{ path: "team", message: error }] },
     });
-    // A team with only a lease has no runner report.
-    await client.runner.lease({ runner: randomUUID(), pid: 7 }, { team: "NS" });
-    expect((await call("POST", "/ops", { action: "runner", team: "NS" })).status).toBe(400);
+    // Only a supervisor claims an ops run: a runner report does not count.
+    await report(client, "NS");
+    expect(await call("POST", "/ops", { action: "runner", team: "NS" })).toEqual({
+      status: 400,
+      body: { error, issues: [{ path: "team", message: error }] },
+    });
     // A report of another team does not count.
-    await report(client, "AB");
     await client.supervisor.report({ pid: 42 }, { team: "AB" });
     expect((await call("POST", "/ops", { action: "runner", team: "NS" })).status).toBe(400);
     expect((await call("POST", "/ops", { action: "runner", team: "ns" })).status).toBe(400);
     expect(await client.runs.list()).toEqual([]);
+    expect(await client.watches.list()).toEqual([]);
   });
 
-  it("starts an ops run of a team with a runner report, or with a supervisor report", async () => {
-    const { client } = await setup();
-    await report(client, "NS");
+  it("starts an ops run of a team with a supervisor report", async () => {
+    const { call, client } = await setup();
     await client.supervisor.report({ pid: 42 }, { team: "AB" });
-    const ns = await client.ops.start({ action: "runner", team: "NS" });
-    const ab = await client.ops.start({ action: "runner", team: "AB" });
-    expect(ns).toMatchObject({ started: true, run: { kind: "ops", opsAction: "runner" } });
-    expect(ab).toMatchObject({ started: true, run: { kind: "ops", opsAction: "runner" } });
-    expect(await client.watches.get(ab.run.watchId)).toMatchObject({ team: "AB" });
+    const ab = await call("POST", "/ops", { action: "runner", team: "AB" });
+    expect(ab).toMatchObject({ status: 201, body: { kind: "ops", opsAction: "runner", status: "queued" } });
+    expect(await client.watches.get((ab.body as { watchId: string }).watchId)).toMatchObject({ team: "AB" });
   });
 
   it("gives 409 with the active ops run of the same team, and 201 while only an ops run of another team is active", async () => {
     const { call, client } = await setup();
-    await report(client, "NS");
+    await client.supervisor.report({ pid: 42 }, { team: "NS" });
     const wt = await call("POST", "/ops", { action: "pull" });
     expect(wt.status).toBe(201);
     const ns = await call("POST", "/ops", { action: "runner", team: "NS" });
@@ -235,7 +235,7 @@ describe("the ops runs by team", () => {
 
   it("does not resume a done ops run of a team while another ops run of the team is active, whatever the other teams", async () => {
     const { call, client, db } = await setup();
-    await report(client, "NS");
+    await client.supervisor.report({ pid: 42 }, { team: "NS" });
     const { run: a } = await client.ops.start({ action: "runner", team: "NS" });
     await client.runs.update(a.id, { status: "done" });
     await db.update(watches).set({ doneAt: null }).where(eq(watches.id, a.watchId));
@@ -252,7 +252,7 @@ describe("the ops runs by team", () => {
 
   it("claims for the supervisor only the ops runs of its team", async () => {
     const { client } = await setup();
-    await report(client, "NS");
+    await client.supervisor.report({ pid: 42 }, { team: "NS" });
     const { run: wt } = await client.ops.start({ action: "pull" });
     const { run: ns } = await client.ops.start({ action: "runner", team: "NS" });
     expect(await client.runs.claim({ kind: "ops", team: "NS" })).toMatchObject({ id: ns.id, status: "running" });
@@ -286,7 +286,7 @@ describe("the ops runs by team", () => {
 
   it("gives in GET /ops the newest ops run of the team for each action", async () => {
     const { client } = await setup();
-    await report(client, "NS");
+    await client.supervisor.report({ pid: 42 }, { team: "NS" });
     const { run: pull } = await client.ops.start({ action: "pull" });
     await client.runs.update(pull.id, { status: "done" });
     const { run: ns1 } = await client.ops.start({ action: "runner", team: "NS" });
