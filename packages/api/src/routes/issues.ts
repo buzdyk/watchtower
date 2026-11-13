@@ -46,7 +46,8 @@ const listOrder = [desc(issues.updatedAt), desc(issues.key)] as const;
 
 // When the first sync of the team started. The first call for the team sets it to the earlier of fetchStartedAt
 // and at. With no fetchStartedAt, the first call sets it to the earliest first sync of the other teams, when there
-// is one: the runner of today syncs all its teams with no team, and sends fetchStartedAt only on its first sync.
+// is one: the runner of today syncs all its teams with no team, and sends fetchStartedAt only when the cursor of
+// the store is null.
 async function firstSync(store: Store, team: Team, at: string, fetchStartedAt: string | undefined): Promise<string> {
   const row = await first(store.select().from(issueSync).where(eq(issueSync.team, team)).limit(1));
   if (row) return row.firstSyncAt;
