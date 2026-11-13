@@ -2079,6 +2079,21 @@ describe("the restart of the supervisor after a run that changed it", () => {
     expect(s.supervisor.restarting()).toBe(true);
   });
 
+  // The make install of ops2 failed after the make install of ops1 succeeded: a new start can fail on the
+  // dependencies of ops2 (WT-800).
+  it("does not restart after the answer turn of a run whose make install succeeded, when the make install of another run failed after it", async () => {
+    const s = await twoRuns([executeAndAsk, pullTurn("failed", "make install failed."), finishOnAnswer], [2], true);
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops2", expect.objectContaining({ status: "failed", summary: expect.stringContaining(NOT_INSTALLED) }));
+    expect(s.supervisor.restarting()).toBe(false);
+    await s.answer();
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith(
+      "ops1",
+      expect.objectContaining({ status: "failed", summary: expect.stringContaining(`The steps of this run changed the supervisor. ${NOT_INSTALLED}`) }),
+    );
+    expect(s.fake.runs.update).not.toHaveBeenLastCalledWith("ops1", expect.objectContaining({ summary: expect.stringContaining(SUPERVISOR_RESTART) }));
+    expect(s.supervisor.restarting()).toBe(false);
+  });
+
   it("serve returns after the run, with no stop signal", async () => {
     const s = await setup([pullTurn("done", "Pulled.")], { exec: { files: ["packages/runner/src/ops.ts"] } });
     s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "pull" }));

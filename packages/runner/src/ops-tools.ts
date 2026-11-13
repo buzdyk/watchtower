@@ -61,13 +61,15 @@ export type OpsToolContext = {
   healthPollMs?: number;
   log?: (line: string) => void;
   // True when the op_execute of an earlier turn of this run, in this process, changed the supervisor, and its make
-  // install succeeded. The summary then says that the supervisor starts again, and supervisorChange is installed.
+  // install succeeded, or a later make install succeeded. The summary then says that the supervisor starts again, and
+  // supervisorChange is installed, unless restartPending is true.
   supervisorChanged?: boolean;
   // True when the op_execute of an earlier turn of this run, in this process, changed the supervisor, and its make
   // install did not succeed. The summary then says that the supervisor keeps its old code.
   supervisorNotInstalled?: boolean;
   // True when an earlier op_execute in this process changed the supervisor, and its make install did not succeed. A
-  // make install of this run that succeeds then gives installed, also when the steps change no file.
+  // make install of this run that succeeds then gives installed, also when the steps change no file. Without
+  // op_execute in this turn, a supervisorChanged run then gives not-installed: the supervisor keeps its old code.
   restartPending?: boolean;
   // True when the supervisor runs in the loop of scripts/supervisor-loop. Only the loop starts the supervisor again
   // after its exit with SUPERVISOR_RESTART_EXIT. Out of the loop, the summary says to run make supervisor.
@@ -563,12 +565,13 @@ export function createOpsTools({
 
   // The change to the supervisor and its reason. Without op_execute in this turn: installed when an earlier turn of
   // the run changed it with a make install that succeeded, and not-installed when an earlier turn of the run changed it
-  // with a make install that did not succeed. A make install of this turn that succeeds also gives
-  // installed for a change of an earlier run (restartPending).
+  // with a make install that did not succeed, or with a make install that succeeded before the make install of another
+  // run that did not succeed (restartPending). A make install of this turn that succeeds also gives installed for a
+  // change of an earlier run (restartPending).
   function change(): { state: Exclude<SupervisorChange, null>; reason: string } | null {
     if (!executed) {
-      if (supervisorChanged) return { state: "installed", reason: EARLIER_REASON };
-      return supervisorNotInstalled ? { state: "not-installed", reason: EARLIER_REASON } : null;
+      if (supervisorChanged && !restartPending) return { state: "installed", reason: EARLIER_REASON };
+      return supervisorChanged || supervisorNotInstalled ? { state: "not-installed", reason: EARLIER_REASON } : null;
     }
     const reason = changeReason();
     if (!installed()) return reason ? { state: "not-installed", reason } : null;

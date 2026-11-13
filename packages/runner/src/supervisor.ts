@@ -509,11 +509,13 @@ export function createSupervisor({
 
   // After the end of a run that changed the code that the supervisor loads, with a make install that succeeded: the
   // supervisor in the loop claims no other run, and serve stops as stop() does and returns. A run that waits for an
-  // answer does not end, so it does not get here. Out of the loop, the supervisor goes on with its old code.
+  // answer does not end, so it does not get here. Out of the loop, the supervisor goes on with its old code. After a
+  // make install that did not succeed (restartPending), it goes on with its old code too: a new start can fail on the
+  // dependencies of that install.
   function restartAfter(runId: string): void {
     // The run ends, so no later turn reads its ID.
     notInstalled.delete(runId);
-    if (!changedSupervisor.delete(runId) || stopped || !inLoop) return;
+    if (!changedSupervisor.delete(runId) || restartPending || stopped || !inLoop) return;
     log(`ops run ${runId}: the run changed the supervisor. The supervisor stops and starts again on the new code.`);
     stopped = true;
     restart = true;
