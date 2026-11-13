@@ -1024,7 +1024,7 @@ describe("the active run indexes", () => {
 
   it("give the 409 of the check for a second active run of an issue", async () => {
     const { call, client, db } = await race("w2");
-    await db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES ('w2', NULL, '2026-01-01T00:00:00.000Z')`);
+    await db.execute(sql`INSERT INTO watches (id, issue, team, created_at) VALUES ('w2', NULL, 'WT', '2026-01-01T00:00:00.000Z')`);
     const { watch, run } = await client.watches.create({ issue: "WT-1" });
     await client.runs.update(run.id, { status: "done" });
     expect(await call("POST", "/runs", { watchId: watch.id, kind: "scoping", prompt: "race" })).toEqual({
@@ -1037,7 +1037,7 @@ describe("the active run indexes", () => {
   // The watch of the run is a chat, so the run is a chat run (ADR 0011).
   it("leave any other unique violation to the 500", async () => {
     const { call, client, db } = await race("w2", "NEW.id");
-    await db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES ('w2', NULL, '2026-01-01T00:00:00.000Z')`);
+    await db.execute(sql`INSERT INTO watches (id, issue, team, created_at) VALUES ('w2', NULL, 'WT', '2026-01-01T00:00:00.000Z')`);
     const { watch, run } = await client.watches.create({ prompt: "Explore" });
     await client.runs.update(run.id, { status: "done" });
     const error = vi.spyOn(console, "error").mockImplementation(() => {});

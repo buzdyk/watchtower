@@ -357,9 +357,9 @@ export function createClient(options: ClientOptions) {
       // The agent pushed the fix. The extraction is then fixed, with the commit.
       fixed: (extractionId: string, input: s.FixedExtraction) =>
         call("POST", `/extractions/${id(extractionId)}/fixed`, s.Extraction, input),
-      // The unfiled extractions with no hint for the question, oldest first.
-      pendingHints: (question: string) =>
-        call("GET", `/extractions/hints/pending${query({ question })}`, z.array(s.PendingExtractionHint)),
+      // The unfiled extractions of the team with no hint for the question, oldest first. Without team: WT.
+      pendingHints: (question: string, team?: s.Team) =>
+        call("GET", `/extractions/hints/pending${query({ question, team })}`, z.array(s.PendingExtractionHint)),
       addHint: (extractionId: string, input: s.CreateExtractionHint) =>
         call("POST", `/extractions/${id(extractionId)}/hints`, s.ExtractionHint, input),
     },
@@ -367,13 +367,13 @@ export function createClient(options: ClientOptions) {
       // A new run in the watch. 409 when the watch is done, when the watch or its issue has an active run, and for
       // an implementation run when its issue is not in Todo or In Progress.
       create: (input: s.CreateRun) => call("POST", "/runs", s.Run, input),
-      // Newest first.
-      list: (params: { issue?: string; status?: s.RunStatus } = {}) => call("GET", `/runs${query(params)}`, z.array(s.Run)),
+      // Newest first. With team: only the runs of the watches of the team.
+      list: (params: s.RunListQuery = {}) => call("GET", `/runs${query(params)}`, z.array(s.Run)),
       // The same list, read one run at a time: a run that does not parse goes into unreadable, and the other
       // runs stay in runs, in the order of the API. For a caller that must go on past a run that a newer
       // contract wrote.
       listReadable: async (
-        params: { issue?: string; status?: s.RunStatus } = {},
+        params: s.RunListQuery = {},
       ): Promise<{ runs: s.Run[]; unreadable: UnreadableRunError[] }> => {
         const rows = z.array(z.unknown()).parse(await request("GET", `/runs${query(params)}`));
         const runs: s.Run[] = [];
@@ -389,7 +389,8 @@ export function createClient(options: ClientOptions) {
       get: async (runId: string): Promise<s.Run> => readRunOrThrow(await request("GET", `/runs/${id(runId)}`)),
       // The oldest queued run, now running. Null on a 204: no run is queued. UnreadableRunError when the run does
       // not parse. UnreadableBodyError when the body is not JSON. Without kind: never an ops run (the runner).
-      // kind ops: only an ops run (the supervisor). runner: the turn of the claimed run is of this process.
+      // kind ops: only an ops run (the supervisor). runner: the turn of the claimed run is of this process. team:
+      // only a run of a watch of the team, WT without it.
       claim: async (params: s.ClaimQuery = {}): Promise<s.Run | null> => {
         const json = await request("POST", `/runs/claim${query(params)}`);
         if (json === undefined) return null;
@@ -413,6 +414,11 @@ export function createClient(options: ClientOptions) {
       // does not change.
       update: (runId: string, input: s.UpdateRun) =>
         call("PATCH", `/runs/${id(runId)}`, s.Run, input),
+      // The bundle version that the running turn of the runner loaded (ADR 0034), before its query starts. 409
+      // RUN_IS_NOT_RUNNING when the run is not running, and RUN_TURN_OF_OTHER_RUNNER when its turn is of another
+      // runner. 400 for a version that does not exist.
+      setBundle: (runId: string, input: { bundleVersionId: string; runner: string }, options?: RequestOptions) =>
+        call("PATCH", `/runs/${id(runId)}`, s.Run, input satisfies s.UpdateRun, options),
       // The runner stopped before the turn of the running run ended. The run is interrupted and gets a
       // runner-restarted wakeup, or is failed after INTERRUPT_LIMIT of them in a row. With resumeAt, the turn
       // ended at a Claude usage limit: the wakeup is usage-limit, due at resumeAt, and the run does not fail.
@@ -477,7 +483,8 @@ export function createClient(options: ClientOptions) {
       upsert: (issues: s.UpsertIssue[], opts: { fetchStartedAt?: string } = {}) =>
         call("PUT", `/issues${query(opts)}`, z.array(s.Issue), issues),
       // Deletes the rows of the issues that Linear deleted or moved out of the teams, and returns the keys
-      // of the rows it deleted. A key with no row is not in the answer.
+      // of the rows it deleted. A key with no row is not in the answer. The open watch of each key ends, also
+      // for a key with no row.
       remove: (keys: string[]) => call("POST", "/issues/remove", z.array(s.IssueKey), keys),
       // See IssueListQuery. An empty keys sends no filter, so the api gives all the rows.
       list: ({ keys = [], ...params }: { status?: string; keys?: string[] } = {}) =>
@@ -553,8 +560,8 @@ export function createClient(options: ClientOptions) {
           throw err;
         }
       },
-      // The last report of the supervisor, and the newest ops run of each action.
-      get: () => call("GET", "/ops", s.OpsState),
+      // The last report of the supervisor of the team, and the newest ops run of the team for each action.
+      get: ({ team }: TeamOption = {}) => call("GET", `/ops${query({ team })}`, s.OpsState),
     },
     releases: {
       // The releases, newest first (ADR 0023).
@@ -585,8 +592,9 @@ export function createClient(options: ClientOptions) {
         call("GET", `/teams/${id(team)}/bundle`, s.BundleVersion, undefined, options),
     },
     supervisor: {
-      // The API keeps only the last report of the supervisor, and stamps the time.
-      report: (input: s.PutSupervisor) => call("PUT", "/supervisor", s.SupervisorReport, input),
+      // The API keeps only the last report of the supervisor of each team, and stamps the time.
+      report: (input: s.PutSupervisor, { team }: TeamOption = {}) =>
+        call("PUT", `/supervisor${query({ team })}`, s.SupervisorReport, input),
     },
     inProgress: {
       // The watches that are not done, newest first, with the facts that the list shows.

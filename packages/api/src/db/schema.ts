@@ -42,6 +42,7 @@ import type {
   PublishFailure,
   QuestionOption,
   QuestionStatus,
+  ReleaseCommit,
   ReleasePr,
   ReleaseStatus,
   ReplyRoundStatus,
@@ -257,6 +258,7 @@ export const releases = pgTable(
     prevSha: text("prev_sha"),
     failedStep: text("failed_step"),
     prs: jsonb("prs").$type<ReleasePr[]>().notNull(),
+    commits: jsonb("commits").$type<ReleaseCommit[]>().notNull().default([]),
     prsError: text("prs_error"),
     startedAt: timestamptz("started_at").notNull(),
     finishedAt: timestamptz("finished_at"),
@@ -326,6 +328,8 @@ export const watches = pgTable(
     seq,
     id: text("id").primaryKey(),
     issue: text("issue"),
+    // The team of the watch (ADR 0033). The claim, the wakeups and the run list filter by it.
+    team: text("team").$type<Team>().notNull(),
     createdAt: timestamptz("created_at").notNull(),
     // Set when the user marks the watch done, or when the merge of its PR does.
     doneAt: timestamptz("done_at"),
@@ -535,6 +539,9 @@ export const issues = pgTable(
     // in from a team that Watch Tower does not store, and Linear changed it after the first sync of its new team
     // started. Or a change after the first sync of its team gave it another status.
     sightable: boolean("sightable").notNull().default(false),
+    // The keys that the issue had before it moved to another team (UpsertIssue.previousKeys). A done watch on one of
+    // these keys stays done (ADR 0033). Empty for an issue that did not move, and for a row from before the column.
+    previousKeys: jsonb("previous_keys").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
   },
   (t) => [index("issues_status_idx").on(t.status), index("issues_updated_at_idx").on(t.updatedAt)],
 );
@@ -764,10 +771,10 @@ export const runnerReport = pgTable("runner_report", {
   leaseExpiresAt: timestamptz("lease_expires_at"),
 });
 
-// One row: the last report of the supervisor (ADR 0017). No row before the first report. A new report
-// replaces it.
+// One row for each team: the last report of the supervisor of the team (ADR 0017, ADR 0033). No row before the first
+// report. A new report of the team replaces it.
 export const supervisorReport = pgTable("supervisor_report", {
-  id: integer("id").primaryKey(),
+  team: text("team").primaryKey(),
   pid: integer("pid").notNull(),
   reportedAt: timestamptz("reported_at").notNull(),
 });

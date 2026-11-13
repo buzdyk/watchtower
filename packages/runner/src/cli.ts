@@ -1,10 +1,11 @@
 import { parseArgs } from "node:util";
 import { query } from "@anthropic-ai/claude-agent-sdk";
-import { createClient, CreateWatch } from "@watchtower/contract";
+import { createClient, CreateWatch, type Team } from "@watchtower/contract";
+import { bundleRootFor } from "./bundle.ts";
 import { createCheckout } from "./checkout.ts";
 import { cliCheckout } from "./cli-checkout.ts";
 import { CONFIG_PATH, type Config, configLog, loadConfig, withMaxRunsFlag } from "./config.ts";
-import { createDisk, minFreeFromEnv } from "./disk.ts";
+import { createDisk, minFreeFromEnv, PRUNE_SCRIPT } from "./disk.ts";
 import { sseChanges } from "./events.ts";
 import { createGitHub } from "./github.ts";
 import { jevFromEnv } from "./jev.ts";
@@ -17,6 +18,7 @@ import { createRunner, serveThenExit } from "./runner.ts";
 import { stackReportFromEnv } from "./stack-report.ts";
 import { stackSweepFromEnv } from "./stacks.ts";
 import { patientClient, superviseFromEnv, WAIT_OPS_IDLE_MS, waitOpsIdle } from "./supervisor.ts";
+import { teamClient, teamFromEnv, teamIfSet } from "./team.ts";
 import { createWorktrees, repoRoot } from "./worktree.ts";
 
 const usage = `Usage:
@@ -24,7 +26,8 @@ const usage = `Usage:
   cli supervise
   cli wait-ops-idle
   cli run [WT-12] [--kind scoping|implementation|handoff|merge|answer|chat] [--prompt "text"]
-  A run without an issue starts a chat.`;
+  A run without an issue starts a chat, in the team of WATCHTOWER_TEAM when it is set.
+  serve works for the team of WATCHTOWER_TEAM, for example WT.`;
 
 const api = {
   baseUrl: process.env.WATCHTOWER_API_URL ?? "http://localhost:8100",
@@ -62,7 +65,15 @@ switch (positionals[0]) {
     break;
   }
   case "run": {
-    const input = CreateWatch.safeParse({ issue: positionals[1] ?? null, prompt: values.prompt, kind: values.kind });
+    const issue = positionals[1] ?? null;
+    let team: string | undefined;
+    try {
+      // A chat goes to the team of the runner. A run on an issue goes to the team of the issue.
+      team = issue === null ? teamIfSet(process.env) : undefined;
+    } catch (err) {
+      fail((err as Error).message);
+    }
+    const input = CreateWatch.safeParse({ issue, prompt: values.prompt, kind: values.kind, ...(team && { team }) });
     if (!input.success) fail(usage);
     const { watch, run } = await client.watches.create(input.data);
     console.log(`watch ${watch.id}, run ${run.id} ${run.status}`);
@@ -77,8 +88,11 @@ async function serve(): Promise<void> {
   if (process.env.WATCHTOWER_RUN) fail("serve: WATCHTOWER_RUN is set: a run of the runner never starts a runner.");
   const token = process.env.LINEAR_TOKEN;
   if (!token) fail("serve needs LINEAR_TOKEN. Set it to a Linear API key.");
+  let team: Team;
   let minFree: number;
   try {
+    // Before the lease: a runner with no team, or a bad one, takes no lease.
+    team = teamFromEnv(process.env);
     minFree = minFreeFromEnv(process.env);
   } catch (err) {
     fail((err as Error).message);
@@ -92,6 +106,7 @@ async function serve(): Promise<void> {
   } catch (err) {
     fail((err as Error).message);
   }
+  console.error(`team: ${team}. Each turn loads the instruction bundle of this team.`);
 
   const repo = await repoRoot();
   // One line: the stack mode of the target repo, or the error of its Makefile (docs/target-repo.md).
@@ -103,12 +118,15 @@ async function serve(): Promise<void> {
   });
   // The sweep never stops the stack of the main checkout, or the stack of this cli, whose api the runner uses.
   // Its make down runs in a slot of the queue of make worktree.
-  const stacks = stackSweepFromEnv({ repo, checkout: cliCheckout(), client, serial: worktrees.serial });
+  // The calls of the runner to the routes of one team send the team (ADR 0033).
+  const teamApi = teamClient(client, team);
+  const stacks = stackSweepFromEnv({ repo, checkout: cliCheckout(), client: teamApi, serial: worktrees.serial });
   // The report of the stacks only reads Docker, so it runs also with WATCHTOWER_STACK_CLEANUP=0 and in a worktree runner.
   // It sends the snapshot of the worktree stacks of the host also when the repo is the checkout of this cli.
-  const stacksReport = stackReportFromEnv({ repo, checkout: cliCheckout(), client });
+  const stacksReport = stackReportFromEnv({ repo, checkout: cliCheckout(), client: teamApi });
   const runner = createRunner({
     client,
+    team,
     query,
     linear: createLinear(token),
     linearToken: token,
@@ -116,25 +134,28 @@ async function serve(): Promise<void> {
     worktrees,
     prBase,
     checkout: createCheckout({ repo, base: prBase }),
-    // make prune runs in the checkout of this cli, as the ops commands of the supervisor do.
-    disk: createDisk({ minFree, pruneCwd: cliCheckout() }),
+    // The prune script of the runner package (bin/prune), so a runner from the package can prune.
+    disk: createDisk({ minFree, pruneScript: PRUNE_SCRIPT }),
     // Only the primary runner sweeps, and WATCHTOWER_STACK_CLEANUP=0 turns the sweep off.
     ...(stacks && { stacks }),
     stacksReport,
     maxRuns: config.maxRuns,
-    // Only a run in the repo of Watch Tower gets record_check (ADR 0024).
-    repos: await runnerRepos({ cliCheckout: cliCheckout(), repo }),
+    // The runner report sends the repo of WATCHTOWER_REPO (ADR 0033).
+    repos: await runnerRepos({ repo }),
     mergeMain: config.mergeMain,
     handoffAfterDev: config.handoffAfterDev,
     devAfterScoping: config.devAfterScoping,
     autoMerge: config.autoMerge,
     mergeHoldPaths: config.mergeHoldPaths,
-    // Only the primary runner publishes.
-    publishCwd: publishCwdFromCheckout(cliCheckout()),
+    // Only the primary runner of WT publishes (ADR 0033).
+    publishCwd: publishCwdFromCheckout(cliCheckout(), team),
     releaseTestPr: config.releaseTestPr,
     jev: jevFromEnv(process.env),
     changes: sseChanges(api),
     pollMs: FALLBACK_POLL_MS,
+    // One bundle root for the runners of this checkout, so that a runner that holds the lease removes the directories
+    // of an earlier runner.
+    bundleRoot: bundleRootFor(cliCheckout()),
   });
   const shutdown = new AbortController();
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
@@ -153,9 +174,18 @@ async function supervise(): Promise<void> {
   // The same guard as the Makefile: a run of the runner never starts a second supervisor. Its ops commands
   // drop WATCHTOWER_RUN (commandEnv), so they could start a runner.
   if (process.env.WATCHTOWER_RUN) fail("supervise: WATCHTOWER_RUN is set: a run of the runner never starts a supervisor.");
+  // The team of the supervisor (ADR 0033). As for serve, there is no default.
+  let team: Team;
+  try {
+    team = teamFromEnv(process.env);
+  } catch (err) {
+    fail(`supervise: ${(err as Error).message}`);
+  }
   const checkout = cliCheckout();
   const shutdown = new AbortController();
-  console.error(`supervisor: pid ${process.pid}, checkout ${checkout}, api ${api.baseUrl}`);
+  console.error(`supervisor: team ${team}, pid ${process.pid}, checkout ${checkout}, api ${api.baseUrl}`);
+  // Exits with SUPERVISOR_RESTART_EXIT after a runner run of a project, or after a run that changed the supervisor in
+  // the loop, else with 0.
   await superviseFromEnv(
     {
       client: patientClient(client, { signal: shutdown.signal }),
@@ -163,6 +193,7 @@ async function supervise(): Promise<void> {
       query,
       ops: createOps({ exec: spawnExec, cwd: checkout }),
       cwd: checkout,
+      team,
     },
     shutdown,
   );

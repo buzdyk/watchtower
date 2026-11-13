@@ -18,7 +18,7 @@ import {
 } from "../src/jev.ts";
 import extraction from "../src/jev-extraction.json" with { type: "json" };
 import { createRunner } from "../src/runner.ts";
-import { fakeClient, fakeGitHub, fakeLinear, fakeWorktrees, TEST_LEASE } from "./fakes.ts";
+import { fakeClient, fakeGitHub, fakeLinear, fakeWorktrees, TEST_LEASE, memoryBundleFs } from "./fakes.ts";
 
 const MODEL = "jev-latest@1.14.0";
 const probabilities = { file: 0.05, drop: 0.02, fix: 0.91, scope: 0.01, dev: 0.01 };
@@ -392,6 +392,8 @@ describe("serve", () => {
   function setup(jev?: JevPort, prBase?: string) {
     const { fake, client } = fakeClient();
     const runner = createRunner({
+      team: "WT",
+      bundleFs: memoryBundleFs(),
       lease: TEST_LEASE,
       prBase,
       client,

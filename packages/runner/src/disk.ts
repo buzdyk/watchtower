@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { DiskSpace } from "@watchtower/contract";
 import { commandEnv, type Exec, type ExecResult, spawnExec } from "./ops.ts";
 
@@ -22,10 +24,14 @@ export type DiskPort = {
   check: () => Promise<DiskSpace[]>;
   // Kills the live children of the checks, and the prune that runs. A check that runs settles at once with an error.
   stop?: () => void;
-  // Runs make prune in the checkout of the runner cli, with commandEnv (no WATCHTOWER_RUN) and the default PRUNE_AGE.
+  // Runs the prune script, with commandEnv (no WATCHTOWER_RUN) and the default PRUNE_AGE.
   // Settles by the time limit: a prune that does not end in time is killed and exits 124.
   prune?: () => Promise<ExecResult>;
 };
+
+// The docker prune of the runner package: the recipe of make prune (docs/stack.md). The package has it, so a runner
+// from the package can prune also when WATCHTOWER_REPO and the checkout of the cli have no make prune.
+export const PRUNE_SCRIPT = fileURLToPath(new URL("../bin/prune", import.meta.url));
 
 // Docker keeps its images, containers and volumes in /var/lib/docker. The repo, the worktrees and the
 // Agent SDK sessions are on the disk of /. The two can be different disks.
@@ -52,7 +58,7 @@ export function createDisk({
   paths = DISK_PATHS,
   timeoutMs = DISK_TIMEOUT_MS,
   readInChild = statfsInChild,
-  pruneCwd,
+  pruneScript,
   pruneTimeoutMs = PRUNE_TIMEOUT_MS,
   exec = spawnExec,
   env = process.env,
@@ -61,9 +67,8 @@ export function createDisk({
   paths?: string[];
   timeoutMs?: number;
   readInChild?: ReadInChild;
-  // The checkout of the runner cli, where make prune runs. WATCHTOWER_REPO can be a product repo with no
-  // make prune. Without it, the port has no prune.
-  pruneCwd?: string;
+  // The prune script, PRUNE_SCRIPT for the runner. It runs in its own directory. Without it, the port has no prune.
+  pruneScript?: string;
   pruneTimeoutMs?: number;
   exec?: Exec;
   env?: NodeJS.ProcessEnv;
@@ -123,7 +128,7 @@ export function createDisk({
     });
   }
 
-  // The env of the prune has no PRUNE_AGE, so the prune uses the default of the Makefile.
+  // The env of the prune has no PRUNE_AGE, so the prune uses the default of the script.
   const pruneEnv = commandEnv(env);
   delete pruneEnv.PRUNE_AGE;
 
@@ -136,16 +141,16 @@ export function createDisk({
       for (const child of live.values()) child.kill();
       pruneStop.abort();
     },
-    ...(pruneCwd !== undefined && {
+    ...(pruneScript !== undefined && {
       prune: async () => {
         if (stopped) return { exitCode: 127, output: "the runner stops\n" };
         // The time limit aborts the prune as stop() does, and the result says that the prune did not end.
         const timeout = AbortSignal.timeout(pruneTimeoutMs);
         const signal = AbortSignal.any([pruneStop.signal, timeout]);
-        const result = await exec("make", ["prune"], { cwd: pruneCwd, env: pruneEnv, signal });
+        const result = await exec(pruneScript, [], { cwd: dirname(pruneScript), env: pruneEnv, signal });
         if (!timeout.aborted || pruneStop.signal.aborted) return result;
         const output = result.output.replace(/The operation was aborted\n$/, "");
-        return { exitCode: 124, output: `${output}make prune did not end in ${pruneTimeoutMs / 60_000} min\n` };
+        return { exitCode: 124, output: `${output}the prune did not end in ${pruneTimeoutMs / 60_000} min\n` };
       },
     }),
   };

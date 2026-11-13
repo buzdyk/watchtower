@@ -10,9 +10,9 @@ import {
   TakeLease,
   type Team,
 } from "@watchtower/contract";
-import { type Api, first } from "../db/index.ts";
+import { type Api, first, type Reader } from "../db/index.ts";
 import { runnerReport } from "../db/schema.ts";
-import { now, readBody, teamOf } from "../http.ts";
+import { HttpError, now, readBody, teamOf } from "../http.ts";
 
 type LeaseRow = { leaseRunner: string | null; leasePid: number | null; leaseExpiresAt: string | null };
 const leaseOf = (row: LeaseRow): RunnerLease => ({
@@ -37,6 +37,26 @@ function stateOf(team: Team, row: typeof runnerReport.$inferSelect | undefined):
   const { usageLimitSince, usageLimitResetsAt: resetsAt, usageLimitType: limit } = row;
   const usageLimit = usageLimitSince !== null && resetsAt !== null ? { since: usageLimitSince, resetsAt, limit } : null;
   return { team, report: { claimStop, usageLimit, repo, contract, reportedAt } satisfies RunnerReport, lease };
+}
+
+// The team has a runner report. A row that only the lease made is not a report.
+const hasRunnerReport = async (store: Reader, team: Team) =>
+  Boolean(
+    await first(
+      store
+        .select({ team: runnerReport.team })
+        .from(runnerReport)
+        .where(and(eq(runnerReport.team, team), isNotNull(runnerReport.reportedAt)))
+        .limit(1),
+    ),
+  );
+
+// Throws 400 on path when the team is not WT and has no runner report: no runner works for it (ADR 0033). WT has
+// a runner also before its first report.
+export async function requireRunnerTeam(store: Reader, team: Team, path: string) {
+  if (team === "WT" || (await hasRunnerReport(store, team))) return;
+  const error = `team ${team} has no runner`;
+  throw new HttpError(400, { error, issues: [{ path, message: error }] });
 }
 
 // GET /runners: the runner of each team that has a runner report, in the order of team. The teams of the api are

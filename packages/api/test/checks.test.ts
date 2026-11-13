@@ -120,7 +120,7 @@ describe("release checks", () => {
     expect(checkRuns).toHaveLength(1);
     const checkRun = checkRuns[0]!;
     expect(checkRun).toMatchObject({ status: "queued", issue: null, prompt: "" });
-    expect((await client.watches.get(checkRun.watchId)).issue).toBeNull();
+    expect(await client.watches.get(checkRun.watchId)).toMatchObject({ issue: null, team: "WT" });
     const list = await client.watches.checks(checkRun.watchId);
     expect(list.map((x) => x.id)).toEqual([a.id, b.id, c.id]);
     for (const x of list) expect(x).toMatchObject({ status: "running", releaseId: rel.id, checkRunId: checkRun.id });
@@ -272,6 +272,7 @@ describe("release checks", () => {
 
   it("the extraction of a failed check has the team of the issue of the watch of the check", async () => {
     const { client } = await setup();
+    await client.runner.report({ claimStop: null, usageLimit: null }, { team: "NS" });
     const source = await runWithPr(client, "NS-4", 7);
     const recorded = await client.checks.record({ runId: source.id, ...check });
     await release(client, "done", [7]);
@@ -283,6 +284,7 @@ describe("release checks", () => {
 
   it("the extraction of a failed check has the team WT when the issue of the watch is of a team other than NS and WT", async () => {
     const { client } = await setup();
+    await client.runner.report({ claimStop: null, usageLimit: null }, { team: "OPS" });
     const source = await runWithPr(client, "OPS-4", 7);
     const recorded = await client.checks.record({ runId: source.id, ...check });
     await release(client, "done", [7]);

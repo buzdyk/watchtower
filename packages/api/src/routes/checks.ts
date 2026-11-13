@@ -76,7 +76,7 @@ export async function startChecks(tx: Store, release: Release): Promise<void> {
   const ids = waiting.filter(brings).map((c) => c.id);
   if (ids.length === 0) return;
   const at = now();
-  const [watch] = await tx.insert(watches).values({ id: randomUUID(), issue: null, createdAt: at, startedBy: "watchtower" }).returning(fields(watches));
+  const [watch] = await tx.insert(watches).values({ id: randomUUID(), issue: null, team: "WT", createdAt: at, startedBy: "watchtower" }).returning(fields(watches));
   const [run] = await tx
     .insert(runs)
     .values({ id: randomUUID(), watchId: watch!.id, issue: null, kind: "check", prompt: "", status: "queued", createdAt: at, updatedAt: at })
@@ -107,7 +107,7 @@ async function drop(tx: Store, watchId: string, reason: DropReason | "no-pr"): P
 // The watch closed with no PR: no release can bring a PR, so each waiting check is dropped. A watch with a PR keeps
 // its waiting checks also when no merge is known: the merged-PR poll of the runner reads the PR of a done watch with
 // waiting checks. The release that brings the PR starts them.
-export async function dropChecks(tx: Store, watch: Watch): Promise<void> {
+export async function dropChecks(tx: Store, watch: Pick<Watch, "id" | "prUrl">): Promise<void> {
   if (watch.prUrl) return;
   await drop(tx, watch.id, "no-pr");
 }

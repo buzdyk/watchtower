@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cliCheckout } from "../src/cli-checkout.ts";
+import { PRUNE_SCRIPT } from "../src/disk.ts";
 import { run } from "./fakes.ts";
 
 const exec = promisify(execFile);
@@ -16,8 +17,9 @@ const dir = fileURLToPath(new URL("..", import.meta.url));
 // host makes that slow. The limit of each test is above it, so that the limit of the child fires first.
 const childMs = 45_000;
 
-// Runs the cli against a fake API and returns the bodies of the requests to it.
-async function cli(args: string[]): Promise<unknown[]> {
+// Runs the cli against a fake API and returns the bodies of the requests to it. WATCHTOWER_TEAM of the shell is not
+// set unless env sets it.
+async function cli(args: string[], env: Record<string, string> = {}): Promise<unknown[]> {
   const bodies: unknown[] = [];
   const server = createServer((req, res) => {
     let data = "";
@@ -35,7 +37,7 @@ async function cli(args: string[]): Promise<unknown[]> {
     await exec("node_modules/.bin/tsx", ["src/cli.ts", ...args], {
       cwd: dir,
       timeout: childMs,
-      env: { ...process.env, WATCHTOWER_API_URL: `http://127.0.0.1:${port}`, WATCHTOWER_TOKEN: "" },
+      env: { ...process.env, WATCHTOWER_API_URL: `http://127.0.0.1:${port}`, WATCHTOWER_TOKEN: "", WATCHTOWER_TEAM: "", ...env },
     });
   } finally {
     server.close();
@@ -72,6 +74,22 @@ describe("cli run", () => {
     expect(await cli(["run", "--kind", "chat", "--prompt", "Write an ADR"])).toEqual([chat]);
   }, 120_000);
 
+  // ADR 0033: a chat goes to the team of the runner of the devcontainer. A run on an issue takes the team of the issue.
+  it("starts a chat in the team of WATCHTOWER_TEAM, and a run on an issue with no team", async () => {
+    expect(await cli(["run", "--prompt", "Write an ADR"], { WATCHTOWER_TEAM: "NS" })).toEqual([
+      { issue: null, prompt: "Write an ADR", kind: "chat", startedBy: "user", team: "NS" },
+    ]);
+    expect(await cli(["run", "WT-1"], { WATCHTOWER_TEAM: "NS" })).toEqual([{ issue: "WT-1", prompt: "", kind: "scoping", startedBy: "user" }]);
+  }, 120_000);
+
+  it("starts no chat with a WATCHTOWER_TEAM that is not a team key", async () => {
+    await expect(cli(["run", "--prompt", "Write an ADR"], { WATCHTOWER_TEAM: "wt" })).rejects.toMatchObject({
+      code: 1,
+      killed: false,
+      stderr: 'WATCHTOWER_TEAM must be the key of a Linear team, such as WT, not "wt".\n',
+    });
+  }, 60_000);
+
   it("starts no chat with an issue", async () => {
     // The exit of the cli, not the kill at childMs: a killed child has no code, and killed is true.
     await expect(cli(["run", "WT-1", "--kind", "chat"])).rejects.toMatchObject({
@@ -88,7 +106,7 @@ function serve(env: Record<string, string>, args: string[] = []): Promise<unknow
   return exec("node_modules/.bin/tsx", ["src/cli.ts", "serve", ...args], {
     cwd: dir,
     timeout: childMs,
-    env: { ...process.env, WATCHTOWER_API_URL: "http://127.0.0.1:1", ...env },
+    env: { ...process.env, WATCHTOWER_API_URL: "http://127.0.0.1:1", WATCHTOWER_TEAM: "WT", ...env },
   }).catch((e: { code?: number; stderr?: string }) => e);
 }
 
@@ -108,6 +126,30 @@ describe("cli serve", () => {
       code: 1,
       stderr: "serve needs LINEAR_TOKEN. Set it to a Linear API key.\n",
     });
+  }, 60_000);
+
+  // ADR 0033: a runner with no team, or a bad one, takes no lease. The api is a fake that counts the requests.
+  it.each([
+    ["", "WATCHTOWER_TEAM is not set. Set it to the key of the Linear team of the runner, for example WT.\n"],
+    ["wt", 'WATCHTOWER_TEAM must be the key of a Linear team, such as WT, not "wt".\n'],
+    ["W-T", 'WATCHTOWER_TEAM must be the key of a Linear team, such as WT, not "W-T".\n'],
+  ])("fails with WATCHTOWER_TEAM %j, says why and sends no request to the api", async (team, stderr) => {
+    let requests = 0;
+    const server = createServer((_req, res) => {
+      requests++;
+      res.end("{}");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    try {
+      expect(await serve({ WATCHTOWER_RUN: "", LINEAR_TOKEN: "x", WATCHTOWER_TEAM: team, WATCHTOWER_API_URL: `http://127.0.0.1:${port}` })).toMatchObject({
+        code: 1,
+        stderr,
+      });
+    } finally {
+      server.close();
+    }
+    expect(requests).toBe(0);
   }, 60_000);
 
   it("fails on --max-runs 0", async () => {
@@ -172,21 +214,21 @@ describe("serveThenExit at the stop", () => {
 });
 
 // A process that supervises with superviseThenExit. Its serve resolves at once, as after the end of a run that changed
-// the supervisor, and restarting() is RESTARTING=1. A timer holds the event loop, as a poll call in flight. The tests of
-// superviseFromEnv pin the read of SUPERVISOR_LOOP and the call of superviseThenExit with fakes, and this test pins
-// the exit code of a real process.
+// the supervisor, and gives "restart" when RESTARTING=1. A timer holds the event loop, as a poll call in flight. The
+// tests of superviseFromEnv pin the read of SUPERVISOR_LOOP and the call of superviseThenExit with fakes, and this test
+// pins the exit code of a real process.
 const endedServe = `
 import { superviseThenExit } from "./src/supervisor.ts";
 setInterval(() => {}, 1000);
-void superviseThenExit({ serve: async () => {}, restarting: () => process.env.RESTARTING === "1" }, new AbortController().signal);
+void superviseThenExit({ serve: async () => (process.env.RESTARTING === "1" ? "restart" : "stopped") }, new AbortController().signal);
 `;
 
-describe("superviseThenExit", () => {
+describe("superviseThenExit in a process", () => {
   for (const [restarting, code] of [
     ["1", 75],
     ["0", 0],
   ] as const) {
-    it(`exits with ${code} when restarting() is ${restarting === "1"}, also while a timer holds the event loop`, async () => {
+    it(`exits with ${code} when serve gives ${restarting === "1" ? "restart" : "stopped"}, also while a timer holds the event loop`, async () => {
       const child = spawn(join(dir, "node_modules/.bin/tsx"), ["-e", endedServe], {
         cwd: dir,
         stdio: ["ignore", "ignore", "pipe"],
@@ -200,12 +242,68 @@ describe("superviseThenExit", () => {
           new Promise<string>((resolve) => setTimeout(() => resolve("no exit"), childMs)),
         ]);
         expect(exited, stderr).toBe(code);
-        if (code === 75) expect(stderr).toContain("supervisor: exits with 75, to start again on the new code");
       } finally {
         child.kill("SIGKILL");
       }
     }, 60_000);
   }
+});
+
+// A process with the supervisor of NS on a stub api and a stub query that serves with superviseThenExit. The stub
+// api gives one runner run to the claim. The turn of the agent ends with no op_finish, so the run ends failed. Each
+// call of the stub api goes to stderr, as "call <path>". cli supervise calls superviseThenExit through superviseFromEnv (src/cli.ts), and no
+// test runs that call: a run of the runner does not start a supervisor.
+const projectSupervise = `
+import { CONTRACT_VERSION } from "@watchtower/contract/version";
+import { createOps } from "./src/ops.ts";
+import { createSupervisor, superviseThenExit } from "./src/supervisor.ts";
+const at = new Date().toISOString();
+const run = {
+  id: "ops1", watchId: "wops", issue: null, kind: "ops", status: "running", opsAction: "runner", prompt: "", error: null,
+  summary: null, sdkSessionId: null, claimedAt: at, lastHeartbeatAt: at, createdAt: at, startedAt: at, endedAt: null,
+};
+let claims = 0;
+const answers = {
+  health: () => ({ ok: true, contract: CONTRACT_VERSION }),
+  "runs.claim": () => (claims++ === 0 ? run : null),
+  "runs.listReadable": () => ({ runs: [], unreadable: [] }),
+  "wakeups.pending": () => [],
+  "runs.update": () => run,
+};
+const stub = (path) =>
+  new Proxy(async () => {}, {
+    get: (_t, key) => stub(path ? path + "." + String(key) : String(key)),
+    apply: async () => {
+      console.error("call " + path);
+      return answers[path]?.() ?? null;
+    },
+  });
+const query = () => (async function* () {
+  yield { type: "result", subtype: "success", is_error: false, result: "" };
+})();
+const supervisor = createSupervisor({
+  client: stub(""), query, team: "NS", cwd: process.cwd(), pollMs: 50, log: (line) => console.error(line),
+  ops: createOps({ exec: async () => ({ exitCode: 127, output: "" }), cwd: process.cwd() }),
+});
+void superviseThenExit(supervisor, new AbortController().signal);
+`;
+
+describe("superviseThenExit in a process of a project supervisor", () => {
+  it("exits 75 after the end of a runner run", async () => {
+    const child = spawn(join(dir, "node_modules/.bin/tsx"), ["-e", projectSupervise], { cwd: dir, stdio: ["ignore", "ignore", "pipe"] });
+    let stderr = "";
+    child.stderr.on("data", (chunk) => (stderr += chunk));
+    const exited = new Promise<number | null>((resolve) => child.on("exit", (code) => resolve(code)));
+    try {
+      const code = await Promise.race([exited, new Promise<string>((resolve) => setTimeout(() => resolve("no exit"), childMs))]);
+      expect(code, stderr).toBe(75);
+      // The supervisor posts the end of the run before it exits.
+      expect(stderr).toContain("call runs.update");
+      expect(stderr).toContain("supervisor: the runner action ended. The supervisor stops and exits with 75");
+    } finally {
+      child.kill("SIGKILL");
+    }
+  }, 60_000);
 });
 
 // The process groups of the started supervisors. afterEach and the exit of the worker kill each one that
@@ -224,7 +322,8 @@ process.on("exit", () => groups.forEach(killGroup));
 // returns its exit code (null when it started), its stderr and its cwd. A started supervisor is killed with its
 // process group, so that no supervisor stays up. The cwd is outside the checkout: the Makefile counts a
 // "cli.ts supervise" process with the cwd RUNNER_CWD as the supervisor of the checkout.
-function supervise(env: Record<string, string>): Promise<{ code: number | null; stderr: string; cwd?: string }> {
+// The team is WT unless the env of the test sets WATCHTOWER_TEAM. An undefined value removes the name from the env.
+function supervise(env: Record<string, string | undefined>): Promise<{ code: number | null; stderr: string; cwd?: string }> {
   const child = spawn(
     join(dir, "node_modules/.bin/tsx"),
     ["--tsconfig", join(dir, "tsconfig.json"), join(dir, "src/cli.ts"), "supervise"],
@@ -232,7 +331,7 @@ function supervise(env: Record<string, string>): Promise<{ code: number | null; 
       cwd: tmpdir(),
       detached: true,
       stdio: ["ignore", "ignore", "pipe"],
-      env: { ...process.env, WATCHTOWER_API_URL: "http://127.0.0.1:1", ...env },
+      env: { ...process.env, WATCHTOWER_API_URL: "http://127.0.0.1:1", WATCHTOWER_TEAM: "WT", ...env },
     },
   );
   const pid = child.pid!;
@@ -245,7 +344,7 @@ function supervise(env: Record<string, string>): Promise<{ code: number | null; 
     }, childMs);
     child.stderr.on("data", (chunk) => {
       stderr += chunk;
-      if (!stderr.includes("supervisor: pid ")) return;
+      if (!stderr.includes("supervisor: team ")) return;
       clearTimeout(timer);
       const cwd = readlinkSync(`/proc/${pid}/cwd`);
       killGroup(pid);
@@ -260,9 +359,9 @@ function supervise(env: Record<string, string>): Promise<{ code: number | null; 
 }
 
 describe("cliCheckout", () => {
-  // serve runs make prune there on a low docker disk.
-  it("is the checkout of the cli, whose Makefile has the prune target", () => {
-    expect(readFileSync(join(cliCheckout(), "Makefile"), "utf8")).toMatch(/^prune:/m);
+  it("is the checkout of the cli, whose make prune calls the prune script of the runner package", () => {
+    expect(readFileSync(join(cliCheckout(), "Makefile"), "utf8")).toMatch(/^prune:\n\t.* packages\/runner\/bin\/prune$/m);
+    expect(join(cliCheckout(), "packages/runner/bin/prune")).toBe(PRUNE_SCRIPT);
   });
 });
 
@@ -278,9 +377,35 @@ describe("cli supervise", () => {
     const { code, stderr, cwd } = await supervise({ WATCHTOWER_RUN: "" });
     expect(code).toBeNull();
     expect(cwd).toBe(tmpdir());
-    expect(stderr).toContain("supervisor: pid ");
+    expect(stderr).toContain("supervisor: team WT, pid ");
     expect(stderr).not.toContain("WATCHTOWER_RUN is set");
   }, 60_000);
+
+  // A supervisor of another team (ADR 0033).
+  it("has the team of WATCHTOWER_TEAM in the start line", async () => {
+    const { code, stderr } = await supervise({ WATCHTOWER_RUN: "", WATCHTOWER_TEAM: "NS" });
+    expect(code).toBeNull();
+    expect(stderr).toContain("supervisor: team NS, pid ");
+  }, 60_000);
+
+  it("exits 1 with the reason for a WATCHTOWER_TEAM that is not the key of a team", async () => {
+    for (const team of ["ns", "1N", "N-1"]) {
+      expect(await supervise({ WATCHTOWER_RUN: "", WATCHTOWER_TEAM: team })).toEqual({
+        code: 1,
+        stderr: `supervise: WATCHTOWER_TEAM must be the key of a Linear team, such as WT, not ${JSON.stringify(team)}.\n`,
+      });
+    }
+  }, 120_000);
+
+  // As serve, the supervisor has no default team (teamFromEnv). An empty value is not set.
+  it("exits 1 with the reason when WATCHTOWER_TEAM is not set or empty", async () => {
+    for (const team of [undefined, ""]) {
+      expect(await supervise({ WATCHTOWER_RUN: "", WATCHTOWER_TEAM: team })).toEqual({
+        code: 1,
+        stderr: "supervise: WATCHTOWER_TEAM is not set. Set it to the key of the Linear team of the runner, for example WT.\n",
+      });
+    }
+  }, 120_000);
 });
 
 // The handover of the Makefile runs cli wait-ops-idle before it stops a supervisor outside the loop.

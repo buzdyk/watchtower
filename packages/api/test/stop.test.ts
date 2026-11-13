@@ -36,7 +36,7 @@ async function runIn(client: Client, status: "running" | "waiting" | "interrupte
 async function storedRun({ db }: Setup, kind: "ops" | "implementation", status: Run["status"]) {
   const at = new Date().toISOString();
   const watchId = randomUUID();
-  await db.insert(watches).values({ id: watchId, issue: null, createdAt: at });
+  await db.insert(watches).values({ id: watchId, issue: null, team: "WT", createdAt: at });
   const id = randomUUID();
   await db.insert(runs).values({ id, watchId, issue: null, kind, prompt: "Pull", status, createdAt: at, updatedAt: at });
   return id;

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, ApiTimeoutError, type Client, type InProgressWatch, LEASE_TTL_MS, Run, RUN_TURN_OF_OTHER_RUNNER, UnreadableRunError } from "@watchtower/contract";
 import type { ChangeStream, StreamEvent } from "../src/events.ts";
 import { createRunner, LEASE_LAPSED, LEASE_RENEW_MS, serveUntilStop } from "../src/runner.ts";
-import { deferred, fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, init, issue, MAIN_SHA, release, result, run, settled, type Script, wakeup } from "./fakes.ts";
+import { deferred, fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, init, issue, MAIN_SHA, release, result, run, settled, type Script, wakeup, memoryBundleFs } from "./fakes.ts";
 
 const A = { runner: "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01", pid: 101 };
 const B = { runner: "5d1f7c7e-8b0e-4f6e-b3a4-2d8f6a9c4b02", pid: 202 };
@@ -30,6 +30,8 @@ function runnerOn(
   const github = fakeGitHub();
   const fq = fakeQuery(script);
   const runner = createRunner({
+    team: "WT",
+    bundleFs: memoryBundleFs(),
     client,
     query: fq.query,
     linear,
@@ -286,7 +288,7 @@ describe("the runner lease", () => {
   it("does not check the PRs of the open watches for a merge while another runner holds the lease", async () => {
     const { fake, client, lease } = fakeClient();
     const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
-    fake.inProgress.list.mockResolvedValue([{ id: "w1", prUrl, prMergedAt: null, mergeDoneAt: null } as InProgressWatch]);
+    fake.inProgress.list.mockResolvedValue([{ id: "w1", team: "WT", prUrl, prMergedAt: null, mergeDoneAt: null } as InProgressWatch]);
     const b = runnerOn(client, B);
     b.github.prState.mockResolvedValue({ state: "MERGED", mergedAt: "2026-10-28T09:00:00.000Z", base: "main" });
     lease.holder = { ...A, expiresAt: new Date(Date.now() + 60_000).toISOString() };
@@ -930,7 +932,7 @@ describe("the runner lease", () => {
       const a = runnerOn(client, A);
       await a.runner.claim();
       await a.runner.idle();
-      expect(fake.runs.claim).toHaveBeenCalledWith({ runner: A.runner });
+      expect(fake.runs.claim).toHaveBeenCalledWith({ runner: A.runner, team: "WT" });
       // The dev run of run() opens no PR, so its turn ends failed.
       expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "failed", error: "The agent ended without a PR.", runner: A.runner });
       await a.runner.stop();

@@ -9,9 +9,25 @@ The runner works in the target repo, `WATCHTOWER_REPO`. The `make` targets and t
 `make up` and `make runner` start the runner. A worktree and a run of the runner are exceptions: see [worktrees.md](worktrees.md). Or start the runner directly:
 
 ```sh
-pnpm dev:runner serve                    # claim runs, and resume runs on answers
+WATCHTOWER_TEAM=WT pnpm dev:runner serve  # claim the runs of the team WT, and resume runs on answers
 pnpm dev:runner run WT-12 --prompt "..."  # start a watch with a scoping run; the key is optional
 ```
+
+## The team of the runner
+
+A runner works only for one Linear team, `WATCHTOWER_TEAM`, in one repo, `WATCHTOWER_REPO` ([ADR 0033](adrs/0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md)). `make runner` and `make up` give the runner `WT` when the shell and the command line have no `WATCHTOWER_TEAM`. The runner itself has no default: `cli serve` with no `WATCHTOWER_TEAM`, or with a value that is not a team key of the `Team` schema of the contract, exits 1 with the reason and takes no lease. Only `packages/runner/src/team.ts` reads the variable.
+
+The runner sends its team on each route that keeps one state for each team, or that gives the work of one team: the lease, the runner, checkout, disk and stacks reports, the claim, the wakeups, the lists of the runs, and the cursor, blockers and sync status of the issues. The runner report also has the GitHub repo of `WATCHTOWER_REPO` (null when the runner cannot read its origin) and the contract version of the runner. Thus the runner:
+
+- claims, resumes and stale-checks only the runs of the watches of its team, and gets only their wakeups. The api gives the file-extraction wakeup to the runner of the team of the extraction, so that runner files it in Linear.
+- syncs only the Linear issues of its team. A synced issue with a previous key of another team sends that key, and the api ends the open watch of the old key. The runner of the old team removes the old key. The two calls can come in either order, and give the same rows: the watched sighting of the ended watch goes, a decided sighting moves to the new key, the new key gets an open sighting when it waits for work, and the children get the new key as their parent.
+- makes the Jev hints only of the sightings and the extractions of its team.
+- runs the merge queue, the merged-PR check, the merge verdict and the auto-merge only on the open watches of its team. When the PR of a watch merges, the runner of the watch asks the api to file each leftover extraction, also one of another team.
+- gives `record_extraction` the teams of `GET /runners` that are in `ExtractionTeam` of the contract, as the api takes only these. It reads them before each turn. When the read fails, the tool takes only the team of the runner. When no team of the list is in `ExtractionTeam`, the tool takes each team of `ExtractionTeam`.
+
+Only the runner of `WT` records release checks (`record_check`), gives a check run its test tools, polls the waiting checks and runs the publish check. A runner of another team does none of these, also in the Watch Tower repo.
+
+`cli run` with no issue starts a chat in the team of `WATCHTOWER_TEAM`, when it is set. A run on an issue goes to the team of the issue.
 
 ## Detach and pid
 
@@ -50,7 +66,7 @@ A `max_runs` that is not a whole number of 1 or more stops the start: `watchtowe
 
 ## The runner lease
 
-One runner of each team works at a time: the runner that holds the runner lease of its team (`PUT /runner/lease?team`, WT by default). The holder renews the lease each 10 s at most, also during the work of a tick, so that a slow poll or claim does not let the lease end. The api sets the end of the lease to the time of the renew plus `LEASE_TTL_MS` (60 s). A runner that does not hold the lease waits, and takes it when the holder releases it or when it ends. A runner that sees that another runner took its lease stops, and exits 1.
+One runner of each team works at a time: the runner that holds the runner lease of its team (`PUT /runner/lease?team=<team>`, WT when the query has none). The holder renews the lease each 10 s at most, also during the work of a tick, so that a slow poll or claim does not let the lease end. The api sets the end of the lease to the time of the renew plus `LEASE_TTL_MS` (60 s). A runner that does not hold the lease waits, and takes it when the holder releases it or when it ends. A runner that sees that another runner took its lease stops, and exits 1.
 
 A runner that does not reach the api cannot renew. The turns of its runs go on until the abort deadline: `LEASE_TTL_MS` after the request of the last renew that held the lease. The runner counts the deadline on the monotonic clock, so a change of the system clock does not move it. The api gets each request after the runner sends it, so the deadline comes before the end of the lease on the api. At the deadline, the runner aborts each turn in progress, as a stop does, and claims and resumes nothing until a renew holds the lease again. A claim in progress at the deadline starts no next claim, and a poll in progress resumes no run: the wakeup stays pending. A turn that begins in that time is aborted at once. `.data/runner.log` says when the runner aborts its turns and when a renew holds the lease again. Thus no second runner takes the lease, finds the runs stale, and resumes them while their agents still run (WT-589).
 
@@ -72,7 +88,19 @@ The change to running also carries the first wakeup of the batch (WT-468). After
 
 ## Env
 
-The runner gets its env from the shell, and `serve` needs `LINEAR_TOKEN`. The compose project name and the API port come from `.env`, also when the shell sets them, so a worktree stack does not take over the primary one. The token of the shell wins over the token of `.env`, as it does for compose.
+The runner gets its env from the shell, and `serve` needs `LINEAR_TOKEN` and `WATCHTOWER_TEAM` (see [The team of the runner](#the-team-of-the-runner)). The compose project name and the API port come from `.env`, also when the shell sets them, so a worktree stack does not take over the primary one. The token of the shell wins over the token of `.env`, as it does for compose.
+
+## The instruction bundle
+
+Each turn loads the skills, the bindings and the scripts of its run from the store, not from the checkout ([ADR 0034](adrs/0034-the-store-holds-the-instructions-of-the-runs.md)). Each turn loads the bundle of the team of the runner (see [The team of the runner](#the-team-of-the-runner)). The start log names the team.
+
+Before the agent starts, the turn reads the current version of the bundle of the team (`GET /teams/:team/bundle`), writes it to a new directory, and records the version on the run. The directory is the plugin `wt` of the session, so `/<name>` of a skill of the bundle is `/wt:<name>`. The turn writes only the files of `docs/skills/`, `docs/agents/` and `scripts/`. It skips each other file, for example `hooks/hooks.json` or `.mcp.json`, and logs it: Claude Code loads such a file as a part of the plugin. The runner writes its own `.claude-plugin/plugin.json`.
+
+The directories are in the bundle root: `<tmpdir>/watchtower-bundles/<hash of the checkout of the runner cli>`. Each turn has its own directory, and the end of the turn removes it. The runners of one checkout share the root. When a runner first holds the lease, it removes each directory that is left in the root, for example after a crash. A runner that waits for the lease removes nothing. Each turn waits for that removal before it writes.
+
+When the runner cannot read or write the bundle, the agent does not start. The run fails with the error, and a turn that keeps the run waiting leaves it waiting. A handoff run or an answer run also fails when the version does not have a skill of the run. The runner does not use the files of the checkout instead.
+
+The session lists only `wt:` skills. A handoff run lists the skills of its shape, a handoff run with no shape the skills of `/wt:handoff-pr`, an answer run `answer-pr` and `grill-pr`, and each other run each skill of the version. The skill gate denies each other Skill call, also a skill of the target repo with the same name, in the main agent and in each subagent. A prompt `/<name>` runs a skill with no Skill call, so the gate does not see it. So the settings of each session turn off with `skillOverrides` each skill of `.claude/skills/` and each command of `.claude/commands/` in the checkout of the turn. A command in a subdirectory has the name `<dir>:<name>`. Claude Code then refuses a prompt `/<name>` of such a skill, and a name that is off does not turn off `wt:<name>`.
 
 ## The update of the primary checkout
 
@@ -92,9 +120,9 @@ Before each claim, and before it resumes a run on a wakeup, the runner reads the
 
 A disk that the runner cannot read does not hold the runs. When the statfs of a disk does not answer in 10 s, the runner stops the read and shows a disk error. `.data/runner.log` says when a hold starts and ends. The Dashboard shows the free space of each disk, why no run starts, and an error of a disk. With no report for 5 minutes, it says so.
 
-When `/var/lib/docker` is low, the runner runs `make prune` (see `docs/stack.md`) in the background. The prune runs in the checkout of the runner cli, with the default `PRUNE_AGE`. The poll does not wait for it. The prune touches no running container, named volume, image or bind mount. So it is safe while the agent stacks build and run. With `WATCHTOWER_DISK_MIN_FREE_GIB=0`, no prune runs.
+When `/var/lib/docker` is low, the runner runs the prune script of the runner package, `packages/runner/bin/prune` (see `docs/stack.md`), in the background. The script is the recipe of `make prune`, so a runner from the package can prune also when `WATCHTOWER_REPO` has no `make prune`. It runs in the `bin/` directory of the package, with no `WATCHTOWER_RUN` and the default `PRUNE_AGE`. The poll does not wait for it. The prune touches no running container, named volume, image or bind mount. So it is safe while the agent stacks build and run. With `WATCHTOWER_DISK_MIN_FREE_GIB=0`, no prune runs.
 
-After the prune, `.data/runner.log` has its exit code and the end of its output. Then the runner checks the disks again, and the hold ends when the disk has space. While a prune runs, and for 1 hour after it ends, the runner starts no other prune. A low `/` starts no prune, because the prune frees only the docker disk. A person can still run `make prune`.
+After the prune, `.data/runner.log` has its exit code and the end of its output. Then the runner checks the disks again, and the hold ends when the disk has space. While a prune runs, and for 1 hour after it ends, the runner starts no other prune. A low `/` starts no prune, because the prune frees only the docker disk. A person can still run `make prune`, which calls the same script.
 
 When the prune does not end in 30 minutes, the runner kills it. A full docker disk can make dockerd hang. The log then has exit code 124, and the runner checks the disks again.
 
@@ -199,9 +227,9 @@ The token of the runner needs read access to Actions and Commit statuses, and wr
 
 ## The publish check
 
-Once each minute, the runner publishes each `done` release that has no `publishedAt` (`packages/runner/src/publish-check.ts`, [ADR 0026](adrs/0026-the-runner-process-publishes-each-done-release-to-github-and-linear.md)). It reads `GET /releases?unpublished=1` and publishes each release, oldest first. It runs `gh` in the checkout of the runner cli, not in `WATCHTOWER_REPO`, with the `GH_TOKEN` of the runner. It writes Linear with the `LINEAR_TOKEN` of the runner. It reports each step with `PUT /releases/:id/publish`. A worktree runner publishes no release: it has its own database, and it logs one line at its start.
+Once each minute, the runner of `WT` publishes each `done` release that has no `publishedAt` (`packages/runner/src/publish-check.ts`, [ADR 0026](adrs/0026-the-runner-process-publishes-each-done-release-to-github-and-linear.md)). It reads `GET /releases?unpublished=1` and publishes each release, oldest first. It runs `gh` in the checkout of the runner cli, not in `WATCHTOWER_REPO`, with the `GH_TOKEN` of the runner. It writes Linear with the `LINEAR_TOKEN` of the runner. It reports each step with `PUT /releases/:id/publish`. A worktree runner publishes no release: it has its own database, and it logs one line at its start.
 
-- **The GitHub release.** `gh release create release-<N> --repo <owner/repo> --target <sha> --title release-<N> --notes <notes>`. The repo is the GitHub repo of `origin` of the checkout, not the repo that `gh` picks. The notes have one line for each PR, `#N title (ISSUE-KEY)`, or "No merged PRs.". The check then reports the tag and the URL of the release. A release that has its tag and URL gets no second GitHub release.
+- **The GitHub release.** `gh release create release-<N> --repo <owner/repo> --target <sha> --title release-<N> --notes <notes>`. The repo is the GitHub repo of `origin` of the checkout, not the repo that `gh` picks. The notes have one line for each PR, `#N title (ISSUE-KEY)`, then one line for each commit with no PR, `<12-char SHA> subject`, or "No merged PRs." when the release has neither. A commit gets no Linear comment. The check then reports the tag and the URL of the release. A release that has its tag and URL gets no second GitHub release.
 - **Latest.** Before the check makes a GitHub release, it reads the tag of the Latest release on GitHub. When that tag is `release-<M>` and M is higher than N, the check adds `--latest=false`. Thus an older release that publishes late does not become Latest on GitHub. The check reads GitHub, not the API: a GitHub release with no report in the API also counts.
 - **A tag that exists.** When the tag `release-<N>` is on the SHA of the release, the check reads its release, or makes one when the tag has none, and goes on. When the tag is on another SHA, the check reports an error and writes no comment. A person removes the cause.
 - **The comments.** Each distinct issue of the PRs that is not in `commentedIssues` gets one comment: "Live in release-<N> (`<short sha>`): <githubUrl>. PRs: #N, …". A PR with no issue gets no comment. When the issue has a comment that starts with `Live in release-<N> (`, the check writes no second comment. The match uses the whole tag: `release-1` does not match `release-12`. After each comment, the check reports the key.
@@ -224,6 +252,8 @@ A queue that fails, for example with 409 for an issue that has an active run, lo
 The publish queues the dev runs once. A click on a published draft gets 409. When the API completed the draft but the runner did not get the response, the runner reads the draft. It then syncs and queues the dev runs, as after a publish with no error.
 
 With either setting, a queued dev run is held while an open blocker in its team has an active dev run and no branch on origin. Thus the children of an epic that are queued together wait for their blockers. When the branch comes on origin, the check of the queue frees the run, and the claim stacks it on that branch. When the dev run of the blocker ends with no branch, the run is freed and starts off `origin/main`.
+
+A blocker in another team does not hold or stack a dev run: its code is in another repo, and the runner does no work over two repos (WT-424).
 
 ## watchtower.yaml
 

@@ -2,6 +2,8 @@ import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type {
   Ask,
+  BundleFile,
+  BundleVersion,
   Activity,
   Check,
   WaitingChecks,
@@ -32,6 +34,7 @@ import type {
   ReportDisk,
   ReportRunner,
   RunnerLease,
+  RunnerReport,
   TakeLease,
   Message,
   PendingExtractionHint,
@@ -64,6 +67,7 @@ import type {
   UploadInput,
   WrittenIssue,
 } from "../src/linear.ts";
+import type { BundleFs } from "../src/bundle.ts";
 import type { CheckoutPort } from "../src/checkout.ts";
 import type { MakeTargets } from "../src/makefile.ts";
 import type { KillResult } from "../src/processes.ts";
@@ -73,6 +77,21 @@ import type { QueryFn } from "../src/runner.ts";
 import { createToolset, type Toolset } from "../src/tools.ts";
 
 const now = "2026-10-23T10:00:00.000Z";
+
+// The bundle files of a version: the skills of the handoff and the answer runs, a binding and a script.
+export const BUNDLE_FILES: BundleFile[] = [
+  { path: "docs/agents/runner-tools.md", content: "# Runner tools\n", executable: false },
+  { path: "docs/skills/answer-pr/SKILL.md", content: "---\nname: answer-pr\n---\nAnswer.\n", executable: false },
+  { path: "docs/skills/grill-pr/SKILL.md", content: "---\nname: grill-pr\n---\nGrill.\n", executable: false },
+  { path: "docs/skills/grill-pr-review/SKILL.md", content: "---\nname: grill-pr-review\n---\nReview.\n", executable: false },
+  { path: "docs/skills/handoff-pr/SKILL.md", content: "---\nname: handoff-pr\n---\nHand off.\n", executable: false },
+  { path: "docs/skills/proof-pr/SKILL.md", content: "---\nname: proof-pr\n---\nProve.\n", executable: false },
+  { path: "scripts/open-threads", content: "#!/bin/sh\n", executable: true },
+];
+
+export function bundleVersion(over: Partial<BundleVersion> = {}): BundleVersion {
+  return { id: "bv1", bundle: "wt", number: 1, note: "seed", createdAt: now, files: BUNDLE_FILES, ...over };
+}
 // The time that the PR of the fake GitHub opened (createdAt), before the runs of the tests.
 export const PR_OPENED_AT = "2026-10-22T09:00:00.000Z";
 // The commit of origin/main in the fake GitHub.
@@ -194,6 +213,7 @@ export function watchWithRuns(over: Partial<WatchWithRuns> = {}): WatchWithRuns 
   return {
     id: "w1",
     issue: "WT-12",
+    team: "WT",
     createdAt: now,
     doneAt: null,
     prUrl: null,
@@ -507,6 +527,7 @@ export function release(over: Partial<Release> = {}): Release {
     prevSha: null,
     failedStep: null,
     prs: [],
+    commits: [],
     startedAt: "2026-10-28T10:00:00.000Z",
     finishedAt: null,
     number: null,
@@ -571,9 +592,9 @@ export function fakeClient() {
       })),
     },
     runs: {
-      list: vi.fn(async (_params?: { issue?: string; status?: string }): Promise<Run[]> => []),
+      list: vi.fn(async (_params?: { issue?: string; status?: string; team?: string }): Promise<Run[]> => []),
       // The same rows as list, all readable, unless a test serves raw rows with serveRuns.
-      listReadable: vi.fn(async (params?: { issue?: string; status?: RunStatus }) => ({
+      listReadable: vi.fn(async (params?: { issue?: string; status?: RunStatus; team?: string }) => ({
         runs: await fake.runs.list(params),
         unreadable: [] as UnreadableRunError[],
       })),
@@ -583,6 +604,9 @@ export function fakeClient() {
         run({ id: "run9", watchId: input.watchId, kind: "merge", status: "queued", baseSha: input.baseSha ?? null }),
       ),
       update: vi.fn(async (id: string, _input: unknown) => run({ id })),
+      setBundle: vi.fn(async (id: string, input: { bundleVersionId: string; runner: string }) =>
+        run({ id, bundleVersionId: input.bundleVersionId }),
+      ),
       failUnreadable: vi.fn(async (_id: string, _error: string): Promise<void> => {}),
       heartbeat: vi.fn(async (id: string) => run({ id, lastHeartbeatAt: now })),
       interrupt: vi.fn(async (id: string, reason: string, _more?: { resumeAt?: string }) =>
@@ -646,6 +670,7 @@ export function fakeClient() {
       setPr: vi.fn(async (id: string, input: SetWatchPr) => ({
         id,
         issue: "WT-12",
+        team: "WT",
         createdAt: now,
         doneAt: null,
         prUrl: SetWatchPr.parse(input).prUrl,
@@ -662,6 +687,7 @@ export function fakeClient() {
           watch: {
             id,
             issue: "WT-12",
+            team: "WT",
             createdAt: now,
             doneAt: now,
             prUrl: input.prUrl,
@@ -679,6 +705,7 @@ export function fakeClient() {
       mergeVerdict: vi.fn(async (id: string, { prUrl, ...verdict }: PutMergeVerdict): Promise<Watch> => ({
         id,
         issue: "WT-12",
+        team: "WT",
         createdAt: now,
         doneAt: null,
         prUrl,
@@ -746,7 +773,12 @@ export function fakeClient() {
     },
     runner: {
       report: vi.fn(async (input: ReportRunner) => ({ report: { ...input, reportedAt: now }, lease: lease.holder })),
-      get: vi.fn(async (_options?: unknown) => ({ report: null, lease: lease.holder })),
+      get: vi.fn(async (_options?: unknown) => ({ report: null as RunnerReport | null, lease: lease.holder })),
+      // The teams with a runner report: record_extraction takes them.
+      list: vi.fn(async () => [
+        { team: "NS", report: null, lease: null },
+        { team: "WT", report: null, lease: lease.holder },
+      ]),
       lease: vi.fn(async (input: TakeLease, _options?: unknown) => {
         const { holder } = lease;
         if (holder && holder.runner !== input.runner && Date.parse(holder.expiresAt) > Date.now()) {
@@ -806,6 +838,7 @@ export function fakeClient() {
         prevSha: null,
         failedStep: null,
         prs: [],
+        commits: [],
         prsError: null,
         startedAt: now,
         finishedAt: now,
@@ -912,8 +945,12 @@ export function fakeClient() {
         createdAt: now,
       })),
     },
+    teams: {
+      // The current version of the bundle of the team (ADR 0034).
+      bundle: vi.fn(async (_team: string, _options?: unknown): Promise<BundleVersion> => bundleVersion()),
+    },
     wakeups: {
-      pending: vi.fn(async (_params?: { kind?: "ops" }): Promise<Wakeup[]> => []),
+      pending: vi.fn(async (_params?: { kind?: "ops"; team?: string }): Promise<Wakeup[]> => []),
       ack: vi.fn(async (_id: string, _input?: { delivered?: boolean }) => ({ ...wakeup() })),
     },
   };
@@ -922,14 +959,18 @@ export function fakeClient() {
 
 // The runs of a fake api as raw JSON, read by the real client: list parses the whole list strictly, and
 // listReadable and get parse each row, as the contract does. Thus a row with an unknown kind is unreadable, and
-// list throws on it. The list filters by issue and by status. get answers 404 for a run that is not in rows.
-export function serveRuns(fake: ReturnType<typeof fakeClient>["fake"], rows: unknown[]): void {
+// list throws on it. The list filters by issue and by status. A row has no team: the api reads the team from the
+// watch. So the list does not filter by team, and lists gets the query of each list, for a check of its team.
+// get answers 404 for a run that is not in rows.
+export function serveRuns(fake: ReturnType<typeof fakeClient>["fake"], rows: unknown[]): { lists: URLSearchParams[] } {
+  const lists: URLSearchParams[] = [];
   const field = (x: unknown, key: string) => (x !== null && typeof x === "object" ? (x as Record<string, unknown>)[key] : undefined);
   const api = createClient({
     baseUrl: "http://api",
     fetch: (async (url: string) => {
       const { pathname: path, searchParams } = new URL(url);
       if (path === "/runs") {
+        lists.push(searchParams);
         const match = (key: string) => (x: unknown) => searchParams.get(key) === null || field(x, key) === searchParams.get(key);
         return Response.json(rows.filter(match("issue")).filter(match("status")));
       }
@@ -938,9 +979,10 @@ export function serveRuns(fake: ReturnType<typeof fakeClient>["fake"], rows: unk
       return found === undefined ? Response.json({ error: "run not found" }, { status: 404 }) : Response.json(found);
     }) as unknown as typeof fetch,
   });
-  fake.runs.list.mockImplementation((params) => api.runs.list(params as { issue?: string; status?: RunStatus }));
+  fake.runs.list.mockImplementation((params) => api.runs.list(params as { issue?: string; status?: RunStatus; team?: string }));
   fake.runs.listReadable.mockImplementation((params) => api.runs.listReadable(params));
   fake.runs.get.mockImplementation((id) => api.runs.get(id));
+  return { lists };
 }
 
 export type Script = (ctx: {
@@ -1000,4 +1042,36 @@ export function settled(): Promise<void> {
 // A stand-in for the /proc port. Each killRun finds no process of the run, unless a test sets its result.
 export function fakeProcesses() {
   return { killRun: vi.fn(async (_runId: string): Promise<KillResult> => ({ killed: [], left: [] })) };
+}
+
+// The input of a runner report of the claim, as the runner of the tests sends it: no repo, and the contract version of
+// the runner (ADR 0033).
+export const claimReport = (report: Pick<ReportRunner, "claimStop" | "usageLimit">) => ({ ...report, repo: null, contract: CONTRACT_VERSION });
+
+// The team option of each call of the runner of WT to a route of one team (teamClient).
+export const WT = { team: "WT" } as const;
+
+// The claim stop and the usage limit of each runner report. The repo, the contract version and the team are the same on
+// each report: the tests of the report check them.
+export const claimCalls = (report: { mock: { calls: unknown[][] } }) =>
+  report.mock.calls.map(([input]) => {
+    const { claimStop, usageLimit } = input as ReportRunner;
+    return [{ claimStop, usageLimit }];
+  });
+// The file system of the bundle root in memory: each path to its content and mode.
+export function memoryBundleFs() {
+  const files = new Map<string, { content: string; mode: number }>();
+  const under = (dir: string) => [...files.keys()].filter((path) => path.startsWith(`${dir}/`));
+  const fs: BundleFs & { files: typeof files; dirs: (root: string) => string[] } = {
+    files,
+    write: async (path, content, mode) => void files.set(path, { content, mode }),
+    remove: async (path) => {
+      files.delete(path);
+      for (const p of under(path)) files.delete(p);
+    },
+    list: async (dir) => [...new Set(under(dir).map((path) => path.slice(dir.length + 1).split("/")[0]!))],
+    // The directories in the root.
+    dirs: (root) => [...new Set(under(root).map((path) => path.slice(root.length + 1).split("/")[0]!))],
+  };
+  return fs;
 }

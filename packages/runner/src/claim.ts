@@ -68,6 +68,7 @@ export function createClaim({
   prBase,
   env,
   runner,
+  repo = null,
   claimRetryMs,
   leaseGone,
   diskHeld,
@@ -95,6 +96,8 @@ export function createClaim({
   env: NodeJS.ProcessEnv;
   // The ID of this runner process.
   runner: string;
+  // The GitHub repo of WATCHTOWER_REPO for the runner report. Null when the runner cannot read it.
+  repo?: string | null;
   claimRetryMs: number;
   // True after the abort deadline of the lease, or after a lost lease: the runner claims no run.
   leaseGone: () => boolean;
@@ -444,7 +447,8 @@ export function createClaim({
     await reportClaim();
   }
 
-  // Tells the API the state of the claim and the pause at a usage limit, when the API does not have it yet.
+  // Tells the API the state of the claim and the pause at a usage limit, with the repo and the contract version of the
+  // runner, when the API does not have it yet.
   // A failed report logs, and the next claim tries again.
   async function reportClaim(): Promise<void> {
     const claimStopReport = claimStop && {
@@ -461,7 +465,7 @@ export function createClaim({
     const json = JSON.stringify([claimStopReport, usageLimit]);
     if (json === reportedClaim) return;
     try {
-      await client.runner.report({ claimStop: claimStopReport, usageLimit });
+      await client.runner.report({ claimStop: claimStopReport, usageLimit, repo, contract: CONTRACT_VERSION });
       reportedClaim = json;
     } catch (err) {
       log(`claim: the runner cannot report the state of its claim. The next claim tries again: ${err}`);

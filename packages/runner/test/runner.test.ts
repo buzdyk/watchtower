@@ -37,6 +37,7 @@ import {
   wakeup,
   watchWithRuns,
   type Script,
+  memoryBundleFs,
 } from "./fakes.ts";
 
 // A claimed scoping run, and how the runner starts its agent.
@@ -78,6 +79,8 @@ function setup(script: Script, heartbeatMs = 60_000, env: NodeJS.ProcessEnv = {}
   // The time for the runner. A test moves it.
   const clock = { now: 0 };
   const runner = createRunner({
+    team: "WT",
+    bundleFs: memoryBundleFs(),
     lease: TEST_LEASE,
     client,
     query: q.query,
@@ -502,6 +505,8 @@ describe("startRun", () => {
       return [{ name: "get_issue", inputSchema: { type: "object" as const } }];
     };
     const runner = createRunner({
+      team: "WT",
+      bundleFs: memoryBundleFs(),
       lease: TEST_LEASE,
       client,
       query,
@@ -748,6 +753,8 @@ describe("startRun", () => {
       yield result();
     });
     const runner = createRunner({
+      team: "WT",
+      bundleFs: memoryBundleFs(),
       lease: TEST_LEASE,
       client,
       query,
@@ -1588,6 +1595,7 @@ describe("wakeups", () => {
     fake.watches.get.mockImplementationOnce(async (id: string) => ({
       id,
       issue: "WT-12",
+      team: "WT",
       createdAt: "2026-10-23T10:00:00.000Z",
       doneAt: "2026-10-23T11:00:00.000Z",
       prUrl: null,
@@ -1655,6 +1663,7 @@ describe("wakeups", () => {
     fake.watches.get.mockImplementationOnce(async (id: string) => ({
       id,
       issue: "WT-12",
+      team: "WT",
       createdAt: "2026-10-23T10:00:00.000Z",
       doneAt: null,
       prUrl: null,
@@ -1813,6 +1822,7 @@ describe("wakeups", () => {
     fake.watches.get.mockImplementationOnce(async (id: string) => ({
       id,
       issue: "WT-12",
+      team: "WT",
       createdAt: "2026-10-23T10:00:00.000Z",
       doneAt: "2026-10-23T11:00:00.000Z",
       prUrl: null,
@@ -3224,7 +3234,7 @@ describe("restarts", () => {
     ]);
     clock.now = 3_000;
     await runner.poll();
-    expect(fake.runs.list).toHaveBeenCalledWith({ status: "running" });
+    expect(fake.runs.list).toHaveBeenCalledWith({ status: "running", team: "WT" });
     expect(fake.runs.interrupt).not.toHaveBeenCalled();
     clock.now = 3_001;
     await runner.poll();
@@ -3249,8 +3259,8 @@ describe("restarts", () => {
     await runner.claim();
     expect(fake.runs.interrupt.mock.calls).toEqual([["stale", "No heartbeat. The runner stopped without a clean shutdown."]]);
     // Without kind, the API gives no ops run and no wakeup of an ops run.
-    expect(fake.wakeups.pending.mock.calls).toEqual([[]]);
-    expect(fake.runs.claim.mock.calls).toEqual([[{ runner: RUNNER_ID }]]);
+    expect(fake.wakeups.pending.mock.calls).toEqual([[{ team: "WT" }]]);
+    expect(fake.runs.claim.mock.calls).toEqual([[{ runner: RUNNER_ID, team: "WT" }]]);
   });
 
   describe("a run that the contract cannot read", () => {
@@ -3431,6 +3441,8 @@ describe("restarts", () => {
       yield result();
     });
     const runner = createRunner({
+      team: "WT",
+      bundleFs: memoryBundleFs(),
       client: fake as unknown as Client,
       query: second.query,
       toolset: second.toolset,
@@ -3507,6 +3519,8 @@ describe("restarts", () => {
     // The time that nextPoll adds to the clock of the runner.
     let shift = 0;
     const r = createRunner({
+      team: "WT",
+      bundleFs: memoryBundleFs(),
       lease,
       client,
       query: q.query,
