@@ -41,7 +41,7 @@ const chunks = <T>(rows: T[]) =>
 const relation = (issue: string, blocker: string) => `${issue} ${blocker}`;
 
 // The columns of the contract Issue.
-const { sightable: _sightable, ...stored } = fields(issues);
+const { sightable: _sightable, previousKeys: _previousKeys, ...stored } = fields(issues);
 const issueColumns = { ...stored, blockers: blockersOf(issues.key) };
 
 // The order of GET /issues and GET /issues/titles: the newest update first, and the key breaks a tie.
@@ -147,6 +147,7 @@ export function issueRoutes(db: Api) {
           }
           const row = {
             ...issue,
+            previousKeys,
             closedAt: issue.closedAt && iso(issue.closedAt),
             updatedAt: iso(issue.updatedAt),
             syncedAt: at,

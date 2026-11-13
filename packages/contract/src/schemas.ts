@@ -1181,8 +1181,8 @@ export const isClosed = (issue: Pick<Issue, "status" | "closedAt">) =>
 export const UpsertIssue = Issue.omit({ syncedAt: true, blockers: true }).extend({
   // The createdAt of the issue in Linear. The API does not store it.
   createdAt: Timestamp,
-  // The keys the issue had before it moved to another team. The API deletes their rows and does not
-  // store these keys.
+  // The keys the issue had before it moved to another team. The API deletes their rows and stores these keys: a done
+  // watch on one of them stays done (ADR 0033).
   previousKeys: z.array(IssueKey).default([]),
   // True when the issue moved in from a team that Watch Tower does not store. Linear keeps the createdAt of
   // the issue after the move, so the API decides sightable by the updatedAt. The API does not store it.

@@ -204,11 +204,35 @@ describe("issues", () => {
 
     expect(await errorOf(client.watches.reopen(run.watchId))).toMatchObject({
       status: 409,
-      body: { error: "issue WT-5 is not in the issue store: it left its team, or it is not synced yet" },
+      body: { error: "issue WT-5 left its team: it has another key now" },
     });
     expect((await client.watches.get(run.watchId)).doneAt).toBe(ended.doneAt);
     expect(await errorOf(client.runs.create({ watchId: run.watchId, kind: "scoping" }))).toMatchObject({ status: 409 });
     expect(await client.runs.claim()).toBeNull();
+  });
+
+  it("reopens the watch of a removed key: the issue did not move to another team", async () => {
+    const { client } = await setup();
+    await client.issues.upsert([issueInput({ key: "WT-5" })]);
+    const run = await startRun(client, "WT-5");
+    await client.issues.remove(["WT-5"]);
+    expect((await client.watches.get(run.watchId)).doneAt).not.toBeNull();
+
+    expect((await client.watches.reopen(run.watchId)).doneAt).toBeNull();
+  });
+
+  it("reopens the watch of an issue that moved back to its team", async () => {
+    const { client } = await setup();
+    await client.issues.upsert([issueInput({ key: "WT-5" })]);
+    const run = await startRun(client, "WT-5");
+    await client.issues.upsert([
+      issueInput({ key: "NS-12", team: "NS", previousKeys: ["WT-5"], updatedAt: "2026-10-02T00:00:00.000Z" }),
+    ]);
+    await client.issues.upsert([
+      issueInput({ key: "WT-5", previousKeys: ["WT-5", "NS-12"], updatedAt: "2026-10-03T00:00:00.000Z" }),
+    ]);
+
+    expect((await client.watches.reopen(run.watchId)).doneAt).toBeNull();
   });
 
   it("keeps the watch of an issue that left its team done on a question of its run", async () => {

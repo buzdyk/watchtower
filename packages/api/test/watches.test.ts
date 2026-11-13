@@ -445,15 +445,10 @@ describe("mark a watch done", () => {
     expect((await client.watches.create({ issue: "WT-1" })).watch.issue).toBe("WT-1");
   });
 
-  it("returns 409 on reopen while the issue store has no row of the issue, and opens the watch after the sync", async () => {
+  it("reopens a done watch on an issue that is not synced yet", async () => {
     const { client, watch, run } = await withRun();
     await client.runs.update(run.id, { status: "done" });
     await client.watches.done(watch.id);
-    expect(await errorOf(client.watches.reopen(watch.id))).toMatchObject({
-      status: 409,
-      body: { error: "issue WT-1 is not in the issue store: it left its team, or it is not synced yet" },
-    });
-    await syncTodo(client);
     expect((await client.watches.reopen(watch.id)).doneAt).toBeNull();
   });
 
