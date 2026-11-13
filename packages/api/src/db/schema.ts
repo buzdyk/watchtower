@@ -28,6 +28,7 @@ import type {
   ExtractionAction,
   ExtractionDecider,
   ExtractionStatus,
+  ExtractionTeam,
   HandoffShape,
   FileThen,
   Finding,
@@ -562,7 +563,7 @@ export const extractions = pgTable(
       .references(() => runs.id),
     title: text("title").notNull(),
     body: text("body").notNull(),
-    team: text("team").$type<Team>().notNull(),
+    team: text("team").$type<ExtractionTeam>().notNull(),
     status: text("status").$type<ExtractionStatus>().notNull(),
     issue: text("issue"),
     // Why the last filing failed for good.

@@ -1092,7 +1092,8 @@ export const STOPPED_BY_USER = "Stopped by the user.";
 // WT-431). It is not in the shape.
 export const Team = Object.assign(z.string().regex(/^[A-Z]+$/), { options: ["NS", "WT"] as const });
 
-// The teams that record_extraction takes, until it takes only the teams that have a runner report (ADR 0033).
+// The teams that record_extraction and the file of an extraction take, until they take only the teams that have a
+// runner report (ADR 0033).
 export const ExtractionTeam = z.enum(Team.options);
 
 // The team of a route that keeps one state for each team. WT when the query has none. The blockers and the cursor
@@ -1659,7 +1660,8 @@ export const Extraction = z.object({
   runId: Id,
   title: z.string(),
   body: z.string(),
-  team: Team,
+  // As in RecordExtraction and FileExtraction, the only writes of it.
+  team: ExtractionTeam,
   status: ExtractionStatus,
   // The Linear issue of a filed extraction.
   issue: IssueKey.nullable(),
@@ -1719,7 +1721,7 @@ export const FileExtraction = z
   .object({
     title: z.string().trim().min(1),
     body: z.string(),
-    team: Team,
+    team: ExtractionTeam,
     then: FileThen,
     // Only the runner sends it, when it files a leftover extraction after the merge of the PR (ADR 0016). The
     // API then files only an unfiled extraction that is not filing, and records the action as "watchtower".
