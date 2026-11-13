@@ -29,6 +29,12 @@ Only the runner of `WT` records release checks (`record_check`), gives a check r
 
 `cli run` with no issue starts a chat in the team of `WATCHTOWER_TEAM`, when it is set. A run on an issue goes to the team of the issue.
 
+### The runner rows of the web app
+
+The Dashboard and the Ops page show one runner row for each team of `GET /runners`, in its order. `WT` always has a row. A row has the team, the repo of the runner report, the lease, the version, then the checkout, disk and claim lines of the runner of that team. The lease part names the pid of the holder, or says that no runner holds the lease, with the end of the last lease. After a failed load of `GET /runners`, it says that the lease did not refresh. The version part compares the contract of the runner report with the `contract` of `GET /health`: current, older (with a link to Restart the runner of that team on the Ops page), or unknown. The sections below say "the row of the team" for this row. Scoping and Chats show the checkout part of each row.
+
+With two teams or more, the start form of a chat has a Team picker, `WT` first and picked. A watch on an issue takes the team of the key and has no picker.
+
 ## Detach and pid
 
 The runner of make runs detached from the terminal, so a closed terminal does not stop it. Its pid is in `.data/runner.pid`, and a re-run stops the old runner before it starts a new one. A restart stops the runs that are running. The command prints them. For the limit of the agent turns at a time, see [The limit of the turns](#the-limit-of-the-turns). For a worktree and a run of the runner, see [worktrees.md](worktrees.md).
@@ -112,13 +118,13 @@ The runner fast-forwards its primary checkout to `origin/main` once each minute,
 - has a compose stack up
 - has a run in a turn.
 
-`.data/runner.log` says why, once for each reason. The runner also reports each update to the api. The Dashboard, Scoping and Chats pages show the commit of the checkout, or how far it is behind `origin/main` and why the runner did not update it. With no report for 5 minutes, they say so. The update moves only files: it restarts neither the runner nor a stack. A restart is `make runner`, or the runner action of the supervisor: see [supervisor.md](supervisor.md).
+`.data/runner.log` says why, once for each reason. The runner also reports each update to the api, with its team. The row of the team on the Dashboard, the Ops page, Scoping and Chats shows the commit of the checkout, or how far it is behind `origin/main` and why the runner did not update it. With no report for 5 minutes, the row says so. The update moves only files: it restarts neither the runner nor a stack. A restart is `make runner`, or the runner action of the supervisor: see [supervisor.md](supervisor.md).
 
 ## The disk hold
 
 Before each claim, and before it resumes a run on a wakeup, the runner reads the free space of the disks of `/var/lib/docker` and `/`. When one disk has less than `WATCHTOWER_DISK_MIN_FREE_GIB` GiB free (default 5, 0 holds no run), the runner claims no run and resumes no run. The wakeups stay pending, and the runs that run go on. A publish and the filing of an extraction go on, because they write only to Linear.
 
-A disk that the runner cannot read does not hold the runs. When the statfs of a disk does not answer in 10 s, the runner stops the read and shows a disk error. `.data/runner.log` says when a hold starts and ends. The Dashboard shows the free space of each disk, why no run starts, and an error of a disk. With no report for 5 minutes, it says so.
+A disk that the runner cannot read does not hold the runs. When the statfs of a disk does not answer in 10 s, the runner stops the read and shows a disk error. `.data/runner.log` says when a hold starts and ends. The row of the team on the Dashboard and the Ops page shows the free space of each disk, why no run of that team starts, and an error of a disk. With no report for 5 minutes, the row says so. The page of a watch shows the hold of the team of the watch. The Questions inbox shows the hold of each team that has an open question, with the team in the line.
 
 When `/var/lib/docker` is low, the runner runs the prune script of the runner package, `packages/runner/bin/prune` (see `docs/stack.md`), in the background. The script is the recipe of `make prune`, so a runner from the package can prune also when `WATCHTOWER_REPO` has no `make prune`. It runs in the `bin/` directory of the package, with no `WATCHTOWER_RUN` and the default `PRUNE_AGE`. The poll does not wait for it. The prune touches no running container, named volume, image or bind mount. So it is safe while the agent stacks build and run. With `WATCHTOWER_DISK_MIN_FREE_GIB=0`, no prune runs.
 
@@ -179,9 +185,9 @@ The runner stops the claims and tries again after 1 minute when:
 - the claim response body cannot be read as JSON
 - the api has another contract version.
 
-Each stop in a row doubles the wait, up to 1 hour. A version stop and a stop for an unreadable claim each have their own series. The Dashboard shows the stop, its cause and the next try.
+Each stop in a row doubles the wait, up to 1 hour. A version stop and a stop for an unreadable claim each have their own series. The row of the team on the Dashboard and the Ops page shows the stop, its cause and the next try.
 
-Before each claim, the runner reads `GET /health`. When its `contract` is not the `CONTRACT_VERSION` of the runner, the runner stops the claims, and the Dashboard says to restart the runner. The api reloads the contract after a checkout update, and the runner does not. An api that does not answer in 5 s, that answers with an error, or that sends no version, does not stop the claims. At the next try, when the two versions are the same, the stop clears and the runner claims. When the runner cannot read the version at the next try, it claims, and the stop stays until the claim gives a readable run or no run. `.data/runner.log` says once that the runner cannot read the version, and says it again only after a read that succeeds. The version is a hash of the JSON Schema of each contract schema. The function of a refine or of a transform is not in the JSON Schema, so a change to it does not change the version. The version covers only the schemas: a shared constant such as `LEASE_TTL_MS` is not in the version, so a change to it does not change the version.
+Before each claim, the runner reads `GET /health`. When its `contract` is not the `CONTRACT_VERSION` of the runner, the runner stops the claims, and the row of the team says that the runner has an older contract, with a link to Restart the runner of the team. The api reloads the contract after a checkout update, and the runner does not. An api that does not answer in 5 s, that answers with an error, or that sends no version, does not stop the claims. At the next try, when the two versions are the same, the stop clears and the runner claims. When the runner cannot read the version at the next try, it claims, and the stop stays until the claim gives a readable run or no run. `.data/runner.log` says once that the runner cannot read the version, and says it again only after a read that succeeds. The version is a hash of the JSON Schema of each contract schema. The function of a refine or of a transform is not in the JSON Schema, so a change to it does not change the version. The version covers only the schemas: a shared constant such as `LEASE_TTL_MS` is not in the version, so a change to it does not change the version.
 
 The supervisor reads the version before each claim of an ops run, and it does not stop the claims: see [supervisor.md](supervisor.md#the-contract-version).
 
@@ -199,7 +205,7 @@ The claim reads the live issue in Linear only before the first turn. A scoping r
 
 ## The usage-limit pause
 
-When a turn stops at a Claude usage limit, the run is interrupted with a usage-limit wakeup. The wakeup is due at the reset: the `resetsAt` of the Agent SDK, or 15 minutes from now when the SDK gives none or one less than 1 minute ahead. Until then, the runner claims no run and resumes no run. A publish and the filing of an extraction go on. A restart of the runner keeps the pause, because the runner reads it from the pending wakeups. The Dashboard shows the reset time.
+When a turn stops at a Claude usage limit, the run is interrupted with a usage-limit wakeup. The wakeup is due at the reset: the `resetsAt` of the Agent SDK, or 15 minutes from now when the SDK gives none or one less than 1 minute ahead. Until then, the runner claims no run and resumes no run. A publish and the filing of an extraction go on. A restart of the runner keeps the pause, because the runner reads it from the pending wakeups. The row of the team on the Dashboard and the Ops page shows the reset time.
 
 ## Merge runs and handoff runs
 
