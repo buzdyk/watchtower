@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { diffFiles, pathErrors } from "./bundles.ts";
+import { diffFiles, pathErrors, rebaseFiles } from "./bundles.ts";
 
 const file = (path: string, content = "a\n", executable = false) => ({ path, content, executable });
 
@@ -56,5 +56,30 @@ describe("pathErrors", () => {
     expect(pathErrors(["docs/a.md", "docs"])).toEqual([null, "This path is a directory of another file."]);
     expect(pathErrors(["a/b/c.md", "a/b"])).toEqual([null, "This path is a directory of another file."]);
     expect(pathErrors(["docs/a.md", "docs.md"])).toEqual([null, null]);
+  });
+});
+
+describe("rebaseFiles", () => {
+  const base = [file("a", "a\n"), file("b", "b\n"), file("c", "c\n"), file("d", "d\n")];
+
+  it("gives a file that ours did not change the file of theirs, and keeps each edit of ours", () => {
+    // Ours: changes a, removes c, adds e. Theirs: changes b, removes d, adds f.
+    const ours = [file("a", "a2\n"), file("b", "b\n"), file("d", "d\n"), file("e", "e\n")];
+    const theirs = [file("a", "a\n"), file("b", "b3\n"), file("c", "c\n"), file("f", "f\n")];
+    expect(rebaseFiles(base, ours, theirs)).toEqual({
+      files: [file("a", "a2\n"), file("b", "b3\n"), file("e", "e\n"), file("f", "f\n")],
+      kept: [],
+    });
+  });
+
+  it("keeps ours on a path that both changed to different files, and names it in kept", () => {
+    // a: both change the content. b: ours removes it, theirs flips executable. c: both add c with another content.
+    // d: both make the same change, so it is not in kept.
+    const ours = [file("a", "ours\n"), file("c", "c\n"), file("d", "d2\n"), file("e", "ours\n")];
+    const theirs = [file("a", "theirs\n"), file("b", "b\n", true), file("c", "c\n"), file("d", "d2\n"), file("e", "theirs\n")];
+    expect(rebaseFiles(base, ours, theirs)).toEqual({
+      files: [file("a", "ours\n"), file("c", "c\n"), file("d", "d2\n"), file("e", "ours\n")],
+      kept: ["a", "b", "e"],
+    });
   });
 });

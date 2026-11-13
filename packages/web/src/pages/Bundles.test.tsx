@@ -371,6 +371,118 @@ describe("the editor", () => {
     expect(main(v).getByRole("heading", { level: 1 })).toHaveTextContent("Edit wt");
   });
 
+  // v3 changes the text of the skill and adds a doc. The user flipped the script before the 409.
+  const v3 = bundleVersion({
+    id: "bv3",
+    number: 3,
+    note: "Docs",
+    files: [
+      { path: "docs/skills/grill-pr/SKILL.md", content: "# Grill\n\nRead the diff twice.\n", executable: false },
+      { path: "scripts/prose-lint", content: "#!/bin/sh\necho lint\n", executable: true },
+      { path: "docs/agents/v3.md", content: "From v3\n", executable: false },
+    ],
+  });
+  const conflictClient = (writeBundle: (name: string, input: { base: number | null; note: string; files: BundleFile[] }) => Promise<BundleVersion>) => {
+    let current = 2;
+    return {
+      bump: () => (current = 3),
+      client: wt({
+        writeBundle,
+        bundleVersions: async () => (current === 3 ? [bundleSummary({ id: "bv3", number: 3 }), ...summaries()] : summaries()),
+        bundleVersion: async (name, number) => {
+          if (name === "wt" && number === 3 && current === 3) return v3;
+          if (name === "wt" && versions[number]) return versions[number];
+          throw new ApiRequestError(404, { error: "bundle version not found" });
+        },
+      }),
+    };
+  };
+
+  it("after a 409, Move the base to vN takes the files of vN that the user did not change, keeps the edits, and the next Save sends base = N", async ({
+    signal,
+  }) => {
+    const user = setupUser(signal);
+    let calls = 0;
+    const writeBundle = vi.fn(async (_name: string, input: { base: number | null; note: string; files: BundleFile[] }) => {
+      if (calls++ === 0) {
+        bump();
+        throw new ApiRequestError(409, { error: "the current version of bundle wt is 3" });
+      }
+      return bundleVersion({ id: "bv4", number: 4, note: input.note, files: input.files });
+    });
+    const { client, bump } = conflictClient(writeBundle);
+    const v = view(client, "/bundles/wt/edit");
+    await editor(v);
+    await user.click(fileButton(v, "scripts/prose-lint"));
+    await user.click(main(v).getByRole("checkbox", { name: "Executable" }));
+    await user.click(save(v));
+    const alert = await main(v).findByRole("alert");
+    await user.click(within(alert).getByRole("button", { name: "Move the base to v3" }));
+    expect(await main(v).findByRole("status")).toHaveTextContent(
+      "The base is now v3. Your edits are kept, and the files that you did not change are the files of v3.",
+    );
+    expect(main(v).queryByRole("alert")).not.toBeInTheDocument();
+    expect(main(v).getByText("Based on v3")).toBeInTheDocument();
+    // The edit stays: the script is still not executable, and the Changes list is from v3.
+    expect(main(v).getByRole("checkbox", { name: "Executable" })).not.toBeChecked();
+    const changes = main(v).getByRole("list", { name: "Changes" });
+    expect(within(changes).getAllByRole("listitem").map((i) => i.textContent)).toEqual(["changedscripts/prose-lint"]);
+    await user.click(save(v));
+    expect(writeBundle).toHaveBeenCalledTimes(2);
+    expect(writeBundle).toHaveBeenLastCalledWith("wt", {
+      base: 3,
+      note: "",
+      files: [
+        { path: "docs/skills/grill-pr/SKILL.md", content: "# Grill\n\nRead the diff twice.\n", executable: false },
+        { path: "scripts/prose-lint", content: "#!/bin/sh\necho lint\n", executable: false },
+        { path: "docs/agents/v3.md", content: "From v3\n", executable: false },
+      ],
+    });
+    expect(await main(v).findByRole("heading", { level: 1 })).toHaveTextContent("wt v4");
+  });
+
+  it("Move the base names each file that the user and vN both changed, and keeps the text of the user in it", async ({ signal }) => {
+    const user = setupUser(signal);
+    const writeBundle = vi.fn(async () => {
+      bump();
+      throw new ApiRequestError(409, { error: "the current version of bundle wt is 3" });
+    });
+    const { client, bump } = conflictClient(writeBundle);
+    const v = view(client, "/bundles/wt/edit");
+    await editor(v);
+    await user.click(fileButton(v, "docs/skills/grill-pr/SKILL.md"));
+    const content = main(v).getByRole("textbox", { name: "Content" });
+    await user.clear(content);
+    await user.type(content, "Mine");
+    await user.click(save(v));
+    await user.click(within(await main(v).findByRole("alert")).getByRole("button", { name: "Move the base to v3" }));
+    expect(await main(v).findByRole("status")).toHaveTextContent(
+      "v3 also changed these files, and your edits replace its changes: docs/skills/grill-pr/SKILL.md.",
+    );
+    expect(main(v).getByRole("textbox", { name: "Content" })).toHaveValue("Mine");
+    expect(fileButton(v, "docs/agents/v3.md")).toBeInTheDocument();
+  });
+
+  it("Move the base that cannot read the current version shows the error, and keeps the base and the edits", async ({ signal }) => {
+    const user = setupUser(signal);
+    const writeBundle = vi.fn(async () => {
+      bump();
+      throw new ApiRequestError(409, { error: "the current version of bundle wt is 3" });
+    });
+    const { client, bump } = conflictClient(writeBundle);
+    const v = view(client, "/bundles/wt/edit");
+    await editor(v);
+    await user.click(fileButton(v, "scripts/prose-lint"));
+    await user.click(main(v).getByRole("checkbox", { name: "Executable" }));
+    await user.click(save(v));
+    const alert = await main(v).findByRole("alert");
+    client.bundles.version.mockRejectedValue(new Error("network"));
+    await user.click(within(alert).getByRole("button", { name: "Move the base to v3" }));
+    await waitFor(() => expect(main(v).getAllByRole("alert").map((a) => a.textContent)).toContain("Could not move the base: network"));
+    expect(main(v).getByText("Based on v2")).toBeInTheDocument();
+    expect(main(v).getByRole("checkbox", { name: "Executable" })).not.toBeChecked();
+  });
+
   it.for([
     [
       400,

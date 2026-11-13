@@ -35,6 +35,31 @@ export function diffFiles(before: BundleFile[], after: BundleFile[], withLines =
   return changes;
 }
 
+// The files of the editor moved from the version base to the version theirs. Each path takes the file of theirs when
+// ours did not change it from base, and else the file of ours: an edit of the user is never lost. A path that ours and
+// theirs both changed, each to a different file, is in kept. The files of ours stay in their order, and the new
+// files of theirs come after them. Ours has no two files of one path.
+export function rebaseFiles(base: BundleFile[], ours: BundleFile[], theirs: BundleFile[]): { files: BundleFile[]; kept: string[] } {
+  const old = new Map(base.map((f) => [f.path, f]));
+  const mine = new Map(ours.map((f) => [f.path, f]));
+  const now = new Map(theirs.map((f) => [f.path, f]));
+  const same = (a: BundleFile | null, b: BundleFile | null) =>
+    a === b || (a !== null && b !== null && a.content === b.content && a.executable === b.executable);
+  const kept: string[] = [];
+  const pick = (path: string) => {
+    const o = old.get(path) ?? null;
+    const m = mine.get(path) ?? null;
+    const t = now.get(path) ?? null;
+    if (same(m, o)) return t;
+    if (!same(t, o) && !same(m, t)) kept.push(path);
+    return m;
+  };
+  const files = [...ours.map((f) => f.path), ...theirs.map((f) => f.path).filter((path) => !mine.has(path))]
+    .map(pick)
+    .filter((f): f is BundleFile => f !== null);
+  return { files, kept: kept.sort() };
+}
+
 // The error of each path of the editor, or null for a valid path: an empty path, a path that BundlePath refuses (a
 // leading "/", a ".." or "." segment, an empty segment, a "\"), a path of two files, or the path of a file that is
 // also a directory of another file. The last two are the clashes that WriteBundleVersion refuses.

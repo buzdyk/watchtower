@@ -1,7 +1,7 @@
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { ApiRequestError, type BundleFile } from "@watchtower/contract";
-import { diffFiles, diffPath, pathErrors, versionPath } from "../bundles.ts";
+import { diffFiles, diffPath, pathErrors, rebaseFiles, versionPath } from "../bundles.ts";
 import { useClient } from "../client.tsx";
 import { PageState } from "../components/PageBody.tsx";
 import { useLive } from "../useLive.ts";
@@ -17,7 +17,8 @@ export function BundleEditRoute() {
 // files of the editor at the start, the files of the version to restore or else of the base.
 type Start = { base: number | null; baseFiles: BundleFile[]; files: BundleFile[]; note: string };
 
-// The editor loads once: a new version while it is open does not change its base, so a save then gets 409.
+// The editor loads once: a new version while it is open does not change its base, so a save then gets 409. After the
+// 409, the user can move the base to the current version.
 function BundleEditPage({ name, restore }: { name: string; restore: number | null }) {
   const client = useClient();
   const start = useLive(async (): Promise<Start[]> => {
@@ -44,13 +45,18 @@ type Draft = BundleFile & { key: number };
 
 const LEAVE = "Leave the page? Your edits are not saved.";
 
+// What the user moved the base to after a 409: number, and the paths whose change in that version the edits replace.
+type Rebased = { number: number; kept: string[] };
+
 // The edits stay in the page until Save. One Save sends all the files and the note as one new version.
-function Editor({ name, start }: { name: string; start: Start }) {
+function Editor({ name, start: first }: { name: string; start: Start }) {
   const client = useClient();
   const navigate = useNavigate();
   const id = useId();
-  const nextKey = useRef(start.files.length);
-  const [files, setFiles] = useState<Draft[]>(() => start.files.map((f, key) => ({ ...f, key })));
+  const nextKey = useRef(first.files.length);
+  // The base of the editor, and the files at the start moved to it: a move of the base after a 409 changes them.
+  const [start, setStart] = useState(first);
+  const [files, setFiles] = useState<Draft[]>(() => first.files.map((f, key) => ({ ...f, key })));
   const [selected, setSelected] = useState<number | null>(null);
   const [note, setNote] = useState(start.note);
   const [sending, setSending] = useState(false);
@@ -60,6 +66,10 @@ function Editor({ name, start }: { name: string; start: Start }) {
   const added = useRef<number | null>(null);
   // The number of the version that is current after a save got 409 for its base.
   const [conflict, setConflict] = useState<number | null>(null);
+  const [rebasing, setRebasing] = useState(false);
+  const [rebased, setRebased] = useState<Rebased | null>(null);
+  // While a save or a move of the base is in flight, no edit can come.
+  const busy = sending || rebasing;
 
   const errors = pathErrors(files.map((f) => f.path));
   const invalid = errors.some(Boolean);
@@ -95,6 +105,7 @@ function Editor({ name, start }: { name: string; start: Start }) {
     setSending(true);
     setError(null);
     setConflict(null);
+    setRebased(null);
     try {
       const version = await client.bundles.write(name, { base: start.base, note, files: plain });
       navigate(versionPath(name, version.number));
@@ -102,9 +113,32 @@ function Editor({ name, start }: { name: string; start: Start }) {
       const message = errorMessage(err);
       const now = err instanceof ApiRequestError && err.status === 409 ? await currentNumber(client, name) : null;
       if (now !== null && now !== start.base) setConflict(now);
-      else setError(message);
+      else setError(`Could not save: ${message}`);
       setSending(false);
     }
+  };
+
+  // Move the base to the current version: read it again, as a newer version can come after the 409. The files that
+  // the user did not change take the files of that version, and each edit of the user stays.
+  const rebase = async () => {
+    setRebasing(true);
+    setError(null);
+    try {
+      const now = await currentNumber(client, name);
+      if (now === null) throw new Error("could not read the current version");
+      const { files: current } = await client.bundles.version(name, now);
+      const moved = rebaseFiles(start.baseFiles, plain, current);
+      const keys = new Map(files.map((f) => [f.path, f.key]));
+      const drafts = moved.files.map((f) => ({ ...f, key: keys.get(f.path) ?? nextKey.current++ }));
+      setFiles(drafts);
+      if (!drafts.some((f) => f.key === selected)) select(null);
+      setStart({ ...start, base: now, baseFiles: current, files: rebaseFiles(start.baseFiles, start.files, current).files });
+      setConflict(null);
+      setRebased({ number: now, kept: moved.kept });
+    } catch (err) {
+      setError(`Could not move the base: ${errorMessage(err)}`);
+    }
+    setRebasing(false);
   };
 
   return (
@@ -129,7 +163,7 @@ function Editor({ name, start }: { name: string; start: Start }) {
           ))}
         </ul>
         <div className="actions">
-          <button ref={addRef} type="button" className="secondary" onClick={add} disabled={sending}>
+          <button ref={addRef} type="button" className="secondary" onClick={add} disabled={busy}>
             Add file
           </button>
         </div>
@@ -138,7 +172,7 @@ function Editor({ name, start }: { name: string; start: Start }) {
             key={open.key}
             file={open}
             error={errors[files.indexOf(open)] ?? null}
-            disabled={sending}
+            disabled={busy}
             focusPath={open.key === added.current}
             onChange={(edit) => change(open.key, edit)}
             onRemove={() => remove(open.key)}
@@ -169,7 +203,7 @@ function Editor({ name, start }: { name: string; start: Start }) {
       <form className="watch-fields" aria-label="Save the version" onSubmit={save} noValidate>
         <div className="field">
           <label htmlFor={`${id}-note`}>Note</label>
-          <input id={`${id}-note`} value={note} onChange={(e) => setNote(e.target.value)} disabled={sending} autoComplete="off" />
+          <input id={`${id}-note`} value={note} onChange={(e) => setNote(e.target.value)} disabled={busy} autoComplete="off" />
         </div>
         {conflict !== null && (
           <p className="state-error" role="alert">
@@ -179,16 +213,26 @@ function Editor({ name, start }: { name: string; start: Start }) {
               <Link to={diffPath(name, start.base, conflict)} target="_blank" rel="noopener">
                 See the diff from v{start.base} to v{conflict}
               </Link>
-            )}
+            )}{" "}
+            <button type="button" className="secondary" onClick={rebase} disabled={busy || invalid}>
+              {rebasing ? "Moving…" : `Move the base to v${conflict}`}
+            </button>
+          </p>
+        )}
+        {rebased && (
+          <p className="state" role="status">
+            The base is now v{rebased.number}. Your edits are kept, and the files that you did not change are the files of v
+            {rebased.number}.
+            {rebased.kept.length > 0 && ` v${rebased.number} also changed these files, and your edits replace its changes: ${rebased.kept.join(", ")}.`}
           </p>
         )}
         {error && (
           <p className="state-error" role="alert">
-            Could not save: {error}
+            {error}
           </p>
         )}
         <div className="actions">
-          <button type="submit" className="primary" disabled={sending || invalid || unchanged || files.length === 0}>
+          <button type="submit" className="primary" disabled={busy || invalid || unchanged || files.length === 0}>
             {sending ? "Saving…" : "Save"}
           </button>
         </div>
