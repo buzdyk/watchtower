@@ -36,7 +36,7 @@ In a project devcontainer (a team other than `WT`), `runner` installs the runner
 | `watchtower install <contract>` | Installs the runner package of the contract version of the api. `<contract>` is the `contract` of `GET /health`. |
 | `watchtower runner` | Stops the runner and starts it on the installed package. It writes `.data/runner.pid` and `.data/runner.log` in the checkout of the supervisor. |
 
-`watchtower runner` runs only when `watchtower install` exits 0. No input of the agent goes into a step.
+`watchtower runner` runs only when `watchtower install` exits 0. `watchtower install` runs at most 10 minutes, as `make install` of a pull. After that time it exits with 124. No input of the agent goes into a step.
 
 - `op_check` reads the running runs of the team, the runner pid, the contract version of the api and the contract version of the supervisor. It reads no git and no compose services.
 - `op_execute` refuses when the api gives no contract version, or a value that is not 64 hex characters (`^[0-9a-f]{64}$`). Then nothing runs. It refuses while runs of the team are running, unless the user answered `go-on`, as in `WT`.

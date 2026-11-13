@@ -75,7 +75,7 @@ export const KILL_GRACE_MS = 2_000;
 export const FETCH_TIMEOUT_MS = 60_000;
 // The most time that git merge --ff-only origin/main of a pull runs.
 export const MERGE_TIMEOUT_MS = 60_000;
-// The most time that make install of a pull runs.
+// The most time that make install of a pull runs, and watchtower install of runner in a project.
 export const INSTALL_TIMEOUT_MS = 10 * 60_000;
 // The timeout of each step of a pull (ADR 0017), by its line. A step that runs longer exits 124, and the steps after
 // it do not run. make up and make runner have no timeout.
@@ -270,7 +270,10 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
     let output = "";
     for (const [file, ...args] of projectRunnerSteps(contract)) {
       const step = [file, ...args].join(" ");
-      const result = await exec(file, args, options);
+      // The line of the install has the contract, so STEP_TIMEOUTS has no key for it. watchtower runner has no
+      // timeout, as make runner.
+      const install = file === "watchtower" && args[0] === "install";
+      const result = await exec(file, args, install ? { ...options, timeout: INSTALL_TIMEOUT_MS } : options);
       output += `$ ${step}\n${result.output}`;
       if (result.exitCode !== 0) return { exitCode: result.exitCode, outputTail: tail(output), failedStep: step };
     }

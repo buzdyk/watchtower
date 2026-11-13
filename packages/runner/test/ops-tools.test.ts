@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { OpsAction } from "@watchtower/contract";
+import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { executeNote, GO_ON, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP } from "../src/ops-tools.ts";
 import { commandEnv, composeJson, type Exec, FETCH_TIMEOUT_MS, githubRepo, INSTALL_TIMEOUT_MS, KILL_GRACE_MS, MERGE_TIMEOUT_MS, OPS_COMMANDS, OUTPUT_TAIL, parseComposePs, parseMergedPrs, pullFollowUp, spawnExec, STEP_TIMEOUTS } from "../src/ops.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
@@ -329,6 +330,25 @@ describe("the timeouts of the pull steps", () => {
       });
     }
   }
+
+  // runner in a project (ADR 0033): the line of the install has the contract, so STEP_TIMEOUTS has no key for it.
+  const INSTALL = `watchtower install ${CONTRACT_VERSION}`;
+
+  it("runner in a project: watchtower install gets the timeout of make install, and watchtower runner none", async () => {
+    const { call, exec } = await opsSetup("runner", {}, { team: "NS" });
+    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0 });
+    expect(exec.exec.mock.calls.map(([file, args, options]) => [[file, ...args].join(" "), options.timeout])).toEqual([
+      [INSTALL, INSTALL_TIMEOUT_MS],
+      ["watchtower runner", undefined],
+    ]);
+  });
+
+  it("runner in a project: a watchtower install that times out is the failedStep, and watchtower runner does not run", async () => {
+    const timedOut = { [INSTALL]: { exitCode: 124, output: `${INSTALL} timed out after 600 s\n` } };
+    const { call, exec } = await opsSetup("runner", { fail: timedOut }, { team: "NS" });
+    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 124, failedStep: INSTALL });
+    expect(exec.lines()).toEqual([INSTALL]);
+  });
 
   // A merge that moves HEAD and then exits with exitCode: 124 for a merge that the timeout stops after it moved
   // HEAD. The facts of the pull come from HEAD (ADR 0017). fails: the read of git that fails after the merge.
