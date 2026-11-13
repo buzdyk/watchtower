@@ -59,7 +59,8 @@ export function opsRoutes(db: Api) {
           })
           .returning(fields(runs));
         if (action === "release") await addRelease(tx, row!.id, at);
-        return { run: toRun({ run: row!, stack: null }, null), started: true };
+        // A new run has no stack report and no bundle version.
+        return { run: toRun({ run: row!, stack: null, version: null }, null), started: true };
       });
       return c.json(result.run satisfies Run, result.started ? 201 : 409);
     })

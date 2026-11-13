@@ -153,17 +153,13 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
   const options = { cwd, env: commandEnv(env) };
   const run = (file: string, ...args: string[]) => exec(file, args, options);
 
-  // The output of a git read, trimmed. Throws with the output when git fails. raw keeps the leading spaces of
-  // git status --porcelain.
+  // The output of a git read, trimmed. Throws with the output when git fails.
   async function git(...args: string[]): Promise<string> {
-    return (await gitRaw(...args)).trim();
+    return (await gitOutput(args)).trim();
   }
 
-  async function gitRaw(...args: string[]): Promise<string> {
-    return gitOutput(args);
-  }
-
-  // whole: the output keeps all of the lines, for a read that parses each line.
+  // The output of a git read, not trimmed: git status --porcelain starts a line with a space. whole: the output
+  // keeps all of the lines, for a read that parses each line.
   async function gitOutput(args: string[], whole = false): Promise<string> {
     const { exitCode, output } = await exec("git", args, { ...options, ...(whole ? { whole } : {}) });
     if (exitCode !== 0) throw new Error(`git ${args.join(" ")} exited with ${exitCode}: ${tail(output.trim(), 500) || "no output"}`);
@@ -179,7 +175,7 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
 
   async function checkout(): Promise<CheckoutFacts> {
     const branch = await git("rev-parse", "--abbrev-ref", "HEAD");
-    const changedFiles = lines(await gitRaw("status", "--porcelain", "--untracked-files=no")).map((l) => l.slice(3));
+    const changedFiles = lines(await gitOutput(["status", "--porcelain", "--untracked-files=no"], true)).map((l) => l.slice(3));
     const [ahead = 0, behind = 0] = (await git("rev-list", "--left-right", "--count", "HEAD...origin/main")).split(/\s+/).map(Number);
     return { branch, changedFiles, ahead, behind };
   }
@@ -293,7 +289,7 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
       // A release takes its files from the previous SHA, not from the merge.
       if (action === "release") return { headMoved: before !== after };
       // An error of git goes in the output, as for HEAD. Then the files are not known.
-      const diff = before === after ? "" : await git("diff", "--name-only", before, after).catch((err: Error) => {
+      const diff = before === after ? "" : await gitOutput(["diff", "--name-only", before, after], true).catch((err: Error) => {
         output += `${err.message}\n`;
         return null;
       });
@@ -304,7 +300,7 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
     // no-op. None when the merge failed, or when the previous SHA is null. An error of git goes in the output.
     async function sinceRelease(): Promise<Pick<ExecuteResult, "changedFiles">> {
       if (!merged || prevSha === null) return {};
-      const result = await run("git", "diff", "--name-only", prevSha, "HEAD");
+      const result = await exec("git", ["diff", "--name-only", prevSha, "HEAD"], { ...options, whole: true });
       if (result.exitCode === 0) return { changedFiles: lines(result.output) };
       output += `$ git diff --name-only ${prevSha} HEAD\n${result.output}git exited with ${result.exitCode}, so the follow-up is up.\n`;
       return {};
@@ -389,23 +385,25 @@ const MERGE_SUBJECT = /^Merge pull request #(\d+) from \S/;
 // The PRs and the commits with no PR of a release, each oldest first.
 export type MainLine = { prs: Omit<ReleasePr, "issue">[]; commits: ReleaseCommit[] };
 
+// A full sha of git, as the Sha of the contract.
+const FULL_SHA = /^[0-9a-f]{40}$/;
+
 // The format of the git log of mergedPrs: the sha, the parents, the subject and the body of each commit.
 export const MAIN_LINE_FORMAT = "--format=%H%x1f%P%x1f%s%x1f%b%x1e";
 
-// The main line of the output of git log --date-order --reverse with MAIN_LINE_FORMAT, of the range prevSha..HEAD
-// (ADR 0023). Its last commit is HEAD: each other commit of the range is an ancestor of HEAD, and the order puts no
-// parent after its children. The main line is the first-parent chain from HEAD down to the commits outside the
-// range. A merge commit that is not a PR merge (the merge of a pull or a release) also brings the main line of each
-// other parent. A PR merge goes in prs, and the history of its PR branch does not count. A commit that is not a
-// merge (a direct commit, a squash commit) goes in commits. The title of a PR is the first line of the body of its
-// merge commit: GitHub writes it there.
+// The main line of a git log --date-order --reverse with MAIN_LINE_FORMAT of prevSha..HEAD (ADR 0023): the last
+// entry is HEAD. The walk follows first parents from HEAD, and also each other parent of a merge that is not a PR
+// merge. A PR merge goes in prs, with the first line of its body as the title (GitHub writes it there). A commit that
+// is not a merge goes in commits. Throws on an entry with no full sha, for example a warning of git on stderr.
 export function parseMainLine(log: string, repo: string): MainLine {
   const entries = log.split("\x1e").flatMap((entry) => {
     const text = entry.replace(/^\n+/, "");
     if (text === "") return [];
     const [sha = "", parents = "", subject = "", body = ""] = text.split("\x1f");
+    const shas = [sha.trim(), ...parents.split(" ").filter(Boolean)];
+    if (!shas.every((x) => FULL_SHA.test(x))) throw new Error(`git log gave an entry with no full sha: ${tail(`${sha} ${parents}`.trim(), 200)}`);
     const pr = MERGE_SUBJECT.exec(subject.trim());
-    return [{ sha: sha.trim(), parents: parents.split(" ").filter(Boolean), subject: subject.trim(), body, pr: pr ? Number(pr[1]) : null }];
+    return [{ sha: shas[0]!, parents: shas.slice(1), subject: subject.trim(), body, pr: pr ? Number(pr[1]) : null }];
   });
   const bySha = new Map(entries.map((e) => [e.sha, e]));
   const onLine = new Set<string>();
@@ -537,14 +535,31 @@ function signalTree(tree: Tree, sig: NodeJS.Signals): void {
 // With a signal, the command runs in its own session and process group. An abort sends SIGTERM to the group, and
 // the result settles at once with exit code 127 and the abort error. A child that keeps the pipes open does not keep
 // this process alive.
-export const spawnExec: Exec = (file, args, { cwd, env, timeout, signal, whole = false }) =>
-  new Promise((resolve) => {
+export const spawnExec: Exec = (file, args, options) => spawnStreams(file, args, options).then(({ exitCode, output }) => ({ exitCode, output }));
+
+// The result of spawnStreams: the result of spawnExec, with stdout and stderr each on its own, and timedOut when the
+// timeout killed the command. The line of a timeout or of an error is at the end of stderr too.
+export type StreamsResult = ExecResult & { stdout: string; stderr: string; timedOut: boolean };
+
+// spawnExec, with stdout and stderr each on its own. Its timeout kills the command as the timeout of spawnExec does.
+export const spawnStreams = (file: string, args: string[], { cwd, env, timeout, signal, whole = false }: Parameters<Exec>[2]) =>
+  new Promise<StreamsResult>((resolve) => {
     let output = "";
+    const streams = { stdout: "", stderr: "" };
     let timedOut = false;
-    const keep = (chunk: Buffer) => {
-      output += chunk.toString("utf8");
-      if (!whole) output = output.slice(-EXEC_OUTPUT_MAX);
+    const cut = (text: string) => (whole ? text : text.slice(-EXEC_OUTPUT_MAX));
+    const keep = (name: keyof typeof streams) => (text: string) => {
+      output = cut(output + text);
+      streams[name] = cut(streams[name] + text);
     };
+    // A result with a last line on stderr: the line of a timeout or of an error.
+    const ended = (exitCode: number, line = ""): StreamsResult => ({
+      exitCode,
+      output: `${output}${line}`,
+      stdout: streams.stdout,
+      stderr: `${streams.stderr}${line}`,
+      timedOut,
+    });
     const child = spawn(file, args, { cwd, env, detached: signal !== undefined, stdio: ["ignore", "pipe", "pipe"] });
     // The child processes of the command that get the signals of the timeout. The command gets them from
     // child.kill: after the command exits, child.kill sends nothing, also when its pid is reused.
@@ -556,14 +571,14 @@ export const spawnExec: Exec = (file, args, { cwd, env, timeout, signal, whole =
       signalTree(tree, sig);
     };
     // The SIGKILL of a timeout stays: a child process of the command can run after the command exits.
-    const done = (result: ExecResult) => {
+    const done = (result: StreamsResult) => {
       if (timer) clearTimeout(timer);
       resolve(result);
     };
     const timeoutResult = () => {
       child.stdout.destroy();
       child.stderr.destroy();
-      done({ exitCode: 124, output: `${output}${[file, ...args].join(" ")} timed out after ${timeout! / 1000} s\n` });
+      done(ended(124, `${[file, ...args].join(" ")} timed out after ${timeout! / 1000} s\n`));
     };
     const timer = timeout
       ? setTimeout(() => {
@@ -576,13 +591,16 @@ export const spawnExec: Exec = (file, args, { cwd, env, timeout, signal, whole =
           }, KILL_GRACE_MS);
         }, timeout)
       : null;
-    child.stdout.on("data", keep);
-    child.stderr.on("data", keep);
-    child.on("error", (err) => done({ exitCode: 127, output: `${output}${err.message}\n` }));
+    // The decoder of each stream keeps the bytes of a character that the end of a chunk cuts, for the next chunk.
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", keep("stdout"));
+    child.stderr.on("data", keep("stderr"));
+    child.on("error", (err) => done(ended(127, `${err.message}\n`)));
     child.on("exit", () => {
       if (timedOut) timeoutResult();
     });
-    child.on("close", (code, killSignal) => done({ exitCode: code ?? (killSignal ? 128 : 1), output }));
+    child.on("close", (code, killSignal) => done(ended(code ?? (killSignal ? 128 : 1))));
     const abort = () => {
       try {
         if (child.pid !== undefined) process.kill(-child.pid, "SIGTERM");
@@ -592,7 +610,7 @@ export const spawnExec: Exec = (file, args, { cwd, env, timeout, signal, whole =
       child.stdout.destroy();
       child.stderr.destroy();
       child.unref();
-      done({ exitCode: 127, output: `${output}The operation was aborted\n` });
+      done(ended(127, "The operation was aborted\n"));
     };
     if (signal?.aborted) abort();
     else if (signal) {

@@ -77,6 +77,8 @@ export function run(overrides: Partial<Run> = {}): Run {
     waitsForCheck: null,
     fromSighting: false,
     stoppedAt: null,
+    bundleVersionId: null,
+    bundleVersion: null,
     handoffShape: null,
     ...overrides,
   });
@@ -258,7 +260,6 @@ export function issue(overrides: Partial<Issue> = {}): Issue {
     labels: [],
     description: "",
     prs: [],
-    commits: [],
     closedAt: "2026-10-20T12:00:00.000Z",
     updatedAt: "2026-10-20T12:00:00.000Z",
     syncedAt: "2026-10-20T12:01:00.000Z",

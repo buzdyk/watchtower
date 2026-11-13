@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { OpsAction } from "@watchtower/contract";
 import { executeNote, GO_ON, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP } from "../src/ops-tools.ts";
-import { commandEnv, composeJson, createOps, type Exec, FETCH_TIMEOUT_MS, githubRepo, INSTALL_TIMEOUT_MS, KILL_GRACE_MS, MERGE_TIMEOUT_MS, OPS_COMMANDS, MAIN_LINE_FORMAT, OUTPUT_TAIL, parseComposePs, parseMainLine, pullFollowUp, spawnExec, STEP_TIMEOUTS } from "../src/ops.ts";
+import { commandEnv, composeJson, createOps, type Exec, FETCH_TIMEOUT_MS, githubRepo, INSTALL_TIMEOUT_MS, EXEC_OUTPUT_MAX, KILL_GRACE_MS, MERGE_TIMEOUT_MS, OPS_COMMANDS, MAIN_LINE_FORMAT, OUTPUT_TAIL, parseComposePs, parseMainLine, pullFollowUp, spawnExec, spawnStreams, STEP_TIMEOUTS } from "../src/ops.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
 import { message, question, release, run, serveRuns } from "./fakes.ts";
 import { callTool, type ExecState, HEALTHY, isRead, opsSetup } from "./ops-fakes.ts";
@@ -853,7 +853,22 @@ describe("a release", () => {
     ]);
     expect(tools.finished()!.release!.commits).toEqual([{ sha: C2, subject: "docs: fix a typo", url: `https://github.com/buzdyk/watchtower/commit/${C2}` }]);
     expect(tools.finished()!.release!.prsError).toBeNull();
-    expect(tools.finished()!.summary).toContain(`The release is at ${HEAD} with 2 PRs: #281, #282, and 1 commits with no PR: ${C2.slice(0, 12)}.`);
+    expect(tools.finished()!.summary).toContain(`The release is at ${HEAD} with 2 PRs: #281, #282, and 1 commit with no PR: ${C2.slice(0, 12)}.`);
+  });
+
+  it("counts one PR and two commits with no PR in the summary", async () => {
+    const [D1, D2] = ["6", "7"].map((c) => c.repeat(40)) as [string, string];
+    const log = [
+      `${D1}\x1f${PREV}\x1fdocs: a\x1f\x1e\n`,
+      `${M3}\x1f${D1} ${"5".repeat(40)}\x1fMerge pull request #282 from buzdyk/buzdykgregory/wt-617-y\x1fSend the replies\n\x1e\n`,
+      `${D2}\x1f${M3}\x1fdocs: b\x1f\x1e\n`,
+    ].join("");
+    const { call, tools } = await since([], { log });
+    await call(OP_EXECUTE);
+    await call(OP_HEALTH);
+    await call(OP_FINISH, { status: "done", summary: "Released." });
+    const shas = [D1, D2].map((x) => x.slice(0, 12)).join(", ");
+    expect(tools.finished()!.summary).toContain(`The release is at ${HEAD} with 1 PR: #282, and 2 commits with no PR: ${shas}.`);
   });
 
   it("has no prsError when git reads the PRs since prevSha and there are none", async () => {
@@ -1134,8 +1149,17 @@ describe("mergedPrs: the main line of a release in a git repo", () => {
       prs: [prOf(1, "PR one"), prOf(2, "PR two")],
       commits: [commitOf(direct, "direct on origin"), commitOf(l1, "local 1"), commitOf(l2, "local 2")],
     });
-    // The first-parent walk of before lost the PRs.
+    // The PRs are only on the second parent of the merge: a first-parent walk finds none.
     expect(git("log", "--first-parent", "--format=%s", `${prev}..HEAD`)).not.toContain("Merge pull request");
+  });
+
+  it("reads each commit of a log longer than EXEC_OUTPUT_MAX, also after a body that long", async () => {
+    const { git, commit, ops } = await gitRepo();
+    const prev = commit("base");
+    git("commit", "-q", "--allow-empty", "-m", "long body", "-m", "x".repeat(EXEC_OUTPUT_MAX + 100));
+    const long = git("rev-parse", "HEAD");
+    const last = commit("after");
+    expect(await ops.mergedPrs(prev)).toEqual({ prs: [], commits: [commitOf(long, "long body"), commitOf(last, "after")] });
   });
 
   it("lists nothing when HEAD is prevSha", async () => {
@@ -1158,14 +1182,77 @@ describe("mergedPrs: the main line of a release in a git repo", () => {
   });
 });
 
+// A checkout at base, with an origin one commit ahead of it. The commit adds a migration and 400 files of the web
+// app with long paths, so that the list of its files is longer than EXEC_OUTPUT_MAX and the migration comes first.
+async function longPull() {
+  const root = await mkdtemp(join(tmpdir(), "long-pull-"));
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@x", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@x" };
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "commit.gpgsign=false", ...args], { cwd, env, encoding: "utf8" }).trim();
+  const origin = join(root, "origin");
+  const cwd = join(root, "checkout");
+  await mkdir(origin);
+  git(origin, "init", "-q", "-b", "main");
+  git(origin, "commit", "-q", "--allow-empty", "-m", "base");
+  const base = git(origin, "rev-parse", "HEAD");
+  git(root, "clone", "-q", origin, cwd);
+  const migration = "packages/api/migrations/0001_x.sql";
+  const files = [migration, ...Array.from({ length: 400 }, (_, i) => `packages/web/src/${"x".repeat(60)}-${i}.tsx`)];
+  await mkdir(join(origin, "packages/api/migrations"), { recursive: true });
+  await mkdir(join(origin, "packages/web/src"), { recursive: true });
+  for (const f of files) await writeFile(join(origin, f), "a\n");
+  git(origin, "add", "-A");
+  git(origin, "commit", "-q", "-m", "many files");
+  expect(files.join("\n").length).toBeGreaterThan(EXEC_OUTPUT_MAX);
+  // Real git, and no make: the steps of make exit 0.
+  const exec: Exec = (file, args, options) => (file === "make" ? Promise.resolve({ exitCode: 0, output: "" }) : spawnExec(file, args, options));
+  return { base, cwd, files, migration, ops: createOps({ exec, cwd, env: process.env }) };
+}
+
+describe("the file lists of git in a checkout, longer than EXEC_OUTPUT_MAX", () => {
+  it("release: the files since the previous SHA keep the migration, so the follow-up is up", async () => {
+    const { base, files, migration, ops } = await longPull();
+    const res = await ops.execute("release", base);
+    expect(res).toMatchObject({ exitCode: 0, followUp: "up" });
+    expect(res.changedFiles).toContain(migration);
+    expect(res.changedFiles).toHaveLength(files.length);
+  });
+
+  it("pull: the files of the fast-forward keep the migration", async () => {
+    const { files, migration, ops } = await longPull();
+    const res = await ops.execute("pull");
+    expect(res).toMatchObject({ exitCode: 0, fastForwarded: true });
+    expect(res.changedFiles).toContain(migration);
+    expect(res.changedFiles).toHaveLength(files.length);
+  });
+
+  it("checkout: the changed tracked files keep the first file", async () => {
+    const { cwd, files, migration, ops } = await longPull();
+    await ops.execute("pull");
+    for (const f of files) await writeFile(join(cwd, f), "b\n");
+    const facts = await ops.checkout();
+    expect(facts.changedFiles).toContain(migration);
+    expect(facts.changedFiles).toHaveLength(files.length);
+  });
+});
+
 describe("parseMainLine and githubRepo", () => {
-  it("walks each other parent of a merge that is not a PR merge, also of an octopus merge, and lists each commit once", () => {
-    const [a, b, c, d] = ["a", "b", "c", "d"].map((x) => x.repeat(40)) as [string, string, string, string];
+  it("walks each other parent of a merge that is not a PR merge, also the third parent of an octopus merge", () => {
+    const [a, b, c, d, e, f] = ["a", "b", "c", "d", "e", "f"].map((x) => x.repeat(40)) as [string, string, string, string, string, string];
     const prev = "0".repeat(40);
     const entry = (sha: string, parents: string[], subject: string) => `${sha}\x1f${parents.join(" ")}\x1f${subject}\x1f\x1e\n`;
-    const log = entry(a, [prev], "A") + entry(b, [prev], "B") + entry(c, [a, b], "Merge x") + entry(d, [c, b, a], "Merge y");
-    expect(parseMainLine(log, "o/r")).toEqual({ prs: [], commits: [commitOf(a, "A"), commitOf(b, "B")] });
+    // Only the octopus merge f reaches e.
+    const log = entry(a, [prev], "A") + entry(b, [prev], "B") + entry(e, [prev], "E") + entry(c, [a, b], "Merge x") + entry(f, [c, b, e], "Merge y");
+    expect(parseMainLine(log, "o/r")).toEqual({ prs: [], commits: [commitOf(a, "A"), commitOf(b, "B"), commitOf(e, "E")] });
     expect(parseMainLine("", "o/r")).toEqual({ prs: [], commits: [] });
+  });
+
+  it("throws on a warning of git before the log, and on a parent that is not a full sha", () => {
+    const [a, b] = ["a", "b"].map((x) => x.repeat(40)) as [string, string];
+    const log = `${a}\x1f${"0".repeat(40)}\x1fA\x1f\x1e\n`;
+    expect(parseMainLine(log, "o/r").commits).toEqual([commitOf(a, "A")]);
+    expect(() => parseMainLine(`warning: x\n${log}`, "o/r")).toThrow(`git log gave an entry with no full sha: warning: x\n${a}`);
+    expect(() => parseMainLine(`${b}\x1fwarning: x\x1fB\x1f\x1e\n`, "o/r")).toThrow("git log gave an entry with no full sha");
   });
 
   it("reads owner/name from https, ssh and scp remote URLs", () => {
@@ -1501,6 +1588,19 @@ describe("spawnExec", () => {
   const withChild = (script: string) =>
     `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(script)}], { stdio: ["ignore", "inherit", "inherit"] });`;
   const opts = (timeout?: number) => ({ cwd: process.cwd(), env: process.env, timeout });
+
+  it("keeps a UTF-8 character that the end of a chunk cuts, on stdout and on stderr", async () => {
+    // The command writes 65535 bytes and the first byte of é, then the second byte later: two chunks.
+    const script = (fd: number) =>
+      `const w = (b) => require("node:fs").writeSync(${fd}, b); w(Buffer.concat([Buffer.alloc(65535, "a"), Buffer.from([0xc3])])); setTimeout(() => w(Buffer.from([0xa9, 0x0a])), 100);`;
+    const expected = `${"a".repeat(65535)}é\n`;
+    const out = await spawnStreams(process.execPath, ["-e", script(1)], { ...opts(), whole: true });
+    expect(out.stdout).toBe(expected);
+    expect(out.output).toBe(expected);
+    const err = await spawnStreams(process.execPath, ["-e", script(2)], { ...opts(), whole: true });
+    expect(err.stderr).toBe(expected);
+    expect((await spawnExec(process.execPath, ["-e", script(1)], { ...opts(), whole: true })).output).toBe(expected);
+  });
 
   it("kills a command that runs longer than its timeout, and gives exit 124 with a timed out line", async () => {
     const { save } = await scratch();
