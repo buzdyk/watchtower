@@ -994,6 +994,17 @@ m supervisor >/dev/null; pkill -KILL -s "$(cat "$tmp/supervisor.pid")"; rm -f "$
 for _ in $(seq 30); do [ "$(sups)" -eq 0 ] && break; sleep 0.1; done
 out=$(m runner WAIT_OPS_IDLE="$wait_stub")
 check "runner starts no handover when no supervisor runs" '[[ $out != *handover* ]] && [ ! -e "$tmp/wait-started" ] && [ "$(sups)" -eq 0 ]'
+# A supervisor that exits, for example with 75 in the loop, leaves an environ that cannot be read (201) or that is
+# empty (202) between the scan and the read. The fake proc dir has both. The handover does not count them.
+mkdir -p "$tmp/proc-sup/201" "$tmp/proc-sup/202"
+for p in 201 202; do
+  ln -s "$checkout/packages/runner" "$tmp/proc-sup/$p/cwd"
+  printf 'node\0cli.ts\0supervise\0' > "$tmp/proc-sup/$p/cmdline"
+done
+: > "$tmp/proc-sup/202/environ"
+out=$(m PROC="$tmp/proc-sup" WAIT_OPS_IDLE="$wait_stub" -f Makefile -f - hand <<<'hand: ; @$(supervisor_pids); $(handover_supervisor)' 2>"$tmp/hand.err")
+check "the handover does not count a supervisor whose environ cannot be read or is empty, and starts nothing" \
+  '[ "$out" = "$(printf "201\n202")" ] && [ ! -e "$tmp/supervisor-handover.pid" ] && [ ! -e "$tmp/wait-started" ] && [ ! -s "$tmp/hand.err" ]'
 
 # Make exports each variable of its command line to its commands. The runner and the supervisor get none
 # of them, also not one that the Makefile does not read (FOO), and no MAKE_ name of the state of make.
