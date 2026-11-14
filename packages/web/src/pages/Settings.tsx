@@ -61,7 +61,7 @@ function SettingsPage({ team }: { team: string }) {
       </h1>
       <TeamPicker team={team} />
       <PageState state={start} empty="">
-        {([current]) => <SettingsForm team={team} start={current ?? null} onSaved={saved} />}
+        {([current]) => <SettingsForm team={team} start={current ?? null} newest={versions.data?.[0]?.number} onSaved={saved} />}
       </PageState>
       <section className="bundle-section" aria-labelledby="settings-versions">
         <h2 id="settings-versions" className="section-title">
@@ -167,8 +167,19 @@ const issueKey = (path: string): SettingKey | null => {
   return root === "settings" && key && key in SETTING_LABELS ? (key as SettingKey) : null;
 };
 
-// One Save sends the note and all seven keys as one new version, with base the number of the current version.
-function SettingsForm({ team, start, onSaved }: { team: string; start: SettingsVersion | null; onSaved: (v: SettingsVersion) => void }) {
+// One Save sends the note and all seven keys as one new version, with base the number of the current version. newest
+// is the number of the newest version of the list, which loads again on a new version.
+function SettingsForm({
+  team,
+  start,
+  newest,
+  onSaved,
+}: {
+  team: string;
+  start: SettingsVersion | null;
+  newest: number | undefined;
+  onSaved: (v: SettingsVersion) => void;
+}) {
   const client = useClient();
   const id = useId();
   // The version that the form edits: null and the defaults for a team with no version.
@@ -268,6 +279,8 @@ function SettingsForm({ team, start, onSaved }: { team: string; start: SettingsV
     }
   };
 
+  // A version that is newer than the base of the form: another writer saved it.
+  const newer = newest !== undefined && (base.number === null || newest > base.number) ? newest : null;
   const shown = { ...errors, ...apiErrors };
   const control = (key: SettingKey) => ({
     id: `${id}-${key}`,
@@ -294,6 +307,15 @@ function SettingsForm({ team, start, onSaved }: { team: string; start: SettingsV
             <span className="badge">current</span>
             <Link to={settingsVersionPath(team, base.number)}>v{base.number}</Link>
           </>
+        )}
+        {newer !== null && (
+          <span>
+            {/* In a new tab: the edits stay in this page. */}
+            <Link to={settingsVersionPath(team, newer)} target="_blank" rel="noopener">
+              v{newer}
+            </Link>{" "}
+            is now the current version.
+          </span>
         )}
       </p>
       <form className="watch-fields" aria-label={`Settings of team ${team}`} onSubmit={save} noValidate>

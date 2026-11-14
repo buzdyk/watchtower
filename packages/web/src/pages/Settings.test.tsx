@@ -1,8 +1,8 @@
-import { waitFor, within } from "@testing-library/react";
+import { act, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, ApiTimeoutError, DEFAULT_TEAM_SETTINGS, type SettingsVersion } from "@watchtower/contract";
 import { runnerState, settingsVersion } from "../test/fixtures.ts";
-import { fakeClient, setupUser, view, type View } from "../test/render.tsx";
+import { changes, fakeClient, setupUser, view, type View } from "../test/render.tsx";
 
 const main = (v: View) => within(v.getByRole("main"));
 
@@ -122,6 +122,21 @@ describe("settings page", () => {
     expect(rows).toHaveLength(3);
     expect(rows[0]).toHaveTextContent(/^v3current/);
     expect(rows[0]).toHaveTextContent("Changed: Max runs, Release test PR");
+  });
+
+  it("a new version from another writer: the form tells that it is now the current version and links it", async () => {
+    const v3 = settingsVersion({ id: "sv3", number: 3, note: "Other tab", settings: { ...v2.settings, mergeMain: "always" } });
+    let list = [v2, v1];
+    const v = view(wt({ settingsVersions: async () => list }), "/settings/WT");
+    await form(v);
+    const current = main(v).getByRole("region", { name: "Current settings" });
+    await main(v).findByRole("list", { name: "Versions" });
+    expect(current).not.toHaveTextContent("is now the current version");
+    list = [v3, v2, v1];
+    await act(async () => changes.change("team_settings_versions"));
+    await waitFor(() => expect(current).toHaveTextContent("v3 is now the current version."));
+    expect(within(current).getByRole("link", { name: "v3" })).toHaveAttribute("href", "/settings/WT/versions/3");
+    expect(within(current).getByRole("link", { name: "v2" })).toBeInTheDocument();
   });
 
   it("a 409 for base names the current version and links it; the form takes its values and keeps the edits; the next Save has that base", async ({ signal }) => {
