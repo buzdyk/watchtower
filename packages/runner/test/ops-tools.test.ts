@@ -156,7 +156,8 @@ describe("op_execute of runner and up", () => {
     it(`${action}: runs with no question when no run is running`, async () => {
       const { call, fake, exec } = await opsSetup(action);
       expect((await call(OP_EXECUTE)).error).toBe(false);
-      expect(fake.questions.list).not.toHaveBeenCalled();
+      // op_execute reads the answers also with no running run (a run can start before the restart), and with none it runs with no drain.
+      expect(fake.runner.drain).not.toHaveBeenCalled();
       expect(exec.lines()).toContain(`make ${action}`);
     });
   }
@@ -247,6 +248,21 @@ describe("the drain of op_execute", () => {
     await call(OP_HEALTH);
     expect((await call(OP_FINISH, { status: "done", summary: "Released." })).error).toBe(false);
     expect(tools.finished()!.summary).toContain("The answer was drain, and no step restarted the runner, so no drain ran.");
+  });
+
+  it("release: on drain, a run that starts after the check and before the follow-up gets the drain", async () => {
+    const { call, fake, exec, log } = await drainSetup("release", DRAIN);
+    const dev2 = run({ id: "dev2", kind: "implementation", issue: "WT-8", status: "running" });
+    // No run is running at the check of op_execute. dev2 starts during make install, and leaves running at the next
+    // read of the drain.
+    let reads = 0;
+    fake.runs.list.mockImplementation(async () => {
+      if (!exec.lines().includes("make install")) return [];
+      if (++reads > 4) return [{ ...dev2, status: "waiting" }];
+      return [dev2];
+    });
+    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, followUp: "up", drain: { end: "idle" } });
+    expect(log).toEqual(["git merge --ff-only origin/main", "make install", "drain", "end drain", "make up"]);
   });
 
   it("release: no drain when make install fails", async () => {

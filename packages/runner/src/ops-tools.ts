@@ -430,7 +430,10 @@ export function createOpsTools({
         }
         if (action !== "pull") {
           const running = await runningRuns();
-          const answer = running.length ? await approval() : null;
+          // The answer is read also with no running run: a run can start before the restart, and on DRAIN the drain
+          // then waits for it. drainRunner lists the runs again, and skips the drain when none runs. So drainAnswer,
+          // the drain field of the result and the drain line of the summary follow the answer, whatever the count.
+          const answer = await approval();
           if (running.length && !answer) {
             const list = running.map((x) => `${x.id ?? "a run without an ID"} (${x.kind ?? "no kind"}, ${x.issue ?? "no issue"}${x.unreadable ? ", unreadable" : ""})`).join(", ");
             return refuse(
