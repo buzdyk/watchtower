@@ -18,6 +18,7 @@ import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { z } from "zod";
 import { describe, expect, it, vi } from "vitest";
 import { createOpsTools, executeNote, GO_ON, PROJECT_RESTART_LINE, PROJECT_RESTART_SAME_LINE, NOT_IN_LOOP, NOT_INSTALLED, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP, SUPERVISOR_RESTART, type OpsToolset } from "../src/ops-tools.ts";
+import { OPS_TOOL_NAMES } from "../src/mcp-servers.ts";
 import { createOps } from "../src/ops.ts";
 import { noAnswer, POST_TIMEOUT_MS, POST_WAITS_MS, retryPost } from "../src/post.ts";
 import { OPS_RESTART_PROMPT, opsPrompt } from "../src/prompts.ts";
@@ -26,7 +27,6 @@ import {
   createSupervisor,
   NO_FINISH,
   NOT_WT_ACTION,
-  OPS_TOOL_NAMES,
   patientClient,
   PROJECT_SUPERVISOR_CONTRACT,
   SUPERVISOR_CONTRACT,
@@ -188,6 +188,8 @@ describe("the supervisor", () => {
     expect(options.settingSources).toEqual([]);
     expect(options.strictMcpConfig).toBe(true);
     expect(Object.keys(options.mcpServers!)).toEqual(["watchtower"]);
+    // A call of an ops tool can take as long as make up.
+    expect(options.mcpServers!.watchtower).toHaveProperty("timeout", 60 * 60_000);
     expect(options.allowedTools).toEqual(OPS_TOOLS.map((t) => `mcp__watchtower__${t}`));
     expect(OPS_TOOL_NAMES).toEqual(options.allowedTools);
     expect(options).not.toHaveProperty("permissionMode");
@@ -1941,7 +1943,7 @@ describe("the restart of the supervisor after a run that changed it", () => {
   });
 
   it("does not restart after a run whose steps changed no file that the supervisor loads", async () => {
-    const s = await setup([pullTurn("done", "Pulled.")], { exec: { files: ["packages/api/src/app.ts", "watchtower.yaml"] } });
+    const s = await setup([pullTurn("done", "Pulled.")], { exec: { files: ["packages/api/src/app.ts", "packages/runner/test/runs.test.ts"] } });
     s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "pull" }));
     await tickAndWait(s.supervisor);
     expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "done", opsFollowUp: "runner" }));

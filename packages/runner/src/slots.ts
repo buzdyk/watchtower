@@ -1,7 +1,7 @@
 // The slots of maxRuns: the claimed runs and the resume turns, with the controller of each run for its stop by
 // the user.
 export function createSlots({
-  maxRuns,
+  maxRuns: initialMaxRuns,
   wake,
 }: {
   maxRuns: number;
@@ -25,6 +25,8 @@ export function createSlots({
   // True when the last poll left a wakeup of an agent turn for lack of a slot. The claim then claims no run, so
   // that a slot that frees goes to that wakeup at the next poll. Each poll sets it again.
   let slotWaiting = false;
+  // The most agent turns at a time. A lower count stops no turn: no new turn starts until the turns are under it.
+  let maxRuns = initialMaxRuns;
 
   // Called when a claimed run or a resume turn frees its slot. It starts a tick at once when a wakeup waits for a
   // slot, so that the wakeup does not wait for pollMs.
@@ -47,6 +49,13 @@ export function createSlots({
   return {
     // True when a slot of maxRuns is free: the claimed runs and the resume turns use less than maxRuns.
     free: () => working.size + resuming.size < maxRuns,
+    maxRuns: () => maxRuns,
+    // A higher count starts a tick at once, so that the runner claims up to the new count.
+    setMaxRuns(n: number): void {
+      const higher = n > maxRuns;
+      maxRuns = n;
+      if (higher) wake();
+    },
     // True when the last poll left a wakeup for lack of a slot.
     waiting: () => slotWaiting,
     // The start of a poll clears the wait. A poll that leaves a wakeup for lack of a slot sets it.

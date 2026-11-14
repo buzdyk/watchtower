@@ -1,12 +1,12 @@
 import { createContext, useContext, type ReactNode } from "react";
-import type { BundleWriter, Client } from "@watchtower/contract";
+import type { BundleWriter, Client, SettingsWriter } from "@watchtower/contract";
 
 // The part of the contract client the web app uses. Tests pass a fake with the same shape.
 export type WebClient = {
   health: Client["health"];
   questions: Pick<Client["questions"], "list" | "get" | "answer" | "update">;
   runs: Pick<Client["runs"], "create" | "list" | "get" | "stop">;
-  watches: Pick<Client["watches"], "create" | "list" | "get" | "extractions" | "asks" | "checks" | "documents" | "done" | "reopen" | "link" | "setPr" | "setFullHandoff" | "messages" | "addMessage" | "activity" | "startRun" | "replyRounds">;
+  watches: Pick<Client["watches"], "create" | "list" | "get" | "extractions" | "asks" | "checks" | "documents" | "done" | "reopen" | "setPr" | "setFullHandoff" | "messages" | "addMessage" | "activity" | "startRun" | "replyRounds">;
   extractions: Pick<Client["extractions"], "list" | "get" | "file" | "drop" | "fixHere" | "unfix">;
   asks: Pick<Client["asks"], "list" | "done" | "dismiss">;
   replies: Pick<Client["replies"], "update">;
@@ -25,6 +25,14 @@ export type WebClient = {
   stacks: Pick<Client["stacks"], "get">;
   // The reads of the bundles, and the writes of createBundleWriter: only a person writes a bundle (ADR 0034).
   bundles: Pick<Client["bundles"], "list" | "versions" | "version"> & Pick<BundleWriter, "create" | "write" | "setTeam">;
+  // The reads of the runner settings of each team, and the write of createSettingsWriter: only a person writes the
+  // settings (ADR 0036).
+  settings: {
+    current: Client["teams"]["settings"];
+    versions: Client["teams"]["settingsVersions"];
+    version: Client["teams"]["settingsVersion"];
+    write: SettingsWriter["write"];
+  };
   feed: Client["feed"];
 };
 

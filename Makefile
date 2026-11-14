@@ -34,7 +34,7 @@ NET_GRACE ?= 300
 PRUNE_AGE ?= 72h
 COMPOSE := BUILDX_NO_DEFAULT_ATTESTATIONS=1 $(DOCKER) compose $(if $(PROJECT),-p $(PROJECT))
 SERVICES := watchtower-db watchtower-api watchtower-web watchtower-browser
-# MAX_RUNS=N passes --max-runs N. Without it, max_runs of watchtower.yaml or the default of the runner decides.
+# MAX_RUNS=N passes --max-runs N. Without it, max_runs of the settings of the team (settings page) decides.
 RUNNER ?= pnpm --filter @watchtower/runner start serve$(if $(MAX_RUNS), --max-runs $(MAX_RUNS))
 # The Linear team of the runner and the supervisor (ADR 0033): they work only for it. They have no default
 # themselves, and exit without it. make runner, make supervisor and make up give them WT when the shell and the

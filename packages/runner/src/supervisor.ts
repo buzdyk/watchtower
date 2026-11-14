@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { createSdkMcpServer, type HookCallback, type Options } from "@anthropic-ai/claude-agent-sdk";
+import type { HookCallback, Options } from "@anthropic-ai/claude-agent-sdk";
 import {
   ApiRequestError,
   ApiTimeoutError,
@@ -16,6 +16,7 @@ import {
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { sleep } from "./abort.ts";
 import { contractReader } from "./contract-check.ts";
+import { OPS_TOOL_NAMES, opsServer, SERVER } from "./mcp-servers.ts";
 import { createOpsTools, isProject, OP_FINISH, OPS_TOOLS, type OpsToolset, projectRestartLine } from "./ops-tools.ts";
 import type { OpsPort } from "./ops.ts";
 import { noAnswer, retryPost } from "./post.ts";
@@ -27,12 +28,6 @@ import { teamClient } from "./team.ts";
 import { activityLog } from "./tool-activity.ts";
 import { ASK_QUESTION } from "./tools.ts";
 import { failUnfailed as failUnreadable, unreadableSkipper } from "./unreadable.ts";
-
-const SERVER = "watchtower";
-// The names of the tools of the ops agent, as the SDK gives them. The agent has no other tool.
-export const OPS_TOOL_NAMES = OPS_TOOLS.map((t) => `mcp__${SERVER}__${t}`);
-// A call of an ops tool can take as long as make up. The default MCP timeout of Claude Code must not cut it.
-const TOOL_TIMEOUT_MS = 60 * 60_000;
 
 export const SUPERVISOR_STOPPED = "The supervisor stopped before the turn ended.";
 export const SUPERVISOR_NO_HEARTBEAT = "No heartbeat. The supervisor stopped without a clean shutdown.";
@@ -456,7 +451,7 @@ export function createSupervisor({
       // No built-in tool: no Bash, Read, Edit, Write, Agent or Skill.
       tools: [],
       settingSources: [],
-      mcpServers: { [SERVER]: { ...createSdkMcpServer({ name: SERVER, tools: tools.tools }), timeout: TOOL_TIMEOUT_MS } },
+      mcpServers: { [SERVER]: opsServer(tools.tools) },
       // Only the server above. A server of a user or project config would give the agent more tools.
       strictMcpConfig: true,
       allowedTools: OPS_TOOL_NAMES,

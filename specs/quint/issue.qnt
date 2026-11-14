@@ -2,7 +2,7 @@
 //
 // Models: the Linear status of each issue (ADR 0003) and its copy in the issue store of the api. The sighting
 // of a new issue, Jev's hint, and the decision of the user or the overseer: scope, dev or dismiss. A watch
-// that starts with an issue, a chat that links an issue (ADR 0011, ADR 0019), and the runs that the user
+// that starts with an issue, a chat that takes no issue (ADR 0011, ADR 0019, ADR 0037), and the runs that the user
 // starts in a watch. The draft of a scoping run (ADR 0008), Scoping complete, and the publish that moves the
 // issue to Todo. The questions and answers of segment 1. A user message to a watch, and Mark done of a chat
 // that gives the message back. The user moves an issue in Linear at any time, also while a run runs.
@@ -26,10 +26,8 @@
 //                 (requireDevStatus). startWatch(): a scoping run needs an issue that is not closed in the
 //                 store (requireOpenIssue), requireNoOpenWatch, and the open sighting becomes watched.
 //   startChat     POST /watches with no issue: a chat.
-//   linkIssue     POST /watches/:id/issue (linkIssue): the issue is in the store and not closed, the watch is
-//                 not done, and no other watch on the issue is open. The open sighting becomes watched.
 //   startRun      POST /watches/:id/runs (startRun, insertRun and requireChatFits in runs.ts): a chat takes
-//                 only chat runs, also after the link. A dev run needs DEV_STATUSES in the store, and a scoping
+//                 only chat runs. A dev run needs DEV_STATUSES in the store, and a scoping
 //                 run an issue that is not closed in the store (requireOpenIssue).
 //   claim         claim() and work() in packages/runner/src/claim.ts. A dev run reads the live status: not in
 //                 DEV_STATUSES fails the run, else the runner moves the issue to In Progress. The dev run of Dev
@@ -229,19 +227,6 @@ module issue {
     not(w.watchStarted.get(1)),
     free(1, r),
     S1::w' = startWatch(w, 1, r, 0, Chat).tick(),
-  }
-
-  def canLink(watch: int, i: int): bool = and {
-    isOpen(watch),
-    w.watchIssue.get(watch) == 0,
-    iss(i).cache != NoIssue,
-    not(isClosed(iss(i).cache)),
-    openWatchesOf(i).size() == 0,
-  }
-  action linkIssue(watch: int, i: int): bool = all {
-    canLink(watch, i),
-    val y = { ...w, watchIssue: w.watchIssue.set(watch, i) }
-    S1::w' = (if (iss(i).sighting == SightingOpen) setIssue(y, i, x => { ...x, sighting: Watched, starts: x.starts + 1 }) else y).tick(),
   }
 
   def canStartRun(watch: int, kind: RunKind): bool = and {
@@ -509,7 +494,7 @@ module issue {
     nondet auto = Bool.oneOf()
     any {
       createIssue(i, s), moveIssue(i, s), sync(i), hint(i, h),
-      decide(d, i, a, watch, r), createWatch(i, kind, watch, r), startChat(r), linkIssue(watch, i),
+      decide(d, i, a, watch, r), createWatch(i, kind, watch, r), startChat(r),
       startRun(watch, r, kind), complete(i), markDone(watch), reopen(watch), sendMessage(watch),
       claim(r), ask(r, q, needsUser), answer(d, q), resume(r), ackStart(r), endWaiting(r),
       saveSpec(r), endTurn(r, rs), resumeChat(r), ackChat(r), publish(i), queueDev(i, r, auto), stop(r),
@@ -685,19 +670,18 @@ module issue {
       .then(decide(ByUser, 1, Dev, 2, 2)).then(claim(2))
       .expect(and { inv, w.runs.get(2).status == Failed, w.startsOnClosed == Set() })
 
-  // A chat links an issue. The chat takes only chat runs, also after the link, so the dev run starts in a new
-  // watch after Mark done of the chat.
-  run chatLinksDevTest =
+  // A chat takes no issue (ADR 0037) and only chat runs. The dev run of an issue starts in a new watch while the
+  // chat is open.
+  run chatNoIssueDevTest =
     init
       .then(createIssue(1, Todo)).then(sync(1))
       .then(startChat(1)).then(claim(1)).then(endTurn(1, Done))
-      .then(linkIssue(1, 1))
-      .expect(and { iss(1).sighting == Watched, w.watchIssue.get(1) == 1 })
-      .expect(and { not(canStartRun(1, Implementation)), not(canCreateWatch(1, Implementation)) })
-      .then(markDone(1))
-      .expect(canCreateWatch(1, Implementation))
+      .expect(and { w.watchIssue.get(1) == 0, not(canStartRun(1, Implementation)), canCreateWatch(1, Implementation) })
       .then(createWatch(1, Implementation, 2, 2)).then(claim(2))
-      .expect(and { inv, w.runs.get(2).status == Running, iss(1).starts == 1, iss(1).linear == InProgress })
+      .expect(and {
+        inv, w.runs.get(2).status == Running, iss(1).starts == 1, iss(1).linear == InProgress,
+        w.watchIssue.get(1) == 0, not(w.watchDone.get(1)),
+      })
 
   // A dismiss changes only the sighting. A dismissed issue gets no new sighting.
   run dismissTest =
@@ -716,15 +700,13 @@ module issue {
       .then(moveIssue(1, Backlog)).then(sync(1))
       .expect(and { inv, iss(1).sighting == SightingOpen, iss(1).hint == NoHint })
 
-  // A watch on an issue keeps the second watch and the link out. After Mark done, a new watch can start,
+  // A watch on an issue keeps the second watch out. After Mark done, a new watch can start,
   // and the reopen of the first watch is refused.
   run oneOpenWatchTest =
     init
       .then(createIssue(1, Backlog)).then(sync(1))
       .then(createWatch(1, Scoping, 2, 2))
       .expect(and { iss(1).sighting == Watched, not(canCreateWatch(1, Scoping)) })
-      .then(startChat(1))
-      .expect(not(canLink(1, 1)))
       .then(claim(2)).then(endTurn(2, Waiting)).then(endWaiting(2)).then(markDone(2))
       .then(createWatch(1, Scoping, 3, 3))
       .expect(and { inv, not(canReopen(2)), openWatchesOf(1) == Set(3) })
@@ -762,13 +744,6 @@ module issue {
       .then(createIssue(1, InScoping)).then(sync(1))
       .then(decide(ByUser, 1, Scope, 2, 2)).then(claim(2)).then(saveSpec(2)).then(endTurn(2, Waiting))
       .expect(and { iss(1).publishing == 2, w.runs.get(2).status == Waiting, not(canStop(w, 2)) })
-
-  // A link takes no closed issue.
-  run linkClosedTest =
-    init
-      .then(createIssue(1, Backlog)).then(moveIssue(1, IssueDone)).then(sync(1))
-      .then(startChat(1))
-      .expect(not(canLink(1, 1)))
 
   // A scoping run with no spec waits for the publish of its draft, and Scoping complete is refused. Mark done ends
   // the run done, and the draft stays open. The overseer can also close the issue in Linear and end the run first.
@@ -905,14 +880,6 @@ module issue {
         inv, w.runs.get(2).status == Done, not(w.runs.get(2).inTurn),
         w.wakeups.forall(k => k.acked and k.delivered), w.startsOnClosed == Set(),
       })
-
-  // A chat run does not read its issue: its turn on a closed issue starts, and startsOnClosed records it.
-  run chatOnClosedRecordedTest =
-    init
-      .then(createIssue(1, Todo)).then(sync(1))
-      .then(startChat(1)).then(claim(1)).then(endTurn(1, Done)).then(linkIssue(1, 1))
-      .then(moveIssue(1, IssueDone)).then(sendMessage(1)).then(resumeChat(1))
-      .expect(and { inv, w.runs.get(1).inTurn, w.startsOnClosed == Set(1) })
 
   // The store has the issue as Done: POST /watches and Start run refuse a scoping run on it (WT-592).
   run scopingOnClosedStoreTest =

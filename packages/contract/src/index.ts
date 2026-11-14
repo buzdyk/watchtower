@@ -1,4 +1,5 @@
 export * from "./schemas.ts";
+export * from "./settings.ts";
 export * from "./spec.ts";
 export * from "./client.ts";
 export * from "./events.ts";

@@ -1,9 +1,11 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { ApiRequestError, ApiTimeoutError, CreateWatch, type InProgressWatch, type StartedWatch } from "@watchtower/contract";
+import { ApiRequestError, CreateWatch, type StartedWatch } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { MAIN_TEAM, pickerTeams, useRunners, useTeams } from "../runners.tsx";
+import { unknownStartText } from "./startError.ts";
 
-// The parent holds the prompt, "sending" and the error of the API, so that they can outlive the form.
+// The parent holds the prompt, "sending" and the error of the API, so that they can outlive the form. The error is the full
+// text of the alert.
 type Props = {
   prompt: string;
   onPromptChange: (prompt: string) => void;
@@ -18,9 +20,6 @@ type Errors = { prompt?: string; issue?: string };
 
 // A start that the API does not answer in this time stops, so that "Starting…" does not stay until a reload.
 export const START_TIMEOUT_MS = 30_000;
-
-// A watch whose latest run is a chat run is a chat (ADR 0011). A chat takes only chat runs.
-export const isChatWatch = (watch: InProgressWatch) => watch.latestRun?.kind === "chat";
 
 // Starts a chat without an issue key, and a watch with a scoping run with one. The issue key is optional,
 // under "Advanced ›". A chat gets the team that the user picks, WT by default, when the api has two teams or more
@@ -76,9 +75,7 @@ export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChang
     } catch (err) {
       const found = err instanceof ApiRequestError && err.status === 400 ? fieldErrors(err.body?.issues ?? []) : {};
       if (found.prompt || found.issue) setErrors(found);
-      else if (err instanceof ApiTimeoutError)
-        onErrorChange(`${err.message}. The API can still have started the watch: look in ${place} before you start it again.`);
-      else onErrorChange(err instanceof Error ? err.message : String(err));
+      else onErrorChange(unknownStartText(err, place) ?? `Could not start the watch: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       onSendingChange(false);
     }
@@ -156,7 +153,7 @@ export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChang
       </fieldset>
       {error && (
         <p className="state-error" role="alert">
-          Could not start the watch: {error}
+          {error}
         </p>
       )}
       <div className="actions">
