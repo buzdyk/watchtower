@@ -442,7 +442,7 @@ describe("drainRunner", () => {
 
     it("at until", async () => {
       const r1 = run({ id: "r1", status: "running" });
-      const { fake, state, client } = fakeApi({ lists: [[r1]], lengthMs: 30 });
+      const { fake, state, client } = fakeApi({ lists: [[r1]], lengthMs: 0 });
       let next: RunnerDrain | null = null;
       // The newer record comes with the list at until: the drain reads no record after it.
       fake.runs.listReadable.mockImplementation(async () => {
