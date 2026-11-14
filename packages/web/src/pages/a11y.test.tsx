@@ -29,6 +29,7 @@ import {
   stackRow,
   stackRun,
   stacks,
+  usage,
   watch,
   chatListItem,
   chatWithRuns,
@@ -45,7 +46,7 @@ const down = async (): Promise<never> => {
 
 const started = run({ id: "r2", status: "running", lastHeartbeatAt: "2026-10-20T09:58:00.000Z", claimedAt: "2026-10-20T09:58:00.000Z" });
 // The answer run of the reply round rr1 of the fixtures.
-const answer = run({ id: "r1", kind: "answer", status: "done" });
+const answer = run({ id: "r1", kind: "answer", status: "done", usage: usage() });
 const withRuns = (runs: ReturnType<typeof run>[], searches: ReturnType<typeof search>[] = []) => ({
   ...watch(),
   messageWaits: false,
@@ -131,7 +132,7 @@ const states: Record<State, Overrides> = {
     runs: async () => [started],
     getRun: async () => started,
     watches: async () => [watch()],
-    getWatch: async () => withRuns([answer, started], [search()]),
+    getWatch: async () => ({ ...withRuns([answer, started], [search()]), usage: usage() }),
     // A heading in a message has no card title above it.
     messages: async () => [message({ text: "## The logs\n\nThe runner restarted." })],
     activity: async () => [activity()],

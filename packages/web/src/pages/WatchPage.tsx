@@ -27,6 +27,7 @@ import { DiskHold } from "../components/DiskHold.tsx";
 import { RepoOf } from "../components/RunnerRow.tsx";
 import { FailedMark } from "../components/FailedMark.tsx";
 import { IssueHeader } from "../components/IssueHeader.tsx";
+import { UsageLine } from "../components/UsageLine.tsx";
 import { MergeVerdict } from "../components/MergeVerdict.tsx";
 import { PrMergedBadge } from "../components/PrMergedBadge.tsx";
 import { Markdown } from "../components/Markdown.tsx";
@@ -380,6 +381,8 @@ function WatchChat({ watchId }: { watchId: string }) {
   );
   // Only the runner of the team of the watch claims its runs (ADR 0033).
   const teamLine = state.data && <TeamLine team={state.data.watch.team} />;
+  // The sums of all the runs of the watch. Each load of the watch reads them again.
+  const usageLine = <UsageLine usage={state.data?.watch.usage ?? null} label="Tokens of all runs" />;
   // A chat moved from the watches to its own page (ADR 0038): the watch id of a moved chat is its chat id.
   if (!state.data && state.error instanceof ApiRequestError && state.error.status === 404) return <MovedChat id={watchId} />;
   return (
@@ -394,6 +397,7 @@ function WatchChat({ watchId }: { watchId: string }) {
           )}
           {teamLine}
           {branchLine}
+          {usageLine}
         </IssueHeader>
       ) : (
         <header className="watch-header">
@@ -413,6 +417,7 @@ function WatchChat({ watchId }: { watchId: string }) {
           )}
           {teamLine}
           {branchLine}
+          {usageLine}
         </header>
       )}
       {/* The status is in the page before the hold, so a screen reader reads the line when the hold starts.

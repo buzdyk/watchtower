@@ -6,6 +6,7 @@ import { versionPath } from "../bundles.ts";
 import { useClient } from "../client.tsx";
 import { CopySha, CopyValue } from "../components/CopyButton.tsx";
 import { WatchIconLink } from "../components/IconLinks.tsx";
+import { UsageLine } from "../components/UsageLine.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { floorPercent } from "../percent.ts";
 import { formatDate, formatDuration, formatRelative } from "../time.ts";
@@ -50,6 +51,7 @@ export function RunCard({ run, onStopped, showStack = true }: RunCardProps) {
       </p>
       <RunIds run={run} />
       <RunTime run={run} id={timeLine} />
+      <UsageLine usage={run.usage} label="Tokens" />
       <HandoffShapeLine run={run} />
       <HeldBy run={run} />
       <WaitsForCheck run={run} />

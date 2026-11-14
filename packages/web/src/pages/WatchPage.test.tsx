@@ -1,12 +1,12 @@
 import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useNavigate } from "react-router";
-import { ACTIVITY_LIST_LIMIT, ApiRequestError, type Run, RunKind, type ScopingDraft } from "@watchtower/contract";
+import { ACTIVITY_LIST_LIMIT, ApiRequestError, type Run, RunKind, type ScopingDraft, type WatchWithRuns } from "@watchtower/contract";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
 import { ClientProvider } from "../client.tsx";
-import { activity, ask, check, draft, draftDoc, extraction, issue, message, question, run, runDocument, runnerState, search, watch } from "../test/fixtures.ts";
+import { activity, ask, check, draft, draftDoc, extraction, issue, message, question, run, runDocument, runnerState, search, usage, watch } from "../test/fixtures.ts";
 import { mockClipboard } from "../test/clipboard.ts";
 import { headingFaults, mockOverflow, watchAdditions, watchChanges } from "../test/a11y.ts";
 import { changes, fakeClient, renderApp, reload, setupUser, type View, view } from "../test/render.tsx";
@@ -1828,7 +1828,7 @@ describe("watch extractions", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = setupUser(signal, { advanceTimers: vi.advanceTimersByTime });
     const list = [extraction({ id: "e1", status: "dropped", decidedBy: "jev" })];
-    let current = withRuns(started);
+    let current: WatchWithRuns = withRuns(started);
     const { v } = extractions(async () => list, { getWatch: async () => current });
     await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
     const card = v.getByRole("article", { name: "Retry the Linear sync" });
@@ -2625,6 +2625,48 @@ describe("watch draft", () => {
 describe("watch header", () => {
   // The Linear status line by its visible text. The hidden label splits the text into more than one element.
   const status = (v: View) => v.queryByText((_, el) => el?.tagName === "P" && /^Linear status /.test(el.textContent ?? ""));
+  const usageLine = (v: View) => v.queryByText(/^Tokens of all runs:/)?.closest("p") ?? null;
+
+  it("shows the tokens and the estimated cost of all the runs of the watch", async () => {
+    const v = view(fakeClient({ getWatch: async () => ({ ...withRuns(started), usage: usage() }) }), "/watches/w1");
+    await waitFor(() => expect(usageLine(v)).not.toBeNull());
+    expect(usageLine(v)!.closest("header")).not.toBeNull();
+    expect(usageLine(v)).toHaveTextContent("Tokens of all runs: 1.2M input, 45.6K output, 3.4M cache≈ $4.10 at API prices");
+  });
+
+  it("shows the usage line on a watch with no issue", async () => {
+    const v = view(fakeClient({ getWatch: async () => ({ ...withRuns(started), issue: null, usage: usage({ costUsd: 0.5 }) }) }), "/watches/w1");
+    await waitFor(() => expect(usageLine(v)).not.toBeNull());
+    expect(usageLine(v)!.closest("header")).not.toBeNull();
+    expect(usageLine(v)).toHaveTextContent("≈ $0.50 at API prices");
+  });
+
+  it("shows no usage line when no run of the watch has usage", async () => {
+    const v = view(fakeClient({ getWatch: async () => withRuns(started) }), "/watches/w1");
+    expect(await v.findByRole("heading", { level: 1, name: "WT-12" })).toBeInTheDocument();
+    await act(async () => {});
+    expect(usageLine(v)).toBeNull();
+    expect(v.queryByText(/at API prices/)).not.toBeInTheDocument();
+  });
+
+  it("changes the usage lines of the header and of the run card with the next read of the watch", async ({ signal }) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = setupUser(signal);
+    let current: WatchWithRuns = withRuns(started);
+    const v = view(fakeClient({ getWatch: async () => current }), "/watches/w1");
+    await openRuns(user, v);
+    const runCard = () => v.getByRole("article", { name: /^WT-12 / });
+    await waitFor(() => expect(runCard()).toBeInTheDocument());
+    expect(usageLine(v)).toBeNull();
+    expect(within(runCard()).queryByText(/^Tokens:/)).not.toBeInTheDocument();
+
+    const used = usage({ inputTokens: 2_000_000, costUsd: 7.25 });
+    current = { ...withRuns({ ...started, usage: used }), usage: used };
+    await reload();
+    expect(usageLine(v)).toHaveTextContent("Tokens of all runs: 2M input");
+    expect(usageLine(v)).toHaveTextContent("≈ $7.25 at API prices");
+    expect(within(runCard()).getByText(/^Tokens:/).closest("p")).toHaveTextContent("Tokens: 2M input, 45.6K output, 3.4M cache≈ $7.25 at API prices");
+  });
 
   it("shows the PR of the watch as an icon link after the issue icon link, and the run cards show no PR", async ({ signal }) => {
     const user = setupUser(signal);
