@@ -44,8 +44,9 @@ applies in a subagent.
   session will list only the skills that `/handoff-pr` uses: `handoff-pr`, `grill-pr`,
   `grill-pr-review` and `proof-pr`. The SDK will enforce this limit for the main agent. The limit
   is meant for each subagent too. The first live run will check it.
-- A handoff run will have no `open_pr` and no `hand_back`. The issue will stay In Review. The
-  agent will put a gap in the spec in a question or an extraction. ADR 0039 gives it `hand_back`.
+- A handoff run will have no `open_pr`. ADR 0039 gives it `hand_back`, which moves the issue to
+  Scoping. For a smaller gap in the spec, the agent will put it in a question or an extraction, and
+  the issue will stay In Review.
 - Only the main agent will ask the user, with `ask_question`. A subagent that needs a decision
   will stop with `QUESTIONS — PR #<n> <step>` and its questions. The push gate will deny
   `ask_question` and `hand_back` to a subagent.

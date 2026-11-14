@@ -909,8 +909,7 @@ export const Run = z.object({
   // The shape of a handoff run (ADR 0031). Null for a run that is not a handoff run, and null until the runner
   // picks the shape.
   handoffShape: HandoffShape.nullable(),
-  // True after the handoff run handed its issue back to Scoping (ADR 0039). The queue of a handoff after a dev run does
-  // not count it. False for each other run.
+  // True after the handoff run handed its issue back to Scoping (ADR 0039). False for each other run.
   handedBack: z.boolean(),
 });
 

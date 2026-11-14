@@ -205,8 +205,8 @@ export function createTurns({
         (afterMerge || x.status !== "failed") &&
         Date.parse(x.updatedAt) >= opened;
       if (watch.runs.some(counts)) return;
-      // After a merge run, only when the last dev run ended done with the PR. The run data stores no hand back: only the
-      // Scoping check below finds a dev run that handed back.
+      // After a merge run, only when the last dev run ended done with the PR. The run data stores no hand back of a dev
+      // run: the Scoping check below finds a dev run that handed back.
       const dev = watch.runs.findLast((x) => x.kind === "implementation");
       if (afterMerge && (dev?.status !== "done" || !dev.prUrl || !samePr(dev.prUrl, watch.prUrl))) return;
       // An issue in Scoping is not finished: a hand back left it there.

@@ -52,7 +52,7 @@ describe("mergeVerdict", () => {
     expect(mergeVerdict(input({ pr: { draft: true } }))).toEqual({ decision: "hold", reasons: ["the PR is a draft"] });
   });
 
-  it("holds the PR that a handoff run handed back: a draft, and its round is not closed (WT-193)", () => {
+  it("holds a draft PR whose newest round is not closed, as after a hand back (ADR 0039)", () => {
     const verdict = mergeVerdict(input({ pr: { draft: true }, round: round({ coversSha: null, findings: [finding("B1", "blocking", "open")] }) }));
     expect(verdict.decision).toBe("hold");
     expect(verdict.reasons).toEqual(expect.arrayContaining(["the PR is a draft", "the review round is not closed"]));
