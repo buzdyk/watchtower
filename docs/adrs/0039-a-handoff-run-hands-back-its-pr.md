@@ -31,7 +31,8 @@ after it gets the same PR from `open_pr`, because `openDraftPr` gives the open P
   opened no review round.". A second call adds no second comment. Then the issue moves to Scoping, and the run ends done.
 - The review round stays open. The merge rule
   ([ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md)) holds the PR: it is a
-  draft. A round that the run opened also holds it: the round is not closed.
+  draft. While it is the newest round of the PR, the round that the run opened also holds it: it
+  is not closed.
 - The run records the hand back in `Run.handedBack`. `hand_back` sets it after the move to
   Scoping, before it returns, with the runner of the turn. The end of the turn sends it again.
   Only a handoff run takes it.
