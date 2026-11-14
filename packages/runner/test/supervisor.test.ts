@@ -936,7 +936,7 @@ describe("the supervisor", () => {
     const s = await setup([
       async function* () {
         yield init("sdk-ops");
-        yield result({ subtype: "error_max_turns", session_id: "sdk-ops", modelUsage: { "claude-opus-5-5": modelUsage({ costBasis: undefined }) } });
+        yield result({ subtype: "error_max_turns", session_id: "sdk-ops-result", modelUsage: { "claude-opus-5-5": modelUsage({ costBasis: undefined }) } });
       },
     ]);
     s.fake.runs.claim.mockResolvedValueOnce(opsRun());
@@ -946,7 +946,7 @@ describe("the supervisor", () => {
         "ops1",
         {
           key: expect.any(String),
-          sessionId: "sdk-ops",
+          sessionId: "sdk-ops-result",
           source: "ops",
           models: { "claude-opus-5-5": { inputTokens: 100, outputTokens: 20, cacheReadInputTokens: 3000, cacheCreationInputTokens: 400, costUsd: 0.05, costBasis: "list" } },
           at: expect.any(String),
@@ -954,6 +954,28 @@ describe("the supervisor", () => {
         { timeoutMs: POST_TIMEOUT_MS },
       ],
     ]);
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed" }));
+  });
+
+  it("gives the ops run its status after the usage post", async () => {
+    const posted = deferred();
+    const s = await setup([
+      async function* () {
+        yield init("sdk-ops");
+        yield result({ subtype: "error_max_turns", modelUsage: { m: modelUsage() } });
+      },
+    ]);
+    s.fake.runs.addUsage.mockImplementationOnce(async () => {
+      await posted.promise;
+      return { inputTokens: 100, outputTokens: 20, cacheReadTokens: 3000, cacheCreationTokens: 400, costUsd: 0.05, queries: 1 };
+    });
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun());
+    await s.supervisor.tick();
+    await vi.waitFor(() => expect(s.fake.runs.addUsage).toHaveBeenCalled());
+    await settled();
+    expect(s.fake.runs.update).not.toHaveBeenCalledWith("ops1", expect.objectContaining({ status: expect.anything() }));
+    posted.resolve();
+    await s.supervisor.idle();
     expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed" }));
   });
 
