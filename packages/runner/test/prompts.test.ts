@@ -735,7 +735,8 @@ describe("ops prompts", () => {
       expect(prompt).toContain("Then the runs of other teams, drainWaits false: the drain does not wait for them.");
       expect(prompt).toContain("When a run has drainWaits null, its team is not known: put it in a third list, and say that the drain can wait for it or not.");
       expect(prompt).toContain('"drain" asks the running runs of team WT to stop at a safe point, and waits for them at most 20 minutes before the restart.');
-      expect(prompt).not.toContain('"drain" lets the running runs end their turns first');
+      // The default drain line of stopsRunsSteps names no team: up and release have the line of everyTeamDrain instead.
+      expect(prompt).not.toContain('"drain" asks the running runs to stop at a safe point');
     }
     expect(opsPrompt("up", "NS")).toContain("drainWaits true: the runs of team NS.");
     // Only make up restarts the api: a release asks before its follow-up is known.
