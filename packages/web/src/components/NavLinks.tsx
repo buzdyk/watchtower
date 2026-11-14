@@ -64,7 +64,7 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
             <li>
               <NavLink ref={holdRouting} to="/inbox/routing" onClick={onNavigate}>
                 Routing
-                <Count value={sightings.data?.length ?? 0} />
+                <Count value={sightings.data?.length ?? 0} variant="plain" />
                 {/* A failed load shows the mark, also next to the count of the last load. */}
                 {sightings.error && <FailedMark />}
               </NavLink>
@@ -73,21 +73,21 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
           <li>
             <NavLink ref={questionsLink} to="/inbox/questions" onClick={onNavigate}>
               Questions
-              <Count value={questions.data?.length ?? 0} />
+              <Count value={questions.data?.length ?? 0} variant="plain" />
               {questions.error && <FailedMark />}
             </NavLink>
           </li>
           <li>
             <NavLink to="/inbox/extractions" onClick={onNavigate}>
               Extractions
-              <Count value={extractions.data?.length ?? 0} />
+              <Count value={extractions.data?.length ?? 0} variant="plain" />
               {extractions.error && <FailedMark />}
             </NavLink>
           </li>
           <li>
             <NavLink to="/inbox/asks" onClick={onNavigate}>
               Asks
-              <Count value={asks.data?.length ?? 0} />
+              <Count value={asks.data?.length ?? 0} variant="plain" />
               {asks.error && <FailedMark />}
             </NavLink>
           </li>

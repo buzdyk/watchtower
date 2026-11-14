@@ -2,7 +2,7 @@ import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { chatListItem, extraction, inProgressWatch, question, run, sighting } from "../test/fixtures.ts";
+import { ask, chatListItem, extraction, inProgressWatch, question, run, sighting } from "../test/fixtures.ts";
 import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
 
 afterEach(() => {
@@ -214,8 +214,12 @@ describe("layout", () => {
     expect(await within(side).findByRole("link", { name: /^Extractions\s*2\s*open$/ })).toBeInTheDocument();
   });
 
-  it("shows the open watches of each stage and the open chats as plain counts, not as bubbles", async () => {
+  it("shows the count of each nav link as a plain count in gray 10, not as a bubble", async () => {
     const client = fakeClient({
+      sightings: async () => [sighting(), sighting({ id: "si2", issue: "WT-31" }), sighting({ id: "si3", issue: "WT-32" })],
+      open: async () => [question(), question({ id: "q2" })],
+      allExtractions: async () => [extraction(), extraction({ id: "e2" }), extraction({ id: "e3", status: "dropped" })],
+      allAsks: async () => [ask(), ask({ id: "k2" }), ask({ id: "k3" }), ask({ id: "k4" })],
       inProgress: async () => [
         inProgressWatch({ id: "w1", latestRun: run({ kind: "scoping" }) }),
         inProgressWatch({ id: "w2", latestRun: run({ kind: "dev" }) }),
@@ -227,6 +231,10 @@ describe("layout", () => {
     const v = view(client);
     const side = v.getByRole("navigation", { name: "Main" });
     for (const [name, count] of [
+      ["Routing", 3],
+      ["Questions", 2],
+      ["Extractions", 2],
+      ["Asks", 4],
       ["Scoping", 1],
       ["Dev", 2],
       ["Handoff", 1],
@@ -240,10 +248,10 @@ describe("layout", () => {
     // Vitest gives an empty string for a CSS import, so the test reads the file.
     const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
     const plain = /(^|\})\s*(\/\*[^*]*\*\/\s*)?\.count-plain\s*\{([^}]*)\}/.exec(css)?.[3];
-    expect(plain).toMatch(/(^|[^-])color:\s*var\(--gray-11\);/);
+    expect(plain).toMatch(/(^|[^-])color:\s*var\(--gray-10\);/);
     expect(plain).toMatch(/font-size:\s*var\(--text-sm\);/);
     expect(plain).toMatch(/font-variant-numeric:\s*tabular-nums;/);
-    // The plain count stays at the right edge of the nav link, as the bubble does.
+    // The plain count stays at the right edge of the nav link.
     const right = [...css.matchAll(/([^{}]*)\{([^}]*)\}/g)]
       .filter((m) => /margin-left:\s*auto;/.test(m[2]!))
       .flatMap((m) => m[1]!.replace(/\/\*[\s\S]*?\*\//g, "").split(",").map((sel) => sel.trim()));
