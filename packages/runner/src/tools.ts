@@ -73,7 +73,7 @@ export type ToolContext = {
   // search_web: the fence with the findings of a search session (ADR 0030). Only a scoping run and a chat get the
   // tool, also when the context of another run has `search`.
   search?: (question: string, signal?: AbortSignal) => Promise<string>;
-  // True while a drain record names the runner of the run (WT-847). drain_stop refuses without it. Without the
+  // True while a drain record names the runner of the run. drain_stop refuses without it. Without the
   // function, no drain.
   draining?: () => boolean;
 };
@@ -84,7 +84,7 @@ export type Toolset = {
   asked: () => boolean;
   // True after hand_back moved the issue to Scoping. The run must then end.
   handedBack: () => boolean;
-  // The note of the drain_stop call of this turn that a drain took (WT-847), or null. The turn must then end.
+  // The note of the drain_stop call of this turn that a drain took, or null. The turn must then end.
   drained: () => string | null;
   // The result of the last open_pr call of this turn. An error after the push has `pushed`, and the PR that gh
   // gave before the error. Null when the turn did not call it.
@@ -151,7 +151,7 @@ export function askQuestionTool(client: Client, runId: string, onAsked: () => vo
   );
 }
 
-// drain_stop (WT-847): the agent stopped at a safe point for a drain of its runner. It refuses when no drain names the
+// drain_stop: the agent stopped at a safe point for a drain of its runner. It refuses when no drain names the
 // runner, and the turn goes on. onStop runs with the note: the turn must then end.
 export function drainStopTool(draining: () => boolean, onStop: (note: string) => void): SdkMcpToolDefinition<any> {
   return tool(
@@ -188,7 +188,7 @@ export function createToolset({
 }: ToolContext): Toolset {
   let asked = false;
   let drained: string | null = null;
-  // Each run of a watch or a chat stops for a drain (WT-847). An ops run has no toolset.
+  // Each run of a watch or a chat stops for a drain. An ops run has no toolset.
   const drainStop = drainStopTool(draining, (note) => (drained = note));
 
   // The API takes the issue of the watch.

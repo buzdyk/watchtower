@@ -33,7 +33,7 @@ const NO_HEARTBEAT = "No heartbeat. The runner stopped without a clean shutdown.
 const STALE_BEATS = 3;
 
 // The wakeups whose turn completes a turn that was cut: a stop of the runner, a usage limit, or a stop of the agent at
-// a safe point for a drain (WT-847).
+// a safe point for a drain.
 const CUT = new Set<string>(["runner-restarted", "usage-limit", "drained"]);
 // The wakeups of an answer of the user. A review-disputed wakeup is not in the set: it is a verdict of the reviewer
 // run, so its block gets no "Your answer waits" note.
@@ -184,7 +184,7 @@ export function createPoll({
     const seen = runsSeen();
     // One turn gets each pending answer of the run. The poll starts it only when the run has no open
     // question, so no answer to a question of this turn comes later. A delivered answer is in an earlier turn.
-    // A restart or usage-limit turn also gets the pending answers: the poll starts it first, and an answer
+    // A restart, usage-limit or drained turn also gets the pending answers: the poll starts it first, and an answer
     // can come while the run is running with no turn, for example when the change to waiting failed.
     let wakeups = [wakeup];
     let answered: Wakeup[] = [];
@@ -297,8 +297,8 @@ export function createPoll({
     const between = wakeup.reason === "chat-reply" || CUT.has(wakeup.reason) || review;
     const asked = between && (await client.questions.list({ runId: r.id, status: "open" })).length > 0;
     // The status and the error of the run before the chat turn. The change to running of a chat turn keeps
-    // them on the run, so a restart or usage-limit turn after a stop, a crash or a usage limit in that turn
-    // runs as the chat turn, and ends as the chat turn would have ended. A review turn keeps only a waiting
+    // them on the run, so a restart, usage-limit or drained turn after a stop, a crash, a usage limit or a drain in
+    // that turn runs as the chat turn, and ends as the chat turn would have ended. A review turn keeps only a waiting
     // status, so its restart turn also leaves the run waiting.
     const before =
       wakeup.reason === "chat-reply" && (r.status === "done" || r.status === "failed" || r.status === "waiting")
@@ -402,7 +402,7 @@ export function createPoll({
       // A running run with no turn gets no heartbeat: the heartbeat check interrupts it, and its runner-restarted
       // wakeup goes first, with the pending answers. The error of the 409 gives the case, as the watch can change
       // after the update. One log line for each wakeup. A message or an answer of the user gets one note for each
-      // batch, marked when its post succeeds. A restart or usage-limit wakeup gets none. A 409 on a run that was
+      // batch, marked when its post succeeds. A restart, usage-limit or drained wakeup gets none. A 409 on a run that was
       // not running at the read is a race with the resume of another runner: no note.
       const until = err.message === RUN_IS_RUNNING ? "it stops running" : "the other run ends";
       const many = wakeups.length > 1;
