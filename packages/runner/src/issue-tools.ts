@@ -13,6 +13,8 @@ export type RunContext = {
   watchId: string;
   branch: string;
   worktree: string;
+  // When the api created the run (ISO time). Each turn and each restart of the run gets the same time.
+  createdAt: string;
 };
 
 export type IssueToolContext = {
@@ -183,13 +185,14 @@ export function createIssueTools(
     ),
   ];
 
-  // A second call of this toolset adds no second comment. The check compares the first line, which Linear does not
-  // rewrite. The first call always comments: an earlier run can have the same first line.
+  // A comment of this run with the same first line stops a second comment, also from a call in a later turn. The
+  // check compares the first line, which Linear does not rewrite. A comment from before the run does not count: an
+  // earlier run can have the same first line.
   const firstLine = (text: string) => text.split("\n", 1)[0];
-  let sent = false;
+  const since = Date.parse(r.createdAt);
   const commentOnce = async (body: string) => {
-    if (sent && (await linear.comments(issue)).some((c) => firstLine(c) === firstLine(body))) return;
-    sent = true;
+    const comments = await linear.comments(issue);
+    if (comments.some((c) => Date.parse(c.createdAt) >= since && firstLine(c.body) === firstLine(body))) return;
     await linear.comment(issue, body);
   };
 

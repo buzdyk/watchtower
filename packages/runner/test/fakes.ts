@@ -62,6 +62,7 @@ import type {
   CreateIssueInput,
   BlockingPage,
   IssuePage,
+  LinearComment,
   LinearIssue,
   ListBlockingsInput,
   ListIssuesInput,
@@ -79,6 +80,15 @@ import type { QueryFn } from "../src/runner.ts";
 import { createToolset, type Toolset } from "../src/tools.ts";
 
 const now = "2026-10-23T10:00:00.000Z";
+// The createdAt of the fake run, and of the fake run context of the issue tools.
+export const RUN_CREATED_AT = now;
+// A time before the fake run: the time of a comment of an earlier run.
+export const BEFORE_RUN = "2026-10-22T10:00:00.000Z";
+
+// A comment of an issue. The default time is the start of the fake run, so the comment is of the run.
+export function linearComment(body: string, createdAt = now): LinearComment {
+  return { body, createdAt };
+}
 
 // The bundle files of a version: the skills of the handoff and the answer runs, a binding and a script.
 export const BUNDLE_FILES: BundleFile[] = [
@@ -298,7 +308,7 @@ export function fakeLinear(found: LinearIssue = issue()) {
     children: vi.fn(async (_key: string): Promise<LinearIssue[]> => []),
     setStatus: vi.fn(async (_key: string, _state: string) => now),
     comment: vi.fn(async (_key: string, _body: string) => {}),
-    comments: vi.fn(async (_key: string): Promise<string[]> => []),
+    comments: vi.fn(async (_key: string): Promise<LinearComment[]> => []),
     setDescription: vi.fn(
       async (_key: string, markdown: string, title?: string): Promise<WrittenIssue> => ({
         updatedAt: now,

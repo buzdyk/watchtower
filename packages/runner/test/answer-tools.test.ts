@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { prOf } from "../src/pr-url.ts";
 import { createToolset } from "../src/tools.ts";
-import { fakeClient, fakeGitHub, fakeLinear } from "./fakes.ts";
+import { fakeClient, fakeGitHub, fakeLinear, RUN_CREATED_AT } from "./fakes.ts";
 
 const worktree = "/repo/.worktrees/wt-12";
 const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
@@ -19,7 +19,7 @@ function setup() {
     watchId: "w1",
     issue: "WT-12",
     linear,
-    work: { run: { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree }, linear, github, base: async () => "main" },
+    work: { run: { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree, createdAt: RUN_CREATED_AT }, linear, github, base: async () => "main" },
     handoff: { prUrl, answer: true },
     kind: "answer",
   });
@@ -38,7 +38,7 @@ describe("the description of save_replies", () => {
       watchId: "w1",
       issue: "WT-12",
       linear,
-      work: { run: { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree }, linear, github: fakeGitHub(), base: async () => "main" },
+      work: { run: { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree, createdAt: RUN_CREATED_AT }, linear, github: fakeGitHub(), base: async () => "main" },
       handoff: { prUrl, answer: true },
       kind: "answer",
     });
