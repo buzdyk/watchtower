@@ -505,7 +505,7 @@ export function createClaim({
   // Reads the drain record of the team. A read that fails gives no drain: the runner logs it and claims as usual.
   async function readDrain(): Promise<void> {
     try {
-      drain = (await client.runner.get()).drain ?? null;
+      drain = (await client.runner.get()).drain;
       drainUnread = false;
     } catch (err) {
       drain = null;
@@ -543,7 +543,6 @@ export function createClaim({
       storedPause = pauseOf(pending);
     },
     usagePaused,
-    // Reads the drain record of the team.
     readDrain,
     drained,
     holdUsage,

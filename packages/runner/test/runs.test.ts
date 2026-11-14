@@ -8565,8 +8565,8 @@ describe("check runs", () => {
       };
       const listed = setup({ env, team: "NS", script });
       listed.fake.runner.list.mockResolvedValue([
-        { team: "AB", report: null, lease: null },
-        { team: "WT", report: null, lease: null },
+        { team: "AB", report: null, lease: null, drain: null },
+        { team: "WT", report: null, lease: null, drain: null },
       ]);
       await listed.runner.claim();
       await listed.runner.idle();

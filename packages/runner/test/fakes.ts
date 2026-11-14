@@ -35,6 +35,7 @@ import type {
   ReportRunner,
   RunnerLease,
   RunnerReport,
+  RunnerState,
   TakeLease,
   Message,
   PendingExtractionHint,
@@ -804,11 +805,11 @@ export function fakeClient() {
     },
     runner: {
       report: vi.fn(async (input: ReportRunner) => ({ report: { ...input, reportedAt: now }, lease: lease.holder })),
-      get: vi.fn(async (_options?: unknown) => ({ report: null as RunnerReport | null, lease: lease.holder })),
+      get: vi.fn(async ({ team = "WT" }: { team?: string } = {}): Promise<RunnerState> => ({ team, report: null, lease: lease.holder, drain: null })),
       // The teams with a runner report: record_extraction takes them.
-      list: vi.fn(async () => [
-        { team: "NS", report: null, lease: null },
-        { team: "WT", report: null, lease: lease.holder },
+      list: vi.fn(async (): Promise<RunnerState[]> => [
+        { team: "NS", report: null, lease: null, drain: null },
+        { team: "WT", report: null, lease: lease.holder, drain: null },
       ]),
       lease: vi.fn(async (input: TakeLease, _options?: unknown) => {
         const { holder } = lease;
