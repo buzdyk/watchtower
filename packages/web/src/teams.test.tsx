@@ -562,7 +562,7 @@ describe("the team of a chat", () => {
     run: run({ id: "r9", watchId: null, chatId: "c9", issue: null, kind: "chat" }),
   };
   const open = async (user: ReturnType<typeof setupUser>, v: View) => {
-    await user.click(v.getByRole("button", { name: "Start a watch" }));
+    await user.click(v.getByRole("button", { name: "New chat" }));
     await v.findByText("No open chats.");
   };
 

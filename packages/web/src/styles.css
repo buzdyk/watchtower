@@ -453,14 +453,12 @@ a {
   margin: 0;
 }
 
-/* A target of 2rem (32px), more than the 24px minimum of WCAG 2.5.8. */
+/* A target of 2rem (32px) high, more than the 24px minimum of WCAG 2.5.8. */
 .start-add {
   flex: none;
-  width: 2rem;
-  height: 2rem;
-  padding: 0;
+  min-height: 2rem;
+  padding: 0 var(--space-3);
   font: inherit;
-  font-size: var(--text-lg);
   line-height: 1;
   color: var(--gray-11);
   cursor: pointer;
@@ -950,7 +948,48 @@ li:focus-visible > .row {
   line-height: var(--leading-row);
 }
 
-/* The title of a watch row, on its header line after the issue key. A long title wraps on a narrow screen. */
+/* The head line of a row: the title, and an icon button at the right. An error of the button takes a line of its own. */
+.row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.row-head .row-title {
+  flex: 1;
+}
+
+.row-head .row-error {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+/* A target of 24px, the minimum of WCAG 2.5.8. */
+button.icon-button {
+  flex: none;
+  min-width: 24px;
+  min-height: 24px;
+  padding: var(--space-1);
+  color: var(--gray-11);
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+}
+
+button.icon-button:hover:not(:disabled),
+button.icon-button:focus-visible {
+  color: var(--gray-12);
+  background: var(--gray-5);
+}
+
+button.icon-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+/* The title of a watch row or a chat row, on its header line. A long title wraps on a narrow screen. */
 .row-title {
   min-width: 0;
   margin: 0;
@@ -1279,6 +1318,11 @@ li:focus-visible > .row {
   gap: var(--space-2);
   justify-content: flex-start;
   margin-top: var(--space-4);
+}
+
+/* The Close or Open button of a chat page keeps its height when the error line beside it wraps on a narrow screen. */
+.chat-actions {
+  align-items: flex-start;
 }
 
 button.primary {
