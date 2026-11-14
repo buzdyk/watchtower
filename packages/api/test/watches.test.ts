@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runs, watches } from "../src/db/schema.ts";
+import { requireNoActiveRun } from "../src/routes/runs.ts";
 import {
   agentRun,
   answerInput,
@@ -148,7 +149,8 @@ describe("watches", () => {
     });
   });
 
-  it("allows one queued, running, waiting or interrupted run per watch", async () => {
+  // A run of the watch always has the issue of the watch, so this rule fires before the rule of the watch.
+  it("allows one queued, running, waiting or interrupted run per issue", async () => {
     const { client } = await setup();
     const { watch, run } = await client.watches.create({ issue: "WT-2", prompt: "Explore" });
     expect(await errorOf(client.runs.create({ watchId: watch.id, kind: "scoping", prompt: "Go on" }))).toMatchObject({
@@ -173,6 +175,20 @@ describe("watches", () => {
     await client.watches.create({ issue: "WT-1" });
     expect(await errorOf(client.watches.create({ issue: "WT-1" }))).toMatchObject({ status: 409 });
     expect(await client.watches.list({ issue: "WT-1" })).toHaveLength(1);
+  });
+
+  // An active run with no issue in a watch on WT-2: the rule of the issue does not see it, so only the rule of the
+  // watch gives the 409. The store also has the index runs_active_watch_unique, and onError gives the same 409 for
+  // it, so the test also calls the check itself.
+  it("allows one queued, running, waiting or interrupted run per watch", async () => {
+    const { client, db } = await setup();
+    const { watch, run } = await client.watches.create({ issue: "WT-2", prompt: "Explore" });
+    await client.runs.update(run.id, { status: "done" });
+    const at = new Date().toISOString();
+    await db.insert(runs).values({ id: randomUUID(), watchId: watch.id, issue: null, kind: "scoping", prompt: "Go on", status: "running", createdAt: at, updatedAt: at });
+    const error = { status: 409, body: { error: "the watch already has a queued, running, waiting or interrupted run" } };
+    expect(await errorOf(client.runs.create({ watchId: watch.id, kind: "scoping", prompt: "Go on" }))).toMatchObject(error);
+    await expect(requireNoActiveRun(db, { watchId: watch.id, chatId: null, issue: "WT-2" })).rejects.toMatchObject(error);
   });
 });
 
