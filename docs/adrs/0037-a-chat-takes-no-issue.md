@@ -39,4 +39,4 @@ Rejected:
 
 ## Related
 
-- ADRs: [0011](0011-chats-run-in-the-primary-checkout.md), [0019](0019-chats-are-read-only.md).
+- ADRs: [0011](0011-chats-run-in-the-primary-checkout.md), [0019](0019-chats-are-read-only.md), [0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md).
