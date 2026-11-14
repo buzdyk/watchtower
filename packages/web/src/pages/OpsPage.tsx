@@ -185,7 +185,8 @@ function OpsTeam({ team }: { team: string }) {
     <DrainLine key={drain.since} team={team} drain={drain} ops={data} announce={setAnnouncement} />
   );
 
-  const start = async (action: OpsAction) => {
+  // The button is the button that the user pressed.
+  const start = async (action: OpsAction, button: HTMLButtonElement) => {
     const base = data?.last[action]?.createdAt ?? null;
     setSending(true);
     setFailure(null);
@@ -198,7 +199,13 @@ function OpsTeam({ team }: { team: string }) {
       const label = result.run.opsAction ? OPS_ACTIONS[result.run.opsAction] : "An op";
       setAnnouncement(result.started ? `${label} started.` : `${label} is active. Wait until it ends.`);
     } catch (err) {
-      setFailure({ action, base, message: err instanceof Error ? err.message : String(err) });
+      // The button must be enabled before it can get the focus.
+      flushSync(() => {
+        setFailure({ action, base, message: err instanceof Error ? err.message : String(err) });
+        setSending(false);
+      });
+      // A browser moves the focus from the disabled button to the body. Then the button gets the focus again.
+      if (document.activeElement === null || document.activeElement === document.body) button.focus();
     } finally {
       setSending(false);
     }
@@ -838,7 +845,7 @@ type CardProps = {
   // The follow-up that the row names, or null when it has none or an op of the follow-up started after the run.
   followUp: OpsAction | null;
   disabled: boolean;
-  onStart: (action: OpsAction) => void;
+  onStart: (action: OpsAction, button: HTMLButtonElement) => void;
 };
 
 function OpsCard({ action, run, followUp, disabled, onStart }: CardProps) {
@@ -864,7 +871,7 @@ function OpsCard({ action, run, followUp, disabled, onStart }: CardProps) {
         <p className="state">No op yet.</p>
       )}
       <div className="actions">
-        <button type="button" className="primary" disabled={disabled} onClick={() => onStart(action)}>
+        <button type="button" className="primary" disabled={disabled} onClick={(e) => onStart(action, e.currentTarget)}>
           {OPS_ACTIONS[action]}
         </button>
       </div>
@@ -877,7 +884,7 @@ function OpsCard({ action, run, followUp, disabled, onStart }: CardProps) {
             className="secondary"
             aria-label={`Follow-up: ${OPS_ACTIONS[followUp]}`}
             disabled={disabled}
-            onClick={() => onStart(followUp)}
+            onClick={(e) => onStart(followUp, e.currentTarget)}
           >
             {OPS_ACTIONS[followUp]}
           </button>

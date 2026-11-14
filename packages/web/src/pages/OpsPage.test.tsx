@@ -296,6 +296,22 @@ describe("ops page", () => {
     expect(runner).toBeEnabled();
   });
 
+  it("gives the focus back to the start button when the start fails", async ({ signal }) => {
+    const user = setupUser(signal);
+    // A browser moves the focus from the disabled button to the body. jsdom does not, so the stub does it.
+    const startOps = () => {
+      (document.activeElement as HTMLElement | null)?.blur();
+      expect(document.activeElement).toBe(document.body);
+      return Promise.reject(new Error("api down"));
+    };
+    const v = view(fakeClient({ ops: async () => ops(), startOps }), COMMANDS);
+    const [runner] = await buttons(v);
+    runner!.focus();
+    await user.keyboard("{Enter}");
+    expect(await within(page(v)).findByRole("alert")).toHaveTextContent("Could not start the op: api down");
+    expect(document.activeElement).toBe(runner);
+  });
+
   it("removes the error of a failed start when a load shows an op of that action made after the press", async ({ signal }) => {
     const user = setupUser(signal);
     let state = ops({ last: { runner: op({ opsAction: "runner", createdAt: ago(60_000) }), pull: null, up: null, release: null } });
