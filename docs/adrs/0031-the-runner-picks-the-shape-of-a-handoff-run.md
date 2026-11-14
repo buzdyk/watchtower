@@ -158,7 +158,7 @@ Rejected:
 
 ## Consequences
 
-- A small PR gets `light` review when Jev is sure, and a small web PR also gets `output` proof.
+- A small PR that the size rule does not pick gets `light` review when Jev is sure, and a small web PR also gets `output` proof.
   When Jev is not sure, fails or has no token, the run gets the full process of `/handoff-pr`.
 - A PR with `output` proof, no binary file and at most 50 changed lines gets `skim` review, with
   no subagent, when it touches no hold path.
