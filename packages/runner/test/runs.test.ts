@@ -3118,7 +3118,7 @@ describe("the usage of the queries of a turn", () => {
     };
   const opus = { inputTokens: 100, outputTokens: 20, cacheReadInputTokens: 3000, cacheCreationInputTokens: 400, costUsd: 0.5, costBasis: "list" };
 
-  it("posts the modelUsage of the result with a new key, the session of the result and the source turn", async () => {
+  it("posts the modelUsage of the result with the session of the result and the source turn", async () => {
     const { fake, runner, runUpdates } = setup({
       script: doneWith({ modelUsage: usage, session_id: "sdk-result" }),
     });
