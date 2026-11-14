@@ -12,6 +12,8 @@ cleanup() {
   for f in "$tmp"/ws/.data/*.pid; do
     [ -f "$f" ] && kill -KILL "-$(cat "$f")" 2>/dev/null
   done
+  # The stub tsx writes its pid to $tmp/pids: its command line has a relative path, with no $tmp in it.
+  while read -r pid; do kill -KILL "$pid" 2>/dev/null; done <"$tmp/pids"
   pkill -KILL -f "$tmp/" 2>/dev/null
   rm -rf "$tmp"
 }
@@ -25,6 +27,7 @@ A=$(printf 'a%.0s' $(seq 64))
 B=$(printf 'b%.0s' $(seq 64))
 mkdir -p "$tmp/bin" "$tmp/api" "$tmp/ws" "$tmp/fixture"
 : >"$tmp/calls"
+: >"$tmp/pids"
 
 # The stub curl: the last argument is the URL. It writes the Authorization header to $tmp/auth.
 cat >"$tmp/bin/curl" <<'EOF'
@@ -54,7 +57,8 @@ chmod +x packages/runner/node_modules/.bin/tsx
 EOF
 cat >"$tmp/tsx" <<'EOF'
 #!/bin/sh
-echo "tsx $* cwd $(pwd) workspace $WATCHTOWER_WORKSPACE team $WATCHTOWER_TEAM" >>"$STUB/calls"
+echo $$ >>"$STUB/pids"
+echo "tsx $* cwd $(pwd) workspace $WATCHTOWER_WORKSPACE team $WATCHTOWER_TEAM mark ${WATCHTOWER_BIN_PACKAGE-unset}" >>"$STUB/calls"
 if [ "$2" = supervise ]; then
   code=$(head -1 "$STUB/supervise-codes" 2>/dev/null)
   sed -i 1d "$STUB/supervise-codes" 2>/dev/null
@@ -81,6 +85,9 @@ pack() {
 export STUB=$tmp PATH="$tmp/bin:$PATH" WATCHTOWER_HOME="$tmp/home" WATCHTOWER_WORKSPACE="$tmp/ws" \
   WATCHTOWER_API_URL=http://api.test WATCHTOWER_TOKEN=secret WATCHTOWER_TEAM=NS WATCHTOWER_STOP_WAIT=2 WATCHTOWER_API_WAIT=2
 w() { "$repo/packages/runner/bin/watchtower" "$@"; }
+# tw runs w with a limit of 10 s, and exits 124 at the limit. A runner that holds the stdout of the bin then does not
+# hang the test: timeout kills cat, which reads that stdout. With pipefail, the exit code is the code of the bin.
+tw() { timeout 10 bash -c 'set -o pipefail; "$0" "$@" 2>&1 | cat' "$repo/packages/runner/bin/watchtower" "$@"; }
 current() { readlink "$tmp/home/current"; }
 packages() { ls "$tmp/home/packages" | wc -l; }
 alive() { [ -n "$1" ] && kill -0 "$1" 2>/dev/null; }
@@ -116,8 +123,8 @@ touch "$tmp/pnpm-hang"
 rm -f "$tmp/pnpm-hang"
 pkill -KILL -f "$tmp/bin/pnpm" 2>/dev/null
 check "a killed install keeps the old package current" '[ $rc -ne 0 ] && [ "$(current)" = "$a1" ] && [ -x "$a1/packages/runner/node_modules/.bin/tsx" ]'
-out=$(w runner 2>&1); rc=$?
-check "the old package stays runnable after a killed install" '[ $rc -eq 0 ] && alive "$(pid_of runner)"'
+out=$(tw runner); rc=$?
+check "the old package stays runnable after a killed install" '[ $rc -ne 124 ] && [ $rc -eq 0 ] && alive "$(pid_of runner)"'
 
 out=$(w install "$B" 2>&1); rc=$?
 check "the next install makes its package current, keeps the one before it and removes the directory of the killed install" \
@@ -136,26 +143,36 @@ check "install refuses a package of another contract" '[ $rc -ne 0 ] && [[ $out 
 out=$(w install "$(printf 'c%.0s' $(seq 64))" 2>&1); rc=$?
 check "install fails when the api has no package of the contract" '[ $rc -ne 0 ] && [ "$(current)" = "$a2" ]'
 
+# A SIGTERM right after the rename of the link: the stub mv renames, then sends SIGTERM to the bin.
+mkdir -p "$tmp/mvbin"
+printf '#!/bin/sh\n%s "$@" || exit\n[ "$1" = -T ] && kill -TERM $PPID\nexit 0\n' "$(command -v mv)" >"$tmp/mvbin/mv"
+chmod +x "$tmp/mvbin/mv"
+PATH="$tmp/mvbin:$PATH" w install "$B" >/dev/null 2>&1; rc=$?
+check "a SIGTERM after the rename keeps the new package that is current" \
+  '[ $rc -eq 143 ] && [[ $(current) == "$tmp/home/packages/$B".* ]] && [ "$(cat "$tmp/home/current/CONTRACT")" = "$B" ]'
+w install "$A" >/dev/null 2>&1
+a2=$(current)
+
 # --- runner --------------------------------------------------------------------------------------------------------
 w runner >/dev/null 2>&1
 old=$(pid_of runner)
 start=$(date +%s)
-out=$(w runner 2>&1); rc=$?
+out=$(tw runner); rc=$?
 took=$(($(date +%s) - start))
 new=$(pid_of runner)
-check "runner returns while the runner runs: the runner does not hold the stdout of the caller" '[ $rc -eq 0 ] && [ $took -lt 5 ] && alive "$new"'
+check "runner returns while the runner runs: the runner does not hold the stdout of the caller" '[ $rc -ne 124 ] && [ $rc -eq 0 ] && [ $took -lt 5 ] && alive "$new"'
 check "runner writes the pid of the runner to .data/runner.pid" '[[ $out == *"runner: $new, package $a2, log in $tmp/ws/.data/runner.log"* ]]'
 check "runner stops the runner before it" '[ -n "$old" ] && [ "$old" != "$new" ] && until_ "! alive $old"'
 check "the runner leads its own session" '[ "$(ps -o sid= -p "$new" | tr -d " ")" = "$new" ]'
 check "the runner runs serve in the current package, with the workspace as its checkout and the env of the caller" \
-  'until_ "grep -qxF \"tsx src/cli.ts serve cwd $a2/packages/runner workspace $tmp/ws team NS\" \"$tmp/calls\""'
+  'until_ "grep -qxF \"tsx src/cli.ts serve cwd $a2/packages/runner workspace $tmp/ws team NS mark unset\" \"$tmp/calls\""'
 
 touch "$tmp/ignore-term"
 w runner >/dev/null 2>&1
 stubborn=$(pid_of runner)
 rm -f "$tmp/ignore-term"
-out=$(w runner 2>&1); rc=$?
-check "runner kills a runner that does not stop after SIGTERM" '[ $rc -eq 0 ] && [[ $out == *"did not stop, SIGKILL"* ]] && until_ "! alive $stubborn"'
+out=$(tw runner); rc=$?
+check "runner kills a runner that does not stop after SIGTERM" '[ $rc -ne 124 ] && [ $rc -eq 0 ] && [[ $out == *"did not stop, SIGKILL"* ]] && until_ "! alive $stubborn"'
 
 out=$(WATCHTOWER_RUN=1 w runner 2>&1); rc=$?
 check "runner fails with WATCHTOWER_RUN and leaves the runner alive" '[ $rc -eq 1 ] && alive "$(pid_of runner)"'
@@ -163,11 +180,11 @@ check "runner fails with WATCHTOWER_RUN and leaves the runner alive" '[ $rc -eq 
 # --- supervisor ----------------------------------------------------------------------------------------------------
 : >"$tmp/calls"
 printf '75\nrun\n' >"$tmp/supervise-codes"
-out=$(w supervisor 2>&1); rc=$?
+out=$(tw supervisor); rc=$?
 loop=$(pid_of supervisor)
-check "supervisor starts the loop of the supervisor, detached" '[ $rc -eq 0 ] && alive "$loop" && [ "$(ps -o sid= -p "$loop" | tr -d " ")" = "$loop" ]'
+check "supervisor starts the loop of the supervisor, detached" '[ $rc -ne 124 ] && [ $rc -eq 0 ] && alive "$loop" && [ "$(ps -o sid= -p "$loop" | tr -d " ")" = "$loop" ]'
 check "the loop starts the supervisor again after the exit code 75" 'until_ "[ \$(grep -c \"^tsx src/cli.ts supervise \" \"$tmp/calls\") -eq 2 ]" && alive "$loop"'
-out=$(w supervisor 2>&1)
+out=$(tw supervisor)
 check "supervisor starts no second loop" '[[ $out == *"supervisor: runs, $loop"* ]] && [ "$(pid_of supervisor)" = "$loop" ]'
 kill -TERM "$loop"
 until_ "! alive $loop"
@@ -183,7 +200,7 @@ check "the loop ends after another exit code, and starts no supervisor again" \
 pack "$B" '#!/bin/sh
 echo "bin of the package: $*"'
 w install "$B" >/dev/null 2>&1
-out=$(w runner 2>&1)
+out=$(tw runner)
 check "a command other than install runs the bin of the current package" '[ "$out" = "bin of the package: runner" ]'
 pack "$A"
 out=$(w install "$A" 2>&1); rc=$?
@@ -194,12 +211,13 @@ kill -KILL "-$(pid_of runner)" 2>/dev/null
 rm -rf "$tmp/home" "$tmp/ws/.data"
 mkdir -p "$tmp/ws/.data"
 echo "$A" >"$tmp/api/contract"
-# A pid file of an earlier start, with the pid of a process that is not the runner now.
-sleep 60 &
+# A pid file of an earlier start, with the pid of a process that is not the runner now. Its command line has the words
+# that alive of the bin looks for, so only the remove of the pid files of start keeps it alive.
+bash -c 'while :; do sleep 0.1; done' cli.ts serve &
 other=$!
 echo "$other" >"$tmp/ws/.data/runner.pid"
 printf 'run\n' >"$tmp/supervise-codes"
-out=$(w start 2>&1); rc=$?
+out=$(tw start); rc=$?
 check "start installs the package of the contract of the api when no package is current" \
   '[ $rc -eq 0 ] && [ "$(cat "$tmp/home/current/CONTRACT")" = "$A" ]'
 check "start starts the runner and the supervisor" 'alive "$(pid_of runner)" && alive "$(pid_of supervisor)"'
@@ -207,11 +225,41 @@ check "start does not stop the process of a pid file of an earlier start" 'alive
 kill "$other"
 a3=$(current)
 dl=$(wc -l <"$tmp/downloads")
-out=$(w start 2>&1); rc=$?
+: >"$tmp/calls"
+out=$(tw start); rc=$?
 check "start installs nothing when the current package has the contract of the api" '[ $rc -eq 0 ] && [ "$(current)" = "$a3" ] && [ "$(wc -l <"$tmp/downloads")" -eq "$dl" ]'
+# The bin of the repo hands off to the bin of the package with the mark WATCHTOWER_BIN_PACKAGE. The runner and the
+# supervisor must not get the mark.
+check "start gives the mark of the hand-off to no runner and no supervisor" \
+  'until_ "[ \$(grep -c \"^tsx src/cli.ts \(serve\|supervise\) \" \"$tmp/calls\") -ge 2 ]" && ! grep -q " mark [^u]" "$tmp/calls"'
+# The supervisor runs watchtower runner with the bin of the feature, in its own env. That bin hands off to the bin of
+# the current package.
+loop=$(pid_of supervisor)
+tr '\0' '\n' <"/proc/$loop/environ" | grep -v '^WATCHTOWER_HOME=' >"$tmp/loop-env"
+mkdir -p "$tmp/marker"
+cp -R "$a3/." "$tmp/marker/"
+printf '#!/bin/sh\necho "bin of the marker: $*"\n' >"$tmp/marker/bin/watchtower"
+mkdir -p "$tmp/home2"
+ln -s "$tmp/marker" "$tmp/home2/current"
+mapfile -t loop_env <"$tmp/loop-env"
+out=$(env -i "${loop_env[@]}" WATCHTOWER_HOME="$tmp/home2" "$repo/packages/runner/bin/watchtower" runner 2>&1)
+check "the bin of the feature, in the env of the supervisor, hands off to the bin of the current package" \
+  '[ "$out" = "bin of the marker: runner" ]'
 rm -f "$tmp/api/contract"
-out=$(w start 2>&1); rc=$?
+out=$(tw start); rc=$?
 check "start keeps the package and starts the runner when the api does not answer" \
   '[ $rc -eq 0 ] && [[ $out == *"does not answer, so the package stays as it is"* ]] && [ "$(current)" = "$a3" ] && alive "$(pid_of runner)"'
+
+C=$(printf 'c%.0s' $(seq 64))
+echo "$C" >"$tmp/api/contract"
+out=$(tw start); rc=$?
+check "start keeps the package and starts the runner when the install fails" \
+  '[ $rc -eq 0 ] && [[ $out == *"the install failed, so the package stays as it is"* ]] && [ "$(current)" = "$a3" ] && alive "$(pid_of runner)"'
+
+kill -KILL "-$(pid_of runner)" "-$(pid_of supervisor)" 2>/dev/null
+rm -rf "$tmp/home" "$tmp/api/contract"
+out=$(tw start); rc=$?
+check "start with no package and no api fails, and says to run start when the api serves the package" \
+  '[ $rc -eq 1 ] && [[ $out == *"no package is installed in $tmp/home, so no runner starts. Run watchtower start when the api"* ]] && [[ $out != *"not found"* ]]'
 
 [ $fails -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

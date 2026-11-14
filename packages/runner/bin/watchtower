@@ -53,6 +53,10 @@ if [ "$cmd" != install ] && [ -z "${WATCHTOWER_BIN_PACKAGE:-}" ] && [ -x "$pkg_b
   [ "$(readlink -f "$pkg_bin")" != "$own" ]; then
   WATCHTOWER_BIN_PACKAGE=1 exec "$pkg_bin" "$cmd" "$@"
 fi
+# The mark stops only the hand-off of this bin. A child must not get it: the supervisor runs watchtower runner with the
+# bin of the feature, and that bin must hand off to the bin of the current package. The bin of the package does not
+# hand off again, because its own path is the path of the current bin.
+unset WATCHTOWER_BIN_PACKAGE
 
 # The api answers with the body of the path on stdout.
 api_get() {
@@ -89,8 +93,9 @@ install_package() {
   command -v pnpm >/dev/null || fail "install: pnpm is not on PATH."
   mkdir -p "$home/packages" || fail "install: cannot make $home/packages."
   dir=$(mktemp -d "$home/packages/$contract.XXXXXX") || fail "install: cannot make a directory in $home/packages."
-  # A failed step removes the new directory. The current link does not change.
-  trap 'rm -rf "$dir"' EXIT
+  # A failed step removes the new directory. The current link does not change. A signal after the rename of the link
+  # must not remove the directory that is current now.
+  trap 'rm -f "$current.new.$$"; [ "$(readlink "$current" 2>/dev/null)" = "$dir" ] || rm -rf "$dir"' EXIT
   trap 'exit 143' TERM INT
   echo "watchtower: install: the package of contract $contract from $api"
   api_get "/runner-package?contract=$contract" 300 >"$dir.tgz" ||
@@ -191,10 +196,15 @@ start() {
     # A subshell: a failed install ends only the subshell, and the old package stays current.
     (install_package "$contract") || echo "watchtower: start: the install failed, so the package stays as it is." >&2
   fi
+  [ -x "$current/bin/watchtower" ] ||
+    fail "start: no package is installed in $home, so no runner starts. Run watchtower start when the api at $api serves the package."
   # No process survives a restart of the container: a pid of the files is of an earlier start.
   rm -f "$runner_pid" "$supervisor_pid"
-  "$current/bin/watchtower" runner || exit 1
+  # The supervisor starts also when the runner does not: its ops action runner can start the runner again.
+  "$current/bin/watchtower" runner
+  rc=$?
   "$current/bin/watchtower" supervisor || exit 1
+  exit $rc
 }
 
 case "$cmd" in

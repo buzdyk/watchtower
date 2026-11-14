@@ -44,14 +44,16 @@ A project devcontainer reaches the api over the shared Docker network, at `http:
 ## The bin `watchtower`
 
 The feature `watchtower-runner` puts `packages/runner/bin/watchtower` at `/usr/local/bin/watchtower`. Each command but
-`install` runs the bin of the current package when there is one, so a new package also brings a new bin.
+`install` runs the bin of the current package when there is one, so a new package also brings a new bin. The hand-off
+sets `WATCHTOWER_BIN_PACKAGE` only for the bin of the package, which removes it from its env: the runner and the
+supervisor do not get it. So a `watchtower runner` of the supervisor also hands off to the bin of the current package.
 
 | Command | What it does |
 | -- | -- |
 | `watchtower install <contract>` | Gets the package of the contract from the api into a new directory of `$WATCHTOWER_HOME/packages`, checks its `CONTRACT`, and runs `pnpm install --frozen-lockfile --prod --filter "@watchtower/runner..."` there. Then a rename makes it the `current` link. It removes the packages that are not current and not the one before it. |
 | `watchtower runner` | Stops the runner of `.data/runner.pid` (SIGTERM to its process group, SIGKILL after `WATCHTOWER_STOP_WAIT` seconds, default 30). Starts `tsx src/cli.ts serve` of the current package in a session of its own, with no stdio of the caller: stdin is `/dev/null`, and stdout and stderr go to `.data/runner.log`. Writes `.data/runner.pid` and exits. With `WATCHTOWER_RUN`, it fails. |
 | `watchtower supervisor` | Starts `scripts/supervisor-loop` of the current package in a session of its own, when it does not run. Its pid goes to `.data/supervisor.pid`, its log to `.data/supervisor.log`. |
-| `watchtower start` | The `postStartCommand` of the feature. Waits up to `WATCHTOWER_API_WAIT` seconds (default 60) for `GET /health`. When the current package has another contract, it installs the package of the api. A failed install, or an api that does not answer, keeps the package as it is. Then it removes the pid files of the earlier start, and starts the runner and the supervisor. |
+| `watchtower start` | The `postStartCommand` of the feature. Waits up to `WATCHTOWER_API_WAIT` seconds (default 60) for `GET /health`. When the current package has another contract, it installs the package of the api. A failed install, or an api that does not answer, keeps the package as it is. When no package is installed then, it fails and starts nothing: run `watchtower start` again when the api serves the package. Else it removes the pid files of the earlier start, and starts the runner and the supervisor. The supervisor starts also when the runner does not, and `start` then exits with the code of the runner. |
 | `watchtower supervise` | The supervisor in the foreground. The loop runs it. |
 | `watchtower prune` | The docker prune of the package. |
 
@@ -60,10 +62,11 @@ the supervisor get `WATCHTOWER_WORKSPACE`, and use it as their checkout (`cliChe
 
 ### An install is atomic
 
-The new package goes to a new directory. The `current` link changes only after each step exits 0, with
-`mv -T` of a new link: a rename, which is atomic. A failed download, a package of another contract, a failed
-`pnpm install`, or an install that the supervisor kills after its 10 minutes, keeps the old package current and
-runnable. The next install removes the directory of a killed install.
+The new package goes to a new directory. The `current` link changes only after each step exits 0, with `mv -T` of a
+new link: a rename, which is atomic. A failed download, a package of another contract, a failed `pnpm install`, or an
+install that the supervisor kills after its 10 minutes, keeps the old package current and runnable. A signal after the
+rename does not remove the new directory, as it is current then. The next install removes the directory of a killed
+install.
 
 ### The restart of the supervisor
 
