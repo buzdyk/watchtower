@@ -43,7 +43,8 @@ Rejected:
   runs commands gives a chat that write.
 - A scoping run reads only the changes that a person or a merge made in the checkout, not the changes of a
   chat.
-- The web app shows Chats in its own section of the nav. The start button is next to it.
+- The web app shows Chats as its own item of the nav, after the stages. The start button is on the title line of
+  the Chats page.
 
 ## Related
 
