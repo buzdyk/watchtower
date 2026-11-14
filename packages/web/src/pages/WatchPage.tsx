@@ -1364,9 +1364,9 @@ function startKind(run: Run | undefined): StartKind | null {
   return kind.success ? kind.data : null;
 }
 
-// The latest run ended before its agent started, so no agent reads the message that waits. A new run of
-// the same kind, with the same prompt, reads it when its agent gets a session. The button is disabled while a write of the Full handoff box is in flight, so
-// a handoff run does not start before the flag that it reads is set.
+// The latest run ended before its agent started, so no agent reads the message that waits. A new run of the same kind,
+// with the same prompt, reads it when its agent gets a session. The button is disabled while a write of the Full
+// handoff box is in flight, so a handoff run does not start before the flag that it reads is set.
 function RunAgain({
   watch,
   kind,

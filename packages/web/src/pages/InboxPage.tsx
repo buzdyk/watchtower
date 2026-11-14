@@ -216,8 +216,8 @@ type WatchTeams = Map<string, string> | "failed";
 
 // The disk hold of each team that has an open question: an answer waits on the disks of the runner of the team of its
 // watch (ADR 0033). The key of a question gives its team. A question with no issue is of an ops or a check run, so the
-// page loads the watches for its team, only while such a question is open. The holds stay in one place, so the start or the end of the
-// watches load does not remove a line and show it again.
+// page loads the watches for its team, only while such a question is open. The holds stay in one place, so the start or
+// the end of the watches load does not remove a line and show it again.
 function QuestionHolds({ shown }: { shown: OpenQuestion[] }) {
   const [watchTeams, setWatchTeams] = useState<WatchTeams | null>(null);
   const noIssue = shown.some((q) => !q.question.issue);

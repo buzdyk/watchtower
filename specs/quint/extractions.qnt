@@ -9,12 +9,12 @@
 // message that resumes the latest run, and the agent marks the extraction fixed. The user sets a fixing extraction
 // back to unfiled. An unfiled extraction blocks Mark done, and the merge of the PR files the leftovers (ADR 0016).
 // The PR stage is segment 3, imported as S3: the extractions are on watch SOURCE.
-// Leaves out: the questions and the processes (segments 1 and 2): one runner, and a turn is a claim and an end.
-// The text, the team and the body of an extraction. Chats: a chat is no watch (ADR 0038). The handoff and merge runs, and main that moves. A run whose start fails before it gets its
-// worktree: the model gives a worktree, and an Agent SDK session, to each implementation, handoff or merge run
-// after its claim. The message that waits for a run with no session. The window in which a turn has the lock of a Fix here
-// wakeup and has no ack yet (withdrawFixMessage). The retry of a link or a fix with the same issue or sha, and a
-// second hint question.
+// Leaves out: the questions and the processes (segments 1 and 2): one runner, and a turn is a claim and an end. The
+// text, the team and the body of an extraction. Chats: a chat is no watch (ADR 0038). The handoff and merge runs, and
+// main that moves. A run whose start fails before it gets its worktree: the model gives a worktree, and an Agent SDK
+// session, to each implementation, handoff or merge run after its claim. The message that waits for a run with no
+// session. The window in which a turn has the lock of a Fix here wakeup and has no ack yet (withdrawFixMessage). The
+// retry of a link or a fix with the same issue or sha, and a second hint question.
 // Maps to the code (packages/api/src/routes/extractions.ts unless named):
 //   record          POST /extractions (record_extraction of the agent): unfiled, only on a watch that is not done.
 //   hint            createHints() in packages/runner/src/hints.ts, then POST /extractions/:id/hints: one hint for

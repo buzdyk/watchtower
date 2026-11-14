@@ -211,14 +211,14 @@ export async function answerWaits(store: Reader, watchId: string): Promise<boole
 }
 
 // The check of Mark done that keeps the watch open, with the text of its 409. Null when all the checks pass.
-// A queued run would start after the end, so it blocks the same as a running, waiting or interrupted run. An
-// open question blocks, because its answer resumes the run. An open question of a stopped run does not block: its
-// answer is stored, and it resumes no run. An open finding in a review of a run of the watch
-// blocks: a finding with no answer, or a finding with a disputed answer. An open finding of a review whose reviewer
-// run is stopped does not block: no verdict comes from that run. A message that waits for the agent
-// blocks, because it resumes the run. An answer that waits for its run blocks, because the resume of a done watch
-// fails. An extraction that the runner files is still unfiled. The unfiled check is last, and the merged-PR check of the runner matches its text with
-// isUnfiledBlock: when it is the block, the runner files the leftover extractions (ADR 0016).
+// A queued run would start after the end, so it blocks the same as a running, waiting or interrupted run. An open
+// question blocks, because its answer resumes the run. An open question of a stopped run does not block: its answer is
+// stored, and it resumes no run. An open finding in a review of a run of the watch blocks: a finding with no answer, or
+// a finding with a disputed answer. An open finding of a review whose reviewer run is stopped does not block: no
+// verdict comes from that run. A message that waits for the agent blocks, because it resumes the run. An answer that
+// waits for its run blocks, because the resume of a done watch fails. An extraction that the runner files is still
+// unfiled. The unfiled check is last, and the merged-PR check of the runner matches its text with isUnfiledBlock: when
+// it is the block, the runner files the leftover extractions (ADR 0016).
 // skip: a run that does not block.
 export async function doneBlocker(store: Store, watch: Watch, skip?: string): Promise<string | null> {
   const run = await first(
