@@ -72,8 +72,9 @@ supervisor do not get it. So a `watchtower runner` of the supervisor also hands 
 | `watchtower supervise` | The supervisor in the foreground. The loop runs it. |
 | `watchtower prune` | The docker prune of the package. |
 
-`.data/` and `watchtower.yaml` are in `WATCHTOWER_WORKSPACE` (default `/workspace`), not in the package. The runner and
-the supervisor get `WATCHTOWER_WORKSPACE`, and use it as their checkout (`cliCheckout`).
+`.data/` is in `WATCHTOWER_WORKSPACE` (default `/workspace`), not in the package. The runner and the supervisor get
+`WATCHTOWER_WORKSPACE`, and use it as their checkout (`cliCheckout`). The runner reads its settings from the api
+([ADR 0036](adrs/0036-the-store-holds-the-runner-settings-of-each-team.md)).
 
 ### An install is atomic
 
