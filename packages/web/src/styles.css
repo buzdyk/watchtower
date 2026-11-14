@@ -146,7 +146,7 @@ time,
 table,
 .count,
 .run-time,
-.needs-time {
+.dashboard-count {
   font-variant-numeric: tabular-nums;
 }
 
@@ -543,73 +543,16 @@ a {
 
 /* Pages */
 
-/* Needs you: the warnings, then one row for each item: its kind, its text and its time. */
-.needs-warnings {
-  display: grid;
-  gap: var(--space-2);
-  margin: 0 0 var(--space-4);
-  padding: 0;
-  list-style: none;
-}
-
-.needs-warnings > .checkout-state {
-  margin: 0;
-}
-
-.needs-warnings a {
-  color: inherit;
-}
-
-.needs-item {
+.dashboard li {
   display: flex;
   gap: var(--space-3);
   align-items: baseline;
 }
 
-/* The flex gap spaces the parts of the row, not the margins of .row. */
-.row.needs-item > :nth-child(n) {
-  margin-top: 0;
-}
-
-.needs-kind {
-  flex: none;
-  width: 6rem;
+.dashboard-count {
   color: var(--gray-11);
-  font-size: var(--text-xs);
-}
-
-.needs-body {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.needs-meta,
-.needs-time {
-  color: var(--gray-11);
-  font-size: var(--text-sm);
-}
-
-.needs-time {
-  flex: none;
+  /* The error text next to the count wraps, the count does not. */
   white-space: nowrap;
-}
-
-/* On a narrow screen the kind and the time go on one line above the text. */
-@media (max-width: 640px) {
-  .needs-item {
-    flex-wrap: wrap;
-    row-gap: var(--space-1);
-  }
-
-  .needs-kind {
-    width: auto;
-  }
-
-  .needs-body {
-    order: 1;
-    flex-basis: 100%;
-  }
 }
 
 .page h1 {
@@ -649,6 +592,12 @@ a {
 
 .page h1 + .runner-rows {
   margin: 0 0 var(--space-4);
+}
+
+/* The line after the list when the teams did not load. It has the space of the gap between two rows above it, and the
+   space under the list below it. */
+.runner-rows + .card-meta {
+  margin: var(--space-4) 0;
 }
 
 .runner-rows > li > .checkout-state,

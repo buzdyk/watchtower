@@ -103,6 +103,13 @@ describe("the disks of the runner on the Ops page", () => {
     expect(p).not.toHaveTextContent("GiB");
   });
 
+  it("shows the disks when the last report is 4 minutes and 59 seconds old", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-26T12:00:00.000Z"));
+    render(async () => ({ report: report({ reportedAt: "2026-10-26T11:55:01.000Z" }) }));
+    expect(await status()).toHaveTextContent(/^No disk is below the limit\.$/);
+  });
+
   it("does not blame the runner for an old report when the api fails", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let load: () => Promise<DiskState> = async () => ({ report: report() });
