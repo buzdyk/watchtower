@@ -59,7 +59,7 @@ SUPERVISOR_LOG := $(DATA)/supervisor.log
 SUPERVISOR_HANDOVER_PID := $(DATA)/supervisor-handover.pid
 WAIT_OPS_IDLE ?= env -C $(CURDIR)/packages/runner node_modules/.bin/tsx src/cli.ts wait-ops-idle
 # The drain before the stop of the runner (WT-818): make runner and make up run it when a runner of the checkout runs.
-# It waits until no non-ops run of the team is running, at most DRAIN_MS of the contract (10 min). DRAIN=0 skips it.
+# It waits until no non-ops run of the team is running, at most DRAIN_MS of the contract (20 min). DRAIN=0 skips it.
 # The make commands of the supervisor have DRAIN=0 (opsEnv of packages/runner/src/ops.ts). The test points
 # DRAIN_RUNNER at a stub.
 DRAIN_RUNNER ?= env -C $(CURDIR)/packages/runner node_modules/.bin/tsx src/cli.ts drain
@@ -67,8 +67,10 @@ DRAIN_RUNNER ?= env -C $(CURDIR)/packages/runner node_modules/.bin/tsx src/cli.t
 SUPERVISOR_LOOP_SCRIPT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))/scripts/supervisor-loop
 # The $$0 of the shell of the handover: supervisor_handover finds the handover by it in /proc/<pid>/cmdline.
 HANDOVER_MARK := watchtower-supervisor-handover
-# Seconds that make supervisor waits after SIGTERM, then SIGKILL. Longer than the longest ops command.
-SUPERVISOR_STOP_TIMEOUT ?= 600
+# Seconds that make supervisor waits after SIGTERM, then SIGKILL. The supervisor waits for its ops command, and
+# op_execute can drain before its restart step: DRAIN_MS of the contract (1200 s) plus 300 s for the restart step
+# is 1500 s. The test makefile-timeouts.test.ts of the runner package keeps this value above DRAIN_MS.
+SUPERVISOR_STOP_TIMEOUT ?= 1500
 # Seconds that the start of the supervisor waits for its pid file. The wait ends when the file is there.
 SUPERVISOR_START_TIMEOUT ?= 10
 # Seconds that the stop of the runner waits after SIGTERM, then SIGKILL.
