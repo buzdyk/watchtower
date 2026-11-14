@@ -196,13 +196,25 @@ describe("POST /runs/:id/usage", () => {
 });
 
 describe("the totals of the reads", () => {
-  it("gives usage null on a run with no row, in each read of the run", async () => {
+  it("gives usage null on a run with no row, and its totals after a row, in each read of a run", async () => {
     const { client } = await setup();
     const run = await agentRun(client);
-    expect(run.usage).toBeNull();
-    expect((await client.runs.get(run.id)).usage).toBeNull();
-    expect((await client.runs.list()).map((r) => r.usage)).toEqual([null]);
-    expect((await client.watches.get(run.watchId!)).runs.map((r) => r.usage)).toEqual([null]);
+    const chat = await agentRun(client, null);
+    const { run: ops } = await client.ops.start({ action: "runner", team: "WT" });
+    // Each read of the api that gives a Run, for the run, the chat run and the ops run.
+    const reads = async () => ({
+      get: (await client.runs.get(run.id)).usage,
+      list: new Map((await client.runs.list()).map((r) => [r.id, r.usage])).get(run.id),
+      watch: (await client.watches.get(run.watchId!)).runs.map((r) => r.usage),
+      inProgress: (await client.inProgress.list()).find((w) => w.id === run.watchId)?.latestRun?.usage,
+      chat: (await client.chats.get(chat.chatId!)).runs.map((r) => r.usage),
+      ops: (await client.ops.get({ team: "WT" })).last.runner?.usage,
+    });
+    expect([run.usage, chat.usage, ops.usage]).toEqual([null, null, null]);
+    expect(await reads()).toEqual({ get: null, list: null, watch: [null], inProgress: null, chat: [null], ops: null });
+    for (const id of [run.id, chat.id, ops.id]) await client.runs.addUsage(id, usage());
+    const one = totals(1);
+    expect(await reads()).toEqual({ get: one, list: one, watch: [one], inProgress: one, chat: [one], ops: one });
   });
 
   it("gives usage null on a watch whose runs have no row", async () => {
