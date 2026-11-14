@@ -453,14 +453,12 @@ a {
   margin: 0;
 }
 
-/* A target of 2rem (32px), more than the 24px minimum of WCAG 2.5.8. */
+/* A target of 2rem (32px) high, more than the 24px minimum of WCAG 2.5.8. */
 .start-add {
   flex: none;
-  width: 2rem;
-  height: 2rem;
-  padding: 0;
+  min-height: 2rem;
+  padding: 0 var(--space-3);
   font: inherit;
-  font-size: var(--text-lg);
   line-height: 1;
   color: var(--gray-11);
   cursor: pointer;
@@ -738,6 +736,13 @@ a {
   font-weight: 600;
 }
 
+/* The state of a running release: a line of the row, not the box of an empty state. */
+.release-state {
+  margin: var(--space-2) 0 0;
+  color: var(--gray-11);
+  font-size: var(--text-sm);
+}
+
 .release-list-label + .release-prs {
   margin-top: var(--space-1);
 }
@@ -943,7 +948,48 @@ li:focus-visible > .row {
   line-height: var(--leading-row);
 }
 
-/* The title of a watch row, on its header line after the issue key. A long title wraps on a narrow screen. */
+/* The head line of a row: the title, and an icon button at the right. An error of the button takes a line of its own. */
+.row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.row-head .row-title {
+  flex: 1;
+}
+
+.row-head .row-error {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+/* A target of 24px, the minimum of WCAG 2.5.8. */
+button.icon-button {
+  flex: none;
+  min-width: 24px;
+  min-height: 24px;
+  padding: var(--space-1);
+  color: var(--gray-11);
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+}
+
+button.icon-button:hover:not(:disabled),
+button.icon-button:focus-visible {
+  color: var(--gray-12);
+  background: var(--gray-5);
+}
+
+button.icon-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+/* The title of a watch row or a chat row, on its header line. A long title wraps on a narrow screen. */
 .row-title {
   min-width: 0;
   margin: 0;
@@ -1272,6 +1318,11 @@ li:focus-visible > .row {
   gap: var(--space-2);
   justify-content: flex-start;
   margin-top: var(--space-4);
+}
+
+/* The Close or Open button of a chat page keeps its height when the error line beside it wraps on a narrow screen. */
+.chat-actions {
+  align-items: flex-start;
 }
 
 button.primary {
@@ -2412,6 +2463,162 @@ button.link-button.mono {
   font-size: var(--text-sm);
 }
 
+/* The live work at the top of the Process tab: one compact row for each watch that is not done. A narrow screen
+   shows each row as a card, and each cell names its column. */
+.live-work {
+  margin-bottom: var(--space-5);
+}
+
+.live-work h2 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-lg);
+}
+
+.live-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  align-items: center;
+  margin-bottom: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.live-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.live-table caption {
+  margin-bottom: var(--space-1);
+  color: var(--gray-11);
+  text-align: left;
+}
+
+.live-table :is(th, td) {
+  padding: var(--space-1) var(--space-2);
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--gray-6);
+}
+
+.live-table th {
+  color: var(--gray-11);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* The key and the title of the watch stay on one line: a long title ends in an ellipsis. The cell takes a part of the
+   width and gives no minimum width to the table (max-width: 0), so the title gets the space that the other cells
+   leave and the table does not go past the width of the page. */
+.live-watch {
+  width: 20%;
+  max-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.live-title {
+  color: var(--gray-11);
+}
+
+.live-run,
+.live-pr,
+.live-table time {
+  white-space: nowrap;
+}
+
+/* Below 1200 px, a run or a PR wraps between its parts, so the key and the title keep some space. A time stays on one
+   line. */
+@media (max-width: 1199px) {
+  .live-run,
+  .live-pr {
+    white-space: normal;
+  }
+}
+
+.live-run .heartbeat {
+  vertical-align: middle;
+}
+
+.live-none {
+  color: var(--gray-11);
+}
+
+.live-marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.live-mark {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+  color: var(--severe-fg);
+}
+
+.live-mark-failed,
+.live-mark-not-in-spec {
+  color: var(--danger-fg);
+}
+
+@media (max-width: 767px) {
+  .live-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .live-table,
+  .live-table caption,
+  .live-table tbody,
+  .live-table tr,
+  .live-table td {
+    display: block;
+  }
+
+  .live-table tr {
+    padding: var(--space-2) 0;
+    border-bottom: 1px solid var(--gray-6);
+  }
+
+  /* The name of the column goes in the left padding of the cell, so the text and the icons of the cell keep their
+     normal spaces. A flex cell puts a gap between each part. */
+  .live-table td {
+    position: relative;
+    padding: 0 0 0 calc(6rem + var(--space-2));
+    border-bottom: 0;
+  }
+
+  .live-table td::before {
+    content: attr(data-label);
+    position: absolute;
+    left: 0;
+    width: 6rem;
+    color: var(--gray-11);
+  }
+
+  .live-table td.live-watch {
+    display: block;
+    width: auto;
+    padding-left: 0;
+    max-width: none;
+    font-weight: 600;
+  }
+
+  .live-table td.live-watch::before {
+    content: none;
+  }
+}
+
 /* The Process tab: a diagram of each status machine of the specs on a wide screen, a list by state on a phone. */
 .process-intro {
   margin: 0 0 var(--space-4);
@@ -2751,16 +2958,15 @@ button.link-button.mono {
   margin: calc(-1 * var(--space-1)) 0;
 }
 
-/* The title of a release row: the items of its line, with the copy button after them. */
-.release-title {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: inherit;
-  align-items: center;
+/* The toggle of the summary of a release, closed at first. */
+.release-summary {
+  margin-top: var(--space-2);
 }
 
-.release-title + .copy-wrap {
-  margin: calc(-1 * var(--space-1)) 0;
+.release-summary > summary {
+  font-size: var(--text-sm);
+  color: var(--gray-11);
+  cursor: pointer;
 }
 
 .badge-draft {

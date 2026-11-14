@@ -59,7 +59,7 @@ import type {
   WatchWithRuns,
   ChatWithRuns,
 } from "@watchtower/contract";
-import { ApiRequestError, DRAIN_MS, CreateActivity, CreateUsage, type UsageTotals, DEFAULT_TEAM_SETTINGS, type SettingsVersion, type TeamSettings, CreateReplyRound, FinishReplyRound, PostedReply, PutPublish, PutRelease, PutRunDocument as PutRunDocumentBody, type Release, SetWatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
+import { ApiRequestError, DRAIN_MS, CreateActivity, CreateUsage, type UsageTotals, DEFAULT_TEAM_SETTINGS, type SettingsVersion, type TeamSettings, CreateReplyRound, FinishReplyRound, PostedReply, PutPublish, PutRelease, PutRunDocument as PutRunDocumentBody, type Release, type ReleaseListItem, SetWatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
 import { expect, vi } from "vitest";
 import { createTeamSettings } from "../src/config.ts";
 import type {
@@ -588,6 +588,11 @@ export function release(over: Partial<Release> = {}): Release {
   };
 }
 
+// An item of GET /releases: the release with the summary of its run, null by default.
+export function releaseItem(over: Partial<ReleaseListItem> = {}): ReleaseListItem {
+  return { ...release(over), summary: null, ...over };
+}
+
 export function fakeClient() {
   // The runner lease, as the API keeps it, on the clock of the test process. Two runners on one fake share it.
   const lease = { holder: null as RunnerLease | null };
@@ -909,7 +914,7 @@ export function fakeClient() {
     // list and finish: the release of the ops run ops1, running, the first release by default. get: a done release
     // at MAIN_SHA, for the release checks.
     releases: {
-      list: vi.fn(async (): Promise<Release[]> => [release()]),
+      list: vi.fn(async (): Promise<ReleaseListItem[]> => [releaseItem()]),
       // The rule of the API: the input parses, the issue of each PR is null, and a done release gets the highest
       // number + 1. A failed release has no number.
       finish: vi.fn(async (runId: string, input: PutRelease): Promise<Release> => {

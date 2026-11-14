@@ -14,15 +14,16 @@ import {
   type ProcessItem,
 } from "../processMap.ts";
 import { topicsOf } from "../topics.ts";
+import { LiveWork } from "./LiveWork.tsx";
 import { useLive } from "../useLive.ts";
 
 // The specs on GitHub: the intro of the Model section links to them.
 const SPECS_URL = "https://github.com/buzdyk/watchtower/tree/main/specs/quint";
 
-// The status machines of the Quint specs, with the live runs, issues, sightings and PRs in their states (WT-43). The
-// Model section shows a compact diagram of each machine on the desktop, with the count of the live entities in each
-// state. A click on a state opens its panel: its entities, the moves from it and the steps that keep it.
-// The phone shows a list of each machine, by state.
+// The live work, the stuck watches first. Then the status machines of the Quint specs, with the live runs, issues,
+// sightings and PRs in their states (WT-43). The Model section shows a compact diagram of each machine on the desktop,
+// with the count of the live entities in each state. A click on a state opens its panel: its entities, the moves from
+// it and the steps that keep it. The phone shows a list of each machine, by state.
 export function ProcessPage() {
   const client = useClient();
   const state = useLive(
@@ -50,6 +51,7 @@ export function ProcessPage() {
           {state.data ? "Could not refresh. Showing the last data." : `Could not load: ${state.error.message}`}
         </p>
       )}
+      {state.data && <LiveWork watches={state.data.watches} sightings={state.data.sightings} stale={state.error !== undefined} />}
       {items && (
         <section className="process-model" aria-labelledby="process-model">
           <h2 id="process-model">Model</h2>

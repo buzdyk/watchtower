@@ -5,8 +5,8 @@ import { useStartDraft } from "../startDraft.tsx";
 
 const FOCUSABLE = "a[href], button:not(:disabled), textarea:not(:disabled), input:not(:disabled)";
 
-// A + that opens a popup with the start form. A started chat or watch opens its page. A typed prompt stays after the
-// popup closes, and after the user goes to another page.
+// A New chat button that opens a popup with the start form. A started chat or watch opens its page. A typed prompt
+// stays after the popup closes, and after the user goes to another page.
 export function StartWatchDialog() {
   const id = useId();
   const navigate = useNavigate();
@@ -65,12 +65,11 @@ export function StartWatchDialog() {
         ref={buttonRef}
         type="button"
         className="start-add"
-        aria-label="Start a watch"
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen(true)}
       >
-        +
+        New chat
       </button>
       {open && (
         <div className="modal-backdrop" onClick={(e) => e.target === e.currentTarget && close()}>
@@ -84,7 +83,7 @@ export function StartWatchDialog() {
             onKeyDown={onKeyDown}
           >
             <div className="modal-header">
-              <h2 id={`${id}-title`}>Start a watch</h2>
+              <h2 id={`${id}-title`}>New chat</h2>
               <button ref={closeRef} type="button" className="link-button" onClick={close}>
                 Close
               </button>

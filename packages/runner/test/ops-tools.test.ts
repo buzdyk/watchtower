@@ -11,7 +11,7 @@ import { DRAIN, drainEndLine, executeNote, GO_ON, NOT_IN_LOOP, NOT_INSTALLED, OP
 import { changesSupervisor, commandEnv, composeJson, createOps, type Exec, FETCH_TIMEOUT_MS, githubRepo, INSTALL_TIMEOUT_MS, EXEC_OUTPUT_MAX, KILL_GRACE_MS, MERGE_TIMEOUT_MS, OPS_COMMANDS, MAIN_LINE_FORMAT, OUTPUT_TAIL, parseComposePs, parseMainLine, parseStatus, pullFollowUp, spawnExec, spawnStreams, STEP_TIMEOUTS } from "../src/ops.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
 import { drainRunner } from "../src/drain.ts";
-import { deferred, message, question, release, run, serveRuns, settled } from "./fakes.ts";
+import { deferred, message, question, releaseItem, run, serveRuns, settled } from "./fakes.ts";
 import { ADDED, callTool, CHANGED, DIFF, type ExecState, fakeExec, HEALTHY, isRead, MERGE_BASE, opsSetup, stubDocker } from "./ops-fakes.ts";
 
 // drainRunner is the real function, unless a test makes it throw: so a test pins the catch of op_execute alone.
@@ -273,7 +273,7 @@ describe("the drain of op_execute", () => {
   it("release with no follow-up: on drain, no drain, and the summary says so", async () => {
     const PREV = "c".repeat(40);
     const { call, fake, log, tools } = await drainSetup("release", DRAIN, { over: { files: ["docs/x.md"], diffs: { [`${PREV}..${"b".repeat(40)}`]: ["packages/api/src/app.ts"] } } });
-    fake.releases.list.mockResolvedValue([release({ id: "rel0", runId: "old", status: "done", sha: PREV }), release({ prevSha: PREV })]);
+    fake.releases.list.mockResolvedValue([releaseItem({ id: "rel0", runId: "old", status: "done", sha: PREV }), releaseItem({ prevSha: PREV })]);
     expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, followUp: null, drain: null });
     expect(log).toEqual(["git merge --ff-only origin/main", "make install"]);
     expect(fake.runner.drain).not.toHaveBeenCalled();
@@ -446,7 +446,7 @@ describe("the drain of op_execute", () => {
   it("release with the follow-up make runner: on drain, the timeline and the summary name no run of another team", async () => {
     const PREV = "c".repeat(40);
     const { call, fake, log, tools } = await drainSetup("release", DRAIN, { over: { diffs: { [`${PREV}..${"b".repeat(40)}`]: ["packages/runner/src/ops.ts"] } } });
-    fake.releases.list.mockResolvedValue([release({ id: "rel0", runId: "old", status: "done", sha: PREV }), release({ prevSha: PREV })]);
+    fake.releases.list.mockResolvedValue([releaseItem({ id: "rel0", runId: "old", status: "done", sha: PREV }), releaseItem({ prevSha: PREV })]);
     const ns1 = run({ id: "ns1", kind: "dev", issue: "NS-3", status: "running" });
     fake.runs.list.mockImplementation(async (params) => (params?.team === "WT" ? [] : [ns1]));
     expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, followUp: "runner", drain: { end: "skipped" } });
@@ -920,7 +920,7 @@ describe("the timeouts of the pull steps", () => {
   it("release: a merge that moved HEAD and timed out gives the fast-forward, and no files", async () => {
     const prev = "c".repeat(40);
     const { call, exec, fake, tools } = await opsSetup("release", { files: ["docs/x.md"] });
-    fake.releases.list.mockResolvedValue([release({ id: "rel0", runId: "old", status: "done", sha: prev }), release({ prevSha: prev })]);
+    fake.releases.list.mockResolvedValue([releaseItem({ id: "rel0", runId: "old", status: "done", sha: prev }), releaseItem({ prevSha: prev })]);
     movesAndTimesOut(exec.exec);
     const res = await call(OP_EXECUTE);
     expect(res.json).toMatchObject({ exitCode: 124, failedStep: MERGE, headMoved: true, prevSha: prev });
@@ -943,7 +943,7 @@ describe("the timeouts of the pull steps", () => {
   it("release: a merge that timed out, when git cannot read HEAD after it, says that the fast-forward can have happened", async () => {
     const prev = "c".repeat(40);
     const { call, exec, fake, tools } = await opsSetup("release", { files: ["docs/x.md"] });
-    fake.releases.list.mockResolvedValue([release({ id: "rel0", runId: "old", status: "done", sha: prev }), release({ prevSha: prev })]);
+    fake.releases.list.mockResolvedValue([releaseItem({ id: "rel0", runId: "old", status: "done", sha: prev }), releaseItem({ prevSha: prev })]);
     movesAndTimesOut(exec.exec, "rev-parse");
     const res = await call(OP_EXECUTE);
     expect(res.error).toBe(false);
@@ -1016,7 +1016,7 @@ describe("the timeouts of the pull steps", () => {
   it("release: a merge that exited 0 keeps exit 0 when git cannot read HEAD after it, and a failed install names the merge", async () => {
     const prev = "c".repeat(40);
     const { call, exec, fake, tools } = await opsSetup("release", { files: ["docs/x.md"], fail: { "make install": { exitCode: 1, output: "ERR\n" } } });
-    fake.releases.list.mockResolvedValue([release({ id: "rel0", runId: "old", status: "done", sha: prev }), release({ prevSha: prev })]);
+    fake.releases.list.mockResolvedValue([releaseItem({ id: "rel0", runId: "old", status: "done", sha: prev }), releaseItem({ prevSha: prev })]);
     movesAndExits(exec.exec, 0, "rev-parse");
     const res = await call(OP_EXECUTE);
     expect(res.error).toBe(false);
@@ -1379,7 +1379,7 @@ describe("a pull that changes the supervisor", () => {
   it("refuses op_execute that starts with op_finish of a release, and runs no step", async () => {
     const PREV = "c".repeat(40);
     const { call, tools, exec, fake } = await opsSetup("release", { diffs: { [`${PREV}..${"b".repeat(40)}`]: ["packages/runner/src/ops.ts"] } });
-    fake.releases.list.mockResolvedValue([release({ prevSha: PREV })]);
+    fake.releases.list.mockResolvedValue([releaseItem({ prevSha: PREV })]);
     const [finish, execute] = await Promise.all([call(OP_FINISH, { status: "failed", summary: "Stopped by the user." }), call(OP_EXECUTE)]);
     expect(finish.error).toBe(false);
     expect(execute).toMatchObject({ error: true, text: "op_finish already ran in this run, so op_execute does not run. Nothing ran." });
@@ -1429,7 +1429,7 @@ describe("a release", () => {
   async function since(files: string[], over: Partial<ExecState> = {}) {
     const head = over.behind === 0 ? "a".repeat(40) : HEAD;
     const s = await opsSetup("release", { files: ["docs/x.md"], diffs: { [`${PREV}..${head}`]: files }, ...over });
-    s.fake.releases.list.mockResolvedValue([release({ id: "rel0", runId: "old", status: "done", sha: PREV }), release({ prevSha: PREV })]);
+    s.fake.releases.list.mockResolvedValue([releaseItem({ id: "rel0", runId: "old", status: "done", sha: PREV }), releaseItem({ prevSha: PREV })]);
     return s;
   }
 
@@ -1485,7 +1485,7 @@ describe("a release", () => {
 
   it("runs make up, and says that the supervisor starts again, when git cannot read the files since the previous release", async () => {
     const { call, exec, fake, tools } = await opsSetup("release");
-    fake.releases.list.mockResolvedValue([release({ prevSha: PREV })]);
+    fake.releases.list.mockResolvedValue([releaseItem({ prevSha: PREV })]);
     const res = await call(OP_EXECUTE);
     expect(res.json).toMatchObject({ exitCode: 0, followUp: "up" });
     expect(res.json.changedFiles).toBeUndefined();
@@ -1499,7 +1499,7 @@ describe("a release", () => {
 
   it("refuses when the api has no release of the run or cannot give it, and runs nothing", async () => {
     for (const [answer, reason] of [
-      [async () => [release({ runId: "other" })], "The api has no release of this run."],
+      [async () => [releaseItem({ runId: "other" })], "The api has no release of this run."],
       [async () => Promise.reject(new Error("400 bad")), "The supervisor cannot read the release of the run: 400 bad."],
     ] as const) {
       const { call, fake, exec, tools } = await opsSetup("release");
@@ -1671,7 +1671,7 @@ describe("a release", () => {
 
   it("lists the PRs of a failed release too, and gives an empty list with the reason when git cannot read them", async () => {
     const { call, fake, tools } = await opsSetup("release", { log: LOG, fail: { [LOG_LINE]: { exitCode: 128, output: "fatal: bad revision\n" } } });
-    fake.releases.list.mockResolvedValue([release({ prevSha: PREV })]);
+    fake.releases.list.mockResolvedValue([releaseItem({ prevSha: PREV })]);
     await call(OP_EXECUTE);
     await call(OP_HEALTH);
     await call(OP_FINISH, { status: "done", summary: "Released." });
