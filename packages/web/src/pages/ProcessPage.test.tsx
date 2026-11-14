@@ -85,15 +85,16 @@ describe("process page", () => {
     expect(within(diagram(v, "Run")).getByText("claim")).toBeInTheDocument();
     expect(within(diagram(v, "Run")).getByText("createRun")).toBeInTheDocument();
     expect(within(diagram(v, "Issue")).getAllByText("createIssue")).toHaveLength(3);
-    // The label of an arrow sits at its middle, clear of the nodes. A label longer than its arrow sits at a third of
-    // it, so it does not hide the arrowhead.
-    const labelAt = (name: string, label: string) => {
-      const edge = within(diagram(v, name)).getAllByText(label)[0]!.closest("g")!;
+    // The label of an arrow sits at its middle. A label longer than its arrow sits at a third of it, so it does not
+    // hide the arrowhead.
+    const labelAt = (name: string, label: string, index = 0) => {
+      const edge = within(diagram(v, name)).getAllByText(label)[index]!.closest("g")!;
       const [x0 = 0, , , , x2 = 0] = edge.querySelector("path")!.getAttribute("d")!.match(/-?[\d.]+/g)!.map(Number);
       return (Number(edge.querySelector("text")!.getAttribute("x")) - x0) / (x2 - x0);
     };
     expect(labelAt("Sighting", "decide, createWatch")).toBeLessThan(0.4);
-    expect(labelAt("Issue", "moveIssue")).toBeGreaterThan(0.4);
+    // At a third, the label of InReview to IssueDone is on the InReview node.
+    expect(labelAt("Issue", "moveIssue", 1)).toBeGreaterThan(0.4);
     // The move back to the initial state is a stub too.
     expect(within(diagram(v, "Sighting")).getAllByText("sync")).toHaveLength(2);
     // The long texts are not in the Model section: the panels have them.
