@@ -131,7 +131,7 @@ describe("the Needs you page", () => {
 });
 
 describe("the items of Needs you", () => {
-  it("shows an open question with its issue key and the question, with a link to its run, which opens the watch chat", async () => {
+  it("shows an open question with its issue key and the question, with a link to its run", async () => {
     renderApp(fakeClient(quiet({ open: async () => [question()] })));
     const [row] = await itemRows();
     expect(row).toHaveTextContent(/^QuestionWT-12: Which store holds agent messages\?/);
@@ -139,10 +139,10 @@ describe("the items of Needs you", () => {
   });
 
   it("names a question with no issue by the title of its watch", async () => {
-    const chat = inProgressWatch({ id: "w2", issue: null, issueTitle: null, prompt: "Look at the logs\nand more", latestRun: run({ id: "r2", watchId: "w2", issue: null, kind: "chat", status: "waiting" }) });
-    renderApp(fakeClient(quiet({ open: async () => [question({ issue: null, runId: "r2", watchId: "w2" })], inProgress: async () => [chat] })));
+    const op = inProgressWatch({ id: "w2", issue: null, issueTitle: null, latestRun: run({ id: "r2", watchId: "w2", issue: null, kind: "ops", opsAction: "up", status: "waiting" }) });
+    renderApp(fakeClient(quiet({ open: async () => [question({ issue: null, runId: "r2", watchId: "w2" })], inProgress: async () => [op] })));
     await waitFor(async () =>
-      expect(within((await itemRows())[0]!).getByRole("link")).toHaveTextContent("Look at the logs: Which store holds agent messages?"),
+      expect(within((await itemRows())[0]!).getByRole("link")).toHaveTextContent("Docker up: Which store holds agent messages?"),
     );
   });
 
