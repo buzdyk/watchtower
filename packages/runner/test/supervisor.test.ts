@@ -1,6 +1,8 @@
 import { EventEmitter } from "node:events";
+import { existsSync, readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { HookCallback, Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import {
   ApiRequestError,
@@ -29,6 +31,7 @@ import {
   NO_FINISH,
   NOT_WT_ACTION,
   OPS_TOOL_NAMES,
+  PACKAGE_DIGEST_FILE,
   patientClient,
   PACKAGE_RETRY_MS,
   packageInstalls,
@@ -37,6 +40,11 @@ import {
   PROJECT_SUPERVISOR_CONTRACT_BY_HAND,
   readPackageDigest,
   runnerNotStarted,
+  RUNNER_NOT_RESTARTED,
+  runnerRestarts,
+  runnerRestartWaits,
+  runnerWaits,
+  runsNotRead,
   SUPERVISOR_CONTRACT,
   SUPERVISOR_UPDATED,
   SUPERVISOR_RESTART_EXIT,
@@ -94,6 +102,9 @@ async function setup(
     team?: string;
     inLoop?: boolean;
     packageDigest?: string | null;
+    pollMs?: number;
+    // The DIGEST of the package of the runner that runs, as ops.runnerPackageDigest gives it.
+    runnerDigest?: string | null;
   } = {},
 ) {
   const { fake, client, lease } = fakeClient();
@@ -104,7 +115,10 @@ async function setup(
   const supervisor = createSupervisor({
     client: over.wrap ? over.wrap(client) : client,
     query: q.query,
-    ops: createOps({ exec: exec.exec, cwd, env: { PATH: "/usr/bin" } }),
+    ops: {
+      ...createOps({ exec: exec.exec, cwd, env: { PATH: "/usr/bin" } }),
+      ...(over.runnerDigest !== undefined ? { runnerPackageDigest: async () => over.runnerDigest ?? null } : {}),
+    },
     cwd,
     team: over.team ?? "WT",
     env: { PATH: "/usr/bin", WATCHTOWER_TOKEN: "s3cret" },
@@ -117,6 +131,7 @@ async function setup(
     ...(over.now ? { now: over.now } : {}),
     ...(over.probe ? { probe: over.probe } : {}),
     ...(over.heartbeatMs ? { heartbeatMs: over.heartbeatMs } : {}),
+    ...(over.pollMs ? { pollMs: over.pollMs } : {}),
     ...(over.packageDigest !== undefined ? { packageDigest: over.packageDigest } : {}),
   });
   return { fake, client, lease, exec, cwd, supervisor, calls: q.calls, log };
@@ -2923,7 +2938,7 @@ describe("the install of the package of the api in a project", () => {
     const s = await project({ exec: { fail: { "watchtower runner": { exitCode: 1, output: "runner: no pid\n" } } } });
     expect(await s.supervisor.serve(new AbortController().signal)).toBe("restart");
     expect(binLines(s)).toEqual(steps(CONTRACT_VERSION));
-    expect(s.log).toHaveBeenCalledWith(runnerNotStarted(`$ watchtower install ${CONTRACT_VERSION}\nwatchtower install ${CONTRACT_VERSION}: ok\n$ watchtower runner\nrunner: no pid`));
+    expect(s.log).toHaveBeenCalledWith(runnerNotStarted("$ watchtower runner\nrunner: no pid"));
   });
 
   it("waits while a run of the team is running, logs the wait once, and claims; it installs after the run ends", async () => {
@@ -2970,6 +2985,99 @@ describe("the install of the package of the api in a project", () => {
     expect(s.log).not.toHaveBeenCalledWith(SUPERVISOR_UPDATED);
   });
 
+  it("runs watchtower runner only after a run that starts during the install ends", async () => {
+    const s = await project({ pollMs: 1 });
+    let active = false;
+    s.fake.runs.list.mockImplementation(async () => (active ? [opsRun({ id: "ops7", opsAction: "up", lastHeartbeatAt: new Date().toISOString() })] : []));
+    const real = s.exec.exec.getMockImplementation()!;
+    s.exec.exec.mockImplementationOnce(async (file, args, options) => {
+      // The runner claims a run during the install.
+      active = true;
+      return real(file, args, options);
+    });
+    const serving = s.supervisor.serve(new AbortController().signal);
+    await vi.waitFor(() => expect(s.log).toHaveBeenCalledWith(runnerWaits(["ops7"])));
+    // More reads of the running runs, and still no watchtower runner.
+    const reads = s.fake.runs.list.mock.calls.length;
+    await vi.waitFor(() => expect(s.fake.runs.list.mock.calls.length).toBeGreaterThan(reads + 2));
+    expect(binLines(s)).toEqual([`watchtower install ${CONTRACT_VERSION}`]);
+    active = false;
+    expect(await serving).toBe("restart");
+    expect(binLines(s)).toEqual(steps(CONTRACT_VERSION));
+    expect(s.log.mock.calls.filter(([l]) => l === runnerWaits(["ops7"]))).toHaveLength(1);
+  });
+
+  it("exits with 0 and runs no watchtower runner when the user stops the supervisor while watchtower runner waits", async () => {
+    const s = await project({ pollMs: 1 });
+    const real = s.exec.exec.getMockImplementation()!;
+    s.exec.exec.mockImplementationOnce(async (file, args, options) => {
+      s.fake.runs.list.mockResolvedValue([opsRun({ id: "ops7", opsAction: "up", lastHeartbeatAt: new Date().toISOString() })]);
+      return real(file, args, options);
+    });
+    const ctl = new AbortController();
+    const exit = vi.fn();
+    const serving = superviseThenExit(s.supervisor, ctl.signal, exit);
+    await vi.waitFor(() => expect(s.log).toHaveBeenCalledWith(runnerWaits(["ops7"])));
+    await s.supervisor.stop();
+    ctl.abort();
+    await serving;
+    expect(exit.mock.calls).toEqual([[0]]);
+    expect(binLines(s)).toEqual([`watchtower install ${CONTRACT_VERSION}`]);
+    expect(s.log).toHaveBeenCalledWith(RUNNER_NOT_RESTARTED);
+    expect(s.log).not.toHaveBeenCalledWith(SUPERVISOR_UPDATED);
+  });
+
+  // The supervisor after that stop runs on the new package, and the runner runs the old one.
+  it("runs watchtower runner once, with no exit, when the runner runs another package and no run of the team runs", async () => {
+    const s = await project({ packageDigest: NEW, runnerDigest: OWN });
+    s.fake.runs.list.mockResolvedValue([opsRun({ id: "ops7", opsAction: "up", lastHeartbeatAt: new Date().toISOString() })]);
+    await tickAndWait(s.supervisor);
+    expect(binLines(s)).toEqual([]);
+    expect(s.log).toHaveBeenCalledWith(runnerRestartWaits(OWN, ["ops7"]));
+    s.fake.runs.list.mockResolvedValue([]);
+    await tickAndWait(s.supervisor);
+    expect(binLines(s)).toEqual(["watchtower runner"]);
+    expect(s.log).toHaveBeenCalledWith(runnerRestarts(OWN));
+    expect(s.supervisor.restarting()).toBe(false);
+    // One try for each package of the runner.
+    await tickAndWait(s.supervisor);
+    expect(binLines(s)).toEqual(["watchtower runner"]);
+    expect(s.fake.runs.claim).toHaveBeenCalledTimes(2);
+  });
+
+  it("runs no watchtower runner when the runner runs the package of the supervisor, or no package with a digest", async () => {
+    for (const runnerDigest of [NEW, null]) {
+      const s = await project({ packageDigest: NEW, runnerDigest });
+      await tickAndWait(s.supervisor);
+      expect(binLines(s)).toEqual([]);
+      expect(s.fake.runs.claim).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("logs once and claims when it cannot read the running runs, and installs nothing", async () => {
+    const s = await project();
+    s.fake.runs.listReadable.mockRejectedValue(new ApiRequestError(400, { error: "bad query" }));
+    await tickAndWait(s.supervisor);
+    await tickAndWait(s.supervisor);
+    expect(binLines(s)).toEqual([]);
+    expect(s.fake.runs.claim).toHaveBeenCalledTimes(2);
+    expect(s.log.mock.calls.filter(([l]) => (l as string).startsWith(runsNotRead("").trimEnd()))).toHaveLength(1);
+  });
+
+  // CONTRACT_VERSION is of the code that runs. A package with the digest of this package is this package: an install
+  // and a restart would give the same supervisor, again and again.
+  it("installs nothing when the api gives the digest of its own package with another contract, and logs the line by hand once", async () => {
+    const s = await project();
+    s.fake.health.mockResolvedValue({ ok: true, contract: OTHER_CONTRACT, digest: OWN });
+    await tickAndWait(s.supervisor);
+    await tickAndWait(s.supervisor);
+    expect(binLines(s)).toEqual([]);
+    expect(s.fake.runs.claim).toHaveBeenCalledTimes(2);
+    expect(s.supervisor.restarting()).toBe(false);
+    expect(s.log.mock.calls.filter(([l]) => l === PROJECT_SUPERVISOR_CONTRACT_BY_HAND)).toHaveLength(1);
+    expect(s.log).not.toHaveBeenCalledWith(PROJECT_SUPERVISOR_CONTRACT);
+  });
+
   it("installs nothing in WT, out of the loop, or out of a package", async () => {
     for (const over of [{ team: "WT" }, { inLoop: false }, { packageDigest: null }]) {
       const s = await project(over);
@@ -2988,6 +3096,15 @@ describe("the install of the package of the api in a project", () => {
     expect(readPackageDigest(join(dir, "BAD"))).toBeNull();
     expect(readPackageDigest(join(dir, "NONE"))).toBeNull();
     expect(readPackageDigest()).toBeNull();
+  });
+
+  // scripts/runner-package writes DIGEST at the root of the package, and the package has this module at
+  // packages/runner/src/supervisor.ts.
+  it("reads by default the DIGEST at the root of the package of this module", () => {
+    const root = fileURLToPath(new URL("../../..", import.meta.url));
+    expect(PACKAGE_DIGEST_FILE).toBe(join(root, "DIGEST"));
+    expect(existsSync(join(dirname(PACKAGE_DIGEST_FILE), "packages", "runner", "src", "supervisor.ts"))).toBe(true);
+    expect(readFileSync(join(root, "scripts", "runner-package"), "utf8")).toContain('>"$stage/DIGEST"');
   });
 });
 

@@ -2,7 +2,8 @@
 # Checks bin/watchtower, the bin of the runner package (WT-794), with stubs of curl, pnpm and tsx. No api, no
 # registry and no real runner are used. The stub curl serves the packages of $tmp/api, and GET /health gives the
 # contract of $tmp/api/contract. The stub pnpm makes a stub tsx in the package. The stub tsx writes its arguments to
-# $tmp/calls and runs until SIGTERM. For supervise, it exits with the next code of $tmp/supervise-codes.
+# $tmp/calls and runs until SIGTERM. For supervise, it exits with the next code of $tmp/supervise-codes. A code
+# <code>:<contract> first installs the package of the contract, as the supervisor does before it exits with 75.
 set -u
 cd "$(dirname "$0")/../../.."
 repo=$PWD
@@ -74,6 +75,9 @@ echo "tsx $* cwd $(pwd) workspace $WATCHTOWER_WORKSPACE team $WATCHTOWER_TEAM ma
 if [ "$2" = supervise ]; then
   code=$(head -1 "$STUB/supervise-codes" 2>/dev/null)
   sed -i 1d "$STUB/supervise-codes" 2>/dev/null
+  case "$code" in
+    *:*) "$WATCHTOWER_HOME/current/bin/watchtower" install "${code#*:}" >/dev/null 2>&1; code=${code%%:*} ;;
+  esac
   [ -n "$code" ] && [ "$code" != run ] && exit "$code"
 fi
 if [ -f "$STUB/ignore-term" ]; then trap '' TERM; else trap 'exit 0' TERM; fi
@@ -219,11 +223,17 @@ check "runner fails with WATCHTOWER_RUN and leaves the runner alive" '[ $rc -eq 
 
 # --- supervisor ----------------------------------------------------------------------------------------------------
 : >"$tmp/calls"
-printf '75\nrun\n' >"$tmp/supervise-codes"
+# The first supervisor installs the package of B, then exits with 75.
+printf '75:%s\nrun\n' "$B" >"$tmp/supervise-codes"
+before=$(current)
 out=$(tw supervisor); rc=$?
 loop=$(pid_of supervisor)
 check "supervisor starts the loop of the supervisor, detached" '[ $rc -ne 124 ] && [ $rc -eq 0 ] && alive "$loop" && [ "$(ps -o sid= -p "$loop" | tr -d " ")" = "$loop" ]'
 check "the loop starts the supervisor again after the exit code 75" 'until_ "[ \$(grep -c \"^tsx src/cli.ts supervise \" \"$tmp/calls\") -eq 2 ]" && alive "$loop"'
+supervises() { grep "^tsx src/cli.ts supervise " "$tmp/calls" | sed -n "$1p"; }
+check "the supervisor after the exit code 75 runs in the package that the supervisor before it installed" \
+  '[[ $(current) == "$tmp/home/packages/$B".* ]] && [[ $(supervises 1) == *" cwd $before/packages/runner "* ]] &&
+   [[ $(supervises 2) == *" cwd $(current)/packages/runner "* ]]'
 out=$(tw supervisor)
 check "supervisor starts no second loop" '[[ $out == *"supervisor: runs, $loop"* ]] && [ "$(pid_of supervisor)" = "$loop" ]'
 kill -TERM "$loop"

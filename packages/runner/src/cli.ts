@@ -183,7 +183,11 @@ async function supervise(): Promise<void> {
   }
   const checkout = cliCheckout();
   const shutdown = new AbortController();
-  console.error(`supervisor: team ${team}, pid ${process.pid}, checkout ${checkout}, api ${api.baseUrl}`);
+  // The DIGEST of the runner package. The checkout of WT has none.
+  const packageDigest = readPackageDigest();
+  console.error(
+    `supervisor: team ${team}, pid ${process.pid}, checkout ${checkout}, api ${api.baseUrl}, runner package ${packageDigest ?? "none"}`,
+  );
   // Exits with SUPERVISOR_RESTART_EXIT after a runner run of a project, after an install of the package of the api in a
   // project, or after a run that changed the supervisor in the loop, else with 0.
   await superviseFromEnv(
@@ -194,8 +198,7 @@ async function supervise(): Promise<void> {
       ops: createOps({ exec: spawnExec, cwd: checkout }),
       cwd: checkout,
       team,
-      // The DIGEST of the runner package. The checkout of WT has none.
-      packageDigest: readPackageDigest(),
+      packageDigest,
     },
     shutdown,
   );

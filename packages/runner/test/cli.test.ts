@@ -386,6 +386,8 @@ describe("cli supervise", () => {
     expect(cwd).toBe(tmpdir());
     expect(stderr).toContain("supervisor: team WT, pid ");
     expect(stderr).not.toContain("WATCHTOWER_RUN is set");
+    // The checkout has no DIGEST: the supervisor gets packageDigest null, and installs no runner package.
+    expect(stderr).toMatch(/, runner package none\n/);
   }, 60_000);
 
   // A supervisor of another team (ADR 0033).
