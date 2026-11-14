@@ -581,7 +581,7 @@ describe("cli drain", () => {
       timeout: childMs,
       env: { ...process.env, WATCHTOWER_API_URL: api.url, WATCHTOWER_TOKEN: "", WATCHTOWER_TEAM: "WT" },
     });
-    expect(stdout).toMatch(/^drain: No drain: the api did not answer \(.*\)\. The restart runs at once\.\n$/);
+    expect(stdout).toMatch(/^drain: No drain: the read of the lease failed \(.*\)\. The restart runs at once\.\n$/);
   }, 60_000);
 
   it("removes the record on Ctrl-C and exits 130", async () => {

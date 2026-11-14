@@ -74,13 +74,13 @@ describe("drainRunner", () => {
     expect(said).toEqual(["No drain: no runner holds a lease that has not expired. The restart runs at once."]);
   });
 
-  it("writes no record when the api does not answer", async () => {
+  it("writes no record when the read of the lease fails", async () => {
     const { fake, client } = fakeApi();
     fake.runner.get.mockRejectedValueOnce(new Error("fetch failed"));
     const { said, say } = lines();
     expect(await drainRunner({ client, team: "WT", opsRunId: null, say, pollMs: 1 })).toEqual({ end: "skipped" });
     expect(fake.runner.drain).not.toHaveBeenCalled();
-    expect(said).toEqual(["No drain: the api did not answer (Error: fetch failed). The restart runs at once."]);
+    expect(said).toEqual(["No drain: the read of the lease failed (Error: fetch failed). The restart runs at once."]);
   });
 
   it("writes no record when no non-ops run is running", async () => {

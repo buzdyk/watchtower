@@ -63,7 +63,7 @@ export async function drainRunner({
       runner = lease.runner;
     } catch (err) {
       if (signal.aborted) throw err;
-      say(`No drain: the api did not answer (${err}). The restart runs at once.`);
+      say(`No drain: the read of the lease failed (${err}). The restart runs at once.`);
       return { end: "skipped" };
     }
 
