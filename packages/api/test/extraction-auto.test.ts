@@ -68,7 +68,7 @@ describe("the action of the Jev hint (WATCHTOWER_EXTRACTION_AUTO)", () => {
     await hint(client, e.id, "fix");
     expect(await client.extractions.get(e.id)).toMatchObject({ status: "fixing", decidedBy: "jev" });
     expect(await userMessages(client, run.watchId!)).toEqual([expect.objectContaining({ text: fixHereMessage(e), runId: null })]);
-    expect(await client.wakeups.pending()).toEqual([]);
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([]);
   });
 
   it("takes no action on the answer fix when the latest run is a queued scoping run, which gets no worktree", async () => {

@@ -689,26 +689,26 @@ describe("fix here", () => {
       const messages = await userMessages(client, run.watchId!);
       expect(messages).toEqual([expect.objectContaining({ text: fixHereMessage(e), runId: null })]);
       // No run reads the message yet: the done dev run does not get it, and the handoff has no session.
-      expect(await client.wakeups.pending()).toEqual([]);
+      expect(await client.wakeups.pending({ team: "WT" })).toEqual([]);
       // The runner claims the handoff and makes its worktree: the handoff has no session yet.
       await client.runs.update(handoff.id, { status: "running", worktree: "/wt/WT-1", branch: "wt-1" });
-      expect(await client.wakeups.pending()).toEqual([]);
+      expect(await client.wakeups.pending({ team: "WT" })).toEqual([]);
       // The agent of the handoff gets its session: the message goes to it.
       await client.runs.update(handoff.id, { sdkSessionId: "sdk-2" });
-      expect(await client.wakeups.pending()).toEqual([
+      expect(await client.wakeups.pending({ team: "WT" })).toEqual([
         expect.objectContaining({ reason: "chat-reply", runId: handoff.id, refId: messages[0]!.id }),
       ]);
     });
 
     it("accepts Fix here while the runner sets up the claimed run, before it writes the worktree", async () => {
       const { client, run, e, handoff } = await queuedHandoff();
-      expect(await client.runs.claim()).toMatchObject({ id: handoff.id, status: "running", worktree: null, sdkSessionId: null });
+      expect(await client.runs.claim({ team: "WT" })).toMatchObject({ id: handoff.id, status: "running", worktree: null, sdkSessionId: null });
       expect(await client.extractions.fixHere(e.id)).toMatchObject({ status: "fixing", decidedBy: "user" });
       const messages = await userMessages(client, run.watchId!);
       expect(messages).toEqual([expect.objectContaining({ text: fixHereMessage(e), runId: null })]);
-      expect(await client.wakeups.pending()).toEqual([]);
+      expect(await client.wakeups.pending({ team: "WT" })).toEqual([]);
       await client.runs.update(handoff.id, { worktree: "/wt/WT-1", branch: "wt-1", sdkSessionId: "sdk-2" });
-      expect(await client.wakeups.pending()).toEqual([
+      expect(await client.wakeups.pending({ team: "WT" })).toEqual([
         expect.objectContaining({ reason: "chat-reply", runId: handoff.id, refId: messages[0]!.id }),
       ]);
     });
@@ -756,7 +756,7 @@ describe("fix here", () => {
         async (client, id) => {
           for (let i = 0; i < INTERRUPT_LIMIT; i++) {
             await client.runs.interrupt(id, "The runner stopped.");
-            for (const w of (await client.wakeups.pending()).filter((w) => w.runId === id)) await client.wakeups.ack(w.id);
+            for (const w of (await client.wakeups.pending({ team: "WT" })).filter((w) => w.runId === id)) await client.wakeups.ack(w.id);
             await client.runs.update(id, { status: "running", error: null });
           }
           expect(await client.runs.interrupt(id, "The runner stopped.")).toMatchObject({ status: "failed", sdkSessionId: null });
@@ -775,7 +775,7 @@ describe("fix here", () => {
           expect(await userMessages(client, run.watchId!)).toEqual([expect.objectContaining({ id: message!.id, withdrawnAt: expect.any(String) })]);
           const later = await client.watches.startRun(run.watchId!, { kind: next, prompt: "More." });
           await client.runs.update(later.id, { status: "running", sdkSessionId: "sdk-3" });
-          expect((await client.wakeups.pending()).filter((w) => w.reason === "chat-reply" && w.refId === message!.id)).toEqual([]);
+          expect((await client.wakeups.pending({ team: "WT" })).filter((w) => w.reason === "chat-reply" && w.refId === message!.id)).toEqual([]);
         });
       }
     }
@@ -783,7 +783,7 @@ describe("fix here", () => {
     it("keeps a Fix here message that a run with a session got, when the next run ends with no session", async () => {
       const { client, run, e } = await inWorktree();
       await client.extractions.fixHere(e.id);
-      const [wakeup] = await client.wakeups.pending();
+      const [wakeup] = await client.wakeups.pending({ team: "WT" });
       await client.wakeups.ack(wakeup!.id);
       await client.runs.update(run.id, { status: "done" });
       const handoff = await client.watches.startRun(run.watchId!, { kind: "handoff", prompt: "" });
@@ -797,7 +797,7 @@ describe("fix here", () => {
       const { client, db, run, e } = await inWorktree();
       await client.runs.update(run.id, { status: "waiting" });
       await client.extractions.fixHere(e.id);
-      const [wakeup] = (await client.wakeups.pending()).filter((w) => w.reason === "chat-reply");
+      const [wakeup] = (await client.wakeups.pending({ team: "WT" })).filter((w) => w.reason === "chat-reply");
       // The runner locks the turn of the wakeup, and the user stops the run before the agent starts: no ack.
       await client.runs.update(run.id, { status: "running", wakeupId: wakeup!.id, runner: randomUUID() });
       await client.runs.stop(run.id);
@@ -810,7 +810,7 @@ describe("fix here", () => {
       for (const kind of ["answer", "scoping"] as const) {
         const later = await client.watches.startRun(run.watchId!, { kind, prompt: "More." });
         await client.runs.update(later.id, { status: "running", sdkSessionId: `sdk-${kind}` });
-        expect((await client.wakeups.pending()).filter((w) => w.reason === "chat-reply" && w.refId === message!.id)).toEqual([]);
+        expect((await client.wakeups.pending({ team: "WT" })).filter((w) => w.reason === "chat-reply" && w.refId === message!.id)).toEqual([]);
         expect(await client.extractions.get(e.id)).toMatchObject({ status: "unfiled" });
         await client.runs.update(later.id, { status: "done" });
       }
@@ -820,7 +820,7 @@ describe("fix here", () => {
       const { client, run, e } = await inWorktree();
       await client.runs.update(run.id, { status: "waiting" });
       await client.extractions.fixHere(e.id);
-      const [wakeup] = (await client.wakeups.pending()).filter((w) => w.reason === "chat-reply");
+      const [wakeup] = (await client.wakeups.pending({ team: "WT" })).filter((w) => w.reason === "chat-reply");
       // The runner locks the turn of the wakeup and acks it when the agent starts. Then the user stops the run.
       await client.runs.update(run.id, { status: "running", wakeupId: wakeup!.id, runner: randomUUID() });
       await client.wakeups.ack(wakeup!.id);
@@ -830,7 +830,7 @@ describe("fix here", () => {
       expect(message).toMatchObject({ withdrawnAt: null });
       const later = await client.watches.startRun(run.watchId!, { kind: "answer", prompt: "More." });
       await client.runs.update(later.id, { status: "running", sdkSessionId: "sdk-answer" });
-      expect((await client.wakeups.pending()).filter((w) => w.reason === "chat-reply" && w.refId === message!.id)).toEqual([]);
+      expect((await client.wakeups.pending({ team: "WT" })).filter((w) => w.reason === "chat-reply" && w.refId === message!.id)).toEqual([]);
       expect(await client.extractions.get(e.id)).toMatchObject({ status: "fixing" });
     });
 
@@ -847,7 +847,7 @@ describe("fix here", () => {
       expect(await client.extractions.get(e.id)).toMatchObject({ status: "fixing" });
       expect(await userMessages(client, run.watchId!)).toEqual([expect.objectContaining({ id: message!.id, withdrawnAt: null })]);
       await client.runs.update(b.id, { status: "running", worktree: "/wt/WT-1", branch: "wt-1", sdkSessionId: "sdk-2" });
-      expect((await client.wakeups.pending()).filter((w) => w.reason === "chat-reply")).toEqual([
+      expect((await client.wakeups.pending({ team: "WT" })).filter((w) => w.reason === "chat-reply")).toEqual([
         expect.objectContaining({ runId: b.id, refId: message!.id }),
       ]);
     });

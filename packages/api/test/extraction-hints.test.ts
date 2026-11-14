@@ -74,7 +74,7 @@ describe("extraction hints", () => {
     await client.runs.update(run.id, { worktree: "/wt/WT-1", sdkSessionId: "sdk-1" });
     await client.runs.update(run.id, { status: "done" });
     await client.watches.startRun(run.watchId!, { kind: "handoff", prompt: "" });
-    expect(await client.extractions.pendingHints(EXTRACTION_QUESTION)).toMatchObject([{ worktree: "/wt/WT-1" }]);
+    expect(await client.extractions.pendingHints(EXTRACTION_QUESTION, "WT")).toMatchObject([{ worktree: "/wt/WT-1" }]);
   });
 
   it("gives no worktree when the latest run is a queued scoping run, as Fix here refuses it", async () => {
@@ -82,14 +82,14 @@ describe("extraction hints", () => {
     await client.runs.update(run.id, { worktree: "/wt/WT-1", sdkSessionId: "sdk-1" });
     await client.runs.update(run.id, { status: "done" });
     await client.watches.startRun(run.watchId!, { kind: "scoping", prompt: "Scope more." });
-    expect(await client.extractions.pendingHints(EXTRACTION_QUESTION)).toMatchObject([{ worktree: null }]);
+    expect(await client.extractions.pendingHints(EXTRACTION_QUESTION, "WT")).toMatchObject([{ worktree: null }]);
   });
 
   it("gives no worktree when the latest run ended before its agent started, as Fix here refuses it", async () => {
     const { client, run } = await recorded();
     await client.runs.update(run.id, { worktree: "/wt/WT-1" });
     await client.runs.update(run.id, { status: "failed", error: "the agent did not start" });
-    expect(await client.extractions.pendingHints(EXTRACTION_QUESTION)).toMatchObject([{ worktree: null }]);
+    expect(await client.extractions.pendingHints(EXTRACTION_QUESTION, "WT")).toMatchObject([{ worktree: null }]);
   });
 
   it("lists no extraction while its watch names an issue that the store does not have, and lists it when the issue comes in", async () => {
