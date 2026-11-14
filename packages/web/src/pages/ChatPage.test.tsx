@@ -436,7 +436,9 @@ describe("links to a chat", () => {
     const client = fakeClient({ allExtractions: async () => [extraction({ watchId: null, chatId: "c1", title: "Retry the sync" })] });
     const v = view(client, "/inbox/extractions");
     const card = await v.findByRole("article", { name: /Retry the sync/ });
-    expect(within(card).getByRole("link", { name: "Open the chat" })).toHaveAttribute("href", "/chats/c1");
+    // "Open the chat" names the button that opens a closed chat on the Chats page, so the link has another name.
+    expect(within(card).getByRole("link", { name: "Go to the chat" })).toHaveAttribute("href", "/chats/c1");
+    expect(within(card).queryByRole("link", { name: "Open the chat" })).not.toBeInTheDocument();
     expect(within(card).queryByRole("link", { name: "Open the watch" })).not.toBeInTheDocument();
   });
 

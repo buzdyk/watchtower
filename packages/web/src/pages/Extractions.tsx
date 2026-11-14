@@ -316,7 +316,7 @@ function ExtractionPage({ status, cursor, empty, drafts, onDraft, onOlder, onNew
                   onDraft={onDraft}
                   links={
                     extraction.chatId ? (
-                      <WatchIconLink to={ownerPath(extraction)!} label="Open the chat" size={14} />
+                      <WatchIconLink to={ownerPath(extraction)!} label="Go to the chat" size={14} />
                     ) : (
                       <WatchIconLink to={ownerPath(extraction)!} label="Open the watch" size={14} />
                     )
