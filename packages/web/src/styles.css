@@ -727,6 +727,11 @@ a {
   margin-top: var(--space-5);
 }
 
+/* The drain line of the Ops page is the first item of the tab, with space under it. */
+.ops-drain {
+  margin: var(--space-4) 0;
+}
+
 .ops-more {
   margin: var(--space-4) 0 0;
 }

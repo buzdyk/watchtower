@@ -19,8 +19,8 @@ export type WebClient = {
   drafts: Pick<Client["drafts"], "get" | "complete">;
   checkout: Pick<Client["checkout"], "get">;
   disk: Pick<Client["disk"], "get">;
-  // GET /runners. The contract client has it as runner.list.
-  runners: Pick<Client["runner"], "list">;
+  // GET /runners, and DELETE /runner/drain for "Go on now" of the Ops page. The contract client has them in runner.
+  runners: Pick<Client["runner"], "list" | "endDrain">;
   ops: Pick<Client["ops"], "start" | "get">;
   releases: Pick<Client["releases"], "list">;
   stacks: Pick<Client["stacks"], "get">;

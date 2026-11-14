@@ -1,6 +1,14 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { Link, useSearchParams } from "react-router";
-import { type OpsAction, type OpsState, type Release, type Run, type Stacks, SUPERVISOR_STALE_MS } from "@watchtower/contract";
+import {
+  type OpsAction,
+  type OpsState,
+  type Release,
+  type Run,
+  type RunnerDrain,
+  type Stacks,
+  SUPERVISOR_STALE_MS,
+} from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { CopyButton } from "../components/CopyButton.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
@@ -12,6 +20,7 @@ import { Time } from "../components/Time.tsx";
 import { useLive, useNow } from "../useLive.ts";
 import { STACK_REPORT_LIMIT_MS } from "./RunCard.tsx";
 import { ownerPath } from "../owner.ts";
+import { formatDuration } from "../time.ts";
 
 
 // The label of the button of each action.
@@ -167,6 +176,13 @@ function OpsTeam({ team }: { team: string }) {
   // The number of releases that the list shows. It is here, not in Releases, so that it stays when the tab changes.
   const [shown, setShown] = useState(RELEASES_PAGE);
   const { data } = state;
+  // The drain of the runner of the team (WT-818). The api gives null after until, and the clock of the page hides the
+  // line at until also when no load ends.
+  const drain = useRunners().live.data?.find((r) => r.team === team)?.drain ?? null;
+  const drainLine = drain !== null && Date.parse(drain.until) > now && (
+    // A new line for each drain, so that the error of a press is of that drain.
+    <DrainLine key={drain.since} team={team} drain={drain} ops={data} />
+  );
 
   const start = async (action: OpsAction) => {
     const base = data?.last[action]?.createdAt ?? null;
@@ -272,6 +288,7 @@ function OpsTeam({ team }: { team: string }) {
         >
           {tab === t.key && t.key === "releases" && (
             <>
+              {drainLine}
               {data && (
                 <OpsCard
                   action="release"
@@ -290,6 +307,7 @@ function OpsTeam({ team }: { team: string }) {
               />
             </>
           )}
+          {tab === t.key && t.key === "commands" && drainLine}
           {tab === t.key && t.key === "commands" && data && (
             <ol className="stack" aria-label="Ops actions">
               {commands.map((action) => (
@@ -311,6 +329,83 @@ function OpsTeam({ team }: { team: string }) {
         </div>
       ))}
     </>
+  );
+}
+
+// The drain before a restart of the runner (WT-818): the ops run that drains, the runs of the team that are still
+// running, and the time left until until. The restart waits for these runs. "Go on now" removes the drain record, and
+// the restart runs at once. The ops runs of the team are not in the list: the drain does not wait for them.
+function DrainLine({ team, drain, ops }: { team: string; drain: RunnerDrain; ops: OpsState | undefined }) {
+  const id = useId();
+  const client = useClient();
+  const { live } = useRunners();
+  const now = useNow();
+  const runs = useLive(() => client.runs.list({ status: "running", team }), topicsOf("runs"));
+  const [ending, setEnding] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const running = runs.data?.filter((run) => run.kind !== "ops") ?? [];
+  // The action of the ops run that drains, when it is the last op of its action.
+  const action = (Object.keys(OPS_ACTIONS) as OpsAction[]).find((a) => ops?.last[a]?.id === drain.opsRunId);
+
+  const end = async () => {
+    setEnding(true);
+    setError(null);
+    try {
+      await client.runners.endDrain({ team });
+      // The change event of runner_report loads the runners again. The line goes now, not at that load.
+      live.update((list) => list.map((r) => (r.team === team ? { ...r, drain: null } : r)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      setEnding(false);
+    }
+  };
+
+  return (
+    <section className="checkout-state checkout-warn ops-drain" aria-labelledby={`${id}-title`}>
+      <p className="card-meta">
+        <span id={`${id}-title`}>Drain before a restart of the runner</span>
+        <span>
+          {drain.opsRunId === null ? (
+            "From make runner or make up in a console"
+          ) : (
+            <>
+              From the op{" "}
+              <Link to={`/runs/${encodeURIComponent(drain.opsRunId)}`}>{action ? OPS_ACTIONS[action] : "Open the op"}</Link>
+            </>
+          )}
+        </span>
+        <span>{formatDuration(new Date(now).toISOString(), drain.until)} left</span>
+      </p>
+      {runs.loading && <p role="status">Loading the running runs…</p>}
+      {runs.error && (
+        <p className="run-error" role="alert">
+          {runs.data ? "Could not refresh the running runs. Showing the last data." : `Could not load the running runs: ${runs.error.message}`}
+        </p>
+      )}
+      {runs.data && running.length === 0 && <p>No run is running. The restart runs soon.</p>}
+      {running.length > 0 && (
+        <>
+          <p id={`${id}-runs`}>The restart waits for these runs:</p>
+          <ul className="release-prs" aria-labelledby={`${id}-runs`}>
+            {running.map((run) => (
+              <li key={run.id}>
+                <Link to={`/runs/${encodeURIComponent(run.id)}`}>{run.issue ?? "No issue"}</Link> {run.kind ?? "run"}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {error && (
+        <p className="run-error" role="alert">
+          Could not end the drain: {error}
+        </p>
+      )}
+      <div className="actions">
+        <button type="button" className="primary" disabled={ending} onClick={() => void end()}>
+          Go on now
+        </button>
+      </div>
+    </section>
   );
 }
 
