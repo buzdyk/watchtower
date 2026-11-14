@@ -34,11 +34,11 @@ export type TurnOptions = {
   // The acks of the wakeups of the turn. delivered: false when the turn ends before its agent starts, after a failed
   // PR check or bundle load. The agent then reads no chat message of the turn.
   onStart?: (delivered: boolean) => Promise<unknown>;
-  // True for a chat or review turn of a run that waits, and for its restart or usage-limit turn. The turn leaves
-  // the run waiting, also when it fails.
+  // True for a chat or review turn of a run that waits, and for its restart, usage-limit or drained turn. The turn
+  // leaves the run waiting, also when it fails.
   keepWaiting?: boolean;
-  // True for a turn on a chat message, and for a restart or usage-limit turn that completes a cut chat turn. A
-  // chat turn on a run that handed back must not need a PR.
+  // True for a turn on a chat message, and for a restart, usage-limit or drained turn that completes a cut chat turn.
+  // A chat turn on a run that handed back must not need a PR.
   chat?: boolean;
   // The status and the error of the run before the chat turn. Undefined when the run was not done, failed or
   // waiting, and for a turn that is not a chat turn. A review turn on a waiting run has the waiting status.
@@ -55,8 +55,8 @@ export type TurnOptions = {
   message?: string;
 };
 
-// interrupted: the runner stopped before the turn ended, or a Claude usage limit stopped it. A runner-restarted
-// or usage-limit wakeup resumes the run.
+// interrupted: the runner stopped before the turn ended, a Claude usage limit stopped it, or the agent stopped it for
+// a drain. A runner-restarted, usage-limit or drained wakeup resumes the run.
 export type Outcome = "done" | "waiting" | "interrupted" | "failed";
 
 // How a turn ended. usageLimit: a Claude usage limit stopped the turn. resumeAt: the end of the pause, in
@@ -71,8 +71,8 @@ export type TurnEnd = {
   stoppedBeforeStart?: boolean;
   // True when the user stopped the run (STOPPED_BY_USER). The api failed the run and locked it.
   stoppedByUser?: boolean;
-  // The note of drain_stop: the agent stopped the turn at a safe point for a drain (WT-847). The outcome is interrupted,
-  // and the interrupt makes a drained wakeup.
+  // The note of drain_stop: the agent stopped the turn at a safe point for a drain. The outcome is interrupted, and
+  // the interrupt makes a drained wakeup.
   drained?: string;
 };
 
@@ -209,7 +209,7 @@ export function createAgentTurn({
   leaseLapsed: () => boolean;
   // True after stop().
   runnerStopped: () => boolean;
-  // True while a drain record names this runner (claim.ts drained, WT-847). The turns get the drain request and
+  // True while a drain record names this runner (claim.ts drained). The turns get the drain request and
   // drain_stop.
   draining?: () => boolean;
   now: () => number;
@@ -646,10 +646,11 @@ export function createAgentTurn({
 
     // A stop after the question is a normal pause: run() sets the run waiting.
     if (tools.asked()) return { outcome: "waiting", error: null };
-    // The agent stopped at a safe point for a drain (WT-847), also when the stop of the runner came after the call. The
-    // note goes to the messages, and the interrupt makes a drained wakeup: the run resumes with the note.
+    // The agent stopped at a safe point for a drain, also when the stop of the runner came after the call. The note
+    // goes to the messages, and the interrupt makes a drained wakeup: the run resumes with the note. A hand back in
+    // the same turn wins: the run ends, as after a hand back with no drain.
     const drainNote = tools.drained();
-    if (drainNote !== null) {
+    if (drainNote !== null && !tools.handedBack()) {
       await endMessage(masked(`The agent stopped at a safe point for a drain of the runner. Note: ${drainNote}`, env));
       return { outcome: "interrupted", error: null, drained: drainNote };
     }

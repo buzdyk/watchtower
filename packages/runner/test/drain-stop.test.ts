@@ -29,8 +29,8 @@ const SAFE_POINTS: [RunKind, string][] = [
   ["scoping", "Save each draft that changed."],
   ["dev", "Do not start a merge, or finish the merge in progress. Commit the changes on the branch. Do not push. In the note, name the step."],
   ["handoff", "In the note, name the step of the handoff"],
-  ["merge", "Do not start a merge, or finish the merge in progress. Commit the changes on the branch. Do not push."],
-  ["answer", "Do not start a merge, or finish the merge in progress. Commit the changes on the branch. Do not push."],
+  ["merge", "Do not start a merge, or finish the merge in progress. Commit the changes on the branch. Do not push. In the note, name the step."],
+  ["answer", "Do not start a merge, or finish the merge in progress. Commit the changes on the branch. Do not push. In the note, name the step."],
   ["check", "You have nothing to save. In the note, name the checks that are left."],
   ["chat", "Finish your reply first."],
 ];

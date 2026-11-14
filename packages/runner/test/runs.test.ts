@@ -1865,10 +1865,13 @@ describe("dev runs", () => {
     const signal = new AbortController().signal;
     const toolResult = (over: Record<string, unknown> = {}) =>
       ({ hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: {}, tool_response: "", tool_use_id: "toolu_1", ...over }) as never;
-    // The additionalContext of each PostToolUse hook with no matcher for one tool result.
+    const toolFailure = (over: Record<string, unknown> = {}) =>
+      ({ hook_event_name: "PostToolUseFailure", tool_name: "Bash", tool_input: {}, error: "exit 1", tool_use_id: "toolu_1", ...over }) as never;
+    // The additionalContext of each hook with no matcher of the event of the input, for one tool result.
     async function contextOf(options: Options, input: never): Promise<string[]> {
+      const event = (input as { hook_event_name: "PostToolUse" | "PostToolUseFailure" }).hook_event_name;
       const outputs = [];
-      for (const m of options.hooks!.PostToolUse!.filter((m) => m.matcher === undefined)) {
+      for (const m of options.hooks![event]!.filter((m) => m.matcher === undefined)) {
         for (const hook of m.hooks) outputs.push(await hook(input, "toolu_1", { signal }));
       }
       return outputs.flatMap((o) => {
@@ -1889,7 +1892,9 @@ describe("dev runs", () => {
           shared.drain.record = drainRecord();
           await runner.poll();
           contexts.push(await contextOf(options, toolResult({ agent_id: "agent-1", agent_type: "general-purpose" })));
-          contexts.push(await contextOf(options, toolResult()));
+          contexts.push(await contextOf(options, toolFailure({ agent_id: "agent-1", agent_type: "general-purpose" })));
+          // A failed tool call of the main agent gets the request too.
+          contexts.push(await contextOf(options, toolFailure()));
           contexts.push(await contextOf(options, toolResult()));
           await call("drain_stop", { note: NOTE });
           const matcher = options.hooks!.PostToolUse!.find((m) => m.matcher === "mcp__watchtower__drain_stop")!;
@@ -1899,14 +1904,19 @@ describe("dev runs", () => {
       });
       await runner.claim();
       await runner.idle();
-      expect(contexts).toEqual([[], [], [drainRequest("dev")], []]);
+      expect(contexts).toEqual([[], [], [], [drainRequest("dev")], []]);
       expect(stopOutput).toMatchObject({ continue: false, stopReason: "Stopped for a drain of the runner." });
       expect(fake.runs.addMessage).toHaveBeenCalledWith(
         "run1",
         { text: `The agent stopped at a safe point for a drain of the runner. Note: ${NOTE}` },
         { timeoutMs: POST_TIMEOUT_MS },
       );
-      expect(fake.runs.interrupt).toHaveBeenCalledExactlyOnceWith("run1", drainedError(NOTE), { drained: true, runner: RUNNER_ID });
+      expect(fake.runs.interrupt).toHaveBeenCalledExactlyOnceWith(
+        "run1",
+        drainedError(NOTE),
+        { drained: true, runner: RUNNER_ID },
+        { timeoutMs: POST_TIMEOUT_MS },
+      );
       expect(runUpdates().some(([, u]) => (u as { status?: string }).status === "done" || (u as { status?: string }).status === "failed")).toBe(false);
     });
 
@@ -1945,6 +1955,83 @@ describe("dev runs", () => {
       await runner.idle();
       expect(fake.runs.interrupt).not.toHaveBeenCalled();
       expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
+    });
+
+    // A hand back ends the run, also after the request (WT-847: the usual end).
+    it("ends the run as after a hand back when the agent hands back after the request", async () => {
+      const shared = fakeClient();
+      const { runner, fake, linear, runUpdates } = setup({
+        shared,
+        script: async function* ({ options, call }) {
+          yield init("sdk-1");
+          shared.drain.record = drainRecord();
+          await runner.poll();
+          expect(await contextOf(options, toolResult())).toEqual([drainRequest("dev")]);
+          await call("hand_back", { gap: "No store chosen." });
+          yield result({ subtype: "error_during_execution" });
+        },
+      });
+      await runner.claim();
+      await runner.idle();
+      expect(fake.runs.interrupt).not.toHaveBeenCalled();
+      expect(linear.setStatus).toHaveBeenLastCalledWith("WT-12", "Scoping");
+      expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
+    });
+
+    it("ends the run as after a hand back, not drained, when the agent calls hand_back and drain_stop in one turn", async () => {
+      const shared = fakeClient();
+      const { runner, fake, linear, runUpdates } = setup({
+        shared,
+        script: async function* ({ call }) {
+          yield init("sdk-1");
+          shared.drain.record = drainRecord();
+          await runner.poll();
+          await call("hand_back", { gap: "No store chosen." });
+          await call("drain_stop", { note: NOTE });
+          yield result({ subtype: "error_during_execution" });
+        },
+      });
+      await runner.claim();
+      await runner.idle();
+      expect(fake.runs.interrupt).not.toHaveBeenCalled();
+      expect(fake.runs.addMessage).not.toHaveBeenCalledWith("run1", { text: expect.stringContaining("drain") }, expect.anything());
+      expect(linear.setStatus).toHaveBeenLastCalledWith("WT-12", "Scoping");
+      expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
+    });
+
+    // agent-turn gives the hook the kind of the run: each kind gets its safe point.
+    const inReview = issue({ status: "In Review" });
+    const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
+    it.each([
+      ["scoping", run({ kind: "scoping" }), issue({ status: "Scoping" })],
+      ["handoff", run({ kind: "handoff" }), inReview],
+      ["merge", run({ kind: "merge" }), inReview],
+      ["answer", run({ kind: "answer" }), inReview],
+      ["check", run({ id: "cr1", watchId: "wc1", issue: null, kind: "check", prompt: "" }), inReview],
+      ["chat", run({ issue: null, kind: "chat", prompt: "Hi" }), inReview],
+    ] as const)("gives a %s run the request of its kind", async (kind, queued, found) => {
+      const shared = fakeClient();
+      let contexts: string[] | undefined;
+      const { runner, fake, calls } = setup({
+        shared,
+        queue: [queued],
+        found,
+        script: async function* ({ options }) {
+          yield init("sdk-1");
+          shared.drain.record = drainRecord();
+          await runner.poll();
+          contexts = await contextOf(options, toolResult());
+          yield result();
+        },
+      });
+      fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
+      if (kind === "check") {
+        fake.watches.checks.mockResolvedValue([checkOf({ id: "c1", watchId: "w1", status: "running", releaseId: "rel1", checkRunId: "cr1" })]);
+      }
+      await runner.claim();
+      await runner.idle();
+      expect(calls).toHaveLength(1);
+      expect(contexts).toEqual([drainRequest(kind)]);
     });
 
     it("sets the run waiting after a question that comes after the request", async () => {
@@ -8155,6 +8242,93 @@ describe("chats", () => {
     for (const event of ["Stop", "SubagentStart", "SubagentStop"] as const) expect(hooks[event]).toHaveLength(1);
     // The activity record, then the drain request.
     expect(hooks.PostToolUseFailure).toHaveLength(2);
+  });
+
+  // The chat options have their own hooks: the drain request on a tool result and on a failed tool call, and the
+  // end of the turn after drain_stop.
+  it("gives a chat the drain request, ends its turn after drain_stop, and interrupts the run with a drained wakeup", async () => {
+    const NOTE = "The reply is half written. Next: finish the reply.";
+    const shared = fakeClient();
+    const signal = new AbortController().signal;
+    const contexts: string[][] = [];
+    let stopOutput: unknown;
+    async function contextOf(options: Options, event: "PostToolUse" | "PostToolUseFailure"): Promise<string[]> {
+      const input = { hook_event_name: event, tool_name: "Read", tool_input: {}, tool_response: "", error: "no file", tool_use_id: "toolu_1" } as never;
+      const outputs = [];
+      for (const m of options.hooks![event]!.filter((m) => m.matcher === undefined)) {
+        for (const hook of m.hooks) outputs.push(await hook(input, "toolu_1", { signal }));
+      }
+      return outputs.flatMap((o) => {
+        const context = (o as { hookSpecificOutput?: { additionalContext?: string } }).hookSpecificOutput?.additionalContext;
+        return context === undefined ? [] : [context];
+      });
+    }
+    const { runner, fake, runUpdates } = setup({
+      shared,
+      queue: [chat()],
+      env,
+      script: async function* ({ options, call }) {
+        yield init("sdk-1", connected);
+        contexts.push(await contextOf(options, "PostToolUse"));
+        shared.drain.record = {
+          opsRunId: null,
+          runner: RUNNER_ID,
+          since: new Date().toISOString(),
+          until: new Date(Date.now() + DRAIN_MS).toISOString(),
+        };
+        await runner.poll();
+        contexts.push(await contextOf(options, "PostToolUse"));
+        contexts.push(await contextOf(options, "PostToolUseFailure"));
+        await call("drain_stop", { note: NOTE });
+        const matcher = options.hooks!.PostToolUse!.find((m) => m.matcher === "mcp__watchtower__drain_stop")!;
+        stopOutput = await matcher.hooks[0]!({} as never, "t1", { signal });
+        yield result({ subtype: "error_during_execution" });
+      },
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(contexts).toEqual([[], [drainRequest("chat")], []]);
+    expect(stopOutput).toMatchObject({ continue: false, stopReason: "Stopped for a drain of the runner." });
+    expect(fake.runs.addMessage).toHaveBeenCalledWith(
+      "run1",
+      { text: `The agent stopped at a safe point for a drain of the runner. Note: ${NOTE}` },
+      { timeoutMs: POST_TIMEOUT_MS },
+    );
+    expect(fake.runs.interrupt).toHaveBeenCalledExactlyOnceWith(
+      "run1",
+      drainedError(NOTE),
+      { drained: true, runner: RUNNER_ID },
+      { timeoutMs: POST_TIMEOUT_MS },
+    );
+    expect(runUpdates().some(([, u]) => ["done", "failed"].includes((u as { status?: string }).status ?? ""))).toBe(false);
+  });
+
+  it("gives a chat the drain request on a failed tool call of the main agent", async () => {
+    const shared = fakeClient();
+    let context: unknown;
+    const { runner } = setup({
+      shared,
+      queue: [chat()],
+      env,
+      script: async function* ({ options }) {
+        yield init("sdk-1", connected);
+        shared.drain.record = {
+          opsRunId: null,
+          runner: RUNNER_ID,
+          since: new Date().toISOString(),
+          until: new Date(Date.now() + DRAIN_MS).toISOString(),
+        };
+        await runner.poll();
+        const input = { hook_event_name: "PostToolUseFailure", tool_name: "Read", tool_input: {}, error: "no file", tool_use_id: "toolu_1" } as never;
+        const hooks = options.hooks!.PostToolUseFailure!.filter((m) => m.matcher === undefined).flatMap((m) => m.hooks);
+        const outputs = await Promise.all(hooks.map((hook) => hook(input, "toolu_1", { signal: new AbortController().signal })));
+        context = outputs.map((o) => (o as { hookSpecificOutput?: { additionalContext?: string } }).hookSpecificOutput?.additionalContext).filter(Boolean);
+        yield result();
+      },
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(context).toEqual([drainRequest("chat")]);
   });
 
   // The person is in the chat, so the agent asks in its reply (ADR 0038).
