@@ -32,6 +32,7 @@ type FeedRow = {
   actor: Actor | null;
   kind: FeedEventKind;
   watchId: string | null;
+  chatId: string | null;
   subject: string | null;
   detail: string | null;
   extra: string | null;
@@ -50,7 +51,7 @@ const TURN_REASONS = (
   .join(", ");
 
 // One branch for each event. The columns: id (the source, the row ID and the event), r, at, actor, kind, watch_id,
-// then subject, detail and extra: the data of the source that textOf reads. The SQL comments give the rules of a branch.
+// chat_id, then subject, detail and extra: the data of the source that textOf reads. The SQL comments give the rules of a branch.
 const UNION = `
 -- A run ended: the kind, the summary or the error, and the duration in ms from claimed_at. claimed_at is the time of
 -- the first turn, so a run that resumed has no duration. A run resumed when the runner gave a wakeup of a turn to
@@ -58,7 +59,7 @@ const UNION = `
 -- (POST /runs/:id/stop), so its actor is user.
 SELECT 'run:' || r.id || '-' || r.status AS id, 1 AS r, r.updated_at AS at,
   CASE WHEN r.stopped_at IS NOT NULL THEN 'user' ELSE 'agent' END AS actor, 'run-' || r.status AS kind,
-  r.watch_id, r.kind AS subject, CASE WHEN r.status = 'done' THEN r.summary ELSE r.error END AS detail,
+  r.watch_id, r.chat_id, r.kind AS subject, CASE WHEN r.status = 'done' THEN r.summary ELSE r.error END AS detail,
   CASE WHEN r.claimed_at IS NOT NULL AND NOT EXISTS (
     SELECT 1 FROM wakeups k WHERE k.run_id = r.id AND k.reason IN (${TURN_REASONS}) AND k.acked_at IS NOT NULL
       AND k.delivered AND k.created_at > r.claimed_at AND k.created_at <= r.updated_at
@@ -66,18 +67,18 @@ SELECT 'run:' || r.id || '-' || r.status AS id, 1 AS r, r.updated_at AS at,
   NULL::text AS pr_url
 FROM runs r WHERE r.status IN ('done', 'failed')
 UNION ALL
-SELECT 'run:' || r.id || '-started', 1, r.claimed_at, 'agent', 'run-started', r.watch_id, r.kind, NULL, NULL, NULL
+SELECT 'run:' || r.id || '-started', 1, r.claimed_at, 'agent', 'run-started', r.watch_id, r.chat_id, r.kind, NULL, NULL, NULL
 FROM runs r WHERE r.status = 'running' AND r.claimed_at IS NOT NULL
 UNION ALL
-SELECT 'watch:' || w.id || '-started', 1, w.created_at, w.started_by, 'watch-started', w.id, NULL, NULL, NULL, NULL
+SELECT 'watch:' || w.id || '-started', 1, w.created_at, w.started_by, 'watch-started', w.id, NULL, NULL, NULL, NULL, NULL
 FROM watches w
 UNION ALL
-SELECT 'watch:' || w.id || '-pr', 1, w.pr_opened_at, 'agent', 'pr-opened', w.id, NULL, NULL, NULL, w.pr_url
+SELECT 'watch:' || w.id || '-pr', 1, w.pr_opened_at, 'agent', 'pr-opened', w.id, NULL, NULL, NULL, NULL, w.pr_url
 FROM watches w WHERE w.pr_url IS NOT NULL AND w.pr_opened_at IS NOT NULL
 UNION ALL
 -- How a watch became done: by a merge (merge_done_at = done_at), by the end of its ops or check run (the run ended
 -- at done_at), or else by Mark done of the user.
-SELECT 'watch:' || d.id || '-done', 1, d.done_at, CASE WHEN d.how = 'user' THEN 'user' ELSE 'watchtower' END, 'watch-done', d.id, NULL,
+SELECT 'watch:' || d.id || '-done', 1, d.done_at, CASE WHEN d.how = 'user' THEN 'user' ELSE 'watchtower' END, 'watch-done', d.id, NULL, NULL,
   NULL, d.how, CASE WHEN d.how = 'merge' THEN d.pr_url END
 FROM (
   SELECT w.id, w.done_at, w.pr_url, CASE
@@ -87,34 +88,35 @@ FROM (
   FROM watches w WHERE w.done_at IS NOT NULL
 ) d
 UNION ALL
--- A question comes first while it waits: it is open, its run is not stopped and its watch is not done (doneBlocker).
+-- A question comes first while it waits: it is open, its run is not stopped and its watch is not done (doneBlocker). A
+-- question of a chat is a record from before ADR 0038, and does not wait.
 SELECT 'question:' || q.id || CASE WHEN q.answered_by = 'agent' THEN '-decided' ELSE '-asked' END,
-  CASE WHEN q.status = 'open' AND r.stopped_at IS NULL AND w.done_at IS NULL THEN 0 ELSE 1 END,
+  CASE WHEN q.status = 'open' AND r.stopped_at IS NULL AND w.id IS NOT NULL AND w.done_at IS NULL THEN 0 ELSE 1 END,
   CASE WHEN q.answered_by = 'agent' THEN coalesce(q.answered_at, q.created_at) ELSE q.created_at END, 'agent',
-  CASE WHEN q.answered_by = 'agent' THEN 'question-decided' ELSE 'question-asked' END, r.watch_id, q.question,
+  CASE WHEN q.answered_by = 'agent' THEN 'question-decided' ELSE 'question-asked' END, r.watch_id, r.chat_id, q.question,
   CASE WHEN q.answered_by = 'agent' THEN ${answer("q")} END, NULL, NULL
-FROM questions q JOIN runs r ON r.id = q.run_id JOIN watches w ON w.id = r.watch_id
+FROM questions q JOIN runs r ON r.id = q.run_id LEFT JOIN watches w ON w.id = r.watch_id
 UNION ALL
 SELECT 'question:' || q.id || '-answered', 1, q.answered_at, CASE WHEN q.answered_by = 'watchtower' THEN 'watchtower' ELSE 'user' END,
-  'question-answered', r.watch_id, q.question, ${answer("q")}, NULL, NULL
+  'question-answered', r.watch_id, r.chat_id, q.question, ${answer("q")}, NULL, NULL
 FROM questions q JOIN runs r ON r.id = q.run_id
 WHERE q.answered_by IS NOT NULL AND q.answered_by <> 'agent' AND q.answered_at IS NOT NULL
 UNION ALL
 -- An extraction: the title and the issue.
 SELECT 'extraction:' || e.id || '-' || e.status, 1, coalesce(e.decided_at, e.created_at), CASE WHEN e.decided_by = 'jev' THEN 'watchtower' ELSE e.decided_by END,
-  'extraction-' || e.status, e.watch_id, e.title, NULL, e.issue, NULL
+  'extraction-' || e.status, e.watch_id, e.chat_id, e.title, NULL, e.issue, NULL
 FROM extractions e WHERE e.status IN ('filed', 'dropped', 'fixed')
 UNION ALL
 -- The Fix here message of Jev has decided_by jev on its extraction. A withdrawn message is not in the feed.
 SELECT 'message:' || m.id || '-message', 1, m.created_at,
   CASE WHEN EXISTS (SELECT 1 FROM extractions x WHERE x.fix_message_id = m.id AND x.decided_by = 'jev') THEN 'watchtower' ELSE 'user' END,
-  'message', m.watch_id, m.text, NULL, NULL, NULL
+  'message', m.watch_id, m.chat_id, m.text, NULL, NULL, NULL
 FROM messages m WHERE m.author = 'user' AND m.withdrawn_at IS NULL
 UNION ALL
 -- A release: the tag, the failed step or else the prsError, and the PR count. A release with a prsError, with no sha
 -- (no PUT before the end of its run), or with no prev_sha (the first release: the supervisor reads no PR list) has an
 -- empty prs that is not its PR list, so no count.
-SELECT 'release:' || l.id || '-' || l.status, 1, l.finished_at, 'watchtower', 'release-' || l.status, r.watch_id, l.tag,
+SELECT 'release:' || l.id || '-' || l.status, 1, l.finished_at, 'watchtower', 'release-' || l.status, r.watch_id, NULL, l.tag,
   CASE WHEN l.status = 'failed' AND l.failed_step IS NOT NULL THEN l.failed_step ELSE l.prs_error END,
   CASE WHEN l.prs_error IS NULL AND l.sha IS NOT NULL AND l.prev_sha IS NOT NULL THEN jsonb_array_length(l.prs)::text END, NULL
 FROM releases l JOIN runs r ON r.id = l.run_id WHERE l.status IN ('done', 'failed') AND l.finished_at IS NOT NULL
@@ -123,7 +125,7 @@ FROM releases l JOIN runs r ON r.id = l.run_id WHERE l.status IN ('done', 'faile
 // The store keeps microseconds, and the api gives milliseconds. The order and the cursor use the time cut to
 // milliseconds, so two events in the same millisecond go on by id.
 const FEED = sql.raw(
-  `(SELECT id, r, date_trunc('milliseconds', at) AS at, actor, kind, watch_id, subject, detail, extra, pr_url FROM (${UNION}) u) f`,
+  `(SELECT id, r, date_trunc('milliseconds', at) AS at, actor, kind, watch_id, chat_id, subject, detail, extra, pr_url FROM (${UNION}) u) f`,
 );
 
 const col = <T>(name: string) => sql<T>`${sql.raw(`f.${name}`)}`;
@@ -196,6 +198,18 @@ function titleOf(issue: string | null, issueTitle: string | null, first: { kind:
   if (first?.kind === "ops" && first.opsAction) return `Ops: ${first.opsAction}`;
   if (first?.kind === "check") return "Release check";
   return firstLine(first?.prompt ?? "") || issue || "No prompt";
+}
+
+// The facts of each chat of the page, by chat ID: no issue, and the title of its first run, as for a watch with no issue.
+async function chatFacts(store: Reader, ids: string[]): Promise<Map<string, WatchFacts & { first?: { kind: RunKind | null; opsAction: OpsAction | null } }>> {
+  if (ids.length === 0) return new Map();
+  const firsts = await store
+    .selectDistinctOn([runs.chatId], { chatId: runs.chatId, kind: runs.kind, opsAction: runs.opsAction, prompt: runs.prompt })
+    .from(runs)
+    .where(inArray(runs.chatId, ids))
+    .orderBy(runs.chatId, runs.createdAt, runs.seq);
+  const firstOf = new Map(firsts.map((f) => [f.chatId, f] as const));
+  return new Map(ids.map((id) => [id, { issue: null, title: titleOf(null, null, firstOf.get(id)), first: firstOf.get(id) }]));
 }
 
 // The facts of each watch of the page, by watch ID.
@@ -283,6 +297,7 @@ export async function feedPage(store: Reader, query: { before?: string; limit: n
       actor: col<Actor | null>("actor"),
       kind: col<FeedEventKind>("kind"),
       watchId: col<string | null>("watch_id"),
+      chatId: col<string | null>("chat_id"),
       subject: col<string | null>("subject"),
       detail: col<string | null>("detail"),
       extra: col<string | null>("extra"),
@@ -294,14 +309,16 @@ export async function feedPage(store: Reader, query: { before?: string; limit: n
     .limit(query.limit + 1);
   const page = rows.slice(0, query.limit);
   const facts = await watchFacts(store, [...new Set(page.map((e) => e.watchId).filter((id) => id !== null))]);
+  const chatTitles = await chatFacts(store, [...new Set(page.map((e) => e.chatId).filter((id) => id !== null))]);
   const events = page.map((row): FeedEvent => {
-    const watch = row.watchId === null ? undefined : facts.get(row.watchId);
+    const watch = row.watchId === null ? row.chatId === null ? undefined : chatTitles.get(row.chatId) : facts.get(row.watchId);
     return {
       id: row.id,
       at: row.at,
       actor: row.actor,
       kind: row.kind,
       watchId: row.watchId,
+      chatId: row.chatId,
       watchTitle: watch?.title ?? "",
       issue: watch?.issue ?? null,
       text: textOf(row, watch?.first),

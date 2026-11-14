@@ -158,7 +158,7 @@ describe("run stacks", () => {
     ]);
     expect((await client.runs.heartbeat(run.id)).stack).toEqual(stack);
     expect((await client.runs.update(run.id, { branch: "wt-1" })).stack).toEqual(stack);
-    expect((await client.watches.get(run.watchId)).runs[0]!.stack).toEqual(stack);
+    expect((await client.watches.get(run.watchId!)).runs[0]!.stack).toEqual(stack);
     const list = await client.inProgress.list();
     expect(list.find((w) => w.id === run.watchId)!.latestRun!.stack).toEqual(stack);
     expect(list.find((w) => w.id === other.watchId)!.latestRun!.stack).toBeNull();

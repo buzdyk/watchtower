@@ -13,6 +13,7 @@ import { migrationName } from "../src/db/new.ts";
 import * as schema from "../src/db/schema.ts";
 import { activeRunStatuses } from "../src/db/schema.ts";
 import { finishRelease, releaseRoutes } from "../src/routes/releases.ts";
+import { chatRoutes } from "../src/routes/chats.ts";
 import { runRoutes } from "../src/routes/runs.ts";
 import { watchRoutes } from "../src/routes/watches.ts";
 import { pgliteDb } from "./pglite.ts";
@@ -1100,7 +1101,8 @@ describe("migrations", { timeout: 60_000 }, () => {
     await db.execute(
       sql`INSERT INTO watches (id, issue, created_at) VALUES ('w1', 'WT-1', ${at}), ('w2', 'NS-12', ${at}), ('w3', NULL, ${at}), ('w4', 'ABC-3', ${at})`,
     );
-    await migrate(db, migrationsFolder, silent);
+    // Up to the migration of the team: the chats migration moves w3 to chats.
+    await migrate(db, migrationsUpTo("20261113161010_watch_team"), silent);
     expect(await rows(db, sql`SELECT id, team FROM watches ORDER BY id`)).toEqual([
       { id: "w1", team: "WT" },
       { id: "w2", team: "NS" },
@@ -1159,8 +1161,9 @@ describe("migrations", { timeout: 60_000 }, () => {
     const before = migrationsUpTo("20261109172930_watch_started_by");
     await migrate(db, before, silent);
     const at = "2026-01-01T00:00:00.000Z";
-    for (const kind of ["handoff", "implementation"]) {
-      await db.execute(sql`INSERT INTO watches (id, created_at) VALUES (${kind}, ${at})`);
+    // An issue for each watch: the chats migration moves a watch with no issue to chats.
+    for (const [n, kind] of ["handoff", "implementation"].entries()) {
+      await db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES (${kind}, ${`WT-${n + 1}`}, ${at})`);
       await db.execute(
         sql`INSERT INTO runs (id, watch_id, kind, prompt, status, created_at, updated_at) VALUES (${kind}, ${kind}, ${kind}, '', 'done', ${at}, ${at})`,
       );
@@ -1173,5 +1176,91 @@ describe("migrations", { timeout: 60_000 }, () => {
       expect(watch.runs.map((r: { handoffShape: unknown }) => r.handoffShape)).toEqual([null]);
       expect((await (await runRoutes(store).request(`/${kind}`)).json()).handoffShape).toBeNull();
     }
+  });
+
+  // A chat is its own entity (ADR 0038).
+  it("move each chat and each watch with no issue and no ops or check run to chats, with its rows", async () => {
+    const db = emptyDb();
+    await migrate(db, migrationsUpTo("20261113180620_issue_previous_keys"), silent);
+    const at = "2026-01-01T00:00:00.000Z";
+    const done = "2026-01-02T00:00:00.000Z";
+    const watch = (id: string, issue: string | null, doneAt: string | null = null) =>
+      db.execute(sql`INSERT INTO watches (id, issue, team, created_at, done_at, started_by) VALUES (${id}, ${issue}, 'WT', ${at}, ${doneAt}, 'user')`);
+    const run = (id: string, watchId: string, kind: string, status: string, issue: string | null = null) =>
+      db.execute(
+        sql`INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at) VALUES (${id}, ${watchId}, ${issue}, ${kind}, 'Look', ${status}, ${at}, ${at})`,
+      );
+    // An open chat with each kind of row, and a sighting.
+    await watch("open", null);
+    await run("open-run", "open", "chat", "done");
+    await db.execute(sql`INSERT INTO messages (id, watch_id, author, run_id, text, created_at) VALUES ('m1', 'open', 'user', NULL, 'Hi', ${at})`);
+    await db.execute(
+      sql`INSERT INTO extractions (id, watch_id, run_id, title, body, team, status, created_at) VALUES ('e1', 'open', 'open-run', 'T', 'B', 'WT', 'unfiled', ${at})`,
+    );
+    await db.execute(
+      sql`INSERT INTO searches (id, watch_id, run_id, question, status, summary, sources, queries, fetched, created_at) VALUES ('s1', 'open', 'open-run', 'Q', 'done', 'S', '[]', '[]', '[]', ${at})`,
+    );
+    await db.execute(sql`INSERT INTO suggestions (id, watch_id, run_id, items, created_at) VALUES ('g1', 'open', 'open-run', '[]', ${at})`);
+    await db.execute(
+      sql`INSERT INTO sightings (id, issue, status, message, watch_id, created_at, decided_at) VALUES ('si1', 'WT-5', 'watched', 'Go', 'open', ${at}, ${at})`,
+    );
+    // A done chat that got an issue by a link.
+    await watch("done", "WT-6", done);
+    await run("done-run", "done", "chat", "done", "WT-6");
+    // An old watch with no issue and a waiting scoping run.
+    await watch("old", null);
+    await run("old-run", "old", "scoping", "waiting");
+    // A chat with an open question and an ask.
+    await watch("asked", null);
+    await run("asked-run", "asked", "chat", "waiting");
+    await db.execute(
+      sql`INSERT INTO questions (id, run_id, issue, question, options, recommendation, context, status, created_at) VALUES ('q1', 'asked-run', NULL, 'Which?', '[]', 'a', '', 'open', ${at})`,
+    );
+    await db.execute(
+      sql`INSERT INTO asks (id, watch_id, run_id, title, body, status, created_at) VALUES ('k1', 'asked', 'asked-run', 'Merge', 'Merge it.', 'open', ${at})`,
+    );
+    // The watches that stay: a watch with an issue, an ops watch and a check watch.
+    await watch("issue", "WT-1");
+    await run("issue-run", "issue", "scoping", "done", "WT-1");
+    await watch("ops", null);
+    await run("ops-run", "ops", "ops", "done");
+    await watch("check", null);
+    await run("check-run", "check", "check", "done");
+
+    await migrate(db, migrationsFolder, silent);
+
+    expect(await rows(db, sql`SELECT id FROM watches ORDER BY id`)).toEqual([{ id: "check" }, { id: "issue" }, { id: "ops" }]);
+    const chat = (id: string, closedAt: string | null) => ({ id, team: "WT", started_by: "user", created: true, closed_at: closedAt });
+    expect(
+      await rows(db, sql`SELECT id, team, started_by, created_at = ${at}::timestamptz AS created, to_char(closed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS closed_at FROM chats ORDER BY id`),
+    ).toEqual([chat("asked", null), chat("done", "2026-01-02"), chat("old", null), chat("open", null)]);
+    expect(await rows(db, sql`SELECT id, watch_id, chat_id, kind, issue, status FROM runs ORDER BY id`)).toEqual([
+      { id: "asked-run", watch_id: null, chat_id: "asked", kind: "chat", issue: null, status: "done" },
+      { id: "check-run", watch_id: "check", chat_id: null, kind: "check", issue: null, status: "done" },
+      { id: "done-run", watch_id: null, chat_id: "done", kind: "chat", issue: null, status: "done" },
+      { id: "issue-run", watch_id: "issue", chat_id: null, kind: "scoping", issue: "WT-1", status: "done" },
+      { id: "old-run", watch_id: null, chat_id: "old", kind: "chat", issue: null, status: "done" },
+      { id: "open-run", watch_id: null, chat_id: "open", kind: "chat", issue: null, status: "done" },
+      { id: "ops-run", watch_id: "ops", chat_id: null, kind: "ops", issue: null, status: "done" },
+    ]);
+    for (const table of ["messages", "extractions", "searches", "suggestions", "asks"]) {
+      expect(await rows(db, sql`SELECT watch_id, chat_id FROM ${sql.identifier(table)}`), table).toEqual([
+        { watch_id: null, chat_id: table === "asks" ? "asked" : "open" },
+      ]);
+    }
+    expect(await rows(db, sql`SELECT status, answered_by, answer_text FROM questions`)).toEqual([
+      { status: "answered", answered_by: "watchtower", answer_text: "The chat moved to its own page (ADR 0038). No run reads this answer." },
+    ]);
+    expect(await rows(db, sql`SELECT status FROM asks`)).toEqual([{ status: "open" }]);
+    expect(await rows(db, sql`SELECT status, watch_id, decided_at FROM sightings`)).toEqual([{ status: "open", watch_id: null, decided_at: null }]);
+    // Exactly one of watch_id and chat_id.
+    await expect(db.execute(sql`INSERT INTO messages (id, author, text, created_at) VALUES ('m2', 'user', 'Hi', ${at})`)).rejects.toThrow();
+    await expect(
+      db.execute(sql`INSERT INTO messages (id, watch_id, chat_id, author, text, created_at) VALUES ('m3', 'issue', 'open', 'user', 'Hi', ${at})`),
+    ).rejects.toThrow();
+    // The api reads the moved chat.
+    const store = api(db);
+    const moved = await (await chatRoutes(store).request("/open")).json();
+    expect(moved).toMatchObject({ id: "open", runs: [{ id: "open-run", chatId: "open" }], searches: [{ id: "s1" }], suggestions: [{ id: "g1" }] });
   });
 });

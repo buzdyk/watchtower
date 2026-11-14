@@ -50,7 +50,7 @@ describe("Run.handoffShape", () => {
     const set = await client.runs.update(run.id, { handoffShape: jevShape });
     expect(set.handoffShape).toEqual(jevShape);
     expect((await client.runs.get(run.id)).handoffShape).toEqual(jevShape);
-    expect((await client.watches.get(run.watchId)).runs.map((r) => r.handoffShape)).toEqual([jevShape]);
+    expect((await client.watches.get(run.watchId!)).runs.map((r) => r.handoffShape)).toEqual([jevShape]);
   });
 
   it("goes with other keys in the same PATCH", async () => {

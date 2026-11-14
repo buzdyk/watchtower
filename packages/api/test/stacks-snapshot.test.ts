@@ -125,7 +125,7 @@ describe("stacks snapshot", () => {
     const run = await worktreeRun(client);
     await client.stacks.put({ stacks: [stack({ runId: run.id })], error: null });
     await client.runs.update(run.id, { status: "done" });
-    await client.watches.done(run.watchId);
+    await client.watches.done(run.watchId!);
     const [got] = (await client.stacks.get()).stacks;
     expect(got!.run).toMatchObject({ id: run.id, status: "done", watchDone: true });
   });

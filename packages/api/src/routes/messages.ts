@@ -4,23 +4,23 @@ import type { Message, MessageSubagent } from "@watchtower/contract";
 import { first, type Reader, type Store } from "../db/index.ts";
 import { fields, messages, type Row, runs, wakeups } from "../db/schema.ts";
 import { now } from "../http.ts";
+import { byOwner, type Owner, ownerOf } from "./owner.ts";
 import { addWakeup } from "./wakeups.ts";
 import { isOps } from "./watches.ts";
 
-// The messages of the watch, oldest first.
-export async function listMessages(store: Reader, watchId: string): Promise<Message[]> {
+// The messages of the watch or the chat, oldest first.
+export async function listMessages(store: Reader, owner: Owner): Promise<Message[]> {
   const rows = await store
     .select(fields(messages))
     .from(messages)
-    .where(eq(messages.watchId, watchId))
+    .where(byOwner(messages, owner))
     .orderBy(asc(messages.createdAt), asc(messages.seq));
   return rows.map(toMessage);
 }
 
 export async function insertMessage(
   store: Store,
-  message: {
-    watchId: string;
+  message: Owner & {
     author: Message["author"];
     runId: string | null;
     text: string;
@@ -47,8 +47,8 @@ function toMessage(row: Row<typeof messages>): Message {
   return { ...rest, subagent: subagentId ? { id: subagentId, label: subagentLabel || "Subagent" } : null };
 }
 
-// The latest run of the watch.
-export function latestRun(store: Reader, watchId: string) {
+// The latest run of the watch or the chat.
+export function latestRun(store: Reader, owner: Owner) {
   return first(
     store
       .select({
@@ -60,7 +60,7 @@ export function latestRun(store: Reader, watchId: string) {
         stoppedAt: runs.stoppedAt,
       })
       .from(runs)
-      .where(eq(runs.watchId, watchId))
+      .where(byOwner(runs, owner))
       .orderBy(desc(runs.createdAt), desc(runs.seq))
       .limit(1),
   );
@@ -69,18 +69,19 @@ export function latestRun(store: Reader, watchId: string) {
 // A user message resumes the latest run through a chat-reply wakeup when its agent has an Agent SDK
 // session: before that, a run that fails could not resume. Otherwise the run gets it when its agent
 // gets a session. A message that waits from earlier goes to the run too.
-export async function addUserMessage(store: Store, watchId: string, text: string): Promise<Message> {
-  const message = await insertMessage(store, { watchId, author: "user", runId: null, text });
-  const latest = await latestRun(store, watchId);
-  if (latest?.sdkSessionId) await wakeForWaitingMessages(store, { id: latest.id, watchId });
+export async function addUserMessage(store: Store, owner: Owner, text: string): Promise<Message> {
+  const message = await insertMessage(store, { ...owner, author: "user", runId: null, text });
+  const latest = await latestRun(store, owner);
+  if (latest?.sdkSessionId) await wakeForWaitingMessages(store, { id: latest.id, ...owner });
   return message;
 }
 
-// Each user message of the watch that waits gets a chat-reply wakeup for the run. Only the latest run
+// Each user message of the watch or the chat that waits gets a chat-reply wakeup for the run. Only the latest run
 // gets the messages: the messages after a later run go to that run.
-export async function wakeForWaitingMessages(store: Store, run: { id: string; watchId: string }) {
-  if ((await latestRun(store, run.watchId))?.id !== run.id) return;
-  for (const message of await unwokenMessages(store, run.watchId)) {
+export async function wakeForWaitingMessages(store: Store, run: { id: string; watchId: string | null; chatId: string | null }) {
+  const owner = ownerOf(run);
+  if ((await latestRun(store, owner))?.id !== run.id) return;
+  for (const message of await unwokenMessages(store, owner)) {
     await addWakeup(store, { reason: "chat-reply", runId: run.id, refId: message.id });
   }
 }
@@ -90,21 +91,24 @@ export async function wakeForWaitingMessages(store: Store, run: { id: string; wa
 // does not give it back on each poll. Else the message waits for the next run, or the next message. A
 // withdrawn message goes to no run.
 export async function giveBackMessage(store: Store, wakeup: { runId: string }, messageId: string) {
-  const message = await first(store.select({ watchId: messages.watchId }).from(messages).where(eq(messages.id, messageId)).limit(1));
+  const message = await first(
+    store.select({ watchId: messages.watchId, chatId: messages.chatId }).from(messages).where(eq(messages.id, messageId)).limit(1),
+  );
   if (!message) return;
-  const latest = await latestRun(store, message.watchId);
-  if (latest?.sdkSessionId && latest.id !== wakeup.runId) await wakeForWaitingMessages(store, { id: latest.id, watchId: message.watchId });
+  const owner = ownerOf(message);
+  const latest = await latestRun(store, owner);
+  if (latest?.sdkSessionId && latest.id !== wakeup.runId) await wakeForWaitingMessages(store, { id: latest.id, ...owner });
 }
 
 // The user messages of the watch that are not withdrawn and have no chat-reply wakeup that waits or that
 // gave the message to the agent, oldest first.
-function unwokenMessages(store: Reader, watchId: string) {
+function unwokenMessages(store: Reader, owner: Owner) {
   return store
     .select({ id: messages.id })
     .from(messages)
     .where(
       and(
-        eq(messages.watchId, watchId),
+        byOwner(messages, owner),
         eq(messages.author, "user"),
         isNull(messages.withdrawnAt),
         notExists(
@@ -126,8 +130,8 @@ function unwokenMessages(store: Reader, watchId: string) {
 
 // True when the latest run of the watch is done or failed and has no Agent SDK session ID, or the user stopped
 // it: no agent reads a user message now.
-export async function latestRunUnstarted(store: Reader, watchId: string): Promise<boolean> {
-  const latest = await latestRun(store, watchId);
+export async function latestRunUnstarted(store: Reader, owner: Owner): Promise<boolean> {
+  const latest = await latestRun(store, owner);
   if (!latest) return false;
   return latest.stoppedAt !== null || ((latest.status === "done" || latest.status === "failed") && !latest.sdkSessionId);
 }
@@ -135,14 +139,15 @@ export async function latestRunUnstarted(store: Reader, watchId: string): Promis
 // True while a user message waits for the agent: a chat-reply wakeup has no ack, or a message has no
 // wakeup that waits or that the agent read. In an ops watch, only a chat-reply wakeup with no ack counts: the
 // watch takes no new run to read the other messages (ADR 0017).
-export async function messageWaits(store: Reader, watchId: string): Promise<boolean> {
-  if (!(await isOps(store, watchId)) && (await first(unwokenMessages(store, watchId).limit(1)))) return true;
+export async function messageWaits(store: Reader, owner: Owner): Promise<boolean> {
+  const ops = owner.watchId !== null && (await isOps(store, owner.watchId));
+  if (!ops && (await first(unwokenMessages(store, owner).limit(1)))) return true;
   const waiting = await first(
     store
       .select({ id: wakeups.id })
       .from(wakeups)
       .innerJoin(runs, eq(runs.id, wakeups.runId))
-      .where(and(eq(runs.watchId, watchId), eq(wakeups.reason, "chat-reply"), isNull(wakeups.ackedAt)))
+      .where(and(byOwner(runs, owner), eq(wakeups.reason, "chat-reply"), isNull(wakeups.ackedAt)))
       .limit(1),
   );
   return waiting !== undefined;

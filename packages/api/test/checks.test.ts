@@ -13,14 +13,14 @@ const check = { title: "The Asks page lists the asks", body: "GET /asks gives 20
 // A running run on the issue, in a watch with the PR of this number. url: the PR, by default in the repo of Watch Tower.
 async function runWithPr(client: Client, issue: string, n: number, url = PR(n)) {
   const run = await agentRun(client, issue);
-  await client.watches.setPr(run.watchId, { prUrl: url });
+  await client.watches.setPr(run.watchId!, { prUrl: url });
   return run;
 }
 
 // The runner saw the merge of the PR of the watch of the run at this time. The running run keeps the watch open.
-async function merge(client: Client, run: { watchId: string }, mergedAt = new Date().toISOString()) {
-  const { prUrl } = await client.watches.get(run.watchId);
-  const result = await client.watches.merged(run.watchId, { prUrl: prUrl!, mergedAt });
+async function merge(client: Client, run: { watchId: string | null }, mergedAt = new Date().toISOString()) {
+  const { prUrl } = await client.watches.get(run.watchId!);
+  const result = await client.watches.merged(run.watchId!, { prUrl: prUrl!, mergedAt });
   expect(result.watch).toMatchObject({ prMergedAt: mergedAt, doneAt: null });
 }
 
@@ -76,16 +76,17 @@ describe("release checks", () => {
     expect(res.body).not.toHaveProperty("toolCallId");
     expect(await client.asks.list()).toEqual([]);
     expect((await client.runs.get(run.id)).status).toBe("running");
-    expect(await client.watches.checks(run.watchId)).toEqual([res.body]);
+    expect(await client.watches.checks(run.watchId!)).toEqual([res.body]);
     // The same tool call again gets the stored row.
     expect(await call("POST", "/checks", { runId: run.id, ...check, title: "Other", toolCallId: "toolu_1" })).toEqual({ status: 200, body: res.body });
-    expect(await client.watches.checks(run.watchId)).toHaveLength(1);
+    expect(await client.watches.checks(run.watchId!)).toHaveLength(1);
   });
 
   it("refuses a check of a chat, an ops or a check run, of a done watch, and an empty check", async () => {
     const { call, client } = await setup();
     const chat = await agentRun(client, null);
-    expect(await call("POST", "/checks", { runId: chat.id, ...check })).toEqual({ status: 409, body: { error: "a chat run records no check" } });
+    const noCheck = "a chat run makes no check";
+    expect(await call("POST", "/checks", { runId: chat.id, ...check })).toEqual({ status: 400, body: { error: noCheck, issues: [{ path: "runId", message: noCheck }] } });
     const { run: ops } = await client.ops.start({ action: "pull" });
     expect(await call("POST", "/checks", { runId: ops.id, ...check })).toEqual({ status: 409, body: { error: "an ops run records no check" } });
     const run = await runWithPr(client, "WT-1", 7);
@@ -93,7 +94,7 @@ describe("release checks", () => {
     expect((await call("POST", "/checks", { runId: run.id, title: "", body: check.body })).status).toBe(400);
     expect(await call("POST", "/checks", { runId: "missing", ...check })).toEqual({ status: 404, body: { error: "run not found" } });
     await client.runs.update(run.id, { status: "done" });
-    await client.watches.done(run.watchId);
+    await client.watches.done(run.watchId!);
     expect(await call("POST", "/checks", { runId: run.id, ...check })).toEqual({ status: 409, body: { error: "the watch is done" } });
     // A check run records no check.
     await client.runs.update(ops.id, { status: "done" });
@@ -120,12 +121,12 @@ describe("release checks", () => {
     expect(checkRuns).toHaveLength(1);
     const checkRun = checkRuns[0]!;
     expect(checkRun).toMatchObject({ status: "queued", issue: null, prompt: "" });
-    expect(await client.watches.get(checkRun.watchId)).toMatchObject({ issue: null, team: "WT" });
-    const list = await client.watches.checks(checkRun.watchId);
+    expect(await client.watches.get(checkRun.watchId!)).toMatchObject({ issue: null, team: "WT" });
+    const list = await client.watches.checks(checkRun.watchId!);
     expect(list.map((x) => x.id)).toEqual([a.id, b.id, c.id]);
     for (const x of list) expect(x).toMatchObject({ status: "running", releaseId: rel.id, checkRunId: checkRun.id });
     // The watch of a check also lists it.
-    expect((await client.watches.checks(one.watchId)).map((x) => x.status)).toEqual(["running", "running"]);
+    expect((await client.watches.checks(one.watchId!)).map((x) => x.status)).toEqual(["running", "running"]);
   });
 
   it("a live release with no matching waiting check makes no watch and no run, and a check whose PR it does not bring stays waiting", async () => {
@@ -137,17 +138,17 @@ describe("release checks", () => {
     // Only the watch of the release.
     expect(await client.watches.list()).toHaveLength(watchesBefore + 1);
     expect((await client.runs.list()).filter((r) => r.kind === "check")).toEqual([]);
-    expect(await client.watches.checks(run.watchId)).toEqual([recorded]);
+    expect(await client.watches.checks(run.watchId!)).toEqual([recorded]);
     // A release with no PRs, and a failed release with the PR, start nothing too.
     await release(client, "done", []);
     await release(client, "failed", [7]);
     expect((await client.runs.list()).filter((r) => r.kind === "check")).toEqual([]);
-    expect(await client.watches.checks(run.watchId)).toEqual([recorded]);
+    expect(await client.watches.checks(run.watchId!)).toEqual([recorded]);
     // A watch without a PR waits.
     const noPr = await agentRun(client, "WT-2");
     const other = await client.checks.record({ runId: noPr.id, ...check });
     await release(client, "done", [7]);
-    expect((await client.watches.checks(noPr.watchId))[0]).toEqual(other);
+    expect((await client.watches.checks(noPr.watchId!))[0]).toEqual(other);
   });
 
   it("a running check is not started again by a later release", async () => {
@@ -163,8 +164,8 @@ describe("release checks", () => {
     const run = await agentRun(client, "WT-1");
     const recorded = await client.checks.record({ runId: run.id, ...check });
     await client.runs.update(run.id, { status: "done" });
-    await client.watches.done(run.watchId);
-    const [dropped] = await client.watches.checks(run.watchId);
+    await client.watches.done(run.watchId!);
+    const [dropped] = await client.watches.checks(run.watchId!);
     expect(dropped).toMatchObject({
       id: recorded.id,
       status: "dropped",
@@ -178,11 +179,11 @@ describe("release checks", () => {
     const run = await runWithPr(client, "WT-1", 7);
     const recorded = await client.checks.record({ runId: run.id, ...check });
     await client.runs.update(run.id, { status: "done" });
-    await client.watches.done(run.watchId);
-    expect(await client.watches.checks(run.watchId)).toEqual([recorded]);
+    await client.watches.done(run.watchId!);
+    expect(await client.watches.checks(run.watchId!)).toEqual([recorded]);
     const rel = await release(client, "done", [7]);
     expect(await checkRuns(client)).toHaveLength(1);
-    expect((await client.watches.checks(run.watchId))[0]).toMatchObject({ id: recorded.id, status: "running", releaseId: rel.id });
+    expect((await client.watches.checks(run.watchId!))[0]).toMatchObject({ id: recorded.id, status: "running", releaseId: rel.id });
   });
 
   it("a live release starts the check of a PR that merged before it started, also when the release does not list the PR", async () => {
@@ -193,7 +194,7 @@ describe("release checks", () => {
     await merge(client, run);
     const rel = await release(client, "done", [7]);
     const [checkRun] = await checkRuns(client);
-    expect((await client.watches.checks(run.watchId))[0]).toMatchObject({ id: recorded.id, status: "running", releaseId: rel.id, checkRunId: checkRun!.id });
+    expect((await client.watches.checks(run.watchId!))[0]).toMatchObject({ id: recorded.id, status: "running", releaseId: rel.id, checkRunId: checkRun!.id });
     expect(await checkRuns(client)).toHaveLength(1);
   });
 
@@ -205,7 +206,7 @@ describe("release checks", () => {
     const recorded = await client.checks.record({ runId: run.id, ...check });
     expect(recorded.status).toBe("waiting");
     const rel = await release(client, "done", [8]);
-    expect((await client.watches.checks(run.watchId))[0]).toMatchObject({ id: recorded.id, status: "running", releaseId: rel.id });
+    expect((await client.watches.checks(run.watchId!))[0]).toMatchObject({ id: recorded.id, status: "running", releaseId: rel.id });
   });
 
   it("a check of a PR that merged after the release started stays waiting", async () => {
@@ -215,7 +216,7 @@ describe("release checks", () => {
     await merge(client, run, new Date(Date.now() + 3_600_000).toISOString());
     await release(client, "done", [7]);
     expect(await checkRuns(client)).toEqual([]);
-    expect(await client.watches.checks(run.watchId)).toEqual([recorded]);
+    expect(await client.watches.checks(run.watchId!)).toEqual([recorded]);
   });
 
   it("a release with no PRs starts no check, also of a PR that merged before it started", async () => {
@@ -225,7 +226,7 @@ describe("release checks", () => {
     await merge(client, run);
     await release(client, "done", []);
     expect(await checkRuns(client)).toEqual([]);
-    expect(await client.watches.checks(run.watchId)).toEqual([recorded]);
+    expect(await client.watches.checks(run.watchId!)).toEqual([recorded]);
   });
 
   it("a release of Watch Tower does not start the check of a PR in another repo, also with the same number or a merge", async () => {
@@ -240,8 +241,8 @@ describe("release checks", () => {
     // Only the watch of the release.
     expect(await client.watches.list()).toHaveLength(watchesBefore + 1);
     expect(await checkRuns(client)).toEqual([]);
-    expect(await client.watches.checks(same.watchId)).toEqual([a]);
-    expect(await client.watches.checks(merged.watchId)).toEqual([b]);
+    expect(await client.watches.checks(same.watchId!)).toEqual([a]);
+    expect(await client.watches.checks(merged.watchId!)).toEqual([b]);
   });
 
   it("compares the owner and the repo of the PRs with no case", async () => {
@@ -249,7 +250,7 @@ describe("release checks", () => {
     const run = await runWithPr(client, "WT-1", 7, "https://github.com/Buzdyk/WatchTower/pull/7");
     const recorded = await client.checks.record({ runId: run.id, ...check });
     await release(client, "done", [7]);
-    expect((await client.watches.checks(run.watchId))[0]).toMatchObject({ id: recorded.id, status: "running" });
+    expect((await client.watches.checks(run.watchId!))[0]).toMatchObject({ id: recorded.id, status: "running" });
   });
 
   it("a passed result makes the check passed, and nothing goes to the user", async () => {
@@ -257,14 +258,14 @@ describe("release checks", () => {
     const done = await client.checks.result(recorded.id, { runId: checkRun.id, result: "passed", body: "GET /asks gave 200 with 3 asks." });
     expect(done).toMatchObject({ status: "passed", resultBody: "GET /asks gave 200 with 3 asks.", extractionId: null, askId: null, doneAt: expect.any(String) });
     expect(await client.asks.list()).toEqual([]);
-    expect(await client.watches.extractions(checkRun.watchId)).toEqual([]);
+    expect(await client.watches.extractions(checkRun.watchId!)).toEqual([]);
   });
 
   it("a failed result makes the check failed, with an extraction on the check watch", async () => {
     const { client, recorded, checkRun } = await running();
     const done = await client.checks.result(recorded.id, { runId: checkRun.id, result: "failed", body: "GET /asks gave 500." });
     expect(done).toMatchObject({ status: "failed", resultBody: "GET /asks gave 500.", askId: null });
-    const [extraction] = await client.watches.extractions(checkRun.watchId);
+    const [extraction] = await client.watches.extractions(checkRun.watchId!);
     expect(extraction).toMatchObject({ id: done.extractionId, runId: checkRun.id, status: "unfiled", team: "WT", title: `Release check failed: ${check.title}` });
     for (const part of [check.body, PR(7), SHA, "GET /asks gave 500."]) expect(extraction!.body).toContain(part);
     expect(await client.asks.list()).toEqual([]);
@@ -278,7 +279,7 @@ describe("release checks", () => {
     await release(client, "done", [7]);
     const checkRun = await claimCheckRun(client);
     await client.checks.result(recorded.id, { runId: checkRun.id, result: "failed", body: "GET /asks gave 500." });
-    const [extraction] = await client.watches.extractions(checkRun.watchId);
+    const [extraction] = await client.watches.extractions(checkRun.watchId!);
     expect(extraction).toMatchObject({ team: "NS", title: `Release check failed: ${check.title}` });
   });
 
@@ -290,7 +291,7 @@ describe("release checks", () => {
     await release(client, "done", [7]);
     const checkRun = await claimCheckRun(client);
     await client.checks.result(recorded.id, { runId: checkRun.id, result: "failed", body: "GET /asks gave 500." });
-    const [extraction] = await client.watches.extractions(checkRun.watchId);
+    const [extraction] = await client.watches.extractions(checkRun.watchId!);
     expect(extraction).toMatchObject({ team: "WT", title: `Release check failed: ${check.title}` });
   });
 
@@ -299,7 +300,7 @@ describe("release checks", () => {
     const steps = "Open the Asks page and press Done on an ask.";
     const done = await client.checks.result(recorded.id, { runId: checkRun.id, result: "needs-user", body: steps });
     expect(done).toMatchObject({ status: "needs-user", resultBody: steps, extractionId: null });
-    const [ask] = await client.watches.asks(checkRun.watchId);
+    const [ask] = await client.watches.asks(checkRun.watchId!);
     expect(ask).toMatchObject({ id: done.askId, runId: checkRun.id, status: "open", title: `Release check: ${check.title}` });
     for (const part of [steps, check.body, PR(7), SHA]) expect(ask!.body).toContain(part);
   });
@@ -329,7 +330,7 @@ describe("release checks", () => {
       expect((await call("POST", `/checks/${recorded.id}/result`, body)).status).toBe(400);
     }
     expect(await client.asks.list()).toEqual([]);
-    expect((await client.watches.checks(checkRun.watchId))[0]).toMatchObject({ id: recorded.id, status: "running", askId: null, resultBody: null });
+    expect((await client.watches.checks(checkRun.watchId!))[0]).toMatchObject({ id: recorded.id, status: "running", askId: null, resultBody: null });
   });
 
   it("the end of the check run gives each check that is still running to the user, and the watch closes as an ops watch", async () => {
@@ -337,21 +338,21 @@ describe("release checks", () => {
     const other = await client.checks.record({ runId: source.id, ...check, title: "Too late" });
     expect(other.status).toBe("waiting");
     await client.runs.update(checkRun.id, { status: "done" });
-    const [ended] = await client.watches.checks(checkRun.watchId);
+    const [ended] = await client.watches.checks(checkRun.watchId!);
     expect(ended).toMatchObject({ id: recorded.id, status: "needs-user", askId: expect.any(String), doneAt: expect.any(String) });
-    const [ask] = await client.watches.asks(checkRun.watchId);
+    const [ask] = await client.watches.asks(checkRun.watchId!);
     expect(ask).toMatchObject({ id: ended!.askId, title: `Release check: ${check.title}` });
     expect(ask!.body).toContain("gave no result");
-    expect((await client.watches.get(checkRun.watchId)).doneAt).not.toBeNull();
-    expect((await client.watches.checks(source.watchId)).find((x) => x.id === other.id)?.status).toBe("waiting");
+    expect((await client.watches.get(checkRun.watchId!)).doneAt).not.toBeNull();
+    expect((await client.watches.checks(source.watchId!)).find((x) => x.id === other.id)?.status).toBe("waiting");
   });
 
   it("a failed check keeps the check watch open after the run: its extraction is unfiled", async () => {
     const { client, recorded, checkRun } = await running();
     await client.checks.result(recorded.id, { runId: checkRun.id, result: "failed", body: "It gave 500." });
     await client.runs.update(checkRun.id, { status: "done" });
-    expect((await client.watches.get(checkRun.watchId)).doneAt).toBeNull();
-    expect((await client.watches.checks(checkRun.watchId))[0]!.status).toBe("failed");
+    expect((await client.watches.get(checkRun.watchId!)).doneAt).toBeNull();
+    expect((await client.watches.checks(checkRun.watchId!))[0]!.status).toBe("failed");
   });
 
   it("a second result for the same check gives 409, and a result of another run or for an unknown check too", async () => {
@@ -361,7 +362,7 @@ describe("release checks", () => {
       status: 409,
       body: { error: "the check is already passed" },
     });
-    expect((await client.watches.checks(checkRun.watchId))[0]).toEqual(first);
+    expect((await client.watches.checks(checkRun.watchId!))[0]).toEqual(first);
     const waiting = await client.checks.record({ runId: source.id, ...check });
     expect(await call("POST", `/checks/${waiting.id}/result`, { runId: checkRun.id, result: "passed", body: "It works." })).toEqual({
       status: 409,
@@ -384,7 +385,7 @@ describe("release checks", () => {
     const first = await call("POST", `/checks/${recorded.id}/result`, input);
     expect(first.status).toBe(200);
     expect(await call("POST", `/checks/${recorded.id}/result`, input)).toEqual(first);
-    expect(await client.watches.extractions(checkRun.watchId)).toHaveLength(1);
+    expect(await client.watches.extractions(checkRun.watchId!)).toHaveLength(1);
     expect(await call("POST", `/checks/${recorded.id}/result`, { ...input, body: "Other." })).toEqual({
       status: 409,
       body: { error: "the check is already failed" },
@@ -393,9 +394,9 @@ describe("release checks", () => {
 
   it("a check watch takes no other run and no issue", async () => {
     const { call, client, checkRun } = await running();
-    const res = await call("POST", `/watches/${checkRun.watchId}/runs`, { kind: "chat", prompt: "Hi" });
+    const res = await call("POST", `/watches/${checkRun.watchId}/runs`, { kind: "scoping", prompt: "Hi" });
     expect(res.status).toBe(400);
-    expect(res.body.error).toBe("a check watch takes no other run, not a chat run");
+    expect(res.body.error).toBe("a check watch takes no other run, not a scoping run");
     await client.issues.upsert([
       { key: "WT-9", team: "WT", title: "T", status: "Todo", parent: null, labels: [], description: "", prs: [], closedAt: null, updatedAt: "2026-10-01T00:00:00.000Z", createdAt: "2026-10-01T00:00:00.000Z" },
     ]);
@@ -445,9 +446,9 @@ describe("release checks", () => {
   }
 
   // Each route that gives the run: GET /runs/:id, GET /runs, GET /watches/:id and GET /in-progress.
-  async function waitsOf(client: Client, run: { id: string; watchId: string }) {
+  async function waitsOf(client: Client, run: { id: string; watchId: string | null }) {
     const listed = (await client.runs.list()).find((r) => r.id === run.id)!;
-    const ofWatch = (await client.watches.get(run.watchId)).runs.find((r) => r.id === run.id)!;
+    const ofWatch = (await client.watches.get(run.watchId!)).runs.find((r) => r.id === run.id)!;
     const latest = (await client.inProgress.list()).find((w) => w.id === run.watchId)!.latestRun!;
     const waits = [(await client.runs.get(run.id)).waitsForCheck, listed.waitsForCheck, ofWatch.waitsForCheck, latest.waitsForCheck];
     expect(new Set(waits.map((w) => JSON.stringify(w))).size).toBe(1);
@@ -490,7 +491,7 @@ describe("release checks", () => {
     await client.runs.update(source.id, { status: "done" });
     await release(client, "done", [7]);
     const [cr] = await checkRuns(client);
-    const rows = await selectRuns(db).where(eq(runs.watchId, cr!.watchId));
+    const rows = await selectRuns(db).where(eq(runs.watchId, cr!.watchId!));
     expect(rows.map((r) => r.run.status)).toEqual(["queued"]);
 
     expect(await client.runs.claim()).toMatchObject({ id: cr!.id, status: "running" });
@@ -536,7 +537,7 @@ describe("the poll of waiting checks", () => {
     const recorded = await client.checks.record({ runId: run.id, ...check });
     if (done) {
       await client.runs.update(run.id, { status: "done" });
-      await client.watches.done(run.watchId);
+      await client.watches.done(run.watchId!);
     }
     return { run, recorded };
   }
@@ -551,7 +552,7 @@ describe("the poll of waiting checks", () => {
     // A watch whose checks all run is not in the list.
     await waiting(client, "WT-4", 9);
     await release(client, "done", [9]);
-    const doneWatch = await client.watches.get(done.run.watchId);
+    const doneWatch = await client.watches.get(done.run.watchId!);
     expect(await client.checks.waiting()).toEqual([
       { watchId: open.run.watchId, prUrl: PR(7), doneAt: null, prMergedAt: null },
       { watchId: done.run.watchId, prUrl: PR(8), doneAt: doneWatch.doneAt, prMergedAt: null },
@@ -571,7 +572,7 @@ describe("the poll of waiting checks", () => {
         doneAt: expect.any(String),
       },
     ]);
-    expect(await client.watches.checks(run.watchId)).toEqual(res.body);
+    expect(await client.watches.checks(run.watchId!)).toEqual(res.body);
     expect(await client.checks.waiting()).toEqual([]);
     // A release with the PR starts nothing.
     await release(client, "done", [7]);
@@ -584,7 +585,7 @@ describe("the poll of waiting checks", () => {
     const { run, recorded } = await waiting(client, "WT-1", 7, { url });
     const other = await waiting(client, "WT-2", 8);
     await release(client, "done", [8]);
-    const dropped = await client.watches.dropChecks(run.watchId, { prUrl: url, reason: "other-repo" });
+    const dropped = await client.watches.dropChecks(run.watchId!, { prUrl: url, reason: "other-repo" });
     expect(dropped).toEqual([
       {
         ...recorded,
@@ -593,26 +594,26 @@ describe("the poll of waiting checks", () => {
         doneAt: expect.any(String),
       },
     ]);
-    expect(await client.watches.dropChecks(other.run.watchId, { prUrl: PR(8), reason: "other-repo" })).toEqual([]);
-    expect((await client.watches.checks(other.run.watchId))[0]!.status).toBe("running");
+    expect(await client.watches.dropChecks(other.run.watchId!, { prUrl: PR(8), reason: "other-repo" })).toEqual([]);
+    expect((await client.watches.checks(other.run.watchId!))[0]!.status).toBe("running");
   });
 
   it("keeps the waiting checks of an open watch whose PR closed: the user can reopen the PR", async () => {
     const { client } = await setup();
     const { run, recorded } = await waiting(client, "WT-1", 7);
-    expect(await client.watches.dropChecks(run.watchId, { prUrl: PR(7), reason: "closed" })).toEqual([]);
-    expect(await client.watches.checks(run.watchId)).toEqual([recorded]);
+    expect(await client.watches.dropChecks(run.watchId!, { prUrl: PR(7), reason: "closed" })).toEqual([]);
+    expect(await client.watches.checks(run.watchId!)).toEqual([recorded]);
   });
 
   it("writes nothing and returns [] for a prUrl that is not the PR of the watch, or a watch with no waiting check", async () => {
     const { call, client } = await setup();
     const { run, recorded } = await waiting(client, "WT-1", 7, { done: true });
-    expect(await client.watches.dropChecks(run.watchId, { prUrl: PR(8), reason: "closed" })).toEqual([]);
-    expect(await client.watches.checks(run.watchId)).toEqual([recorded]);
-    expect(await client.watches.dropChecks(run.watchId, { prUrl: PR(7), reason: "closed" })).toHaveLength(1);
-    expect(await client.watches.dropChecks(run.watchId, { prUrl: PR(7), reason: "closed" })).toEqual([]);
+    expect(await client.watches.dropChecks(run.watchId!, { prUrl: PR(8), reason: "closed" })).toEqual([]);
+    expect(await client.watches.checks(run.watchId!)).toEqual([recorded]);
+    expect(await client.watches.dropChecks(run.watchId!, { prUrl: PR(7), reason: "closed" })).toHaveLength(1);
+    expect(await client.watches.dropChecks(run.watchId!, { prUrl: PR(7), reason: "closed" })).toEqual([]);
     const noPr = await agentRun(client, "WT-2");
-    expect(await client.watches.dropChecks(noPr.watchId, { prUrl: PR(9), reason: "other-repo" })).toEqual([]);
+    expect(await client.watches.dropChecks(noPr.watchId!, { prUrl: PR(9), reason: "other-repo" })).toEqual([]);
     expect((await call("POST", `/watches/${run.watchId}/checks/drop`, { prUrl: PR(7), reason: "open" })).status).toBe(400);
     expect((await call("POST", "/watches/missing/checks/drop", { prUrl: PR(7), reason: "closed" })).status).toBe(404);
   });
@@ -621,22 +622,22 @@ describe("the poll of waiting checks", () => {
     const { client } = await setup();
     const { run, recorded } = await waiting(client, "WT-1", 12, { done: true });
     const old = "https://github.com/buzdyk/hapsland/pull/12";
-    expect(await client.watches.dropChecks(run.watchId, { prUrl: old, reason: "other-repo" })).toEqual([]);
-    expect(await client.watches.dropChecks(run.watchId, { prUrl: old, reason: "closed" })).toEqual([]);
-    expect(await client.watches.checks(run.watchId)).toEqual([recorded]);
+    expect(await client.watches.dropChecks(run.watchId!, { prUrl: old, reason: "other-repo" })).toEqual([]);
+    expect(await client.watches.dropChecks(run.watchId!, { prUrl: old, reason: "closed" })).toEqual([]);
+    expect(await client.watches.checks(run.watchId!)).toEqual([recorded]);
   });
 
   it("the merge of the PR of a done watch sets prMergedAt, the watch stays done, and the next release starts its check", async () => {
     const { client } = await setup();
     const { run, recorded } = await waiting(client, "WT-1", 7, { done: true });
-    const before = await client.watches.get(run.watchId);
+    const before = await client.watches.get(run.watchId!);
     const mergedAt = new Date().toISOString();
-    const { watch, blocked } = await client.watches.merged(run.watchId, { prUrl: PR(7), mergedAt });
+    const { watch, blocked } = await client.watches.merged(run.watchId!, { prUrl: PR(7), mergedAt });
     expect(blocked).toBeNull();
     expect(watch).toMatchObject({ doneAt: before.doneAt, prMergedAt: mergedAt, mergeDoneAt: null });
     expect(await client.checks.waiting()).toEqual([{ watchId: run.watchId, prUrl: PR(7), doneAt: before.doneAt, prMergedAt: mergedAt }]);
     // A stacked PR: the release does not list it, and it starts after the merge.
     const rel = await release(client, "done", [9]);
-    expect((await client.watches.checks(run.watchId))[0]).toMatchObject({ id: recorded.id, status: "running", releaseId: rel.id });
+    expect((await client.watches.checks(run.watchId!))[0]).toMatchObject({ id: recorded.id, status: "running", releaseId: rel.id });
   });
 });

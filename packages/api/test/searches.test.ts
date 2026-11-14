@@ -35,9 +35,9 @@ describe("searches", () => {
     const { client, call, run } = await running();
     const { status, body } = await call("POST", "/searches", { runId: run.id, ...done });
     expect(status).toBe(201);
-    expect(body).toEqual({ id: expect.any(String), watchId: run.watchId, runId: run.id, ...done, createdAt: expect.any(String) });
+    expect(body).toEqual({ id: expect.any(String), watchId: run.watchId, chatId: null, runId: run.id, ...done, createdAt: expect.any(String) });
     const second = await client.searches.record({ runId: run.id, ...failed });
-    expect((await client.watches.get(run.watchId)).searches).toEqual([body, second]);
+    expect((await client.watches.get(run.watchId!)).searches).toEqual([body, second]);
   });
 
   it("stores a search with no injection key as null", async () => {
@@ -52,12 +52,12 @@ describe("searches", () => {
     const { status, body } = await call("POST", "/searches", { runId: run.id, ...done, injection });
     expect(status).toBe(201);
     expect(body.injection).toEqual(injection);
-    expect((await client.watches.get(run.watchId)).searches).toEqual([body]);
+    expect((await client.watches.get(run.watchId!)).searches).toEqual([body]);
   });
 
   it("gives a watch with no search an empty list", async () => {
     const { client, run } = await running();
-    expect((await client.watches.get(run.watchId)).searches).toEqual([]);
+    expect((await client.watches.get(run.watchId!)).searches).toEqual([]);
   });
 
   it("returns 400 for a body with a quotes key, and stores nothing", async () => {
@@ -66,7 +66,7 @@ describe("searches", () => {
     expect(res.status).toBe(400);
     const source = { ...done.sources[0], quote: "Strict objects refuse unknown keys." };
     expect((await call("POST", "/searches", { runId: run.id, ...done, sources: [source] })).status).toBe(400);
-    expect((await client.watches.get(run.watchId)).searches).toEqual([]);
+    expect((await client.watches.get(run.watchId!)).searches).toEqual([]);
   });
 
   it.each([
@@ -106,7 +106,7 @@ describe("searches", () => {
   ])("returns 400 for %s, and stores nothing", async (_, over) => {
     const { client, call, run } = await running();
     expect((await call("POST", "/searches", { runId: run.id, ...done, ...over })).status).toBe(400);
-    expect((await client.watches.get(run.watchId)).searches).toEqual([]);
+    expect((await client.watches.get(run.watchId!)).searches).toEqual([]);
   });
 
   it.each([
@@ -145,7 +145,7 @@ describe("searches", () => {
     expect(first.body).not.toHaveProperty("toolCallId");
     const again = await call("POST", "/searches", { ...input, question: "Other" });
     expect(again).toEqual({ status: 200, body: first.body });
-    const { searches } = await client.watches.get(run.watchId);
+    const { searches } = await client.watches.get(run.watchId!);
     expect(searches).toEqual([first.body]);
     expect(searches[0]).not.toHaveProperty("toolCallId");
   });
@@ -162,13 +162,13 @@ describe("searches", () => {
     const { client, call, run } = await running();
     expect((await call("POST", "/searches", { runId: run.id, ...done, toolCallId: "toolu_1" })).status).toBe(201);
     expect((await call("POST", "/searches", { runId: run.id, ...done, toolCallId: "toolu_2" })).status).toBe(201);
-    expect((await client.watches.get(run.watchId)).searches).toHaveLength(2);
+    expect((await client.watches.get(run.watchId!)).searches).toHaveLength(2);
   });
 
   it.each(["done", "failed"] as const)("returns 409 for a run that is %s, and stores nothing", async (status) => {
     const { client, call, run } = await running();
     await client.runs.update(run.id, { status });
     expect(await call("POST", "/searches", { runId: run.id, ...done })).toEqual({ status: 409, body: { error: `the run is ${status}` } });
-    expect((await client.watches.get(run.watchId)).searches).toEqual([]);
+    expect((await client.watches.get(run.watchId!)).searches).toEqual([]);
   });
 });
