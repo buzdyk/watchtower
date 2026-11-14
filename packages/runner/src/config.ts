@@ -124,12 +124,17 @@ export function createTeamSettings({
         again = true;
         return reading;
       }
+      // reading is cleared in the same tick as the end of the loop: a refresh after that starts a new read.
       reading = (async () => {
-        do {
-          again = false;
-          await readOnce();
-        } while (again);
-      })().finally(() => (reading = null));
+        try {
+          do {
+            again = false;
+            await readOnce();
+          } while (again);
+        } finally {
+          reading = null;
+        }
+      })();
       return reading;
     },
     onChange(listener) {

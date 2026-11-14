@@ -129,6 +129,23 @@ describe("the settings of the team", () => {
     expect(settings.current().autoMerge).toBe("rules");
   });
 
+  it("reads the newest version for a refresh that comes in the microtasks after the end of a read", async () => {
+    for (let n = 0; n <= 10; n += 1) {
+      let stored = version(1, { autoMerge: "never" });
+      const settings = createTeamSettings({ read: async () => stored, log: () => {} });
+      const changes: TeamSettings[] = [];
+      settings.onChange((next) => changes.push(next));
+      const a = settings.refresh();
+      stored = version(2, { autoMerge: "rules" });
+      let ticks = Promise.resolve();
+      for (let i = 0; i < n; i += 1) ticks = ticks.then(() => {});
+      const b = ticks.then(() => settings.refresh());
+      await Promise.all([a, b]);
+      expect(settings.current().autoMerge, `after ${n} microtasks`).toBe("rules");
+      expect(changes.at(-1)?.autoMerge, `after ${n} microtasks`).toBe("rules");
+    }
+  });
+
   it("fixedSettings keeps the default of a key with undefined", () => {
     expect(fixedSettings({ maxRuns: undefined, mergeMain: "never" }).current()).toEqual({ ...DEFAULT_TEAM_SETTINGS, mergeMain: "never" });
   });
