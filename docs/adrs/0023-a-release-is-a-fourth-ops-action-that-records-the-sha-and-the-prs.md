@@ -8,7 +8,7 @@
 
 [ADR 0035](0035-pull-and-release-merge-origin-main-into-local-commits-and-push-main.md) changes the pull of a release for a checkout with commits that `origin/main` does not have: the release merges `origin/main` into them, pushes `main`, then runs `make install` and the follow-up. `op_execute` does not refuse such a checkout.
 
-WT-818 adds a drain to a release with a follow-up, when the answer to the go-on question is `drain` (see the note on [ADR 0017](0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md)). The drain comes after the pull and `make install`, and before the follow-up. A release whose rule names no follow-up has no drain. A restart of the supervisor during the drain ends the release `failed` with the failed step `op_execute`, as each restart once `op_execute` has started does.
+WT-818 adds a drain to a release with a follow-up, when the answer to the go-on question is `drain` (see the note on [ADR 0017](0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md)). The drain comes after the pull and `make install`, and before the follow-up. A release whose rule names no follow-up has no drain. A restart of the supervisor during the drain ends the release `failed` with the failed step `op_execute`, as each restart after the start of `op_execute` does.
 
 Status: accepted
 Date: 2026-11-01
