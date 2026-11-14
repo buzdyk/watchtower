@@ -1221,7 +1221,7 @@ describe("migrations", { timeout: 60_000 }, () => {
     expect((await dev.json()).run).toMatchObject({ kind: "implementation", issue: "WT-8" });
   });
 
-  it("give each old run a null handoff_shape and each old watch a false full_handoff, and the reads show them", async () => {
+  it("give each old run a null handoff_shape and handoff_outcome, and each old watch a false full_handoff, and the reads show them", async () => {
     const db = emptyDb();
     const before = migrationsUpTo("20261109172930_watch_started_by");
     await migrate(db, before, silent);
@@ -1239,7 +1239,10 @@ describe("migrations", { timeout: 60_000 }, () => {
       const watch = await (await watchRoutes(store).request(`/${kind}`)).json();
       expect(watch.fullHandoff).toBe(false);
       expect(watch.runs.map((r: { handoffShape: unknown }) => r.handoffShape)).toEqual([null]);
-      expect((await (await runRoutes(store).request(`/${kind}`)).json()).handoffShape).toBeNull();
+      expect(watch.runs.map((r: { handoffOutcome: unknown }) => r.handoffOutcome)).toEqual([null]);
+      const run = await (await runRoutes(store).request(`/${kind}`)).json();
+      expect(run.handoffShape).toBeNull();
+      expect(run.handoffOutcome).toBeNull();
     }
   });
 

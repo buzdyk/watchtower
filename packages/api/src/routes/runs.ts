@@ -10,6 +10,7 @@ import {
   CreateReplyRound,
   CreateRun,
   HANDOFF_SHAPE_IS_SET,
+  HANDOFF_SHAPE_NOT_SET,
   INTERRUPT_LIMIT,
   InterruptRun,
   NOT_A_HANDOFF_RUN,
@@ -463,6 +464,28 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
           requireTurnRunner(run, input.runner);
           if (run.handoffShape !== null && !isDeepStrictEqual(run.handoffShape, input.handoffShape)) {
             throw conflict(HANDOFF_SHAPE_IS_SET);
+          }
+        }
+        // The outcome of a handoff run (ADR 0031) has the same gate as the shape. A second write replaces it. Its nulls
+        // follow the shape: the slice counts exist only in a full review, and a shot-only count only in a shots proof.
+        if (input.handoffOutcome !== undefined) {
+          if (run.kind !== "handoff") throw conflict(NOT_A_HANDOFF_RUN);
+          const shape = input.handoffShape ?? run.handoffShape;
+          if (shape === null) throw conflict(HANDOFF_SHAPE_NOT_SET);
+          requireNotStopped(run);
+          if (run.status !== "running") throw conflict(RUN_IS_NOT_RUNNING);
+          requireTurnRunner(run, input.runner);
+          const outcome = input.handoffOutcome;
+          const sliceSet = outcome.sliceBlocking !== null && outcome.sliceNonBlocking !== null;
+          const sliceNull = outcome.sliceBlocking === null && outcome.sliceNonBlocking === null;
+          if (shape.review === "full" && !sliceSet) {
+            throw new HttpError(400, { error: "a full review gives sliceBlocking and sliceNonBlocking" });
+          }
+          if (shape.review === "light" && !sliceNull) {
+            throw new HttpError(400, { error: "a light review has no slice grill: sliceBlocking and sliceNonBlocking are null" });
+          }
+          if (shape.proof === "output" && outcome.shotOnlyDefects !== null) {
+            throw new HttpError(400, { error: "an output proof takes no shot: shotOnlyDefects is null" });
           }
         }
         const { wakeupId, runner = null } = input;
