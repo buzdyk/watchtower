@@ -132,7 +132,8 @@ Rejected:
   and then the supervisor drops it.
 - `make runner` and `make up` stop the runs in a turn. With a drain, the runs stop at a safe point
   and resume on the same session with their note. The restart cuts only the runs that are still in
-  a turn at the end of the drain. Ctrl-C during the drain of `make runner` or
+  a turn at the end of the drain. A cut run counts toward `INTERRUPT_LIMIT`, so a run at the limit
+  of interrupts in a row fails and does not resume. Ctrl-C during the drain of `make runner` or
   `make up` stops `make`, and the runner does not restart. The runs resume as WT-32 says. When
   `op_check` finds running runs, the agent asks the user before it executes. When the user
   answers `stop` or does not answer, `op_execute` refuses.
