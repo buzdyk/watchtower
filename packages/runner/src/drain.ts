@@ -6,13 +6,15 @@ import { rawKind } from "./errors.ts";
 export const DRAIN_POLL_MS = 5_000;
 
 // How a drain ended (WT-818). skipped: no record, the restart runs at once. idle: no non-ops run is running. until:
-// until passed, and interrupted lists the runs that the restart cuts in a turn. removed: the record is gone, for example
+// until passed, and interrupted lists the runs that the restart cuts in a turn. listed is false when the list of the
+// running runs failed at until: then interrupted has the runs of the last list that a read gives as running, or that
+// have no read, and the drain does not know the runs that started after the last list. removed: the record is gone, for example
 // after "Go on now", or another drain replaced it. aborted: the signal aborted the drain, and the caller does no
 // restart.
 export type DrainEnd =
   | { end: "skipped" }
   | { end: "idle" }
-  | { end: "until"; interrupted: string[] }
+  | { end: "until"; interrupted: string[]; listed: boolean }
   | { end: "removed" }
   | { end: "aborted" };
 
@@ -32,7 +34,8 @@ export type DrainOptions = {
 // lease, waits until no non-ops run of the team runs, until until, or until the record is gone, then removes it.
 // The runner asks each running run to stop at a safe point (WT-847). For each run that leaves the list with a drained
 // stop, the drain says that it stopped and its note, also at the end when the record is gone. At until, it says the runs
-// that the restart cuts in a turn. When the list fails at until, it uses the last list, without the runs that stopped.
+// that the restart cuts in a turn. When the list fails at until, it reads each run of the last list, and keeps only the
+// runs that the read gives as running or that it cannot read.
 // A failed read, a failed write, no live lease or no running run: no record, and the restart runs at once.
 // The removal sends the since of its own record, so the record of another drain stays. After a failed write it
 // sends none: the record ends at its until. An abort waits for the write to settle, then removes a stored record.
@@ -144,16 +147,21 @@ export async function drainRunner({
           if (signal.aborted) throw err;
           say(`No list of the running runs at the end of the drain (${err}). The last list follows.`);
           listed = false;
-          // A run of the last list that stopped at a safe point is not in a turn: the restart does not cut it.
+          // A run of the last list that stopped at a safe point, or that ended its turn another way, is not in a turn:
+          // the restart does not cut it. A run with no ID, or a failed read, stays in the list.
           const left: RunningRun[] = [];
           for (const r of running) {
-            const note = r.id === null ? null : await call(stoppedNote(client, r.id));
-            if (note !== null) say(`Stopped at a safe point: ${r.line}. Note: ${note}`);
-            else left.push(r);
+            const read = r.id === null ? null : await call(readRun(client, r.id));
+            if (read?.note != null) say(`Stopped at a safe point: ${r.line}. Note: ${read.note}`);
+            else if (read === null || read.status === "running") left.push(r);
           }
           running = left;
         }
         await remove(record);
+        if (running.length === 0 && !listed) {
+          say(`The drain ended at ${record.until}. No run of the last list is still in a turn.`);
+          return { end: "until", interrupted: [], listed };
+        }
         if (running.length === 0) {
           say("The drain ended: no run is running.");
           return { end: "idle" };
@@ -164,7 +172,7 @@ export async function drainRunner({
             : `The drain ended at ${record.until}. These runs were in a turn at the last read: the restart cuts each one that is still in a turn. ${RESUME_LINE}`,
         );
         for (const r of running) say(`  ${r.line}`);
-        return { end: "until", interrupted: running.map((r) => r.line) };
+        return { end: "until", interrupted: running.map((r) => r.line), listed };
       }
       try {
         const { drain } = await call(client.runner.get({ team }));
@@ -235,15 +243,21 @@ async function runningRuns(client: Client, team: Team): Promise<RunningRun[]> {
   ];
 }
 
-// The note of a run that the agent stopped at a safe point with drain_stop: the run is interrupted, and its error is a
-// drainedError. Null for another end, or when the read fails.
-async function stoppedNote(client: Client, runId: string): Promise<string | null> {
+// The status of a run, and its note when the agent stopped it at a safe point with drain_stop: the run is interrupted,
+// and its error is a drainedError. note is null for another end. Null when the read fails.
+async function readRun(client: Client, runId: string): Promise<{ status: Run["status"]; note: string | null } | null> {
   try {
     const run = await client.runs.get(runId);
-    return run.status === "interrupted" && run.error?.startsWith(DRAINED) ? drainedNote(run.error).trim() : null;
+    return { status: run.status, note: run.status === "interrupted" && run.error?.startsWith(DRAINED) ? drainedNote(run.error).trim() : null };
   } catch {
     return null;
   }
+}
+
+// The note of a run that the agent stopped at a safe point with drain_stop. Null for another end, or when the read
+// fails.
+async function stoppedNote(client: Client, runId: string): Promise<string | null> {
+  return (await readRun(client, runId))?.note ?? null;
 }
 
 function runLine(run: Run): string {

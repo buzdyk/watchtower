@@ -357,7 +357,7 @@ describe("the drain of op_execute", () => {
       return running;
     });
     const res = await call(OP_EXECUTE);
-    expect(res.json.drain).toEqual({ end: "until", interrupted: ["dev1 WT-7 dev"] });
+    expect(res.json.drain).toEqual({ end: "until", interrupted: ["dev1 WT-7 dev"], listed: true });
     expect(log).toEqual(["drain", "end drain", "make up"]);
     await call(OP_FINISH, { status: "failed", summary: "Test." });
     expect(tools.finished()!.summary).toContain("The drain ended at its until. The restart cut these runs in a turn: dev1 WT-7 dev.");
@@ -568,7 +568,16 @@ describe("the drain of op_execute", () => {
   });
 
   it("drainEndLine names the runs that the restart cuts at until", () => {
-    expect(drainEndLine({ end: "until", interrupted: ["dev1 WT-7 dev"] })).toBe("The drain ended at its until. The restart cut these runs in a turn: dev1 WT-7 dev.");
+    expect(drainEndLine({ end: "until", interrupted: ["dev1 WT-7 dev"], listed: true })).toBe("The drain ended at its until. The restart cut these runs in a turn: dev1 WT-7 dev.");
+  });
+
+  it("drainEndLine hedges the cut runs when the list of the running runs failed at until", () => {
+    expect(drainEndLine({ end: "until", interrupted: ["dev1 WT-7 dev"], listed: false })).toBe(
+      "The drain ended at its until, with no list of the running runs. The restart cut each of these runs of the last list that was still in a turn: dev1 WT-7 dev.",
+    );
+    expect(drainEndLine({ end: "until", interrupted: [], listed: false })).toBe(
+      "The drain ended at its until, with no list of the running runs. No run of the last list was still in a turn.",
+    );
   });
 });
 
