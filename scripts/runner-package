@@ -22,8 +22,10 @@ tsx=$root/packages/runner/node_modules/.bin/tsx
 contract=$(cd "$root/packages/runner" && "$tsx" -e 'import("@watchtower/contract/version").then((m) => console.log(m.CONTRACT_VERSION))')
 printf '%s' "$contract" | grep -Eqx '[0-9a-f]{64}' || { echo "runner-package: no contract version: '$contract'" >&2; exit 1; }
 
+# A failed step removes the stage and the temp file of the package: OUT_DIR keeps no part of a package.
+tmp=
 stage=$(mktemp -d)
-trap 'rm -rf "$stage"' EXIT
+trap 'rm -rf "$stage"; [ -z "$tmp" ] || rm -f "$tmp"' EXIT
 mkdir -p "$stage/packages/runner" "$stage/packages/contract" "$stage/scripts" "$stage/bin"
 cp "$root/package.json" "$root/pnpm-lock.yaml" "$root/pnpm-workspace.yaml" "$stage/"
 cp -R "$root/patches" "$stage/"
