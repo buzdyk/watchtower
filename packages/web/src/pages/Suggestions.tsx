@@ -6,6 +6,7 @@ import { BoxToggle, useBoxOpen, type Box } from "../components/ChatBox.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { formatDate } from "../time.ts";
 import { Time } from "../components/Time.tsx";
+import { unknownStartText } from "./startError.ts";
 
 // What the rows need besides the list: the synced issues, the watch that is not done of each issue, and the issues
 // with a watch in any state. keys: the keys of the load. loadId: each load gives a new id. A copy of the facts, for
@@ -194,7 +195,8 @@ function SuggestionCard({ item, issue, openWatch: watch, facts, chatWatchId, onS
       onStarted((await client.watches.create({ issue: item.issue, kind })).watch);
       setFocusLink(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      // A watch of an issue is in Watches.
+      setError(unknownStartText(err, "Watches") ?? `Could not start the watch: ${err instanceof Error ? err.message : String(err)}`);
       onFailed();
       setRefocus("start");
       if (err instanceof ApiRequestError && err.status === 409 && !watchNow.current) setFocusLinkAfter409(true);
@@ -264,7 +266,7 @@ function SuggestionCard({ item, issue, openWatch: watch, facts, chatWatchId, onS
       )}
       {error && !watch && (
         <p className="state-error" role="alert">
-          Could not start the watch: {error}
+          {error}
         </p>
       )}
     </article>
