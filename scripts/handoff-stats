@@ -39,6 +39,9 @@
 //   light      the runs with a light review and an outcome.
 //   light-regrill  of them, the runs whose outcome has a re-grill blocker.
 //   light-answers  of them, the runs with an answer run, by the rule of the answers column.
+//   skim       the runs with a skim review and an outcome. The size rule picks skim at any pLight.
+//   skim-regrill  of them, the runs whose outcome has a re-grill blocker.
+//   skim-answers  of them, the runs with an answer run, by the rule of the answers column.
 //   no-outcome  the runs of the bucket with no handoffOutcome: the run ended with no call of record_handoff_outcome.
 //
 // Columns of the pOutput table:
@@ -206,7 +209,7 @@ for (const run of handoffs) {
   row.tools += activities.filter((a) => a.kind === "tool").length;
 }
 
-// The answer runs of each counted handoff run, by its id, for the light-answers column.
+// The answer runs of each counted handoff run, by its id, for the light-answers and skim-answers columns.
 const answersOf = new Map();
 
 // The misses, one watch at a time.
@@ -342,6 +345,9 @@ if (buckets) {
     ["light", (_, s, o) => s.review === "light" && o !== null],
     ["light-regrill", (_, s, o) => s.review === "light" && o !== null && o.regrillBlocking > 0],
     ["light-answers", (run, s, o) => s.review === "light" && o !== null && answersOf.has(run.id)],
+    ["skim", (_, s, o) => s.review === "skim" && o !== null],
+    ["skim-regrill", (_, s, o) => s.review === "skim" && o !== null && o.regrillBlocking > 0],
+    ["skim-answers", (run, s, o) => s.review === "skim" && o !== null && answersOf.has(run.id)],
     ["no-outcome", (_, __, o) => o === null],
   ]);
   const pOutput = bucketTable("pOutput", [

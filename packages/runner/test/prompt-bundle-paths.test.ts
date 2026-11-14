@@ -25,9 +25,10 @@ import { issue } from "./fakes.ts";
 
 const BUNDLE = "/bundle";
 const KINDS: RunKind[] = ["scoping", "implementation", "review", "handoff", "merge", "answer", "chat", "ops", "check"];
-const SHAPES: Shape[] = (["shots", "output"] as const).flatMap((proof) =>
-  (["full", "light"] as const).map((review) => ({ proof, review })),
-);
+const SHAPES: Shape[] = [
+  ...(["shots", "output"] as const).flatMap((proof) => (["full", "light"] as const).map((review) => ({ proof, review }))),
+  { proof: "output", review: "skim" },
+];
 // A skill of the steps of a handoff run, /<name> in backticks: the bundle line makes it /${PLUGIN}:<name>.
 const STEP_SKILL = /`\/([a-z][\w-]*)[`\s]/g;
 // A skill with no backticks, as /proof-pr in a block or in the description of a tool. isRepoSkill drops a path or a

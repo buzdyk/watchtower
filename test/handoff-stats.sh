@@ -30,6 +30,8 @@ const shapes = {
   "output/full": { proof: "output", proofReason: "jev", review: "full", reviewReason: "hold-path", ...jev(0.9, 0.9) },
 };
 const shape = (proof, review) => shapes[`${proof}/${review}`];
+// The size rule gives skim at any pLight, with output proof.
+const skim = { proof: "output", proofReason: "jev", review: "skim", reviewReason: "size", ...jev(0.9, 0.56) };
 // The outcome of a run (ADR 0031): the slice counts only in a full review, a shot-only count only in a shots proof.
 const outcome = (sliceBlocking, sliceNonBlocking, regrillBlocking, proofDefects, shotOnlyDefects) =>
   ({ sliceBlocking, sliceNonBlocking, regrillBlocking, proofDefects, shotOnlyDefects });
@@ -86,6 +88,10 @@ const runs = [
     run("h17", "w12", "handoff", at(5, 10), { handoffShape: shape("output", "full") }),
     run("h18", "w13", "handoff", at(5, 10), { handoffShape: shape("output", "light") }),
     run("a6", "w13", "answer", at(5, 14)),
+    // Two skim runs (WT-825) in one pLight bucket: one with a re-grill blocker and an answer run after it.
+    run("h19", "w14", "handoff", at(5, 10), { handoffShape: skim, handoffOutcome: outcome(null, null, 1, 0, null) }),
+    run("a7", "w14", "answer", at(5, 14)),
+    run("h20", "w15", "handoff", at(5, 10), { handoffShape: skim, handoffOutcome: outcome(null, null, 0, 0, null) }),
   ] : []),
 ];
 const watches = {
@@ -102,6 +108,8 @@ const watches = {
   w11: { id: "w11", prOpenedAt: null, prMergedAt: null },
   w12: { id: "w12", prOpenedAt: null, prMergedAt: null },
   w13: { id: "w13", prOpenedAt: null, prMergedAt: null },
+  w14: { id: "w14", prOpenedAt: null, prMergedAt: null },
+  w15: { id: "w15", prOpenedAt: null, prMergedAt: null },
 };
 // The review rounds, by the run that opened them: the reviewer's seat. h9, h2 and h17 have a blocker. h15 has only a
 // non-blocking finding. h2 has a null probability, so its blocker is in no bucket. h17 has no outcome, so its blocker
@@ -244,7 +252,7 @@ contract_bad() {
     const runs = JSON.parse(await (await import("node:fs/promises")).readFile(process.argv[1], "utf8"));
     const fits = (s, o) => o === null || (HandoffOutcome.safeParse(o).success
       && (s.review === "full") === (o.sliceBlocking !== null && o.sliceNonBlocking !== null)
-      && (s.review === "light") === (o.sliceBlocking === null && o.sliceNonBlocking === null)
+      && (s.review !== "full") === (o.sliceBlocking === null && o.sliceNonBlocking === null)
       && (s.proof === "shots" || o.shotOnlyDefects === null));
     console.log(runs.filter(([, s, o]) => !HandoffShape.safeParse(s).success || !fits(s, o)).map(([id]) => id).join(" ") || "none");
   ' "$tmp/shapes.json" 2>&1)
@@ -329,16 +337,17 @@ echo "$out"
 table() { echo "$out" | awk -v t="$1" 'index($0, t) == 1 { on = 1; skip = 1; next } on && skip { skip = 0; next } on { if (NF == 0) exit; $1 = $1; print }'; }
 check "--buckets exits 0" '[ $rc -eq 0 ]'
 check "--buckets keeps the table of the shapes" '[ "$(row shots/full)" = "shots/full 2 2.00 2.0 2.0 1 1 2" ]'
-check "the pLight table: a bucket of 0.05 for each pLight, full and light runs, the slice, re-grill and seat blockers, the answer runs and no outcome; a run with no outcome only in no-outcome" \
-  '[ "$(table "pLight buckets")" = "pLight full full-slice full-regrill full-seat light light-regrill light-answers no-outcome
-0.60-0.65 1 0 1 0 0 0 0 0
-0.90-0.95 1 1 0 1 2 1 1 3
-0.95-1.00 0 0 0 0 1 0 0 0" ]'
+check "the pLight table: a bucket of 0.05 for each pLight, full, light and skim runs, the slice, re-grill and seat blockers, the answer runs and no outcome; a run with no outcome only in no-outcome" \
+  '[ "$(table "pLight buckets")" = "pLight full full-slice full-regrill full-seat light light-regrill light-answers skim skim-regrill skim-answers no-outcome
+0.55-0.60 0 0 0 0 0 0 0 2 1 1 0
+0.60-0.65 1 0 1 0 0 0 0 0 0 0 0
+0.90-0.95 1 1 0 1 2 1 1 0 0 0 3
+0.95-1.00 0 0 0 0 1 0 0 0 0 0 0" ]'
 check "the pOutput table: shots runs with a shot, shot-only defects, output runs, output runs with a defect and no outcome; a run with no outcome only in no-outcome" \
   '[ "$(table "pOutput buckets")" = "pOutput shots shots-only output output-defects no-outcome
 0.50-0.55 1 1 0 0 0
 0.85-0.90 1 0 0 0 0
-0.90-0.95 0 0 2 1 3
+0.90-0.95 0 0 4 1 3
 0.95-1.00 0 0 1 0 0" ]'
 check "a run with a null probability or no shape is in no bucket, and a note gives the count" \
   '[[ $out == *"5 handoff run(s) with no shape or with a null probability: in no bucket."* ]]'

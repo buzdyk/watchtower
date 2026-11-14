@@ -840,6 +840,35 @@ describe("handoff shapes", () => {
     }
   });
 
+  // The size rule (ADR 0031): skim only with the reason size, output proof and a Jev answer.
+  describe("the skim review", () => {
+    const skim = { ...shape, review: "skim", reviewReason: "size" };
+
+    it("takes skim with the reason size, output proof and a Jev answer, at each pLight", () => {
+      expect(HandoffShape.safeParse(skim).success).toBe(true);
+      expect(HandoffShape.safeParse({ ...skim, pLight: 0.1 }).success).toBe(true);
+    });
+
+    it("refuses skim with any other reason", () => {
+      for (const reviewReason of ["jev", "jev-unsure", "hold-path", "user", "no-jev"]) {
+        expect(HandoffShape.safeParse({ ...skim, reviewReason }).success, reviewReason).toBe(false);
+      }
+      expect(HandoffShape.safeParse({ ...noJev, review: "skim", reviewReason: "size" }).success).toBe(false);
+    });
+
+    it("refuses skim with shots proof", () => {
+      expect(HandoffShape.safeParse({ ...skim, proof: "shots", proofReason: "jev-unsure" }).success).toBe(false);
+    });
+
+    it("refuses the reason size on the proof axis, or with a review that is not skim", () => {
+      expect(HandoffShape.safeParse({ ...skim, proofReason: "size" }).success).toBe(false);
+      expect(HandoffShape.safeParse({ ...skim, proof: "shots", proofReason: "size" }).success).toBe(false);
+      for (const review of ["light", "full"]) {
+        expect(HandoffShape.safeParse({ ...skim, review }).success, review).toBe(false);
+      }
+    });
+  });
+
   it("refuses another value, a probability out of 0 to 1, and a missing key", () => {
     expect(HandoffShape.safeParse({ ...shape, proof: "video" }).success).toBe(false);
     expect(HandoffShape.safeParse({ ...shape, review: "none" }).success).toBe(false);

@@ -332,7 +332,8 @@ describe("createClaim", () => {
     // The claimed run has no shape on a first start.
     it("starts a first start with the blocks of the shape that Jev picked, the shape that it stores", async () => {
       const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.9 })) } satisfies JevPort;
-      const lineCounts = async () => ({ files: [{ path: "packages/runner/src/claim.ts", added: 3, removed: 1 }], paths: ["packages/runner/src/claim.ts"] });
+      // Over HANDOFF_SKIM_MAX_LINES, so the size rule does not apply.
+      const lineCounts = async () => ({ files: [{ path: "packages/runner/src/claim.ts", added: 60, removed: 1 }], paths: ["packages/runner/src/claim.ts"] });
       const pick = createHandoffShape({ jev, holdPaths: () => ["docs/adrs/**"], lineCounts, log: () => {} });
       const claimed = run({ kind: "handoff", handoffShape: null });
       const out = claimOf({ claims: [claimed], pick });
@@ -349,6 +350,25 @@ describe("createClaim", () => {
       expect(input.prompt).toContain(BLOCKS.outputProof.replaceAll("{{pr}}", "9"));
       expect(input.prompt).not.toContain(BLOCKS.fullReview.replaceAll("{{pr}}", "9"));
       expect(input.prompt).not.toContain(BLOCKS.shotsProof.replaceAll("{{pr}}", "9"));
+    });
+
+    it("starts a first start of a small branch with the skim block and only proof-pr, the shape that it stores (WT-825)", async () => {
+      const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.5 })) } satisfies JevPort;
+      const lineCounts = async () => ({ files: [{ path: "packages/runner/src/claim.ts", added: 3, removed: 1 }], paths: ["packages/runner/src/claim.ts"] });
+      const pick = createHandoffShape({ jev, holdPaths: () => ["docs/adrs/**"], lineCounts, log: () => {} });
+      const claimed = run({ kind: "handoff", handoffShape: null });
+      const out = claimOf({ claims: [claimed], pick });
+      await out.claim.claim();
+      await Promise.all(out.slots.claimTasks());
+      await settled();
+      const stored = out.client.runs.update.mock.calls.find(([, patch]) => "handoffShape" in patch)![1].handoffShape as HandoffShape;
+      expect(stored).toMatchObject({ proof: "output", proofReason: "jev", review: "skim", reviewReason: "size", pOutput: 0.9, pLight: 0.5 });
+      const [started, input] = out.startRun.mock.calls[0]! as unknown as [Run, { prompt: string }];
+      expect(started.handoffShape).toEqual(stored);
+      expect(input.prompt).toContain("proof output, review skim");
+      expect(input.prompt).toContain(BLOCKS.skimReview.replaceAll("{{pr}}", "9"));
+      expect(input.prompt).not.toContain(BLOCKS.lightReview.replaceAll("{{pr}}", "9"));
+      expect(input.prompt).not.toContain(BLOCKS.fullReview.replaceAll("{{pr}}", "9"));
     });
 
     it("keeps the shape that a run stored: no second pick and no second write", async () => {

@@ -28,19 +28,25 @@ A handoff run has a shape on two axes:
   matters, and commands and their output for an api or runner change) or `output` (commands and
   their output only, no stack in a browser).
 - Review: `full` (steps 1 to 3 of `/handoff-pr`: the slice grill agents, the reviewer's seat and
-  the re-grill) or `light` (one reviewer subagent runs `/grill-pr-review` and posts the round,
+  the re-grill), `light` (one reviewer subagent runs `/grill-pr-review` and posts the round,
   the main agent fixes and answers, and a new reviewer subagent re-grills the fixes with the
-  review lens and gives the verdicts). Step 4 (the outstanding items) is the same for both
-  values.
+  review lens and gives the verdicts) or `skim` (the main agent holds both seats and starts no
+  subagent: it reads the diff, runs the tests, applies review lens §3 and posts the round, fixes
+  and answers, re-grills its fixes with the revert check of each pinning test and gives the
+  verdicts). Step 4 (the outstanding items) is the same for each value. In `skim`, the main agent
+  also does the work that steps 4 and 5 give to another agent.
 
 The safe value of the proof is `shots`, and the safe value of the review is `full`. The other
-value of each axis is its cheap value. The proof axis changes the proof only for a PR with a web
-change. For a PR with no web change, `shots` and `output` give the same proof.
+value of the proof is its cheap value. `light` and `skim` are the cheap values of the review.
+A `skim` review writes and closes one review round, as the other values do: the merge rule of
+[ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md) holds a PR with no closed
+round. The proof axis changes the proof only for a PR with a web change. For a PR with no web
+change, `shots` and `output` give the same proof.
 
 `HandoffShape` in `packages/contract` holds the value of each axis and the reason for each value:
-`jev`, `jev-unsure`, `no-jev`, `hold-path` or `user`. It also holds the Jev model that answered,
-and the two probabilities `pOutput` and `pLight`. `Run.handoffShape` stores it. It is null for a
-run that is not a handoff run, and null until the runner picks the shape.
+`jev`, `jev-unsure`, `no-jev`, `hold-path`, `user` or `size`. It also holds the Jev model that
+answered, and the two probabilities `pOutput` and `pLight`. `Run.handoffShape` stores it. It is
+null for a run that is not a handoff run, and null until the runner picks the shape.
 
 ### The pick
 
@@ -57,13 +63,20 @@ rules apply in this order:
    enough, and `pLight`, the probability that `light` review is enough. Each axis takes its cheap
    value with the reason `jev` when its probability is at or above its threshold. Otherwise it
    takes its safe value with the reason `jev-unsure`. The threshold of each axis is 0.8.
-4. Hold paths: this rule applies only after rule 3. When a path of a file that the branch
-   changes matches a merge hold path
+   The size rule applies after this rule, before rule 4: when the proof is `output`, each file
+   of the branch has line counts (no binary file), and the added and removed lines of all files
+   are at most `HANDOFF_SKIM_MAX_LINES` (50), the review is `skim` with the reason `size`. The
+   size rule reads the line counts that go to Jev. It does not read `pLight`: on 2026-11-14 the
+   first 10 shaped runs had `pLight` at most 0.56, so a second `pLight` threshold does not apply.
+   Only the size rule gives `skim`.
+4. Hold paths: this rule applies only after rule 3 and the size rule. When a path of a file that
+   the branch changes matches a merge hold path
    ([ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md)), the review is
    `full` with the reason `hold-path`. This rule reads each path of the branch, also the paths
-   that do not go to Jev. This rule wins over the answer of Jev. The proof axis stays as rule 3
-   gives it. Rule 4 reads the paths at the pick. A hold path that a fix of the run adds does not
-   change the shape. The merge rule of ADR 0021 still holds that PR for a person.
+   that do not go to Jev. This rule wins over the answer of Jev and over the size rule. The proof
+   axis stays as rule 3 gives it. Rule 4 reads the paths at the pick. A hold path that a fix of
+   the run adds does not change the shape. The merge rule of ADR 0021 still holds that PR for a
+   person.
 
 When the runner cannot store `handoffShape`, the run does not start. It fails with an error that
 names the failed write, and a new start of the run picks again. So the stored shape is always
@@ -89,7 +102,9 @@ of the steps. The first message is not `/handoff-pr <PR number>`.
 The instructions come from the runner, not from the repo of the PR. The skills that the blocks
 call (`grill-pr`, `grill-pr-review` and `proof-pr`) and the review lens still come from the repo
 until WT-111 moves them into the runner. The session of a handoff run with a shape lists only
-the skills that the blocks of its shape call. It does not list `handoff-pr`.
+the skills that the blocks of its shape call. It does not list `handoff-pr`. A `skim` session
+lists only `proof-pr`, and the system prompt of a `skim` run says that the main agent holds the
+two seats.
 
 A handoff run that started with `/handoff-pr <PR number>`, before the runner picked shapes, has no
 shape. The runner does not pick a shape for it, and on each resume its session keeps the skill
@@ -119,16 +134,17 @@ The record holds only the counts that the other records do not have:
 
 | Field | Count |
 | -- | -- |
-| `sliceBlocking`, `sliceNonBlocking` | The findings of the step 1 slice grill of a `full` review, after the merge of the reports. Null in a `light` review. |
-| `regrillBlocking` | The new blockers that the re-grills of steps 3 to 6 found in the fixes, the sum of each pass. |
+| `sliceBlocking`, `sliceNonBlocking` | The findings of the step 1 slice grill of a `full` review, after the merge of the reports. Null in a `light` and in a `skim` review. |
+| `regrillBlocking` | The new blockers that the re-grills of steps 3 to 6 found in the fixes, the sum of each pass. In a `skim` review, the re-grills of the main agent. |
 | `proofDefects` | The defects that the step 5 proof showed. |
 | `shotOnlyDefects` | Of them, the defects that only a screenshot or a video showed. Null when the proof took no shot, and in an `output` proof. |
 
 The review round of the run holds the findings of the reviewer's seat, and
 `scripts/handoff-stats` gives the later misses: the answer runs and the extractions after the
 merge. `scripts/handoff-stats --buckets` puts each run in a bucket of 0.05 by its `pLight` and
-by its `pOutput`, and counts the outcomes of each bucket. A run with a null probability is in no
-bucket. A run with no outcome counts only in the `no-outcome` column of its bucket.
+by its `pOutput`, and counts the outcomes of each bucket. The `pLight` table has the columns
+`skim`, `skim-regrill` and `skim-answers` for the `skim` runs. A run with a null probability is
+in no bucket. A run with no outcome counts only in the `no-outcome` column of its bucket.
 
 A `full` run with a slice-grill blocker is the proxy for a blocker that a `light` review misses.
 The fix of that blocker comes before the reviewer's seat, so the proxy can only raise a
@@ -142,8 +158,11 @@ Rejected:
 
 ## Consequences
 
-- A small PR gets `light` review when Jev is sure, and a small web PR also gets `output` proof.
+- A small PR that the size rule does not pick gets `light` review when Jev is sure, and a small web
+  PR also gets `output` proof.
   When Jev is not sure, fails or has no token, the run gets the full process of `/handoff-pr`.
+- A PR with `output` proof, no binary file and at most 50 changed lines gets `skim` review, with
+  no subagent, when it touches no hold path.
 - A PR that touches a hold path at the pick gets `full` review, also when Jev is sure. A hold
   path that a fix adds after the pick does not change the review, but the PR still waits for a
   person to merge it.
@@ -151,7 +170,8 @@ Rejected:
 - `scripts/handoff-stats` gives the hours, the subagents, the tool calls and the misses of the
   handoff runs for each shape.
 - `scripts/handoff-stats --buckets` gives the outcomes of the handoff runs for each bucket of
-  `pLight` and `pOutput`. A change of a threshold goes to this ADR and to the contract.
+  `pLight` and `pOutput`. A change of a threshold or of `HANDOFF_SKIM_MAX_LINES` goes to this ADR
+  and to the contract.
 - A change to the steps of `/handoff-pr` goes to the instruction blocks in the runner too.
 - Answer runs and merge runs keep their process.
 
@@ -162,4 +182,5 @@ Rejected:
   [0034](0034-the-store-holds-the-instructions-of-the-runs.md).
 - Skills: `handoff-pr` of the `wt` bundle (`/bundles/wt` in the web app).
 - Issues: WT-758 (handoff shapes), WT-430 (a limit for each repo), WT-111 (the skills in the
-  runner), WT-816 (the outcome record), WT-815 (the thresholds).
+  runner), WT-816 (the outcome record), WT-815 (the thresholds), WT-825 (the `skim` review),
+  WT-814 (the thresholds and the size limit in the team settings).

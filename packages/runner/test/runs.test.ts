@@ -3895,6 +3895,19 @@ describe("handoff runs", () => {
     expect((calls[0]!.options.systemPrompt as { append: string }).append).toContain("Follow the steps in your first message");
   });
 
+  it("run the steps of a skim shape with only proof-pr, and tell the main agent that it holds the two seats (WT-825)", async () => {
+    const shape = { proof: "output", proofReason: "jev", review: "skim", reviewReason: "size", model: "jev@1", pOutput: 0.9, pLight: 0.5 } as const;
+    const { fake, runner, calls } = setup({ queue: [handoffRun({ handoffShape: shape })], found: inReview });
+    withPr(fake);
+    await runner.claim();
+    await runner.idle();
+    expect(calls[0]!.prompt).toBe(handoffPrompt(9, { proof: "output", review: "skim" }));
+    expect(calls[0]!.options.skills).toEqual(["wt:proof-pr"]);
+    const append = (calls[0]!.options.systemPrompt as { append: string }).append;
+    expect(append).toContain("You, the main agent, hold the two seats, and start no subagent.");
+    expect(append).not.toContain("Different agents hold the two seats.");
+  });
+
   it("start a run with no shape with the blocks, the skills and the lines of the shape that it picks, not /handoff-pr (ADR 0031)", async () => {
     const { fake, runner, calls } = setup({ queue: [handoffRun({ handoffShape: null })], found: inReview });
     withPr(fake);

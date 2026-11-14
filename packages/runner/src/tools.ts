@@ -409,7 +409,7 @@ export function createToolset({
 function recordHandoffOutcomeTool(client: Client, runId: string, runner: string): SdkMcpToolDefinition<any> {
   return tool(
     RECORD_HANDOFF_OUTCOME,
-    "Record what the review and the proof of this handoff run found, in step 6 before close_review. sliceBlocking and sliceNonBlocking: the step 1 findings of a full review after the merge of the reports, null in a light review. regrillBlocking: the new blockers that the re-grills of steps 3 to 6 found in the fixes, the sum of each pass. proofDefects: the defects that step 5 showed. shotOnlyDefects: of them, the ones that only a screenshot or a video showed, null when the proof took no shot. A second call replaces the first.",
+    "Record what the review and the proof of this handoff run found, in step 6 before close_review. sliceBlocking and sliceNonBlocking: the step 1 findings of a full review after the merge of the reports, null in a light or a skim review. regrillBlocking: the new blockers that the re-grills of steps 3 to 6 found in the fixes, the sum of each pass. proofDefects: the defects that step 5 showed. shotOnlyDefects: of them, the ones that only a screenshot or a video showed, null when the proof took no shot. A second call replaces the first.",
     HandoffOutcome.shape,
     (args) =>
       call(HandoffOutcome, args, async (handoffOutcome) => {
