@@ -309,15 +309,18 @@ function SettingsForm({
             <Link to={settingsVersionPath(team, base.number)}>v{base.number}</Link>
           </>
         )}
-        {newer !== null && (
-          <span>
-            {/* In a new tab: the edits stay in this page. */}
-            <Link to={settingsVersionPath(team, newer)} target="_blank" rel="noopener">
-              v{newer}
-            </Link>{" "}
-            is now the current version.
-          </span>
-        )}
+        {/* The status region stays in the page with no note, so that a screen reader reads the note when it comes. */}
+        <span role="status">
+          {newer !== null && (
+            <>
+              {/* In a new tab: the edits stay in this page. */}
+              <Link to={settingsVersionPath(team, newer)} target="_blank" rel="noopener">
+                v{newer}
+              </Link>{" "}
+              is now the current version.
+            </>
+          )}
+        </span>
       </p>
       <form className="watch-fields" aria-label={`Settings of team ${team}`} onSubmit={save} noValidate>
         {(Object.keys(CHOICES) as (keyof typeof CHOICES)[]).map((key) => (

@@ -112,7 +112,7 @@ describe("settings page", () => {
     expect(writeSettings).toHaveBeenCalledTimes(1);
     expect(writeSettings).toHaveBeenCalledWith("WT", { base: 2, note: "Fewer runs", settings: { ...v2.settings, maxRuns: 3, releaseTestPr: 12 } });
     expect(Object.keys((writeSettings.mock.calls[0] as unknown[])[1] as object)).toEqual(["base", "note", "settings"]);
-    expect(await main(v).findByRole("status")).toHaveTextContent("Saved version 3.");
+    expect(await f.findByRole("status")).toHaveTextContent("Saved version 3.");
     const current = main(v).getByRole("region", { name: "Current settings" });
     expect(within(current).getByText("current")).toHaveClass("badge");
     expect(within(current).getByRole("link", { name: "v3" })).toHaveAttribute("href", "/settings/WT/versions/3");
@@ -137,6 +137,20 @@ describe("settings page", () => {
     await waitFor(() => expect(current).toHaveTextContent("v3 is now the current version."));
     expect(within(current).getByRole("link", { name: "v3" })).toHaveAttribute("href", "/settings/WT/versions/3");
     expect(within(current).getByRole("link", { name: "v2" })).toBeInTheDocument();
+  });
+
+  it("the note of a new version is in a status region that is in the page before the note, so a screen reader reads it", async () => {
+    const v3 = settingsVersion({ id: "sv3", number: 3, note: "Other tab", settings: { ...v2.settings, mergeMain: "always" } });
+    let list = [v2, v1];
+    const v = view(wt({ settingsVersions: async () => list }), "/settings/WT");
+    await form(v);
+    await main(v).findByRole("list", { name: "Versions" });
+    const status = within(main(v).getByRole("region", { name: "Current settings" })).getByRole("status");
+    expect(status).toBeEmptyDOMElement();
+    list = [v3, v2, v1];
+    await act(async () => changes.change("team_settings_versions"));
+    await waitFor(() => expect(status).toHaveTextContent("v3 is now the current version."));
+    expect(within(status).getByRole("link", { name: "v3" })).toHaveAttribute("href", "/settings/WT/versions/3");
   });
 
   it("a 409 for base names the current version and links it; the form takes its values and keeps the edits; the next Save has that base", async ({ signal }) => {
@@ -209,7 +223,7 @@ describe("settings page", () => {
       "Could not save: the API did not answer in 30 s. The API can still have saved the settings: look in the Versions list before you save again.",
     );
     await user.click(save(v));
-    expect(await main(v).findByRole("status")).toHaveTextContent("Version 3 has your settings. It is now the current version of WT.");
+    expect(await f.findByRole("status")).toHaveTextContent("Version 3 has your settings. It is now the current version of WT.");
     expect(main(v).queryByRole("alert")).not.toBeInTheDocument();
     expect(main(v).queryByText(/a new Save writes/)).not.toBeInTheDocument();
     const current3 = main(v).getByRole("region", { name: "Current settings" });
