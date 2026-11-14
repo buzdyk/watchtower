@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { answerPrompt, answersPrompt, checkSystemAppend, handoffPrompt, issuePrompt, mergePrompt, opsPrompt, opsSystemPrompt, prNumber, resumePrompt, skillPrompt, systemAppend, chatPrompt, chatReplyPrompt } from "../src/prompts.ts";
+import { RESUME_AFTER_CUT } from "../src/drain.ts";
 import { fakeClient, issue, question, review, verdictOf, wakeup } from "./fakes.ts";
 
 describe("record_extraction in the prompts", () => {
@@ -634,6 +635,21 @@ describe("review prompt", () => {
     expect(fake.reviews.get).not.toHaveBeenCalled();
   });
 
+  it("shows the extraction of a filed answer, then its Linear issue", async () => {
+    const { fake, client } = fakeClient();
+    const r = review();
+    const b1 = r.findings[0]!;
+    const filed = { ...b1.answers[0]!, triage: "file" as const, body: "Later.", fixedIn: null, pinningTest: null, extractionId: "ex1" };
+    fake.reviews.get.mockResolvedValueOnce({ ...r, findings: [{ ...b1, answers: [filed] }] });
+    expect(await resumePrompt(client, wakeup({ reason: "review-answered", refId: r.id }))).toContain(
+      "Answer (file): Later. [filed as extraction ex1]",
+    );
+    fake.reviews.get.mockResolvedValueOnce({ ...r, findings: [{ ...b1, answers: [{ ...filed, linkedIssue: "WT-200" }] }] });
+    expect(await resumePrompt(client, wakeup({ reason: "review-answered", refId: r.id }))).toContain(
+      "Answer (file): Later. [filed as WT-200]",
+    );
+  });
+
   it("says when no finding waits for a verdict", async () => {
     const { fake, client } = fakeClient();
     const r = review();
@@ -734,8 +750,9 @@ describe("ops prompts", () => {
       expect(prompt).toContain("op_check gives drainWaits for each run. In the context, put the runs in separate lists. First the runs that the drain waits for, drainWaits true: the runs of team WT.");
       expect(prompt).toContain("Then the runs of other teams, drainWaits false: the drain does not wait for them.");
       expect(prompt).toContain("When a run has drainWaits null, its team is not known: put it in a third list, and say that the drain can wait for it or not.");
-      expect(prompt).toContain('"drain" lets the running runs of team WT end their turns first, at most 10 minutes, before the restart.');
-      expect(prompt).not.toContain('"drain" lets the running runs end their turns first');
+      expect(prompt).toContain('"drain" asks the running runs of team WT to stop at a safe point, and waits for them at most 20 minutes before the restart.');
+      // The default drain line of stopsRunsSteps names no team: up and release have the line of everyTeamDrain instead.
+      expect(prompt).not.toContain('"drain" asks the running runs to stop at a safe point');
     }
     expect(opsPrompt("up", "NS")).toContain("drainWaits true: the runs of team NS.");
     // Only make up restarts the api: a release asks before its follow-up is known.
@@ -744,7 +761,28 @@ describe("ops prompts", () => {
     expect(opsPrompt("release")).not.toContain("the restart stops their turns");
     for (const prompt of [opsPrompt("runner"), opsPrompt("runner", "NS"), opsPrompt("pull")]) expect(prompt).not.toContain("drainWaits");
     for (const prompt of [opsPrompt("runner"), opsPrompt("runner", "NS")]) {
-      expect(prompt).toContain('"drain" lets the running runs end their turns first, at most 10 minutes, before the restart.');
+      expect(prompt).toContain('"drain" asks the running runs to stop at a safe point, and waits for them at most 20 minutes before the restart.');
+    }
+    for (const prompt of [opsPrompt("runner"), opsPrompt("up"), opsPrompt("release")]) {
+      expect(prompt).toContain(`A run that is still in a turn then is cut, as on "go-on". ${RESUME_AFTER_CUT}`);
+      expect(prompt).not.toContain("10 minutes");
+    }
+  });
+
+  // On "go-on" the restart cuts each running run, so the go-on context says RESUME_AFTER_CUT, the last line of the drain:
+  // a cut run at INTERRUPT_LIMIT fails.
+  it("the context of the go-on question says that a cut run at INTERRUPT_LIMIT fails, with the last line of the drain", () => {
+    expect(RESUME_AFTER_CUT).toBe("A cut run resumes after the restart, unless it reached the limit of interrupts in a row (INTERRUPT_LIMIT): then it fails.");
+    const qualified = RESUME_AFTER_CUT;
+    const contexts: [string, string][] = [
+      [opsPrompt("runner"), "The restart stops the turns of these runs."],
+      [opsPrompt("runner", "NS"), "The restart stops the turns of these runs."],
+      [opsPrompt("up"), "make up stops the turns of these runs."],
+      [opsPrompt("release"), "A follow-up stops the turns of these runs."],
+    ];
+    for (const [prompt, stops] of contexts) {
+      expect(prompt).not.toContain("They resume after the restart.");
+      expect(prompt).toContain(`Put the list of the runs in the context. ${stops} ${qualified}`);
     }
   });
 });

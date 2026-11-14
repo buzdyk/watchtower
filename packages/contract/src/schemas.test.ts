@@ -21,6 +21,8 @@ import {
   PutPublish,
   PutRelease,
   RecordAsk,
+  ReportRunner,
+  RunnerState,
   RecordCheckResult,
   Release,
   RELEASE_IS,
@@ -31,6 +33,11 @@ import {
   InProgressWatch,
   DecideSighting,
   DIALOG_CHARS,
+  DrainStop,
+  drainedError,
+  drainedNote,
+  InterruptRun,
+  WakeupReason,
   extractionDialog,
   extractionHintAnswer,
   hintAnswer,
@@ -249,6 +256,16 @@ describe("CreateFindingAnswer", () => {
     expect(
       CreateFindingAnswer.safeParse({ ...base, triage: "file", linkedIssue: "WT-30" }).success,
     ).toBe(true);
+  });
+
+  // A finding that the run filed as an extraction has no Linear issue yet (WT-141).
+  it("takes an extraction ID instead of linkedIssue for a filed finding", () => {
+    expect(CreateFindingAnswer.safeParse({ ...base, triage: "file", extractionId: "ex1" }).success).toBe(true);
+    expect(
+      CreateFindingAnswer.safeParse({ ...base, triage: "file", linkedIssue: "WT-30", extractionId: "ex1" }).success,
+    ).toBe(false);
+    expect(CreateFindingAnswer.safeParse({ ...base, triage: "file", extractionId: "" }).success).toBe(false);
+    expect(CreateFindingAnswer.safeParse({ ...base, triage: "answer", extractionId: "ex1" }).success).toBe(false);
   });
 
   it("accepts a plain answer", () => {
@@ -797,13 +814,14 @@ describe("handoff shapes", () => {
     proof: "output",
     proofReason: "jev",
     review: "full",
-    reviewReason: "hold-path",
+    reviewReason: "review-path",
     model: "jev-latest@1.14.0",
     pOutput: 0.9,
     pLight: 0.95,
     outputThreshold: 0.8,
     lightThreshold: 0.8,
     skimMaxLines: 50,
+    reviewPaths: ["packages/runner/src/gate.ts"],
   };
 
   const noJev = {
@@ -817,22 +835,26 @@ describe("handoff shapes", () => {
     outputThreshold: null,
     lightThreshold: null,
     skimMaxLines: null,
+    reviewPaths: null,
   };
   // jev takes a threshold equal to its probability, jev-unsure a threshold above it.
   const jev = { model: "jev-latest@1.14.0", pOutput: 0.5, pLight: 0.5, skimMaxLines: 50 };
-  const at = { output: { jev: 0.5, "jev-unsure": 0.6 }, light: { jev: 0.5, "jev-unsure": 0.6, "hold-path": 0.1 } } as const;
+  const at = { output: { jev: 0.5, "jev-unsure": 0.6 }, light: { jev: 0.5, "jev-unsure": 0.6, "review-path": 0.1 } } as const;
+  // The review paths that go with each review reason: only review-path has a match.
+  const pathsOf = (reviewReason: string) => (reviewReason === "review-path" ? ["packages/runner/src/gate.ts"] : []);
 
   it("takes each shape that the rules of the pick can give", () => {
     expect(HandoffShape.safeParse(shape).success).toBe(true);
     expect(HandoffShape.safeParse(noJev).success).toBe(true);
     expect(HandoffShape.safeParse({ ...noJev, proofReason: "user", reviewReason: "user" }).success).toBe(true);
     for (const [proof, proofReason] of [["output", "jev"], ["shots", "jev-unsure"]]) {
-      for (const [review, reviewReason] of [["light", "jev"], ["full", "jev-unsure"], ["full", "hold-path"]]) {
+      for (const [review, reviewReason] of [["light", "jev"], ["full", "jev-unsure"], ["full", "review-path"]]) {
         const thresholds = {
           outputThreshold: at.output[proofReason as keyof typeof at.output],
           lightThreshold: at.light[reviewReason as keyof typeof at.light],
         };
-        expect(HandoffShape.safeParse({ ...jev, ...thresholds, proof, proofReason, review, reviewReason }).success).toBe(true);
+        const reviewPaths = pathsOf(reviewReason!);
+        expect(HandoffShape.safeParse({ ...jev, ...thresholds, proof, proofReason, review, reviewReason, reviewPaths }).success).toBe(true);
       }
     }
   });
@@ -879,9 +901,24 @@ describe("handoff shapes", () => {
       { ...shape, proof: "output", proofReason: "jev-unsure" },
       { ...shape, review: "full", reviewReason: "jev" },
       { ...shape, review: "light", reviewReason: "jev-unsure" },
-      // hold-path is only on the review, and gives full.
-      { ...shape, proof: "shots", proofReason: "hold-path" },
+      // review-path is only on the review, and gives full.
+      { ...shape, proof: "shots", proofReason: "review-path" },
       { ...shape, review: "light" },
+      // A Jev answer has the review paths: review-path with a match, another reason with none. Sorted, at most 20.
+      { ...shape, reviewPaths: null },
+      { ...shape, reviewPaths: [] },
+      { ...shape, reviewReason: "jev-unsure", lightThreshold: 0.96 },
+      { ...shape, reviewPaths: ["b.ts", "a.ts"] },
+      { ...shape, reviewPaths: ["a.ts", "a.ts"] },
+      { ...shape, reviewPaths: [""] },
+      { ...shape, reviewPaths: Array.from({ length: 21 }, (_, i) => `f${String(i).padStart(2, "0")}.ts`) },
+      // A shape with no Jev answer has no review paths.
+      { ...noJev, reviewPaths: [] },
+      { ...noJev, proofReason: "user", reviewReason: "user", reviewPaths: [] },
+      // hold-path is the rule 4 of before WT-845: only a stored shape has it.
+      { ...shape, reviewReason: "hold-path" },
+      { ...shape, reviewReason: "hold-path", reviewPaths: [] },
+      { ...shape, proof: "shots", proofReason: "hold-path" },
     ]) {
       expect(HandoffShape.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
     }
@@ -889,7 +926,7 @@ describe("handoff shapes", () => {
 
   // The size rule (ADR 0031): skim only with the reason size, output proof and a Jev answer.
   describe("the skim review", () => {
-    const skim = { ...shape, review: "skim", reviewReason: "size" };
+    const skim = { ...shape, review: "skim", reviewReason: "size", reviewPaths: [] };
 
     it("takes skim with the reason size, output proof and a Jev answer, at each pLight", () => {
       expect(HandoffShape.safeParse(skim).success).toBe(true);
@@ -897,7 +934,7 @@ describe("handoff shapes", () => {
     });
 
     it("refuses skim with any other reason", () => {
-      for (const reviewReason of ["jev", "jev-unsure", "hold-path", "user", "no-jev"]) {
+      for (const reviewReason of ["jev", "jev-unsure", "review-path", "hold-path", "user", "no-jev"]) {
         expect(HandoffShape.safeParse({ ...skim, reviewReason }).success, reviewReason).toBe(false);
       }
       expect(HandoffShape.safeParse({ ...noJev, review: "skim", reviewReason: "size" }).success).toBe(false);
@@ -926,6 +963,8 @@ describe("handoff shapes", () => {
     expect(HandoffShape.safeParse(noModel).success).toBe(false);
     const { skimMaxLines: _s, ...noLimit } = shape;
     expect(HandoffShape.safeParse(noLimit).success).toBe(false);
+    const { reviewPaths: _p, ...noPaths } = shape;
+    expect(HandoffShape.safeParse(noPaths).success).toBe(false);
   });
 
   it("reads a stored shape with no threshold keys with 0.8 for a Jev answer, and null with none", () => {
@@ -948,10 +987,10 @@ describe("handoff shapes", () => {
   // the shape is then a shape that the pick can give, also with pLight below the light threshold.
   it("reads a stored skim shape with no threshold keys with 0.8 on each axis", () => {
     const skim = { proof: "output", proofReason: "jev", review: "skim", reviewReason: "size", model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.56 };
-    const read = { ...skim, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50 };
+    const read = { ...skim, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: null };
     expect(StoredHandoffShape.parse(skim)).toEqual(read);
     expect(Run.shape.handoffShape.parse(skim)).toEqual(read);
-    expect(HandoffShape.safeParse(read).success).toBe(true);
+    expect(HandoffShape.safeParse({ ...read, reviewPaths: [] }).success).toBe(true);
     expect(HandoffShape.safeParse(skim).success).toBe(false);
   });
 
@@ -968,6 +1007,26 @@ describe("handoff shapes", () => {
     expect(StoredHandoffShape.parse({ ...skim, skimMaxLines: 120 })).toEqual({ ...skim, skimMaxLines: 120 });
     expect(HandoffShape.safeParse(skim).success).toBe(false);
     expect(UpdateRun.safeParse({ handoffShape: skim }).success).toBe(false);
+  });
+
+  // A shape from before WT-845: rule 4 read the merge hold paths and gave hold-path, and the shape has no reviewPaths
+  // key. The read gives null, and keeps hold-path.
+  it("reads a stored shape with no reviewPaths key with null, and a stored shape with hold-path as it is", () => {
+    const { reviewPaths: _p, ...old } = { ...shape, reviewReason: "hold-path" };
+    const read = { ...old, reviewPaths: null };
+    expect(StoredHandoffShape.parse(old)).toEqual(read);
+    expect(Run.shape.handoffShape.parse(old)).toEqual(read);
+    const { reviewPaths: _n, ...oldNoJev } = noJev;
+    expect(StoredHandoffShape.parse(oldNoJev)).toEqual(noJev);
+    const { reviewPaths: _l, ...oldLight } = { ...shape, review: "light", reviewReason: "jev" };
+    expect(StoredHandoffShape.parse(oldLight)).toEqual({ ...oldLight, reviewPaths: null });
+    // The read keeps the other checks of the pick: hold-path gives full, and only on the review.
+    expect(StoredHandoffShape.safeParse({ ...old, review: "light" }).success).toBe(false);
+    expect(StoredHandoffShape.safeParse({ ...old, proof: "shots", proofReason: "hold-path" }).success).toBe(false);
+    expect(StoredHandoffShape.safeParse({ ...noJev, reviewPaths: [] }).success).toBe(false);
+    // A write of a new shape with hold-path is a 400 of the api.
+    expect(UpdateRun.safeParse({ handoffShape: read }).success).toBe(false);
+    expect(UpdateRun.safeParse({ handoffShape: { ...read, reviewPaths: [] } }).success).toBe(false);
   });
 
   it("UpdateRun takes a shape but not null, and Run takes null", () => {
@@ -1002,5 +1061,62 @@ describe("handoff shapes", () => {
     expect(Watch.shape.fullHandoff.safeParse(null).success).toBe(false);
     expect(SetFullHandoff.parse({ fullHandoff: true })).toEqual({ fullHandoff: true });
     expect(SetFullHandoff.safeParse({}).success).toBe(false);
+  });
+});
+
+describe("runner report", () => {
+  const base = { claimStop: null, usageLimit: null };
+  const commit = "c".repeat(40);
+  const digest = "d".repeat(64);
+
+  it("takes a host and a code, and gives null for an older runner that sends neither", () => {
+    expect(ReportRunner.parse(base)).toMatchObject({ host: null, code: null });
+    for (const code of [{ commit, digest }, { commit, digest: null }, { commit: null, digest }, { commit: null, digest: null }, null]) {
+      expect(ReportRunner.parse({ ...base, host: "devbox", code })).toMatchObject({ host: "devbox", code });
+    }
+  });
+
+  it("rejects an empty or long host, and a code that is not hex of its length", () => {
+    for (const over of [
+      { host: "" },
+      { host: "h".repeat(201) },
+      { code: { commit: commit.slice(1), digest: null } },
+      { code: { commit: "C".repeat(40), digest: null } },
+      { code: { commit: null, digest: digest.slice(1) } },
+      { code: { commit } },
+    ]) {
+      expect(ReportRunner.safeParse({ ...base, ...over }).success, JSON.stringify(over)).toBe(false);
+    }
+  });
+
+  it("reads a runner state with no heartbeatAt, from an older api, as heartbeatAt null, and takes null or a time", () => {
+    const state = { team: "WT", report: null, lease: null, drain: null };
+    expect(RunnerState.parse(state).heartbeatAt).toBeNull();
+    expect(RunnerState.parse({ ...state, heartbeatAt: null }).heartbeatAt).toBeNull();
+    expect(RunnerState.parse({ ...state, heartbeatAt: "2026-11-14T10:00:00.000Z" }).heartbeatAt).toBe("2026-11-14T10:00:00.000Z");
+  });
+});
+
+describe("drain stop", () => {
+  it("DrainStop takes a note that is not blank, and trims it", () => {
+    expect(DrainStop.parse({ note: "  Step 3: the fixes are committed.  " })).toEqual({ note: "Step 3: the fixes are committed." });
+    expect(DrainStop.safeParse({ note: "  " }).success).toBe(false);
+    expect(DrainStop.safeParse({}).success).toBe(false);
+  });
+
+  it("WakeupReason has drained", () => {
+    expect(WakeupReason.parse("drained")).toBe("drained");
+  });
+
+  it("InterruptRun takes drained, and not with resumeAt", () => {
+    expect(InterruptRun.parse({ reason: "r", drained: true })).toEqual({ reason: "r", drained: true });
+    expect(InterruptRun.safeParse({ reason: "r", drained: false }).success).toBe(false);
+    expect(InterruptRun.safeParse({ reason: "r", drained: true, resumeAt: "2026-10-28T15:00:00.000Z" }).success).toBe(false);
+  });
+
+  it("drainedNote gives back the note of drainedError, and null for an error with no prefix", () => {
+    expect(drainedNote(drainedError(" Next: re-grill. "))).toBe("Next: re-grill.");
+    expect(drainedNote("Other error.")).toBeNull();
+    expect(drainedNote(null)).toBeNull();
   });
 });

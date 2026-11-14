@@ -197,11 +197,16 @@ export type RunRead = { run: RunRow; stack: StackRow | null; version: VersionRef
 // the two reads.
 // The shape goes through StoredHandoffShape: a shape from before the thresholds gets its threshold keys. A shape that
 // does not parse gives 500.
+// Run.chatBefore has only status and error: the two times of StoredChatBefore are for the change of status in the api.
 export function toRun(
-  { run: { turnWakeupId: _wakeup, turnRunner: _runner, handoffShape, ...rest }, stack, version, usage }: RunRead,
+  { run: { turnWakeupId: _wakeup, turnRunner: _runner, handoffShape, chatBefore, ...rest }, stack, version, usage }: RunRead,
   wait: CheckWait,
 ): Run {
-  const row = { ...rest, handoffShape: handoffShape === null ? null : StoredHandoffShape.parse(handoffShape) };
+  const row = {
+    ...rest,
+    handoffShape: handoffShape === null ? null : StoredHandoffShape.parse(handoffShape),
+    chatBefore: chatBefore === null ? null : { status: chatBefore.status, error: chatBefore.error },
+  };
   const kind = row.kind === "ops" ? row : { ...row, summary: null, opsFollowUp: null };
   const run = {
     ...kind,
@@ -311,14 +316,15 @@ export async function requireNoActiveRun(
 
 // The runner-restarted wakeups of the run since its last other wakeup. A file-extraction, a scoping-complete
 // and a send-replies wakeup start no agent turn, so they do not count. A usage-limit wakeup is not a stop of the
-// runner: it does not count, and it does not start the count again. A waiting run runs again only on an
-// answer or a chat message, and each of them makes a wakeup, so a wait also starts the count again.
+// runner: it does not count, and it does not start the count again. A drained wakeup is a stop at a safe point of the
+// agent: the same. A waiting run runs again only on an answer or a chat message, and each of them makes a
+// wakeup, so a wait also starts the count again.
 async function interruptsInARow(store: Reader, runId: string): Promise<number> {
   const reasons = await store
     .select({ reason: wakeups.reason })
     .from(wakeups)
     .where(
-      and(eq(wakeups.runId, runId), notInArray(wakeups.reason, ["file-extraction", "scoping-complete", "send-replies", "usage-limit"])),
+      and(eq(wakeups.runId, runId), notInArray(wakeups.reason, ["file-extraction", "scoping-complete", "send-replies", "usage-limit", "drained"])),
     )
     .orderBy(desc(wakeups.createdAt), desc(wakeups.seq));
   const other = reasons.findIndex((w) => w.reason !== "runner-restarted");
@@ -601,9 +607,21 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         const { chatBefore = null, bundleVersionId, summary, opsFollowUp, wakeupId: _wakeup, runner: _runner, ...other } = input;
         const set = run.kind === "ops" ? { ...other, summary, opsFollowUp } : other;
         const at = now();
+        // A chat turn that ends in the status of chatBefore does not change the status for the user: the end of the
+        // turn sets statusAt back to the time before the turn. The change to running keeps that time in chatBefore. A
+        // restart turn of an interrupted chat turn keeps the time of the chat turn.
+        const kept =
+          chatBefore === null
+            ? undefined
+            : run.status === chatBefore.status
+              ? run.statusAt
+              : run.status === "interrupted" && run.chatBefore?.status === chatBefore.status
+                ? run.chatBefore.statusAt
+                : undefined;
+        const stored = chatBefore && { status: chatBefore.status, error: chatBefore.error, turnAt: at, ...(kept && { statusAt: kept }) };
         const turn =
           input.status === "running"
-            ? { lastHeartbeatAt: at, chatBefore, bundleVersionId: bundleVersionId ?? null }
+            ? { lastHeartbeatAt: at, chatBefore: stored, bundleVersionId: bundleVersionId ?? null }
             : bundleVersionId !== undefined
               ? { bundleVersionId }
               : {};
@@ -627,8 +645,11 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         // also when the body sends one.
         const { heldBy, ...rest } = set;
         const change = (input.status ?? run.status) === "queued" ? set : rest;
-        // Only a change of status sets statusAt: a write of the same status keeps it.
-        const statusAt = input.status && input.status !== run.status ? { statusAt: at } : {};
+        // turnAt equal to statusAt: the status is still the running of the chat turn. After a claim, an interrupt or
+        // another change of status, chatBefore is of an earlier turn, and the change of status gets the time of the write.
+        const before = run.chatBefore?.turnAt === run.statusAt ? run.chatBefore : null;
+        const back = before !== null && input.status === before.status ? before.statusAt : undefined;
+        const statusAt = input.status && input.status !== run.status ? { statusAt: back ?? at } : {};
         const [row] = await tx
           .update(runs)
           .set({ ...queue, ...change, ...turn, ...turnWakeup, ...statusAt, updatedAt: at })
@@ -655,14 +676,16 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
     // poll resumes it, or it fails after INTERRUPT_LIMIT interrupts in a row, so that a run that stops the
     // runner each time does not loop.
     // With resumeAt, the turn ended at a Claude usage limit: the wakeup is usage-limit, due at resumeAt, and the
-    // limit does not count it. With a runner, 409 RUN_TURN_OF_OTHER_RUNNER when the turn is of another runner.
+    // limit does not count it. With drained, the agent stopped the turn at a safe point for a drain (drain_stop): the
+    // wakeup is drained, and the limit does not count it. With a runner, 409 RUN_TURN_OF_OTHER_RUNNER when the turn is
+    // of another runner.
     .post("/:id/interrupt", async (c) => {
-      const { reason, resumeAt, runner } = await readBody(c, InterruptRun);
+      const { reason, resumeAt, runner, drained } = await readBody(c, InterruptRun);
       const row = await db.write(async (tx) => {
         const run = await requireRun(tx, c.req.param("id"));
         if (run.status !== "running") throw conflict(`only a running run can be interrupted; the run is ${run.status}`);
         requireTurnRunner(run, runner);
-        if (!resumeAt && (await interruptsInARow(tx, run.id)) >= INTERRUPT_LIMIT) {
+        if (!resumeAt && !drained && (await interruptsInARow(tx, run.id)) >= INTERRUPT_LIMIT) {
           const error = `Interrupted ${INTERRUPT_LIMIT} times in a row.`;
           const at = now();
           const [row] = await tx
@@ -676,7 +699,9 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         }
         const wakeup = resumeAt
           ? { reason: "usage-limit" as const, dueAt: resumeAt }
-          : { reason: "runner-restarted" as const };
+          : drained
+            ? { reason: "drained" as const }
+            : { reason: "runner-restarted" as const };
         await addWakeup(tx, { ...wakeup, runId: run.id, refId: run.id });
         const at = now();
         const [row] = await tx

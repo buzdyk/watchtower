@@ -110,6 +110,11 @@ export function fields<T extends Table>(table: T): Omit<T["_"]["columns"], "seq"
   return columns as Omit<T["_"]["columns"], "seq">;
 }
 
+// ChatBefore as the api stores it. Only the api sets and reads the two times. A Run and the input of a change to
+// running have only status and error. statusAt: the statusAt of the run before the chat turn. turnAt: the time of
+// the change to running of the turn. A row from before the two times has neither.
+export type StoredChatBefore = ChatBefore & { statusAt?: string; turnAt?: string };
+
 // A row of the table without seq, as fields selects it.
 export type Row<T extends Table> = Omit<T["$inferSelect"], "seq">;
 
@@ -199,6 +204,8 @@ export const findingAnswers = pgTable(
     fixedIn: text("fixed_in"),
     pinningTest: text("pinning_test"),
     linkedIssue: text("linked_issue"),
+    // A filed finding with no Linear issue yet: the extraction that holds it (WT-141).
+    extractionId: text("extraction_id").references((): AnyPgColumn => extractions.id),
     authorRunId: text("author_run_id")
       .notNull()
       .references((): AnyPgColumn => runs.id),
@@ -377,7 +384,7 @@ const oneOwner = (name: string, t: { watchId: AnyPgColumn; chatId: AnyPgColumn }
   check(name, sql`(${t.watchId} is null) <> (${t.chatId} is null)`);
 
 // The statuses of an active run. A waiting run is active: the answer to its question resumes it. An
-// interrupted run is active: its runner-restarted or usage-limit wakeup resumes it. The routes check them, and the two
+// interrupted run is active: its runner-restarted, usage-limit or drained wakeup resumes it. The routes check them, and the two
 // unique indexes of runs back the checks: one for the issue, one for the watch and one for the chat.
 export const activeRunStatuses: RunStatus[] = ["queued", "running", "waiting", "interrupted"];
 
@@ -410,8 +417,9 @@ export const runs = pgTable(
     // In a dev run: the branch on origin that its worktree started from, and that its PR goes into.
     base: text("base"),
     error: text("error"),
-    // The status and the error of the run before a chat turn on it. Only a change to running sets it.
-    chatBefore: jsonb("chat_before").$type<ChatBefore>(),
+    // The status and the error of the run before a chat turn on it, and the times of StoredChatBefore. Only a change
+    // to running sets it.
+    chatBefore: jsonb("chat_before").$type<StoredChatBefore>(),
     // The report of an ops run (ADR 0017). Only an ops run sets it.
     summary: text("summary"),
     // The follow-up action of an ops run. Null for no follow-up and for the other kinds.
@@ -858,10 +866,17 @@ export const runnerReport = pgTable("runner_report", {
   slotsMaxRuns: integer("slots_max_runs"),
   slotsActive: integer("slots_active"),
   slotsForced: integer("slots_forced"),
+  // The host and the code version of the runner (ReportRunner.host, ReportRunner.code). Null when the runner did not
+  // send them.
+  host: text("host"),
+  codeCommit: text("code_commit"),
+  codeDigest: text("code_digest"),
   reportedAt: timestamptz("reported_at"),
   leaseRunner: text("lease_runner"),
   leasePid: integer("lease_pid"),
   leaseExpiresAt: timestamptz("lease_expires_at"),
+  // The last take or renew of the lease that held, by the clock of the API. The release keeps it.
+  heartbeatAt: timestamptz("heartbeat_at"),
   // The drain record of the team (WT-818). Null when the team has none. drainOpsRunId is null also for a drain of
   // make runner or make up in a console. The write that ends the ops run of the record clears it.
   drainOpsRunId: text("drain_ops_run_id"),

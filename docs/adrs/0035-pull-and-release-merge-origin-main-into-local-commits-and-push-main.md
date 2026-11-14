@@ -12,6 +12,11 @@ Date: 2026-11-13
 2026-11-10. The release record lists the PRs on the second parent of such a merge, and the commits
 with no PR of the main line.
 
+The api and the web app of the stack watch the files of the checkout. On the virtiofs mount of a
+Mac host, git cannot unlink a file that such a process has open, and the merge fails with "unable
+to unlink". A failed merge can leave changes to tracked files, and the next `pull` or `release`
+then refuses.
+
 ## Decision
 
 The steps of `pull` and `release` come from the checkout after `git fetch origin main`. `ahead` is
@@ -49,8 +54,39 @@ A release then runs its follow-up, as in ADR 0023. No input of the agent goes in
   too. When git cannot read which paths are untracked, nothing is removed, and the summary and
   `keptFiles` name each new path that stays. A path that cannot be removed stays, the output has the
   error, and the summary and `keptFiles` name it: the next `pull` or `release` fails on it until a
-  person removes it. Tracked files that the merge changed stay: the next `pull` or `release` refuses
-  until a person cleans them. The merge does not run again.
+  person removes it. The merge does not run again.
+- Before the merge step, the supervisor also reads the paths that the merge changes
+  (`git diff --name-only -z --no-renames HEAD origin/main`) and the changed tracked files. When the
+  merge step fails, HEAD did not move, and no merge is in progress, the supervisor restores each of
+  these paths that is changed now and was not changed before the merge step:
+  `git --literal-pathspecs restore --source=HEAD --staged --worktree -- <paths>`. A restore that
+  leaves changes runs again after 1 s, up to 3 tries in all. The summary and `restoredFiles` name
+  the restored files. Files that keep changes go in `changesLeft`, and the summary gives the
+  command for a person: the next `pull` or `release` refuses until a person restores them. This
+  restore puts back only what the failed merge of the run changed. It is not a reset: HEAD does not
+  move, and no change from before the merge step goes.
+- When git refuses the merge because a local change or an untracked file is in the way ("would be
+  overwritten by merge"), git changed no file. Then no removal and no restore runs: each change is
+  of a person. `op_execute` gives `mergeRefused: true`. The summary says that git changed no file,
+  and that a person commits, stashes or removes the change or the file before a new run.
+- The supervisor pauses `watchtower-api` and `watchtower-web` (`docker compose pause`) for the merge
+  step and the cleanup after it, then unpauses them. The reads of the paths come after the pause,
+  just before the merge. A service that does not run gets no pause. A service that is paused
+  already gets no pause, and gets the unpause after the merge. A failed pause goes in the output,
+  and the merge runs all the same. A pause that failed or timed out can have paused the service, so
+  that service gets the unpause too. An unpause that says "is not paused" passes: the service runs.
+  Each `docker compose pause` and `unpause` has a timeout of 3 s, and then 2 s to exit after its
+  SIGTERM. The `docker compose ps` before the pause has a timeout of 10 s: a cold Docker Desktop can
+  take more than 3 s, and the ps runs before the first pause, so it is not in the 25 s. The
+  services pause at the same time, and unpause at the same time. An unpause that fails
+  runs again after 1 s, up to 3 tries in all, so an unpause lasts at most 17 s. When the merge or
+  the cleanup still runs 8 s after the pause, the supervisor unpauses the services, and the summary
+  says so. So a service stays paused at most 25 s (`PAUSE_MAX_MS`). After an unpause that fails, the
+  supervisor reads the state of the service again with `docker compose ps`: a pause can fail
+  because the container exited or was removed, and then the service is not paused. Only a service
+  that `docker compose ps` gives as paused, or each service when the read fails, stays paused.
+  `stillPaused` and the summary name a service that stays paused, and give the unpause command
+  with the project of the checkout. The stderr of the supervisor has the same command.
 - The ops agent resolves no conflict. A person merges, resolves the conflict and pushes `main`.
 - When the push is rejected, the run fails at the push step. The merge commit stays, and nothing
   resets it. The next `pull` or `release` merges `origin/main` again, and pushes again.
@@ -74,6 +110,8 @@ Rejected:
 - An ops agent that resolves conflicts: it needs tools that edit files, and ADR 0017 gives it none.
 - A reset of the merge commit after a failed push: ADR 0017 forbids a reset, and the next run
   pushes the same commit.
+- A stop and start of the services, or a retry of the merge, instead of the pause: a start takes
+  longer, and a retry can meet the same open file.
 
 ## Consequences
 
@@ -91,6 +129,10 @@ Rejected:
 - `main` on `origin` gets merge commits and direct commits from the checkout of the supervisor.
   When branch protection on `main` rejects the push, the run fails at the push step.
 - The note of `op_execute` names the steps that run. A later turn finds the note of either command.
+- The Ops page and the api calls of the runner wait during the merge step and its cleanup, at most
+  25 s (`PAUSE_MAX_MS`): 8 s before the timer starts the unpause, and 17 s for the tries of the
+  unpause. This is less than the timeout of an api call (30 s) and the lease of the runner (60 s).
+  A merge and a cleanup that last more than 8 s run with the services unpaused.
 
 ## Related
 

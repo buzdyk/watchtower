@@ -2,7 +2,7 @@ import { ApiRequestError, Finding, Review } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { prTitle } from "../src/issue-tools.ts";
 import { createToolset } from "../src/tools.ts";
-import { BEFORE_RUN, draft, fakeClient, fakeGitHub, fakeLinear, linearComment, question, RUN_CREATED_AT, RUNNER_ID } from "./fakes.ts";
+import { BEFORE_RUN, draft, extraction, fakeClient, fakeGitHub, fakeLinear, linearComment, question, RUN_CREATED_AT, RUNNER_ID, watchWithRuns } from "./fakes.ts";
 
 function setup() {
   const { fake, client } = fakeClient();
@@ -187,6 +187,101 @@ describe("watchtower tools", () => {
     expect(fake.extractions.fixed).not.toHaveBeenCalled();
   });
 
+  // fix_extraction reads the PR of the watch on GitHub first: a fix after the merge is not in the PR (WT-595).
+  describe("fix_extraction and the PR of the watch", () => {
+    const sha = "0123456789abcdef0123456789abcdef01234567";
+    const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
+
+    function withPr(url: string | null) {
+      const { fake, client } = fakeClient();
+      fake.watches.get.mockResolvedValue(watchWithRuns({ id: "w1", prUrl: url }));
+      const github = fakeGitHub();
+      const toolset = createToolset({ client, runId: "run1", issue: "WT-12", prCheck: { watchId: "w1", github, cwd: "/repo" } });
+      const call = (args: Record<string, unknown>) => toolset.tools.find((t) => t.name === "fix_extraction")!.handler(args, {});
+      return { fake, github, call };
+    }
+
+    it("does not call the api when GitHub says that the PR merged, and tells the agent", async () => {
+      const { fake, github, call } = withPr(prUrl);
+      github.prState.mockResolvedValueOnce({ state: "MERGED", mergedAt: "2026-10-28T09:00:00Z", base: "main" });
+      const res = await call({ extractionId: "e1", sha });
+      expect(res.isError).toBeFalsy();
+      expect(github.prState).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl });
+      expect(fake.watches.get).toHaveBeenCalledWith("w1");
+      expect(fake.extractions.fixed).not.toHaveBeenCalled();
+      const out = JSON.parse((res.content[0] as { text: string }).text);
+      expect(out).toMatchObject({ extractionId: "e1", status: "not fixed" });
+      expect(out.reason).toContain(`The PR ${prUrl} merged`);
+      expect(out.reason).toContain("not marked fixed");
+    });
+
+    it("gives a repeat call after the merge the extraction that an earlier call marked fixed with the same sha", async () => {
+      const { fake, github, call } = withPr(prUrl);
+      github.prState.mockResolvedValueOnce({ state: "MERGED", mergedAt: "2026-10-28T09:00:00Z", base: "main" });
+      fake.extractions.get.mockResolvedValueOnce(extraction({ id: "e1", status: "fixed", sha }));
+      const res = await call({ extractionId: "e1", sha });
+      expect(res.isError).toBeFalsy();
+      expect(fake.extractions.get).toHaveBeenCalledWith("e1");
+      expect(fake.extractions.fixed).not.toHaveBeenCalled();
+      expect(JSON.parse((res.content[0] as { text: string }).text)).toEqual({ extractionId: "e1", status: "fixed", sha });
+    });
+
+    it("tells the agent that a fixing extraction stays fixing when the PR merged into another branch, with no promise of a filing", async () => {
+      const { fake, github, call } = withPr(prUrl);
+      github.prState.mockResolvedValueOnce({ state: "MERGED", mergedAt: "2026-10-28T09:00:00Z", base: "wt-500-base" });
+      fake.extractions.get.mockResolvedValueOnce(extraction({ id: "e1", status: "fixing" }));
+      const res = await call({ extractionId: "e1", sha });
+      expect(fake.extractions.fixed).not.toHaveBeenCalled();
+      const out = JSON.parse((res.content[0] as { text: string }).text);
+      expect(out).toMatchObject({ extractionId: "e1", status: "not fixed" });
+      expect(out.reason).toBe(
+        `The PR ${prUrl} merged, so the fix is not in it. The extraction is not marked fixed, and it stays fixing. The user can set it back to unfiled.`,
+      );
+    });
+
+    it("names the sha of the earlier fix when a call after the merge gives another sha", async () => {
+      const shaA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+      const { fake, github, call } = withPr(prUrl);
+      github.prState.mockResolvedValueOnce({ state: "MERGED", mergedAt: "2026-10-28T09:00:00Z", base: "main" });
+      fake.extractions.get.mockResolvedValueOnce(extraction({ id: "e1", status: "fixed", sha: shaA }));
+      const res = await call({ extractionId: "e1", sha });
+      expect(fake.extractions.fixed).not.toHaveBeenCalled();
+      const out = JSON.parse((res.content[0] as { text: string }).text);
+      expect(out).toMatchObject({ extractionId: "e1", status: "not fixed" });
+      expect(out.reason).toContain(`already fixed in ${shaA}`);
+      expect(out.reason).not.toContain("its status is fixed");
+    });
+
+    it("calls the api when the PR is open, or closed with no merge", async () => {
+      for (const state of ["OPEN", "CLOSED"] as const) {
+        const { fake, github, call } = withPr(prUrl);
+        github.prState.mockResolvedValueOnce({ state, mergedAt: null, base: "main" });
+        const res = await call({ extractionId: "e1", sha });
+        expect(res.isError).toBeFalsy();
+        expect(fake.extractions.fixed).toHaveBeenCalledWith("e1", { runId: "run1", sha });
+      }
+    });
+
+    it("calls the api with no GitHub call when the watch has no PR", async () => {
+      const { fake, github, call } = withPr(null);
+      const res = await call({ extractionId: "e1", sha });
+      expect(res.isError).toBeFalsy();
+      expect(github.prState).not.toHaveBeenCalled();
+      expect(fake.extractions.fixed).toHaveBeenCalledWith("e1", { runId: "run1", sha });
+    });
+
+    it("gives a tool error and does not call the api when the GitHub call fails, and a later call goes on", async () => {
+      const { fake, github, call } = withPr(prUrl);
+      github.prState.mockRejectedValueOnce(new Error("gh pr failed: HTTP 502"));
+      const res = await call({ extractionId: "e1", sha });
+      expect(res.isError).toBe(true);
+      expect((res.content[0] as { text: string }).text).toContain("HTTP 502");
+      expect(fake.extractions.fixed).not.toHaveBeenCalled();
+      expect((await call({ extractionId: "e1", sha })).isError).toBeFalsy();
+      expect(fake.extractions.fixed).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("gives record_extraction and fix_extraction to a run in a watch without an issue", () => {
     const { client } = fakeClient();
     const toolset = createToolset({ client, runId: "run1", issue: null });
@@ -301,6 +396,16 @@ describe("watchtower tools", () => {
       "f1",
       expect.objectContaining({ authorRunId: "run1", triage: "answer" }),
     );
+  });
+
+  it("answer_finding files a finding with an extraction ID", async () => {
+    const { fake, call } = setup();
+    const res = await call("answer_finding", { findingId: "f1", triage: "file", body: "Filed.", extractionId: "ex1" });
+    expect(res.isError).toBeUndefined();
+    expect(fake.findings.answer).toHaveBeenCalledWith("f1", expect.objectContaining({ triage: "file", extractionId: "ex1", linkedIssue: null }));
+    const both = await call("answer_finding", { findingId: "f1", triage: "file", body: "Filed.", extractionId: "ex1", linkedIssue: "WT-30" });
+    expect(both.isError).toBe(true);
+    expect(fake.findings.answer).toHaveBeenCalledTimes(1);
   });
 
   it("resolve_finding and close_review send the runner's run ID as the author", async () => {
@@ -713,7 +818,7 @@ describe("scoping tools", () => {
       scoping: { turn: "t1" },
     });
     const names = toolset.tools.map((t) => t.name);
-    expect(names).toEqual(["ask_question", "record_decision", "record_extraction", "record_ask", "record_check", "fix_extraction", "link_adr", "open_review", "post_finding", "get_review", "answer_finding", "resolve_finding", "close_review"]);
+    expect(names).toEqual(["ask_question", "record_decision", "record_extraction", "record_ask", "record_check", "fix_extraction", "link_adr", "open_review", "post_finding", "get_review", "answer_finding", "resolve_finding", "close_review", "drain_stop"]);
   });
 
   it("give the draft tools and record_extraction only to a scoping toolset, and no write_spec", () => {

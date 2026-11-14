@@ -18,7 +18,7 @@ import { createFetchQueue } from "./fetch-queue.ts";
 import type { ChangeStream } from "./events.ts";
 import type { GitHubPort } from "./github.ts";
 import { createBranchFiles } from "./branch-files.ts";
-import { createHandoffShape, shapeThresholds } from "./handoff-shape.ts";
+import { teamHandoffShape } from "./handoff-shape.ts";
 import { createHints } from "./hints.ts";
 import type { JevPort } from "./jev.ts";
 import type { LinearPort } from "./linear.ts";
@@ -28,6 +28,7 @@ import { createPoll } from "./poll.ts";
 import { createPrFlow } from "./pr-flow.ts";
 import { createProcessPort, type ProcessPort } from "./processes.ts";
 import { branchFilesOf, createOrder } from "./order.ts";
+import type { RunnerIdentity } from "./identity.ts";
 import type { RunnerRepos } from "./repos.ts";
 import { createRunWorktree } from "./run-worktree.ts";
 import { createSyncJob } from "./sync-job.ts";
@@ -74,6 +75,8 @@ export type RunnerDeps = {
   // waiting checks of a PR in another repo. Without it, the report has no repo and the poll drops no check of another
   // repo.
   repos?: RunnerRepos;
+  // The host and the code version of the runner, for the runner report. Without it, the report has neither.
+  identity?: RunnerIdentity;
   toolset?: typeof createToolset;
   // The search sessions of search_web in a scoping run or a chat (ADR 0030). Without it, the runner makes one with
   // query, client and env.
@@ -127,9 +130,9 @@ export type RunnerDeps = {
   // runner queues no merge run while this many are active. 0: the runner queues no merge run.
   maxMergeRuns?: number;
   // The runner settings of the team (ADR 0036, config.ts): merge_main, handoff_after_dev, dev_after_scoping,
-  // auto_merge, merge_hold_paths, release_test_pr and max_runs. The next decision of each job reads the current
-  // value. serve reads them again on each ready of changes and on each change of SETTINGS_TOPIC. Without it, the
-  // defaults, with no read.
+  // auto_merge, merge_hold_paths, full_review_paths, release_test_pr and max_runs. The next decision of each job
+  // reads the current value. serve reads them again on each ready of changes and on each change of SETTINGS_TOPIC.
+  // Without it, the defaults, with no read.
   settings?: RunnerSettings;
   // The checkout that gh of the publish check runs in: the checkout of the runner cli, not WATCHTOWER_REPO (ADR 0026).
   // Without it, the runner publishes no release.
@@ -170,6 +173,7 @@ export function createRunner({
   linearToken,
   linearMcp = createLinearMcp,
   repos,
+  identity,
   toolset = createToolset,
   webSearch,
   heartbeatMs = 30_000,
@@ -323,6 +327,8 @@ export function createRunner({
     delivered: acks.has,
     leaseLapsed: () => leasing.lapsed(),
     runnerStopped: () => runnerStopped,
+    // The claim comes after the agent turn, and reads the drain record on each poll.
+    draining: () => claiming.drained(),
     now,
     log,
   });
@@ -354,6 +360,7 @@ export function createRunner({
     runner: lease.runner,
     team,
     repo: repos?.target ?? null,
+    identity,
     claimRetryMs,
     leaseGone: () => leasing.lapsed() || leasing.lost(),
     diskHeld,
@@ -363,12 +370,7 @@ export function createRunner({
     targets: worktrees.targets,
     watchPr: agentTurn.watchPr,
     mergeBaseError: agentTurn.mergeBaseError,
-    handoffShape: createHandoffShape({
-      jev,
-      holdPaths: () => settings.current().mergeHoldPaths,
-      thresholds: shapeThresholds(settings.current),
-      log,
-    }),
+    handoffShape: teamHandoffShape({ jev, settings: settings.current, log }),
     beat: turns.beat,
     startRun: turns.startRun,
     now,

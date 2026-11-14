@@ -212,7 +212,7 @@ describe("the chat reply prompt", () => {
     fake.runs.get.mockResolvedValue(
       kind === "chat"
         ? run({ issue: null, kind: "chat", ...waiting })
-        : run({ kind: "handoff", ...waiting, branch: "greg/wt-12", worktree: "/wt", handoffShape: { proof: "output", proofReason: "jev", review: "full", reviewReason: "jev", model: null, pOutput: null, pLight: null, outputThreshold: null, lightThreshold: null, skimMaxLines: null } }),
+        : run({ kind: "handoff", ...waiting, branch: "greg/wt-12", worktree: "/wt", handoffShape: { proof: "output", proofReason: "jev", review: "full", reviewReason: "jev", model: null, pOutput: null, pLight: null, outputThreshold: null, lightThreshold: null, skimMaxLines: null, reviewPaths: null } }),
     );
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text })]);
     fake.chats.messages.mockResolvedValue([message({ id: "m1", text })]);

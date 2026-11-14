@@ -180,6 +180,7 @@ export function review(): Review {
             fixedIn: "def5678",
             pinningTest: "test/a.test.ts",
             linkedIssue: null,
+            extractionId: null,
             authorRunId: "run1",
             createdAt: now,
           },
@@ -661,7 +662,7 @@ export function fakeClient() {
       ),
       failUnreadable: vi.fn(async (_id: string, _error: string): Promise<void> => {}),
       heartbeat: vi.fn(async (id: string) => run({ id, lastHeartbeatAt: now })),
-      interrupt: vi.fn(async (id: string, reason: string, _more?: { resumeAt?: string }) =>
+      interrupt: vi.fn(async (id: string, reason: string, _more?: { resumeAt?: string; drained?: true }) =>
         run({ id, status: "interrupted", error: reason }),
       ),
       addMessage: vi.fn(async (runId: string, input: { text: string }, _options?: RequestOptions) =>
@@ -848,12 +849,13 @@ export function fakeClient() {
         report: { ...input, reportedAt: now },
         lease: lease.holder,
         drain: drain.record,
+        heartbeatAt: null,
       })),
-      get: vi.fn(async (options?: TeamOption) => ({ team: options?.team ?? "WT", report: null as RunnerReport | null, lease: lease.holder, drain: drain.record })),
+      get: vi.fn(async (options?: TeamOption) => ({ team: options?.team ?? "WT", report: null as RunnerReport | null, lease: lease.holder, drain: drain.record, heartbeatAt: null as string | null })),
       // The teams with a runner report: record_extraction takes them.
       list: vi.fn(async () => [
-        { team: "NS", report: null, lease: null, drain: null },
-        { team: "WT", report: null, lease: lease.holder, drain: drain.record },
+        { team: "NS", report: null, lease: null, drain: null, heartbeatAt: null },
+        { team: "WT", report: null, lease: lease.holder, drain: drain.record, heartbeatAt: null as string | null },
       ]),
       lease: vi.fn(async (input: TakeLease, _options?: unknown) => {
         const { holder } = lease;
@@ -1156,7 +1158,7 @@ export function fakeProcesses() {
 
 // The input of a runner report of the claim, as the runner of the tests sends it: no repo, and the contract version of
 // the runner (ADR 0033).
-export const claimReport = (report: Pick<ReportRunner, "claimStop" | "usageLimit">) => ({ ...report, repo: null, contract: CONTRACT_VERSION, slots: { maxRuns: expect.any(Number), active: expect.any(Number), forced: expect.any(Number) } });
+export const claimReport = (report: Pick<ReportRunner, "claimStop" | "usageLimit">) => ({ ...report, repo: null, contract: CONTRACT_VERSION, host: null, code: null, slots: { maxRuns: expect.any(Number), active: expect.any(Number), forced: expect.any(Number) } });
 
 // The team option of each call of the runner of WT to a route of one team (teamClient).
 export const WT = { team: "WT" } as const;

@@ -93,11 +93,13 @@ function RunIds({ run }: { run: Run }) {
   );
 }
 
-// Why an axis of the shape took its value (ADR 0031). size names the limit that the shape recorded.
+// Why an axis of the shape took its value (ADR 0031). size names the limit that the shape recorded, and review-path
+// the paths of the branch that matched the full review paths. hold-path is the rule 4 of a shape from before WT-845.
 const SHAPE_REASONS: Record<ShapeReason, (shape: HandoffShape) => string> = {
   jev: () => "Jev was sure",
   "jev-unsure": () => "Jev was not sure",
   "no-jev": () => "no Jev answer",
+  "review-path": (shape) => `full review path${shape.reviewPaths?.length ? `: ${shape.reviewPaths.join(", ")}` : ""}`,
   "hold-path": () => "merge hold path",
   user: () => "Full handoff on the watch",
   size: (shape) => `small PR, at most ${shape.skimMaxLines} lines`,

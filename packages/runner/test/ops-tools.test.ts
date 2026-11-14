@@ -5,14 +5,14 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { ApiRequestError, OpsAction, RunnerDrain } from "@watchtower/contract";
+import { ApiRequestError, DRAIN_MS, drainedError, OpsAction, RunnerDrain } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { DRAIN, drainEndLine, executeNote, GO_ON, NOT_IN_LOOP, NOT_INSTALLED, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP, SUPERVISOR_RESTART } from "../src/ops-tools.ts";
 import { changesSupervisor, commandEnv, composeJson, createOps, type Exec, FETCH_TIMEOUT_MS, githubRepo, INSTALL_TIMEOUT_MS, EXEC_OUTPUT_MAX, KILL_GRACE_MS, MERGE_TIMEOUT_MS, OPS_COMMANDS, MAIN_LINE_FORMAT, OUTPUT_TAIL, parseComposePs, parseMainLine, parseStatus, pullFollowUp, spawnExec, spawnStreams, STEP_TIMEOUTS } from "../src/ops.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
 import { drainRunner } from "../src/drain.ts";
 import { deferred, message, question, release, run, serveRuns, settled } from "./fakes.ts";
-import { ADDED, callTool, DIFF, type ExecState, fakeExec, HEALTHY, isRead, MERGE_BASE, opsSetup } from "./ops-fakes.ts";
+import { ADDED, callTool, CHANGED, DIFF, type ExecState, fakeExec, HEALTHY, isRead, MERGE_BASE, opsSetup, stubDocker } from "./ops-fakes.ts";
 
 // drainRunner is the real function, unless a test makes it throw: so a test pins the catch of op_execute alone.
 vi.mock("../src/drain.ts", async (importOriginal) => {
@@ -222,7 +222,8 @@ describe("the drain of op_execute", () => {
     });
     s.fake.runner.drain.mockImplementation(async (input, options) => {
       log.push("drain");
-      return s.drain.record = { ...input, since: "2026-10-28T10:00:00.000Z", until: "2026-10-28T10:10:00.000Z" };
+      const since = "2026-10-28T10:00:00.000Z";
+      return s.drain.record = { ...input, since, until: new Date(Date.parse(since) + DRAIN_MS).toISOString() };
     });
     s.fake.runner.endDrain.mockImplementation(async () => {
       log.push("end drain");
@@ -329,7 +330,7 @@ describe("the drain of op_execute", () => {
     const { call, fake, tools } = await drainSetup("up", DRAIN);
     await call(OP_EXECUTE);
     expect(drainTexts(fake)).toEqual([
-      `The runner ${RUNNER} claims no run and resumes no run until 2026-10-28T10:10:00.000Z. The drain waits for these running runs:`,
+      `The runner ${RUNNER} claims no run and resumes no run until 2026-10-28T10:20:00.000Z. It asks each running run to stop at a safe point. The drain waits for these running runs:`,
       "  dev1 WT-7 dev",
       "The drain ended: no run of team WT is running.",
     ]);
@@ -337,7 +338,18 @@ describe("the drain of op_execute", () => {
     expect(tools.finished()!.summary).toContain("The drain ended: no run of the team was running. Then the restart ran.");
   });
 
-  it("up: a drain that ends at its until names the runs that the restart interrupts", async () => {
+  it("the timeline of the ops run says a run that stopped at a safe point, with its note, before the end of the drain", async () => {
+    const { call, fake } = await drainSetup("up", DRAIN);
+    fake.runs.get.mockImplementation(async (id) => ({ ...running[0]!, id, status: "interrupted", error: drainedError("Step 2 of the handoff: the grill.") }));
+    await call(OP_EXECUTE);
+    expect(fake.runs.get).toHaveBeenCalledWith("dev1");
+    expect(drainTexts(fake).slice(-2)).toEqual([
+      "Stopped at a safe point: dev1 WT-7 dev. Note: Step 2 of the handoff: the grill.",
+      "The drain ended: no run of team WT is running.",
+    ]);
+  });
+
+  it("up: a drain that ends at its until names the runs that the restart cuts", async () => {
     const { call, clock, fake, log, tools } = await drainSetup("up", DRAIN);
     // Each list of the running runs takes 1 minute, and dev1 stays running.
     fake.runs.list.mockImplementation(async () => {
@@ -345,10 +357,10 @@ describe("the drain of op_execute", () => {
       return running;
     });
     const res = await call(OP_EXECUTE);
-    expect(res.json.drain).toEqual({ end: "until", interrupted: ["dev1 WT-7 dev"] });
+    expect(res.json.drain).toEqual({ end: "until", interrupted: ["dev1 WT-7 dev"], listed: true });
     expect(log).toEqual(["drain", "end drain", "make up"]);
     await call(OP_FINISH, { status: "failed", summary: "Test." });
-    expect(tools.finished()!.summary).toContain("The drain ended at its until. The restart interrupted these runs: dev1 WT-7 dev.");
+    expect(tools.finished()!.summary).toContain("The drain ended at its until. The restart cut these runs in a turn: dev1 WT-7 dev.");
   });
 
   it("the drain posts its messages one after another, and the restart waits for them", async () => {
@@ -379,7 +391,7 @@ describe("the drain of op_execute", () => {
   it("a person ends the drain: the restart runs, and the summary says so", async () => {
     const { call, fake, drain, log, tools } = await drainSetup("runner", DRAIN, { lists: 100 });
     fake.runner.get.mockImplementation(async ({ team } = { team: "WT" }) => {
-      const state = { team, report: null, lease: { runner: RUNNER, pid: 4242, expiresAt: "2026-10-28T11:00:00.000Z" }, drain: drain.record };
+      const state = { team, report: null, lease: { runner: RUNNER, pid: 4242, expiresAt: "2026-10-28T11:00:00.000Z" }, drain: drain.record, heartbeatAt: null };
       // The read after the write of the record: "Go on now" removed it.
       if (drain.record) drain.record = null;
       return state;
@@ -397,7 +409,7 @@ describe("the drain of op_execute", () => {
       const lease = { runner: RUNNER, pid: 4242, expiresAt: "2026-10-28T11:00:00.000Z" };
       // The read after the write of the record: another drain wrote a record with another since.
       const record = drain.record ? { ...drain.record, since: "2026-10-28T10:05:00.000Z" } : null;
-      return { team, report: null, lease, drain: record };
+      return { team, report: null, lease, drain: record, heartbeatAt: null };
     });
     expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, drain: { end: "removed" } });
     expect(log).toEqual(["drain", "make runner"]);
@@ -555,8 +567,17 @@ describe("the drain of op_execute", () => {
     expect(drainEndLine({ end: "removed" })).toBe("The drain record was removed or replaced. Then the restart ran.");
   });
 
-  it("drainEndLine names the runs that the restart interrupts at until", () => {
-    expect(drainEndLine({ end: "until", interrupted: ["dev1 WT-7 dev"] })).toBe("The drain ended at its until. The restart interrupted these runs: dev1 WT-7 dev.");
+  it("drainEndLine names the runs that the restart cuts at until", () => {
+    expect(drainEndLine({ end: "until", interrupted: ["dev1 WT-7 dev"], listed: true })).toBe("The drain ended at its until. The restart cut these runs in a turn: dev1 WT-7 dev.");
+  });
+
+  it("drainEndLine hedges the cut runs when the list of the running runs failed at until", () => {
+    expect(drainEndLine({ end: "until", interrupted: ["dev1 WT-7 dev"], listed: false })).toBe(
+      "The drain ended at its until, with no list of the running runs. The restart cut each of these runs of the last list that was still in a turn: dev1 WT-7 dev.",
+    );
+    expect(drainEndLine({ end: "until", interrupted: [], listed: false })).toBe(
+      "The drain ended at its until, with no list of the running runs. No run of the last list was still in a turn.",
+    );
   });
 });
 
@@ -787,7 +808,7 @@ describe("the timeouts of the pull steps", () => {
         const res = await call(OP_EXECUTE);
         // The fake merge that times out does not move HEAD. After a timeout of make install, the fast-forward stays.
         expect(res.json).toMatchObject({ exitCode: 124, failedStep: step, headMoved: step === "make install" });
-        expect(res.json.outputTail.endsWith(`${step} timed out after ${seconds} s\n`)).toBe(true);
+        expect(res.json.outputTail).toContain(`$ ${step}\n${step} timed out after ${seconds} s\n`);
         const lines = exec.lines().filter((l) => !isRead(l));
         expect(lines.at(-1)).toBe(step);
         for (const later of after) expect(lines).not.toContain(later);
@@ -795,8 +816,8 @@ describe("the timeouts of the pull steps", () => {
         const fastForward = "The fast-forward to origin/main happened, and make install failed. Nothing was reset.";
         if (action === "pull") expect(tools.finished()!.summary.includes(fastForward)).toBe(step === "make install");
         // The merge updates the work tree before it moves HEAD, so a timeout can leave changes with HEAD at its place.
-        const leftChanges = `When the stopped merge left changes to tracked files, the new ${action} refuses until a person cleans them.`;
-        expect(tools.finished()!.summary.includes(leftChanges)).toBe(step === MERGE);
+        // The supervisor restores them: the fake merge left none.
+        expect(tools.finished()!.summary.includes("The failed merge left no changes to tracked files.")).toBe(step === MERGE);
       });
     }
   }
@@ -907,7 +928,7 @@ describe("the timeouts of the pull steps", () => {
     expect(exec.lines()).not.toContain(`${DIFF} ${prev} HEAD`);
     // A release reads no diff of the fast-forward: its files come from the previous SHA. It reads only the paths that
     // origin/main adds, before the merge step.
-    expect(exec.lines().filter((l) => l.startsWith(`${DIFF} `))).toEqual([ADDED]);
+    expect(exec.lines().filter((l) => l.startsWith(`${DIFF} `))).toEqual([ADDED, CHANGED]);
     await call(OP_FINISH, { status: "failed", summary: "The merge timed out." });
     const { summary } = tools.finished()!;
     expect(summary).toContain(
@@ -1987,7 +2008,7 @@ async function longPull(name = "0001_x.sql") {
   git(origin, "commit", "-q", "-m", "many files");
   expect(files.join("\n").length).toBeGreaterThan(EXEC_OUTPUT_MAX);
   // Real git, and no make: the steps of make exit 0.
-  const exec: Exec = (file, args, options) => (file === "make" ? Promise.resolve({ exitCode: 0, output: "" }) : spawnExec(file, args, options));
+  const { exec } = stubDocker((file, args, options) => (file === "make" ? Promise.resolve({ exitCode: 0, output: "" }) : spawnExec(file, args, options)));
   return { base, cwd, files, git, migration, ops: createOps({ exec, cwd, env: process.env }) };
 }
 

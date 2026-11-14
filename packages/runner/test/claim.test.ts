@@ -4,6 +4,7 @@ import { z } from "zod";
 import { ApiRequestError, type Client, DRAIN_MS, type RunnerDrain, type HandoffShape, RUN_IS_STOPPED, RUN_TURN_OF_OTHER_RUNNER, type Run, UnreadableRunError, type WatchWithRuns } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { createClaim } from "../src/claim.ts";
+import type { RunnerIdentity } from "../src/identity.ts";
 import type { GitHubPort } from "../src/github.ts";
 import { BLOCKS } from "../src/handoff/blocks.ts";
 import { createHandoffShape } from "../src/handoff-shape.ts";
@@ -21,9 +22,9 @@ function unreadableRun(runId: string | null): UnreadableRunError {
   return new UnreadableRunError(runId, { id: runId, kind: "scoping" }, parsed.error!);
 }
 
-const SHAPE: HandoffShape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.85, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50 };
+const SHAPE: HandoffShape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.85, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] };
 // The shape of a watch with fullHandoff (ADR 0031 rule 1).
-const USER_SHAPE: HandoffShape = { proof: "shots", proofReason: "user", review: "full", reviewReason: "user", model: null, pOutput: null, pLight: null, outputThreshold: null, lightThreshold: null, skimMaxLines: null };
+const USER_SHAPE: HandoffShape = { proof: "shots", proofReason: "user", review: "full", reviewReason: "user", model: null, pOutput: null, pLight: null, outputThreshold: null, lightThreshold: null, skimMaxLines: null, reviewPaths: null };
 
 type PickShape = ReturnType<typeof createHandoffShape>;
 
@@ -48,6 +49,7 @@ function claimOf({
   diskFull = false,
   heldBy = [] as string[],
   lease = { gone: false },
+  identity = undefined as RunnerIdentity | undefined,
 } = {}) {
   const client = {
     watches: { get: vi.fn(async () => watch) },
@@ -90,6 +92,7 @@ function claimOf({
     prBase: "main",
     env: {},
     runner: RUNNER,
+    identity,
     claimRetryMs: 60_000,
     leaseGone: () => lease.gone,
     diskHeld: async () => diskFull,
@@ -318,6 +321,23 @@ describe("createClaim", () => {
     expect(client.runs.claim).not.toHaveBeenCalled();
   });
 
+  it("sends the host and the code version of the runner in each report, and null for each without them", async () => {
+    const identity = { host: "devbox", code: { commit: "c".repeat(40), digest: null } };
+    const sent = claimOf({ identity });
+    await sent.claim.claim();
+    expect(sent.client.runner.report).toHaveBeenCalledWith(expect.objectContaining(identity));
+    const none = claimOf();
+    await none.claim.claim();
+    expect(none.client.runner.report).toHaveBeenCalledWith(expect.objectContaining({ host: null, code: null }));
+  });
+
+  it("sends host null for a runner with no host", async () => {
+    const identity = { host: null, code: { commit: null, digest: "d".repeat(64) } };
+    const { claim, client } = claimOf({ identity });
+    await claim.claim();
+    expect(client.runner.report).toHaveBeenCalledWith(expect.objectContaining({ host: null, code: identity.code }));
+  });
+
   describe("the drain record (WT-818)", () => {
     it("claims no run while the record names this runner and until has not passed, and logs the drain once", async () => {
       const drain = drainOf();
@@ -495,7 +515,7 @@ describe("createClaim", () => {
     it("starts a run of a watch with fullHandoff with the shape shots and full of the user, and calls no Jev", async () => {
       const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev-latest@1.14.0", pOutput: 0.95, pLight: 0.95 })) } satisfies JevPort;
       const lineCounts = async () => ({ files: [{ path: "packages/web/src/App.tsx", added: 3, removed: 1 }], paths: ["packages/web/src/App.tsx"] });
-      const pick = createHandoffShape({ jev, holdPaths: () => [], thresholds: () => ({ output: 0.8, light: 0.8, skimMaxLines: 50 }), lineCounts, log: () => {} });
+      const pick = createHandoffShape({ jev, reviewPaths: () => [], thresholds: () => ({ output: 0.8, light: 0.8, skimMaxLines: 50 }), lineCounts, log: () => {} });
       const claimed = run({ kind: "handoff", handoffShape: null });
       const out = await claimRun(claimed, watchWithRuns({ fullHandoff: true }), pick);
       const stored = out.client.runs.update.mock.calls.find(([, patch]) => "handoffShape" in patch)![1].handoffShape as HandoffShape;
@@ -513,7 +533,7 @@ describe("createClaim", () => {
       const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.9 })) } satisfies JevPort;
       // Over a skimMaxLines of 50, so the size rule does not apply.
       const lineCounts = async () => ({ files: [{ path: "packages/runner/src/claim.ts", added: 60, removed: 1 }], paths: ["packages/runner/src/claim.ts"] });
-      const pick = createHandoffShape({ jev, holdPaths: () => ["docs/adrs/**"], thresholds: () => ({ output: 0.8, light: 0.8, skimMaxLines: 50 }), lineCounts, log: () => {} });
+      const pick = createHandoffShape({ jev, reviewPaths: () => ["docs/adrs/**"], thresholds: () => ({ output: 0.8, light: 0.8, skimMaxLines: 50 }), lineCounts, log: () => {} });
       const claimed = run({ kind: "handoff", handoffShape: null });
       const out = claimOf({ claims: [claimed], pick });
       await out.claim.claim();
@@ -534,7 +554,7 @@ describe("createClaim", () => {
     it("starts a first start of a small branch with the skim block and only proof-pr, the shape that it stores (WT-825)", async () => {
       const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.5 })) } satisfies JevPort;
       const lineCounts = async () => ({ files: [{ path: "packages/runner/src/claim.ts", added: 3, removed: 1 }], paths: ["packages/runner/src/claim.ts"] });
-      const pick = createHandoffShape({ jev, holdPaths: () => ["docs/adrs/**"], thresholds: () => ({ output: 0.8, light: 0.8, skimMaxLines: 50 }), lineCounts, log: () => {} });
+      const pick = createHandoffShape({ jev, reviewPaths: () => ["docs/adrs/**"], thresholds: () => ({ output: 0.8, light: 0.8, skimMaxLines: 50 }), lineCounts, log: () => {} });
       const claimed = run({ kind: "handoff", handoffShape: null });
       const out = claimOf({ claims: [claimed], pick });
       await out.claim.claim();

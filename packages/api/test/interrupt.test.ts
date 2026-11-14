@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { ApiRequestError, type Client } from "@watchtower/contract";
+import { ApiRequestError, type Client, drainedError } from "@watchtower/contract";
 import { agentRun, questionInput, setup } from "./helpers.ts";
 
 const REASON = "The runner stopped before the turn ended.";
 const LIMIT = "The turn stopped at a Claude usage limit.";
 const RESET = "2026-10-28T15:00:00.000Z";
 const EARLIER = "push_branch failed: the gate found a secret.";
+const DRAINED = drainedError("Step 3 of the handoff: the fixes are committed. Next: re-grill the fix commits.");
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 
@@ -148,6 +149,58 @@ describe("interrupt", () => {
       await client.runs.update(run.id, { status: "running", error: null });
     }
     expect((await client.runs.interrupt(run.id, REASON)).status).toBe("failed");
+  });
+
+  it("adds a drained wakeup on the run with drained, and keeps the note in the error", async () => {
+    const { call, client } = await setup();
+    const run = await agentRun(client);
+    const { status, body } = await call("POST", `/runs/${run.id}/interrupt`, { reason: DRAINED, drained: true });
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ id: run.id, status: "interrupted", error: DRAINED });
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([
+      expect.objectContaining({ runId: run.id, reason: "drained", refId: run.id, dueAt: null }),
+    ]);
+  });
+
+  it("does not fail the run at a drain after INTERRUPT_LIMIT interrupts in a row", async () => {
+    const { client } = await setup();
+    const run = await agentRun(client);
+    for (let i = 0; i < 3; i++) await interruptAndResume(client, run.id);
+    const drained = await client.runs.interrupt(run.id, DRAINED, { drained: true });
+    expect(drained).toMatchObject({ status: "interrupted", error: DRAINED });
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([expect.objectContaining({ reason: "drained" })]);
+  });
+
+  it("does not count a drained wakeup, and does not reset the count with it", async () => {
+    const { client } = await setup();
+    const run = await agentRun(client);
+    for (let i = 0; i < 3; i++) {
+      await interruptAndResume(client, run.id);
+      await client.runs.interrupt(run.id, DRAINED, { drained: true });
+      for (const w of await client.wakeups.pending({ team: "WT" })) await client.wakeups.ack(w.id);
+      await client.runs.update(run.id, { status: "running", error: null });
+    }
+    expect((await client.runs.interrupt(run.id, REASON)).status).toBe("failed");
+  });
+
+  // A drained wakeup between restarts neither adds to the count nor starts it again.
+  it("fails the run at the INTERRUPT_LIMIT restarts around a drained wakeup, not before", async () => {
+    const { client } = await setup();
+    const run = await agentRun(client);
+    for (let i = 0; i < 2; i++) await interruptAndResume(client, run.id);
+    await client.runs.interrupt(run.id, DRAINED, { drained: true });
+    for (const w of await client.wakeups.pending({ team: "WT" })) await client.wakeups.ack(w.id);
+    await client.runs.update(run.id, { status: "running", error: null });
+    await interruptAndResume(client, run.id);
+    expect((await client.runs.interrupt(run.id, REASON)).status).toBe("failed");
+  });
+
+  it("returns 400 for a drained interrupt with resumeAt", async () => {
+    const { call, client } = await setup();
+    const run = await agentRun(client);
+    const res = await call("POST", `/runs/${run.id}/interrupt`, { reason: DRAINED, drained: true, resumeAt: RESET });
+    expect(res.status).toBe(400);
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([]);
   });
 
   it("keeps chatBefore of the turn on the interrupted run", async () => {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Client, PutRunStack } from "@watchtower/contract";
+import type { ChatBefore, Client, PutRunStack } from "@watchtower/contract";
 import { agentRun, questionInput, setup, syncTodo } from "./helpers.ts";
 
 // Each write of a test is one minute after the one before it, so a statusAt that a write sets differs from each
@@ -150,20 +150,128 @@ describe("statusAt on a write that keeps the status", () => {
     }
   });
 
-  it("does not change at the end of a chat turn whose status is that of chatBefore, with no change", async () => {
+  it("is the time before a chat turn on a done run that ends done after writes that keep the status, and the change to running during the turn", async () => {
+    const { client } = await setup();
+    const run = await agentRun(client);
+    const t1 = tick();
+    await client.runs.update(run.id, { status: "done" });
+    const t2 = tick();
+    const worktree = "/repos/watchtower/.worktrees/wt-1";
+    const turn = await client.runs.update(run.id, { status: "running", error: null, worktree, chatBefore: { status: "done", error: null } });
+    expect(turn.statusAt).toBe(t2);
+    expect(await statusAtOf(client, run.id)).toBe(t2);
+    // A write during the turn that keeps the status does not change statusAt.
+    tick();
+    expect((await client.runs.update(run.id, { sdkSessionId: "sdk-1" })).statusAt).toBe(t2);
+    tick();
+    expect((await client.runs.putStack(run.id, report)).statusAt).toBe(t2);
+    tick();
+    expect((await client.runs.update(run.id, { status: "done", error: null })).statusAt).toBe(t1);
+    expect(await statusAtOf(client, run.id)).toBe(t1);
+  });
+
+  it("does not take the time before the turn from the body of the change to running", async () => {
+    const { client } = await setup();
+    const run = await agentRun(client);
+    const t1 = tick();
+    await client.runs.update(run.id, { status: "done" });
+    tick();
+    const sent = { status: "done", error: null, statusAt: "2020-01-01T00:00:00.000Z", turnAt: "2020-01-01T00:00:00.000Z" } as ChatBefore;
+    await client.runs.update(run.id, { status: "running", error: null, chatBefore: sent });
+    tick();
+    expect((await client.runs.update(run.id, { status: "done" })).statusAt).toBe(t1);
+  });
+
+  it("is the time before a chat turn on a waiting run that ends waiting", async () => {
     const { client } = await setup();
     const run = await agentRun(client);
     await client.questions.create(questionInput(run.id));
-    const at = tick();
+    const t1 = tick();
     await client.runs.update(run.id, { status: "waiting" });
-    // The end of a turn that leaves the run waiting: a waiting run stays waiting.
+    const t2 = tick();
+    const turn = await client.runs.update(run.id, { status: "running", error: null, chatBefore: { status: "waiting", error: null } });
+    expect(turn.statusAt).toBe(t2);
     tick();
-    expect((await client.runs.update(run.id, { status: "waiting" })).statusAt).toBe(at);
-    // A turn that ends done on a run that is done, with the status and the error of chatBefore.
-    const done = tick();
+    expect((await client.runs.update(run.id, { status: "waiting" })).statusAt).toBe(t1);
+    expect(await statusAtOf(client, run.id)).toBe(t1);
+  });
+
+  it("is the time before the chat turn at the end of its restart turn after an interrupt", async () => {
+    const { client } = await setup();
+    const run = await agentRun(client);
+    const t1 = tick();
+    await client.runs.update(run.id, { status: "failed", error: "boom" });
+    tick();
+    await client.runs.update(run.id, { status: "running", error: null, chatBefore: { status: "failed", error: "boom" } });
+    const cut = tick();
+    expect((await client.runs.interrupt(run.id, "The runner stopped.")).statusAt).toBe(cut);
+    const t4 = tick();
+    const restart = await client.runs.update(run.id, { status: "running", error: null, chatBefore: { status: "failed", error: "boom" } });
+    expect(restart.statusAt).toBe(t4);
+    tick();
+    expect((await client.runs.update(run.id, { status: "failed", error: "boom" })).statusAt).toBe(t1);
+  });
+});
+
+describe("chatBefore in a run of the api", () => {
+  it("has only status and error in each read of the run after a chat turn changes to running", async () => {
+    const { call, client } = await setup();
+    const run = await agentRun(client);
+    tick();
     await client.runs.update(run.id, { status: "done" });
     tick();
-    expect((await client.runs.update(run.id, { status: "done", error: null })).statusAt).toBe(done);
-    expect(await statusAtOf(client, run.id)).toBe(done);
+    const sent = { status: "running", error: null, chatBefore: { status: "done", error: null } };
+    const shown = { status: "done", error: null };
+    expect((await call("PATCH", `/runs/${run.id}`, sent)).body.chatBefore).toEqual(shown);
+    expect((await call("GET", `/runs/${run.id}`)).body.chatBefore).toEqual(shown);
+    expect((await call("GET", "/runs")).body.find((r: { id: string }) => r.id === run.id).chatBefore).toEqual(shown);
+    expect((await call("GET", `/watches/${run.watchId}`)).body.runs[0].chatBefore).toEqual(shown);
+    const row = (await call("GET", "/in-progress")).body.find((r: { latestRun: { id: string } | null }) => r.latestRun?.id === run.id);
+    expect(row.latestRun.chatBefore).toEqual(shown);
+  });
+});
+
+describe("statusAt at the end of a turn that changes the status", () => {
+  it("is the time of the end of a chat turn that ends in a status other than that of chatBefore", async () => {
+    const { client } = await setup();
+    const run = await agentRun(client);
+    tick();
+    await client.runs.update(run.id, { status: "done" });
+    tick();
+    await client.runs.update(run.id, { status: "running", error: null, chatBefore: { status: "done", error: null } });
+    const t3 = tick();
+    expect((await client.runs.update(run.id, { status: "failed", error: "boom" })).statusAt).toBe(t3);
+    expect(await statusAtOf(client, run.id)).toBe(t3);
+  });
+
+  it("is the time of the end of a turn of a claim, after a chat turn that ended in the status of chatBefore", async () => {
+    const { client } = await setup();
+    const { run } = await client.watches.create({ issue: "WT-1" });
+    await client.runs.claim({ team: "WT" });
+    tick();
+    await client.runs.update(run.id, { status: "done" });
+    tick();
+    await client.runs.update(run.id, { status: "running", error: null, chatBefore: { status: "done", error: null } });
+    tick();
+    await client.runs.update(run.id, { status: "queued" });
+    tick();
+    await client.runs.claim({ team: "WT" });
+    const end = tick();
+    expect((await client.runs.update(run.id, { status: "done" })).statusAt).toBe(end);
+  });
+
+  it("is the time of the end of a turn with no chatBefore, after a chat turn", async () => {
+    const { client } = await setup();
+    const run = await agentRun(client);
+    tick();
+    await client.runs.update(run.id, { status: "done" });
+    tick();
+    await client.runs.update(run.id, { status: "running", error: null, chatBefore: { status: "done", error: null } });
+    tick();
+    await client.runs.update(run.id, { status: "done" });
+    tick();
+    await client.runs.update(run.id, { status: "running", error: null });
+    const end = tick();
+    expect((await client.runs.update(run.id, { status: "done" })).statusAt).toBe(end);
   });
 });

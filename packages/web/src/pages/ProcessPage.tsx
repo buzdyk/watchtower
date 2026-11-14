@@ -10,7 +10,6 @@ import {
   movesFrom,
   notesOf,
   type Machine,
-  type MachineId,
   type ProcessData,
   type ProcessItem,
 } from "../processMap.ts";
@@ -18,14 +17,13 @@ import { topicsOf } from "../topics.ts";
 import { LiveWork } from "./LiveWork.tsx";
 import { useLive } from "../useLive.ts";
 
-// What a machine shows, when the page needs to say more than its states.
-const ABOUT: Partial<Record<MachineId, string>> = {
-  pr: "The PR of each watch that is not done, with the kind and the status of the newest run of the watch. The api state of a PR comes from the watch: open when it has a PR and no merge, merged when the runner saw the merge. The api does not store a PR that closed with no merge: PrClosed shows no live watch, and the watch of a closed PR shows in PrOpen.",
-};
+// The specs on GitHub: the intro of the Model section links to them.
+const SPECS_URL = "https://github.com/buzdyk/watchtower/tree/main/specs/quint";
 
-// The live work, the stuck watches first. Then the status machines of the Quint specs, with the live runs,
-// issues, sightings and PRs in their states (WT-43). The desktop shows a diagram of each machine, and a click on a
-// state lists its entities and the moves from it. The phone shows a list of each machine, by state.
+// The live work, the stuck watches first. Then the status machines of the Quint specs, with the live runs, issues,
+// sightings and PRs in their states (WT-43). The Model section shows a compact diagram of each machine on the desktop,
+// with the count of the live entities in each state. A click on a state opens its panel: its entities, the moves from
+// it and the steps that keep it. The phone shows a list of each machine, by state.
 export function ProcessPage() {
   const client = useClient();
   const state = useLive(
@@ -54,56 +52,59 @@ export function ProcessPage() {
         </p>
       )}
       {state.data && <LiveWork watches={state.data.watches} sightings={state.data.sightings} stale={state.error !== undefined} />}
-      <p className="process-intro">
-        The status machines of the Quint specs in <code>specs/quint</code>, with the live runs, issues, sightings and PRs
-        in their states. A live state that the spec does not have shows in red.
-      </p>
-      <p className="process-intro">
-        Live: the newest run of each watch that is not done, each issue that is not closed, each closed issue with a watch
-        that is not done or with an open sighting, the newest sighting of each of these issues, each open sighting, and the
-        PR of each watch that is not done. A state marked “live only” shows only these. The other entities in it, for example the issues that closed with
-        their watch, do not show.
-      </p>
-      {items &&
-        MACHINES.map((machine) => {
-          const list = items[machine.id];
-          const pick = selected?.machine === machine.id ? selected : null;
-          return (
-            <section key={machine.id} className="process-machine" aria-labelledby={`process-${machine.id}`}>
-              <h2 id={`process-${machine.id}`}>
-                {machine.title} <span className="process-spec">{machine.spec}</span>
-              </h2>
-              {ABOUT[machine.id] && <p className="process-about">{ABOUT[machine.id]}</p>}
-              <div className="process-diagram">
-                <ProcessDiagram
-                  machine={machine}
-                  items={list}
-                  selected={selected}
-                  onSelect={(s) => setSelected(pick && pick.state === s.state ? null : s)}
-                />
-                <AnyMoves machine={machine} />
-                {pick && <StateDetail machine={machine} state={pick.state} items={list.filter((i) => i.state === pick.state)} />}
-              </div>
-              <StateList machine={machine} items={list} />
-            </section>
-          );
-        })}
+      {items && (
+        <section className="process-model" aria-labelledby="process-model">
+          <h2 id="process-model">Model</h2>
+          <p className="process-intro">
+            The status machines of the Quint specs in <a href={SPECS_URL}>specs/quint</a>, with the count of the live
+            entities in each state. On a wide page, a click on a state lists them.
+          </p>
+          {MACHINES.map((machine) => {
+            const list = items[machine.id];
+            const pick = selected?.machine === machine.id ? selected : null;
+            return (
+              <section key={machine.id} className="process-machine" aria-labelledby={`process-${machine.id}`}>
+                <h3 id={`process-${machine.id}`}>
+                  {machine.title} <span className="process-spec">{machine.spec}</span>
+                </h3>
+                <div className="process-diagram">
+                  <div className="process-diagram-main">
+                    <ProcessDiagram
+                      machine={machine}
+                      items={list}
+                      selected={selected}
+                      onSelect={(s) => setSelected(pick && pick.state === s.state ? null : s)}
+                    />
+                    <AnyMoves machine={machine} />
+                  </div>
+                  {pick && <StateDetail machine={machine} state={pick.state} items={list.filter((i) => i.state === pick.state)} />}
+                </div>
+                <StateList machine={machine} items={list} />
+              </section>
+            );
+          })}
+        </section>
+      )}
     </section>
   );
 }
 
-// The spec name of a state, then its names in the api and the live-only mark, for example "IssueDone · Done · live
-// only".
+// The spec name of a state, then its names in the api, for example "IssueDone · Done".
 function StateName({ machine, state }: { machine: Machine; state: string }) {
   const sub = [
     ...apiNames(machine, state),
     ...(apiGap(machine, state) !== null ? ["not in the api"] : []),
-    ...(isLiveOnly(machine, state) ? ["live only"] : []),
   ];
   return (
     <>
       {state}
-      {sub.length > 0 && <span className="process-state-api"> · {sub.join(" · ")}</span>}
+      {/* The space is out of the span: the name of the heading keeps it. */}
+      {sub.length > 0 && (
+        <>
+          {" "}
+          <span className="process-state-api">· {sub.join(" · ")}</span>
+        </>
+      )}
     </>
   );
 }
@@ -121,7 +122,19 @@ function AnyMoves({ machine }: { machine: Machine }) {
   );
 }
 
-// The moves that can happen next from a state of the spec.
+// The name of the witness test of a move of the spec.
+function WitnessTest({ test }: { test: string }) {
+  return (
+    <>
+      {" "}
+      <span className="process-test">
+        test <code>{test}</code>
+      </span>
+    </>
+  );
+}
+
+// The moves that can happen next from a state of the spec, each with its witness test.
 function NextMoves({ machine, state }: { machine: Machine; state: string | null }) {
   if (state === null) return <p className="process-next">The spec has no such state, so it has no move from it.</p>;
   const moves = movesFrom(machine, state);
@@ -132,11 +145,13 @@ function NextMoves({ machine, state }: { machine: Machine; state: string | null 
       {moves.map((m) => (
         <li key={`${m.name}>${m.to}`}>
           <code>{m.name}</code> → {m.to}: {m.what}
+          <WitnessTest test={m.test} />
         </li>
       ))}
       {any.map((m) => (
         <li key={`any-${m.name}`}>
           <code>{m.name}</code> → each other state: {m.what}
+          <WitnessTest test={m.test} />
         </li>
       ))}
     </ul>
@@ -149,13 +164,26 @@ function ApiGap({ machine, state }: { machine: Machine; state: string | null }) 
   return gap && <p className="process-gap">{gap}</p>;
 }
 
+// A state that shows only the live entities says what live is.
+function LiveOnly({ machine, state }: { machine: Machine; state: string | null }) {
+  if (state === null || !isLiveOnly(machine, state)) return null;
+  return (
+    <p className="process-live">
+      Live only: this state shows only the live entities, not the others in it, for example the issues that closed with
+      their watch. Live: the newest run of each watch that is not done, each issue that is not closed, each closed issue
+      with a watch that is not done or with an open sighting, the newest sighting of each of these issues, each open
+      sighting, and the PR of each watch that is not done.
+    </p>
+  );
+}
+
 // The steps that keep the state: the steps of the spec that do not change it.
 function StateNotes({ machine, state }: { machine: Machine; state: string | null }) {
   const notes = state === null ? [] : notesOf(machine, state);
   if (state === null || notes.length === 0) return null;
   return (
     <>
-      <h4>Keeps the state</h4>
+      <h5>Keeps the state</h5>
       <ul className="process-next" aria-label={`Steps that keep ${state}`}>
         {notes.map((n) => (
           <li key={n.name}>
@@ -182,25 +210,26 @@ function ItemList({ items }: { items: ProcessItem[] }) {
   );
 }
 
-// The panel of the selected state on the desktop.
+// The panel of the selected state on the desktop: each of its entities, the moves from it and the steps that keep it.
 function StateDetail({ machine, state, items }: { machine: Machine; state: string | null; items: ProcessItem[] }) {
   const name = state ?? "Not in the spec";
   return (
     <section className={`process-detail${state === null ? " process-detail-unmapped" : ""}`} aria-label={`${machine.title} ${name}`}>
-      <h3>
+      <h4>
         {machine.title}: {state === null ? name : <StateName machine={machine} state={state} />}
-      </h3>
+      </h4>
       <ItemList items={items} />
       <ApiGap machine={machine} state={state} />
-      <h4>Next</h4>
+      <LiveOnly machine={machine} state={state} />
+      <h5>Next</h5>
       <NextMoves machine={machine} state={state} />
       <StateNotes machine={machine} state={state} />
     </section>
   );
 }
 
-// The phone list: each state of the spec with its entities and its next moves, then the entities that are not in
-// the spec.
+// The phone list: each state of the spec with its count, then the entities that are not in the spec. A state with
+// entities is open: its entities, its next moves and the steps that keep it. A state with none folds to one line.
 function StateList({ machine, items }: { machine: Machine; items: ProcessItem[] }) {
   const unmapped = items.filter((i) => i.state === null);
   const states = machine.states.filter((s) => s !== machine.initial);
@@ -210,22 +239,27 @@ function StateList({ machine, items }: { machine: Machine; items: ProcessItem[] 
         const list = items.filter((i) => i.state === state);
         return (
           <li key={state} className="process-group">
-            <h3>
-              <StateName machine={machine} state={state} /> <span className="process-node-count">{list.length}</span>
-            </h3>
-            {list.length > 0 && <ItemList items={list} />}
-            <ApiGap machine={machine} state={state} />
-            <h4>Next</h4>
-            <NextMoves machine={machine} state={state} />
-            <StateNotes machine={machine} state={state} />
+            <details open={list.length > 0}>
+              <summary>
+                <h4>
+                  <StateName machine={machine} state={state} /> <span className="process-node-count">{list.length}</span>
+                </h4>
+              </summary>
+              {list.length > 0 && <ItemList items={list} />}
+              <ApiGap machine={machine} state={state} />
+              <LiveOnly machine={machine} state={state} />
+              <h5>Next</h5>
+              <NextMoves machine={machine} state={state} />
+              <StateNotes machine={machine} state={state} />
+            </details>
           </li>
         );
       })}
       {unmapped.length > 0 && (
         <li className="process-group process-group-unmapped">
-          <h3>
+          <h4>
             Not in the spec <span className="process-node-count">{unmapped.length}</span>
-          </h3>
+          </h4>
           <ItemList items={unmapped} />
         </li>
       )}

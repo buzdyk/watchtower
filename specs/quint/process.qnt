@@ -13,8 +13,9 @@
 // another kind can also open and close a round. main moves at most twice. The push of a merge run comes at its done
 // end, and each send of the replies of an answer run pushes. Of segment 4, the blockers, the hold and the stack: no
 // issue of the model has a blocker. Edits: commit gives the branch a commit with no changes left. The push gate.
-// Of segment 5, Scope and Dev of an extraction, the auto actions of Jev, unfix, and a filing that fails: the runner
-// files an extraction in one step. Of segment 6, the publish steps one by one.
+// Of segment 5, Scope and Dev of an extraction, the auto actions of Jev, the unfix of the user, and a filing that
+// fails: the runner files an extraction in one step. The merge check unfixes as unfixMerged does. agentFixed is one
+// step for the GitHub read of fix_extraction and its api call, as in extractions.qnt. Of segment 6, the publish steps one by one.
 // Of ADR 0028, the dev run that ends done with a document of its issue and no PR, and moves the issue to In Review:
 // the model fails each dev run that ends with no PR.
 // A person moves an issue in Linear only to Done or Canceled: another move by a person can break each rule of the
@@ -158,8 +159,9 @@ module process {
 
   // --- Reads of Mark done ------------------------------------------------------------------------
 
-  def messageWaits(watch: int): bool =
-    w.msgWaits.get(watch) or pending(w).exists(k => k.reason == ChatReply and runWatch.get(k.runId) == watch)
+  pure def messageWaitsIn(x: World, watch: int): bool =
+    x.msgWaits.get(watch) or pending(x).exists(k => k.reason == ChatReply and runWatch.get(k.runId) == watch)
+  def messageWaits(watch: int): bool = messageWaitsIn(w, watch)
   // draftWaitRun: the waiting scoping run that holds its open draft, with no publish and no wakeup. Mark done ends it.
   def draftWaits(watch: int): Set[int] = runsOf(watch).filter(r => and {
     at(r).kind == Scoping, at(r).status == Waiting, issueOf(r) != 0, iss(issueOf(r)).draftRun == r,
@@ -168,6 +170,9 @@ module process {
   def endDraftWaits(watch: int): World = draftWaits(watch).fold(w, (x, r) => setRun(x, r, y => { ...y, status: Done }))
   // The checks of doneBlocker before the unfiled check.
   def otherBlock(watch: int): bool = doneBlocked(endDraftWaits(watch), watch) or messageWaits(watch)
+  // otherBlock after a write that changes only the extractions and the wakeups: the merge check reads it after the
+  // unfix.
+  def otherBlockIn(x: World, watch: int): bool = doneBlocked(endDraftWaits(watch), watch) or messageWaitsIn(x, watch)
   def canMarkDone(watch: int): bool = isOpen(watch) and not(otherBlock(watch)) and unfiledOf(watch).size() == 0
 
   // --- Writes ------------------------------------------------------------------------------------
@@ -230,6 +235,16 @@ module process {
   // fileExtraction of the api: unfiled, and a file-extraction wakeup.
   pure def fileIt(x: World, e: int, by: Decider): World =
     setExt(x, e, y => { ...y, status: Unfiled, error: false, fileWakeup: true, fileThen: NoThen, decidedBy: by, decision: FileAction })
+
+  // unfixMerged in markMerged: each fixing extraction of the watch is unfiled again, and a chat-reply wakeup of its
+  // Fix here message with no ack is withdrawn (withdrawFixMessage).
+  pure def unfixAll(x: World, watch: int): World = EXTRACTIONS.fold(x, (acc, e) => {
+    val z = acc.extractions.get(e)
+    if (z.watch == watch and z.status == Fixing) {
+      val y = setExt(acc, e, v => { ...v, status: Unfiled, error: false, decidedBy: Undecided, decision: NoAction })
+      { ...y, wakeups: y.wakeups.map(k => if (k.reason == ChatReply and k.ref == e and not(k.acked)) { ...k, acked: true, delivered: false } else k) }
+    } else acc
+  })
 
   // A user message for the latest run of the watch (addUserMessage): a chat-reply wakeup when the run has a session
   // and is not stopped (addWakeup), else the message waits.
@@ -485,8 +500,14 @@ module process {
     w' = setExt(w, e, _ => { ...noExtraction, status: Unfiled, watch: runWatch.get(r), byRun: r, small: small }).tick(),
   }
 
-  action agentFixed(e: int, r: int): bool = all {
+  // fix_extraction calls the api only while GitHub says that the PR did not merge, and the fixed route refuses after
+  // the api stored the merge (409).
+  def canAgentFixed(e: int, r: int): bool = and {
     ext(e).status == Fixing, at(r).inTurn, runWatch.get(r) == ext(e).watch,
+    pr(ext(e).watch).status != PrMerged, not(pr(ext(e).watch).mergedSeen),
+  }
+  action agentFixed(e: int, r: int): bool = all {
+    canAgentFixed(e, r),
     w' = setExt(w, e, x => { ...x, status: Fixed, fixedAfterMerge: pr(x.watch).status == PrMerged }).tick(),
   }
 
@@ -626,13 +647,14 @@ module process {
     w' = setExt(w, e, x => { ...x, status: Filed, issue: e, inLinear: true, fileWakeup: false }).tick(),
   }
 
-  // endMergedWatch: the checks of Mark done. When the unfiled check is the only block, the runner files the leftovers.
+  // endMergedWatch: the checks of Mark done. Each call first sets each fixing extraction of the watch back to unfiled
+  // (unfixMerged). When the unfiled check is the only block, the runner files the leftovers.
   def canCheckMerged(watch: int): bool = and { isOpen(watch), pr(watch).status == PrMerged, not(pr(watch).mergeDone) }
   action checkMerged(watch: int): bool = all {
     canCheckMerged(watch),
-    val y = setPr(w, watch, q => { ...q, mergedSeen: true })
-    if (otherBlock(watch)) w' = y.tick()
-    else if (unfiledOf(watch).size() > 0)
+    val y = unfixAll(setPr(w, watch, q => { ...q, mergedSeen: true }), watch)
+    if (otherBlockIn(y, watch)) w' = y.tick()
+    else if (EXTRACTIONS.exists(e => y.extractions.get(e).watch == watch and y.extractions.get(e).status == Unfiled))
       w' = EXTRACTIONS.fold(y, (acc, e) => {
         val x = acc.extractions.get(e)
         if (x.watch == watch and x.status == Unfiled and not(x.fileWakeup) and not(x.error)) fileIt(acc, e, DecidedByWatchtower) else acc
@@ -923,6 +945,10 @@ module process {
   val turnHasProcess = RUNS.forall(r => at(r).inTurn implies (at(r).status == Running and proc(at(r).turnBy).turns.contains(r)))
   val oneOpenWatchPerIssue = ISSUES.forall(i => openWatchesOf(i).size() <= 1)
   val noMoveWithOpen = ISSUES.forall(i => not(iss(i).movedWithOpen))
+  // A fix after the merge of the PR is not in the PR: the api does not mark it fixed.
+  val fixInPr = EXTRACTIONS.forall(e => ext(e).status == Fixed implies not(ext(e).fixedAfterMerge))
+  // The merge closes no watch with a fixing extraction: the merge check unfixes it first.
+  val noFixingAfterMergeDone = EXTRACTIONS.forall(e => ext(e).status == Fixing implies not(pr(ext(e).watch).mergeDone))
   val doneNoUnfiled = EXTRACTIONS.forall(e => ext(e).status == Unfiled implies not(w.watchDone.get(ext(e).watch)))
   val mergeEndsOnce = ISSUE_WATCHES.forall(x => pr(x).mergeEnds <= 1 and (pr(x).mergeDone implies pr(x).status == PrMerged))
   // The runner queues one handoff run of a PR, and one more only after a handoff run of the PR failed. After a dev
@@ -952,6 +978,8 @@ module process {
     oneOpenWatchPerIssue,
     noMoveWithOpen,
     doneNoUnfiled,
+    fixInPr,
+    noFixingAfterMergeDone,
     mergeEndsOnce,
     oneHandoffPerPr,
   }
@@ -1153,6 +1181,21 @@ module process {
       .expect(and { inv, iss(1).linear == InReview, at(6).status == Running, not(inReviewNoDevRun), not(noDevTurnInReview) })
       .then(agentFixed(1, 6)).then(openPr(6)).then(endTurn(1, 6, Done, false))
       .expect(and { inv, inReviewNoDevRun, ext(1).status == Fixed })
+
+  // The PR merges while the Fix here turn runs. The agent cannot mark the extraction fixed. The merge check sets it
+  // back to unfiled, and after the turn the runner files it as a leftover and the merge ends the watch.
+  run fixAfterMergeTest =
+    scoped
+      .then(claim(1, 6)).then(record(1, 6, false)).then(commit(6)).then(openPr(6)).then(endTurn(1, 6, Done, false))
+      .then(decideExtraction(ByUser, 1, FixAction)).then(resume(1, 6, true))
+      .then(mergePr(ByUser, 2))
+      .expect(and { inv, ext(1).status == Fixing, not(canAgentFixed(1, 6)) })
+      .then(checkMerged(2))
+      .expect(and { inv, ext(1).status == Unfiled, not(canAgentFixed(1, 6)), not(w.watchDone.get(2)) })
+      .then(endTurn(1, 6, Done, false)).then(checkMerged(2))
+      .expect(and { inv, ext(1).fileWakeup })
+      .then(fileExtraction(1)).then(checkMerged(2))
+      .expect(and { inv, fixInPr, ext(1).status == Filed, pr(2).mergeDone, w.watchDone.get(2) })
 
   // Gap: main moves after the handoff, and a merge run pushes a head that no round covers. The runner queues no
   // second handoff (a handoff run of the PR is written after its open), and its merge check does not merge. The

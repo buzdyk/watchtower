@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { ApiRequestError, ApiTimeoutError, type Client, DRAIN_MS, type Run, type RunnerDrain, type RunnerLease, UnreadableRunError } from "@watchtower/contract";
-import { drainRunner } from "../src/drain.ts";
+import { ApiRequestError, ApiTimeoutError, type Client, DRAIN_MS, drainedError, type Run, type RunnerDrain, type RunnerLease, UnreadableRunError } from "@watchtower/contract";
+import { drainRunner, RESUME_AFTER_CUT } from "../src/drain.ts";
 import { run } from "./fakes.ts";
 
 const RUNNER = "6f1c2a52-0d5e-4a43-9b8e-3c1d7f0a2b11";
@@ -11,11 +11,13 @@ const iso = (ms: number) => new Date(ms).toISOString();
 // A fake api of one team: the lease, the drain record and the running runs. lengthMs is until minus since of the
 // record that it writes. Each list of the running runs takes the next entry of lists, and the last entry stays. As the
 // route, endDrain with since removes only the record with that since, and endDrain with no since removes each record.
+// ended: the run that runs.get gives for the ID of a run that left the list. Another ID gets an error.
 function fakeApi({
   lease = { runner: RUNNER, pid: 4242, expiresAt: iso(Date.now() + 60_000) } as RunnerLease | null,
   lists = [[run({ id: "r1", issue: "WT-1", kind: "dev", status: "running" })]] as (Run[] | Error)[],
   lengthMs = DRAIN_MS,
   unreadable = [] as UnreadableRunError[],
+  ended = {} as Record<string, Run>,
 } = {}) {
   const state = { drain: null as RunnerDrain | null };
   const fake = {
@@ -35,6 +37,10 @@ function fakeApi({
         const next = lists.length > 1 ? lists.shift()! : lists[0]!;
         if (next instanceof Error) throw next;
         return { runs: next, unreadable };
+      }),
+      get: vi.fn(async (id: string) => {
+        if (!ended[id]) throw new Error(`no run ${id}`);
+        return ended[id];
       }),
     },
   };
@@ -60,7 +66,7 @@ describe("drainRunner", () => {
     const written = await fake.runner.drain.mock.results[0]!.value;
     expect(fake.runner.endDrain).toHaveBeenCalledExactlyOnceWith({ team: "NS", since: written.since });
     expect(state.drain).toBeNull();
-    expect(said[0]).toMatch(/^The runner 6f1c2a52-.* claims no run and resumes no run until .*\. The drain waits for these running runs:$/);
+    expect(said[0]).toMatch(/^The runner 6f1c2a52-.* claims no run and resumes no run until .*\. It asks each running run to stop at a safe point\. The drain waits for these running runs:$/);
     expect(said[1]).toBe("  r1 WT-1 dev");
     expect(said.at(-1)).toBe("The drain ended: no run is running.");
   });
@@ -103,24 +109,104 @@ describe("drainRunner", () => {
     const { said, say } = lines();
     const result = await drainRunner({ client, team: "WT", opsRunId: null, say, pollMs: 1 });
     expect(fake.runner.drain).toHaveBeenCalled();
-    expect(result).toEqual({ end: "until", interrupted: ["x1 nope (unreadable)"] });
+    expect(result).toEqual({ end: "until", interrupted: ["x1 nope (unreadable)"], listed: true });
     expect(said).toContain("  x1 nope (unreadable)");
   });
 
-  it("ends at until, removes the record and lists the runs that the restart interrupts", async () => {
+  it("ends at until, removes the record and lists the runs that the restart cuts", async () => {
     const r1 = run({ id: "r1", issue: "WT-1", kind: "dev", status: "running" });
     const r2 = run({ id: "r2", issue: null, kind: "chat", status: "running" });
     const { fake, state, client } = fakeApi({ lists: [[r1], [r1, r2]], lengthMs: 50 });
     const { said, say } = lines();
     const result = await drainRunner({ client, team: "WT", opsRunId: null, say, pollMs: 10 });
-    expect(result).toEqual({ end: "until", interrupted: ["r1 WT-1 dev", "r2 no issue chat"] });
+    expect(result).toEqual({ end: "until", interrupted: ["r1 WT-1 dev", "r2 no issue chat"], listed: true });
     expect(fake.runner.endDrain).toHaveBeenCalledTimes(1);
     expect(state.drain).toBeNull();
-    expect(said.slice(-3)).toEqual([
-      expect.stringMatching(/^The drain ended at .*\. The restart interrupts these runs:$/),
+    expect(said.slice(-4)).toEqual([
+      expect.stringMatching(/^The drain ended at .*\. These runs are still in a turn, and the restart cuts them:$/),
       "  r1 WT-1 dev",
       "  r2 no issue chat",
+      RESUME_AFTER_CUT,
     ]);
+  });
+
+  // The agent of a run stops at a safe point with drain_stop, and the run is interrupted with its note (WT-847).
+  it("says each run that stopped at a safe point with its note, and not a run that ended its turn another way", async () => {
+    const r1 = run({ id: "r1", issue: "WT-1", kind: "handoff", status: "running" });
+    const r2 = run({ id: "r2", issue: "WT-2", kind: "dev", status: "running" });
+    const r3 = run({ id: "r3", issue: null, kind: "chat", status: "running" });
+    const r4 = run({ id: "r4", issue: "WT-4", kind: "dev", status: "running" });
+    const ended = {
+      r1: { ...r1, status: "interrupted" as const, error: drainedError("Step 4 of the handoff: the proof.") },
+      r2: { ...r2, status: "waiting" as const },
+      r3: { ...r3, status: "interrupted" as const, error: drainedError("The reply is done.") },
+      // Interrupted, but not with a drained stop.
+      r4: { ...r4, status: "interrupted" as const, error: "Claude usage limit." },
+    };
+    const { fake, client } = fakeApi({ lists: [[r1, r2, r3, r4], [r1, r2, r3, r4], [r3], []], ended });
+    const { said, say } = lines();
+    expect(await drainRunner({ client, team: "WT", opsRunId: null, say, pollMs: 1 })).toEqual({ end: "idle" });
+    expect(said.slice(5)).toEqual([
+      "Stopped at a safe point: r1 WT-1 handoff. Note: Step 4 of the handoff: the proof.",
+      "The drain waits for these running runs:",
+      "  r3 no issue chat",
+      "Stopped at a safe point: r3 no issue chat. Note: The reply is done.",
+      "The drain ended: no run is running.",
+    ]);
+    expect(fake.runs.get.mock.calls.map(([id]) => id)).toEqual(["r1", "r2", "r4", "r3"]);
+  });
+
+  it("says nothing of a run that left the list when the read of the run fails", async () => {
+    const r1 = run({ id: "r1", issue: "WT-1", kind: "dev", status: "running" });
+    const { fake, client } = fakeApi({ lists: [[r1], [r1], []] });
+    const { said, say } = lines();
+    expect(await drainRunner({ client, team: "WT", opsRunId: null, say, pollMs: 1 })).toEqual({ end: "idle" });
+    expect(fake.runs.get).toHaveBeenCalledExactlyOnceWith("r1");
+    expect(said.slice(2)).toEqual(["The drain ended: no run is running."]);
+  });
+
+  it("at until, says the runs that stopped at a safe point, then the runs that the restart cuts in a turn", async () => {
+    const r1 = run({ id: "r1", issue: "WT-1", kind: "handoff", status: "running" });
+    const r2 = run({ id: "r2", issue: "WT-2", kind: "dev", status: "running" });
+    const ended = { r1: { ...r1, status: "interrupted" as const, error: drainedError("Step 2: the grill.") } };
+    const { client } = fakeApi({ lists: [[r1, r2], [r2]], lengthMs: 0, ended });
+    const { said, say } = lines();
+    const result = await drainRunner({ client, team: "WT", opsRunId: null, say, pollMs: 100 });
+    expect(result).toEqual({ end: "until", interrupted: ["r2 WT-2 dev"], listed: true });
+    expect(said.slice(-4)).toEqual([
+      "Stopped at a safe point: r1 WT-1 handoff. Note: Step 2: the grill.",
+      expect.stringMatching(/^The drain ended at .*\. These runs are still in a turn, and the restart cuts them:$/),
+      "  r2 WT-2 dev",
+      RESUME_AFTER_CUT,
+    ]);
+  });
+
+  it("waits up to DRAIN_MS, 20 min, for a run in a turn, then ends at the cap", async () => {
+    expect(DRAIN_MS).toBe(20 * 60_000);
+    // A clock that moves 1 min at each list of the running runs. The cap starts at the write of the record.
+    let clock = Date.now();
+    const r1 = run({ id: "r1", issue: "WT-1", kind: "handoff", status: "running" });
+    const { fake, client } = fakeApi();
+    fake.runs.listReadable.mockImplementation(async () => {
+      clock += 60_000;
+      return { runs: [r1], unreadable: [] };
+    });
+    let writtenAt = 0;
+    const write = fake.runner.drain.getMockImplementation()!;
+    fake.runner.drain.mockImplementation(async (...args) => {
+      writtenAt = clock;
+      return write(...args);
+    });
+    let removedAt = 0;
+    fake.runner.endDrain.mockImplementation(async () => {
+      removedAt = clock;
+    });
+    const { said, say } = lines();
+    const result = await drainRunner({ client, team: "WT", opsRunId: null, say, pollMs: 1, now: () => clock });
+    expect(result).toEqual({ end: "until", interrupted: ["r1 WT-1 handoff"], listed: true });
+    expect(removedAt - writtenAt).toBeGreaterThanOrEqual(DRAIN_MS);
+    expect(removedAt - writtenAt).toBeLessThanOrEqual(DRAIN_MS + 60_000);
+    expect(said.slice(-2)).toEqual(["  r1 WT-1 handoff", RESUME_AFTER_CUT]);
   });
 
   it("ends at once when the record is gone, and does not remove it", async () => {
@@ -133,6 +219,23 @@ describe("drainRunner", () => {
     expect(await drained).toEqual({ end: "removed" });
     expect(fake.runner.endDrain).not.toHaveBeenCalled();
     expect(said.at(-1)).toBe("A person ended the drain.");
+  });
+
+  it("says a run that stopped at a safe point in the last poll before the record is gone", async () => {
+    const r1 = run({ id: "r1", issue: "WT-1", kind: "handoff", status: "running" });
+    const ended = { r1: { ...r1, status: "interrupted" as const, error: drainedError("Step 3: the fix.") } };
+    const { fake, state, client } = fakeApi({ lists: [[r1], []], ended });
+    // "Go on now" before the first poll: the record is gone at the first read.
+    const write = fake.runner.drain.getMockImplementation()!;
+    fake.runner.drain.mockImplementationOnce(async (...args) => {
+      const record = await write(...args);
+      state.drain = null;
+      return record;
+    });
+    const { said, say } = lines();
+    expect(await drainRunner({ client, team: "WT", opsRunId: null, say, pollMs: 1 })).toEqual({ end: "removed" });
+    expect(fake.runner.endDrain).not.toHaveBeenCalled();
+    expect(said.slice(-2)).toEqual(["Stopped at a safe point: r1 WT-1 handoff. Note: Step 3: the fix.", "A person ended the drain."]);
   });
 
   it("ends at once when a new record replaced it, and does not remove it", async () => {
@@ -339,7 +442,7 @@ describe("drainRunner", () => {
 
     it("at until", async () => {
       const r1 = run({ id: "r1", status: "running" });
-      const { fake, state, client } = fakeApi({ lists: [[r1]], lengthMs: 30 });
+      const { fake, state, client } = fakeApi({ lists: [[r1]], lengthMs: 0 });
       let next: RunnerDrain | null = null;
       // The newer record comes with the list at until: the drain reads no record after it.
       fake.runs.listReadable.mockImplementation(async () => {
@@ -348,7 +451,7 @@ describe("drainRunner", () => {
       });
       const { say } = lines();
       const result = await drainRunner({ client, team: "WT", opsRunId: null, say, pollMs: 1_000 });
-      expect(result).toEqual({ end: "until", interrupted: [expect.stringMatching(/^r1 /)] });
+      expect(result).toEqual({ end: "until", interrupted: [expect.stringMatching(/^r1 /)], listed: true });
       const own = await fake.runner.drain.mock.results[0]!.value;
       expect(fake.runner.endDrain).toHaveBeenCalledExactlyOnceWith({ team: "WT", since: own.since });
       expect(next).not.toBeNull();
@@ -378,16 +481,47 @@ describe("drainRunner", () => {
     expect(said).toEqual(["No drain: no list of the running runs (Error: down). The restart runs at once."]);
   });
 
-  it("keeps the last list when the list fails at until", async () => {
-    const r1 = run({ id: "r1", issue: "WT-1", kind: "dev", status: "running" });
-    const { fake, state, client } = fakeApi({ lists: [[r1], new Error("down")], lengthMs: 30 });
+  it("keeps the last list without the runs that stopped at a safe point when the list fails at until", async () => {
+    const r1 = run({ id: "r1", issue: "WT-1", kind: "handoff", status: "running" });
+    const r2 = run({ id: "r2", issue: "WT-2", kind: "dev", status: "running" });
+    const ended = { r1: { ...r1, status: "interrupted" as const, error: drainedError("Step 2: the grill.") } };
+    const { fake, state, client } = fakeApi({ lists: [[r1, r2], new Error("down")], lengthMs: 30, ended });
     const { said, say } = lines();
     const result = await drainRunner({ client, team: "WT", opsRunId: null, say, pollMs: 1_000 });
-    expect(result).toEqual({ end: "until", interrupted: ["r1 WT-1 dev"] });
+    expect(result).toEqual({ end: "until", interrupted: ["r2 WT-2 dev"], listed: false });
     expect(fake.runner.endDrain).toHaveBeenCalledTimes(1);
     expect(state.drain).toBeNull();
-    expect(said).toContain("No list of the running runs at the end of the drain (Error: down). The last list follows.");
-    expect(said.slice(-2)).toEqual([expect.stringMatching(/^The drain ended at .*\. The restart interrupts these runs:$/), "  r1 WT-1 dev"]);
+    expect(said.slice(-5)).toEqual([
+      "No list of the running runs at the end of the drain (Error: down). The last list follows.",
+      "Stopped at a safe point: r1 WT-1 handoff. Note: Step 2: the grill.",
+      expect.stringMatching(/^The drain ended at .*\. These runs were in a turn at the last read, and the restart cuts each one that is still in a turn:$/),
+      "  r2 WT-2 dev",
+      RESUME_AFTER_CUT,
+    ]);
+  });
+
+  it("keeps only the runs that a read gives as running, or that have no read, when the list fails at until", async () => {
+    const r1 = run({ id: "r1", issue: "WT-1", kind: "dev", status: "running" });
+    const r2 = run({ id: "r2", issue: "WT-2", kind: "dev", status: "running" });
+    const r3 = run({ id: "r3", issue: "WT-3", kind: "dev", status: "running" });
+    const r4 = run({ id: "r4", issue: "WT-4", kind: "dev", status: "running" });
+    const r5 = run({ id: "r5", issue: "WT-5", kind: "dev", status: "running" });
+    // r1 is done, r2 waits for an answer, r3 failed, r4 still runs. r5 has no read.
+    const ended = { r1: { ...r1, status: "done" as const }, r2: { ...r2, status: "waiting" as const }, r3: { ...r3, status: "failed" as const }, r4 };
+    const { client } = fakeApi({ lists: [[r1, r2, r3, r4, r5], new Error("down")], lengthMs: 30, ended });
+    const { said, say } = lines();
+    const result = await drainRunner({ client, team: "WT", opsRunId: null, say, pollMs: 1_000 });
+    expect(result).toEqual({ end: "until", interrupted: ["r4 WT-4 dev", "r5 WT-5 dev"], listed: false });
+    expect(said.slice(-3)).toEqual(["  r4 WT-4 dev", "  r5 WT-5 dev", RESUME_AFTER_CUT]);
+  });
+
+  it("ends at until with no cut run when no run of the last list still runs and the list fails at until", async () => {
+    const r1 = run({ id: "r1", issue: "WT-1", kind: "dev", status: "running" });
+    const { client } = fakeApi({ lists: [[r1], new Error("down")], lengthMs: 30, ended: { r1: { ...r1, status: "done" as const } } });
+    const { said, say } = lines();
+    const result = await drainRunner({ client, team: "WT", opsRunId: null, say, pollMs: 1_000 });
+    expect(result).toEqual({ end: "until", interrupted: [], listed: false });
+    expect(said.at(-1)).toMatch(/^The drain ended at .*\. No run of the last list is still in a turn\.$/);
   });
 
   it("says when the removal of the record fails", async () => {

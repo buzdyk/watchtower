@@ -121,6 +121,7 @@ describe("release checks", () => {
     expect(checkRuns).toHaveLength(1);
     const checkRun = checkRuns[0]!;
     expect(checkRun).toMatchObject({ status: "queued", issue: null, prompt: "" });
+    expect(checkRun.statusAt).toBe(checkRun.createdAt);
     expect(await client.watches.get(checkRun.watchId!)).toMatchObject({ issue: null, team: "WT" });
     const list = await client.watches.checks(checkRun.watchId!);
     expect(list.map((x) => x.id)).toEqual([a.id, b.id, c.id]);

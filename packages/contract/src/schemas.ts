@@ -251,8 +251,11 @@ export const FindingAnswer = z.object({
   // fix: the commit and the pinning test.
   fixedIn: z.string().nullable(),
   pinningTest: z.string().nullable(),
-  // file: the linked issue.
+  // file: the linked issue. With an extraction, the API gives the Linear issue of the extraction once the user
+  // files it, and null before that.
   linkedIssue: IssueKey.nullable(),
+  // file: the extraction on the watch that holds the finding as work, when it has no Linear issue yet (WT-141).
+  extractionId: Id.nullable(),
   authorRunId: Id,
   createdAt: Timestamp,
 });
@@ -264,13 +267,17 @@ export const CreateFindingAnswer = z
     fixedIn: z.string().nullable().default(null),
     pinningTest: z.string().nullable().default(null),
     linkedIssue: IssueKey.nullable().default(null),
+    extractionId: Id.nullable().default(null),
     authorRunId: Id,
   })
   .refine((a) => a.triage !== "fix" || (a.fixedIn !== null && a.pinningTest !== null), {
     message: "a fix needs fixedIn and pinningTest",
   })
-  .refine((a) => a.triage !== "file" || a.linkedIssue !== null, {
-    message: "a filed finding needs linkedIssue",
+  .refine((a) => a.triage !== "file" || (a.linkedIssue === null) !== (a.extractionId === null), {
+    message: "a filed finding needs linkedIssue or extractionId, not both",
+  })
+  .refine((a) => a.triage === "file" || a.extractionId === null, {
+    message: "only a filed finding takes extractionId",
   });
 
 // open: no answer yet, or the reviewer disputed the last answer. answered: an answer waits for a verdict.
@@ -460,6 +467,8 @@ export const PostedReply = z.object({ wakeupId: Id, replyId: Id });
 // the reply round, and its runId is the run of the round.
 // run-stopped: the user stopped the run (POST /runs/:id/stop). Its runId and its refId are the run. The runner
 // stops the turn of the run, and starts no turn of it.
+// drained: the agent stopped its turn at a safe point for a drain of its runner (drain_stop, WT-847). Its refId is
+// the run ID. The runner resumes the session with the note of the stop, as it does a runner-restarted wakeup.
 export const WakeupReason = z.enum([
   "question-answered",
   "review-answered",
@@ -471,6 +480,7 @@ export const WakeupReason = z.enum([
   "usage-limit",
   "send-replies",
   "run-stopped",
+  "drained",
 ]);
 
 // What starts after the filing of an extraction. scope: the new issue is in Scoping, and the link starts
@@ -751,9 +761,12 @@ export const HandoffProof = z.enum(["shots", "output"]);
 // reviewer subagent, the fixes of the main agent and the verdicts of a new reviewer subagent. full: steps 1 to 3 of
 // /handoff-pr.
 export const HandoffReview = z.enum(["skim", "light", "full"]);
-// Why an axis of the shape took its value: Jev was sure, Jev was not sure, no Jev answer, a merge hold path, the
-// fullHandoff flag of the watch, or a small branch (the size rule, only for the review).
-export const ShapeReason = z.enum(["jev", "jev-unsure", "no-jev", "hold-path", "user", "size"]);
+// Why an axis of the shape took its value: Jev was sure, Jev was not sure, no Jev answer, a full review path (rule 4,
+// only for the review), the fullHandoff flag of the watch, or a small branch (the size rule, only for the review).
+// hold-path: a merge hold path, the rule 4 of before WT-845. Only a stored shape has it.
+export const ShapeReason = z.enum(["jev", "jev-unsure", "no-jev", "review-path", "hold-path", "user", "size"]);
+// The most paths that a shape records in reviewPaths.
+export const REVIEW_PATHS_MAX = 20;
 // The reasons that end the pick (ADR 0031, rules 1 and 2): both axes have the same one, and no Jev answer.
 const pickEnds: ReadonlySet<string> = new Set(["user", "no-jev"]);
 // The threshold that the read gives each axis of a stored shape with a Jev answer and no threshold keys: the fixed
@@ -782,6 +795,9 @@ const ShapeFields = z
     lightThreshold: z.number().min(0).max(1).nullable(),
     // The skimMaxLines of the settings of the team at the pick: the limit of the size rule. Null when no Jev answer.
     skimMaxLines: z.number().int().min(0).nullable(),
+    // The paths of the branch that matched the fullReviewPaths of the settings of the team at the pick (rule 4),
+    // sorted, at most REVIEW_PATHS_MAX. [] when none matched. Null when no Jev answer.
+    reviewPaths: z.array(z.string().min(1)).max(REVIEW_PATHS_MAX).nullable(),
   })
   .superRefine((shape, ctx) => {
     const fail = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
@@ -797,6 +813,7 @@ const ShapeFields = z
       for (const key of jevKeys) {
         if (shape[key] !== null) fail(key, "a shape with no Jev answer has no Jev model, no probabilities, no thresholds and no size limit");
       }
+      if (shape.reviewPaths !== null) fail("reviewPaths", "a shape with no Jev answer has no review paths");
       return;
     }
     // Rules 3 and 4: Jev answered.
@@ -809,6 +826,8 @@ const ShapeFields = z
     }
     if (shape.proofReason === "hold-path") fail("proofReason", "hold-path applies only to the review");
     if (shape.reviewReason === "hold-path" && shape.review !== "full") fail("review", "hold-path gives the full review");
+    if (shape.proofReason === "review-path") fail("proofReason", "review-path applies only to the review");
+    if (shape.reviewReason === "review-path" && shape.review !== "full") fail("review", "review-path gives the full review");
     // The size rule: only it gives skim, and only with output proof.
     if (shape.proofReason === "size") fail("proofReason", "size applies only to the review");
     if (shape.reviewReason === "size" && shape.review !== "skim") fail("review", "size gives the skim review");
@@ -816,8 +835,23 @@ const ShapeFields = z
     if (shape.review === "skim" && shape.proof !== "output") fail("proof", "the skim review has output proof");
   });
 // The shape that the runner writes. Rule 3 also: jev needs a probability at or above the threshold of its axis, and
-// jev-unsure a probability below it.
+// jev-unsure a probability below it. Rule 4: with a Jev answer, reviewPaths is a sorted list with no repeats, and
+// review-path is the review reason exactly when the list is not empty. hold-path is only for a stored shape.
 export const HandoffShape = ShapeFields.superRefine((shape, ctx) => {
+  const fail = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
+  for (const key of ["proofReason", "reviewReason"] as const) {
+    if (shape[key] === "hold-path") fail(key, "hold-path is only for a stored shape: rule 4 gives review-path");
+  }
+  if (shape.model !== null) {
+    const paths = shape.reviewPaths;
+    if (paths === null) fail("reviewPaths", "a shape with a Jev answer has the review paths");
+    else {
+      if (paths.some((path, i) => i > 0 && paths[i - 1]! >= path)) fail("reviewPaths", "the review paths are sorted, with no repeats");
+      if ((shape.reviewReason === "review-path") !== (paths.length > 0)) {
+        fail("reviewReason", "review-path is the review reason exactly when a path matched");
+      }
+    }
+  }
   const axes = [
     { key: "proof", reason: shape.proofReason, p: shape.pOutput, threshold: shape.outputThreshold },
     { key: "review", reason: shape.reviewReason, p: shape.pLight, threshold: shape.lightThreshold },
@@ -829,14 +863,15 @@ export const HandoffShape = ShapeFields.superRefine((shape, ctx) => {
   }
 });
 // The shape of a stored run. A shape from before the thresholds or the size limit has no key for them: the read gives
-// OLD_SHAPE_THRESHOLD and OLD_SHAPE_SKIM_MAX_LINES with a Jev answer, and null with none. The read does not check
-// rule 3, so that a stored shape does not make its run unreadable. A write uses HandoffShape.
+// OLD_SHAPE_THRESHOLD and OLD_SHAPE_SKIM_MAX_LINES with a Jev answer, and null with none. A shape from before WT-845
+// has no reviewPaths key: the read gives null. The read does not check rules 3 and 4, so that a stored shape does not
+// make its run unreadable. A write uses HandoffShape.
 export const StoredHandoffShape = z.preprocess((value) => {
   if (typeof value !== "object" || value === null) return value;
   const shape = value as Record<string, unknown>;
   const noJev = pickEnds.has(String(shape.proofReason)) || pickEnds.has(String(shape.reviewReason));
   const old = noJev ? null : OLD_SHAPE_THRESHOLD;
-  return { outputThreshold: old, lightThreshold: old, skimMaxLines: noJev ? null : OLD_SHAPE_SKIM_MAX_LINES, ...shape };
+  return { outputThreshold: old, lightThreshold: old, skimMaxLines: noJev ? null : OLD_SHAPE_SKIM_MAX_LINES, reviewPaths: null, ...shape };
 }, ShapeFields);
 
 // What the review and the proof of a handoff run found (ADR 0031), for the calibration of the thresholds. The round of
@@ -883,8 +918,8 @@ export const StartKind = z.enum(["scoping", "dev", "handoff", "merge", "answer"]
 export const WORKTREE_RUN_KINDS: readonly (RunKind | null)[] = ["dev", "handoff", "merge"];
 
 // waiting: the agent asked a question and waits for the answer.
-// interrupted: the runner stopped before the turn ended, or a Claude usage limit stopped it. A runner-restarted
-// or usage-limit wakeup resumes the run.
+// interrupted: the runner stopped before the turn ended, a Claude usage limit stopped it, or the agent stopped it
+// for a drain. A runner-restarted, usage-limit or drained wakeup resumes the run.
 export const RunStatus = z.enum(["queued", "running", "waiting", "interrupted", "done", "failed"]);
 
 // A service of a compose stack, as docker compose ps gives it.
@@ -980,9 +1015,9 @@ export const Run = z.object({
   base: z.string().nullable(),
   error: z.string().nullable(),
   // The status and the error of the run before a chat turn on it. The change to running of the chat turn sets
-  // it, so a stop, a crash or a usage limit in that turn keeps it. A restart or usage-limit turn sends it again
-  // and ends as the chat turn would have ended. A review turn on a waiting run sets the waiting status, so its
-  // restart or usage-limit turn also leaves the run waiting. Null for the other turns.
+  // it, so a stop, a crash, a usage limit or a drain in that turn keeps it. A restart, usage-limit or drained turn
+  // sends it again and ends as the chat turn would have ended. A review turn on a waiting run sets the waiting
+  // status, so its restart, usage-limit or drained turn also leaves the run waiting. Null for the other turns.
   chatBefore: ChatBefore.nullable(),
   // The Agent SDK session ID. Known after the first message of the agent.
   sdkSessionId: z.string().nullable(),
@@ -995,7 +1030,8 @@ export const Run = z.object({
   createdAt: Timestamp,
   updatedAt: Timestamp,
   // The time of the last change of status. A new run has its createdAt, and a run from before the field its
-  // updatedAt. A write that keeps the status, for example a heartbeat or a stack report, does not change it.
+  // updatedAt. A write that keeps the status does not change it. A chat turn that ends in the status of chatBefore
+  // sets it back to the time before the turn.
   statusAt: Timestamp,
   // When the runner claimed the run.
   claimedAt: Timestamp.nullable(),
@@ -1236,7 +1272,7 @@ export const PutMergeVerdict = z.object({
 export const unfiledBlock = (n: number) => `the watch has ${n} unfiled ${n === 1 ? "extraction" : "extractions"}`;
 export const isUnfiledBlock = (blocked: string) => /^the watch has \d+ unfiled extractions?$/.test(blocked);
 
-// No interrupted: only POST /runs/:id/interrupt sets it, with the runner-restarted or usage-limit wakeup that
+// No interrupted: only POST /runs/:id/interrupt sets it, with the runner-restarted, usage-limit or drained wakeup that
 // resumes the run.
 export const UpdateRun = z
   .object({
@@ -1296,10 +1332,31 @@ export const UpdateRun = z
 // counted in the INTERRUPT_LIMIT count, and it does not reset that count. runner: the process of the turn
 // that ends, as in UpdateRun. 409 RUN_TURN_OF_OTHER_RUNNER when the turn of the run is of another process.
 // The heartbeat check sends none: it interrupts a turn of another process.
-export const InterruptRun = z.object({ reason: z.string().trim().min(1), resumeAt: Timestamp.optional(), runner: z.uuid().optional() });
+// drained: the agent stopped the turn at a safe point with drain_stop. The wakeup is drained, and reason is
+// the drainedError of the note. It is not counted in the INTERRUPT_LIMIT count, and it does not reset that count.
+export const InterruptRun = z
+  .object({
+    reason: z.string().trim().min(1),
+    resumeAt: Timestamp.optional(),
+    runner: z.uuid().optional(),
+    drained: z.literal(true).optional(),
+  })
+  .refine((input) => !(input.drained && input.resumeAt), { message: "a drained interrupt has no resumeAt", path: ["drained"] });
 
-// The most runner-restarted wakeups in a row for one run. The next interrupt without resumeAt fails the run.
-// A usage-limit wakeup is not counted.
+// The input of the watchtower tool drain_stop. note: where the work stopped and the next step.
+export const DrainStop = z.object({ note: z.string().trim().min(1) });
+
+// The error of a run that the agent stopped for a drain: the note of drain_stop after this prefix. The drained resume
+// prompt gives the note back to the agent.
+export const DRAINED = "Stopped at a safe point for a drain of the runner. Note: ";
+export const drainedError = (note: string) => `${DRAINED}${note.trim()}`;
+// The note of a drainedError. Null for an error without the prefix: another write replaced the error, for example the
+// heartbeat check after a crash of the runner.
+export const drainedNote = (error: string | null): string | null =>
+  error?.startsWith(DRAINED) ? error.slice(DRAINED.length) : null;
+
+// The most runner-restarted wakeups in a row for one run. The next interrupt without resumeAt or drained fails the
+// run. A usage-limit or a drained wakeup is not counted.
 export const INTERRUPT_LIMIT = 3;
 
 // The error of the 409 of a change to running on a run that is running.
@@ -1596,6 +1653,13 @@ export const RunnerSlots = z.object({
   forced: z.number().int().min(0),
 });
 
+// The code version of the runner: the 40-hex commit of its git checkout, and the 64-hex DIGEST of its runner package.
+// Null when the runner has none.
+export const RunnerCode = z.object({
+  commit: z.string().regex(/^[0-9a-f]{40}$/).nullable(),
+  digest: z.string().regex(/^[0-9a-f]{64}$/).nullable(),
+});
+
 export const ReportRunner = z.object({
   // Null when the runner claims runs.
   claimStop: ClaimStop.nullable(),
@@ -1612,6 +1676,11 @@ export const ReportRunner = z.object({
   // The agent turns of the runner: max_runs, the active turns, and the active turns in the forced slot. Null from a
   // runner that does not send it.
   slots: RunnerSlots.nullable().default(null),
+  // The host of the runner: WATCHTOWER_HOST, else the hostname. Null from a runner that does not send it.
+  host: z.string().min(1).max(200).nullable().default(null),
+  // The code that runs: the commit of the checkout of the runner code (WT, make runner), or the DIGEST of the runner
+  // package (project devcontainer). One of them, or both null. Null from a runner that does not send it.
+  code: RunnerCode.nullable().default(null),
 });
 
 // The API sets reportedAt with its own clock.
@@ -1634,9 +1703,10 @@ export const ReleaseLease = TakeLease.pick({ runner: true });
 export const RunnerLease = TakeLease.extend({ expiresAt: Timestamp });
 
 // The drain before a restart of the runner (WT-818): the runner that the record names claims no run and resumes no
-// run while the record exists and its until has not passed. The caller removes the record, and the write that ends
+// run while the record exists and its until has not passed. It asks each running run to stop at a safe point
+// (WT-847), and a turn that runs longer than the cap is cut by the restart. The caller removes the record, and the write that ends
 // the ops run of the record removes it.
-export const DRAIN_MS = 10 * 60_000;
+export const DRAIN_MS = 20 * 60_000;
 
 // The body of PUT /runner/drain. opsRunId: the active ops run of the team that drains, or null for make runner or make
 // up in a console. runner: TakeLease.runner of the runner to drain.
@@ -1657,6 +1727,10 @@ export const RunnerState = z.object({
   report: RunnerReport.nullable(),
   lease: RunnerLease.nullable(),
   drain: RunnerDrain.nullable(),
+  // The last heartbeat of the runner of the team: the API sets it with its own clock at each take or renew of the lease
+  // that holds (PUT /runner/lease 200). The release keeps it. Null before the first take, and from an older api that
+  // does not send it.
+  heartbeatAt: Timestamp.nullable().default(null),
 });
 
 // The contract version of GET /health: 64 hex characters.
@@ -2751,6 +2825,7 @@ export type ClaimStop = z.infer<typeof ClaimStop>;
 export type UsageLimit = z.infer<typeof UsageLimit>;
 export type ReportRunner = z.input<typeof ReportRunner>;
 export type RunnerSlots = z.infer<typeof RunnerSlots>;
+export type RunnerCode = z.infer<typeof RunnerCode>;
 export type RunnerReport = z.infer<typeof RunnerReport>;
 export type RunnerState = z.infer<typeof RunnerState>;
 export type TakeLease = z.infer<typeof TakeLease>;

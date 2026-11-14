@@ -195,11 +195,15 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
     });
   }
 
-  it("file each item of step 6 with record_extraction, as Linear is read-only in the run", () => {
+  it("record each File item of step 4 once, with record_extraction, and answer a finding with its extractionId", () => {
+    const outstanding = BLOCKS.outstanding.replace(/\n\s*/g, " ");
+    expect(outstanding).toContain("Call `record_extraction` for each item that the user did not file in Linear, once it is settled as File.");
+    expect(outstanding).toContain("Linear is read-only in this run.");
+    expect(outstanding).toContain("File with an extraction: `file`, with the ID that `record_extraction` returns as `extractionId`.");
+    expect(outstanding).not.toMatch(/File[^.]*: a Linear issue/);
     const close = BLOCKS.close.replace(/\n\s*/g, " ");
-    expect(close).toContain("File with `record_extraction`.");
-    expect(close).not.toMatch(/File[^.]*: a Linear issue/);
-    expect(close).toContain("Linear is read-only in this run.");
+    expect(close).toContain("Step 4 recorded each File item with `record_extraction`. Do not record it again.");
+    expect(close.match(/record_extraction/g)).toHaveLength(1);
   });
 
   it("let output proof take no screenshots, and let shots proof pick the kind as /proof-pr does", () => {
