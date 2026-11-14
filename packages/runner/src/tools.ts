@@ -25,6 +25,7 @@ import {
 import { z } from "zod";
 import { decisionComment } from "./activity.ts";
 import { createAnswerTools, type SavedReplies } from "./answer-tools.ts";
+import type { GitHubPort } from "./github.ts";
 import { createHandoffTools, PUSH_BRANCH, uploadProofTool } from "./handoff-tools.ts";
 import { createIssueTools, type IssueToolContext } from "./issue-tools.ts";
 import type { LinearPort } from "./linear.ts";
@@ -73,6 +74,9 @@ export type ToolContext = {
   // search_web: the fence with the findings of a search session (ADR 0030). Only a scoping run and a chat get the
   // tool, also when the context of another run has `search`.
   search?: (question: string, signal?: AbortSignal) => Promise<string>;
+  // The watch of the run, and GitHub in the primary checkout (cwd). fix_extraction reads the state of the PR of the
+  // watch before it calls the api: a fix after the merge is not in the PR (WT-595). Without it, no check.
+  prCheck?: { watchId: string; github: Pick<GitHubPort, "prState">; cwd: string };
   // True while a drain record names the runner of the run. drain_stop refuses without it. Without the
   // function, no drain.
   draining?: () => boolean;
@@ -184,6 +188,7 @@ export function createToolset({
   test,
   search,
   secrets,
+  prCheck,
   draining = () => false,
 }: ToolContext): Toolset {
   let asked = false;
@@ -317,13 +322,28 @@ export function createToolset({
   }
   tools.push(
     // The user picked Fix here on an extraction. The api checks that the extraction is fixing and that the
-    // run is a run of its watch.
+    // run is a run of its watch. The api stores the merge only at the next poll of the runner, so the tool
+    // first asks GitHub: a fix after the merge is not in the PR, and the reason says what the api holds.
     tool(
       FIX_EXTRACTION,
       "Mark an extraction fixed after the user asked you to fix it here: the extraction ID and the full sha of the pushed commit of the fix.",
       { extractionId: Id, ...fixedShape },
       ({ extractionId, ...args }) =>
         call(FixedExtraction, { ...args, runId }, async (input) => {
+          if (prCheck) {
+            const { prUrl } = await client.watches.get(prCheck.watchId);
+            if (prUrl && (await prCheck.github.prState({ cwd: prCheck.cwd, url: prUrl })).state === "MERGED") {
+              const now = await client.extractions.get(extractionId);
+              if (now.status === "fixed" && now.sha === input.sha) return { extractionId: now.id, status: now.status, sha: now.sha };
+              const reason =
+                now.status === "fixed"
+                  ? `The PR ${prUrl} merged, so the fix is not in it. The extraction is already fixed in ${now.sha}.`
+                  : now.status === "fixing"
+                    ? `The PR ${prUrl} merged, so the fix is not in it. The extraction is not marked fixed, and it stays fixing. The user can set it back to unfiled.`
+                    : `The PR ${prUrl} merged, so the fix is not in it. The extraction is not marked fixed: its status is ${now.status}.`;
+              return { extractionId, status: "not fixed", reason };
+            }
+          }
           const extraction = await client.extractions.fixed(extractionId, input);
           return { extractionId: extraction.id, status: extraction.status, sha: extraction.sha };
         }),
