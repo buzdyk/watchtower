@@ -1,6 +1,6 @@
 #!/bin/bash
 # Checks scripts/runner-package (WT-794): the package of the contract of the checkout, with the files that watchtower
-# install needs, and no other package in the directory.
+# install needs, the digest of its files, and no other package in the directory.
 set -u
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
@@ -15,11 +15,16 @@ old=$(printf '0%.0s' $(seq 64))
 mkdir -p "$tmp/out"
 echo old >"$tmp/out/$old.tgz"
 out=$(scripts/runner-package "$tmp/out" 2>&1); rc=$?
-check "the pack writes <contract>.tgz, with the contract of the checkout" '[ $rc -eq 0 ] && [ "$out" = "runner-package: $tmp/out/$contract.tgz" ] && [ -f "$tmp/out/$contract.tgz" ]'
-check "the pack removes the package of another contract, and leaves no temp file" '[ "$(ls -A "$tmp/out")" = "$contract.tgz" ]'
+pkg=$(ls "$tmp/out")
+digest=${pkg#"$contract".}
+digest=${digest%.tgz}
+check "the pack writes <contract>.<digest>.tgz, with the contract of the checkout" \
+  '[ $rc -eq 0 ] && [ "$out" = "runner-package: $tmp/out/$contract.$digest.tgz" ] && [ -f "$tmp/out/$contract.$digest.tgz" ] && [[ $digest =~ ^[0-9a-f]{64}$ ]]'
+check "the pack removes the package of another contract, and leaves no temp file" '[ "$(ls -A "$tmp/out")" = "$contract.$digest.tgz" ]'
 mkdir "$tmp/x"
-tar -xzf "$tmp/out/$contract.tgz" -C "$tmp/x"
+tar -xzf "$tmp/out/$contract.$digest.tgz" -C "$tmp/x"
 check "the package has the file CONTRACT" '[ "$(cat "$tmp/x/CONTRACT")" = "$contract" ]'
+check "the package has the file DIGEST, with the digest of its file name" '[ "$(cat "$tmp/x/DIGEST")" = "$digest" ]'
 for f in package.json pnpm-lock.yaml pnpm-workspace.yaml bin/watchtower scripts/supervisor-loop packages/runner/package.json \
   packages/runner/src/cli.ts packages/runner/bin/prune packages/contract/package.json packages/contract/src/version.ts; do
   check "the package has $f" '[ -f "$tmp/x/$f" ]'
@@ -45,6 +50,35 @@ if [ -n "$store" ] && [ -d "$store" ]; then
 else
   echo "skip the install of the package: no pnpm store at '$store'. Run pnpm install first."
 fi
+
+# The digest of the package: the same files give the same digest, also with other mtimes. A change of a file or of a
+# mode gives another digest, also with the same contract. The pack runs in a copy of the files that it packs: a change
+# of the copy does not change the checkout. node_modules of the copy are links to the checkout.
+root=$tmp/root
+mkdir -p "$root/scripts" "$root/packages/runner" "$root/packages/contract"
+cp package.json pnpm-lock.yaml pnpm-workspace.yaml "$root/"
+cp -R patches "$root/"
+cp scripts/runner-package scripts/supervisor-loop "$root/scripts/"
+cp -R packages/runner/package.json packages/runner/tsconfig.json packages/runner/src packages/runner/bin "$root/packages/runner/"
+cp -R packages/contract/package.json packages/contract/src "$root/packages/contract/"
+ln -s "$PWD/packages/runner/node_modules" "$root/packages/runner/node_modules"
+ln -s "$PWD/packages/contract/node_modules" "$root/packages/contract/node_modules"
+digest_of() { cat "$1/$contract".*.tgz | tar -xzOf - ./DIGEST; }
+"$root/scripts/runner-package" "$tmp/d1" >/dev/null 2>&1
+find "$root/packages/runner/src" -type f -exec touch -d "2001-01-01" {} +
+"$root/scripts/runner-package" "$tmp/d2" >/dev/null 2>&1
+"$root/scripts/runner-package" "$tmp/d2" >/dev/null 2>&1
+check "two packs of the same files give the same digest, also with other mtimes" \
+  '[ -n "$(digest_of "$tmp/d1")" ] && [ "$(digest_of "$tmp/d1")" = "$(digest_of "$tmp/d2")" ] && [ "$(digest_of "$tmp/d1")" = "$digest" ] && [ "$(ls "$tmp/d2" | wc -l)" -eq 1 ]'
+echo "// a change" >>"$root/packages/runner/src/cli.ts"
+"$root/scripts/runner-package" "$tmp/d3" >/dev/null 2>&1
+check "a change of a file gives another digest, with the same contract" \
+  '[ -f "$tmp/d3/$contract.$(digest_of "$tmp/d3").tgz" ] && [ "$(digest_of "$tmp/d3")" != "$digest" ]'
+chmod +x "$root/packages/runner/src/cli.ts"
+"$root/scripts/runner-package" "$tmp/d4" >/dev/null 2>&1
+check "a change of a mode gives another digest" '[ -n "$(digest_of "$tmp/d4")" ] && [ "$(digest_of "$tmp/d4")" != "$(digest_of "$tmp/d3")" ]'
+"$root/scripts/runner-package" "$tmp/d3" >/dev/null 2>&1
+check "the pack of a new digest removes the package of the old digest" '[ "$(ls "$tmp/d3")" = "$contract.$(digest_of "$tmp/d4").tgz" ]'
 
 # A failed tar: the stub tar writes a part of the package, then exits 1.
 mkdir -p "$tmp/tarbin" "$tmp/out2"
