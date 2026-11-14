@@ -88,8 +88,9 @@ m() {
     SEED="sh test/stub-seed.sh $tmp/seed" DRAIN_RUNNER="sh test/stub-drain.sh $tmp" RUNNER_PACKAGE="sh test/stub-pack.sh $tmp" \
     STOP_TIMEOUT=1 SUPERVISOR_STOP_TIMEOUT=1 LIST_TIMEOUT=30 "$@"
 }
+# A third argument is a command whose output a failed check prints: the values that the check read.
 check() {
-  if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi
+  if eval "$2"; then echo "ok   $1"; else echo "FAIL $1${3:+ ($(eval "$3"))}"; fails=$((fails + 1)); fi
 }
 alive() { kill -0 "$1" 2>/dev/null; }
 # The stub runners of this test run only: other checkouts and other runs of this test have other markers.
@@ -746,50 +747,86 @@ check "make prune WATCHTOWER_RUN=1 on the command line fails too" '[ $rc -ne 0 ]
 
 # The supervisor (ADR 0017): make up, make down and make runner do not stop it. make up starts it when it does not run.
 sups() { pgrep -f "^sh test/stub-supervisor.sh $tmp( |$)" | wc -l; }
+# The state of the supervisor that a check reads: the pid file, its process, the stubs, and the processes left in the
+# session $1.
+sup_state() {
+  local p; p=$(cat "$tmp/supervisor.pid" 2>/dev/null)
+  echo "pid file: ${p:-empty}, $(alive "$p" && echo alive || echo not alive), stubs: $(sups)${1:+, processes in the session $1: $(session_count "$1")}"
+}
+# Waits up to 5 s for a started supervisor: a pid file with a live pid, one stub, and no process left in the session $1.
+# make supervisor and make up return before this state: the start writes the pid file before the loop starts the stub,
+# and waits only 1 s for it. The stub forks a subshell with its command line before the exec of its child. So for some
+# ms the pid file can be empty, and the count of stubs 0 or 2. A SIGKILL to the old session also takes some ms.
+sup_started() {
+  local p
+  for _ in $(seq 50); do
+    p=$(cat "$tmp/supervisor.pid" 2>/dev/null)
+    [ -n "$p" ] && alive "$p" && [ "$(sups)" -eq 1 ] && { [ -z "${1:-}" ] || [ "$(session_count "$1")" -eq 0 ]; } && return 0
+    sleep 0.1
+  done
+  return 1
+}
 m supervisor >/dev/null
-out=$(m supervisor)
+out=$(m supervisor); sup_started
 sup=$(cat "$tmp/supervisor.pid")
-check "supervisor starts, writes its pid and leads a new session" 'alive "$sup" && [[ $out == *"supervisor: $sup, log in $tmp/supervisor.log"* ]] && [ "$(ps -o sid= -p "$sup" | tr -d " ")" = "$sup" ] && [ "$(sups)" -eq 1 ]'
+check "supervisor starts, writes its pid and leads a new session" 'alive "$sup" && [[ $out == *"supervisor: $sup, log in $tmp/supervisor.log"* ]] && [ "$(ps -o sid= -p "$sup" | tr -d " ")" = "$sup" ] && [ "$(sups)" -eq 1 ]' sup_state
 check "the supervisor gets no state of make in its env" '! grep "^stub env " "$tmp/supervisor.log"'
+# A start that writes its pid file late: a setsid that waits 1.5 s before it runs setsid. The start waits for the pid
+# file up to SUPERVISOR_START_TIMEOUT, and says so when the file does not come.
+mkdir -p "$tmp/slow-setsid"
+printf '#!/bin/sh\nsleep 1.5\nexec %s "$@"\n' "$(command -v setsid)" > "$tmp/slow-setsid/setsid"; chmod +x "$tmp/slow-setsid/setsid"
+out=$(PATH="$tmp/slow-setsid:$PATH" m supervisor); sup_started
+slow=$(cat "$tmp/supervisor.pid")
+check "supervisor waits for the pid file of a slow start, and prints its pid" '[ -n "$slow" ] && [[ $out == *"supervisor: $slow, log in $tmp/supervisor.log"* ]]' sup_state
+out=$(PATH="$tmp/slow-setsid:$PATH" m supervisor SUPERVISOR_START_TIMEOUT=1); sup_started "$slow"
+check "supervisor says that no pid file came after SUPERVISOR_START_TIMEOUT" '[[ $out == *"supervisor: no pid file after 1 s, log in $tmp/supervisor.log"* ]]' sup_state
 # The team of the supervisor (ADR 0033): as for the runner, the supervisor itself has no default.
 sup_team() { : > "$tmp/supervisor.log"; "$@" >/dev/null; for _ in $(seq 30); do grep -q "^stub team " "$tmp/supervisor.log" && break; sleep 0.1; done; grep "^stub team " "$tmp/supervisor.log"; }
 check "supervisor gives the supervisor the team WT when the shell and the command line have none" '[ "$(sup_team m supervisor)" = "stub team WT" ]'
 ns_sup() { WATCHTOWER_TEAM=NS m supervisor; }
 check "supervisor gives the supervisor the WATCHTOWER_TEAM of the shell" '[ "$(sup_team ns_sup)" = "stub team NS" ]'
 check "supervisor gives the supervisor the WATCHTOWER_TEAM of the command line" '[ "$(sup_team m supervisor WATCHTOWER_TEAM=NS)" = "stub team NS" ]'
-m supervisor >/dev/null
+m supervisor >/dev/null; sup_started
 sup=$(cat "$tmp/supervisor.pid")
 out=$(m COMPOSE=true up)
-check "up leaves the supervisor alive, and starts no second one" 'alive "$sup" && [ "$(cat "$tmp/supervisor.pid")" = "$sup" ] && [ "$(sups)" -eq 1 ] && [[ $out == *"supervisor: $sup runs, not restarted"* ]]'
+check "up leaves the supervisor alive, and starts no second one" 'alive "$sup" && [ "$(cat "$tmp/supervisor.pid")" = "$sup" ] && [ "$(sups)" -eq 1 ] && [[ $out == *"supervisor: $sup runs, not restarted"* ]]' sup_state
 m COMPOSE=true down >/dev/null
-check "down leaves the supervisor alive" 'alive "$sup" && [ "$(sups)" -eq 1 ]'
+check "down leaves the supervisor alive" 'alive "$sup" && [ "$(sups)" -eq 1 ]' sup_state
 m runner >/dev/null
-check "runner leaves the supervisor alive" 'alive "$sup" && [ "$(sups)" -eq 1 ] && alive "$(cat "$tmp/runner.pid")"'
+check "runner leaves the supervisor alive" 'alive "$sup" && [ "$(sups)" -eq 1 ] && alive "$(cat "$tmp/runner.pid")"' sup_state
 out=$(m status 2>/dev/null)
 check "status shows the supervisor and its process" '[[ $out == *"supervisor: $sup (pid file)"* ]] && [ "$(grep -c "^supervisor process: .* cli.ts supervise $" <<<"$out")" -eq 1 ]'
 rm -f "$tmp/supervisor-stop"
-out=$(m supervisor)
+out=$(m supervisor); sup_started "$sup"
 new=$(cat "$tmp/supervisor.pid")
-check "supervisor restarts it: a clean stop of the old session, and one new supervisor" '[ "$(session_count "$sup")" -eq 0 ] && [ -s "$tmp/supervisor-stop" ] && alive "$new" && [ "$new" != "$sup" ] && [ "$(sups)" -eq 1 ] && [[ $out == *"supervisor: stopping $sup"* ]]'
+check "supervisor restarts it: a clean stop of the old session, and one new supervisor" '[ "$(session_count "$sup")" -eq 0 ] && [ -s "$tmp/supervisor-stop" ] && [[ $out != *SIGKILL* ]] && alive "$new" && [ "$new" != "$sup" ] && [ "$(sups)" -eq 1 ] && [[ $out == *"supervisor: stopping $sup"* ]]' 'sup_state "$sup"'
 check "supervisor says how long the stop waits for an ops command" '[[ $out == *"supervisor: waits up to 1 s for an ops command in progress"* ]]'
+# A clean stop has no SIGKILL. sup_started waits until the SIGKILL ends the session, and the child can write
+# supervisor-stop before the SIGKILL. So a check of a clean stop also reads the SIGKILL line of make supervisor.
+m supervisor SUPERVISOR="sh test/stub-supervisor.sh $tmp linger" >/dev/null; sup_started
+linger=$(cat "$tmp/supervisor.pid")
+rm -f "$tmp/supervisor-stop"
+out=$(m supervisor); sup_started "$linger"
+check "a stub that stays after its child wrote supervisor-stop gets SIGKILL: supervisor-stop does not show a clean stop" \
+  '[[ $out == *"supervisor: no exit after 1 s, SIGKILL"* ]] && [ -s "$tmp/supervisor-stop" ] && [ "$(session_count "$linger")" -eq 0 ]' 'sup_state "$linger"'
 # A supervisor that waits for its ops command ignores SIGTERM. SIGKILL comes after SUPERVISOR_STOP_TIMEOUT, not
 # after STOP_TIMEOUT.
-m supervisor SUPERVISOR="sh test/stub-supervisor.sh $tmp stubborn" >/dev/null
+m supervisor SUPERVISOR="sh test/stub-supervisor.sh $tmp stubborn" >/dev/null; sup_started
 stubborn=$(cat "$tmp/supervisor.pid")
 for _ in $(seq 30); do [ -s "$tmp/supervisor-stubborn" ] && break; sleep 0.1; done
 check "the stubborn stub supervisor is ready" '[ -s "$tmp/supervisor-stubborn" ]'
 start=$SECONDS
 out=$(m supervisor STOP_TIMEOUT=30 SUPERVISOR_STOP_TIMEOUT=1)
-took=$((SECONDS - start)); new=$(cat "$tmp/supervisor.pid")
-check "supervisor kills a supervisor that ignores SIGTERM after SUPERVISOR_STOP_TIMEOUT, and starts one" '[[ $out == *"supervisor: no exit after 1 s, SIGKILL"* ]] && [ "$took" -lt 10 ] && [ "$(session_count "$stubborn")" -eq 0 ] && alive "$new" && [ "$new" != "$stubborn" ] && [ "$(sups)" -eq 1 ]'
+took=$((SECONDS - start)); sup_started "$stubborn"; new=$(cat "$tmp/supervisor.pid")
+check "supervisor kills a supervisor that ignores SIGTERM after SUPERVISOR_STOP_TIMEOUT, and starts one" '[[ $out == *"supervisor: no exit after 1 s, SIGKILL"* ]] && [ "$took" -lt 10 ] && [ "$(session_count "$stubborn")" -eq 0 ] && alive "$new" && [ "$new" != "$stubborn" ] && [ "$(sups)" -eq 1 ]' 'echo "took: $took s, $(sup_state "$stubborn")"'
 pkill -KILL -s "$new"; for _ in $(seq 30); do [ "$(sups)" -eq 0 ] && break; sleep 0.1; done
-out=$(m COMPOSE=true up)
-check "up starts the supervisor when it does not run" 'alive "$(cat "$tmp/supervisor.pid")" && [ "$(cat "$tmp/supervisor.pid")" != "$new" ] && [ "$(sups)" -eq 1 ]'
+out=$(m COMPOSE=true up); sup_started
+check "up starts the supervisor when it does not run" 'alive "$(cat "$tmp/supervisor.pid")" && [ "$(cat "$tmp/supervisor.pid")" != "$new" ] && [ "$(sups)" -eq 1 ]' sup_state
 lost=$(cat "$tmp/supervisor.pid"); rm -f "$tmp/supervisor.pid"
 out=$(m COMPOSE=true up)
-check "up starts no second supervisor when one runs outside the pid file" '[ "$(sups)" -eq 1 ] && [[ $out == *"supervisor: runs outside the pid file"* ]]'
-out=$(m supervisor)
-check "supervisor stops a supervisor outside the pid file, and starts one" '[ "$(session_count "$lost")" -eq 0 ] && [ "$(sups)" -eq 1 ] && alive "$(cat "$tmp/supervisor.pid")"'
+check "up starts no second supervisor when one runs outside the pid file" '[ "$(sups)" -eq 1 ] && [[ $out == *"supervisor: runs outside the pid file"* ]]' sup_state
+out=$(m supervisor); sup_started "$lost"
+check "supervisor stops a supervisor outside the pid file cleanly, and starts one" '[ "$(session_count "$lost")" -eq 0 ] && [[ $out != *SIGKILL* ]] && [ "$(sups)" -eq 1 ] && alive "$(cat "$tmp/supervisor.pid")"' 'sup_state "$lost"'
 cur=$(cat "$tmp/supervisor.pid")
 out=$(WATCHTOWER_RUN=1 m supervisor 2>&1); rc=$?
 check "supervisor with the run marker fails, and stops and starts nothing" '[ $rc -ne 0 ] && [[ $out == *"supervisor: not started, WATCHTOWER_RUN is set"* ]] && alive "$cur" && [ "$(cat "$tmp/supervisor.pid")" = "$cur" ]'
@@ -799,28 +836,28 @@ check "up with the run marker starts no supervisor" '[ "$(sups)" -eq 0 ]'
 out=$(w up 2>&1)
 check "up in a worktree starts no supervisor" '[ "$(sups)" -eq 0 ]'
 : > "$tmp/supervisor.log"
-out=$(w up WORKTREE_RUNNER=1 2>&1)
-check "up WORKTREE_RUNNER=1 in a worktree starts a supervisor" '[ "$(sups)" -eq 1 ] && alive "$(cat "$tmp/supervisor.pid")"'
+out=$(w up WORKTREE_RUNNER=1 2>&1); sup_started
+check "up WORKTREE_RUNNER=1 in a worktree starts a supervisor" '[ "$(sups)" -eq 1 ] && alive "$(cat "$tmp/supervisor.pid")"' sup_state
 for _ in $(seq 30); do grep -q "^stub supervisor " "$tmp/supervisor.log" && break; sleep 0.1; done
 check "the supervisor of a worktree gets WORKTREE_RUNNER=1 and no state of make in its env" '[ "$(grep "^stub env " "$tmp/supervisor.log")" = "stub env WORKTREE_RUNNER=1" ]'
 # The up action of that supervisor: make up with WORKTREE_RUNNER=1 in the env, not on the command line.
 out=$(WORKTREE_RUNNER=1 w up 2>&1)
 check "make up with the env of a worktree supervisor keeps a runner alive" 'alive "$(cat "$tmp/runner.pid")" && [ "$(stubs)" -eq 1 ]'
-m supervisor >/dev/null; pkill -KILL -s "$(cat "$tmp/supervisor.pid")"; rm -f "$tmp/supervisor.pid"
+m supervisor >/dev/null; sup_started; pkill -KILL -s "$(cat "$tmp/supervisor.pid")"; rm -f "$tmp/supervisor.pid"
 # A reused pid (WT-521): the stand-in is alive, and its session has no "cli.ts supervise" process.
 standin; echo "$q" > "$tmp/supervisor.pid"
 out=$(m status 2>/dev/null)
 check "status with the pid of a process whose session has no supervisor: no pid file line" \
   '[[ $out != *"supervisor: $q (pid file)"* && $out == *"supervisor: not running"* ]] && intact'
-out=$(m COMPOSE=true up)
+out=$(m COMPOSE=true up); sup_started
 check "up with the pid of a process whose session has no supervisor: starts a supervisor, the process stays" \
-  '[[ $out != *"supervisor: $q runs, not restarted"* ]] && intact && [ "$(cat "$tmp/supervisor.pid")" != "$q" ] && [ "$(sups)" -eq 1 ]'
+  '[[ $out != *"supervisor: $q runs, not restarted"* ]] && intact && [ "$(cat "$tmp/supervisor.pid")" != "$q" ] && [ "$(sups)" -eq 1 ]' sup_state
 m COMPOSE=true down >/dev/null; pkill -KILL -s "$(cat "$tmp/supervisor.pid")"
 for _ in $(seq 30); do [ "$(sups)" -eq 0 ] && break; sleep 0.1; done
 echo "$q" > "$tmp/supervisor.pid"
-out=$(m supervisor)
+out=$(m supervisor); sup_started
 check "supervisor with the pid of a process whose session has no supervisor: no stop of it, one new supervisor" \
-  '[[ $out != *"supervisor: stopping $q"* ]] && intact && [ "$(cat "$tmp/supervisor.pid")" != "$q" ] && [ "$(sups)" -eq 1 ]'
+  '[[ $out != *"supervisor: stopping $q"* ]] && intact && [ "$(cat "$tmp/supervisor.pid")" != "$q" ] && [ "$(sups)" -eq 1 ]' sup_state
 pkill -KILL -s "$(cat "$tmp/supervisor.pid")"; for _ in $(seq 30); do [ "$(sups)" -eq 0 ] && break; sleep 0.1; done
 pkill -KILL -s "$q"; rm -f "$tmp/supervisor.pid"
 
@@ -842,6 +879,9 @@ rm -f "$tmp/supervisor-starts" "$tmp/supervisor-restarted"; : > "$tmp/supervisor
 : > "$tmp/supervisor-hold"
 once="sh test/stub-supervisor.sh $tmp restart-once"
 m supervisor SUPERVISOR="$once" >/dev/null
+# make supervisor waits only 1 s for the pid file. So each read of the pid file after a start without sup_started
+# waits for it first.
+within3 '[ -s "$tmp/supervisor.pid" ]'
 loop=$(cat "$tmp/supervisor.pid")
 within3 '[ "$(starts)" -eq 2 ]'
 check "the loop leads the session of the supervisor, and the pid file has its pid" \
@@ -862,12 +902,13 @@ out=$(m COMPOSE=true up SUPERVISOR="$once")
 check "up starts no second loop, and no handover for a supervisor in the loop" \
   '[[ $out == *"supervisor: $loop runs, not restarted"* ]] && [ "$(loops)" -eq 1 ] && [ "$(sups)" -eq 1 ] && [ "$(starts)" -eq 2 ] && [[ $out != *handover* ]]'
 rm -f "$tmp/supervisor-stop"
-out=$(m supervisor)
+out=$(m supervisor); sup_started "$loop"
 new=$(cat "$tmp/supervisor.pid")
 within3 '[ "$(starts)" -eq 3 ]'
 check "supervisor stops the loop and its supervisor cleanly, the loop starts no supervisor again, and one new loop starts" \
-  '[[ $out == *"supervisor: stopping $loop"* ]] && [ "$(session_count "$loop")" -eq 0 ] && [ -s "$tmp/supervisor-stop" ] && grep -q "^supervisor-loop: ends. A stop signal came." "$tmp/supervisor.log" && [ "$new" != "$loop" ] && alive "$new" && [ "$(loops)" -eq 1 ] && [ "$(sups)" -eq 1 ] && [ "$(starts)" -eq 3 ]'
+  '[[ $out == *"supervisor: stopping $loop"* ]] && [ "$(session_count "$loop")" -eq 0 ] && [ -s "$tmp/supervisor-stop" ] && [[ $out != *SIGKILL* ]] && grep -q "^supervisor-loop: ends. A stop signal came." "$tmp/supervisor.log" && [ "$new" != "$loop" ] && alive "$new" && [ "$(loops)" -eq 1 ] && [ "$(sups)" -eq 1 ] && [ "$(starts)" -eq 3 ]' 'echo "loops: $(loops), starts: $(starts), $(sup_state "$loop")"'
 m supervisor SUPERVISOR="sh test/stub-supervisor.sh $tmp fail" >/dev/null
+within3 '[ -s "$tmp/supervisor.pid" ]'
 failed=$(cat "$tmp/supervisor.pid")
 within3 '[ "$(session_count "$failed")" -eq 0 ]'
 check "the loop ends when the supervisor exits with another code, and no supervisor runs" \
@@ -875,16 +916,16 @@ check "the loop ends when the supervisor exits with another code, and no supervi
 rm -f "$tmp/supervisor.pid"
 # A supervisor that exits with 75 on the SIGTERM of make supervisor: the stop of the loop wins, and the loop starts
 # no supervisor again.
-m supervisor SUPERVISOR="sh test/stub-supervisor.sh $tmp term-75" >/dev/null
+m supervisor SUPERVISOR="sh test/stub-supervisor.sh $tmp term-75" >/dev/null; sup_started
 t75=$(cat "$tmp/supervisor.pid")
 within3 '[ -n "$(stub_child)" ]'
 before=$(starts)
-out=$(m supervisor)
+out=$(m supervisor); sup_started "$t75"
 new=$(cat "$tmp/supervisor.pid")
 within3 '[ -n "$(stub_child)" ]'
 sleep 0.5
 check "supervisor stops a loop whose supervisor exits with 75 on SIGTERM: one new start, no start in the old loop" \
-  '[ "$before" -eq 5 ] && [ "$(starts)" -eq 6 ] && [ "$(session_count "$t75")" -eq 0 ] && grep -q "^supervisor-loop: ends. A stop signal came. The last exit code of the supervisor: 75.$" "$tmp/supervisor.log" && [ "$(loops)" -eq 1 ] && [ "$(sups)" -eq 1 ]'
+  '[ "$before" -eq 5 ] && [ "$(starts)" -eq 6 ] && [ "$(session_count "$t75")" -eq 0 ] && [[ $out != *SIGKILL* ]] && grep -q "^supervisor-loop: ends. A stop signal came. The last exit code of the supervisor: 75.$" "$tmp/supervisor.log" && [ "$(loops)" -eq 1 ] && [ "$(sups)" -eq 1 ]' 'echo "before: $before, starts: $(starts), loops: $(loops), $(sup_state "$t75")"'
 pkill -KILL -s "$new"; within3 '[ "$(sups)" -eq 0 ]'
 rm -f "$tmp/supervisor.pid"
 
@@ -911,6 +952,7 @@ mkdir -p "$tmp/loop"; cp scripts/supervisor-loop "$tmp/loop/supervisor-loop"
 lp="SUPERVISOR_LOOP_SCRIPT=$tmp/loop/supervisor-loop"
 rm -f "$tmp/supervisor-restarted" "$tmp/supervisor-hold" "$tmp/supervisor-stop"; : > "$tmp/supervisor-starts"; : > "$tmp/supervisor-hold-first"; : > "$tmp/supervisor.log"
 m supervisor SUPERVISOR="$once" "$lp" >/dev/null
+within3 '[ -s "$tmp/supervisor.pid" ]'
 loop=$(cat "$tmp/supervisor.pid")
 within3 '[ "$(starts)" -eq 1 ]'
 { head -n 1 "$tmp/loop/supervisor-loop"; echo 'echo "supervisor-loop: the new script in $$"'; tail -n +2 "$tmp/loop/supervisor-loop"; } > "$tmp/loop/new"
@@ -922,7 +964,7 @@ check "the loop runs the new loop script after the exit with 75, with the same p
   '[ "$(starts)" -eq 2 ] && grep -qx "supervisor-loop: the new script in $loop" "$tmp/supervisor.log" && [ "$(cat "$tmp/supervisor.pid")" = "$loop" ] && [ "$(cut -d" " -f2 "$tmp/supervisor-starts" | sort -u)" = "$loop" ] && [ "$(ps -o sid= -p "$child" | tr -d " ")" = "$loop" ] && inloop "$child" && [ "$(loops)" -eq 1 ]'
 out=$(m supervisor SUPERVISOR="sh test/stub-supervisor.sh $tmp fail" "$lp")
 check "supervisor stops the new loop script and its supervisor cleanly" \
-  '[[ $out == *"supervisor: stopping $loop"* ]] && [ "$(session_count "$loop")" -eq 0 ] && [ -s "$tmp/supervisor-stop" ] && grep -q "^supervisor-loop: ends. A stop signal came." "$tmp/supervisor.log"'
+  '[[ $out == *"supervisor: stopping $loop"* ]] && [ "$(session_count "$loop")" -eq 0 ] && [ -s "$tmp/supervisor-stop" ] && [[ $out != *SIGKILL* ]] && grep -q "^supervisor-loop: ends. A stop signal came." "$tmp/supervisor.log"'
 within3 '[ "$(sups)" -eq 0 ]'
 rm -f "$tmp/supervisor.pid"
 
@@ -947,16 +989,17 @@ check "up starts no second handover and no second supervisor while the handover 
   '[[ $out == *"supervisor: the handover $h runs, no second one"* ]] && [[ $out == *"supervisor: $old runs, not restarted"* ]] && [ "$(wc -l < "$tmp/wait-started")" -eq 1 ] && [ "$(sups)" -eq 1 ]'
 : > "$tmp/ops-idle"
 for _ in $(seq 100); do alive "$h" || break; sleep 0.1; done
+within3 '[ -s "$tmp/supervisor.pid" ]'
 new=$(cat "$tmp/supervisor.pid")
 within3 '[ -n "$(stub_child)" ]'
 child=$(stub_child)
 check "after the wait, the handover stops the old supervisor cleanly and starts the loop in its place" \
-  '! alive "$h" && [ ! -e "$tmp/supervisor-handover.pid" ] && [ "$(session_count "$old")" -eq 0 ] && [ -s "$tmp/supervisor-stop" ] && [ "$new" != "$old" ] && [[ "$(tr "\0" " " <"/proc/$new/cmdline")" == *scripts/supervisor-loop* ]] && inloop "$child" && [ "$(sups)" -eq 1 ] && [ "$(loops)" -eq 1 ]'
+  '! alive "$h" && [ ! -e "$tmp/supervisor-handover.pid" ] && [ "$(session_count "$old")" -eq 0 ] && [ -s "$tmp/supervisor-stop" ] && ! grep -q SIGKILL "$tmp/supervisor.log" && [ "$new" != "$old" ] && [[ "$(tr "\0" " " <"/proc/$new/cmdline")" == *scripts/supervisor-loop* ]] && inloop "$child" && [ "$(sups)" -eq 1 ] && [ "$(loops)" -eq 1 ]'
 rm -f "$tmp/wait-started"
 out=$(m runner WAIT_OPS_IDLE="$wait_stub")
 check "runner starts no handover for a supervisor in the loop" \
   '[[ $out != *handover* ]] && [ ! -e "$tmp/wait-started" ] && [ "$(cat "$tmp/supervisor.pid")" = "$new" ] && alive "$new"'
-m supervisor >/dev/null; pkill -KILL -s "$(cat "$tmp/supervisor.pid")"; rm -f "$tmp/supervisor.pid"
+m supervisor >/dev/null; sup_started; pkill -KILL -s "$(cat "$tmp/supervisor.pid")"; rm -f "$tmp/supervisor.pid"
 for _ in $(seq 30); do [ "$(sups)" -eq 0 ] && break; sleep 0.1; done
 out=$(m runner WAIT_OPS_IDLE="$wait_stub")
 check "runner starts no handover when no supervisor runs" '[[ $out != *handover* ]] && [ ! -e "$tmp/wait-started" ] && [ "$(sups)" -eq 0 ]'
@@ -1027,10 +1070,11 @@ m runner >/dev/null
 out=$(MAKE_TERMOUT=/dev/null MAKE_TERMERR=/dev/null m COMPOSE=true up STOP_TIMEOUT=5 FOO=1 2>&1)
 logged "^stub runner "
 for _ in $(seq 30); do grep -q "^stub supervisor " "$tmp/supervisor.log" && break; sleep 0.1; done
-check "up with command-line variables starts a runner and a supervisor" 'alive "$(cat "$tmp/runner.pid")" && [ "$(sups)" -eq 1 ]'
+sup_started
+check "up with command-line variables starts a runner and a supervisor" 'alive "$(cat "$tmp/runner.pid")" && [ "$(sups)" -eq 1 ]' sup_state
 check "the runner gets no command-line variable of make, and keeps WATCHTOWER_API_URL" '! grep "^stub env " "$tmp/runner.log" && grep -q "api http://localhost:$port$" "$tmp/runner.log"'
 check "the supervisor gets no command-line variable of make, and keeps WATCHTOWER_API_URL" '! grep "^stub env " "$tmp/supervisor.log" && grep -q "^stub supervisor .* api http://localhost:$port$" "$tmp/supervisor.log"'
-m supervisor >/dev/null; pkill -KILL -s "$(cat "$tmp/supervisor.pid")"; rm -f "$tmp/supervisor.pid"
+m supervisor >/dev/null; sup_started; pkill -KILL -s "$(cat "$tmp/supervisor.pid")"; rm -f "$tmp/supervisor.pid"
 
 # Make exports only a command-line variable with a name of the shell. Another name does not go into
 # the env -u of the start: with X&true there, the shell starts env in the background, and env shows
@@ -1039,10 +1083,11 @@ m supervisor >/dev/null; pkill -KILL -s "$(cat "$tmp/supervisor.pid")"; rm -f "$
 out=$(WATCHTOWER_TOKEN=t-187 m COMPOSE=true up 'X&true=1' FOO=1 2>&1)
 logged "^stub runner "
 for _ in $(seq 30); do grep -q "^stub supervisor " "$tmp/supervisor.log" && break; sleep 0.1; done
-check "up with a command-line variable that is not a name of the shell starts a runner and a supervisor" 'alive "$(cat "$tmp/runner.pid")" && [ "$(sups)" -eq 1 ] && grep -q "^stub runner " "$tmp/runner.log"'
+sup_started
+check "up with a command-line variable that is not a name of the shell starts a runner and a supervisor" 'alive "$(cat "$tmp/runner.pid")" && [ "$(sups)" -eq 1 ] && grep -q "^stub runner " "$tmp/runner.log"' sup_state
 check "up with a command-line variable that is not a name of the shell shows no env" '! grep -q "^WATCHTOWER_TOKEN=" <<<"$out"'
 check "up with a command-line variable that is not a name of the shell removes FOO" '! grep "^stub env FOO" "$tmp/runner.log" "$tmp/supervisor.log"'
-m supervisor >/dev/null; pkill -KILL -s "$(cat "$tmp/supervisor.pid")"; rm -f "$tmp/supervisor.pid"
+m supervisor >/dev/null; sup_started; pkill -KILL -s "$(cat "$tmp/supervisor.pid")"; rm -f "$tmp/supervisor.pid"
 
 # The state of make can also come from the shell env, not from the command line. The start removes it
 # then too. e runs as m, with the state of make in the shell env, in the temp repo: a primary checkout,

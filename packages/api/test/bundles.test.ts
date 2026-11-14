@@ -617,9 +617,11 @@ describe("bundle:seed", () => {
       ...SEED_PATHS.filter((p) => p !== "scripts/prose-lint"),
       ...SEED_EXCLUDED.map((p) => `:(exclude)${p}`),
     ];
+    // Only the first parents: a merge shows the change of its branch against main. A walk of each branch commit takes
+    // about 10 times as long, and under the load of a full run it took more than the timeout.
     const after = execFileSync(
       "git",
-      ["log", "--full-history", "--no-merges", "--diff-filter=AMR", "--format=%H", `${SEED_COMMIT}..HEAD`, "--", ...paths],
+      ["log", "--first-parent", "--full-history", "--diff-filter=AMR", "--format=%H", `${SEED_COMMIT}..HEAD`, "--", ...paths],
       { cwd: checkout },
     ).toString();
     expect(after.split("\n").filter(Boolean)).toEqual([]);

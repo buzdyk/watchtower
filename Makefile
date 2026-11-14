@@ -69,6 +69,8 @@ SUPERVISOR_LOOP_SCRIPT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))/scripts
 HANDOVER_MARK := watchtower-supervisor-handover
 # Seconds that make supervisor waits after SIGTERM, then SIGKILL. Longer than the longest ops command.
 SUPERVISOR_STOP_TIMEOUT ?= 600
+# Seconds that the start of the supervisor waits for its pid file. The wait ends when the file is there.
+SUPERVISOR_START_TIMEOUT ?= 10
 # Seconds that the stop of the runner waits after SIGTERM, then SIGKILL.
 STOP_TIMEOUT ?= 10
 # Seconds that the stop waits for /runs?status=running.
@@ -370,8 +372,9 @@ fi; \
 mkdir -p $(DATA); rm -f $(SUPERVISOR_PID); \
 env $(UNSET_ENV) WATCHTOWER_TEAM='$(WATCHTOWER_TEAM)' \
 	$(if $(WORKTREE),WORKTREE_RUNNER=1) setsid sh -c 'echo $$$$ > $(SUPERVISOR_PID); exec sh $(SUPERVISOR_LOOP_SCRIPT) $(SUPERVISOR)' </dev/null >>$(SUPERVISOR_LOG) 2>&1 & \
-for i in 1 2 3 4 5 6 7 8 9 10; do [ -s $(SUPERVISOR_PID) ] && break; sleep 0.1; done; \
-echo "supervisor: $$(cat $(SUPERVISOR_PID)), log in $(SUPERVISOR_LOG)"
+for i in $$(seq $$(($(SUPERVISOR_START_TIMEOUT) * 10))); do [ -s $(SUPERVISOR_PID) ] && break; sleep 0.1; done; \
+if [ -s $(SUPERVISOR_PID) ]; then echo "supervisor: $$(cat $(SUPERVISOR_PID)), log in $(SUPERVISOR_LOG)"; \
+else echo "supervisor: no pid file after $(SUPERVISOR_START_TIMEOUT) s, log in $(SUPERVISOR_LOG)"; fi
 endef
 
 # make up starts the supervisor only when no supervisor of the checkout runs: the process of the pid file, or

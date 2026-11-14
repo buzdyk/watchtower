@@ -471,7 +471,8 @@ describe("the editor", () => {
         { path: "docs/agents/v3.md", content: "From v3\n", executable: false },
       ],
     });
-    expect(await main(v).findByRole("heading", { level: 1 })).toHaveTextContent("wt v4");
+    // The editor has a heading too: wait for the heading of the new version, not for any heading.
+    await main(v).findByRole("heading", { level: 1, name: "wt v4" });
   });
 
   it("Move the base names each file that the user and vN both changed, and keeps the text of the user in it", async ({ signal }) => {
