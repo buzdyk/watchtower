@@ -21,6 +21,7 @@ import {
   type ExtractionStatus,
   type FileThen,
   type Run,
+  WORKTREE_RUN_KINDS,
 } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { NewCount } from "../components/Announce.tsx";
@@ -38,14 +39,16 @@ import { useLive } from "../useLive.ts";
 export const unfiledCount = (list: Extraction[]) => list.filter((e) => e.status === "unfiled").length;
 
 // Where Fix here goes, or null when it is not available. now: the latest run of the watch has a worktree. next:
-// the latest run is queued and gets a worktree at its claim, so the fix waits for that run. An answer run does
-// not push (ADR 0025), and a stopped run gets no wakeup, so the api refuses Fix here with 409.
+// the latest run gets a worktree before its agent starts: it is queued, or the runner claimed it and sets it up. The
+// fix then waits for that run. An answer run does not push (ADR 0025), and a stopped run, or a done or failed run
+// with no session, gets no wakeup, so the api refuses Fix here with 409.
 export type FixHere = "now" | "next" | null;
-const WORKTREE_KINDS: Run["kind"][] = ["implementation", "handoff", "merge"];
-export const fixesHere = (latest: Pick<Run, "kind" | "status" | "worktree" | "stoppedAt"> | undefined): FixHere => {
+export const fixesHere = (latest: Pick<Run, "kind" | "status" | "worktree" | "stoppedAt" | "sdkSessionId"> | undefined): FixHere => {
   if (!latest || latest.kind === "answer" || latest.stoppedAt) return null;
+  if ((latest.status === "done" || latest.status === "failed") && !latest.sdkSessionId) return null;
   if (latest.worktree) return "now";
-  return latest.status === "queued" && WORKTREE_KINDS.includes(latest.kind) ? "next" : null;
+  const setsUp = latest.status === "queued" || (latest.status === "running" && !latest.sdkSessionId);
+  return setsUp && WORKTREE_RUN_KINDS.includes(latest.kind) ? "next" : null;
 };
 
 // An extraction with the facts of its watch that the row needs.
