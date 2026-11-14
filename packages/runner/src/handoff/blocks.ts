@@ -16,7 +16,7 @@ export const BLOCKS = {
   lightReview: read("light-review"),
   // The main agent holds both seats and starts no subagent.
   skimReview: read("skim-review"),
-  // Step 4 of both reviews: the items that steps 1 to 3 left, and the check of the round before the close.
+  // Step 4 of each review: the items that steps 1 to 3 left, and the check of the round before the close.
   outstanding: read("outstanding"),
   shotsProof: read("shots-proof"),
   outputProof: read("output-proof"),

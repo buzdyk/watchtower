@@ -449,8 +449,8 @@ export function createClient(options: ClientOptions) {
       // a runner, on a run whose turn is of another runner. The same shape again is a retry: 200, and the shape
       // does not change. A body with handoffOutcome gets the same 409 answers, with no 409 for a stored outcome: a
       // second outcome replaces the first. It also gets 409 HANDOFF_SHAPE_NOT_SET on a handoff run with no shape, and
-      // 400 when its nulls do not fit the shape: sliceBlocking and sliceNonBlocking are null only in a light or a skim review,
-      // and shotOnlyDefects is null in an output proof.
+      // 400 when its nulls do not fit the shape: sliceBlocking and sliceNonBlocking are null only in a light or a skim
+      // review, and shotOnlyDefects is null in an output proof.
       // A body with handedBack gets 409 on a run that is not a handoff run, without a status on a run
       // that is not running, and, with a runner, on a run whose turn is of another runner.
       update: (runId: string, input: s.UpdateRun) =>
