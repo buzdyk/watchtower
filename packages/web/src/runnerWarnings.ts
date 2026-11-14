@@ -1,7 +1,7 @@
 import type { CheckoutReport, DiskReport, RunnerReport, RunnerState } from "@watchtower/contract";
 
 // The warning tests of the lines of a runner row. Each place that warns of a runner state uses them, so all warn in
-// the same cases. A usage limit past its reset is not a pause: usagePaused is false for it.
+// the same cases.
 
 // The runner reports each update of its primary checkout once a minute at most (ADR 0013). A report this
 // old says that the runner does not check the checkout.
@@ -43,6 +43,10 @@ export const unreadDisks = (report: DiskReport) => report.disks.filter((d) => d.
 
 // True when a disk is below the limit, so the runner claims no run, or the runner could not read a disk.
 export const diskWarns = (report: DiskReport): boolean => report.held || unreadDisks(report).length > 0;
+
+// True when the last report has a Claude usage limit: a pause until the reset, or a reset time that passed while the
+// runner did not resume, which can be a stuck runner.
+export const usageLimited = (report: RunnerReport | null | undefined): boolean => !!report?.usageLimit;
 
 // True while the runner is paused at a Claude usage limit: the reset time is still ahead.
 export const usagePaused = (report: RunnerReport | null | undefined, now: number): boolean => {

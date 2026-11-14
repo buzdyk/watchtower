@@ -18,6 +18,7 @@ import {
   olderContract,
   opsOf,
   unreadDisks,
+  usageLimited,
   usagePaused,
 } from "../runnerWarnings.ts";
 import { useRunners, useTeams } from "../runners.tsx";
@@ -321,12 +322,18 @@ function runnerWarnings(
       warn("contract", "The runner has an older contract and claims no run.", report!.contract!);
     if (claimStopped(report))
       warn("claim", `The runner stopped claiming runs: ${report!.claimStop!.reason}.`, report!.claimStop!.since);
-    if (usagePaused(report, now))
+    if (usageLimited(report))
       warn(
         "usage",
-        <>
-          The runner is paused at a Claude usage limit. Resets <Time at={report!.usageLimit!.resetsAt} />.
-        </>,
+        usagePaused(report, now) ? (
+          <>
+            The runner is paused at a Claude usage limit. Resets <Time at={report!.usageLimit!.resetsAt} />.
+          </>
+        ) : (
+          <>
+            The Claude usage limit was due to reset. Reset <Time at={report!.usageLimit!.resetsAt} />.
+          </>
+        ),
         report!.usageLimit!.since,
       );
   }

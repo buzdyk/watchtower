@@ -330,6 +330,11 @@ describe("the warnings of Needs you", () => {
       { runners: async () => [runner("WT", { usageLimit: { since: ago(60_000), resetsAt: ago(-2 * 60 * 60_000), limit: null } })] },
       "WT: The runner is paused at a Claude usage limit. Resets in 2 hours.",
     ],
+    [
+      "a usage limit past its reset",
+      { runners: async () => [runner("WT", { usageLimit: { since: ago(2 * 60 * 60_000), resetsAt: ago(60_000), limit: null } })] },
+      "WT: The Claude usage limit was due to reset. Reset 1 minute ago.",
+    ],
   ];
 
   it.each(runnerCases)("warns of %s, with a link to the Ops page of the team", async (_, over, text) => {
@@ -348,7 +353,7 @@ describe("the warnings of Needs you", () => {
 
   // The runner row on the Ops page and Needs you use the same warning tests. Each case warns on one line of the row and
   // in one warning of the page. A case of no warning, and the cases at the edge of the age of a report, warn in
-  // neither. The line of a usage limit after its reset time is not a pause: only the row warns of it.
+  // neither.
   describe("the runner row and the page warn in the same runner cases", () => {
     const rowWarnings = () =>
       screen.getByRole("list", { name: "Runners" }).querySelectorAll(".runner-head.runner-warn, .checkout-state.checkout-warn").length;
@@ -377,19 +382,6 @@ describe("the warnings of Needs you", () => {
       await rows.findByText(/^Checkout at/);
       await rows.findByText("No disk is below the limit.");
       expect(rowWarnings()).toBe(0);
-      ops.unmount();
-      renderApp(fakeClient(quiet(over)));
-      expect(await within(page()).findByText("Nothing needs you.")).toBeInTheDocument();
-      expect(pageWarnings()).toBe(0);
-    });
-
-    it("usage limit past its reset: the row line warns, the page does not", async () => {
-      const over: Overrides = {
-        runners: async () => [runner("WT", { usageLimit: { since: ago(2 * 60 * 60_000), resetsAt: ago(60_000), limit: null } })],
-      };
-      const ops = renderApp(fakeClient(quiet(over)), "/ops");
-      const line = await within(screen.getByRole("list", { name: "Runners" })).findByText("The Claude usage limit was due to reset.");
-      expect(line.closest("p")).toHaveClass("checkout-warn");
       ops.unmount();
       renderApp(fakeClient(quiet(over)));
       expect(await within(page()).findByText("Nothing needs you.")).toBeInTheDocument();
