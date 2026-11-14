@@ -8,7 +8,6 @@ import { STAGES, type Stage } from "../stages.ts";
 import { useUnfiledExtractions } from "../unfiledExtractions.tsx";
 import { Count } from "./Count.tsx";
 import { FailedMark } from "./FailedMark.tsx";
-import { StartWatchDialog } from "./StartWatchDialog.tsx";
 
 const WATCH_STAGES = Object.keys(STAGES) as Stage[];
 
@@ -103,12 +102,11 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
           ))}
         </ul>
       </li>
-      {/* A chat is not a watch, so it has its own item, with the start button (ADR 0038). */}
-      <li className="nav-link-row">
+      {/* A chat is not a watch (ADR 0038), so it has its own item, after the stages. Its page has the start button (ADR 0019). */}
+      <li>
         <NavLink to="/chats" onClick={onNavigate}>
           Chats
         </NavLink>
-        <StartWatchDialog onNavigate={onNavigate} />
       </li>
       {/* The ops page and the settings, not for work on an issue: they go after the work, in a quieter color. */}
       <li className="nav-minor">

@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import type { ChatListItem } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { PageState } from "../components/PageBody.tsx";
+import { StartWatchDialog } from "../components/StartWatchDialog.tsx";
 import { TeamCheckouts } from "../components/RunnerRow.tsx";
 import { Time } from "../components/Time.tsx";
 import { useTeams } from "../runners.tsx";
@@ -16,9 +17,12 @@ export function ChatsPage() {
   const [closed, setClosed] = useState(false);
   return (
     <section className="page" aria-labelledby="page-title">
-      <h1 id="page-title" tabIndex={-1}>
-        Chats
-      </h1>
+      <div className="page-head">
+        <h1 id="page-title" tabIndex={-1}>
+          Chats
+        </h1>
+        <StartWatchDialog />
+      </div>
       {!closed && <TeamCheckouts />}
       <div className="filters" role="group" aria-label="Chats">
         <button type="button" className="filter" aria-pressed={!closed} onClick={() => setClosed(false)}>

@@ -244,7 +244,7 @@ describe("the watch page of a moved chat", () => {
   });
 });
 
-describe("Chats in the nav", () => {
+describe("the Chats page", () => {
   it("lists the open chats of GET /chats, and the closed ones on Closed", async ({ signal }) => {
     const user = setupUser(signal);
     const client = fakeClient({
@@ -278,7 +278,7 @@ describe("Chats in the nav", () => {
     const started = { chat: { id: "c1", team: "WT", startedBy: "user" as const, createdAt: "2026-10-20T10:00:00.000Z", closedAt: null }, run: chatWithRuns().runs[0]! };
     const client = fakeClient({ startChat: async () => started, getChat: async () => chatWithRuns() });
     const v = view(client, "/chats");
-    await user.click(v.getAllByRole("button", { name: "Start a watch" })[0]!);
+    await user.click(v.getByRole("button", { name: "Start a watch" }));
     await user.type(v.getByRole("textbox", { name: "Prompt" }), "Look into the logs");
     await user.click(v.getByRole("button", { name: "Start chat" }));
     expect(client.chats.start).toHaveBeenCalledWith({ prompt: "Look into the logs" }, { timeoutMs: 30_000 });
