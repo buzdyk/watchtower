@@ -106,7 +106,6 @@ function ChatRow({ chat, showTeam, onDone }: { chat: ChatListItem; showTeam: boo
   );
 }
 
-// The action of a row: Close for an open chat, Open for a closed chat.
 const ACTIONS = {
   close: { verb: "Close", Icon: X },
   open: { verb: "Open", Icon: ArchiveRestore },

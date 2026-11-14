@@ -145,6 +145,32 @@ describe("the chat page", () => {
     expect(tab).toHaveFocus();
   });
 
+  it("moves no focus when the open ends after the user goes to another chat", async ({ signal }) => {
+    const user = setupUser(signal);
+    const closedAt = "2026-10-20T11:00:00.000Z";
+    const { runs: _r, suggestions: _s, searches: _se, messageWaits: _m, latestRunUnstarted: _l, ...chat } = chatWithRuns();
+    let resolve: (chat: Chat) => void = () => {};
+    const client = fakeClient({
+      chats: async () => [chatListItem({ id: "c2", title: "Other chat" })],
+      getChat: async (id) => chatWithRuns({ id, closedAt: id === "c1" ? closedAt : null }),
+      openChat: () => new Promise((r) => (resolve = r)),
+    });
+    const v = view(client, "/chats/c1");
+    await user.click(await v.findByRole("button", { name: "Open" }));
+    expect(v.getByRole("button", { name: "Opening…" })).toBeDisabled();
+    // The key of ChatView gives the page of c2 a new ChatView, so the Open button of c1 is not on the page.
+    await user.click(v.getAllByRole("link", { name: /^Chats\b/ })[0]!);
+    await user.click(await v.findByRole("link", { name: "Other chat" }));
+    expect(await v.findByRole("button", { name: "Close" })).toBeInTheDocument();
+    (document.activeElement as HTMLElement | null)?.blur();
+    expect(document.body).toHaveFocus();
+    await act(async () => resolve(chat));
+
+    // The focus stays on the page. It does not go to the title of the page of c2.
+    expect(client.chats.open).toHaveBeenCalledWith("c1");
+    expect(document.body).toHaveFocus();
+  });
+
   it.each([
     ["queued", "The agent is working."],
     ["running", "The agent is working."],
