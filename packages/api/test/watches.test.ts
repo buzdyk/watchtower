@@ -11,9 +11,7 @@ import {
   issueInput,
   questionInput,
   reviewInput,
-  scopingWatchWithoutIssue,
   setup,
-  runWithoutIssue,
   syncTodo,
 } from "./helpers.ts";
 
@@ -779,8 +777,14 @@ describe("a run in a watch without an issue", () => {
   // routes, not a 500 and not a run with no issue.
   it("returns 400 for each kind of run in a watch without an issue, on POST /runs and on POST /watches/:id/runs", async () => {
     const { client, db, call } = await setup();
-    const { watch, run } = await scopingWatchWithoutIssue(client, db);
-    await client.runs.update(run.id, { status: "done" });
+    // Production makes no such watch: the rows stand for an old watch that the store keeps.
+    const at = new Date().toISOString();
+    const watch = { id: randomUUID() };
+    await db.insert(watches).values({ id: watch.id, issue: null, team: "WT", createdAt: at });
+    const run = { id: randomUUID() };
+    await db
+      .insert(runs)
+      .values({ id: run.id, watchId: watch.id, issue: null, kind: "scoping", prompt: "Look into the logs", status: "done", createdAt: at, updatedAt: at });
     for (const kind of ["scoping", "implementation", "handoff", "merge", "answer"] as const) {
       const error = `${kind === "answer" || kind === "implementation" ? "an" : "a"} ${kind} run needs a watch with an issue`;
       for (const res of [
@@ -802,7 +806,10 @@ describe("no link of an issue to a watch", () => {
     await client.issues.upsert([issueInput({ key: "WT-1" }), issueInput({ key: "WT-7" })]);
     const chat = await client.chats.start({ prompt: "Explore" });
     const onIssue = await client.watches.create({ issue: "WT-1" });
-    const legacy = await scopingWatchWithoutIssue(client, db);
+    // Production makes no watch without an issue that is not an ops or a check watch: the row stands for an old
+    // watch that the store keeps.
+    const legacy = { watch: { id: randomUUID() } };
+    await db.insert(watches).values({ id: legacy.watch.id, issue: null, team: "WT", createdAt: new Date().toISOString() });
     for (const id of [chat.chat.id, onIssue.watch.id, legacy.watch.id, "missing"]) {
       expect(await call("POST", `/watches/${id}/issue`, { issue: "WT-7" })).toEqual({ status: 404, body: { error: "not found" } });
     }
