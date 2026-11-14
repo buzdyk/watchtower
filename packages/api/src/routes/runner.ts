@@ -78,7 +78,7 @@ export const clearDrain = (tx: Store, where: SQL | undefined) =>
   tx.update(runnerReport).set(noDrain).where(and(where, isNotNull(runnerReport.drainRunner)));
 
 // GET /runners: the runner of each team that has a runner report, in the order of team. The teams of the api are
-// these teams (ADR 0033). A team with only a lease is not in the list.
+// these teams (ADR 0033). A team with only a lease or a drain record is not in the list.
 export function runnersRoutes(db: Api) {
   return new Hono().get("/", async (c) => {
     const rows = await db.select().from(runnerReport).where(isNotNull(runnerReport.reportedAt)).orderBy(asc(runnerReport.team));
@@ -190,7 +190,7 @@ export function runnerRoutes(db: Api) {
         });
         return c.json(drain);
       })
-      // The caller at the end of the drain, "Go on now" of the web app, or Ctrl-C of the CLI. 204 also with no record.
+      // Removes the drain record of the team. 204 also with no record.
       .delete("/drain", async (c) => {
         const team = teamOf(c);
         await db.write((tx) => clearDrain(tx, eq(runnerReport.team, team)));
