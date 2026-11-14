@@ -332,6 +332,22 @@ describe("issue page tabs", () => {
     expect(within(userCard).queryByText("Reason", { selector: "dt" })).not.toBeInTheDocument();
   });
 
+  // The three writers of an answer (ADR 0040): the card meta line has the overseer words, as on the watch page.
+  it.for([
+    { name: "the user", answeredBy: "user" as const, via: null, words: null },
+    { name: "the overseer", answeredBy: "overseer" as const, via: "overseer" as const, words: "by the overseer" },
+    { name: "the user via the overseer", answeredBy: "user" as const, via: "overseer" as const, words: "by the user, via the overseer" },
+  ])("shows the answer of $name with its overseer words in the card meta line", async ({ answeredBy, via, words }, { signal }) => {
+    const user = setupUser(signal);
+    const q = question({ ...answered, answer: { ...answered.answer!, answeredBy, via } });
+    const v = view(fakeClient({ answered: async () => [q], runs }), "/issues/WT-86");
+    await openTab(user, v, "Answers");
+    const card = await v.findByRole("article", { name: "Which port?" });
+    const meta = card.querySelector(".card-meta") as HTMLElement;
+    if (words) expect(within(meta).getByText(words)).toBeVisible();
+    else expect(meta).not.toHaveTextContent(/overseer/);
+  });
+
   it("shows the empty state of each tab", async ({ signal }) => {
     const user = setupUser(signal);
     const v = view(fakeClient(), "/issues/WT-86");
