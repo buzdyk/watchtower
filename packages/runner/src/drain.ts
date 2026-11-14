@@ -31,7 +31,8 @@ export type DrainOptions = {
 // Drains the runner of the team before a restart (WT-818): writes the drain record that names the runner of the
 // lease, waits until no non-ops run of the team runs, until until, or until the record is gone, then removes it.
 // The runner asks each running run to stop at a safe point (WT-847). For each run that leaves the list with a drained
-// stop, the drain says that it stopped and its note. At until, it says the runs that the restart cuts in a turn.
+// stop, the drain says that it stopped and its note, also at the end when the record is gone. At until, it says the runs
+// that the restart cuts in a turn. When the list fails at until, it uses the last list, without the runs that stopped.
 // A failed read, a failed write, no live lease or no running run: no record, and the restart runs at once.
 // The removal sends the since of its own record, so the record of another drain stays. After a failed write it
 // sends none: the record ends at its until. An abort waits for the write to settle, then removes a stored record.
@@ -134,6 +135,7 @@ export async function drainRunner({
       if (left > 0) await sleep(Math.min(pollMs, left), signal);
       signal.throwIfAborted();
       if (now() >= deadline) {
+        let listed = true;
         try {
           const current = await call(runningRuns(client, team));
           await sayStopped(current);
@@ -141,24 +143,39 @@ export async function drainRunner({
         } catch (err) {
           if (signal.aborted) throw err;
           say(`No list of the running runs at the end of the drain (${err}). The last list follows.`);
+          listed = false;
+          // A run of the last list that stopped at a safe point is not in a turn: the restart does not cut it.
+          const left: RunningRun[] = [];
+          for (const r of running) {
+            const note = r.id === null ? null : await call(stoppedNote(client, r.id));
+            if (note !== null) say(`Stopped at a safe point: ${r.line}. Note: ${note}`);
+            else left.push(r);
+          }
+          running = left;
         }
         await remove(record);
         if (running.length === 0) {
           say("The drain ended: no run is running.");
           return { end: "idle" };
         }
-        say(`The drain ended at ${record.until}. These runs are still in a turn: the restart cuts them, and they resume after it:`);
+        say(
+          listed
+            ? `The drain ended at ${record.until}. These runs are still in a turn: the restart cuts them. ${RESUME_LINE}`
+            : `The drain ended at ${record.until}. These runs were in a turn at the last read: the restart cuts each one that is still in a turn. ${RESUME_LINE}`,
+        );
         for (const r of running) say(`  ${r.line}`);
         return { end: "until", interrupted: running.map((r) => r.line) };
       }
       try {
         const { drain } = await call(client.runner.get({ team }));
-        if (!drain) {
-          say("A person ended the drain.");
-          return { end: "removed" };
-        }
-        if (drain.runner !== record.runner || drain.since !== record.since) {
-          say("Another drain replaced the drain record.");
+        if (!drain || drain.runner !== record.runner || drain.since !== record.since) {
+          // A run that stopped at a safe point since the last list gets its line before the end.
+          try {
+            await sayStopped(await call(runningRuns(client, team)));
+          } catch (err) {
+            if (signal.aborted) throw err;
+          }
+          say(drain ? "Another drain replaced the drain record." : "A person ended the drain.");
           return { end: "removed" };
         }
         const current = await call(runningRuns(client, team));
@@ -200,6 +217,10 @@ export async function drainRunner({
     return { end: "aborted" };
   }
 }
+
+// What happens to a run that the restart cuts in a turn. An interrupt that is not a drained stop counts toward
+// INTERRUPT_LIMIT of the api, so a run at the limit fails.
+const RESUME_LINE = "Each one resumes after the restart, unless it reached the limit of interrupts in a row (INTERRUPT_LIMIT) and fails:";
 
 // A running run of the drain: its ID, null for an unreadable run without one, and its line.
 type RunningRun = { id: string | null; line: string };
