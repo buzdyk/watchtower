@@ -50,7 +50,7 @@ In a project devcontainer (a team other than `WT`), `runner` installs the runner
 `watchtower runner` runs only when `watchtower install` exits 0. `watchtower install` runs at most 10 minutes, as `make install` of a pull. After that time it exits with 124. No input of the agent goes into a step.
 
 - `op_check` reads the running runs of the team, the runner pid, the contract version of the api and the contract version of the supervisor. It reads no git and no compose services. The contract version of the api is null when the api gives none, and the error when the read fails.
-- `op_execute` refuses when the api gives no contract version, or a value that is not 64 lowercase hex characters (`^[0-9a-f]{64}$`). It also refuses when the read of the contract version of the api fails. Then nothing runs. It refuses while runs of the team are running, unless the user answered `go-on`, as in `WT`.
+- `op_execute` refuses when the api gives no contract version, or a value that is not 64 lowercase hex characters (`^[0-9a-f]{64}$`). It also refuses when the read of the contract version of the api fails. Then nothing runs. It refuses while runs of the team are running, unless the user answered `go-on` or `drain`, as in `WT`.
 - `op_health` is healthy when the api answers `GET /health`, a new runner holds the runner lease of the team, and the runner reports the contract version that `op_execute` installed in this turn. A runner that reports no contract version is not healthy. It reads no compose services. After `op_execute` it waits up to 1 minute. Before `op_execute`, the turn has no installed contract version to compare, and the read does not count for `op_finish`.
 - When no stop of the supervisor came before the end of the turn, the summary of the run says that the supervisor starts again. It says "on the new package" only when `watchtower install` exited 0 in this process of the supervisor.
 
@@ -113,7 +113,7 @@ The session has no built-in tools and no settings, and a hook denies each other 
 
 `op_execute` refuses:
 
-- `runner`, `up` and `release` while other runs are running, unless the user answered `go-on` to a question of this run.
+- `runner`, `up` and `release` while other runs are running, unless the newest answer to a question of this run is `go-on` or `drain`. A newer `stop` overrides an older `go-on` or `drain`.
 - `pull` and `release` when `git fetch origin main` fails, or when the checkout is on another branch, has changes to tracked files or has a merge in progress (`MERGE_HEAD`). Commits that `origin/main` does not have are no blocker: see [local commits on main](#local-commits-on-main).
 - `release` when the api has no release of the run, or when the supervisor cannot read it.
 - a second call in a run, and a call after the start of `op_finish`, also while `op_finish` of a release reads the end of the release.
@@ -121,6 +121,18 @@ The session has no built-in tools and no settings, and a hook denies each other 
 `op_finish` refuses while `op_execute` runs: the summary needs the result of the steps. The agent then calls `op_finish` again with the result. `op_finish` refuses a second call, also while the first call runs. It refuses `done` when the command did not exit 0, and for `runner`, `up` and `release` when the last `op_health` after `op_execute` did not give a healthy result. For `release`, when each step exited 0, `op_finish` refuses `failed` until `op_health` ran in the turn, and after a healthy `op_health`. The supervisor adds the facts to the summary: the failed step, the end of the output, the end of `.data/runner.log`, and the follow-up. The run gets the summary in `summary`, the follow-up of a pull in `opsFollowUp`, and on a failure the summary in `error`. Only a pull names a follow-up: `runner`, `up` and `release` name none. The summary also goes in the messages of the watch.
 
 The supervisor reports the release of a release run with `reportRelease` in `src/supervisor.ts` ([ADR 0023](adrs/0023-a-release-is-a-fourth-ops-action-that-records-the-sha-and-the-prs.md)) before it ends the run. The write that ends a release run fails its running release, and a PUT after that write gets 409. Each try of the report has a timeout of 5 s (`POST_TIMEOUT_MS`). When the api does not answer, the supervisor tries again, 3 tries in all (`retryPost`). A retry is safe: the api answers a retry of a PUT that it wrote with the stored release. [A release](#a-release) gives the rules of the report and of each 409.
+
+### The drain of op_execute
+
+The question before `runner`, `up` and `release` has the options `go-on`, `drain` and `stop` ([WT-818](https://linear.app/vibegarage/issue/WT-818)). On `drain`, `op_execute` drains the runner of the team just before the step that restarts it: `make runner`, `make up` or `watchtower runner`. A release drains only before its follow-up, after the pull and `make install`. A release with no follow-up, or with a step that fails before the restart, drains nothing. The drain is `drainRunner` of `packages/runner/src/drain.ts`, as for `make runner` (see [the drain](runner.md#the-drain)), and its messages go to the timeline of the run. `op_execute` reads the answer also when no run is running at its check: a run that starts before the restart then gets the drain.
+
+The drain waits only for the runs of the team of the supervisor. `up` and `release` stop the runs of each team, so the timeline and the summary name the running runs of other teams, and say that the drain does not wait for them.
+
+- The result of `op_execute` has the field `drain` on the answer `drain`: how the drain ended (`skipped`, `idle`, `until` with the runs that the restart interrupted, `removed`, or `failed` with the error), or null when no step restarted the runner. A drain that fails does not stop the restart.
+- `make runner`, `make up` and `watchtower runner` run with `DRAIN=0`, on each answer: the supervisor drains in `op_execute`, so the step does not drain a second time.
+- The summary of `op_finish` has a line that says how the drain ended.
+
+[ADR 0017](adrs/0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md) gives the ops actions and their tools.
 
 ## The follow-up of a pull
 
