@@ -362,6 +362,18 @@ describe("settings page", () => {
     }
   });
 
+  it("a threshold with a comma as the decimal mark is valid, and Save sends it as a number", async ({ signal }) => {
+    const user = setupUser(signal);
+    const writeSettings = vi.fn(async () => settingsVersion({ id: "sv3", number: 3, note: "", settings: { ...v2.settings, outputProofThreshold: 0.65 } }));
+    const v = view(wt({ writeSettings }), "/settings/WT");
+    const output = within(await form(v)).getByRole("textbox", { name: "Output proof threshold" });
+    await user.clear(output);
+    await user.type(output, "0,65");
+    expect(output).not.toHaveAttribute("aria-invalid");
+    await user.click(save(v));
+    expect(writeSettings).toHaveBeenCalledWith("WT", { base: 2, note: "", settings: { ...v2.settings, outputProofThreshold: 0.65 } });
+  });
+
   it("a stored threshold that String gives with an exponent loads as valid, and Save is enabled after an edit", async ({ signal }) => {
     const user = setupUser(signal);
     const current = settingsVersion({ settings: { ...v2.settings, outputProofThreshold: 1e-7 } });

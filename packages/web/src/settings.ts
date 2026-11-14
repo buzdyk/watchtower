@@ -57,9 +57,10 @@ export function wholeNumber(text: string, min: number): number | null {
 }
 
 // The number of a threshold field: a decimal number from 0 to 1, with an exponent or not. String gives the exponent
-// form for a small number, for example 1e-7, so the form loads a stored value with it. NaN for an empty field or
-// another value.
+// form for a small number, for example 1e-7, so the form loads a stored value with it. The decimal mark is "." or ",":
+// the decimal keypad of a phone in some locales has only ",". NaN for an empty field or another value.
 export function threshold(text: string): number {
-  const n = /^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(text.trim()) ? Number(text.trim()) : NaN;
+  const t = text.trim().replace(",", ".");
+  const n = /^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(t) ? Number(t) : NaN;
   return n >= 0 && n <= 1 ? n : NaN;
 }
