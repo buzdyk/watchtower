@@ -5,6 +5,7 @@ import { AnswerQuestion, CreateQuestion, Question, RecordDecision, UpdateQuestio
 import { type Api, first, type Reader } from "../db/index.ts";
 import { fields, questions, type Row as StoredRow, runs } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
+import { writerOf } from "../writer.ts";
 import { requireWatchRun } from "./owner.ts";
 import { requireNotStopped, requireRun } from "./runs.ts";
 import { addWakeup } from "./wakeups.ts";
@@ -22,10 +23,10 @@ const selectQuestions = (store: Reader) =>
     .from(questions)
     .innerJoin(runs, eq(runs.id, questions.runId));
 
-function toQuestion({ answerOptionKey, answerText, answeredBy, answeredAt, toolCallId: _t, ...row }: Row): Question {
+function toQuestion({ answerOptionKey, answerText, answeredBy, answeredVia, answeredAt, toolCallId: _t, ...row }: Row): Question {
   const answer =
     answeredBy !== null && answeredAt !== null
-      ? { optionKey: answerOptionKey, text: answerText, answeredBy, answeredAt }
+      ? { optionKey: answerOptionKey, text: answerText, answeredBy, answeredAt, via: answeredVia }
       : null;
   return { ...row, answer };
 }
@@ -126,8 +127,10 @@ export function questionRoutes(db: Api) {
       });
       return c.json(toQuestion(row));
     })
+    // The answer of the user, or of the overseer (writerOf).
     .post("/:id/answer", async (c) => {
       const input = await readBody(c, AnswerQuestion);
+      const writer = writerOf(c);
       const row = await db.write(async (tx) => {
         const question = await requireQuestion(tx, c.req.param("id"));
         if (question.status === "answered") throw conflict("question is already answered");
@@ -143,7 +146,8 @@ export function questionRoutes(db: Api) {
             status: "answered",
             answerOptionKey: input.optionKey,
             answerText: input.text,
-            answeredBy: "user",
+            answeredBy: writer.actor,
+            answeredVia: writer.via,
             answeredAt: now(),
           })
           .where(and(eq(questions.id, question.id), eq(questions.status, "open")))

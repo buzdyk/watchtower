@@ -12,7 +12,7 @@ import {
   type Watch,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
-import { asks, checks, extractions, fields, releases, type Row, runs, watches } from "../db/schema.ts";
+import { asks, checks, extractions, fields, releases, type Row, runs, watchFields, watches } from "../db/schema.ts";
 import { conflict, notFound, now, readBody, teamOfKey } from "../http.ts";
 import { hasRunnerReport } from "./runner.ts";
 import { requireRun } from "./runs.ts";
@@ -78,7 +78,7 @@ export async function startChecks(tx: Store, release: Release): Promise<void> {
   const ids = waiting.filter(brings).map((c) => c.id);
   if (ids.length === 0) return;
   const at = now();
-  const [watch] = await tx.insert(watches).values({ id: randomUUID(), issue: null, team: "WT", createdAt: at, startedBy: "watchtower" }).returning(fields(watches));
+  const [watch] = await tx.insert(watches).values({ id: randomUUID(), issue: null, team: "WT", createdAt: at, startedBy: "watchtower" }).returning(watchFields);
   const [run] = await tx
     .insert(runs)
     .values({ id: randomUUID(), watchId: watch!.id, issue: null, kind: "check", prompt: "", status: "queued", createdAt: at, updatedAt: at, statusAt: at })

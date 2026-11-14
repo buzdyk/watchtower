@@ -2,7 +2,8 @@
 # Checks scripts/handoff-stats against a fixture api: the window, the rows for each shape and the row with no shape,
 # the counts from the activity of each run, and the misses (answer runs after a handoff, extractions after the merge).
 # With --buckets: the pLight and the pOutput tables, from the outcome of each run and the review rounds, and the tables
-# of the review reasons and of the matched review paths.
+# of the review reasons and of the matched review paths. With --shapes: the tables of the shapes and of the size bands,
+# from the usage of each run, the triage of the findings, the outcome, and the merges and reverts of a git fixture.
 set -u
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
@@ -58,7 +59,7 @@ const act = (kind, time, agent = null) => ({ kind, at: time, agent });
 // w9: a handoff after the merge of PR #386, with a gap of 1 h, then a gap of 2 h that starts at the end of r4. Then a
 // wait of 5 h after a stop, and a gap of exactly 4 h.
 const { handoffShape: _, ...noField } = run("h3", "w2", "handoff", at(5, 10));
-const runs = [
+const baseRuns = [
   run("h1", "w1", "handoff", at(3, 10), { handoffShape: shape("output", "light"), handoffOutcome: outcome(null, null, 1, 0, null) }),
   run("h8", "w1", "handoff", at(3, 12), { status: "failed", claimedAt: null }),
   run("h14", "w1", "handoff", at(3, 13), { status: "failed", sdkSessionId: null }),
@@ -107,6 +108,59 @@ const runs = [
     run("h22", "w17", "handoff", at(5, 10), { handoffShape: reviewPath(["packages/runner/src/tools.ts"]) }),
   ] : []),
 ];
+// With the second argument shapes (WT-877), only these runs. The PRs of the watches are in the git fixture of the test:
+// #10 has 30 changed lines, #11 150, #12 300, #13 600, #14 10 (a squash), and #15 and #25 are not in the log. A commit reverts #11
+// by its message, with the repo in an other letter case, and a merge of the branch revert-12-… reverts #12. #16 renames
+// the file of #11, #17 adds a binary file, #21, #22 and #23 are on the edges of the bands, and #18 has 100 lines, which
+// the branch of #19 reverts with git revert -m 1. The branch of #24 has a commit "follow-up (#10)" of 400 lines.
+const usage = (costUsd) => ({ inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheCreationTokens: 0, costUsd, queries: 1 });
+const light50 = { ...shape("output", "light"), skimMaxLines: 50 };
+const skim50 = { ...skim, skimMaxLines: 50 };
+const full50 = { proof: "shots", proofReason: "jev-unsure", review: "full", reviewReason: "jev-unsure", ...jev(0.5, 0.5), skimMaxLines: 50 };
+const outFull50 = { ...full50, proof: "output", proofReason: "jev" };
+const userFull = { ...shape("shots", "full"), skimMaxLines: null };
+const shapeRuns = [
+  // s0: no shape and no usage.
+  run("s0", "w27", "handoff", at(5, 10)),
+  // s16: an earlier full run on PR #10 of w20, before the merged handoff s1: it gets the band of the PR, ≤skim.
+  run("s16", "w20", "handoff", at(5, 8), { handoffShape: full50, usage: usage(2) }),
+  run("s1", "w20", "handoff", at(5, 10), { handoffShape: skim50, usage: usage(2), handoffOutcome: outcome(null, null, 1, 0, null) }),
+  run("s2", "w21", "handoff", at(5, 10), { handoffShape: light50, usage: usage(4), handoffOutcome: outcome(null, null, 0, 0, null) }),
+  run("s3", "w22", "handoff", at(5, 10), { handoffShape: full50, usage: usage(10), handoffOutcome: outcome(2, 0, 1, 0, 0) }),
+  // s4: no usage and no outcome.
+  run("s4", "w23", "handoff", at(5, 10), { handoffShape: full50, usage: null }),
+  // s5: a shape with no size limit, on a PR of 10 lines: ≤200, not ≤skim.
+  run("s5", "w24", "handoff", at(5, 10), { handoffShape: userFull, usage: usage(5), handoffOutcome: outcome(0, 0, 0, 0, null) }),
+  // s17: an earlier handoff on PR #15 of w25, before the merged handoff s6. #15 is not in the log: the note counts both.
+  run("s17", "w25", "handoff", at(5, 8), { handoffShape: light50, usage: usage(1) }),
+  // s18: a handoff with no shape on PR #15: in no size band, and so not in the note.
+  run("s18", "w25", "handoff", at(5, 9), { usage: usage(1) }),
+  run("s6", "w25", "handoff", at(5, 10), { handoffShape: light50, usage: usage(3) }),
+  // s19: the only handoff of w39, with no shape, merged on PR #25, which is not in the log: in no size band, but in the
+  // note, because its row counts its reverts as 0.
+  run("s19", "w39", "handoff", at(5, 10), { usage: usage(1) }),
+  run("s7", "w26", "handoff", at(5, 10), { handoffShape: light50, usage: null }),
+  run("sa", "w26", "answer", at(5, 14)),
+  // 7 more light runs on open PRs: output/light has 12 runs, and unknown/light exactly 10.
+  ...Array.from({ length: 7 }, (_, i) => run(`x${i}`, `wx${i}`, "handoff", at(5, 10), { handoffShape: light50, usage: usage(1) })),
+  // s12: a merged PR #11 of an other repo, not the #11 of origin: unknown, and no revert.
+  run("s12", "w31", "handoff", at(5, 10), { handoffShape: skim50, usage: usage(1) }),
+  // s8: a light run that failed before the reviewer's seat, with usage and no review round, on a merged PR #10.
+  run("s8", "w32", "handoff", at(5, 10), { status: "failed", handoffShape: light50, usage: usage(1) }),
+  // s9: PR #16 renames the file of 150 lines of #11: a delete and an add, 300 lines, as the size rule counts them. As a
+  // rename, git counts 0 lines.
+  // s10: PR #17 adds only a binary file: not ≤skim, as the size rule, but ≤200 by its 0 text lines.
+  run("s9", "w33", "handoff", at(5, 10), { handoffShape: skim50, usage: usage(1) }),
+  run("s10", "w34", "handoff", at(5, 10), { handoffShape: skim50, usage: usage(1) }),
+  // s11: PR #18 of 100 lines, which a git revert -m 1 of its merge on the branch of PR #19 reverts.
+  run("s11", "w35", "handoff", at(5, 10), { handoffShape: shape("output", "full"), usage: usage(1) }),
+  // On the edges of the bands: PR #21 of 50 lines on a limit of 50 is ≤skim, #22 of 200 lines ≤200, #23 of 500 lines
+  // ≤500.
+  run("s13", "w36", "handoff", at(5, 10), { handoffShape: skim50, usage: usage(1) }),
+  run("s14", "w37", "handoff", at(5, 10), { handoffShape: outFull50, usage: usage(1) }),
+  run("s15", "w38", "handoff", at(5, 10), { handoffShape: outFull50, usage: usage(1) }),
+];
+const runs = process.argv[3] === "shapes" ? shapeRuns : baseRuns;
 const watches = {
   w1: { id: "w1", prOpenedAt: at(2, 0), prMergedAt: at(5, 0) },
   w2: { id: "w2", prOpenedAt: null, prMergedAt: null },
@@ -126,11 +180,36 @@ const watches = {
   w16: { id: "w16", prOpenedAt: null, prMergedAt: null },
   w17: { id: "w17", prOpenedAt: null, prMergedAt: null },
 };
+const merged = (id, number) =>
+  ({ id, prUrl: `https://github.com/o/watchtower/pull/${number}`, prOpenedAt: at(5, 0), prMergedAt: at(6, 0) });
+const open = (id) => ({ id, prUrl: null, prOpenedAt: null, prMergedAt: null });
+Object.assign(watches, {
+  w20: merged("w20", 10), w21: merged("w21", 11), w22: merged("w22", 12), w23: merged("w23", 13), w24: merged("w24", 14),
+  w25: merged("w25", 15), w26: open("w26"), w27: open("w27"),
+  w32: merged("w32", 10), w33: merged("w33", 16), w34: merged("w34", 17), w35: merged("w35", 18),
+  w36: merged("w36", 21), w37: merged("w37", 22), w38: merged("w38", 23), w39: merged("w39", 25),
+  w31: { ...merged("w31", 11), prUrl: "https://github.com/other/watchtower/pull/11" },
+  ...Object.fromEntries(Array.from({ length: 7 }, (_, i) => [`wx${i}`, open(`wx${i}`)])),
+});
 // The review rounds, by the run that opened them: the reviewer's seat. h9, h2 and h17 have a blocker. h15 has only a
 // non-blocking finding. h2 has a null probability, so its blocker is in no bucket. h17 has no outcome, so its blocker
 // is not in full-seat.
 const finding = (severity) => ({ severity });
-const reviews = [
+const answered = (severity, ...triages) => ({ severity, answers: triages.map((triage) => ({ triage })) });
+const reviews = process.argv[3] === "shapes" ? [
+  // s1: a blocker fixed after an answer was disputed, a non-blocking finding filed, and a non-blocking finding that is
+  // not a fault.
+  { id: "rv5", reviewerRunId: "s1", findings: [answered("blocking", "answer", "fix"), answered("non-blocking", "file"), answered("non-blocking", "answer")] },
+  // s2: a blocker filed, a blocker that is not a fault, and a blocker with no answer.
+  { id: "rv6", reviewerRunId: "s2", findings: [answered("blocking", "file"), answered("blocking", "fix", "answer"), answered("blocking")] },
+  { id: "rv7", reviewerRunId: "s3", findings: [answered("blocking", "fix")] },
+  // s4 has no usage: its blocker is not in $/blocker.
+  { id: "rv8", reviewerRunId: "s4", findings: [answered("blocking", "fix")] },
+  // Each other handoff run opens a round with no finding, except s8.
+  ...shapeRuns
+    .filter((r) => r.kind === "handoff" && !["s1", "s2", "s3", "s4", "s8"].includes(r.id))
+    .map((r) => ({ id: `rv-${r.id}`, reviewerRunId: r.id, findings: [] })),
+] : [
   { id: "rv1", reviewerRunId: "h9", findings: [finding("non-blocking"), finding("blocking")] },
   { id: "rv2", reviewerRunId: "h2", findings: [finding("blocking")] },
   { id: "rv3", reviewerRunId: "h15", findings: [finding("non-blocking")] },
@@ -196,6 +275,8 @@ const extractions = {
   ],
   // After the merge of the new PR of w6: not a miss of h9, which is on the PR before it.
   w6: [{ id: "e4", createdAt: at(6, 10) }],
+  // After the merge of the PR of s2.
+  w21: [{ id: "e5", createdAt: at(6, 10) }],
 };
 // The failed release checks of w1: e3 is on the check watch, e2 is the same extraction as above.
 const checks = { w1: [{ extractionId: "e3" }, { extractionId: "e2" }, { extractionId: null }] };
@@ -384,6 +465,159 @@ packages/runner/src/gate.ts 1" ]'
 out=$(scripts/handoff-stats --since 2026-11-03 2>&1)
 check "with no --buckets, no bucket table" '[[ $out != *"buckets"* ]]'
 check "with no --buckets, no review reasons and no review paths" '[[ $out != *"Review reasons"* ]] && [[ $out != *"Review paths"* ]]'
+serve
+
+# The git fixture of --shapes: origin is o/watchtower, and origin/main holds the merges of the PRs of the shapes
+# fixture and the two reverts.
+root=$(pwd)
+repo="$tmp/repo"
+git init -q -b main "$repo"
+(
+  cd "$repo"
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+  git commit -q --allow-empty -m init
+  # pr NUMBER LINES [BRANCH] merges a branch that adds a file of LINES lines, as GitHub merges a PR.
+  pr() {
+    git checkout -q -b "${3:-b$1}"
+    seq 1 "$2" >"f$1"
+    git add "f$1" && git commit -q -m "change $1"
+    git checkout -q main
+    git merge -q --no-ff "${3:-b$1}" -m "Merge pull request #$1 from o/${3:-b$1}"
+  }
+  pr 10 30
+  # A commit on main after the merge of #10, of 400 lines, whose subject ends "(#10)", and a revert of it. The merge
+  # commit of #10 wins over it: the band of #10 comes from the merge commit, and the revert is not a revert of #10.
+  seq 1 400 >fix10 && git add fix10 && git commit -q -m "fix (#10)"
+  git revert --no-edit HEAD >/dev/null
+  pr 11 150
+  pr 12 300
+  pr 13 600
+  # A squash: one commit on main whose subject ends with the PR number.
+  seq 1 10 >f14 && git add f14 && git commit -q -m "a squash (#14)"
+  # A revert of the squash of #14, and then a newer squash "redo (#14)" of 10 lines: the band of #14 comes from the
+  # redo, and the revert of the first squash is still a revert of #14.
+  git revert --no-edit HEAD >/dev/null
+  seq 1 10 >f14 && git add f14 && git commit -q -m "redo (#14)"
+  git commit -q --allow-empty -m 'Revert "change 11"' -m "Reverts O/WatchTower#11"
+  pr 20 1 revert-12-b12
+  git checkout -q -b b16 && git mv f11 g11 && git commit -q -m "change 16" && git checkout -q main
+  git merge -q --no-ff b16 -m "Merge pull request #16 from o/b16"
+  git checkout -q -b b17 && printf '\0\1\2' >bin17 && git add bin17 && git commit -q -m "change 17" && git checkout -q main
+  git merge -q --no-ff b17 -m "Merge pull request #17 from o/b17"
+  pr 21 50
+  pr 22 200
+  pr 23 500
+  pr 18 100
+  # The branch of PR #19 reverts the merge of #18 with git revert -m 1, and the commit "change 10", which is no merge
+  # commit: #10 gets no revert.
+  git checkout -q -b wt-9-revert
+  git revert --no-edit -m 1 HEAD >/dev/null
+  git revert --no-edit "$(git log -1 --format=%H --grep='^change 10$')" >/dev/null
+  git checkout -q main
+  git merge -q --no-ff wt-9-revert -m "Merge pull request #19 from o/wt-9-revert"
+  # The branch of PR #24 has a commit of 400 lines whose subject ends "(#10)", and a revert of it. It is no squash of
+  # #10: the band and the revert of #10 come from its merge commit.
+  git checkout -q -b b24 && seq 1 400 >f24 && git add f24 && git commit -q -m "follow-up (#10)"
+  git revert --no-edit HEAD >/dev/null && git checkout -q main
+  git merge -q --no-ff b24 -m "Merge pull request #24 from o/b24"
+  git remote add origin https://github.com/o/watchtower.git
+  git update-ref refs/remotes/origin/main HEAD
+)
+# The commit of origin/main before the merge of #13: a check sets origin/main back to it, as a checkout with no fetch.
+before13=$(git -C "$repo" rev-parse 'HEAD^{/^Merge pull request #13 }^1')
+serve shapes
+bad=$(contract_bad)
+check "the runs of the shapes fixture have a StoredHandoffShape and a HandoffOutcome of the contract" '[ "$bad" = none ]'
+out=$(cd "$repo" && "$root/scripts/handoff-stats" --since 2026-11-03 --shapes 2>&1)
+rc=$?
+echo "$out"
+check "--shapes exits 0" '[ $rc -eq 0 ]'
+check "--shapes keeps the table of the shapes" '[ "$(row output/light | head -1 | cut -d" " -f2)" = 12 ]'
+check "the shapes table: cost/run of the runs with usage, the seat faults by the triage of the last answer, the slice and re-grill blockers of the runs with a count, not-fault, \$/blocker, the misses and the reverts" \
+  '[ "$(table "Shapes:")" = "shape runs cost/run seat-B/run seat-N/run slice-B/run regrill-B/run not-fault \$/blocker answers extractions reverts
+none* 3 1.00 0.00 0.00 - - 0 - 0 0 0
+output/full* 3 1.00 0.00 0.00 - - 0 - 0 0 1
+output/light 12 1.45 0.09 0.00 - 0.00 1 16.00 1 1 1
+output/skim* 5 1.20 0.20 0.20 - 1.00 1 3.00 0 0 0
+shots/full* 4 5.67 0.50 0.00 1.00 0.50 0 4.25 0 0 2" ]'
+check "\$/blocker divides the cost by the blockers of the runs with usage only, not by the blocker of a run with no usage" \
+  '[ "$(table "Shapes:" | grep "^shots/full" | cut -d" " -f4,9)" = "0.50 4.25" ]'
+check "the size bands table: ≤skim by the limit of the shape, a shape with no limit in ≤200, ≤500, >500, and unknown for an open PR and a merge not in the log" \
+  '[ "$(table "Size bands:")" = "size/review runs cost/run seat-B/run seat-N/run slice-B/run regrill-B/run not-fault \$/blocker answers extractions reverts
+≤skim/full* 1 2.00 0.00 0.00 - - 0 - 0 0 0
+≤skim/light* 1 1.00 - - - - 0 - 0 0 0
+≤skim/skim* 2 1.50 0.50 0.50 - 1.00 1 1.50 0 0 0
+≤200/full* 3 2.33 0.00 0.00 0.00 0.00 0 - 0 0 2
+≤200/light* 1 4.00 1.00 0.00 - 0.00 1 4.00 0 1 1
+≤200/skim* 1 1.00 0.00 0.00 - - 0 - 0 0 0
+≤500/full* 2 5.50 0.50 0.00 2.00 1.00 0 2.75 0 0 1
+≤500/skim* 1 1.00 0.00 0.00 - - 0 - 0 0 0
+>500/full* 1 - 1.00 0.00 - - 0 - 0 0 0
+unknown/light 10 1.22 0.00 0.00 - - 0 - 1 0 0
+unknown/skim* 1 1.00 0.00 0.00 - - 0 - 0 0 0" ]'
+check "a PR of an other repo with the number of a PR of origin is unknown, with no revert, and not in the band of that PR" \
+  '[ "$(table "Size bands:" | grep "^unknown/skim")" = "unknown/skim* 1 1.00 0.00 0.00 - - 0 - 0 0 0" ] && [ "$(table "Size bands:" | grep "^≤200/skim" | cut -d" " -f2,12)" = "1 0" ]'
+# nomerge prints the line of the note on the handoffs on a merged PR with no merge commit in origin/main.
+nomerge() { echo "$out" | grep "handoff run(s) on a merged PR that is not of the repo of origin"; }
+check "each handoff on a merged PR of an other repo or with no merge commit in origin/main gets a note, an earlier handoff on the PR too: band unknown, revert not known, fetch" \
+  '[[ $(nomerge) == "4 handoff run(s) on a merged PR that is not of the repo of origin (o/watchtower), or with no merge commit in origin/main: the size band of a run with a shape is unknown, and reverts counts the merged handoff of the PR as 0, but its revert is not known. The last commit of origin/main is of 20"*": run git fetch origin main to read newer merges. s12, s17, s19, s6" ]]'
+check "an earlier handoff with no shape on a merged PR with no merge commit in origin/main is in no size band and no reverts, and so not in the note" \
+  '[[ $(nomerge) == "4 "* ]] && [[ $(nomerge) != *s18* ]]'
+check "a merged handoff with no shape on a PR with no merge commit in origin/main is in the note: its row counts its reverts as 0" \
+  '[[ $(nomerge) == *"s12, s17, s19, s6" ]] && [ "$(table "Shapes:" | grep "^none" | cut -d" " -f1,2,12)" = "none* 3 0" ]'
+lower=$(table "Shapes:"; table "Size bands:")
+git -C "$repo" remote set-url origin https://github.com/O/Watchtower.git
+out=$(cd "$repo" && "$root/scripts/handoff-stats" --since 2026-11-03 --shapes 2>&1)
+check "an origin URL in an other letter case gives the same bands and reverts" '[ "$(table "Shapes:"; table "Size bands:")" = "$lower" ]'
+git -C "$repo" remote set-url origin https://github.com/o/watchtower.git
+git -C "$repo" update-ref refs/remotes/origin/main "$before13"
+out=$(cd "$repo" && "$root/scripts/handoff-stats" --since 2026-11-03 --shapes 2>&1)
+check "an origin/main from before some merges gives a note with the count of the handoffs on a merged PR with no merge commit in it" \
+  '[[ $(nomerge) == "12 handoff run(s) "*"run git fetch origin main to read newer merges. s10, s11, s12, s13, s14, s15, s17, s19, s4, s5, s6, s9" ]]'
+git -C "$repo" update-ref refs/remotes/origin/main "$(git -C "$repo" rev-parse main)"
+out=$(cd "$repo" && "$root/scripts/handoff-stats" --since 2026-11-03 --shapes 2>&1)
+# ≤200/full has two reverts: #18 by git revert -m 1, and #14 by a revert of its first squash.
+check "a git revert -m 1 of the merge of a PR, merged from a branch, is a revert of the PR; a revert of a commit that is no merge commit is not" \
+  '[ "$(table "Size bands:" | grep "^≤200/full" | cut -d" " -f12)" = 2 ] && [ "$(table "Size bands:" | grep "^≤skim/" | cut -d" " -f12 | tr "\n" " ")" = "0 0 0 " ] && [ "$(git -C "$repo" log --format=%s origin/main | grep -c "^Revert \"change 10\"")" = 1 ]'
+# bandrun BAND/REVIEW prints the runs of the row of the size bands table.
+bandrun() { table "Size bands:" | awk -v k="$1" '$1 == k || $1 == k "*" { print $2 }'; }
+check "a revert of a squash of a PR with no merge commit is a revert of the PR, when a newer squash of the PR comes after it" \
+  '[ "$(table "Size bands:" | grep "^≤200/full" | cut -d" " -f12)" = 2 ] && [ "$(git -C "$repo" log --format=%s origin/main | grep -E "^(redo \(#14\)|Revert \"a squash \(#14\)\")$" | tr "\n" "|")" = "redo (#14)|Revert \"a squash (#14)\"|" ]'
+check "a PR on the edge of a band is in the band: 50 lines on a limit of 50 in ≤skim, 200 lines in ≤200, 500 lines in ≤500" \
+  '[ "$(bandrun ≤skim/skim) $(bandrun ≤200/full) $(bandrun ≤500/full) $(bandrun ">500/full")" = "2 3 2 1" ]'
+check "a PR that renames a file of 150 lines is ≤500, as the size rule counts a rename: a delete and an add" \
+  '[ "$(bandrun ≤500/skim)" = 1 ] && [ -z "$(bandrun ">500/skim")" ]'
+# A git that finds renames: --no-renames in the args becomes -M. The numstat of #16 then has a record with no counts.
+# type -P gives the file of git, also when git is a shell function. The quotes keep a path with a space.
+mkdir "$tmp/renames"
+printf '#!/bin/sh\nfor a; do shift; [ "$a" = --no-renames ] && a=-M; set -- "$@" "$a"; done\nexec '"'"'%s'"'"' "$@"\n' "$(type -P git)" >"$tmp/renames/git"
+chmod +x "$tmp/renames/git"
+saved=$out
+out=$(cd "$repo" && PATH="$tmp/renames:$PATH" "$root/scripts/handoff-stats" --since 2026-11-03 --shapes 2>&1)
+check "a count that is not a number gives the band unknown, not >500" \
+  '[ "$(bandrun unknown/skim)" = 2 ] && [ -z "$(bandrun ">500/skim")$(bandrun ≤500/skim)" ]'
+out=$saved
+check "a PR with only a binary file is not ≤skim, as the size rule, but ≤200 by its text lines" \
+  '[ "$(table "Size bands:" | grep "^≤200/skim" | cut -d" " -f2)" = 1 ] && [ "$(table "Size bands:" | grep "^≤skim/skim" | cut -d" " -f2)" = 2 ]'
+check "an earlier handoff on the merged PR of its watch gets the band of the PR, not unknown" \
+  '[ "$(table "Size bands:" | grep "^≤skim/full")" = "≤skim/full* 1 2.00 0.00 0.00 - - 0 - 0 0 0" ] && [ -z "$(table "Size bands:" | grep "^unknown/full")" ]'
+check "a commit of a merged branch whose subject ends with the number of a PR is no squash of it: the runs on #10 stay ≤skim, with no revert" \
+  '[ "$(table "Size bands:" | grep "^≤skim/" | cut -d" " -f1,2,12 | tr "\n" " ")" = "≤skim/full* 1 0 ≤skim/light* 1 0 ≤skim/skim* 2 0 " ]'
+check "a squash of a PR that loses to its merge commit is not the PR: a revert of it does not revert the PR, and the runs on #10 stay ≤skim" \
+  '[ "$(table "Size bands:" | grep "^≤skim/" | cut -d" " -f1,2,12 | tr "\n" " ")" = "≤skim/full* 1 0 ≤skim/light* 1 0 ≤skim/skim* 2 0 " ] && [ "$(git -C "$repo" log --format=%s origin/main | grep -c "^Revert \"fix (#10)\"")" = 1 ]'
+check "seat-B/run and seat-N/run divide by the runs that opened a review round: a failed run with no round does not lower them" \
+  '[ "$(table "Shapes:" | grep "^output/light" | cut -d" " -f4,5)" = "0.09 0.00" ] && [ "$(table "Size bands:" | grep "^≤skim/light" | cut -d" " -f4,5)" = "- -" ]'
+check "the runs that opened no review round get a note" \
+  '[[ $out == *"1 handoff run(s) that opened no review round: not in seat-B/run and seat-N/run."* ]]'
+check "a row under 10 runs gets a note" '[[ $out == *"* fewer than 10 runs: too few runs for a change of a threshold."* ]]'
+check "the runs with no usage get a note" '[[ $out == *"3 handoff run(s) with no usage: not in cost/run and \$/blocker."* ]]'
+check "a finding with no answer gets a note" '[[ $out == *"1 finding(s) with no answer: not in seat-B/run, seat-N/run and not-fault."* ]]'
+check "a run with no shape gets a note" '[[ $out == *"3 handoff run(s) with no shape: not in the size bands."* ]]'
+out=$(cd "$tmp" && "$root/scripts/handoff-stats" --since 2026-11-03 --shapes 2>&1)
+check "outside a checkout, each size band is unknown and a note says so" \
+  '[ "$(table "Size bands:" | cut -d" " -f1 | tail -n +2 | tr "\n" " ")" = "unknown/full* unknown/light unknown/skim* " ] && [[ $out == *"git log origin/main failed"* ]]'
+out=$(cd "$repo" && "$root/scripts/handoff-stats" --since 2026-11-03 2>&1)
+check "with no --shapes, no shapes and no size bands tables" '[[ $out != *"Shapes:"* ]] && [[ $out != *"Size bands:"* ]]'
 serve
 
 out=$(scripts/handoff-stats --since 2026-12-01 2>&1)

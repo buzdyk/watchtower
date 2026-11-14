@@ -15,7 +15,7 @@ import { ExtractionList, unfiledCount } from "./Extractions.tsx";
 import { AgentWorking, StartNow, StopRun } from "./RunCard.tsx";
 import { SearchList } from "./Searches.tsx";
 import type { PickFacts } from "./Suggestions.tsx";
-import { ChatLog, ChatNews, type Entry, FactsNote, LoadState, loadEntries, MessageBox, TeamLine } from "./WatchPage.tsx";
+import { ChatLog, ChatNews, type Entry, FactsNote, LoadState, loadEntries, MessageBox, startedWords, TeamLine } from "./WatchPage.tsx";
 
 // The chat and the entries of its messages. chatLoad: the number of the load that gave the chat.
 type ChatState = { chat: ChatWithRuns; entries: Entry[]; facts: PickFacts | null; factsFailed: boolean; chatLoad: number };
@@ -161,7 +161,7 @@ function ChatView({ chatId }: { chatId: string }) {
           <>
             <p className="card-meta">
               <span>
-                Started {chat.startedBy === "user" ? "by the user " : chat.startedBy ? `by ${chat.startedBy === "agent" ? "an agent" : "Watchtower"} ` : ""}
+                Started {chat.startedBy && <>{startedWords(chat.startedBy, chat.startedVia)} </>}
                 <Time at={chat.createdAt} />
               </span>
               {chat.closedAt && (
@@ -293,22 +293,32 @@ function CloseOpen({ chat, button, closedLine, onChange }: { chat: ChatWithRuns;
   const busy = chat.runs.some((r) => r.status === "queued" || r.status === "running" || r.status === "interrupted");
   // The runner resumes an interrupted run, and the agent then ends its turn.
   const interrupted = chat.runs.some((r) => r.status === "interrupted");
+  const buttonRef = useRef<HTMLButtonElement>(null);
   const act = async () => {
     setSending(true);
     setError(null);
     try {
       const next = chat.closedAt ? await client.chats.open(chat.id) : await client.chats.close(chat.id);
-      flushSync(() => onChange(next));
-      document.getElementById(next.closedAt ? closedLine : "page-title")?.focus();
+      // The focus moves only from the button or from no element, not from an element of the user.
+      const focused = hasFocus(buttonRef.current);
+      flushSync(() => {
+        onChange(next);
+        setSending(false);
+      });
+      if (focused) document.getElementById(next.closedAt ? closedLine : "page-title")?.focus();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSending(false);
+      const focused = hasFocus(buttonRef.current);
+      flushSync(() => {
+        setError(err instanceof Error ? err.message : String(err));
+        setSending(false);
+      });
+      // The disabled button lost the focus to no element. The focus goes back to it, but not from an element of the user.
+      if (focused) buttonRef.current?.focus();
     }
   };
   return (
-    <div className="actions">
-      <button id={button} type="button" className="secondary" onClick={act} disabled={sending || (!chat.closedAt && busy)} aria-describedby={busy && !chat.closedAt ? "chat-busy" : undefined}>
+    <div className="actions chat-actions">
+      <button ref={buttonRef} id={button} type="button" className="secondary" onClick={act} disabled={sending || (!chat.closedAt && busy)} aria-describedby={busy && !chat.closedAt ? "chat-busy" : undefined}>
         {chat.closedAt ? (sending ? "Opening…" : "Open") : sending ? "Closing…" : "Close"}
       </button>
       {busy && !chat.closedAt && (
@@ -331,6 +341,7 @@ function RunAgain({ chat, onStarted }: { chat: ChatWithRuns; onStarted: (run: Ru
   const client = useClient();
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
   // A run from before ADR 0038 can have no prompt. The api takes no empty prompt.
   const prompt = chat.runs.findLast((r) => r.prompt.trim())?.prompt;
   const active = chat.runs.some((r) => r.status === "queued" || r.status === "running" || r.status === "waiting" || r.status === "interrupted");
@@ -340,18 +351,26 @@ function RunAgain({ chat, onStarted }: { chat: ChatWithRuns; onStarted: (run: Ru
     setError(null);
     try {
       const run = await client.chats.startRun(chat.id, { prompt });
-      // The button goes away, so the title gets the focus.
-      flushSync(() => onStarted(run));
-      document.getElementById("page-title")?.focus();
+      // The button goes away, so the title gets the focus. The focus moves only from the button or from no element.
+      const focused = hasFocus(buttonRef.current);
+      flushSync(() => {
+        onStarted(run);
+        setSending(false);
+      });
+      if (focused) document.getElementById("page-title")?.focus();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSending(false);
+      const focused = hasFocus(buttonRef.current);
+      flushSync(() => {
+        setError(err instanceof Error ? err.message : String(err));
+        setSending(false);
+      });
+      // The disabled button lost the focus to no element. The focus goes back to it, but not from an element of the user.
+      if (focused) buttonRef.current?.focus();
     }
   };
   return (
     <div className="actions">
-      <button type="button" className="secondary" disabled={sending} onClick={start}>
+      <button ref={buttonRef} type="button" className="secondary" disabled={sending} onClick={start}>
         {sending ? "Starting…" : "Run again"}
       </button>
       {error && (
@@ -361,4 +380,11 @@ function RunAgain({ chat, onStarted }: { chat: ChatWithRuns; onStarted: (run: Ru
       )}
     </div>
   );
+}
+
+// True when the focus is on the button, or on no element while the button is on the page. A browser moves the focus
+// from a disabled button to the page. After the page goes, the ref is null, so no focus moves on the next page.
+function hasFocus(button: HTMLButtonElement | null): boolean {
+  const active = document.activeElement;
+  return button !== null && (active === button || active === null || active === document.body);
 }

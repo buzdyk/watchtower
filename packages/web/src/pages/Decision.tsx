@@ -3,6 +3,7 @@ import { ApiRequestError, type Question } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { QuestionLink } from "../components/IssueLink.tsx";
 import { Time } from "../components/Time.tsx";
+import { overseerWords } from "../writer.ts";
 
 type Props = {
   question: Question;
@@ -20,6 +21,8 @@ export function Decision({ question, headingLevel = 2, onUpdated, links }: Props
   // A decision of the agent (record_decision) did not wait for the user. As on the watch page, its badge and its
   // reason show it apart.
   const auto = answer?.answeredBy === "agent";
+  // An answer that the overseer sent (ADR 0040), as on the watch page.
+  const by = answer && overseerWords(answer.answeredBy, answer.via);
   return (
     <article className="row" aria-label={question.question}>
       <p className="card-meta">
@@ -29,6 +32,7 @@ export function Decision({ question, headingLevel = 2, onUpdated, links }: Props
           <Time at={answer.answeredAt} />
         )}
         {auto && <span className="badge badge-auto-resolved">auto-resolved</span>}
+        {by && <span className="via">{by}</span>}
         {links}
       </p>
       <Heading className="card-title">{question.question}</Heading>

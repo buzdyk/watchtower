@@ -20,11 +20,13 @@ import {
   type StartedChat,
   type Suggestion,
   type Team,
+  type Via,
   type WakeupReason,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
-import { chats, extractions, fields, issues, questions, runs, wakeups, watches } from "../db/schema.ts";
+import { chatFields, chats, extractions, fields, issues, questions, runs, wakeups, watches } from "../db/schema.ts";
 import { conflict, notFound, now, readBody, validate } from "../http.ts";
+import { startedBy, writerOf } from "../writer.ts";
 import { ACTIVITY_RETENTION_DAYS, listWatchActivity } from "./activity.ts";
 import { listExtractions } from "./extractions.ts";
 import { addUserMessage, latestRunUnstarted, listMessages, messageWaits } from "./messages.ts";
@@ -35,7 +37,7 @@ import { listSearches } from "./searches.ts";
 import { addSuggestion, listSuggestions } from "./suggestions.ts";
 
 export async function requireChat(store: Reader, id: string): Promise<Chat> {
-  const row = await first(store.select(fields(chats)).from(chats).where(eq(chats.id, id)).limit(1));
+  const row = await first(store.select(chatFields).from(chats).where(eq(chats.id, id)).limit(1));
   if (!row) throw notFound("chat");
   return row;
 }
@@ -62,7 +64,7 @@ async function insertChatRun(store: Store, chat: Chat, prompt: string): Promise<
 // runner report: no runner claims its runs (ADR 0033). extractionId or askId: the item whose Chat starts the chat.
 export async function startChat(
   store: Store,
-  input: { prompt: string; team?: Team; startedBy: Actor; extractionId?: string; askId?: string },
+  input: { prompt: string; team?: Team; startedBy: Actor; startedVia?: Via; extractionId?: string; askId?: string },
 ): Promise<StartedChat> {
   const team = input.team ?? "WT";
   await requireRunnerTeam(store, team, "team");
@@ -72,11 +74,12 @@ export async function startChat(
       id: randomUUID(),
       team,
       startedBy: input.startedBy,
+      startedVia: input.startedVia ?? null,
       createdAt: now(),
       extractionId: input.extractionId ?? null,
       askId: input.askId ?? null,
     })
-    .returning(fields(chats));
+    .returning(chatFields);
   return { chat: chat!, run: await insertChatRun(store, chat!, input.prompt) };
 }
 
@@ -97,7 +100,7 @@ export type ChatItem = {
 // The chat that Chat started about the item, or undefined.
 async function chatOfItem(store: Reader, item: Pick<ChatItem, "kind" | "id">): Promise<Chat | undefined> {
   const column = item.kind === "extraction" ? chats.extractionId : chats.askId;
-  return first(store.select(fields(chats)).from(chats).where(eq(column, item.id)).limit(1));
+  return first(store.select(chatFields).from(chats).where(eq(column, item.id)).limit(1));
 }
 
 // The team of the watch or the chat of a row.
@@ -174,7 +177,7 @@ const keptOnClose: WakeupReason[] = ["file-extraction"];
 
 // A queued, running or interrupted run has a turn to end, and the turn would end in a closed chat. A waiting run
 // waits for the user, who is in the chat. A message of an acked wakeup waits again: Open and a new message send it.
-async function closeChat(store: Store, id: string): Promise<Chat> {
+async function closeChat(store: Store, id: string, by: { actor: Actor; via: Via }): Promise<Chat> {
   const chat = await requireChat(store, id);
   if (chat.closedAt) return chat;
   const busy = await first(
@@ -199,14 +202,18 @@ async function closeChat(store: Store, id: string): Promise<Chat> {
     .update(wakeups)
     .set({ ackedAt: at, delivered: false })
     .where(and(inArray(wakeups.runId, ofChatRuns), isNull(wakeups.ackedAt), notInArray(wakeups.reason, keptOnClose)));
-  const [row] = await store.update(chats).set({ closedAt: at }).where(eq(chats.id, chat.id)).returning(fields(chats));
+  const [row] = await store
+    .update(chats)
+    .set({ closedAt: at, closedBy: by.actor, closedVia: by.via })
+    .where(eq(chats.id, chat.id))
+    .returning(chatFields);
   return row!;
 }
 
 async function openChat(store: Store, id: string): Promise<Chat> {
   const chat = await requireChat(store, id);
   if (!chat.closedAt) return chat;
-  const [row] = await store.update(chats).set({ closedAt: null }).where(eq(chats.id, chat.id)).returning(fields(chats));
+  const [row] = await store.update(chats).set({ closedAt: null }).where(eq(chats.id, chat.id)).returning(chatFields);
   return row!;
 }
 
@@ -249,14 +256,14 @@ export function chatRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION
     // Starts the chat and its first run in one transaction.
     .post("/", async (c) => {
       const input = await readBody(c, CreateChat);
-      const started = await db.write((tx) => startChat(tx, input));
+      const started = await db.write((tx) => startChat(tx, { ...input, ...startedBy(input.startedBy, writerOf(c)) }));
       return c.json(started satisfies StartedChat, 201);
     })
     // The open chats, or the closed ones. Newest first.
     .get("/", async (c) => {
       const { closed } = validate(ChatListQuery, c.req.query());
       const rows = await db
-        .select(fields(chats))
+        .select(chatFields)
         .from(chats)
         .where(closed ? isNotNull(chats.closedAt) : isNull(chats.closedAt))
         .orderBy(desc(chats.createdAt), desc(chats.seq));
@@ -296,7 +303,7 @@ export function chatRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION
       const row = await db.write(async (tx) => {
         const chat = await requireChat(tx, c.req.param("id"));
         requireChatOpen(chat);
-        return addUserMessage(tx, ofChat(chat.id), input.text);
+        return addUserMessage(tx, ofChat(chat.id), input.text, writerOf(c));
       });
       return c.json(row satisfies Message, 201);
     })
@@ -317,7 +324,7 @@ export function chatRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION
       return c.json(row satisfies Suggestion, repeat ? 200 : 201);
     })
     .post("/:id/close", async (c) => {
-      const chat = await db.write((tx) => closeChat(tx, c.req.param("id")));
+      const chat = await db.write((tx) => closeChat(tx, c.req.param("id"), writerOf(c)));
       return c.json(chat satisfies Chat);
     })
     .post("/:id/open", async (c) => {

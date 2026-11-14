@@ -33,7 +33,7 @@ const watches = [
   watch("w6", "WT-6"),
 ];
 const event = (id, kind, time, more = {}) => ({
-  id, at: time, actor: "user", kind, watchId: "w1", chatId: null, watchTitle: "t", issue: "WT-1", text: `${kind} text`,
+  id, at: time, actor: "user", via: null, kind, watchId: "w1", chatId: null, watchTitle: "t", issue: "WT-1", text: `${kind} text`,
   detail: null, prUrl: null, waiting: false, ...more,
 });
 const fix = (title, id) => `Fix the extraction "${title}" here (extraction ID: ${id}).`;
@@ -50,6 +50,10 @@ const events = [
   event("run:r3-failed", "run-failed", at(5, 45), { text: "Dev run failed.", detail: "The issue left the team of the watch." }),
   event("extraction:e3-dropped", "extraction-dropped", at(5, 30), { text: "Dropped: three" }),
   event("extraction:e4-filed", "extraction-filed", at(5, 0), { text: "Filed WT-9: four" }),
+  // The overseer answered: the api does not give it in the feed of the user, and the script skips it too. On behalf of
+  // the user: the actor user, with the via overseer.
+  event("question:q5-answered", "question-answered", at(4, 10), { actor: "overseer", via: "overseer", text: "Answered: by the overseer" }),
+  event("question:q4-answered", "question-answered", at(4, 5), { via: "overseer", text: "Answered: on behalf" }),
   event("question:q1-answered", "question-answered", at(4, 0), { text: "Answered: which?\nthe second line", prUrl: "https://github.com/o/r/pull/77" }),
   // No row: a chat, no issue, another team, an event of the user that is not an intervention, an agent event.
   event("chat:c1-closed", "chat-closed", at(4, 0), { watchId: null, chatId: "c1", issue: null }),
@@ -170,6 +174,10 @@ check "the script exits 0" '[ $rc -eq 0 ]'
 check "the header names the team and the start of the window" '[[ $out == *"interventions of WT since 2026-11-03T00:00:00.000Z"* ]]'
 check "the requests carry WATCHTOWER_TOKEN to the api and LINEAR_TOKEN to Linear, and read the feed of the user" '[ ! -s "$tmp/bad" ]'
 check "question-answered is scoped, with the PR of the event" '[ "$(count "^scoped feed:question-answered WT-1 https://github.com/o/r/pull/77$")" = 1 ]'
+check "an answer of the overseer gives no row" '[[ $out != *"by the overseer"* ]]'
+check "an answer of the overseer on behalf of the user is scoped, with via the overseer in the what" \
+  '[ "$(count "^scoped feed:question-answered WT-1 $pr1$")" = 1 ] && [[ $out == *"Answered: on behalf (via the overseer)"* ]]'
+check "a write of the user with no via has no via in the what" '[[ $out != *"which? the second line (via"* ]]'
 check "extraction-filed is scoped, with the PR of the watch" '[ "$(count "^scoped feed:extraction-filed WT-1 $pr1$")" = 1 ]'
 check "a Fix here message and the extraction-fixed of the same extraction give one fixed row, from the message" \
   '[ "$(count "^fixed feed:message WT-1 ")" = 1 ] && [[ $out != *"Fixed here: one"* ]]'
@@ -204,9 +212,9 @@ times() { echo "$out" | awk 'NR >= 4 { if (NF == 0) exit; print $1 }'; }
 check "an issue that Linear does not have gives a warning on stderr" '[[ $err == *"Linear has no issue WT-6"* ]]'
 check "a what of two lines goes on one line" '[[ $out == *"Answered: which? the second line"* ]]'
 check "the rows are oldest first" '[ "$(times)" = "$(times | sort)" ]'
-check "13 rows" '[ "$(rows | wc -l)" = 13 ]'
+check "14 rows" '[ "$(rows | wc -l)" = 14 ]'
 check "a total for each kind, and the sum" \
-  '[ "$(total scoped)" = 3 ] && [ "$(total fixed)" = 3 ] && [ "$(total overrode)" = 4 ] && [ "$(total rejected)" = 3 ] && [ "$(total total)" = 13 ]'
+  '[ "$(total scoped)" = 4 ] && [ "$(total fixed)" = 3 ] && [ "$(total overrode)" = 4 ] && [ "$(total rejected)" = 3 ] && [ "$(total total)" = 14 ]'
 
 json=$(scripts/interventions --team WT --since 2026-11-03 --json 2>/dev/null)
 ok=$(node -e '
@@ -214,13 +222,13 @@ ok=$(node -e '
   const keys = rows.every((r) => Object.keys(r).join() === "at,kind,source,issue,what,link");
   const sorted = rows.every((r, i) => i === 0 || r.at >= rows[i - 1].at);
   const sum = Object.values(totals).reduce((a, b) => a + b, 0);
-  console.log(keys && sorted && rows.length === 13 && Object.keys(totals).join() === "scoped,fixed,overrode,rejected" && sum === 13);
+  console.log(keys && sorted && rows.length === 14 && Object.keys(totals).join() === "scoped,fixed,overrode,rejected" && sum === 14);
 ' "$json")
 check "--json prints { rows, totals }: the fields of each row, oldest first, and the totals" '[ "$ok" = true ]'
 
 serve 200
 out=$(scripts/interventions --team WT --since 2026-11-03 2>/dev/null)
-check "the same rows with the feed on one page" '[ "$(rows | wc -l)" = 13 ]'
+check "the same rows with the feed on one page" '[ "$(rows | wc -l)" = 14 ]'
 out=$(scripts/interventions --team WT --since 2026-11-06T21:00Z 2>/dev/null)
 check "a time with Z starts the window, and the extraction-fixed after it gives the row of e1" \
   '[ "$(total total)" = 7 ] && [[ $out == *"Fixed here: one"* ]]'

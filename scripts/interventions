@@ -16,6 +16,9 @@
 //                the runs of a watch whose issue left its team, and the feed gives that stop the actor user. The
 //                watch-done of that end is the same as a Mark done in the feed, so it gives an overrode row.
 //                The other events of the user, an event of a chat and an event with no issue give no row.
+//                The overseer session (/oversee) marks its writes (ADR 0040): an event of the actor overseer is not in
+//                the feed of the user, so it gives no row. A write that the overseer sent on behalf of the user has the
+//                actor user and the via overseer: it gives a row, and its what ends with "(via the overseer)".
 //   reply-round  GET /watches/:id/reply-rounds of each watch of the team: a reply with dropped: true is rejected.
 //                The store has no time of the drop, so the row has the time of the round.
 //   linear       the comments on the Linear issue of each watch of the team, and on its parent. Each line
@@ -185,7 +188,8 @@ for (const e of events.values()) {
   if (!kind) continue;
   if (e.kind === "run-failed" && e.detail !== STOPPED_BY_USER) continue;
   const link = e.prUrl ?? watchOf.get(e.watchId)?.prUrl ?? null;
-  const row = { at: e.at, kind, source: `feed:${e.kind}`, issue: e.issue, what: e.text, link };
+  const what = e.via === "overseer" ? `${e.text} (via the overseer)` : e.text;
+  const row = { at: e.at, kind, source: `feed:${e.kind}`, issue: e.issue, what, link };
   let extractionId = null;
   if (e.kind === "message") {
     const match = FIX_HERE.exec(e.text.replace(/^Wrote: /, ""));

@@ -5,7 +5,7 @@
   "scripts": {
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
-    "test": "VITEST_MAX_WORKERS=2 pnpm -r --workspace-concurrency=2 test && WATCHTOWER_RUN=1 bash test/make.sh && bash packages/runner/test/prune.sh && bash packages/runner/test/watchtower.sh && bash test/runner-package.sh && bash test/worktree.sh && bash test/post-start.sh && bash test/devcontainer.sh && bash test/mode-repro.sh && bash test/handoff-stats.sh && bash test/interventions.sh && bash test/ci.sh && bash test/ci-runner.sh && bash test/prose-lint.sh && bash test/skills.sh",
+    "test": "VITEST_MAX_WORKERS=2 pnpm -r --workspace-concurrency=2 test && WATCHTOWER_RUN=1 bash test/make.sh && bash packages/runner/test/prune.sh && bash packages/runner/test/watchtower.sh && bash test/runner-package.sh && bash test/worktree.sh && bash test/post-start.sh && bash test/devcontainer.sh && bash test/mode-repro.sh && bash test/handoff-stats.sh && bash test/interventions.sh && bash test/oversee.sh && bash test/ci.sh && bash test/ci-runner.sh && bash test/prose-lint.sh && bash test/skills.sh",
     "dev:api": "pnpm --filter @watchtower/api dev",
     "dev:web": "pnpm --filter @watchtower/web dev",
     "dev:runner": "pnpm --filter @watchtower/runner dev"

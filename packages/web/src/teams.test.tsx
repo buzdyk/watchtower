@@ -558,11 +558,11 @@ describe("the team of a chat", () => {
   const promptBox = (v: View) => v.getByRole("textbox", { name: "Prompt" });
   const picker = (v: View) => v.queryByRole("combobox", { name: "Team" });
   const started = {
-    chat: { id: "c9", team: "WT", startedBy: "user" as const, createdAt: "2026-10-20T10:00:00.000Z", closedAt: null, extractionId: null, askId: null },
+    chat: { id: "c9", team: "WT", startedBy: "user" as const, startedVia: null, createdAt: "2026-10-20T10:00:00.000Z", closedAt: null, extractionId: null, askId: null },
     run: run({ id: "r9", watchId: null, chatId: "c9", issue: null, kind: "chat" }),
   };
   const open = async (user: ReturnType<typeof setupUser>, v: View) => {
-    await user.click(v.getByRole("button", { name: "Start a watch" }));
+    await user.click(v.getByRole("button", { name: "New chat" }));
     await v.findByText("No open chats.");
   };
 

@@ -1,8 +1,8 @@
 import { act, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, ApiTimeoutError, StartedChat, UnreadableBodyError } from "@watchtower/contract";
-import { run, watch } from "../test/fixtures.ts";
-import { fakeClient, setupUser, type View, view } from "../test/render.tsx";
+import { chatListItem, run, watch } from "../test/fixtures.ts";
+import { changes, fakeClient, setupUser, type View, view } from "../test/render.tsx";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -12,7 +12,9 @@ const promptBox = (v: View) => v.getByRole("textbox", { name: "Prompt" });
 const keyField = (v: View) => v.getByRole("textbox", { name: "Issue key" });
 const advanced = (v: View) => v.getByRole("button", { name: "Advanced ›" });
 const start = (v: View) => v.getByRole("button", { name: /^Start (watch|chat)$/ });
-const plus = (v: View) => v.getByRole("button", { name: "Start a watch" });
+const plus = (v: View) => v.getByRole("button", { name: "New chat" });
+const closeButton = (v: View, title: string) => v.getByRole("button", { name: `Close the chat ${title}` });
+const openButton = (v: View, title: string) => v.getByRole("button", { name: `Open the chat ${title}` });
 const openForm = (user: ReturnType<typeof setupUser>, v: View) => user.click(plus(v));
 const started = (issue: string | null, prompt = "") => ({
   watch: watch({ id: "w9", issue }),
@@ -21,7 +23,7 @@ const started = (issue: string | null, prompt = "") => ({
 
 // A started chat (ADR 0038).
 const startedChat = (prompt = "") => ({
-  chat: { id: "c9", team: "WT", startedBy: "user" as const, createdAt: "2026-10-20T10:00:00.000Z", closedAt: null, extractionId: null, askId: null },
+  chat: { id: "c9", team: "WT", startedBy: "user" as const, startedVia: null, createdAt: "2026-10-20T10:00:00.000Z", closedAt: null, extractionId: null, askId: null },
   run: run({ id: "r9", watchId: null, chatId: "c9", issue: null, kind: "chat", prompt }),
 });
 
@@ -160,7 +162,7 @@ describe("start form", () => {
     await user.type(keyField(v), "WT-12");
     await user.click(start(v));
 
-    const form = v.getByRole("form", { name: "Start a watch" });
+    const form = v.getByRole("form", { name: "New chat" });
     expect(await within(form).findByRole("alert")).toHaveTextContent(message);
     expect(keyField(v)).toHaveValue("WT-12");
   });
@@ -187,12 +189,15 @@ describe("start a chat", () => {
 });
 
 describe("start popup", () => {
-  it("shows the + on the title line of /chats and no form", async () => {
+  it("shows New chat on the title line of /chats and no form", async () => {
     const v = view(fakeClient(), "/chats");
     const title = await v.findByRole("heading", { level: 1, name: "Chats" });
     expect(plus(v)).toBeVisible();
+    // The caption is the name of the button.
+    expect(plus(v)).toHaveTextContent(/^New chat$/);
+    expect(plus(v)).not.toHaveAttribute("aria-label");
     expect(title.nextElementSibling).toBe(plus(v));
-    expect(v.queryByRole("form", { name: "Start a watch" })).not.toBeInTheDocument();
+    expect(v.queryByRole("form", { name: "New chat" })).not.toBeInTheDocument();
   });
 
   it("keeps a typed prompt after Close, Escape and a click outside, and empties it when the watch starts", async ({ signal }) => {
@@ -277,14 +282,14 @@ describe("start popup", () => {
     await act(async () => vi.advanceTimersByTime(1_000));
     const message = "The API did not answer in 30 s, so the page does not know if it started the chat. Look in Chats before you start it again.";
     expect(start(v)).toBeEnabled();
-    expect(within(v.getByRole("form", { name: "Start a watch" })).getByRole("alert")).toHaveTextContent(message);
-    expect(within(v.getByRole("form", { name: "Start a watch" })).getByRole("alert")).not.toHaveTextContent("Could not start");
+    expect(within(v.getByRole("form", { name: "New chat" })).getByRole("alert")).toHaveTextContent(message);
+    expect(within(v.getByRole("form", { name: "New chat" })).getByRole("alert")).not.toHaveTextContent("Could not start");
     expect(promptBox(v)).toHaveValue("Look into the logs");
 
     await user.click(within(v.getByRole("dialog")).getByRole("button", { name: "Close" }));
     await openForm(user, v);
     expect(start(v)).toBeEnabled();
-    expect(within(v.getByRole("form", { name: "Start a watch" })).getByRole("alert")).toHaveTextContent(message);
+    expect(within(v.getByRole("form", { name: "New chat" })).getByRole("alert")).toHaveTextContent(message);
   });
 
   it("points to Watches, not Chats, when the start of a watch with an issue key gets no answer", async ({ signal }) => {
@@ -295,7 +300,7 @@ describe("start popup", () => {
     await user.type(keyField(v), "WT-12");
     await user.type(promptBox(v), "Look into the logs");
     await user.click(start(v));
-    expect(await within(v.getByRole("form", { name: "Start a watch" })).findByRole("alert")).toHaveTextContent(
+    expect(await within(v.getByRole("form", { name: "New chat" })).findByRole("alert")).toHaveTextContent(
       "so the page does not know if it started the watch. Look in Watches before you start it again.",
     );
   });
@@ -306,7 +311,7 @@ describe("start popup", () => {
     await openForm(user, v);
     await user.type(promptBox(v), "Look into the logs");
     await user.click(start(v));
-    const alert = await within(v.getByRole("form", { name: "Start a watch" })).findByRole("alert");
+    const alert = await within(v.getByRole("form", { name: "New chat" })).findByRole("alert");
     expect(alert).toHaveTextContent("The API answered 201: it started the chat. The page cannot read the body of the answer: look in Chats for the chat.");
     expect(alert).not.toHaveTextContent("Could not start");
   });
@@ -318,7 +323,7 @@ describe("start popup", () => {
     await openForm(user, v);
     await user.type(promptBox(v), "Look into the logs");
     await user.click(start(v));
-    const alert = await within(v.getByRole("form", { name: "Start a watch" })).findByRole("alert");
+    const alert = await within(v.getByRole("form", { name: "New chat" })).findByRole("alert");
     expect(alert).toHaveTextContent("The API started the chat. The page cannot read the body of the answer: look in Chats for the chat.");
     expect(alert).not.toHaveTextContent("Could not start");
   });
@@ -331,18 +336,22 @@ describe("start popup", () => {
     await user.type(keyField(v), "WT-12");
     await user.type(promptBox(v), "Look into the logs");
     await user.click(start(v));
-    const alert = await within(v.getByRole("form", { name: "Start a watch" })).findByRole("alert");
+    const alert = await within(v.getByRole("form", { name: "New chat" })).findByRole("alert");
     expect(alert).toHaveTextContent("The API answered 201: it started the watch. The page cannot read the body of the answer: look in Watches for the watch.");
   });
 
-  it("opens from the + of the Chats page with the focus on the prompt, and closes on Escape with the focus back on the +", async ({ signal }) => {
+  it("opens from New chat of the Chats page as the popup New chat with the focus on the prompt, and closes on Escape with the focus back on New chat", async ({ signal }) => {
     const user = setupUser(signal);
     const v = view(fakeClient(), "/chats");
     expect(plus(v)).toHaveAttribute("aria-expanded", "false");
     expect(v.queryByRole("dialog")).not.toBeInTheDocument();
     await openForm(user, v);
-    const dialog = v.getByRole("dialog", { name: "Start a watch" });
-    expect(within(dialog).getByRole("form", { name: "Start a watch" })).toBeInTheDocument();
+    // The popup, its heading and its form have the name of the button that opens the popup.
+    expect(plus(v)).toHaveTextContent(/^New chat$/);
+    const dialog = v.getByRole("dialog", { name: "New chat" });
+    expect(within(dialog).getByRole("heading", { level: 2, name: "New chat" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("form", { name: "New chat" })).toBeInTheDocument();
+    expect(within(dialog).queryByText("Start a watch")).not.toBeInTheDocument();
     expect(promptBox(v)).toHaveFocus();
     await user.keyboard("{Escape}");
     expect(v.queryByRole("dialog")).not.toBeInTheDocument();
@@ -373,7 +382,7 @@ describe("start popup", () => {
     await user.tab({ shift: true });
     expect(start(v)).toHaveFocus();
     // After a click on the title, the popup has the focus. Tab goes to the first item, Shift+Tab to the last item.
-    const title = within(v.getByRole("dialog")).getByRole("heading", { name: "Start a watch" });
+    const title = within(v.getByRole("dialog")).getByRole("heading", { name: "New chat" });
     await user.click(title);
     await user.tab();
     expect(close).toHaveFocus();
@@ -459,7 +468,7 @@ describe("start popup", () => {
     const v = view(client, "/chats");
     // A click on a spot that cannot have the focus moves the focus to the popup, so the popup gets Escape.
     await openForm(user, v);
-    await user.click(within(v.getByRole("dialog")).getByRole("heading", { name: "Start a watch" }));
+    await user.click(within(v.getByRole("dialog")).getByRole("heading", { name: "New chat" }));
     expect(v.getByRole("dialog")).toHaveFocus();
     await user.keyboard("{Escape}");
     expect(v.queryByRole("dialog")).not.toBeInTheDocument();
@@ -472,12 +481,370 @@ describe("start popup", () => {
     expect(v.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
-  it("has no + in the nav or in the mobile menu", async ({ signal }) => {
+  it("has no New chat in the nav or in the mobile menu", async ({ signal }) => {
     const user = setupUser(signal);
     const v = view(fakeClient(), "/watches/dev");
     expect(await v.findByRole("heading", { level: 1, name: "Dev" })).toBeInTheDocument();
-    expect(v.queryByRole("button", { name: "Start a watch" })).not.toBeInTheDocument();
+    expect(v.queryByRole("button", { name: "New chat" })).not.toBeInTheDocument();
     await user.click(v.getByRole("button", { name: "Menu" }));
-    expect(within(v.getByRole("navigation", { name: "Menu" })).queryByRole("button", { name: "Start a watch" })).not.toBeInTheDocument();
+    expect(within(v.getByRole("navigation", { name: "Menu" })).queryByRole("button", { name: "New chat" })).not.toBeInTheDocument();
+  });
+});
+
+describe("close a chat from the list", () => {
+  const open = [
+    chatListItem({ id: "c1", title: "First chat" }),
+    chatListItem({ id: "c2", title: "Second chat" }),
+    chatListItem({ id: "c3", title: "Third chat" }),
+  ];
+  const closedChat = (id: string) => ({ id, team: "WT", startedBy: "user" as const, createdAt: "2026-10-20T10:00:00.000Z", closedAt: "2026-10-20T12:00:00.000Z" });
+
+  it("closes the chat, takes its row from the Open list and moves the focus to the next row", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = fakeClient({ chats: async (params) => (params?.closed ? [] : open), closeChat: async (id) => closedChat(id) });
+    const v = view(client, "/chats");
+    await v.findByRole("article", { name: "Second chat" });
+    await user.click(closeButton(v, "Second chat"));
+
+    expect(client.chats.close).toHaveBeenCalledWith("c2");
+    await waitFor(() => expect(v.queryByRole("article", { name: "Second chat" })).not.toBeInTheDocument());
+    expect(within(v.getByRole("article", { name: "Third chat" })).getByRole("link", { name: "Third chat" })).toHaveFocus();
+  });
+
+  it("moves the focus to the row before after a close of the last row, and to the title after the close of the only row", async ({ signal }) => {
+    const user = setupUser(signal);
+    let rows = open.slice(0, 2);
+    const client = fakeClient({
+      chats: async (params) => (params?.closed ? [] : rows),
+      closeChat: async (id) => {
+        rows = rows.filter((c) => c.id !== id);
+        return closedChat(id);
+      },
+    });
+    const v = view(client, "/chats");
+    await v.findByRole("article", { name: "Second chat" });
+    await user.click(closeButton(v, "Second chat"));
+    await waitFor(() => expect(within(v.getByRole("article", { name: "First chat" })).getByRole("link", { name: "First chat" })).toHaveFocus());
+
+    await user.click(closeButton(v, "First chat"));
+    expect(await v.findByText("No open chats.")).toBeInTheDocument();
+    expect(v.getByRole("heading", { level: 1, name: "Chats" })).toHaveFocus();
+  });
+
+  it("keeps the focus on the Closed filter when the user clicks it before the close returns", async ({ signal }) => {
+    const user = setupUser(signal);
+    let resolve: (chat: ReturnType<typeof closedChat>) => void = () => {};
+    const client = fakeClient({ chats: async (params) => (params?.closed ? [] : open), closeChat: () => new Promise((r) => (resolve = r)) });
+    const v = view(client, "/chats");
+    await v.findByRole("article", { name: "Second chat" });
+    await user.click(closeButton(v, "Second chat"));
+    const closedFilter = v.getByRole("button", { name: "Closed" });
+    await user.click(closedFilter);
+    await v.findByText("No closed chats.");
+    await act(async () => resolve(closedChat("c2")));
+
+    expect(closedFilter).toHaveFocus();
+  });
+
+  it("keeps the focus on no element when the user goes to the Closed filter and the focus is on no element when the close returns", async ({ signal }) => {
+    const user = setupUser(signal);
+    let resolve: (chat: ReturnType<typeof closedChat>) => void = () => {};
+    const client = fakeClient({ chats: async (params) => (params?.closed ? [] : open), closeChat: () => new Promise((r) => (resolve = r)) });
+    const v = view(client, "/chats");
+    await v.findByRole("article", { name: "Second chat" });
+    await user.click(closeButton(v, "Second chat"));
+    await user.click(v.getByRole("button", { name: "Closed" }));
+    await v.findByText("No closed chats.");
+    // The list of the Open filter is not on the page now. The focus is on no element.
+    act(() => (document.activeElement as HTMLElement | null)?.blur());
+    expect(document.body).toHaveFocus();
+    await act(async () => resolve(closedChat("c2")));
+
+    expect(v.getByRole("heading", { level: 1, name: "Chats" })).not.toHaveFocus();
+    expect(document.body).toHaveFocus();
+  });
+
+  it("moves the focus to the next row of the list of the page when a load added a chat during the close", async ({ signal }) => {
+    const user = setupUser(signal);
+    let rows = open;
+    let resolve: (chat: ReturnType<typeof closedChat>) => void = () => {};
+    const client = fakeClient({ chats: async (params) => (params?.closed ? [] : rows), closeChat: () => new Promise((r) => (resolve = r)) });
+    const v = view(client, "/chats");
+    await v.findByRole("article", { name: "Second chat" });
+    await user.click(closeButton(v, "Second chat"));
+    rows = [chatListItem({ id: "c4", title: "Newer chat" }), ...open];
+    await act(async () => changes.change("chats"));
+    await v.findByRole("article", { name: "Newer chat" });
+    await act(async () => resolve(closedChat("c2")));
+
+    expect(v.queryByRole("article", { name: "Second chat" })).not.toBeInTheDocument();
+    expect(within(v.getByRole("article", { name: "Third chat" })).getByRole("link", { name: "Third chat" })).toHaveFocus();
+  });
+
+  it("moves the focus to the title when a load removed the row during the close", async ({ signal }) => {
+    const user = setupUser(signal);
+    let rows = open;
+    let resolve: (chat: ReturnType<typeof closedChat>) => void = () => {};
+    const client = fakeClient({ chats: async (params) => (params?.closed ? [] : rows), closeChat: () => new Promise((r) => (resolve = r)) });
+    const v = view(client, "/chats");
+    await v.findByRole("article", { name: "Second chat" });
+    await user.click(closeButton(v, "Second chat"));
+    rows = open.filter((c) => c.id !== "c2");
+    await act(async () => changes.change("chats"));
+    await waitFor(() => expect(v.queryByRole("article", { name: "Second chat" })).not.toBeInTheDocument());
+    await act(async () => resolve(closedChat("c2")));
+
+    expect(v.getByRole("heading", { level: 1, name: "Chats" })).toHaveFocus();
+  });
+
+  it("disables the button while the close waits for the API, and sends the close once", async ({ signal }) => {
+    const user = setupUser(signal);
+    let resolve: (chat: ReturnType<typeof closedChat>) => void = () => {};
+    const client = fakeClient({ chats: async (params) => (params?.closed ? [] : open), closeChat: () => new Promise((r) => (resolve = r)) });
+    const v = view(client, "/chats");
+    await v.findByRole("article", { name: "Second chat" });
+    await user.click(closeButton(v, "Second chat"));
+    expect(closeButton(v, "Second chat")).toBeDisabled();
+    await user.click(closeButton(v, "Second chat"));
+    expect(client.chats.close).toHaveBeenCalledTimes(1);
+
+    await act(async () => resolve(closedChat("c2")));
+    expect(v.queryByRole("article", { name: "Second chat" })).not.toBeInTheDocument();
+  });
+
+  it("disables the button while the chat run is queued, running or interrupted, and says why", async () => {
+    const client = fakeClient({
+      chats: async (params) =>
+        params?.closed
+          ? []
+          : [
+              chatListItem({ id: "c1", title: "Queued chat", latestRun: { status: "queued" } }),
+              chatListItem({ id: "c2", title: "Running chat", latestRun: { status: "running" } }),
+              chatListItem({ id: "c3", title: "Interrupted chat", latestRun: { status: "interrupted" } }),
+              chatListItem({ id: "c4", title: "Waiting chat", latestRun: { status: "waiting" } }),
+            ],
+    });
+    const v = view(client, "/chats");
+    await v.findByRole("article", { name: "Queued chat" });
+    for (const title of ["Queued chat", "Running chat"]) {
+      expect(closeButton(v, title)).toBeDisabled();
+      expect(closeButton(v, title)).toHaveAccessibleDescription("The agent is working. Close the chat after its turn.");
+      expect(closeButton(v, title)).toHaveAttribute("title", "The agent is working. Close the chat after its turn.");
+    }
+    expect(closeButton(v, "Interrupted chat")).toBeDisabled();
+    expect(closeButton(v, "Interrupted chat")).toHaveAccessibleDescription("The runner resumes the run. Close the chat after its turn.");
+    expect(closeButton(v, "Waiting chat")).toBeEnabled();
+    expect(closeButton(v, "Waiting chat")).toHaveAttribute("title", "Close the chat Waiting chat");
+  });
+
+  it("shows an error line when the close fails, and keeps the row", async ({ signal }) => {
+    const user = setupUser(signal);
+    const error = new ApiRequestError(409, { error: "the chat run is queued, running or interrupted" });
+    const client = fakeClient({ chats: async (params) => (params?.closed ? [] : open.slice(0, 1)), closeChat: () => Promise.reject(error) });
+    const v = view(client, "/chats");
+    const row = await v.findByRole("article", { name: "First chat" });
+    await user.click(closeButton(v, "First chat"));
+
+    expect(await within(row).findByRole("alert")).toHaveTextContent(/^Could not close the chat: the chat run is queued, running or interrupted$/);
+    expect(v.getByRole("article", { name: "First chat" })).toBeInTheDocument();
+    expect(closeButton(v, "First chat")).toBeEnabled();
+  });
+
+  it("moves the focus back to the Close button when the close fails and the focus is on no element", async ({ signal }) => {
+    const user = setupUser(signal);
+    let reject: (err: Error) => void = () => {};
+    const client = fakeClient({ chats: async (params) => (params?.closed ? [] : open), closeChat: () => new Promise((_, r) => (reject = r)) });
+    const v = view(client, "/chats");
+    await v.findByRole("article", { name: "Second chat" });
+    closeButton(v, "Second chat").focus();
+    await user.keyboard("{Enter}");
+    const button = closeButton(v, "Second chat") as HTMLButtonElement;
+    expect(button).toBeDisabled();
+    // A browser moves the focus from a disabled button to the page. jsdom does not, and it does not blur a disabled
+    // button, so the test enables the button for the blur.
+    button.disabled = false;
+    button.blur();
+    button.disabled = true;
+    expect(document.body).toHaveFocus();
+    await act(async () => reject(new ApiRequestError(409, { error: "the chat run is queued, running or interrupted" })));
+
+    expect(closeButton(v, "Second chat")).toBeEnabled();
+    expect(closeButton(v, "Second chat")).toHaveFocus();
+  });
+
+  it("keeps the focus on the element of the user when the close fails", async ({ signal }) => {
+    const user = setupUser(signal);
+    let reject: (err: Error) => void = () => {};
+    const client = fakeClient({ chats: async (params) => (params?.closed ? [] : open), closeChat: () => new Promise((_, r) => (reject = r)) });
+    const v = view(client, "/chats");
+    await v.findByRole("article", { name: "Second chat" });
+    await user.click(closeButton(v, "Second chat"));
+    const first = within(v.getByRole("article", { name: "First chat" })).getByRole("link", { name: "First chat" });
+    first.focus();
+    await act(async () => reject(new ApiRequestError(409, { error: "the chat run is queued, running or interrupted" })));
+
+    expect(closeButton(v, "Second chat")).toBeEnabled();
+    expect(first).toHaveFocus();
+  });
+
+  it("keeps the focus on the link of another row when the user moves it there before the close returns", async ({ signal }) => {
+    const user = setupUser(signal);
+    let resolve: (chat: ReturnType<typeof closedChat>) => void = () => {};
+    const client = fakeClient({ chats: async (params) => (params?.closed ? [] : open), closeChat: () => new Promise((r) => (resolve = r)) });
+    const v = view(client, "/chats");
+    await v.findByRole("article", { name: "Second chat" });
+    await user.click(closeButton(v, "Second chat"));
+    const first = within(v.getByRole("article", { name: "First chat" })).getByRole("link", { name: "First chat" });
+    first.focus();
+    await act(async () => resolve(closedChat("c2")));
+
+    expect(v.queryByRole("article", { name: "Second chat" })).not.toBeInTheDocument();
+    expect(first).toHaveFocus();
+  });
+
+  it("gives no Open button to an open chat", async () => {
+    const client = fakeClient({ chats: async (params) => (params?.closed ? [] : open.slice(0, 1)) });
+    const v = view(client, "/chats");
+    const row = await v.findByRole("article", { name: "First chat" });
+    expect(within(row).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Close the chat First chat"]);
+  });
+});
+
+describe("open a chat from the list", () => {
+  const closedAt = "2026-10-20T12:00:00.000Z";
+  const closed = [
+    chatListItem({ id: "c1", title: "First chat", closedAt }),
+    chatListItem({ id: "c2", title: "Second chat", closedAt }),
+    chatListItem({ id: "c3", title: "Third chat", closedAt }),
+  ];
+  const openedChat = (id: string) => ({ id, team: "WT", startedBy: "user" as const, createdAt: "2026-10-20T10:00:00.000Z", closedAt: null });
+
+  // The page with the Closed filter on.
+  async function closedList(user: ReturnType<typeof setupUser>, client: ReturnType<typeof fakeClient>) {
+    const v = view(client, "/chats");
+    await v.findByText("No open chats.");
+    await user.click(v.getByRole("button", { name: "Closed" }));
+    await v.findByRole("list", { name: "Closed chats" });
+    return v;
+  }
+
+  it("gives an Open button and no Close button to a closed chat, also while its run is queued", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = fakeClient({
+      chats: async (params) => (params?.closed ? [chatListItem({ id: "c9", title: "Old chat", closedAt, latestRun: { status: "queued" } })] : []),
+    });
+    const v = await closedList(user, client);
+    const row = v.getByRole("article", { name: "Old chat" });
+    expect(within(row).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Open the chat Old chat"]);
+    expect(openButton(v, "Old chat")).toBeEnabled();
+    expect(openButton(v, "Old chat")).toHaveAttribute("title", "Open the chat Old chat");
+    expect(openButton(v, "Old chat")).not.toHaveAttribute("aria-describedby");
+  });
+
+  it("opens the chat, takes its row from the Closed list and moves the focus to the next row", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = fakeClient({ chats: async (params) => (params?.closed ? closed : []), openChat: async (id) => openedChat(id) });
+    const v = await closedList(user, client);
+    await user.click(openButton(v, "Second chat"));
+
+    expect(client.chats.open).toHaveBeenCalledTimes(1);
+    expect(client.chats.open).toHaveBeenCalledWith("c2");
+    expect(client.chats.close).not.toHaveBeenCalled();
+    await waitFor(() => expect(v.queryByRole("article", { name: "Second chat" })).not.toBeInTheDocument());
+    expect(within(v.getByRole("article", { name: "Third chat" })).getByRole("link", { name: "Third chat" })).toHaveFocus();
+  });
+
+  it("moves the focus to the row before after an open of the last row, and to the title after the open of the only row", async ({ signal }) => {
+    const user = setupUser(signal);
+    let rows = closed.slice(0, 2);
+    const client = fakeClient({
+      chats: async (params) => (params?.closed ? rows : []),
+      openChat: async (id) => {
+        rows = rows.filter((c) => c.id !== id);
+        return openedChat(id);
+      },
+    });
+    const v = await closedList(user, client);
+    await user.click(openButton(v, "Second chat"));
+    await waitFor(() => expect(within(v.getByRole("article", { name: "First chat" })).getByRole("link", { name: "First chat" })).toHaveFocus());
+
+    await user.click(openButton(v, "First chat"));
+    expect(await v.findByText("No closed chats.")).toBeInTheDocument();
+    expect(v.getByRole("heading", { level: 1, name: "Chats" })).toHaveFocus();
+  });
+
+  it("keeps the focus on the Open filter when the user clicks it before the open returns", async ({ signal }) => {
+    const user = setupUser(signal);
+    let resolve: (chat: ReturnType<typeof openedChat>) => void = () => {};
+    const client = fakeClient({ chats: async (params) => (params?.closed ? closed : []), openChat: () => new Promise((r) => (resolve = r)) });
+    const v = await closedList(user, client);
+    await user.click(openButton(v, "Second chat"));
+    const openFilter = v.getByRole("button", { name: "Open" });
+    await user.click(openFilter);
+    await v.findByText("No open chats.");
+    await act(async () => resolve(openedChat("c2")));
+
+    expect(openFilter).toHaveFocus();
+  });
+
+  it("keeps the focus on the link of another row when the user moves it there before the open returns", async ({ signal }) => {
+    const user = setupUser(signal);
+    let resolve: (chat: ReturnType<typeof openedChat>) => void = () => {};
+    const client = fakeClient({ chats: async (params) => (params?.closed ? closed : []), openChat: () => new Promise((r) => (resolve = r)) });
+    const v = await closedList(user, client);
+    await user.click(openButton(v, "Second chat"));
+    const first = within(v.getByRole("article", { name: "First chat" })).getByRole("link", { name: "First chat" });
+    first.focus();
+    await act(async () => resolve(openedChat("c2")));
+
+    expect(v.queryByRole("article", { name: "Second chat" })).not.toBeInTheDocument();
+    expect(first).toHaveFocus();
+  });
+
+  it("disables the button while the open waits for the API, and sends the open once", async ({ signal }) => {
+    const user = setupUser(signal);
+    let resolve: (chat: ReturnType<typeof openedChat>) => void = () => {};
+    const client = fakeClient({ chats: async (params) => (params?.closed ? closed : []), openChat: () => new Promise((r) => (resolve = r)) });
+    const v = await closedList(user, client);
+    await user.click(openButton(v, "Second chat"));
+    expect(openButton(v, "Second chat")).toBeDisabled();
+    await user.click(openButton(v, "Second chat"));
+    expect(client.chats.open).toHaveBeenCalledTimes(1);
+
+    await act(async () => resolve(openedChat("c2")));
+    expect(v.queryByRole("article", { name: "Second chat" })).not.toBeInTheDocument();
+  });
+
+  it("shows an error line when the open fails, and keeps the row", async ({ signal }) => {
+    const user = setupUser(signal);
+    const error = new ApiRequestError(404, { error: "chat not found" });
+    const client = fakeClient({ chats: async (params) => (params?.closed ? closed.slice(0, 1) : []), openChat: () => Promise.reject(error) });
+    const v = await closedList(user, client);
+    const row = v.getByRole("article", { name: "First chat" });
+    await user.click(openButton(v, "First chat"));
+
+    expect(await within(row).findByRole("alert")).toHaveTextContent(/^Could not open the chat: chat not found$/);
+    expect(v.getByRole("article", { name: "First chat" })).toBeInTheDocument();
+    expect(openButton(v, "First chat")).toBeEnabled();
+  });
+
+  it("moves the focus back to the Open button when the open fails and the focus is on no element", async ({ signal }) => {
+    const user = setupUser(signal);
+    let reject: (err: Error) => void = () => {};
+    const client = fakeClient({ chats: async (params) => (params?.closed ? closed : []), openChat: () => new Promise((_, r) => (reject = r)) });
+    const v = await closedList(user, client);
+    openButton(v, "Second chat").focus();
+    await user.keyboard("{Enter}");
+    const button = openButton(v, "Second chat") as HTMLButtonElement;
+    expect(button).toBeDisabled();
+    // jsdom does not blur a disabled button, so the test enables the button for the blur.
+    button.disabled = false;
+    button.blur();
+    button.disabled = true;
+    expect(document.body).toHaveFocus();
+    await act(async () => reject(new ApiRequestError(404, { error: "chat not found" })));
+
+    expect(openButton(v, "Second chat")).toBeEnabled();
+    expect(openButton(v, "Second chat")).toHaveFocus();
   });
 });

@@ -202,6 +202,7 @@ describe("questions", () => {
       text: "Go with SQLite",
       answeredBy: "user",
       answeredAt: expect.any(String),
+      via: null,
     });
 
     const wakeups = (await call("GET", "/wakeups?team=WT")).body;

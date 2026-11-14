@@ -91,7 +91,7 @@ async function endWatchesOf(tx: Store, keys: string[]) {
     for (const run of busy) await stopRun(tx, run, ISSUE_LEFT_TEAM);
     await closeWaits(tx, watch.id);
     await dropChecks(tx, watch);
-    await tx.update(watches).set({ doneAt: now() }).where(eq(watches.id, watch.id));
+    await tx.update(watches).set({ doneAt: now(), doneBy: null, doneVia: null }).where(eq(watches.id, watch.id));
   }
 }
 
