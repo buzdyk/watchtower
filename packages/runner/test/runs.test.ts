@@ -7466,7 +7466,8 @@ describe("watches", () => {
     await runner.claim();
     await runner.idle();
     expect(calls[0]!.options.allowedTools).toContain("mcp__watchtower__ask_question");
-    // The first turn publishes its draft. The issue has no draft at the next turn.
+    // The first turn reads and publishes its draft. The issue has no draft at the next turn.
+    fake.drafts.get.mockClear();
     fake.drafts.complete.mockClear();
     fake.runs.get.mockResolvedValueOnce(stored({ issue: "WT-7", kind: "scoping", status: "done", worktree: null }));
     fake.drafts.get.mockRejectedValue(new ApiRequestError(404, { error: "draft not found" }));
