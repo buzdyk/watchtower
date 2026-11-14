@@ -391,6 +391,7 @@ export function createClient(options: ClientOptions) {
       // The fix did not come. The fixing extraction is then unfiled again.
       unfix: (extractionId: string) => call("POST", `/extractions/${id(extractionId)}/unfix`, s.Extraction),
       // The agent pushed the fix. The extraction is then fixed, with the commit.
+      // fix_extraction does not call it after the merge of the PR of the watch: the fix is not in the PR.
       fixed: (extractionId: string, input: s.FixedExtraction) =>
         call("POST", `/extractions/${id(extractionId)}/fixed`, s.Extraction, input),
       // The unfiled extractions of the team with no hint for the question, oldest first.
