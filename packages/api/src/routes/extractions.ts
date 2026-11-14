@@ -36,7 +36,7 @@ import { byOwner, ofWatch, type Owner, ownerOf } from "./owner.ts";
 import { active, requireRun } from "./runs.ts";
 import { requireRunnerTeam } from "./runner.ts";
 import { addWakeup } from "./wakeups.ts";
-import { closeAfterExtraction, closedInStore, requireNotDone, requireWatch, startWatch } from "./watches.ts";
+import { closeAfterExtraction, closedInStore, type DoneBy, requireNotDone, requireWatch, startWatch } from "./watches.ts";
 
 type ExtractionRow = Row<typeof extractions>;
 
@@ -212,12 +212,13 @@ async function fileExtraction(
   await addWakeup(tx, { reason: "file-extraction", runId: extraction.runId, refId: extraction.id, then: then ?? null });
 }
 
-async function dropExtraction(tx: Store, extraction: Extraction, decidedBy: ExtractionDecider, decidedVia: Via = null) {
+// by: the writer of the Drop route, who closes the watch when the drop ends its last blocker (closeAfterExtraction).
+async function dropExtraction(tx: Store, extraction: Extraction, decidedBy: ExtractionDecider, decidedVia: Via = null, by?: DoneBy) {
   await tx
     .update(extractions)
     .set({ status: "dropped", error: null, decidedBy, decidedVia, decidedAt: now() })
     .where(eq(extractions.id, extraction.id));
-  await closeAfterExtraction(tx, extraction.watchId);
+  await closeAfterExtraction(tx, extraction.watchId, by);
 }
 
 // Why Fix here is not available on the extraction, or null. A done watch has no unfiled extraction. After the
@@ -604,7 +605,7 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
       const row = await db.write(async (tx) => {
         const extraction = await requireExtraction(tx, c.req.param("id"));
         requireUnfiled(extraction);
-        await dropExtraction(tx, extraction, writer.actor, writer.via);
+        await dropExtraction(tx, extraction, writer.actor, writer.via, { actor: writer.actor, via: writer.via });
         return requireExtraction(tx, extraction.id);
       });
       return c.json(row satisfies Extraction);
@@ -688,14 +689,16 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
         // error rolls back the link. The check also skips a scoping start when the issue is closed in the store.
         const kind = then === "scope" ? "scoping" : "dev";
         // The user or the overseer picks Scope or Dev, with File. The writer of that pick starts the watch.
-        const start = { issue, kind, prompt: "", fromSighting: false, ...starterOf(extraction) } as const;
+        const starter = starterOf(extraction);
+        const start = { issue, kind, prompt: "", fromSighting: false, ...starter } as const;
         const started = then && (await canStartWatch(tx, issue, kind)) ? await startIfNoActiveRun(tx, start) : null;
         const [row] = await tx
           .update(extractions)
           .set({ status: "filed", issue, error: null, startedWatchId: started?.watch.id ?? null, decidedAt: now() })
           .where(eq(extractions.id, extraction.id))
           .returning(fields(extractions));
-        await closeAfterExtraction(tx, extraction.watchId);
+        // The writer of File also closes the watch when the link ends its last blocker.
+        await closeAfterExtraction(tx, extraction.watchId, { actor: starter.startedBy, via: starter.startedVia });
         return toExtraction(tx, row!);
       });
       return c.json(row satisfies Extraction);

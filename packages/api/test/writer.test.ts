@@ -162,6 +162,76 @@ describe.each(WRITERS)("the writes of table 2 with $name", ({ headers, actor, vi
   });
 });
 
+// A parent watch of WT-1: a scoping run publishes a draft with the child WT-2 and ends done, and an unfiled extraction
+// keeps the watch open (isPublishedParent).
+async function openParent({ client, call }: Setup) {
+  const { run } = await client.watches.create({ issue: "WT-1", kind: "scoping" });
+  await client.runs.update(run.id, { status: "running" });
+  const members = [
+    { key: "WT-1", updatedAt: "2026-10-20T10:00:00.000Z" },
+    { key: "WT-2", updatedAt: "2026-10-21T10:00:00.000Z" },
+  ];
+  await client.drafts.open("WT-1", { runId: run.id, members });
+  const markdown = "## What\nStore runs.\n\n## Scope\nThe API.\n\n## Done when\nTests pass.\n\n## Open\nNone.";
+  for (const ref of ["WT-1", "WT-2"]) {
+    const saved = await call("PUT", `/drafts/WT-1/docs/${ref}`, { runId: run.id, turn: "t1", title: "A title", markdown, ref, action: "update" });
+    expect(saved.status).toBe(200);
+  }
+  const recorded = await client.extractions.record({ runId: run.id, ...extraction });
+  await client.runs.update(run.id, { status: "done" });
+  await client.drafts.complete("WT-1");
+  const wakeup = (await client.wakeups.pending({ team: "WT" })).find((w) => w.reason === "scoping-complete");
+  await client.drafts.published("WT-1", { runId: run.id, wakeupId: wakeup!.id });
+  expect((await client.watches.get(run.watchId!)).doneAt).toBeNull();
+  return { watchId: run.watchId!, extractionId: recorded.id };
+}
+
+// An ops watch that ended its run done, and an unfiled extraction that keeps it open.
+async function openOps({ client }: Setup) {
+  const { run } = await client.ops.start({ action: "pull", team: "WT" });
+  await client.runs.claim({ kind: "ops", team: "WT" });
+  const recorded = await client.extractions.record({ runId: run.id, ...extraction });
+  await client.runs.update(run.id, { status: "done" });
+  expect((await client.watches.get(run.watchId!)).doneAt).toBeNull();
+  return { watchId: run.watchId!, extractionId: recorded.id };
+}
+
+// The Drop or the File of the last unfiled extraction closes the watch (closeIfNoBlocker): the writer of that act
+// closes it (WT-865).
+describe.each(WRITERS)("the close of a watch after its last extraction with $name", ({ headers, actor, via }) => {
+  async function expectDone(client: Setup["client"], watchId: string) {
+    expect((await client.watches.get(watchId)).doneAt).not.toBeNull();
+    const event = (await feed(client)).find((e) => e.id === `watch:${watchId}-done`);
+    expect(event).toMatchObject({ actor, via, kind: "watch-done" });
+    const users = (await feed(client, "user")).find((e) => e.id === `watch:${watchId}-done`);
+    if (actor === "overseer") expect(users).toBeUndefined();
+    else expect(users).toMatchObject({ actor: "user", via });
+  }
+
+  it("Drop of the last extraction of a published parent watch: watch-done has the writer of the Drop", async () => {
+    const t = await setup();
+    const { watchId, extractionId } = await openParent(t);
+    await clientWith(t.app, headers).extractions.drop(extractionId);
+    await expectDone(t.client, watchId);
+  });
+
+  it("Drop of the last extraction of an ops watch: watch-done has the writer of the Drop", async () => {
+    const t = await setup();
+    const { watchId, extractionId } = await openOps(t);
+    await clientWith(t.app, headers).extractions.drop(extractionId);
+    await expectDone(t.client, watchId);
+  });
+
+  it("the link of the last extraction, after File: watch-done has the writer of File, not the runner", async () => {
+    const t = await setup();
+    const { watchId, extractionId } = await openOps(t);
+    await clientWith(t.app, headers).extractions.file(extractionId);
+    // The runner links the issue with no header.
+    await t.client.extractions.link(extractionId, { issue: "WT-200" });
+    await expectDone(t.client, watchId);
+  });
+});
+
 describe("the merge of the PR of a watch", () => {
   it("a Fix here of the overseer goes back to unfiled with no decidedBy and no decidedVia", async () => {
     const { app, client } = await setup();
@@ -250,8 +320,8 @@ describe("the headers of the overseer", () => {
   });
 });
 
-// Only Mark done writes doneBy and doneVia. A reopen clears them, and each other end of a watch writes null, so the
-// feed gives that end the actor user (WT-865).
+// Mark done, and the Drop or the File that closes a watch (closeIfNoBlocker), write doneBy and doneVia. A reopen
+// clears them, and each other end of a watch writes null, so the feed gives that end the actor user (WT-865).
 describe("doneBy and doneVia after a reopen and after an end that is not Mark done", () => {
   async function doneOf(db: Setup["db"], id: string) {
     const [row] = await db.select({ doneBy: watches.doneBy, doneVia: watches.doneVia }).from(watches).where(eq(watches.id, id));
@@ -295,10 +365,10 @@ describe("doneBy and doneVia after a reopen and after an end that is not Mark do
     expect(event).toMatchObject({ actor: "user", via: null, kind: "watch-done" });
   });
 
-  it("closeIfNoBlocker, the end of an issue that leaves the team and the merge write null over a value in the row", async () => {
+  it("a Drop with no header writes the user over a value in the row; the end of an issue that leaves the team and the merge write null", async () => {
     const { client, db } = await setup();
     const stale = { doneBy: "overseer", doneVia: "overseer" } as const;
-    // closeIfNoBlocker: the drop of the last unfiled extraction of an ops watch.
+    // closeIfNoBlocker: the drop of the last unfiled extraction of an ops watch, by the user.
     const { run: ops } = await client.ops.start({ action: "pull", team: "WT" });
     await client.runs.claim({ kind: "ops", team: "WT" });
     const recorded = await client.extractions.record({ runId: ops.id, ...extraction });
@@ -306,7 +376,7 @@ describe("doneBy and doneVia after a reopen and after an end that is not Mark do
     await db.update(watches).set(stale).where(eq(watches.id, ops.watchId!));
     await client.extractions.drop(recorded.id);
     expect((await client.watches.get(ops.watchId!)).doneAt).not.toBeNull();
-    expect(await doneOf(db, ops.watchId!)).toEqual({ doneBy: null, doneVia: null });
+    expect(await doneOf(db, ops.watchId!)).toEqual({ doneBy: "user", doneVia: null });
     // endWatchesOf: the issue leaves the team.
     const left = await agentRun(client, "WT-1");
     await db.update(watches).set(stale).where(eq(watches.id, left.watchId!));
