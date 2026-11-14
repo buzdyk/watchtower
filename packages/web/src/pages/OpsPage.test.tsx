@@ -963,6 +963,30 @@ describe("ops page", () => {
       expect(within(await line(v)).getByText("From make runner or make up in a console")).toBeInTheDocument();
     });
 
+    it("says that the restart runs soon when only the ops run runs", async () => {
+      const region = await line(view(client(() => drain(), { runs: async () => [opsRun] }), COMMANDS));
+      expect(await within(region).findByText("No run is running. The restart runs soon.")).toBeInTheDocument();
+      expect(within(region).queryByRole("list")).not.toBeInTheDocument();
+    });
+
+    it("names the link Open the op when the op that drains is not the last op of its action", async () => {
+      const region = await line(view(client(() => drain(), { ops: async () => ops() }), COMMANDS));
+      expect(within(region).getByRole("link", { name: "Open the op" })).toHaveAttribute("href", `/runs/${OPS_RUN}`);
+    });
+
+    it("shows no error of a press of an old drain on the line of a new drain", async ({ signal }) => {
+      const user = setupUser(signal);
+      let state: RunnerDrain | null = drain();
+      const v = view(client(() => state, { endDrain: () => Promise.reject(new Error("HTTP 500")) }), COMMANDS);
+      const region = await line(v);
+      await user.click(within(region).getByRole("button", { name: "Go on now" }));
+      expect(await within(region).findByRole("alert")).toBeInTheDocument();
+      state = drain({ opsRunId: null, since: ago(1_000) });
+      await act(async () => changes.change("runner_report"));
+      expect(await within(await line(v)).findByText("From make runner or make up in a console")).toBeInTheDocument();
+      expect(within(await line(v)).queryByRole("alert")).not.toBeInTheDocument();
+    });
+
     it("shows the line on the change event of the runner, and the new running runs on a change of the runs", async () => {
       let state: RunnerDrain | null = null;
       const c = client(() => state);
