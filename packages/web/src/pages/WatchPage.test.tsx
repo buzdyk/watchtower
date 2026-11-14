@@ -5007,10 +5007,13 @@ describe("the disk hold on the watch page", () => {
   });
 
   it("shows the line in a status that is in the page before the hold starts", async () => {
-    let resolve: (value: ReturnType<typeof held>) => void = () => {};
-    const v = await page({ disk: () => new Promise((r) => (resolve = r)) });
+    // The hold loads the disks in an effect, which can run after the page shows the log. So the test waits for the
+    // load before it answers. It answers each load: a load that starts after the first one also waits.
+    const loads: ((value: ReturnType<typeof held>) => void)[] = [];
+    const v = await page({ disk: () => new Promise((r) => loads.push(r)) });
+    await waitFor(() => expect(loads.length).toBeGreaterThan(0));
     const before = v.queryAllByRole("status");
-    await act(async () => resolve(held()));
+    await act(async () => loads.forEach((r) => r(held())));
     const line = (await v.findByText(/Disk space is low/)).closest("p")!;
     expect(before).toContain(line.closest("[role=status]"));
   });

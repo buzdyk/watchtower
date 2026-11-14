@@ -58,7 +58,9 @@ check "the prose-lint step annotates only the changed lines (--base \$BASE_SHA)"
 check "the prose-lint step reads the NUL-separated names with mapfile -d ''" \
   'grep -qF "mapfile -d '"''"' -t files" <<<"$prose_step"'
 check "the prose-lint step fetches the base before the diff" \
-  'fetch=$(grep -nF "git fetch --no-tags --depth=1 origin \"\$BASE_SHA\"" <<<"$prose_step" | cut -d: -f1); diff=$(grep -nF " diff -z " <<<"$prose_step" | cut -d: -f1); [ -n "$fetch" ] && [ -n "$diff" ] && [ "$fetch" -lt "$diff" ]'
+  'fetch=$(grep -nF "git fetch --no-tags origin \"\$BASE_SHA\"" <<<"$prose_step" | cut -d: -f1); diff=$(grep -nF " diff -z " <<<"$prose_step" | cut -d: -f1); [ -n "$fetch" ] && [ -n "$diff" ] && [ "$fetch" -lt "$diff" ]'
+# A shallow fetch makes the base a commit with no parents: the SEED_COMMIT test of bundles.test.ts then fails.
+check "the prose-lint step fetches the base with no --depth" '! grep -qE "git fetch .*--depth" <<<"$prose_step"'
 check "the prose-lint step has no process substitution around git diff" '! grep -qF "<(git" <<<"$prose_step"'
 
 # The run script of the step, in a git repo with a commit that adds a file with a non-ASCII name
