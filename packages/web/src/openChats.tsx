@@ -4,7 +4,7 @@ import { useClient } from "./client.tsx";
 import { topicsOf } from "./topics.ts";
 import { useLive, type Live } from "./useLive.ts";
 
-// One shared load of the open chats (ADR 0038), for the count of Chats in the nav.
+// One shared load of the open chats.
 const OpenChatsContext = createContext<Live<ChatListItem[]> | null>(null);
 
 export function OpenChatsProvider({ children }: { children: ReactNode }) {

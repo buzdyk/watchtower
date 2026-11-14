@@ -97,7 +97,6 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
             <li key={stage}>
               <NavLink to={`/watches/${stage}`} onClick={onNavigate}>
                 {STAGES[stage].title}
-                {/* The counts of the watches are information, not alerts: plain numbers, not the bubble of the inbox. */}
                 <Count value={stageCount(stage)} variant="plain" />
                 {watches.error && <FailedMark />}
               </NavLink>
