@@ -31,6 +31,7 @@ const run = {
   handoffOutcome: null,
   handedBack: false,
   usage: null,
+  forcedAt: null,
   error: null,
   chatBefore: null,
   sdkSessionId: null,
@@ -60,6 +61,9 @@ describe("runs.claim", () => {
     const supervisor = client(200, { ...run, kind: "ops", opsAction: "up" });
     expect(await supervisor.api.runs.claim({ kind: "ops", team: "WT" })).toMatchObject({ kind: "ops", opsAction: "up" });
     expect(supervisor.fetch.mock.calls[0]![0]).toBe("http://api/runs/claim?kind=ops&team=WT");
+    const forced = client(204);
+    await forced.api.runs.claim({ runner: "6f1c2a52-0d5e-4a43-9b8e-3c1d7f0a2b11", team: "WT", forced: true });
+    expect(forced.fetch.mock.calls[0]![0]).toBe("http://api/runs/claim?runner=6f1c2a52-0d5e-4a43-9b8e-3c1d7f0a2b11&team=WT&forced=true");
   });
 
   it("returns null when no run is queued", async () => {

@@ -135,6 +135,9 @@ export function createPoll({
   const stopping = new Map<string, Promise<void>>();
   // IDs of the pending wakeups that wait for a free slot. The runner logged them.
   const slotWaits = new Set<string>();
+  // Wakeup ID to true when its run is forced (Run.forcedAt), from one read of the run while no slot of maxRuns was free.
+  // Only a queued run gets the force, and the end of the run clears it, so the answer holds while the wakeup is pending.
+  const forcedRuns = new Map<string, boolean>();
   // Run IDs of the resumes that changed the run to running, so that the turn of the agent started. The end of the
   // resume reads and clears the entry.
   const turnStarted = new Set<string>();
@@ -551,6 +554,7 @@ export function createPoll({
     acks.prune(ids);
     for (const id of readBefore.keys()) if (!ids.has(id)) readBefore.delete(id);
     for (const id of slotWaits) if (!ids.has(id)) slotWaits.delete(id);
+    for (const id of forcedRuns.keys()) if (!ids.has(id)) forcedRuns.delete(id);
     for (const id of resumeSkips.keys()) if (!ids.has(id)) resumeSkips.delete(id);
     for (const id of issueUnread) if (!ids.has(id)) issueUnread.delete(id);
     // A runner-restarted or usage-limit wakeup goes before the other wakeups of its run. Its turn completes the
@@ -625,8 +629,13 @@ export function createPoll({
       if (stopped()) return;
       // No free slot, or an earlier wakeup waits for one: the wakeup stays pending, and a later poll tries it again.
       // The order of the wakeups thus holds, and a restart wakeup goes first. The poll runs before the claim, and
-      // slots.wait() stops the claim, so the resumes take the free slots first.
-      if (waiting || !slots.free()) {
+      // slots.wait() stops the claim of a run that is not forced, so the resumes take the free slots first. A
+      // forced run takes the forced slot when it is free: the read of the run awaits, so the poll checks the slot and
+      // the stop again after it.
+      const noSlot = waiting || !slots.free();
+      const inForced = noSlot && slots.forcedFree() && (await forced(wakeup));
+      if (stopped()) return;
+      if (noSlot && !(inForced && slots.forcedFree())) {
         waiting = true;
         slots.wait();
         if (!slotWaits.has(wakeup.id)) {
@@ -638,7 +647,8 @@ export function createPoll({
       slotWaits.delete(wakeup.id);
       const runId = wakeup.runId;
       resumeSkips.delete(wakeup.id);
-      slots.resumeStarted(runId);
+      if (inForced) log(`${wakeup.reason} ${wakeup.refId}: run ${runId} is forced, and takes the forced slot: max_runs is ${slots.maxRuns()}.`);
+      slots.resumeStarted(runId, inForced);
       let threw = false;
       turns.exclusive(runId, () => resume(wakeup))
         .catch((err) => {
@@ -649,6 +659,20 @@ export function createPoll({
           slots.resumeEnded(runId);
           resumeEnded(wakeup, threw);
         });
+    }
+  }
+
+  // True when the run of the wakeup is forced. A read that fails gives false, and a later poll reads it again.
+  async function forced(wakeup: Wakeup): Promise<boolean> {
+    const known = forcedRuns.get(wakeup.id);
+    if (known !== undefined) return known;
+    try {
+      const isForced = (await client.runs.get(wakeup.runId)).forcedAt !== null;
+      forcedRuns.set(wakeup.id, isForced);
+      return isForced;
+    } catch (err) {
+      log(`${wakeup.reason} ${wakeup.refId}: the runner cannot read whether run ${wakeup.runId} is forced: ${err}`);
+      return false;
     }
   }
 

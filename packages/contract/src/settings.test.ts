@@ -24,4 +24,18 @@ describe("settings.ts", () => {
     expect(WriteSettingsVersion.safeParse({ base: null, note: "", settings: missing }).success).toBe(false);
     expect(WriteSettingsVersion.safeParse({ base: null, note: "", settings: { ...DEFAULT_TEAM_SETTINGS, extra: 1 } }).success).toBe(false);
   });
+
+  it("reads a version with no threshold key with 0.8, and a write needs each threshold from 0 to 1", () => {
+    const { outputProofThreshold: _o, lightReviewThreshold: _l, ...old } = DEFAULT_TEAM_SETTINGS;
+    expect(StoredTeamSettings.parse(old)).toMatchObject({ outputProofThreshold: 0.8, lightReviewThreshold: 0.8 });
+    expect(StoredTeamSettings.parse({ ...old, outputProofThreshold: 0.6 })).toMatchObject({ outputProofThreshold: 0.6, lightReviewThreshold: 0.8 });
+    const write = (settings: unknown) => WriteSettingsVersion.safeParse({ base: null, note: "", settings }).success;
+    expect(write({ ...DEFAULT_TEAM_SETTINGS, outputProofThreshold: 0, lightReviewThreshold: 1 })).toBe(true);
+    expect(write({ ...old, lightReviewThreshold: 0.8 })).toBe(false);
+    expect(write({ ...old, outputProofThreshold: 0.8 })).toBe(false);
+    for (const bad of [-0.01, 1.01, "0.8", null]) {
+      expect(write({ ...DEFAULT_TEAM_SETTINGS, outputProofThreshold: bad })).toBe(false);
+      expect(write({ ...DEFAULT_TEAM_SETTINGS, lightReviewThreshold: bad })).toBe(false);
+    }
+  });
 });

@@ -93,6 +93,7 @@ export function run(overrides: Partial<Run> = {}): Run {
     handoffOutcome: null,
     handedBack: false,
     usage: null,
+    forcedAt: null,
     ...overrides,
   });
 }

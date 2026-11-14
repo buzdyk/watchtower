@@ -448,6 +448,8 @@ export const runs = pgTable(
     handoffOutcome: jsonb("handoff_outcome").$type<HandoffOutcome>(),
     // True after the handoff run handed back (Run.handedBack). Only a handoff run sets it.
     handedBack: boolean("handed_back").notNull().default(false),
+    // When the user pressed Start now on the queued run (Run.forcedAt). The end of the run (done or failed) clears it.
+    forcedAt: timestamptz("forced_at"),
   },
   (t) => [
     index("runs_status_idx").on(t.status),
@@ -850,6 +852,10 @@ export const runnerReport = pgTable("runner_report", {
   // The GitHub repo (owner/name) and the CONTRACT_VERSION of the runner. Null when the runner did not send them.
   repo: text("repo"),
   contract: text("contract"),
+  // The agent turns of the runner (ReportRunner.slots). Null when the runner did not send them.
+  slotsMaxRuns: integer("slots_max_runs"),
+  slotsActive: integer("slots_active"),
+  slotsForced: integer("slots_forced"),
   reportedAt: timestamptz("reported_at"),
   leaseRunner: text("lease_runner"),
   leasePid: integer("lease_pid"),

@@ -1929,7 +1929,8 @@ button.link-button:disabled {
   margin-top: var(--space-3);
 }
 
-.run-stop .state-error {
+.run-stop .state-error,
+.run-stop .run-held {
   margin: 0;
 }
 

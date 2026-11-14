@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { and, asc, desc, eq, exists, inArray, isNull, ne, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, exists, inArray, isNotNull, isNull, ne, notInArray, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   ActivityListQuery,
@@ -23,6 +23,7 @@ import {
   RUN_IS_STOPPED,
   RUN_TURN_OF_OTHER_RUNNER,
   STOPPED_BY_USER,
+  StoredHandoffShape,
   UpdateRun,
   CreateUsage,
   WAKEUP_NOT_PENDING,
@@ -185,10 +186,13 @@ export type RunRead = { run: RunRow; stack: StackRow | null; version: VersionRef
 // Run does not show turnWakeupId and turnRunner: only the change to running and the runner checks read them.
 // Only a queued check run gets the wait, and not when the wait is the run itself: a claim can start the run between
 // the two reads.
+// The shape goes through StoredHandoffShape: a shape from before the thresholds gets its threshold keys. A shape that
+// does not parse gives 500.
 export function toRun(
-  { run: { turnWakeupId: _wakeup, turnRunner: _runner, ...row }, stack, version, usage }: RunRead,
+  { run: { turnWakeupId: _wakeup, turnRunner: _runner, handoffShape, ...rest }, stack, version, usage }: RunRead,
   wait: CheckWait,
 ): Run {
+  const row = { ...rest, handoffShape: handoffShape === null ? null : StoredHandoffShape.parse(handoffShape) };
   const kind = row.kind === "ops" ? row : { ...row, summary: null, opsFollowUp: null };
   const run = {
     ...kind,
@@ -380,7 +384,7 @@ export async function stopRun(tx: Store, run: RunRow, error: string): Promise<Ru
   const at = now();
   const [row] = await tx
     .update(runs)
-    .set({ status: "failed", error, stoppedAt: at, turnWakeupId: null, updatedAt: at })
+    .set({ status: "failed", error, stoppedAt: at, turnWakeupId: null, forcedAt: null, updatedAt: at })
     .where(eq(runs.id, run.id))
     .returning(fields(runs));
   const acked = await tx
@@ -441,9 +445,10 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
     // check run is running, waiting or interrupted: the check runs share the one test watch (ADR 0027). The claim
     // gives the turn to the runner of the query. Only a run of a watch of the team of the query (ADR 0033). The claim
     // clears the bundle version of an earlier turn: the runner of the turn sets the version that it loads with a write
-    // of bundleVersionId alone (ADR 0034).
+    // of bundleVersionId alone (ADR 0034). The forced runs go first, the oldest force first, then the other runs, the
+    // oldest first. forced: only a forced run, for the forced slot of the runner.
     .post("/claim", async (c) => {
-      const { kind, runner = null, team } = validate(ClaimQuery, c.req.query());
+      const { kind, runner = null, team, forced } = validate(ClaimQuery, c.req.query());
       const run = await db.write(async (tx) => {
         const at = now();
         const checkBusy = await activeCheckRun(tx);
@@ -457,9 +462,10 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
               ofClaimer(kind),
               ofTeam(team),
               checkBusy ? sql`${runs.kind} is distinct from 'check'` : undefined,
+              forced ? isNotNull(runs.forcedAt) : undefined,
             ),
           )
-          .orderBy(asc(runs.createdAt), asc(runs.seq))
+          .orderBy(sql`${runs.forcedAt} asc nulls last`, asc(runs.createdAt), asc(runs.seq))
           .limit(1);
         const [row] = await tx
           .update(runs)
@@ -504,7 +510,8 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
           }
         }
         // The outcome of a handoff run (ADR 0031) has the same gate as the shape. A second write replaces it. Its nulls
-        // follow the shape: the slice counts exist only in a full review, and a shot-only count only in a shots proof.
+        // follow the shape: the slice counts exist only in a full review (not in light or skim), and a shot-only count only
+        // in a shots proof.
         if (input.handoffOutcome !== undefined) {
           if (run.kind !== "handoff") throw conflict(NOT_A_HANDOFF_RUN);
           const shape = input.handoffShape ?? run.handoffShape;
@@ -518,8 +525,8 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
           if (shape.review === "full" && !sliceSet) {
             throw new HttpError(400, { error: "a full review gives sliceBlocking and sliceNonBlocking" });
           }
-          if (shape.review === "light" && !sliceNull) {
-            throw new HttpError(400, { error: "a light review has no slice grill: sliceBlocking and sliceNonBlocking are null" });
+          if (shape.review !== "full" && !sliceNull) {
+            throw new HttpError(400, { error: `a ${shape.review} review has no slice grill: sliceBlocking and sliceNonBlocking are null` });
           }
           if (shape.proof === "output" && outcome.shotOnlyDefects !== null) {
             throw new HttpError(400, { error: "an output proof takes no shot: shotOnlyDefects is null" });
@@ -602,8 +609,10 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
               : input.status
                 ? { turnWakeupId: null }
                 : {};
-        // Only a queued run is held. A run that goes back to the queue waits for a new claim.
-        const queue = input.status === "queued" ? { claimedAt: null } : input.status ? { heldBy: [] } : {};
+        // Only a queued run is held. A run that goes back to the queue waits for a new claim. The end of the run ends
+        // its force (Run.forcedAt).
+        const queue =
+          input.status === "queued" ? { claimedAt: null } : input.status ? { heldBy: [], ...(isEnded(input.status) ? { forcedAt: null } : {}) } : {};
         // The hold check of the runner reads the queue before it writes heldBy. A run that left the queue since
         // then is not held: the write of heldBy alone does not change it. A status other than queued clears heldBy,
         // also when the body sends one.
@@ -645,7 +654,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
           const error = `Interrupted ${INTERRUPT_LIMIT} times in a row.`;
           const [row] = await tx
             .update(runs)
-            .set({ status: "failed", error, updatedAt: now() })
+            .set({ status: "failed", error, forcedAt: null, updatedAt: now() })
             .where(eq(runs.id, run.id))
             .returning(fields(runs));
           if (!row!.sdkSessionId) await withdrawWaitingFixes(tx, row!);
@@ -686,6 +695,21 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         );
         if (publish) throw conflict("a publish of the draft waits for the runner");
         return withStack(tx, await stopRun(tx, run, STOPPED_BY_USER));
+      });
+      return c.json(row satisfies Run);
+    })
+    // The user starts a queued run now, past max_runs (WT-817): the run gets forcedAt, and the runner gives it a free
+    // slot or its one forced slot. The force holds until the run ends. A forced run keeps its first forcedAt, so a second
+    // press does not move it back in the order of the forced runs. An ops run is the supervisor's: no start now.
+    .post("/:id/start-now", async (c) => {
+      const row = await db.write(async (tx) => {
+        const run = await requireRun(tx, c.req.param("id"));
+        if (run.kind === "ops") throw conflict("an ops run cannot start now");
+        if (run.status !== "queued") throw conflict(`only a queued run can start now; the run is ${run.status}`);
+        if (run.forcedAt !== null) return withStack(tx, run);
+        const at = now();
+        const [row] = await tx.update(runs).set({ forcedAt: at, updatedAt: at }).where(eq(runs.id, run.id)).returning(fields(runs));
+        return withStack(tx, row!);
       });
       return c.json(row satisfies Run);
     })

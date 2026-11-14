@@ -4352,12 +4352,34 @@ describe("handoff shape", () => {
       model: null,
       pOutput: null,
       pLight: null,
+      outputThreshold: null,
+      lightThreshold: null,
     };
     const v = view(fakeClient({ getWatch: async () => withRuns(run({ kind: "handoff", status: "done", handoffShape })) }), "/watches/w1");
     await openRuns(user, v);
     const row = await v.findByRole("article", { name: "WT-12 handoff" });
     expect(row).toHaveTextContent("Proof shots, Full handoff on the watch");
     expect(row).toHaveTextContent("Review full, Full handoff on the watch");
+  });
+
+  it("shows a skim review with the reason size (WT-825)", async ({ signal }) => {
+    const user = setupUser(signal);
+    const handoffShape = {
+      proof: "output" as const,
+      proofReason: "jev" as const,
+      review: "skim" as const,
+      reviewReason: "size" as const,
+      model: "jev-latest@1.14.0",
+      pOutput: 0.9,
+      pLight: 0.56,
+      outputThreshold: 0.8,
+      lightThreshold: 0.8,
+    };
+    const v = view(fakeClient({ getWatch: async () => withRuns(run({ kind: "handoff", status: "done", handoffShape })) }), "/watches/w1");
+    await openRuns(user, v);
+    const row = await v.findByRole("article", { name: "WT-12 handoff" });
+    expect(row).toHaveTextContent("Proof output, Jev was sure, 90% that output proof is enough");
+    expect(row).toHaveTextContent("Review skim, small PR, at most 50 lines, 56% that light review is enough");
   });
 });
 

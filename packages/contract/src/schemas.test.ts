@@ -15,6 +15,7 @@ import {
   CreateWatch,
   HandoffOutcome,
   HandoffShape,
+  StoredHandoffShape,
   IssueKey,
   OpsState,
   PutPublish,
@@ -107,6 +108,13 @@ describe("the team of a watch, a claim and a list", () => {
     expect(ClaimQuery.parse({ team: "NS" }).team).toBe("NS");
     expect(TeamQuery.parse({ team: "NS" }).team).toBe("NS");
     expect(RunListQuery.parse({}).team).toBeUndefined();
+  });
+
+  it("reads forced in a claim from the query string, and takes no other value (WT-817)", () => {
+    expect(ClaimQuery.parse({ team: "WT", forced: "true" }).forced).toBe(true);
+    expect(ClaimQuery.parse({ team: "WT", forced: true }).forced).toBe(true);
+    expect(ClaimQuery.parse({ team: "WT" }).forced).toBeUndefined();
+    expect(ClaimQuery.safeParse({ team: "WT", forced: "false" }).success).toBe(false);
   });
 });
 
@@ -793,10 +801,24 @@ describe("handoff shapes", () => {
     model: "jev-latest@1.14.0",
     pOutput: 0.9,
     pLight: 0.95,
+    outputThreshold: 0.8,
+    lightThreshold: 0.8,
   };
 
-  const noJev = { proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev", model: null, pOutput: null, pLight: null };
+  const noJev = {
+    proof: "shots",
+    proofReason: "no-jev",
+    review: "full",
+    reviewReason: "no-jev",
+    model: null,
+    pOutput: null,
+    pLight: null,
+    outputThreshold: null,
+    lightThreshold: null,
+  };
+  // jev takes a threshold equal to its probability, jev-unsure a threshold above it.
   const jev = { model: "jev-latest@1.14.0", pOutput: 0.5, pLight: 0.5 };
+  const at = { output: { jev: 0.5, "jev-unsure": 0.6 }, light: { jev: 0.5, "jev-unsure": 0.6, "hold-path": 0.1 } } as const;
 
   it("takes each shape that the rules of the pick can give", () => {
     expect(HandoffShape.safeParse(shape).success).toBe(true);
@@ -804,7 +826,11 @@ describe("handoff shapes", () => {
     expect(HandoffShape.safeParse({ ...noJev, proofReason: "user", reviewReason: "user" }).success).toBe(true);
     for (const [proof, proofReason] of [["output", "jev"], ["shots", "jev-unsure"]]) {
       for (const [review, reviewReason] of [["light", "jev"], ["full", "jev-unsure"], ["full", "hold-path"]]) {
-        expect(HandoffShape.safeParse({ ...jev, proof, proofReason, review, reviewReason }).success).toBe(true);
+        const thresholds = {
+          outputThreshold: at.output[proofReason as keyof typeof at.output],
+          lightThreshold: at.light[reviewReason as keyof typeof at.light],
+        };
+        expect(HandoffShape.safeParse({ ...jev, ...thresholds, proof, proofReason, review, reviewReason }).success).toBe(true);
       }
     }
   });
@@ -822,11 +848,24 @@ describe("handoff shapes", () => {
       { ...shape, proofReason: "user" },
       { ...shape, proof: "shots", proofReason: "user" },
       { ...noJev, reviewReason: "jev-unsure", ...jev },
+      // A shape with no Jev answer has no thresholds.
+      { ...noJev, outputThreshold: 0.8 },
+      { ...noJev, lightThreshold: 0.8 },
       // A Jev answer has the model and both probabilities.
       { ...shape, model: null },
       { ...shape, pOutput: null },
       { ...shape, pLight: null },
       { ...shape, model: "" },
+      // A Jev answer has both thresholds, from 0 to 1.
+      { ...shape, outputThreshold: null },
+      { ...shape, lightThreshold: null },
+      { ...shape, outputThreshold: 1.1 },
+      { ...shape, lightThreshold: -0.1 },
+      // jev needs a probability at or above the threshold of its axis, jev-unsure below it.
+      { ...shape, outputThreshold: 0.91 },
+      { ...shape, proof: "shots", proofReason: "jev-unsure" },
+      { ...shape, review: "light", reviewReason: "jev", lightThreshold: 0.96 },
+      { ...shape, reviewReason: "jev-unsure", lightThreshold: 0.95 },
       // jev gives the cheap value, jev-unsure the safe value.
       { ...shape, proof: "shots" },
       { ...shape, proof: "output", proofReason: "jev-unsure" },
@@ -840,6 +879,35 @@ describe("handoff shapes", () => {
     }
   });
 
+  // The size rule (ADR 0031): skim only with the reason size, output proof and a Jev answer.
+  describe("the skim review", () => {
+    const skim = { ...shape, review: "skim", reviewReason: "size" };
+
+    it("takes skim with the reason size, output proof and a Jev answer, at each pLight", () => {
+      expect(HandoffShape.safeParse(skim).success).toBe(true);
+      expect(HandoffShape.safeParse({ ...skim, pLight: 0.1 }).success).toBe(true);
+    });
+
+    it("refuses skim with any other reason", () => {
+      for (const reviewReason of ["jev", "jev-unsure", "hold-path", "user", "no-jev"]) {
+        expect(HandoffShape.safeParse({ ...skim, reviewReason }).success, reviewReason).toBe(false);
+      }
+      expect(HandoffShape.safeParse({ ...noJev, review: "skim", reviewReason: "size" }).success).toBe(false);
+    });
+
+    it("refuses skim with shots proof", () => {
+      expect(HandoffShape.safeParse({ ...skim, proof: "shots", proofReason: "jev-unsure" }).success).toBe(false);
+    });
+
+    it("refuses the reason size on the proof axis, or with a review that is not skim", () => {
+      expect(HandoffShape.safeParse({ ...skim, proofReason: "size" }).success).toBe(false);
+      expect(HandoffShape.safeParse({ ...skim, proof: "shots", proofReason: "size" }).success).toBe(false);
+      for (const review of ["light", "full"]) {
+        expect(HandoffShape.safeParse({ ...skim, review }).success, review).toBe(false);
+      }
+    });
+  });
+
   it("refuses another value, a probability out of 0 to 1, and a missing key", () => {
     expect(HandoffShape.safeParse({ ...shape, proof: "video" }).success).toBe(false);
     expect(HandoffShape.safeParse({ ...shape, review: "none" }).success).toBe(false);
@@ -848,6 +916,33 @@ describe("handoff shapes", () => {
     expect(HandoffShape.safeParse({ ...shape, pLight: -0.1 }).success).toBe(false);
     const { model: _, ...noModel } = shape;
     expect(HandoffShape.safeParse(noModel).success).toBe(false);
+  });
+
+  it("reads a stored shape with no threshold keys with 0.8 for a Jev answer, and null with none", () => {
+    const { outputThreshold: _o, lightThreshold: _l, ...old } = shape;
+    const { outputThreshold: _so, lightThreshold: _sl, ...oldNoJev } = noJev;
+    expect(StoredHandoffShape.parse(old)).toEqual(shape);
+    expect(StoredHandoffShape.parse(oldNoJev)).toEqual(noJev);
+    expect(StoredHandoffShape.parse({ ...oldNoJev, proofReason: "user", reviewReason: "user" })).toEqual({ ...noJev, proofReason: "user", reviewReason: "user" });
+    expect(StoredHandoffShape.parse({ ...shape, outputThreshold: 0.7, lightThreshold: 0.9 })).toEqual({ ...shape, outputThreshold: 0.7, lightThreshold: 0.9 });
+    expect(Run.shape.handoffShape.parse(old)).toEqual(shape);
+    expect(HandoffShape.safeParse(old).success).toBe(false);
+    // The read does not check rule 3: a stored shape does not make its run unreadable. A write does.
+    const unsure = { ...shape, proof: "shots", proofReason: "jev-unsure" };
+    expect(StoredHandoffShape.safeParse(unsure).success).toBe(true);
+    expect(HandoffShape.safeParse(unsure).success).toBe(false);
+    expect(UpdateRun.safeParse({ handoffShape: old }).success).toBe(false);
+  });
+
+  // A skim shape of the size rule (WT-825), stored before the thresholds (WT-814): the read gives 0.8 on each axis, and
+  // the shape is then a shape that the pick can give, also with pLight below the light threshold.
+  it("reads a stored skim shape with no threshold keys with 0.8 on each axis", () => {
+    const skim = { proof: "output", proofReason: "jev", review: "skim", reviewReason: "size", model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.56 };
+    const read = { ...skim, outputThreshold: 0.8, lightThreshold: 0.8 };
+    expect(StoredHandoffShape.parse(skim)).toEqual(read);
+    expect(Run.shape.handoffShape.parse(skim)).toEqual(read);
+    expect(HandoffShape.safeParse(read).success).toBe(true);
+    expect(HandoffShape.safeParse(skim).success).toBe(false);
   });
 
   it("UpdateRun takes a shape but not null, and Run takes null", () => {
