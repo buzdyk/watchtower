@@ -21,6 +21,7 @@ import type {
   ChatBefore,
   ActivityStatus,
   AskStatus,
+  CostBasis,
   CheckStatus,
   CheckoutUpdateStatus,
   DiskSpace,
@@ -61,6 +62,7 @@ import type {
   Team,
   TeamSettings,
   Triage,
+  UsageSource,
   Verdict,
   WakeupReason,
 } from "@watchtower/contract";
@@ -474,6 +476,40 @@ export const runStacks = pgTable("run_stacks", {
   error: text("error"),
   reportedAt: timestamptz("reported_at").notNull(),
 });
+
+// The token usage and the estimated cost of each Agent SDK query of a run: one row for each query key and model.
+// Each row has the difference to the newest body of the same SDK session, or the body as is after a reset, or zeros
+// for a late body. So a sum gives the total.
+// No retention limit: the totals of a run, a watch and a merged PR read all the rows.
+export const runUsage = pgTable(
+  "run_usage",
+  {
+    seq,
+    runId: text("run_id")
+      .notNull()
+      .references(() => runs.id),
+    key: text("key").notNull(),
+    sessionId: text("session_id").notNull(),
+    model: text("model").notNull(),
+    source: text("source").$type<UsageSource>().notNull(),
+    inputTokens: bigint("input_tokens", { mode: "number" }).notNull(),
+    outputTokens: bigint("output_tokens", { mode: "number" }).notNull(),
+    cacheReadTokens: bigint("cache_read_tokens", { mode: "number" }).notNull(),
+    cacheCreationTokens: bigint("cache_creation_tokens", { mode: "number" }).notNull(),
+    costUsd: doublePrecision("cost_usd").notNull(),
+    costBasis: text("cost_basis").$type<CostBasis>().notNull(),
+    at: timestamptz("at").notNull(),
+    // The totals of the session in the body, so the next body of the session gets its difference.
+    sessionInputTokens: bigint("session_input_tokens", { mode: "number" }).notNull(),
+    sessionOutputTokens: bigint("session_output_tokens", { mode: "number" }).notNull(),
+    sessionCacheReadTokens: bigint("session_cache_read_tokens", { mode: "number" }).notNull(),
+    sessionCacheCreationTokens: bigint("session_cache_creation_tokens", { mode: "number" }).notNull(),
+    sessionCostUsd: doublePrecision("session_cost_usd").notNull(),
+    // True for a late body: the row has zeros, and the next body of the session does not take it as its baseline.
+    late: boolean("late").notNull().default(false),
+  },
+  (t) => [primaryKey({ columns: [t.runId, t.key, t.model] })],
+);
 
 // A Linear document that a run created or updated. One row for each run and document. action is the action of the
 // first save.

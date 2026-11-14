@@ -30,6 +30,7 @@ const run = {
   handoffShape: null,
   handoffOutcome: null,
   handedBack: false,
+  usage: null,
   forcedAt: null,
   error: null,
   chatBefore: null,
@@ -370,6 +371,40 @@ describe("runs.addActivity and runs.addMessage", () => {
     ];
     for (const post of posts) expect(await post.catch((e: unknown) => e)).toBeInstanceOf(ApiTimeoutError);
     expect(silent.mock.calls.map(([url]) => url)).toEqual(["http://api/runs/run1/activity", "http://api/runs/run1/messages"]);
+  });
+});
+
+describe("runs.addUsage and usage.prs", () => {
+  const totals = { inputTokens: 1, outputTokens: 2, cacheReadTokens: 3, cacheCreationTokens: 4, costUsd: 0.5, queries: 1 };
+  const usage = {
+    key: "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01",
+    sessionId: "5d3f0c1e-8a2b-4c7d-9e6f-1a2b3c4d5e6f",
+    source: "turn" as const,
+    models: {
+      "claude-opus-5-5": {
+        inputTokens: 1,
+        outputTokens: 2,
+        cacheReadInputTokens: 3,
+        cacheCreationInputTokens: 4,
+        costUsd: 0.5,
+        costBasis: "list" as const,
+      },
+    },
+    at: run.createdAt,
+  };
+
+  it("posts the usage of a query to the run and returns the totals of the run", async () => {
+    const { fetch, api } = client(201, totals);
+    expect(await api.runs.addUsage("run1", usage)).toEqual(totals);
+    const [url, init] = fetch.mock.calls[0]!;
+    expect([url, init?.method, JSON.parse(init?.body as string)]).toEqual(["http://api/runs/run1/usage", "POST", usage]);
+  });
+
+  it("gets the merged PRs with their totals", async () => {
+    const row = { watchId: "w1", issue: "WT-12", prUrl: "https://github.com/o/r/pull/1", mergedAt: run.createdAt, usage: totals };
+    const { fetch, api } = client(200, [row]);
+    expect(await api.usage.prs()).toEqual([row]);
+    expect(fetch.mock.calls.map((c) => [c[0], c[1]?.method])).toEqual([["http://api/usage/prs", "GET"]]);
   });
 });
 

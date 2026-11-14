@@ -29,6 +29,7 @@ export const CHANGE_TOPICS = [
   "reviews",
   "run_documents",
   "run_stacks",
+  "run_usage",
   "runner_report",
   "runs",
   "searches",

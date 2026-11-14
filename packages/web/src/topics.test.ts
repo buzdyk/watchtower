@@ -30,6 +30,14 @@ describe("READS", () => {
     expect(READS.done).not.toContain("run_stacks");
   });
 
+  // Each read of a run gives Run.usage, the sums of the run_usage rows of the run. GET /watches/:id also gives the
+  // sums of all the runs of the watch. GET /done and GET /stacks give no usage.
+  it("gives run_usage for each read of a run, not for the stacks or the done list", () => {
+    for (const read of [READS.runs, READS.watch, READS.chat, READS.ops, READS.inProgress]) expect(read).toContain("run_usage");
+    expect(READS.stacks).not.toContain("run_usage");
+    expect(READS.done).not.toContain("run_usage");
+  });
+
   // GET /stacks reads the snapshot and joins each stack to its run and the watch of the run (ADR 0032).
   it("gives the snapshot, the runs and the watches for the stacks", () => {
     expect(READS.stacks).toEqual(expect.arrayContaining(["stacks_report", "runs", "watches"]));
