@@ -244,10 +244,11 @@ worktree:
 
 ## pnpm install --frozen-lockfile in this checkout, under the install lock of the pnpm store. Each
 ## filesystem has its own store and lock. See scripts/install-deps. Then pack the runner package of the contract of
-## this checkout (make runner-package): a pull or a release of WT, with its make install, publishes it.
+## this checkout (make runner-package): a pull or a release of WT, with its make install, publishes it. A failed pack
+## only warns, as in make up: install is the last step of a pull and a release.
 install:
 	scripts/install-deps
-	@$(RUNNER_PACKAGE)
+	@$(RUNNER_PACKAGE) || echo "runner-package: warning, the pack failed: a project devcontainer cannot install the package of this contract."
 
 ## Pack the runner package of the contract of this checkout into .data/runner-package/<contract>.tgz (ADR 0033,
 ## Runner package). GET /runner-package of the api serves it to watchtower install of a project devcontainer.

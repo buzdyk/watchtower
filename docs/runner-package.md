@@ -20,12 +20,12 @@ The docker prune of the disk hold is `packages/runner/bin/prune` of the package.
 
 ## The publish, and the map from a contract version to a package
 
-`make install` runs `scripts/install-deps`, then `scripts/runner-package`. `make up` of the primary checkout also
-runs the pack. A failed pack of `make up` only warns. So the `pull` and `release` ops actions of `WT`, with their
-`make install`, publish the package of the new contract. `make runner-package` runs only the pack.
+`make install` runs `scripts/install-deps`, then `scripts/runner-package`. `make up` of the primary checkout also runs
+the pack. A failed pack of `make install` or `make up` only warns. So the `pull` and `release` ops actions of `WT`,
+with their `make install`, publish the package of the new contract. `make runner-package` runs only the pack.
 
 The file name is the map: `<contract>.tgz` is the package of `<contract>`. The pack writes a temp file, then renames
-it, and removes the packages of the other contracts.
+it, and removes the packages of the other contracts. A failed pack removes its temp file.
 
 `GET /runner-package?contract=<contract>` of the api serves the file as `application/gzip`. The api serves only the
 package of its own contract:
