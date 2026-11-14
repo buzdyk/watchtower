@@ -297,10 +297,13 @@ const badKind = (error: string) => new HttpError(400, { error, issues: [{ path: 
 const aRun = (kind: StartKind) => `${/^[aeiou]/.test(kind) ? "an" : "a"} ${kind} run`;
 
 // Throws 400 on kind when the run does not fit the watch. An ops watch takes no other run (ADR 0017). A check watch
-// takes no other run (ADR 0024). StartKind has no chat: a chat run goes only in a chat (ADR 0038).
+// takes no other run (ADR 0024). Each other run needs a watch with an issue: only an ops or a check watch has no
+// issue, and a watch without an issue from before chats takes no new run. StartKind has no chat: a chat run goes
+// only in a chat (ADR 0038).
 export async function requireRunFits(store: Store, watch: Watch, kind: StartKind) {
   if (await isOps(store, watch.id)) throw badKind(`an ops watch takes no other run, not ${aRun(kind)}`);
   if (await isCheck(store, watch.id)) throw badKind(`a check watch takes no other run, not ${aRun(kind)}`);
+  if (watch.issue === null) throw badKind(`${aRun(kind)} needs a watch with an issue`);
 }
 
 // Queues a run in the watch. The run takes the issue of the watch. A done watch gets no run.

@@ -777,6 +777,25 @@ describe("link an issue to a watch", () => {
     expect(await client.runs.create({ watchId: watch.id, kind: "implementation" })).toMatchObject({ issue: "WT-7" });
   });
 
+  // Only an ops or a check watch has no issue now. A watch without an issue from before chats takes no new run: each
+  // kind gets 400 on kind, on both routes, not a 500 and not a run with no issue.
+  it("returns 400 for each kind of run in a watch without an issue, on POST /runs and on POST /watches/:id/runs", async () => {
+    const { client, db, call } = await setup();
+    const { watch, run } = await scopingWatchWithoutIssue(client, db);
+    await client.runs.update(run.id, { status: "done" });
+    for (const kind of ["scoping", "implementation", "handoff", "merge", "answer"] as const) {
+      const error = `${kind === "answer" || kind === "implementation" ? "an" : "a"} ${kind} run needs a watch with an issue`;
+      for (const res of [
+        await call("POST", "/runs", { watchId: watch.id, kind, prompt: "Go on" }),
+        await call("POST", `/watches/${watch.id}/runs`, { kind, prompt: "Go on" }),
+      ]) {
+        expect(res).toMatchObject({ status: 400, body: { error } });
+        expect(res.body.issues.map((i: { path: string }) => i.path)).toEqual(["kind"]);
+      }
+    }
+    expect((await client.watches.get(watch.id)).runs.map((r) => r.id)).toEqual([run.id]);
+  });
+
   // A link keeps updatedAt of a finished run: the run card and the inbox show it as the end of the run.
   it("keeps the end time of a stopped and of a done run of a watch without an issue when an issue is linked later", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -786,7 +805,7 @@ describe("link an issue to a watch", () => {
     const done = (await scopingWatchWithoutIssue(client, db)).run;
     vi.setSystemTime(new Date("2026-10-20T09:02:00.000Z"));
     const ended = await client.runs.update(done.id, { status: "done" });
-    // The api queues no other run in a watch without an issue (issueOf): the test writes it to the store.
+    // The api queues no other run in a watch without an issue (requireRunFits): the test writes it to the store.
     const at = new Date().toISOString();
     const runId = randomUUID();
     await db.insert(runs).values({ id: runId, watchId: done.watchId!, issue: null, kind: "scoping", prompt: "Go on", status: "queued", createdAt: at, updatedAt: at });

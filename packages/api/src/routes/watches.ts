@@ -85,8 +85,7 @@ export function requireNotDone(watch: Watch) {
   if (watch.doneAt) throw conflict("the watch is done");
 }
 
-// The issue of a watch that takes runs other than its ops or check run. Each such watch has an issue: a chat is no
-// watch (ADR 0038), and an ops or a check watch takes no other run (requireRunFits).
+// The issue of a watch that takes a run. Call it after requireRunFits, which gives 400 to a watch without an issue.
 export function issueOf(watch: Watch): string {
   if (watch.issue === null) throw new Error(`watch ${watch.id} has no issue`);
   return watch.issue;
