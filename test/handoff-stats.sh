@@ -494,6 +494,10 @@ git init -q -b main "$repo"
   pr 13 600
   # A squash: one commit on main whose subject ends with the PR number.
   seq 1 10 >f14 && git add f14 && git commit -q -m "a squash (#14)"
+  # A revert of the squash of #14, and then a newer squash "redo (#14)" of 10 lines: the band of #14 comes from the
+  # redo, and the revert of the first squash is still a revert of #14.
+  git revert --no-edit HEAD >/dev/null
+  seq 1 10 >f14 && git add f14 && git commit -q -m "redo (#14)"
   git commit -q --allow-empty -m 'Revert "change 11"' -m "Reverts O/WatchTower#11"
   pr 20 1 revert-12-b12
   git checkout -q -b b16 && git mv f11 g11 && git commit -q -m "change 16" && git checkout -q main
@@ -535,7 +539,7 @@ none* 3 1.00 0.00 0.00 - - 0 - 0 0 0
 output/full* 3 1.00 0.00 0.00 - - 0 - 0 0 1
 output/light 12 1.45 0.09 0.00 - 0.00 1 16.00 1 1 1
 output/skim* 5 1.20 0.20 0.20 - 1.00 1 3.00 0 0 0
-shots/full* 4 5.67 0.50 0.00 1.00 0.50 0 4.25 0 0 1" ]'
+shots/full* 4 5.67 0.50 0.00 1.00 0.50 0 4.25 0 0 2" ]'
 check "\$/blocker divides the cost by the blockers of the runs with usage only, not by the blocker of a run with no usage" \
   '[ "$(table "Shapes:" | grep "^shots/full" | cut -d" " -f4,9)" = "0.50 4.25" ]'
 check "the size bands table: ≤skim by the limit of the shape, a shape with no limit in ≤200, ≤500, >500, and unknown for an open PR and a merge not in the log" \
@@ -543,7 +547,7 @@ check "the size bands table: ≤skim by the limit of the shape, a shape with no 
 ≤skim/full* 1 2.00 0.00 0.00 - - 0 - 0 0 0
 ≤skim/light* 1 1.00 - - - - 0 - 0 0 0
 ≤skim/skim* 2 1.50 0.50 0.50 - 1.00 1 1.50 0 0 0
-≤200/full* 3 2.33 0.00 0.00 0.00 0.00 0 - 0 0 1
+≤200/full* 3 2.33 0.00 0.00 0.00 0.00 0 - 0 0 2
 ≤200/light* 1 4.00 1.00 0.00 - 0.00 1 4.00 0 1 1
 ≤200/skim* 1 1.00 0.00 0.00 - - 0 - 0 0 0
 ≤500/full* 2 5.50 0.50 0.00 2.00 1.00 0 2.75 0 0 1
@@ -572,10 +576,13 @@ check "an origin/main from before some merges gives a note with the count of the
   '[[ $(nomerge) == "12 handoff run(s) "*"run git fetch origin main to read newer merges. s10, s11, s12, s13, s14, s15, s17, s19, s4, s5, s6, s9" ]]'
 git -C "$repo" update-ref refs/remotes/origin/main "$(git -C "$repo" rev-parse main)"
 out=$(cd "$repo" && "$root/scripts/handoff-stats" --since 2026-11-03 --shapes 2>&1)
+# ≤200/full has two reverts: #18 by git revert -m 1, and #14 by a revert of its first squash.
 check "a git revert -m 1 of the merge of a PR, merged from a branch, is a revert of the PR; a revert of a commit that is no merge commit is not" \
-  '[ "$(table "Size bands:" | grep "^≤200/full" | cut -d" " -f12)" = 1 ] && [ "$(table "Size bands:" | grep "^≤skim/" | cut -d" " -f12 | tr "\n" " ")" = "0 0 0 " ] && [ "$(git -C "$repo" log --format=%s origin/main | grep -c "^Revert \"change 10\"")" = 1 ]'
+  '[ "$(table "Size bands:" | grep "^≤200/full" | cut -d" " -f12)" = 2 ] && [ "$(table "Size bands:" | grep "^≤skim/" | cut -d" " -f12 | tr "\n" " ")" = "0 0 0 " ] && [ "$(git -C "$repo" log --format=%s origin/main | grep -c "^Revert \"change 10\"")" = 1 ]'
 # bandrun BAND/REVIEW prints the runs of the row of the size bands table.
 bandrun() { table "Size bands:" | awk -v k="$1" '$1 == k || $1 == k "*" { print $2 }'; }
+check "a revert of a squash of a PR with no merge commit is a revert of the PR, when a newer squash of the PR comes after it" \
+  '[ "$(table "Size bands:" | grep "^≤200/full" | cut -d" " -f12)" = 2 ] && [ "$(git -C "$repo" log --format=%s origin/main | grep -E "^(redo \(#14\)|Revert \"a squash \(#14\)\")$" | tr "\n" "|")" = "redo (#14)|Revert \"a squash (#14)\"|" ]'
 check "a PR on the edge of a band is in the band: 50 lines on a limit of 50 in ≤skim, 200 lines in ≤200, 500 lines in ≤500" \
   '[ "$(bandrun ≤skim/skim) $(bandrun ≤200/full) $(bandrun ≤500/full) $(bandrun ">500/full")" = "2 3 2 1" ]'
 check "a PR that renames a file of 150 lines is ≤500, as the size rule counts a rename: a delete and an add" \
