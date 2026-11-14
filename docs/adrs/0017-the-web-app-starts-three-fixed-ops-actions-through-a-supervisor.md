@@ -89,7 +89,9 @@ then SIGKILL, and exits 124. The steps after it do not run. After a timeout of `
 fast-forward stays, and a new pull runs the install again. After a timeout of the merge, the
 facts of the pull come from HEAD: the merge can have moved HEAD before it stopped. The merge
 changes the work tree before it moves HEAD, so a stopped merge can leave changes to tracked files,
-also when HEAD did not move. Then the next pull refuses until a person cleans them. When git
+also when HEAD did not move. The supervisor then restores the files that the merge changed to HEAD
+([ADR 0035](0035-pull-and-release-merge-origin-main-into-local-commits-and-push-main.md)). A file
+that git cannot restore stays, and the next pull refuses until a person cleans it. When git
 cannot read HEAD or the diff after the merge, the files are not known, and the follow-up is `up`.
 This is also true after a merge that exited 0: the steps go on, and the exit code stays 0.
 `make up` and `make runner` have no timeout.

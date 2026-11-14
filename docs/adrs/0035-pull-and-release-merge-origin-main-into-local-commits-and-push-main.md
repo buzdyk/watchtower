@@ -49,8 +49,24 @@ A release then runs its follow-up, as in ADR 0023. No input of the agent goes in
   too. When git cannot read which paths are untracked, nothing is removed, and the summary and
   `keptFiles` name each new path that stays. A path that cannot be removed stays, the output has the
   error, and the summary and `keptFiles` name it: the next `pull` or `release` fails on it until a
-  person removes it. Tracked files that the merge changed stay: the next `pull` or `release` refuses
-  until a person cleans them. The merge does not run again.
+  person removes it. The merge does not run again.
+- Before the merge step, the supervisor also reads the paths that the merge changes
+  (`git diff --name-only -z --no-renames HEAD origin/main`) and the changed tracked files. When the
+  merge step fails, HEAD did not move, and no merge is in progress, the supervisor restores each of
+  these paths that is changed now and was not changed before the merge step:
+  `git restore --source=HEAD --staged --worktree -- <paths>`. A restore that leaves changes runs
+  again after 1 s, up to 3 times. The summary and `restoredFiles` name the restored files. Files
+  that keep changes go in `changesLeft`, and the summary gives the command for a person: the next
+  `pull` or `release` refuses until a person restores them. This restore puts back only what the
+  failed merge of the run changed. It is not a reset: HEAD does not move, and no change from before
+  the merge step goes.
+- The supervisor pauses `watchtower-api` and `watchtower-web` (`docker compose pause`) for the merge
+  step and the cleanup after it, then unpauses them. These services watch the files of the
+  checkout. On the virtiofs mount of a Mac host, git cannot unlink a file while a process has it
+  open, and the merge fails with "unable to unlink ...: Permission denied". A service that does
+  not run gets no pause. A failed pause goes in the output, and the merge runs all the same. An
+  unpause that fails runs again after 1 s, up to 3 times. `stillPaused` and the summary name a
+  service that stays paused.
 - The ops agent resolves no conflict. A person merges, resolves the conflict and pushes `main`.
 - When the push is rejected, the run fails at the push step. The merge commit stays, and nothing
   resets it. The next `pull` or `release` merges `origin/main` again, and pushes again.
