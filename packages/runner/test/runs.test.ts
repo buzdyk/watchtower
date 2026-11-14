@@ -7675,7 +7675,7 @@ describe("chats", () => {
     yield init("sdk-1", connected);
     yield result();
   };
-  const linkNotes = (fake: ReturnType<typeof setup>["fake"]) =>
+  const issueNotes = (fake: ReturnType<typeof setup>["fake"]) =>
     fake.runs.addMessage.mock.calls.filter(([, m]) => m.text.startsWith("This watch is"));
   const notes = (fake: ReturnType<typeof setup>["fake"]) =>
     fake.runs.addMessage.mock.calls
@@ -7821,16 +7821,22 @@ describe("chats", () => {
     }
   });
 
-  // A chat has no issue (ADR 0011): no turn gives it an issue line or an issue note.
+  // A chat has no issue (ADR 0037): no turn gives it an issue line, an issue note or an issue tool. A row from before
+  // the migration, or from an older api, can still have an issue.
   const issueLine = /This watch is (now )?on/;
+  const issueTools = ["save_draft", "drop_draft", "get_draft", "open_pr", "hand_back", "push_branch", "upload_proof", "save_issue_document"];
+  const noIssueTools = (options: Options) => {
+    for (const name of issueTools) expect(options.allowedTools).not.toContain(`mcp__watchtower__${name}`);
+  };
 
-  it("gives a claimed chat run no issue line in the system prompt or the prompt, and no issue note", async () => {
-    const s = setup({ queue: [chat()], env, script: chatDone });
+  it("gives a claimed chat run no issue line in the system prompt or the prompt, no issue note and no issue tool", async () => {
+    const s = setup({ queue: [chat({ issue: "WT-7" })], env, script: chatDone });
     await s.runner.claim();
     await s.runner.idle();
     expect(append(s.calls[0]!.options)).not.toMatch(issueLine);
     expect(s.calls[0]!.prompt).toBe("/adr Chats in the checkout");
-    expect(linkNotes(s.fake)).toEqual([]);
+    expect(issueNotes(s.fake)).toEqual([]);
+    noIssueTools(s.calls[0]!.options);
   });
 
   it.each([
@@ -7838,11 +7844,11 @@ describe("chats", () => {
     ["question-answered", "done", "ref1"],
     ["review-answered", "done", "ref1"],
     ["runner-restarted", "interrupted", "ref1"],
-  ] as const)("gives a chat run no issue line and no issue note on a %s resume", async (reason, status, refId) => {
-    const s = setup({ queue: [chat()], env, script: chatDone });
+  ] as const)("gives a chat run no issue line, no issue note and no issue tool on a %s resume", async (reason, status, refId) => {
+    const s = setup({ queue: [chat({ issue: "WT-7" })], env, script: chatDone });
     await s.runner.claim();
     await s.runner.idle();
-    s.fake.runs.get.mockResolvedValueOnce(s.stored({ kind: "chat", status, worktree: null }));
+    s.fake.runs.get.mockResolvedValueOnce(s.stored({ issue: "WT-7", kind: "chat", status, worktree: null }));
     s.fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Go on." })]);
     s.fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason, refId })]);
     await s.runner.poll();
@@ -7850,7 +7856,8 @@ describe("chats", () => {
     expect(s.calls).toHaveLength(2);
     expect(append(s.calls[1]!.options)).not.toMatch(issueLine);
     expect(s.calls[1]!.prompt).not.toMatch(issueLine);
-    expect(linkNotes(s.fake)).toEqual([]);
+    expect(issueNotes(s.fake)).toEqual([]);
+    noIssueTools(s.calls[1]!.options);
   });
 
   it("posts no note when the runner env has no GH_TOKEN and the linear server is connected", async () => {
