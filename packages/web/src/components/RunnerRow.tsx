@@ -22,8 +22,8 @@ export function RepoOf({ team }: { team: string }) {
 }
 
 // One row for each team (ADR 0033), in the order of GET /runners. WT is always one of them. After a failed first
-// load of the teams, only WT shows, and a line after the list says why. The claim line of the WT row alerts the
-// failed load, so this line is a status and the page alerts once.
+// load of the teams, only WT shows, and a line after the list says why. The claim line of the WT row already alerts
+// the failed load, so this line is a status.
 export function RunnerRows() {
   const teams = useTeams();
   const failed = useTeamsFailed();

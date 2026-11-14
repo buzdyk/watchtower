@@ -594,6 +594,11 @@ a {
   margin: 0 0 var(--space-4);
 }
 
+/* The line after the list when the teams did not load. It has the space of the gap between two rows. */
+.runner-rows + .card-meta {
+  margin-top: var(--space-4);
+}
+
 .runner-rows > li > .checkout-state,
 .runner-row > .checkout-state {
   margin-top: var(--space-2);
