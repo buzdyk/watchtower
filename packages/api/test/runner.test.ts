@@ -275,13 +275,14 @@ describe("the runner of each team", () => {
     expect((await client.runner.get()).lease).toEqual(wt.lease);
   });
 
-  it("lists each team with a runner report in GET /runners, in the order of team, and not a team with only a lease", async () => {
+  it("lists each team with a runner report in GET /runners, in the order of team, and not a team with only a lease or a drain record", async () => {
     const { client } = await setup();
     expect(await client.runner.list()).toEqual([]);
     const wt = await client.runner.report(stopped);
     const ns = await client.runner.report({ ...paused, repo, contract }, { team: "NS" });
     const { lease } = await client.runner.lease(A, { team: "NS" });
     await client.runner.lease(B, { team: "OPS" });
+    await client.runner.drain({ opsRunId: null, runner: B.runner }, { team: "AB" });
     expect(await client.runner.list()).toEqual([{ ...ns, lease }, wt]);
   });
 
@@ -341,10 +342,15 @@ describe("the drain record of the runner", () => {
   it("replaces an older record", async () => {
     const { client } = await setup();
     const run = await runningOps(client);
+    const at = Date.now();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(at);
     const first = await client.runner.drain({ opsRunId: null, runner: A.runner });
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(first.since).toBe(new Date(at).toISOString());
+    vi.setSystemTime(at + 1_000);
     const second = await client.runner.drain({ opsRunId: run.id, runner: B.runner });
-    expect(second.since > first.since).toBe(true);
+    vi.useRealTimers();
+    expect(second.since).toBe(new Date(at + 1_000).toISOString());
     expect((await client.runner.get()).drain).toEqual(second);
   });
 
@@ -367,6 +373,8 @@ describe("the drain record of the runner", () => {
     await client.runs.update(ended.id, { status: "done" });
     const ns = await runningOps(client, "NS");
     const { run: agent } = await client.watches.create({ issue: "WT-1" });
+    // WT has an active ops run, so a check that takes any id while an ops run is active fails here.
+    await runningOps(client);
     for (const opsRunId of ["4c1f6a2e-8b3d-4e5f-9a7b-0c1d2e3f4a5b", ended.id, ns.id, agent.id]) {
       const res = await call("PUT", "/runner/drain", { opsRunId, runner: B.runner });
       expect(res.status, opsRunId).toBe(400);
@@ -392,6 +400,31 @@ describe("the drain record of the runner", () => {
     expect((await client.runner.get({ team: "NS" })).drain).toEqual(ns);
     await client.runner.endDrain({ team: "NS" });
     expect((await client.runner.get({ team: "NS" })).drain).toBeNull();
+  });
+
+  it("removes only the record with the since of the DELETE, and any record with no since", async () => {
+    const { call, client } = await setup();
+    const run = await runningOps(client);
+    const at = Date.now();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(at);
+    // A drain from a console, then the drain of the ops run, which replaces it.
+    const older = await client.runner.drain({ opsRunId: null, runner: A.runner });
+    vi.setSystemTime(at + 1_000);
+    const newer = await client.runner.drain({ opsRunId: run.id, runner: A.runner });
+    vi.useRealTimers();
+    // The late end of the console drain keeps the record of the ops run.
+    await client.runner.endDrain({ since: older.since });
+    expect((await client.runner.get()).drain).toEqual(newer);
+    await client.runner.endDrain({ since: newer.since });
+    expect((await client.runner.get()).drain).toBeNull();
+    // With no since, the DELETE removes any record, for a caller that ends each drain, as "Go on now" of the web app.
+    await client.runner.drain({ opsRunId: null, runner: A.runner });
+    await client.runner.endDrain();
+    expect((await client.runner.get()).drain).toBeNull();
+    for (const since of ["a", "2026-10-26", "0000-01-01T00:00:00.000Z"]) {
+      expect((await call("DELETE", `/runner/drain?since=${since}`)).status, since).toBe(400);
+    }
   });
 
   it("gives drain null in GET /runner after until", async () => {

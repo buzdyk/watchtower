@@ -587,9 +587,10 @@ export function createClient(options: ClientOptions) {
       // and not the active ops run of the team.
       drain: (input: s.StartDrain, { team }: TeamOption = {}) =>
         call("PUT", `/runner/drain${query({ team })}`, s.RunnerDrain, input),
-      // Removes the drain record of the team, also when it has none.
-      endDrain: async ({ team }: TeamOption = {}): Promise<void> => {
-        await request("DELETE", `/runner/drain${query({ team })}`);
+      // Removes the drain record of the team. With since, only the record with that since goes: the caller gives the
+      // since of the record that it wrote. 204 also when no record goes.
+      endDrain: async ({ team, since }: s.EndDrainQuery = {}): Promise<void> => {
+        await request("DELETE", `/runner/drain${query({ team, since })}`);
       },
     },
     ops: {

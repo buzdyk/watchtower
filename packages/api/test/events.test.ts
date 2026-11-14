@@ -500,6 +500,15 @@ describe("the drain record of the runner on GET /events", () => {
     expect(await topicsOf(app, db, () => client.runner.endDrain())).toEqual(["issue_sync"]);
   });
 
+  it("sends no change for a DELETE with a since that is not the since of the record", async () => {
+    const { app, db, client } = await setup();
+    const drain = await client.runner.drain({ opsRunId: null, runner });
+    const since = new Date(Date.parse(drain.since) - 1_000).toISOString();
+    expect(await topicsOf(app, db, () => client.runner.endDrain({ since }))).toEqual(["issue_sync"]);
+    expect((await client.runner.get()).drain).toEqual(drain);
+    expect(await topicsOf(app, db, () => client.runner.endDrain({ since: drain.since }))).toContain("runner_report");
+  });
+
   it("sends a runner_report change when the end of its ops run clears the record", async () => {
     const { app, db, client } = await setup();
     const { run } = await client.ops.start({ action: "runner" });
