@@ -28,11 +28,11 @@ function ChatList({ closed, onClosed }: { closed: boolean; onClosed: (closed: bo
       intro={
         <>
           {!closed && <TeamCheckouts />}
-          <div className="tabs" role="group" aria-label="Chats">
-            <button type="button" className="tab" aria-pressed={!closed} onClick={() => onClosed(false)}>
+          <div className="filters" role="group" aria-label="Chats">
+            <button type="button" className="filter" aria-pressed={!closed} onClick={() => onClosed(false)}>
               Open
             </button>
-            <button type="button" className="tab" aria-pressed={closed} onClick={() => onClosed(true)}>
+            <button type="button" className="filter" aria-pressed={closed} onClick={() => onClosed(true)}>
               Closed
             </button>
           </div>
