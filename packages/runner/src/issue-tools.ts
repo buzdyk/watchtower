@@ -46,6 +46,10 @@ export const NO_OPEN_FINDINGS = "No open findings.";
 // The text of the comment when the run opened no review round of the PR.
 export const NO_ROUND_OF_RUN = "This run opened no review round.";
 
+// The lines after the first line of a scenario go under its list item, so that a multi-line scenario does not end the
+// Markdown list.
+const indent = (text: string) => text.split(/\r?\n/).join("\n  ");
+
 // The comment of the hand back of a handoff run: the reason, the gap, and each finding of the newest round of the run
 // that is not accepted, with its status. An answered finding is not done: its verdict is still to come. Null findings:
 // the run opened no round.
@@ -57,7 +61,7 @@ export function handoffHandBackComment(reason: z.infer<typeof HandBackReason>, g
       : open.length
         ? [
             "Findings of the newest review round of this run that are not accepted:",
-            ...open.map((f) => `- ${f.label} (${f.severity}, ${f.status}): ${f.scenario}`),
+            ...open.map((f) => `- ${f.label} (${f.severity}, ${f.status}): ${indent(f.scenario)}`),
           ].join("\n")
         : NO_OPEN_FINDINGS;
   return `Handed back by Watch Tower (${reason}): ${gap}\n\n${list}`;

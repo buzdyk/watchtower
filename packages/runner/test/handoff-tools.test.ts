@@ -419,6 +419,34 @@ describe("hand_back of a handoff run (WT-193)", () => {
     );
   });
 
+  it("indents the lines after the first line of a scenario under its list item, and adds no second comment on a second call", async () => {
+    const { client, linear, call } = setup();
+    const stored: ReturnType<typeof linearComment>[] = [];
+    linear.comment.mockImplementation(async (_key: string, body: string) => {
+      stored.push(linearComment(body));
+    });
+    linear.comments.mockImplementation(async () => stored);
+    const r = round();
+    const findings = [{ ...r.findings[0]!, scenario: "The PR has no store:\r\n* the runs stay in memory.\nA restart loses them." }, r.findings[2]!];
+    client.reviews.list.mockResolvedValue([{ ...r, findings }]);
+    linear.setStatus.mockRejectedValueOnce(new Error("Linear timed out."));
+    expect((await call("hand_back", { reason: "underscoped", gap })).isError).toBe(true);
+    expect(linear.comment).toHaveBeenCalledWith(
+      "WT-12",
+      [
+        `Handed back by Watch Tower (underscoped): ${gap}`,
+        "",
+        "Findings of the newest review round of this run that are not accepted:",
+        "- B1 (blocking, open): The PR has no store:",
+        "  * the runs stay in memory.",
+        "  A restart loses them.",
+        "- N1 (non-blocking, open): A name is long.",
+      ].join("\n"),
+    );
+    expect((await call("hand_back", { reason: "underscoped", gap })).isError).toBeUndefined();
+    expect(linear.comment).toHaveBeenCalledTimes(1);
+  });
+
   it("says No open findings when each finding of the newest round of the run is accepted", async () => {
     const closed = setup();
     const accepted = { ...review(), reviewerRunId: "run1" };
