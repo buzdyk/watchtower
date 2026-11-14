@@ -2532,22 +2532,26 @@ button.link-button.mono {
     border-bottom: 1px solid var(--gray-6);
   }
 
+  /* The name of the column goes in the left margin of the cell, so the text and the icons of the cell keep their
+     normal spaces. A flex cell puts a gap between each part. */
   .live-table td {
-    display: flex;
-    gap: var(--space-2);
-    padding: 0;
+    position: relative;
+    padding: 0 0 0 calc(6rem + var(--space-2));
     border-bottom: 0;
   }
 
   .live-table td::before {
     content: attr(data-label);
-    flex: 0 0 6rem;
+    position: absolute;
+    left: 0;
+    width: 6rem;
     color: var(--gray-11);
   }
 
   .live-table td.live-watch {
     display: block;
     width: auto;
+    padding-left: 0;
     max-width: none;
     font-weight: 600;
   }

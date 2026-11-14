@@ -384,12 +384,15 @@ describe("process page", () => {
       const v = view(fakeClient({ inProgress }), "/process");
       const table = await within(page(v)).findByRole("table");
       expect(within(table).queryByText("Stale heartbeat")).toBeNull();
+      expect(within(table).getByRole("img", { name: /^Healthy, last heartbeat/ })).toBeInTheDocument();
       fail = true;
       // Past the heartbeat limit and a fallback load: the load fails, and the page keeps the last data.
       await act(() => vi.advanceTimersByTimeAsync(HEARTBEAT_LIMIT_MS + FALLBACK_LOAD_MS));
       expect(inProgress.mock.calls.length).toBeGreaterThan(1);
       expect(within(page(v)).getByRole("alert")).toHaveTextContent("Could not refresh. Showing the last data.");
       expect(within(liveTable(v)).queryByText("Stale heartbeat")).toBeNull();
+      // The heartbeat icon reads the clock too, so the table does not show it.
+      expect(within(liveTable(v)).queryByRole("img", { name: /last heartbeat/ })).toBeNull();
     });
 
     it("shows the time since the merge for a merged PR, not the time since it opened", async () => {

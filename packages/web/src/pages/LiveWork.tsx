@@ -27,7 +27,7 @@ const plural = (count: number, one: string, more: string) => `${count} ${count =
 // reads the data of the page and the clock of the page, so a mark and a time in a status change also when no load
 // ends. The rows have no actions: the Watches pages have them. stale: the last load failed, so the data is old. Then
 // the rows get no marks of time: the sort, the Only stuck filter, the count of the rows and the Marks cells all read the
-// marks of liveRows.
+// marks of liveRows, and the Newest run cells show no heartbeat icon.
 export function LiveWork({ watches, sightings, stale }: { watches: InProgressWatch[]; sightings: Sighting[]; stale: boolean }) {
   const now = useNow();
   const id = useId();
@@ -91,7 +91,7 @@ export function LiveWork({ watches, sightings, stale }: { watches: InProgressWat
           </thead>
           <tbody>
             {rows.map((row) => (
-              <LiveRowView key={row.watch.id} row={row} now={now} />
+              <LiveRowView key={row.watch.id} row={row} now={now} stale={stale} />
             ))}
           </tbody>
         </table>
@@ -100,8 +100,9 @@ export function LiveWork({ watches, sightings, stale }: { watches: InProgressWat
   );
 }
 
-// A row of the table. A narrow screen shows it as a card: each cell names its column.
-function LiveRowView({ row, now }: { row: LiveRow; now: number }) {
+// A row of the table. A narrow screen shows it as a card: each cell names its column. stale: the data is old, so the
+// row shows no heartbeat icon: the icon reads the clock of the page.
+function LiveRowView({ row, now, stale }: { row: LiveRow; now: number; stale: boolean }) {
   const { watch, marks } = row;
   const run = watch.latestRun;
   const pr = prState(watch);
@@ -121,7 +122,13 @@ function LiveRowView({ row, now }: { row: LiveRow; now: number }) {
       <td data-label="Newest run" className="live-run">
         {run ? (
           <>
-            {kindName(run)} · {run.status} · <Since at={run.statusAt} now={now} /> <RunHeartbeat run={run} />
+            {kindName(run)} · {run.status} · <Since at={run.statusAt} now={now} />
+            {!stale && (
+              <>
+                {" "}
+                <RunHeartbeat run={run} />
+              </>
+            )}
           </>
         ) : (
           "No run"
