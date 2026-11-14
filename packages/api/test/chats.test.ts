@@ -183,6 +183,46 @@ describe("POST /chats/:id/messages", () => {
   });
 });
 
+describe("POST /chats/:id/runs", () => {
+  it("starts a new run in a chat whose run failed before a session, and the waiting message reaches the new run", async () => {
+    const { call, client } = await setup();
+    const { chat, run } = await client.chats.start({ prompt: "Look into the logs" });
+    await client.runs.update(run.id, { status: "running" });
+    await client.runs.update(run.id, { status: "failed", error: "The checkout failed." });
+    const message = await client.chats.send(chat.id, { text: "Go on" });
+    // No agent has a session, so no wakeup goes to the failed run.
+    expect(await client.wakeups.pending()).toEqual([]);
+    expect(await client.chats.get(chat.id)).toMatchObject({ messageWaits: true, latestRunUnstarted: true });
+    const started = await call("POST", `/chats/${chat.id}/runs`, { prompt: "Look into the logs" });
+    expect(started.status).toBe(201);
+    expect(started.body).toMatchObject({ chatId: chat.id, watchId: null, issue: null, kind: "chat", prompt: "Look into the logs", status: "queued" });
+    expect((await client.chats.get(chat.id)).latestRunUnstarted).toBe(false);
+    await client.runs.update(started.body.id, { status: "running", sdkSessionId: "s-2" });
+    expect(await client.wakeups.pending()).toEqual([expect.objectContaining({ runId: started.body.id, reason: "chat-reply", refId: message.id })]);
+  });
+
+  it("gives 409 when the chat has an active run or is closed, 400 for an empty prompt and 404 for a watch", async () => {
+    const { call, client } = await setup();
+    const { chat, run } = await client.chats.start({ prompt: "Look" });
+    for (const status of ["queued", "running", "waiting", "interrupted"] as const) {
+      if (status === "running") await client.runs.update(run.id, { status, sdkSessionId: "s-1" });
+      if (status === "waiting") await client.runs.update(run.id, { status });
+      if (status === "interrupted") {
+        await client.runs.update(run.id, { status: "running" });
+        await client.runs.interrupt(run.id, "The runner stopped.");
+      }
+      expect(await call("POST", `/chats/${chat.id}/runs`, { prompt: "Look" }), status).toEqual({ status: 409, body: { error: "the chat has an active run" } });
+    }
+    await client.runs.update(run.id, { status: "done" });
+    expect((await call("POST", `/chats/${chat.id}/runs`, { prompt: " " })).status).toBe(400);
+    await client.chats.close(chat.id);
+    expect(await call("POST", `/chats/${chat.id}/runs`, { prompt: "Look" })).toEqual({ status: 409, body: { error: "the chat is closed" } });
+    const { watch } = await client.watches.create({ issue: "WT-1" });
+    expect((await call("POST", `/chats/${watch.id}/runs`, { prompt: "Look" })).status).toBe(404);
+    expect((await client.chats.get(chat.id)).runs).toHaveLength(1);
+  });
+});
+
 describe("Close and Open", () => {
   it("Close gives 409 while the chat run is queued, running or interrupted", async () => {
     const { call, client } = await setup();

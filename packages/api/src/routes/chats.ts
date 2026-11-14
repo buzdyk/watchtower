@@ -15,6 +15,7 @@ import {
   type Extraction,
   type Message,
   type Run,
+  StartChatRun,
   type StartedChat,
   type Suggestion,
   type Team,
@@ -173,6 +174,17 @@ export function chatRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION
         messageWaits: await messageWaits(db, owner),
         latestRunUnstarted: await latestRunUnstarted(db, owner),
       } satisfies ChatWithRuns);
+    })
+    // A new run for a message that no agent reads: the run gets the message when its agent gets a session. A
+    // closed chat gets no run.
+    .post("/:id/runs", async (c) => {
+      const input = await readBody(c, StartChatRun);
+      const run = await db.write(async (tx) => {
+        const chat = await requireChat(tx, c.req.param("id"));
+        requireChatOpen(chat);
+        return insertChatRun(tx, chat, input.prompt);
+      });
+      return c.json(run satisfies Run, 201);
     })
     .get("/:id/messages", async (c) => {
       const chat = await requireChat(db, c.req.param("id"));
