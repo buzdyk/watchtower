@@ -30,6 +30,8 @@ export function teamClient(client: Client, team: Team): Client {
       get: (options = {}) => client.runner.get({ ...options, team }),
       lease: (input, options = {}) => client.runner.lease(input, { ...options, team }),
       release: (input, options = {}) => client.runner.release(input, { ...options, team }),
+      drain: (input, options = {}) => client.runner.drain(input, { ...options, team }),
+      endDrain: (options = {}) => client.runner.endDrain({ ...options, team }),
     }),
     supervisor: withCalls(supervisor, {
       report: (input, options = {}) => client.supervisor.report(input, { ...options, team }),
