@@ -7,7 +7,8 @@
 #   watchtower runner              Stop the runner of the devcontainer, then start it on the current package.
 #   watchtower supervisor          Start the loop of the supervisor, when it does not run.
 #   watchtower start               The postStartCommand of the feature: install the package of the api when the
-#                                  current package has another contract, then start the runner and the supervisor.
+#                                  current package has another contract or digest, then start the runner and the
+#                                  supervisor.
 #   watchtower supervise           The supervisor itself, in the foreground. scripts/supervisor-loop runs it.
 #   watchtower prune               The docker prune of the package (bin/prune).
 #
@@ -19,6 +20,11 @@
 #                         the supervisor get it, and use it as their checkout (cliCheckout).
 #   WATCHTOWER_STOP_WAIT  Seconds that the stop of the runner waits after SIGTERM, then SIGKILL. Default 30.
 #   WATCHTOWER_API_WAIT   Seconds that start waits for GET /health of the api. Default 60.
+#
+# The digest: the file DIGEST of a package is the sha256 of its files (scripts/runner-package), and the api gives it as
+# the ETag of the package. A release of WT that changes the runner and not the contract gives a package with the same
+# contract and another digest. start installs it. A current package with no DIGEST counts as another digest. When the
+# api gives no ETag, start compares only the contract.
 #
 # Install: the package goes to a new directory of $WATCHTOWER_HOME/packages, and pnpm installs its dependencies
 # there. Only after each step exits 0 does a rename put the new current link in place. A rename is atomic, so a failed,
@@ -58,9 +64,24 @@ fi
 # hand off again, because its own path is the path of the current bin.
 unset WATCHTOWER_BIN_PACKAGE
 
-# The api answers with the body of the path on stdout.
+# api_get <path> [<seconds>] [<curl arguments>...]: the api answers with the body of the path on stdout.
 api_get() {
-  curl -fsS --max-time "${2:-30}" ${WATCHTOWER_TOKEN:+-H "Authorization: Bearer $WATCHTOWER_TOKEN"} "$api$1"
+  path=$1
+  time=${2:-30}
+  shift
+  [ $# -eq 0 ] || shift
+  curl -fsS --max-time "$time" ${WATCHTOWER_TOKEN:+-H "Authorization: Bearer $WATCHTOWER_TOKEN"} "$@" "$api$path"
+}
+
+# The digest of the ETag header in the headers on stdin, or nothing.
+etag_digest() {
+  tr -d '\r' | sed -n 's/^[Ee][Tt][Aa][Gg]: *"\{0,1\}\([0-9a-f]\{64\}\)"\{0,1\} *$/\1/p' | head -1
+}
+
+# The digest of the package of the contract of the api: the ETag of HEAD /runner-package. Nothing when the api does
+# not answer, has no package or gives no ETag.
+api_digest() {
+  api_get "/runner-package?contract=$1" 10 -I 2>/dev/null | etag_digest
 }
 
 valid_contract() {
@@ -74,6 +95,10 @@ api_contract() {
 
 current_contract() {
   cat "$current/CONTRACT" 2>/dev/null
+}
+
+current_digest() {
+  cat "$current/DIGEST" 2>/dev/null
 }
 
 # True when the pid of the file is alive and its command line has each of the words.
@@ -95,14 +120,18 @@ install_package() {
   dir=$(mktemp -d "$home/packages/$contract.XXXXXX") || fail "install: cannot make a directory in $home/packages."
   # A failed step removes the new directory. The current link does not change. A signal after the rename of the link
   # must not remove the directory that is current now.
-  trap 'rm -f "$current.new.$$"; [ "$(readlink "$current" 2>/dev/null)" = "$dir" ] || rm -rf "$dir"' EXIT
+  trap 'rm -f "$current.new.$$" "$dir.tgz" "$dir.headers"; [ "$(readlink "$current" 2>/dev/null)" = "$dir" ] || rm -rf "$dir"' EXIT
   trap 'exit 143' TERM INT
   echo "watchtower: install: the package of contract $contract from $api"
-  api_get "/runner-package?contract=$contract" 300 >"$dir.tgz" ||
-    { rm -f "$dir.tgz"; fail "install: the api did not give the package of contract $contract."; }
-  tar -xzf "$dir.tgz" -C "$dir" || { rm -f "$dir.tgz"; fail "install: the package does not extract."; }
-  rm -f "$dir.tgz"
+  api_get "/runner-package?contract=$contract" 300 -D "$dir.headers" >"$dir.tgz" ||
+    fail "install: the api did not give the package of contract $contract."
+  digest=$(etag_digest <"$dir.headers")
+  tar -xzf "$dir.tgz" -C "$dir" || fail "install: the package does not extract."
+  rm -f "$dir.tgz" "$dir.headers"
   [ "$(cat "$dir/CONTRACT" 2>/dev/null)" = "$contract" ] || fail "install: the package is not of contract $contract."
+  # The ETag of the download is the digest that the package must have. An api with no ETag gives no check.
+  [ -z "$digest" ] || [ "$(cat "$dir/DIGEST" 2>/dev/null)" = "$digest" ] ||
+    fail "install: the package does not have the digest $digest of the api."
   (cd "$dir" && CI=1 pnpm install --frozen-lockfile --prod --filter "@watchtower/runner...") ||
     fail "install: pnpm install of the package failed."
   [ -x "$dir/packages/runner/node_modules/.bin/tsx" ] || fail "install: the package has no tsx after pnpm install."
@@ -207,7 +236,8 @@ start() {
   done
   if [ -z "$contract" ]; then
     echo "watchtower: start: the api at $api does not answer, so the package stays as it is." >&2
-  elif [ "$(current_contract)" != "$contract" ]; then
+  elif [ "$(current_contract)" != "$contract" ] ||
+    { digest=$(api_digest "$contract") && [ -n "$digest" ] && [ "$(current_digest)" != "$digest" ]; }; then
     # A subshell: a failed install ends only the subshell, and the old package stays current.
     (install_package "$contract") || echo "watchtower: start: the install failed, so the package stays as it is." >&2
   fi
@@ -236,7 +266,7 @@ case "$cmd" in
     ;;
   prune) exec "$current/packages/runner/bin/prune" "$@" ;;
   *)
-    sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' >&2
+    sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//' >&2
     exit 2
     ;;
 esac

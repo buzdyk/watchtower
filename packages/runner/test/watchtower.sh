@@ -29,17 +29,29 @@ mkdir -p "$tmp/bin" "$tmp/api" "$tmp/ws" "$tmp/fixture"
 : >"$tmp/calls"
 : >"$tmp/pids"
 
-# The stub curl: the last argument is the URL. It writes the Authorization header to $tmp/auth.
+# The stub curl: the last argument is the URL. It writes the Authorization header to $tmp/auth. The package of a
+# contract has the ETag of $tmp/api/<contract>.digest, when that file exists. -I gives only the headers, and -D <file>
+# writes them to the file.
 cat >"$tmp/bin/curl" <<'EOF'
 #!/bin/sh
-for arg; do url=$arg; done
+head= dump= prev=
+for arg; do
+  url=$arg
+  [ "$arg" = -I ] && head=1
+  [ "$prev" = -D ] && dump=$arg
+  prev=$arg
+done
 case "$*" in *"Authorization: Bearer "*) echo "$*" | sed 's/.*Authorization: Bearer \([^ ]*\).*/\1/' >"$STUB/auth" ;; esac
 case "$url" in
   */health) [ -f "$STUB/api/contract" ] || exit 7; printf '{"ok":true,"contract":"%s"}' "$(cat "$STUB/api/contract")" ;;
   */runner-package\?contract=*)
-    echo "$url" >>"$STUB/downloads"
     c=${url##*contract=}
     [ -f "$STUB/api/$c.tgz" ] || exit 22
+    headers=$(printf 'HTTP/1.1 200 OK\r\ncontent-type: application/gzip\r\n'
+      [ -f "$STUB/api/$c.digest" ] && printf 'ETag: "%s"\r\n' "$(cat "$STUB/api/$c.digest")")
+    if [ -n "$head" ]; then echo "$url" >>"$STUB/heads"; printf '%s\r\n\r\n' "$headers"; exit 0; fi
+    echo "$url" >>"$STUB/downloads"
+    [ -z "$dump" ] || printf '%s\r\n\r\n' "$headers" >"$dump"
     cat "$STUB/api/$c.tgz"
     ;;
   *) exit 22 ;;
@@ -69,13 +81,17 @@ while :; do sleep 0.1; done
 EOF
 chmod +x "$tmp/bin/curl" "$tmp/bin/pnpm"
 
-# pack <contract> [<bin>]: a package of the contract in the stub api, with the bin of the repo or <bin>.
+# pack <contract> [<bin>] [<digest>]: a package of the contract in the stub api, with the bin of the repo or <bin>. Its
+# file DIGEST and the ETag of the api are <digest>, default the sha256 of the contract and the bin.
 pack() {
   d="$tmp/fixture/$1"
   rm -rf "$d"
   mkdir -p "$d/bin" "$d/scripts" "$d/packages/runner/bin"
   echo "$1" >"$d/CONTRACT"
   if [ -n "${2:-}" ]; then printf '%s\n' "$2" >"$d/bin/watchtower"; else cp packages/runner/bin/watchtower "$d/bin/"; fi
+  digest=${3:-$(cat "$d/CONTRACT" "$d/bin/watchtower" | sha256sum | cut -c1-64)}
+  echo "$digest" >"$d/DIGEST"
+  echo "$digest" >"$tmp/api/$1.digest"
   chmod 755 "$d/bin/watchtower"
   cp scripts/supervisor-loop "$d/scripts/"
   cp packages/runner/bin/prune "$d/packages/runner/bin/"
@@ -140,6 +156,13 @@ cp "$tmp/api/$B.tgz" "$tmp/api/$A.tgz.real" && mv "$tmp/api/$A.tgz" "$tmp/api/$A
 out=$(w install "$A" 2>&1); rc=$?
 mv -f "$tmp/api/$A.tgz.keep" "$tmp/api/$A.tgz"; rm -f "$tmp/api/$A.tgz.real"
 check "install refuses a package of another contract" '[ $rc -ne 0 ] && [[ $out == *"is not of contract $A"* ]] && [ "$(current)" = "$a2" ]'
+
+F=$(printf 'f%.0s' $(seq 64))
+echo "$F" >"$tmp/api/$A.digest"
+out=$(w install "$A" 2>&1); rc=$?
+cp "$tmp/fixture/$A/DIGEST" "$tmp/api/$A.digest"
+check "install refuses a package whose DIGEST is not the ETag of the api" \
+  '[ $rc -ne 0 ] && [[ $out == *"does not have the digest $F of the api"* ]] && [ "$(current)" = "$a2" ]'
 
 out=$(w install "$(printf 'c%.0s' $(seq 64))" 2>&1); rc=$?
 check "install fails when the api has no package of the contract" '[ $rc -ne 0 ] && [ "$(current)" = "$a2" ]'
@@ -260,7 +283,7 @@ out=$(tw start); rc=$?
 check "start run two times stops the first runner, and leaves one runner and one loop of the supervisor" \
   '[ $rc -eq 0 ] && until_ "! alive $runner1" && alive "$(pid_of runner)" && [ "$(pid_of runner)" != "$runner1" ] &&
    [ "$(pid_of supervisor)" = "$loop1" ] && alive "$loop1" && until_ "[ \$(serves) -eq 1 ] && [ \$(loops) -eq 1 ]"'
-check "start installs nothing when the current package has the contract of the api" '[ $rc -eq 0 ] && [ "$(current)" = "$a3" ] && [ "$(wc -l <"$tmp/downloads")" -eq "$dl" ]'
+check "start installs nothing when the current package has the contract and the digest of the api" '[ $rc -eq 0 ] && [ "$(current)" = "$a3" ] && [ "$(wc -l <"$tmp/downloads")" -eq "$dl" ]'
 # The bin of the repo hands off to the bin of the package with the mark WATCHTOWER_BIN_PACKAGE. The runner and the
 # supervisor of the two starts must not get the mark.
 check "start gives the mark of the hand-off to no runner and no supervisor" \
@@ -288,6 +311,29 @@ echo "$C" >"$tmp/api/contract"
 out=$(tw start); rc=$?
 check "start keeps the package and starts the runner when the install fails" \
   '[ $rc -eq 0 ] && [[ $out == *"the install failed, so the package stays as it is"* ]] && [ "$(current)" = "$a3" ] && alive "$(pid_of runner)"'
+
+# A release of WT that changes the runner and not the contract: the package of the api has the same contract and
+# another digest.
+echo "$A" >"$tmp/api/contract"
+D1=$(printf '1%.0s' $(seq 64))
+pack "$A" "" "$D1"
+dl=$(wc -l <"$tmp/downloads")
+out=$(tw start); rc=$?
+check "start installs the package of the api when it has the contract of the current package and another digest" \
+  '[ $rc -eq 0 ] && [ "$(current)" != "$a3" ] && [ "$(cat "$tmp/home/current/DIGEST")" = "$D1" ] &&
+   [ "$(wc -l <"$tmp/downloads")" -eq $((dl + 1)) ] && alive "$(pid_of runner)"'
+a4=$(current)
+rm -f "$a4/DIGEST"
+dl=$(wc -l <"$tmp/downloads")
+out=$(tw start); rc=$?
+check "start installs the package of the api when the current package has no DIGEST" \
+  '[ $rc -eq 0 ] && [ "$(current)" != "$a4" ] && [ "$(cat "$tmp/home/current/DIGEST")" = "$D1" ] && [ "$(wc -l <"$tmp/downloads")" -eq $((dl + 1)) ]'
+a5=$(current)
+rm -f "$tmp/api/$A.digest"
+dl=$(wc -l <"$tmp/downloads")
+out=$(tw start); rc=$?
+check "start installs nothing when the api gives no ETag and the contract is the same" \
+  '[ $rc -eq 0 ] && [ "$(current)" = "$a5" ] && [ "$(wc -l <"$tmp/downloads")" -eq "$dl" ]'
 
 kill -KILL "-$(pid_of runner)" "-$(pid_of supervisor)" 2>/dev/null
 rm -rf "$tmp/home" "$tmp/api/contract"
