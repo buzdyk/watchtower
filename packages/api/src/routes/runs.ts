@@ -176,7 +176,7 @@ export type CheckWait = Run["waitsForCheck"];
 
 const isQueuedCheck = (run: { kind: RunRow["kind"]; status: RunRow["status"] }) => run.kind === "check" && run.status === "queued";
 
-// A run with the rows that toRun reads with it. usage: the sums of its usage rows, null for a run that is new.
+// A run with the rows that toRun reads with it. usage: the sums of its usage rows. toRun gives null when queries is 0.
 export type RunRead = { run: RunRow; stack: StackRow | null; version: VersionRef; usage: UsageTotals | null };
 
 // The run with its last stack report, or with null when the run has no report, with the bundle and the number

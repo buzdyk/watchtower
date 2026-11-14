@@ -683,8 +683,8 @@ export const Watch = z.object({
 
 // The query of the runner that gave the usage: a turn of a run, a search of the web, or an ops query.
 export const UsageSource = z.enum(["turn", "search", "ops"]);
-// list: the cost at the API list prices. managed: the account of the runner has a plan with its own prices.
-// unknown: the runner does not know the prices of the account.
+// The price table of costUsd, from the SDK. list: the list prices of Claude Code. managed: the rates of the managed
+// settings of the organization. unknown: no price matched the model, so costUsd is a guess.
 export const CostBasis = z.enum(["list", "managed", "unknown"]);
 
 // The bounds of one model of a body. A sum of up to 900,000 rows stays below 2^53, so a read of the totals gives an
@@ -699,7 +699,7 @@ export const ModelUsage = z.object({
   outputTokens: tokens,
   cacheReadInputTokens: tokens,
   cacheCreationInputTokens: tokens,
-  // An estimate at the API list prices.
+  // An estimate. costBasis gives the price table.
   costUsd: z.number().min(0).max(MAX_USAGE_COST_USD),
   costBasis: CostBasis,
 });
