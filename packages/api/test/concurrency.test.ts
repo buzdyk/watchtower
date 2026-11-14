@@ -208,7 +208,7 @@ describe.skipIf(!serverUrl)("the api on one Postgres, from two api processes", (
 
       it("commits each of the activity inserts that sweep the same old rows", async () => {
         const [first, second] = pair();
-        const { body } = await call(first, "POST", "/watches", { prompt: "Look into the logs" });
+        const { body } = await call(first, "POST", "/watches", { issue: nextIssue(), prompt: "Look into the logs" });
         const old = "2020-01-01T00:00:00.000Z";
         await one.insert(activity).values(
           Array.from({ length: 200 }, () => ({
