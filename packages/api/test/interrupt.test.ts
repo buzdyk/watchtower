@@ -183,6 +183,18 @@ describe("interrupt", () => {
     expect((await client.runs.interrupt(run.id, REASON)).status).toBe("failed");
   });
 
+  // A drained wakeup between restarts neither adds to the count nor starts it again.
+  it("fails the run at the INTERRUPT_LIMIT restarts around a drained wakeup, not before", async () => {
+    const { client } = await setup();
+    const run = await agentRun(client);
+    for (let i = 0; i < 2; i++) await interruptAndResume(client, run.id);
+    await client.runs.interrupt(run.id, DRAINED, { drained: true });
+    for (const w of await client.wakeups.pending({ team: "WT" })) await client.wakeups.ack(w.id);
+    await client.runs.update(run.id, { status: "running", error: null });
+    await interruptAndResume(client, run.id);
+    expect((await client.runs.interrupt(run.id, REASON)).status).toBe("failed");
+  });
+
   it("returns 400 for a drained interrupt with resumeAt", async () => {
     const { call, client } = await setup();
     const run = await agentRun(client);
