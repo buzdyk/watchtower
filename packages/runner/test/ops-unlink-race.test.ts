@@ -61,6 +61,23 @@ async function finish(call: (name: string, args?: Record<string, unknown>) => Pr
   await call(OP_FINISH, { status: "failed", summary: "The merge failed." });
 }
 
+// Runs the fake timers until promise settles, and gives its value. The steps read files of the checkout: real I/O, not a
+// timer. The fake clock moves only while no read or write of a file is pending, and then to the next timer. So the fake
+// times are the sums of the timers, and the load of the machine does not change them.
+async function untilSettled<T>(promise: Promise<T>): Promise<T> {
+  let settled = false;
+  promise.then(
+    () => (settled = true),
+    () => (settled = true),
+  );
+  while (!settled) {
+    await new Promise((resolve) => setImmediate(resolve));
+    if (process.getActiveResourcesInfo().some((r) => r.startsWith("FSReq"))) continue;
+    await vi.advanceTimersToNextTimerAsync();
+  }
+  return promise;
+}
+
 // A setup whose fast-forward fails on "unable to unlink" and leaves CHANGES changed.
 const failing = (action: Action, over: Partial<ExecState> = {}) => opsSetup(action, { fail: { [FF_MERGE_STEP]: UNLINK }, failChanges: CHANGES, ...over });
 
@@ -299,18 +316,14 @@ for (const action of ACTIONS) {
         runningAt = Date.now();
         return result;
       });
-      let done = false;
-      const pending = call(OP_EXECUTE).finally(() => (done = true));
-      // The steps read files of the checkout: real I/O, not a timer. So the fake clock moves in small steps.
-      while (!done) {
-        await vi.advanceTimersByTimeAsync(10);
-        for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve));
-      }
-      const res = await pending;
+      const res = await untilSettled(call(OP_EXECUTE));
       expect(res.json).toMatchObject({ exitCode: 0, unpausedEarly: true });
       expect(res.json.stillPaused).toBeUndefined();
       expect(unpauses).toBe(3);
+      // The fake clock moves only by the timers: the timer of the pause, two tries that time out, the wait before each
+      // try after the first, and the 1 s of the last try.
       const pausedFor = runningAt! - pausedAt!;
+      expect(pausedFor).toBe(PAUSE_TIMER_MS + 2 * DOCKER_MAX_MS + 2 * RETRY_MS + 1_000);
       expect(pausedFor).toBeGreaterThan(PAUSE_TIMER_MS);
       expect(pausedFor).toBeLessThanOrEqual(PAUSE_MAX_MS);
       expect(pausedFor).toBeLessThan(DEFAULT_TIMEOUT_MS);
@@ -334,14 +347,7 @@ for (const action of ACTIONS) {
         if (line === "docker compose unpause watchtower-web") webRunningAt = Date.now();
         return result;
       });
-      let done = false;
-      const pending = call(OP_EXECUTE).finally(() => (done = true));
-      // The steps read files of the checkout: real I/O, not a timer. So the fake clock moves in small steps.
-      while (!done) {
-        await vi.advanceTimersByTimeAsync(10);
-        for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve));
-      }
-      const res = await pending;
+      const res = await untilSettled(call(OP_EXECUTE));
       expect(res.json.stillPaused).toEqual(["watchtower-api"]);
       expect(exec.state.services.find((s) => s.name === "watchtower-web")!.state).toBe("running");
       expect(webRunningAt! - unpauseAt!).toBeLessThan(DOCKER_MAX_MS);
