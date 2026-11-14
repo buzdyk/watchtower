@@ -45,7 +45,7 @@ const answer = (q: string) =>
 
 // The wakeups that start a turn of their run.
 const TURN_REASONS = (
-  ["question-answered", "review-answered", "review-disputed", "chat-reply", "runner-restarted", "usage-limit"] satisfies WakeupReason[]
+  ["question-answered", "review-answered", "review-disputed", "chat-reply", "runner-restarted", "usage-limit", "drained"] satisfies WakeupReason[]
 )
   .map((reason) => `'${reason}'`)
   .join(", ");

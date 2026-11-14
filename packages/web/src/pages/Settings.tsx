@@ -105,14 +105,15 @@ function TeamPicker({ team }: { team: string }) {
   );
 }
 
-// The text of each field of the form. The number fields and the hold paths keep the text of the user, so a key press
-// does not change what the user typed.
+// The text of each field of the form. The number fields and the lists of globs keep the text of the user, so a key
+// press does not change what the user typed.
 type Fields = {
   mergeMain: TeamSettings["mergeMain"];
   handoffAfterDev: TeamSettings["handoffAfterDev"];
   devAfterScoping: TeamSettings["devAfterScoping"];
   autoMerge: TeamSettings["autoMerge"];
   mergeHoldPaths: string;
+  fullReviewPaths: string;
   maxRuns: string;
   releaseTestPr: string;
   outputProofThreshold: string;
@@ -126,6 +127,7 @@ const fieldsOf = (s: TeamSettings): Fields => ({
   devAfterScoping: s.devAfterScoping,
   autoMerge: s.autoMerge,
   mergeHoldPaths: s.mergeHoldPaths.join("\n"),
+  fullReviewPaths: s.fullReviewPaths.join("\n"),
   maxRuns: String(s.maxRuns),
   releaseTestPr: s.releaseTestPr === null ? "" : String(s.releaseTestPr),
   outputProofThreshold: String(s.outputProofThreshold),
@@ -136,8 +138,10 @@ const fieldsOf = (s: TeamSettings): Fields => ({
 // The error of each field that is not valid in the form.
 function fieldErrors(fields: Fields): Partial<Record<SettingKey, string>> {
   const errors: Partial<Record<SettingKey, string>> = {};
-  const globs = holdGlobErrors(holdGlobs(fields.mergeHoldPaths));
-  if (globs.length > 0) errors.mergeHoldPaths = globs.join(" ");
+  for (const key of GLOB_LISTS) {
+    const globs = holdGlobErrors(holdGlobs(fields[key]));
+    if (globs.length > 0) errors[key] = globs.join(" ");
+  }
   const maxRuns = wholeNumber(fields.maxRuns, 1);
   if (maxRuns === null || Number.isNaN(maxRuns)) errors.maxRuns = "Give a whole number of 1 or more.";
   if (Number.isNaN(wholeNumber(fields.releaseTestPr, 1))) errors.releaseTestPr = "Give the number of a PR, or leave it empty.";
@@ -154,6 +158,7 @@ const settingsOf = (fields: Fields): TeamSettings => ({
   devAfterScoping: fields.devAfterScoping,
   autoMerge: fields.autoMerge,
   mergeHoldPaths: holdGlobs(fields.mergeHoldPaths),
+  fullReviewPaths: holdGlobs(fields.fullReviewPaths),
   maxRuns: wholeNumber(fields.maxRuns, 1)!,
   releaseTestPr: wholeNumber(fields.releaseTestPr, 1),
   outputProofThreshold: threshold(fields.outputProofThreshold),
@@ -162,6 +167,8 @@ const settingsOf = (fields: Fields): TeamSettings => ({
 });
 
 const THRESHOLDS = ["outputProofThreshold", "lightReviewThreshold"] as const;
+// The lists of globs, each a textarea with one glob on each line.
+const GLOB_LISTS = ["mergeHoldPaths", "fullReviewPaths"] as const;
 
 const HINTS: Record<SettingKey, string> = {
   mergeMain: "When the runner queues a merge run on an open PR that is behind its base.",
@@ -169,14 +176,16 @@ const HINTS: Record<SettingKey, string> = {
   devAfterScoping: "Whether the runner queues the dev runs when a scoping run ends done.",
   autoMerge: "Whether the runner merges a PR that passes the merge rule.",
   mergeHoldPaths: "One glob on each line, from the repo root. The runner does not merge a PR that changes a path of a glob: a person merges it.",
+  fullReviewPaths:
+    "One glob on each line, from the repo root. A handoff run gets full review when its branch changes a path of a glob, whatever Jev answers. Empty: no path gives full review.",
   maxRuns: "The most agent turns of the runner at a time, besides the forced slot. The --max-runs flag of serve goes over it.",
   releaseTestPr: "The number of the test PR of the release checks. Empty: a check run has no test tools.",
   outputProofThreshold:
-    "From 0 to 1. A handoff run gets output proof, with no screenshots, when Jev gives output proof a probability at or above it. With output proof, the size rule gives skim review to a branch with no more changed lines than the skim size limit, when the PR touches no merge hold path.",
+    "From 0 to 1. A handoff run gets output proof, with no screenshots, when Jev gives output proof a probability at or above it. With output proof, the size rule gives skim review to a branch with no more changed lines than the skim size limit, when the PR touches no full review path.",
   lightReviewThreshold:
-    "From 0 to 1. A handoff run gets light review when Jev gives light review a probability at or above it, and the PR touches no merge hold path, unless the size rule gives skim review.",
+    "From 0 to 1. A handoff run gets light review when Jev gives light review a probability at or above it, and the PR touches no full review path, unless the size rule gives skim review.",
   skimMaxLines:
-    "A whole number of 0 or more. A handoff run with output proof gets skim review when the added and removed lines of its branch are at most this number, and the PR touches no merge hold path.",
+    "A whole number of 0 or more. A handoff run with output proof gets skim review when the added and removed lines of its branch are at most this number, and the PR touches no full review path.",
 };
 
 const CHOICES = {
@@ -186,13 +195,13 @@ const CHOICES = {
   autoMerge: AutoMerge.options,
 } as const;
 
-// The key of an issue of a 400: its path is settings.<key>, or settings.<key>.<index> for a hold path.
+// The key of an issue of a 400: its path is settings.<key>, or settings.<key>.<index> for a glob of a list.
 const issueKey = (path: string): SettingKey | null => {
   const [root, key] = path.split(".");
   return root === "settings" && key && key in SETTING_LABELS ? (key as SettingKey) : null;
 };
 
-// One Save sends the note and all ten keys as one new version, with base the number of the current version. newest
+// One Save sends the note and all eleven keys as one new version, with base the number of the current version. newest
 // is the number of the newest version of the list, which loads again on a new version.
 function SettingsForm({
   team,
@@ -364,16 +373,18 @@ function SettingsForm({
             </select>
           </Field>
         ))}
-        <Field id={`${id}-mergeHoldPaths`} label={SETTING_LABELS.mergeHoldPaths} hint={HINTS.mergeHoldPaths} error={shown.mergeHoldPaths}>
-          <textarea
-            {...control("mergeHoldPaths")}
-            className="mono"
-            value={fields.mergeHoldPaths}
-            onChange={(e) => edit("mergeHoldPaths", e.target.value)}
-            rows={Math.max(4, holdGlobs(fields.mergeHoldPaths).length + 1)}
-            spellCheck={false}
-          />
-        </Field>
+        {GLOB_LISTS.map((key) => (
+          <Field key={key} id={`${id}-${key}`} label={SETTING_LABELS[key]} hint={HINTS[key]} error={shown[key]}>
+            <textarea
+              {...control(key)}
+              className="mono"
+              value={fields[key]}
+              onChange={(e) => edit(key, e.target.value)}
+              rows={Math.max(4, holdGlobs(fields[key]).length + 1)}
+              spellCheck={false}
+            />
+          </Field>
+        ))}
         <Field id={`${id}-maxRuns`} label={SETTING_LABELS.maxRuns} hint={HINTS.maxRuns} error={shown.maxRuns}>
           <input {...control("maxRuns")} inputMode="numeric" value={fields.maxRuns} onChange={(e) => edit("maxRuns", e.target.value)} autoComplete="off" />
         </Field>

@@ -43,7 +43,7 @@ function setup({ test = true, watches = [watchWithRuns({ id: "wt", prUrl: TEST_U
 describe("the test tools of a check run", () => {
   it("are not tools of a check run when release_test_pr is not set: it has the tools of WT-631 only", () => {
     const { toolset } = setup({ test: false });
-    expect(toolset.tools.map((t) => t.name)).toEqual(["ask_question", "record_extraction", "record_ask", "record_check_result", "live_get"]);
+    expect(toolset.tools.map((t) => t.name)).toEqual(["ask_question", "record_extraction", "record_ask", "record_check_result", "live_get", "drain_stop"]);
   });
 
   it("are the four test tools after the tools of WT-631 when release_test_pr is set", () => {
@@ -55,6 +55,7 @@ describe("the test tools of a check run", () => {
       "record_check_result",
       "live_get",
       ...TEST_TOOLS,
+      "drain_stop",
     ]);
     expect(Object.keys(find("test_start_run")!.inputSchema)).toEqual(["pr", "kind"]);
     expect(Object.keys(find("test_post")!.inputSchema)).toEqual(["pr", "body", "path", "line"]);

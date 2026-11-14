@@ -63,9 +63,25 @@ const SEED: TeamSettings = {
     "packages/runner/test/bundles.test.ts",
     "packages/runner/test/settings.test.ts",
   ],
+  // The seed has no fullReviewPaths, no threshold keys and no skimMaxLines: the read gives the defaults (ADR 0036,
+  // Read).
+  fullReviewPaths: [
+    "packages/runner/src/gate.ts",
+    "packages/contract/src/merge.ts",
+    "packages/runner/src/merge-check.ts",
+    "packages/runner/src/run-env.ts",
+    "packages/runner/src/mcp-servers.ts",
+    "packages/runner/src/tools.ts",
+    "packages/runner/src/handoff-tools.ts",
+    "packages/runner/src/answer-tools.ts",
+    "packages/runner/src/issue-tools.ts",
+    "packages/runner/src/scoping-tools.ts",
+    "packages/runner/src/ops-tools.ts",
+    "packages/runner/src/test-tools.ts",
+    "packages/runner/src/pr-url.ts",
+  ],
   maxRuns: 5,
   releaseTestPr: null,
-  // The seed has no threshold keys and no skimMaxLines: the read gives the defaults (ADR 0036, Read).
   outputProofThreshold: 0.8,
   lightReviewThreshold: 0.8,
   skimMaxLines: 50,
@@ -162,11 +178,15 @@ describe("team settings", () => {
     const { outputProofThreshold: _o, ...noOutput } = settings;
     const { lightReviewThreshold: _l, ...noLight } = settings;
     const { skimMaxLines: _m, ...noSkim } = settings;
+    const { fullReviewPaths: _f, ...noReview } = settings;
     const cases: [unknown, string][] = [
       [{ base: null, note: "", settings: missing }, "settings.maxRuns"],
       [{ base: null, note: "", settings: noOutput }, "settings.outputProofThreshold"],
       [{ base: null, note: "", settings: noLight }, "settings.lightReviewThreshold"],
       [{ base: null, note: "", settings: noSkim }, "settings.skimMaxLines"],
+      [{ base: null, note: "", settings: noReview }, "settings.fullReviewPaths"],
+      [{ base: null, note: "", settings: { ...settings, fullReviewPaths: "docs/**" } }, "settings.fullReviewPaths"],
+      [{ base: null, note: "", settings: { ...settings, fullReviewPaths: null } }, "settings.fullReviewPaths"],
       [{ base: null, note: "", settings: { ...settings, mergeMain: "sometimes" } }, "settings.mergeMain"],
       [{ base: null, note: "", settings: { ...settings, handoffAfterDev: true } }, "settings.handoffAfterDev"],
       [{ base: null, note: "", settings: { ...settings, devAfterScoping: null } }, "settings.devAfterScoping"],
@@ -192,6 +212,7 @@ describe("team settings", () => {
     ];
     for (const glob of ["/docs/**", "./docs/**", "docs/", " docs/**", "docs/** ", "docs/{a,b}", "docs/[ab]", "!docs", "docs\\a", ""]) {
       cases.push([{ base: null, note: "", settings: { ...settings, mergeHoldPaths: ["docs/**", glob] } }, "settings.mergeHoldPaths.1"]);
+      cases.push([{ base: null, note: "", settings: { ...settings, fullReviewPaths: ["docs/**", glob] } }, "settings.fullReviewPaths.1"]);
     }
     for (const [body, key] of cases) {
       const res = await call("POST", "/teams/NS/settings/versions", body);
@@ -230,6 +251,24 @@ describe("team settings", () => {
     // The settings with the default are equal to the stored version.
     const res = await call("POST", "/teams/NS/settings/versions", { base: 1, note: "", settings: read });
     expect(res.status).toBe(409);
+  });
+
+  it("a stored version with no fullReviewPaths key reads with the default list, and a write and a read keep the given list", async () => {
+    const { db, call } = await setup();
+    const { fullReviewPaths: _f, ...old } = settings;
+    await db.execute(
+      sql`INSERT INTO team_settings_versions (id, team, number, note, settings, created_at) VALUES (gen_random_uuid(), 'NS', 1, 'old', ${JSON.stringify(old)}::jsonb, now())`,
+    );
+    expect((await call("GET", "/teams/NS/settings")).body.settings.fullReviewPaths).toEqual(DEFAULT_TEAM_SETTINGS.fullReviewPaths);
+    for (const [base, fullReviewPaths] of [
+      [1, ["packages/runner/src/*.ts"]],
+      [2, []],
+    ] as const) {
+      const res = await call("POST", "/teams/NS/settings/versions", { base, note: "", settings: { ...settings, fullReviewPaths } });
+      expect(res.status).toBe(201);
+      expect(res.body.settings.fullReviewPaths).toEqual(fullReviewPaths);
+      expect((await call("GET", "/teams/NS/settings")).body.settings.fullReviewPaths).toEqual(fullReviewPaths);
+    }
   });
 
   it("a write or a read for a bad team gives 400", async () => {
