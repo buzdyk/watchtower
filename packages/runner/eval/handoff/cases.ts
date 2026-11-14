@@ -21,15 +21,25 @@ export const Case = z.object({
 });
 export type Case = z.infer<typeof Case>;
 
-export const readCases = (path: string): Case[] =>
-  readFileSync(path, "utf8")
-    .split("\n")
-    .filter((line) => line.trim())
-    .map((line, i) => {
-      const parsed = Case.safeParse(JSON.parse(line));
-      if (!parsed.success) throw new Error(`${path}:${i + 1}: ${z.prettifyError(parsed.error)}`);
-      return parsed.data;
-    });
+// Parses each line of a JSON Lines text with the schema. A blank line is skipped, but it keeps its line number. An
+// error gives the path and the line number of the file, then the hint when there is one.
+function parseLines<T extends z.ZodType>(schema: T, text: string, path: string, hint = ""): z.infer<T>[] {
+  return text.split("\n").flatMap((line, i) => {
+    if (!line.trim()) return [];
+    const fail = (message: string) => new Error(`${path}:${i + 1}: ${message}${hint}`);
+    let json: unknown;
+    try {
+      json = JSON.parse(line);
+    } catch (error) {
+      throw fail(error instanceof Error ? error.message : String(error));
+    }
+    const parsed = schema.safeParse(json);
+    if (!parsed.success) throw fail(z.prettifyError(parsed.error));
+    return [parsed.data];
+  });
+}
+
+export const readCases = (path: string): Case[] => parseLines(Case, readFileSync(path, "utf8"), path);
 
 // The PR touches a merge hold path of the default config: rule 4 gives it full review, whatever Jev answers.
 const HOLD = DEFAULT_TEAM_SETTINGS.mergeHoldPaths.map(globRegex);
@@ -48,14 +58,7 @@ export type Result = z.infer<typeof Result>;
 
 // The lines of out/results.jsonl. A line of an older shape stops the report: run the eval again.
 export const parseResults = (text: string, path: string): Result[] =>
-  text
-    .split("\n")
-    .filter((line) => line.trim())
-    .map((line, i) => {
-      const parsed = Result.safeParse(JSON.parse(line));
-      if (!parsed.success) throw new Error(`${path}:${i + 1}: ${z.prettifyError(parsed.error)}\nRun the eval again.`);
-      return parsed.data;
-    });
+  parseLines(Result, text, path, "\nRun the eval again.");
 
 export const THRESHOLDS = [0.4, 0.45, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9];
 

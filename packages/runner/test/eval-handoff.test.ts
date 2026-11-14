@@ -1,3 +1,5 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_TEAM_SETTINGS, globRegex, HandoffProof } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
@@ -106,6 +108,30 @@ describe("the cases of the handoff question", () => {
     expect(parseResults(`${JSON.stringify(a)}\n`, "results.jsonl")).toEqual([a]);
     const { model: _, ...old } = a;
     expect(() => parseResults(`${JSON.stringify(a)}\n${JSON.stringify(old)}\n`, "results.jsonl")).toThrow(/results\.jsonl:2:[\s\S]*Run the eval again\./);
+  });
+
+  it("gives the line number of the file when a blank line comes before a bad line", () => {
+    const a = result("a", "output", "light", 0.95, 0.9);
+    const { model: _, ...old } = a;
+    expect(() => parseResults(`${JSON.stringify(a)}\n\n${JSON.stringify(old)}\n`, "results.jsonl")).toThrow(/results\.jsonl:3:/);
+  });
+
+  it("stops on a line that is not JSON with the path, the line and the hint to run the eval again", () => {
+    const a = result("a", "output", "light", 0.95, 0.9);
+    expect(() => parseResults(`${JSON.stringify(a)}\n{"id":"b",\n`, "results.jsonl")).toThrow(/results\.jsonl:2:[\s\S]*Run the eval again\./);
+  });
+
+  it("reads the cases file, and stops on a line that is not JSON with the path and the line of the file", () => {
+    const dir = mkdtempSync(join(tmpdir(), "eval-handoff-"));
+    try {
+      const path = join(dir, "cases.jsonl");
+      writeFileSync(path, `${JSON.stringify(cases[0])}\n\n{"id":"b",\n`);
+      expect(() => readCases(path)).toThrow(new RegExp(`cases\\.jsonl:3:`));
+      writeFileSync(path, `${JSON.stringify(cases[0])}\n\n`);
+      expect(readCases(path)).toEqual([cases[0]]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("checks the thresholds from 0.4 to 0.9 in steps of 0.05", () => {
