@@ -367,13 +367,13 @@ describe("start dev run", () => {
   it("starts a dev run in the newest open watch of the issue and opens the watch", async ({ signal }) => {
     const user = setupUser(signal);
     const client = issueClient();
-    client.runs.create.mockResolvedValue(run({ id: "r9", watchId: "w2", issue: "WT-86", kind: "implementation" }));
+    client.runs.create.mockResolvedValue(run({ id: "r9", watchId: "w2", issue: "WT-86", kind: "dev" }));
     client.watches.get.mockResolvedValue({ ...watch({ id: "w2", issue: "WT-86" }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], runs: [] });
     const v = view(client, "/issues/WT-86");
     await v.findByRole("tablist");
     await user.click(v.getByRole("button", { name: "Start dev run" }));
 
-    expect(client.runs.create).toHaveBeenCalledWith({ watchId: "w2", kind: "implementation" });
+    expect(client.runs.create).toHaveBeenCalledWith({ watchId: "w2", kind: "dev" });
     expect(client.watches.create).not.toHaveBeenCalled();
     await waitFor(() => expect(client.watches.get).toHaveBeenCalledWith("w2"));
   });
@@ -383,7 +383,7 @@ describe("start dev run", () => {
     const client = fakeClient({
       createWatch: async () => ({
         watch: watch({ id: "w9", issue: "WT-86" }),
-        run: run({ id: "r9", watchId: "w9", issue: "WT-86", kind: "implementation" }),
+        run: run({ id: "r9", watchId: "w9", issue: "WT-86", kind: "dev" }),
       }),
       getWatch: async () => ({ ...watch({ id: "w9", issue: "WT-86" }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], runs: [] }),
     });
@@ -391,7 +391,7 @@ describe("start dev run", () => {
     await v.findByText("No watches on this issue.");
     await user.click(v.getByRole("button", { name: "Start dev run" }));
 
-    expect(client.watches.create).toHaveBeenCalledWith({ issue: "WT-86", kind: "implementation" });
+    expect(client.watches.create).toHaveBeenCalledWith({ issue: "WT-86", kind: "dev" });
     expect(client.runs.create).not.toHaveBeenCalled();
     await waitFor(() => expect(client.watches.get).toHaveBeenCalledWith("w9"));
   });
@@ -402,7 +402,7 @@ describe("start dev run", () => {
       watches: async () => [watch({ id: "w2", issue: "WT-86", doneAt: "2026-10-22T10:00:00.000Z" })],
       createWatch: async () => ({
         watch: watch({ id: "w9", issue: "WT-86" }),
-        run: run({ id: "r9", watchId: "w9", issue: "WT-86", kind: "implementation" }),
+        run: run({ id: "r9", watchId: "w9", issue: "WT-86", kind: "dev" }),
       }),
       getWatch: async () => ({ ...watch({ id: "w9", issue: "WT-86" }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], runs: [] }),
     });
@@ -410,7 +410,7 @@ describe("start dev run", () => {
     await v.findByRole("tablist");
     await user.click(v.getByRole("button", { name: "Start dev run" }));
 
-    expect(client.watches.create).toHaveBeenCalledWith({ issue: "WT-86", kind: "implementation" });
+    expect(client.watches.create).toHaveBeenCalledWith({ issue: "WT-86", kind: "dev" });
     expect(client.runs.create).not.toHaveBeenCalled();
     await waitFor(() => expect(client.watches.get).toHaveBeenCalledWith("w9"));
   });
@@ -421,7 +421,7 @@ describe("start dev run", () => {
       watches: async () => [watch({ id: "w2", issue: "WT-86" })],
       createWatch: async () => ({
         watch: watch({ id: "w9", issue: "WT-86" }),
-        run: run({ id: "r9", watchId: "w9", issue: "WT-86", kind: "implementation" }),
+        run: run({ id: "r9", watchId: "w9", issue: "WT-86", kind: "dev" }),
       }),
       getWatch: async () => ({ ...watch({ id: "w9", issue: "WT-86" }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], runs: [] }),
     });
@@ -430,9 +430,9 @@ describe("start dev run", () => {
     await v.findByRole("tablist");
     await user.click(v.getByRole("button", { name: "Start dev run" }));
 
-    expect(client.runs.create).toHaveBeenCalledWith({ watchId: "w2", kind: "implementation" });
+    expect(client.runs.create).toHaveBeenCalledWith({ watchId: "w2", kind: "dev" });
     await waitFor(() => expect(client.watches.get).toHaveBeenCalledWith("w9"));
-    expect(client.watches.create).toHaveBeenCalledWith({ issue: "WT-86", kind: "implementation" });
+    expect(client.watches.create).toHaveBeenCalledWith({ issue: "WT-86", kind: "dev" });
     expect(v.queryByText(/Could not start the dev run/)).not.toBeInTheDocument();
   });
 

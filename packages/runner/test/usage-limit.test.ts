@@ -483,7 +483,7 @@ describe("a usage limit", () => {
     expect(store.current.status).toBe("waiting");
   });
 
-  describe("in a chat turn on a failed implementation run", () => {
+  describe("in a chat turn on a failed dev run", () => {
     const EARLIER = "push_branch failed: the gate found a secret.";
     // The failed run, the chat message to it, and a resume turn that opens a PR when openPr is set.
     function failedRun(first: Script, openPr = false) {
@@ -497,7 +497,7 @@ describe("a usage limit", () => {
       });
       const { fake, store } = ctx;
       store.current = run({
-        kind: "implementation",
+        kind: "dev",
         status: "failed",
         error: EARLIER,
         branch: "greg/wt-12-store-the-runs",
@@ -631,7 +631,7 @@ describe("a usage limit", () => {
   describe("in a chat turn that a stop cuts", () => {
     const RESTART = /^The runner restarted before your last turn ended\./;
     const impl = (over: Parameters<typeof run>[0] = {}) =>
-      run({ kind: "implementation", branch: "greg/wt-12-store-the-runs", worktree: "/wt", sdkSessionId: "sdk-1", ...over });
+      run({ kind: "dev", branch: "greg/wt-12-store-the-runs", worktree: "/wt", sdkSessionId: "sdk-1", ...over });
     // A first turn that runs until the stop of the runner.
     const untilStop: Script = async function* ({ options }) {
       yield init("sdk-1");
@@ -655,7 +655,7 @@ describe("a usage limit", () => {
     const chatReply = wakeup({ id: "wc", reason: "chat-reply", refId: "m1" });
     const answered = wakeup({ id: "wa", reason: "question-answered", refId: "q1" });
 
-    it("leaves a done implementation run with no PR done after a restart", async () => {
+    it("leaves a done dev run with no PR done after a restart", async () => {
       const first = await cut(impl({ status: "done" }), chatReply);
       expect(first.store.current.chatBefore).toEqual({ status: "done", error: null });
       const second = setup(async function* () {
@@ -672,7 +672,7 @@ describe("a usage limit", () => {
       expect(first.store.current).toMatchObject({ status: "done", error: null });
     });
 
-    it("leaves a done implementation run with no PR done after a usage limit in the chat turn", async () => {
+    it("leaves a done dev run with no PR done after a usage limit in the chat turn", async () => {
       let limit = true;
       const { runner, calls, store, fake } = setup(async function* () {
         yield init("sdk-1");
@@ -777,7 +777,7 @@ describe("a usage limit", () => {
       expect(first.store.current).toMatchObject({ status: "done", error: null });
     });
 
-    it("runs a restart turn with no chatBefore as a turn that is not a chat turn: an implementation run with no PR fails", async () => {
+    it("runs a restart turn with no chatBefore as a turn that is not a chat turn: a dev run with no PR fails", async () => {
       // The turn of an answer is not a chat turn: its change to running has no chatBefore.
       const first = await cut(impl({ status: "waiting" }), answered);
       expect(first.store.current.chatBefore).toBeNull();

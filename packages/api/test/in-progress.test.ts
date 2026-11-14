@@ -34,7 +34,7 @@ describe("in progress", () => {
     const { watch, run } = await client.watches.create({ issue: "WT-1" });
     await client.runs.update(run.id, { status: "done" });
     await client.watches.setPr(watch.id, { prUrl: "https://github.com/buzdyk/watchtower/pull/1" });
-    const dev = await client.runs.create({ watchId: watch.id, kind: "implementation" });
+    const dev = await client.runs.create({ watchId: watch.id, kind: "dev" });
     await client.runs.update(dev.id, { status: "running" });
     const beat = await client.runs.heartbeat(dev.id);
 

@@ -351,7 +351,7 @@ describe("a chat starts watches", () => {
     const recorded = await client.extractions.record({ runId: run.id, ...extraction });
     await client.extractions.file(recorded.id, { then: "dev" });
     const linked = await client.extractions.link(recorded.id, { issue: "WT-9" });
-    expect((await client.watches.get(linked.startedWatchId!)).runs[0]).toMatchObject({ kind: "implementation" });
+    expect((await client.watches.get(linked.startedWatchId!)).runs[0]).toMatchObject({ kind: "dev" });
   });
 
   it("Fix here is not available on a chat extraction: 409", async () => {

@@ -24,12 +24,12 @@ describe("runs", () => {
     await client.runs.update(first[0]!.id, { status: "done" });
     await syncTodo(client);
 
-    const { status, body } = await call("POST", "/runs", { watchId: watch.id, kind: "implementation" });
+    const { status, body } = await call("POST", "/runs", { watchId: watch.id, kind: "dev" });
     expect(status).toBe(201);
     expect(body).toMatchObject({
       watchId: watch.id,
       issue: "WT-1",
-      kind: "implementation",
+      kind: "dev",
       prompt: "",
       status: "queued",
       worktree: null,
@@ -53,7 +53,7 @@ describe("runs", () => {
   it("queues a handoff run in a watch with an issue", async () => {
     const { client } = await setup();
     await syncTodo(client);
-    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
+    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "dev" });
     await client.runs.update(run.id, { status: "done" });
     const handoff = await client.runs.create({ watchId: watch.id, kind: "handoff" });
     expect(handoff).toMatchObject({ watchId: watch.id, issue: "WT-1", kind: "handoff", status: "queued" });
@@ -62,7 +62,7 @@ describe("runs", () => {
   it("queues a merge run in a watch with an issue", async () => {
     const { client } = await setup();
     await syncTodo(client);
-    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
+    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "dev" });
     await client.runs.update(run.id, { status: "done" });
     const merge = await client.runs.create({ watchId: watch.id, kind: "merge" });
     expect(merge).toMatchObject({ watchId: watch.id, issue: "WT-1", kind: "merge", status: "queued" });
@@ -71,7 +71,7 @@ describe("runs", () => {
   it("keeps the base commit of a merge run that the runner queues, and lets the runner set it", async () => {
     const { client } = await setup();
     await syncTodo(client);
-    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
+    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "dev" });
     await client.runs.update(run.id, { status: "done" });
     const queued = "a".repeat(40);
     const merge = await client.runs.create({ watchId: watch.id, kind: "merge", baseSha: queued });
@@ -84,7 +84,7 @@ describe("runs", () => {
   it("returns 400 for a base commit on a run that is not a merge run, or one that is not a full hash", async () => {
     const { call, client } = await setup();
     await syncTodo(client);
-    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
+    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "dev" });
     await client.runs.update(run.id, { status: "done" });
     const handoff = await call("POST", "/runs", { watchId: watch.id, kind: "handoff", baseSha: "a".repeat(40) });
     expect(handoff.status).toBe(400);
@@ -96,7 +96,7 @@ describe("runs", () => {
   it("queues an answer run in a watch with an issue", async () => {
     const { client } = await setup();
     await syncTodo(client);
-    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
+    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "dev" });
     await client.runs.update(run.id, { status: "done" });
     const answer = await client.runs.create({ watchId: watch.id, kind: "answer" });
     expect(answer).toMatchObject({ watchId: watch.id, issue: "WT-1", kind: "answer", status: "queued", prUrl: null });
@@ -106,7 +106,7 @@ describe("runs", () => {
   it("refuses an answer run while a run of the watch is queued, running, waiting or interrupted", async () => {
     const { client } = await setup();
     await syncTodo(client);
-    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
+    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "dev" });
     const second = () => errorOf(client.runs.create({ watchId: watch.id, kind: "answer" }));
     const viaWatch = () => errorOf(client.watches.startRun(watch.id, { kind: "answer" }));
     expect(await second()).toMatchObject({ status: 409 });
@@ -124,7 +124,7 @@ describe("runs", () => {
   it("refuses a handoff run while a run of the watch is queued, running, waiting or interrupted", async () => {
     const { client } = await setup();
     await syncTodo(client);
-    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
+    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "dev" });
     const second = () => errorOf(client.runs.create({ watchId: watch.id, kind: "handoff" }));
     expect(await second()).toMatchObject({ status: 409 });
     await client.runs.claim({ team: "WT" });
@@ -143,7 +143,7 @@ describe("runs", () => {
     const { watch, run } = await client.watches.create({ issue: "WT-1" });
     await client.runs.update(run.id, { status: "done" });
     await client.watches.done(watch.id);
-    expect(await errorOf(client.runs.create({ watchId: watch.id, kind: "implementation" }))).toMatchObject({
+    expect(await errorOf(client.runs.create({ watchId: watch.id, kind: "dev" }))).toMatchObject({
       status: 409,
       body: { error: "the watch is done" },
     });
@@ -163,6 +163,18 @@ describe("runs", () => {
     expect(status).toBe(400);
     expect(body.error).toBe("validation failed");
     expect(body.issues.map((i: { path: string }) => i.path).sort()).toEqual(["kind", "watchId"]);
+  });
+
+  // WT-117: the kind implementation is now dev, with no alias.
+  it("returns 400 on kind for the old kind implementation", async () => {
+    const { call, client } = await setup();
+    await syncTodo(client);
+    const { watch, run } = await client.watches.create({ issue: "WT-1" });
+    await client.runs.update(run.id, { status: "done" });
+    const { status, body } = await call("POST", "/runs", { watchId: watch.id, kind: "implementation" });
+    expect(status).toBe(400);
+    expect(body.issues.map((i: { path: string }) => i.path)).toEqual(["kind"]);
+    expect((await client.watches.get(watch.id)).runs).toHaveLength(1);
   });
 
   it("returns 400 for a body that is not JSON", async () => {
@@ -234,7 +246,7 @@ describe("runs", () => {
 
     await client.runs.update(run.id, { status: "failed", error: "worktree exists" });
     await syncTodo(client);
-    const retry = await client.runs.create({ watchId: run.watchId!, kind: "implementation" });
+    const retry = await client.runs.create({ watchId: run.watchId!, kind: "dev" });
     expect(retry.status).toBe("queued");
 
     // A failed run cannot go back to queued while the retry is queued.
@@ -305,7 +317,7 @@ describe("runs", () => {
   it("keeps the base of a dev run that the runner sets", async () => {
     const { client } = await setup();
     await syncTodo(client);
-    const { run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
+    const { run } = await client.watches.create({ issue: "WT-1", kind: "dev" });
     expect((await client.runs.update(run.id, { base: "greg/wt-7-work" })).base).toBe("greg/wt-7-work");
     expect((await client.runs.get(run.id)).base).toBe("greg/wt-7-work");
   });

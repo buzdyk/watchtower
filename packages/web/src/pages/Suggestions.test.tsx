@@ -128,7 +128,7 @@ describe("suggestion cards", () => {
   it.for([
     ["Backlog", "Start scoping", "scoping"],
     ["Scoping", "Start scoping", "scoping"],
-    ["Todo", "Start dev", "implementation"],
+    ["Todo", "Start dev", "dev"],
   ] as const)("starts a %s issue with %s, a watch of kind %s", async ([status, label, kind], { signal }) => {
     const user = setupUser(signal);
     const { client, v } = page([suggestion()], {

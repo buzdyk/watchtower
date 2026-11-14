@@ -934,7 +934,7 @@ describe("ops page", () => {
     // Two running runs of the team, and the ops run that drains, which the line does not list.
     // A new list for each call, so that a test that changes its list changes no other test.
     const running = () => [
-      run({ id: "r1", issue: "WT-1", kind: "implementation", status: "running" }),
+      run({ id: "r1", issue: "WT-1", kind: "dev", status: "running" }),
       run({ id: "r2", issue: "WT-2", kind: "review", status: "running" }),
       opsRun,
     ];
@@ -1171,7 +1171,7 @@ describe("ops page", () => {
         stacks({
           stacks: [
             stackRow({ project: "wt-a", worktree: "/repo/.worktrees/wt-a", run: stackRun({ watchId: "w2", issue: "WT-2", kind: "handoff", status: "running" }) }),
-            stackRow({ project: "wt-b", worktree: "/repo/.worktrees/wt-b", run: stackRun({ watchId: "w3", issue: "WT-3", kind: "implementation", status: "done", watchDone: true }), services: [{ name: "api", state: "exited", health: null }] }),
+            stackRow({ project: "wt-b", worktree: "/repo/.worktrees/wt-b", run: stackRun({ watchId: "w3", issue: "WT-3", kind: "dev", status: "done", watchDone: true }), services: [{ name: "api", state: "exited", health: null }] }),
             stackRow({ project: "wt-c", worktree: "/repo/.worktrees/wt-c/" }),
           ],
         }),

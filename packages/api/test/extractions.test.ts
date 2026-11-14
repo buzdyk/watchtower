@@ -355,14 +355,14 @@ describe("scope and dev", () => {
     expect(await client.watches.extractions(run.watchId!)).toEqual([expect.objectContaining({ startedWatchId: started[0]!.id })]);
   });
 
-  it("Dev: the link starts a watch on the issue with an implementation run and an empty prompt", async () => {
+  it("Dev: the link starts a watch on the issue with a dev run and an empty prompt", async () => {
     const { client, run } = await running();
     const e = await client.extractions.record({ runId: run.id, ...extraction });
     await client.extractions.file(e.id, { then: "dev" });
     expect(await client.wakeups.pending({ team: "WT" })).toEqual([expect.objectContaining({ refId: e.id, then: "dev" })]);
     const linked = await client.extractions.link(e.id, { issue: "WT-200" });
     const { watches: started, runs } = await startedOn(client);
-    expect(runs).toEqual([expect.objectContaining({ watchId: started[0]!.id, kind: "implementation", prompt: "", fromSighting: false })]);
+    expect(runs).toEqual([expect.objectContaining({ watchId: started[0]!.id, kind: "dev", prompt: "", fromSighting: false })]);
     expect(linked.startedWatchId).toBe(started[0]!.id);
     // The new issue is not synced yet. The link does not check its status. A dev run of the user checks it.
     expect((await client.watches.get(started[0]!.id)).issueStatus).toBeNull();
@@ -374,7 +374,7 @@ describe("scope and dev", () => {
     expect(e.body).toBe("");
     await client.extractions.file(e.id, { then: "dev" });
     await client.extractions.link(e.id, { issue: "WT-200" });
-    expect((await startedOn(client)).runs).toEqual([expect.objectContaining({ kind: "implementation", prompt: "" })]);
+    expect((await startedOn(client)).runs).toEqual([expect.objectContaining({ kind: "dev", prompt: "" })]);
   });
 
   it("dismisses the sighting of the new issue, as File does, and the watch does not make it watched", async () => {
@@ -717,7 +717,7 @@ describe("fix here", () => {
     // takes Fix here. An answer run has its own error. A null kind is refused: the runner picks its kind at the claim.
     const answerError = "the latest run of the watch is an answer run, which does not push: file the extraction, or fix it in a handoff run";
     const verdicts: [RunKind | null, string | null][] = [
-      ["implementation", null],
+      ["dev", null],
       ["handoff", null],
       ["merge", null],
       ["answer", answerError],
@@ -1008,7 +1008,7 @@ describe("fix here", () => {
       const { call, client, run, e } = await inWorktree();
       const second = await client.extractions.record({ runId: run.id, ...extraction, title: "Second" });
       const third = await client.extractions.record({ runId: run.id, ...extraction, title: "Third" });
-      // The latest run R1 is a done implementation run with a worktree and a session.
+      // The latest run R1 is a done dev run with a worktree and a session.
       await client.runs.update(run.id, { status: "done" });
       for (const x of [e, second, third]) await client.extractions.fixHere(x.id);
       const wakeups = await client.wakeups.pending({ team: "WT" });

@@ -41,7 +41,7 @@ export function lastDevBranch(runs: Run[]): string | null {
 }
 
 // The newest dev run with a branch in the runs, newest first.
-const lastDevRun = (runs: Run[]) => runs.find((r) => (r.kind ?? "implementation") === "implementation" && r.branch);
+const lastDevRun = (runs: Run[]) => runs.find((r) => (r.kind ?? "dev") === "dev" && r.branch);
 
 // The statuses of an active run, as the API has them.
 export const ACTIVE: readonly Run["status"][] = ["queued", "running", "waiting", "interrupted"];
@@ -103,7 +103,7 @@ export function createOrder({
   const onOrigin = async (base: string | null, pass: Pass) => (base && (await pass.remote()).has(base) ? base : null);
 
   // The branch and the base of the newest dev run of the issue with a branch, other than the run. A run that the
-  // contract cannot read comes after the runs that it can read. It counts when its raw kind is implementation or
+  // contract cannot read comes after the runs that it can read. It counts when its raw kind is dev or
   // missing and its raw branch is a string: a newer runner made it, and its branch and its base still hold.
   async function earlierRun(issue: string, runId?: string): Promise<{ branch: string; base: string | null } | null> {
     return lastOf(await client.runs.listReadable({ issue }), runId);
@@ -116,17 +116,17 @@ export function createOrder({
     for (const err of unreadable) {
       if (runId !== undefined && err.runId === runId) continue;
       const raw = (err.raw ?? {}) as { kind?: unknown; branch?: unknown; base?: unknown };
-      if ((raw.kind ?? "implementation") !== "implementation" || typeof raw.branch !== "string" || !raw.branch) continue;
+      if ((raw.kind ?? "dev") !== "dev" || typeof raw.branch !== "string" || !raw.branch) continue;
       return { branch: raw.branch, base: typeof raw.base === "string" ? raw.base : null };
     }
     return null;
   }
 
   // The branch of the last dev run of a blocker, and whether the blocker has an active dev run. A run that the
-  // contract cannot read is active when its raw kind is implementation or missing and its raw status is active.
+  // contract cannot read is active when its raw kind is dev or missing and its raw status is active.
   async function blockerRuns(issue: string): Promise<{ branch: string | null; active: boolean }> {
     const listed = await client.runs.listReadable({ issue });
-    const dev = (kind: unknown) => (kind ?? "implementation") === "implementation";
+    const dev = (kind: unknown) => (kind ?? "dev") === "dev";
     const active =
       listed.runs.some((r) => dev(r.kind) && isActive(r.status)) ||
       listed.unreadable.some((err) => {
@@ -144,7 +144,7 @@ export function createOrder({
 
   async function orderOf(run: Run, atClaim: boolean, pass: Pass): Promise<Order> {
     // Only a dev run gets a worktree, so only a dev run has an order. A run with a worktree keeps its base.
-    if (run.kind !== "implementation" || !run.issue || run.worktree) return free;
+    if (run.kind !== "dev" || !run.issue || run.worktree) return free;
     // An earlier dev run of the issue made its branch: the worktree keeps its branch, and the run takes the base
     // of that run from the API. A worktree that is made again from origin/<branch> has no other record of it.
     // When origin does not have that base, the run takes the default base. The run keeps its branch and its base

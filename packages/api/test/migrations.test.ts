@@ -1216,9 +1216,9 @@ describe("migrations", { timeout: 60_000 }, () => {
     const scoping = await post(routes, "/", { issue: "WT-7", kind: "scoping" });
     expect(scoping.status).toBe(201);
     expect((await scoping.json()).watch.issue).toBe("WT-7");
-    const dev = await post(routes, "/", { issue: "WT-8", kind: "implementation" });
+    const dev = await post(routes, "/", { issue: "WT-8", kind: "dev" });
     expect(dev.status).toBe(201);
-    expect((await dev.json()).run).toMatchObject({ kind: "implementation", issue: "WT-8" });
+    expect((await dev.json()).run).toMatchObject({ kind: "dev", issue: "WT-8" });
   });
 
   it("give each old run a null handoff_shape and handoff_outcome, and each old watch a false full_handoff, and the reads show them", async () => {
@@ -1361,5 +1361,42 @@ describe("migrations", { timeout: 60_000 }, () => {
     const moved = await (await chatRoutes(store).request("/open")).json();
     expect(moved).toMatchObject({ id: "open", runs: [{ id: "open-run", chatId: "open" }], searches: [{ id: "s1" }], suggestions: [{ id: "g1" }] });
     expect(await (await sightingRoutes(store).request("/?status=open")).json()).toEqual([]);
+  });
+
+  // WT-117: the run kind implementation is now dev.
+  it("change the kind of each stored implementation run to dev, and keep the other kinds", async () => {
+    const db = emptyDb();
+    const before = migrationsUpTo("20261114052826_runner_drain");
+    await migrate(db, before, silent);
+    const at = "2026-01-01T00:00:00.000Z";
+    await db.execute(sql`INSERT INTO watches (id, issue, team, created_at) VALUES ('w', 'WT-1', 'WT', ${at})`);
+    for (const [id, kind] of [
+      ["impl-1", "implementation"],
+      ["impl-2", "implementation"],
+      ["scoping-1", "scoping"],
+      ["handoff-1", "handoff"],
+    ]) {
+      await db.execute(
+        sql`INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at) VALUES (${id}, 'w', 'WT-1', ${kind}, '', 'done', ${at}, ${at})`,
+      );
+    }
+    await db.execute(sql`INSERT INTO runs (id, watch_id, issue, prompt, status, created_at, updated_at) VALUES ('none-1', 'w', 'WT-1', '', 'done', ${at}, ${at})`);
+    await migrate(db, migrationsFolder, silent);
+    expect(await rows(db, sql`SELECT id, kind FROM runs ORDER BY id`)).toEqual([
+      { id: "handoff-1", kind: "handoff" },
+      { id: "impl-1", kind: "dev" },
+      { id: "impl-2", kind: "dev" },
+      { id: "none-1", kind: null },
+      { id: "scoping-1", kind: "scoping" },
+    ]);
+    // The api reads the changed runs.
+    const watch = await (await watchRoutes(api(db)).request("/w")).json();
+    expect(watch.runs.map((r: { id: string; kind: string | null }) => [r.id, r.kind]).sort()).toEqual([
+      ["handoff-1", "handoff"],
+      ["impl-1", "dev"],
+      ["impl-2", "dev"],
+      ["none-1", null],
+      ["scoping-1", "scoping"],
+    ]);
   });
 });

@@ -708,7 +708,7 @@ export function fakeClient() {
       // A new watch on the issue, with its first run queued.
       create: vi.fn(async (input: { issue?: string | null; kind?: string; startedBy?: string }) => ({
         watch: { id: `w-${input.issue}`, issue: input.issue ?? null, createdAt: now, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, fullHandoff: false },
-        run: run({ id: `run-${input.issue}`, watchId: `w-${input.issue}`, issue: input.issue ?? null, kind: "implementation", status: "queued" }),
+        run: run({ id: `run-${input.issue}`, watchId: `w-${input.issue}`, issue: input.issue ?? null, kind: "dev", status: "queued" }),
       })),
       // The rule of the API: a URL that is not a GitHub pull request URL fails, as the 400 of the route does.
       // With no openedAt, the fake writes the fixed time now.
@@ -868,7 +868,7 @@ export function fakeClient() {
         urlLabel: input.urlLabel ?? null,
         watchIssue: "WT-1",
         watchIssueTitle: null,
-        runKind: "implementation",
+        runKind: "dev",
         createdAt: now,
         closedAt: null,
       })),

@@ -267,7 +267,7 @@ export function createClient(options: ClientOptions) {
     },
     watches: {
       // Starts the watch and its first run. 409 when the issue has a watch that is not done or an active run,
-      // and for an implementation run when the issue is not in Todo or In Progress.
+      // and for a dev run when the issue is not in Todo or In Progress.
       create: (input: s.CreateWatch, options?: RequestOptions) =>
         call("POST", "/watches", s.StartedWatch, input, options),
       // Newest first.
@@ -300,7 +300,7 @@ export function createClient(options: ClientOptions) {
       // PR of the watch, the call writes nothing and returns the watch.
       mergeVerdict: (watchId: string, input: s.PutMergeVerdict) =>
         call("PUT", `/watches/${id(watchId)}/merge-verdict`, s.Watch, input),
-      // A new run in the watch. 409 when the watch is done or has an active run, and for an implementation
+      // A new run in the watch. 409 when the watch is done or has an active run, and for a dev
       // run when the watch has no issue or its issue is not in Todo or In Progress. 400 when the
       // watch is an ops watch.
       startRun: (watchId: string, input: s.StartWatchRun) =>
@@ -401,7 +401,7 @@ export function createClient(options: ClientOptions) {
     },
     runs: {
       // A new run in the watch. 409 when the watch is done, when the watch or its issue has an active run, and for
-      // an implementation run when its issue is not in Todo or In Progress.
+      // a dev run when its issue is not in Todo or In Progress.
       create: (input: s.CreateRun) => call("POST", "/runs", s.Run, input),
       // Newest first. With team: only the runs of the watches of the team.
       list: (params: s.RunListQuery = {}) => call("GET", `/runs${query(params)}`, z.array(s.Run)),

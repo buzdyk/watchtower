@@ -386,7 +386,7 @@ async function startRun(store: Store, id: string, input: { kind: StartKind; prom
   requireNotDone(watch);
   await requireRunFits(store, watch, input.kind);
   if (input.kind === "scoping") await requireOpenIssue(store, issueOf(watch));
-  if (input.kind === "implementation") await requireDevStatus(store, issueOf(watch));
+  if (input.kind === "dev") await requireDevStatus(store, issueOf(watch));
   return insertRun(store, watch, input.kind, input.prompt, { fromSighting: false });
 }
 
@@ -426,7 +426,7 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
     .post("/", async (c) => {
       const input = await readBody(c, CreateWatch);
       const started = await db.write(async (tx) => {
-        if (input.kind === "implementation" && input.issue) await requireDevStatus(tx, input.issue);
+        if (input.kind === "dev" && input.issue) await requireDevStatus(tx, input.issue);
         return startWatch(tx, { ...input, fromSighting: false });
       });
       return c.json(started satisfies StartedWatch, 201);

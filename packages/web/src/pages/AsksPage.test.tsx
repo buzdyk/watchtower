@@ -37,7 +37,7 @@ describe("asks page", () => {
       ["WT-1 Sync the issues", "/watches/w1"],
     ]);
     expect(links[0]).toHaveAttribute("target", "_blank");
-    expect(within(card).getByText(/^Asked by/)).toHaveTextContent(/^Asked by WT-1 Sync the issues · implementation$/);
+    expect(within(card).getByText(/^Asked by/)).toHaveTextContent(/^Asked by WT-1 Sync the issues · dev$/);
   });
 
   it("shows Open the page for a url without a label, and no action link for an ask without a url", async () => {

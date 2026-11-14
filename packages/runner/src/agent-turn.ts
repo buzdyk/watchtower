@@ -207,11 +207,11 @@ export function createAgentTurn({
     return set;
   }
 
-  // The issue tools need an implementation, a handoff, a merge or an answer run with a branch and a worktree. The PR of
+  // The issue tools need a dev, a handoff, a merge or an answer run with a branch and a worktree. The PR of
   // a dev run goes into the base of the run: the branch of its blocker for a stacked run, else prBase. When
   // origin does not have that branch at open_pr, the PR goes into prBase.
   function workFor(r: Run): Parameters<typeof toolset>[0]["work"] {
-    if (r.kind !== "implementation" && r.kind !== "handoff" && r.kind !== "merge" && r.kind !== "answer") return undefined;
+    if (r.kind !== "dev" && r.kind !== "handoff" && r.kind !== "merge" && r.kind !== "answer") return undefined;
     if (!r.branch || !r.worktree) return undefined;
     return {
       // A run with a branch is a run of a watch.
@@ -238,7 +238,7 @@ export function createAgentTurn({
 
   // The base of the PR of a run: the base of a dev run when origin has that branch, else prBase.
   async function prBaseOf(r: Run): Promise<string> {
-    return (r.kind === "implementation" ? await order.onOrigin(r.base) : null) ?? prBase;
+    return (r.kind === "dev" ? await order.onOrigin(r.base) : null) ?? prBase;
   }
 
   async function turn(
@@ -258,7 +258,7 @@ export function createAgentTurn({
     }: TurnOptions = {},
   ): Promise<TurnEnd> {
     const scoping = r.kind === "scoping";
-    // A chat turn on a failed implementation run that opens no PR, does not hand back and saves no document leaves
+    // A chat turn on a failed dev run that opens no PR, does not hand back and saves no document leaves
     // the run failed, with its earlier error.
     const failed = chatBefore?.status === "failed" ? { error: chatBefore.error } : undefined;
     // A chat: the setup of a normal Claude Code session, with no push gate (ADR 0011).
@@ -409,8 +409,8 @@ export function createAgentTurn({
         settings: { skillOverrides: Object.fromEntries(repoSkills.map((name) => [name, "off" as const])) },
       };
       const gateSkills = { matcher: "Skill", hooks: [activity.gate(skillGate(skills))] };
-      // A handoff, a merge and an answer run write to their worktree as an implementation run does.
-      const implementing = r.kind === "implementation" || onPr;
+      // A handoff, a merge and an answer run write to their worktree as a dev run does.
+      const implementing = r.kind === "dev" || onPr;
       const writeTools = r.kind === "handoff" || r.kind === "answer" ? HANDOFF_TOOLS : IMPLEMENTATION_TOOLS;
       const options: Options = chatRun
         ? {
@@ -658,7 +658,7 @@ export function createAgentTurn({
     // failed answer run when its last save_replies call saved the round.
     const saved = tools.replies();
     let documented =
-      r.kind === "implementation" && failed !== undefined && tools.documented() && !tools.handedBack() && tools.pr() === null;
+      r.kind === "dev" && failed !== undefined && tools.documented() && !tools.handedBack() && tools.pr() === null;
     if (documented) {
       // A failed read fails the turn: it does not show that the run has no PR. missingPr does not read the PR again,
       // because a later read that succeeds can end a run with a PR done.
@@ -669,7 +669,7 @@ export function createAgentTurn({
       }
     }
     const fixed =
-      (r.kind === "implementation" && (tools.handedBack() || tools.pr() !== null || documented)) ||
+      (r.kind === "dev" && (tools.handedBack() || tools.pr() !== null || documented)) ||
       (r.kind === "handoff" && tools.handedBack()) ||
       (r.kind === "answer" && saved !== null && "roundId" in saved);
     // An answer run whose last save_replies call failed has no round of its last replies. A later call that saves
@@ -678,7 +678,7 @@ export function createAgentTurn({
     if (!error && unsaved) error = unsaved;
     // The new error goes to the log and to the messages, so the user sees that the turn failed. A failed
     // save_replies call gives the run its new error.
-    if (failed && (r.kind === "implementation" || onPr) && !fixed) {
+    if (failed && (r.kind === "dev" || onPr) && !fixed) {
       const kept = error !== null && error === unsaved ? error : failed.error;
       if (error) {
         const said = error.replace(/\.+$/, "");
@@ -687,13 +687,13 @@ export function createAgentTurn({
       }
       return { outcome: "failed", error: kept };
     }
-    // An implementation run ends with a PR, a document or a hand back. An earlier turn can have opened the PR. A chat
+    // A dev run ends with a PR, a document or a hand back. An earlier turn can have opened the PR. A chat
     // turn that fixes a failed run with a document gets the checks of a first turn.
-    if (!error && r.kind === "implementation" && !tools.handedBack()) error = await missingPr(r, tools, cwd, chat && !documented, stoppedByUser);
+    if (!error && r.kind === "dev" && !tools.handedBack()) error = await missingPr(r, tools, cwd, chat && !documented, stoppedByUser);
     if (error && !tools.handedBack()) {
       // A chat turn on a failed run that ends with a new error: the user sees the new error in the messages. For example,
       // the turn saved a document and its branch has work, or its open_pr call failed.
-      if (failed && (r.kind === "implementation" || onPr)) {
+      if (failed && (r.kind === "dev" || onPr)) {
         const said = error.replace(/\.+$/, "");
         log(`turn of run ${r.id}: ${said}. The run stays failed.`);
         await endMessage(masked(`${failedTurn(replied)}: ${said}.`, env));

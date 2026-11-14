@@ -421,14 +421,14 @@ describe("watch messages", () => {
       error: null,
       reportedAt,
     });
-    const older = run({ id: "r1", kind: "implementation", status: "done", worktree: "wt-12", stack: report("2026-10-20T09:00:00.000Z") });
+    const older = run({ id: "r1", kind: "dev", status: "done", worktree: "wt-12", stack: report("2026-10-20T09:00:00.000Z") });
     const newer = run({ ...started, id: "r2", kind: "answer", worktree: "wt-12", stack: report(new Date().toISOString()) });
     const v = view(fakeClient({ getWatch: async () => withRuns(older, newer) }), "/watches/w1");
     await openRuns(user, v);
     const list = v.getByRole("list", { name: "Runs" });
     const newerCard = await within(list).findByRole("article", { name: "WT-12 answer" });
     expect(newerCard).toHaveTextContent(/Stack up, reported/);
-    const olderCard = within(list).getByRole("article", { name: "WT-12 implementation" });
+    const olderCard = within(list).getByRole("article", { name: "WT-12 dev" });
     expect(olderCard).not.toHaveTextContent(/stack/i);
     expect(v.queryByText(/Stack unknown/)).not.toBeInTheDocument();
   });
@@ -1437,7 +1437,7 @@ describe("watch extractions", () => {
     const sha = "0123456789abcdef0123456789abcdef01234567";
     // The latest run of the watch has a worktree.
     // A done dev run whose agent had a session.
-    const inWorktree = run({ kind: "implementation", status: "done", branch: "wt-12", worktree: "/wt/WT-12", sdkSessionId: "sdk-1" });
+    const inWorktree = run({ kind: "dev", status: "done", branch: "wt-12", worktree: "/wt/WT-12", sdkSessionId: "sdk-1" });
 
     function fixable(list: () => Promise<ReturnType<typeof extraction>[]>, more: Parameters<typeof fakeClient>[0] = {}) {
       return extractions(list, { getWatch: async () => withRuns(started, run({ ...inWorktree, id: "r2" })), ...more });
@@ -1536,7 +1536,7 @@ describe("watch extractions", () => {
       // Each kind of run, queued with no worktree: only a kind that the runner starts in the worktree of the issue
       // enables Fix here. A null kind gets its kind at the claim, so it disables Fix here.
       const shows: [RunKind | null, boolean][] = [
-        ["implementation", true],
+        ["dev", true],
         ["handoff", true],
         ["merge", true],
         ["answer", false],
@@ -2002,7 +2002,7 @@ describe("watch activity", () => {
 
   it("stops a run from its card after a confirm and shows it failed", async ({ signal }) => {
     const user = setupUser(signal);
-    let current = run({ kind: "implementation", status: "running" });
+    let current = run({ kind: "dev", status: "running" });
     const client = fakeClient({
       getWatch: async () => withRuns(current),
       stopRun: async () => {
@@ -2012,7 +2012,7 @@ describe("watch activity", () => {
     });
     const v = view(client, "/watches/w1");
     await openRuns(user, v);
-    const runCard = await v.findByRole("article", { name: "WT-12 implementation" });
+    const runCard = await v.findByRole("article", { name: "WT-12 dev" });
     await user.click(within(runCard).getByRole("button", { name: "Stop" }));
     await user.click(within(runCard).getByRole("button", { name: "Confirm" }));
     expect(await within(runCard).findByText("Stopped by the user.")).toBeInTheDocument();
@@ -2024,7 +2024,7 @@ describe("watch activity", () => {
   // The load after the stop never ends, so the card shows the run that the stop gave back.
   it("shows the stopped run at once and loads the watch again", async ({ signal }) => {
     const user = setupUser(signal);
-    const current = run({ kind: "implementation", status: "running" });
+    const current = run({ kind: "dev", status: "running" });
     let loads = 0;
     const client = fakeClient({
       getWatch: () => (++loads === 1 ? Promise.resolve(withRuns(current)) : new Promise(() => {})),
@@ -2032,7 +2032,7 @@ describe("watch activity", () => {
     });
     const v = view(client, "/watches/w1");
     await openRuns(user, v);
-    const runCard = await v.findByRole("article", { name: "WT-12 implementation" });
+    const runCard = await v.findByRole("article", { name: "WT-12 dev" });
     await user.click(within(runCard).getByRole("button", { name: "Stop" }));
     await user.click(within(runCard).getByRole("button", { name: "Confirm" }));
     expect(await within(runCard).findByText("Stopped by the user.")).toBeInTheDocument();
@@ -2042,7 +2042,7 @@ describe("watch activity", () => {
 
   it("tells the run of each row when the watch has more than one run", async ({ signal }) => {
     const user = setupUser(signal);
-    const second = run({ id: "r2", kind: "implementation", status: "running" });
+    const second = run({ id: "r2", kind: "dev", status: "running" });
     const v = view(
       fakeClient({
         getWatch: async () => withRuns(run({ status: "done" }), second),
@@ -2053,14 +2053,14 @@ describe("watch activity", () => {
     await user.click(await v.findByRole("tab", { name: "Activity" }));
     const table = await v.findByRole("table", { name: "Activity" });
     const runs = within(table).getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell")[1]!.textContent);
-    expect(runs).toEqual(["2. implementation", "1. scoping"]);
+    expect(runs).toEqual(["2. dev", "1. scoping"]);
   });
 
   it("labels a run with no kind as the run card does", async ({ signal }) => {
     const user = setupUser(signal);
     const v = view(
       fakeClient({
-        getWatch: async () => withRuns(run({ status: "done", kind: null }), run({ id: "r2", kind: "implementation" })),
+        getWatch: async () => withRuns(run({ status: "done", kind: null }), run({ id: "r2", kind: "dev" })),
         activity: async () => [activity({ id: "a2", runId: "r2" }), activity({ id: "a1", runId: "r1" })],
       }),
       "/watches/w1",
@@ -2068,7 +2068,7 @@ describe("watch activity", () => {
     await user.click(await v.findByRole("tab", { name: "Activity" }));
     const table = await v.findByRole("table", { name: "Activity" });
     const runs = within(table).getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell")[1]!.textContent);
-    expect(runs).toEqual(["2. implementation", "1. from status"]);
+    expect(runs).toEqual(["2. dev", "1. from status"]);
   });
 
   it("labels a row of a run that the watch does not list yet", async ({ signal }) => {
@@ -2662,7 +2662,7 @@ describe("watch header", () => {
       fakeClient({
         getWatch: async () =>
           withRuns(
-            run({ id: "r1", kind: "implementation", status: "done", branch: "buzdykgregory/wt-12-old" }),
+            run({ id: "r1", kind: "dev", status: "done", branch: "buzdykgregory/wt-12-old" }),
             run({ id: "r2", kind: "handoff", status: "done", branch: "buzdykgregory/wt-12-store" }),
             run({ id: "r3", kind: "answer", status: "done", branch: null }),
           ),
@@ -3029,7 +3029,7 @@ describe("watch header", () => {
     const user = setupUser(signal);
     const runs = [
       run({ id: "r1", kind: "scoping", status: "done" }),
-      run({ id: "r2", kind: "implementation", status: "failed", createdAt: "2026-10-20T10:05:00.000Z" }),
+      run({ id: "r2", kind: "dev", status: "failed", createdAt: "2026-10-20T10:05:00.000Z" }),
       run({ id: "r3", kind: "handoff", status: "running", createdAt: "2026-10-20T10:10:00.000Z" }),
     ];
     const v = view(fakeClient({ getWatch: async () => withRuns(...runs) }), "/watches/w1");
@@ -3037,7 +3037,7 @@ describe("watch header", () => {
     await openRuns(user, v);
     const list = await v.findByRole("list", { name: "Runs" });
     const names = within(list).getAllByRole("article").map((a) => a.getAttribute("aria-label"));
-    expect(names).toEqual(["WT-12 handoff", "WT-12 implementation", "WT-12 scoping"]);
+    expect(names).toEqual(["WT-12 handoff", "WT-12 dev", "WT-12 scoping"]);
   });
 
   it("tells in the Runs tab that the reply rounds could not load, so the runs do not look as runs with no round", async ({ signal }) => {
@@ -3682,16 +3682,16 @@ describe("mark a watch done", () => {
     );
   });
 
-  it("starts an implementation run again as an implementation run", async ({ signal }) => {
+  it("starts a dev run again as a dev run", async ({ signal }) => {
     const user = setupUser(signal);
-    const failed = run({ kind: "implementation", status: "failed" });
+    const failed = run({ kind: "dev", status: "failed" });
     const { client, v } = page({
       getWatch: async () => ({ ...withRuns(failed), messageWaits: true, answerWaits: false, latestRunUnstarted: true }),
-      createRun: async () => run({ id: "r2", kind: "implementation" }),
+      createRun: async () => run({ id: "r2", kind: "dev" }),
     });
     await openActions(user, v);
     await user.click(await actions(v).findByRole("button", { name: "Run again" }));
-    expect(client.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "implementation", prompt: "" });
+    expect(client.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "dev", prompt: "" });
   });
 
   it("starts a handoff run again as a handoff run", async ({ signal }) => {
@@ -3706,16 +3706,16 @@ describe("mark a watch done", () => {
     expect(client.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "handoff", prompt: "Hand it off" });
   });
 
-  it("starts a run with no kind and a branch again as an implementation run, as the runner does", async ({ signal }) => {
+  it("starts a run with no kind and a branch again as a dev run, as the runner does", async ({ signal }) => {
     const user = setupUser(signal);
     const failed = run({ kind: null, branch: "wt-12-retry", status: "failed" });
     const { client, v } = page({
       getWatch: async () => ({ ...withRuns(failed), messageWaits: true, answerWaits: false, latestRunUnstarted: true }),
-      createRun: async () => run({ id: "r2", kind: "implementation" }),
+      createRun: async () => run({ id: "r2", kind: "dev" }),
     });
     await openActions(user, v);
     await user.click(await actions(v).findByRole("button", { name: "Run again" }));
-    expect(client.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "implementation", prompt: "" });
+    expect(client.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "dev", prompt: "" });
   });
 
   it("shows no Run again button for a run of a kind that the page cannot start, and tells so", async ({ signal }) => {
@@ -4034,36 +4034,36 @@ describe("start dev run", () => {
     ...over,
   });
 
-  it("starts an implementation run with the message as its prompt, and the new run hides the form", async ({ signal }) => {
+  it("starts a dev run with the message as its prompt, and the new run hides the form", async ({ signal }) => {
     const user = setupUser(signal);
     const client = fakeClient({
       getWatch: async () => scoped(),
-      startWatchRun: async () => run({ id: "r2", kind: "implementation", status: "queued", prompt: "Keep it small" }),
+      startWatchRun: async () => run({ id: "r2", kind: "dev", status: "queued", prompt: "Keep it small" }),
     });
     const v = view(client, "/watches/w1");
     await openActions(user, v);
     await actions(v).findByRole("form", { name: "Start dev run" });
     await user.type(within(form(v)).getByLabelText("Message (optional)"), "Keep it small");
     await user.click(startDev(v));
-    expect(client.watches.startRun).toHaveBeenCalledWith("w1", { kind: "implementation", prompt: "Keep it small" });
+    expect(client.watches.startRun).toHaveBeenCalledWith("w1", { kind: "dev", prompt: "Keep it small" });
     await waitFor(() => expect(actions(v).queryByRole("form", { name: "Start dev run" })).not.toBeInTheDocument());
     expect(v.getByRole("heading", { level: 1 })).toHaveFocus();
     expect(mergeMain(v)).toBeDisabled();
     await openRuns(user, v);
-    expect(v.getByRole("article", { name: "WT-12 implementation" })).toBeVisible();
+    expect(v.getByRole("article", { name: "WT-12 dev" })).toBeVisible();
   });
 
   it("starts the run with an empty prompt when the message is empty", async ({ signal }) => {
     const user = setupUser(signal);
     const client = fakeClient({
       getWatch: async () => scoped(),
-      startWatchRun: async () => run({ id: "r2", kind: "implementation", status: "queued" }),
+      startWatchRun: async () => run({ id: "r2", kind: "dev", status: "queued" }),
     });
     const v = view(client, "/watches/w1");
     await openActions(user, v);
     await actions(v).findByRole("form", { name: "Start dev run" });
     await user.click(startDev(v));
-    expect(client.watches.startRun).toHaveBeenCalledWith("w1", { kind: "implementation", prompt: "" });
+    expect(client.watches.startRun).toHaveBeenCalledWith("w1", { kind: "dev", prompt: "" });
   });
 
   it("shows the error of the API, and keeps the form and the message", async ({ signal }) => {
@@ -4093,15 +4093,15 @@ describe("start dev run", () => {
       getWatch: async () =>
         scoped({
           issueStatus: "In Progress",
-          runs: [run({ kind: "scoping", status: "done" }), run({ id: "r2", kind: "implementation", status: "failed" })],
+          runs: [run({ kind: "scoping", status: "done" }), run({ id: "r2", kind: "dev", status: "failed" })],
         }),
-      startWatchRun: async () => run({ id: "r3", kind: "implementation", status: "queued" }),
+      startWatchRun: async () => run({ id: "r3", kind: "dev", status: "queued" }),
     });
     const v = view(client, "/watches/w1");
     await openActions(user, v);
     await actions(v).findByRole("form", { name: "Start dev run" });
     await user.click(startDev(v));
-    expect(client.watches.startRun).toHaveBeenCalledWith("w1", { kind: "implementation", prompt: "" });
+    expect(client.watches.startRun).toHaveBeenCalledWith("w1", { kind: "dev", prompt: "" });
   });
 
   it.for([["Scoping"], ["Backlog"], ["Done"], [null]] as const)("is not on a watch whose issue is %s", async ([issueStatus], { signal }) => {
@@ -4158,7 +4158,7 @@ describe("start dev run", () => {
 describe("merge main", () => {
   const mergeMain = (v: View) => actions(v).getByRole("button", { name: /^Merge main/ });
   const handOff = (v: View) => actions(v).getByRole("button", { name: /^Hand off/ });
-  const ended = run({ kind: "implementation", status: "done" });
+  const ended = run({ kind: "dev", status: "done" });
 
   it("starts a merge run in the watch, and disables the run buttons while the run is queued", async ({ signal }) => {
     const user = setupUser(signal);
@@ -4221,7 +4221,7 @@ describe("merge main", () => {
 
 describe("full handoff", () => {
   const box = (v: View) => actions(v).getByRole("checkbox", { name: "Full handoff" });
-  const ended = run({ kind: "implementation", status: "done" });
+  const ended = run({ kind: "dev", status: "done" });
 
   it("sets the flag of the watch through the route, and shows the value that the API gives back", async ({ signal }) => {
     const user = setupUser(signal);
@@ -4382,7 +4382,7 @@ describe("handoff shape", () => {
 describe("answer review", () => {
   const answer = (v: View) => actions(v).getByRole("button", { name: /^Answer review/ });
   const handOff = (v: View) => actions(v).getByRole("button", { name: /^Hand off/ });
-  const ended = run({ kind: "implementation", status: "done" });
+  const ended = run({ kind: "dev", status: "done" });
 
   it("starts an answer run in the watch, and disables the run buttons while the run is queued", async ({ signal }) => {
     const user = setupUser(signal);
@@ -4437,7 +4437,7 @@ describe("answer review", () => {
 
 describe("hand off", () => {
   const handOff = (v: View) => actions(v).getByRole("button", { name: /^Hand off/ });
-  const ended = run({ kind: "implementation", status: "done" });
+  const ended = run({ kind: "dev", status: "done" });
 
   it("starts a handoff run in the watch, and disables the button while the run is queued", async ({ signal }) => {
     const user = setupUser(signal);
@@ -4454,7 +4454,7 @@ describe("hand off", () => {
     await openRuns(user, v);
     expect(within(v.getByRole("list", { name: "Runs" })).getAllByRole("article").map((a) => a.getAttribute("aria-label"))).toEqual([
       "WT-12 handoff",
-      "WT-12 implementation",
+      "WT-12 dev",
     ]);
   });
 

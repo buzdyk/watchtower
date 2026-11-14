@@ -221,7 +221,7 @@ describe("createStackSweep", () => {
     const watches = [watch("w1", DONE)];
     // The runner claims a run of WT-1 while make down runs. Its start sets the worktree later.
     const { exec, lines } = fakeExec({}, lsOf(repo, ["wt-1"]), (line) => {
-      if (line === "make down") runs.unshift(run({ id: "r2", watchId: "w2", issue: "WT-1", kind: "implementation", status: "running", worktree: null }));
+      if (line === "make down") runs.unshift(run({ id: "r2", watchId: "w2", issue: "WT-1", kind: "dev", status: "running", worktree: null }));
     });
     const { sweep, client } = sweepWith(repo, runs, [...watches, watch("w2", null)], exec);
     await sweep.sweep();
@@ -790,7 +790,7 @@ describe("createStackSweep", () => {
     const done = [run({ id: "r1", watchId: "w1", issue: "WT-5", status: "done", worktree: dir })];
     const { sweep, client } = sweepWith(repo, done, [watch("w1", DONE), watch("w2", null)], exec, [repo], { serial: worktrees.serial });
     // The api has the claimed run R2 with no worktree: its start sets the worktree later.
-    const claimed = [run({ id: "r2", watchId: "w2", issue: "WT-5", kind: "implementation", status: "running", worktree: null }), ...done];
+    const claimed = [run({ id: "r2", watchId: "w2", issue: "WT-5", kind: "dev", status: "running", worktree: null }), ...done];
     const reads: number[] = [];
     client.runs.listReadable.mockImplementation(async () => {
       reads.push(events.length);
@@ -1516,7 +1516,7 @@ describe("the sweep in the runner", () => {
     const runs = [run({ id: "r0", watchId: "w0", issue: "WT-12", status: "done", worktree: dir })];
     const { sweep: stacks } = sweepWith(repo, runs, [watch("w0", DONE)], exec, [repo], { serial: worktrees.serial });
     const { fake, client } = fakeClient();
-    fake.runs.claim.mockResolvedValueOnce(run({ kind: "implementation" }));
+    fake.runs.claim.mockResolvedValueOnce(run({ kind: "dev" }));
     const q = fakeQuery(async function* () {
       yield init("sdk-1");
       yield result();

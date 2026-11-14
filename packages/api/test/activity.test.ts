@@ -62,7 +62,7 @@ describe("run activity", () => {
     const other = await agentRun(client, "WT-2");
     await client.runs.update(first.id, { status: "done" });
     await syncTodo(client);
-    const second = (await client.runs.create({ watchId: first.watchId!, kind: "implementation" }));
+    const second = (await client.runs.create({ watchId: first.watchId!, kind: "dev" }));
     await client.runs.addActivity(first.id, toolCall({ at: "2026-10-26T09:00:00.000Z" }));
     await client.runs.addActivity(second.id, toolCall({ at: "2026-10-26T09:00:01.000Z" }));
     await client.runs.addActivity(other.id, toolCall());

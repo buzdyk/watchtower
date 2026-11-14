@@ -62,8 +62,8 @@ describe("cli run", () => {
   }, 60_000);
 
   it("starts the kind of --kind", async () => {
-    expect(await cli(["run", "WT-1", "--kind", "implementation"])).toEqual([
-      { issue: "WT-1", prompt: "", kind: "implementation", startedBy: "user" },
+    expect(await cli(["run", "WT-1", "--kind", "dev"])).toEqual([
+      { issue: "WT-1", prompt: "", kind: "dev", startedBy: "user" },
     ]);
   }, 60_000);
 
@@ -101,6 +101,15 @@ describe("cli run", () => {
       code: 1,
       killed: false,
       stderr: 'WATCHTOWER_TEAM must be the key of a Linear team, such as WT, not "wt".\n',
+    });
+  }, 60_000);
+
+  // WT-117: the kind implementation is now dev, with no alias.
+  it("starts no run with the old kind implementation, and prints the usage with dev", async () => {
+    await expect(cli(["run", "WT-1", "--kind", "implementation"])).rejects.toMatchObject({
+      code: 1,
+      killed: false,
+      stderr: expect.stringMatching(/^Usage:\n[\s\S]*--kind scoping\|dev\|handoff\|merge\|answer\|chat/),
     });
   }, 60_000);
 
@@ -463,7 +472,7 @@ describe("cli wait-ops-idle", () => {
     const answers = [
       { status: 200, body: JSON.stringify([run({ id: "ops1", kind: "ops", status: "running" })]) },
       { status: 500, body: JSON.stringify({ error: "boom" }) },
-      { status: 200, body: JSON.stringify([run({ id: "dev1", kind: "implementation", status: "running" })]) },
+      { status: 200, body: JSON.stringify([run({ id: "dev1", kind: "dev", status: "running" })]) },
     ];
     const requests: string[] = [];
     const server = createServer((req, res) => {
@@ -574,7 +583,7 @@ describe("cli drain", () => {
   }
 
   it("drains the runner of the team until no run is running, removes the record and exits 0", async () => {
-    const running = run({ id: "r1", issue: "NS-1", kind: "implementation", status: "running" });
+    const running = run({ id: "r1", issue: "NS-1", kind: "dev", status: "running" });
     const api = await drainApi([[running], [running], []]);
     try {
       const { stdout } = await exec("node_modules/.bin/tsx", ["src/cli.ts", "drain", "--poll-ms", "100"], {
@@ -593,7 +602,7 @@ describe("cli drain", () => {
         api.removal("NS"),
       ]);
       expect(stdout).toContain(`drain: The runner ${RUNNER} claims no run and resumes no run until`);
-      expect(stdout).toContain("drain:   r1 NS-1 implementation");
+      expect(stdout).toContain("drain:   r1 NS-1 dev");
       expect(stdout).toContain("drain: The drain ended: no run is running.");
     } finally {
       api.server.close();

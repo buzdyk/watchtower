@@ -62,7 +62,7 @@ export type RunnerDeps = {
   linear: LinearPort;
   github: GitHubPort;
   worktrees: WorktreePort;
-  // The branch that implementation PRs go into.
+  // The branch that dev PRs go into.
   prBase?: string;
   // The runner env. Agents get it without the secrets.
   env?: NodeJS.ProcessEnv;

@@ -60,9 +60,9 @@ type Pause = { since: number; until: number; limit: string | null };
 
 // The live statuses in which the dev run of Dev on a sighting starts: the sighting statuses, and DEV_STATUSES.
 const SIGHTING_DEV_RUN_STATUSES = [...new Set([...SIGHTING_DEV_STATUSES, ...DEV_STATUSES])];
-const KIND_FOR_STATUS: Record<string, "scoping" | "implementation"> = {
+const KIND_FOR_STATUS: Record<string, "scoping" | "dev"> = {
   Scoping: "scoping",
-  [SCOPED_STATUS]: "implementation",
+  [SCOPED_STATUS]: "dev",
 };
 
 // The claim of the runs: the claim, the hold check of the queue, the setup of a claimed run, the claim stop with
@@ -268,7 +268,7 @@ export function createClaim({
       // fromSighting picks the statuses: only the dev run of Dev on a sighting also accepts Backlog.
       // Each other dev run needs DEV_STATUSES (ADR 0003).
       const devStatuses = r.fromSighting ? SIGHTING_DEV_RUN_STATUSES : DEV_STATUSES;
-      if (kind === "implementation" && !devStatuses.includes(issue.status)) {
+      if (kind === "dev" && !devStatuses.includes(issue.status)) {
         throw new Error(`${issue.key} has status ${issue.status || "unknown"}. A dev run needs ${devStatuses.join(", ")}.`);
       }
       const { base, heldBy } = await step(order.of(r, { atClaim: true }));
@@ -392,7 +392,7 @@ export function createClaim({
       log(`hold check: the runner cannot list the queued runs: ${err}`);
       return;
     }
-    const dev = queued.filter((r) => r.kind === "implementation" && !r.worktree);
+    const dev = queued.filter((r) => r.kind === "dev" && !r.worktree);
     for (const id of holdLines.keys()) if (!dev.some((r) => r.id === id)) holdLines.delete(id);
     const check = order.check();
     for (const r of dev) {

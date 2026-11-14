@@ -999,7 +999,7 @@ describe("sync after a publish", () => {
   it("queues the dev run after the sync that starts after a sync in flight, with dev_after_scoping auto", async () => {
     const single = draft({ members: epic().map(epicMember), docs: [draftDoc({ ref: "WT-12", markdown: spec })] });
     const { fake, linear, end } = served(single, { settings: fixedSettings({ devAfterScoping: "auto" }) });
-    fake.runs.create.mockImplementation(async (input) => run({ id: "run9", watchId: input.watchId, kind: "implementation", status: "queued" }));
+    fake.runs.create.mockImplementation(async (input) => run({ id: "run9", watchId: input.watchId, kind: "dev", status: "queued" }));
     const hang = deferred();
     const list = linear.listIssues.getMockImplementation()!;
     linear.listIssues.mockImplementationOnce(async (input) => {
@@ -1246,7 +1246,7 @@ describe("dev runs after a publish", () => {
     const t = setup(start, {}, { settings });
     t.fake.runs.get.mockResolvedValue(run({ kind: "scoping", status: "waiting", watchId: "w-scope", sdkSessionId: "sdk-1" }));
     t.fake.runs.create.mockImplementation(async (input) =>
-      run({ id: `run-${input.watchId}`, watchId: input.watchId, kind: "implementation", status: "queued" }),
+      run({ id: `run-${input.watchId}`, watchId: input.watchId, kind: "dev", status: "queued" }),
     );
     return t;
   };
@@ -1291,7 +1291,7 @@ describe("dev runs after a publish", () => {
   it("queues a dev run of a single issue in Todo in the watch of the scoping run, after a sync of the moved issue", async () => {
     const { fake, linear, logs, publish } = auto(single());
     await publish();
-    expect(fake.runs.create.mock.calls).toEqual([[{ watchId: "w-scope", kind: "implementation" }]]);
+    expect(fake.runs.create.mock.calls).toEqual([[{ watchId: "w-scope", kind: "dev" }]]);
     expect(fake.watches.create).not.toHaveBeenCalled();
     expect(fake.runs.get).toHaveBeenCalledWith("run1");
     // The API gates a dev run on its copy of the issue: the sync comes first.
@@ -1313,8 +1313,8 @@ describe("dev runs after a publish", () => {
     await publish();
     // The blocker WT-201 first, then WT-200. WT-14 kept In Progress, WT-13 is a cancel, and the root has children.
     expect(devRuns(fake)).toEqual([
-      { watchId: "w-open", kind: "implementation" },
-      { issue: "WT-200", kind: "implementation", startedBy: "watchtower" },
+      { watchId: "w-open", kind: "dev" },
+      { issue: "WT-200", kind: "dev", startedBy: "watchtower" },
     ]);
     expect(fake.runs.create.mock.invocationCallOrder[0]!).toBeLessThan(fake.watches.create.mock.invocationCallOrder[0]!);
     expect(fake.watches.list.mock.calls.map(([p]) => p)).toEqual([{ issue: "WT-201" }, { issue: "WT-200" }]);
@@ -1380,7 +1380,7 @@ describe("dev runs after a publish", () => {
     // The API acked the wakeup: a failure of the publish gets 409, so the runner does not send it.
     expect(fake.drafts.failPublish).not.toHaveBeenCalled();
     expect(state.draft.publishFailure).toBeNull();
-    expect(fake.runs.create.mock.calls).toEqual([[{ watchId: "w-scope", kind: "implementation" }]]);
+    expect(fake.runs.create.mock.calls).toEqual([[{ watchId: "w-scope", kind: "dev" }]]);
     expect(logs).toContain("publish WT-12: the API completed the draft, so the publish is done");
     expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: "waiting" }));
   });
