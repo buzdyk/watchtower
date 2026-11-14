@@ -272,7 +272,7 @@ function SettingsForm({
           setFields(Object.assign(fieldsOf(now.settings), Object.fromEntries(mine.map((key) => [key, fields[key]]))));
           setConflict({ number: now.number, keys: mine.filter((key) => theirs.includes(key) && different.includes(key)) });
         } else if (err instanceof ApiTimeoutError)
-          setError(`Could not save: ${err.message}. The API can still have saved the settings: look in the Versions list before you save again.`);
+          setError(`The API did not answer in ${err.timeoutMs / 1000} s, so the page does not know if it saved the settings. Look in the Versions list before you save again.`);
         // A 2xx is a save: only the body of the answer is not readable.
         else if (err instanceof UnreadableBodyError)
           setError(`The API answered ${err.status}: it saved the settings. The page cannot read the body of the answer: look in the Versions list for the new version.`);

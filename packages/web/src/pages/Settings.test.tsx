@@ -220,8 +220,9 @@ describe("settings page", () => {
     await user.click(save(v));
     const alert = await main(v).findByRole("alert");
     expect(alert).toHaveTextContent(
-      "Could not save: the API did not answer in 30 s. The API can still have saved the settings: look in the Versions list before you save again.",
+      "The API did not answer in 30 s, so the page does not know if it saved the settings. Look in the Versions list before you save again.",
     );
+    expect(alert).not.toHaveTextContent("Could not save");
     await user.click(save(v));
     expect(await f.findByRole("status")).toHaveTextContent("Version 3 has your settings. It is now the current version of WT.");
     expect(main(v).queryByRole("alert")).not.toBeInTheDocument();
