@@ -32,7 +32,12 @@ const FILES: BranchFile[] = [
 const ISSUE = { title: "Runner: the shape", description: "Pick the shape." };
 const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", ...ISSUE };
 
-function setup({ answer, files = FILES, jev = true }: { answer?: HandoffAnswer | Error; files?: BranchFile[] | Error; jev?: boolean } = {}) {
+function setup({
+  answer,
+  files = FILES,
+  jev = true,
+  holdPaths = () => HOLD_PATHS,
+}: { answer?: HandoffAnswer | Error; files?: BranchFile[] | Error; jev?: boolean; holdPaths?: () => string[] } = {}) {
   const port = {
     routing: vi.fn(),
     extraction: vi.fn(),
@@ -47,7 +52,7 @@ function setup({ answer, files = FILES, jev = true }: { answer?: HandoffAnswer |
     return { files, paths: files.map((f) => f.path) };
   });
   const lines: string[] = [];
-  const pick = createHandoffShape({ jev: jev ? port : undefined, holdPaths: () => HOLD_PATHS, lineCounts, log: (m) => lines.push(m) });
+  const pick = createHandoffShape({ jev: jev ? port : undefined, holdPaths, lineCounts, log: (m) => lines.push(m) });
   return { pick, port, lineCounts, lines };
 }
 
@@ -152,6 +157,15 @@ describe("the pick of the shape of a handoff run (the first Contract table of WT
       pLight: 0.99,
     });
     expect(port.handoff).toHaveBeenCalledOnce();
+  });
+
+  // The hold paths come from the settings of the team, which change with no restart: each pick reads them again.
+  it("a new merge_hold_paths applies to the next pick: full with the reason hold-path", async () => {
+    let holdPaths = HOLD_PATHS;
+    const { pick } = setup({ answer: jevAnswer(0.95, 0.99), holdPaths: () => holdPaths });
+    expect(await pick("run1", input)).toMatchObject({ review: "light", reviewReason: "jev" });
+    holdPaths = ["packages/runner/src/*.ts"];
+    expect(await pick("run1", input)).toMatchObject({ review: "full", reviewReason: "hold-path" });
   });
 
   // Rule 4 applies only after rule 3: with no Jev answer, the pick ends at rule 2.
