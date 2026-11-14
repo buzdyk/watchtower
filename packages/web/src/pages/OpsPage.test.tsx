@@ -629,14 +629,17 @@ describe("ops page", () => {
   });
 
   it.for([
-    ["waits for an answer", op({ opsAction: "release", status: "waiting" }), "Waiting for an answer"],
-    ["is interrupted", op({ opsAction: "release", status: "interrupted", error: "No heartbeat. The runner resumes the run." }), "Interrupted: No heartbeat. The runner resumes the run."],
-    ["runs", op({ opsAction: "release", status: "running" }), "Running"],
-  ] as const)("shows the state of the op in the row of a running release whose op %s", async ([, last, text]) => {
+    ["waits for an answer", op({ opsAction: "release", status: "waiting" }), "Waiting for an answer", "release-state"],
+    ["is interrupted", op({ opsAction: "release", status: "interrupted", error: "No heartbeat. The runner resumes the run." }), "Interrupted: No heartbeat. The runner resumes the run.", "run-error"],
+    ["runs", op({ opsAction: "release", status: "running" }), "Running", "release-state"],
+  ] as const)("shows the state of the op in the row of a running release whose op %s", async ([, last, text, cls]) => {
     const r = release({ status: "running", sha: null, finishedAt: null, summary: null });
     const v = view(fakeClient({ ops: async () => ops({ last: { runner: null, pull: null, up: null, release: last } }), releases: async () => [r] }), "/ops");
     const row = within(await releaseList(v)).getByRole("article");
-    expect(within(row).getByText(text)).toHaveClass("state");
+    // A line of the row, not the box of an empty state.
+    const line = within(row).getByText(text);
+    expect(line).toHaveClass(cls);
+    expect(line).not.toHaveClass("state");
   });
 
   it('shows "Running" in the row of a running release whose run is not the last release op', async () => {
@@ -644,7 +647,7 @@ describe("ops page", () => {
     const r = release({ status: "running", sha: null, finishedAt: null, summary: null });
     const v = view(fakeClient({ ops: async () => ops({ last: { runner: null, pull: null, up: null, release: last } }), releases: async () => [r] }), "/ops");
     const row = within(await releaseList(v)).getByRole("article");
-    expect(within(row).getByText("Running")).toHaveClass("state");
+    expect(within(row).getByText("Running")).toHaveClass("release-state");
     expect(within(row).queryByText("Waiting for an answer")).not.toBeInTheDocument();
   });
 

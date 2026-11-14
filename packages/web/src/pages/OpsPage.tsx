@@ -728,12 +728,20 @@ function ReleaseLine({ release }: { release: ReleaseListItem }) {
 // The state line of a running release. The user answers the question of a waiting release on its watch, not on this
 // tab, so the row says that the release waits. The state comes from the last release op when its run is the run of the release.
 // Another running release shows "Running".
-const releaseState = (op: Run | null, runId: string): string => {
-  if (op?.id !== runId) return "Running";
-  if (op.status === "waiting") return "Waiting for an answer";
-  if (op.status === "interrupted") return op.error ? `Interrupted: ${op.error}` : "Interrupted";
-  return "Running";
+// An interrupted op shows as an error.
+const releaseState = (op: Run | null, runId: string): { text: string; error: boolean } => {
+  if (op?.id !== runId) return { text: "Running", error: false };
+  if (op.status === "waiting") return { text: "Waiting for an answer", error: false };
+  if (op.status === "interrupted") {
+    return { text: op.error ? `Interrupted: ${op.error}` : "Interrupted", error: true };
+  }
+  return { text: "Running", error: false };
 };
+
+function ReleaseState({ op, runId }: { op: Run | null; runId: string }) {
+  const { text, error } = releaseState(op, runId);
+  return <p className={error ? "run-error" : "release-state"}>{text}</p>;
+}
 
 // The name of a full row gives the short SHA and the status. Only a running release shows its state as text.
 function ReleaseRow({ release, op }: { release: ReleaseListItem; op: Run | null }) {
@@ -746,7 +754,7 @@ function ReleaseRow({ release, op }: { release: ReleaseListItem; op: Run | null 
         {/* The run of a release is an ops run: /runs/:id opens its watch. */}
         <WatchIconLink to={`/runs/${encodeURIComponent(release.runId)}`} label="Open the watch" size={14} />
       </p>
-      {release.status === "running" && <p className="state">{releaseState(op, release.runId)}</p>}
+      {release.status === "running" && <ReleaseState op={op} runId={release.runId} />}
       {release.status === "done" && <ReleasePublish release={release} />}
       {release.failedStep && <p className="run-error">Failed step: {release.failedStep}</p>}
       {/* The failed step is null when op_execute did not run, or when a restart lost its result (ADR 0023). */}

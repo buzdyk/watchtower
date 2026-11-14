@@ -731,6 +731,13 @@ a {
   font-weight: 600;
 }
 
+/* The state of a running release: a line of the row, not the box of an empty state. */
+.release-state {
+  margin: var(--space-2) 0 0;
+  color: var(--gray-11);
+  font-size: var(--text-sm);
+}
+
 .release-list-label + .release-prs {
   margin-top: var(--space-1);
 }
