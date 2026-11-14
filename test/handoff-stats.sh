@@ -175,6 +175,8 @@ const reviews = process.argv[3] === "shapes" ? [
   // s2: a blocker filed, a blocker that is not a fault, and a blocker with no answer.
   { id: "rv6", reviewerRunId: "s2", findings: [answered("blocking", "file"), answered("blocking", "fix", "answer"), answered("blocking")] },
   { id: "rv7", reviewerRunId: "s3", findings: [answered("blocking", "fix")] },
+  // s4 has no usage: its blocker is not in $/blocker.
+  { id: "rv8", reviewerRunId: "s4", findings: [answered("blocking", "fix")] },
 ] : [
   { id: "rv1", reviewerRunId: "h9", findings: [finding("non-blocking"), finding("blocking")] },
   { id: "rv2", reviewerRunId: "h2", findings: [finding("blocking")] },
@@ -476,14 +478,16 @@ check "the shapes table: cost/run of the runs with usage, the seat faults by the
 none* 1 - 0.00 0.00 - - 0 - 0 0 0
 output/light 11 1.50 0.09 0.00 - 0.00 1 15.00 1 1 1
 output/skim* 2 1.50 0.50 0.50 - 1.00 1 1.50 0 0 0
-shots/full* 3 7.50 0.33 0.00 1.00 0.50 0 3.75 0 0 1" ]'
+shots/full* 3 7.50 0.67 0.00 1.00 0.50 0 3.75 0 0 1" ]'
+check "\$/blocker divides the cost by the blockers of the runs with usage only, not by the blocker of a run with no usage" \
+  '[ "$(table "Shapes:" | grep "^shots/full" | cut -d" " -f4,9)" = "0.67 3.75" ]'
 check "the size bands table: ≤skim by the limit of the shape, a shape with no limit in ≤200, ≤500, >500, and unknown for an open PR and a merge not in the log" \
   '[ "$(table "Size bands:")" = "size/review runs cost/run seat-B/run seat-N/run slice-B/run regrill-B/run not-fault \$/blocker answers extractions reverts
 ≤skim/skim* 1 2.00 1.00 1.00 - 1.00 1 1.00 0 0 0
 ≤200/full* 1 5.00 0.00 0.00 0.00 0.00 0 - 0 0 0
 ≤200/light* 1 4.00 1.00 0.00 - 0.00 1 4.00 0 1 1
 ≤500/full* 1 10.00 1.00 0.00 2.00 1.00 0 2.50 0 0 1
->500/full* 1 - 0.00 0.00 - - 0 - 0 0 0
+>500/full* 1 - 1.00 0.00 - - 0 - 0 0 0
 unknown/light 10 1.22 0.00 0.00 - - 0 - 1 0 0
 unknown/skim* 1 1.00 0.00 0.00 - - 0 - 0 0 0" ]'
 check "a PR of an other repo with the number of a PR of origin is unknown, with no revert, and not in the band of that PR" \

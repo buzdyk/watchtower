@@ -81,8 +81,8 @@
 //              count. A run with no outcome, or with a null count (slice in a light or skim review), is not in it.
 //   not-fault  the findings whose last answer has the triage answer. A note gives the count of the findings with no
 //              answer, which are in no column.
-//   $/blocker  the cost of the row ÷ (seat-B + slice-B + regrill-B), the sums of the row. - when that sum is 0 or no
-//              run of the row has usage.
+//   $/blocker  the cost of the row ÷ (seat-B + slice-B + regrill-B), the sums of the runs of the row with usage. - when
+//              that sum is 0.
 //   answers, extractions  the misses, by the rules of the main table.
 //   reverts    the merged handoffs whose PR has a revert on origin/main: a commit whose message says
 //              "Reverts <owner>/<repo>#N" in any letter case, or a merge of a branch revert-N-….
@@ -515,29 +515,37 @@ if (shapes) {
       if (key === null) continue;
       if (!sums.has(key)) {
         sums.set(key, {
-          runs: 0, withUsage: 0, cost: 0, seatB: 0, seatN: 0, slice: 0, withSlice: 0, regrill: 0, withRegrill: 0,
+          runs: 0, withUsage: 0, cost: 0, usageBlockers: 0, seatB: 0, seatN: 0, slice: 0, withSlice: 0, regrill: 0, withRegrill: 0,
           notFault: 0, answers: 0, extractions: 0, reverts: 0,
         });
       }
       const s = sums.get(key);
       s.runs++;
-      if (run.usage) {
-        s.withUsage++;
-        s.cost += run.usage.costUsd;
-      }
+      // The blockers of the run: the seat, the slice and the re-grill blockers.
+      let blockers = 0;
       for (const finding of findingsOf.get(run.id) ?? []) {
         const triage = triageOf(finding);
-        if (triage === "fix" || triage === "file") s[finding.severity === "blocking" ? "seatB" : "seatN"]++;
-        else if (triage === "answer") s.notFault++;
+        if (triage === "fix" || triage === "file") {
+          s[finding.severity === "blocking" ? "seatB" : "seatN"]++;
+          if (finding.severity === "blocking") blockers++;
+        } else if (triage === "answer") s.notFault++;
       }
       const outcome = run.handoffOutcome ?? null;
       if (outcome !== null && outcome.sliceBlocking !== null) {
         s.withSlice++;
         s.slice += outcome.sliceBlocking;
+        blockers += outcome.sliceBlocking;
       }
       if (outcome !== null && outcome.regrillBlocking !== null) {
         s.withRegrill++;
         s.regrill += outcome.regrillBlocking;
+        blockers += outcome.regrillBlocking;
+      }
+      // $/blocker divides the cost by the blockers of the same runs: a run with no usage adds to neither.
+      if (run.usage) {
+        s.withUsage++;
+        s.cost += run.usage.costUsd;
+        s.usageBlockers += blockers;
       }
       s.answers += answersOf.get(run.id) ?? 0;
       const merged = mergedOf.get(run.id);
@@ -551,7 +559,6 @@ if (shapes) {
       ["runs", "cost/run", "seat-B/run", "seat-N/run", "slice-B/run", "regrill-B/run", "not-fault", "$/blocker", "answers", "extractions", "reverts"],
       ...keys.map((key) => {
         const s = sums.get(key);
-        const blockers = s.seatB + s.slice + s.regrill;
         return [
           s.runs < MIN_RUNS ? `${key}*` : key,
           String(s.runs),
@@ -561,7 +568,7 @@ if (shapes) {
           per(s.slice, s.withSlice, 2),
           per(s.regrill, s.withRegrill, 2),
           String(s.notFault),
-          blockers === 0 || s.withUsage === 0 ? "-" : (s.cost / blockers).toFixed(2),
+          s.usageBlockers === 0 ? "-" : (s.cost / s.usageBlockers).toFixed(2),
           String(s.answers),
           String(s.extractions),
           String(s.reverts),
