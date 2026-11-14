@@ -12,8 +12,8 @@ const stopped = {
   usageLimit: null,
 };
 
-// A report with no repo, no contract and no slots, as an older runner sends.
-const none = { repo: null, contract: null, slots: null };
+// A report with no repo, no contract, no slots, no host and no code, as an older runner sends.
+const none = { repo: null, contract: null, slots: null, host: null, code: null };
 
 const paused = {
   claimStop: null,
@@ -23,7 +23,7 @@ const paused = {
 describe("runner", () => {
   it("gives no report before the first one", async () => {
     const { client } = await setup();
-    expect(await client.runner.get({ team: "WT" })).toEqual({ team: "WT", report: null, lease: null, drain: null });
+    expect(await client.runner.get({ team: "WT" })).toEqual({ team: "WT", report: null, lease: null, drain: null, heartbeatAt: null });
   });
 
   it("stores the last report with the time of the API, and replaces it on the next", async () => {
@@ -34,7 +34,7 @@ describe("runner", () => {
     const after = Date.now();
     expect(put.status).toBe(200);
     const first = put.body as RunnerState;
-    expect(first).toEqual({ team: "WT", report: { ...stopped, ...none, reportedAt: expect.any(String) }, lease: null, drain: null });
+    expect(first).toEqual({ team: "WT", report: { ...stopped, ...none, reportedAt: expect.any(String) }, lease: null, drain: null, heartbeatAt: null });
     expect(first.report!.reportedAt).not.toBe("2000-01-01T00:00:00.000Z");
     expect(Date.parse(first.report!.reportedAt)).toBeGreaterThanOrEqual(before);
     expect(Date.parse(first.report!.reportedAt)).toBeLessThanOrEqual(after);
@@ -93,6 +93,40 @@ describe("runner", () => {
     expect((await call("PUT", "/runner?team=WT", { claimStop: null, usageLimit: null, slots: { maxRuns: 5, active: -1, forced: 0 } })).status).toBe(400);
   });
 
+  it("stores the host and the code of the runner, and gives null for a report with none (WT-553)", async () => {
+    const { client } = await setup();
+    const commit = "c".repeat(40);
+    const digest = "d".repeat(64);
+    const both = { claimStop: null, usageLimit: null, host: "devbox", code: { commit, digest } };
+    expect((await client.runner.report(both, { team: "WT" })).report).toMatchObject({ host: "devbox", code: { commit, digest } });
+    expect((await client.runner.get({ team: "WT" })).report).toMatchObject({ host: "devbox", code: { commit, digest } });
+    const package_ = { ...both, code: { commit: null, digest } };
+    expect((await client.runner.report(package_, { team: "WT" })).report).toMatchObject({ code: { commit: null, digest } });
+    const checkout = { ...both, code: { commit, digest: null } };
+    expect((await client.runner.report(checkout, { team: "WT" })).report).toMatchObject({ code: { commit, digest: null } });
+    // A code with both null is a code that the runner does not know: it reads as null.
+    const unknown = { ...both, code: { commit: null, digest: null } };
+    expect((await client.runner.report(unknown, { team: "WT" })).report).toMatchObject({ host: "devbox", code: null });
+    // An older runner sends neither.
+    expect((await client.runner.report({ claimStop: null, usageLimit: null }, { team: "WT" })).report).toMatchObject({ host: null, code: null });
+  });
+
+  it("rejects a host or a code that is not valid (WT-553)", async () => {
+    const { call, client } = await setup();
+    const first = await client.runner.report({ ...stopped, host: "devbox" }, { team: "WT" });
+    for (const body of [
+      { ...stopped, host: "" },
+      { ...stopped, host: "h".repeat(201) },
+      { ...stopped, code: { commit: "abc1234", digest: null } },
+      { ...stopped, code: { commit: "C".repeat(40), digest: null } },
+      { ...stopped, code: { commit: null, digest: "d".repeat(63) } },
+      { ...stopped, code: { commit: null } },
+    ]) {
+      expect((await call("PUT", "/runner?team=WT", body)).status, JSON.stringify(body)).toBe(400);
+    }
+    expect(await client.runner.get({ team: "WT" })).toEqual(first);
+  });
+
   it("needs the token", async () => {
     const { call } = await setup();
     expect((await call("GET", "/runner?team=WT", undefined, null)).status).toBe(401);
@@ -135,7 +169,7 @@ describe("the runner lease", () => {
     const { client, db } = await setup();
     expect((await client.runner.get({ team: "WT" })).lease).toBeNull();
     const { lease } = await client.runner.lease(A, { team: "WT" });
-    expect(await client.runner.get({ team: "WT" })).toEqual({ team: "WT", report: null, lease, drain: null });
+    expect(await client.runner.get({ team: "WT" })).toEqual({ team: "WT", report: null, lease, drain: null, heartbeatAt: expect.any(String) });
     await db.update(runnerReport).set({ leaseExpiresAt: "2000-01-01T00:00:00.000Z" });
     expect((await client.runner.get({ team: "WT" })).lease).toEqual({ ...lease, expiresAt: "2000-01-01T00:00:00.000Z" });
     await db.update(runnerReport).set({ leaseExpiresAt: null });
@@ -219,12 +253,38 @@ describe("the runner lease", () => {
   it("keeps the report apart from the lease", async () => {
     const { client } = await setup();
     const { lease } = await client.runner.lease(A, { team: "WT" });
-    expect(await client.runner.get({ team: "WT" })).toEqual({ team: "WT", report: null, lease, drain: null });
+    expect(await client.runner.get({ team: "WT" })).toEqual({ team: "WT", report: null, lease, drain: null, heartbeatAt: expect.any(String) });
     const report = await client.runner.report(stopped, { team: "WT" });
     expect(report.lease).toEqual(lease);
     expect((await client.runner.lease(B, { team: "WT" })).held).toBe(false);
     await client.runner.release(A, { team: "WT" });
     expect(await client.runner.get({ team: "WT" })).toEqual({ ...report, lease: null });
+  });
+
+  it("sets heartbeatAt with the API clock at each take that holds, keeps it on a release and on a 409 (WT-553)", async () => {
+    const { call, client } = await setup();
+    const heartbeat = async () => (await client.runner.get({ team: "WT" })).heartbeatAt;
+    const before = Date.now();
+    await client.runner.lease(A, { team: "WT" });
+    const after = Date.now();
+    const first = await heartbeat();
+    expect(Date.parse(first!)).toBeGreaterThanOrEqual(before);
+    expect(Date.parse(first!)).toBeLessThanOrEqual(after);
+    // The renew moves it on.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await client.runner.lease(A, { team: "WT" });
+    const renewed = await heartbeat();
+    expect(renewed! > first!).toBe(true);
+    // A take of another runner gets 409 and does not change it.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect((await call("PUT", "/runner/lease?team=WT", B)).status).toBe(409);
+    expect(await heartbeat()).toBe(renewed);
+    // The release keeps it, and a report does not change it.
+    await client.runner.release(A, { team: "WT" });
+    expect(await heartbeat()).toBe(renewed);
+    await client.runner.report(stopped, { team: "WT" });
+    expect(await heartbeat()).toBe(renewed);
+    expect((await client.runner.list()).find((r) => r.team === "WT")?.heartbeatAt).toBe(renewed);
   });
 
   it("rejects a body that is not valid, and needs the token", async () => {
@@ -246,7 +306,7 @@ describe("the runner of each team", () => {
   it("stores the repo and the contract of the report, and null when the report has none", async () => {
     const { client } = await setup();
     const sent = await client.runner.report({ ...stopped, repo, contract }, { team: "NS" });
-    expect(sent).toEqual({ team: "NS", report: { ...stopped, repo, contract, slots: null, reportedAt: expect.any(String) }, lease: null, drain: null });
+    expect(sent).toEqual({ team: "NS", report: { ...stopped, repo, contract, slots: null, host: null, code: null, reportedAt: expect.any(String) }, lease: null, drain: null, heartbeatAt: null });
     expect(await client.runner.get({ team: "NS" })).toEqual(sent);
     expect((await client.runner.report(stopped, { team: "NS" })).report).toEqual({ ...stopped, ...none, reportedAt: expect.any(String) });
   });
@@ -258,7 +318,7 @@ describe("the runner of each team", () => {
     expect(await client.runner.get({ team: "NS" })).toEqual(ns);
     expect(await client.runner.get({ team: "WT" })).toEqual(wt);
     expect(wt.team).toBe("WT");
-    expect(await client.runner.get({ team: "OPS" })).toEqual({ team: "OPS", report: null, lease: null, drain: null });
+    expect(await client.runner.get({ team: "OPS" })).toEqual({ team: "OPS", report: null, lease: null, drain: null, heartbeatAt: null });
   });
 
   it("gives the lease of a team while a runner of another team holds its own, and 409 to a second runner of the team", async () => {
@@ -293,7 +353,7 @@ describe("the runner of each team", () => {
     const { lease } = await client.runner.lease(A, { team: "NS" });
     await client.runner.lease(B, { team: "OPS" });
     await client.runner.drain({ opsRunId: null, runner: B.runner }, { team: "AB" });
-    expect(await client.runner.list()).toEqual([{ ...ns, lease }, wt]);
+    expect(await client.runner.list()).toEqual([{ ...ns, lease, heartbeatAt: expect.any(String) }, wt]);
   });
 
   it("answers 400 for a team that is not a team key", async () => {
@@ -312,7 +372,7 @@ describe("the runner of each team", () => {
     const ab2 = await client.runner.report(stopped, { team: "AB2" });
     expect(ab2).toMatchObject({ team: "AB2" });
     const { lease } = await client.runner.lease(A, { team: "AB2" });
-    expect(await client.runner.get({ team: "AB2" })).toEqual({ ...ab2, lease });
+    expect(await client.runner.get({ team: "AB2" })).toEqual({ ...ab2, lease, heartbeatAt: expect.any(String) });
   });
 
   it("needs the token for GET /runners", async () => {
@@ -346,7 +406,7 @@ describe("the drain record of the runner", () => {
     expect(Date.parse(drain.since)).toBeGreaterThanOrEqual(before);
     expect(Date.parse(drain.since)).toBeLessThanOrEqual(after);
     expect(Date.parse(drain.until)).toBe(Date.parse(drain.since) + DRAIN_MS);
-    expect(await client.runner.get({ team: "WT" })).toEqual({ team: "WT", report: null, lease: null, drain });
+    expect(await client.runner.get({ team: "WT" })).toEqual({ team: "WT", report: null, lease: null, drain, heartbeatAt: null });
   });
 
   it("replaces an older record", async () => {

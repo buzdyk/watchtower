@@ -77,6 +77,7 @@ export function opsRoutes(db: Api) {
             status: "queued",
             createdAt: at,
             updatedAt: at,
+            statusAt: at,
           })
           .returning(fields(runs));
         if (action === "release") await addRelease(tx, row!.id, at);

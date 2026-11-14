@@ -38,7 +38,8 @@ const run = {
   cwd: null,
   lastHeartbeatAt: null,
   createdAt: "2026-10-26T10:00:00.000Z",
-  updatedAt: "2026-10-26T10:00:00.000Z",
+  updatedAt: "2026-10-26T10:05:00.000Z",
+  statusAt: "2026-10-26T10:00:00.000Z",
   claimedAt: "2026-10-26T10:00:00.000Z",
 };
 
@@ -64,6 +65,15 @@ describe("runs.claim", () => {
     const forced = client(204);
     await forced.api.runs.claim({ runner: "6f1c2a52-0d5e-4a43-9b8e-3c1d7f0a2b11", team: "WT", forced: true });
     expect(forced.fetch.mock.calls[0]![0]).toBe("http://api/runs/claim?runner=6f1c2a52-0d5e-4a43-9b8e-3c1d7f0a2b11&team=WT&forced=true");
+  });
+
+  it("parses statusAt, and a run without a statusAt that is a time does not parse", async () => {
+    expect(await client(200, run).api.runs.claim({ team: "WT" })).toMatchObject({ statusAt: "2026-10-26T10:00:00.000Z" });
+    const { statusAt: _, ...noStatusAt } = run;
+    for (const body of [noStatusAt, { ...run, statusAt: null }, { ...run, statusAt: "soon" }]) {
+      const err = await client(200, body).api.runs.claim({ team: "WT" }).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(UnreadableRunError);
+    }
   });
 
   it("returns null when no run is queued", async () => {
@@ -620,7 +630,7 @@ describe("wakeups.pending", () => {
 });
 
 describe("the team of a route", () => {
-  const state = { team: "NS", report: null, lease: null, drain: null };
+  const state = { team: "NS", report: null, lease: null, drain: null, heartbeatAt: null };
   const lease = { runner: "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01", pid: 101 };
 
   it("sends the team in the query of each route that keeps one state for each team", async () => {

@@ -4,7 +4,7 @@
 
 [ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md) gives each team its own supervisor. `POST /ops` takes a team, and the Ops page picks it. The api keeps one supervisor report and heartbeat for each team. A supervisor claims only the ops runs of its team, and at most one ops run is active for each team. The supervisor of a project devcontainer has only the `runner` action: it installs the runner package again at the contract version of the api and starts the runner again. After its ops run ends, the supervisor starts again on the new package. `pull` and `up` exist only for `WT`, in the watchtower devcontainer.
 
-[ADR 0035](0035-pull-and-release-merge-origin-main-into-local-commits-and-push-main.md) changes the pull for a checkout with commits that `origin/main` does not have: the pull merges `origin/main` into them with `git merge --no-edit`, pushes `main`, then runs `make install`. `op_execute` does not refuse such a checkout. A merge in progress after a failed merge gets `git merge --abort`.
+[ADR 0035](0035-pull-and-release-merge-origin-main-into-local-commits-and-push-main.md) changes the pull for a checkout with commits that `origin/main` does not have: the pull merges `origin/main` into them with `git merge --no-edit`, pushes `main`, then runs `make install`. `op_execute` does not refuse such a checkout. A merge in progress after a failed merge gets `git merge --abort`. The supervisor also restores the tracked files of a failed merge, and pauses `watchtower-api` and `watchtower-web` for the merge step.
 
 [ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves the runner settings from `watchtower.yaml` to the store. The runner reads a change of the settings with no `runner` action.
 

@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import type { OpsAction, RunStackService } from "@watchtower/contract";
 import { vi } from "vitest";
 import { createOpsTools, type OpsToolContext, type OpsToolset } from "../src/ops-tools.ts";
-import { CONFLICTS_READ, createOps, type Exec, type ExecResult, FILES_READ, MERGE_BASE_READ, SERVICES, STATUS_READ, UNTRACKED_READ } from "../src/ops.ts";
+import { CHANGED_READ, CONFLICTS_READ, createOps, RESTORE as RESTORE_ARGS, type Exec, type ExecResult, FILES_READ, MERGE_BASE_READ, SERVICES, spawnExec, STATUS_READ, UNTRACKED_READ } from "../src/ops.ts";
 import { fakeClient, run } from "./fakes.ts";
 
 // The command lines of the file lists of git: the changed tracked files, the files with a conflict, and the start of
@@ -20,6 +20,10 @@ export const MERGE_BASE = `git ${MERGE_BASE_READ.join(" ")}`;
 // --no-renames, so a read with rename detection gets no added paths.
 export const ADDED = "git -c core.quotePath=false diff --name-only -z --no-renames --diff-filter=A HEAD origin/main";
 export const UNTRACKED = `git ${UNTRACKED_READ.join(" ")}`;
+// The read of the paths that the merge changes, before the merge step.
+export const CHANGED = `git ${CHANGED_READ.join(" ")}`;
+// The start of the restore of tracked files to HEAD after a failed merge, which the paths follow.
+export const RESTORE = `git ${RESTORE_ARGS.join(" ")}`;
 
 export const HEALTHY: RunStackService[] = SERVICES.map((name) => ({
   name,
@@ -64,6 +68,16 @@ export type ExecState = {
   // The files that a merge step of fail writes into the cwd before it fails, and the head after it. Null: head stays.
   failWrites: string[];
   failHead: string | null;
+  // The tracked files that a merge step of fail leaves changed: it adds them to changed. CHANGED gives them, with
+  // added, as the paths of the merge.
+  failChanges: string[];
+  // The count of the restores of git restore that fail before one passes. A restore that passes takes its paths
+  // out of changed.
+  restoreFails: number;
+  // The tracked files that each git restore leaves changed: the restore exits 1 on them.
+  restoreStuck: string[];
+  // Each pause and unpause of docker compose, as "pause <service>" or "unpause <service>".
+  composeLog: string[];
 };
 
 // A stand-in for the commands. It records each command line with its cwd and env.
@@ -89,6 +103,10 @@ export function fakeExec(over: Partial<ExecState> = {}) {
     tracked: [],
     failWrites: [],
     failHead: null,
+    failChanges: [],
+    restoreFails: 0,
+    restoreStuck: [],
+    composeLog: [],
     ...over,
   };
   const calls: { line: string; cwd: string; env: NodeJS.ProcessEnv }[] = [];
@@ -108,6 +126,7 @@ export function fakeExec(over: Partial<ExecState> = {}) {
         await writeFile(join(cwd, f), "from origin/main\n");
       }
       if (state.failHead) state.head = state.failHead;
+      state.changed = [...state.changed, ...state.failChanges.filter((f) => !state.changed.includes(f))];
     }
     if (failed) return failed;
     if (line === "git rev-parse --abbrev-ref HEAD") return out(`${state.branch}\n`);
@@ -128,6 +147,7 @@ export function fakeExec(over: Partial<ExecState> = {}) {
     if (line === "git merge --no-edit origin/main") {
       if (state.conflicts.length) {
         state.mergeInProgress = true;
+        state.changed = [...state.changed, ...state.failChanges.filter((f) => !state.changed.includes(f))];
         return { exitCode: 1, output: `${state.conflicts.map((f) => `CONFLICT (content): Merge conflict in ${f}\n`).join("")}Automatic merge failed; fix conflicts and then commit the result.\n` };
       }
       if (state.behind === 0) return out("Already up to date.\n");
@@ -153,6 +173,17 @@ export function fakeExec(over: Partial<ExecState> = {}) {
     if (line === "git remote get-url origin") return out(`${state.origin}\n`);
     if (line === MERGE_BASE) return out(`${state.mergeBase ?? state.head}\n`);
     if (line.startsWith("git log --date-order ")) return out(state.log);
+    if (line === CHANGED) return out([...state.added, ...state.failChanges].map((f) => `${f}\0`).join(""));
+    if (line.startsWith(`${RESTORE} `)) {
+      if (state.restoreFails > 0) {
+        state.restoreFails -= 1;
+        return { exitCode: 1, output: `error: unable to unlink old '${args.at(-1)}': Permission denied\n` };
+      }
+      const paths = args.slice(RESTORE_ARGS.length);
+      state.changed = state.changed.filter((f) => !paths.includes(f) || state.restoreStuck.includes(f));
+      const stuck = paths.filter((f) => state.restoreStuck.includes(f));
+      return stuck.length ? { exitCode: 1, output: stuck.map((f) => `error: unable to unlink old '${f}': Permission denied\n`).join("") } : out("");
+    }
     if (line === ADDED) return out(state.added.map((f) => `${f}\0`).join(""));
     if (line.startsWith(`${UNTRACKED} `)) {
       return out(args.slice(UNTRACKED_READ.length).filter((f) => !state.tracked.includes(f)).map((f) => `${f}\0`).join(""));
@@ -162,6 +193,17 @@ export function fakeExec(over: Partial<ExecState> = {}) {
       const range = `${from}..${to === "HEAD" ? state.head : to}`;
       const files = state.diffs[range] ?? (range === fastForward ? state.files : null);
       return files ? out(files.map((f) => `${f}\0`).join("")) : { exitCode: 128, output: `fatal: bad revision '${range}'\n` };
+    }
+    // The pause and the unpause of a watcher around the merge step.
+    const paused = line.match(/^docker compose (?:-p \S+ )?(pause|unpause) (\S+)$/);
+    if (paused) {
+      state.composeLog.push(`${paused[1]} ${paused[2]}`);
+      // As docker: the unpause of a container that is not paused fails.
+      if (paused[1] === "unpause" && state.services.find((s) => s.name === paused[2])?.state !== "paused") {
+        return { exitCode: 1, output: `Error response from daemon: Container 0123abcd is not paused\n` };
+      }
+      state.services = state.services.map((s) => (s.name === paused[2] ? { ...s, state: paused[1] === "pause" ? "paused" : "running" } : s));
+      return out("");
     }
     if (line.startsWith("docker compose ")) {
       return out(state.services.map((s) => JSON.stringify({ Service: s.name, State: s.state, Health: s.health ?? "" })).join("\n"));
@@ -185,19 +227,37 @@ export const READS = [
   CONFLICTS,
   MERGE_BASE,
 ];
+// The pause and the unpause of the watchers around the merge step.
+export const isPause = (line: string) => /^docker compose (-p \S+ )?(pause|unpause) /.test(line);
 export const isRead = (line: string) =>
-  READS.includes(line) || line.startsWith(`${DIFF} `) || line.startsWith(`${UNTRACKED} `) || line.startsWith("git log --date-order ") || line.startsWith("docker compose ps ");
+  READS.includes(line) || isPause(line) || line === CHANGED || line.startsWith(`${DIFF} `) || line.startsWith(`${UNTRACKED} `) || line.startsWith("git log --date-order ") || line.startsWith("docker compose ps ");
+
+// An exec for a git repo: real commands, and a stand-in for docker that records each docker command line and exits 0
+// with no output. So a test of the pause of the watchers never pauses a stack of the host. inner: the exec of the
+// other commands.
+export function stubDocker(inner: Exec = spawnExec) {
+  const docker: string[] = [];
+  const exec = vi.fn<Exec>(async (file, args, options) => {
+    if (file !== "docker") return inner(file, args, options);
+    docker.push([file, ...args].join(" "));
+    return { exitCode: 0, output: "" };
+  });
+  return { exec, docker };
+}
 
 export async function tempCheckout(): Promise<string> {
   return mkdtemp(join(tmpdir(), "ops-"));
 }
 
 // The ops tools of an ops run of the action of the supervisor of WT, on a fake client and a fake exec, with a clock that sleep moves.
-export async function opsSetup(action: OpsAction, over: Partial<ExecState> = {}, context: Partial<OpsToolContext> = {}) {
+// retryMs: the wait between two tries of a command of the cleanup.
+export async function opsSetup(action: OpsAction, over: Partial<ExecState> = {}, context: Partial<OpsToolContext> = {}, retryMs = 0) {
   const { fake, client, lease, drain } = fakeClient();
   const exec = fakeExec(over);
   const cwd = await tempCheckout();
-  const ops = createOps({ exec: exec.exec, cwd, env: { PATH: "/usr/bin", WATCHTOWER_RUN: "1", HOME: "/home/x" } });
+  // The stderr of the supervisor.
+  const log = vi.fn<(line: string) => void>();
+  const ops = createOps({ exec: exec.exec, cwd, env: { PATH: "/usr/bin", WATCHTOWER_RUN: "1", HOME: "/home/x" }, retryMs, log });
   const clock = { at: Date.parse("2026-10-28T10:00:00.000Z") };
   const r = run({ id: "ops1", watchId: "wops", issue: null, kind: "ops", opsAction: action });
   const make = () =>
@@ -216,7 +276,7 @@ export async function opsSetup(action: OpsAction, over: Partial<ExecState> = {},
       ...context,
     });
   const tools = make();
-  return { fake, client, lease, drain, exec, cwd, clock, run: r, tools, make, call: (name: string, args = {}) => callTool(tools, name, args) };
+  return { fake, client, lease, drain, exec, cwd, clock, log, run: r, tools, make, call: (name: string, args = {}) => callTool(tools, name, args) };
 }
 
 export type ToolAnswer = { error: boolean; text: string; json: any };

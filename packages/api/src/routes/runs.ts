@@ -200,11 +200,16 @@ export type RunRead = { run: RunRow; stack: StackRow | null; version: VersionRef
 // the two reads.
 // The shape goes through StoredHandoffShape: a shape from before the thresholds gets its threshold keys. A shape that
 // does not parse gives 500.
+// Run.chatBefore has only status and error: the two times of StoredChatBefore are for the change of status in the api.
 export function toRun(
-  { run: { turnWakeupId: _wakeup, turnRunner: _runner, stoppedBy: _by, stoppedVia: _via, handoffShape, ...rest }, stack, version, usage }: RunRead,
+  { run: { turnWakeupId: _wakeup, turnRunner: _runner, stoppedBy: _by, stoppedVia: _via, handoffShape, chatBefore, ...rest }, stack, version, usage }: RunRead,
   wait: CheckWait,
 ): Run {
-  const row = { ...rest, handoffShape: handoffShape === null ? null : StoredHandoffShape.parse(handoffShape) };
+  const row = {
+    ...rest,
+    handoffShape: handoffShape === null ? null : StoredHandoffShape.parse(handoffShape),
+    chatBefore: chatBefore === null ? null : { status: chatBefore.status, error: chatBefore.error },
+  };
   const kind = row.kind === "ops" ? row : { ...row, summary: null, opsFollowUp: null };
   const run = {
     ...kind,
@@ -382,7 +387,7 @@ export async function insertRun(
   const at = now();
   const [row] = await store
     .insert(runs)
-    .values({ id: randomUUID(), ...run, kind, prompt, baseSha, fromSighting, status: "queued", createdAt: at, updatedAt: at })
+    .values({ id: randomUUID(), ...run, kind, prompt, baseSha, fromSighting, status: "queued", createdAt: at, updatedAt: at, statusAt: at })
     .returning(fields(runs));
   // A new run has no stack report, no bundle version and no usage row.
   return toRun({ run: row!, stack: null, version: null, usage: null }, null);
@@ -398,7 +403,7 @@ export async function stopRun(tx: Store, run: RunRow, error: string, by: { actor
   const at = now();
   const [row] = await tx
     .update(runs)
-    .set({ status: "failed", error, stoppedAt: at, stoppedBy: by?.actor ?? null, stoppedVia: by?.via ?? null, turnWakeupId: null, forcedAt: null, updatedAt: at })
+    .set({ status: "failed", error, stoppedAt: at, stoppedBy: by?.actor ?? null, stoppedVia: by?.via ?? null, turnWakeupId: null, forcedAt: null, updatedAt: at, statusAt: at })
     .where(eq(runs.id, run.id))
     .returning(fields(runs));
   const acked = await tx
@@ -483,7 +488,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
           .limit(1);
         const [row] = await tx
           .update(runs)
-          .set({ status: "running", claimedAt: at, updatedAt: at, turnWakeupId: null, turnRunner: runner, bundleVersionId: null })
+          .set({ status: "running", claimedAt: at, updatedAt: at, statusAt: at, turnWakeupId: null, turnRunner: runner, bundleVersionId: null })
           .where(and(eq(runs.id, oldest), eq(runs.status, "queued")))
           .returning(fields(runs));
         return row && withStack(tx, row);
@@ -606,9 +611,21 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         const { chatBefore = null, bundleVersionId, summary, opsFollowUp, wakeupId: _wakeup, runner: _runner, ...other } = input;
         const set = run.kind === "ops" ? { ...other, summary, opsFollowUp } : other;
         const at = now();
+        // A chat turn that ends in the status of chatBefore does not change the status for the user: the end of the
+        // turn sets statusAt back to the time before the turn. The change to running keeps that time in chatBefore. A
+        // restart turn of an interrupted chat turn keeps the time of the chat turn.
+        const kept =
+          chatBefore === null
+            ? undefined
+            : run.status === chatBefore.status
+              ? run.statusAt
+              : run.status === "interrupted" && run.chatBefore?.status === chatBefore.status
+                ? run.chatBefore.statusAt
+                : undefined;
+        const stored = chatBefore && { status: chatBefore.status, error: chatBefore.error, turnAt: at, ...(kept && { statusAt: kept }) };
         const turn =
           input.status === "running"
-            ? { lastHeartbeatAt: at, chatBefore, bundleVersionId: bundleVersionId ?? null }
+            ? { lastHeartbeatAt: at, chatBefore: stored, bundleVersionId: bundleVersionId ?? null }
             : bundleVersionId !== undefined
               ? { bundleVersionId }
               : {};
@@ -632,9 +649,14 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         // also when the body sends one.
         const { heldBy, ...rest } = set;
         const change = (input.status ?? run.status) === "queued" ? set : rest;
+        // turnAt equal to statusAt: the status is still the running of the chat turn. After a claim, an interrupt or
+        // another change of status, chatBefore is of an earlier turn, and the change of status gets the time of the write.
+        const before = run.chatBefore?.turnAt === run.statusAt ? run.chatBefore : null;
+        const back = before !== null && input.status === before.status ? before.statusAt : undefined;
+        const statusAt = input.status && input.status !== run.status ? { statusAt: back ?? at } : {};
         const [row] = await tx
           .update(runs)
-          .set({ ...queue, ...change, ...turn, ...turnWakeup, updatedAt: at })
+          .set({ ...queue, ...change, ...turn, ...turnWakeup, ...statusAt, updatedAt: at })
           .where(and(eq(runs.id, run.id), turnGate(input.status)))
           .returning(fields(runs));
         // The global write lock of db.write (ADR 0014) runs the writes one after the other on any pool
@@ -669,9 +691,10 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         requireTurnRunner(run, runner);
         if (!resumeAt && !drained && (await interruptsInARow(tx, run.id)) >= INTERRUPT_LIMIT) {
           const error = `Interrupted ${INTERRUPT_LIMIT} times in a row.`;
+          const at = now();
           const [row] = await tx
             .update(runs)
-            .set({ status: "failed", error, forcedAt: null, updatedAt: now() })
+            .set({ status: "failed", error, forcedAt: null, updatedAt: at, statusAt: at })
             .where(eq(runs.id, run.id))
             .returning(fields(runs));
           if (!row!.sdkSessionId) await withdrawWaitingFixes(tx, row!);
@@ -684,9 +707,10 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
             ? { reason: "drained" as const }
             : { reason: "runner-restarted" as const };
         await addWakeup(tx, { ...wakeup, runId: run.id, refId: run.id });
+        const at = now();
         const [row] = await tx
           .update(runs)
-          .set({ status: "interrupted", error: reason, updatedAt: now() })
+          .set({ status: "interrupted", error: reason, updatedAt: at, statusAt: at })
           .where(eq(runs.id, run.id))
           .returning(fields(runs));
         return withStack(tx, row!);

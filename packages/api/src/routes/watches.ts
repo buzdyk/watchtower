@@ -55,7 +55,7 @@ import { startedBy, writerOf } from "../writer.ts";
 import { ACTIVITY_RETENTION_DAYS, listWatchActivity } from "./activity.ts";
 import { listAsks } from "./asks.ts";
 import { dropChecks, dropChecksOfPr, listChecks } from "./checks.ts";
-import { listExtractions } from "./extractions.ts";
+import { listExtractions, unfixMerged } from "./extractions.ts";
 import { addUserMessage, latestRunUnstarted, listMessages, messageWaits } from "./messages.ts";
 import { ofWatch } from "./owner.ts";
 import { listReplyRounds } from "./reply-rounds.ts";
@@ -378,9 +378,10 @@ async function markDone(store: Store, id: string, by: { actor: Actor; via: Via }
   const blocked = await doneBlocker(store, watch, draftWait ?? undefined);
   if (blocked) throw conflict(blocked);
   if (draftWait) {
+    const at = now();
     await store
       .update(runs)
-      .set({ status: "done", turnWakeupId: null, heldBy: [], forcedAt: null, updatedAt: now() })
+      .set({ status: "done", turnWakeupId: null, heldBy: [], forcedAt: null, updatedAt: at, statusAt: at })
       .where(eq(runs.id, draftWait));
   }
   await dropChecks(store, watch);
@@ -392,15 +393,15 @@ async function markDone(store: Store, id: string, by: { actor: Actor; via: Via }
   return done!;
 }
 
-// The runner saw the merge of the PR at prUrl. The merge ends the watch after the checks of Mark done,
-// and only once: when mergeDoneAt is set, also after a reopen, the call writes nothing. A failed check keeps
-// the watch open, and a later call tries again. prMergedAt keeps its first value. A watch that the user
-// marked done keeps its doneAt and gets no mergeDoneAt. When prUrl is not the PR of the watch, the call
-// writes nothing: the watch got a new PR after the runner read its list. samePr compares the PRs as the
-// runner does, so a rename of the repo keeps the merge.
+// The runner saw the merge of the PR at prUrl. On an open watch, each call first sets each fixing extraction back to
+// unfiled (unfixMerged), so the runner files it as a leftover, and then ends the watch when the checks of Mark done
+// pass. A failed check keeps the watch open for a later call. prMergedAt keeps its first value. A done watch keeps
+// its doneAt and gets no mergeDoneAt. After mergeDoneAt, also after a reopen, or for a prUrl that is not the PR of the
+// watch (samePr, as the runner compares), the call writes nothing.
 async function markMerged(store: Store, id: string, prUrl: string, mergedAt: string): Promise<MergedWatchResult> {
   const watch = await requireWatch(store, id);
   if (!watch.prUrl || !samePr(watch.prUrl, prUrl) || watch.mergeDoneAt) return { watch, blocked: null };
+  if (!watch.doneAt) await unfixMerged(store, watch.id);
   const blocked = watch.doneAt ? null : await doneBlocker(store, watch);
   const prMergedAt = watch.prMergedAt ?? mergedAt;
   if (watch.doneAt || blocked) {

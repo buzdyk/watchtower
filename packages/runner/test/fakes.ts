@@ -213,6 +213,7 @@ export function run(over: Partial<Run> = {}): Run {
     lastHeartbeatAt: null,
     createdAt: now,
     updatedAt: now,
+    statusAt: now,
     claimedAt: now,
     stack: null,
     opsAction: null,
@@ -853,12 +854,13 @@ export function fakeClient() {
         report: { ...input, reportedAt: now },
         lease: lease.holder,
         drain: drain.record,
+        heartbeatAt: null,
       })),
-      get: vi.fn(async (options?: TeamOption) => ({ team: options?.team ?? "WT", report: null as RunnerReport | null, lease: lease.holder, drain: drain.record })),
+      get: vi.fn(async (options?: TeamOption) => ({ team: options?.team ?? "WT", report: null as RunnerReport | null, lease: lease.holder, drain: drain.record, heartbeatAt: null as string | null })),
       // The teams with a runner report: record_extraction takes them.
       list: vi.fn(async () => [
-        { team: "NS", report: null, lease: null, drain: null },
-        { team: "WT", report: null, lease: lease.holder, drain: drain.record },
+        { team: "NS", report: null, lease: null, drain: null, heartbeatAt: null },
+        { team: "WT", report: null, lease: lease.holder, drain: drain.record, heartbeatAt: null as string | null },
       ]),
       lease: vi.fn(async (input: TakeLease, _options?: unknown) => {
         const { holder } = lease;
@@ -1161,7 +1163,7 @@ export function fakeProcesses() {
 
 // The input of a runner report of the claim, as the runner of the tests sends it: no repo, and the contract version of
 // the runner (ADR 0033).
-export const claimReport = (report: Pick<ReportRunner, "claimStop" | "usageLimit">) => ({ ...report, repo: null, contract: CONTRACT_VERSION, slots: { maxRuns: expect.any(Number), active: expect.any(Number), forced: expect.any(Number) } });
+export const claimReport = (report: Pick<ReportRunner, "claimStop" | "usageLimit">) => ({ ...report, repo: null, contract: CONTRACT_VERSION, host: null, code: null, slots: { maxRuns: expect.any(Number), active: expect.any(Number), forced: expect.any(Number) } });
 
 // The team option of each call of the runner of WT to a route of one team (teamClient).
 export const WT = { team: "WT" } as const;

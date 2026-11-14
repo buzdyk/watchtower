@@ -501,8 +501,8 @@ describe("scope and dev", () => {
     await t.db.execute(sql`INSERT INTO watches (id, issue, team, created_at) VALUES ('w2', NULL, 'WT', '2026-01-01T00:00:00.000Z')`);
     await t.db.execute(
       sql.raw(`CREATE FUNCTION rival() RETURNS trigger AS $$ BEGIN
-        INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at)
-          VALUES (${id}, 'w2', ${issue}, NEW.kind, 'rival', 'queued', NEW.created_at, NEW.updated_at);
+        INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at, status_at)
+          VALUES (${id}, 'w2', ${issue}, NEW.kind, 'rival', 'queued', NEW.created_at, NEW.updated_at, NEW.status_at);
         RETURN NEW;
       END $$ LANGUAGE plpgsql`),
     );
@@ -1222,6 +1222,130 @@ describe("fix here", () => {
         status: 409,
         body: { error: "the watch has 1 unfiled extraction" },
       });
+    });
+  });
+
+  // A fix after the merge of the PR is not in the PR and not on main (WT-595).
+  describe("after the merge of the PR", () => {
+    const pr = "https://github.com/buzdyk/watchtower/pull/9";
+    const mergedAt = "2026-10-28T09:00:00.000Z";
+    const chatReplies = async (client: Client) => (await client.wakeups.pending({ team: "WT" })).filter((w) => w.reason === "chat-reply");
+    const withdrawnAt = async (client: Client, watchId: string) => (await userMessages(client, watchId))[0]!.withdrawnAt;
+
+    // A watch with a PR, and an extraction of it that is fixing.
+    async function fixing() {
+      const t = await inWorktree();
+      await t.client.watches.setPr(t.run.watchId!, { prUrl: pr });
+      await t.client.extractions.fixHere(t.e.id);
+      return t;
+    }
+
+    it("refuses a fixed when the watch has prMergedAt, and the extraction stays fixing", async () => {
+      const { call, client, db, run, e } = await fixing();
+      // The merge unfixes the extraction of an open watch. The test sets prMergedAt in the store: the state of a watch
+      // that the user marked done before the merge and then reopened.
+      await db.update(watches).set({ prMergedAt: mergedAt }).where(eq(watches.id, run.watchId!));
+      expect(await call("POST", `/extractions/${e.id}/fixed`, { runId: run.id, sha })).toEqual({
+        status: 409,
+        body: { error: "the PR of the watch merged" },
+      });
+      expect(await client.extractions.get(e.id)).toMatchObject({ status: "fixing", sha: null, decidedBy: "user" });
+    });
+
+    it("gives a repeat fixed with the same sha the extraction as it is, also after the merge", async () => {
+      const { call, client, run, e } = await fixing();
+      const first = await call("POST", `/extractions/${e.id}/fixed`, { runId: run.id, sha });
+      expect(first.body).toMatchObject({ status: "fixed", sha });
+      await client.runs.update(run.id, { status: "done" });
+      await client.watches.merged(run.watchId!, { prUrl: pr, mergedAt });
+      expect(await call("POST", `/extractions/${e.id}/fixed`, { runId: run.id, sha })).toEqual(first);
+      expect(await client.extractions.get(e.id)).toEqual(first.body);
+    });
+
+    it("sets a fixing extraction back to unfiled when it stores the merge, and withdraws the message that no agent got", async () => {
+      const { client, db, run, e } = await fixing();
+      await client.runs.update(run.id, { status: "done" });
+      const [wakeup] = await chatReplies(client);
+      const { watch, blocked } = await client.watches.merged(run.watchId!, { prUrl: pr, mergedAt });
+      expect(watch).toMatchObject({ prMergedAt: mergedAt, doneAt: null });
+      // The unfiled check is the only block: the runner files the extraction as a leftover (ADR 0016).
+      expect(blocked).toBe("the watch has 1 unfiled extraction");
+      expect(await client.extractions.get(e.id)).toMatchObject({ status: "unfiled", decidedBy: null, error: null });
+      expect(await withdrawnAt(client, run.watchId!)).not.toBeNull();
+      expect(await chatReplies(client)).toEqual([]);
+      const [row] = await db.select().from(wakeups).where(eq(wakeups.id, wakeup!.id));
+      expect(row).toMatchObject({ delivered: false, ackedAt: expect.any(String) });
+    });
+
+    it("keeps the message that the agent got, and a late fixed gets 409", async () => {
+      const { call, client, run, e } = await fixing();
+      const [wakeup] = await chatReplies(client);
+      await client.wakeups.ack(wakeup!.id);
+      // The turn of the message runs: the active run is the block, so the runner files nothing yet.
+      const { blocked } = await client.watches.merged(run.watchId!, { prUrl: pr, mergedAt });
+      expect(blocked).toBe("the watch has a queued, running, waiting or interrupted run");
+      expect(await client.extractions.get(e.id)).toMatchObject({ status: "unfiled", decidedBy: null });
+      expect(await withdrawnAt(client, run.watchId!)).toBeNull();
+      expect(await call("POST", `/extractions/${e.id}/fixed`, { runId: run.id, sha })).toEqual({
+        status: 409,
+        body: { error: "extraction is unfiled, not fixing" },
+      });
+    });
+
+    it("changes no extraction when mergeDoneAt is already set, or the user marked the watch done", async () => {
+      for (const set of [{ mergeDoneAt: mergedAt, prMergedAt: mergedAt, doneAt: mergedAt }, { doneAt: mergedAt }]) {
+        const { client, db, run, e } = await fixing();
+        await client.runs.update(run.id, { status: "done" });
+        await db.update(watches).set(set).where(eq(watches.id, run.watchId!));
+        await client.watches.merged(run.watchId!, { prUrl: pr, mergedAt });
+        expect(await client.extractions.get(e.id)).toMatchObject({ status: "fixing", decidedBy: "user" });
+        expect(await withdrawnAt(client, run.watchId!)).toBeNull();
+      }
+    });
+
+    it("unfixes the extraction of an open watch when prMergedAt is already set", async () => {
+      // The merge unfixes the extraction of an open watch. The test sets prMergedAt in the store: the state of a watch
+      // that the user marked done before the merge and then reopened.
+      const { client, db, run, e } = await fixing();
+      await client.runs.update(run.id, { status: "done" });
+      await db.update(watches).set({ prMergedAt: mergedAt }).where(eq(watches.id, run.watchId!));
+      const { blocked } = await client.watches.merged(run.watchId!, { prUrl: pr, mergedAt });
+      expect(blocked).toBe("the watch has 1 unfiled extraction");
+      expect(await client.extractions.get(e.id)).toMatchObject({ status: "unfiled", decidedBy: null });
+      expect(await withdrawnAt(client, run.watchId!)).not.toBeNull();
+    });
+
+    it("unfixes the extraction when the user marked the watch done before the merge and reopens it", async () => {
+      const { client, run, e } = await fixing();
+      const [wakeup] = await chatReplies(client);
+      await client.wakeups.ack(wakeup!.id);
+      await client.runs.update(run.id, { status: "done" });
+      await client.watches.done(run.watchId!);
+      const first = await client.watches.merged(run.watchId!, { prUrl: pr, mergedAt });
+      expect(first.watch).toMatchObject({ prMergedAt: mergedAt, mergeDoneAt: null });
+      expect(await client.extractions.get(e.id)).toMatchObject({ status: "fixing" });
+      await client.watches.reopen(run.watchId!);
+      const { watch, blocked } = await client.watches.merged(run.watchId!, { prUrl: pr, mergedAt });
+      expect(blocked).toBe("the watch has 1 unfiled extraction");
+      expect(watch).toMatchObject({ doneAt: null, mergeDoneAt: null });
+      expect(await client.extractions.get(e.id)).toMatchObject({ status: "unfiled", decidedBy: null, error: null });
+    });
+
+    it("unfixes only the fixing extractions of the merged watch", async () => {
+      // Watch A has two fixing extractions, and watch B in the same store has one.
+      const { client, run, e } = await fixing();
+      const second = await client.extractions.record({ runId: run.id, ...extraction, title: "second" });
+      await client.extractions.fixHere(second.id);
+      await client.runs.update(run.id, { status: "done" });
+      const runB = await agentRun(client, "WT-2");
+      await client.runs.update(runB.id, { worktree: "/wt/WT-2", branch: "wt-2", sdkSessionId: "sdk-2" });
+      const eB = await client.extractions.record({ runId: runB.id, ...extraction });
+      await client.extractions.fixHere(eB.id);
+      await client.watches.merged(run.watchId!, { prUrl: pr, mergedAt });
+      for (const id of [e.id, second.id]) expect(await client.extractions.get(id)).toMatchObject({ status: "unfiled", decidedBy: null });
+      expect((await userMessages(client, run.watchId!)).map((m) => m.withdrawnAt)).toEqual([expect.any(String), expect.any(String)]);
+      expect(await client.extractions.get(eB.id)).toMatchObject({ status: "fixing", decidedBy: "user" });
+      expect(await withdrawnAt(client, runB.watchId!)).toBeNull();
     });
   });
 });

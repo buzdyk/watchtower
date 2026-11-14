@@ -83,6 +83,7 @@ function setup({
   log = () => {},
   shared,
   repos,
+  identity,
   releaseTestPr,
   webSearch,
   pollMs,
@@ -111,6 +112,7 @@ function setup({
   // The fake api of another setup, for a second runner on the same api.
   shared?: Pick<ReturnType<typeof fakeClient>, "fake" | "client">;
   repos?: RunnerDeps["repos"];
+  identity?: RunnerDeps["identity"];
   releaseTestPr?: number | null;
   webSearch?: RunnerDeps["webSearch"];
   pollMs?: number;
@@ -150,6 +152,7 @@ function setup({
     heartbeatMs,
     log,
     repos,
+    identity,
     webSearch,
     pollMs,
     changes,
@@ -1444,7 +1447,7 @@ describe("claim", () => {
     let clock = Date.parse("2026-10-26T09:00:00.000Z");
     const { fake, runner } = setup({ queue: [], now: () => clock });
     // The runner does not read the answer of a report that succeeds.
-    const ok = { team: "WT", report: { claimStop: null, usageLimit: null, reportedAt: "2026-10-26T09:00:00.000Z" }, lease: null, drain: null };
+    const ok = { team: "WT", report: { claimStop: null, usageLimit: null, reportedAt: "2026-10-26T09:00:00.000Z" }, lease: null, drain: null, heartbeatAt: null };
     fake.runner.report.mockResolvedValueOnce(ok).mockRejectedValueOnce(new Error("503"));
     fake.runs.claim.mockRejectedValueOnce(unreadable({ id: 7 }));
     await runner.claim();
@@ -1461,7 +1464,7 @@ describe("claim", () => {
   it("sends the clear again on the next claim when its report fails", async () => {
     let clock = 0;
     const { fake, runner } = setup({ queue: [], now: () => clock });
-    const ok = { team: "WT", report: { claimStop: null, usageLimit: null, reportedAt: "1970-01-01T00:00:00.000Z" }, lease: null, drain: null };
+    const ok = { team: "WT", report: { claimStop: null, usageLimit: null, reportedAt: "1970-01-01T00:00:00.000Z" }, lease: null, drain: null, heartbeatAt: null };
     fake.runner.report.mockResolvedValueOnce(ok).mockResolvedValueOnce(ok).mockRejectedValueOnce(new Error("503"));
     fake.runs.claim.mockRejectedValueOnce(unreadable({ id: 7 }));
     await runner.claim();
@@ -9081,8 +9084,9 @@ describe("check runs", () => {
     const CHECK = "mcp__watchtower__record_check";
     const ASK_LINE = "When a check can be done only after the change is on main and live, call record_ask";
 
-    it("sends the team on the lease, the claim and the runner report, with the repo and the contract version", async () => {
-      const { fake, runner } = setup({ env, team: "NS", repos: { target: "buzdyk/hapsland" } });
+    it("sends the team on the lease, the claim and the runner report, with the repo, the contract version, the host and the code", async () => {
+      const identity = { host: "ns-devbox", code: { commit: null, digest: "d".repeat(64) } };
+      const { fake, runner } = setup({ env, team: "NS", repos: { target: "buzdyk/hapsland" }, identity });
       const stop = new AbortController();
       const serving = runner.serve(stop.signal);
       await vi.waitFor(() => expect(fake.runs.claim).toHaveBeenCalled());
@@ -9094,7 +9098,7 @@ describe("check runs", () => {
       expect(fake.runs.claim).toHaveBeenCalledWith(expect.objectContaining({ team: "NS" }));
       expect(fake.wakeups.pending).toHaveBeenCalledWith({ team: "NS" });
       expect(fake.runner.report).toHaveBeenCalledWith(
-        { claimStop: null, usageLimit: null, repo: "buzdyk/hapsland", contract: CONTRACT_VERSION, slots: { maxRuns: 5, active: 0, forced: 0 } },
+        { claimStop: null, usageLimit: null, repo: "buzdyk/hapsland", contract: CONTRACT_VERSION, slots: { maxRuns: 5, active: 0, forced: 0 }, ...identity },
         { team: "NS" },
       );
       expect(fake.runner.release).toHaveBeenCalledWith({ runner: TEST_LEASE.runner }, expect.objectContaining({ team: "NS" }));
@@ -9109,8 +9113,8 @@ describe("check runs", () => {
       };
       const listed = setup({ env, team: "NS", script });
       listed.fake.runner.list.mockResolvedValue([
-        { team: "AB", report: null, lease: null, drain: null },
-        { team: "WT", report: null, lease: null, drain: null },
+        { team: "AB", report: null, lease: null, drain: null, heartbeatAt: null },
+        { team: "WT", report: null, lease: null, drain: null, heartbeatAt: null },
       ]);
       await listed.runner.claim();
       await listed.runner.idle();

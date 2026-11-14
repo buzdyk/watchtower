@@ -17,7 +17,7 @@ async function withReview() {
   const at = new Date().toISOString();
   const [reviewer] = await ctx.db
     .insert(runs)
-    .values({ id: randomUUID(), watchId: author.watchId, issue: author.issue, kind: "review", status: "running", createdAt: at, updatedAt: at })
+    .values({ id: randomUUID(), watchId: author.watchId, issue: author.issue, kind: "review", status: "running", createdAt: at, updatedAt: at, statusAt: at })
     .returning({ id: runs.id });
   if (!reviewer) throw new Error("no reviewer run");
   const review = (await ctx.call("POST", "/reviews", reviewInput(reviewer.id))).body;
@@ -330,7 +330,7 @@ describe("verdicts and close", () => {
     const at = new Date().toISOString();
     const [second] = await db
       .insert(runs)
-      .values({ id: randomUUID(), watchId: author.watchId, issue: author.issue, kind: "dev", status: "done", createdAt: at, updatedAt: at })
+      .values({ id: randomUUID(), watchId: author.watchId, issue: author.issue, kind: "dev", status: "done", createdAt: at, updatedAt: at, statusAt: at })
       .returning({ id: runs.id });
     if (!second) throw new Error("no second author run");
     const disputes = async () => (await call("GET", "/wakeups?team=WT")).body.filter((w: { reason: string }) => w.reason === "review-disputed");

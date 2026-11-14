@@ -44,7 +44,7 @@ export function fakeClient(overrides: {
   answer?: WebClient["questions"]["answer"];
   getQuestion?: WebClient["questions"]["get"];
   update?: WebClient["questions"]["update"];
-  runs?: () => Promise<Run[]>;
+  runs?: WebClient["runs"]["list"];
   // One run. Defaults to a 404: the store has no run with the ID.
   getRun?: WebClient["runs"]["get"];
   createRun?: WebClient["runs"]["create"];

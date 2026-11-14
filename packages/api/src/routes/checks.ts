@@ -81,7 +81,7 @@ export async function startChecks(tx: Store, release: Release): Promise<void> {
   const [watch] = await tx.insert(watches).values({ id: randomUUID(), issue: null, team: "WT", createdAt: at, startedBy: "watchtower" }).returning(watchFields);
   const [run] = await tx
     .insert(runs)
-    .values({ id: randomUUID(), watchId: watch!.id, issue: null, kind: "check", prompt: "", status: "queued", createdAt: at, updatedAt: at })
+    .values({ id: randomUUID(), watchId: watch!.id, issue: null, kind: "check", prompt: "", status: "queued", createdAt: at, updatedAt: at, statusAt: at })
     .returning(fields(runs));
   await tx
     .update(checks)
