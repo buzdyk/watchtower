@@ -263,16 +263,22 @@ function AboutLine({ chat }: { chat: Chat }) {
   if (!kind) return null;
   return (
     <p className="card-meta">
-      <span>
-        About the {kind}
-        {error && `: could not load it: ${error}`}
-        {item && (
-          <>
-            {" "}
-            {item.path ? <Link to={item.path}>{item.title}</Link> : item.title}
-          </>
-        )}
-      </span>
+      {/* The failed read is a new alert element, as in LoadState. */}
+      {error ? (
+        <span key="error" role="alert">
+          About the {kind}: could not load it: {error}
+        </span>
+      ) : (
+        <span key="item">
+          About the {kind}
+          {item && (
+            <>
+              {" "}
+              {item.path ? <Link to={item.path}>{item.title}</Link> : item.title}
+            </>
+          )}
+        </span>
+      )}
     </p>
   );
 }

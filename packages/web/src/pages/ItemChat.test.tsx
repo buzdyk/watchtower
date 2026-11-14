@@ -105,7 +105,7 @@ describe("Chat on an ask", () => {
     // allAsks has no k1, so the read of the ask gives 404.
     const client = fakeClient({ getChat: async () => chatWithRuns({ id: "c7", askId: "k1" }) });
     const v = view(client, "/chats/c7");
-    expect(await v.findByText(/could not load it/)).toHaveTextContent(/^About the ask: could not load it: /);
+    expect(await v.findByRole("alert")).toHaveTextContent(/^About the ask: could not load it: /);
     expect(client.asks.get).toHaveBeenCalledWith("k1");
   });
 });
@@ -228,7 +228,7 @@ describe("Chat on an extraction", () => {
       getExtraction: async () => Promise.reject(new Error("extraction not found")),
     });
     const v = view(client, "/chats/c7");
-    expect(await v.findByText(/could not load it/)).toHaveTextContent(/^About the extraction: could not load it: extraction not found$/);
+    expect(await v.findByRole("alert")).toHaveTextContent(/^About the extraction: could not load it: extraction not found$/);
     expect(client.extractions.get).toHaveBeenCalledWith("e1");
   });
 });
