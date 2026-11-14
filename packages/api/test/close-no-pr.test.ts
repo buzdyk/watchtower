@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Client } from "@watchtower/contract";
-import { questionInput, setup } from "./helpers.ts";
+import { questionInput, setup, syncTodo } from "./helpers.ts";
 
 // A watch with no PR closes when its work is over. A parent watch closes when its draft is published with a child. A
 // check, ops or parent watch that unfiled extractions kept open closes when the last one is filed or dropped.
@@ -14,18 +14,21 @@ const extraction = { title: "Retry the Linear sync", body: "It stops after one e
 const SHA = "a".repeat(40);
 const PR = (n: number) => `https://github.com/buzdyk/watchtower/pull/${n}`;
 
-// A running scoping run on WT-1 with an open draft of the epic WT-1 and WT-2.
-async function scoping() {
+// A running scoping run on WT-1 with an open draft of the epic WT-1 and WT-2. prior: makes the watch of WT-1 and
+// gives its ID, and the scoping run is a new run of that watch.
+async function scoping(prior?: (client: Client) => Promise<string>) {
   const t = await setup();
-  const { run } = await t.client.watches.create({ issue: "WT-1", kind: "scoping" });
+  const run = prior
+    ? await t.client.runs.create({ watchId: await prior(t.client), kind: "scoping" })
+    : (await t.client.watches.create({ issue: "WT-1", kind: "scoping" })).run;
   await t.client.runs.update(run.id, { status: "running" });
   await t.client.drafts.open("WT-1", { runId: run.id, members });
   const save = (doc: Record<string, unknown>) =>
     t.call("PUT", `/drafts/WT-1/docs/${doc.ref}`, { runId: run.id, turn: "t1", title: "A title", markdown: spec, ...doc });
-  // The publish of the user, then the runner ends it with step 5.
+  // The publish of the user, then the publish/done call of the runner.
   const publish = async () => {
     await t.client.drafts.complete("WT-1");
-    const [wakeup] = await t.client.wakeups.pending({ team: "WT" });
+    const wakeup = (await t.client.wakeups.pending({ team: "WT" })).find((w) => w.reason === "scoping-complete");
     return t.client.drafts.published("WT-1", { runId: run.id, wakeupId: wakeup!.id });
   };
   const doneAt = async () => (await t.client.watches.get(run.watchId!)).doneAt;
@@ -33,11 +36,32 @@ async function scoping() {
 }
 
 // A scoping run with a draft of the root and the child WT-2.
-async function epic() {
-  const t = await scoping();
+async function epic(prior?: (client: Client) => Promise<string>) {
+  const t = await scoping(prior);
   expect((await t.save({ ref: "WT-1", action: "update" })).status).toBe(200);
   expect((await t.save({ ref: "WT-2", action: "update" })).status).toBe(200);
   return t;
+}
+
+// A dev run of a new watch of WT-1 that sets the PR and ends done. Gives the ID of the watch.
+async function devWithPr(client: Client): Promise<string> {
+  const { run } = await client.watches.create({ issue: "WT-1" });
+  await client.runs.update(run.id, { status: "running" });
+  await client.watches.setPr(run.watchId!, { prUrl: PR(7) });
+  await client.runs.update(run.id, { status: "done" });
+  return run.watchId!;
+}
+
+// A dev run in the watch that sets the PR prUrl. extract: the run records an extraction, and gives its ID. The run
+// ends done.
+async function devRun(client: Client, watchId: string, prUrl: string, extract = false): Promise<string | null> {
+  await syncTodo(client);
+  const dev = await client.runs.create({ watchId, kind: "implementation" });
+  await client.runs.update(dev.id, { status: "running" });
+  await client.watches.setPr(watchId, { prUrl });
+  const recorded = extract ? await client.extractions.record({ runId: dev.id, ...extraction }) : null;
+  await client.runs.update(dev.id, { status: "done" });
+  return recorded?.id ?? null;
 }
 
 // A check of a watch with PR 7, a done release with PR 7, and its check run that failed the check and ended. The
@@ -103,11 +127,81 @@ describe("close of a parent watch", () => {
     expect(await other.doneAt()).not.toBeNull();
   });
 
-  it("stays open at the publish while the scoping run is active", async () => {
+  it("does not close at the publish before the scoping run ends", async () => {
     const { client, run, publish, doneAt } = await epic();
     await publish();
     expect(await doneAt()).toBeNull();
     expect((await client.runs.get(run.id)).status).toBe("running");
+  });
+
+  it("stays open at /publish/done while a second run of the watch is queued, and closes when that run ends done", async () => {
+    const { client, run, publish, doneAt } = await epic();
+    await client.runs.update(run.id, { status: "done" });
+    const second = await client.runs.create({ watchId: run.watchId!, kind: "scoping" });
+    await publish();
+    expect(await doneAt()).toBeNull();
+    await client.runs.update(second.id, { status: "running" });
+    const ended = await client.runs.update(second.id, { status: "done" });
+    expect(await doneAt()).toEqual(ended.updatedAt);
+  });
+
+  it("keeps a watch with a PR open after the publish of its scoping run", async () => {
+    const { client, run, publish, doneAt } = await epic(devWithPr);
+    await client.runs.update(run.id, { status: "done" });
+    await publish();
+    expect(await doneAt()).toBeNull();
+    const { watch } = await client.watches.merged(run.watchId!, { prUrl: PR(7), mergedAt: "2026-10-28T09:00:00.000Z" });
+    expect(watch.mergeDoneAt).not.toBeNull();
+  });
+
+  it("keeps a parent watch with a dev run open after the last extraction", async () => {
+    // The extraction of the scoping run keeps the watch open, then a dev run of the watch sets a PR.
+    const { client, run, publish, doneAt } = await epic();
+    const recorded = await client.extractions.record({ runId: run.id, ...extraction });
+    await client.runs.update(run.id, { status: "done" });
+    await publish();
+    expect(await doneAt()).toBeNull();
+    await devRun(client, run.watchId!, PR(8));
+    await client.extractions.drop(recorded.id);
+    expect(await doneAt()).toBeNull();
+
+    // The parent watch closed, the user opens it again, and a dev run sets a PR and records an extraction.
+    const other = await epic();
+    await other.client.runs.update(other.run.id, { status: "done" });
+    await other.publish();
+    expect(await other.doneAt()).not.toBeNull();
+    await other.client.watches.reopen(other.run.watchId!);
+    const extractionId = await devRun(other.client, other.run.watchId!, PR(9), true);
+    await other.client.extractions.drop(extractionId!);
+    expect(await other.doneAt()).toBeNull();
+  });
+
+  it("a parent watch that closes drops its waiting checks with the no-pr reason", async () => {
+    const { client, run, publish, doneAt } = await epic();
+    const recorded = await client.checks.record({ runId: run.id, title: "The Asks page lists the asks", body: "GET /asks gives 200." });
+    await client.runs.update(run.id, { status: "done" });
+    await publish();
+    expect(await doneAt()).not.toBeNull();
+    expect(await client.watches.checks(run.watchId!)).toEqual([
+      expect.objectContaining({ id: recorded.id, status: "dropped", resultBody: "The watch closed with no PR, so no release brings it." }),
+    ]);
+  });
+
+  // A chat-reply wakeup with no ack is a blocker of Mark done (messageWaits), so closeWaits finds no such wakeup at the
+  // close. The resume of the run gives the message to the agent, and the end of the run closes the watch.
+  it("stays open while a chat-reply wakeup has no ack, and closes when the resumed run ends done", async () => {
+    const { client, run, publish, doneAt } = await epic();
+    await client.runs.update(run.id, { sdkSessionId: "sdk-1" });
+    await client.runs.update(run.id, { status: "done" });
+    const message = await client.watches.addMessage(run.watchId!, { text: "Also check the logs." });
+    await publish();
+    expect(await doneAt()).toBeNull();
+    const [reply] = await client.wakeups.pending({ team: "WT" });
+    expect(reply).toMatchObject({ reason: "chat-reply", runId: run.id, refId: message.id });
+    await client.wakeups.ack(reply!.id, { delivered: true });
+    await client.runs.update(run.id, { status: "running" });
+    const ended = await client.runs.update(run.id, { status: "done" });
+    expect(await doneAt()).toEqual(ended.updatedAt);
   });
 
   it("stays open with a draft of the root alone", async () => {
