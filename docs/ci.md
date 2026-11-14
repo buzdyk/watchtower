@@ -7,6 +7,7 @@ job, so the job uses no GitHub-hosted minutes.
 
 The check runs on each PR and on each push to `main`. It runs `pnpm install --frozen-lockfile`,
 `pnpm -r typecheck` and `pnpm test`, with Node 22 and pnpm 12. A failed test makes the check red.
+`pnpm test` runs 2 packages at a time, each with at most 2 vitest workers (`VITEST_MAX_WORKERS=2`).
 
 The repo variable `CI_RUNNER` selects the runner. A change of the variable needs no commit.
 The case of the value does not matter.

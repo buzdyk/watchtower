@@ -7,6 +7,12 @@ set -euo pipefail
 cd "$(dirname "$0")"
 command -v quint >/dev/null || PATH="$PWD/node_modules/.bin:$PATH"
 
+# A failed step gives its command and its exit code, also a step that fails with no output, for example on a crash
+# or an OOM kill (137). The output of a failed quint run goes first: it has the trace that breaks the rule.
+run_out=$(mktemp)
+trap 'rm -f "$run_out"' EXIT
+trap 'rc=$?; [[ $BASH_COMMAND == "quint run "* ]] && cat "$run_out"; echo "check.sh: $BASH_COMMAND failed with exit code $rc" >&2; exit $rc' ERR
+
 # Each spec as <file>:<main module>[:<step>[:<steps>]]. A new segment adds its line. The step of the simulator and the
 # model checker is step when the line names none. The length of the traces of test is steps, else STEPS. verify
 # always uses STEPS: a length for the simulator can be too deep for the model checker. process.qnt names its length
@@ -39,16 +45,9 @@ for spec in "${SPECS[@]}"; do
     test)
       quint typecheck "$file"
       quint test "$file" --main "$main"
-      # The output of a failed run has the trace that breaks the rule. A run that passes gives its result line. A
-      # failure also gives the exit code, as a run that fails can have no output.
-      rc=0
-      out=$(quint run "$file" --main "$main" --step "$step" --invariant inv --max-samples "$SAMPLES" --max-steps "$steps" 2>&1) || rc=$?
-      if (( rc != 0 )); then
-        echo "$out"
-        echo "quint run failed with exit code $rc" >&2
-        exit 1
-      fi
-      grep -E '^\[ok\]' <<<"$out"
+      # A run that passes gives its result line. The ERR trap gives all the output of a run that fails.
+      quint run "$file" --main "$main" --step "$step" --invariant inv --max-samples "$SAMPLES" --max-steps "$steps" >"$run_out" 2>&1
+      grep -E '^\[ok\]' "$run_out"
       ;;
     verify)
       # quint 0.33.1 cannot flatten the aliased imports of process_map.qnt (QNT404). Its modules only wrap the other
