@@ -51,6 +51,8 @@ describe("layout", () => {
     expect(rule(".start-add")).toMatch(/min-height:\s*2rem;/);
     // The icon buttons of the rows are a target of 24px, the minimum of WCAG 2.5.8.
     expect(rule("button.icon-button")).toMatch(/min-width:\s*24px;[^}]*min-height:\s*24px;/);
+    // The Close or Open button of a chat page keeps its height when the error line beside it wraps.
+    expect(rule(".chat-actions")).toMatch(/align-items:\s*flex-start;/);
   });
 
   it("puts the title of a page and its start button on one line, with the space of a plain title under them", () => {

@@ -113,6 +113,8 @@ describe("the chat page", () => {
     expect(await v.findByRole("alert")).toHaveTextContent(/^Could not close the chat: the chat run is queued, running or interrupted$/);
     expect(v.getByRole("button", { name: "Close" })).toBeEnabled();
     expect(v.getByRole("button", { name: "Close" })).toHaveFocus();
+    // The row does not stretch the button to the height of the error line (the rule is checked in Layout.test.tsx).
+    expect(v.getByRole("button", { name: "Close" }).parentElement).toHaveClass("chat-actions");
   });
 
   it("keeps the focus on the element of the user when the close fails", async ({ signal }) => {

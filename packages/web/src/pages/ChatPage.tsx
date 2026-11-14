@@ -269,7 +269,7 @@ function CloseOpen({ chat, button, closedLine, onChange }: { chat: ChatWithRuns;
     }
   };
   return (
-    <div className="actions">
+    <div className="actions chat-actions">
       <button ref={buttonRef} id={button} type="button" className="secondary" onClick={act} disabled={sending || (!chat.closedAt && busy)} aria-describedby={busy && !chat.closedAt ? "chat-busy" : undefined}>
         {chat.closedAt ? (sending ? "Opening…" : "Open") : sending ? "Closing…" : "Close"}
       </button>
