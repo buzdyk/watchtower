@@ -9,7 +9,7 @@ export type WebClient = {
   chats: Pick<Client["chats"], "start" | "list" | "get" | "messages" | "send" | "extractions" | "activity" | "startRun" | "close" | "open">;
   watches: Pick<Client["watches"], "create" | "list" | "get" | "extractions" | "asks" | "checks" | "documents" | "done" | "reopen" | "setPr" | "setFullHandoff" | "messages" | "addMessage" | "activity" | "startRun" | "replyRounds">;
   extractions: Pick<Client["extractions"], "list" | "get" | "file" | "drop" | "chat" | "fixHere" | "unfix">;
-  asks: Pick<Client["asks"], "list" | "done" | "dismiss" | "chat">;
+  asks: Pick<Client["asks"], "list" | "get" | "done" | "dismiss" | "chat">;
   replies: Pick<Client["replies"], "update">;
   replyRounds: Pick<Client["replyRounds"], "send">;
   sightings: Pick<Client["sightings"], "list" | "decide">;

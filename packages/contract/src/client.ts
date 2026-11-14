@@ -334,6 +334,8 @@ export function createClient(options: ClientOptions) {
     asks: {
       // The asks of all the watches. Newest first.
       list: (params: { status?: s.AskStatus } = {}) => call("GET", `/asks${query(params)}`, z.array(s.Ask)),
+      // One ask. 404 for an unknown ID.
+      get: (askId: string) => call("GET", `/asks/${id(askId)}`, s.Ask),
       // An open ask on the watch of the run.
       record: (input: s.RecordAsk) => call("POST", "/asks", s.Ask, input),
       done: (askId: string) => call("POST", `/asks/${id(askId)}/done`, s.Ask),

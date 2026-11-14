@@ -92,6 +92,15 @@ describe("Chat on an ask", () => {
     expect(within(card).getByRole("button", { name: "Chat" })).toBeEnabled();
     expect(v.queryByRole("heading", { level: 1, name: "Chat" })).not.toBeInTheDocument();
   });
+  it("reads the ask of the chat page by its ID, not the list of the asks", async () => {
+    const client = fakeClient({ getChat: async () => chatWithRuns({ id: "c7", askId: "k1" }), allAsks: async () => [ask()] });
+    const v = view(client, "/chats/c7");
+    const about = await v.findByText(/^About the ask/);
+    expect(await within(about).findByRole("link", { name: "Merge PR #12" })).toHaveAttribute("href", "/watches/w1");
+    expect(client.asks.get).toHaveBeenCalledWith("k1");
+    // The nav reads the open asks for its count. The chat page reads no list of all the asks.
+    expect(client.asks.list.mock.calls.filter(([params]) => params?.status !== "open")).toEqual([]);
+  });
 });
 
 describe("Chat on an extraction", () => {

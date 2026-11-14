@@ -281,6 +281,12 @@ export function fakeClient(overrides: {
         const all = await (overrides.allAsks ?? (() => Promise.resolve([])))();
         return params.status ? all.filter((a) => a.status === params.status) : all;
       }),
+      // One ask of allAsks. An unknown ID gives a 404.
+      get: vi.fn<WebClient["asks"]["get"]>(async (askId) => {
+        const found = (await (overrides.allAsks ?? (() => Promise.resolve([])))()).find((a) => a.id === askId);
+        if (!found) throw new ApiRequestError(404, { error: "ask not found" });
+        return found;
+      }),
       done: vi.fn<WebClient["asks"]["done"]>(overrides.doneAsk ?? (() => Promise.reject(new Error("not stubbed")))),
       dismiss: vi.fn<WebClient["asks"]["dismiss"]>(overrides.dismissAsk ?? (() => Promise.reject(new Error("not stubbed")))),
       chat: vi.fn<WebClient["asks"]["chat"]>(overrides.chatAsk ?? (() => Promise.reject(new Error("not stubbed")))),

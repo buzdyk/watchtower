@@ -249,7 +249,7 @@ function AboutLine({ chat }: { chat: Chat }) {
     const load = chat.extractionId
       ? client.extractions.get(chat.extractionId)
       : chat.askId
-        ? client.asks.list().then((asks) => asks.find((a) => a.id === chat.askId))
+        ? client.asks.get(chat.askId)
         : null;
     load?.then(
       (found) => live && found && setItem({ title: found.title, path: ownerPath(found) }),

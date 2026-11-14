@@ -187,6 +187,18 @@ describe("POST /asks/:id/chat", () => {
   });
 });
 
+describe("GET /asks/:id", () => {
+  it("gives the ask with the chat that Chat started about it, and 404 for an unknown ID", async () => {
+    const { call, client, run } = await running();
+    const a = await client.asks.record({ runId: run.id, ...ask });
+    expect(await call("GET", `/asks/${a.id}`)).toEqual({ status: 200, body: { ...a, startedChatId: null } });
+    const { chat } = await client.asks.chat(a.id);
+    expect(await call("GET", `/asks/${a.id}`)).toEqual({ status: 200, body: { ...a, startedChatId: chat.id } });
+    expect(await client.asks.get(a.id)).toEqual({ ...a, startedChatId: chat.id });
+    expect(await call("GET", "/asks/nope")).toEqual({ status: 404, body: { error: "ask not found" } });
+  });
+});
+
 describe("the store", () => {
   it("keeps one chat for an item: the unique index stops a second chat", async () => {
     const { client, db, run } = await running();

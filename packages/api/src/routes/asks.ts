@@ -56,6 +56,8 @@ export function askRoutes(db: Api) {
         .orderBy(desc(asks.createdAt), desc(asks.seq));
       return c.json(rows satisfies Ask[]);
     })
+    // One ask, with the chat that Chat started about it. 404 for an unknown ID.
+    .get("/:id", async (c) => c.json((await requireAsk(db, c.req.param("id"))) satisfies Ask))
     // The ask goes on the watch of the run. The run does not wait for it.
     .post("/", async (c) => {
       const { runId, ...input } = await readBody(c, RecordAsk);
