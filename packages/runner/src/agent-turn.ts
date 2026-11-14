@@ -315,7 +315,7 @@ export function createAgentTurn({
     const drafting = scoping && r.issue !== null && (await holdsDraft(r.issue, r.id));
     const teams = await runnerTeams(r.id);
     // The hooks record the tool calls, the ends of the turns and the subagents of the run. They also run for
-    // each tool call of a subagent. The queue also posts the usage of each query: the turn and its searches.
+    // each tool call of a subagent. The log also posts the usage of each query of the turn and of its searches.
     const activity = activityLog({ client, runId: r.id, mask: (text) => masked(text, env), log });
     const tools = toolset({
       client,
