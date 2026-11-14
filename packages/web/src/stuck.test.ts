@@ -20,20 +20,26 @@ describe("marksOf", () => {
     expect(marksOf(inProgressWatch({ latestRun: run({ status: "failed" }) }), NOW)).toEqual([{ kind: "failed", text: "Failed" }]);
   });
 
-  it("marks a running run with a heartbeat older than the limit, not one at the limit or before the first", () => {
-    const running = (lastHeartbeatAt: string | null) => inProgressWatch({ latestRun: run({ status: "running", lastHeartbeatAt }) });
+  it("marks a running run with a heartbeat older than the limit, not one at the limit", () => {
+    const running = (lastHeartbeatAt: string | null, claimedAt: string | null = ago(1000)) =>
+      inProgressWatch({ latestRun: run({ status: "running", lastHeartbeatAt, claimedAt }) });
     expect(marksOf(running(ago(HEARTBEAT_LIMIT_MS + 1000)), NOW)).toEqual([{ kind: "stale-heartbeat", text: "Stale heartbeat" }]);
     expect(kinds(running(ago(HEARTBEAT_LIMIT_MS)))).toEqual([]);
-    expect(kinds(running(null))).toEqual([]);
+    // Before the first heartbeat, the claim time counts, as in the runner.
+    expect(kinds(running(null, ago(HEARTBEAT_LIMIT_MS + 1000)))).toEqual(["stale-heartbeat"]);
+    expect(kinds(running(null, ago(HEARTBEAT_LIMIT_MS - 1000)))).toEqual([]);
     // A waiting run gets no heartbeats: an old one is not stale.
     expect(kinds(inProgressWatch({ latestRun: run({ status: "waiting", lastHeartbeatAt: ago(HEARTBEAT_LIMIT_MS * 2), statusAt: ago(1000) }) }))).toEqual([]);
   });
 
-  it("marks a queued run after 30 min, only when no blocker holds it", () => {
+  it("marks a queued run after 30 min, only when no blocker and no check run holds it", () => {
     const queued = (statusAt: string, heldBy: string[] = []) => inProgressWatch({ latestRun: run({ status: "queued", statusAt, heldBy }) });
     expect(marksOf(queued(ago(QUEUED_LIMIT_MS + 1000)), NOW)).toEqual([{ kind: "waits-long", text: "Waits long" }]);
     expect(kinds(queued(ago(QUEUED_LIMIT_MS - 1000)))).toEqual([]);
     expect(kinds(queued(ago(QUEUED_LIMIT_MS + 1000), ["WT-1"]))).toEqual([]);
+    // A queued check run that another check run holds (ADR 0027) does not wait long.
+    const held = run({ status: "queued", statusAt: ago(QUEUED_LIMIT_MS + 1000), waitsForCheck: { runId: "r9", watchId: "w9", release: null } });
+    expect(kinds(inProgressWatch({ latestRun: held }))).toEqual([]);
   });
 
   it("marks a waiting run after 24 h", () => {
