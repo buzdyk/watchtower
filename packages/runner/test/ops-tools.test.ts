@@ -2445,13 +2445,15 @@ describe("spawnExec", () => {
   });
 
   it("sends SIGTERM first at the timeout, so that git can remove its lock files before it exits", async () => {
-    const { dir, save } = await scratch();
+    const { dir, pids, save } = await scratch();
     const cleaned = join(dir, "cleaned");
     // The command sets its SIGTERM handler before it writes its pid. The timeout of 1 s gives a slow start of node the
-    // time to set the handler: a SIGTERM before the handler exits the command, and the cleaned file is then missing.
+    // time to set the handler: a SIGTERM before the handler exits the command before it writes its pid, and the pids
+    // file is then empty.
     const script = `process.on("SIGTERM", () => { require("node:fs").writeFileSync(${JSON.stringify(cleaned)}, ""); process.exit(143); }); ${save} setInterval(() => {}, 1000)`;
     const res = await spawnExec(process.execPath, ["-e", script], opts(1_000));
     expect(res.exitCode).toBe(124);
+    expect(pids()).toHaveLength(1);
     expect(existsSync(cleaned)).toBe(true);
   });
 
