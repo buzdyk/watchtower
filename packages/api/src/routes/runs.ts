@@ -197,11 +197,16 @@ export type RunRead = { run: RunRow; stack: StackRow | null; version: VersionRef
 // the two reads.
 // The shape goes through StoredHandoffShape: a shape from before the thresholds gets its threshold keys. A shape that
 // does not parse gives 500.
+// Run.chatBefore has only status and error: the two times of StoredChatBefore are for the change of status in the api.
 export function toRun(
-  { run: { turnWakeupId: _wakeup, turnRunner: _runner, handoffShape, ...rest }, stack, version, usage }: RunRead,
+  { run: { turnWakeupId: _wakeup, turnRunner: _runner, handoffShape, chatBefore, ...rest }, stack, version, usage }: RunRead,
   wait: CheckWait,
 ): Run {
-  const row = { ...rest, handoffShape: handoffShape === null ? null : StoredHandoffShape.parse(handoffShape) };
+  const row = {
+    ...rest,
+    handoffShape: handoffShape === null ? null : StoredHandoffShape.parse(handoffShape),
+    chatBefore: chatBefore === null ? null : { status: chatBefore.status, error: chatBefore.error },
+  };
   const kind = row.kind === "ops" ? row : { ...row, summary: null, opsFollowUp: null };
   const run = {
     ...kind,

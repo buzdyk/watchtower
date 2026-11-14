@@ -207,6 +207,24 @@ describe("statusAt on a write that keeps the status", () => {
   });
 });
 
+describe("chatBefore in a run of the api", () => {
+  it("has only status and error in each read of the run after a chat turn changes to running", async () => {
+    const { call, client } = await setup();
+    const run = await agentRun(client);
+    tick();
+    await client.runs.update(run.id, { status: "done" });
+    tick();
+    const sent = { status: "running", error: null, chatBefore: { status: "done", error: null } };
+    const shown = { status: "done", error: null };
+    expect((await call("PATCH", `/runs/${run.id}`, sent)).body.chatBefore).toEqual(shown);
+    expect((await call("GET", `/runs/${run.id}`)).body.chatBefore).toEqual(shown);
+    expect((await call("GET", "/runs")).body.find((r: { id: string }) => r.id === run.id).chatBefore).toEqual(shown);
+    expect((await call("GET", `/watches/${run.watchId}`)).body.runs[0].chatBefore).toEqual(shown);
+    const row = (await call("GET", "/in-progress")).body.find((r: { latestRun: { id: string } | null }) => r.latestRun?.id === run.id);
+    expect(row.latestRun.chatBefore).toEqual(shown);
+  });
+});
+
 describe("statusAt at the end of a turn that changes the status", () => {
   it("is the time of the end of a chat turn that ends in a status other than that of chatBefore", async () => {
     const { client } = await setup();
