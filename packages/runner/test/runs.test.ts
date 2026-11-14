@@ -7700,7 +7700,8 @@ describe("chats", () => {
     await s.runner.idle();
     expect(s.fake.chats.messages).toHaveBeenCalledWith("c1");
     expect(s.fake.watches.messages).not.toHaveBeenCalled();
-    expect(s.calls[1]!.prompt).toBe(chatReplyPrompt("Go on."));
+    expect(s.calls[1]!.prompt).toBe(chatReplyPrompt("Go on.", false, "chat"));
+    expect(s.calls[1]!.prompt).toContain("The user wrote in the messages of the chat.");
     expect(s.calls[1]!.options.cwd).toBe("/repo");
   });
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerPrompt, answersPrompt, checkSystemAppend, handoffPrompt, issuePrompt, mergePrompt, opsPrompt, opsSystemPrompt, prNumber, resumePrompt, skillPrompt, systemAppend, chatPrompt } from "../src/prompts.ts";
+import { answerPrompt, answersPrompt, checkSystemAppend, handoffPrompt, issuePrompt, mergePrompt, opsPrompt, opsSystemPrompt, prNumber, resumePrompt, skillPrompt, systemAppend, chatPrompt, chatReplyPrompt } from "../src/prompts.ts";
 import { fakeClient, issue, question, review, verdictOf, wakeup } from "./fakes.ts";
 
 describe("record_extraction in the prompts", () => {
@@ -463,6 +463,12 @@ describe("chats in the prompts", () => {
 
   it("gives no chat lines to the other runs", () => {
     expect(systemAppend(true, false)).not.toContain("This is a chat");
+  });
+
+  it("names the chat in the reply prompt of a chat run, and the watch in the reply prompt of a watch run", () => {
+    expect(chatReplyPrompt("Go on.", false, "chat")).toContain("The user wrote in the messages of the chat.");
+    expect(chatReplyPrompt("Go on.", false, "chat")).not.toMatch(/watch/);
+    expect(chatReplyPrompt("Go on.")).toContain("The user wrote in the messages of the watch.");
   });
 });
 

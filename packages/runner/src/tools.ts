@@ -191,10 +191,13 @@ export function createToolset({
     return [askQuestion, recordDecision];
   };
 
+  // The watch or the chat of the run, as the descriptions of the tools name it.
+  const owner = chatId !== null ? "chat" : "watch";
+
   // The person of a chat asks which issues to pick up. The list shows as cards in the messages of the chat.
   const suggestIssues = tool(
     SUGGEST_ISSUES,
-    "Send a list of Linear issues that fit the ask of the user. Each item is an issue key and a summary of one or two sentences: why the issue fits. The watch page shows the list as cards with a button that starts a watch. The run goes on.",
+    `Send a list of Linear issues that fit the ask of the user. Each item is an issue key and a summary of one or two sentences: why the issue fits. The ${owner} page shows the list as cards with a button that starts a watch. The run goes on.`,
     SuggestIssues.shape,
     (args, extra) =>
       call(SuggestIssues, args, async ({ items }) => {
@@ -210,7 +213,7 @@ export function createToolset({
   const extractionTeam = first === undefined ? ExtractionTeam : z.enum([first, ...rest]);
   const recordExtraction = tool(
     RECORD_EXTRACTION,
-    `Record work that has no ticket as an extraction on this watch: a short title, what the work is, and the Linear team${first === undefined ? "" : ` (${[first, ...rest].join(", ")})`}. The user files it to Linear or drops it. The run goes on.`,
+    `Record work that has no ticket as an extraction on this ${owner}: a short title, what the work is, and the Linear team${first === undefined ? "" : ` (${[first, ...rest].join(", ")})`}. The user files it to Linear or drops it. The run goes on.`,
     { ...extractionShape, team: extractionTeam },
     (args, extra) =>
       call(RecordExtraction.extend({ team: extractionTeam }), { ...args, runId, toolCallId: toolCallId(extra) }, async (input) => {

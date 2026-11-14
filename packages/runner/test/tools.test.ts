@@ -840,6 +840,15 @@ describe("search_web", () => {
   };
   const names = (kind: Parameters<typeof toolset>[0]) => toolset(kind).tools.map((t) => t.name);
 
+  it("names the chat, not a watch, in the descriptions of the tools of a chat", () => {
+    const { client } = fakeClient();
+    const chat = createToolset({ client, runId: "run1", watchId: null, chatId: "c1", issue: null, kind: "chat", readsLinear: true, search: async () => FENCE });
+    expect(chat.tools.map((t) => t.name)).toEqual(expect.arrayContaining(["record_extraction", "suggest_issues"]));
+    for (const t of chat.tools) expect(t.description).not.toMatch(/watch page|this watch/);
+    expect(chat.tools.find((t) => t.name === "record_extraction")!.description).toContain("an extraction on this chat");
+    expect(chat.tools.find((t) => t.name === "suggest_issues")!.description).toContain("The chat page shows the list as cards");
+  });
+
   it("is in the tools of a scoping run and a chat only, also when another run gets a search", () => {
     expect(names("scoping")).toContain("search_web");
     expect(names("chat")).toContain("search_web");
