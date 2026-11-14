@@ -22,7 +22,7 @@ a chat", and the chat branches of claim and resume.
   only. The person is in the chat, so the agent asks in its reply. The run of a chat has no
   `ask_question`, `record_decision`, `link_adr`, `record_ask`, `record_check` or review tools.
 - A chat starts watches: the Start button of a suggestion card, and Scope and Dev of an extraction. A
-  chat is never a watch. A watch always has an issue, apart from an ops watch and a check watch.
+  watch always has an issue, apart from an ops watch and a check watch.
 - Close and Open replace Mark done and Reopen for a chat. Close refuses only while the chat run is
   queued or running.
 - [ADR 0011](0011-chats-run-in-the-primary-checkout.md) (the primary checkout and the setup of the
