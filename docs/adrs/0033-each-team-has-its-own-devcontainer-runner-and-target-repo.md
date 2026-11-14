@@ -4,6 +4,8 @@
 
 [ADR 0037](0037-a-chat-takes-no-issue.md) removes `POST /watches/:id/issue`, and with it the team check of the link.
 
+[ADR 0038](0038-a-chat-is-its-own-entity-not-a-watch.md) makes a chat its own entity. A chat has its own `team`, set at the start. The runner of a team also claims, resumes, holds and stale-checks the chat runs of the chats of its team. In ADRs 0011, 0013, 0019 and this ADR, "the runner" of a chat is the runner of the team of the chat.
+
 Status: accepted
 Date: 2026-11-10
 
