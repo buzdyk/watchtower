@@ -1213,9 +1213,13 @@ describe("migrations", { timeout: 60_000 }, () => {
     );
     await watch("later", "WT-6");
     await run("later-run", "later", "scoping", "done", "WT-6");
-    // An old watch with no issue and a waiting scoping run.
+    // An old watch with no issue and a waiting scoping run, with a check, and an extraction of another watch that
+    // started it.
     await watch("old", null);
     await run("old-run", "old", "scoping", "waiting");
+    await db.execute(
+      sql`INSERT INTO checks (id, watch_id, run_id, title, body, status, created_at) VALUES ('k-old', 'old', 'old-run', 'Check it', 'Open the page.', 'open', ${at})`,
+    );
     // A chat with an open question and an ask.
     await watch("asked", null);
     await run("asked-run", "asked", "chat", "waiting");
@@ -1232,8 +1236,19 @@ describe("migrations", { timeout: 60_000 }, () => {
     await run("ops-run", "ops", "ops", "done");
     await watch("check", null);
     await run("check-run", "check", "check", "done");
+    await db.execute(
+      sql`INSERT INTO extractions (id, watch_id, run_id, title, body, team, status, started_watch_id, created_at) VALUES ('e2', 'issue', 'issue-run', 'T', 'B', 'WT', 'filed', 'old', ${at})`,
+    );
 
-    await migrate(db, migrationsFolder, silent);
+    const lines: string[] = [];
+    await migrate(db, migrationsFolder, (line) => lines.push(line));
+    // A check of a moved watch is dropped: no release runs it.
+    expect(await rows(db, sql`SELECT id FROM checks`)).toEqual([]);
+    expect(lines).toEqual(expect.arrayContaining([expect.stringContaining("Check k-old of a moved chat is dropped: no release runs it.")]));
+    // The extraction stays on its watch, and loses the moved watch that it started.
+    expect(await rows(db, sql`SELECT watch_id, chat_id, started_watch_id FROM extractions WHERE id = 'e2'`)).toEqual([
+      { watch_id: "issue", chat_id: null, started_watch_id: null },
+    ]);
 
     expect(await rows(db, sql`SELECT id FROM watches ORDER BY id`)).toEqual([{ id: "check" }, { id: "issue" }, { id: "later" }, { id: "ops" }]);
     const chat = (id: string, closedAt: string | null) => ({ id, team: "WT", started_by: "user", created: true, closed_at: closedAt });
@@ -1251,7 +1266,7 @@ describe("migrations", { timeout: 60_000 }, () => {
       { id: "ops-run", watch_id: "ops", chat_id: null, kind: "ops", issue: null, status: "done" },
     ]);
     for (const table of ["messages", "extractions", "searches", "suggestions", "asks"]) {
-      expect(await rows(db, sql`SELECT watch_id, chat_id FROM ${sql.identifier(table)}`), table).toEqual([
+      expect(await rows(db, sql`SELECT watch_id, chat_id FROM ${sql.identifier(table)} WHERE id <> 'e2'`), table).toEqual([
         { watch_id: null, chat_id: table === "asks" ? "asked" : "open" },
       ]);
     }

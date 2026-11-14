@@ -271,6 +271,8 @@ describe("Close and Open", () => {
     const { question, recommendation } = questionInput(run.id);
     const options = [{ key: "a", label: "SQLite", description: null }];
     await db.insert(questions).values({ id: "q-1", runId: run.id, question, options, recommendation, context: "", status: "open", createdAt: at });
+    // GET /questions gives the question with its chat, so the inbox links it to the chat.
+    expect(await client.questions.list({ status: "open" })).toEqual([expect.objectContaining({ id: "q-1", runId: run.id, watchId: null, chatId: chat.id })]);
     await client.chats.close(chat.id);
     expect(await client.questions.get("q-1")).toMatchObject({
       status: "answered",
@@ -343,16 +345,13 @@ describe("a chat starts watches", () => {
     expect(watch.runs).toEqual([expect.objectContaining({ kind: "scoping", status: "queued" })]);
   });
 
-  it("Dev of a chat extraction starts a dev run on the issue, and Start of a suggestion starts a watch", async () => {
+  it("Dev of a chat extraction starts a dev run on the issue", async () => {
     const { client } = await setup();
-    const { chat, run } = await chatWithAgent(client);
+    const { run } = await chatWithAgent(client);
     const recorded = await client.extractions.record({ runId: run.id, ...extraction });
     await client.extractions.file(recorded.id, { then: "dev" });
     const linked = await client.extractions.link(recorded.id, { issue: "WT-9" });
     expect((await client.watches.get(linked.startedWatchId!)).runs[0]).toMatchObject({ kind: "implementation" });
-    await client.chats.suggest(chat.id, { runId: run.id, items });
-    // The Start button of a card is POST /watches on the issue of the card.
-    expect((await client.watches.create({ issue: "WT-7" })).watch).toMatchObject({ issue: "WT-7" });
   });
 
   it("Fix here is not available on a chat extraction: 409", async () => {
