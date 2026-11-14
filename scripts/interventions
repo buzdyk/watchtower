@@ -1,0 +1,309 @@
+#!/usr/bin/env node
+// scripts/interventions: the log of the interventions of the user on the work of a team.
+//
+// An intervention is a time that the user steps in. The kinds: scoped, fixed, overrode, rejected. The script reads
+// three sources and prints one row for each intervention, oldest first, then a total for each kind:
+//
+//   feed         GET /feed?actor=user, the events of a watch whose issue is of the team:
+//                  question-answered, extraction-filed                    scoped
+//                  extraction-fixed, or a message that starts
+//                  Fix the extraction "…" here (extraction ID: <id>).     fixed, one row for each extraction ID
+//                  extraction-dropped                                     rejected
+//                  run-failed (the user stopped the run)                  overrode
+//                  watch-done (Mark done)                                 overrode
+//                  any other message                                      overrode
+//                A run-failed is a stop of the user only when its detail is "Stopped by the user.": the api also stops
+//                the runs of a watch whose issue left its team, and the feed gives that stop the actor user. The
+//                watch-done of that end is the same as a Mark done in the feed, so it gives an overrode row.
+//                The other events of the user, an event of a chat and an event with no issue give no row.
+//   reply-round  GET /watches/:id/reply-rounds of each watch of the team: a reply with dropped: true is rejected.
+//                The store has no time of the drop, so the row has the time of the round.
+//   linear       the comments on the Linear issue of each watch of the team, and on its parent. Each line
+//                "Intervention: <kind> · <what> · <PR or run link>" gives a row of that kind. A line that starts
+//                "Intervention:" with an unknown kind or with fewer than 3 parts gives no row and a warning on stderr.
+//                The last part is the link: the parts between the kind and the link are the what.
+//
+// A row is in the window when its time is at or after --since. The store does not record the cases that need a
+// comment: a user commit on the PR, a PR closed with no merge, an edit of a draft reply, and a fix outside Watch Tower.
+//
+// The script reads the watches of the team that are open, or that were done at or after --since: a watch done
+// before it gets no new reply round and no new comment. A watch that the user reopens is open again.
+//
+// Usage:
+//   scripts/interventions --team <KEY> [--since <date>] [--json]
+//
+//   --team KEY    the team, for example WT: the prefix of the issue keys.
+//   --since DATE  the start of the window: a date, for example 2026-11-01, which is 00:00 UTC, or a time with Z or
+//                 an offset, for example 2026-11-01T09:00+08:00. Default: 7 days before now.
+//   --json        print { rows, totals } as JSON. A row: { at, kind, source, issue, what, link }. link is null when the
+//                 source has none.
+//
+// WATCHTOWER_API_URL is the api, default http://localhost:8100. WATCHTOWER_TOKEN, when set, goes in each request.
+// LINEAR_TOKEN is a Linear API key or OAuth token, and is necessary. LINEAR_API_URL is the GraphQL endpoint, default
+// https://api.linear.app/graphql.
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const KINDS = ["scoped", "fixed", "overrode", "rejected"];
+const FEED_PAGE = 200;
+const USAGE = "usage: scripts/interventions --team <KEY> [--since <YYYY-MM-DD (UTC) | time with Z or offset>] [--json]\n";
+
+function usage(message) {
+  if (message) process.stderr.write(`interventions: ${message}\n`);
+  process.stderr.write(USAGE);
+  process.exit(2);
+}
+
+function fail(message) {
+  process.stderr.write(`interventions: ${message}\n`);
+  process.exit(1);
+}
+
+const warn = (message) => process.stderr.write(`interventions: warning: ${message}\n`);
+
+let team = null;
+let since = new Date(Date.now() - 7 * DAY_MS);
+let json = false;
+const args = process.argv.slice(2);
+while (args.length > 0) {
+  const arg = args.shift();
+  if (arg === "--team") {
+    team = args.shift() ?? null;
+    if (!team || !/^[A-Z][A-Z0-9]*$/.test(team)) usage(`--team needs a team key, for example WT, not "${team ?? ""}"`);
+  } else if (arg === "--since") {
+    const value = args.shift();
+    if (!value) usage("--since needs a date");
+    // As in scripts/handoff-stats: the script refuses a time with no offset, and a day or an hour that is out of range.
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(value);
+    const dateTime = /^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(value);
+    const day = new Date(`${value.slice(0, 10)}T00:00:00Z`);
+    const realDay = !Number.isNaN(day.getTime()) && day.toISOString().slice(0, 10) === value.slice(0, 10);
+    since = new Date(date ? `${value}T00:00:00Z` : value);
+    if (!(date || dateTime) || !realDay || Number.isNaN(since.getTime())) {
+      usage(`--since needs a date (YYYY-MM-DD, UTC) or a time with Z or an offset, not "${value}"`);
+    }
+  } else if (arg === "--json") {
+    json = true;
+  } else if (arg === "-h" || arg === "--help") {
+    process.stdout.write(USAGE);
+    process.exit(0);
+  } else usage(`unknown argument ${arg}`);
+}
+if (!team) usage("--team is necessary");
+const linearToken = process.env.LINEAR_TOKEN;
+if (!linearToken) usage("LINEAR_TOKEN is necessary: the script reads the comments of the Linear issues");
+
+const base = (process.env.WATCHTOWER_API_URL || "http://localhost:8100").replace(/\/$/, "");
+const headers = process.env.WATCHTOWER_TOKEN ? { authorization: `Bearer ${process.env.WATCHTOWER_TOKEN}` } : {};
+const linearUrl = process.env.LINEAR_API_URL || "https://api.linear.app/graphql";
+// A Linear API key goes in the header as it is. An OAuth token gets Bearer.
+const linearAuth = linearToken.startsWith("lin_api_") ? linearToken : `Bearer ${linearToken}`;
+
+async function get(path) {
+  let res;
+  try {
+    res = await fetch(`${base}${path}`, { headers, signal: AbortSignal.timeout(30_000) });
+  } catch (err) {
+    fail(`the api at ${base} does not answer: ${err.message}`);
+  }
+  if (!res.ok) fail(`GET ${path} answered ${res.status}`);
+  return res.json();
+}
+
+// Linear answers an issue that it does not have with an error "Entity not found", not with issue: null. Its
+// userPresentableMessage is "Could not find referenced Issue.".
+const notFound = (e) =>
+  /^Entity not found/.test(e.message ?? "") || /^Could not find referenced/.test(e.extensions?.userPresentableMessage ?? "");
+
+// The data of the answer, or null when each error is a not found error.
+async function linear(query, variables) {
+  let res;
+  try {
+    res = await fetch(linearUrl, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: linearAuth },
+      body: JSON.stringify({ query, variables }),
+      signal: AbortSignal.timeout(30_000),
+    });
+  } catch (err) {
+    fail(`Linear at ${linearUrl} does not answer: ${err.message}`);
+  }
+  const body = await res.json().catch(() => null);
+  if (body?.errors?.length > 0 && body.errors.every(notFound)) return null;
+  if (!res.ok || !body || body.errors) {
+    fail(`Linear answered ${res.status}: ${body?.errors?.map((e) => e.message).join("; ") ?? "no JSON"}`);
+  }
+  return body.data;
+}
+
+const time = (value) => Date.parse(value);
+const inWindow = (at) => time(at) >= since.getTime();
+const ofTeam = (issue) => typeof issue === "string" && issue.startsWith(`${team}-`);
+
+const rows = [];
+
+// The watches of the team: those with an issue of the team, open or done in the window.
+const watches = (await get("/watches")).filter(
+  (w) => w.issue !== null && ofTeam(w.issue) && (w.doneAt === null || inWindow(w.doneAt)),
+);
+const watchOf = new Map(watches.map((w) => [w.id, w]));
+
+// --- feed ---
+
+// The kind of a feed event of the user, or null for an event that is not an intervention.
+const FEED_KINDS = {
+  "question-answered": "scoped",
+  "extraction-filed": "scoped",
+  "extraction-fixed": "fixed",
+  "extraction-dropped": "rejected",
+  "run-failed": "overrode",
+  "watch-done": "overrode",
+  message: "overrode",
+};
+// The error of a run that the user stopped (STOPPED_BY_USER of the contract).
+const STOPPED_BY_USER = "Stopped by the user.";
+// The first line of the Fix here message of the api (fixHereMessage). The title can hold quotes.
+const FIX_HERE = /^Fix the extraction "[^\n]*" here \(extraction ID: ([^)\s]+)\)\./;
+
+// The events of the user, newest first, up to the first event before the window. The feed can give an event two
+// times across pages: the id removes the duplicates.
+const events = new Map();
+let before = null;
+for (;;) {
+  const page = await get(`/feed?actor=user&limit=${FEED_PAGE}${before ? `&before=${encodeURIComponent(before)}` : ""}`);
+  for (const e of page.events) if (!events.has(e.id)) events.set(e.id, e);
+  const last = page.events.at(-1);
+  if (!page.next || !last || !inWindow(last.at)) break;
+  before = page.next;
+}
+
+// The fixed rows by extraction ID: the Fix here message and the extraction-fixed event of one extraction give one
+// row, at the earlier time.
+const fixed = new Map();
+for (const e of events.values()) {
+  if (e.actor !== "user" || e.chatId !== null || !ofTeam(e.issue) || !inWindow(e.at)) continue;
+  const kind = FEED_KINDS[e.kind];
+  if (!kind) continue;
+  if (e.kind === "run-failed" && e.detail !== STOPPED_BY_USER) continue;
+  const link = e.prUrl ?? watchOf.get(e.watchId)?.prUrl ?? null;
+  const row = { at: e.at, kind, source: `feed:${e.kind}`, issue: e.issue, what: e.text, link };
+  let extractionId = null;
+  if (e.kind === "message") {
+    const match = FIX_HERE.exec(e.text.replace(/^Wrote: /, ""));
+    if (match) {
+      extractionId = match[1];
+      row.kind = "fixed";
+    }
+  } else if (e.kind === "extraction-fixed") {
+    // The id of the event is extraction:<id>-fixed.
+    extractionId = e.id.replace(/^extraction:/, "").replace(/-fixed$/, "");
+  }
+  if (extractionId === null) rows.push(row);
+  else if (!fixed.has(extractionId) || time(row.at) < time(fixed.get(extractionId).at)) fixed.set(extractionId, row);
+}
+rows.push(...fixed.values());
+
+// --- reply rounds ---
+
+for (const watch of watches) {
+  if (watch.prUrl === null) continue;
+  for (const round of await get(`/watches/${encodeURIComponent(watch.id)}/reply-rounds`)) {
+    if (!inWindow(round.createdAt)) continue;
+    for (const reply of round.replies.filter((r) => r.dropped)) {
+      const thread = reply.label ?? reply.threadId;
+      rows.push({
+        at: round.createdAt,
+        kind: "rejected",
+        source: "reply-round",
+        issue: watch.issue,
+        what: `Dropped the reply ${thread}${reply.path ? ` on ${reply.path}` : ""}`,
+        link: `https://github.com/${round.repo}/pull/${reply.pr}`,
+      });
+    }
+  }
+}
+
+// --- Linear comments ---
+
+const COMMENTS = `
+  query Comments($id: String!, $after: String) {
+    issue(id: $id) {
+      identifier
+      parent { identifier }
+      comments(first: 100, after: $after) { nodes { body createdAt url } pageInfo { hasNextPage endCursor } }
+    }
+  }`;
+
+// The comments of an issue, all pages, and its parent. Null when Linear does not have the issue.
+async function commentsOf(key) {
+  const comments = [];
+  let parent = null;
+  let after = null;
+  for (;;) {
+    const data = await linear(COMMENTS, { id: key, after });
+    if (!data?.issue) return null;
+    parent = data.issue.parent?.identifier ?? null;
+    comments.push(...data.issue.comments.nodes);
+    if (!data.issue.comments.pageInfo.hasNextPage) break;
+    after = data.issue.comments.pageInfo.endCursor;
+  }
+  return { comments, parent };
+}
+
+const watchIssues = new Set(watches.map((w) => w.issue));
+const read = new Set();
+const queue = [...watchIssues];
+while (queue.length > 0) {
+  const key = queue.shift();
+  if (read.has(key)) continue;
+  read.add(key);
+  const issue = await commentsOf(key);
+  if (issue === null) {
+    warn(`Linear has no issue ${key}`);
+    continue;
+  }
+  // The parent of an issue of a watch. The parent of a parent is not read.
+  if (issue.parent && watchIssues.has(key)) queue.push(issue.parent);
+  for (const comment of issue.comments) {
+    if (!inWindow(comment.createdAt)) continue;
+    for (const line of comment.body.split("\n")) {
+      const text = line.trim();
+      if (!text.startsWith("Intervention:")) continue;
+      const parts = text.slice("Intervention:".length).split("·").map((p) => p.trim());
+      const kind = parts[0].toLowerCase();
+      if (parts.length < 3 || parts.some((p) => p === "")) {
+        warn(`a comment on ${key} has fewer than 3 parts: ${text} (${comment.url})`);
+      } else if (!KINDS.includes(kind)) {
+        warn(`a comment on ${key} has an unknown kind "${parts[0]}": ${text} (${comment.url})`);
+      } else {
+        rows.push({ at: comment.createdAt, kind, source: "linear", issue: key, what: parts.slice(1, -1).join(" · "), link: parts.at(-1) });
+      }
+    }
+  }
+}
+
+// --- output ---
+
+// Oldest first. Two rows at the same time keep the order of the sources.
+rows.sort((a, b) => time(a.at) - time(b.at));
+const totals = Object.fromEntries(KINDS.map((k) => [k, rows.filter((r) => r.kind === k).length]));
+
+if (json) {
+  process.stdout.write(`${JSON.stringify({ rows, totals }, null, 2)}\n`);
+  process.exit(0);
+}
+
+// The columns: at, kind, issue, source and link padded to their widths, then what, which has no limit. A what of
+// more than one line goes on one line, so that each row is one line.
+function printTable(lines) {
+  const widths = lines[0].map((_, i) => Math.max(...lines.map((line) => line[i].length)));
+  for (const line of lines) {
+    process.stdout.write(`${line.map((cell, i) => (i === line.length - 1 ? cell : cell.padEnd(widths[i]))).join("  ").trimEnd()}\n`);
+  }
+}
+process.stdout.write(`interventions of ${team} since ${since.toISOString()}\n\n`);
+printTable([
+  ["at", "kind", "issue", "source", "link", "what"],
+  ...rows.map((r) => [r.at, r.kind, r.issue, r.source, r.link ?? "-", r.what.replace(/\s*\n\s*/g, " ")]),
+]);
+process.stdout.write("\n");
+printTable([["kind", "count"], ...KINDS.map((k) => [k, String(totals[k])]), ["total", String(rows.length)]]);
