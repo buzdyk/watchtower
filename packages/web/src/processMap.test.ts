@@ -124,7 +124,7 @@ describe("the PR of a watch", () => {
 });
 
 describe("the kind of a run", () => {
-  it("names each run kind of the contract, with dev for an implementation run", () => {
+  it("names each run kind of the contract", () => {
     expect(RunKind.options.map((kind) => kindName({ kind, branch: null }))).toEqual(["scoping", "dev", "review", "handoff", "merge", "answer", "chat", "ops", "check"]);
   });
 
@@ -187,7 +187,7 @@ describe("the live items", () => {
     const items = liveItems(MACHINES, {
       watches: [
         inProgressWatch({ id: "w1", issue: "WT-12", latestRun: run({ id: "r1", kind: "handoff" }) }),
-        inProgressWatch({ id: "w2", issue: "WT-13", latestRun: run({ id: "r2", kind: "implementation" }) }),
+        inProgressWatch({ id: "w2", issue: "WT-13", latestRun: run({ id: "r2", kind: "dev" }) }),
         inProgressWatch({ id: "w3", issue: null, latestRun: run({ id: "r3", kind: "ops", issue: null }) }),
         inProgressWatch({ id: "w4", issue: "WT-14", latestRun: run({ id: "r4", kind: null }) }),
         inProgressWatch({ id: "w5", issue: null, latestRun: run({ id: "r5", kind: "check", issue: null }) }),
@@ -210,7 +210,7 @@ describe("the live items", () => {
           prMergedAt: "2026-10-21T00:00:00.000Z",
           latestRun: run({ id: "r2", kind: "merge", status: "done" }),
         }),
-        inProgressWatch({ id: "w3", issue: "WT-14", prUrl: null, latestRun: run({ id: "r3", kind: "implementation" }) }),
+        inProgressWatch({ id: "w3", issue: "WT-14", prUrl: null, latestRun: run({ id: "r3", kind: "dev" }) }),
         inProgressWatch({ id: "w4", issue: "WT-15", prUrl: url(4), latestRun: null }),
       ],
       issues: [],

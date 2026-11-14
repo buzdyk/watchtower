@@ -227,7 +227,7 @@ A run can have a kind or a field that is newer than the contract of the runner. 
 
 The supervisor does the same for the ops runs. It skips the wakeups of an ops run that it cannot read, and goes on to the next wakeup or the claim. At each tick it reads again each skipped run that has a pending wakeup. When the run reads, its wakeups go on.
 
-The check of the queue skips a queued run that the runner cannot read: the runner cannot read its hold. The order of a dev run reads the other runs of the issue and of its blockers. An unreadable run counts there as a dev run when its raw kind is `implementation` or missing and its raw branch is a string. The order then uses its raw branch and base. An unreadable run also counts as an active dev run of a blocker when its raw kind is `implementation` or missing and its raw status is `queued`, `running`, `waiting` or `interrupted`.
+The check of the queue skips a queued run that the runner cannot read: the runner cannot read its hold. The order of a dev run reads the other runs of the issue and of its blockers. An unreadable run counts there as a dev run when its raw kind is `dev` or missing and its raw branch is a string. The order then uses its raw branch and base. An unreadable run also counts as an active dev run of a blocker when its raw kind is `dev` or missing and its raw status is `queued`, `running`, `waiting` or `interrupted`.
 
 ## A resume on a closed issue
 
@@ -241,7 +241,7 @@ When a turn stops at a Claude usage limit, the run is interrupted with a usage-l
 
 Once each minute, the runner queues a merge run for each watch whose open PR has the base `main` and is behind `origin/main`. It queues a maximum of one run for each commit of `origin/main`, and a maximum of 2 at a time.
 
-When an implementation run ends done with a PR, the runner queues a handoff run on the same watch. The handoff run works on that PR, in the worktree and on the branch of the issue. The runner queues one handoff run for each PR of the watch. When the queue fails, for example because a merge run was queued first, the next merge run that ends done queues the handoff run of a PR that has none, when its dev run ended done and the PR is open on GitHub. After a merge run, a failed handoff run of the PR also counts: the user or the overseer starts the handoff again.
+When a dev run ends done with a PR, the runner queues a handoff run on the same watch. The handoff run works on that PR, in the worktree and on the branch of the issue. The runner queues one handoff run for each PR of the watch. When the queue fails, for example because a merge run was queued first, the next merge run that ends done queues the handoff run of a PR that has none, when its dev run ended done and the PR is open on GitHub. After a merge run, a failed handoff run of the PR also counts: the user or the overseer starts the handoff again.
 
 ## The merge check
 
@@ -310,8 +310,9 @@ The runner reads the settings of its team (`GET /teams/:team/settings`) when it 
 | `max_runs` | the most agent turns of the runner at a time, besides the forced slot: the claimed runs and the resume turns. A whole number of 1 or more. The `--max-runs` flag of `serve` goes over it: see [The limit of the turns](#the-limit-of-the-turns). | `5` |
 | `release_test_pr` | the number of the test PR of the release checks in `WATCHTOWER_REPO` ([ADR 0027](adrs/0027-a-check-run-writes-to-one-test-pr-through-the-runner.md)). A check run then gets the test tools, which write only to this PR and its watch, and the merge check holds the PR. None: a check run only reads. | none |
 | `merge_hold_paths` | the globs of the paths that hold a PR from a merge by the runner. A glob is a path from the root of `WATCHTOWER_REPO`, with `**`, `*` and `?` only. The defaults are paths of the watchtower repo: for another `WATCHTOWER_REPO`, set `merge_hold_paths`. | the `mergeHoldPaths` of `DEFAULT_TEAM_SETTINGS` in `packages/contract/src/settings.ts` ([ADR 0036](adrs/0036-the-store-holds-the-runner-settings-of-each-team.md)) |
-| `output_proof_threshold` | from 0 to 1. A handoff run gets `output` proof when the `pOutput` of Jev is at or above it ([ADR 0031](adrs/0031-the-runner-picks-the-shape-of-a-handoff-run.md), rule 3). With `output` proof, a branch of at most 50 changed lines gets `skim` review (the size rule). Each pick reads it, and the shape records it. | `0.8` |
+| `output_proof_threshold` | from 0 to 1. A handoff run gets `output` proof when the `pOutput` of Jev is at or above it ([ADR 0031](adrs/0031-the-runner-picks-the-shape-of-a-handoff-run.md), rule 3). With `output` proof, a branch of at most `skim_max_lines` changed lines gets `skim` review (the size rule). Each pick reads it, and the shape records it. | `0.8` |
 | `light_review_threshold` | from 0 to 1. A handoff run gets `light` review when the `pLight` of Jev is at or above it and the PR touches no merge hold path, unless the size rule gives `skim` review ([ADR 0031](adrs/0031-the-runner-picks-the-shape-of-a-handoff-run.md), rules 3 and 4). Each pick reads it, and the shape records it. | `0.8` |
+| `skim_max_lines` | a whole number of 0 or more: the limit of the size rule ([ADR 0031](adrs/0031-the-runner-picks-the-shape-of-a-handoff-run.md), rule 3). A handoff run with `output` proof gets `skim` review when each file of its branch has line counts and the added and removed lines are at most it, and the PR touches no merge hold path. Each pick reads it, and the shape records it. | `50` |
 
 With no settings version, each key has its default.
 

@@ -3,25 +3,17 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_TEAM_SETTINGS, HANDOFF_SKIM_MAX_LINES, HandoffShape } from "@watchtower/contract";
+import { DEFAULT_TEAM_SETTINGS, HandoffShape } from "@watchtower/contract";
 import { branchLineCounts, createHandoffShape, type ShapeThresholds } from "../src/handoff-shape.ts";
 import { type BranchFile, createJev, type HandoffAnswer, handoffFilesText, type JevPort } from "../src/jev.ts";
 import handoff from "../src/jev-handoff.json" with { type: "json" };
 
-// The thresholds of DEFAULT_TEAM_SETTINGS, as the runner reads them from the settings of the team.
-const THRESHOLDS: ShapeThresholds = { output: DEFAULT_TEAM_SETTINGS.outputProofThreshold, light: DEFAULT_TEAM_SETTINGS.lightReviewThreshold };
-// The size limit of the contract, or a value of a test. A test that sets it sees that the size rule reads the limit
-// from the contract.
-const skimLimit = vi.hoisted(() => ({ lines: null as number | null }));
-vi.mock("@watchtower/contract", async (importOriginal) => {
-  const contract = await importOriginal<typeof import("@watchtower/contract")>();
-  return {
-    ...contract,
-    get HANDOFF_SKIM_MAX_LINES() {
-      return skimLimit.lines ?? contract.HANDOFF_SKIM_MAX_LINES;
-    },
-  };
-});
+// The thresholds and the size limit of DEFAULT_TEAM_SETTINGS, as the runner reads them from the settings of the team.
+const THRESHOLDS: ShapeThresholds = {
+  output: DEFAULT_TEAM_SETTINGS.outputProofThreshold,
+  light: DEFAULT_TEAM_SETTINGS.lightReviewThreshold,
+  skimMaxLines: DEFAULT_TEAM_SETTINGS.skimMaxLines,
+};
 
 const HOLD_PATHS = ["docs/adrs/**", "packages/api/migrations/**"];
 const FILES: BranchFile[] = [
@@ -77,6 +69,7 @@ describe("the pick of the shape of a handoff run (the first Contract table of WT
       pLight: null,
       outputThreshold: null,
       lightThreshold: null,
+      skimMaxLines: null,
     });
     expect(port.handoff).not.toHaveBeenCalled();
     expect(lineCounts).not.toHaveBeenCalled();
@@ -94,6 +87,7 @@ describe("the pick of the shape of a handoff run (the first Contract table of WT
       pLight: null,
       outputThreshold: null,
       lightThreshold: null,
+      skimMaxLines: null,
     });
     expect(lines).toEqual([]);
     expect(lineCounts).not.toHaveBeenCalled();
@@ -167,6 +161,7 @@ describe("the pick of the shape of a handoff run (the first Contract table of WT
       pLight: 0.99,
       outputThreshold: 0.8,
       lightThreshold: 0.8,
+      skimMaxLines: 50,
     });
     expect(port.handoff).toHaveBeenCalledOnce();
   });
@@ -199,21 +194,29 @@ describe("the pick of the shape of a handoff run (the first Contract table of WT
     { p: [0.77, 0.83], shape: { proof: "output", proofReason: "jev", review: "full", reviewReason: "jev-unsure" } },
     { p: [0.74, 0.86], shape: { proof: "shots", proofReason: "jev-unsure", review: "light", reviewReason: "jev" } },
   ] as const)("reads outputProofThreshold and lightReviewThreshold of the settings: p $p", async ({ p, shape }) => {
-    const { pick } = setup({ answer: jevAnswer(p[0], p[1]), thresholds: () => ({ output: 0.75, light: 0.85 }) });
-    expect(await pick("run1", input)).toEqual({ ...shape, model: "jev-latest@1.14.0", pOutput: p[0], pLight: p[1], outputThreshold: 0.75, lightThreshold: 0.85 });
+    const { pick } = setup({ answer: jevAnswer(p[0], p[1]), thresholds: () => ({ output: 0.75, light: 0.85, skimMaxLines: 50 }) });
+    expect(await pick("run1", input)).toEqual({
+      ...shape,
+      model: "jev-latest@1.14.0",
+      pOutput: p[0],
+      pLight: p[1],
+      outputThreshold: 0.75,
+      lightThreshold: 0.85,
+      skimMaxLines: 50,
+    });
   });
 
   it("a new settings version with other thresholds applies to the next pick, with no restart", async () => {
     let thresholds = THRESHOLDS;
     const { pick } = setup({ answer: jevAnswer(0.7, 0.7), thresholds: () => thresholds });
     expect(await pick("run1", input)).toMatchObject({ proofReason: "jev-unsure", reviewReason: "jev-unsure", outputThreshold: 0.8, lightThreshold: 0.8 });
-    thresholds = { output: 0.6, light: 0.65 };
+    thresholds = { output: 0.6, light: 0.65, skimMaxLines: 50 };
     expect(await pick("run1", input)).toMatchObject({ proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", outputThreshold: 0.6, lightThreshold: 0.65 });
   });
 
   it("a hold path with a Jev answer records the light threshold, and full with the reason hold-path", async () => {
     const files = [{ path: "docs/adrs/0031-the-shape.md", added: 80, removed: 0 }];
-    const { pick } = setup({ files, answer: jevAnswer(0.5, 0.99), thresholds: () => ({ output: 0.3, light: 0.4 }) });
+    const { pick } = setup({ files, answer: jevAnswer(0.5, 0.99), thresholds: () => ({ output: 0.3, light: 0.4, skimMaxLines: 50 }) });
     expect(await pick("run1", input)).toMatchObject({ proof: "output", review: "full", reviewReason: "hold-path", outputThreshold: 0.3, lightThreshold: 0.4 });
   });
 
@@ -255,6 +258,7 @@ describe("the size rule of the pick of the shape", () => {
         pLight,
         outputThreshold: 0.8,
         lightThreshold: 0.8,
+        skimMaxLines: 50,
       });
     }
   });
@@ -298,7 +302,7 @@ describe("the size rule of the pick of the shape", () => {
 
   // The size rule reads the proof that rule 3 gives with the output threshold of the settings of the team (WT-814).
   it("a small branch gets skim only when pOutput is at or above the output threshold of the settings", async () => {
-    const thresholds = () => ({ output: 0.6, light: 0.9 });
+    const thresholds = () => ({ output: 0.6, light: 0.9, skimMaxLines: 50 });
     expect(await setup({ files: sized(10), answer: jevAnswer(0.6, 0.3), thresholds }).pick("run1", input)).toEqual({
       ...skim,
       model: "jev-latest@1.14.0",
@@ -306,6 +310,7 @@ describe("the size rule of the pick of the shape", () => {
       pLight: 0.3,
       outputThreshold: 0.6,
       lightThreshold: 0.9,
+      skimMaxLines: 50,
     });
     expect(await setup({ files: sized(10), answer: jevAnswer(0.59, 0.3), thresholds }).pick("run1", input)).toMatchObject({
       proof: "shots",
@@ -319,15 +324,43 @@ describe("the size rule of the pick of the shape", () => {
     expect(await setup({ files: sized(10), answer: jevAnswer(0.7, 0.3) }).pick("run1", input)).toMatchObject({ proof: "shots", review: "full" });
   });
 
-  it("the size rule reads the limit from the contract", async () => {
-    expect(HANDOFF_SKIM_MAX_LINES).toBe(50);
-    skimLimit.lines = 20;
-    try {
-      expect(await setup({ files: sized(21), answer: jevAnswer(0.9, 0.5) }).pick("run1", input)).toMatchObject({ review: "full" });
-      expect(await setup({ files: sized(20), answer: jevAnswer(0.9, 0.5) }).pick("run1", input)).toMatchObject(skim);
-    } finally {
-      skimLimit.lines = null;
-    }
+  it("the size rule reads skimMaxLines of the settings, and the shape records it", async () => {
+    const thresholds = () => ({ ...THRESHOLDS, skimMaxLines: 20 });
+    expect(await setup({ files: sized(21), answer: jevAnswer(0.9, 0.5), thresholds }).pick("run1", input)).toMatchObject({
+      review: "full",
+      reviewReason: "jev-unsure",
+      skimMaxLines: 20,
+    });
+    expect(await setup({ files: sized(20), answer: jevAnswer(0.9, 0.5), thresholds }).pick("run1", input)).toEqual({
+      ...skim,
+      model: "jev-latest@1.14.0",
+      pOutput: 0.9,
+      pLight: 0.5,
+      outputThreshold: 0.8,
+      lightThreshold: 0.8,
+      skimMaxLines: 20,
+    });
+    // 120 is over the default 50: with the default, the same branch gives no skim.
+    const wide = () => ({ ...THRESHOLDS, skimMaxLines: 120 });
+    expect(await setup({ files: sized(120), answer: jevAnswer(0.9, 0.5), thresholds: wide }).pick("run1", input)).toMatchObject({ ...skim, skimMaxLines: 120 });
+    expect(await setup({ files: sized(120), answer: jevAnswer(0.9, 0.5) }).pick("run1", input)).toMatchObject({ review: "full", skimMaxLines: 50 });
+  });
+
+  it("a limit of 0 gives skim only to a branch with no changed lines", async () => {
+    const thresholds = () => ({ ...THRESHOLDS, skimMaxLines: 0 });
+    const empty = [{ path: "a.ts", added: 0, removed: 0 }];
+    expect(await setup({ files: empty, answer: jevAnswer(0.9, 0.5), thresholds }).pick("run1", input)).toMatchObject({ ...skim, skimMaxLines: 0 });
+    const one = [{ path: "a.ts", added: 1, removed: 0 }];
+    expect(await setup({ files: one, answer: jevAnswer(0.9, 0.5), thresholds }).pick("run1", input)).toMatchObject({ review: "full", skimMaxLines: 0 });
+    expect(await setup({ files: sized(11), answer: jevAnswer(0.9, 0.5), thresholds }).pick("run1", input)).toMatchObject({ review: "full", skimMaxLines: 0 });
+  });
+
+  it("a new skimMaxLines applies to the next pick, with no restart", async () => {
+    let thresholds = THRESHOLDS;
+    const { pick } = setup({ files: sized(80), answer: jevAnswer(0.9, 0.5), thresholds: () => thresholds });
+    expect(await pick("run1", input)).toMatchObject({ review: "full", skimMaxLines: 50 });
+    thresholds = { ...THRESHOLDS, skimMaxLines: 80 };
+    expect(await pick("run1", input)).toMatchObject({ ...skim, skimMaxLines: 80 });
   });
 });
 

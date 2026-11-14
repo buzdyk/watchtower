@@ -9,20 +9,20 @@ describe("record_extraction in the prompts", () => {
     }
   });
 
-  it("tells the implementation to record work outside the spec, not to build it", () => {
-    expect(issuePrompt("implementation", issue())).toMatch(
+  it("tells the dev run to record work outside the spec, not to build it", () => {
+    expect(issuePrompt("dev", issue())).toMatch(
       /^4\. Make the change\. Add tests for it\. Do not build work outside the spec: call record_extraction for each piece of it\.$/m,
     );
   });
 
-  it("tells the implementation to install missing dependencies with make install, not pnpm install", () => {
-    const prompt = issuePrompt("implementation", issue());
+  it("tells the dev run to install missing dependencies with make install, not pnpm install", () => {
+    const prompt = issuePrompt("dev", issue());
     expect(prompt).toMatch(/^3\. .*If they are missing, run `make install` in the worktree root\.$/m);
     expect(prompt).not.toContain("pnpm install");
   });
 
   it("names no make install for a target repo that has no install target", () => {
-    const prompt = issuePrompt("implementation", issue(), { install: false });
+    const prompt = issuePrompt("dev", issue(), { install: false });
     expect(prompt).toMatch(/^3\. `make worktree` made this worktree\. The repo has no `make install`: if the dependencies are missing, install them as the docs of the repo say\.$/m);
     expect(prompt).not.toContain("run `make install`");
   });
@@ -39,22 +39,22 @@ describe("record_extraction in the prompts", () => {
     }
   });
 
-  it("tells the implementation to record each finding that it leaves open, not only in the PR body", () => {
-    const prompt = issuePrompt("implementation", issue());
+  it("tells the dev run to record each finding that it leaves open, not only in the PR body", () => {
+    const prompt = issuePrompt("dev", issue());
     expect(prompt).toMatch(
       /^7\. Call open_pr .*\n {3}A finding of a grill or a review that you do not fix is an extraction: call record_extraction for it\. Do not put it only in the PR body\.$/m,
     );
   });
 
-  it("tells the implementation to deliver a document task with save_issue_document and no open_pr", () => {
-    expect(issuePrompt("implementation", issue())).toMatch(
+  it("tells the dev run to deliver a document task with save_issue_document and no open_pr", () => {
+    expect(issuePrompt("dev", issue())).toMatch(
       /^When the issue asks for a document and no change to the repo, call save_issue_document .*do not call open_pr\. .*Commit nothing, and leave no uncommitted changes: a branch with work needs a PR\. The run ends done, and the issue moves to In Review\.$/m,
     );
     expect(issuePrompt("scoping", issue())).not.toContain("save_issue_document");
   });
 
-  it("tells the implementation that it has no GitHub token, that the runner fetches origin before each turn, and that the fetch can fail", () => {
-    expect(issuePrompt("implementation", issue())).toMatch(
+  it("tells the dev run that it has no GitHub token, that the runner fetches origin before each turn, and that the fetch can fail", () => {
+    expect(issuePrompt("dev", issue())).toMatch(
       /^ {3}You have no GitHub token, so git fetch fails: do not run it\. The runner fetches origin before each of your turns\. When that fetch fails, the refs of origin stay as they are\.$/m,
     );
   });
@@ -350,8 +350,8 @@ describe("ENOSPC in the prompts", () => {
     /^On ENOSPC \("no space left on device"\), stop the step\. Do not copy files from other runs, worktrees or \/tmp\. Run `df -h \/var\/lib\/docker \/` and call ask_question with its output\. After the answer, do the step again from the start\.$/m;
   const runs = {
     scoping: systemAppend(true, true),
-    implementation: systemAppend(true, true),
-    "implementation without Linear": systemAppend(false, true),
+    dev: systemAppend(true, true),
+    "dev without Linear": systemAppend(false, true),
     "watch without an issue": systemAppend(true, false),
     handoff: systemAppend(true, true, { pr: 42 }),
     merge: systemAppend(true, true, { pr: 42, merge: true }),

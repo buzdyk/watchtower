@@ -27,7 +27,7 @@ describe("sessionEnv", () => {
     expect(out).toEqual(sessionEnv(env, "handoff"));
   });
 
-  it.each<RunKind | null>(["scoping", "implementation", "merge", "review", null])("gives a %s run no secret", (kind) => {
+  it.each<RunKind | null>(["scoping", "dev", "merge", "review", null])("gives a %s run no secret", (kind) => {
     const out = sessionEnv(env, kind);
     for (const key of SECRETS) expect(out).not.toHaveProperty(key);
     expect(out).toMatchObject({ PATH: "/bin", WATCHTOWER_RUN: "1" });
@@ -39,7 +39,7 @@ describe("sessionEnv", () => {
 
   it("gives the session the marker of its run, and never the marker of the runner env", () => {
     const runnerEnv = { PATH: "/bin", WATCHTOWER_RUN_ID: "outer" };
-    expect(sessionEnv(runnerEnv, "implementation", "run1")).toMatchObject({ PATH: "/bin", WATCHTOWER_RUN_ID: "run1" });
+    expect(sessionEnv(runnerEnv, "dev", "run1")).toMatchObject({ PATH: "/bin", WATCHTOWER_RUN_ID: "run1" });
     expect(sessionEnv(runnerEnv, null)).not.toHaveProperty("WATCHTOWER_RUN_ID");
   });
 
@@ -48,11 +48,11 @@ describe("sessionEnv", () => {
   });
 
   it("disables the background tasks when the runner env does not set it", () => {
-    expect(sessionEnv({ PATH: "/bin" }, "implementation")).toEqual({ PATH: "/bin", WATCHTOWER_RUN: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" });
+    expect(sessionEnv({ PATH: "/bin" }, "dev")).toEqual({ PATH: "/bin", WATCHTOWER_RUN: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" });
   });
 
   it.each(["0", ""])("disables the background tasks when the runner env sets it to %j", (value) => {
-    expect(sessionEnv({ CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: value }, "implementation").CLAUDE_CODE_DISABLE_BACKGROUND_TASKS).toBe("1");
+    expect(sessionEnv({ CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: value }, "dev").CLAUDE_CODE_DISABLE_BACKGROUND_TASKS).toBe("1");
   });
 
   // The names of the state of make, written out: the cases do not come from the list under test.
@@ -70,12 +70,12 @@ describe("sessionEnv", () => {
     "PRIMARY_ENV_FILE",
   ];
   it.each(makeState)("gives the agent no %s of the make command that started the runner", (key) => {
-    const out = sessionEnv({ PATH: "/bin", [key]: "1" }, "implementation");
+    const out = sessionEnv({ PATH: "/bin", [key]: "1" }, "dev");
     expect(out).not.toHaveProperty(key);
     expect(out.PATH).toBe("/bin");
   });
 
   it("keeps a runner env var that has the name of an Object method", () => {
-    expect(sessionEnv({ constructor: "x", toString: "y" }, "implementation")).toMatchObject({ constructor: "x", toString: "y" });
+    expect(sessionEnv({ constructor: "x", toString: "y" }, "dev")).toMatchObject({ constructor: "x", toString: "y" });
   });
 });

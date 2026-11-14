@@ -423,7 +423,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         const watch = await requireWatch(tx, input.watchId);
         requireNotDone(watch);
         await requireRunFits(tx, watch, input.kind);
-        if (input.kind === "implementation") await requireDevStatus(tx, issueOf(watch));
+        if (input.kind === "dev") await requireDevStatus(tx, issueOf(watch));
         if (input.kind === "scoping") await requireOpenIssue(tx, issueOf(watch));
         return insertRun(tx, watch, input.kind, input.prompt, { baseSha: input.baseSha, fromSighting: false });
       });

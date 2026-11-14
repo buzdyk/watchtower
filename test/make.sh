@@ -34,7 +34,7 @@ node -e '
 require("http").createServer((req, res) => {
   res.setHeader("content-type", "application/json");
   const runs = JSON.stringify([
-    { id: "r-1", issue: "WT-1", kind: "implementation", status: "running" },
+    { id: "r-1", issue: "WT-1", kind: "dev", status: "running" },
     { id: "r-2", issue: null, kind: "scoping", status: "running" },
     { id: "r-3", issue: "WT-3", kind: null, status: "running" },
     { id: "r-4", issue: "WT-4", kind: "scoping", status: "done" },
@@ -124,7 +124,7 @@ check "the runner has no controlling terminal" '[ "$(ps -o tty= -p "$first" | tr
 
 out=$(m runner)
 second=$(cat "$tmp/runner.pid")
-check "a restart lists the running runs" '[[ $out == *"r-1 WT-1 implementation"* ]]'
+check "a restart lists the running runs" '[[ $out == *"r-1 WT-1 dev"* ]]'
 check "a run without an issue shows no issue, not null" '[[ $out == *"r-2 no issue scoping"* && $out != *null* ]]'
 check "a run without a kind shows from status" '[[ $out == *"r-3 WT-3 from status"* ]]'
 check "a restart lists no run that is not running" '[[ $out != *"r-4"* ]]'
@@ -145,7 +145,7 @@ listless WATCHTOWER_API_URL="http://localhost:$port/slow" LIST_TIMEOUT=1
 check "a restart with no answer in LIST_TIMEOUT says why it has no list" '[[ $out == *"$no_list"* && $out != *"stops these running runs"* ]]'
 check "a restart with no answer in LIST_TIMEOUT still stops the old runner" 'restarted'
 listless WATCHTOWER_API_URL="http://localhost:$port/slow" LIST_TIMEOUT=10
-check "a restart with an answer in LIST_TIMEOUT lists the running runs" '[[ $out == *"stops these running runs:"* && $out == *"r-1 WT-1 implementation"* && $out != *"no list"* ]]'
+check "a restart with an answer in LIST_TIMEOUT lists the running runs" '[[ $out == *"stops these running runs:"* && $out == *"r-1 WT-1 dev"* && $out != *"no list"* ]]'
 listless WATCHTOWER_API_URL="http://localhost:$port/error" LIST_TIMEOUT=1
 check "a restart with an error answer says why it has no list" '[[ $out == *"$no_list"* && $out != *"stops these running runs"* ]]'
 check "a restart with an error answer still stops the old runner" 'restarted'

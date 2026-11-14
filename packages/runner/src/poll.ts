@@ -207,8 +207,8 @@ export function createPoll({
     const prior = readBefore.get(wakeups[0]!.id);
     const retried = prior !== undefined && found.status === "running";
     const read = retried ? { ...found, status: prior.status, error: prior.error, chatBefore: prior.chatBefore } : found;
-    // A run from before the kind was stored: an implementation run has a branch.
-    const r = { ...read, kind: read.kind ?? (read.branch ? "implementation" : "scoping") } satisfies Run;
+    // A run from before the kind was stored: a dev run has a branch.
+    const r = { ...read, kind: read.kind ?? (read.branch ? "dev" : "scoping") } satisfies Run;
     // Only an interrupted run has a turn to resume. A run of a second stop, before the ack of the first
     // wakeup, has two runner-restarted wakeups: the first resumes it, and the second ends here. A run that
     // is running again has a turn in progress, or the heartbeat check interrupts it.
@@ -232,7 +232,7 @@ export function createPoll({
     // The claim reads the live issue only for the first turn. A wakeup can come after a close of the issue in
     // Linear, so a scoping run on an issue and a dev run read it again before each turn (WT-674). Other kinds do
     // not read it.
-    if (r.issue !== null && (r.kind === "scoping" || r.kind === "implementation")) {
+    if (r.issue !== null && (r.kind === "scoping" || r.kind === "dev")) {
       let issue: Awaited<ReturnType<typeof linear.getIssue>>;
       try {
         issue = await linear.getIssue(r.issue);
@@ -448,10 +448,10 @@ export function createPoll({
       if (r.cwd !== cwd) {
         await client.runs.update(r.id, { cwd }).catch((err: unknown) => log(`run ${r.id}: set cwd: ${message(err)}`));
       }
-      // The agent of an implementation run or a merge run has no GitHub token (ADR 0012, ADR 0013), so the runner
+      // The agent of a dev run or a merge run has no GitHub token (ADR 0012, ADR 0013), so the runner
       // fetches origin before each resume of these runs. The first turn gets fresh refs from the fetch of
       // ensureWorktree.
-      if ((r.kind === "implementation" || r.kind === "merge") && worktree) await step(fetchBeforeTurn(r.id, cwd));
+      if ((r.kind === "dev" || r.kind === "merge") && worktree) await step(fetchBeforeTurn(r.id, cwd));
       // The prompt has each wakeup, so a failed ack does not fail the turn: a later poll acks the wakeup and
       // starts no turn. The acks come before the answer logs, so that a resume that runs again does not log
       // an answer again.

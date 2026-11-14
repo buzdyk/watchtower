@@ -108,7 +108,7 @@ const withChecks = (fake: ReturnType<typeof setup>["fake"]) => {
 // Each run kind, as the claim starts it, with its skills.
 const KINDS: { name: string; run: () => Run; found?: ReturnType<typeof issue>; skills: string[]; prepare?: (fake: ReturnType<typeof setup>["fake"]) => void }[] = [
   { name: "scoping", run: () => run({ kind: "scoping" }), skills: WT_SKILLS },
-  { name: "implementation", run: () => run({ kind: "implementation" }), skills: WT_SKILLS },
+  { name: "dev", run: () => run({ kind: "dev" }), skills: WT_SKILLS },
   { name: "handoff", run: () => run({ kind: "handoff" }), found: inReview, skills: ["wt:grill-pr", "wt:grill-pr-review", "wt:proof-pr"] },
   { name: "merge", run: () => run({ kind: "merge" }), found: inReview, skills: WT_SKILLS },
   { name: "answer", run: () => run({ kind: "answer" }), found: inReview, skills: ["wt:answer-pr", "wt:grill-pr"] },
@@ -212,7 +212,7 @@ describe("the chat reply prompt", () => {
     fake.runs.get.mockResolvedValue(
       kind === "chat"
         ? run({ issue: null, kind: "chat", ...waiting })
-        : run({ kind: "handoff", ...waiting, branch: "greg/wt-12", worktree: "/wt", handoffShape: { proof: "output", proofReason: "jev", review: "full", reviewReason: "jev", model: null, pOutput: null, pLight: null, outputThreshold: null, lightThreshold: null } }),
+        : run({ kind: "handoff", ...waiting, branch: "greg/wt-12", worktree: "/wt", handoffShape: { proof: "output", proofReason: "jev", review: "full", reviewReason: "jev", model: null, pOutput: null, pLight: null, outputThreshold: null, lightThreshold: null, skimMaxLines: null } }),
     );
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text })]);
     fake.chats.messages.mockResolvedValue([message({ id: "m1", text })]);
@@ -321,7 +321,7 @@ describe("the skills of the target repo", () => {
   });
 
   it("the gate of a session that is not a chat runs after the push gate, and a chat has only the skill gate", async () => {
-    const dev = setup({ queue: [run({ kind: "implementation" })] });
+    const dev = setup({ queue: [run({ kind: "dev" })] });
     await dev.runner.claim();
     await dev.runner.idle();
     expect(preToolUse(dev.calls[0]!.options).map((h) => h.matcher)).toEqual([undefined, "Skill"]);
@@ -340,7 +340,7 @@ describe("a turn with no bundle", () => {
   ];
   for (const [name, error, text] of failures) {
     it(`fails a first turn on ${name}, and starts no agent`, async () => {
-      const { fake, runner, calls, fs, statusWrites } = setup({ queue: [run({ kind: "implementation" })] });
+      const { fake, runner, calls, fs, statusWrites } = setup({ queue: [run({ kind: "dev" })] });
       fake.teams.bundle.mockRejectedValueOnce(error());
       await runner.claim();
       await runner.idle();
@@ -354,7 +354,7 @@ describe("a turn with no bundle", () => {
   it("leaves a turn that keeps the run waiting waiting, with the message", async () => {
     const { fake, runner, calls, statusWrites } = setup();
     fake.teams.bundle.mockRejectedValueOnce(new ApiRequestError(404, { error: "team WT has no bundle" }));
-    fake.runs.get.mockResolvedValue(run({ kind: "implementation", status: "waiting", sdkSessionId: "sdk-1", branch: "greg/wt-12", worktree: "/wt" }));
+    fake.runs.get.mockResolvedValue(run({ kind: "dev", status: "waiting", sdkSessionId: "sdk-1", branch: "greg/wt-12", worktree: "/wt" }));
     fake.questions.list.mockImplementation(async (params) => (params?.status === "open" ? [question({ status: "open", answer: null })] : []));
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why?" })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
@@ -375,7 +375,7 @@ describe("a turn with no bundle", () => {
   it("acks a chat-reply wakeup with delivered false, and another wakeup as delivered", async () => {
     const { fake, runner, calls } = setup();
     fake.teams.bundle.mockRejectedValueOnce(new ApiRequestError(404, { error: "team WT has no bundle" }));
-    fake.runs.get.mockResolvedValue(run({ kind: "implementation", status: "waiting", sdkSessionId: "sdk-1", branch: "greg/wt-12", worktree: "/wt" }));
+    fake.runs.get.mockResolvedValue(run({ kind: "dev", status: "waiting", sdkSessionId: "sdk-1", branch: "greg/wt-12", worktree: "/wt" }));
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Fix the sync." })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
@@ -387,7 +387,7 @@ describe("a turn with no bundle", () => {
   it("acks a question-answered wakeup as delivered when the bundle does not load", async () => {
     const { fake, runner, calls } = setup();
     fake.teams.bundle.mockRejectedValueOnce(new ApiRequestError(404, { error: "team WT has no bundle" }));
-    fake.runs.get.mockResolvedValue(run({ kind: "implementation", status: "waiting", sdkSessionId: "sdk-1", branch: "greg/wt-12", worktree: "/wt" }));
+    fake.runs.get.mockResolvedValue(run({ kind: "dev", status: "waiting", sdkSessionId: "sdk-1", branch: "greg/wt-12", worktree: "/wt" }));
     fake.questions.list.mockImplementation(async (params) => (params?.status === "open" ? [] : [question({ status: "answered" })]));
     fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
     await runner.poll();
@@ -410,7 +410,7 @@ describe("a turn with no bundle", () => {
   });
 
   it("a stop of the runner during the load records no version and starts no agent", async () => {
-    const { fake, runner, calls, fs, statusWrites } = setup({ queue: [run({ kind: "implementation" })] });
+    const { fake, runner, calls, fs, statusWrites } = setup({ queue: [run({ kind: "dev" })] });
     const loaded = deferred();
     fake.teams.bundle.mockImplementationOnce(async () => {
       await loaded.promise;
@@ -430,7 +430,7 @@ describe("a turn with no bundle", () => {
   });
 
   it("fails a first turn whose bundle the runner cannot write, and removes the directory", async () => {
-    const { fake, runner, calls, fs, statusWrites } = setup({ queue: [run({ kind: "implementation" })] });
+    const { fake, runner, calls, fs, statusWrites } = setup({ queue: [run({ kind: "dev" })] });
     const write = fs.write;
     let writes = 0;
     fs.write = async (path, content, mode) => {
@@ -450,7 +450,7 @@ describe("a turn with no bundle", () => {
   });
 
   it("fails the first turn when the version cannot be recorded on the run, and removes the directory", async () => {
-    const { fake, runner, calls, fs, statusWrites } = setup({ queue: [run({ kind: "implementation" })] });
+    const { fake, runner, calls, fs, statusWrites } = setup({ queue: [run({ kind: "dev" })] });
     fake.runs.setBundle.mockRejectedValueOnce(new ApiRequestError(409, { error: "the turn of the run is of another runner" }));
     await runner.claim();
     await runner.idle();
@@ -526,7 +526,7 @@ describe("the end of the turn and the start of the runner", () => {
     for (const how of ["runner", "user"] as const) {
       const started = deferred();
       const { fake, runner, fs } = setup({
-        queue: [run({ kind: "implementation" })],
+        queue: [run({ kind: "dev" })],
         script: async function* ({ options }) {
           yield init("sdk-1");
           started.resolve();

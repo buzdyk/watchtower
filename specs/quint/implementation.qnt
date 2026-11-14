@@ -17,7 +17,7 @@
 // its changes and commits. An error after the make of the worktree: the code keeps the branch, so a later run
 // takes its base and is not held. The model holds such a run more often than the code, and breaks no rule.
 // Maps to the code (packages/runner/src unless named):
-//   startDev     POST /watches/:id/runs {"kind":"implementation"} (startRun in packages/api/src/routes/watches.ts),
+//   startDev     POST /watches/:id/runs {"kind":"dev"} (startRun in packages/api/src/routes/watches.ts),
 //                and POST /runs (packages/api/src/routes/runs.ts). requireDevStatus: the issue store has the
 //                issue in DEV_STATUSES (Todo or In Progress, packages/contract/src/schemas.ts). insertRun:
 //                requireRunFits, and requireNoActiveRun on the issue and on the watch.

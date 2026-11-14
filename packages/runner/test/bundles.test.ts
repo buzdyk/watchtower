@@ -66,7 +66,7 @@ describe("bundles and team settings in the runner", () => {
         }
       }
     }
-    // The toolsets above cover the tools of each kind: a tool of an implementation, a scoping and an answer run.
+    // The toolsets above cover the tools of each kind: a tool of a dev, a scoping and an answer run.
     expect(names).toContain("open_pr");
     expect(names).toContain("save_draft");
     expect(names).toContain("save_replies");

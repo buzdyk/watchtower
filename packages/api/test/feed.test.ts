@@ -59,7 +59,7 @@ describe("watches.started_by", () => {
   it("the user starts dev on a suggestion (POST /watches) or on an extraction (the link after Dev): user", async () => {
     const { client } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-5", status: "Todo" })]);
-    const suggestion = await client.watches.create({ issue: "WT-5", kind: "implementation" });
+    const suggestion = await client.watches.create({ issue: "WT-5", kind: "dev" });
     expect(suggestion.watch.startedBy).toBe("user");
 
     const run = await agentRun(client, "WT-1");
@@ -81,7 +81,7 @@ describe("watches.started_by", () => {
   it("Jev or the runner starts a watch (POST /watches with startedBy, a release check): watchtower", async () => {
     const { client } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-2", status: "Todo" })]);
-    const runner = await client.watches.create({ issue: "WT-2", kind: "implementation", startedBy: "watchtower" });
+    const runner = await client.watches.create({ issue: "WT-2", kind: "dev", startedBy: "watchtower" });
     expect(runner.watch.startedBy).toBe("watchtower");
 
     const source = await agentRun(client, "WT-1");
@@ -207,7 +207,7 @@ describe("GET /feed", () => {
     const { client } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-2", status: "Todo" })]);
     const run = await claimedRun(client, "WT-1");
-    const { run: queued } = await client.watches.create({ issue: "WT-2", kind: "implementation" });
+    const { run: queued } = await client.watches.create({ issue: "WT-2", kind: "dev" });
     const events = await all(client);
     expect(byId(events, `run:${run.id}-started`)).toMatchObject({ actor: "agent", kind: "run-started", text: "Scoping run started.", at: run.claimedAt });
     expect(byId(events, `run:${queued.id}-started`)).toBeUndefined();
@@ -218,7 +218,7 @@ describe("GET /feed", () => {
   it("watch started: the actor of startedBy, the run kind or the ops action, and the title of the watch", async () => {
     const { client, db } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-2", title: "Add the feed", status: "Todo" })]);
-    const dev = await client.watches.create({ issue: "WT-2", kind: "implementation", startedBy: "watchtower" });
+    const dev = await client.watches.create({ issue: "WT-2", kind: "dev", startedBy: "watchtower" });
     const scoping = await client.watches.create({ issue: "WT-3", prompt: "\nLook into the logs\nThey are big." });
     const ops = await client.ops.start({ action: "release", team: "WT" });
     const events = await all(client);

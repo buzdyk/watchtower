@@ -65,9 +65,10 @@ const SEED: TeamSettings = {
   ],
   maxRuns: 5,
   releaseTestPr: null,
-  // The seed has no threshold keys: the read gives the defaults (ADR 0036, Read).
+  // The seed has no threshold keys and no skimMaxLines: the read gives the defaults (ADR 0036, Read).
   outputProofThreshold: 0.8,
   lightReviewThreshold: 0.8,
+  skimMaxLines: 50,
 };
 
 const settings: TeamSettings = { ...DEFAULT_TEAM_SETTINGS, mergeHoldPaths: ["docs/adrs/**"] };
@@ -160,10 +161,12 @@ describe("team settings", () => {
     const { maxRuns: _, ...missing } = settings;
     const { outputProofThreshold: _o, ...noOutput } = settings;
     const { lightReviewThreshold: _l, ...noLight } = settings;
+    const { skimMaxLines: _m, ...noSkim } = settings;
     const cases: [unknown, string][] = [
       [{ base: null, note: "", settings: missing }, "settings.maxRuns"],
       [{ base: null, note: "", settings: noOutput }, "settings.outputProofThreshold"],
       [{ base: null, note: "", settings: noLight }, "settings.lightReviewThreshold"],
+      [{ base: null, note: "", settings: noSkim }, "settings.skimMaxLines"],
       [{ base: null, note: "", settings: { ...settings, mergeMain: "sometimes" } }, "settings.mergeMain"],
       [{ base: null, note: "", settings: { ...settings, handoffAfterDev: true } }, "settings.handoffAfterDev"],
       [{ base: null, note: "", settings: { ...settings, devAfterScoping: null } }, "settings.devAfterScoping"],
@@ -178,6 +181,10 @@ describe("team settings", () => {
       [{ base: null, note: "", settings: { ...settings, outputProofThreshold: "0.8" } }, "settings.outputProofThreshold"],
       [{ base: null, note: "", settings: { ...settings, lightReviewThreshold: 1.5 } }, "settings.lightReviewThreshold"],
       [{ base: null, note: "", settings: { ...settings, lightReviewThreshold: null } }, "settings.lightReviewThreshold"],
+      [{ base: null, note: "", settings: { ...settings, skimMaxLines: 12.5 } }, "settings.skimMaxLines"],
+      [{ base: null, note: "", settings: { ...settings, skimMaxLines: -1 } }, "settings.skimMaxLines"],
+      [{ base: null, note: "", settings: { ...settings, skimMaxLines: "50" } }, "settings.skimMaxLines"],
+      [{ base: null, note: "", settings: { ...settings, skimMaxLines: null } }, "settings.skimMaxLines"],
       [{ base: null, settings }, "note"],
       [{ note: "", settings }, "base"],
       [{ base: 0, note: "", settings }, "base"],

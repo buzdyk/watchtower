@@ -27,7 +27,7 @@ const usage = `Usage:
   cli supervise
   cli wait-ops-idle
   cli drain
-  cli run [WT-12] [--kind scoping|implementation|handoff|merge|answer|chat] [--prompt "text"]
+  cli run [WT-12] [--kind scoping|dev|handoff|merge|answer|chat] [--prompt "text"]
   A run without an issue starts a chat (POST /chats), in the team of WATCHTOWER_TEAM when it is set.
   serve works for the team of WATCHTOWER_TEAM, for example WT.`;
 

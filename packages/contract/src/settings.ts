@@ -6,7 +6,7 @@ import { Id, INT4_MAX, Team, Timestamp } from "./schemas.ts";
 // When the runner queues a merge run on an open PR that is behind its base (ADR 0013). never: no merge run.
 // conflicts: only when a merge of the base has conflicts. always: on each new commit of the base.
 export const MergeMain = z.enum(["never", "conflicts", "always"]);
-// Whether the runner queues a handoff run when an implementation run ends done with a PR.
+// Whether the runner queues a handoff run when a dev run ends done with a PR.
 export const HandoffAfterDev = z.enum(["auto", "manual"]);
 // Whether the runner queues the dev runs when the publish of a scoping run ends it done (ADR 0020).
 export const DevAfterScoping = z.enum(["auto", "manual"]);
@@ -37,9 +37,12 @@ export const TeamSettings = z.strictObject({
   releaseTestPr: z.number().int().positive().max(INT4_MAX).nullable(),
   // The thresholds of the pick of the shape of a handoff run (ADR 0031, rule 3). At or above it, the pOutput of Jev
   // gives output proof, and the pLight of Jev gives light review, unless the size rule gives skim review: with output
-  // proof, a branch of at most HANDOFF_SKIM_MAX_LINES changed lines gets skim. Each pick reads them.
+  // proof, a branch of at most skimMaxLines changed lines gets skim. Each pick reads them.
   outputProofThreshold: z.number().min(0).max(1),
   lightReviewThreshold: z.number().min(0).max(1),
+  // The limit of the size rule (ADR 0031): the most added and removed lines of a branch that gets skim review. Each
+  // pick reads it.
+  skimMaxLines: z.number().int().min(0).max(INT4_MAX),
 });
 
 // The settings of a team with no settings version. The hold paths are the default hold paths of ADR 0036: paths of
@@ -83,6 +86,7 @@ export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
   releaseTestPr: null,
   outputProofThreshold: 0.8,
   lightReviewThreshold: 0.8,
+  skimMaxLines: 50,
 };
 
 // The error of the 404 of GET /teams/:team/settings for a team with no settings version. It tells this 404 from another
@@ -102,6 +106,7 @@ export const StoredTeamSettings = z.object({
   releaseTestPr: TeamSettings.shape.releaseTestPr.default(DEFAULT_TEAM_SETTINGS.releaseTestPr),
   outputProofThreshold: TeamSettings.shape.outputProofThreshold.default(DEFAULT_TEAM_SETTINGS.outputProofThreshold),
   lightReviewThreshold: TeamSettings.shape.lightReviewThreshold.default(DEFAULT_TEAM_SETTINGS.lightReviewThreshold),
+  skimMaxLines: TeamSettings.shape.skimMaxLines.default(DEFAULT_TEAM_SETTINGS.skimMaxLines),
 });
 
 // number: 1 for the first version of the settings of the team, then 2, 3...

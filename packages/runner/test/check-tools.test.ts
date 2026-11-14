@@ -14,7 +14,7 @@ function setup(kind: Parameters<typeof createToolset>[0]["kind"], issue: string 
 
 // ADR 0024: an agent records a check that needs main with record_check, and a check run gives its results.
 describe("record_check", () => {
-  it.each(["implementation", "scoping", "handoff", "merge", "answer", null] as const)(
+  it.each(["dev", "scoping", "handoff", "merge", "answer", null] as const)(
     "is a tool of a %s run, and records a waiting check with the run ID and the tool call ID of the runner",
     async (kind) => {
       const { fake, find, call, json } = setup(kind);
@@ -36,7 +36,7 @@ describe("record_check", () => {
   );
 
   it("does not pause the run, and refuses a check with no body without a request", async () => {
-    const { fake, toolset, call } = setup("implementation");
+    const { fake, toolset, call } = setup("dev");
     const res = await call("record_check", { title: "A check", body: " " });
     expect(res.isError).toBe(true);
     expect(fake.checks.record).not.toHaveBeenCalled();
@@ -52,14 +52,14 @@ describe("record_check", () => {
 
   it("is not a tool of a run whose target repo is not the repo of Watch Tower (WT-656)", () => {
     const { client } = fakeClient();
-    const toolset = createToolset({ client, runId: "run1", issue: "WT-12", kind: "implementation", checks: false });
+    const toolset = createToolset({ client, runId: "run1", issue: "WT-12", kind: "dev", checks: false });
     const names = toolset.tools.map((t) => t.name);
     expect(names).not.toContain("record_check");
     expect(names).toContain("record_ask");
   });
 
   it("gives a 409 of the api back to the agent as a tool error", async () => {
-    const { fake, call } = setup("implementation");
+    const { fake, call } = setup("dev");
     fake.checks.record.mockRejectedValueOnce(new ApiRequestError(409, { error: "the watch is done" }));
     const res = await call("record_check", { title: "A check", body: "GET /asks gives 200." });
     expect(res.isError).toBe(true);

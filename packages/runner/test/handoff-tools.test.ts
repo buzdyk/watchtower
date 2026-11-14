@@ -45,7 +45,7 @@ function setup({
     work: { run: { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree, createdAt: RUN_CREATED_AT, runner: RUNNER_ID }, linear, github, base: async () => "main" },
     ...(handoff || merge || answer ? { handoff: { prUrl, merge, answer } } : {}),
     secrets,
-    kind: kind ?? (merge ? "merge" : answer ? "answer" : handoff ? "handoff" : "implementation"),
+    kind: kind ?? (merge ? "merge" : answer ? "answer" : handoff ? "handoff" : "dev"),
   });
   const call = (name: string, args: Record<string, unknown>) =>
     toolset.tools.find((t) => t.name === name)!.handler(args, {});
@@ -169,7 +169,7 @@ describe("handoff tools", () => {
 
   it.each([
     ["a handoff run", "handoff", true],
-    ["a dev run", "implementation", false],
+    ["a dev run", "dev", false],
   ] as const)("upload_proof is not in %s without the secrets, so no file goes out unchecked", (_run, kind, handoff) => {
     const { client } = fakeClient();
     const linear = fakeLinear();

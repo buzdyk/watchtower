@@ -27,7 +27,7 @@ function holder(api: ReturnType<typeof fakeApi>, maxRuns?: number) {
 
 describe("the settings of the team", () => {
   it("at the start, uses the version of the team and gives each setting with store vN as its source", async () => {
-    const { settings } = holder(fakeApi(version(3, { mergeMain: "always", autoMerge: "rules", mergeHoldPaths: ["docs/**", "Makefile"], outputProofThreshold: 0.7, releaseTestPr: 123, maxRuns: 3 })));
+    const { settings } = holder(fakeApi(version(3, { mergeMain: "always", autoMerge: "rules", mergeHoldPaths: ["docs/**", "Makefile"], outputProofThreshold: 0.7, skimMaxLines: 120, releaseTestPr: 123, maxRuns: 3 })));
     expect(await settings.start()).toEqual([
       "merge_main: always (store v3)",
       "handoff_after_dev: auto (store v3)",
@@ -36,6 +36,7 @@ describe("the settings of the team", () => {
       "merge_hold_paths: docs/**, Makefile (store v3)",
       "output_proof_threshold: 0.7 (store v3)",
       "light_review_threshold: 0.8 (store v3)",
+      "skim_max_lines: 120 (store v3)",
       "release_test_pr: #123 (store v3)",
       "max_runs: 3 (store v3)",
     ]);
@@ -52,6 +53,7 @@ describe("the settings of the team", () => {
       `merge_hold_paths: ${DEFAULT_TEAM_SETTINGS.mergeHoldPaths.join(", ")} (default: no settings version)`,
       "output_proof_threshold: 0.8 (default: no settings version)",
       "light_review_threshold: 0.8 (default: no settings version)",
+      "skim_max_lines: 50 (default: no settings version)",
       "release_test_pr: none (default: no settings version)",
       "max_runs: 5 (default: no settings version)",
     ]);
@@ -124,7 +126,7 @@ describe("the settings of the team", () => {
     const { settings, lines } = holder(api);
     await settings.start();
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev@1", pOutput: 0.7, pLight: 0.7 })) };
-    // Over HANDOFF_SKIM_MAX_LINES, so the size rule does not apply.
+    // Over the skimMaxLines of the settings, so the size rule does not apply.
     const lineCounts = async () => ({ files: [{ path: "a.ts", added: 60, removed: 0 }], paths: ["a.ts"] });
     const pick = createHandoffShape({ jev, holdPaths: () => [], thresholds: shapeThresholds(settings.current), lineCounts, log: () => {} });
     const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", title: "t", description: "d" };
@@ -132,6 +134,21 @@ describe("the settings of the team", () => {
     await settings.refresh();
     expect(lines).toEqual(["settings: output_proof_threshold: 0.6 (store v2)", "settings: light_review_threshold: 0.65 (store v2)"]);
     expect(await pick("run2", input)).toMatchObject({ proof: "output", review: "light", outputThreshold: 0.6, lightThreshold: 0.65 });
+  });
+
+  it("gives the skimMaxLines of a new version to the next pick of a handoff shape, and logs it as skim_max_lines", async () => {
+    const api = fakeApi(version(1), version(2, { skimMaxLines: 80 }));
+    const { settings, lines } = holder(api);
+    await settings.start();
+    const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev@1", pOutput: 0.9, pLight: 0.5 })) };
+    // Over 50 and at most 80.
+    const lineCounts = async () => ({ files: [{ path: "a.ts", added: 70, removed: 10 }], paths: ["a.ts"] });
+    const pick = createHandoffShape({ jev, holdPaths: () => [], thresholds: shapeThresholds(settings.current), lineCounts, log: () => {} });
+    const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", title: "t", description: "d" };
+    expect(await pick("run1", input)).toMatchObject({ review: "full", reviewReason: "jev-unsure", skimMaxLines: 50 });
+    await settings.refresh();
+    expect(lines).toEqual(["settings: skim_max_lines: 80 (store v2)"]);
+    expect(await pick("run2", input)).toMatchObject({ review: "skim", reviewReason: "size", skimMaxLines: 80 });
   });
 
   it("on a read again, logs one line for each changed setting with the new version, and calls the listeners", async () => {

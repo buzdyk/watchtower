@@ -71,7 +71,7 @@ const doneRows = (): DoneRow[] => {
 // One watch in progress for each stage: the kind of its newest run picks the stage.
 const inProgress = () => [
   inProgressWatch({ id: "w1", issue: "WT-12", latestRun: run({ kind: "scoping" }) }),
-  inProgressWatch({ id: "w2", issue: "WT-13", latestRun: run({ id: "r3", watchId: "w2", issue: "WT-13", kind: "implementation" }) }),
+  inProgressWatch({ id: "w2", issue: "WT-13", latestRun: run({ id: "r3", watchId: "w2", issue: "WT-13", kind: "dev" }) }),
   inProgressWatch({ id: "w3", issue: "WT-14", latestRun: run({ id: "r4", watchId: "w3", issue: "WT-14", kind: "handoff" }) }),
 ];
 const opsState = (): OpsState => ({

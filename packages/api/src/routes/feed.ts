@@ -182,7 +182,7 @@ type WatchFacts = { issue: string | null; title: string };
 // The words of a run kind in a sentence.
 const KIND_WORDS: Record<RunKind, string> = {
   scoping: "scoping",
-  implementation: "dev",
+  dev: "dev",
   review: "review",
   handoff: "handoff",
   merge: "merge",

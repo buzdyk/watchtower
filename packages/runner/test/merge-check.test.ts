@@ -170,14 +170,14 @@ describe("the merge check", () => {
 
   it("merges nothing when a run of the watch starts during the check", async () => {
     const { fake, github, runner, lines, later } = setup([watchRow()]);
-    // The list gives the watch with a done run. When the check reads the watch again, the user started an implementation run.
-    const started = run({ id: "run2", kind: "implementation", status: "running" });
+    // The list gives the watch with a done run. When the check reads the watch again, the user started a dev run.
+    const started = run({ id: "run2", kind: "dev", status: "running" });
     fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl, runs: [run({ kind: "handoff", status: "done" }), started] }));
     await runner.checkMergeVerdicts();
     expect(fake.watches.mergeVerdict).toHaveBeenCalledWith("w1", { prUrl, decision: "merge", reasons: [], headSha: HEAD_SHA });
     expect(fake.watches.get).toHaveBeenCalledWith("w1");
     expect(github.mergePr).not.toHaveBeenCalled();
-    expect(lines).toEqual(["merge verdict WT-12: merge at ccccccc", "merge verdict WT-12: no merge: the implementation run run2 is running"]);
+    expect(lines).toEqual(["merge verdict WT-12: merge at ccccccc", "merge verdict WT-12: no merge: the dev run run2 is running"]);
     // The stored verdict is the merge: the check writes nothing, and the run still stops the merge.
     fake.inProgress.list.mockResolvedValue([watchRow({ mergeVerdict: { decision: "merge", reasons: [], headSha: HEAD_SHA, at } })]);
     fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl, runs: [{ ...started, status: "queued" }] }));
@@ -185,7 +185,7 @@ describe("the merge check", () => {
     await runner.checkMergeVerdicts();
     expect(fake.watches.mergeVerdict).toHaveBeenCalledTimes(1);
     expect(github.mergePr).not.toHaveBeenCalled();
-    expect(lines.at(-1)).toBe("merge verdict WT-12: no merge: the implementation run run2 is queued");
+    expect(lines.at(-1)).toBe("merge verdict WT-12: no merge: the dev run run2 is queued");
   });
 
   it("logs a moved head, and reads the PR again on the next check", async () => {

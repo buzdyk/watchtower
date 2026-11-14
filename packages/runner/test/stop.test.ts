@@ -88,7 +88,7 @@ describe("stop of a run", () => {
     const events: string[] = [];
     const started = deferred();
     const { fake, runner, calls, processes, lines, statusWrites } = setup({
-      queue: [run({ kind: "implementation" })],
+      queue: [run({ kind: "dev" })],
       script: untilAborted(events, started),
     });
     const killed = [[41, 42], [43, 44]];
@@ -113,7 +113,7 @@ describe("stop of a run", () => {
   });
 
   it("a stop after the query ends, before the end of the turn, moves no Linear status and writes no status", async () => {
-    const { fake, runner, linear, github, processes, lines, statusWrites } = setup({ queue: [run({ kind: "implementation" })] });
+    const { fake, runner, linear, github, processes, lines, statusWrites } = setup({ queue: [run({ kind: "dev" })] });
     // The dev run opened no PR, and its branch has no work: one document of the run would end it done and move its
     // issue to In Review. The read of the documents waits until the stop came.
     github.ahead.mockResolvedValue(0);
@@ -149,7 +149,7 @@ describe("stop of a run", () => {
   });
 
   it("in the setup of a claimed run: the setup step ends, no turn starts, and the work writes no status", async () => {
-    const { fake, runner, calls, linear, processes, statusWrites } = setup({ queue: [run({ kind: "implementation" })] });
+    const { fake, runner, calls, linear, processes, statusWrites } = setup({ queue: [run({ kind: "dev" })] });
     // The Linear read never answers.
     linear.getIssue.mockImplementationOnce(() => new Promise(() => {}));
     await runner.claim();
@@ -177,7 +177,7 @@ describe("stop of a run", () => {
 
   it("in a resume, before the change to running: a chat-reply goes back with delivered false", async () => {
     const { fake, runner, calls } = setup();
-    fake.runs.get.mockResolvedValue(run({ kind: "implementation", status: "done", sdkSessionId: "sdk-1" }));
+    fake.runs.get.mockResolvedValue(run({ kind: "dev", status: "done", sdkSessionId: "sdk-1" }));
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Rename the table." })]);
     fake.runs.update.mockRejectedValueOnce(isStopped());
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "c1", reason: "chat-reply", refId: "m1" })]);
@@ -227,7 +227,7 @@ describe("stop of a run", () => {
   });
 
   it("in the setup of a claimed run, after a failed step: the 409 RUN_IS_STOPPED on the change to failed gives no error line", async () => {
-    const { fake, runner, calls, linear, lines } = setup({ queue: [run({ kind: "implementation" })] });
+    const { fake, runner, calls, linear, lines } = setup({ queue: [run({ kind: "dev" })] });
     // The user stopped the run before the claim read the issue. The issue is Done, so the setup fails, and each
     // status write gets 409 RUN_IS_STOPPED.
     linear.getIssue.mockResolvedValue(issue({ status: "Done" }));
@@ -246,7 +246,7 @@ describe("stop of a run", () => {
   it("a second claimed run of an issue with a run in this runner: the 409 RUN_IS_STOPPED on its change to failed ends the claim with no error", async () => {
     const gate = deferred();
     const { fake, runner } = setup({
-      queue: [run({ kind: "implementation" }), run({ id: "run2", kind: "implementation" })],
+      queue: [run({ kind: "dev" }), run({ id: "run2", kind: "dev" })],
       script: async function* () {
         yield init("sdk-1");
         await gate.promise;
@@ -363,7 +363,7 @@ describe("stop of a run", () => {
 
   it("counts a process once when the first kill leaves it in its exit and the second kill kills it again", async () => {
     const started = deferred();
-    const { fake, runner, processes, lines } = setup({ queue: [run({ kind: "implementation" })], script: untilAborted([], started) });
+    const { fake, runner, processes, lines } = setup({ queue: [run({ kind: "dev" })], script: untilAborted([], started) });
     processes.killRun.mockResolvedValueOnce({ killed: [42], left: [42] }).mockResolvedValueOnce({ killed: [42], left: [] });
     await runner.claim();
     await started.promise;
@@ -382,7 +382,7 @@ describe("stop of a run", () => {
       const started = deferred();
       // The turn does not end at the abort: it ends when the gate opens.
       const { fake, runner, processes } = setup({
-        queue: [run({ kind: "implementation" })],
+        queue: [run({ kind: "dev" })],
         heartbeatMs: 1_000,
         script: async function* () {
           yield init("sdk-1");
@@ -444,7 +444,7 @@ describe("stop of a run", () => {
       const events: string[] = [];
       const started = deferred();
       const { fake, runner, calls, processes, statusWrites } = setup({
-        queue: [run({ kind: "implementation" })],
+        queue: [run({ kind: "dev" })],
         script: untilAborted(events, started),
         heartbeatMs: 1_000,
       });

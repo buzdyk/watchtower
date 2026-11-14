@@ -124,7 +124,7 @@ function BulkBar({
             key: "dev",
             label: "Start dev",
             verb: "Started dev on",
-            run: (id: string) => client.watches.startRun(id, { kind: "implementation", prompt: "" }),
+            run: (id: string) => client.watches.startRun(id, { kind: "dev", prompt: "" }),
           },
         ]
       : []),

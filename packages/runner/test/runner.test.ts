@@ -1094,9 +1094,9 @@ describe("wakeups", () => {
       fixed = await call("fix_extraction", { extractionId: "e1", sha });
       yield result();
     });
-    // The latest run of the watch: a done implementation run with its worktree and branch.
+    // The latest run of the watch: a done dev run with its worktree and branch.
     fake.runs.get.mockResolvedValue(
-      stored({ kind: "implementation", status: "done", branch: "greg/wt-12-store-the-runs", worktree: "/wt/WT-12" }),
+      stored({ kind: "dev", status: "done", branch: "greg/wt-12-store-the-runs", worktree: "/wt/WT-12" }),
     );
     const text = 'Fix the extraction "Retry the Linear sync" here (extraction ID: e1).';
     fake.watches.messages.mockResolvedValue([message({ id: "m1", author: "user", runId: null, text })]);
@@ -1129,7 +1129,7 @@ describe("wakeups", () => {
     );
     const branch = "greg/wt-12-store-the-runs";
     fake.runs.get.mockResolvedValue(
-      stored({ kind: "implementation", status: "done", branch, worktree: "/repo/.worktrees/wt-12", sdkSessionId: "sdk-1" }),
+      stored({ kind: "dev", status: "done", branch, worktree: "/repo/.worktrees/wt-12", sdkSessionId: "sdk-1" }),
     );
     worktrees.present.mockResolvedValue(false);
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "One more change." })]);
@@ -1160,7 +1160,7 @@ describe("wakeups", () => {
     // The done run of a watch that the user reopened. The sweep removed its worktree, and make worktree makes it
     // at another path: a worktree of another name has the branch.
     const branch = "greg/wt-12-store-the-runs";
-    fake.runs.get.mockResolvedValue(stored({ kind: "implementation", status: "done", branch, worktree: "/repo/.worktrees/wt-12" }));
+    fake.runs.get.mockResolvedValue(stored({ kind: "dev", status: "done", branch, worktree: "/repo/.worktrees/wt-12" }));
     worktrees.present.mockResolvedValue(false);
     worktrees.ensureWorktree.mockResolvedValue("/repo/.worktrees/wt-12-again");
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "One more change." })]);
@@ -1184,7 +1184,7 @@ describe("wakeups", () => {
       yield result();
     });
     // A run of the repo before a change of WATCHTOWER_REPO: its worktree is not in /repo/.worktrees/.
-    fake.runs.get.mockResolvedValue(stored({ kind: "implementation", status: "done", branch: "greg/wt-12", worktree: "/old/.worktrees/wt-12" }));
+    fake.runs.get.mockResolvedValue(stored({ kind: "dev", status: "done", branch: "greg/wt-12", worktree: "/old/.worktrees/wt-12" }));
     worktrees.present.mockResolvedValue(false);
     fake.watches.messages.mockResolvedValue([message({ id: "m1" })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
@@ -1209,7 +1209,7 @@ describe("wakeups", () => {
       {},
       { worktrees },
     );
-    fake.runs.get.mockResolvedValue(stored({ kind: "implementation", status: "done", branch: "greg/wt-12", worktree }));
+    fake.runs.get.mockResolvedValue(stored({ kind: "dev", status: "done", branch: "greg/wt-12", worktree }));
     fake.watches.messages.mockResolvedValue([message({ id: "m1" })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     return { runner, calls, worktrees };
@@ -1245,7 +1245,7 @@ describe("wakeups", () => {
     const { fake, runner, calls, worktrees } = setup(async function* () {
       yield result();
     });
-    fake.runs.get.mockResolvedValue(stored({ kind: "implementation", status: "done", branch: "greg/wt-12", worktree: "/wt/WT-12" }));
+    fake.runs.get.mockResolvedValue(stored({ kind: "dev", status: "done", branch: "greg/wt-12", worktree: "/wt/WT-12" }));
     fake.watches.messages.mockResolvedValue([message({ id: "m1" })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
@@ -2196,7 +2196,7 @@ describe("a resume on a closed issue", () => {
   const CUT_REASONS = new Set(["runner-restarted", "usage-limit"]);
   const kinds = [
     { kind: "scoping" as const, name: "scoping", over: {} },
-    { kind: "implementation" as const, name: "dev", over: { branch: "greg/wt-12-store-the-runs", worktree: "/wt/WT-12" } },
+    { kind: "dev" as const, name: "dev", over: { branch: "greg/wt-12-store-the-runs", worktree: "/wt/WT-12" } },
   ];
   const answerReasons = ["question-answered", "review-answered", "review-disputed", "runner-restarted", "usage-limit"] as const;
   const refOf = (reason: string) => (reason === "chat-reply" ? "m1" : reason === "question-answered" ? "q1" : "run1");
@@ -2996,7 +2996,7 @@ describe("restarts", () => {
       yield result();
     });
     const started = runner.startRun(claimed, {
-      kind: "implementation",
+      kind: "dev",
       prompt: "Build it.",
       cwd: "/wt",
       branch: "greg/wt-12-store-the-runs",
@@ -3013,7 +3013,7 @@ describe("restarts", () => {
       await untilAborted(options);
     });
     const started = runner.startRun(claimed, {
-      kind: "implementation",
+      kind: "dev",
       prompt: "Build it.",
       cwd: "/wt",
       branch: "greg/wt-12-store-the-runs",
@@ -3120,7 +3120,7 @@ describe("restarts", () => {
 
   it("resumes an interrupted run with its runner-restarted wakeup before an older chat-reply wakeup", async () => {
     // One store: the run and the wakeups that the API keeps.
-    let current = stored({ kind: "implementation", status: "interrupted", error: STOPPED, branch: "b", worktree: "/wt" });
+    let current = stored({ kind: "dev", status: "interrupted", error: STOPPED, branch: "b", worktree: "/wt" });
     const pending = [
       wakeup({ id: "wc", reason: "chat-reply", refId: "m1" }),
       wakeup({ id: "wr", reason: "runner-restarted", refId: "run1" }),
@@ -3148,7 +3148,7 @@ describe("restarts", () => {
   });
 
   it("resumes a run in its worktree after the slot of the sweep that runs in the queue of make worktree", async () => {
-    let current = stored({ kind: "implementation", status: "interrupted", error: STOPPED, branch: "b", worktree: "/wt" });
+    let current = stored({ kind: "dev", status: "interrupted", error: STOPPED, branch: "b", worktree: "/wt" });
     // A slot of the sweep runs: it read the runs before the resume, and its make down waits for endDown.
     let endDown!: () => void;
     let slot: Promise<void> | undefined = new Promise<void>((r) => (endDown = r));
@@ -3175,7 +3175,7 @@ describe("restarts", () => {
   });
 
   it("resumes a run in its worktree while a make worktree of another issue runs", async () => {
-    let current = stored({ kind: "implementation", status: "interrupted", error: STOPPED, branch: "b", worktree: "/repo/.worktrees/wt-1" });
+    let current = stored({ kind: "dev", status: "interrupted", error: STOPPED, branch: "b", worktree: "/repo/.worktrees/wt-1" });
     // The real queue of make worktree. The make worktree of WT-2 holds it until release.
     let release!: () => void;
     const make = vi.fn<ExecFn>(async () => {
@@ -3890,8 +3890,8 @@ describe("restarts", () => {
       expect(current().status).toBe("waiting");
     });
 
-    it("leaves a failed implementation run failed with its error after a chat turn on a retry whose response was lost", async () => {
-      const failedRun = stored({ kind: "implementation", status: "failed", error: "boom", branch: "b", worktree: "/wt" });
+    it("leaves a failed dev run failed with its error after a chat turn on a retry whose response was lost", async () => {
+      const failedRun = stored({ kind: "dev", status: "failed", error: "boom", branch: "b", worktree: "/wt" });
       const { fake, client, run: current } = store(failedRun, [wakeup({ reason: "chat-reply", refId: "m1" })]);
       fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Try again." })]);
       loseFirstResponse(fake);

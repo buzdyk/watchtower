@@ -65,7 +65,7 @@ const runs = [
   noField,
   run("h4", "w2", "handoff", at(6, 10), { status: "queued", claimedAt: null }),
   run("h6", "w3", "handoff", at(5, 10)),
-  run("i1", "w3", "implementation", at(5, 9)),
+  run("i1", "w3", "dev", at(5, 9)),
   run("h11", "w4", "handoff", at(5, 10), { handoffShape: shape("output", "light") }),
   run("h7", "w5", "handoff", at(5, 10), { handoffShape: shape("shots", "light"), handoffOutcome: outcome(null, null, 0, 2, 1) }),
   run("h10", "w7", "handoff", at(5, 10), { status: "running" }),
@@ -80,7 +80,7 @@ const runs = [
     run("h15", "w10", "handoff", at(5, 10), {
       handoffShape: {
         proof: "shots", proofReason: "jev-unsure", review: "full", reviewReason: "jev-unsure", ...jev(0.85, 0.6),
-        outputThreshold: 0.9, lightThreshold: 0.8,
+        outputThreshold: 0.9, lightThreshold: 0.8, skimMaxLines: 50,
       },
       handoffOutcome: outcome(0, 3, 2, 0, 0),
     }),

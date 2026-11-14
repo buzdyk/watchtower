@@ -510,7 +510,7 @@ describe("extractions page", () => {
       // The runs are newest first: the queued handoff, then the done dev run.
       const runs = async () => [
         run({ id: "r2", watchId: "w1", kind: "handoff" }),
-        run({ watchId: "w1", kind: "implementation", status: "done", worktree: "/repos/wt-12" }),
+        run({ watchId: "w1", kind: "dev", status: "done", worktree: "/repos/wt-12" }),
       ];
       const client = fakeClient({ allExtractions: async () => [extraction()], fixHere: async () => fixing, watches: async () => [watch()], runs });
       const v = view(client, "/inbox/extractions");
@@ -524,7 +524,7 @@ describe("extractions page", () => {
     it("Fix here is disabled when the latest run of the watch is a queued answer run", async () => {
       const runs = async () => [
         run({ id: "r2", watchId: "w1", kind: "answer" }),
-        run({ watchId: "w1", kind: "implementation", status: "done", worktree: "/repos/wt-12" }),
+        run({ watchId: "w1", kind: "dev", status: "done", worktree: "/repos/wt-12" }),
       ];
       const v = view(fakeClient({ allExtractions: async () => [extraction()], watches: async () => [watch()], runs }), "/inbox/extractions");
       const card = await within(page(v)).findByRole("article", { name: "Retry the Linear sync" });

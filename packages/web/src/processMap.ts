@@ -105,10 +105,10 @@ export const movesFrom = (machine: Machine, state: string): Move[] => machine.mo
 // The steps that keep an entity in a state.
 export const notesOf = (machine: Machine, state: string): Note[] => machine.notes.filter((n) => n.state === state);
 
-// The name of a run kind on the page. An implementation run is a dev run.
+// The name of a run kind on the page.
 export const KIND_NAMES: Record<RunKind, string> = {
   scoping: "scoping",
-  implementation: "dev",
+  dev: "dev",
   review: "review",
   handoff: "handoff",
   merge: "merge",
@@ -117,10 +117,10 @@ export const KIND_NAMES: Record<RunKind, string> = {
   ops: "ops",
   check: "check",
 };
-// A run from before the kind was stored is an implementation run when it has a branch, as on the Dev page
+// A run from before the kind was stored is a dev run when it has a branch, as on the Dev page
 // (WatchesPage.tsx). Else its kind is not known.
 export const kindName = (run: Pick<Run, "kind" | "branch">): string => {
-  const kind = run.kind ?? (run.branch ? "implementation" : null);
+  const kind = run.kind ?? (run.branch ? "dev" : null);
   return kind ? KIND_NAMES[kind] : "run";
 };
 

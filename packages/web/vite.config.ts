@@ -26,7 +26,7 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     setupFiles: ["./src/test/setup.ts"],
-    // In a full `pnpm test` all packages run at the same time, and slow web tests go past the 5 s default.
+    // In a full `pnpm test` 2 packages run at a time, and slow web tests go past the 5 s default.
     testTimeout: 15_000,
   },
 });
