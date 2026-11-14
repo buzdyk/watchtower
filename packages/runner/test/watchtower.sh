@@ -211,25 +211,41 @@ kill -KILL "-$(pid_of runner)" 2>/dev/null
 rm -rf "$tmp/home" "$tmp/ws/.data"
 mkdir -p "$tmp/ws/.data"
 echo "$A" >"$tmp/api/contract"
-# A pid file of an earlier start, with the pid of a process that is not the runner now. Its command line has the words
-# that alive of the bin looks for, so only the remove of the pid files of start keeps it alive.
-bash -c 'while :; do sleep 0.1; done' cli.ts serve &
-other=$!
-echo "$other" >"$tmp/ws/.data/runner.pid"
+# The pid files of an earlier start of the container, with the pids of processes that are not the runner and not the
+# loop now: their command lines do not have the words that alive of the bin looks for.
+sleep 300 &
+stale_runner=$!
+sleep 300 &
+stale_loop=$!
+echo "$stale_runner" >"$tmp/ws/.data/runner.pid"
+echo "$stale_loop" >"$tmp/ws/.data/supervisor.pid"
 printf 'run\n' >"$tmp/supervise-codes"
+: >"$tmp/calls"
 out=$(tw start); rc=$?
 check "start installs the package of the contract of the api when no package is current" \
   '[ $rc -eq 0 ] && [ "$(cat "$tmp/home/current/CONTRACT")" = "$A" ]'
 check "start starts the runner and the supervisor" 'alive "$(pid_of runner)" && alive "$(pid_of supervisor)"'
-check "start does not stop the process of a pid file of an earlier start" 'alive "$other" && [ "$(pid_of runner)" != "$other" ]'
-kill "$other"
+check "start does not stop the process of a stale pid file, and does not count it as the runner or the loop" \
+  'alive "$stale_runner" && alive "$stale_loop" && [ "$(pid_of runner)" != "$stale_runner" ] && [ "$(pid_of supervisor)" != "$stale_loop" ]'
+kill "$stale_runner" "$stale_loop"
+# serves: the number of stub runners that run serve. loops: the number of loops of the supervisor.
+serves() {
+  n=0
+  while read -r p; do tr '\0' ' ' 2>/dev/null <"/proc/$p/cmdline" | grep -q "cli.ts serve" && n=$((n + 1)); done <"$tmp/pids"
+  echo "$n"
+}
+loops() { pgrep -fc "$tmp/home/current/scripts/supervisor-loop"; }
+runner1=$(pid_of runner)
+loop1=$(pid_of supervisor)
 a3=$(current)
 dl=$(wc -l <"$tmp/downloads")
-: >"$tmp/calls"
 out=$(tw start); rc=$?
+check "start run two times stops the first runner, and leaves one runner and one loop of the supervisor" \
+  '[ $rc -eq 0 ] && until_ "! alive $runner1" && alive "$(pid_of runner)" && [ "$(pid_of runner)" != "$runner1" ] &&
+   [ "$(pid_of supervisor)" = "$loop1" ] && alive "$loop1" && until_ "[ \$(serves) -eq 1 ] && [ \$(loops) -eq 1 ]"'
 check "start installs nothing when the current package has the contract of the api" '[ $rc -eq 0 ] && [ "$(current)" = "$a3" ] && [ "$(wc -l <"$tmp/downloads")" -eq "$dl" ]'
 # The bin of the repo hands off to the bin of the package with the mark WATCHTOWER_BIN_PACKAGE. The runner and the
-# supervisor must not get the mark.
+# supervisor of the two starts must not get the mark.
 check "start gives the mark of the hand-off to no runner and no supervisor" \
   'until_ "[ \$(grep -c \"^tsx src/cli.ts \(serve\|supervise\) \" \"$tmp/calls\") -ge 2 ]" && ! grep -q " mark [^u]" "$tmp/calls"'
 # The supervisor runs watchtower runner with the bin of the feature, in its own env. That bin hands off to the bin of

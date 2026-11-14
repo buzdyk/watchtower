@@ -198,8 +198,10 @@ start() {
   fi
   [ -x "$current/bin/watchtower" ] ||
     fail "start: no package is installed in $home, so no runner starts. Run watchtower start when the api at $api serves the package."
-  # No process survives a restart of the container: a pid of the files is of an earlier start.
-  rm -f "$runner_pid" "$supervisor_pid"
+  # A pid file can be of an earlier start of the container. alive reads the command line of its pid, so the process of
+  # a stale pid is not the runner or the supervisor: runner stops no process of it, and supervisor starts a loop. When
+  # they run, runner stops the runner and starts it again, and supervisor keeps its loop: start run two times leaves
+  # one runner and one loop.
   # The supervisor starts also when the runner does not: its ops action runner can start the runner again.
   "$current/bin/watchtower" runner
   rc=$?
