@@ -373,6 +373,24 @@ describe("hand_back of a handoff run (WT-193)", () => {
     expect(toolset.handedBack()).toBe(true);
   });
 
+  it("adds no second comment on a second call when Linear stored the comment with a * item as a - item", async () => {
+    const { client, linear, call } = setup();
+    const stored: string[] = [];
+    linear.comment.mockImplementation(async (_key: string, body: string) => {
+      stored.push(body.replace(/^\* /gm, "- "));
+    });
+    linear.comments.mockImplementation(async () => stored);
+    const r = round();
+    const findings = [{ ...r.findings[0]!, scenario: "The PR has no store:\n* the runs stay in memory." }];
+    client.reviews.list.mockResolvedValue([{ ...r, findings }]);
+    linear.setStatus.mockRejectedValueOnce(new Error("Linear timed out."));
+    const first = await call("hand_back", { reason: "underscoped", gap });
+    expect(first.isError).toBe(true);
+    const second = await call("hand_back", { reason: "underscoped", gap });
+    expect(second.isError).toBeUndefined();
+    expect(linear.comment).toHaveBeenCalledTimes(1);
+  });
+
   it("gives a tool error when the undo of ready fails: no comment and no change of status", async () => {
     const { toolset, linear, github, call, text } = setup();
     github.markPrDraft.mockRejectedValueOnce(new Error("gh pr ready --undo failed"));

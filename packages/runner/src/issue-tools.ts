@@ -183,10 +183,13 @@ export function createIssueTools(
     ),
   ];
 
-  // A comment can time out after Linear saved it. A second call then adds no second comment. After an error that is
-  // not lasting, a second call is safe, so the error tells the agent to call again.
+  // A comment can time out after Linear saved it. A second call then adds no second comment. Linear can store Markdown
+  // that is not the same as the Markdown it got (a "* " item becomes "- "), so the check compares only the first line:
+  // the prefix and the start of the gap. After an error that is not lasting, a second call is safe, so the error tells
+  // the agent to call again.
+  const firstLine = (text: string) => text.split("\n", 1)[0];
   const commentOnce = async (body: string) => {
-    if ((await linear.comments(issue)).includes(body)) return;
+    if ((await linear.comments(issue)).some((c) => firstLine(c) === firstLine(body))) return;
     await linear.comment(issue, body).catch((err: unknown) => {
       if (err instanceof LinearLastingError || !(err instanceof Error)) throw err;
       throw new Error(`${err.message} Call ${HAND_BACK} again: it adds no second comment.`);
