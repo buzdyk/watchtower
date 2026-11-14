@@ -1,4 +1,4 @@
-// The count of the open items of a nav link. A zero count shows nothing. The bubble is an alert: its items need the
+// The count of the open items of a label. A zero count shows nothing. The bubble is an alert: its items need the
 // user. The plain number is information.
 export function Count({ value, variant = "bubble" }: { value: number; variant?: "bubble" | "plain" }) {
   if (value === 0) return null;
