@@ -148,8 +148,7 @@ export function createTurns({
       // At a usage limit, the wakeup is usage-limit, due at resumeAt, and the run does not fail. The pause
       // also holds in this runner, so it holds when the call fails. After drain_stop, the wakeup is drained, the
       // error of the run keeps the note, and the run does not fail.
-      // When the call fails, the run stays running, and the heartbeat check of the next runner finds it. The
-      // drained interrupt is tried again when the api does not answer: the heartbeat check loses the note.
+      // The drained interrupt is tried again when the api does not answer: the heartbeat check loses the note.
       if (usageLimit) holdUsage(usageLimit.resumeAt, usageLimit.limit);
       // The interrupt carries this runner: 409 when another runner resumed the run.
       const more = {

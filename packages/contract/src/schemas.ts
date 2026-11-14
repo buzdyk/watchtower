@@ -1314,8 +1314,8 @@ export const DrainStop = z.object({ note: z.string().trim().min(1) });
 // prompt gives the note back to the agent.
 export const DRAINED = "Stopped at a safe point for a drain of the runner. Note: ";
 export const drainedError = (note: string) => `${DRAINED}${note.trim()}`;
-// The note of a drainedError. Null for an error without the prefix: another write replaced the error, for example a
-// stop of the runner or the heartbeat check before the resume turn started.
+// The note of a drainedError. Null for an error without the prefix: another write replaced the error, for example the
+// heartbeat check after a crash of the runner.
 export const drainedNote = (error: string | null): string | null =>
   error?.startsWith(DRAINED) ? error.slice(DRAINED.length) : null;
 

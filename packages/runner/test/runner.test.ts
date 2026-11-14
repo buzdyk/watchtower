@@ -3950,8 +3950,8 @@ describe("restarts", () => {
         expect(pending).toEqual([]);
       });
 
-      // Another write replaced the error of the run before the resume turn, for example the heartbeat check or a stop
-      // before the turn started. The drained wakeup still goes first: the prompt does not give that error as the note.
+      // Another write replaced the error of the run before the resume turn, for example the heartbeat check after a crash
+      // of the runner. The drained wakeup still goes first: the prompt does not give that error as the note.
       it("names the drain_stop call of the session when the error of the run does not keep the note", async () => {
         const { client, pending } = store(stored({ status: "interrupted", error: STOPPED }), [
           wakeup({ id: "w1", reason: "drained", refId: "run1" }),
