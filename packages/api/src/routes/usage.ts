@@ -43,48 +43,58 @@ export async function watchUsageTotals(store: Reader, watchId: string): Promise<
 
 // Stores the usage of one query of the run: one row for each model. False when the run already has the key: a retry
 // adds no row, also when its models differ. The run exists: the caller read it.
-// Each row keeps the session totals of the body, and gets the difference to the session totals of the newest row (by
-// at, then seq) of the same run, session and model. A reset (one field below those totals) stores the body as is. A
-// late body (at before the newest at of the session) stores zeros: the newer rows already count its usage.
+// Each row keeps the session totals of the body. The baseline is the newest body (by at, then seq) of the same run and
+// session: a model that it does not have starts at zero. A reset (a /clear or a resume) sets all the models back, so
+// when one field of one model is below its baseline, all the rows take the body as is. Else each row gets the
+// difference. A late body (at before the newest at, or the same at with a field below) stores zeros.
 export async function insertUsage(tx: Store, runId: string, input: CreateUsage): Promise<boolean> {
   const known = await first(
     tx.select({ key: runUsage.key }).from(runUsage).where(and(eq(runUsage.runId, runId), eq(runUsage.key, input.key))).limit(1),
   );
   if (known) return false;
-  const newest = await tx
-    .selectDistinctOn([runUsage.model], {
-      model: runUsage.model,
-      at: runUsage.at,
-      inputTokens: runUsage.sessionInputTokens,
-      outputTokens: runUsage.sessionOutputTokens,
-      cacheReadTokens: runUsage.sessionCacheReadTokens,
-      cacheCreationTokens: runUsage.sessionCacheCreationTokens,
-      costUsd: runUsage.sessionCostUsd,
-    })
-    .from(runUsage)
-    .where(and(eq(runUsage.runId, runId), eq(runUsage.sessionId, input.sessionId)))
-    .orderBy(runUsage.model, desc(runUsage.at), desc(runUsage.seq));
-  const before = new Map(newest.map((row) => [row.model, row]));
-  const late = newest.some((row) => Date.parse(row.at) > Date.parse(input.at));
+  const session = and(eq(runUsage.runId, runId), eq(runUsage.sessionId, input.sessionId));
+  const newest = await first(
+    tx.select({ key: runUsage.key, at: runUsage.at }).from(runUsage).where(session).orderBy(desc(runUsage.at), desc(runUsage.seq)).limit(1),
+  );
+  const baseline = newest
+    ? await tx
+        .select({
+          model: runUsage.model,
+          inputTokens: runUsage.sessionInputTokens,
+          outputTokens: runUsage.sessionOutputTokens,
+          cacheReadTokens: runUsage.sessionCacheReadTokens,
+          cacheCreationTokens: runUsage.sessionCacheCreationTokens,
+          costUsd: runUsage.sessionCostUsd,
+        })
+        .from(runUsage)
+        .where(and(session, eq(runUsage.key, newest.key)))
+    : [];
+  const zero = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, costUsd: 0 };
+  const before = new Map(baseline.map(({ model, ...totals }) => [model, totals]));
+  const bodies = Object.entries(input.models).map(([model, m]) => {
+    const now = {
+      inputTokens: m.inputTokens,
+      outputTokens: m.outputTokens,
+      cacheReadTokens: m.cacheReadInputTokens,
+      cacheCreationTokens: m.cacheCreationInputTokens,
+      costUsd: m.costUsd,
+    };
+    return { model, m, now, last: before.get(model) ?? zero };
+  });
+  const reset = bodies.some(
+    ({ now, last }) =>
+      now.inputTokens < last.inputTokens ||
+      now.outputTokens < last.outputTokens ||
+      now.cacheReadTokens < last.cacheReadTokens ||
+      now.cacheCreationTokens < last.cacheCreationTokens ||
+      now.costUsd < last.costUsd,
+  );
+  const gap = newest ? Date.parse(input.at) - Date.parse(newest.at) : 1;
+  const late = gap < 0 || (gap === 0 && reset);
   await tx.insert(runUsage).values(
-    Object.entries(input.models).map(([model, m]) => {
-      const now = {
-        inputTokens: m.inputTokens,
-        outputTokens: m.outputTokens,
-        cacheReadTokens: m.cacheReadInputTokens,
-        cacheCreationTokens: m.cacheCreationInputTokens,
-        costUsd: m.costUsd,
-      };
-      const last = before.get(model);
-      const reset =
-        !last ||
-        now.inputTokens < last.inputTokens ||
-        now.outputTokens < last.outputTokens ||
-        now.cacheReadTokens < last.cacheReadTokens ||
-        now.cacheCreationTokens < last.cacheCreationTokens ||
-        now.costUsd < last.costUsd;
+    bodies.map(({ model, m, now, last }) => {
       const values = late
-        ? { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, costUsd: 0 }
+        ? zero
         : reset
           ? now
           : {

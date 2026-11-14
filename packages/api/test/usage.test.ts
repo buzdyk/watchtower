@@ -5,6 +5,8 @@ import { runUsage } from "../src/db/schema.ts";
 import { agentRun, setup, syncTodo } from "./helpers.ts";
 
 const at = "2026-11-14T10:00:00.000Z";
+// Three times in order, for the bodies of a session that must not be late.
+const times = ["2026-11-14T10:00:00.000Z", "2026-11-14T10:01:00.000Z", "2026-11-14T10:02:00.000Z"];
 const pr = "https://github.com/buzdyk/watchtower/pull/7";
 
 const model = (over: Partial<ModelUsage> = {}): ModelUsage => ({
@@ -105,9 +107,9 @@ describe("POST /runs/:id/usage", () => {
     const { client } = await setup();
     const run = await agentRun(client);
     const sessionId = randomUUID();
-    await client.runs.addUsage(run.id, usage({ sessionId, models: { m: model({ inputTokens: 25 }) } }));
-    // A /clear: only inputTokens is below its sum, and all the fields of the model take the body.
-    const after = await client.runs.addUsage(run.id, usage({ sessionId, models: { m: model({ inputTokens: 5 }) } }));
+    await client.runs.addUsage(run.id, usage({ sessionId, at: times[0], models: { m: model({ inputTokens: 25 }) } }));
+    // A /clear: only inputTokens is below the newest body of the session, and all the fields take the body.
+    const after = await client.runs.addUsage(run.id, usage({ sessionId, at: times[1], models: { m: model({ inputTokens: 5 }) } }));
     expect(after).toEqual({ ...totals(2), inputTokens: 30 });
   });
 
@@ -115,9 +117,46 @@ describe("POST /runs/:id/usage", () => {
     const { client } = await setup();
     const run = await agentRun(client);
     const sessionId = randomUUID();
-    for (const inputTokens of [25, 5]) await client.runs.addUsage(run.id, usage({ sessionId, models: { m: model({ inputTokens }) } }));
-    const after = await client.runs.addUsage(run.id, usage({ sessionId, models: { m: model({ inputTokens: 8 }) } }));
+    for (const [i, inputTokens] of [25, 5].entries()) {
+      await client.runs.addUsage(run.id, usage({ sessionId, at: times[i], models: { m: model({ inputTokens }) } }));
+    }
+    const after = await client.runs.addUsage(run.id, usage({ sessionId, at: times[2], models: { m: model({ inputTokens: 8 }) } }));
     expect([after.inputTokens, after.queries]).toEqual([33, 3]);
+  });
+
+  it("stores the whole body after a reset of one model: {x:10,y:5}, {x:3}, then {x:6,y:8} gives 29", async () => {
+    const { client } = await setup();
+    const run = await agentRun(client);
+    const sessionId = randomUUID();
+    const body = (i: number, models: Record<string, number>) =>
+      usage({ sessionId, at: times[i], models: Object.fromEntries(Object.entries(models).map(([m, inputTokens]) => [m, model({ inputTokens })])) });
+    await client.runs.addUsage(run.id, body(0, { x: 10, y: 5 }));
+    // The reset sets all the models back: y starts at zero again, so the next body adds 3 for x and 8 for y.
+    await client.runs.addUsage(run.id, body(1, { x: 3 }));
+    const after = await client.runs.addUsage(run.id, body(2, { x: 6, y: 8 }));
+    expect([after.inputTokens, after.queries]).toEqual([29, 3]);
+  });
+
+  it("stores all the models of the body when one model is below its baseline: {x:10,y:5} then {x:3,y:7} gives 25", async () => {
+    const { client } = await setup();
+    const run = await agentRun(client);
+    const sessionId = randomUUID();
+    const body = (i: number, models: Record<string, number>) =>
+      usage({ sessionId, at: times[i], models: Object.fromEntries(Object.entries(models).map(([m, inputTokens]) => [m, model({ inputTokens })])) });
+    await client.runs.addUsage(run.id, body(0, { x: 10, y: 5 }));
+    const after = await client.runs.addUsage(run.id, body(1, { x: 3, y: 7 }));
+    expect([after.inputTokens, after.queries]).toEqual([25, 2]);
+  });
+
+  it("stores zeros for a body with the same at as the newest body and a field below it: 250 then 100 gives 250", async () => {
+    const { client, db } = await setup();
+    const run = await agentRun(client);
+    const sessionId = randomUUID();
+    await client.runs.addUsage(run.id, usage({ sessionId, models: { m: model({ inputTokens: 250 }) } }));
+    const after = await client.runs.addUsage(run.id, usage({ sessionId, models: { m: model({ inputTokens: 100 }) } }));
+    expect([after.inputTokens, after.queries]).toEqual([250, 2]);
+    const rows = await db.select().from(runUsage);
+    expect(rows.map((r) => r.inputTokens).sort((a, b) => a - b)).toEqual([0, 250]);
   });
 
   it("stores zeros for a late body of the session: 250 at t2, then 100 at t1 gives 250", async () => {
