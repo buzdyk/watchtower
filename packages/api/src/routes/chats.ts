@@ -88,7 +88,7 @@ async function closeChat(store: Store, id: string): Promise<Chat> {
   const at = now();
   await store
     .update(runs)
-    .set({ status: "done", turnWakeupId: null, updatedAt: at })
+    .set({ status: "done", turnWakeupId: null, forcedAt: null, updatedAt: at })
     .where(and(eq(runs.chatId, chat.id), eq(runs.status, "waiting")));
   const ofChatRuns = store.select({ id: runs.id }).from(runs).where(eq(runs.chatId, chat.id));
   await store

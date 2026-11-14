@@ -1,6 +1,7 @@
 import { ApiRequestError, DEFAULT_TEAM_SETTINGS, mergeVerdict, NO_SETTINGS_VERSION_ERROR, type SettingsVersion, type TeamSettings } from "@watchtower/contract";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createTeamSettings, fixedSettings, maxRunsFlag } from "../src/config.ts";
+import { createHandoffShape, shapeThresholds } from "../src/handoff-shape.ts";
 import { deferred, settingsVersion as version } from "./fakes.ts";
 
 // The fake api of the settings: each read gives the next answer, and the last answer after that.
@@ -26,13 +27,15 @@ function holder(api: ReturnType<typeof fakeApi>, maxRuns?: number) {
 
 describe("the settings of the team", () => {
   it("at the start, uses the version of the team and gives each setting with store vN as its source", async () => {
-    const { settings } = holder(fakeApi(version(3, { mergeMain: "always", autoMerge: "rules", mergeHoldPaths: ["docs/**", "Makefile"], releaseTestPr: 123, maxRuns: 3 })));
+    const { settings } = holder(fakeApi(version(3, { mergeMain: "always", autoMerge: "rules", mergeHoldPaths: ["docs/**", "Makefile"], outputProofThreshold: 0.7, releaseTestPr: 123, maxRuns: 3 })));
     expect(await settings.start()).toEqual([
       "merge_main: always (store v3)",
       "handoff_after_dev: auto (store v3)",
       "dev_after_scoping: manual (store v3)",
       "auto_merge: rules (store v3)",
       "merge_hold_paths: docs/**, Makefile (store v3)",
+      "output_proof_threshold: 0.7 (store v3)",
+      "light_review_threshold: 0.8 (store v3)",
       "release_test_pr: #123 (store v3)",
       "max_runs: 3 (store v3)",
     ]);
@@ -47,6 +50,8 @@ describe("the settings of the team", () => {
       "dev_after_scoping: manual (default: no settings version)",
       "auto_merge: never (default: no settings version)",
       `merge_hold_paths: ${DEFAULT_TEAM_SETTINGS.mergeHoldPaths.join(", ")} (default: no settings version)`,
+      "output_proof_threshold: 0.8 (default: no settings version)",
+      "light_review_threshold: 0.8 (default: no settings version)",
       "release_test_pr: none (default: no settings version)",
       "max_runs: 5 (default: no settings version)",
     ]);
@@ -112,6 +117,21 @@ describe("the settings of the team", () => {
     for (const flag of ["0", "-1", "1.5", "", "x", "1e2"]) {
       expect(() => maxRunsFlag(flag), flag).toThrow("--max-runs must be a whole number of 1 or more.");
     }
+  });
+
+  it("gives the thresholds of a new version to the next pick of a handoff shape", async () => {
+    const api = fakeApi(version(1), version(2, { outputProofThreshold: 0.6, lightReviewThreshold: 0.65 }));
+    const { settings, lines } = holder(api);
+    await settings.start();
+    const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev@1", pOutput: 0.7, pLight: 0.7 })) };
+    // Over HANDOFF_SKIM_MAX_LINES, so the size rule does not apply.
+    const lineCounts = async () => ({ files: [{ path: "a.ts", added: 60, removed: 0 }], paths: ["a.ts"] });
+    const pick = createHandoffShape({ jev, holdPaths: () => [], thresholds: shapeThresholds(settings.current), lineCounts, log: () => {} });
+    const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", title: "t", description: "d" };
+    expect(await pick("run1", input)).toMatchObject({ proof: "shots", review: "full", outputThreshold: 0.8, lightThreshold: 0.8 });
+    await settings.refresh();
+    expect(lines).toEqual(["settings: output_proof_threshold: 0.6 (store v2)", "settings: light_review_threshold: 0.65 (store v2)"]);
+    expect(await pick("run2", input)).toMatchObject({ proof: "output", review: "light", outputThreshold: 0.6, lightThreshold: 0.65 });
   });
 
   it("on a read again, logs one line for each changed setting with the new version, and calls the listeners", async () => {

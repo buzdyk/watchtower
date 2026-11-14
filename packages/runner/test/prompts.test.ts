@@ -211,6 +211,43 @@ describe("handoff prompts", () => {
     expect(systemAppend(true, true, { pr: 42, merge: true })).not.toMatch(line);
     expect(systemAppend(true, true)).not.toMatch(line);
   });
+
+  it("tell a skim handoff run that the main agent holds the two seats and starts no subagent (WT-825)", () => {
+    const append = systemAppend(true, true, { pr: 42, shape: { proof: "output", review: "skim" } });
+    expect(append).toMatch(
+      /^This run is the author and the reviewer of a review round of the PR\. You write the round with open_review, post_finding, answer_finding, resolve_finding and close_review, as the steps say\. You, the main agent, hold the two seats, and start no subagent\.$/m,
+    );
+    expect(append).not.toContain("Different agents hold the two seats.");
+    expect(systemAppend(true, true, { pr: 42, shape: { proof: "output", review: "light" } })).toContain("Different agents hold the two seats.");
+    expect(systemAppend(true, true, { pr: 42, shape: { proof: "output", review: "full" } })).toContain("Different agents hold the two seats.");
+    expect(systemAppend(true, true, { pr: 42 })).toContain("Different agents hold the two seats.");
+  });
+
+  it("give a skim handoff run main-agent lines in place of each subagent line (WT-825)", () => {
+    const skim = systemAppend(true, true, { pr: 42, shape: { proof: "output", review: "skim" } }, false, true, false, "/b/x");
+    expect(skim).not.toMatch(/each subagent|start a new subagent|no subagent still runs|Tell each subagent/);
+    expect(skim).toContain("This is a handoff run on PR #42. Follow the steps in your first message, in order.");
+    expect(skim).toContain("You write to GitHub and Linear only through the runner tools: push_branch, update_pr, upload_proof and save_issue_document.");
+    expect(skim).toMatch(/^Only you, the main agent, ask the user, with ask_question\.$/m);
+    expect(skim).toMatch(/^After the answer, go on with that step yourself\.$/m);
+    expect(skim).toMatch(/^On ENOSPC \("no space left on device"\), stop the step\..* call ask_question with its output\./m);
+    expect(skim).toMatch(/^Call hand_back only when .* Say what is missing in gap\.$/m);
+    const others = {
+      light: systemAppend(true, true, { pr: 42, shape: { proof: "output", review: "light" } }, false, true, false, "/b/x"),
+      full: systemAppend(true, true, { pr: 42, shape: { proof: "shots", review: "full" } }, false, true, false, "/b/x"),
+      "no shape": systemAppend(true, true, { pr: 42 }, false, true, false, "/b/x"),
+    };
+    for (const [kind, append] of Object.entries(others)) {
+      expect(append, kind).toContain("You and each subagent write to GitHub and Linear only through the runner tools");
+      expect(append, kind).toContain("A subagent cannot ask: tell each subagent to stop with `QUESTIONS — PR #42 <step>` and its questions.");
+      expect(append, kind).toContain("Tell each subagent that builds, installs, tests or starts the stack: on ENOSPC");
+      expect(append, kind).toContain("Tell each subagent that runs a skill");
+      expect(append, kind).toContain("Call ask_question only when no subagent still runs.");
+      expect(append, kind).toContain("After the answer, start a new subagent for that step. Give it the report of the earlier subagent and the answers.");
+      expect(append, kind).toContain("Call it only when no subagent still runs.");
+      expect(append, kind).not.toContain("go on with that step yourself");
+    }
+  });
 });
 
 describe("answer prompts", () => {

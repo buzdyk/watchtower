@@ -12,8 +12,8 @@ const stopped = {
   usageLimit: null,
 };
 
-// A report with no repo and no contract, as an older runner sends.
-const none = { repo: null, contract: null };
+// A report with no repo, no contract and no slots, as an older runner sends.
+const none = { repo: null, contract: null, slots: null };
 
 const paused = {
   claimStop: null,
@@ -81,6 +81,16 @@ describe("runner", () => {
     expect((await client.runner.report(both, { team: "WT" })).report).toEqual({ ...both, ...none, reportedAt: expect.any(String) });
     const cleared = await client.runner.report({ claimStop: null, usageLimit: null }, { team: "WT" });
     expect(cleared.report).toEqual({ claimStop: null, usageLimit: null, ...none, reportedAt: expect.any(String) });
+  });
+
+  it("stores the turns of the runner, and gives null slots for a report with none (WT-817)", async () => {
+    const { call, client } = await setup();
+    const slots = { maxRuns: 5, active: 6, forced: 1 };
+    const state = await client.runner.report({ claimStop: null, usageLimit: null, slots }, { team: "WT" });
+    expect(state.report).toMatchObject({ slots });
+    expect((await client.runner.get({ team: "WT" })).report?.slots).toEqual(slots);
+    expect((await client.runner.report({ claimStop: null, usageLimit: null }, { team: "WT" })).report?.slots).toBeNull();
+    expect((await call("PUT", "/runner?team=WT", { claimStop: null, usageLimit: null, slots: { maxRuns: 5, active: -1, forced: 0 } })).status).toBe(400);
   });
 
   it("needs the token", async () => {
@@ -236,7 +246,7 @@ describe("the runner of each team", () => {
   it("stores the repo and the contract of the report, and null when the report has none", async () => {
     const { client } = await setup();
     const sent = await client.runner.report({ ...stopped, repo, contract }, { team: "NS" });
-    expect(sent).toEqual({ team: "NS", report: { ...stopped, repo, contract, reportedAt: expect.any(String) }, lease: null, drain: null });
+    expect(sent).toEqual({ team: "NS", report: { ...stopped, repo, contract, slots: null, reportedAt: expect.any(String) }, lease: null, drain: null });
     expect(await client.runner.get({ team: "NS" })).toEqual(sent);
     expect((await client.runner.report(stopped, { team: "NS" })).report).toEqual({ ...stopped, ...none, reportedAt: expect.any(String) });
   });

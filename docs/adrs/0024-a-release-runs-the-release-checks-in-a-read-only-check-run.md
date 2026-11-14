@@ -81,7 +81,7 @@ The agent of a check run reads and does not write:
 The same result again from the check run gets the stored check. A different second result gives 409. When the check run ends, each of its checks that is still
 `running` becomes `needs-user` with an ask that says that the run gave no result. The end of a
 check run then closes the check watch as the end of an ops run closes its watch: an unfiled
-extraction keeps it open.
+extraction keeps it open. The last file or drop of an extraction of the watch tries the close again.
 
 Mark done of a watch with no PR drops its `waiting` checks. A watch with a PR keeps them: the merge
 poll of the runner can be late.

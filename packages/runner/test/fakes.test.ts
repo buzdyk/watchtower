@@ -1,7 +1,8 @@
 import { RunnerState } from "@watchtower/contract";
+import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { fakeClient } from "./fakes.ts";
+import { claimReport, fakeClient } from "./fakes.ts";
 
 describe("fakeClient", () => {
   it("gives the runner state in the shape of the contract, with the drain record", async () => {
@@ -25,5 +26,13 @@ describe("fakeClient", () => {
     expect((await fake.runner.get()).drain).toEqual(drain);
     await fake.runner.endDrain({ since: drain.since });
     expect((await fake.runner.get()).drain).toBeNull();
+  });
+});
+
+describe("claimReport", () => {
+  it("needs the turns of the slots: a report with no slots does not match", () => {
+    const report = { claimStop: null, usageLimit: null, repo: null, contract: CONTRACT_VERSION };
+    expect({ ...report, slots: null }).not.toEqual(claimReport({ claimStop: null, usageLimit: null }));
+    expect({ ...report, slots: { maxRuns: 2, active: 0, forced: 0 } }).toEqual(claimReport({ claimStop: null, usageLimit: null }));
   });
 });

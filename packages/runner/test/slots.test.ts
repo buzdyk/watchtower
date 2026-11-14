@@ -67,4 +67,46 @@ describe("createSlots", () => {
     slots.dropRunStop("run-1", second);
     expect(slots.stopSignal("run-1")).toBeUndefined();
   });
+
+  describe("the forced slot (WT-817)", () => {
+    it("gives one forced slot past maxRuns: a forced run starts with full slots, and a second forced run waits", async () => {
+      const slots = createSlots({ maxRuns: 1, wake: () => {} });
+      slots.claim("WT-1", "run-1", () => new Promise(() => {}), () => {});
+      expect(slots.free()).toBe(false);
+      expect(slots.forcedFree()).toBe(true);
+      const work = deferred();
+      slots.claim("WT-2", "run-2", () => work.promise, () => {}, true);
+      expect(slots.counts()).toEqual({ maxRuns: 1, active: 2, forced: 1 });
+      // The forced slot is busy: a second forced run waits, and a slot of maxRuns is still taken.
+      expect(slots.forcedFree()).toBe(false);
+      expect(slots.free()).toBe(false);
+      work.resolve();
+      await settled();
+      expect(slots.forcedFree()).toBe(true);
+      expect(slots.counts()).toEqual({ maxRuns: 1, active: 1, forced: 0 });
+    });
+
+    it("gives a resume of a forced run the forced slot until resumeEnded", () => {
+      const slots = createSlots({ maxRuns: 1, wake: () => {} });
+      slots.resumeStarted("run-1");
+      slots.resumeStarted("run-2", true);
+      expect(slots.counts()).toEqual({ maxRuns: 1, active: 2, forced: 1 });
+      expect(slots.free()).toBe(false);
+      expect(slots.forcedFree()).toBe(false);
+      slots.resumeEnded("run-2");
+      expect(slots.forcedFree()).toBe(true);
+      expect(slots.free()).toBe(false);
+      slots.resumeEnded("run-1");
+      expect(slots.free()).toBe(true);
+    });
+
+    it("frees a slot of maxRuns, not the forced slot, when a run out of the forced slot ends", () => {
+      const slots = createSlots({ maxRuns: 1, wake: () => {} });
+      slots.resumeStarted("run-1");
+      slots.resumeStarted("run-2", true);
+      slots.resumeEnded("run-1");
+      expect(slots.free()).toBe(true);
+      expect(slots.forcedFree()).toBe(false);
+    });
+  });
 });
