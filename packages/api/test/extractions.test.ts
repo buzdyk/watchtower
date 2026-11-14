@@ -673,6 +673,71 @@ describe("fix here", () => {
     }
   });
 
+  describe("a queued run with no worktree yet", () => {
+    // The dev run is done, and the runner queued the handoff at once: the handoff has no worktree yet.
+    async function queuedHandoff() {
+      const t = await inWorktree();
+      await t.client.runs.update(t.run.id, { status: "done" });
+      const handoff = await t.client.watches.startRun(t.run.watchId, { kind: "handoff", prompt: "" });
+      return { ...t, handoff };
+    }
+
+    it("accepts Fix here, and the message waits for the claim of the run", async () => {
+      const { client, run, e, handoff } = await queuedHandoff();
+      expect(await client.extractions.fixHere(e.id)).toMatchObject({ status: "fixing", decidedBy: "user" });
+      const messages = await userMessages(client, run.watchId);
+      expect(messages).toEqual([expect.objectContaining({ text: fixHereMessage(e), runId: null })]);
+      // No run reads the message yet: the done dev run does not get it, and the handoff has no session.
+      expect(await client.wakeups.pending()).toEqual([]);
+      // The runner claims the handoff, makes its worktree and starts its agent: the message goes to it.
+      await client.runs.update(handoff.id, { status: "running", worktree: "/wt/WT-1", branch: "wt-1", sdkSessionId: "sdk-2" });
+      expect(await client.wakeups.pending()).toEqual([
+        expect.objectContaining({ reason: "chat-reply", runId: handoff.id, refId: messages[0]!.id }),
+      ]);
+    });
+
+    it("refuses Fix here when the queued run is an answer run", async () => {
+      const { call, client, run, e } = await inWorktree();
+      await client.runs.update(run.id, { status: "done" });
+      await client.watches.startRun(run.watchId, { kind: "answer", prompt: "" });
+      const { status, body } = await call("POST", `/extractions/${e.id}/fix-here`);
+      expect(status).toBe(409);
+      expect(JSON.stringify(body)).toContain("answer run");
+      expect(await userMessages(client, run.watchId)).toEqual([]);
+    });
+
+    it("refuses Fix here when the run is stopped before it gets its worktree", async () => {
+      const { call, client, run, e, handoff } = await queuedHandoff();
+      // Only a claimed run can be stopped: the user stops the handoff while the runner makes its worktree.
+      await client.runs.update(handoff.id, { status: "running" });
+      await client.runs.stop(handoff.id);
+      expect(await call("POST", `/extractions/${e.id}/fix-here`)).toEqual({
+        status: 409,
+        body: { error: "the latest run of the watch is stopped" },
+      });
+      expect(await userMessages(client, run.watchId)).toEqual([]);
+    });
+
+    it("refuses Fix here after the merge of the PR of the watch", async () => {
+      const { call, client, run, e } = await queuedHandoff();
+      const pr = "https://github.com/buzdyk/watchtower/pull/9";
+      await client.watches.setPr(run.watchId, { prUrl: pr });
+      await client.watches.merged(run.watchId, { prUrl: pr, mergedAt: "2026-10-28T09:00:00.000Z" });
+      expect(await call("POST", `/extractions/${e.id}/fix-here`)).toEqual({ status: 409, body: { error: "the PR of the watch merged" } });
+      expect(await userMessages(client, run.watchId)).toEqual([]);
+    });
+
+    it("refuses Fix here when the queued run gets no worktree, for example a scoping run", async () => {
+      const { call, client, run, e } = await inWorktree();
+      await client.runs.update(run.id, { status: "done" });
+      await client.watches.startRun(run.watchId, { kind: "scoping", prompt: "Scope more." });
+      expect(await call("POST", `/extractions/${e.id}/fix-here`)).toEqual({
+        status: 409,
+        body: { error: "the latest run of the watch has no worktree" },
+      });
+    });
+  });
+
   // A fix after the merge of the PR goes to a merged branch (ADR 0016).
   it("returns 409 and writes no message after the merge of the PR of the watch", async () => {
     const { call, client, run, e } = await inWorktree();

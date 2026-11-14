@@ -37,14 +37,19 @@ import { useLive } from "../useLive.ts";
 
 export const unfiledCount = (list: Extraction[]) => list.filter((e) => e.status === "unfiled").length;
 
-// True when Fix here can go to the latest run of a watch: the run has a worktree, is not an answer run and is
-// not stopped. An answer run does not push (ADR 0025), and a stopped run gets no wakeup, so the api refuses Fix
-// here with 409.
-export const fixesHere = (latest: Pick<Run, "kind" | "worktree" | "stoppedAt"> | undefined) =>
-  Boolean(latest?.worktree) && latest?.kind !== "answer" && !latest?.stoppedAt;
+// Where Fix here goes, or null when it is not available. now: the latest run of the watch has a worktree. next:
+// the latest run is queued and gets a worktree at its claim, so the fix waits for that run. An answer run does
+// not push (ADR 0025), and a stopped run gets no wakeup, so the api refuses Fix here with 409.
+export type FixHere = "now" | "next" | null;
+const WORKTREE_KINDS: Run["kind"][] = ["implementation", "handoff", "merge"];
+export const fixesHere = (latest: Pick<Run, "kind" | "status" | "worktree" | "stoppedAt"> | undefined): FixHere => {
+  if (!latest || latest.kind === "answer" || latest.stoppedAt) return null;
+  if (latest.worktree) return "now";
+  return latest.status === "queued" && WORKTREE_KINDS.includes(latest.kind) ? "next" : null;
+};
 
 // An extraction with the facts of its watch that the row needs.
-type WatchedExtraction = { extraction: Extraction; fixable: boolean; open: boolean };
+type WatchedExtraction = { extraction: Extraction; fixable: FixHere; open: boolean };
 
 type Tab = "open" | "processed";
 const TABS: { key: Tab; label: string; status: ExtractionStatus[]; empty: string }[] = [
@@ -165,7 +170,7 @@ function ExtractionPage({ status, cursor, empty, drafts, onDraft, onOlder, onNew
     const done = new Map(watches.map((w) => [w.id, w.doneAt !== null] as const));
     const merged = new Set(watches.filter((w) => w.prMergedAt).map((w) => w.id));
     // The runs are newest first, so the first run of a watch is its latest run.
-    const latest = new Map<string, boolean>();
+    const latest = new Map<string, FixHere>();
     for (const r of runs) if (!latest.has(r.watchId)) latest.set(r.watchId, fixesHere(r));
     // load: a new object for each load. A change of one row keeps it.
     return { list: toWatched(page.items, done, latest, merged), next: page.next, load: {} };
@@ -325,27 +330,26 @@ function ExtractionPage({ status, cursor, empty, drafts, onDraft, onOlder, onNew
   );
 }
 
-// done: true for a done watch. latest: true when Fix here can go to the latest run of the watch (fixesHere).
+// done: true for a done watch. latest: where Fix here goes in the watch (fixesHere).
 // merged: the watches whose PR merged, with no Fix here (ADR 0016). The list keeps the order of the api, also on a
 // change: a filed row stays where it is until the next load.
 export function toWatched(
   extractions: Extraction[],
   done: Map<string, boolean>,
-  latest: Map<string, boolean>,
+  latest: Map<string, FixHere>,
   merged: Set<string>,
 ): WatchedExtraction[] {
   return extractions.map((extraction) => {
     // A watch that is not in the list has not loaded: it gets no action that needs an open watch.
     const open = done.get(extraction.watchId) === false;
-    return { extraction, open, fixable: open && !merged.has(extraction.watchId) && latest.get(extraction.watchId) === true };
+    return { extraction, open, fixable: open && !merged.has(extraction.watchId) ? (latest.get(extraction.watchId) ?? null) : null };
   });
 }
 
 type ListProps = {
   extractions: Extraction[];
-  // True when Fix here can go to the latest run of the watch (fixesHere): an unfiled extraction then also has
-  // "Fix here".
-  fixable: boolean;
+  // Where Fix here goes in the watch (fixesHere): when not null, an unfiled extraction also has "Fix here".
+  fixable: FixHere;
   // True when the watch has loaded and is not done: a fixing extraction then has "Back to unfiled".
   open: boolean;
   onChange: (extraction: Extraction) => void;
@@ -370,7 +374,7 @@ export function ExtractionList({ extractions, fixable, open, onChange }: ListPro
 
 type CardProps = {
   extraction: Extraction;
-  fixable: boolean;
+  fixable: FixHere;
   open: boolean;
   onChange: (extraction: Extraction) => void;
   // Icon links at the end of the header line, for example to the watch of the extraction.
@@ -626,6 +630,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
               {fixable && (
                 <button
                   type="button"
+                  aria-describedby={fixable === "next" ? `${id}-fix-next` : undefined}
                   className={kind("fix")}
                   disabled={sending}
                   onClick={() => send(() => client.extractions.fixHere(e.id))}
@@ -653,6 +658,11 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
                 </button>
               ))}
             </div>
+          )}
+          {fileable && fixable === "next" && (
+            <p id={`${id}-fix-next`} className="fix-next-note">
+              The latest run of the watch has no worktree yet. Fix here goes to the next run.
+            </p>
           )}
           {refileable && (
             <div className="actions">

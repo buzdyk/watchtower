@@ -20,6 +20,8 @@ import {
   TeamQuery,
   Timestamp,
   type FileThen,
+  type RunKind,
+  type RunStatus,
   type StartedWatch,
   type StartKind,
 } from "@watchtower/contract";
@@ -203,18 +205,27 @@ async function dropExtraction(tx: Store, extraction: Extraction, decidedBy: Extr
 
 // Why Fix here is not available on the extraction, or null. A done watch has no unfiled extraction. After the
 // merge of the PR, a fix goes to a merged branch (ADR 0016). Fix here starts no run, so the latest run of the
-// watch needs a worktree. An answer run has a worktree but does not push (ADR 0025), and Fix here pushes. A
-// stopped run gets no wakeup, so no agent reads the Fix here message.
+// watch needs a worktree, or is a queued run that gets one at its claim: the message then waits until the run
+// gets its session (addUserMessage). An answer run has a worktree but does not push (ADR 0025), and Fix here
+// pushes. A stopped run gets no wakeup, so no agent reads the Fix here message.
 async function fixHereBlock(tx: Reader, extraction: Extraction): Promise<string | null> {
   const watch = await requireWatch(tx, extraction.watchId);
   if (watch.doneAt) return "the watch is done";
   if (watch.prMergedAt) return "the PR of the watch merged";
   const latest = await latestRun(tx, extraction.watchId);
   if (latest?.kind === "answer") return "the latest run of the watch is an answer run, which does not push: file the extraction, or fix it in a handoff run";
-  if (!latest?.worktree) return "the latest run of the watch has no worktree";
-  if (latest.stoppedAt) return "the latest run of the watch is stopped";
+  if (latest?.stoppedAt) return "the latest run of the watch is stopped";
+  if (!latest?.worktree && !(latest && getsWorktree(latest))) return "the latest run of the watch has no worktree";
   return null;
 }
+
+// The kinds of run that the runner starts in the worktree of the issue, other than an answer run.
+const WORKTREE_KINDS: (RunKind | null)[] = ["implementation", "handoff", "merge"];
+
+// True for a queued run that gets a worktree at its claim, for example a handoff that the runner queued after
+// the dev run.
+const getsWorktree = (run: { status: RunStatus; kind: RunKind | null }) =>
+  run.status === "queued" && WORKTREE_KINDS.includes(run.kind);
 
 // The action of Fix here: a user message to the watch resumes the latest run.
 async function fixHere(tx: Store, extraction: Extraction, decidedBy: ExtractionDecider) {

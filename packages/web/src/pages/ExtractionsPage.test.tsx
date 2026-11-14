@@ -497,6 +497,36 @@ describe("extractions page", () => {
       await waitFor(() => expect(cardTitles(v)).toEqual(["Second", "Retry the Linear sync"]));
     });
 
+    it("Fix here when the latest run of the watch is queued with no worktree yet: the note says that the fix goes to the next run", async ({
+      signal,
+    }) => {
+      const user = setupUser(signal);
+      const fixing = extraction({ status: "fixing" });
+      // The runs are newest first: the queued handoff, then the done dev run.
+      const runs = async () => [
+        run({ id: "r2", watchId: "w1", kind: "handoff" }),
+        run({ watchId: "w1", kind: "implementation", status: "done", worktree: "/repos/wt-12" }),
+      ];
+      const client = fakeClient({ allExtractions: async () => [extraction()], fixHere: async () => fixing, watches: async () => [watch()], runs });
+      const v = view(client, "/inbox/extractions");
+      const card = await within(page(v)).findByRole("article", { name: "Retry the Linear sync" });
+      const fix = await within(card).findByRole("button", { name: "Fix here" });
+      expect(fix).toHaveAccessibleDescription("The latest run of the watch has no worktree yet. Fix here goes to the next run.");
+      await user.click(fix);
+      expect(await within(card).findByText("fixing")).toBeInTheDocument();
+    });
+
+    it("no Fix here when the latest run of the watch is a queued answer run", async () => {
+      const runs = async () => [
+        run({ id: "r2", watchId: "w1", kind: "answer" }),
+        run({ watchId: "w1", kind: "implementation", status: "done", worktree: "/repos/wt-12" }),
+      ];
+      const v = view(fakeClient({ allExtractions: async () => [extraction()], watches: async () => [watch()], runs }), "/inbox/extractions");
+      const card = await within(page(v)).findByRole("article", { name: "Retry the Linear sync" });
+      await within(card).findByRole("button", { name: "Drop" });
+      expect(within(card).queryByRole("button", { name: "Fix here" })).toBeNull();
+    });
+
     it("File: the card stays in its place until the next load, then the order of the api shows", async ({ signal }) => {
       const user = setupUser(signal);
       let list = [extraction(), extraction({ id: "e2", title: "Second", createdAt: "2026-10-20T10:01:00.000Z" })];

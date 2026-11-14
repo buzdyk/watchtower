@@ -1484,6 +1484,58 @@ describe("watch extractions", () => {
       expect(buttons(card)).toEqual(["Drop", "Scope", "Dev", "File"]);
     });
 
+    describe("when the latest run is queued with no worktree yet", () => {
+      // The dev run is done, and the runner queued the handoff at once.
+      const handoff = run({ id: "r2", kind: "handoff" });
+      const note = "The latest run of the watch has no worktree yet. Fix here goes to the next run.";
+
+      it("shows Fix here with a note that the fix goes to the next run", async ({ signal }) => {
+        const user = setupUser(signal);
+        const { client, v } = extractions(async () => [extraction({ id: "e1" })], {
+          getWatch: async () => withRuns(inWorktree, handoff),
+          fixHere: async (id) => extraction({ id, status: "fixing" }),
+        });
+        await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
+        const card = v.getByRole("article", { name: "Retry the Linear sync" });
+        const fix = await within(card).findByRole("button", { name: "Fix here" });
+        expect(fix).toHaveAccessibleDescription(note);
+        expect(buttons(card)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File"]);
+        await user.click(fix);
+        expect(client.extractions.fixHere).toHaveBeenCalledWith("e1");
+        expect(await within(card).findByText("fixing")).toBeInTheDocument();
+        expect(within(card).queryByText(note)).toBeNull();
+      });
+
+      it("shows no note when the latest run has a worktree", async ({ signal }) => {
+        const user = setupUser(signal);
+        const { v } = fixable(async () => [extraction()]);
+        await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
+        const card = v.getByRole("article", { name: "Retry the Linear sync" });
+        expect(await within(card).findByRole("button", { name: "Fix here" })).not.toHaveAccessibleDescription();
+        expect(within(card).queryByText(note)).toBeNull();
+      });
+
+      const stopped = run({ id: "r2", kind: "handoff", status: "failed", stoppedAt: "2026-10-20T11:00:00.000Z" });
+      for (const [name, latest, merged] of [
+        ["the queued run is an answer run", run({ id: "r2", kind: "answer" }), false],
+        ["the queued run gets no worktree, for example a scoping run", run({ id: "r2", kind: "scoping" }), false],
+        ["the run is stopped before it gets its worktree", stopped, false],
+        ["the PR of the watch merged", handoff, true],
+      ] as const) {
+        it(`shows no Fix here when ${name}`, async ({ signal }) => {
+          const user = setupUser(signal);
+          const watch = { ...withRuns(inWorktree, latest), prMergedAt: merged ? "2026-10-20T11:00:00.000Z" : null };
+          const { v } = extractions(async () => [extraction()], { getWatch: async () => watch });
+          await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
+          const card = v.getByRole("article", { name: "Retry the Linear sync" });
+          // The watch with its runs has loaded.
+          await v.findByRole("log", { name: "Messages", hidden: true });
+          expect(buttons(card)).toEqual(["Drop", "Scope", "Dev", "File"]);
+          expect(within(card).queryByText(note)).toBeNull();
+        });
+      }
+    });
+
     it("fixes here: the card shows fixing with Back to unfiled only, and the status element announces it", async ({ signal }) => {
       const user = setupUser(signal);
       const { client, v } = fixable(async () => [extraction({ id: "e1" })], {
