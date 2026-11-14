@@ -588,8 +588,9 @@ check "a PR on the edge of a band is in the band: 50 lines on a limit of 50 in �
 check "a PR that renames a file of 150 lines is ≤500, as the size rule counts a rename: a delete and an add" \
   '[ "$(bandrun ≤500/skim)" = 1 ] && [ -z "$(bandrun ">500/skim")" ]'
 # A git that finds renames: --no-renames in the args becomes -M. The numstat of #16 then has a record with no counts.
+# type -P gives the file of git, also when git is a shell function. The quotes keep a path with a space.
 mkdir "$tmp/renames"
-printf '#!/bin/sh\nfor a; do shift; [ "$a" = --no-renames ] && a=-M; set -- "$@" "$a"; done\nexec %s "$@"\n' "$(command -v git)" >"$tmp/renames/git"
+printf '#!/bin/sh\nfor a; do shift; [ "$a" = --no-renames ] && a=-M; set -- "$@" "$a"; done\nexec '"'"'%s'"'"' "$@"\n' "$(type -P git)" >"$tmp/renames/git"
 chmod +x "$tmp/renames/git"
 saved=$out
 out=$(cd "$repo" && PATH="$tmp/renames:$PATH" "$root/scripts/handoff-stats" --since 2026-11-03 --shapes 2>&1)
