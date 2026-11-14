@@ -256,6 +256,16 @@ describe("CreateFindingAnswer", () => {
     ).toBe(true);
   });
 
+  // A finding that the run filed as an extraction has no Linear issue yet (WT-141).
+  it("takes an extraction ID instead of linkedIssue for a filed finding", () => {
+    expect(CreateFindingAnswer.safeParse({ ...base, triage: "file", extractionId: "ex1" }).success).toBe(true);
+    expect(
+      CreateFindingAnswer.safeParse({ ...base, triage: "file", linkedIssue: "WT-30", extractionId: "ex1" }).success,
+    ).toBe(false);
+    expect(CreateFindingAnswer.safeParse({ ...base, triage: "file", extractionId: "" }).success).toBe(false);
+    expect(CreateFindingAnswer.safeParse({ ...base, triage: "answer", extractionId: "ex1" }).success).toBe(false);
+  });
+
   it("accepts a plain answer", () => {
     expect(CreateFindingAnswer.safeParse({ ...base, triage: "answer" }).success).toBe(true);
   });

@@ -251,8 +251,11 @@ export const FindingAnswer = z.object({
   // fix: the commit and the pinning test.
   fixedIn: z.string().nullable(),
   pinningTest: z.string().nullable(),
-  // file: the linked issue.
+  // file: the linked issue. With an extraction, the API gives the Linear issue of the extraction once the user
+  // files it, and null before that.
   linkedIssue: IssueKey.nullable(),
+  // file: the extraction on the watch that holds the finding as work, when it has no Linear issue yet (WT-141).
+  extractionId: Id.nullable(),
   authorRunId: Id,
   createdAt: Timestamp,
 });
@@ -264,13 +267,17 @@ export const CreateFindingAnswer = z
     fixedIn: z.string().nullable().default(null),
     pinningTest: z.string().nullable().default(null),
     linkedIssue: IssueKey.nullable().default(null),
+    extractionId: Id.nullable().default(null),
     authorRunId: Id,
   })
   .refine((a) => a.triage !== "fix" || (a.fixedIn !== null && a.pinningTest !== null), {
     message: "a fix needs fixedIn and pinningTest",
   })
-  .refine((a) => a.triage !== "file" || a.linkedIssue !== null, {
-    message: "a filed finding needs linkedIssue",
+  .refine((a) => a.triage !== "file" || (a.linkedIssue === null) !== (a.extractionId === null), {
+    message: "a filed finding needs linkedIssue or extractionId, not both",
+  })
+  .refine((a) => a.triage === "file" || a.extractionId === null, {
+    message: "only a filed finding takes extractionId",
   });
 
 // open: no answer yet, or the reviewer disputed the last answer. answered: an answer waits for a verdict.

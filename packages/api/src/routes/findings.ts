@@ -3,7 +3,7 @@ import { and, asc, desc, eq, gt, inArray, max, ne, notExists } from "drizzle-orm
 import { Hono } from "hono";
 import { CreateFindingAnswer, CreateFindingVerdict, type Finding, type FindingAnswer, type FindingVerdict } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
-import { fields, findingAnswers, findings, findingVerdicts, reviews, type Row as StoredRow, wakeups } from "../db/schema.ts";
+import { extractions, fields, findingAnswers, findings, findingVerdicts, reviews, type Row as StoredRow, wakeups } from "../db/schema.ts";
 import { conflict, forbidden, notFound, now, readBody } from "../http.ts";
 import { requireWatchRun } from "./owner.ts";
 import { requireRun } from "./runs.ts";
@@ -34,13 +34,16 @@ export async function loadFindings(store: Reader, reviewIds: string[]): Promise<
   );
 }
 
+// An answer that filed the finding as an extraction gets the Linear issue of the extraction once the user files it.
 async function loadAnswers(store: Reader, findingIds: string[]): Promise<FindingAnswer[]> {
   if (findingIds.length === 0) return [];
-  return store
-    .select(fields(findingAnswers))
+  const rows = await store
+    .select({ ...fields(findingAnswers), extractionIssue: extractions.issue })
     .from(findingAnswers)
+    .leftJoin(extractions, eq(extractions.id, findingAnswers.extractionId))
     .where(inArray(findingAnswers.findingId, findingIds))
     .orderBy(asc(findingAnswers.createdAt), asc(findingAnswers.seq));
+  return rows.map(({ extractionIssue, ...a }) => ({ ...a, linkedIssue: a.linkedIssue ?? extractionIssue }));
 }
 
 async function loadVerdicts(store: Reader, findingIds: string[]): Promise<FindingVerdict[]> {
@@ -71,6 +74,10 @@ export function findingRoutes(db: Api) {
       const finding = await db.write(async (tx) => {
         const before = await requireFinding(tx, c.req.param("id"));
         requireWatchRun(await requireRun(tx, input.authorRunId), "review");
+        if (input.extractionId !== null) {
+          const extraction = await first(tx.select({ id: extractions.id }).from(extractions).where(eq(extractions.id, input.extractionId)).limit(1));
+          if (!extraction) throw notFound("extraction");
+        }
         await tx.insert(findingAnswers).values({ id: randomUUID(), findingId: before.id, ...input, createdAt: now() });
         await tx.update(findings).set({ status: "answered" }).where(eq(findings.id, before.id));
         await reopenReview(tx, before.reviewId);

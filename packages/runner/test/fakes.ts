@@ -180,6 +180,7 @@ export function review(): Review {
             fixedIn: "def5678",
             pinningTest: "test/a.test.ts",
             linkedIssue: null,
+            extractionId: null,
             authorRunId: "run1",
             createdAt: now,
           },

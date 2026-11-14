@@ -635,6 +635,22 @@ describe("review prompt", () => {
     expect(fake.reviews.get).not.toHaveBeenCalled();
   });
 
+  // A finding filed as an extraction shows the extraction, then the Linear issue once the user files it (WT-141).
+  it("shows the extraction of a filed answer, then its Linear issue", async () => {
+    const { fake, client } = fakeClient();
+    const r = review();
+    const b1 = r.findings[0]!;
+    const filed = { ...b1.answers[0]!, triage: "file" as const, body: "Later.", fixedIn: null, pinningTest: null, extractionId: "ex1" };
+    fake.reviews.get.mockResolvedValueOnce({ ...r, findings: [{ ...b1, answers: [filed] }] });
+    expect(await resumePrompt(client, wakeup({ reason: "review-answered", refId: r.id }))).toContain(
+      "Answer (file): Later. [filed as extraction ex1]",
+    );
+    fake.reviews.get.mockResolvedValueOnce({ ...r, findings: [{ ...b1, answers: [{ ...filed, linkedIssue: "WT-200" }] }] });
+    expect(await resumePrompt(client, wakeup({ reason: "review-answered", refId: r.id }))).toContain(
+      "Answer (file): Later. [filed as WT-200]",
+    );
+  });
+
   it("says when no finding waits for a verdict", async () => {
     const { fake, client } = fakeClient();
     const r = review();
