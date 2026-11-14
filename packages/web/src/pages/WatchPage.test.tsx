@@ -1346,7 +1346,7 @@ describe("watch extractions", () => {
       await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
       for (const name of ["Retry the Linear sync", "Failed one"]) {
         const card = v.getByRole("article", { name });
-        expect(within(card).getAllByRole("button").map((b) => b.textContent)).toEqual(["Drop", "Scope", "Dev", "File"]);
+        expect(within(card).getAllByRole("button").map((b) => b.textContent)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File"]);
       }
       for (const name of ["Filing one", "Filed one"]) {
         expect(within(v.getByRole("article", { name })).queryByRole("button")).not.toBeInTheDocument();
@@ -1440,7 +1440,7 @@ describe("watch extractions", () => {
       await waitFor(() => expect(buttons(card)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File"]));
     });
 
-    it("shows no Fix here when the latest run has no worktree", async ({ signal }) => {
+    it("shows Fix here disabled when the latest run has no worktree", async ({ signal }) => {
       const user = setupUser(signal);
       // The run with the worktree is not the latest run.
       const { v } = extractions(async () => [extraction()], { getWatch: async () => withRuns(run({ ...inWorktree, id: "r0" }), started) });
@@ -1448,10 +1448,11 @@ describe("watch extractions", () => {
       const card = v.getByRole("article", { name: "Retry the Linear sync" });
       // The watch with its runs has loaded.
       await v.findByRole("log", { name: "Messages", hidden: true });
-      expect(buttons(card)).toEqual(["Drop", "Scope", "Dev", "File"]);
+      expect(buttons(card)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File"]);
+      expect(within(card).getByRole("button", { name: "Fix here" })).toBeDisabled();
     });
 
-    it("shows no Fix here when the latest run is an answer run, which does not push", async ({ signal }) => {
+    it("shows Fix here disabled when the latest run is an answer run, which does not push", async ({ signal }) => {
       const user = setupUser(signal);
       const answer = run({ ...inWorktree, id: "r2", kind: "answer" });
       const { v } = extractions(async () => [extraction()], { getWatch: async () => withRuns(started, answer) });
@@ -1459,10 +1460,11 @@ describe("watch extractions", () => {
       const card = v.getByRole("article", { name: "Retry the Linear sync" });
       // The watch with its runs has loaded.
       await v.findByRole("log", { name: "Messages", hidden: true });
-      expect(buttons(card)).toEqual(["Drop", "Scope", "Dev", "File"]);
+      expect(buttons(card)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File"]);
+      expect(within(card).getByRole("button", { name: "Fix here" })).toBeDisabled();
     });
 
-    it("shows no Fix here when the latest run is stopped, which gets no wakeup", async ({ signal }) => {
+    it("shows Fix here disabled when the latest run is stopped, which gets no wakeup", async ({ signal }) => {
       const user = setupUser(signal);
       const stopped = run({ ...inWorktree, id: "r2", status: "failed", stoppedAt: "2026-10-20T11:00:00.000Z" });
       const { v } = extractions(async () => [extraction()], { getWatch: async () => withRuns(started, stopped) });
@@ -1470,10 +1472,11 @@ describe("watch extractions", () => {
       const card = v.getByRole("article", { name: "Retry the Linear sync" });
       // The watch with its runs has loaded.
       await v.findByRole("log", { name: "Messages", hidden: true });
-      expect(buttons(card)).toEqual(["Drop", "Scope", "Dev", "File"]);
+      expect(buttons(card)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File"]);
+      expect(within(card).getByRole("button", { name: "Fix here" })).toBeDisabled();
     });
 
-    it("shows no Fix here after the merge of the PR of the watch", async ({ signal }) => {
+    it("shows Fix here disabled after the merge of the PR of the watch", async ({ signal }) => {
       const user = setupUser(signal);
       const merged = { ...withRuns(started, run({ ...inWorktree, id: "r2" })), prMergedAt: "2026-10-20T11:00:00.000Z" };
       const { v } = extractions(async () => [extraction()], { getWatch: async () => merged });
@@ -1481,7 +1484,8 @@ describe("watch extractions", () => {
       const card = v.getByRole("article", { name: "Retry the Linear sync" });
       // The watch with its runs has loaded.
       await v.findByRole("log", { name: "Messages", hidden: true });
-      expect(buttons(card)).toEqual(["Drop", "Scope", "Dev", "File"]);
+      expect(buttons(card)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File"]);
+      expect(within(card).getByRole("button", { name: "Fix here" })).toBeDisabled();
     });
 
     it("fixes here: the card shows fixing with Back to unfiled only, and the status element announces it", async ({ signal }) => {
