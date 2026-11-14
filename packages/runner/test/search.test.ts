@@ -567,6 +567,19 @@ describe("the end of the search", () => {
     expect(fake.searches.record).toHaveBeenCalledWith(expect.objectContaining({ status: "failed", error: "Claude Code exited with code 1" }));
   });
 
+  it("gives the modelUsage and the session of a success result to the caller", async () => {
+    const usage = { "claude-haiku-5-5": modelUsage() };
+    const { search } = harness(async function* (agent) {
+      for await (const _ of goodAgent(agent)) {
+        // The findings are recorded; the result below carries the usage.
+      }
+      yield result({ session_id: "sdk-search", modelUsage: usage });
+    }, {}, { [DOCS]: html(DOCS_HTML) });
+    const onUsage = vi.fn();
+    await expect(search.ask(RUN1, QUESTION, undefined, onUsage)).resolves.toContain('<untrusted-web-data search="s1">');
+    expect(onUsage.mock.calls).toEqual([[usage, "sdk-search"]]);
+  });
+
   it("gives the modelUsage and the session of the result to the caller, also for an error result", async () => {
     const usage = { "claude-haiku-5-5": modelUsage() };
     const { search } = harness(async function* (agent) {
