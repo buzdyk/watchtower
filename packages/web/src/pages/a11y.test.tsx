@@ -29,6 +29,8 @@ import {
   stackRun,
   stacks,
   watch,
+  chatListItem,
+  chatWithRuns,
 } from "../test/fixtures.ts";
 import { fakeClient, renderApp } from "../test/render.tsx";
 import { STACK_REPORT_LIMIT_MS } from "./RunCard.tsx";
@@ -69,7 +71,6 @@ const inProgress = () => [
   inProgressWatch({ id: "w1", issue: "WT-12", latestRun: run({ kind: "scoping" }) }),
   inProgressWatch({ id: "w2", issue: "WT-13", latestRun: run({ id: "r3", watchId: "w2", issue: "WT-13", kind: "implementation" }) }),
   inProgressWatch({ id: "w3", issue: "WT-14", latestRun: run({ id: "r4", watchId: "w3", issue: "WT-14", kind: "handoff" }) }),
-  inProgressWatch({ id: "w4", issue: null, latestRun: run({ id: "r5", watchId: "w4", issue: null, kind: "chat" }) }),
 ];
 const opsState = (): OpsState => ({
   supervisor: { pid: 42, reportedAt: new Date().toISOString() },
@@ -99,9 +100,15 @@ const release = (): Release => ({
 const states: Record<State, Overrides> = {
   empty: {
     getWatch: async () => withRuns([]),
+    getChat: async () => chatWithRuns({ runs: [] }),
     getIssue: async () => issue({ key: "WT-12" }),
   },
   data: {
+    chats: async () => [chatListItem({ unfiled: 2 })],
+    getChat: async () => chatWithRuns({ searches: [search({ watchId: null, chatId: "c1" })] }),
+    chatMessages: async () => [message({ watchId: null, chatId: "c1", author: "agent", runId: "r9", text: "## The logs\n\nThe runner restarted." })],
+    chatExtractions: async () => [extraction({ watchId: null, chatId: "c1" })],
+    chatActivity: async () => [activity()],
     sightings: async () => [sighting()],
     open: async () => [question()],
     answered: async () => [
@@ -178,6 +185,11 @@ const states: Record<State, Overrides> = {
     }),
   },
   error: {
+    chats: down,
+    getChat: down,
+    chatMessages: down,
+    chatExtractions: down,
+    chatActivity: down,
     sightings: down,
     open: down,
     answered: down,
@@ -237,7 +249,8 @@ const pages: Record<string, Shows> = {
   "/watches/scoping": { empty: text("No watches in scoping."), data: article(/./), error: alert },
   "/watches/dev": { empty: text("No watches in dev."), data: article(/./), error: alert },
   "/watches/handoff": { empty: text("No watches in handoff."), data: article(/./), error: alert },
-  "/watches/chats": { empty: text("No chats in progress."), data: article(/./), error: alert },
+  "/chats": { empty: text("No open chats."), data: article(/./), error: alert },
+  "/chats/c1": { empty: text("No messages yet."), data: article("Agent message"), error: alert },
   "/watches/done": {
     empty: text("Nothing is done yet."),
     data: async () => {

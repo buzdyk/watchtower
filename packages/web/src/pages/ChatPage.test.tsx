@@ -1,0 +1,173 @@
+import { act, waitFor, within } from "@testing-library/react";
+import { ApiRequestError } from "@watchtower/contract";
+import { describe, expect, it, vi } from "vitest";
+import { activity, ask, chatListItem, chatWithRuns, extraction, feedEvent, message, run, search, suggestion } from "../test/fixtures.ts";
+import { fakeClient, setupUser, view, type View } from "../test/render.tsx";
+
+// A chat is its own entity, not a watch (ADR 0038).
+
+const tabNames = (v: View) => v.getAllByRole("tab").map((t) => /^\w+/.exec(t.textContent ?? "")?.[0]);
+const agentText = (text: string) => message({ id: "m2", watchId: null, chatId: "c1", author: "agent", runId: "r9", text, createdAt: "2026-10-20T10:05:00.000Z" });
+
+describe("the chat page", () => {
+  it("shows the messages with the suggestion cards and the composer, and the tabs Extractions, Searches and Activity", async () => {
+    const client = fakeClient({
+      getChat: async () =>
+        chatWithRuns({
+          suggestions: [suggestion({ watchId: null, chatId: "c1", runId: "r9", createdAt: "2026-10-20T10:06:00.000Z" })],
+          searches: [search({ watchId: null, chatId: "c1" })],
+        }),
+      chatMessages: async () => [agentText("The runner restarts after each crash.")],
+    });
+    const v = view(client, "/chats/c1");
+    expect(await v.findByRole("heading", { level: 1, name: "Chat" })).toBeInTheDocument();
+    expect(await v.findByText("The runner restarts after each crash.")).toBeInTheDocument();
+    expect(v.getByText("Look into the logs")).toBeInTheDocument();
+    // The suggestion card of the agent, in the messages.
+    expect(await v.findByText("It unblocks the proofs in runs.")).toBeInTheDocument();
+    expect(v.getByRole("form", { name: "Send a message" })).toBeInTheDocument();
+    await waitFor(() => expect(tabNames(v)).toEqual(["Messages", "Extractions", "Searches", "Activity"]));
+    // No Runs, Inbox, Actions or Draft: a chat has no runs list, no inbox and no actions.
+    for (const name of ["Runs", "Inbox", "Actions", "Draft"]) expect(v.queryByRole("tab", { name: new RegExp(`^${name}`) })).not.toBeInTheDocument();
+    expect(client.chats.get).toHaveBeenCalledWith("c1");
+    expect(client.chats.messages).toHaveBeenCalledWith("c1");
+    expect(client.watches.get).not.toHaveBeenCalled();
+  });
+
+  it("has no Searches tab without searches", async () => {
+    const v = view(fakeClient({ getChat: async () => chatWithRuns() }), "/chats/c1");
+    await waitFor(() => expect(tabNames(v)).toEqual(["Messages", "Extractions", "Activity"]));
+  });
+
+  it("lists the extractions and the activity of the chat in their tabs, with no Fix here", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = fakeClient({
+      getChat: async () => chatWithRuns(),
+      chatExtractions: async () => [extraction({ watchId: null, chatId: "c1", title: "Retry the sync" })],
+      chatActivity: async () => [activity({ runId: "r9" })],
+    });
+    const v = view(client, "/chats/c1");
+    await user.click(await v.findByRole("tab", { name: /^Extractions/ }));
+    const panel = v.getByRole("tabpanel", { name: /^Extractions/ });
+    expect(await within(panel).findByText("Retry the sync")).toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: "File" })).toBeInTheDocument();
+    expect(within(panel).queryByRole("button", { name: "Fix here" })).not.toBeInTheDocument();
+    await user.click(v.getByRole("tab", { name: /^Activity/ }));
+    expect(await within(v.getByRole("tabpanel", { name: /^Activity/ })).findByText("pnpm test")).toBeInTheDocument();
+    expect(client.chats.extractions).toHaveBeenCalledWith("c1");
+    expect(client.chats.activity).toHaveBeenCalledWith("c1");
+  });
+
+  it("sends a message with POST /chats/:id/messages", async ({ signal }) => {
+    const user = setupUser(signal);
+    const sent = message({ id: "m3", watchId: null, chatId: "c1", text: "Go on", createdAt: "2026-10-20T10:07:00.000Z" });
+    const client = fakeClient({ getChat: async () => chatWithRuns(), sendChat: async () => sent });
+    const v = view(client, "/chats/c1");
+    await user.type(await v.findByRole("textbox", { name: "Message" }), "Go on");
+    await user.click(v.getByRole("button", { name: "Send" }));
+    expect(client.chats.send).toHaveBeenCalledWith("c1", { text: "Go on" });
+    expect(await v.findByText("Go on")).toBeInTheDocument();
+  });
+
+  it("closes the chat with Close, and then has no composer and an Open button that opens it", async ({ signal }) => {
+    const user = setupUser(signal);
+    const open = chatWithRuns();
+    const closed = { ...open, closedAt: "2026-10-20T11:00:00.000Z" };
+    const { runs: _r, suggestions: _s, searches: _se, messageWaits: _m, latestRunUnstarted: _l, ...chat } = open;
+    const client = fakeClient({
+      getChat: vi.fn(async () => open),
+      closeChat: async () => ({ ...chat, closedAt: closed.closedAt }),
+      openChat: async () => chat,
+    });
+    const v = view(client, "/chats/c1");
+    await user.click(await v.findByRole("button", { name: "Close" }));
+    expect(client.chats.close).toHaveBeenCalledWith("c1");
+    expect(await v.findByRole("button", { name: "Open" })).toBeInTheDocument();
+    expect(v.getByText("The chat is closed. Open it to send a message.")).toBeInTheDocument();
+    expect(v.queryByRole("form", { name: "Send a message" })).not.toBeInTheDocument();
+    await user.click(v.getByRole("button", { name: "Open" }));
+    expect(client.chats.open).toHaveBeenCalledWith("c1");
+    expect(await v.findByRole("form", { name: "Send a message" })).toBeInTheDocument();
+  });
+
+  it("disables Close while the chat run is queued or running", async () => {
+    const running = run({ id: "r9", watchId: null, chatId: "c1", issue: null, kind: "chat", status: "running" });
+    const v = view(fakeClient({ getChat: async () => chatWithRuns({ runs: [running] }) }), "/chats/c1");
+    expect(await v.findByRole("button", { name: "Close" })).toBeDisabled();
+    expect(v.getByText("The agent is working: close the chat after its turn.")).toBeInTheDocument();
+  });
+});
+
+describe("the watch page of a moved chat", () => {
+  it("goes to /chats/:id", async () => {
+    const client = fakeClient({
+      getWatch: async () => Promise.reject(new ApiRequestError(404, { error: "watch not found" })),
+      getChat: async () => chatWithRuns(),
+    });
+    const v = view(client, "/watches/c1");
+    expect(await v.findByRole("heading", { level: 1, name: "Chat" })).toBeInTheDocument();
+    expect(client.chats.get).toHaveBeenCalledWith("c1");
+    expect(await v.findByRole("form", { name: "Send a message" })).toBeInTheDocument();
+  });
+
+  it("shows watch not found when no chat has the id", async () => {
+    const client = fakeClient({ getWatch: async () => Promise.reject(new ApiRequestError(404, { error: "watch not found" })) });
+    const v = view(client, "/watches/w404");
+    expect(await v.findByText(/Could not load: watch not found/)).toBeInTheDocument();
+  });
+});
+
+describe("Chats in the nav", () => {
+  it("lists the open chats of GET /chats, and the closed ones on Closed", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = fakeClient({
+      chats: async (params) =>
+        params?.closed
+          ? [chatListItem({ id: "c2", title: "Old chat", closedAt: "2026-10-20T11:00:00.000Z", latestRun: { status: "done" } })]
+          : [chatListItem({ unfiled: 2, latestRun: { status: "waiting" } })],
+    });
+    const v = view(client, "/");
+    await user.click(v.getAllByRole("link", { name: "Chats" })[0]!);
+    const row = await v.findByRole("article", { name: "Look into the logs" });
+    expect(within(row).getByRole("link", { name: "Look into the logs" })).toHaveAttribute("href", "/chats/c1");
+    expect(row).toHaveTextContent("2 unfiled");
+    expect(row).toHaveTextContent("waiting");
+    expect(client.chats.list).toHaveBeenCalledWith({ closed: false });
+    await user.click(v.getByRole("button", { name: "Closed" }));
+    expect(await v.findByRole("article", { name: "Old chat" })).toBeInTheDocument();
+    expect(client.chats.list).toHaveBeenCalledWith({ closed: true });
+  });
+
+  it("goes from /watches/chats to /chats", async () => {
+    const v = view(fakeClient(), "/watches/chats");
+    expect(await v.findByText("No open chats.")).toBeInTheDocument();
+  });
+
+  it("starts a chat with POST /chats from the start button, and opens its page", async ({ signal }) => {
+    const user = setupUser(signal);
+    const started = { chat: { id: "c1", team: "WT", startedBy: "user" as const, createdAt: "2026-10-20T10:00:00.000Z", closedAt: null }, run: chatWithRuns().runs[0]! };
+    const client = fakeClient({ startChat: async () => started, getChat: async () => chatWithRuns() });
+    const v = view(client, "/chats");
+    await user.click(v.getAllByRole("button", { name: "Start a watch" })[0]!);
+    await user.type(v.getByRole("textbox", { name: "Prompt" }), "Look into the logs");
+    await user.click(v.getByRole("button", { name: "Start chat" }));
+    expect(client.chats.start).toHaveBeenCalledWith({ prompt: "Look into the logs" }, { timeoutMs: 30_000 });
+    expect(client.watches.create).not.toHaveBeenCalled();
+    expect(await v.findByRole("heading", { level: 1, name: "Chat" })).toBeInTheDocument();
+    await act(async () => {});
+  });
+});
+
+describe("links to a chat", () => {
+  it("links an ask of a chat to its chat in the Asks inbox", async () => {
+    const client = fakeClient({ allAsks: async () => [ask({ watchId: null, chatId: "c1", watchIssue: null, runKind: "chat" })] });
+    const v = view(client, "/inbox/asks");
+    expect(await v.findByRole("link", { name: "Chat" })).toHaveAttribute("href", "/chats/c1");
+  });
+
+  it("links an event of a chat to its chat in the events", async () => {
+    const event = feedEvent({ watchId: null, chatId: "c1", issue: null, watchTitle: "Look into the logs", text: "Chat run done." });
+    const v = view(fakeClient({ feed: async () => ({ events: [event], next: null }) }), "/events");
+    expect(await v.findByRole("link", { name: "Look into the logs" })).toHaveAttribute("href", "/chats/c1");
+  });
+});

@@ -17,6 +17,7 @@ import { Time } from "../components/Time.tsx";
 import { topicsOf } from "../topics.ts";
 import { QuestionCard } from "./QuestionCard.tsx";
 import { type Focus, SightingCard } from "./SightingCard.tsx";
+import { ownerPath } from "../owner.ts";
 
 // Moves the focus when a row leaves a list page. The focus goes to the next row, or to the
 // previous row when the row was the last, or to the page title when no row is left. `focus`
@@ -248,7 +249,7 @@ function Holds({ shown, watchTeams }: { shown: OpenQuestion[]; watchTeams: Watch
     shown.flatMap(({ question }) => {
       if (question.issue) return [teamOfIssue(question.issue)];
       if (watchTeams === null) return [];
-      return [(watchTeams !== "failed" && watchTeams.get(question.watchId)) || MAIN_TEAM];
+      return [(watchTeams !== "failed" && question.watchId !== null && watchTeams.get(question.watchId)) || MAIN_TEAM];
     }),
   );
   return [...teams.filter((t) => of.has(t)), ...[...of].filter((t) => !teams.includes(t))].map((team) => (
@@ -385,7 +386,8 @@ function EventPage({ actor, cursor, earlier, empty, onSeen, onOlder, onNewer }: 
 }
 
 function EventCard({ event }: { event: FeedEvent }) {
-  const watchLink = event.watchId && `/watches/${encodeURIComponent(event.watchId)}`;
+  // The page of the watch or the chat of the event (ADR 0038).
+  const watchLink = ownerPath(event);
   return (
     <article className="row event" aria-label={event.watchTitle ? `${event.watchTitle}: ${event.text}` : event.text}>
       <p className="card-meta">
@@ -410,7 +412,7 @@ function EventCard({ event }: { event: FeedEvent }) {
       {/* An open question asks for an answer, so its link is text. */}
       {event.waiting && watchLink && (
         <p className="run-links">
-          <Link to={watchLink}>{event.issue ? "Answer in the watch" : "Answer in the chat"}</Link>
+          <Link to={watchLink}>{event.chatId || !event.issue ? "Answer in the chat" : "Answer in the watch"}</Link>
         </p>
       )}
     </article>

@@ -4963,36 +4963,6 @@ describe("the watch page of a chat", () => {
     expect(v.queryByRole("form", { name: "Start dev run" })).not.toBeInTheDocument();
   });
 
-  it("starts a chat run again after a failed chat run", async ({ signal }) => {
-    const user = setupUser(signal);
-    const failed = run({ issue: null, kind: "chat", prompt: "/adr Chats", status: "failed" });
-    const client = fakeClient({
-      getWatch: async () => ({ ...chatWatch(null, failed), messageWaits: true, answerWaits: false, latestRunUnstarted: true }),
-      createRun: async () => run({ id: "r2", issue: null, kind: "chat" }),
-    });
-    const v = view(client, "/watches/w1");
-    await openActions(user, v);
-    await user.click(await actions(v).findByRole("button", { name: "Run again" }));
-    expect(client.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "chat", prompt: "/adr Chats" });
-  });
-
-  it("enables Mark done while a message or an answer waits, and keeps Run again", async ({ signal }) => {
-    const user = setupUser(signal);
-    const failed = run({ issue: null, kind: "chat", prompt: "Scope the asks", status: "failed" });
-    const client = fakeClient({
-      getWatch: async () => ({ ...chatWatch(null, failed), messageWaits: true, answerWaits: true, latestRunUnstarted: true }),
-    });
-    const v = view(client, "/watches/w1");
-    await openActions(user, v);
-    expect(await actions(v).findByRole("button", { name: "Run again" })).toBeInTheDocument();
-    const markDone = actions(v).getByRole("button", { name: "Mark done" });
-    expect(markDone).toBeEnabled();
-    expect(actions(v).queryByText(/^Mark done waits for/)).not.toBeInTheDocument();
-    await user.click(markDone);
-    await user.click(actions(v).getByRole("button", { name: "Confirm" }));
-    expect(client.watches.done).toHaveBeenCalledWith("w1");
-  });
-
   it("keeps the heading Watch for a watch without an issue and with no chat run", async () => {
     const v = view(fakeClient({ getWatch: async () => chatWatch(null, run({ issue: null, kind: "scoping", status: "done" })) }), "/watches/w1");
     expect(await v.findByRole("heading", { level: 1, name: "Watch" })).toBeInTheDocument();

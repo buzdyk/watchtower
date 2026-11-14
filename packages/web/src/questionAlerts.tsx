@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigate } from "react-router";
 import { useOpenQuestions } from "./openQuestions.tsx";
+import { ownerPath } from "./owner.ts";
 
 export const APP_NAME = "Watch Tower";
 const QUESTIONS_PATH = "/inbox/questions";
@@ -75,8 +76,8 @@ export function useQuestionAlerts() {
         return;
       }
       markDelivery("shown");
-      // A question without an issue opens its watch: the alert names no issue to find on the questions page.
-      const path = q.issue ? QUESTIONS_PATH : `/watches/${encodeURIComponent(q.watchId)}`;
+      // A question without an issue opens its watch or its chat: the alert names no issue to find on the questions page.
+      const path = q.issue ? QUESTIONS_PATH : (ownerPath(q) ?? QUESTIONS_PATH);
       n.onclick = () => {
         window.focus();
         void navigate(path);

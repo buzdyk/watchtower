@@ -47,7 +47,7 @@ export function StagePage({ stage }: { stage: Stage }) {
       empty={empty}
       intro={
         <>
-          {(stage === "scoping" || stage === "chats") && <TeamCheckouts />}
+          {stage === "scoping" && <TeamCheckouts />}
           {result && <BulkMessage result={result} />}
         </>
       }

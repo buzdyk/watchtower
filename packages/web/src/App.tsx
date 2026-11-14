@@ -13,6 +13,8 @@ import { BundleVersionRoute } from "./pages/BundleVersion.tsx";
 import { DashboardPage } from "./pages/DashboardPage.tsx";
 import { ExtractionsPage } from "./pages/Extractions.tsx";
 import { EventsPage, QuestionsPage, RoutingPage } from "./pages/InboxPage.tsx";
+import { ChatPage } from "./pages/ChatPage.tsx";
+import { ChatsPage } from "./pages/ChatsPage.tsx";
 import { IssueRoute } from "./pages/IssuePage.tsx";
 import { NotFoundPage } from "./pages/NotFoundPage.tsx";
 import { OpsPage } from "./pages/OpsPage.tsx";
@@ -49,7 +51,9 @@ export function App() {
                     <Route path="watches/scoping" element={<StagePage key="scoping" stage="scoping" />} />
                     <Route path="watches/dev" element={<StagePage key="dev" stage="dev" />} />
                     <Route path="watches/handoff" element={<StagePage key="handoff" stage="handoff" />} />
-                    <Route path="watches/chats" element={<StagePage key="chats" stage="chats" />} />
+                    <Route path="watches/chats" element={<Navigate to="/chats" replace />} />
+                    <Route path="chats" element={<ChatsPage />} />
+                    <Route path="chats/:id" element={<ChatPage />} />
                     <Route path="watches/done" element={<DonePage />} />
                     <Route path="watches/:id" element={<WatchPage />} />
                     {/* A run shows only on the page of its watch. Old links go to the watches. */}

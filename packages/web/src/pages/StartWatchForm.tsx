@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { ApiRequestError, ApiTimeoutError, CreateWatch, type InProgressWatch, type StartedWatch } from "@watchtower/contract";
+import { ApiRequestError, ApiTimeoutError, CreateChat, CreateWatch } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { MAIN_TEAM, pickerTeams, useRunners, useTeams } from "../runners.tsx";
 
@@ -11,7 +11,8 @@ type Props = {
   onSendingChange: (sending: boolean) => void;
   error: string | null;
   onErrorChange: (error: string | null) => void;
-  onStarted: (started: StartedWatch) => void;
+  // Gets the path of the page of the started chat or watch.
+  onStarted: (path: string) => void;
 };
 
 type Errors = { prompt?: string; issue?: string };
@@ -19,10 +20,7 @@ type Errors = { prompt?: string; issue?: string };
 // A start that the API does not answer in this time stops, so that "Starting…" does not stay until a reload.
 export const START_TIMEOUT_MS = 30_000;
 
-// A watch whose latest run is a chat run is a chat (ADR 0011). A chat takes only chat runs.
-export const isChatWatch = (watch: InProgressWatch) => watch.latestRun?.kind === "chat";
-
-// Starts a chat without an issue key, and a watch with a scoping run with one. The issue key is optional,
+// Starts a chat without an issue key (POST /chats, ADR 0038), and a watch with a scoping run with one. The issue key is optional,
 // under "Advanced ›". A chat gets the team that the user picks, WT by default, when the api has two teams or more
 // (ADR 0033). The key of an issue gives the team of its watch, so a watch with a key has no picker.
 export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChange, error, onErrorChange, onStarted }: Props) {
@@ -54,30 +52,32 @@ export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChang
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     // With one team, the start sends no team: the api gives WT.
-    const parsed = CreateWatch.safeParse({ prompt, issue: issueKey || null, ...(picker && { team: picked }) });
+    const parsed = chat
+      ? CreateChat.safeParse({ prompt, ...(picker && { team: picked }) })
+      : CreateWatch.safeParse({ prompt, issue: issueKey });
     onErrorChange(null);
     if (!parsed.success) {
-      const found = fieldErrors(parsed.error.issues.map((i) => ({ path: i.path.join("."), message: i.message })));
-      setErrors(found);
+      const issues = parsed.error.issues.map((i) => ({ path: i.path.join("."), message: i.message }));
+      // CreateChat says only that the prompt is too short.
+      setErrors(fieldErrors(issues.map((i) => (chat && i.path === "prompt" ? { ...i, message: "write a prompt, or give an issue key" } : i))));
       return;
     }
     setErrors({});
     // A chat is in Chats, apart from Watches in the nav.
-    const place = parsed.data.issue ? "Watches" : "Chats";
+    const place = chat ? "Chats" : "Watches";
     onSendingChange(true);
     try {
-      const started = await client.watches.create(
-        { prompt: parsed.data.prompt, issue: parsed.data.issue, ...(parsed.data.team && { team: parsed.data.team }) },
-        { timeoutMs: START_TIMEOUT_MS },
-      );
+      const path = chat
+        ? `/chats/${encodeURIComponent((await client.chats.start({ prompt, ...(picker && { team: picked }) }, { timeoutMs: START_TIMEOUT_MS })).chat.id)}`
+        : `/watches/${encodeURIComponent((await client.watches.create({ prompt, issue: issueKey }, { timeoutMs: START_TIMEOUT_MS })).watch.id)}`;
       onPromptChange("");
       setKey("");
-      onStarted(started);
+      onStarted(path);
     } catch (err) {
       const found = err instanceof ApiRequestError && err.status === 400 ? fieldErrors(err.body?.issues ?? []) : {};
       if (found.prompt || found.issue) setErrors(found);
       else if (err instanceof ApiTimeoutError)
-        onErrorChange(`${err.message}. The API can still have started the watch: look in ${place} before you start it again.`);
+        onErrorChange(`${err.message}. The API can still have started the ${chat ? "chat" : "watch"}: look in ${place} before you start it again.`);
       else onErrorChange(err instanceof Error ? err.message : String(err));
     } finally {
       onSendingChange(false);

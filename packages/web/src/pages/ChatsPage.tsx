@@ -1,0 +1,77 @@
+import { useState } from "react";
+import { Link } from "react-router";
+import type { ChatListItem } from "@watchtower/contract";
+import { useClient } from "../client.tsx";
+import { PageBody } from "../components/PageBody.tsx";
+import { TeamCheckouts } from "../components/RunnerRow.tsx";
+import { Time } from "../components/Time.tsx";
+import { useTeams } from "../runners.tsx";
+import { topicsOf } from "../topics.ts";
+import { useLive } from "../useLive.ts";
+
+// The chats (ADR 0038), newest first: the open ones, or the closed ones. A chat reads the primary checkout of the
+// runner of its team, so the page shows the state of each checkout.
+export function ChatsPage() {
+  const [closed, setClosed] = useState(false);
+  return <ChatList key={String(closed)} closed={closed} onClosed={setClosed} />;
+}
+
+function ChatList({ closed, onClosed }: { closed: boolean; onClosed: (closed: boolean) => void }) {
+  const client = useClient();
+  const state = useLive(() => client.chats.list({ closed }), topicsOf("chats"));
+  const teams = useTeams();
+  return (
+    <PageBody
+      title="Chats"
+      state={state}
+      empty={closed ? "No closed chats." : "No open chats."}
+      intro={
+        <>
+          {!closed && <TeamCheckouts />}
+          <div className="tabs" role="group" aria-label="Chats">
+            <button type="button" className="tab" aria-pressed={!closed} onClick={() => onClosed(false)}>
+              Open
+            </button>
+            <button type="button" className="tab" aria-pressed={closed} onClick={() => onClosed(true)}>
+              Closed
+            </button>
+          </div>
+        </>
+      }
+    >
+      {(rows) => (
+        <ul className="stack" aria-label={closed ? "Closed chats" : "Open chats"}>
+          {rows.map((chat) => (
+            <li key={chat.id}>
+              <ChatRow chat={chat} showTeam={teams.length > 1} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </PageBody>
+  );
+}
+
+// One chat: the first line of its prompt, the status of its latest run, its unfiled extractions and its start.
+function ChatRow({ chat, showTeam }: { chat: ChatListItem; showTeam: boolean }) {
+  return (
+    <article className="row" aria-label={chat.title}>
+      <h2 className="row-title">
+        <Link to={`/chats/${encodeURIComponent(chat.id)}`}>{chat.title}</Link>
+      </h2>
+      <p className="card-meta">
+        {chat.latestRun && <span className={`badge badge-${chat.latestRun.status}`}>{chat.latestRun.status}</span>}
+        {chat.unfiled > 0 && <span className="badge">{chat.unfiled} unfiled</span>}
+        {showTeam && <span>{chat.team}</span>}
+        <span>
+          Started <Time at={chat.createdAt} />
+        </span>
+        {chat.closedAt && (
+          <span>
+            Closed <Time at={chat.closedAt} />
+          </span>
+        )}
+      </p>
+    </article>
+  );
+}
