@@ -204,6 +204,23 @@ describe("close of a parent watch", () => {
     expect(await doneAt()).toEqual(ended.updatedAt);
   });
 
+  // A failed ack is sent again on a later poll, also after the end of the turn. The delivered ack then closes the
+  // watch (endOpsWatchAfterAck).
+  it("closes at the ack of a chat-reply wakeup that comes after the end of the resumed run", async () => {
+    const { client, run, publish, doneAt } = await epic();
+    await client.runs.update(run.id, { sdkSessionId: "sdk-1" });
+    await client.runs.update(run.id, { status: "done" });
+    await client.watches.addMessage(run.watchId!, { text: "Also check the logs." });
+    await publish();
+    const [reply] = await client.wakeups.pending({ team: "WT" });
+    expect(reply).toMatchObject({ reason: "chat-reply", runId: run.id });
+    await client.runs.update(run.id, { status: "running", wakeupId: reply!.id });
+    await client.runs.update(run.id, { status: "done" });
+    expect(await doneAt()).toBeNull();
+    await client.wakeups.ack(reply!.id, { delivered: true });
+    expect(await doneAt()).not.toBeNull();
+  });
+
   it("stays open with a draft of the root alone", async () => {
     const { client, run, save, publish, doneAt } = await scoping();
     await save({ ref: "WT-1", action: "update" });

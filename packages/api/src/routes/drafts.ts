@@ -458,7 +458,8 @@ export function draftRoutes(db: Api) {
           .set({ completedAt: at, updatedAt: at, publishFailure: null })
           .where(eq(drafts.root, root))
           .returning();
-        // The scoping run already ended done: a draft with a published child closes the watch of the run.
+        // The watch of the run closes when its scoping run ended done and the draft has a published child
+        // (closePublishedParent).
         const run = await requireRun(tx, runId);
         if (run.watchId) await closePublishedParent(tx, run.watchId, at);
         return toDraft(tx, row!);
