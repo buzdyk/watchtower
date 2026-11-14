@@ -360,6 +360,7 @@ export function createRunner({
     prBase,
     env,
     runner: lease.runner,
+    team,
     repo: repos?.target ?? null,
     claimRetryMs,
     leaseGone: () => leasing.lapsed() || leasing.lost(),

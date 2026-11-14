@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createCheckout } from "../src/checkout.ts";
 import { LinearLastingError, type LinearIssue } from "../src/linear.ts";
 import { textHash } from "../src/publish.ts";
-import { CONTRACT_STOP } from "../src/claim.ts";
+import { CONTRACT_STOP, PROJECT_CONTRACT_STOP } from "../src/claim.ts";
 import { createRunner, linearNote, type RunnerDeps } from "../src/runner.ts";
 import { POST_TIMEOUT_MS } from "../src/post.ts";
 import { chatReplyPrompt, handoffPrompt } from "../src/prompts.ts";
@@ -1423,6 +1423,21 @@ describe("claim", () => {
         claimStop: { reason: CONTRACT_STOP, since: "2026-10-26T09:00:00.000Z", retryAt: "2026-10-26T09:03:00.000Z" },
         usageLimit: null,
       }), WT);
+    });
+
+    // A project devcontainer has no make runner, and its supervisor installs the runner package of the api.
+    it("stops claiming with the reason of a project in the runner of a team other than WT", async () => {
+      const log = vi.fn();
+      const { fake, runner } = setup({ log, team: "NS" });
+      fake.health.mockResolvedValue({ ok: true, contract: "other" });
+      await runner.claim();
+      expect(fake.runs.claim).not.toHaveBeenCalled();
+      expect(PROJECT_CONTRACT_STOP).toBe(
+        "The contract of this runner is not the contract of the api. The supervisor installs the runner package of the api when no run of the team runs, or run the runner action of the Ops page",
+      );
+      expect(fake.runner.report.mock.lastCall?.[0].claimStop?.reason).toBe(PROJECT_CONTRACT_STOP);
+      expect(log).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`^claim: ${PROJECT_CONTRACT_STOP}\\. `)));
+      expect(log).not.toHaveBeenCalledWith(expect.stringContaining("make runner"));
     });
 
     it("clears the version stop and claims when the api has the contract of this runner again", async () => {
