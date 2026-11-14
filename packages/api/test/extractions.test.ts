@@ -1330,6 +1330,23 @@ describe("fix here", () => {
       expect(watch).toMatchObject({ doneAt: null, mergeDoneAt: null });
       expect(await client.extractions.get(e.id)).toMatchObject({ status: "unfiled", decidedBy: null, error: null });
     });
+
+    it("unfixes only the fixing extractions of the merged watch", async () => {
+      // Watch A has two fixing extractions, and watch B in the same store has one.
+      const { client, run, e } = await fixing();
+      const second = await client.extractions.record({ runId: run.id, ...extraction, title: "second" });
+      await client.extractions.fixHere(second.id);
+      await client.runs.update(run.id, { status: "done" });
+      const runB = await agentRun(client, "WT-2");
+      await client.runs.update(runB.id, { worktree: "/wt/WT-2", branch: "wt-2", sdkSessionId: "sdk-2" });
+      const eB = await client.extractions.record({ runId: runB.id, ...extraction });
+      await client.extractions.fixHere(eB.id);
+      await client.watches.merged(run.watchId!, { prUrl: pr, mergedAt });
+      for (const id of [e.id, second.id]) expect(await client.extractions.get(id)).toMatchObject({ status: "unfiled", decidedBy: null });
+      expect((await userMessages(client, run.watchId!)).map((m) => m.withdrawnAt)).toEqual([expect.any(String), expect.any(String)]);
+      expect(await client.extractions.get(eB.id)).toMatchObject({ status: "fixing", decidedBy: "user" });
+      expect(await withdrawnAt(client, runB.watchId!)).toBeNull();
+    });
   });
 });
 
