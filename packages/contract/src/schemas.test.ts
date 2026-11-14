@@ -882,7 +882,6 @@ describe("handoff shapes", () => {
     expect(HandoffShape.safeParse(noModel).success).toBe(false);
   });
 
-  // A write needs both threshold keys.
   it("reads a stored shape with no threshold keys with 0.8 for a Jev answer, and null with none", () => {
     const { outputThreshold: _o, lightThreshold: _l, ...old } = shape;
     const { outputThreshold: _so, lightThreshold: _sl, ...oldNoJev } = noJev;

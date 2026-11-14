@@ -238,10 +238,9 @@ serve() {
 serve
 unset WATCHTOWER_TOKEN
 
-# contract_bad prints the ids of the runs of the fixture whose shape is not a shape of the contract, or whose outcome is
-# not a HandoffOutcome with the nulls of its shape, or "none". A shape with the threshold keys must be a HandoffShape,
-# the shape that the pick writes. A shape with no threshold keys is from before them: it must be a StoredHandoffShape. The contract is TypeScript: node strips the
-# types. It runs in packages/contract to find zod.
+# contract_bad prints the ids of the fixture runs whose shape or outcome the contract rejects, or "none". A shape with
+# the threshold keys must be a HandoffShape, and one with none a StoredHandoffShape. An outcome must be a HandoffOutcome
+# with the nulls of its shape. node strips the TypeScript types. The call runs in packages/contract to find zod.
 contract_bad() {
   (cd packages/contract && node --experimental-strip-types --no-warnings --input-type=module -e '
     const { HandoffOutcome, HandoffShape, StoredHandoffShape } = await import(`${process.cwd()}/src/schemas.ts`);
