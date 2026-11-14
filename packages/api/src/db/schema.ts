@@ -110,9 +110,9 @@ export function fields<T extends Table>(table: T): Omit<T["_"]["columns"], "seq"
   return columns as Omit<T["_"]["columns"], "seq">;
 }
 
-// ChatBefore as the api stores it. Only the api sets and reads the two times: the parse of the input drops them, and
-// toRun drops them from a run. statusAt: the statusAt of the run before the chat turn. turnAt: the time of the
-// change to running of the turn. A row from before the two times has neither.
+// ChatBefore as the api stores it. Only the api sets and reads the two times. A Run and the input of a change to
+// running have only status and error. statusAt: the statusAt of the run before the chat turn. turnAt: the time of
+// the change to running of the turn. A row from before the two times has neither.
 export type StoredChatBefore = ChatBefore & { statusAt?: string; turnAt?: string };
 
 // A row of the table without seq, as fields selects it.
@@ -415,7 +415,8 @@ export const runs = pgTable(
     // In a dev run: the branch on origin that its worktree started from, and that its PR goes into.
     base: text("base"),
     error: text("error"),
-    // The status and the error of the run before a chat turn on it. Only a change to running sets it.
+    // The status and the error of the run before a chat turn on it, and the times of StoredChatBefore. Only a change
+    // to running sets it.
     chatBefore: jsonb("chat_before").$type<StoredChatBefore>(),
     // The report of an ops run (ADR 0017). Only an ops run sets it.
     summary: text("summary"),
