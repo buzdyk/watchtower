@@ -192,10 +192,7 @@ export function createIssueTools(
   const commentOnce = async (body: string) => {
     if (sent && (await linear.comments(issue)).some((c) => firstLine(c) === firstLine(body))) return;
     sent = true;
-    await linear.comment(issue, body).catch((err: unknown) => {
-      if (err instanceof LinearLastingError || !(err instanceof Error)) throw err;
-      throw new Error(`${err.message} Call ${HAND_BACK} again: it adds no second comment.`);
-    });
+    await linear.comment(issue, body);
   };
 
   if (inReview && handBackPr) {
@@ -215,9 +212,11 @@ export function createIssueTools(
               await commentOnce(handoffHandBackComment(reason, gap, newest?.findings ?? []));
               await linear.setStatus(issue, "Scoping");
             } catch (err) {
-              throw new Error(
-                `${describeError(err)} The PR is a draft now, but the issue can still be In Review. Call ${HAND_BACK} again, or ask the user with ask_question.`,
-              );
+              const next =
+                err instanceof LinearLastingError
+                  ? "A second call fails the same way: ask the user with ask_question."
+                  : `Call ${HAND_BACK} again, or ask the user with ask_question.`;
+              throw new Error(`${describeError(err)} The PR is a draft now, but the issue can still be In Review. ${next}`);
             }
             handedBack = true;
             return { status: "handed back to Scoping", pr: "draft" };
@@ -232,7 +231,10 @@ export function createIssueTools(
         { gap: z.string().min(1) },
         ({ gap }) =>
           run(async () => {
-            await commentOnce(`${HAND_BACK_PREFIX}${gap}`);
+            await commentOnce(`${HAND_BACK_PREFIX}${gap}`).catch((err: unknown) => {
+              if (err instanceof LinearLastingError || !(err instanceof Error)) throw err;
+              throw new Error(`${err.message} Call ${HAND_BACK} again: it adds no second comment.`);
+            });
             await linear.setStatus(issue, "Scoping");
             handedBack = true;
             return { status: "handed back to Scoping" };

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { RunKind } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { contentType } from "../src/handoff-tools.ts";
+import { LinearLastingError } from "../src/linear.ts";
 import { createToolset } from "../src/tools.ts";
 import { fakeClient, fakeGitHub, fakeLinear, review } from "./fakes.ts";
 
@@ -426,6 +427,19 @@ describe("hand_back of a handoff run (WT-193)", () => {
       expect(text(res)).toContain("The PR is a draft now, but the issue can still be In Review. Call hand_back again, or ask the user with ask_question.");
       expect(toolset.handedBack()).toBe(false);
     }
+  });
+
+  it("says once to call hand_back again after a timeout, and says to ask the user after a lasting error", async () => {
+    const timeout = setup();
+    timeout.linear.comment.mockRejectedValueOnce(new Error("Linear timed out."));
+    const again = timeout.text(await timeout.call("hand_back", { reason: "too-big", gap }));
+    expect(again.split(`Call hand_back again`).length - 1).toBe(1);
+    const lasting = setup();
+    lasting.linear.comment.mockRejectedValueOnce(new LinearLastingError("Linear refused the token."));
+    const ask = lasting.text(await lasting.call("hand_back", { reason: "too-big", gap }));
+    expect(ask).toContain("The PR is a draft now, but the issue can still be In Review.");
+    expect(ask).toContain("ask the user with ask_question");
+    expect(ask).not.toContain("again");
   });
 
   it("gives a tool error when the undo of ready fails: no comment and no change of status", async () => {
