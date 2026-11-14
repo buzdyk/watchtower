@@ -98,7 +98,7 @@ describe("watches", () => {
     expect(await client.watches.list()).toHaveLength(1);
   });
 
-  // WT-117: the kind implementation is now dev, with no alias.
+  // No alias for the old kind implementation (WT-117).
   it("returns 400 on kind for the old kind implementation, on POST /watches and on POST /watches/:id/runs", async () => {
     const { call, client } = await setup();
     await syncTodo(client);

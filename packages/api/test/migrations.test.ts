@@ -1363,7 +1363,6 @@ describe("migrations", { timeout: 60_000 }, () => {
     expect(await (await sightingRoutes(store).request("/?status=open")).json()).toEqual([]);
   });
 
-  // WT-117: the run kind implementation is now dev.
   it("change the kind of each stored implementation run to dev, and keep the other kinds", async () => {
     const db = emptyDb();
     const before = migrationsUpTo("20261114052826_runner_drain");

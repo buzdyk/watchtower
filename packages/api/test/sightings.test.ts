@@ -356,7 +356,7 @@ describe("sightings", () => {
     expect((await client.watches.get(decided.watchId!)).runs).toMatchObject([{ kind: "scoping", status: "queued" }]);
   });
 
-  it("returns 400 on the old actions reply, scoping and dev", async () => {
+  it("returns 400 on the old actions reply, scoping and implementation", async () => {
     const { client, call } = await synced();
     await client.issues.upsert([issueInput({ key: "WT-2", updatedAt: after() })]);
     const [sighting] = await client.sightings.list();

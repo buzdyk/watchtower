@@ -104,7 +104,7 @@ describe("cli run", () => {
     });
   }, 60_000);
 
-  // WT-117: the kind implementation is now dev, with no alias.
+  // No alias for the old kind implementation (WT-117).
   it("starts no run with the old kind implementation, and prints the usage with dev", async () => {
     await expect(cli(["run", "WT-1", "--kind", "implementation"])).rejects.toMatchObject({
       code: 1,

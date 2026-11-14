@@ -165,7 +165,7 @@ describe("runs", () => {
     expect(body.issues.map((i: { path: string }) => i.path).sort()).toEqual(["kind", "watchId"]);
   });
 
-  // WT-117: the kind implementation is now dev, with no alias.
+  // No alias for the old kind implementation (WT-117).
   it("returns 400 on kind for the old kind implementation", async () => {
     const { call, client } = await setup();
     await syncTodo(client);
