@@ -398,6 +398,16 @@ describe("watchtower tools", () => {
     );
   });
 
+  it("answer_finding files a finding with an extraction ID", async () => {
+    const { fake, call } = setup();
+    const res = await call("answer_finding", { findingId: "f1", triage: "file", body: "Filed.", extractionId: "ex1" });
+    expect(res.isError).toBeUndefined();
+    expect(fake.findings.answer).toHaveBeenCalledWith("f1", expect.objectContaining({ triage: "file", extractionId: "ex1", linkedIssue: null }));
+    const both = await call("answer_finding", { findingId: "f1", triage: "file", body: "Filed.", extractionId: "ex1", linkedIssue: "WT-30" });
+    expect(both.isError).toBe(true);
+    expect(fake.findings.answer).toHaveBeenCalledTimes(1);
+  });
+
   it("resolve_finding and close_review send the runner's run ID as the author", async () => {
     const { fake, call } = setup();
     const resolved = await call("resolve_finding", { findingId: "f1", verdict: "accepted", body: "Holds.", authorRunId: "evil" });

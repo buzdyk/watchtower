@@ -204,6 +204,8 @@ export const findingAnswers = pgTable(
     fixedIn: text("fixed_in"),
     pinningTest: text("pinning_test"),
     linkedIssue: text("linked_issue"),
+    // A filed finding with no Linear issue yet: the extraction that holds it (WT-141).
+    extractionId: text("extraction_id").references((): AnyPgColumn => extractions.id),
     authorRunId: text("author_run_id")
       .notNull()
       .references((): AnyPgColumn => runs.id),
