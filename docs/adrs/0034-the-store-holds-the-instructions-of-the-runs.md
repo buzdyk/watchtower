@@ -2,6 +2,8 @@
 
 [ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves the settings of `watchtower.yaml`, which this ADR leaves out, to the store.
 
+[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) makes the files of the write check of the Edit row default hold paths: `packages/api/src/routes/bundles.ts`, `packages/runner/src/bundle.ts`, `packages/contract/src/client.ts` and the run tool lists (`packages/runner/src/tools.ts` and `packages/runner/src/*-tools.ts`).
+
 Status: accepted
 Date: 2026-11-13
 

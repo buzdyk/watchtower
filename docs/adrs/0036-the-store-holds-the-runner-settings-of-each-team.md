@@ -23,13 +23,14 @@ api. No file gives settings.
 
 | Point | Decision |
 | -- | -- |
-| Settings | All seven keys: `merge_main`, `handoff_after_dev`, `dev_after_scoping`, `auto_merge`, `merge_hold_paths`, `max_runs`, `release_test_pr`. `watchtower.yaml` and its parser go away. The process profile is already the bundle of the team ([ADR 0034](0034-the-store-holds-the-instructions-of-the-runs.md)). |
-| Team | Each team has its own settings. A team with no settings version gets the defaults of the runner. |
+| Settings | All seven keys: `merge_main`, `handoff_after_dev`, `dev_after_scoping`, `auto_merge`, `merge_hold_paths`, `max_runs`, `release_test_pr`. The runner has no settings file and no parser. The process profile is the bundle of the team ([ADR 0034](0034-the-store-holds-the-instructions-of-the-runs.md)). |
+| Team | Each team has its own settings. A team with no settings version gets the defaults of the runner code: `DEFAULT_MERGE_HOLD_PATHS` in `packages/runner/src/config.ts` for `merge_hold_paths`. |
 | Version | Each save makes version N+1 with a note, as with bundles. A version does not change. A write takes `base` and gives 409 on a stale base. |
-| Edit | A person edits the settings in the web app. A run cannot write them: no MCP tool and no runner client method writes. |
+| Edit | A person edits the settings in the web app. A run cannot write them: no MCP tool and no runner client method writes. The files of this check are default hold paths (Hold paths row). |
+| Hold paths | The default hold paths keep a PR that changes the write check of the settings or of the bundles ([ADR 0034](0034-the-store-holds-the-instructions-of-the-runs.md), Edit) from an auto merge. `DEFAULT_MERGE_HOLD_PATHS` holds these files: the run tool lists `packages/runner/src/tools.ts`, `packages/runner/src/handoff-tools.ts`, `packages/runner/src/answer-tools.ts`, `packages/runner/src/issue-tools.ts`, `packages/runner/src/scoping-tools.ts` and `packages/runner/src/ops-tools.ts`; the api client of the runner, `packages/contract/src/client.ts`; the settings schemas with `DEFAULT_TEAM_SETTINGS`, `packages/contract/src/settings.ts`; the settings routes, `packages/api/src/routes/settings.ts`; the bundle routes, `packages/api/src/routes/bundles.ts`; and the bundle load of the runner, `packages/runner/src/bundle.ts`. It does not hold `watchtower.yaml`. |
 | Load | The runner reads the settings of its team at start, and again on each change. The next decision uses the new value. No restart. |
-| `--max-runs` | The flag of `serve` still goes over `max_runs` of the store. |
-| Seed | A migration writes `WT` version 1 with the values of `watchtower.yaml` on `main`, without the `watchtower.yaml` hold path. |
+| `--max-runs` | The flag of `serve` goes over `max_runs` of the store. |
+| Seed | A migration writes `WT` version 1 with the values of `watchtower.yaml` on `main`, without the `watchtower.yaml` hold path, and with the check files of the Hold paths row. |
 
 Rejected:
 
@@ -42,9 +43,14 @@ Rejected:
 
 - No PR review applies to a change of `auto_merge` or `merge_hold_paths`. The versions and their
   notes are the record.
+- The runner code keeps the default hold paths: `DEFAULT_MERGE_HOLD_PATHS` in
+  `packages/runner/src/config.ts`. A team with no settings version gets that list. `WT` version 1
+  holds the `merge_hold_paths` of `watchtower.yaml` on `main`, without `watchtower.yaml`, and with
+  the check files.
 - `watchtower.yaml` is not a default hold path.
 - A change to a setting applies to the next decision of the runner, with no PR and no restart.
-- A run cannot change the settings of its team.
+- A run cannot change the settings of its team. A PR that changes a check file waits for a
+  person, because the check files are hold paths.
 
 ## Related
 
@@ -58,4 +64,4 @@ Rejected:
   [0031](0031-the-runner-picks-the-shape-of-a-handoff-run.md),
   [0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md),
   [0034](0034-the-store-holds-the-instructions-of-the-runs.md).
-- Issues: WT-788 (epic), WT-805.
+- Issues: WT-788 (epic), WT-805, WT-806 (store and api), WT-807 (runner read).
