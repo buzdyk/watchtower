@@ -76,7 +76,8 @@ const head = (r: HTMLElement) => r.querySelector(".runner-head")!;
 // The items of a card-meta line. The flex gap spaces them, so their text has no space between them.
 const parts = (line: Element | null) => [...line!.children].map((c) => c.textContent);
 
-describe.each(["/ops"])("the runner rows on %s", (path) => {
+describe("the runner rows on /ops", () => {
+  const path = "/ops";
   it("shows one row for each team, in the order of GET /runners, with the team, the repo, the lease, the version, the checkout and the disks", async () => {
     const client = fakeClient(twoTeams());
     const v = view(client, path);
