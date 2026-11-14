@@ -12,7 +12,7 @@ import { useLive } from "../useLive.ts";
 
 // The chats (ADR 0038), newest first: the open ones, or the closed ones. A chat reads the primary checkout of the
 // runner of its team, so the page shows the state of each checkout. The filters are outside the keyed list, so a
-// filter button keeps the focus when the list changes. The start button is on the line of the title.
+// filter button keeps the focus when the list changes.
 export function ChatsPage() {
   const [closed, setClosed] = useState(false);
   return (

@@ -46,7 +46,7 @@ export function MobileMenu() {
       </button>
       <div ref={popupRef} id={POPUP_ID} className="nav-popup" hidden={!open}>
         <nav aria-label="Menu">
-          {/* A new key when the menu opens or closes removes the old links. Then a popup in the menu cannot stay open while the menu is hidden. */}
+          {/* A new key when the menu opens or closes makes new links. Then More is closed each time the menu opens, unless the page is one of its pages. */}
           <NavLinks key={String(open)} onNavigate={close} />
         </nav>
       </div>

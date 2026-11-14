@@ -383,7 +383,6 @@ a {
   list-style: none;
 }
 
-/* Only the links of the nav items, not the controls in a nav item. */
 .nav-links > li > a {
   display: flex;
   align-items: center;

@@ -576,4 +576,16 @@ describe("mobile menu", () => {
     await user.click(v.getByRole("heading", { level: 1 }));
     expect(popup(v)).not.toBeInTheDocument();
   });
+
+  it("has More closed each time it opens, unless the page is one of its pages", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(fakeClient());
+    await user.click(menuButton(v));
+    await user.click(within(popup(v)!).getByRole("button", { name: "More" }));
+    expect(within(popup(v)!).getByRole("list", { name: "More" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await user.click(menuButton(v));
+    expect(within(popup(v)!).getByRole("button", { name: "More" })).toHaveAttribute("aria-expanded", "false");
+    expect(within(popup(v)!).queryByRole("list", { name: "More" })).toBeNull();
+  });
 });
