@@ -63,6 +63,12 @@ describe("dashboard", () => {
     expect(lines[3]).not.toHaveTextContent("open");
   });
 
+  it("says the name of the line in the alert when a list fails to load", async () => {
+    renderApp(fakeClient({ sightings: down }));
+    const lines = screen.getAllByRole("listitem").filter((l) => l.closest("main"));
+    expect(await within(lines[0]!).findByRole("alert")).toHaveTextContent(/^Routing: Could not load\.$/);
+  });
+
   it("marks the last count as old when a refresh fails", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let sightings = async () => [sighting()];
@@ -77,7 +83,7 @@ describe("dashboard", () => {
     await reload();
     expect(line).toHaveTextContent("1 open");
     expect(within(line).getByRole("status")).toBe(status);
-    expect(status).toHaveTextContent("Could not refresh. Showing the last data.");
+    expect(status).toHaveTextContent(/^Routing: Could not refresh\. Showing the last data\.$/);
   });
 });
 

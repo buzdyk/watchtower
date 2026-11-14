@@ -25,19 +25,19 @@ export function DashboardPage() {
       <ul className="stack stack-loose dashboard">
         <li>
           <Link to="/inbox/routing">Routing</Link>
-          <OpenCount state={sightings} />
+          <OpenCount name="Routing" state={sightings} />
         </li>
         <li>
           <Link to="/inbox/questions">Questions</Link>
-          <OpenCount state={questions} />
+          <OpenCount name="Questions" state={questions} />
         </li>
         <li>
           <Link to="/inbox/extractions">Extractions</Link>
-          <OpenCount state={extractions} />
+          <OpenCount name="Extractions" state={extractions} />
         </li>
         <li>
           <Link to="/inbox/asks">Asks</Link>
-          <OpenCount state={asks} />
+          <OpenCount name="Asks" state={asks} />
         </li>
         <li>
           <Link to="/events">Events</Link>
@@ -50,15 +50,19 @@ export function DashboardPage() {
 
 // The number of open items, or why it is not shown. The error texts are the ones of PageBody, with no error message:
 // a failed first load alerts. The status is on the page before a refresh fails, so that a screen reader reads the
-// change.
-function OpenCount({ state: { data, error } }: { state: Pick<Live<unknown[]>, "data" | "error"> }) {
+// change. The live regions start with the name of the line, so that a screen reader says which count failed.
+function OpenCount({ name, state: { data, error } }: { name: string; state: Pick<Live<unknown[]>, "data" | "error"> }) {
   if (data) {
     return (
       <>
         <span className="dashboard-count"> {data.length} open</span>
         {error && " "}
         <span className="state-error" role="status">
-          {error && "Could not refresh. Showing the last data."}
+          {error && (
+            <>
+              <span className="visually-hidden">{name}: </span>Could not refresh. Showing the last data.
+            </>
+          )}
         </span>
       </>
     );
@@ -66,7 +70,8 @@ function OpenCount({ state: { data, error } }: { state: Pick<Live<unknown[]>, "d
   if (error) {
     return (
       <span className="dashboard-count state-error" role="alert">
-        {" "}Could not load.
+        {" "}
+        <span className="visually-hidden">{name}: </span>Could not load.
       </span>
     );
   }
