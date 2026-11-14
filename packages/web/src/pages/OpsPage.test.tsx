@@ -1071,6 +1071,22 @@ describe("ops page", () => {
       expect(within(region).getByRole("button", { name: "Go on now" })).toBeEnabled();
     });
 
+    it("gives the focus back to Go on now when the end of the drain fails", async ({ signal }) => {
+      const user = setupUser(signal);
+      // A browser moves the focus from the disabled button to the body. jsdom does not, so the stub does it.
+      const endDrain = () => {
+        (document.activeElement as HTMLElement | null)?.blur();
+        expect(document.activeElement).toBe(document.body);
+        return Promise.reject(new Error("HTTP 500"));
+      };
+      const v = view(client(() => drain(), { endDrain }), COMMANDS);
+      const region = await line(v);
+      within(region).getByRole("button", { name: "Go on now" }).focus();
+      await user.keyboard("{Enter}");
+      expect(await within(region).findByRole("alert")).toHaveTextContent("Could not end the drain: HTTP 500");
+      expect(document.activeElement).toBe(within(region).getByRole("button", { name: "Go on now" }));
+    });
+
     it("hides the line at until, also when no load ends", async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       const v = view(client(() => drain({ until: new Date(Date.now() + 3_000).toISOString() })), COMMANDS);

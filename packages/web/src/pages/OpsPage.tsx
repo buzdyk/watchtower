@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { flushSync } from "react-dom";
 import { Link, useSearchParams } from "react-router";
 import {
   type OpsAction,
@@ -350,6 +351,7 @@ function DrainLine({
 }) {
   const id = useId();
   const section = useRef<HTMLElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
   const mounted = useRef(false);
   // The line goes after "Go on now", or at a load or at until. When the focus is in the line, the tab panel of the
   // line gets the focus. The line is still in the page when this cleanup runs.
@@ -387,8 +389,13 @@ function DrainLine({
       // show a new drain before the response arrives: that drain stays.
       live.update((list) => list.map((r) => (r.team === team && r.drain?.since === drain.since ? { ...r, drain: null } : r)));
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-      setEnding(false);
+      // The button must be enabled before it can get the focus.
+      flushSync(() => {
+        setError(err instanceof Error ? err.message : String(err));
+        setEnding(false);
+      });
+      // A browser moves the focus from the disabled button to the body. Then the button gets the focus again.
+      if (document.activeElement === null || document.activeElement === document.body) button.current?.focus();
     }
   };
 
@@ -433,7 +440,7 @@ function DrainLine({
         </p>
       )}
       <div className="actions">
-        <button type="button" className="primary" disabled={ending} onClick={() => void end()}>
+        <button ref={button} type="button" className="primary" disabled={ending} onClick={() => void end()}>
           Go on now
         </button>
       </div>
