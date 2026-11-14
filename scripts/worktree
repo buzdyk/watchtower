@@ -12,6 +12,15 @@
 #   WORKTREE_SKIP_INSTALL=1  no pnpm install (the tests use it).
 #   WORKTREE_SKIP_FETCH=1    no git fetch origin: the caller fetched.
 #   WORKTREE_FETCH_TIMEOUT   the seconds that git fetch can take. Default: 60.
+#   WORKTREE_BUNDLE_SRC      the checkout whose packages/api runs the bundle export. Default:
+#                            the new worktree. The tests use it.
+#   WORKTREE_BUNDLE_TIMEOUT  the seconds that the bundle export can take. Default: 30.
+#
+# The bundle: the script writes the current version of the bundle of WT from the primary api
+# (http://localhost:<WATCHTOWER_API_PORT of the primary .env, else 8100>) to .bundles/wt.json of
+# the new worktree. The seed of make up in the worktree reads it. When the export is missing, or
+# the api does not answer or has no bundle, the script prints one line, and the seed reads the
+# pinned commit.
 #
 # When git fetch origin fails or takes too long, the script warns on one line with git's reason
 # and uses the refs that it has. With no temp file, e.g. TMPDIR is missing, the WARN line has no
@@ -360,6 +369,38 @@ if [[ "${WORKTREE_SKIP_INSTALL:-}" != 1 ]]; then
   # install-deps logs its own failure. The undo removes the worktree and the branch.
   INSTALL_DEPS_NAME=scripts/worktree "$here/install-deps" "$WT" || exit 1
   check_bins "$ROOT/$WT" "The script removes $WT. Run make worktree again: it runs pnpm install --frozen-lockfile again."
+fi
+
+# The bundle of WT for the stack of the worktree (ADR 0034). bundle:seed of make up in the worktree
+# reads .bundles/wt.json of the worktree when it exists, else the pinned commit. The script writes
+# the current version of the primary api there, with the bundle export of the worktree. This is
+# best effort: when it fails, the script prints one line and goes on.
+bundle_src="${WORKTREE_BUNDLE_SRC:-$ROOT/$WT}"
+bundle_tsx="$bundle_src/packages/api/node_modules/.bin/tsx"
+bundle_cmd="$bundle_src/packages/api/src/bundle-export.ts"
+pinned="the stack of the worktree seeds the bundle of WT from the pinned commit"
+if [[ ! -x "$bundle_tsx" || ! -f "$bundle_cmd" ]]; then
+  echo "    no bundle export in $bundle_src (no pnpm install, or no bundle-export.ts): $pinned"
+else
+  # The primary api, not WATCHTOWER_API_URL of the env: make in a worktree sets it to the api of
+  # that worktree. The token goes in the env only, never on the command line or in the output.
+  primary_port=$(env_of .env WATCHTOWER_API_PORT)
+  [[ "$primary_port" =~ ^[0-9]+$ ]] || primary_port=8100
+  primary_url="http://localhost:$primary_port"
+  bundle_rc=0
+  bundle_out=$(cd "$ROOT/$WT" && WATCHTOWER_API_URL="$primary_url" \
+    WATCHTOWER_TOKEN="${WATCHTOWER_TOKEN:-$(env_of "$ROOT/.env" WATCHTOWER_TOKEN)}" \
+    BUNDLE_ROOT="$ROOT/$WT" BUNDLE_SEED_FILE="$ROOT/$WT/.bundles/wt.json" \
+    timeout -k 5 "${WORKTREE_BUNDLE_TIMEOUT:-30}" "$bundle_tsx" "$bundle_cmd" export 2>&1) || bundle_rc=$?
+  if [[ $bundle_rc -eq 0 ]]; then
+    echo "    $bundle_out from the primary api at $primary_url"
+  else
+    reason=$(printf '%s' "$bundle_out" | tail -n 1 | tr -s '[:space:]' ' ')
+    reason="${reason# }"
+    reason="${reason% }"
+    [[ $bundle_rc -ne 124 ]] || reason="the export took longer than ${WORKTREE_BUNDLE_TIMEOUT:-30} s"
+    echo "WARN: no bundle of WT from the primary api at $primary_url${reason:+ ($reason)}; $pinned." >&2
+  fi
 fi
 
 echo "Worktree ready: $WT (branch $BRANCH)"

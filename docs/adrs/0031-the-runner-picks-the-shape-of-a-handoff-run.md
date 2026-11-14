@@ -121,7 +121,8 @@ Rejected:
 ## Related
 
 - ADRs: [0009](0009-runner-handoff-runs.md), [0015](0015-the-text-that-goes-to-jev.md),
-  [0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md).
-- Skills: [`handoff-pr`](../skills/handoff-pr/SKILL.md).
+  [0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md),
+  [0034](0034-the-store-holds-the-instructions-of-the-runs.md).
+- Skills: `handoff-pr` of the `wt` bundle (`/bundles/wt` in the web app).
 - Issues: WT-758 (handoff shapes), WT-430 (a limit for each repo), WT-111 (the skills in the
   runner).

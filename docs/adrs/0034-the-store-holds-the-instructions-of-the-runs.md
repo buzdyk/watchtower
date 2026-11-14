@@ -5,11 +5,11 @@ Date: 2026-11-13
 
 ## Context
 
-The instructions of a run are files in the target repo: the skills in `docs/skills/`, the
+The instructions of a run were files in the target repo: the skills in `docs/skills/`, the
 bindings in `docs/agents/`, and the scripts that the skills run (`scripts/prose-lint` with its
-rules in `scripts/prose-lint.d/`, and `scripts/open-threads`). A run loads the skills from its checkout. Handoff runs and answer runs
-start with `/handoff-pr` and `/answer-pr` (`packages/runner/src/prompts.ts`). Their prompts
-point to `docs/agents/runner-tools.md`.
+rules in `scripts/prose-lint.d/`, and `scripts/open-threads`). A run loaded the skills from its
+checkout. Handoff runs and answer runs start with `/handoff-pr` and `/answer-pr`
+(`packages/runner/src/prompts.ts`). Their prompts point to the binding `runner-tools.md`.
 
 [ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md) adds a target
 repo for each team. A project repo has no copy of these files, or an old copy. A change to an
@@ -30,8 +30,8 @@ from the api and loads them into each run. A target repo gives no instructions.
 | Record | Each run records the bundle version that it loaded. The watch page shows it. |
 | Edit | A person edits a bundle in the web app. The web app shows the diff of each version. A run cannot write a bundle. A run that finds a change to an instruction calls `record_extraction`. |
 | Process profile | The process profile of a team ([ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md), process profile) is its bundle. A `light` team gets a bundle with fewer steps. |
-| Seed | The first version of the `WT` bundle is a copy of `docs/skills/`, `docs/agents/`, `scripts/prose-lint`, `scripts/prose-lint.d/` and `scripts/open-threads` from `main`, with the git file mode. |
-| Git | When the runs load their bundles from the store, the instruction files leave the watchtower repo. `.claude/skills/` and its links leave with them. The sessions of a person in `/workspace` get the `WT` bundle through an export from the store. |
+| Seed | The first version of the `WT` bundle on a new stack is the export file of `make bundle-export` when it exists. Else it is a copy of `docs/skills/`, `docs/agents/`, `scripts/prose-lint`, `scripts/prose-lint.d/` and `scripts/open-threads` from the last commit of `main` with these files, with the git file mode. |
+| Git | The instruction files are not in the watchtower repo. `.claude/skills/` and its links are not in it. The exception is `scripts/prose-lint` with `scripts/prose-lint.d/`: CI and the hook run it, so it stays in git, and the bundle has a copy. The sessions of a person in `/workspace` get the `WT` bundle with `make skills`, which writes it to the checkout as ignored files. |
 
 Rejected:
 
@@ -55,9 +55,11 @@ Out: the settings of `watchtower.yaml` (WT-788).
   contract (WT-429).
 - A run needs the api to start. With no bundle, the run fails and does not fall back to the
   files of the checkout.
-- The sessions of a person in `/workspace` use the bundle only after an export.
-- ADRs and the docs that link to `docs/skills/` or `docs/agents/` need a new link when the files
-  leave git.
+- The sessions of a person in `/workspace` use the bundle only after `make skills`. A change to
+  the bundle after it needs a new `make skills`.
+- The ADRs and the docs link to the bundle (`/bundles/wt` in the web app), not to the files.
+- The copy of `scripts/prose-lint` in git and the copy in the bundle can differ. `make skills`
+  does not write a path that git tracks.
 
 ## Related
 
@@ -65,4 +67,4 @@ Out: the settings of `watchtower.yaml` (WT-788).
   [0011](0011-chats-run-in-the-primary-checkout.md),
   [0025](0025-answer-runs-draft-the-replies-of-a-review-round.md),
   [0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md).
-- Issues: WT-424 (epic), WT-430, WT-788.
+- Issues: WT-424 (epic), WT-430, WT-788, WT-793 (the files leave git).
