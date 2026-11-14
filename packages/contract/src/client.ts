@@ -473,7 +473,7 @@ export function createClient(options: ClientOptions) {
       stop: (runId: string) => call("POST", `/runs/${id(runId)}/stop`, s.Run),
       // The user starts a queued run now, past max_runs: the run gets forcedAt, and the runner gives it a free slot or
       // its one forced slot. A forced run stays forced: a second call gives the run as it is. 409 for a run that is not
-      // queued, and for an ops run. The web app calls it, not the runner.
+      // queued, and for an ops run.
       startNow: (runId: string) => call("POST", `/runs/${id(runId)}/start-now`, s.Run),
       // The runner starts the agent of the run, and then beats while the agent works. 409 RUN_IS_STOPPED on a
       // stopped run.

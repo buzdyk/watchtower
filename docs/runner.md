@@ -41,11 +41,11 @@ The runner of make runs detached from the terminal, so a closed terminal does no
 
 ## The limit of the turns
 
-The runner has at most `max_runs` agent turns at a time. A claimed run takes a slot from its claim to its end. A resume turn takes a slot from the start of the resume to its end, also the resume of an interrupted run after a restart. A publish, a send of replies and a filing start no agent turn and take no slot.
+The runner has at most `max_runs` agent turns at a time, plus one turn in the forced slot (see [The forced slot](#the-forced-slot)). A claimed run takes a slot from its claim to its end. A resume turn takes a slot from the start of the resume to its end, also the resume of an interrupted run after a restart. A publish, a send of replies and a filing start no agent turn and take no slot.
 
 Each tick polls the wakeups before it claims. The poll resumes the runner-restarted and usage-limit wakeups first, then the other wakeups, up to the limit. The claim takes only the slots that stay free. A wakeup with no free slot stays pending, the runner logs it once, and a later poll tries it again.
 
-A slot can free while the poll or the claim waits for the api. When the poll leaves a wakeup for lack of a slot, it resumes no later wakeup in that poll, and the claim after it claims no run. The next poll gives the free slot to the wakeup that waits. Thus the restart and usage-limit wakeups stay first, and a queued run waits for the wakeups. When a claimed run ends, or a resume turn ends with no error, and a wakeup waits for a slot, `serve` starts a tick at once.
+A slot can free while the poll or the claim waits for the api. When the poll leaves a wakeup for lack of a slot, it resumes no later wakeup in that poll, and the claim after it claims only a forced run, into the forced slot. The next poll gives the free slot to the wakeup that waits. Thus the restart and usage-limit wakeups stay first, and a queued run waits for the wakeups. When a claimed run ends, or a resume turn ends with no error, and a wakeup waits for a slot, `serve` starts a tick at once.
 
 A resume can end with no turn or with an error and leave its wakeup pending: the runner cannot read the run, the resume fails, or the run is blocked and the stream of the changes is down. A retry of a blocked wakeup that ends with no turn for another cause also gets this skip. Such an end starts no tick. The next poll skips the wakeup, and so does each poll less than 30 s after the end: the time of the fallback poll of `serve`. Thus the later wakeups and the claim get the slot. A poll that skips a wakeup also skips the later wakeups of its run, so a restart or usage-limit wakeup stays first.
 
@@ -53,7 +53,7 @@ A resume that ends at the block of its wakeup, with a live stream, gets no skip.
 
 ### The forced slot
 
-Start now on a queued run (`POST /runs/:id/start-now`, on the watch page and the chat page) marks the run forced: the run gets `forcedAt`. The runner has one more slot for each team, the forced slot. A forced run takes a slot of `max_runs` when one is free, else the forced slot. At most one forced turn runs at a time. A second forced run waits in the queue until a slot of `max_runs` or the forced slot frees. An ops run cannot start now, and a run that is not queued cannot start now.
+Start now on a queued run (`POST /runs/:id/start-now`, on the watch page and the chat page) marks the run forced: the run gets `forcedAt`. The runner has one more slot for each team, the forced slot. A forced run takes a slot of `max_runs` when one is free, else the forced slot. At most one turn runs in the forced slot at a time. A second forced run waits in the queue until a slot of `max_runs` or the forced slot frees. An ops run cannot start now, and a run that is not queued cannot start now.
 
 The claim gives the forced runs first, the oldest `forcedAt` first, then the other runs, the oldest first. When each slot of `max_runs` is taken, or a wakeup waits for one, the claim asks for a forced run only (`forced=true`) and puts it in the forced slot. The wakeup keeps its wait for a slot of `max_runs`.
 
@@ -61,7 +61,7 @@ The force holds for each turn of the run until the run ends: done or failed clea
 
 The force skips only the limit of the slots. A blocker (`heldBy`, ADR 0018), the wait for a check run, a usage-limit pause, a disk hold and a drain still hold a forced run.
 
-The claim reports the turns of the runner when they change: `max_runs`, the active turns, and the turns in the forced slot. The row of the team on the Ops page shows them, for example `6 of 5 turns (1 forced)`, or `4 of 5 turns` with no forced turn. An older runner sends no turns, and the row has no turns part.
+The claim reports the turns of the runner at its start and at its end, when they changed: `max_runs`, the active turns, and the turns in the forced slot. The row of the team on the Ops page shows them, for example `6 of 5 turns (1 forced)`, or `4 of 5 turns` with no forced turn. An older runner sends no turns, and the row has no turns part. A released lease keeps the last report, so the row shows the turns only while a runner holds the lease and the last refresh of `GET /runners` did not fail.
 
 ### The source of the limit
 
@@ -73,7 +73,7 @@ The limit comes from, in this order:
 
 A `--max-runs` that is not a whole number of 1 or more stops the start: `--max-runs must be a whole number of 1 or more.` The start log has one line `max_runs: N (<source>)`.
 
-A new `max_runs` in the settings applies with no restart. With a higher limit, the runner claims and resumes up to the new limit at once. With a lower limit, no turn stops: the runner starts no new turn until the turns are under the limit. With `--max-runs`, a new `max_runs` of the settings does not apply.
+A new `max_runs` in the settings applies with no restart. With a higher limit, the runner claims and resumes up to the new limit at once. With a lower limit, no turn stops: the runner starts no new turn, except a forced turn in the forced slot, until the turns are under the limit. With `--max-runs`, a new `max_runs` of the settings does not apply.
 
 ## The stop
 
@@ -307,7 +307,7 @@ The runner reads the settings of its team (`GET /teams/:team/settings`) when it 
 | `handoff_after_dev` | `auto`, or `manual`: the user starts the handoff run from the watch page | `auto` |
 | `dev_after_scoping` | `auto`: the publish of a scoping run queues the dev runs ([ADR 0020](adrs/0020-the-publish-queues-the-dev-runs.md)), or `manual`: the user starts each dev run | `manual` |
 | `auto_merge` | `never`, or `rules`: the runner merges a PR when the merge rule gives `merge` ([ADR 0021](adrs/0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md)). With either value, the merge check stores the verdict on the watch. | `never` |
-| `max_runs` | the most agent turns of the runner at a time: the claimed runs and the resume turns. A whole number of 1 or more. The `--max-runs` flag of `serve` goes over it: see [The limit of the turns](#the-limit-of-the-turns). | `5` |
+| `max_runs` | the most agent turns of the runner at a time, besides the forced slot: the claimed runs and the resume turns. A whole number of 1 or more. The `--max-runs` flag of `serve` goes over it: see [The limit of the turns](#the-limit-of-the-turns). | `5` |
 | `release_test_pr` | the number of the test PR of the release checks in `WATCHTOWER_REPO` ([ADR 0027](adrs/0027-a-check-run-writes-to-one-test-pr-through-the-runner.md)). A check run then gets the test tools, which write only to this PR and its watch, and the merge check holds the PR. None: a check run only reads. | none |
 | `merge_hold_paths` | the globs of the paths that hold a PR from a merge by the runner. A glob is a path from the root of `WATCHTOWER_REPO`, with `**`, `*` and `?` only. The defaults are paths of the watchtower repo: for another `WATCHTOWER_REPO`, set `merge_hold_paths`. | the `mergeHoldPaths` of `DEFAULT_TEAM_SETTINGS` in `packages/contract/src/settings.ts` ([ADR 0036](adrs/0036-the-store-holds-the-runner-settings-of-each-team.md)) |
 

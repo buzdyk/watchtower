@@ -30,8 +30,8 @@ export function createSlots({
   // Run IDs of the claimed runs and the resume turns in the forced slot. Each one is also in working or in resuming,
   // and takes no slot of maxRuns.
   const forced = new Set<string>();
-  // True when the last poll left a wakeup of an agent turn for lack of a slot. The claim then claims no run, so
-  // that a slot that frees goes to that wakeup at the next poll. Each poll sets it again.
+  // True when the last poll left a wakeup of an agent turn for lack of a slot. The claim then claims only a forced
+  // run, into the forced slot, so that a slot of maxRuns that frees goes to that wakeup. Each poll sets it again.
   let slotWaiting = false;
   // The most agent turns at a time. A lower count stops no turn: no new turn starts until the turns are under it.
   let maxRuns = initialMaxRuns;
