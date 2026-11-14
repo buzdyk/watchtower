@@ -1,5 +1,6 @@
 import { act, cleanup, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { CLOCK_MS } from "../useLive.ts";
 import { inProgressWatch, issue, run, sighting } from "../test/fixtures.ts";
 import { fakeClient, setupUser, view, type View } from "../test/render.tsx";
 
@@ -10,6 +11,11 @@ const node = (v: View, name: string, state: string) => within(diagram(v, name)).
 // The chips of a node: a list next to its button, not in it.
 const chips = (v: View, name: string, state: string) => within(diagram(v, name)).getByRole("list", { name: `${name} ${state} entities` });
 const phoneList = (v: View, name: string) => within(machine(v, name)).getByRole("list", { name: `${name} by state` });
+
+const liveWork = (v: View) => within(page(v)).getByRole("region", { name: "Live work" });
+const liveTable = (v: View) => within(liveWork(v)).getByRole("table");
+// The watch links of the live table, in the order of the rows.
+const liveKeys = (v: View) => within(liveTable(v)).getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell")[0]!.querySelector("a")!.textContent);
 
 const prUrl = (n: number) => `https://github.com/buzdyk/watchtower/pull/${n}`;
 
@@ -49,6 +55,7 @@ describe("process page", () => {
     const v = view(client(), "/process");
     await within(page(v)).findByRole("region", { name: /^Run base/ });
     expect(within(page(v)).getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
+      "Live work",
       "Run base.qnt",
       "Issue issue.qnt",
       "Sighting issue.qnt",
@@ -241,8 +248,9 @@ describe("process page", () => {
     const user = setupUser(signal);
     const v = view(client(), "/process");
     await within(page(v)).findByRole("region", { name: /^Run base/ });
-    act(() => v.getByRole("heading", { level: 1, name: "Process" }).focus());
-    // The first stop after the title is the first state of the run diagram.
+    const links = within(liveTable(v)).getAllByRole("link");
+    act(() => links[links.length - 1]!.focus());
+    // The first stop after the live table is the first state of the run diagram.
     await user.tab();
     expect(node(v, "Run", "NoRun")).toHaveFocus();
     await user.keyboard("{Enter}");
@@ -274,5 +282,142 @@ describe("process page", () => {
   it("shows the error of a failed load", async () => {
     const v = view(fakeClient({ issues: () => Promise.reject(new Error("boom")) }), "/process");
     expect(await within(page(v)).findByRole("alert")).toHaveTextContent("Could not load: boom");
+  });
+
+  describe("live work", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+    const MIN = 60_000;
+
+    it("shows a row for each watch that is not done, with its stage, states, PR and marks, and the open sightings", async () => {
+      const v = view(
+        fakeClient({
+          inProgress: async () => [
+            inProgressWatch({
+              id: "w1",
+              issue: "WT-12",
+              issueTitle: "Sync the issues",
+              issueStatus: "In Progress",
+              prUrl: prUrl(1),
+              prOpenedAt: ago(90 * MIN),
+              latestRun: run({ id: "r1", kind: "dev", status: "done", statusAt: ago(5 * MIN) }),
+            }),
+            inProgressWatch({
+              id: "w2",
+              issue: null,
+              issueTitle: null,
+              issueStatus: null,
+              latestRun: run({ id: "r2", kind: "check", issue: null, status: "running", statusAt: ago(2 * MIN), lastHeartbeatAt: ago(10_000) }),
+            }),
+          ],
+          sightings: async () => [sighting({ id: "s1", status: "open" }), sighting({ id: "s2", status: "open" }), sighting({ id: "s3", status: "watched" })],
+        }),
+        "/process",
+      );
+      const table = await within(page(v)).findByRole("table", { name: /^Each watch that is not done, the stuck ones first/ });
+      expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Watch", "Stage", "Issue", "Newest run", "PR", "Marks"]);
+      const [, first, second] = within(table).getAllByRole("row");
+      expect(within(first!).getAllByRole("cell").map((c) => c.textContent)).toEqual([
+        "WT-12 Sync the issues",
+        "Dev",
+        "In Progress",
+        "dev · done · 5m 0s ",
+        "Open · 1h 30m",
+        "PR with no handoff",
+      ]);
+      expect(within(first!).getByRole("link", { name: "WT-12" })).toHaveAttribute("href", "/watches/w1");
+      expect(within(second!).getAllByRole("cell").map((c) => c.textContent)).toEqual(["Check check run", "Scoping", "No issue", "check · running · 2m 0s ", "None", "None"]);
+      expect(within(second!).getByRole("img", { name: /^Healthy, last heartbeat/ })).toBeInTheDocument();
+      expect(within(liveWork(v)).getByRole("link", { name: "2 open sightings" })).toHaveAttribute("href", "/inbox/routing");
+    });
+
+    it("puts the rows with a mark first, then the oldest status first", async () => {
+      const v = view(
+        fakeClient({
+          inProgress: async () => [
+            inProgressWatch({ id: "w1", issue: "WT-1", latestRun: run({ status: "running", lastHeartbeatAt: ago(10_000), statusAt: ago(MIN) }) }),
+            inProgressWatch({ id: "w2", issue: "WT-2", latestRun: run({ status: "running", lastHeartbeatAt: ago(10_000), statusAt: ago(9 * MIN) }) }),
+            inProgressWatch({ id: "w3", issue: "WT-3", latestRun: run({ status: "failed", statusAt: ago(10_000) }) }),
+            inProgressWatch({ id: "w4", issue: "WT-4", latestRun: run({ status: "interrupted", statusAt: ago(3 * MIN) }) }),
+          ],
+        }),
+        "/process",
+      );
+      await within(page(v)).findByRole("table");
+      expect(liveKeys(v)).toEqual(["WT-4", "WT-3", "WT-2", "WT-1"]);
+    });
+
+    it("grows the time in the status on the clock of the page", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      // The times are fixed before the load: a refresh gets the same run.
+      const watches = [inProgressWatch({ latestRun: run({ status: "running", lastHeartbeatAt: ago(0), statusAt: ago(MIN) }) })];
+      const v = view(fakeClient({ inProgress: async () => watches }), "/process");
+      const table = await within(page(v)).findByRole("table");
+      expect(within(table).getByText(/^1m \ds$/)).toBeInTheDocument();
+      await act(async () => vi.advanceTimersByTime(2 * MIN + CLOCK_MS));
+      expect(within(table).getByText(/^3m \ds$/)).toBeInTheDocument();
+      // Two minutes with no heartbeat: the row gets its mark on the clock too.
+      expect(within(table).getByText("Stale heartbeat")).toBeInTheDocument();
+    });
+
+    it("filters by team, only with more than one team", async ({ signal }) => {
+      const user = setupUser(signal);
+      const one = view(fakeClient({ inProgress: async () => [inProgressWatch({ id: "w1", issue: "WT-1" })] }), "/process");
+      await within(page(one)).findByRole("table");
+      expect(within(liveWork(one)).queryByRole("combobox", { name: "Team" })).toBeNull();
+      cleanup();
+
+      const v = view(
+        fakeClient({
+          inProgress: async () => [
+            inProgressWatch({ id: "w1", issue: "WT-1", team: "WT" }),
+            inProgressWatch({ id: "w2", issue: "ACME-2", team: "ACME" }),
+          ],
+        }),
+        "/process",
+      );
+      await within(page(v)).findByRole("table");
+      const team = within(liveWork(v)).getByRole("combobox", { name: "Team" });
+      expect(within(team).getAllByRole("option").map((o) => o.textContent)).toEqual(["All teams", "ACME", "WT"]);
+      expect(liveKeys(v)).toHaveLength(2);
+      await user.selectOptions(team, "ACME");
+      expect(liveKeys(v)).toEqual(["ACME-2"]);
+      await user.selectOptions(team, "All teams");
+      expect(liveKeys(v)).toHaveLength(2);
+    });
+
+    it("shows only the rows with a mark with Only stuck, and says when nothing is stuck", async ({ signal }) => {
+      const user = setupUser(signal);
+      const v = view(
+        fakeClient({
+          inProgress: async () => [
+            inProgressWatch({ id: "w1", issue: "WT-1", latestRun: run({ status: "failed", statusAt: ago(MIN) }) }),
+            inProgressWatch({ id: "w2", issue: "WT-2", latestRun: run({ status: "running", lastHeartbeatAt: ago(0), statusAt: ago(MIN) }) }),
+          ],
+        }),
+        "/process",
+      );
+      await within(page(v)).findByRole("table");
+      await user.click(within(liveWork(v)).getByRole("checkbox", { name: "Only stuck" }));
+      expect(liveKeys(v)).toEqual(["WT-1"]);
+      cleanup();
+
+      const calm = view(fakeClient({ inProgress: async () => [inProgressWatch({ latestRun: run({ status: "running", lastHeartbeatAt: ago(0), statusAt: ago(MIN) }) })] }), "/process");
+      await within(page(calm)).findByRole("table");
+      await user.click(within(liveWork(calm)).getByRole("checkbox", { name: "Only stuck" }));
+      expect(within(liveWork(calm)).queryByRole("table")).toBeNull();
+      expect(liveWork(calm)).toHaveTextContent("Nothing is stuck.");
+    });
+
+    it("says No live work. when no watch is open", async () => {
+      const v = view(fakeClient(), "/process");
+      expect(await within(page(v)).findByText("No live work.")).toBeInTheDocument();
+      expect(within(liveWork(v)).queryByRole("table")).toBeNull();
+      expect(within(liveWork(v)).queryByRole("checkbox")).toBeNull();
+      expect(within(liveWork(v)).getByRole("link", { name: "0 open sightings" })).toHaveAttribute("href", "/inbox/routing");
+    });
   });
 });

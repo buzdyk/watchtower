@@ -32,8 +32,9 @@ const iconTags = (text: string) => {
 };
 
 // The files whose icons go next to --text-xs: the run count and the heartbeat of a row header, and the eye button of a
-// box next to its .card-meta line.
-const SMALL = ["components/ChatBox.tsx", "components/RunStatusIcon.tsx", "pages/RunCard.tsx"];
+// box next to its .card-meta line. The marks of the live table on the Process page are 14 px too, as the heartbeat
+// icon in the same row.
+const SMALL = ["components/ChatBox.tsx", "components/RunStatusIcon.tsx", "pages/LiveWork.tsx", "pages/RunCard.tsx"];
 // The files whose icon takes its size from a prop: the caller sets 14 next to --text-xs. This scan does not read the
 // callers: expectSmallIcons and expectWatchIcon (test/iconLinks.ts) check the icon size in the tests of the pages.
 const BY_PROP = ["components/CopyButton.tsx", "components/IconLinks.tsx"];
@@ -53,6 +54,7 @@ describe("icon size and stroke", () => {
         "components/IconLinks.tsx",
         "components/NavLinks.tsx",
         "components/RunStatusIcon.tsx",
+        "pages/LiveWork.tsx",
         "pages/RunCard.tsx",
       ].sort(),
     );

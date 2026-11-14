@@ -15,6 +15,7 @@ import {
   type ProcessItem,
 } from "../processMap.ts";
 import { topicsOf } from "../topics.ts";
+import { LiveWork } from "./LiveWork.tsx";
 import { useLive } from "../useLive.ts";
 
 // What a machine shows, when the page needs to say more than its states.
@@ -22,9 +23,9 @@ const ABOUT: Partial<Record<MachineId, string>> = {
   pr: "The PR of each watch that is not done, with the kind and the status of the newest run of the watch. The api state of a PR comes from the watch: open when it has a PR and no merge, merged when the runner saw the merge. The api does not store a PR that closed with no merge: PrClosed shows no live watch, and the watch of a closed PR shows in PrOpen.",
 };
 
-// The status machines of the Quint specs, with the live runs, issues, sightings and PRs in their states (WT-43). The
-// desktop shows a diagram of each machine, and a click on a state lists its entities and the moves from it. The
-// phone shows a list of each machine, by state.
+// The live work, the stuck watches first (WT-858). Then the status machines of the Quint specs, with the live runs,
+// issues, sightings and PRs in their states (WT-43). The desktop shows a diagram of each machine, and a click on a
+// state lists its entities and the moves from it. The phone shows a list of each machine, by state.
 export function ProcessPage() {
   const client = useClient();
   const state = useLive(
@@ -42,16 +43,6 @@ export function ProcessPage() {
       <h1 id="page-title" tabIndex={-1}>
         Process
       </h1>
-      <p className="process-intro">
-        The status machines of the Quint specs in <code>specs/quint</code>, with the live runs, issues, sightings and PRs
-        in their states. A live state that the spec does not have shows in red.
-      </p>
-      <p className="process-intro">
-        Live: the newest run of each watch that is not done, each issue that is not closed, each closed issue with a watch
-        that is not done or with an open sighting, the newest sighting of each of these issues, each open sighting, and the
-        PR of each watch that is not done. A state marked “live only” shows only these. The other entities in it, for example the issues that closed with
-        their watch, do not show.
-      </p>
       {state.loading && (
         <p className="state" role="status">
           Loading…
@@ -62,6 +53,17 @@ export function ProcessPage() {
           {state.data ? "Could not refresh. Showing the last data." : `Could not load: ${state.error.message}`}
         </p>
       )}
+      {state.data && <LiveWork watches={state.data.watches} sightings={state.data.sightings} />}
+      <p className="process-intro">
+        The status machines of the Quint specs in <code>specs/quint</code>, with the live runs, issues, sightings and PRs
+        in their states. A live state that the spec does not have shows in red.
+      </p>
+      <p className="process-intro">
+        Live: the newest run of each watch that is not done, each issue that is not closed, each closed issue with a watch
+        that is not done or with an open sighting, the newest sighting of each of these issues, each open sighting, and the
+        PR of each watch that is not done. A state marked “live only” shows only these. The other entities in it, for example the issues that closed with
+        their watch, do not show.
+      </p>
       {items &&
         MACHINES.map((machine) => {
           const list = items[machine.id];
