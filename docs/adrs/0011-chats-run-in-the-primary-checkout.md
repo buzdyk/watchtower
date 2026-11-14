@@ -1,5 +1,7 @@
 # 0011. Chats run in the primary checkout of the runner
 
+[ADR 0038](0038-a-chat-is-its-own-entity-not-a-watch.md) makes a chat a row of its own table `chats`, not a watch. It replaces the parts of this ADR that make a chat a watch, and the rejected option "a chat next to the watch without an issue, as a separate thing". The primary checkout and the setup of the session stay as they are.
+
 [ADR 0019](0019-chats-are-read-only.md) makes a chat read-only: no write tools, no `Bash`, no commit and no push. It also lets more than one chat be open.
 
 [ADR 0012](0012-handoff-runs-and-chats-get-the-github-token.md) gives `GH_TOKEN` to the run of a chat. `SECRETS` still masks it.

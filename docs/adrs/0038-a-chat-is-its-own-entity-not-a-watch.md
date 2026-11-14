@@ -1,0 +1,49 @@
+# 0038. A chat is its own entity, not a watch
+
+Status: accepted
+Date: 2026-11-14
+
+## Context
+
+[ADR 0011](0011-chats-run-in-the-primary-checkout.md) makes a chat a watch that starts without an
+issue. After [ADR 0037](0037-a-chat-takes-no-issue.md), a chat has no issue, no PR, no handoff and no
+merge. It is still a watch row with runs of kind `chat`, Mark done, Reopen and the watch page. The code
+tells a chat apart from a watch in many places: `isChat`, `requireChatFits`, "a watch with no issue is
+a chat", and the chat branches of claim and resume.
+
+## Decision
+
+- A chat is a row of its own table `chats`: `id`, `team`, `startedBy`, `createdAt` and `closedAt`. Its
+  routes are under `/chats`.
+- A chat has runs of kind `chat`, messages, extractions, searches and suggestions. These rows have a
+  `chat_id` next to `watch_id`, and exactly one of the two is set. The runner claims chat runs from the
+  one run queue. The chat runs and the watch runs use the same wakeup path.
+- The run of a chat has the `watchtower` tools `search_web`, `record_extraction` and `suggest_issues`
+  only. The person is in the chat, so the agent asks in its reply. The run of a chat has no
+  `ask_question`, `record_decision`, `link_adr`, `record_ask`, `record_check` or review tools.
+- A chat starts watches: the Start button of a suggestion card, and Scope and Dev of an extraction. A
+  chat is never a watch. A watch always has an issue, apart from an ops watch and a check watch.
+- Close and Open replace Mark done and Reopen for a chat. Close refuses only while the chat run is
+  queued or running.
+- [ADR 0011](0011-chats-run-in-the-primary-checkout.md) (the primary checkout and the setup of the
+  session), [ADR 0019](0019-chats-are-read-only.md) (read-only, more than one open chat) and
+  [ADR 0030](0030-a-search-session-reads-the-web-for-scoping-runs-and-chats.md) (`search_web`) stay as
+  they are.
+
+Rejected:
+
+- Own tables for each row of a chat: runs, messages, extractions, searches and suggestions. These
+  tables copy the code of claim, wakeup, stop and filing.
+- A chat row that owns a hidden watch. The code still tells the two apart.
+
+## Consequences
+
+- A migration moves each chat, and each watch with no issue that is not an ops watch or a check watch,
+  to `chats`, with the same id. The asks and the questions of the moved chats stay as records.
+- A new `watchtower` tool for the run of a chat needs a change to this ADR.
+
+## Related
+
+- ADRs: [0011](0011-chats-run-in-the-primary-checkout.md), [0019](0019-chats-are-read-only.md),
+  [0030](0030-a-search-session-reads-the-web-for-scoping-runs-and-chats.md),
+  [0037](0037-a-chat-takes-no-issue.md).

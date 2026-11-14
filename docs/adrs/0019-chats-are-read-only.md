@@ -1,5 +1,7 @@
 # 0019. Chats are read-only, and more than one chat can be open
 
+[ADR 0038](0038-a-chat-is-its-own-entity-not-a-watch.md) makes a chat its own entity, not a watch. The read-only tools and more than one open chat stay as they are. The `watchtower` tools of a chat are `search_web`, `record_extraction` and `suggest_issues` only.
+
 [ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md) gives each team its own runner, with one primary checkout. "The runner" is the runner of the team of the watch.
 
 Status: accepted
