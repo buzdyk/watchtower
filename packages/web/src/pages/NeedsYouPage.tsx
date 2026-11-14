@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import type { CheckoutState, DiskState, InProgressWatch, IssueSyncStatus } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
@@ -36,8 +36,9 @@ type Loaded<T> = { data: T | undefined; error: Error | undefined };
 type TeamLoads = { checkout: Loaded<CheckoutState>; disk: Loaded<DiskState>; sync: Loaded<IssueSyncStatus> };
 
 // A row of the page. id: unique on the page, so the new count can tell the new rows. The new count knows each id that
-// it saw, so the id of a state that can end and come again has a key of that time, for example the run or the start
-// time. Then the page announces the row again when the state comes again.
+// it saw, so the page gives it each id with an episode number (see useEpisodes): an id that comes back after it was
+// not in the last list is a new id, and the page announces the row again. An id can also have a key of the state, for
+// example the run or the start time, so that a state that ends and comes again between two loads is a new row.
 type Row = { id: string; body: ReactNode };
 type Item = Row & { kind: string; at: string };
 type Warning = Row & { link?: string };
@@ -55,14 +56,6 @@ export function NeedsYouPage() {
   const teams = useTeams();
   const now = useNow();
   const [teamLoads, setTeamLoads] = useState<Record<string, TeamLoads>>({});
-  // The expiry of the last lease that the page saw for each team. A lease that a runner releases is null, so this key
-  // tells one time with no lease from the next.
-  const [lastLease, setLastLease] = useState<Record<string, string>>({});
-  useEffect(() => {
-    const leases = (runners.live.data ?? []).flatMap((r) => (r.lease ? [[r.team, r.lease.expiresAt] as const] : []));
-    if (leases.some(([team, at]) => lastLease[team] !== at))
-      setLastLease((prev) => ({ ...prev, ...Object.fromEntries(leases) }));
-  }, [runners.live.data, lastLease]);
   const onLoads = useCallback(
     (team: string, loads: TeamLoads) => setTeamLoads((prev) => ({ ...prev, [team]: loads })),
     [],
@@ -173,7 +166,7 @@ export function NeedsYouPage() {
       ["version of the api", runners.health],
     ]),
     ...teams.flatMap((team) => syncWarnings(team, teamLoads[team]?.sync, now)),
-    ...teams.flatMap((team) => runnerWarnings(team, runners, teamLoads[team], lastLease[team], now)),
+    ...teams.flatMap((team) => runnerWarnings(team, runners, teamLoads[team], now)),
   ];
 
   // The page waits for the first load of each list of items, so it does not say that nothing needs the user before
@@ -189,6 +182,7 @@ export function NeedsYouPage() {
       const loads = teamLoads[team];
       return settled(loads?.checkout) && settled(loads?.disk) && settled(loads?.sync);
     });
+  const announced = useEpisodes(all ? [...warnings, ...items] : undefined);
   return (
     <section className="page" aria-labelledby="page-title">
       <h1 id="page-title" tabIndex={-1}>
@@ -197,7 +191,7 @@ export function NeedsYouPage() {
       {teams.map((team) => (
         <TeamLoader key={team} team={team} onLoads={onLoads} />
       ))}
-      <NewCount list={all ? [...warnings, ...items] : undefined} one="item" many="items" />
+      <NewCount list={announced} one="item" many="items" />
       {warnings.length > 0 && (
         <ul className="needs-warnings" aria-label="Warnings">
           {warnings.map((w) => (
@@ -229,6 +223,27 @@ export function NeedsYouPage() {
       )}
     </section>
   );
+}
+
+// The ids of the rows, each with its episode number on the page: one more each time that the id comes back after it
+// was not in the last list. The first episode has no number, the next ones end in #2, #3 and so on. The new count
+// knows each id that it saw, so an id with a new number is a new row to it. The same list of ids gives the same
+// numbers, so a second render of a list does not count again.
+function useEpisodes(rows: readonly Row[] | undefined): { id: string }[] | undefined {
+  const state = useRef({ key: "", last: new Set<string>(), count: new Map<string, number>() });
+  if (!rows) return undefined;
+  const ids = rows.map((r) => r.id);
+  const key = ids.join("\n");
+  const { current } = state;
+  if (key !== current.key) {
+    for (const id of ids) if (!current.last.has(id)) current.count.set(id, (current.count.get(id) ?? 0) + 1);
+    current.last = new Set(ids);
+    current.key = key;
+  }
+  return ids.map((id) => {
+    const n = current.count.get(id) ?? 1;
+    return { id: n > 1 ? `${id}#${n}` : id };
+  });
 }
 
 // A watch in progress whose latest run failed: the user starts a new run or ends the watch on its page.
@@ -283,7 +298,6 @@ function runnerWarnings(
   team: string,
   { live, contract }: ReturnType<typeof useRunners>,
   loads: TeamLoads | undefined,
-  lastLease: string | undefined,
   now: number,
 ): Warning[] {
   const out: Warning[] = [];
@@ -301,7 +315,7 @@ function runnerWarnings(
   if (live.data) {
     const runner = live.data.find((r) => r.team === team);
     if (!live.error && leaseOver(runner, now))
-      warn("lease", "No runner holds the lease.", runner?.lease?.expiresAt ?? lastLease ?? "none");
+      warn("lease", "No runner holds the lease.");
     const report = runner?.report;
     if (olderContract(runner, contract))
       warn("contract", "The runner has an older contract and claims no run.", report!.contract!);

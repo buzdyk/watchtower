@@ -527,6 +527,49 @@ describe("the new count on Needs you", () => {
     expect(await within(status).findByText("1 open item, 1 new.")).toBeInTheDocument();
   });
 
+  // A state of the runner that ends and comes again: the client with the state, and the text of its warning.
+  const heldDisk = diskReport({ held: true, disks: [{ path: "/", free: 1 * GIB, size: 100 * GIB, error: null }] });
+  const skipped = checkoutReport({ status: "skipped", behind: 2, reason: "dirty" });
+  it.each([
+    ["a held disk", "disk", { report: heldDisk }, { report: diskReport() }, "WT: No run starts: / has less than 5.0 GiB free."],
+    ["a skipped checkout", "checkout", { report: skipped }, { report: checkoutReport() }, "WT: Checkout not updated: dirty."],
+  ] as const)("announces the warning of %s again when it ends and comes again", async (_, part, on, off, text) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let state: object = on;
+    const client = fakeClient(quiet({ [part]: async () => state }));
+    renderApp(client);
+    await warningTexts([text]);
+    const status = within(page()).getByRole("status", { name: "New items" });
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(status).toBeEmptyDOMElement();
+    state = off;
+    await reload();
+    expect(await within(page()).findByText("Nothing needs you.")).toBeInTheDocument();
+    state = on;
+    await reload();
+    await warningTexts([text]);
+    expect(await within(status).findByText("1 open item, 1 new.")).toBeInTheDocument();
+  });
+
+  it("announces the warning of a failed load again when the load fails, works and fails again", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let sightings: () => Promise<ReturnType<typeof sighting>[]> = down;
+    const client = fakeClient(quiet({ sightings: () => sightings() }));
+    renderApp(client);
+    await warningTexts(["Could not load the sightings."]);
+    const status = within(page()).getByRole("status", { name: "New items" });
+    await waitFor(() => expect(client.disk.get).toHaveBeenCalled());
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(status).toBeEmptyDOMElement();
+    sightings = async () => [];
+    await reload();
+    expect(await within(page()).findByText("Nothing needs you.")).toBeInTheDocument();
+    sightings = down;
+    await reload();
+    await warningTexts(["Could not load the sightings."]);
+    expect(await within(status).findByText("1 open item, 1 new.")).toBeInTheDocument();
+  });
+
   it("announces nothing when a live update takes an item out", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let sightings = [sighting(), sighting({ id: "si2", issue: "WT-31" })];
