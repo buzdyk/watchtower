@@ -482,7 +482,8 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
           }
         }
         // The outcome of a handoff run (ADR 0031) has the same gate as the shape. A second write replaces it. Its nulls
-        // follow the shape: the slice counts exist only in a full review, and a shot-only count only in a shots proof.
+        // follow the shape: the slice counts exist only in a full review (not in light or skim), and a shot-only count only
+        // in a shots proof.
         if (input.handoffOutcome !== undefined) {
           if (run.kind !== "handoff") throw conflict(NOT_A_HANDOFF_RUN);
           const shape = input.handoffShape ?? run.handoffShape;
@@ -496,8 +497,8 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
           if (shape.review === "full" && !sliceSet) {
             throw new HttpError(400, { error: "a full review gives sliceBlocking and sliceNonBlocking" });
           }
-          if (shape.review === "light" && !sliceNull) {
-            throw new HttpError(400, { error: "a light review has no slice grill: sliceBlocking and sliceNonBlocking are null" });
+          if (shape.review !== "full" && !sliceNull) {
+            throw new HttpError(400, { error: `a ${shape.review} review has no slice grill: sliceBlocking and sliceNonBlocking are null` });
           }
           if (shape.proof === "output" && outcome.shotOnlyDefects !== null) {
             throw new HttpError(400, { error: "an output proof takes no shot: shotOnlyDefects is null" });

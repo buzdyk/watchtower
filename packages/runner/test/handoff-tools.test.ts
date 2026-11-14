@@ -323,6 +323,11 @@ describe("record_handoff_outcome (ADR 0031)", () => {
     expect(setup({ handoff: false }).names).not.toContain("record_handoff_outcome");
   });
 
+  it("says that the slice counts are null in a light or a skim review (WT-825)", () => {
+    const { description } = setup().toolset.tools.find((t) => t.name === "record_handoff_outcome")!;
+    expect(description).toContain("null in a light or a skim review.");
+  });
+
   it("sends the outcome on the run, with the runner of the turn", async () => {
     const { client, call } = setup();
     const res = await call("record_handoff_outcome", outcome);

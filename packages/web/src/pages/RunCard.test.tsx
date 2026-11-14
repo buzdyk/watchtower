@@ -82,6 +82,11 @@ describe("handoff shape", () => {
       shape: shape({ proofReason: "user", reviewReason: "user" }),
       text: ["Proof shots, Full handoff on the watch", "Review full, Full handoff on the watch"],
     },
+    {
+      reason: "size",
+      shape: shape({ ...jev, proof: "output", proofReason: "jev", review: "skim", reviewReason: "size" }),
+      text: ["Proof output, Jev was sure, 91% that output proof is enough", "Review skim, small PR, at most 50 lines, 42% that light review is enough"],
+    },
   ];
 
   it("has a case for each reason", () => {

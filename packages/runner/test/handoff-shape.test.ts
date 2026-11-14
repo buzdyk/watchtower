@@ -3,13 +3,26 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_TEAM_SETTINGS, HandoffShape } from "@watchtower/contract";
+import { DEFAULT_TEAM_SETTINGS, HANDOFF_SKIM_MAX_LINES, HandoffShape } from "@watchtower/contract";
 import { branchLineCounts, createHandoffShape, type ShapeThresholds } from "../src/handoff-shape.ts";
 import { type BranchFile, createJev, type HandoffAnswer, handoffFilesText, type JevPort } from "../src/jev.ts";
 import handoff from "../src/jev-handoff.json" with { type: "json" };
 
 // The thresholds of DEFAULT_TEAM_SETTINGS, as the runner reads them from the settings of the team.
 const THRESHOLDS: ShapeThresholds = { output: DEFAULT_TEAM_SETTINGS.outputProofThreshold, light: DEFAULT_TEAM_SETTINGS.lightReviewThreshold };
+// The size limit of the contract, or a value of a test. A test that sets it sees that the size rule reads the limit
+// from the contract.
+const skimLimit = vi.hoisted(() => ({ lines: null as number | null }));
+vi.mock("@watchtower/contract", async (importOriginal) => {
+  const contract = await importOriginal<typeof import("@watchtower/contract")>();
+  return {
+    ...contract,
+    get HANDOFF_SKIM_MAX_LINES() {
+      return skimLimit.lines ?? contract.HANDOFF_SKIM_MAX_LINES;
+    },
+  };
+});
+
 const HOLD_PATHS = ["docs/adrs/**", "packages/api/migrations/**"];
 const FILES: BranchFile[] = [
   { path: "packages/runner/src/claim.ts", added: 12, removed: 3 },
@@ -211,6 +224,90 @@ describe("the pick of the shape of a handoff run (the first Contract table of WT
   });
 });
 
+// The size rule of ADR 0031 (WT-825): after rule 3, before rule 4.
+describe("the size rule of the pick of the shape", () => {
+  // A branch of this many added and removed lines, in two files with line counts.
+  const sized = (lines: number): BranchFile[] => [
+    { path: "packages/runner/src/claim.ts", added: lines - 10, removed: 4 },
+    { path: "packages/runner/test/claim.test.ts", added: 6, removed: 0 },
+  ];
+  const skim = { proof: "output", proofReason: "jev", review: "skim", reviewReason: "size" };
+
+  it("rule 1: watch.fullHandoff on a small branch gives full with the reason user", async () => {
+    const { pick } = setup({ files: sized(10), answer: jevAnswer(0.95, 0.5) });
+    expect(await pick("run1", { ...input, fullHandoff: true })).toMatchObject({ review: "full", reviewReason: "user" });
+  });
+
+  it("rule 2: no Jev answer on a small branch gives full with the reason no-jev", async () => {
+    expect(await setup({ files: sized(10), jev: false }).pick("run1", input)).toMatchObject({ review: "full", reviewReason: "no-jev" });
+    expect(await setup({ files: sized(10), answer: new Error("Jev: HTTP 503") }).pick("run1", input)).toMatchObject({
+      review: "full",
+      reviewReason: "no-jev",
+    });
+  });
+
+  it("output proof and 50 lines: skim with the reason size, at a low and at a high pLight", async () => {
+    for (const pLight of [0.1, 0.56, 0.95]) {
+      expect(await setup({ files: sized(50), answer: jevAnswer(0.9, pLight) }).pick("run1", input)).toEqual({
+        ...skim,
+        model: "jev-latest@1.14.0",
+        pOutput: 0.9,
+        pLight,
+        outputThreshold: 0.8,
+        lightThreshold: 0.8,
+      });
+    }
+  });
+
+  it("output proof and 51 lines: rule 3 as before, light or full by pLight", async () => {
+    expect(await setup({ files: sized(51), answer: jevAnswer(0.9, 0.9) }).pick("run1", input)).toMatchObject({ review: "light", reviewReason: "jev" });
+    expect(await setup({ files: sized(51), answer: jevAnswer(0.9, 0.5) }).pick("run1", input)).toMatchObject({
+      review: "full",
+      reviewReason: "jev-unsure",
+    });
+  });
+
+  it("output proof and a binary file in a small branch: rule 3 as before", async () => {
+    const files = [...sized(10), { path: "packages/web/public/logo.png", added: null, removed: null }];
+    expect(await setup({ files, answer: jevAnswer(0.9, 0.9) }).pick("run1", input)).toMatchObject({ review: "light", reviewReason: "jev" });
+    expect(await setup({ files, answer: jevAnswer(0.9, 0.5) }).pick("run1", input)).toMatchObject({ review: "full", reviewReason: "jev-unsure" });
+  });
+
+  it("shots proof on a small branch: rule 3 as before", async () => {
+    expect(await setup({ files: sized(10), answer: jevAnswer(0.79, 0.9) }).pick("run1", input)).toMatchObject({
+      proof: "shots",
+      review: "light",
+      reviewReason: "jev",
+    });
+    expect(await setup({ files: sized(10), answer: jevAnswer(0.79, 0.5) }).pick("run1", input)).toMatchObject({
+      proof: "shots",
+      review: "full",
+      reviewReason: "jev-unsure",
+    });
+  });
+
+  it("a small branch that touches a merge hold path: full with the reason hold-path, and the proof stays output", async () => {
+    const files = [{ path: "packages/api/migrations/20261114_x.sql", added: 3, removed: 0 }];
+    expect(await setup({ files, answer: jevAnswer(0.9, 0.9) }).pick("run1", input)).toMatchObject({
+      proof: "output",
+      proofReason: "jev",
+      review: "full",
+      reviewReason: "hold-path",
+    });
+  });
+
+  it("the size rule reads the limit from the contract", async () => {
+    expect(HANDOFF_SKIM_MAX_LINES).toBe(50);
+    skimLimit.lines = 20;
+    try {
+      expect(await setup({ files: sized(21), answer: jevAnswer(0.9, 0.5) }).pick("run1", input)).toMatchObject({ review: "full" });
+      expect(await setup({ files: sized(20), answer: jevAnswer(0.9, 0.5) }).pick("run1", input)).toMatchObject(skim);
+    } finally {
+      skimLimit.lines = null;
+    }
+  });
+});
+
 describe("the Jev handoff call", () => {
   const dirs: string[] = [];
   afterEach(() => {
@@ -315,7 +412,7 @@ describe("the Jev handoff call", () => {
     expect(await branchLineCounts(dir, "stack")).toEqual({ files: [{ path: "feat.ts", added: 1, removed: 0 }], paths: ["feat.ts"] });
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async (_call: { files: BranchFile[] }, _signal?: AbortSignal) => jevAnswer(0.9, 0.9)) } satisfies JevPort;
     const pick = createHandoffShape({ jev, holdPaths: () => HOLD_PATHS, thresholds: () => THRESHOLDS, log: () => {} });
-    expect(await pick("run1", { fullHandoff: false, worktree: dir, base: "stack", ...ISSUE })).toMatchObject({ review: "light", reviewReason: "jev" });
+    expect(await pick("run1", { fullHandoff: false, worktree: dir, base: "stack", ...ISSUE })).toMatchObject({ review: "skim", reviewReason: "size" });
   });
 
   // With no reflog of stack, git finds no fork point, and the files start at the merge base, the commit of main.

@@ -1,7 +1,7 @@
 import { Heart, HeartCrack, HeartPulse } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { type HandoffShape, type Run, type ShapeReason } from "@watchtower/contract";
+import { HANDOFF_SKIM_MAX_LINES, type HandoffShape, type Run, type ShapeReason } from "@watchtower/contract";
 import { versionPath } from "../bundles.ts";
 import { useClient } from "../client.tsx";
 import { CopySha, CopyValue } from "../components/CopyButton.tsx";
@@ -102,6 +102,7 @@ const SHAPE_REASONS: Record<ShapeReason, string> = {
   "no-jev": "no Jev answer",
   "hold-path": "merge hold path",
   user: "Full handoff on the watch",
+  size: `small PR, at most ${HANDOFF_SKIM_MAX_LINES} lines`,
 };
 
 // The shape of a handoff run (ADR 0031). Nothing for a run with no shape.

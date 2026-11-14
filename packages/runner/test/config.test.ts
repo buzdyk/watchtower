@@ -124,7 +124,8 @@ describe("the settings of the team", () => {
     const { settings, lines } = holder(api);
     await settings.start();
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev@1", pOutput: 0.7, pLight: 0.7 })) };
-    const lineCounts = async () => ({ files: [{ path: "a.ts", added: 1, removed: 0 }], paths: ["a.ts"] });
+    // Over HANDOFF_SKIM_MAX_LINES, so the size rule does not apply.
+    const lineCounts = async () => ({ files: [{ path: "a.ts", added: 60, removed: 0 }], paths: ["a.ts"] });
     const pick = createHandoffShape({ jev, holdPaths: () => [], thresholds: shapeThresholds(settings.current), lineCounts, log: () => {} });
     const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", title: "t", description: "d" };
     expect(await pick("run1", input)).toMatchObject({ proof: "shots", review: "full", outputThreshold: 0.8, lightThreshold: 0.8 });

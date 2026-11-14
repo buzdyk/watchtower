@@ -21,6 +21,7 @@ const jev = { model: "jev-latest@1.14.0", pOutput: 0.92, pLight: 0.85, outputThr
 const shapes = {
   shotsFull: { proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev", model: null, pOutput: null, pLight: null, outputThreshold: null, lightThreshold: null },
   outputLight: { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", ...jev },
+  outputSkim: { proof: "output", proofReason: "jev", review: "skim", reviewReason: "size", ...jev, pLight: 0.5 },
 } satisfies Record<string, HandoffShape>;
 
 // The outcome of each shape: the slice counts only in a full review, a shot-only count only in a shots proof.
@@ -153,6 +154,24 @@ describe("Run.handoffOutcome (ADR 0031)", () => {
       expect((await call("PATCH", `/runs/${light.id}`, { handoffOutcome })).status).toBe(400);
     }
     expect((await client.runs.get(light.id)).handoffOutcome).toBeNull();
+  });
+
+  // A skim review has no slice grill, as a light review (WT-825).
+  it("stores the outcome of a skim run with null slice counts, and refuses with 400 a slice count or a shot-only count", async () => {
+    const { call, client } = await setup();
+    const skim = await runningHandoff(client, shapes.outputSkim);
+    for (const handoffOutcome of [
+      { ...lightOutput, sliceBlocking: 0 },
+      { ...lightOutput, sliceNonBlocking: 1 },
+      { ...lightOutput, sliceBlocking: 1, sliceNonBlocking: 0 },
+      { ...lightOutput, shotOnlyDefects: 0 },
+    ]) {
+      const res = await call("PATCH", `/runs/${skim.id}`, { handoffOutcome });
+      expect(res.status).toBe(400);
+    }
+    expect((await client.runs.get(skim.id)).handoffOutcome).toBeNull();
+    const outcome = { ...lightOutput, regrillBlocking: 1 };
+    expect((await client.runs.update(skim.id, { handoffOutcome: outcome, runner: RUNNER_A })).handoffOutcome).toEqual(outcome);
   });
 
   it("refuses with 400 a shotOnlyDefects above proofDefects, and an outcome that is not a HandoffOutcome", async () => {
