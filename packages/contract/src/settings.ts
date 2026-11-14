@@ -23,7 +23,7 @@ export const isHoldGlob = (glob: string) => glob.length > 0 && !/^\.?\/|\/$|^\s|
 // A glob of the paths that hold a PR from a merge by the runner.
 export const HoldGlob = z.string().refine(isHoldGlob, { message: HOLD_GLOB_MESSAGE });
 
-// Each key is required, and a key that the schema does not name gives 400.
+// Each key is required. A key that the schema does not name fails the parse.
 export const TeamSettings = z.strictObject({
   mergeMain: MergeMain,
   handoffAfterDev: HandoffAfterDev,
