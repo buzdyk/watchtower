@@ -218,7 +218,9 @@ async function supervise(): Promise<void> {
 
 // make runner and make up drain the runner of the team before they stop it (WT-818). Exit 0: the restart goes on, also
 // after a drain that did not start. Ctrl-C removes the record and exits 130, so make stops and the runner does not
-// restart. SIGTERM does the same and exits 143.
+// restart. SIGTERM does the same and exits 143, and SIGHUP (the terminal closed) exits 129. The exit code is the one
+// of the first signal. A later signal does not stop the removal: tsx relays the SIGINT of a terminal to the cli, so
+// a Ctrl-C can come two times.
 async function drain(): Promise<void> {
   let team: Team;
   try {
@@ -229,12 +231,17 @@ async function drain(): Promise<void> {
   const pollMs = values["poll-ms"] === undefined ? DRAIN_POLL_MS : Number(values["poll-ms"]);
   if (!Number.isInteger(pollMs) || pollMs <= 0) fail("--poll-ms must be a whole number of 1 or more.");
   const abort = new AbortController();
-  let code = 130;
-  process.once("SIGINT", () => abort.abort());
-  process.once("SIGTERM", () => {
-    code = 143;
-    abort.abort();
-  });
+  let code: number | null = null;
+  for (const [name, exit] of [
+    ["SIGINT", 130],
+    ["SIGTERM", 143],
+    ["SIGHUP", 129],
+  ] as const) {
+    process.on(name, () => {
+      code ??= exit;
+      abort.abort();
+    });
+  }
   const result = await drainRunner({
     client,
     team,
@@ -245,7 +252,7 @@ async function drain(): Promise<void> {
   });
   if (result.end === "aborted") {
     console.log("drain: no restart.");
-    process.exit(code);
+    process.exit(code ?? 130);
   }
   process.exit(0);
 }

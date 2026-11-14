@@ -508,9 +508,11 @@ describe("cli wait-ops-idle", () => {
 describe("cli drain", () => {
   const RUNNER = "6f1c2a52-0d5e-4a43-9b8e-3c1d7f0a2b11";
   // A fake api of one team: a lease, the drain record, and the running runs. Each GET /runs takes the next entry of
-  // lists, and the last entry stays.
-  async function drainApi(lists: unknown[][]) {
+  // lists, and the last entry stays. deleteMs delays the answer to DELETE /runner/drain. bodies holds the body of each
+  // PUT.
+  async function drainApi(lists: unknown[][], { deleteMs = 0 } = {}) {
     const requests: string[] = [];
+    const bodies: unknown[] = [];
     let drain: unknown = null;
     const server = createServer((req, res) => {
       let data = "";
@@ -527,14 +529,18 @@ describe("cli drain", () => {
           return json({ team: "NS", report: null, lease, drain });
         }
         if (req.method === "PUT" && path === "/runner/drain") {
+          bodies.push(JSON.parse(data));
           const since = new Date();
           drain = { ...JSON.parse(data), since: since.toISOString(), until: new Date(since.getTime() + 600_000).toISOString() };
           return json(drain);
         }
         if (req.method === "DELETE" && path === "/runner/drain") {
-          drain = null;
-          res.writeHead(204);
-          return res.end();
+          setTimeout(() => {
+            drain = null;
+            res.writeHead(204);
+            res.end();
+          }, deleteMs);
+          return;
         }
         if (path === "/runs") return json(lists.length > 1 ? lists.shift() : lists[0]);
         res.writeHead(404);
@@ -543,7 +549,7 @@ describe("cli drain", () => {
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const { port } = server.address() as AddressInfo;
-    return { server, requests, url: `http://127.0.0.1:${port}`, drain: () => drain };
+    return { server, requests, bodies, url: `http://127.0.0.1:${port}`, drain: () => drain };
   }
 
   it("drains the runner of the team until no run is running, removes the record and exits 0", async () => {
@@ -603,6 +609,80 @@ describe("cli drain", () => {
       expect(stdout).toContain("drain: The drain stopped before its end. The drain record is removed.\ndrain: no restart.\n");
     } finally {
       child.kill("SIGKILL");
+      api.server.close();
+    }
+  }, 60_000);
+
+  // Runs cli drain against the api, and waits until the drain record is up. tsx: through the tsx binary, as make does,
+  // which relays SIGINT and SIGTERM to the cli. Else node with the tsx loader, so that a signal goes to the cli
+  // process itself and the test sees its exit code: tsx does not relay SIGHUP, and the terminal sends SIGHUP to each
+  // process of the job.
+  async function startDrain(api: Awaited<ReturnType<typeof drainApi>>, { tsx = true } = {}) {
+    const [command, args] = tsx
+      ? [join(dir, "node_modules/.bin/tsx"), ["src/cli.ts", "drain", "--poll-ms", "100"]]
+      : [process.execPath, ["--import", "tsx", "src/cli.ts", "drain", "--poll-ms", "100"]];
+    const child = spawn(command, args, {
+      cwd: dir,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: { ...process.env, WATCHTOWER_API_URL: api.url, WATCHTOWER_TOKEN: "", WATCHTOWER_TEAM: "WT" },
+    });
+    const out = { stdout: "" };
+    child.stdout.on("data", (chunk) => (out.stdout += chunk));
+    const exited = new Promise<number | null>((resolve) => child.on("exit", (code) => resolve(code)));
+    await vi.waitFor(() => expect(api.drain()).not.toBeNull(), { timeout: childMs, interval: 50 });
+    return { child, out, exited };
+  }
+
+  it("removes the record on SIGTERM and exits 143", async () => {
+    const api = await drainApi([[run({ id: "r1", status: "running" })]]);
+    let child: ReturnType<typeof spawn> | undefined;
+    try {
+      const started = await startDrain(api);
+      child = started.child;
+      child.kill("SIGTERM");
+      expect(await started.exited, started.out.stdout).toBe(143);
+      expect(api.bodies).toEqual([{ opsRunId: null, runner: RUNNER }]);
+      expect(api.drain()).toBeNull();
+      expect(api.requests.at(-1)).toBe("DELETE /runner/drain?team=WT");
+      expect(started.out.stdout).toContain("drain: The drain stopped before its end. The drain record is removed.\ndrain: no restart.\n");
+    } finally {
+      child?.kill("SIGKILL");
+      api.server.close();
+    }
+  }, 60_000);
+
+  it("removes the record on SIGHUP and exits 129", async () => {
+    const api = await drainApi([[run({ id: "r1", status: "running" })]]);
+    let child: ReturnType<typeof spawn> | undefined;
+    try {
+      const started = await startDrain(api, { tsx: false });
+      child = started.child;
+      child.kill("SIGHUP");
+      expect(await started.exited, started.out.stdout).toBe(129);
+      expect(api.drain()).toBeNull();
+      expect(api.requests.at(-1)).toBe("DELETE /runner/drain?team=WT");
+      expect(started.out.stdout).toContain("drain: The drain stopped before its end. The drain record is removed.\ndrain: no restart.\n");
+    } finally {
+      child?.kill("SIGKILL");
+      api.server.close();
+    }
+  }, 60_000);
+
+  // A Ctrl-C in a terminal goes to tsx and to the cli, and tsx relays it: the cli can get two SIGINTs.
+  it("goes on with the removal after a second SIGINT, and exits 130", async () => {
+    const api = await drainApi([[run({ id: "r1", status: "running" })]], { deleteMs: 300 });
+    let child: ReturnType<typeof spawn> | undefined;
+    try {
+      const started = await startDrain(api, { tsx: false });
+      child = started.child;
+      child.kill("SIGINT");
+      await vi.waitFor(() => expect(api.requests).toContain("DELETE /runner/drain?team=WT"), { timeout: childMs, interval: 10 });
+      child.kill("SIGINT");
+      expect(await started.exited, started.out.stdout).toBe(130);
+      expect(api.drain()).toBeNull();
+      expect(started.out.stdout).toContain("drain: The drain stopped before its end. The drain record is removed.\ndrain: no restart.\n");
+    } finally {
+      child?.kill("SIGKILL");
       api.server.close();
     }
   }, 60_000);

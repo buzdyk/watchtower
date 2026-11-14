@@ -1,4 +1,4 @@
-import type { Client, Run, RunnerDrain, Team, UnreadableRunError } from "@watchtower/contract";
+import { ApiRequestError, type Client, type Run, type RunnerDrain, type Team, type UnreadableRunError } from "@watchtower/contract";
 import { abortable, sleep } from "./abort.ts";
 import { rawKind } from "./errors.ts";
 
@@ -27,10 +27,10 @@ export type DrainOptions = {
   now?: () => number;
 };
 
-// Drains the runner of the team before a restart (WT-818). It reads the lease and writes the drain record that names
-// its runner. Then it waits until no non-ops run of the team is running, until until, or until the record is gone.
-// Then it removes the record and says how the drain ended. No lease that has not expired, an api that does not answer,
-// or no running run: no record, and the restart runs at once. An abort removes the record.
+// Drains the runner of the team before a restart (WT-818). It writes the drain record that names the runner of the
+// lease. Then it waits until no non-ops run of the team is running, until until, or until the record is gone. Then it
+// removes the record and says how the drain ended. A read or a write that fails, no lease that has not expired, or no
+// running run: no record, and the restart runs at once. An abort removes the record.
 export async function drainRunner({
   client,
   team,
@@ -89,6 +89,10 @@ export async function drainRunner({
     } catch (err) {
       if (signal.aborted) throw err;
       say(`No drain: the write of the drain record failed (${err}). The restart runs at once.`);
+      // The api can store the record and then not answer, for example a timeout. Remove it, else it stops the claims
+      // of the runner until its until. A 4xx answer stored no record: no removal, because the removal also removes
+      // the record of another caller.
+      if (!(err instanceof ApiRequestError && err.status < 500)) await remove();
       return { end: "skipped" };
     }
     const deadline = sent + (Date.parse(record.until) - Date.parse(record.since));
