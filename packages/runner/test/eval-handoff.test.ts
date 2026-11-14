@@ -1,7 +1,7 @@
 import { join } from "node:path";
-import { DEFAULT_TEAM_SETTINGS, globRegex, HandoffProof, HandoffReview } from "@watchtower/contract";
+import { DEFAULT_TEAM_SETTINGS, globRegex, HandoffProof } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
-import { heldCase, readCases, report, reportTable, type Result } from "../eval/handoff/cases.ts";
+import { heldCase, LabelReview, readCases, report, reportTable, type Result } from "../eval/handoff/cases.ts";
 import { askCases } from "../eval/handoff/run.ts";
 import handoff from "../src/jev-handoff.json" with { type: "json" };
 
@@ -12,7 +12,7 @@ describe("the cases of the handoff question", () => {
     expect(cases.length).toBeGreaterThanOrEqual(20);
     expect(new Set(cases.map((c) => c.pr)).size).toBe(cases.length);
     for (const proof of HandoffProof.options) expect(cases.filter((c) => c.label.proof === proof).length, proof).toBeGreaterThan(0);
-    for (const review of HandoffReview.options) expect(cases.filter((c) => c.label.review === review).length, review).toBeGreaterThan(0);
+    for (const review of LabelReview.options) expect(cases.filter((c) => c.label.review === review).length, review).toBeGreaterThan(0);
   });
 
   it("labels full review on each PR that touches a merge hold path, as the runner picks", () => {
@@ -25,12 +25,12 @@ describe("the cases of the handoff question", () => {
   it("asks two choice questions, and gives shots and full as the safe answers", () => {
     expect(Object.keys(handoff.questions)).toEqual(["proof", "review"]);
     expect(Object.keys(handoff.questions.proof.criteria)).toEqual(HandoffProof.options);
-    expect(Object.keys(handoff.questions.review.criteria)).toEqual(HandoffReview.options);
+    expect(Object.keys(handoff.questions.review.criteria)).toEqual(LabelReview.options);
     expect(handoff.safe).toEqual(["shots", "full"]);
   });
 
   it("gives, for each threshold of each axis, the count of cases with the cheap value and the misses, over the cases with an answer", () => {
-    const result = (id: string, proof: HandoffProof, review: HandoffReview, pOutput: number | null, pLight: number | null, held = false): Result => ({
+    const result = (id: string, proof: HandoffProof, review: LabelReview, pOutput: number | null, pLight: number | null, held = false): Result => ({
       id,
       label: { proof, review },
       held,

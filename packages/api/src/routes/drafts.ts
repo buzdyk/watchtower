@@ -22,6 +22,7 @@ import { draftDocs, drafts, fields, issues, questions, type Row, runs, wakeups }
 import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
 import { active, requireNotStopped, requireRun } from "./runs.ts";
 import { addWakeup } from "./wakeups.ts";
+import { closePublishedParent } from "./watches.ts";
 
 type DraftRow = typeof drafts.$inferSelect;
 type DocRow = Row<typeof draftDocs>;
@@ -457,6 +458,10 @@ export function draftRoutes(db: Api) {
           .set({ completedAt: at, updatedAt: at, publishFailure: null })
           .where(eq(drafts.root, root))
           .returning();
+        // The watch of the run closes when its scoping run ended done and the draft has a published child
+        // (closePublishedParent).
+        const run = await requireRun(tx, runId);
+        if (run.watchId) await closePublishedParent(tx, run.watchId, at);
         return toDraft(tx, row!);
       });
       return c.json(draft satisfies ScopingDraft);

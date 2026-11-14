@@ -448,6 +448,8 @@ export const runs = pgTable(
     handoffOutcome: jsonb("handoff_outcome").$type<HandoffOutcome>(),
     // True after the handoff run handed back (Run.handedBack). Only a handoff run sets it.
     handedBack: boolean("handed_back").notNull().default(false),
+    // When the user pressed Start now on the queued run (Run.forcedAt). The end of the run (done or failed) clears it.
+    forcedAt: timestamptz("forced_at"),
   },
   (t) => [
     index("runs_status_idx").on(t.status),
@@ -476,14 +478,18 @@ export const runStacks = pgTable("run_stacks", {
 });
 
 // The token usage and the estimated cost of each Agent SDK query of a run: one row for each query key and model.
+// Each row has the difference to the newest body of the same SDK session, or the body as is after a reset, or zeros
+// for a late body. So a sum gives the total.
 // No retention limit: the totals of a run, a watch and a merged PR read all the rows.
 export const runUsage = pgTable(
   "run_usage",
   {
+    seq,
     runId: text("run_id")
       .notNull()
       .references(() => runs.id),
     key: text("key").notNull(),
+    sessionId: text("session_id").notNull(),
     model: text("model").notNull(),
     source: text("source").$type<UsageSource>().notNull(),
     inputTokens: bigint("input_tokens", { mode: "number" }).notNull(),
@@ -493,6 +499,14 @@ export const runUsage = pgTable(
     costUsd: doublePrecision("cost_usd").notNull(),
     costBasis: text("cost_basis").$type<CostBasis>().notNull(),
     at: timestamptz("at").notNull(),
+    // The totals of the session in the body, so the next body of the session gets its difference.
+    sessionInputTokens: bigint("session_input_tokens", { mode: "number" }).notNull(),
+    sessionOutputTokens: bigint("session_output_tokens", { mode: "number" }).notNull(),
+    sessionCacheReadTokens: bigint("session_cache_read_tokens", { mode: "number" }).notNull(),
+    sessionCacheCreationTokens: bigint("session_cache_creation_tokens", { mode: "number" }).notNull(),
+    sessionCostUsd: doublePrecision("session_cost_usd").notNull(),
+    // True for a late body: the row has zeros, and the next body of the session does not take it as its baseline.
+    late: boolean("late").notNull().default(false),
   },
   (t) => [primaryKey({ columns: [t.runId, t.key, t.model] })],
 );
@@ -838,6 +852,10 @@ export const runnerReport = pgTable("runner_report", {
   // The GitHub repo (owner/name) and the CONTRACT_VERSION of the runner. Null when the runner did not send them.
   repo: text("repo"),
   contract: text("contract"),
+  // The agent turns of the runner (ReportRunner.slots). Null when the runner did not send them.
+  slotsMaxRuns: integer("slots_max_runs"),
+  slotsActive: integer("slots_active"),
+  slotsForced: integer("slots_forced"),
   reportedAt: timestamptz("reported_at"),
   leaseRunner: text("lease_runner"),
   leasePid: integer("lease_pid"),

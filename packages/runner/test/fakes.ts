@@ -60,7 +60,7 @@ import type {
   ChatWithRuns,
 } from "@watchtower/contract";
 import { ApiRequestError, DRAIN_MS, CreateActivity, DEFAULT_TEAM_SETTINGS, type SettingsVersion, type TeamSettings, CreateReplyRound, FinishReplyRound, PostedReply, PutPublish, PutRelease, PutRunDocument as PutRunDocumentBody, type Release, SetWatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
-import { vi } from "vitest";
+import { expect, vi } from "vitest";
 import { createTeamSettings } from "../src/config.ts";
 import type {
   CreateIssueInput,
@@ -228,6 +228,7 @@ export function run(over: Partial<Run> = {}): Run {
     handoffOutcome: null,
     handedBack: false,
     usage: null,
+    forcedAt: null,
     ...over,
   };
 }
@@ -646,7 +647,10 @@ export function fakeClient() {
         unreadable: [] as UnreadableRunError[],
       })),
       get: vi.fn(async (id: string): Promise<Run> => run({ id })),
-      claim: vi.fn(async (): Promise<Run | null> => null),
+      claim: vi.fn(async (_query?: { runner?: string; kind?: "ops" }): Promise<Run | null> => null),
+      // The claims with forced=true (WT-817): the client sends them here, not to claim, so the queue of claim is the
+      // queue of the slots of maxRuns.
+      forcedClaim: vi.fn(async (_query?: { runner?: string }): Promise<Run | null> => null),
       create: vi.fn(async (input: { watchId: string; kind: string; baseSha?: string | null }) =>
         run({ id: "run9", watchId: input.watchId, kind: "merge", status: "queued", baseSha: input.baseSha ?? null }),
       ),
@@ -1021,7 +1025,16 @@ export function fakeClient() {
       ack: vi.fn(async (_id: string, _input?: { delivered?: boolean }) => ({ ...wakeup() })),
     },
   };
-  return { fake, client: fake as unknown as Client & TeamClient, lease, drain, stored };
+  // A claim with forced=true goes to forcedClaim. The proxies read fake at each call, so a test can replace a mock.
+  const runs = new Proxy(fake.runs, {
+    get: (target, key, receiver) =>
+      key === "claim"
+        ? ({ forced, ...query }: { forced?: true; runner?: string; kind?: "ops" } = {}) =>
+            forced ? target.forcedClaim(query) : target.claim(query)
+        : Reflect.get(target, key, receiver),
+  });
+  const client = new Proxy(fake, { get: (target, key, receiver) => (key === "runs" ? runs : Reflect.get(target, key, receiver)) });
+  return { fake, client: client as unknown as Client & TeamClient, lease, drain, stored };
 }
 
 // The runs of a fake api as raw JSON, read by the real client: list parses the whole list strictly, and
@@ -1113,7 +1126,7 @@ export function fakeProcesses() {
 
 // The input of a runner report of the claim, as the runner of the tests sends it: no repo, and the contract version of
 // the runner (ADR 0033).
-export const claimReport = (report: Pick<ReportRunner, "claimStop" | "usageLimit">) => ({ ...report, repo: null, contract: CONTRACT_VERSION });
+export const claimReport = (report: Pick<ReportRunner, "claimStop" | "usageLimit">) => ({ ...report, repo: null, contract: CONTRACT_VERSION, slots: { maxRuns: expect.any(Number), active: expect.any(Number), forced: expect.any(Number) } });
 
 // The team option of each call of the runner of WT to a route of one team (teamClient).
 export const WT = { team: "WT" } as const;

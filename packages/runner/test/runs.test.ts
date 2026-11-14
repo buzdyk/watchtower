@@ -1483,7 +1483,8 @@ describe("claim", () => {
       expect(fake.health).toHaveBeenCalledTimes(1);
       expect(fake.health).toHaveBeenCalledWith({ timeoutMs: 5_000 });
       expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done", runner: RUNNER_ID });
-      expect(claimCalls(fake.runner.report)).toEqual([[{ claimStop: null, usageLimit: null }]]);
+      // The claim reports at its start, and at its end with the turn of the claimed run.
+      expect(claimCalls(fake.runner.report)).toEqual([[{ claimStop: null, usageLimit: null }], [{ claimStop: null, usageLimit: null }]]);
     });
 
     it("stops claiming with the restart reason when the api has another contract, and reports the stop", async () => {
@@ -1562,7 +1563,8 @@ describe("claim", () => {
       await runner.claim();
       await runner.idle();
       expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done", runner: RUNNER_ID });
-      expect(claimCalls(fake.runner.report)).toEqual([[{ claimStop: null, usageLimit: null }]]);
+      // The claim reports at its start, and at its end with the turn of the claimed run.
+      expect(claimCalls(fake.runner.report)).toEqual([[{ claimStop: null, usageLimit: null }], [{ claimStop: null, usageLimit: null }]]);
       expect(log).toHaveBeenCalledWith(expect.stringContaining("the runner cannot read the contract version of the api"));
     });
 
@@ -1591,7 +1593,8 @@ describe("claim", () => {
       await runner.claim();
       await runner.idle();
       expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done", runner: RUNNER_ID });
-      expect(claimCalls(fake.runner.report)).toEqual([[{ claimStop: null, usageLimit: null }]]);
+      // The claim reports at its start, and at its end with the turn of the claimed run.
+      expect(claimCalls(fake.runner.report)).toEqual([[{ claimStop: null, usageLimit: null }], [{ claimStop: null, usageLimit: null }]]);
     });
 
     it("lets the claim handle its error when GET /health fails", async () => {
@@ -1684,7 +1687,8 @@ describe("claim", () => {
       expect(fake.health).toHaveBeenCalledTimes(1);
       expect(fake.runs.claim).toHaveBeenCalled();
       expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done", runner: RUNNER_ID });
-      expect(claimCalls(fake.runner.report)).toEqual([[{ claimStop: null, usageLimit: null }]]);
+      // The claim reports at its start, and at its end with the turn of the claimed run.
+      expect(claimCalls(fake.runner.report)).toEqual([[{ claimStop: null, usageLimit: null }], [{ claimStop: null, usageLimit: null }]]);
     });
   });
 
@@ -3731,7 +3735,7 @@ describe("handoff runs", () => {
     // With no Jev, the run gets the safe shape before its turn (ADR 0031).
     expect(runUpdates()[0]).toEqual([
       "run1",
-      { handoffShape: { proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev", model: null, pOutput: null, pLight: null }, runner: RUNNER_ID },
+      { handoffShape: { proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev", model: null, pOutput: null, pLight: null, outputThreshold: null, lightThreshold: null }, runner: RUNNER_ID },
     ]);
     expect(runUpdates()[1]).toEqual(["run1", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs", cwd: "/repo/.worktrees/wt-12" }]);
     // The agent ends: the run is done, and the issue stays In Review.
@@ -3882,7 +3886,7 @@ describe("handoff runs", () => {
   });
 
   it("run the steps and get the skills and the lines of the stored shape (ADR 0031)", async () => {
-    const shape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev@1", pOutput: 0.9, pLight: 0.9 } as const;
+    const shape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev@1", pOutput: 0.9, pLight: 0.9, outputThreshold: 0.8, lightThreshold: 0.8 } as const;
     const { fake, runner, calls } = setup({ queue: [handoffRun({ handoffShape: shape })], found: inReview });
     withPr(fake);
     await runner.claim();
@@ -3893,6 +3897,19 @@ describe("handoff runs", () => {
     expect(calls[0]!.options.skills).toEqual(handoffSkills(shape).map(pluginSkill));
     expect(calls[0]!.options.skills).toEqual(["wt:grill-pr-review", "wt:proof-pr"]);
     expect((calls[0]!.options.systemPrompt as { append: string }).append).toContain("Follow the steps in your first message");
+  });
+
+  it("run the steps of a skim shape with only proof-pr, and tell the main agent that it holds the two seats (WT-825)", async () => {
+    const shape = { proof: "output", proofReason: "jev", review: "skim", reviewReason: "size", model: "jev@1", pOutput: 0.9, pLight: 0.5, outputThreshold: 0.8, lightThreshold: 0.8 } as const;
+    const { fake, runner, calls } = setup({ queue: [handoffRun({ handoffShape: shape })], found: inReview });
+    withPr(fake);
+    await runner.claim();
+    await runner.idle();
+    expect(calls[0]!.prompt).toBe(handoffPrompt(9, { proof: "output", review: "skim" }));
+    expect(calls[0]!.options.skills).toEqual(["wt:proof-pr"]);
+    const append = (calls[0]!.options.systemPrompt as { append: string }).append;
+    expect(append).toContain("You, the main agent, hold the two seats, and start no subagent.");
+    expect(append).not.toContain("Different agents hold the two seats.");
   });
 
   it("start a run with no shape with the blocks, the skills and the lines of the shape that it picks, not /handoff-pr (ADR 0031)", async () => {
@@ -4145,7 +4162,7 @@ describe("handoff runs", () => {
   });
 
   it("keep the skills and the lines of the stored shape on a resume (ADR 0031)", async () => {
-    const shape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev@1", pOutput: 0.9, pLight: 0.9 } as const;
+    const shape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev@1", pOutput: 0.9, pLight: 0.9, outputThreshold: 0.8, lightThreshold: 0.8 } as const;
     const { runner, calls } = resumeHandoff({ handoffShape: shape });
     await runner.poll();
     await runner.idle();
@@ -4157,7 +4174,7 @@ describe("handoff runs", () => {
 
   it("resume a handoff run with the shape that it stored, and ask Jev no second time (ADR 0031)", async () => {
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn() };
-    const handoffShape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.9 } as const;
+    const handoffShape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.9, outputThreshold: 0.8, lightThreshold: 0.8 } as const;
     const { runner, calls, runUpdates } = resumeHandoff({ handoffShape }, "question-answered", jev);
     await runner.poll();
     await runner.idle();
@@ -8683,7 +8700,7 @@ describe("check runs", () => {
       expect(fake.runs.claim).toHaveBeenCalledWith(expect.objectContaining({ team: "NS" }));
       expect(fake.wakeups.pending).toHaveBeenCalledWith({ team: "NS" });
       expect(fake.runner.report).toHaveBeenCalledWith(
-        { claimStop: null, usageLimit: null, repo: "buzdyk/hapsland", contract: CONTRACT_VERSION },
+        { claimStop: null, usageLimit: null, repo: "buzdyk/hapsland", contract: CONTRACT_VERSION, slots: { maxRuns: 5, active: 0, forced: 0 } },
         { team: "NS" },
       );
       expect(fake.runner.release).toHaveBeenCalledWith({ runner: TEST_LEASE.runner }, expect.objectContaining({ team: "NS" }));

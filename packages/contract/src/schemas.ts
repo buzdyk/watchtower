@@ -683,26 +683,36 @@ export const Watch = z.object({
 
 // The query of the runner that gave the usage: a turn of a run, a search of the web, or an ops query.
 export const UsageSource = z.enum(["turn", "search", "ops"]);
-// list: the cost at the API list prices. managed: the account of the runner has a plan with its own prices.
-// unknown: the runner does not know the prices of the account.
+// The price table of costUsd, from the SDK. list: the list prices of Claude Code. managed: the rates of the managed
+// settings of the organization. unknown: no price matched the model, so costUsd is a guess.
 export const CostBasis = z.enum(["list", "managed", "unknown"]);
 
-const tokens = z.number().int().min(0);
+// The bounds of one model of a body. A sum of up to 900,000 rows stays below 2^53, so a read of the totals gives an
+// exact integer, and UsageTotals parses it.
+export const MAX_USAGE_TOKENS = 1e10;
+export const MAX_USAGE_COST_USD = 1e6;
+
+const tokens = z.number().int().min(0).max(MAX_USAGE_TOKENS);
 
 export const ModelUsage = z.object({
   inputTokens: tokens,
   outputTokens: tokens,
   cacheReadInputTokens: tokens,
   cacheCreationInputTokens: tokens,
-  // An estimate at the API list prices.
-  costUsd: z.number().min(0),
+  // An estimate. costBasis gives the price table.
+  costUsd: z.number().min(0).max(MAX_USAGE_COST_USD),
   costBasis: CostBasis,
 });
 
-// The body of POST /runs/:id/usage: the modelUsage of the result of one SDK query, by model ID. key: the runner
-// makes it for each query, so a retry of the same query adds no row.
+// The body of POST /runs/:id/usage: the modelUsage of the SDK result of one query, by model ID. The SDK adds up the
+// modelUsage of all the turns of a session, so the body carries the totals of the session, and the api stores the
+// difference to the newest body of the session that is not late, in the order of at. A field below that body, or a
+// model of that body that is not in the body, is a reset: the api stores the body as is. A body with an at before that
+// body, or with the same at and a reset, is late: it adds a query and no tokens. key: the runner makes it for each
+// query, so a retry of the same query adds no row. sessionId: the SDK session of the query.
 export const CreateUsage = z.object({
   key: Id,
+  sessionId: Id,
   source: UsageSource,
   models: z.record(z.string().min(1), ModelUsage).refine((m) => Object.keys(m).length > 0, "at least one model"),
   at: Timestamp,
@@ -737,21 +747,24 @@ export const OpsFollowUp = OpsAction.extract(["runner", "up"]);
 
 // The proof of a handoff run (ADR 0031). shots: the proof of /proof-pr. output: commands and their output only.
 export const HandoffProof = z.enum(["shots", "output"]);
-// The review of a handoff run (ADR 0031). light: one reviewer subagent, the fixes of the main agent and the verdicts
-// of a new reviewer subagent. full: steps 1 to 3 of /handoff-pr.
-export const HandoffReview = z.enum(["light", "full"]);
-// Why an axis of the shape took its value: Jev was sure, Jev was not sure, no Jev answer, a merge hold path, or the
-// fullHandoff flag of the watch.
-export const ShapeReason = z.enum(["jev", "jev-unsure", "no-jev", "hold-path", "user"]);
+// The review of a handoff run (ADR 0031). skim: the main agent holds both seats and starts no subagent. light: one
+// reviewer subagent, the fixes of the main agent and the verdicts of a new reviewer subagent. full: steps 1 to 3 of
+// /handoff-pr.
+export const HandoffReview = z.enum(["skim", "light", "full"]);
+// Why an axis of the shape took its value: Jev was sure, Jev was not sure, no Jev answer, a merge hold path, the
+// fullHandoff flag of the watch, or a small branch (the size rule, only for the review).
+export const ShapeReason = z.enum(["jev", "jev-unsure", "no-jev", "hold-path", "user", "size"]);
 // The reasons that end the pick (ADR 0031, rules 1 and 2): both axes have the same one, and no Jev answer.
 const pickEnds: ReadonlySet<string> = new Set(["user", "no-jev"]);
-// The threshold of each axis (ADR 0031, rule 3): at or above it, the axis takes its cheap value. The eval of
-// packages/runner/eval/handoff tunes them. A change goes to ADR 0031 too.
-export const HANDOFF_OUTPUT_THRESHOLD = 0.8;
-export const HANDOFF_LIGHT_THRESHOLD = 0.8;
+// The threshold that the read gives each axis of a stored shape with a Jev answer and no threshold keys: the fixed
+// threshold of the pick before WT-814.
+const OLD_SHAPE_THRESHOLD = 0.8;
+// The size rule (ADR 0031): a branch with output proof, a line count for each file and at most this many added and
+// removed lines gets the skim review. A change goes to ADR 0031 too.
+export const HANDOFF_SKIM_MAX_LINES = 50;
 // The shape of a handoff run (ADR 0031). The safe side is shots and full. The refine accepts only a shape that the
-// rules of the pick can give. It does not check the threshold.
-export const HandoffShape = z
+// rules of the pick can give. It does not check the probabilities against the thresholds: HandoffShape does.
+const ShapeFields = z
   .object({
     proof: HandoffProof,
     proofReason: ShapeReason,
@@ -763,6 +776,10 @@ export const HandoffShape = z
     pOutput: z.number().min(0).max(1).nullable(),
     // The probability that light review is enough. Null when no Jev answer.
     pLight: z.number().min(0).max(1).nullable(),
+    // The outputProofThreshold and the lightReviewThreshold of the settings of the team at the pick (ADR 0036).
+    // Null when no Jev answer.
+    outputThreshold: z.number().min(0).max(1).nullable(),
+    lightThreshold: z.number().min(0).max(1).nullable(),
   })
   .superRefine((shape, ctx) => {
     const fail = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
@@ -770,18 +787,19 @@ export const HandoffShape = z
       { key: "proof", value: shape.proof, reason: shape.proofReason, safe: "shots", cheap: "output" },
       { key: "review", value: shape.review, reason: shape.reviewReason, safe: "full", cheap: "light" },
     ] as const;
+    const jevKeys = ["model", "pOutput", "pLight", "outputThreshold", "lightThreshold"] as const;
     if (pickEnds.has(shape.proofReason) || pickEnds.has(shape.reviewReason)) {
       // Rules 1 and 2: the pick ends with the safe value of each axis, the same reason on both, and no Jev answer.
       if (shape.proofReason !== shape.reviewReason) fail("reviewReason", "user and no-jev apply to both axes");
       for (const axis of axes) if (axis.value !== axis.safe) fail(axis.key, "user and no-jev give the safe value");
-      for (const key of ["model", "pOutput", "pLight"] as const) {
-        if (shape[key] !== null) fail(key, "a shape with no Jev answer has no Jev model and no probabilities");
+      for (const key of jevKeys) {
+        if (shape[key] !== null) fail(key, "a shape with no Jev answer has no Jev model, no probabilities and no thresholds");
       }
       return;
     }
     // Rules 3 and 4: Jev answered.
-    for (const key of ["model", "pOutput", "pLight"] as const) {
-      if (shape[key] === null) fail(key, "a shape with a Jev answer has the Jev model and the probabilities");
+    for (const key of jevKeys) {
+      if (shape[key] === null) fail(key, "a shape with a Jev answer has the Jev model, the probabilities and the thresholds");
     }
     for (const axis of axes) {
       if (axis.reason === "jev" && axis.value !== axis.cheap) fail(axis.key, "jev gives the cheap value");
@@ -789,16 +807,43 @@ export const HandoffShape = z
     }
     if (shape.proofReason === "hold-path") fail("proofReason", "hold-path applies only to the review");
     if (shape.reviewReason === "hold-path" && shape.review !== "full") fail("review", "hold-path gives the full review");
+    // The size rule: only it gives skim, and only with output proof.
+    if (shape.proofReason === "size") fail("proofReason", "size applies only to the review");
+    if (shape.reviewReason === "size" && shape.review !== "skim") fail("review", "size gives the skim review");
+    if (shape.review === "skim" && shape.reviewReason !== "size") fail("reviewReason", "only size gives the skim review");
+    if (shape.review === "skim" && shape.proof !== "output") fail("proof", "the skim review has output proof");
   });
+// The shape that the runner writes. Rule 3 also: jev needs a probability at or above the threshold of its axis, and
+// jev-unsure a probability below it.
+export const HandoffShape = ShapeFields.superRefine((shape, ctx) => {
+  const axes = [
+    { key: "proof", reason: shape.proofReason, p: shape.pOutput, threshold: shape.outputThreshold },
+    { key: "review", reason: shape.reviewReason, p: shape.pLight, threshold: shape.lightThreshold },
+  ] as const;
+  for (const { key, reason, p, threshold } of axes) {
+    if (p === null || threshold === null) continue;
+    if (reason === "jev" && p < threshold) ctx.addIssue({ code: "custom", path: [key], message: "jev needs a probability at or above the threshold" });
+    if (reason === "jev-unsure" && p >= threshold) ctx.addIssue({ code: "custom", path: [key], message: "jev-unsure needs a probability below the threshold" });
+  }
+});
+// The shape of a stored run. A shape from before the thresholds has no key for them: the read gives
+// OLD_SHAPE_THRESHOLD with a Jev answer, and null with none. The read does not check rule 3, so that a stored shape
+// does not make its run unreadable. A write uses HandoffShape.
+export const StoredHandoffShape = z.preprocess((value) => {
+  if (typeof value !== "object" || value === null) return value;
+  const shape = value as Record<string, unknown>;
+  const old = pickEnds.has(String(shape.proofReason)) || pickEnds.has(String(shape.reviewReason)) ? null : OLD_SHAPE_THRESHOLD;
+  return { outputThreshold: old, lightThreshold: old, ...shape };
+}, ShapeFields);
 
 // What the review and the proof of a handoff run found (ADR 0031), for the calibration of the thresholds. The round of
 // the run holds the findings of the reviewer's seat; this record holds only the counts that the round does not have.
 // The refine checks only the counts. The PATCH checks the nulls against the shape of the run.
 export const HandoffOutcome = z
   .object({
-    // A full review: the blockers of step 1 after the merge of the reports. Null in a light review.
+    // A full review: the blockers of step 1 after the merge of the reports. Null in a light or a skim review.
     sliceBlocking: z.number().int().min(0).nullable(),
-    // A full review: the other findings of step 1 after the merge of the reports. Null in a light review.
+    // A full review: the other findings of step 1 after the merge of the reports. Null in a light or a skim review.
     sliceNonBlocking: z.number().int().min(0).nullable(),
     // The new blockers that the re-grills of steps 3 to 6 found in the fixes, the sum of each pass.
     regrillBlocking: z.number().int().min(0),
@@ -980,7 +1025,7 @@ export const Run = z.object({
   bundleVersion: z.object({ bundle: BundleName, number: z.number().int().min(1) }).nullable(),
   // The shape of a handoff run (ADR 0031). Null for a run that is not a handoff run, and null until the runner
   // picks the shape.
-  handoffShape: HandoffShape.nullable(),
+  handoffShape: StoredHandoffShape.nullable(),
   // What the review and the proof of a handoff run found (ADR 0031). Null for a run that is not a handoff run, and
   // null until the main agent records it in step 6.
   handoffOutcome: HandoffOutcome.nullable(),
@@ -988,6 +1033,10 @@ export const Run = z.object({
   handedBack: z.boolean(),
   // The sums of the usage rows of the run. Null: the run has no usage row.
   usage: UsageTotals.nullable(),
+  // When the user pressed Start now on the queued run (POST /runs/:id/start-now). A forced run takes a free slot of
+  // max_runs, else the one forced slot of the runner. The force holds for each turn of the run, and the end of the run
+  // (done or failed) clears it. Null: the run is not forced.
+  forcedAt: Timestamp.nullable(),
 });
 
 // The query of GET /runs. team: only the runs of the watches of the team. Without it: the runs of all the teams.
@@ -1533,6 +1582,13 @@ export const UsageLimit = z.object({
   limit: z.string().min(1).nullable(),
 });
 
+// The agent turns of the runner. active counts the turns in the forced slot too, so it can be over maxRuns.
+export const RunnerSlots = z.object({
+  maxRuns: z.number().int().min(0),
+  active: z.number().int().min(0),
+  forced: z.number().int().min(0),
+});
+
 export const ReportRunner = z.object({
   // Null when the runner claims runs.
   claimStop: ClaimStop.nullable(),
@@ -1546,6 +1602,9 @@ export const ReportRunner = z.object({
     .default(null),
   // The CONTRACT_VERSION of the runner. Null when the runner does not send it.
   contract: z.string().min(1).nullable().default(null),
+  // The agent turns of the runner: max_runs, the active turns, and the active turns in the forced slot. Null from a
+  // runner that does not send it.
+  slots: RunnerSlots.nullable().default(null),
 });
 
 // The API sets reportedAt with its own clock.
@@ -1606,8 +1665,18 @@ export const RunnerPackageQuery = z.object({ contract: ContractVersion });
 // supervisor. Without kind: no ops run and no wakeup of an ops run, for the runner. runner: the process that
 // claims, as in UpdateRun. The claimed run gets its turn. GET /wakeups does not read it. team: only the runs of the
 // watches of the team, and their wakeups (ADR 0033). A file-extraction wakeup goes by the team of its extraction,
-// not of its watch. The query must have the team.
-export const ClaimQuery = z.object({ kind: z.literal("ops").optional(), runner: z.uuid().optional(), team: Team });
+// not of its watch. The query must have the team. forced: only a forced run (Run.forcedAt), for the forced slot of
+// the runner. Without it, the claim gives the forced runs first. GET /wakeups does not read it. The query string
+// carries it as forced=true.
+export const ClaimQuery = z.object({
+  kind: z.literal("ops").optional(),
+  runner: z.uuid().optional(),
+  team: Team,
+  forced: z
+    .union([z.literal(true), z.literal("true")])
+    .transform(() => true as const)
+    .optional(),
+});
 
 // The body of POST /ops: the action and the team of the ops run (ADR 0033). The API gives
 // 400 for pull, up and release of a team other than WT. It also gives 400 for a team other than WT with no current
@@ -2674,6 +2743,7 @@ export type Stacks = z.infer<typeof Stacks>;
 export type ClaimStop = z.infer<typeof ClaimStop>;
 export type UsageLimit = z.infer<typeof UsageLimit>;
 export type ReportRunner = z.input<typeof ReportRunner>;
+export type RunnerSlots = z.infer<typeof RunnerSlots>;
 export type RunnerReport = z.infer<typeof RunnerReport>;
 export type RunnerState = z.infer<typeof RunnerState>;
 export type TakeLease = z.infer<typeof TakeLease>;

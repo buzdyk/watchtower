@@ -2,13 +2,18 @@ import { readFileSync } from "node:fs";
 import { DEFAULT_TEAM_SETTINGS, globRegex, HandoffProof, HandoffReview } from "@watchtower/contract";
 import { z } from "zod";
 
+// The review values that Jev answers and that the eval labels: skim comes from the size rule, not from Jev. A skim
+// label is WT-815.
+export const LabelReview = HandoffReview.exclude(["skim"]);
+export type LabelReview = z.infer<typeof LabelReview>;
+
 // A merged PR of the handoff eval (README.md): the state that a run sends to Jev, and the shape that the PR needed.
 export const Case = z.object({
   id: z.string(),
   pr: z.number(),
   merge: z.string().regex(/^[0-9a-f]{40}$/),
   issue: z.string(),
-  label: z.object({ proof: HandoffProof, review: HandoffReview }),
+  label: z.object({ proof: HandoffProof, review: LabelReview }),
   why: z.string().min(1),
   title: z.string().min(1),
   description: z.string().min(1),

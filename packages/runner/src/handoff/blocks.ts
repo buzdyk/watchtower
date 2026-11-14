@@ -14,19 +14,21 @@ export const BLOCKS = {
   mergeBase: read("merge-base"),
   fullReview: read("full-review"),
   lightReview: read("light-review"),
-  // Step 4 of both reviews: the items that steps 1 to 3 left, and the check of the round before the close.
+  // The main agent holds both seats and starts no subagent.
+  skimReview: read("skim-review"),
+  // Step 4 of each review: the items that steps 1 to 3 left, and the check of the round before the close.
   outstanding: read("outstanding"),
   shotsProof: read("shots-proof"),
   outputProof: read("output-proof"),
   close: read("close"),
 };
 
-// The blocks of a shape, in order, with the PR number in place. Only the cheap value of an axis gets its cheap block.
+// The blocks of a shape, in order, with the PR number in place. Only a cheap value of an axis gets its cheap block.
 // Each other value gets the block of the safe value (ADR 0031).
 export function handoffBlocks(pr: number, shape: Shape): string[] {
   return [
     BLOCKS.mergeBase,
-    shape.review === "light" ? BLOCKS.lightReview : BLOCKS.fullReview,
+    shape.review === "skim" ? BLOCKS.skimReview : shape.review === "light" ? BLOCKS.lightReview : BLOCKS.fullReview,
     BLOCKS.outstanding,
     shape.proof === "output" ? BLOCKS.outputProof : BLOCKS.shotsProof,
     BLOCKS.close,
@@ -34,7 +36,9 @@ export function handoffBlocks(pr: number, shape: Shape): string[] {
 }
 
 // The skills that the blocks of a shape call. The instructions come from the first message, so the session does not
-// list handoff-pr. A light review runs no /grill-pr agent.
+// list handoff-pr. A light review runs no /grill-pr agent. A skim review runs no grill skill: the main agent applies
+// the review lens itself.
 export function handoffSkills(shape: Shape): string[] {
+  if (shape.review === "skim") return ["proof-pr"];
   return [...(shape.review === "light" ? [] : ["grill-pr"]), "grill-pr-review", "proof-pr"];
 }

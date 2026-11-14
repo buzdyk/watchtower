@@ -4,11 +4,12 @@
 //   pnpm --filter @watchtower/runner eval:handoff report   prints the report of out/results.jsonl again
 //
 // run reads JEV_API_TOKEN. Both print, for each threshold of each axis, the count of cases that get the cheap
-// value and the misses. HANDOFF_OUTPUT_THRESHOLD and HANDOFF_LIGHT_THRESHOLD in @watchtower/contract are the pick from this report.
+// value and the misses. outputProofThreshold and lightReviewThreshold in the settings of a team are the pick from this
+// report (ADR 0036). The report gives the values of DEFAULT_TEAM_SETTINGS.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { HANDOFF_LIGHT_THRESHOLD, HANDOFF_OUTPUT_THRESHOLD } from "@watchtower/contract";
+import { DEFAULT_TEAM_SETTINGS } from "@watchtower/contract";
 import { createJev, type JevPort } from "../../src/jev.ts";
 import { type Case, heldCase, readCases, report, reportTable, type Result } from "./cases.ts";
 
@@ -42,7 +43,8 @@ function print(results: Result[]) {
   console.log("");
   console.log(reportTable(report(results)));
   console.log("");
-  console.log(`HANDOFF_OUTPUT_THRESHOLD is ${HANDOFF_OUTPUT_THRESHOLD}. HANDOFF_LIGHT_THRESHOLD is ${HANDOFF_LIGHT_THRESHOLD}.`);
+  const { outputProofThreshold, lightReviewThreshold } = DEFAULT_TEAM_SETTINGS;
+  console.log(`The default outputProofThreshold is ${outputProofThreshold}. The default lightReviewThreshold is ${lightReviewThreshold}.`);
 }
 
 async function main(command: string | undefined) {
