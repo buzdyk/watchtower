@@ -28,6 +28,23 @@ describe("layout", () => {
     }
   });
 
+  it("has small group titles with space above them, no indent on the links of a group, and a side menu that scrolls", () => {
+    // jsdom has no layout, so the test checks the rules.
+    const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const rule = (selector: string) => new RegExp(`(^|\\})\\s*${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`, "m").exec(css)?.[2];
+    expect(rule(".nav-title")).toMatch(/font-size:\s*var\(--text-xs\);/);
+    expect(rule(".nav-title")).toMatch(/letter-spacing:\s*0\.06em;/);
+    expect(rule(".nav-title")).toMatch(/padding:\s*var\(--space-4\) var\(--space-3\) var\(--space-1\);/);
+    expect(css).not.toMatch(/\.nav-sub\s*>\s*li\s*>\s*a/);
+    // From 768px the side menu has the height of the screen. It scrolls, so the minor links stay in reach.
+    expect(css).toMatch(/\.sidebar\s*\{[^}]*height:\s*100vh;[^}]*overflow-y:\s*auto;/);
+    // The nav has no start button, so it has no rules for one.
+    expect(css).not.toMatch(/\.nav-add|\.nav-link-row/);
+    // The start button of the Chats page is a target of 2rem, more than the 24px minimum of WCAG 2.5.8.
+    expect(rule(".start-add")).toMatch(/width:\s*2rem;/);
+    expect(rule(".start-add")).toMatch(/height:\s*2rem;/);
+  });
+
   it("has a skip link first, which moves the focus to main", async ({ signal }) => {
     const v = view(fakeClient(), "/inbox/routing");
     const user = setupUser(signal);
@@ -97,15 +114,16 @@ describe("layout", () => {
     expect(within(side).getByText("Watches").closest("a")).toBeNull();
     const watches = within(side).getByRole("list", { name: "Watches" });
     expect(within(watches).getAllByRole("link").map((l) => l.textContent)).toEqual(["Scoping", "Dev", "Handoff"]);
-    // The start button is next to Chats, not in the Watches title.
+    // Chats is a link of its own after the stages, with no title and no start button: the start button is on its page.
     const chats = within(side).getByRole("link", { name: "Chats" });
     expect(chats.closest("ul")).not.toBe(watches);
-    expect(chats.parentElement).toContainElement(within(side).getByRole("button", { name: "Start a watch" }));
+    expect(chats.closest("ul")).toBe(watches.closest("li")!.closest("ul"));
+    expect(chats.closest("li")!.previousElementSibling).toBe(watches.closest("li"));
+    expect(within(side).queryByRole("button", { name: "Start a watch" })).not.toBeInTheDocument();
     // Done and Events are for a look back: they go last, apart from the titles.
     const done = within(side).getByRole("link", { name: "Done" });
     expect(done.closest(".nav-minor")).toBe(within(side).getByRole("link", { name: "Events" }).closest(".nav-minor"));
     expect(done.closest(".nav-minor")).not.toBeNull();
-    expect(within(side).getByRole("button", { name: "Start a watch" })).toBeInTheDocument();
   });
 
   for (const [path, name] of [

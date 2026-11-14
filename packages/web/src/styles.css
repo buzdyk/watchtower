@@ -333,16 +333,15 @@ a {
     display: none;
   }
 
-  /* A sticky element is a stacking context, so the start popup in the side menu is above the content
-     only when the side menu is. */
+  /* The side menu scrolls on a short screen, so the minor links stay in reach when Routing shows. */
   .sidebar {
     position: sticky;
     top: 0;
-    z-index: 10;
     display: flex;
     flex-direction: column;
     gap: var(--space-5);
     height: 100vh;
+    overflow-y: auto;
     padding: var(--space-5) var(--space-4);
     background: var(--gray-2);
     border-right: 1px solid var(--gray-6);
@@ -402,42 +401,45 @@ a {
 
 .nav-title {
   display: block;
-  padding: var(--space-3) var(--space-3) var(--space-1);
-  font-size: var(--text-sm);
+  padding: var(--space-4) var(--space-3) var(--space-1);
+  font-size: var(--text-xs);
   font-weight: 600;
   color: var(--gray-11);
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.06em;
 }
 
-.nav-link-row {
+/* The title of a page and its start button on one line. */
+.page-head {
   display: flex;
-  gap: var(--space-1);
   align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-5);
 }
 
-.nav-link-row > a {
-  flex: 1;
+.page .page-head h1 {
+  margin: 0;
 }
 
 /* A target of 26px, more than the 24px minimum of WCAG 2.5.8. */
-.nav-add {
+.start-add {
+  flex: none;
   width: 2rem;
   height: 2rem;
   padding: 0;
-  margin-right: var(--space-1);
   font: inherit;
   font-size: var(--text-lg);
   line-height: 1;
   color: var(--gray-11);
   cursor: pointer;
   background: none;
-  border: 1px solid transparent;
+  border: 1px solid var(--gray-6);
   border-radius: 8px;
 }
 
-.nav-add:hover,
-.nav-add[aria-expanded="true"] {
+.start-add:hover,
+.start-add[aria-expanded="true"] {
   color: var(--accent-fg);
   background: var(--accent-muted);
 }
@@ -483,10 +485,6 @@ a {
 .modal-header h2 {
   margin: 0;
   font-size: var(--text-lg);
-}
-
-.nav-sub > li > a {
-  padding-left: var(--space-5);
 }
 
 /* A link that matters less: it sits apart, in a lighter weight and color. */
@@ -590,7 +588,8 @@ a {
   list-style: none;
 }
 
-.page h1 + .runner-rows {
+.page h1 + .runner-rows,
+.page-head + .runner-rows {
   margin: 0 0 var(--space-4);
 }
 

@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import type { ChatListItem } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { PageState } from "../components/PageBody.tsx";
+import { StartWatchDialog } from "../components/StartWatchDialog.tsx";
 import { TeamCheckouts } from "../components/RunnerRow.tsx";
 import { Time } from "../components/Time.tsx";
 import { useTeams } from "../runners.tsx";
@@ -11,14 +12,17 @@ import { useLive } from "../useLive.ts";
 
 // The chats (ADR 0038), newest first: the open ones, or the closed ones. A chat reads the primary checkout of the
 // runner of its team, so the page shows the state of each checkout. The filters are outside the keyed list, so a
-// filter button keeps the focus when the list changes.
+// filter button keeps the focus when the list changes. The start button is on the line of the title.
 export function ChatsPage() {
   const [closed, setClosed] = useState(false);
   return (
     <section className="page" aria-labelledby="page-title">
-      <h1 id="page-title" tabIndex={-1}>
-        Chats
-      </h1>
+      <div className="page-head">
+        <h1 id="page-title" tabIndex={-1}>
+          Chats
+        </h1>
+        <StartWatchDialog />
+      </div>
       {!closed && <TeamCheckouts />}
       <div className="filters" role="group" aria-label="Chats">
         <button type="button" className="filter" aria-pressed={!closed} onClick={() => setClosed(false)}>

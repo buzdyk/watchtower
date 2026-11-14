@@ -1,17 +1,15 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { useLocation, useNavigate } from "react-router";
+import { useNavigate } from "react-router";
 import { StartWatchForm } from "../pages/StartWatchForm.tsx";
 import { useStartDraft } from "../startDraft.tsx";
 
 const FOCUSABLE = "a[href], button:not(:disabled), textarea:not(:disabled), input:not(:disabled)";
 
-// The + next to Chats in the nav. It opens a popup with the start form. A started chat or watch opens its page.
-// A typed prompt stays after the popup closes.
-// The popup is not in a portal: in the mobile menu, a click in a portal is outside the menu and closes it.
-export function StartWatchDialog({ onNavigate }: { onNavigate?: () => void }) {
+// The + next to the title of the Chats page. It opens a popup with the start form. A started chat or watch opens its
+// page. A typed prompt stays after the popup closes, and after the user goes to another page.
+export function StartWatchDialog() {
   const id = useId();
   const navigate = useNavigate();
-  const { pathname } = useLocation();
   const [open, setOpen] = useState(false);
   const { prompt, setPrompt, sending, setSending, error, setError } = useStartDraft();
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -36,12 +34,7 @@ export function StartWatchDialog({ onNavigate }: { onNavigate?: () => void }) {
     if (open && sending) closeRef.current?.focus();
   }, [open, sending]);
 
-  // A new page closes the popup. A watch that starts from the other menu opens its page, and this popup must not stay open.
-  useEffect(() => {
-    setOpen(false);
-  }, [pathname]);
-
-  // Escape closes the popup only, not the mobile menu around it. Tab stays in the popup.
+  // Escape closes the popup. Tab stays in the popup.
   // A click on a spot that cannot have the focus, such as the title or a disabled button, moves the focus to the popup.
   // Then Tab goes to the first item and Shift+Tab to the last item.
   const onKeyDown = (event: KeyboardEvent) => {
@@ -71,7 +64,7 @@ export function StartWatchDialog({ onNavigate }: { onNavigate?: () => void }) {
       <button
         ref={buttonRef}
         type="button"
-        className="nav-add"
+        className="start-add"
         aria-label="Start a watch"
         aria-haspopup="dialog"
         aria-expanded={open}
@@ -105,7 +98,6 @@ export function StartWatchDialog({ onNavigate }: { onNavigate?: () => void }) {
               onErrorChange={setError}
               onStarted={(path) => {
                 setOpen(false);
-                onNavigate?.();
                 navigate(path);
               }}
             />

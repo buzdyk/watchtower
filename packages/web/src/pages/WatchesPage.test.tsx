@@ -1,4 +1,4 @@
-import { act, fireEvent, waitFor, within } from "@testing-library/react";
+import { act, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, ApiTimeoutError, DONE_LIMIT, type DoneIssue, type DoneRow, StartedChat, UnreadableBodyError } from "@watchtower/contract";
 import { doneWatch, inProgressWatch, issue, run, stackRow, stackRun, stacks, watch } from "../test/fixtures.ts";
@@ -40,9 +40,9 @@ function onWatchPage(client: ReturnType<typeof fakeClient>, issue: string | null
 describe("start form", () => {
   it("hides the issue key until the user clicks Advanced, and has no kind select", async ({ signal }) => {
     const user = setupUser(signal);
-    const v = view(fakeClient(), "/watches");
+    const v = view(fakeClient(), "/chats");
     await openForm(user, v);
-    await v.findByText("No watches in scoping.");
+    await v.findByText("No open chats.");
     expect(promptBox(v)).toBeVisible();
     expect(v.queryByRole("textbox", { name: "Issue key" })).not.toBeInTheDocument();
     expect(v.queryByRole("combobox")).not.toBeInTheDocument();
@@ -57,7 +57,7 @@ describe("start form", () => {
     const user = setupUser(signal);
     const client = fakeClient({ startChat: async () => startedChat("Look into the logs") });
     onChatPage(client);
-    const v = view(client, "/watches");
+    const v = view(client, "/chats");
     await openForm(user, v);
     await user.type(promptBox(v), "Look into the logs");
     await user.click(start(v));
@@ -72,7 +72,7 @@ describe("start form", () => {
     const user = setupUser(signal);
     const client = fakeClient({ createWatch: async () => started("WT-40") });
     onWatchPage(client, "WT-40");
-    const v = view(client, "/watches");
+    const v = view(client, "/chats");
     await openForm(user, v);
     await user.click(advanced(v));
     await user.type(keyField(v), "  wt-40 ");
@@ -86,7 +86,7 @@ describe("start form", () => {
     const user = setupUser(signal);
     const client = fakeClient({ createWatch: async () => started("WT-40", "Keep it small") });
     onWatchPage(client, "WT-40");
-    const v = view(client, "/watches");
+    const v = view(client, "/chats");
     await openForm(user, v);
     await user.type(promptBox(v), "Keep it small");
     await user.click(advanced(v));
@@ -98,7 +98,7 @@ describe("start form", () => {
   it("shows an error on the prompt box without a prompt and an issue key, and sends nothing", async ({ signal }) => {
     const user = setupUser(signal);
     const client = fakeClient();
-    const v = view(client, "/watches");
+    const v = view(client, "/chats");
     await openForm(user, v);
     await user.type(promptBox(v), "   ");
     await user.click(start(v));
@@ -115,7 +115,7 @@ describe("start form", () => {
       error: "validation failed",
       issues: [{ path: "prompt", message: "write a prompt, or give an issue key" }],
     });
-    const v = view(fakeClient({ startChat: () => Promise.reject(error) }), "/watches");
+    const v = view(fakeClient({ startChat: () => Promise.reject(error) }), "/chats");
     await openForm(user, v);
     await user.type(promptBox(v), "Look into it");
     await user.click(start(v));
@@ -127,7 +127,7 @@ describe("start form", () => {
   it("shows the message next to an invalid key and sends nothing", async ({ signal }) => {
     const user = setupUser(signal);
     const client = fakeClient();
-    const v = view(client, "/watches");
+    const v = view(client, "/chats");
     await openForm(user, v);
     await user.click(advanced(v));
     await user.type(keyField(v), "WT 12");
@@ -143,7 +143,7 @@ describe("start form", () => {
     const user = setupUser(signal);
     const client = fakeClient({ startChat: async () => startedChat("Look into the logs") });
     onChatPage(client);
-    const v = view(client, "/watches");
+    const v = view(client, "/chats");
     await openForm(user, v);
     await user.click(advanced(v));
     await user.type(keyField(v), "WT-12");
@@ -156,7 +156,7 @@ describe("start form", () => {
   it("shows the API message on a 409 and keeps the key", async ({ signal }) => {
     const user = setupUser(signal);
     const message = "issue WT-12 already has a queued, running, waiting or interrupted run";
-    const v = view(fakeClient({ createWatch: () => Promise.reject(new ApiRequestError(409, { error: message })) }), "/watches");
+    const v = view(fakeClient({ createWatch: () => Promise.reject(new ApiRequestError(409, { error: message })) }), "/chats");
     await openForm(user, v);
     await user.click(advanced(v));
     await user.type(keyField(v), "WT-12");
@@ -173,7 +173,7 @@ describe("start a chat", () => {
     const user = setupUser(signal);
     const client = fakeClient({ startChat: async () => startedChat("Write an ADR") });
     onChatPage(client);
-    const v = view(client, "/watches");
+    const v = view(client, "/chats");
     await openForm(user, v);
     expect(v.getByRole("button", { name: "Start chat" })).toBeInTheDocument();
     await user.click(advanced(v));
@@ -189,10 +189,12 @@ describe("start a chat", () => {
 });
 
 describe("start popup", () => {
-  it("shows the + on /watches and no form", async () => {
-    const v = view(fakeClient(), "/watches");
-    expect(await v.findByRole("heading", { name: "Scoping" })).toBeInTheDocument();
+  it("shows the + on the title line of /chats and no form", async () => {
+    const v = view(fakeClient(), "/chats");
+    const title = await v.findByRole("heading", { level: 1, name: "Chats" });
     expect(plus(v)).toBeVisible();
+    expect(title.parentElement).toHaveClass("page-head");
+    expect(title.parentElement).toContainElement(plus(v));
     expect(v.queryByRole("form", { name: "Start a watch" })).not.toBeInTheDocument();
   });
 
@@ -200,7 +202,7 @@ describe("start popup", () => {
     const user = setupUser(signal);
     const client = fakeClient({ startChat: async () => startedChat("Look into the logs") });
     onChatPage(client);
-    const v = view(client, "/watches/dev");
+    const v = view(client, "/chats");
     await openForm(user, v);
     await user.type(promptBox(v), "Look into the logs");
     await user.click(within(v.getByRole("dialog")).getByRole("button", { name: "Close" }));
@@ -214,11 +216,13 @@ describe("start popup", () => {
     await user.click(v.getByRole("dialog").parentElement!);
     expect(v.queryByRole("dialog")).not.toBeInTheDocument();
     // The prompt stays when the user goes to another page.
+    await user.click(v.getByRole("link", { name: "Dashboard" }));
     await user.click(v.getByRole("link", { name: "Chats" }));
     await openForm(user, v);
     expect(promptBox(v)).toHaveValue("Look into the logs");
     await user.click(start(v));
     expect(await v.findByRole("heading", { name: "Chat" })).toBeInTheDocument();
+    await user.click(v.getByRole("link", { name: "Chats" }));
     await openForm(user, v);
     expect(promptBox(v)).toHaveValue("");
   });
@@ -228,7 +232,7 @@ describe("start popup", () => {
     let resolve: (value: ReturnType<typeof startedChat>) => void = () => {};
     const client = fakeClient({ startChat: () => new Promise((r) => (resolve = r)) });
     onChatPage(client);
-    const v = view(client, "/watches/dev");
+    const v = view(client, "/chats");
     await openForm(user, v);
     await user.type(promptBox(v), "Look into the logs");
     await user.click(start(v));
@@ -246,6 +250,7 @@ describe("start popup", () => {
     expect(client.chats.start).toHaveBeenCalledTimes(1);
     await act(async () => resolve(startedChat("Look into the logs")));
     expect(await v.findByRole("heading", { name: "Chat" })).toBeInTheDocument();
+    await user.click(v.getByRole("link", { name: "Chats" }));
     await openForm(user, v);
     expect(start(v)).toBeEnabled();
     expect(promptBox(v)).toHaveValue("");
@@ -261,7 +266,7 @@ describe("start popup", () => {
           if (options?.timeoutMs !== undefined) setTimeout(() => reject(new ApiTimeoutError(options.timeoutMs!)), options.timeoutMs);
         }),
     });
-    const v = view(client, "/watches/dev");
+    const v = view(client, "/chats");
     await openForm(user, v);
     await user.type(promptBox(v), "Look into the logs");
     await user.click(start(v));
@@ -287,7 +292,7 @@ describe("start popup", () => {
 
   it("points to Watches, not Chats, when the start of a watch with an issue key gets no answer", async ({ signal }) => {
     const user = setupUser(signal);
-    const v = view(fakeClient({ createWatch: () => Promise.reject(new ApiTimeoutError(30_000)) }), "/watches/dev");
+    const v = view(fakeClient({ createWatch: () => Promise.reject(new ApiTimeoutError(30_000)) }), "/chats");
     await openForm(user, v);
     await user.click(advanced(v));
     await user.type(keyField(v), "WT-12");
@@ -300,7 +305,7 @@ describe("start popup", () => {
 
   it("a 201 whose body the client cannot read tells that the API started the chat, not that the start failed", async ({ signal }) => {
     const user = setupUser(signal);
-    const v = view(fakeClient({ startChat: () => Promise.reject(new UnreadableBodyError(201, new SyntaxError("Unexpected end of JSON input"))) }), "/watches/dev");
+    const v = view(fakeClient({ startChat: () => Promise.reject(new UnreadableBodyError(201, new SyntaxError("Unexpected end of JSON input"))) }), "/chats");
     await openForm(user, v);
     await user.type(promptBox(v), "Look into the logs");
     await user.click(start(v));
@@ -312,7 +317,7 @@ describe("start popup", () => {
   it("a 201 whose body does not agree with the schema tells that the API started the chat, not that the start failed", async ({ signal }) => {
     const user = setupUser(signal);
     const zod = StartedChat.safeParse({ chat: 1 }).error;
-    const v = view(fakeClient({ startChat: () => Promise.reject(zod) }), "/watches/dev");
+    const v = view(fakeClient({ startChat: () => Promise.reject(zod) }), "/chats");
     await openForm(user, v);
     await user.type(promptBox(v), "Look into the logs");
     await user.click(start(v));
@@ -323,7 +328,7 @@ describe("start popup", () => {
 
   it("a 201 of a watch with an issue key whose body the client cannot read tells that the API started the watch", async ({ signal }) => {
     const user = setupUser(signal);
-    const v = view(fakeClient({ createWatch: () => Promise.reject(new UnreadableBodyError(201, new SyntaxError("Unexpected end of JSON input"))) }), "/watches/dev");
+    const v = view(fakeClient({ createWatch: () => Promise.reject(new UnreadableBodyError(201, new SyntaxError("Unexpected end of JSON input"))) }), "/chats");
     await openForm(user, v);
     await user.click(advanced(v));
     await user.type(keyField(v), "WT-12");
@@ -333,27 +338,9 @@ describe("start popup", () => {
     expect(alert).toHaveTextContent("The API answered 201: it started the watch. The page cannot read the body of the answer: look in Watches for the watch.");
   });
 
-  it("shares the prompt between the mobile menu and the side menu", async ({ signal }) => {
+  it("opens from the + of the Chats page with the focus on the prompt, and closes on Escape with the focus back on the +", async ({ signal }) => {
     const user = setupUser(signal);
-    const v = view(fakeClient(), "/watches/dev");
-    await user.click(v.getByRole("button", { name: "Menu" }));
-    const menu = v.getByRole("navigation", { name: "Menu" });
-    await user.click(within(menu).getByRole("button", { name: "Start a watch" }));
-    await user.type(promptBox(v), "Look into the logs");
-    await user.keyboard("{Escape}");
-    await user.click(v.getByRole("button", { name: "Menu" }));
-    expect(v.queryByRole("navigation", { name: "Menu" })).not.toBeInTheDocument();
-    await openForm(user, v);
-    expect(promptBox(v)).toHaveValue("Look into the logs");
-    await user.keyboard("{Escape}");
-    await user.click(v.getByRole("button", { name: "Menu" }));
-    await user.click(within(v.getByRole("navigation", { name: "Menu" })).getByRole("button", { name: "Start a watch" }));
-    expect(promptBox(v)).toHaveValue("Look into the logs");
-  });
-
-  it("opens from the + of the nav with the focus on the prompt, and closes on Escape with the focus back on the +", async ({ signal }) => {
-    const user = setupUser(signal);
-    const v = view(fakeClient(), "/watches/dev");
+    const v = view(fakeClient(), "/chats");
     expect(plus(v)).toHaveAttribute("aria-expanded", "false");
     expect(v.queryByRole("dialog")).not.toBeInTheDocument();
     await openForm(user, v);
@@ -367,7 +354,7 @@ describe("start popup", () => {
 
   it("closes on Close and on a click outside the popup", async ({ signal }) => {
     const user = setupUser(signal);
-    const v = view(fakeClient(), "/watches/dev");
+    const v = view(fakeClient(), "/chats");
     await openForm(user, v);
     await user.click(within(v.getByRole("dialog")).getByRole("button", { name: "Close" }));
     expect(v.queryByRole("dialog")).not.toBeInTheDocument();
@@ -378,7 +365,7 @@ describe("start popup", () => {
 
   it("keeps the focus in the popup on Tab", async ({ signal }) => {
     const user = setupUser(signal);
-    const v = view(fakeClient(), "/watches/dev");
+    const v = view(fakeClient(), "/chats");
     await openForm(user, v);
     const close = within(v.getByRole("dialog")).getByRole("button", { name: "Close" });
     await user.tab({ shift: true });
@@ -401,7 +388,7 @@ describe("start popup", () => {
   it("keeps the focus in the popup on Tab while the watch starts", async ({ signal }) => {
     const user = setupUser(signal);
     const client = fakeClient({ startChat: () => new Promise(() => {}) });
-    const v = view(client, "/watches/dev");
+    const v = view(client, "/chats");
     await openForm(user, v);
     await user.type(promptBox(v), "Look into the logs");
     await user.click(start(v));
@@ -416,30 +403,10 @@ describe("start popup", () => {
     expect(close).toHaveFocus();
   });
 
-  it("closes a popup from the other menu when the watch that starts opens its page", async ({ signal }) => {
-    const user = setupUser(signal);
-    let resolve: (value: ReturnType<typeof startedChat>) => void = () => {};
-    const client = fakeClient({ startChat: () => new Promise((r) => (resolve = r)) });
-    onChatPage(client);
-    const v = view(client, "/watches/dev");
-    await user.click(v.getByRole("button", { name: "Menu" }));
-    await user.click(within(v.getByRole("navigation", { name: "Menu" })).getByRole("button", { name: "Start a watch" }));
-    await user.type(promptBox(v), "Look into the logs");
-    await user.click(start(v));
-    await user.click(within(v.getByRole("dialog")).getByRole("button", { name: "Close" }));
-    await user.click(v.getByRole("button", { name: "Menu" }));
-    expect(v.queryByRole("navigation", { name: "Menu" })).not.toBeInTheDocument();
-    await openForm(user, v);
-    expect(v.getByRole("button", { name: "Starting…" })).toBeDisabled();
-    await act(async () => resolve(startedChat("Look into the logs")));
-    expect(await v.findByRole("heading", { name: "Chat" })).toBeInTheDocument();
-    expect(v.queryByRole("dialog")).not.toBeInTheDocument();
-  });
-
   it("moves the focus to Close when the watch starts, so that Escape closes the popup", async ({ signal }) => {
     const user = setupUser(signal);
     const client = fakeClient({ startChat: () => new Promise(() => {}) });
-    const v = view(client, "/watches/dev");
+    const v = view(client, "/chats");
     await openForm(user, v);
     await user.type(promptBox(v), "Look into the logs");
     await user.click(start(v));
@@ -455,7 +422,7 @@ describe("start popup", () => {
     let reject: (reason: Error) => void = () => {};
     const create = vi.fn(() => new Promise<ReturnType<typeof startedChat>>((_, r) => (reject = r)));
     const client = fakeClient({ startChat: create });
-    const v = view(client, "/watches/dev");
+    const v = view(client, "/chats");
     await openForm(user, v);
     await user.type(promptBox(v), "Look into the logs");
     await user.click(start(v));
@@ -475,23 +442,24 @@ describe("start popup", () => {
     let resolve: (value: ReturnType<typeof startedChat>) => void = () => {};
     const client = fakeClient({ startChat: () => new Promise((r) => (resolve = r)) });
     onChatPage(client);
-    const v = view(client, "/watches/dev");
+    const v = view(client, "/chats");
     await openForm(user, v);
     await user.type(promptBox(v), "Look into the logs");
     await user.click(start(v));
     await user.click(within(v.getByRole("dialog")).getByRole("button", { name: "Close" }));
-    await user.click(v.getByRole("link", { name: "Chats" }));
-    expect(await v.findByRole("heading", { level: 1, name: "Chats" })).toBeInTheDocument();
+    await user.click(v.getByRole("link", { name: "Dashboard" }));
+    expect(v.queryByRole("heading", { level: 1, name: "Chats" })).not.toBeInTheDocument();
     await act(async () => resolve(startedChat("Look into the logs")));
     expect(await v.findByRole("heading", { name: "Chat" })).toBeInTheDocument();
+    await user.click(v.getByRole("link", { name: "Chats" }));
     await openForm(user, v);
     expect(promptBox(v)).toHaveValue("");
   });
 
-  it("closes on Escape after a click on the title or on Starting…, and the mobile menu stays open", async ({ signal }) => {
+  it("closes on Escape after a click on the title or on Starting…", async ({ signal }) => {
     const user = setupUser(signal);
     const client = fakeClient({ startChat: () => new Promise(() => {}) });
-    const v = view(client, "/watches/dev");
+    const v = view(client, "/chats");
     // A click on a spot that cannot have the focus moves the focus to the popup, so the popup gets Escape.
     await openForm(user, v);
     await user.click(within(v.getByRole("dialog")).getByRole("heading", { name: "Start a watch" }));
@@ -505,53 +473,15 @@ describe("start popup", () => {
     expect(v.getByRole("dialog")).toHaveFocus();
     await user.keyboard("{Escape}");
     expect(v.queryByRole("dialog")).not.toBeInTheDocument();
-    // In the mobile menu, Escape closes the popup and not the menu.
-    await user.click(v.getByRole("button", { name: "Menu" }));
-    const menu = v.getByRole("navigation", { name: "Menu" });
-    await user.click(within(menu).getByRole("button", { name: "Start a watch" }));
-    await user.click(within(v.getByRole("dialog")).getByRole("heading", { name: "Start a watch" }));
-    await user.keyboard("{Escape}");
-    expect(v.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(v.getByRole("navigation", { name: "Menu" })).toBeVisible();
-    await user.click(within(menu).getByRole("button", { name: "Start a watch" }));
-    await user.click(v.getByRole("button", { name: "Starting…" }));
-    await user.keyboard("{Escape}");
-    expect(v.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(v.getByRole("navigation", { name: "Menu" })).toBeVisible();
   });
 
-  it("closes the popup when the mobile menu closes", async ({ signal }) => {
+  it("has no + in the nav or in the mobile menu", async ({ signal }) => {
     const user = setupUser(signal);
     const v = view(fakeClient(), "/watches/dev");
+    expect(await v.findByRole("heading", { level: 1, name: "Dev" })).toBeInTheDocument();
+    expect(v.queryByRole("button", { name: "Start a watch" })).not.toBeInTheDocument();
     await user.click(v.getByRole("button", { name: "Menu" }));
-    await user.click(within(v.getByRole("navigation", { name: "Menu" })).getByRole("button", { name: "Start a watch" }));
-    // An Escape that the popup does not get closes the menu. The popup must not stay open in the hidden menu.
-    // The Escape goes to the Menu button of this page, so a late test finds no button and sends no Escape.
-    fireEvent.keyDown(v.getByRole("button", { name: "Menu" }), { key: "Escape" });
-    expect(v.queryByRole("navigation", { name: "Menu" })).not.toBeInTheDocument();
-    expect(v.queryByRole("dialog", { hidden: true })).not.toBeInTheDocument();
-    await user.click(v.getByRole("button", { name: "Menu" }));
-    expect(v.queryByRole("dialog")).not.toBeInTheDocument();
-  });
-
-  it("starts a watch from the mobile menu, and closes the popup and the menu", async ({ signal }) => {
-    const user = setupUser(signal);
-    const client = fakeClient({ startChat: async () => startedChat("Look into the logs") });
-    onChatPage(client);
-    const v = view(client, "/watches/dev");
-    await user.click(v.getByRole("button", { name: "Menu" }));
-    const menu = v.getByRole("navigation", { name: "Menu" });
-    await user.click(within(menu).getByRole("button", { name: "Start a watch" }));
-    await user.type(promptBox(v), "Look into the logs");
-    await user.keyboard("{Escape}");
-    // Escape closes the popup only.
-    expect(v.getByRole("navigation", { name: "Menu" })).toBeVisible();
-    await user.click(within(menu).getByRole("button", { name: "Start a watch" }));
-    expect(promptBox(v)).toHaveValue("Look into the logs");
-    await user.click(start(v));
-    expect(await v.findByRole("heading", { name: "Chat" })).toBeInTheDocument();
-    expect(v.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(v.queryByRole("navigation", { name: "Menu" })).not.toBeInTheDocument();
+    expect(within(v.getByRole("navigation", { name: "Menu" })).queryByRole("button", { name: "Start a watch" })).not.toBeInTheDocument();
   });
 });
 
