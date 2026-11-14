@@ -2384,7 +2384,7 @@ describe("the runner action of a project", () => {
 
   // The lease before op_execute is the old runner, and each read after it the new runner, which reports the contract.
   const newRunner = (s: Awaited<ReturnType<typeof setup>>, contract: string | null = CONTRACT_VERSION) => {
-    s.fake.runner.get.mockResolvedValueOnce({ team: "WT", report: null, lease: OLD_LEASE, drain: null }).mockResolvedValue({ team: "WT", report: reportOf(contract), lease: NEW_LEASE, drain: null });
+    s.fake.runner.get.mockResolvedValueOnce({ team: "NS", report: null, lease: OLD_LEASE, drain: null }).mockResolvedValue({ team: "NS", report: reportOf(contract), lease: NEW_LEASE, drain: null });
   };
 
   const doneTurn: Turn = async function* ({ call }) {
@@ -2580,7 +2580,7 @@ describe("the runner action of a project", () => {
   });
 
   for (const [name, arrange, problem] of [
-    ["the same runner holds the lease", (s: Awaited<ReturnType<typeof setup>>) => s.fake.runner.get.mockResolvedValue({ team: "WT", report: null, lease: OLD_LEASE, drain: null }), "No new runner holds the runner lease."],
+    ["the same runner holds the lease", (s: Awaited<ReturnType<typeof setup>>) => s.fake.runner.get.mockResolvedValue({ team: "NS", report: null, lease: OLD_LEASE, drain: null }), "No new runner holds the runner lease."],
     [
       "the api does not answer",
       (s: Awaited<ReturnType<typeof setup>>) => {
@@ -2597,7 +2597,7 @@ describe("the runner action of a project", () => {
       "the supervisor cannot read the runner lease",
       (s: Awaited<ReturnType<typeof setup>>) => {
         // The read of op_execute gives the lease before. The reads of op_health fail, and the api answers GET /health.
-        s.fake.runner.get.mockResolvedValueOnce({ team: "WT", report: null, lease: OLD_LEASE, drain: null }).mockRejectedValue(new ApiRequestError(500, null));
+        s.fake.runner.get.mockResolvedValueOnce({ team: "NS", report: null, lease: OLD_LEASE, drain: null }).mockRejectedValue(new ApiRequestError(500, null));
       },
       "The supervisor cannot read the runner lease: HTTP 500.",
     ],
@@ -2614,7 +2614,7 @@ describe("the runner action of a project", () => {
     [
       "the new runner has no report",
       (s: Awaited<ReturnType<typeof setup>>) => {
-        s.fake.runner.get.mockResolvedValueOnce({ team: "WT", report: null, lease: OLD_LEASE, drain: null }).mockResolvedValue({ team: "WT", report: null, lease: NEW_LEASE, drain: null });
+        s.fake.runner.get.mockResolvedValueOnce({ team: "NS", report: null, lease: OLD_LEASE, drain: null }).mockResolvedValue({ team: "NS", report: null, lease: NEW_LEASE, drain: null });
       },
       `The new runner reports no contract, not the installed contract ${CONTRACT_VERSION}.`,
     ],

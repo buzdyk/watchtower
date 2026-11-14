@@ -98,7 +98,7 @@ export function createPoll({
   actions: Pick<ReturnType<typeof createWakeupActions>, "sendReplies" | "publish" | "file" | "prune" | "withChangedIssues">;
   acks: Acks;
   notes: Notes;
-  claiming: Pick<ReturnType<typeof createClaim>, "readPause" | "usagePaused" | "skipUnreadable" | "unfailed">;
+  claiming: Pick<ReturnType<typeof createClaim>, "readPause" | "usagePaused" | "readDrain" | "drained" | "skipUnreadable" | "unfailed">;
   // The worktree of the run, made again when the sweep removed it.
   liveWorktree: (r: Run, worktree: string) => Promise<string>;
   // Runs the task in the queue of the fetches and pushes of the runner.
@@ -541,6 +541,8 @@ export function createPoll({
     const pending = await client.wakeups.pending();
     if (stopped()) return;
     claiming.readPause(pending);
+    await claiming.readDrain();
+    if (stopped()) return;
     const ids = new Set(pending.map((w) => w.id));
     actions.prune(ids);
     for (const id of blocked.keys()) if (!ids.has(id)) blocked.delete(id);
@@ -556,9 +558,12 @@ export function createPoll({
     const restarted = (w: Wakeup) => CUT.has(w.reason);
     // A run-stopped wakeup goes first: the stop ends the work on its run before a later wakeup of the run starts work.
     const stoppedRun = (w: Wakeup) => w.reason === "run-stopped";
-    // A usage limit and a full disk hold the agent turns. A publish and a filing write only to Linear, so
-    // they go on.
-    const paused = claiming.usagePaused();
+    // A usage limit, a drain of this runner and a full disk hold the agent turns. A publish and a filing write
+    // only to Linear, so they go on.
+    // Both checks run, so that each logs its start and its end.
+    const usage = claiming.usagePaused();
+    const draining = claiming.drained();
+    const paused = usage || draining;
     const held = pending.some((w) => !NO_TURN.has(w.reason)) && ((await diskHeld()) || paused);
     // True after this poll left a wakeup for lack of a slot. The poll then starts no later resume: a slot can free
     // during an await of the poll, and a later wakeup must not take it before the wakeup that waits.
