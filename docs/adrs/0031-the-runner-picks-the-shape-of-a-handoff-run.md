@@ -4,6 +4,8 @@
 
 [ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) removes `watchtower.yaml`. The process profile of a team is its bundle ([ADR 0034](0034-the-store-holds-the-instructions-of-the-runs.md)).
 
+[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) holds the threshold of each axis of rule 3: the `outputProofThreshold` and the `lightReviewThreshold` of the settings of the team. A change of a threshold goes to the settings, not to the contract.
+
 Status: accepted
 Date: 2026-11-10
 
@@ -56,7 +58,8 @@ rules apply in this order:
 3. Jev: the runner calls Jev once. Jev gives `pOutput`, the probability that `output` proof is
    enough, and `pLight`, the probability that `light` review is enough. Each axis takes its cheap
    value with the reason `jev` when its probability is at or above its threshold. Otherwise it
-   takes its safe value with the reason `jev-unsure`. The threshold of each axis is 0.8.
+   takes its safe value with the reason `jev-unsure`. The threshold of each axis is a setting of
+   the team, 0.8 by default. The shape records the thresholds of its pick.
 4. Hold paths: this rule applies only after rule 3. When a path of a file that the branch
    changes matches a merge hold path
    ([ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md)), the review is
@@ -151,7 +154,7 @@ Rejected:
 - `scripts/handoff-stats` gives the hours, the subagents, the tool calls and the misses of the
   handoff runs for each shape.
 - `scripts/handoff-stats --buckets` gives the outcomes of the handoff runs for each bucket of
-  `pLight` and `pOutput`. A change of a threshold goes to this ADR and to the contract.
+  `pLight` and `pOutput`. A change of a threshold goes to the settings of the team.
 - A change to the steps of `/handoff-pr` goes to the instruction blocks in the runner too.
 - Answer runs and merge runs keep their process.
 
