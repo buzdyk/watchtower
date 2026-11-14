@@ -1,6 +1,7 @@
 import { ApiRequestError, isClosed, type Client, type Run } from "@watchtower/contract";
 import type { GitHubPort } from "./github.ts";
 import type { LinearPort } from "./linear.ts";
+import type { TeamClient } from "./team.ts";
 
 // The declared order of the dev runs (ADR 0018). A Linear "blocked by" relation stacks a dev run on the branch
 // of its blocker, or holds the run while two or more blockers have a branch, or while a blocker has an active dev run
@@ -73,7 +74,7 @@ export function createOrder({
   github,
   root,
 }: {
-  client: Client;
+  client: TeamClient;
   linear: Pick<LinearPort, "blockers">;
   github: GitHubPort;
   root: string;
@@ -108,7 +109,7 @@ export function createOrder({
     return lastOf(await client.runs.listReadable({ issue }), runId);
   }
 
-  type Listed = Awaited<ReturnType<Client["runs"]["listReadable"]>>;
+  type Listed = Awaited<ReturnType<TeamClient["runs"]["listReadable"]>>;
   function lastOf({ runs, unreadable }: Listed, runId?: string): { branch: string; base: string | null } | null {
     const read = lastDevRun(runs.filter((r) => r.id !== runId));
     if (read?.branch) return { branch: read.branch, base: read.base };

@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import type { HookCallback, Options } from "@anthropic-ai/claude-agent-sdk";
 import {
   ApiRequestError,
@@ -15,10 +17,10 @@ import {
 } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { sleep } from "./abort.ts";
-import { contractReader } from "./contract-check.ts";
+import { type ApiHealth, healthReader } from "./contract-check.ts";
 import { OPS_TOOL_NAMES, opsServer, SERVER } from "./mcp-servers.ts";
 import { createOpsTools, isProject, OP_FINISH, OPS_TOOLS, type OpsToolset, projectRestartLine } from "./ops-tools.ts";
-import type { OpsPort } from "./ops.ts";
+import { CONTRACT_PATTERN, type ExecuteResult, type OpsPort, projectRunnerSteps, tail } from "./ops.ts";
 import { noAnswer, retryPost } from "./post.ts";
 import { answersPrompt, OPS_RESTART_PROMPT, opsPrompt, opsSystemPrompt } from "./prompts.ts";
 import { rawKind } from "./errors.ts";
@@ -42,10 +44,55 @@ export const RELEASE_NOT_DONE = "The run ends failed, not done: the api did not 
 // does not restart the supervisor, so the supervisor claims the ops runs also with another contract.
 export const SUPERVISOR_CONTRACT =
   "supervisor: the contract of this supervisor is not the contract of the api. Restart the supervisor: make supervisor";
-// The same line in a project devcontainer: there the runner action installs the new package, and the supervisor
-// then starts again on it (ADR 0033, Runner package).
+// The same line in a project devcontainer: there the supervisor installs the package of the api itself, when no run
+// of the team runs, and then starts again on it (ADR 0033, Runner package).
 export const PROJECT_SUPERVISOR_CONTRACT =
+  "supervisor: the contract of this supervisor is not the contract of the api. The supervisor installs the runner package of the api when no run of the team runs, and starts again on it";
+// The line in a project for a supervisor that does not install the package itself: it does not run from a runner
+// package, or it is not in the loop. There the runner action installs the new package, and the supervisor then starts
+// again on it.
+export const PROJECT_SUPERVISOR_CONTRACT_BY_HAND =
   "supervisor: the contract of this supervisor is not the contract of the api. Run the runner action of the Ops page: it installs the runner package of the api, and the supervisor starts again on it";
+// After an install of the package of the api that failed, the supervisor tries the same contract and digest again only
+// after this time. Another contract or digest of the api gets a try at once.
+export const PACKAGE_RETRY_MS = 30 * 60_000;
+// The package of the api: its contract, and its digest when the api gives one.
+const packageOf = (contract: string, digest: string | null) => `contract ${contract}${digest ? ` with digest ${digest}` : ""}`;
+// The log line when the api has another package and runs of the team are running. It logs once for each package.
+export const packageWaits = (contract: string, digest: string | null, runs: string[]) =>
+  `supervisor: the api has the runner package of ${packageOf(contract, digest)}. The supervisor installs it when no run of the team runs. Running: ${runs.join(", ")}.`;
+// The log line before the install of the package of the api.
+export const packageInstalls = (contract: string, digest: string | null) => {
+  const [install, start] = projectRunnerSteps(contract).map((s) => s.join(" "));
+  return `supervisor: the api has the runner package of ${packageOf(contract, digest)}. The supervisor runs ${install}, then ${start} when no run of the team runs.`;
+};
+// The log line after the install when runs of the team are running. watchtower runner waits for them, and the
+// supervisor claims as usual. It logs once.
+export const runnerWaits = (runs: string[]) =>
+  `supervisor: the runner package of the api is installed. The supervisor runs watchtower runner when no run of the team runs. Running: ${runs.join(", ")}.`;
+// The log line when a stop of the user comes after the install and before watchtower runner, and no runner run installed
+// the package in that time. The runner keeps its package. The next supervisor runs on the new package, and starts the
+// runner again on it (runnerRestarts).
+export const RUNNER_NOT_RESTARTED =
+  "supervisor: the stop came before watchtower runner, so the runner keeps its old package. The next supervisor starts the runner again on the new package when no run of the team runs";
+// The log line before watchtower runner for a runner of another package than the package of this supervisor: a stop
+// came after the install and before watchtower runner of the supervisor before this one.
+export const runnerRestarts = (digest: string) =>
+  `supervisor: the runner runs the runner package with digest ${digest}, not the package of this supervisor. The supervisor runs watchtower runner.`;
+// The log line when such a runner waits for the running runs of the team. It logs once.
+export const runnerRestartWaits = (digest: string, runs: string[]) =>
+  `supervisor: the runner runs the runner package with digest ${digest}, not the package of this supervisor. The supervisor runs watchtower runner when no run of the team runs. Running: ${runs.join(", ")}.`;
+// The log line when the supervisor cannot read the running runs of the team before an install or a watchtower runner.
+// It logs once until a read succeeds. The claim goes on.
+export const runsNotRead = (err: unknown) =>
+  `supervisor: the supervisor cannot read the running runs of the team, so it installs no runner package and starts no runner now: ${err}`;
+// The log line after an install that failed. The old package stays current.
+export const packageNotInstalled = (output: string) =>
+  `supervisor: the install of the runner package of the api failed, so the supervisor keeps its package. It tries again after ${PACKAGE_RETRY_MS / 60_000} minutes, or at once for another package of the api. The runner action of the Ops page installs it now. ${output}`;
+// The log line after a watchtower runner that failed. After an install that exited 0, the supervisor still starts
+// again on the new package.
+export const runnerNotStarted = (output: string) =>
+  `supervisor: watchtower runner failed. The runner action of the Ops page starts the runner again. ${output}`;
 // The exit code of a supervisor that ends to start again: in a project after the end of a runner run, and in the loop
 // of WT after the end of a run that changed the supervisor. The start script of the runner package, and
 // scripts/supervisor-loop, start the supervisor again only for this code (WT-794, WT-800).
@@ -54,6 +101,8 @@ export const SUPERVISOR_RESTART_EXIT = 75;
 export const SUPERVISOR_RESTARTS = `supervisor: the runner action ended. The supervisor stops and exits with ${SUPERVISOR_RESTART_EXIT}, to start again on the new package`;
 // The log line before that exit for each other runner run.
 export const SUPERVISOR_RESTARTS_SAME = `supervisor: the runner action ended. The supervisor stops and exits with ${SUPERVISOR_RESTART_EXIT}, to start again`;
+// The log line before that exit after an install of the package of the api with no ops run (installPackage).
+export const SUPERVISOR_UPDATED = `supervisor: the supervisor installed the runner package of the api. It stops and exits with ${SUPERVISOR_RESTART_EXIT}, to start again on the new package`;
 // The log line when a SIGINT or SIGTERM comes again while the stop waits. The stop also waits when no ops command
 // runs: for the abort of the turn and the interrupt of its run.
 export const SUPERVISOR_STOP_WAITS = "supervisor: the stop goes on. It waits for an ops command in progress and for the end of the turn";
@@ -90,6 +139,10 @@ export type SupervisorDeps = {
   // True when scripts/supervisor-loop runs this supervisor (SUPERVISOR_LOOP=1). Only then does the supervisor stop
   // after a run that changed it: out of the loop, nothing starts it again.
   inLoop?: boolean;
+  // The DIGEST of the runner package of this supervisor (readPackageDigest), null out of a package. A supervisor of a
+  // project in the loop, with a digest, installs the package of the api when the api gives another contract or
+  // another digest (installPackage).
+  packageDigest?: string | null;
 };
 
 type OpsRun = Run & { opsAction: OpsAction };
@@ -112,6 +165,7 @@ export function createSupervisor({
   log = console.error,
   opsTools = createOpsTools,
   inLoop = false,
+  packageDigest = null,
 }: SupervisorDeps) {
   // Each call of the supervisor to a route of one team sends the team of the supervisor.
   const client = teamClient(apiClient, team);
@@ -138,15 +192,31 @@ export function createSupervisor({
   // IDs of the wakeups whose turn started, and whose ack failed. The prompt of the turn has them, so a tick acks
   // them and starts no turn.
   const delivered = new Set<string>();
-  // The contract version of the api, before each ops claim. It reads through probe: patientClient tries again
-  // while the api is down.
-  const apiContract = contractReader(
+  // The contract version of the api and the digest of its runner package, before each ops claim. It reads through
+  // probe: patientClient tries again while the api is down.
+  const apiHealth = healthReader(
     probe,
     log,
     (err) => `supervisor: the supervisor cannot read the contract version of the api, so it claims without the check: ${err}`,
   );
   // True after a read of another contract version, until a read of the same version. The line logs once.
   let otherContract = false;
+  // True when this supervisor installs the package of the api itself: a supervisor of a project, in the loop, that runs
+  // from a runner package. The supervisor of WT runs from its checkout, which has no DIGEST.
+  const installs = isProject(team) && inLoop && packageDigest !== null;
+  // The package of the api whose install failed last ("<contract>.<digest>"), and the time of the failure.
+  let failedPackage: { key: string; at: number } | null = null;
+  // The package of the api, or the runner, whose wait for the running runs logged last.
+  let waitLogged: string | null = null;
+  // The log line of the last failed read of the running runs, until a read succeeds.
+  let runsError: string | null = null;
+  // The digests of the packages of the runners that this supervisor started again (restartRunner), and of the package
+  // of the runner after each such start: one try for each.
+  const restartedRunners = new Set<string>();
+  // True after a watchtower install of installPackage that exited 0, until watchtower runner starts. The supervisor
+  // claims as usual in that time. A runner run whose op_execute ran watchtower install sets it to false: that run
+  // starts the runner itself.
+  let pendingStart = false;
   // The IDs of the runs whose op_execute in this process changed the code that the supervisor loads, with a make
   // install that succeeded. A run that waits for an answer keeps its ID here, and the later turn that ends the run
   // gets supervisorChanged. A make install that succeeds moves the IDs of notInstalled here.
@@ -158,8 +228,8 @@ export function createSupervisor({
   // The supervisor keeps its old code: a new start on the old dependencies can fail. The next pull or release whose
   // make install succeeds then gives installed, also when it changes no file.
   let restartPending = false;
-  // Aborts after the end of a runner run of a project, or of a run that changed the supervisor in the loop: serve
-  // then stops, and gives "restart".
+  // Aborts after the end of a runner run of a project, after an install of the package of the api (installPackage), or
+  // after the end of a run that changed the supervisor in the loop: serve then stops, and gives "restart".
   const restart = new AbortController();
 
   // One tick: the heartbeat check, then one wakeup or one claim when no run is in progress.
@@ -179,7 +249,10 @@ export function createSupervisor({
     const next = await nextWakeup();
     if (stopped) return;
     if (next) return track(next.runId, () => resume(next));
-    await checkContract();
+    const health = await apiHealth();
+    checkContract(health);
+    if (stopped) return;
+    if (await installPackage(health)) return;
     if (stopped) return;
     let r: Run | null;
     try {
@@ -199,12 +272,145 @@ export function createSupervisor({
   // The check of the contract version before an ops claim. Another version logs SUPERVISOR_CONTRACT and the
   // claim goes on: the ops runs restart the stack, and a stop of the claim would block them. An unknown version
   // keeps the state.
-  async function checkContract(): Promise<void> {
-    const contract = await apiContract();
+  // In a project, the line says that the supervisor installs only when installPackage installs the package of the api.
+  function checkContract(health: ApiHealth | null): void {
+    const contract = health?.contract ?? null;
     if (contract === null) return;
     const other = contract !== CONTRACT_VERSION;
-    if (other && !otherContract) log(isProject(team) ? PROJECT_SUPERVISOR_CONTRACT : SUPERVISOR_CONTRACT);
+    const line = !isProject(team) ? SUPERVISOR_CONTRACT : installs && apiPackage(health) ? PROJECT_SUPERVISOR_CONTRACT : PROJECT_SUPERVISOR_CONTRACT_BY_HAND;
+    if (other && !otherContract) log(line);
     otherContract = other;
+  }
+
+  // The steps of the runner action of a project with no ops run and no agent turn, when the api gives another package
+  // and no run of the team runs (docs/supervisor.md). One try of a package each PACKAGE_RETRY_MS. True when a step
+  // starts: the tick then claims no run. With pendingStart, only watchtower runner runs.
+  async function installPackage(health: ApiHealth | null): Promise<boolean> {
+    if (!installs) return false;
+    if (pendingStart) {
+      if (!(await teamIdle("runner", runnerWaits))) return false;
+      if (stopped) return true;
+      busy = startThenRestart()
+        .catch((err) => log(`supervisor: watchtower runner: ${err}`))
+        .finally(() => {
+          busy = null;
+        });
+      return true;
+    }
+    const other = apiPackage(health);
+    if (!other) return restartRunner();
+    const { contract, digest } = other;
+    const key = `${contract}.${digest ?? ""}`;
+    if (failedPackage?.key === key && now() - failedPackage.at < PACKAGE_RETRY_MS) return false;
+    if (!(await teamIdle(key, (ids) => packageWaits(contract, digest, ids)))) return false;
+    if (stopped) return true;
+    log(packageInstalls(contract, digest));
+    busy = installThenStart(contract, key)
+      .catch((err) => log(`supervisor: the install of the runner package: ${err}`))
+      .finally(() => {
+        busy = null;
+      });
+    return true;
+  }
+
+  // The package of the api when it is not the package of this supervisor, else null. The same digest is the same
+  // package, also with another contract: CONTRACT_VERSION is of the code that runs, and an install of the same package
+  // changes nothing. An api that gives no digest has no package of its contract, or is older: only the contract counts,
+  // as in watchtower start.
+  function apiPackage(health: ApiHealth | null): { contract: string; digest: string | null } | null {
+    if (health?.contract == null || !CONTRACT_PATTERN.test(health.contract)) return null;
+    const { contract, digest } = health;
+    if (digest !== null && digest === packageDigest) return null;
+    if (contract === CONTRACT_VERSION && digest === null) return null;
+    return { contract, digest };
+  }
+
+  // True when no run of the team runs. Else the line of waits logs once for the key. A failed read logs once until a
+  // read succeeds, and gives false: the claim goes on.
+  async function teamIdle(key: string, waits: (ids: string[]) => string): Promise<boolean> {
+    let ids: string[];
+    try {
+      ids = await runningRuns();
+      runsError = null;
+    } catch (err) {
+      const line = runsNotRead(err);
+      if (line !== runsError) log(line);
+      runsError = line;
+      return false;
+    }
+    if (ids.length > 0) {
+      if (waitLogged !== key) log(waits(ids));
+      waitLogged = key;
+      return false;
+    }
+    waitLogged = null;
+    return true;
+  }
+
+  // The IDs of the running runs of the team, also of the runs that the contract cannot read.
+  async function runningRuns(): Promise<string[]> {
+    const { runs, unreadable } = await client.runs.listReadable({ status: "running" });
+    return [...runs.filter((r) => r.status === "running").map((r) => r.id), ...unreadable.map((err) => err.runId ?? "a run without an ID")];
+  }
+
+  // watchtower install at once, then watchtower runner only when no run of the team runs: the runner can claim a run
+  // during the install. Else the start is pending (pendingStart), and the supervisor claims as usual. After watchtower
+  // runner, serve gives "restart", and the loop starts the supervisor on the new package.
+  async function installThenStart(contract: string, key: string): Promise<void> {
+    const install = projectRunnerSteps(contract)[0]!.join(" ");
+    const installed = await ops.executeProjectInstall(contract).catch((err: Error) => failed(err, install));
+    if (installed.exitCode !== 0) {
+      failedPackage = { key, at: now() };
+      log(packageNotInstalled(mask(tail(installed.outputTail.trim(), 1000))));
+      return;
+    }
+    failedPackage = null;
+    pendingStart = true;
+    // The first try at once. The supervisor is busy here, so no ops run starts between the read and watchtower runner.
+    if (stopped || !(await teamIdle("runner", runnerWaits)) || stopped) return;
+    await startThenRestart();
+  }
+
+  // watchtower runner of a pending start, then the stop of the supervisor, and serve gives "restart". A stop of the
+  // user wins, as after a runner run. The caller is busy, so no ops run starts before it ends.
+  async function startThenRestart(): Promise<void> {
+    pendingStart = false;
+    await startRunner();
+    if (stopped) return;
+    stopped = true;
+    log(SUPERVISOR_UPDATED);
+    restart.abort();
+  }
+
+  // watchtower runner. A failure logs, and the runner action of the Ops page starts the runner again.
+  async function startRunner(): Promise<void> {
+    const start = projectRunnerSteps("")[1]!.join(" ");
+    const started = await ops.executeProjectStart().catch((err: Error) => failed(err, start));
+    if (started.exitCode !== 0) log(runnerNotStarted(mask(tail(started.outputTail.trim(), 1000))));
+  }
+
+  const failed = (err: Error, step: string): ExecuteResult => ({ exitCode: 1, outputTail: err.message, failedStep: step });
+
+  // watchtower runner, when the runner runs another package than this supervisor and no run of the team runs, for
+  // example after a stop while a start was pending. One try for each package of the runner, also the package after the
+  // start, so a watchtower install by hand does not restart the runner at each poll. True when watchtower runner starts.
+  async function restartRunner(): Promise<boolean> {
+    const digest = await ops.runnerPackageDigest().catch(() => null);
+    if (digest === null || digest === packageDigest || restartedRunners.has(digest)) return false;
+    if (!(await teamIdle(`runner.${digest}`, (ids) => runnerRestartWaits(digest, ids)))) return false;
+    if (stopped) return true;
+    restartedRunners.add(digest);
+    log(runnerRestarts(digest));
+    busy = startRunner()
+      .then(async () => {
+        const after = await ops.runnerPackageDigest().catch(() => null);
+        if (after !== null) restartedRunners.add(after);
+      })
+      .catch((err) => log(`supervisor: watchtower runner: ${err}`))
+      .finally(() => {
+        busy = null;
+      });
+    return true;
   }
 
   function track(runId: string, task: () => Promise<void>): void {
@@ -509,6 +715,9 @@ export function createSupervisor({
     // A query that throws can leave op_execute running, and its steps can still change the supervisor. op_finish
     // refuses while op_execute runs, and op_execute refuses after op_finish.
     await tools.executing();
+    // The watchtower install of a runner run of a project exited 0, so the run started the runner: the pending start of
+    // installPackage ends. Also when a stop aborted the turn after op_execute.
+    if (isProject(team) && r.opsAction === "runner" && tools.installed()) pendingStart = false;
     const change = tools.supervisorChange();
     if (change === "installed") {
       changedSupervisor.add(r.id);
@@ -668,10 +877,12 @@ export function createSupervisor({
     while (busy) await busy;
   }
 
-  // The stop of the user, as halt. serve then gives "stopped".
+  // The stop of the user, as halt. serve then gives "stopped". halt waits for the install and the turn in progress, so
+  // the log line of a pending start comes after them.
   async function stop(): Promise<void> {
     stopCalled = true;
     await halt();
+    if (pendingStart) log(RUNNER_NOT_RESTARTED);
   }
 
   // Stops the turn in progress. Its run is interrupted, and the next supervisor resumes it. An op_execute in
@@ -737,6 +948,21 @@ export async function superviseFromEnv(
   const supervisor = create({ ...deps, inLoop: env.SUPERVISOR_LOOP === "1" });
   stopOnSignals(signals, () => void supervisor.stop().then(() => shutdown.abort()), log);
   await superviseThenExit(supervisor, shutdown.signal, exit);
+}
+
+// The DIGEST of the runner package of this code: the file at the root of the package, which scripts/runner-package
+// writes. This module is packages/runner/src/supervisor.ts of the package.
+export const PACKAGE_DIGEST_FILE = fileURLToPath(new URL("../../../DIGEST", import.meta.url));
+
+// The DIGEST of the runner package of this code (PACKAGE_DIGEST_FILE). Null when the file does not exist or is not 64
+// lowercase hex characters: a checkout, such as the checkout of WT, has no DIGEST.
+export function readPackageDigest(path = PACKAGE_DIGEST_FILE): string | null {
+  try {
+    const digest = readFileSync(path, "utf8").trim();
+    return /^[0-9a-f]{64}$/.test(digest) ? digest : null;
+  } catch {
+    return null;
+  }
 }
 
 // The time between two reads of the running runs in waitOpsIdle.

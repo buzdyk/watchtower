@@ -30,7 +30,7 @@ const lightOutput: HandoffOutcome = { sliceBlocking: null, sliceNonBlocking: nul
 // A new handoff run that runner A claimed, with the shape that the runner picked.
 async function runningHandoff(client: Client, shape: HandoffShape | null = shapes.shotsFull, issue = "WT-1") {
   const { run } = await client.watches.create({ issue, kind: "handoff" });
-  expect(await client.runs.claim({ runner: RUNNER_A })).toMatchObject({ id: run.id, status: "running" });
+  expect(await client.runs.claim({ runner: RUNNER_A, team: "WT" })).toMatchObject({ id: run.id, status: "running" });
   if (shape) await client.runs.update(run.id, { handoffShape: shape, runner: RUNNER_A });
   return run;
 }
@@ -71,7 +71,7 @@ describe("Run.handoffOutcome (ADR 0031)", () => {
   it("refuses an outcome on a run that is not a handoff run with 409 NOT_A_HANDOFF_RUN", async () => {
     const { client } = await setup();
     const { run } = await client.watches.create({ issue: "WT-1" });
-    await client.runs.claim();
+    await client.runs.claim({ team: "WT" });
     const err = await errorOf(client.runs.update(run.id, { handoffOutcome: fullShots }));
     expect(err).toMatchObject({ status: 409, body: { error: NOT_A_HANDOFF_RUN } });
     expect((await client.runs.get(run.id)).handoffOutcome).toBeNull();

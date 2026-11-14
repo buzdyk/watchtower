@@ -7,6 +7,7 @@ import {
   RunKind,
   SCOPED_STATUS,
   SIGHTING_DEV_STATUSES,
+  type Team,
   UnreadableBodyError,
   UnreadableRunError,
   type Wakeup,
@@ -36,6 +37,7 @@ import { masked } from "./run-env.ts";
 import type { Outcome } from "./agent-turn.ts";
 import type { StartInput } from "./turns.ts";
 import type { Slots } from "./slots.ts";
+import type { TeamClient } from "./team.ts";
 
 // The longest wait before a claim after a stop.
 const CLAIM_RETRY_MAX_MS = 60 * 60_000;
@@ -44,6 +46,13 @@ const CLAIM_RETRY_MAX_MS = 60 * 60_000;
 // period at its end, as the other reasons: the log and the web app add one.
 export const CONTRACT_STOP =
   "The contract of this runner is not the contract of the api. Restart the runner: make runner, or the runner action of the Ops page";
+// The same reason in a project devcontainer: it has no make runner, and its supervisor installs the runner package of
+// the api by itself (ADR 0033, Runner package).
+export const PROJECT_CONTRACT_STOP =
+  "The contract of this runner is not the contract of the api. The supervisor installs the runner package of the api when no run of the team runs, or run the runner action of the Ops page";
+
+// The reason of the contract stop of the runner of the team.
+export const contractStop = (team: Team) => (team === "WT" ? CONTRACT_STOP : PROJECT_CONTRACT_STOP);
 
 // A pause of the runner at a usage limit, in milliseconds by the clock of the runner. limit: the
 // rateLimitType of the SDK, or null when the runner does not know it.
@@ -68,6 +77,7 @@ export function createClaim({
   prBase,
   env,
   runner,
+  team = "WT",
   repo = null,
   claimRetryMs,
   leaseGone,
@@ -84,7 +94,7 @@ export function createClaim({
   now,
   log,
 }: {
-  client: Client;
+  client: TeamClient;
   linear: LinearPort;
   github: GitHubPort;
   order: ReturnType<typeof createOrder>;
@@ -95,6 +105,8 @@ export function createClaim({
   env: NodeJS.ProcessEnv;
   // The ID of this runner process.
   runner: string;
+  // The team of the runner (ADR 0033). It selects the reason of the contract stop.
+  team?: Team;
   // The GitHub repo of WATCHTOWER_REPO for the runner report. Null when the runner cannot read it.
   repo?: string | null;
   claimRetryMs: number;
@@ -321,10 +333,10 @@ export function createClaim({
     if (claimStop && now() < claimStop.retryAt) return;
     const contract = await apiContract();
     if (contract !== null && contract !== CONTRACT_VERSION) {
-      await stopClaim(CONTRACT_STOP);
+      await stopClaim(contractStop(team));
       return;
     }
-    if (claimStop?.reason === CONTRACT_STOP && contract === CONTRACT_VERSION) {
+    if (claimStop?.reason === contractStop(team) && contract === CONTRACT_VERSION) {
       log("claim: the contract of the api is the contract of this runner. The runner claims runs again.");
       claimStop = null;
       await reportClaim();
@@ -429,7 +441,8 @@ export function createClaim({
   // The runner stops claiming, and backs off with each stop in a row. A version stop and a stop for an
   // unreadable claim each have their own series.
   async function stopClaim(reason: string): Promise<void> {
-    if (claimStop && (claimStop.reason === CONTRACT_STOP) !== (reason === CONTRACT_STOP)) claimStop = null;
+    const stop = contractStop(team);
+    if (claimStop && (claimStop.reason === stop) !== (reason === stop)) claimStop = null;
     const delay = claimStop ? Math.min(claimStop.delay * 2, CLAIM_RETRY_MAX_MS) : claimRetryMs;
     const at = now();
     claimStop = { reason: brief(reason), since: claimStop?.since ?? at, retryAt: at + delay, delay };

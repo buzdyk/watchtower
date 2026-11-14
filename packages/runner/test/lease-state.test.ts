@@ -1,3 +1,4 @@
+import type { TeamClient } from "../src/team.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Client, LEASE_TTL_MS } from "@watchtower/contract";
 import { createLease, LEASE_RENEW_MS } from "../src/lease.ts";
@@ -19,7 +20,7 @@ function leaseClient(answers: Answer[]) {
         return answer;
       },
     },
-  } as unknown as Client;
+  } as unknown as TeamClient;
   return { client, calls };
 }
 

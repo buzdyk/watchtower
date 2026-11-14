@@ -348,7 +348,7 @@ describe("the bundle version of a run", () => {
   // A run that the runner claimed: the first turn starts with the claim, with no change to running.
   async function claimedRun(client: Awaited<ReturnType<typeof setup>>["client"]) {
     const { run } = await client.watches.create({ issue: "WT-1" });
-    const claimed = await client.runs.claim({ runner: RUNNER });
+    const claimed = await client.runs.claim({ runner: RUNNER, team: "WT" });
     expect(claimed?.id).toBe(run.id);
     return claimed!;
   }
@@ -403,14 +403,14 @@ describe("the bundle version of a run", () => {
     const { call, client } = await setup();
     await twoVersions(call);
     const [, v1] = (await call("GET", "/bundles/wt/versions")).body as { id: string }[];
-    const { run } = await client.ops.start({ action: "runner" });
-    await client.runs.claim({ kind: "ops" });
+    const { run } = await client.ops.start({ action: "runner", team: "WT" });
+    await client.runs.claim({ kind: "ops", team: "WT" });
     await client.runs.update(run.id, { status: "waiting" });
     await client.runs.update(run.id, { status: "running", bundleVersionId: v1!.id });
     const version = { bundle: "wt", number: 1 };
-    const ops = await call("GET", "/ops");
+    const ops = await call("GET", "/ops?team=WT");
     expect(ops.body).toMatchObject({ last: { runner: { id: run.id, bundleVersion: version }, pull: null } });
-    const busy = await call("POST", "/ops", { action: "up" });
+    const busy = await call("POST", "/ops", { action: "up", team: "WT" });
     expect(busy.status).toBe(409);
     expect(busy.body).toMatchObject({ id: run.id, bundleVersion: version });
   });
@@ -449,7 +449,7 @@ describe("the bundle version of a run", () => {
     // Back to the queue and a new claim: the version of the earlier turn does not stay.
     await client.runs.update(claimed.id, { status: "queued" });
     expect((await client.runs.get(claimed.id)).bundleVersionId).toBe(v2);
-    const again = await client.runs.claim({ runner: RUNNER });
+    const again = await client.runs.claim({ runner: RUNNER, team: "WT" });
     expect(again).toMatchObject({ id: claimed.id, bundleVersionId: null, bundleVersion: null });
   });
 

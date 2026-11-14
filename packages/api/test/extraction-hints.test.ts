@@ -37,7 +37,7 @@ describe("extraction hints", () => {
   it("lists an unfiled extraction with no hint as pending, with the issue, the text and the worktree", async () => {
     const { client, run, e } = await recorded();
     await client.runs.update(run.id, { worktree: "/wt/WT-1" });
-    expect(await client.extractions.pendingHints(EXTRACTION_QUESTION)).toEqual([
+    expect(await client.extractions.pendingHints(EXTRACTION_QUESTION, "WT")).toEqual([
       {
         extractionId: e.id,
         issue: { key: "WT-1", title: "Sync the issues", description: "Keep a copy." },
@@ -52,21 +52,21 @@ describe("extraction hints", () => {
     const { client } = await setup();
     const run = await agentRun(client, null);
     await client.extractions.record({ runId: run.id, ...extraction });
-    expect(await client.extractions.pendingHints(EXTRACTION_QUESTION)).toMatchObject([{ issue: null, worktree: null }]);
+    expect(await client.extractions.pendingHints(EXTRACTION_QUESTION, "WT")).toMatchObject([{ issue: null, worktree: null }]);
   });
 
   it("gives no worktree when the latest run is an answer run, as Fix here refuses it", async () => {
     const { client, db, run } = await recorded();
     await client.runs.update(run.id, { worktree: "/wt/WT-1" });
     await db.update(runs).set({ kind: "answer" }).where(eq(runs.id, run.id));
-    expect(await client.extractions.pendingHints(EXTRACTION_QUESTION)).toMatchObject([{ worktree: null }]);
+    expect(await client.extractions.pendingHints(EXTRACTION_QUESTION, "WT")).toMatchObject([{ worktree: null }]);
   });
 
   it("gives no worktree when the latest run is stopped, as Fix here refuses it", async () => {
     const { client, run } = await recorded();
     await client.runs.update(run.id, { worktree: "/wt/WT-1", status: "waiting" });
     await client.runs.stop(run.id);
-    expect(await client.extractions.pendingHints(EXTRACTION_QUESTION)).toMatchObject([{ worktree: null }]);
+    expect(await client.extractions.pendingHints(EXTRACTION_QUESTION, "WT")).toMatchObject([{ worktree: null }]);
   });
 
   it("gives the worktree of the dev run when the latest run is a queued handoff with no worktree yet", async () => {
@@ -74,7 +74,7 @@ describe("extraction hints", () => {
     await client.runs.update(run.id, { worktree: "/wt/WT-1", sdkSessionId: "sdk-1" });
     await client.runs.update(run.id, { status: "done" });
     await client.watches.startRun(run.watchId!, { kind: "handoff", prompt: "" });
-    expect(await client.extractions.pendingHints(EXTRACTION_QUESTION)).toMatchObject([{ worktree: "/wt/WT-1" }]);
+    expect(await client.extractions.pendingHints(EXTRACTION_QUESTION, "WT")).toMatchObject([{ worktree: "/wt/WT-1" }]);
   });
 
   it("gives no worktree when the latest run is a queued scoping run, as Fix here refuses it", async () => {
@@ -82,23 +82,23 @@ describe("extraction hints", () => {
     await client.runs.update(run.id, { worktree: "/wt/WT-1", sdkSessionId: "sdk-1" });
     await client.runs.update(run.id, { status: "done" });
     await client.watches.startRun(run.watchId!, { kind: "scoping", prompt: "Scope more." });
-    expect(await client.extractions.pendingHints(EXTRACTION_QUESTION)).toMatchObject([{ worktree: null }]);
+    expect(await client.extractions.pendingHints(EXTRACTION_QUESTION, "WT")).toMatchObject([{ worktree: null }]);
   });
 
   it("gives no worktree when the latest run ended before its agent started, as Fix here refuses it", async () => {
     const { client, run } = await recorded();
     await client.runs.update(run.id, { worktree: "/wt/WT-1" });
     await client.runs.update(run.id, { status: "failed", error: "the agent did not start" });
-    expect(await client.extractions.pendingHints(EXTRACTION_QUESTION)).toMatchObject([{ worktree: null }]);
+    expect(await client.extractions.pendingHints(EXTRACTION_QUESTION, "WT")).toMatchObject([{ worktree: null }]);
   });
 
   it("lists no extraction while its watch names an issue that the store does not have, and lists it when the issue comes in", async () => {
     const { client } = await setup();
     const run = await agentRun(client, "WT-999");
     const e = await client.extractions.record({ runId: run.id, ...extraction });
-    expect(await client.extractions.pendingHints(EXTRACTION_QUESTION)).toEqual([]);
+    expect(await client.extractions.pendingHints(EXTRACTION_QUESTION, "WT")).toEqual([]);
     await client.issues.upsert([issueInput({ key: "WT-999", title: "Sync the labels", description: "Keep them." })]);
-    expect(await client.extractions.pendingHints(EXTRACTION_QUESTION)).toMatchObject([
+    expect(await client.extractions.pendingHints(EXTRACTION_QUESTION, "WT")).toMatchObject([
       { extractionId: e.id, issue: { key: "WT-999", title: "Sync the labels", description: "Keep them." } },
     ]);
   });
@@ -108,9 +108,9 @@ describe("extraction hints", () => {
     const run = await agentRun(client, "WT-999");
     const e = await client.extractions.record({ runId: run.id, ...extraction });
     vi.setSystemTime((clock += ISSUE_WAIT_MS - 1));
-    expect(await client.extractions.pendingHints(EXTRACTION_QUESTION)).toEqual([]);
+    expect(await client.extractions.pendingHints(EXTRACTION_QUESTION, "WT")).toEqual([]);
     vi.setSystemTime((clock += 1));
-    expect(await client.extractions.pendingHints(EXTRACTION_QUESTION)).toMatchObject([
+    expect(await client.extractions.pendingHints(EXTRACTION_QUESTION, "WT")).toMatchObject([
       { extractionId: e.id, issue: { key: "WT-999", title: null, description: null } },
     ]);
   });
@@ -128,7 +128,7 @@ describe("extraction hints", () => {
     const e = await t.client.extractions.record({ runId: run.id, ...extraction });
     tick();
     await t.client.runs.addMessage(run.id, { text: "After the extraction." });
-    const [pending] = await t.client.extractions.pendingHints(EXTRACTION_QUESTION);
+    const [pending] = await t.client.extractions.pendingHints(EXTRACTION_QUESTION, "WT");
     expect(pending).toMatchObject({
       extractionId: e.id,
       dialog: [
@@ -147,7 +147,7 @@ describe("extraction hints", () => {
     }
     tick();
     await t.client.extractions.record({ runId: run.id, ...extraction });
-    const [pending] = await t.client.extractions.pendingHints(EXTRACTION_QUESTION);
+    const [pending] = await t.client.extractions.pendingHints(EXTRACTION_QUESTION, "WT");
     expect(pending!.dialog.map((m) => m.text)).toEqual(Array.from({ length: 20 }, (_, i) => `m${i + 5}`));
   });
 
@@ -159,7 +159,7 @@ describe("extraction hints", () => {
     await t.client.runs.addMessage(run.id, { text: "a".repeat(9_000) });
     tick();
     await t.client.extractions.record({ runId: run.id, ...extraction });
-    const [pending] = await t.client.extractions.pendingHints(EXTRACTION_QUESTION);
+    const [pending] = await t.client.extractions.pendingHints(EXTRACTION_QUESTION, "WT");
     expect(pending!.dialog).toEqual([{ author: "agent", text: "a".repeat(9_000) }]);
   });
 
@@ -178,7 +178,7 @@ describe("extraction hints", () => {
     expect((await client.extractions.get(e.id)).hint).toEqual(hint);
     expect((await client.extractions.list()).items[0]?.hint).toEqual(hint);
     expect((await client.watches.extractions(run.watchId!))[0]?.hint).toEqual(hint);
-    expect(await client.extractions.pendingHints(EXTRACTION_QUESTION)).toEqual([]);
+    expect(await client.extractions.pendingHints(EXTRACTION_QUESTION, "WT")).toEqual([]);
   });
 
   it("stores no answer when no action has 0.9 or more", async () => {
@@ -207,7 +207,7 @@ describe("extraction hints", () => {
     await client.extractions.fixHere(fixed.id);
     await client.extractions.fixed(fixed.id, { runId: run.id, sha: "a".repeat(40) });
 
-    expect(await client.extractions.pendingHints(EXTRACTION_QUESTION)).toEqual([]);
+    expect(await client.extractions.pendingHints(EXTRACTION_QUESTION, "WT")).toEqual([]);
     expect((await client.extractions.get(e.id)).hint).toMatchObject({ answer: "drop" });
   });
 
@@ -215,13 +215,13 @@ describe("extraction hints", () => {
   it("lists no extraction on a watch that is done", async () => {
     const { client, db, run } = await recorded();
     await db.update(watches).set({ doneAt: new Date(clock).toISOString() }).where(eq(watches.id, run.watchId!));
-    expect(await client.extractions.pendingHints(EXTRACTION_QUESTION)).toEqual([]);
+    expect(await client.extractions.pendingHints(EXTRACTION_QUESTION, "WT")).toEqual([]);
   });
 
   it("lists each unfiled extraction again for a new variant, and keeps the old hints", async () => {
     const { client, e } = await recorded();
     await client.extractions.addHint(e.id, { question: EXTRACTION_QUESTION, model: MODEL, probabilities });
-    expect(await client.extractions.pendingHints("extraction@v2")).toMatchObject([{ extractionId: e.id }]);
+    expect(await client.extractions.pendingHints("extraction@v2", "WT")).toMatchObject([{ extractionId: e.id }]);
     const next = await client.extractions.addHint(e.id, { question: "extraction@v2", model: MODEL, probabilities });
     expect(next.question).toBe("extraction@v2");
     // The extraction sends the hint for EXTRACTION_QUESTION.

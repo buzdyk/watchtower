@@ -165,16 +165,16 @@ describe("findings", () => {
 
     await call("POST", `/findings/${b1.id}/answers`, answerInput(author.id));
     await call("POST", `/findings/${b1.id}/answers`, answerInput(author.id));
-    expect((await call("GET", "/wakeups")).body).toEqual([]);
+    expect((await call("GET", "/wakeups?team=WT")).body).toEqual([]);
 
     await call("POST", `/findings/${n1.id}/answers`, answerInput(author.id));
-    const wakeups = (await call("GET", "/wakeups")).body;
+    const wakeups = (await call("GET", "/wakeups?team=WT")).body;
     expect(wakeups).toEqual([
       expect.objectContaining({ reason: "review-answered", runId: reviewer.id, refId: review.id }),
     ]);
 
     await call("POST", `/findings/${n1.id}/answers`, answerInput(author.id));
-    expect((await call("GET", "/wakeups")).body).toHaveLength(1);
+    expect((await call("GET", "/wakeups?team=WT")).body).toHaveLength(1);
   });
 });
 
@@ -317,7 +317,7 @@ describe("verdicts and close", () => {
 
   it("does not wake the reviewer again on the answer after a dispute", async () => {
     const { call, finding, reviewer, author } = await answered();
-    const ofReviewer = async () => (await call("GET", "/wakeups")).body.filter((w: { runId: string }) => w.runId === reviewer.id);
+    const ofReviewer = async () => (await call("GET", "/wakeups?team=WT")).body.filter((w: { runId: string }) => w.runId === reviewer.id);
     expect(await ofReviewer()).toHaveLength(1);
     await call("POST", `/findings/${finding.id}/verdicts`, verdict("disputed", reviewer.id));
     await call("POST", `/findings/${finding.id}/answers`, answerInput(author.id));
@@ -333,7 +333,7 @@ describe("verdicts and close", () => {
       .values({ id: randomUUID(), watchId: author.watchId, issue: author.issue, kind: "implementation", status: "done", createdAt: at, updatedAt: at })
       .returning({ id: runs.id });
     if (!second) throw new Error("no second author run");
-    const disputes = async () => (await call("GET", "/wakeups")).body.filter((w: { reason: string }) => w.reason === "review-disputed");
+    const disputes = async () => (await call("GET", "/wakeups?team=WT")).body.filter((w: { reason: string }) => w.reason === "review-disputed");
     await call("POST", `/findings/${finding.id}/verdicts`, verdict("disputed", reviewer.id));
     expect(await disputes()).toEqual([expect.objectContaining({ runId: author.id, refId: finding.id })]);
 
@@ -356,7 +356,7 @@ describe("verdicts and close", () => {
     const finding = (await call("POST", `/reviews/${review.id}/findings`, findingInput("B1"))).body;
     await call("POST", `/findings/${finding.id}/answers`, answerInput(reviewer.id));
     await call("POST", `/findings/${finding.id}/verdicts`, verdict("disputed", reviewer.id));
-    expect((await call("GET", "/wakeups")).body).toEqual([]);
+    expect((await call("GET", "/wakeups?team=WT")).body).toEqual([]);
   });
 
   it("wakes the reviewer when another run answers the last finding after the reviewer answered one", async () => {
@@ -365,7 +365,7 @@ describe("verdicts and close", () => {
     const n1 = (await call("POST", `/reviews/${review.id}/findings`, findingInput("N1"))).body;
     await call("POST", `/findings/${b1.id}/answers`, answerInput(reviewer.id));
     await call("POST", `/findings/${n1.id}/answers`, answerInput(author.id));
-    expect((await call("GET", "/wakeups")).body).toEqual([
+    expect((await call("GET", "/wakeups?team=WT")).body).toEqual([
       expect.objectContaining({ reason: "review-answered", runId: reviewer.id, refId: review.id }),
     ]);
   });
@@ -377,7 +377,7 @@ describe("verdicts and close", () => {
     const n1 = (await call("POST", `/reviews/${review.id}/findings`, findingInput("N1"))).body;
     await call("POST", `/findings/${b1.id}/answers`, answerInput(author.id));
     await call("POST", `/findings/${n1.id}/answers`, answerInput(reviewer.id));
-    expect((await call("GET", "/wakeups")).body).toEqual([
+    expect((await call("GET", "/wakeups?team=WT")).body).toEqual([
       expect.objectContaining({ reason: "review-answered", runId: reviewer.id, refId: review.id }),
     ]);
   });
@@ -386,7 +386,7 @@ describe("verdicts and close", () => {
   // so that run has them: a second wakeup has nothing new, and it blocks Mark done until the runner acks it.
   it("does not wake the reviewer again when the reviewer run answers its own new finding after another run's answers woke it", async () => {
     const { call, review, reviewer, author } = await withReview();
-    const answered = async () => (await call("GET", "/wakeups")).body.filter((w: { reason: string }) => w.reason === "review-answered");
+    const answered = async () => (await call("GET", "/wakeups?team=WT")).body.filter((w: { reason: string }) => w.reason === "review-answered");
     const b1 = (await call("POST", `/reviews/${review.id}/findings`, findingInput("B1"))).body;
     await call("POST", `/findings/${b1.id}/answers`, answerInput(author.id));
     expect(await answered()).toHaveLength(1);
@@ -398,7 +398,7 @@ describe("verdicts and close", () => {
 
   it("wakes the reviewer again when another run answers a new finding after the first wakeup", async () => {
     const { call, review, reviewer, author } = await withReview();
-    const answered = async () => (await call("GET", "/wakeups")).body.filter((w: { reason: string }) => w.reason === "review-answered");
+    const answered = async () => (await call("GET", "/wakeups?team=WT")).body.filter((w: { reason: string }) => w.reason === "review-answered");
     const b1 = (await call("POST", `/reviews/${review.id}/findings`, findingInput("B1"))).body;
     await call("POST", `/findings/${b1.id}/answers`, answerInput(author.id));
     expect(await answered()).toHaveLength(1);

@@ -60,7 +60,7 @@ type Overrides = Parameters<typeof fakeClient>[0];
 const twoTeams = (over: Overrides = {}): Overrides => ({
   runners: async () => [runner("NS"), runner("WT")],
   health: async () => ({ ok: true, contract: CONTRACT }),
-  checkout: async ({ team } = {}) => ({
+  checkout: async ({ team }) => ({
     report: team === "NS" ? checkoutReport({ reportedAt: ago(6 * 60_000) }) : checkoutReport(),
   }),
   disk: async () => ({ report: diskReport() }),
@@ -153,7 +153,7 @@ describe("the runner rows on /ops", () => {
     const v = view(
       fakeClient(
         twoTeams({
-          disk: async ({ team } = {}) => ({ report: team === "NS" ? null : diskReport({ reportedAt: ago(5 * 60_000) }) }),
+          disk: async ({ team }) => ({ report: team === "NS" ? null : diskReport({ reportedAt: ago(5 * 60_000) }) }),
         }),
       ),
       path,
@@ -170,7 +170,7 @@ describe("the runner rows on /ops", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let fail = false;
     const v = view(
-      fakeClient(twoTeams({ checkout: async ({ team } = {}) => (fail && team === "NS" ? down() : { report: checkoutReport() }) })),
+      fakeClient(twoTeams({ checkout: async ({ team }) => (fail && team === "NS" ? down() : { report: checkoutReport() }) })),
       path,
     );
     expect(await within(await row(v, "NS")).findByText(/Checkout at/)).toBeInTheDocument();
@@ -205,7 +205,7 @@ describe("the runner rows on /ops", () => {
 
   it("says that no run of a team starts when a disk of that team is below the limit", async () => {
     const low = diskReport({ held: true, disks: [{ path: "/", free: GIB, size: 100 * GIB, error: null }] });
-    const v = view(fakeClient(twoTeams({ disk: async ({ team } = {}) => ({ report: team === "NS" ? low : diskReport() }) })), path);
+    const v = view(fakeClient(twoTeams({ disk: async ({ team }) => ({ report: team === "NS" ? low : diskReport() }) })), path);
     expect(await within(await row(v, "NS")).findByText(/No run starts/)).toHaveTextContent("No run starts: / has less than 5.0 GiB free.");
     expect(await within(await row(v, "WT")).findByText(/No disk is below the limit/)).toBeInTheDocument();
   });
@@ -287,7 +287,7 @@ describe("the team of the Ops page", () => {
 
   it("puts the picked team in the URL and reads the ops of that team", async ({ signal }) => {
     const user = setupUser(signal);
-    const client = fakeClient(twoTeams({ ops: async ({ team } = {}) => ({ ...ops, last: { ...ops.last, runner: team === "NS" ? run({ id: "op2", watchId: "w8", issue: null, kind: "ops", opsAction: "runner", status: "running" }) : null } }) }));
+    const client = fakeClient(twoTeams({ ops: async ({ team }) => ({ ...ops, last: { ...ops.last, runner: team === "NS" ? run({ id: "op2", watchId: "w8", issue: null, kind: "ops", opsAction: "runner", status: "running" }) : null } }) }));
     const v = view(client, "/ops?tab=commands");
     await waitFor(() => expect(picker(v)).toHaveValue("WT"));
     await user.selectOptions(picker(v)!, "NS");
@@ -496,7 +496,7 @@ describe("the team of a sighting and of a watch", () => {
     const client = fakeClient(
       twoTeams({
         getWatch: async () => withRuns(over),
-        disk: async ({ team } = {}) => ({ report: team === "NS" ? low : diskReport() }),
+        disk: async ({ team }) => ({ report: team === "NS" ? low : diskReport() }),
       }),
     );
     const v = view(client, "/watches/w1");
@@ -532,7 +532,7 @@ describe("the stacks of done watches on the Done page", () => {
   it("shows one line for each team, with the team in the line and a link to the Stacks tab of the team", async () => {
     const client = fakeClient(
       twoTeams({
-        stacks: async ({ team } = {}) => stacks({ stacks: team === "NS" ? [doneUp("ns-1"), doneUp("ns-2")] : [doneUp("wt-1")] }),
+        stacks: async ({ team }) => stacks({ stacks: team === "NS" ? [doneUp("ns-1"), doneUp("ns-2")] : [doneUp("wt-1")] }),
       }),
     );
     const v = view(client, "/watches/done");
@@ -548,7 +548,7 @@ describe("the stacks of done watches on the Done page", () => {
 
   it("says that it could not read the stacks of one team, and keeps the line of the other team", async () => {
     const client = fakeClient(
-      twoTeams({ stacks: async ({ team } = {}) => (team === "NS" ? down() : stacks({ stacks: [doneUp("wt-1")] })) }),
+      twoTeams({ stacks: async ({ team }) => (team === "NS" ? down() : stacks({ stacks: [doneUp("wt-1")] })) }),
     );
     const v = view(client, "/watches/done");
     const ns = await v.findByRole("link", { name: "Could not read the stacks of NS" });

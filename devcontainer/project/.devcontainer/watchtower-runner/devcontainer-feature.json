@@ -1,0 +1,14 @@
+{
+  "id": "watchtower-runner",
+  "version": "1.0.0",
+  "name": "Watch Tower runner",
+  "description": "The runner and the supervisor of the Watch Tower team of this devcontainer (ADR 0033, Runner package). install.sh puts the bin watchtower on PATH. On each start, watchtower start installs the runner package of the contract of the api, when the current package has another contract, then starts the runner and the supervisor.",
+  "documentationURL": "https://github.com/buzdyk/watchtower/blob/main/docs/runner-package.md",
+  "dependsOn": {
+    "ghcr.io/devcontainers/features/node:1": {
+      "version": "22",
+      "pnpmVersion": "12"
+    }
+  },
+  "postStartCommand": "watchtower start"
+}

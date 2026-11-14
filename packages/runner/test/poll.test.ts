@@ -1,3 +1,4 @@
+import type { TeamClient } from "../src/team.ts";
 import { describe, expect, it, vi } from "vitest";
 import type { Client, Wakeup } from "@watchtower/contract";
 import { createAcks } from "../src/acks.ts";
@@ -22,7 +23,7 @@ function pollOf(pending: Wakeup[], { drained = false } = {}) {
   // The drain record of the store, and the drain that the last readDrain read.
   const drain = { record: drained, read: drained };
   const polling = createPoll({
-    client: client as unknown as Client,
+    client: client as unknown as TeamClient,
     linear: fakeLinear() as unknown as LinearPort,
     github: fakeGitHub() as unknown as GitHubPort,
     root: "/repo",
@@ -34,8 +35,8 @@ function pollOf(pending: Wakeup[], { drained = false } = {}) {
     slots: createSlots({ maxRuns: 2, wake: () => {} }),
     turns: turns as unknown as Turns,
     actions,
-    acks: createAcks({ client: client as unknown as Client, log }),
-    notes: createNotes({ client: client as unknown as Client, log }),
+    acks: createAcks({ client: client as unknown as TeamClient, log }),
+    notes: createNotes({ client: client as unknown as TeamClient, log }),
     claiming: { readPause: () => {}, usagePaused: () => false, readDrain: async () => { drain.read = drain.record; }, drained: () => drain.read, skipUnreadable: () => {}, unfailed: () => false },
     liveWorktree: async (_r, worktree) => worktree,
     inFetchQueue: (task) => task(),

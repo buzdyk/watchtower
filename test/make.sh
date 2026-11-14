@@ -84,7 +84,7 @@ export STUB_CWD="$checkout/packages/runner"
 m() {
   make --no-print-directory DATA="$tmp" RUNNER_CWD="$checkout/packages/runner" WATCHTOWER_API_URL="http://localhost:$port" WORKTREE= \
     DOCKER="sh test/stub-docker.sh $tmp/docker" RUNNER="sh test/stub-runner.sh $tmp ${STUB:-}" SUPERVISOR="sh test/stub-supervisor.sh $tmp" \
-    SEED="sh test/stub-seed.sh $tmp/seed" STOP_TIMEOUT=1 SUPERVISOR_STOP_TIMEOUT=1 LIST_TIMEOUT=30 "$@"
+    SEED="sh test/stub-seed.sh $tmp/seed" RUNNER_PACKAGE="sh test/stub-pack.sh $tmp" STOP_TIMEOUT=1 SUPERVISOR_STOP_TIMEOUT=1 LIST_TIMEOUT=30 "$@"
 }
 check() {
   if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi
@@ -201,8 +201,10 @@ check "runner leaves the runner of a worktree alive" '[ -n "$wt_sid" ] && [ "$(s
 m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)' >/dev/null
 two_runners
 old_sids=$(sessions_of "$STUB_CWD")
+rm -f "$tmp/pack"
 m COMPOSE=true up >/dev/null
 check "up stops both runners of the checkout, with their sessions, and starts one" 'stopped_both && [ "$(stubs)" -eq 1 ]'
+check "up of the primary checkout packs the runner package (WT-794)" '[ "$(cat "$tmp/pack" 2>/dev/null)" = pack ]'
 check "up leaves the runner of a worktree alive" '[ -n "$wt_sid" ] && [ "$(session_count "$wt_sid")" -gt 0 ]'
 
 m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)' >/dev/null
@@ -481,7 +483,7 @@ w() {
   WATCHTOWER_API_URL=http://localhost:8100 make --no-print-directory DATA="$tmp" RUNNER_CWD="$checkout/packages/runner" ENV_FILE="$tmp/wt-env" \
     PRIMARY_ENV_FILE="${PRIMARY_ENV:-$tmp/primary-env}" \
     WORKTREE=1 DOCKER="sh test/stub-docker.sh $tmp/docker" COMPOSE="sh $tmp/compose" RUNNER="sh test/stub-runner.sh $tmp" \
-    SUPERVISOR="sh test/stub-supervisor.sh $tmp" SEED="sh test/stub-seed.sh $tmp/seed" STOP_TIMEOUT=1 SUPERVISOR_STOP_TIMEOUT=1 "$@"
+    SUPERVISOR="sh test/stub-supervisor.sh $tmp" SEED="sh test/stub-seed.sh $tmp/seed" RUNNER_PACKAGE=true STOP_TIMEOUT=1 SUPERVISOR_STOP_TIMEOUT=1 "$@"
 }
 out=$(WATCHTOWER_API_URL=http://localhost:8100 make -s -f Makefile -f - ENV_FILE="$tmp/env" WORKTREE=1 print <<<'print: ; @echo $$WATCHTOWER_API_URL')
 check "in a worktree, the URL of the worktree wins over the shell" '[ "$out" = "http://localhost:10100" ]'
@@ -1007,5 +1009,10 @@ e supervisor >/dev/null
 for _ in $(seq 30); do grep -q "^stub supervisor " "$tmp/supervisor.log" && break; sleep 0.1; done
 check "supervisor with the state of make in the shell env starts a supervisor without it" 'grep -q "^stub supervisor .* api http://localhost:$port$" "$tmp/supervisor.log" && ! grep "^stub env " "$tmp/supervisor.log"'
 pkill -KILL -s "$(cat "$tmp/supervisor.pid")"; rm -f "$tmp/supervisor.pid"
+
+# A failed pack of make up only warns: the stack and the runner still start.
+out=$(m COMPOSE=true SEED=true RUNNER_PACKAGE=false up 2>&1); rc=$?
+check "up goes on after a failed pack of the runner package, with a warning" '[ $rc -eq 0 ] && [[ $out == *"runner-package: warning, the pack failed"* ]]'
+m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)' >/dev/null
 
 [ $fails -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

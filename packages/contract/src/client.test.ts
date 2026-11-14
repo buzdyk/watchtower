@@ -49,24 +49,24 @@ function client(status: number, body?: unknown) {
 
 describe("runs.claim", () => {
   it("returns the claimed run", async () => {
-    expect(await client(200, run).api.runs.claim()).toEqual(run);
+    expect(await client(200, run).api.runs.claim({ team: "WT" })).toEqual(run);
   });
 
   it("claims without a kind for the runner, and with kind=ops for the supervisor", async () => {
     const runner = client(204);
-    await runner.api.runs.claim();
-    expect(runner.fetch.mock.calls[0]![0]).toBe("http://api/runs/claim");
+    await runner.api.runs.claim({ team: "WT" });
+    expect(runner.fetch.mock.calls[0]![0]).toBe("http://api/runs/claim?team=WT");
     const supervisor = client(200, { ...run, kind: "ops", opsAction: "up" });
-    expect(await supervisor.api.runs.claim({ kind: "ops" })).toMatchObject({ kind: "ops", opsAction: "up" });
-    expect(supervisor.fetch.mock.calls[0]![0]).toBe("http://api/runs/claim?kind=ops");
+    expect(await supervisor.api.runs.claim({ kind: "ops", team: "WT" })).toMatchObject({ kind: "ops", opsAction: "up" });
+    expect(supervisor.fetch.mock.calls[0]![0]).toBe("http://api/runs/claim?kind=ops&team=WT");
   });
 
   it("returns null when no run is queued", async () => {
-    expect(await client(204).api.runs.claim()).toBeNull();
+    expect(await client(204).api.runs.claim({ team: "WT" })).toBeNull();
   });
 
   it("throws UnreadableRunError with the raw ID when the run does not parse", async () => {
-    const err = await client(200, { ...run, kind: "deploy" }).api.runs.claim().catch((e: unknown) => e);
+    const err = await client(200, { ...run, kind: "deploy" }).api.runs.claim({ team: "WT" }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(UnreadableRunError);
     expect((err as UnreadableRunError).runId).toBe("run1");
     expect((err as UnreadableRunError).raw).toMatchObject({ kind: "deploy" });
@@ -75,21 +75,21 @@ describe("runs.claim", () => {
   it.each([{ ...run, id: 7 }, { ...run, id: undefined }, "run1"])(
     "throws UnreadableRunError without an ID for %j",
     async (body) => {
-      const err = await client(200, body).api.runs.claim().catch((e: unknown) => e);
+      const err = await client(200, body).api.runs.claim({ team: "WT" }).catch((e: unknown) => e);
       expect(err).toBeInstanceOf(UnreadableRunError);
       expect((err as UnreadableRunError).runId).toBeNull();
     },
   );
 
   it("throws UnreadableRunError with the parse error for a JSON null body", async () => {
-    const err = await client(200, null).api.runs.claim().catch((e: unknown) => e);
+    const err = await client(200, null).api.runs.claim({ team: "WT" }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(UnreadableRunError);
     expect((err as UnreadableRunError).raw).toBeNull();
     expect((err as UnreadableRunError).message).toMatch(/^The run without an ID does not parse: /);
   });
 
   it("throws UnreadableBodyError for a 200 whose body is cut off", async () => {
-    const err = await textClient(200, '{"id":"run1","watchId":"w').api.runs.claim().catch((e: unknown) => e);
+    const err = await textClient(200, '{"id":"run1","watchId":"w').api.runs.claim({ team: "WT" }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(UnreadableBodyError);
     expect((err as UnreadableBodyError).status).toBe(200);
     expect((err as UnreadableBodyError).cause).toBeInstanceOf(SyntaxError);
@@ -128,7 +128,7 @@ describe("a 2xx body that is not JSON", () => {
     try {
       const { port } = server.address() as AddressInfo;
       const api = createClient({ baseUrl: `http://127.0.0.1:${port}`, fetch: globalThis.fetch });
-      const err = await api.runs.claim().catch((e: unknown) => e);
+      const err = await api.runs.claim({ team: "WT" }).catch((e: unknown) => e);
       expect(err).toBeInstanceOf(UnreadableBodyError);
       expect((err as UnreadableBodyError).status).toBe(200);
       expect((err as UnreadableBodyError).cause).toBeInstanceOf(TypeError);
@@ -574,20 +574,14 @@ describe("wakeups.pending", () => {
   it("skips a wakeup with a reason that it does not know, and keeps the other wakeups", async () => {
     const wk3 = { ...wakeup, id: "wk3", reason: "chat-reply", refId: "m1" };
     const { fetch, api } = client(200, [wakeup, { ...wakeup, id: "wk2", reason: "a-newer-reason" }, wk3]);
-    expect(await api.wakeups.pending({ kind: "ops" })).toEqual([wakeup, wk3]);
-    expect(fetch.mock.calls[0]![0]).toBe("http://api/wakeups?kind=ops");
+    expect(await api.wakeups.pending({ kind: "ops", team: "WT" })).toEqual([wakeup, wk3]);
+    expect(fetch.mock.calls[0]![0]).toBe("http://api/wakeups?kind=ops&team=WT");
   });
 });
 
 describe("the team of a route", () => {
   const state = { team: "NS", report: null, lease: null, drain: null };
   const lease = { runner: "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01", pid: 101 };
-
-  it("sends no team when the call has none, so the api reads WT", async () => {
-    const { fetch, api } = client(200, { ...state, team: "WT" });
-    await api.runner.get();
-    expect(fetch.mock.calls[0]![0]).toBe("http://api/runner");
-  });
 
   it("sends the team in the query of each route that keeps one state for each team", async () => {
     const { fetch, api } = client(200, state);
@@ -614,10 +608,10 @@ describe("the team of a route", () => {
     // The since of the record that the caller wrote goes in the query, so that the API removes only that record.
     const ended = client(204);
     await ended.api.runner.endDrain({ team: "NS", since: "2026-10-26T10:00:00.000Z" });
-    await ended.api.runner.endDrain();
+    await ended.api.runner.endDrain({ team: "WT" });
     expect(ended.fetch.mock.calls.map((c) => [c[0], c[1]?.method])).toEqual([
       ["http://api/runner/drain?team=NS&since=2026-10-26T10%3A00%3A00.000Z", "DELETE"],
-      ["http://api/runner/drain", "DELETE"],
+      ["http://api/runner/drain?team=WT", "DELETE"],
     ]);
 
     // Only the url is under test: the client sends the input as it is, and a response that its schema refuses

@@ -475,8 +475,7 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
         .where(
           and(
             eq(extractions.status, "unfiled"),
-            // The column holds only the teams of ExtractionTeam, and the query can hold any team.
-            eq(sql`${extractions.team}`, team),
+            eq(extractions.team, team),
             or(isNotNull(extractions.chatId), and(isNotNull(watches.id), isNull(watches.doneAt))),
             isNull(extractionHints.id),
             or(

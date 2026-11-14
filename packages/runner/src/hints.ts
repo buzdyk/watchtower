@@ -2,9 +2,10 @@ import type { Client, PendingExtractionHint, PendingHint } from "@watchtower/con
 import { abortable } from "./abort.ts";
 import { BranchFilesError } from "./branch-files.ts";
 import { EXTRACTION_HINT_QUESTION, JevError, type JevPort } from "./jev.ts";
+import type { TeamClient } from "./team.ts";
 
 export type HintDeps = {
-  client: Client;
+  client: TeamClient;
   jev: JevPort;
   // The paths that the branch of the worktree changes. Empty for a null worktree. It rejects when git
   // fails, with a BranchFilesError when it logged the failure itself. The caller picks the base from the

@@ -288,7 +288,7 @@ describe("the warnings of Needs you", () => {
     const client = fakeClient(
       quiet({
         runners: async () => [runner("NS"), runner("WT")],
-        syncStatus: async ({ team } = {}) => ({ lastSyncAt: team === "NS" ? null : ago(60_000) }),
+        syncStatus: async ({ team }) => ({ lastSyncAt: team === "NS" ? null : ago(60_000) }),
       }),
     );
     renderApp(client);

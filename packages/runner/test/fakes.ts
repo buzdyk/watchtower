@@ -1,3 +1,4 @@
+import type { TeamClient } from "../src/team.ts";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type {
@@ -817,7 +818,7 @@ export function fakeClient() {
     disk: {
       report: vi.fn(async (input: ReportDisk) => ({ report: { ...input, reportedAt: now } })),
     },
-    health: vi.fn(async (_options?: unknown): Promise<{ ok: true; contract?: string }> => ({ ok: true, contract: CONTRACT_VERSION })),
+    health: vi.fn(async (_options?: unknown): Promise<{ ok: true; contract?: string; digest?: string }> => ({ ok: true, contract: CONTRACT_VERSION })),
     supervisor: {
       report: vi.fn(async (input: { pid: number }) => ({ ...input, reportedAt: now })),
     },
@@ -1018,7 +1019,7 @@ export function fakeClient() {
       ack: vi.fn(async (_id: string, _input?: { delivered?: boolean }) => ({ ...wakeup() })),
     },
   };
-  return { fake, client: fake as unknown as Client, lease, stored };
+  return { fake, client: fake as unknown as Client & TeamClient, lease, stored };
 }
 
 // The runs of a fake api as raw JSON, read by the real client: list parses the whole list strictly, and

@@ -16,7 +16,6 @@ import {
   RecordDecision,
   RecordExtraction,
   SuggestIssues,
-  ExtractionTeam,
   Team,
   UpdateQuestion,
   type Client,
@@ -64,8 +63,8 @@ export type ToolContext = {
   // False in the runner of a team other than WT: the run gets no record_check, as only a release of Watch Tower runs a
   // check (ADR 0024, ADR 0033).
   checks?: boolean;
-  // The teams of GET /runners (ADR 0033). record_extraction takes the ones that are in ExtractionTeam, else each team
-  // of ExtractionTeam.
+  // The teams of GET /runners (ADR 0033). record_extraction takes only them. With no team, it takes any team key,
+  // and the API checks it.
   teams?: readonly Team[];
   // The test PR of release_test_pr: a check run also gets the test tools, which write only to it and its watch
   // (ADR 0027). Another run ignores it.
@@ -206,10 +205,10 @@ export function createToolset({
       }),
   );
 
-  // The team input takes only the teams of the runners that are in ExtractionTeam, as the API does, so the model sees
-  // them in the schema and the description, and a call with another team gets a tool error.
-  const [first, ...rest] = (teams ?? []).filter((t): t is ExtractionTeam => ExtractionTeam.safeParse(t).success);
-  const extractionTeam = first === undefined ? ExtractionTeam : z.enum([first, ...rest]);
+  // The team input takes only the teams of the runners, as the API does, so the model sees them in the schema and the
+  // description, and a call with another team gets a tool error.
+  const [first, ...rest] = teams ?? [];
+  const extractionTeam = first === undefined ? Team : z.enum([first, ...rest]);
   const recordExtraction = tool(
     RECORD_EXTRACTION,
     `Record work that has no ticket as an extraction on this ${owner}: a short title, what the work is, and the Linear team${first === undefined ? "" : ` (${[first, ...rest].join(", ")})`}. The user files it to Linear or drops it. The run goes on.`,
