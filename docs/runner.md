@@ -72,6 +72,20 @@ A new `max_runs` in the settings applies with no restart. With a higher limit, t
 
 `STOP_HOOK`, when it is on the command line of make, is a shell file that the stop sources after the scan. `test/make.sh` uses it.
 
+## The drain
+
+`make runner` and `make up` drain the runner before the stop ([WT-818](https://linear.app/vibegarage/issue/WT-818)), so that the restart does not interrupt the runs mid-step. They run `cli drain` in `packages/runner`, with the team of `WATCHTOWER_TEAM` and the api of `WATCHTOWER_API_URL`. It prints each line with `drain:` to stdout:
+
+1. It reads the lease of the team (`GET /runner`). When no runner holds a lease that has not expired, or the api does not answer, it says why and exits 0: the restart runs at once.
+2. It lists the running runs of the team that are not ops runs. When there is none, it writes no record and exits 0.
+3. It writes the drain record (`PUT /runner/drain`) with the runner of the lease and no ops run. That runner then claims no run and resumes no run. Its running turns go on.
+4. Each 5 s it reads the record and the running runs. It ends when no run of the team other than an ops run is running (`The drain ended: no run is running.`), at `until` of the record, 10 minutes after the write (it lists the runs that the restart interrupts), or when the record is gone, for example after "Go on now" on the Ops page (`A person ended the drain.`). A read that fails gets a new read, until `until`.
+5. It removes the record (`DELETE /runner/drain`) and exits 0. Then the stop runs.
+
+Ctrl-C during the drain removes the record and exits 130: make stops, and the runner does not stop or restart.
+
+No drain runs with `DRAIN=0` (`make runner DRAIN=0`, `make up DRAIN=0`), with `WATCHTOWER_RUN`, or when no runner of the checkout runs, for example in a worktree with no runner. make then prints `runner: no drain` and the reason. `drainRunner` of `packages/runner/src/drain.ts` does steps 1 to 5.
+
 ## The runner lease
 
 One runner of each team works at a time: the runner that holds the runner lease of its team (`PUT /runner/lease?team=<team>`, WT when the query has none). The holder renews the lease each 10 s at most, also during the work of a tick, so that a slow poll or claim does not let the lease end. The api sets the end of the lease to the time of the renew plus `LEASE_TTL_MS` (60 s). A runner that does not hold the lease waits, and takes it when the holder releases it or when it ends. A runner that sees that another runner took its lease stops, and exits 1.

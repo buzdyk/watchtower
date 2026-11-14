@@ -6,7 +6,7 @@
 
 `make up` does these steps in order:
 
-1. It stops the runner, so that an old runner does not claim a run from a new api that it cannot read. A run of the runner skips this step: see [worktrees.md](worktrees.md).
+1. It drains the runner, then stops it, so that an old runner does not claim a run from a new api that it cannot read. A run of the runner skips this step: see [worktrees.md](worktrees.md). For the drain and `DRAIN=0`, see [The drain](runner.md#the-drain).
 2. It removes each `watchtower-*` network that no container uses, running or stopped. Each network holds a subnet of the Docker address pools. Networks that stay use up the pools, and then compose up fails. A stopped container needs its network to start again, so its network stays. A network younger than `NET_GRACE` seconds (default 300) also stays: it can belong to the compose up of another worktree that has not made its containers yet.
 3. It makes `.data/pg`. Else Docker makes it as root for the bind mount, and `watchtower-db` cannot write to it.
 4. It runs `docker compose up` with `--renew-anon-volumes`, so each container gets the `node_modules` of the new image. Without it, a new container keeps the old anonymous `node_modules` volumes and does not have a new package.
