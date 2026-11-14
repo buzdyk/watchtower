@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { OP_EXECUTE, OP_FINISH, OP_HEALTH } from "../src/ops-tools.ts";
-import { createOps, FF_MERGE_STEP, MERGE_STEP, spawnExec } from "../src/ops.ts";
-import { ADDED, type ExecState, isRead, opsSetup, UNTRACKED } from "./ops-fakes.ts";
+import { createOps, FF_MERGE_STEP, MERGE_STEP } from "../src/ops.ts";
+import { ADDED, type ExecState, isRead, opsSetup, stubDocker, UNTRACKED } from "./ops-fakes.ts";
 
 // The cleanup after a failed merge of pull and release (WT-842): the untracked files of origin/main that the merge
 // wrote go, and each other file stays. Each row of the contract, for pull and for release.
@@ -263,13 +263,15 @@ async function gitOrigin(base: Record<string, string> = {}) {
     await chmod(join(checkout, "ro"), 0o755).catch(() => {});
     await rm(root, { recursive: true, force: true });
   });
-  return { git, checkout, other, ops: createOps({ exec: spawnExec, cwd: checkout, env }) };
+  // docker goes to the stub: the stack of the host never pauses.
+  const { exec, docker } = stubDocker();
+  return { git, checkout, other, docker, ops: createOps({ exec, cwd: checkout, env }) };
 }
 
 // chmod 0o555 does not stop root from writing to ro/, so the merge does not fail.
 describe.skipIf(process.getuid?.() === 0)("a pull whose fast-forward fails with unable to unlink, in a git repo", () => {
   it("leaves no untracked file of the merge, and an untracked file from before stays", async () => {
-    const { git, checkout, other, ops } = await gitOrigin();
+    const { git, checkout, other, ops, docker } = await gitOrigin();
     await writeFile(join(other, "a-new.txt"), "new\n");
     await mkdir(join(other, "nd/deep"), { recursive: true });
     await writeFile(join(other, "nd/deep/n.txt"), "new\n");
@@ -289,6 +291,8 @@ describe.skipIf(process.getuid?.() === 0)("a pull whose fast-forward fails with 
     expect(git(checkout, "rev-parse", "HEAD")).toBe(head);
     expect(git(checkout, "status", "--porcelain", "--untracked-files=all")).toBe("?? notes.txt");
     expect((await readdir(checkout)).sort()).toEqual([".git", "Makefile", "notes.txt", "ro"]);
+    // The stub of docker gives no service, so nothing paused.
+    expect(docker).toEqual([expect.stringMatching(/^docker compose ps --all /)]);
   });
 
   it("removes the new path of a renamed file: git diff --no-renames gives it as added", async () => {

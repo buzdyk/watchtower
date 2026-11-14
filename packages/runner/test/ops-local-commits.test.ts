@@ -6,7 +6,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { executeNote, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, SUPERVISOR_RESTART } from "../src/ops-tools.ts";
 import { actionSteps, commandsText, commandText, createOps, type Exec, FETCH_STEP, FF_MERGE_STEP, MERGE_STEP, MERGE_TIMEOUT_MS, PUSH_STEP, PUSH_TIMEOUT_MS, spawnExec, STEP_TIMEOUTS } from "../src/ops.ts";
 import { message, release } from "./fakes.ts";
-import { callTool, CONFLICTS, type ExecState, fakeExec, isRead, opsSetup } from "./ops-fakes.ts";
+import { callTool, CONFLICTS, type ExecState, fakeExec, isRead, opsSetup, RESTORE, stubDocker } from "./ops-fakes.ts";
 
 // A pull and a release on main with commits that origin/main does not have (ADR 0035): the merge of origin/main into
 // these commits, then the push of main. Each row of the contract, for pull and for release.
@@ -201,6 +201,17 @@ for (const action of ACTIONS) {
       expect(res.json.outputTail).toContain("git merge --abort exited with 128.");
       await finish(call, action, "failed", "The merge has a conflict.");
       expect(tools.finished()!.summary).toContain("`git merge --abort` failed, so the merge stays in progress. Nothing was pushed. A person ends the merge before the next pull or release.");
+    });
+
+    it("a merge in progress that git merge --abort cannot end: restores no tracked file, and its changes stay", async () => {
+      const { call, exec } = await setup(action, { ahead: 1, behind: 2, conflicts: ["docs/x.md"], failChanges: ["a.ts"] });
+      exec.state.fail[ABORT] = { exitCode: 128, output: "error: cannot abort\n" };
+      const res = await call(OP_EXECUTE);
+      expect(res.json).toMatchObject({ failedStep: MERGE_STEP, aborted: false, headMoved: false });
+      expect(res.json.restoredFiles).toBeUndefined();
+      expect(res.json.changesLeft).toBeUndefined();
+      expect(exec.lines().some((l) => l.startsWith(`${RESTORE} `))).toBe(false);
+      expect(exec.state.changed).toEqual(["a.ts"]);
     });
 
     it("a merge in progress whose files with a conflict git cannot read: gives no conflicts, aborts, and says that the files are not known", async () => {
@@ -481,13 +492,15 @@ async function gitOrigin() {
     git(cwd, "commit", "-q", "-m", `${file}: ${text.trim()}`);
     return git(cwd, "rev-parse", "HEAD");
   };
-  const ops = createOps({ exec: spawnExec, cwd: checkout, env });
-  return { git, commit, ops, checkout, other, origin, env };
+  // docker goes to the stub: the stack of the host never pauses.
+  const { exec, docker } = stubDocker();
+  const ops = createOps({ exec, cwd: checkout, env });
+  return { git, commit, ops, checkout, other, origin, env, docker };
 }
 
 describe("a pull with local commits in a git repo", () => {
   it("merges origin/main into the local commit and pushes main", async () => {
-    const { git, commit, ops, checkout, other, origin } = await gitOrigin();
+    const { git, commit, ops, checkout, other, origin, docker } = await gitOrigin();
     const remote = await commit(other, "b.txt", "from origin\n");
     git(other, "push", "-q", "origin", "main");
     const local = await commit(checkout, "c.txt", "local\n");
@@ -501,6 +514,8 @@ describe("a pull with local commits in a git repo", () => {
     expect(git(origin, "rev-parse", "main")).toBe(head);
     expect(git(checkout, "status", "--porcelain")).toBe("");
     expect(res.outputTail).toContain("installed");
+    // The stub of docker gives no service, so nothing paused.
+    expect(docker).toEqual([expect.stringMatching(/^docker compose ps --all /)]);
   });
 
   it("stops at a conflict and leaves HEAD and the work tree as before, with no push", async () => {
@@ -544,12 +559,13 @@ describe("a pull with local commits in a git repo", () => {
     git(checkout, "add", "a.txt");
     expect(git(checkout, "status", "--porcelain", "--untracked-files=no")).toBe("");
     const mergeHead = git(checkout, "rev-parse", "-q", "--verify", "MERGE_HEAD");
-    const exec = vi.fn<Exec>(spawnExec);
+    const { exec, docker } = stubDocker();
     const ops = createOps({ exec, cwd: checkout, env: process.env });
     const { call } = await opsSetup("pull", {}, { ops });
     expect(await call(OP_EXECUTE)).toMatchObject({ error: true, text: "The pull does not run. The checkout has a merge in progress. Nothing ran." });
     expect(exec.mock.calls.map(([file, args]) => [file, ...args].join(" "))).not.toContain(ABORT);
     expect(git(checkout, "rev-parse", "-q", "--verify", "MERGE_HEAD")).toBe(mergeHead);
+    expect(docker.every((line) => line.startsWith("docker compose ps "))).toBe(true);
   });
 });
 
@@ -564,7 +580,7 @@ describe("the record of a failed release with local commits in a git repo", () =
     const o = await gitOrigin();
     const base = o.git(o.checkout, "rev-parse", "HEAD");
     const prev = (await prepare(o)) || base;
-    const exec = vi.fn<Exec>((file, args, options) => {
+    const { exec } = stubDocker((file, args, options) => {
       const line = [file, ...args].join(" ");
       if (line === "git remote get-url origin") return Promise.resolve({ exitCode: 0, output: "git@github.com:o/r.git\n" });
       if (line === PUSH_STEP && push === "fails") return Promise.resolve({ exitCode: 1, output: " ! [rejected]        main -> main (fetch first)\n" });

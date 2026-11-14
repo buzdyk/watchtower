@@ -12,7 +12,7 @@ import { changesSupervisor, commandEnv, composeJson, createOps, type Exec, FETCH
 import { ASK_QUESTION } from "../src/tools.ts";
 import { drainRunner } from "../src/drain.ts";
 import { deferred, message, question, release, run, serveRuns, settled } from "./fakes.ts";
-import { ADDED, callTool, CHANGED, DIFF, type ExecState, fakeExec, HEALTHY, isRead, MERGE_BASE, opsSetup } from "./ops-fakes.ts";
+import { ADDED, callTool, CHANGED, DIFF, type ExecState, fakeExec, HEALTHY, isRead, MERGE_BASE, opsSetup, stubDocker } from "./ops-fakes.ts";
 
 // drainRunner is the real function, unless a test makes it throw: so a test pins the catch of op_execute alone.
 vi.mock("../src/drain.ts", async (importOriginal) => {
@@ -795,7 +795,7 @@ describe("the timeouts of the pull steps", () => {
         const fastForward = "The fast-forward to origin/main happened, and make install failed. Nothing was reset.";
         if (action === "pull") expect(tools.finished()!.summary.includes(fastForward)).toBe(step === "make install");
         // The merge updates the work tree before it moves HEAD, so a timeout can leave changes with HEAD at its place.
-        // The supervisor restores them (WT-850): the fake merge left none.
+        // The supervisor restores them: the fake merge left none.
         expect(tools.finished()!.summary.includes("The failed merge left no changes to tracked files.")).toBe(step === MERGE);
       });
     }
@@ -1987,7 +1987,7 @@ async function longPull(name = "0001_x.sql") {
   git(origin, "commit", "-q", "-m", "many files");
   expect(files.join("\n").length).toBeGreaterThan(EXEC_OUTPUT_MAX);
   // Real git, and no make: the steps of make exit 0.
-  const exec: Exec = (file, args, options) => (file === "make" ? Promise.resolve({ exitCode: 0, output: "" }) : spawnExec(file, args, options));
+  const { exec } = stubDocker((file, args, options) => (file === "make" ? Promise.resolve({ exitCode: 0, output: "" }) : spawnExec(file, args, options)));
   return { base, cwd, files, git, migration, ops: createOps({ exec, cwd, env: process.env }) };
 }
 
