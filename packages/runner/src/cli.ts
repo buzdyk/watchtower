@@ -73,7 +73,7 @@ switch (positionals[0]) {
     } catch (err) {
       fail((err as Error).message);
     }
-    // A chat is its own entity, not a watch (ADR 0038): --kind chat names it, and it takes no issue.
+    // A run without an issue, with no --kind or with --kind chat, starts a chat (ADR 0038). A chat takes no issue.
     if (issue === null && (values.kind === undefined || values.kind === "chat")) {
       const chat = CreateChat.safeParse({ prompt: values.prompt, ...(team && { team }) });
       if (!chat.success) fail(usage);
