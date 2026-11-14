@@ -2,7 +2,7 @@ import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { extraction, question, run, sighting } from "../test/fixtures.ts";
+import { chatListItem, extraction, inProgressWatch, question, run, sighting } from "../test/fixtures.ts";
 import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
 
 afterEach(() => {
@@ -212,6 +212,83 @@ describe("layout", () => {
     );
     const side = v.getByRole("navigation", { name: "Main" });
     expect(await within(side).findByRole("link", { name: /^Extractions\s*2\s*open$/ })).toBeInTheDocument();
+  });
+
+  it("shows the open watches of each stage and the open chats as plain counts, not as bubbles", async () => {
+    const client = fakeClient({
+      inProgress: async () => [
+        inProgressWatch({ id: "w1", latestRun: run({ kind: "scoping" }) }),
+        inProgressWatch({ id: "w2", latestRun: run({ kind: "dev" }) }),
+        inProgressWatch({ id: "w3", latestRun: run({ kind: "dev" }) }),
+        inProgressWatch({ id: "w4", latestRun: run({ kind: "answer" }) }),
+      ],
+      chats: async () => [chatListItem(), chatListItem({ id: "c2" })],
+    });
+    const v = view(client);
+    const side = v.getByRole("navigation", { name: "Main" });
+    for (const [name, count] of [
+      ["Scoping", 1],
+      ["Dev", 2],
+      ["Handoff", 1],
+      ["Chats", 2],
+    ] as const) {
+      const link = await within(side).findByRole("link", { name: new RegExp(`^${name}\\s*${count}\\s*open$`) });
+      expect(link.querySelector(".count-plain")).toHaveTextContent(`${count} open`);
+      expect(link.querySelector(".count")).toBeNull();
+    }
+    expect(client.chats.list).toHaveBeenCalledWith({ closed: false });
+    // Vitest gives an empty string for a CSS import, so the test reads the file.
+    const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
+    const plain = /(^|\})\s*(\/\*[^*]*\*\/\s*)?\.count-plain\s*\{([^}]*)\}/.exec(css)?.[3];
+    expect(plain).toMatch(/(^|[^-])color:\s*var\(--gray-11\);/);
+    expect(plain).toMatch(/font-size:\s*var\(--text-sm\);/);
+    expect(plain).toMatch(/font-variant-numeric:\s*tabular-nums;/);
+    // The plain count stays at the right edge of the nav link, as the bubble does.
+    const right = [...css.matchAll(/([^{}]*)\{([^}]*)\}/g)]
+      .filter((m) => /margin-left:\s*auto;/.test(m[2]!))
+      .flatMap((m) => m[1]!.replace(/\/\*[\s\S]*?\*\//g, "").split(",").map((sel) => sel.trim()));
+    expect(right).toContain(".nav-links .count-plain");
+  });
+
+  it("updates the Chats count on a change of the chats", async () => {
+    let list = [chatListItem()];
+    const v = view(fakeClient({ chats: async () => list }));
+    const side = v.getByRole("navigation", { name: "Main" });
+    expect(await within(side).findByRole("link", { name: /^Chats\s*1\s*open$/ })).toBeInTheDocument();
+    list = [chatListItem(), chatListItem({ id: "c2" })];
+    await act(async () => changes.change("chats"));
+    expect(await within(side).findByRole("link", { name: /^Chats\s*2\s*open$/ })).toBeInTheDocument();
+  });
+
+  it("shows no count on a stage with no open watches", async () => {
+    const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ latestRun: run({ kind: "dev" }) })] }));
+    const side = v.getByRole("navigation", { name: "Main" });
+    expect(await within(side).findByRole("link", { name: /^Dev\s*1\s*open$/ })).toBeInTheDocument();
+    expect(within(side).getByRole("link", { name: "Scoping" })).toBeInTheDocument();
+    expect(within(side).getByRole("link", { name: "Handoff" })).toBeInTheDocument();
+    expect(within(side).getByRole("link", { name: "Chats" })).toBeInTheDocument();
+  });
+
+  it("marks the stages and Chats when their loads fail", async () => {
+    const down = async (): Promise<never> => {
+      throw new Error("down");
+    };
+    const v = view(fakeClient({ inProgress: down, chats: down }));
+    const side = v.getByRole("navigation", { name: "Main" });
+    for (const name of ["Scoping", "Dev", "Handoff", "Chats"]) {
+      expect(await within(side).findByRole("link", { name: new RegExp(`^${name}\\s*could not load$`) })).toBeInTheDocument();
+    }
+  });
+
+  it("updates the stage counts on a change of the watches", async () => {
+    let list = [inProgressWatch({ latestRun: run({ kind: "dev" }) })];
+    const v = view(fakeClient({ inProgress: async () => list }));
+    const side = v.getByRole("navigation", { name: "Main" });
+    expect(await within(side).findByRole("link", { name: /^Dev\s*1\s*open$/ })).toBeInTheDocument();
+    list = [inProgressWatch({ latestRun: run({ kind: "handoff" }) })];
+    await act(async () => changes.change("runs"));
+    expect(await within(side).findByRole("link", { name: /^Handoff\s*1\s*open$/ })).toBeInTheDocument();
+    expect(within(side).getByRole("link", { name: "Dev" })).toBeInTheDocument();
   });
 
   it("sends an old link of the events to the new page", async () => {
