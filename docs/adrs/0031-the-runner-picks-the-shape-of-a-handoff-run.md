@@ -41,8 +41,9 @@ change. For a PR with no web change, `shots` and `output` give the same proof.
 
 `HandoffShape` in `packages/contract` holds the value of each axis and the reason for each value:
 `jev`, `jev-unsure`, `no-jev`, `hold-path` or `user`. It also holds the Jev model that answered,
-and the two probabilities `pOutput` and `pLight`. `Run.handoffShape` stores it. It is null for a
-run that is not a handoff run, and null until the runner picks the shape.
+and the two probabilities `pOutput` and `pLight`, and the thresholds `outputThreshold` and
+`lightThreshold` of the pick. With no Jev answer, all five are null. `Run.handoffShape` stores
+it. It is null for a run that is not a handoff run, and null until the runner picks the shape.
 
 ### The pick
 

@@ -45,8 +45,9 @@ Then one table for each axis, with one row for each threshold. The cheap value i
   gives them full review, so they are not misses of the run.
 
 A miss costs more than a case that gets the safe value with no need. Pick the lowest threshold of each
-axis with no misses. Set it as the `outputProofThreshold` and the `lightReviewThreshold` of the
-settings of the team, on the settings page of the web app
+axis with no misses. Set the threshold of the proof axis as the `outputProofThreshold` and the
+threshold of the review axis as the `lightReviewThreshold` of the settings of the team, on the
+settings page of the web app
 ([ADR 0036](../../../../docs/adrs/0036-the-store-holds-the-runner-settings-of-each-team.md)). Each
 pick of the runner reads them, and the shape records them. Both are 0.8 in `DEFAULT_TEAM_SETTINGS`.
 The last line of the report gives the default values.
