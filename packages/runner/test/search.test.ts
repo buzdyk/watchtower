@@ -653,7 +653,10 @@ describe("the end of the search", () => {
   it("stops the session at the time limit and posts a failed search", async () => {
     const { search, fake, sessions } = harness(
       async function* ({ options }) {
-        await new Promise((resolve) => options.abortController!.signal.addEventListener("abort", resolve));
+        // The timer starts before the session. Under load it can fire before the session starts: then the abort
+        // event is gone, and the session waits on the state of the signal.
+        const session = options.abortController!.signal;
+        if (!session.aborted) await new Promise((resolve) => session.addEventListener("abort", resolve));
         yield result();
       },
       { timeoutMs: 20 },
