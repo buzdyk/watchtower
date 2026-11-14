@@ -45,7 +45,7 @@ In a project devcontainer (a team other than `WT`), `runner` installs the runner
 | Step | What it does |
 | -- | -- |
 | `watchtower install <contract>` | Installs the runner package of the contract version of the api. `<contract>` is the `contract` of `GET /health`. |
-| `watchtower runner` | Stops the runner and starts it on the installed package. It writes `.data/runner.pid` and `.data/runner.log` in the checkout of the supervisor. |
+| `watchtower runner` | Stops the runner and starts it on the installed package, detached from the stdio of the supervisor. It writes `.data/runner.pid` and `.data/runner.log` in the checkout of the supervisor, `WATCHTOWER_WORKSPACE`. |
 
 `watchtower runner` runs only when `watchtower install` exits 0. `watchtower install` runs at most 10 minutes, as `make install` of a pull. After that time it exits with 124. No input of the agent goes into a step.
 
@@ -54,7 +54,7 @@ In a project devcontainer (a team other than `WT`), `runner` installs the runner
 - `op_health` is healthy when the api answers `GET /health`, a new runner holds the runner lease of the team, and the runner reports the contract version that `op_execute` installed in this turn. A runner that reports no contract version is not healthy. It reads no compose services. After `op_execute` it waits up to 1 minute. Before `op_execute`, the turn has no installed contract version to compare, and the read does not count for `op_finish`.
 - When no stop of the supervisor came before the end of the turn, the summary of the run says that the supervisor starts again. It says "on the new package" only when `watchtower install` exited 0 in this process of the supervisor.
 
-After the run ends, `done` or `failed`, the supervisor posts the end of the run, stops cleanly and exits with code 75 (`SUPERVISOR_RESTART_EXIT`). The start script of the runner package then starts the supervisor again, on the new package when `watchtower install` exited 0. The log line before the exit says the same. A run that waits for an answer gives no exit with 75. A stop of the supervisor interrupts the run, as in `WT`, and the supervisor exits with 0. It also exits with 0 when the run ends after the stop.
+After the run ends, `done` or `failed`, the supervisor posts the end of the run, stops cleanly and exits with code 75 (`SUPERVISOR_RESTART_EXIT`). The start script of the runner package (`scripts/supervisor-loop`, [docs/runner-package.md](runner-package.md)) then starts the supervisor again, on the new package when `watchtower install` exited 0. The log line before the exit says the same. A run that waits for an answer gives no exit with 75. A stop of the supervisor interrupts the run, as in `WT`, and the supervisor exits with 0. It also exits with 0 when the run ends after the stop.
 
 In `WT`, `runner` is `make runner`, and the supervisor does not exit after the run.
 
