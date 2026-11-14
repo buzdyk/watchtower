@@ -204,12 +204,10 @@ async function dropExtraction(tx: Store, extraction: Extraction, decidedBy: Extr
   await tx.update(extractions).set({ status: "dropped", error: null, decidedBy, decidedAt: now() }).where(eq(extractions.id, extraction.id));
 }
 
-// Why Fix here is not available on the extraction, or null. A done watch has no unfiled extraction. After the
-// merge of the PR, a fix goes to a merged branch (ADR 0016). Fix here starts no run, so the latest run of the
-// watch needs a worktree, or gets one before its agent starts (getsWorktree): the message then waits until the
-// run gets its session (addUserMessage). An answer run has a worktree but does not push (ADR 0025), and Fix here
-// pushes. A stopped run, and a done or failed run with no session, get no wakeup, so no agent reads the Fix here
-// message. A run that ends with no session withdraws the message that waits (withdrawWaitingFixes).
+// Why Fix here is not available on the extraction, or null. After the merge of the PR, a fix goes to a merged branch
+// (ADR 0016). Fix here starts no run: the latest run needs a worktree, or gets one before its agent starts
+// (getsWorktree), and the message waits for its session. An answer run does not push (ADR 0025). A stopped run, and
+// a done or failed run with no session, get no wakeup.
 async function fixHereBlock(tx: Reader, extraction: Extraction): Promise<string | null> {
   const watch = await requireWatch(tx, extraction.watchId);
   if (watch.doneAt) return "the watch is done";
@@ -279,7 +277,8 @@ async function withdrawFixMessage(tx: Store, messageId: string | null) {
 // wakeup that waits or that gave it to the agent. The next run of the watch can be an answer run, which does not
 // push (ADR 0025), or a run with no worktree. So each such message is withdrawn, and its extraction is unfiled
 // again for the user. Only for the latest run of the watch: the messages after a later run go to that run.
-export async function withdrawWaitingFixes(tx: Store, run: { id: string; watchId: string }) {
+// turnWakeupId is the wakeup of the turn that the stop ended: its agent read the message, so the message stays.
+export async function withdrawWaitingFixes(tx: Store, run: { id: string; watchId: string }, turnWakeupId: string | null = null) {
   if ((await latestRun(tx, run.watchId))?.id !== run.id) return;
   const waiting = await tx
     .select({ id: extractions.id, messageId: messages.id })
@@ -298,7 +297,7 @@ export async function withdrawWaitingFixes(tx: Store, run: { id: string; watchId
               and(
                 eq(wakeups.reason, "chat-reply"),
                 eq(wakeups.refId, messages.id),
-                or(isNull(wakeups.ackedAt), eq(wakeups.delivered, true)),
+                or(isNull(wakeups.ackedAt), eq(wakeups.delivered, true), turnWakeupId ? eq(wakeups.id, turnWakeupId) : undefined),
               ),
             ),
         ),

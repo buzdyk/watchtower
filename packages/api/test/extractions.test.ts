@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
-import { type Client, EXTRACTION_PAGE_MAX, EXTRACTION_QUESTION, RunKind } from "@watchtower/contract";
+import { type Client, EXTRACTION_PAGE_MAX, EXTRACTION_QUESTION, INTERRUPT_LIMIT, RunKind } from "@watchtower/contract";
 import { extractions, runs, wakeups, watches } from "../src/db/schema.ts";
 import { fixHereMessage } from "../src/routes/extractions.ts";
 import { giveBackMessage } from "../src/routes/messages.ts";
@@ -750,6 +750,17 @@ describe("fix here", () => {
     const ends: [string, (client: Client, id: string) => Promise<unknown>][] = [
       ["a setup step of the claim fails", (client, id) => client.runs.update(id, { status: "failed", error: "no PR" })],
       ["the user stops it", (client, id) => client.runs.stop(id)],
+      [
+        "it fails at the interrupt limit",
+        async (client, id) => {
+          for (let i = 0; i < INTERRUPT_LIMIT; i++) {
+            await client.runs.interrupt(id, "The runner stopped.");
+            for (const w of (await client.wakeups.pending()).filter((w) => w.runId === id)) await client.wakeups.ack(w.id);
+            await client.runs.update(id, { status: "running", error: null });
+          }
+          expect(await client.runs.interrupt(id, "The runner stopped.")).toMatchObject({ status: "failed", sdkSessionId: null });
+        },
+      ],
     ];
     for (const [end, endRun] of ends) {
       for (const next of ["answer", "scoping"] as const) {
@@ -777,6 +788,18 @@ describe("fix here", () => {
       const handoff = await client.watches.startRun(run.watchId, { kind: "handoff", prompt: "" });
       await client.runs.update(handoff.id, { status: "running" });
       await client.runs.update(handoff.id, { status: "failed", error: "no PR" });
+      expect(await client.extractions.get(e.id)).toMatchObject({ status: "fixing" });
+      expect(await userMessages(client, run.watchId)).toEqual([expect.objectContaining({ withdrawnAt: null })]);
+    });
+
+    it("keeps the Fix here message whose turn the user stops: the agent read it", async () => {
+      const { client, run, e } = await inWorktree();
+      await client.runs.update(run.id, { status: "waiting" });
+      await client.extractions.fixHere(e.id);
+      const [wakeup] = (await client.wakeups.pending()).filter((w) => w.reason === "chat-reply");
+      // The runner locks the turn of the wakeup, and the user stops the run before the ack.
+      await client.runs.update(run.id, { status: "running", wakeupId: wakeup!.id, runner: randomUUID() });
+      await client.runs.stop(run.id);
       expect(await client.extractions.get(e.id)).toMatchObject({ status: "fixing" });
       expect(await userMessages(client, run.watchId)).toEqual([expect.objectContaining({ withdrawnAt: null })]);
     });

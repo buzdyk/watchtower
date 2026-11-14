@@ -340,7 +340,7 @@ export async function insertRun(
 // Stops the run with the error: the run fails and gets stoppedAt, the lock against each write that makes it active
 // again. Each pending wakeup of the run that starts a turn gets an ack with delivered false: no agent got it. A
 // chat-reply message goes to a later run of the watch, but a Fix here message that waits is withdrawn
-// (withdrawWaitingFixes). The runner gets a run-stopped wakeup.
+// (withdrawWaitingFixes), except the message of the turn that the stop ends. The runner gets a run-stopped wakeup.
 export async function stopRun(tx: Store, run: RunRow, error: string): Promise<RunRow> {
   const at = now();
   const [row] = await tx
@@ -354,7 +354,7 @@ export async function stopRun(tx: Store, run: RunRow, error: string): Promise<Ru
     .where(and(eq(wakeups.runId, run.id), isNull(wakeups.ackedAt), notInArray(wakeups.reason, keptOnStop)))
     .returning(fields(wakeups));
   for (const wakeup of acked) if (wakeup.reason === "chat-reply") await giveBackMessage(tx, wakeup, wakeup.refId);
-  await withdrawWaitingFixes(tx, row!);
+  await withdrawWaitingFixes(tx, row!, run.turnWakeupId);
   await addWakeup(tx, { reason: "run-stopped", runId: run.id, refId: run.id });
   await endOpsWatch(tx, run, row!);
   return row!;
