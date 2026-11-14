@@ -276,9 +276,9 @@ async function withdrawFixMessage(tx: Store, messageId: string | null) {
 // The run ended or stopped, and no agent of it reads a Fix here message that waits: a message with no chat-reply
 // wakeup that waits or that gave it to the agent. The next run of the watch can be an answer run, which does not
 // push (ADR 0025), or a run with no worktree. So each such message is withdrawn, and its extraction is unfiled
-// again for the user. Only for the latest run of the watch: the messages after a later run go to that run.
-// turnWakeupId is the wakeup of the turn that the stop ended: its agent read the message, so the message stays.
-export async function withdrawWaitingFixes(tx: Store, run: { id: string; watchId: string }, turnWakeupId: string | null = null) {
+// again for the user. Only for the latest run of the watch: the messages after a later run go to that run. The
+// message of the turn that a stop ended has a delivered ack (ackFixTurn), so it stays.
+export async function withdrawWaitingFixes(tx: Store, run: { id: string; watchId: string }) {
   if ((await latestRun(tx, run.watchId))?.id !== run.id) return;
   const waiting = await tx
     .select({ id: extractions.id, messageId: messages.id })
@@ -297,7 +297,7 @@ export async function withdrawWaitingFixes(tx: Store, run: { id: string; watchId
               and(
                 eq(wakeups.reason, "chat-reply"),
                 eq(wakeups.refId, messages.id),
-                or(isNull(wakeups.ackedAt), eq(wakeups.delivered, true), turnWakeupId ? eq(wakeups.id, turnWakeupId) : undefined),
+                or(isNull(wakeups.ackedAt), eq(wakeups.delivered, true)),
               ),
             ),
         ),
@@ -307,6 +307,23 @@ export async function withdrawWaitingFixes(tx: Store, run: { id: string; watchId
     await withdrawFixMessage(tx, messageId);
     await tx.update(extractions).set({ status: "unfiled", error: null, decidedBy: null }).where(eq(extractions.id, id));
   }
+}
+
+// The stop of a run ends the turn of turnWakeupId. When that wakeup is a chat-reply wakeup with no ack of the Fix here
+// message of a fixing extraction, the agent of the turn read the message: the wakeup gets an ack with delivered true.
+// Thus no later run gets the message again, and the extraction stays fixing. The user can still move it back to
+// unfiled. stopRun acks the other wakeups of the run with delivered false.
+export async function ackFixTurn(tx: Store, turnWakeupId: string | null, at: string) {
+  if (!turnWakeupId) return;
+  const fix = await first(
+    tx
+      .select({ id: wakeups.id })
+      .from(wakeups)
+      .innerJoin(extractions, and(eq(extractions.fixMessageId, wakeups.refId), eq(extractions.status, "fixing")))
+      .where(and(eq(wakeups.id, turnWakeupId), eq(wakeups.reason, "chat-reply"), isNull(wakeups.ackedAt)))
+      .limit(1),
+  );
+  if (fix) await tx.update(wakeups).set({ ackedAt: at, delivered: true }).where(eq(wakeups.id, fix.id));
 }
 
 // With auto, the action of the answer of the hint: File with no changes, Drop, or Fix here when it is available.

@@ -793,7 +793,7 @@ describe("fix here", () => {
     });
 
     it("keeps the Fix here message whose turn the user stops: the agent read it", async () => {
-      const { client, run, e } = await inWorktree();
+      const { client, db, run, e } = await inWorktree();
       await client.runs.update(run.id, { status: "waiting" });
       await client.extractions.fixHere(e.id);
       const [wakeup] = (await client.wakeups.pending()).filter((w) => w.reason === "chat-reply");
@@ -801,7 +801,37 @@ describe("fix here", () => {
       await client.runs.update(run.id, { status: "running", wakeupId: wakeup!.id, runner: randomUUID() });
       await client.runs.stop(run.id);
       expect(await client.extractions.get(e.id)).toMatchObject({ status: "fixing" });
-      expect(await userMessages(client, run.watchId)).toEqual([expect.objectContaining({ withdrawnAt: null })]);
+      const [message] = await userMessages(client, run.watchId);
+      expect(message).toMatchObject({ withdrawnAt: null });
+      // The stop acks the wakeup of the turn with delivered true: no later run of the watch gets the message again,
+      // also not an answer run or a scoping run.
+      const [acked] = await db.select().from(wakeups).where(eq(wakeups.id, wakeup!.id));
+      expect(acked).toMatchObject({ ackedAt: expect.any(String), delivered: true });
+      for (const kind of ["answer", "scoping"] as const) {
+        const later = await client.watches.startRun(run.watchId, { kind, prompt: "More." });
+        await client.runs.update(later.id, { status: "running", sdkSessionId: `sdk-${kind}` });
+        expect((await client.wakeups.pending()).filter((w) => w.reason === "chat-reply" && w.refId === message!.id)).toEqual([]);
+        expect(await client.extractions.get(e.id)).toMatchObject({ status: "fixing" });
+        await client.runs.update(later.id, { status: "done" });
+      }
+    });
+
+    it("keeps the waiting Fix here message of the latest run when an older run with no session gets an update", async () => {
+      const { client, run, e, handoff: a } = await queuedHandoff();
+      // Run A ends failed with no session, and the queued handoff B follows it. Fix here waits for B.
+      await client.runs.update(a.id, { status: "running" });
+      await client.runs.update(a.id, { status: "failed", error: "no PR" });
+      const b = await client.watches.startRun(run.watchId, { kind: "handoff", prompt: "" });
+      await client.extractions.fixHere(e.id);
+      const [message] = await userMessages(client, run.watchId);
+      // A later write to A, with no status: A is not the latest run, so the message of B stays.
+      await client.runs.update(a.id, { error: "no PR, and no retry" });
+      expect(await client.extractions.get(e.id)).toMatchObject({ status: "fixing" });
+      expect(await userMessages(client, run.watchId)).toEqual([expect.objectContaining({ id: message!.id, withdrawnAt: null })]);
+      await client.runs.update(b.id, { status: "running", worktree: "/wt/WT-1", branch: "wt-1", sdkSessionId: "sdk-2" });
+      expect((await client.wakeups.pending()).filter((w) => w.reason === "chat-reply")).toEqual([
+        expect.objectContaining({ runId: b.id, refId: message!.id }),
+      ]);
     });
 
     it("refuses Fix here when the latest run ended before its agent started", async () => {

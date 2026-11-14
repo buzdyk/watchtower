@@ -42,7 +42,7 @@ import { conflict, HttpError, issueHasActiveRun, notFound, now, readBody, valida
 import { ACTIVITY_RETENTION_DAYS, insertActivity, listRunActivity } from "./activity.ts";
 import { findBundleVersion } from "./bundles.ts";
 import { endChecks } from "./checks.ts";
-import { withdrawWaitingFixes } from "./extractions.ts";
+import { ackFixTurn, withdrawWaitingFixes } from "./extractions.ts";
 import { giveBackMessage, insertMessage, wakeForWaitingMessages } from "./messages.ts";
 import { failRunningRelease, finishRelease } from "./releases.ts";
 import { addReplyRound } from "./reply-rounds.ts";
@@ -340,7 +340,8 @@ export async function insertRun(
 // Stops the run with the error: the run fails and gets stoppedAt, the lock against each write that makes it active
 // again. Each pending wakeup of the run that starts a turn gets an ack with delivered false: no agent got it. A
 // chat-reply message goes to a later run of the watch, but a Fix here message that waits is withdrawn
-// (withdrawWaitingFixes), except the message of the turn that the stop ends. The runner gets a run-stopped wakeup.
+// (withdrawWaitingFixes). The exception: the chat-reply wakeup of a Fix here message whose turn the stop ends gets
+// an ack with delivered true (ackFixTurn), because the agent read the message. The runner gets a run-stopped wakeup.
 export async function stopRun(tx: Store, run: RunRow, error: string): Promise<RunRow> {
   const at = now();
   const [row] = await tx
@@ -348,13 +349,14 @@ export async function stopRun(tx: Store, run: RunRow, error: string): Promise<Ru
     .set({ status: "failed", error, stoppedAt: at, turnWakeupId: null, updatedAt: at })
     .where(eq(runs.id, run.id))
     .returning(fields(runs));
+  await ackFixTurn(tx, run.turnWakeupId, at);
   const acked = await tx
     .update(wakeups)
     .set({ ackedAt: at, delivered: false })
     .where(and(eq(wakeups.runId, run.id), isNull(wakeups.ackedAt), notInArray(wakeups.reason, keptOnStop)))
     .returning(fields(wakeups));
   for (const wakeup of acked) if (wakeup.reason === "chat-reply") await giveBackMessage(tx, wakeup, wakeup.refId);
-  await withdrawWaitingFixes(tx, row!, run.turnWakeupId);
+  await withdrawWaitingFixes(tx, row!);
   await addWakeup(tx, { reason: "run-stopped", runId: run.id, refId: run.id });
   await endOpsWatch(tx, run, row!);
   return row!;
@@ -597,8 +599,8 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
       return c.json(row satisfies Run);
     })
     // The user stops the run. stoppedAt is the lock: no later change of status, heartbeat or wakeup makes the run
-    // active again. Each wakeup that the stop acks gets delivered false: no agent got it. A chat-reply message
-    // goes to a later run of the watch. An ops run is the supervisor's: no stop. While a publish of the draft of the
+    // active again. Each wakeup that the stop acks gets delivered false: no agent got it, except the Fix here
+    // wakeup of the turn that the stop ends (stopRun). A chat-reply message goes to a later run of the watch. An ops run is the supervisor's: no stop. While a publish of the draft of the
     // run waits for the runner (a scoping-complete wakeup of the run), the stop gets 409: an ack of that wakeup
     // would end the publish while the runner does its steps.
     .post("/:id/stop", async (c) => {
