@@ -7,9 +7,7 @@ import { useOpenQuestions } from "../openQuestions.tsx";
 import { useOpenSightings } from "../openSightings.tsx";
 import { useUnfiledExtractions } from "../unfiledExtractions.tsx";
 
-// A basic start page: one line for each inbox page and the events, and one row for each team runner: its repo, lease
-// and version, the state of its primary checkout, the free space of its disks, and a warning when it stopped claiming
-// runs.
+// The start page: the open count of each inbox page, a link to Events, and the runner row of each team.
 export function DashboardPage() {
   const sightings = useOpenSightings();
   const questions = useOpenQuestions();

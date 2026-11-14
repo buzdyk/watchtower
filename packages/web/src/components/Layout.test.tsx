@@ -168,7 +168,6 @@ describe("layout", () => {
   it("shows no count when nothing is open", async () => {
     const v = view(fakeClient());
     const side = v.getByRole("navigation", { name: "Main" });
-    // The dashboard shows "0 open" for each list when the lists have loaded.
     const main = v.getByRole("main");
     await waitFor(() => expect(within(main).getAllByText("0 open")).toHaveLength(4));
     expect(within(side).getByRole("link", { name: "Questions" })).toBeInTheDocument();
