@@ -277,14 +277,9 @@ export function createOpsTools({
   // Logs each unreadable running run once for this toolset. A run without an ID logs as null.
   const logUnreadable = logOnce(log);
 
-  // The running runs other than this one. A run that the contract cannot read stays in the list with the raw
-  // fields that it has, so that op_execute still refuses while it runs: a newer runner can run it. up and release
-  // restart the api that the runner of each team uses, so they list the runs of each team. pull and runner list
-  // only the runs of the team of the supervisor. The list of each team goes through the client with no team.
-  // up and release then read the list of the team too, and set drainWaits on each run: the drain waits only for the
-  // runs of the team (WT-818). The drain waits for each running run of the team other than ops runs, and the team has
-  // at most one active ops run, this one, so each run in the list of the team gets true. A run without an ID gets
-  // null: no ID finds it in the list of the team.
+  // The running runs other than this one. An unreadable run stays in the list with its raw fields. up and release list
+  // the runs of each team, as make up restarts the shared api, and set drainWaits from the list of the team: the drain
+  // waits for each non-ops run of the team, and this run is its only active ops run. A run without an ID gets null.
   const everyTeam = action === "up" || action === "release";
   const runningRuns = async (): Promise<RunningRun[]> => {
     const { runs, unreadable } = await (everyTeam ? apiClient : client).runs.listReadable({ status: "running" });
@@ -297,6 +292,8 @@ export function createOpsTools({
     }
     const all: RunningRun[] = [...readable, ...others.map(rawRunning)];
     if (!everyTeam) return all;
+    // The list of the team comes after the list of each team: in the other order, a run of the team that starts
+    // between the two reads gets drainWaits false, as a run of another team.
     const mine = await client.runs.listReadable({ status: "running" });
     const ids = new Set([...mine.runs.map((x) => x.id), ...mine.unreadable.map((err) => err.runId)]);
     return all.map((x) => ({ ...x, drainWaits: x.id === null ? null : ids.has(x.id) }));
