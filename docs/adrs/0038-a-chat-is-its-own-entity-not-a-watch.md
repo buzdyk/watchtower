@@ -29,6 +29,8 @@ no issue is a chat", and the chat branches of claim and resume.
   queued, running or interrupted. Close acks each unacked wakeup of the chat with delivered false,
   and dismisses the open questions of the chat (a moved chat can have them). Open resumes no run;
   an unread message waits again. Unfiled extractions stay in the inbox and do not block Close.
+  Close does not ack a `file-extraction` wakeup. It stays pending, so Close drops no filing that
+  the user started.
 - [ADR 0011](0011-chats-run-in-the-primary-checkout.md) (the primary checkout and the setup of the
   session, apart from the `watchtower` tools), [ADR 0019](0019-chats-are-read-only.md) (read-only,
   more than one open chat) and
