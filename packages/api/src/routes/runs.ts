@@ -601,9 +601,22 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         const { chatBefore = null, bundleVersionId, summary, opsFollowUp, wakeupId: _wakeup, runner: _runner, ...other } = input;
         const set = run.kind === "ops" ? { ...other, summary, opsFollowUp } : other;
         const at = now();
+        // A chat turn that ends in the status of chatBefore does not change the status for the user: the end of the
+        // turn sets statusAt back to the time before the turn. The change to running keeps that time in chatBefore. A
+        // restart turn of an interrupted chat turn keeps the time of the chat turn. The api sets the two times: the
+        // parse of the input drops them.
+        const kept =
+          chatBefore === null
+            ? undefined
+            : run.status === chatBefore.status
+              ? run.statusAt
+              : run.status === "interrupted" && run.chatBefore?.status === chatBefore.status
+                ? run.chatBefore.statusAt
+                : undefined;
+        const stored = chatBefore && { status: chatBefore.status, error: chatBefore.error, turnAt: at, ...(kept && { statusAt: kept }) };
         const turn =
           input.status === "running"
-            ? { lastHeartbeatAt: at, chatBefore, bundleVersionId: bundleVersionId ?? null }
+            ? { lastHeartbeatAt: at, chatBefore: stored, bundleVersionId: bundleVersionId ?? null }
             : bundleVersionId !== undefined
               ? { bundleVersionId }
               : {};
@@ -627,8 +640,11 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         // also when the body sends one.
         const { heldBy, ...rest } = set;
         const change = (input.status ?? run.status) === "queued" ? set : rest;
-        // Only a change of status sets statusAt: a write of the same status keeps it.
-        const statusAt = input.status && input.status !== run.status ? { statusAt: at } : {};
+        // turnAt equal to statusAt: the status is still the running of the chat turn. After a claim, an interrupt or
+        // another change of status, chatBefore is of an earlier turn, and the change of status gets the time of the write.
+        const before = run.chatBefore?.turnAt === run.statusAt ? run.chatBefore : null;
+        const back = before !== null && input.status === before.status ? before.statusAt : undefined;
+        const statusAt = input.status && input.status !== run.status ? { statusAt: back ?? at } : {};
         const [row] = await tx
           .update(runs)
           .set({ ...queue, ...change, ...turn, ...turnWakeup, ...statusAt, updatedAt: at })

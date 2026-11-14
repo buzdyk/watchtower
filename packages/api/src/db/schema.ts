@@ -110,6 +110,11 @@ export function fields<T extends Table>(table: T): Omit<T["_"]["columns"], "seq"
   return columns as Omit<T["_"]["columns"], "seq">;
 }
 
+// ChatBefore as the api stores it. Only the api sets the two times: the parse of the input drops them, and the parse
+// of a client drops them from a run. statusAt: the statusAt of the run before the chat turn. turnAt: the time of the
+// change to running of the turn. A row from before the two times has neither.
+export type StoredChatBefore = ChatBefore & { statusAt?: string; turnAt?: string };
+
 // A row of the table without seq, as fields selects it.
 export type Row<T extends Table> = Omit<T["$inferSelect"], "seq">;
 
@@ -411,7 +416,7 @@ export const runs = pgTable(
     base: text("base"),
     error: text("error"),
     // The status and the error of the run before a chat turn on it. Only a change to running sets it.
-    chatBefore: jsonb("chat_before").$type<ChatBefore>(),
+    chatBefore: jsonb("chat_before").$type<StoredChatBefore>(),
     // The report of an ops run (ADR 0017). Only an ops run sets it.
     summary: text("summary"),
     // The follow-up action of an ops run. Null for no follow-up and for the other kinds.
