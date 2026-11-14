@@ -258,10 +258,9 @@ function SettingsForm({
         if (other.length > 0 || Object.keys(byKey).length === 0) setError(`Could not save: ${other.join("; ") || errorText(err)}`);
       } else {
         // A 409 for the base: the form moves its base to the current version key by key. A key that the user did not
-        // change takes the value of the current version. A key that the user changed keeps the value of the user, so
-        // a new Save writes only the changes of the user over the current version. A 409 for settings equal to the
-        // current version keeps the base. A current version with the settings of the form is a save of the user whose
-        // response did not come, so the form moves to it with no conflict.
+        // change takes the value of the current version. A key that the user changed keeps the value of the user. A 409 for
+        // settings equal to the current version keeps the base. A current version with the settings of the form needs no
+        // new save, so the form moves to it with no conflict.
         const now = status === 409 ? await currentVersion(client, team) : null;
         if (now && now.number !== base.number && changedKeys(now.settings, draft).length === 0) {
           done(now, `Version ${now.number} has your settings. It is now the current version of ${team}.`);
@@ -284,7 +283,7 @@ function SettingsForm({
     }
   };
 
-  // A version that is newer than the base of the form: another writer saved it.
+  // A version that is newer than the base of the form.
   const newer = newest !== undefined && (base.number === null || newest > base.number) ? newest : null;
   const shown = { ...errors, ...apiErrors };
   const control = (key: SettingKey) => ({
