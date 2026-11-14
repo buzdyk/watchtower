@@ -86,6 +86,14 @@ describe("Run.handoffOutcome (ADR 0031)", () => {
     expect((await client.runs.get(run.id)).handoffOutcome).toBeNull();
   });
 
+  it("checks an outcome against the shape of the same PATCH on a run with no shape, and stores both", async () => {
+    const { client } = await setup();
+    const run = await runningHandoff(client, null);
+    const set = await client.runs.update(run.id, { handoffShape: shapes.shotsFull, handoffOutcome: fullShots, runner: RUNNER_A });
+    expect(set).toMatchObject({ handoffShape: shapes.shotsFull, handoffOutcome: fullShots });
+    expect(await client.runs.get(run.id)).toMatchObject({ handoffShape: shapes.shotsFull, handoffOutcome: fullShots });
+  });
+
   it("refuses an outcome on a stopped run with 409 RUN_IS_STOPPED", async () => {
     const { client } = await setup();
     const run = await runningHandoff(client);
