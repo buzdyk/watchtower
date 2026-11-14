@@ -694,8 +694,8 @@ export const HandoffReview = z.enum(["light", "full"]);
 export const ShapeReason = z.enum(["jev", "jev-unsure", "no-jev", "hold-path", "user"]);
 // The reasons that end the pick (ADR 0031, rules 1 and 2): both axes have the same one, and no Jev answer.
 const pickEnds: ReadonlySet<string> = new Set(["user", "no-jev"]);
-// The threshold of each axis of a shape that a Jev answer gave, for a shape from before the shape recorded them: the
-// value of the pick then.
+// The threshold that the read gives each axis of a stored shape with a Jev answer and no threshold keys: the fixed
+// threshold of the pick before WT-814.
 const OLD_SHAPE_THRESHOLD = 0.8;
 // The shape of a handoff run (ADR 0031). The safe side is shots and full. The refine accepts only a shape that the
 // rules of the pick can give. It does not check the probabilities against the thresholds: HandoffShape does.

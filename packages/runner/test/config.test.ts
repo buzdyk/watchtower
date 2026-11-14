@@ -119,7 +119,6 @@ describe("the settings of the team", () => {
     }
   });
 
-  // WT-814: a new settings version with other thresholds changes the next pick of a handoff shape, with no restart.
   it("gives the thresholds of a new version to the next pick of a handoff shape", async () => {
     const api = fakeApi(version(1), version(2, { outputProofThreshold: 0.6, lightReviewThreshold: 0.65 }));
     const { settings, lines } = holder(api);

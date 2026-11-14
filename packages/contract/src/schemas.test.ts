@@ -809,7 +809,7 @@ describe("handoff shapes", () => {
     outputThreshold: null,
     lightThreshold: null,
   };
-  // pOutput and pLight are at the thresholds: jev and jev-unsure take the threshold that agrees.
+  // jev takes a threshold equal to its probability, jev-unsure a threshold above it.
   const jev = { model: "jev-latest@1.14.0", pOutput: 0.5, pLight: 0.5 };
   const at = { output: { jev: 0.5, "jev-unsure": 0.6 }, light: { jev: 0.5, "jev-unsure": 0.6, "hold-path": 0.1 } } as const;
 
@@ -882,8 +882,7 @@ describe("handoff shapes", () => {
     expect(HandoffShape.safeParse(noModel).success).toBe(false);
   });
 
-  // WT-814: a stored shape from before the thresholds reads 0.8 with a Jev answer, and null with none. A write needs
-  // both keys.
+  // A write needs both threshold keys.
   it("reads a stored shape with no threshold keys with 0.8 for a Jev answer, and null with none", () => {
     const { outputThreshold: _o, lightThreshold: _l, ...old } = shape;
     const { outputThreshold: _so, lightThreshold: _sl, ...oldNoJev } = noJev;

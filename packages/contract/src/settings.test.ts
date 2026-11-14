@@ -25,8 +25,6 @@ describe("settings.ts", () => {
     expect(WriteSettingsVersion.safeParse({ base: null, note: "", settings: { ...DEFAULT_TEAM_SETTINGS, extra: 1 } }).success).toBe(false);
   });
 
-  // WT-814: a version from before the thresholds of the handoff shape reads 0.8 for each. A write needs both, from 0
-  // to 1.
   it("reads a version with no threshold key with 0.8, and a write needs each threshold from 0 to 1", () => {
     const { outputProofThreshold: _o, lightReviewThreshold: _l, ...old } = DEFAULT_TEAM_SETTINGS;
     expect(StoredTeamSettings.parse(old)).toMatchObject({ outputProofThreshold: 0.8, lightReviewThreshold: 0.8 });

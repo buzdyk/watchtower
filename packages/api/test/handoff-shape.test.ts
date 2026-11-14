@@ -49,8 +49,7 @@ const safeShape: HandoffShape = {
 };
 
 describe("Run.handoffShape", () => {
-  // WT-814: a shape from before the thresholds has no key for them. The read gives 0.8 with a Jev answer, and null
-  // with none. No migration: the column is jsonb.
+  // A shape from before the thresholds has no key for them. No migration: the column is jsonb.
   it("reads a stored shape from before the thresholds with 0.8 for a Jev answer, and null with none", async () => {
     const { outputThreshold: _o, lightThreshold: _l, ...oldJev } = { ...jevShape, pOutput: 0.92, pLight: 0.81 };
     const { outputThreshold: _so, lightThreshold: _sl, ...oldSafe } = safeShape;
