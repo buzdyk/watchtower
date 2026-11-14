@@ -906,6 +906,8 @@ export const Run = z.object({
   // The shape of a handoff run (ADR 0031). Null for a run that is not a handoff run, and null until the runner
   // picks the shape.
   handoffShape: HandoffShape.nullable(),
+  // True after the handoff run handed its issue back to Scoping (ADR 0039). False for each other run.
+  handedBack: z.boolean(),
 });
 
 // The query of GET /runs. team: only the runs of the watches of the team. Without it: the runs of all the teams.
@@ -1120,6 +1122,9 @@ export const UpdateRun = z
     // Only on a running handoff run, and only once: the runner sets it with runner at the start of the run
     // (ADR 0031). runs.update in client.ts gives the 409 answers.
     handoffShape: HandoffShape,
+    // Only on a handoff run, with runner (ADR 0039). hand_back sets it alone on the running run, and the end of the
+    // turn sends it again with the status.
+    handedBack: z.literal(true),
     // The pending wakeup that starts the turn. Only with the change to running. The API refuses a wakeup
     // that is not pending. A retry with the wakeup and the runner of the turn of the run gets the run as it is.
     wakeupId: Id,
@@ -1176,7 +1181,7 @@ export const RUN_TURN_OF_OTHER_RUNNER = "the turn of the run is of another runne
 // status or an error, a heartbeat, a publish of the draft of the run, a question of the run, or a finding of a
 // review of the run.
 export const RUN_IS_STOPPED = "the run is stopped";
-// The error of the 409 of a PATCH with handoffShape on a run that is not a handoff run.
+// The error of the 409 of a PATCH with handoffShape or handedBack on a run that is not a handoff run.
 export const NOT_A_HANDOFF_RUN = "the run is not a handoff run";
 // The error of the 409 of a PATCH with handoffShape on a run that has another shape: the runner sets it once.
 export const HANDOFF_SHAPE_IS_SET = "the run has a handoff shape";
@@ -1474,10 +1479,31 @@ export const ReleaseLease = TakeLease.pick({ runner: true });
 // The holder of the lease. The API sets expiresAt with its own clock: the time of the take plus LEASE_TTL_MS.
 export const RunnerLease = TakeLease.extend({ expiresAt: Timestamp });
 
+// The drain before a restart of the runner (WT-818): the runner that the record names claims no run and resumes no
+// run while the record exists and its until has not passed. The caller removes the record, and the write that ends
+// the ops run of the record removes it.
+export const DRAIN_MS = 10 * 60_000;
+
+// The body of PUT /runner/drain. opsRunId: the active ops run of the team that drains, or null for make runner or make
+// up in a console. runner: TakeLease.runner of the runner to drain.
+export const StartDrain = z.object({ opsRunId: z.uuid().nullable(), runner: z.uuid() });
+
+// The API sets since with its own clock, and until to since plus DRAIN_MS.
+export const RunnerDrain = StartDrain.extend({ since: Timestamp, until: Timestamp });
+
+// The query of DELETE /runner/drain. since: RunnerDrain.since of the record that the caller wrote. With since, only
+// that record goes: a late end of an older drain does not remove a newer record. With no since, any record goes.
+export const EndDrainQuery = z.object({ since: Timestamp.optional(), team: Team.default("WT") });
+
 // The runner of one team (ADR 0033). report: null before the first report of the team. The runner reports when it
 // starts and when its claim stops or starts again. lease: the holder of the runner lease of the team, also when it
-// expired. Null when no runner holds it.
-export const RunnerState = z.object({ team: Team, report: RunnerReport.nullable(), lease: RunnerLease.nullable() });
+// expired. Null when no runner holds it. drain: the drain record of the team, null when it has none or after until.
+export const RunnerState = z.object({
+  team: Team,
+  report: RunnerReport.nullable(),
+  lease: RunnerLease.nullable(),
+  drain: RunnerDrain.nullable(),
+});
 
 // The contract version of GET /health: 64 hex characters.
 export const ContractVersion = z.string().regex(/^[0-9a-f]{64}$/, "a contract version: 64 hex characters");
@@ -2558,6 +2584,9 @@ export type RunnerState = z.infer<typeof RunnerState>;
 export type TakeLease = z.infer<typeof TakeLease>;
 export type ReleaseLease = z.infer<typeof ReleaseLease>;
 export type RunnerLease = z.infer<typeof RunnerLease>;
+export type StartDrain = z.infer<typeof StartDrain>;
+export type EndDrainQuery = z.input<typeof EndDrainQuery>;
+export type RunnerDrain = z.infer<typeof RunnerDrain>;
 // The result of a take. held: false when another runner holds the lease and it did not expire: lease is
 // that holder.
 export type LeaseResult = { held: boolean; lease: RunnerLease };

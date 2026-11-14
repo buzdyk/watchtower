@@ -32,6 +32,7 @@ const runner = (team: string, over: Partial<RunnerState["report"] & { lease: Run
       ...report,
     },
     lease,
+    drain: null,
   };
 };
 const checkoutReport = (over: Partial<CheckoutReport> = {}): CheckoutReport => ({

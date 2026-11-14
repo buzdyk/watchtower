@@ -1036,13 +1036,18 @@ describe("saveDocument", () => {
 });
 
 describe("comments", () => {
+  const at = "2026-10-23T10:00:00.000Z";
   const comments = (bodies: string[], pageInfo = { hasNextPage: false, endCursor: null as string | null }) => ({
-    data: { issue: { comments: { nodes: bodies.map((body) => ({ body })), pageInfo } } },
+    data: { issue: { comments: { nodes: bodies.map((body) => ({ body, createdAt: at, id: "c" })), pageInfo } } },
   });
 
-  it("reads the body of each comment of the issue, of every page", async () => {
+  it("reads the body and the createdAt of each comment of the issue, of every page", async () => {
     const { graphql } = stubRoutes([comments(["LGTM"], { hasNextPage: true, endCursor: "c2" }), comments(["Live in release-3 (`aaaaaaa`): x. PRs: #9"])]);
-    expect(await createLinear("lin_api_test").comments("WT-5")).toEqual(["LGTM", "Live in release-3 (`aaaaaaa`): x. PRs: #9"]);
+    expect(await createLinear("lin_api_test").comments("WT-5")).toEqual([
+      { body: "LGTM", createdAt: at },
+      { body: "Live in release-3 (`aaaaaaa`): x. PRs: #9", createdAt: at },
+    ]);
+    expect(graphql[0]!.query).toContain("nodes { body createdAt }");
     expect(graphql.map((g) => g.variables)).toEqual([
       { key: "WT-5", after: null },
       { key: "WT-5", after: "c2" },

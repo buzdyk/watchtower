@@ -23,7 +23,7 @@ export function teamIfSet(env: NodeJS.ProcessEnv): Team | undefined {
 // The calls of the client that take a team: the routes that keep one state for each team, or that give the work of
 // one team. The api gives 400 for a call with no team (WT-794).
 type TeamCalls = {
-  runner: "report" | "get" | "lease" | "release";
+  runner: "report" | "get" | "lease" | "release" | "drain" | "endDrain";
   supervisor: "report";
   checkout: "report" | "get";
   disk: "report" | "get";
@@ -60,6 +60,8 @@ export function teamClient(client: Client, team: Team): TeamClient {
       get: (options = {}) => client.runner.get({ ...options, team }),
       lease: (input, options = {}) => client.runner.lease(input, { ...options, team }),
       release: (input, options = {}) => client.runner.release(input, { ...options, team }),
+      drain: (input, options = {}) => client.runner.drain(input, { ...options, team }),
+      endDrain: (options = {}) => client.runner.endDrain({ ...options, team }),
     },
     supervisor: {
       report: (input, options = {}) => client.supervisor.report(input, { ...options, team }),

@@ -213,7 +213,7 @@ export function createAgentTurn({
     if (!r.branch || !r.worktree) return undefined;
     return {
       // A run with a branch is a run of a watch.
-      run: { id: r.id, watchId: r.watchId!, branch: r.branch, worktree: r.worktree },
+      run: { id: r.id, watchId: r.watchId!, branch: r.branch, worktree: r.worktree, createdAt: r.createdAt, runner },
       linear,
       github: queuedGithub,
       base: () => prBaseOf(r),
@@ -506,7 +506,7 @@ export function createAgentTurn({
                 },
                 gateSkills,
               ],
-              // Only a toolset with hand_back gets its hook. A handoff run has no hand_back.
+              // Only a toolset with hand_back gets its hook. A merge and an answer run have no hand_back.
               PostToolUse: [
                 { matcher: `mcp__${SERVER}__${ASK_QUESTION}`, hooks: [stopAfterQuestion] },
                 ...(tools.tools.some((t) => t.name === HAND_BACK)
@@ -667,6 +667,7 @@ export function createAgentTurn({
     }
     const fixed =
       (r.kind === "implementation" && (tools.handedBack() || tools.pr() !== null || documented)) ||
+      (r.kind === "handoff" && tools.handedBack()) ||
       (r.kind === "answer" && saved !== null && "roundId" in saved);
     // An answer run whose last save_replies call failed has no round of its last replies. A later call that saves
     // clears the error.
