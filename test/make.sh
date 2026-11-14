@@ -634,7 +634,7 @@ check "status lists watchtower-db" '[[ $out == *"-p wt-test ps watchtower-db wat
 check "compose.yaml gives watchtower-db no published port" '! sed -n "/^  watchtower-db:/,/^  [a-z]/p" compose.yaml | grep -q "ports:"'
 check "compose.yaml mounts .data/pg on the data path of Postgres 18" 'sed -n "/^  watchtower-db:/,/^  [a-z]/p" compose.yaml | grep -q "image: postgres:18\.[0-9]*-alpine" && grep -q -- "- ./.data/pg:/var/lib/postgresql$" compose.yaml'
 check "compose.yaml runs watchtower-db as WATCHTOWER_UID:WATCHTOWER_GID" 'sed -n "/^  watchtower-db:/,/^  [a-z]/p" compose.yaml | grep -qF "user: \"\${WATCHTOWER_UID:-1000}:\${WATCHTOWER_GID:-1000}\""'
-check "compose.yaml runs watchtower-api and watchtower-web as WATCHTOWER_UID:WATCHTOWER_GID" 'for s in api web; do sed -n "/^  watchtower-$s:/,/^  [a-z]/p" compose.yaml | grep -qF "user: \"\${WATCHTOWER_UID:-1000}:\${WATCHTOWER_GID:-1000}\"" || exit 1; done'
+check "compose.yaml runs watchtower-api and watchtower-web as WATCHTOWER_UID:WATCHTOWER_GID" '(for s in api web; do sed -n "/^  watchtower-$s:/,/^  [a-z]/p" compose.yaml | grep -qF "user: \"\${WATCHTOWER_UID:-1000}:\${WATCHTOWER_GID:-1000}\"" || exit 1; done)'
 check "compose.yaml runs each service that mounts the checkout with a user" 'awk "/^  [a-z]/{s=\$1} /^    user:/{u[s]=1} /- \\.:\\/app\$/{m[s]=1} END{for(x in m) if(!u[x]) exit 1}" compose.yaml'
 check "compose.yaml builds the image with the uid and the gid of the checkout" 'grep -qF "WATCHTOWER_UID: \${WATCHTOWER_UID:-1000}" compose.yaml && grep -qF "WATCHTOWER_GID: \${WATCHTOWER_GID:-1000}" compose.yaml'
 check "the healthcheck of watchtower-db waits for TCP, not only the unix socket" 'sed -n "/^  watchtower-db:/,/^  [a-z]/p" compose.yaml | grep -qF "\"pg_isready\", \"-h\", \"127.0.0.1\""'
