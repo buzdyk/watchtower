@@ -31,7 +31,7 @@ import { STAGES, type Stage, stageOf } from "../stages.ts";
 
 // The watches of one section that are not done, newest first. The API picks the rows and their order.
 // Scoping runs read the primary checkout of the runner of their team, so their pages show the state of each.
-// The page reads the shared load of the nav counts, so a bulk action takes a watch out of the page and its count at once.
+// The page reads the shared load of the nav counts, so a bulk action changes the page and the counts at once.
 export function StagePage({ stage }: { stage: Stage }) {
   const open = useOpenWatches();
   const data = useMemo(() => open.data?.filter((w) => stageOf(w) === stage), [open.data, stage]);
@@ -70,7 +70,15 @@ export function StagePage({ stage }: { stage: Stage }) {
               picked={picked}
               onResult={setResult}
               onSelect={(ids) => setSelected(new Set(ids))}
-              onDone={(ids) => state.update((list) => list.filter((w) => !ids.has(w.id)))}
+              onDone={(moved) =>
+                state.update((list) =>
+                  list.flatMap((w) => {
+                    if (!moved.has(w.id)) return [w];
+                    const next = moved.get(w.id);
+                    return next ? [next] : [];
+                  }),
+                )
+              }
             />
             <ul className="stack">
               {rows.map((w) => (
@@ -95,7 +103,13 @@ export function StagePage({ stage }: { stage: Stage }) {
 
 type BulkResult = { ok: string; failed: string[] };
 
-type BulkAction = { key: string; label: string; verb: string; run: (id: string) => Promise<unknown> };
+// run returns the new row of the watch, or null when the watch is done and leaves every stage.
+type BulkAction = {
+  key: string;
+  label: string;
+  verb: string;
+  run: (w: InProgressWatch) => Promise<InProgressWatch | null>;
+};
 
 // The select-all box and the actions for the selected watches. An action runs on each watch in turn. The
 // watches that it fails on stay selected, with the reasons.
@@ -112,8 +126,9 @@ function BulkBar({
   picked: InProgressWatch[];
   onResult: (result: BulkResult | null) => void;
   onSelect: (ids: string[]) => void;
-  // The watches that the action moved from the page.
-  onDone: (ids: ReadonlySet<string>) => void;
+  // The new row of each watch that the action changed, or null for a done watch. The shared load and each
+  // stage read the row, so a watch in Dev after Start dev is in the Dev page and its count.
+  onDone: (moved: ReadonlyMap<string, InProgressWatch | null>) => void;
 }) {
   const client = useClient();
   const [busy, setBusy] = useState<string | null>(null);
@@ -124,22 +139,33 @@ function BulkBar({
             key: "dev",
             label: "Start dev",
             verb: "Started dev on",
-            run: (id: string) => client.watches.startRun(id, { kind: "dev", prompt: "" }),
+            // The new dev run is the newest run, so stageOf puts the watch in Dev before the next load.
+            run: async (w: InProgressWatch) => ({
+              ...w,
+              latestRun: await client.watches.startRun(w.id, { kind: "dev", prompt: "" }),
+            }),
           },
         ]
       : []),
-    { key: "done", label: "Mark done", verb: "Marked done", run: (id: string) => client.watches.done(id) },
+    {
+      key: "done",
+      label: "Mark done",
+      verb: "Marked done",
+      run: async (w: InProgressWatch) => {
+        await client.watches.done(w.id);
+        return null;
+      },
+    },
   ];
   const all = picked.length === rows.length;
   const apply = async (action: BulkAction) => {
     setBusy(action.key);
     onResult(null);
-    const done = new Set<string>();
+    const done = new Map<string, InProgressWatch | null>();
     const failed: string[] = [];
     for (const w of picked) {
       try {
-        await action.run(w.id);
-        done.add(w.id);
+        done.set(w.id, await action.run(w));
       } catch (err) {
         failed.push(`${w.issue ?? titleOf(inProgressFacts(w))}: ${err instanceof Error ? err.message : String(err)}`);
       }

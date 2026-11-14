@@ -1339,4 +1339,29 @@ describe("bulk actions", () => {
     expect(await within(side).findByRole("link", { name: /^Dev\s*1\s*open$/ })).toBeInTheDocument();
     expect(v.queryByRole("checkbox", { name: "Select WT-5" })).not.toBeInTheDocument();
   });
+
+  it("moves a watch that the user starts dev on to the Dev count, also when the runs change reloads first", async ({ signal }) => {
+    const user = setupUser(signal);
+    let started = false;
+    const client = fakeClient({
+      inProgress: async () => [
+        inProgressWatch({ id: "w1", issue: "WT-1", latestRun: run({ watchId: "w1", kind: started ? "dev" : "scoping" }) }),
+        inProgressWatch({ id: "d1", issue: "WT-9", latestRun: run({ watchId: "d1", kind: "dev" }) }),
+      ],
+    });
+    client.watches.startRun.mockImplementation(async (id) => {
+      started = true;
+      act(() => changes.change("runs"));
+      await new Promise((r) => setTimeout(r, 20));
+      return run({ id: `r-${id}`, watchId: id, kind: "dev" });
+    });
+    const v = view(client, "/watches/scoping");
+    const side = v.getByRole("navigation", { name: "Main" });
+    expect(await within(side).findByRole("link", { name: /^Dev\s*1\s*open$/ })).toBeInTheDocument();
+    await user.click(await v.findByRole("checkbox", { name: "Select WT-1" }));
+    await user.click(v.getByRole("button", { name: "Start dev" }));
+    expect(await v.findByText("Started dev on 1 watch.")).toBeInTheDocument();
+    expect(v.queryByRole("checkbox", { name: "Select WT-1" })).not.toBeInTheDocument();
+    expect(await within(side).findByRole("link", { name: /^Dev\s*2\s*open$/ })).toBeInTheDocument();
+  });
 });
