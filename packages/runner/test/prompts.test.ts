@@ -669,4 +669,13 @@ describe("ops prompts", () => {
       );
     }
   });
+
+  // The go-on question of runner, up and release has a third option, drain (WT-818). pull asks no question.
+  it("runner, up and release: the go-on question has the options go-on, drain and stop", () => {
+    for (const prompt of [opsPrompt("runner"), opsPrompt("up"), opsPrompt("release"), opsPrompt("runner", "NS")]) {
+      expect(prompt).toContain('Give three options: key "go-on" with the label "Go on", key "drain" with the label "Drain first", and key "stop" with the label "Stop". Recommend "drain".');
+      expect(prompt).toContain('On the answer "go-on" or "drain", or with no running runs, call op_execute.');
+    }
+    expect(opsPrompt("pull")).not.toContain('"drain"');
+  });
 });
