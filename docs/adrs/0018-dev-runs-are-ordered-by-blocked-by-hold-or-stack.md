@@ -13,7 +13,7 @@ has a "blocked by" relation that declares the order of two issues.
 
 ## Decision
 
-The "blocked by" relations of the issue of a dev run (kind `implementation`) set the order of
+The "blocked by" relations of the issue of a dev run (kind `dev`) set the order of
 the run. A blocker is open when Linear has not completed or canceled it. The branch of a blocker
 is the `branch` of its last dev run, when `origin` has that branch.
 
