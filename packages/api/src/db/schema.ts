@@ -367,17 +367,29 @@ export const watches = pgTable(
 
 // A chat (ADR 0038): a person leads it in the primary checkout of the runner. It has runs of kind chat, messages,
 // extractions, searches and suggestions, and no issue.
-export const chats = pgTable("chats", {
-  seq,
-  id: text("id").primaryKey(),
-  // The team of the chat (ADR 0033). The claim, the wakeups and the run list filter by it.
-  team: text("team").$type<Team>().notNull(),
-  // Who started the chat. Null for a chat that moved from a watch with no startedBy.
-  startedBy: text("started_by").$type<Actor>(),
-  createdAt: timestamptz("created_at").notNull(),
-  // Set by Close, null after Open.
-  closedAt: timestamptz("closed_at"),
-});
+export const chats = pgTable(
+  "chats",
+  {
+    seq,
+    id: text("id").primaryKey(),
+    // The team of the chat (ADR 0033). The claim, the wakeups and the run list filter by it.
+    team: text("team").$type<Team>().notNull(),
+    // Who started the chat. Null for a chat that moved from a watch with no startedBy.
+    startedBy: text("started_by").$type<Actor>(),
+    createdAt: timestamptz("created_at").notNull(),
+    // Set by Close, null after Open.
+    closedAt: timestamptz("closed_at"),
+    // The extraction or the ask whose Chat started the chat. At most one of the two is set.
+    extractionId: text("extraction_id").references((): AnyPgColumn => extractions.id),
+    askId: text("ask_id").references((): AnyPgColumn => asks.id),
+  },
+  (t) => [
+    // An item has one chat at most.
+    uniqueIndex("chats_extraction_unique").on(t.extractionId).where(sql`${t.extractionId} is not null`),
+    uniqueIndex("chats_ask_unique").on(t.askId).where(sql`${t.askId} is not null`),
+    check("chats_one_item", sql`${t.extractionId} is null or ${t.askId} is null`),
+  ],
+);
 
 // The check of a row of a watch or a chat: exactly one of watch_id and chat_id is set (ADR 0038).
 const oneOwner = (name: string, t: { watchId: AnyPgColumn; chatId: AnyPgColumn }) =>

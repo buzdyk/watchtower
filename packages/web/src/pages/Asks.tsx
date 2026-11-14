@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type ReactNode } from "react";
-import { Link } from "react-router";
+import { Link, useNavigate } from "react-router";
 import type { Ask } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { NewCount } from "../components/Announce.tsx";
@@ -46,7 +46,7 @@ export function AsksPage() {
   );
 }
 
-// The asks of a watch, oldest first. An open one has Done and Dismiss. A closed one shows its status.
+// The asks of a watch, oldest first. An open one has Dismiss, Chat and Done. A closed one shows its status.
 export function AskList({ asks, onChange }: { asks: Ask[]; onChange: (ask: Ask) => void }) {
   if (asks.length === 0) return <p className="state">No asks yet.</p>;
   return (
@@ -87,8 +87,11 @@ type CardProps = {
   asker?: ReactNode;
 };
 
+// Dismiss, Chat and Done on an open ask. Chat starts a chat about the ask and goes to its page; the ask stays open.
+// After the first Chat, the card has "Open chat" in place of Chat, on each status.
 function AskCard({ ask, onChange, asker }: CardProps) {
   const client = useClient();
+  const navigate = useNavigate();
   const id = useId();
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -107,6 +110,18 @@ function AskCard({ ask, onChange, asker }: CardProps) {
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
+      setSending(false);
+    }
+  };
+
+  const chat = async () => {
+    setSending(true);
+    setError(null);
+    try {
+      const { chat } = await client.asks.chat(ask.id);
+      navigate(`/chats/${encodeURIComponent(chat.id)}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
       setSending(false);
     }
   };
@@ -135,6 +150,11 @@ function AskCard({ ask, onChange, asker }: CardProps) {
           <button type="button" className="secondary" disabled={sending} onClick={() => send(() => client.asks.dismiss(ask.id))}>
             Dismiss
           </button>
+          {!ask.startedChatId && (
+            <button type="button" className="secondary" disabled={sending} onClick={chat}>
+              Chat
+            </button>
+          )}
           <button type="button" className="primary" disabled={sending} onClick={() => send(() => client.asks.done(ask.id))}>
             Done
           </button>
@@ -145,12 +165,15 @@ function AskCard({ ask, onChange, asker }: CardProps) {
           Could not change the ask: {error}
         </p>
       )}
-      {/* The page where the user does the action, first in the links. */}
-      {ask.url && (
+      {/* The page where the user does the action, first in the links. Then the chat about the ask. */}
+      {(ask.url || ask.startedChatId) && (
         <p className="run-links">
-          <a href={ask.url} target="_blank" rel="noreferrer">
-            {ask.urlLabel ?? "Open the page"}
-          </a>
+          {ask.url && (
+            <a href={ask.url} target="_blank" rel="noreferrer">
+              {ask.urlLabel ?? "Open the page"}
+            </a>
+          )}
+          {ask.startedChatId && <Link to={`/chats/${encodeURIComponent(ask.startedChatId)}`}>Open chat</Link>}
         </p>
       )}
       {asker}

@@ -79,6 +79,7 @@ export function fakeClient(overrides: {
   listExtractions?: WebClient["extractions"]["list"];
   fileExtraction?: WebClient["extractions"]["file"];
   dropExtraction?: WebClient["extractions"]["drop"];
+  chatExtraction?: WebClient["extractions"]["chat"];
   fixHere?: WebClient["extractions"]["fixHere"];
   unfix?: WebClient["extractions"]["unfix"];
   // One extraction. Without it, the row of allExtractions with the ID.
@@ -97,6 +98,7 @@ export function fakeClient(overrides: {
   allAsks?: () => Promise<Ask[]>;
   doneAsk?: WebClient["asks"]["done"];
   dismissAsk?: WebClient["asks"]["dismiss"];
+  chatAsk?: WebClient["asks"]["chat"];
   // Every question, for a list without a status. Defaults to the open and the answered ones.
   all?: () => Promise<Question[]>;
   // The questions of a list with a run ID.
@@ -264,6 +266,9 @@ export function fakeClient(overrides: {
       drop: vi.fn<WebClient["extractions"]["drop"]>(
         overrides.dropExtraction ?? (() => Promise.reject(new Error("not stubbed"))),
       ),
+      chat: vi.fn<WebClient["extractions"]["chat"]>(
+        overrides.chatExtraction ?? (() => Promise.reject(new Error("not stubbed"))),
+      ),
       fixHere: vi.fn<WebClient["extractions"]["fixHere"]>(
         overrides.fixHere ?? (() => Promise.reject(new Error("not stubbed"))),
       ),
@@ -278,6 +283,7 @@ export function fakeClient(overrides: {
       }),
       done: vi.fn<WebClient["asks"]["done"]>(overrides.doneAsk ?? (() => Promise.reject(new Error("not stubbed")))),
       dismiss: vi.fn<WebClient["asks"]["dismiss"]>(overrides.dismissAsk ?? (() => Promise.reject(new Error("not stubbed")))),
+      chat: vi.fn<WebClient["asks"]["chat"]>(overrides.chatAsk ?? (() => Promise.reject(new Error("not stubbed")))),
     },
     sightings: {
       list: vi.fn<WebClient["sightings"]["list"]>(overrides.sightings ?? (() => Promise.resolve([]))),

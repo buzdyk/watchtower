@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { asc, desc, eq } from "drizzle-orm";
 import { Hono } from "hono";
-import { Ask, RecordAsk } from "@watchtower/contract";
+import { Ask, type ChatOfItem, RecordAsk } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
-import { asks, fields, issues, runs, watches } from "../db/schema.ts";
+import { asks, chats, fields, issues, runs, watches } from "../db/schema.ts";
 import { conflict, notFound, now, readBody, validate } from "../http.ts";
+import { chatAbout, ownerTeam } from "./chats.ts";
 import { requireWatchRun } from "./owner.ts";
 import { requireRun } from "./runs.ts";
 import { requireNotDone, requireWatch } from "./watches.ts";
@@ -12,15 +13,17 @@ import { requireNotDone, requireWatch } from "./watches.ts";
 const ListQuery = Ask.pick({ status: true }).partial();
 
 // Each read of an ask names the watch that asked: the issue of the watch, its title from the synced issues and the
-// kind of the run. An ask of a chat, a record from before ADR 0038, has no issue.
+// kind of the run. An ask of a chat, a record from before ADR 0038, has no issue. And the chat that Chat started about
+// the ask: an ask has one at most.
 function selectAsks(store: Reader) {
   const { toolCallId: _t, ...columns } = fields(asks);
   return store
-    .select({ ...columns, watchIssue: watches.issue, watchIssueTitle: issues.title, runKind: runs.kind })
+    .select({ ...columns, watchIssue: watches.issue, watchIssueTitle: issues.title, runKind: runs.kind, startedChatId: chats.id })
     .from(asks)
     .leftJoin(watches, eq(watches.id, asks.watchId))
     .innerJoin(runs, eq(runs.id, asks.runId))
-    .leftJoin(issues, eq(issues.key, watches.issue));
+    .leftJoin(issues, eq(issues.key, watches.issue))
+    .leftJoin(chats, eq(chats.askId, asks.id));
 }
 
 async function requireAsk(store: Reader, id: string): Promise<Ask> {
@@ -72,6 +75,25 @@ export function askRoutes(db: Api) {
         return { row: await requireAsk(tx, id), repeat: false };
       });
       return c.json(row satisfies Ask, repeat ? 200 : 201);
+    })
+    // A chat about the ask, in the team of its watch or its chat: 201 with the new chat and its first run, or 200 with
+    // the chat that it has. Only an open ask gets a new chat. The ask stays as it is.
+    .post("/:id/chat", async (c) => {
+      const { started, created } = await db.write(async (tx) => {
+        const ask = await requireAsk(tx, c.req.param("id"));
+        return chatAbout(tx, {
+          kind: "ask",
+          id: ask.id,
+          title: ask.title,
+          body: ask.body,
+          watchId: ask.watchId,
+          chatId: ask.chatId,
+          team: await ownerTeam(tx, ask),
+          blocked: ask.status === "open" ? null : `ask is already ${ask.status}`,
+          facts: [`URL: ${ask.url ?? "none"}`, `Label: ${ask.urlLabel ?? "none"}`],
+        });
+      });
+      return c.json(started satisfies ChatOfItem, created ? 201 : 200);
     })
     .post("/:id/done", async (c) => {
       const row = await db.write((tx) => closeAsk(tx, c.req.param("id"), "done"));

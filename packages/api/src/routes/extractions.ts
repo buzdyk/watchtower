@@ -19,6 +19,7 @@ import {
   RecordExtraction,
   TeamQuery,
   Timestamp,
+  type ChatOfItem,
   type FileThen,
   type RunKind,
   type RunStatus,
@@ -27,8 +28,9 @@ import {
   WORKTREE_RUN_KINDS,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
-import { extractionHints, extractions, fields, issues, messages, type Row, runs, sightings, wakeups, watches } from "../db/schema.ts";
+import { chats, extractionHints, extractions, fields, issues, messages, type Row, runs, sightings, wakeups, watches } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, uniqueConflict, validate } from "../http.ts";
+import { chatAbout } from "./chats.ts";
 import { addUserMessage, latestRun } from "./messages.ts";
 import { byOwner, ofWatch, type Owner, ownerOf } from "./owner.ts";
 import { active, requireRun } from "./runs.ts";
@@ -153,16 +155,25 @@ async function currentHints(store: Reader, ids: string[]): Promise<Map<string, E
   return new Map(rows.map((r) => [r.extractionId, r]));
 }
 
+// The chats that Chat started about the extractions, by extraction ID.
+async function startedChats(store: Reader, ids: string[]): Promise<Map<string, string>> {
+  if (ids.length === 0) return new Map();
+  const rows = await store.select({ id: chats.id, extractionId: chats.extractionId }).from(chats).where(inArray(chats.extractionId, ids));
+  return new Map(rows.map((r) => [r.extractionId!, r.id]));
+}
+
 // filing: the user filed the extraction and the runner has not linked the Linear issue yet.
 // A linked extraction is filed, also before the runner acks its wakeup.
 async function toExtractions(store: Reader, rows: ExtractionRow[]): Promise<Extraction[]> {
   const ids = rows.map((r) => r.id);
   const pending = await pendingFiles(store, ids);
   const hints = await currentHints(store, ids);
+  const started = await startedChats(store, ids);
   return rows.map(({ toolCallId: _t, fixMessageId: _m, ...row }) => ({
     ...row,
     filing: row.status === "unfiled" && pending.has(row.id),
     hint: hints.get(row.id) ?? null,
+    startedChatId: started.get(row.id) ?? null,
   }));
 }
 
@@ -580,6 +591,26 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
         return requireExtraction(tx, extraction.id);
       });
       return c.json(row satisfies Extraction);
+    })
+    // A chat about the extraction, in the team of the extraction: 201 with the new chat and its first run, or 200 with
+    // the chat that it has. Only an unfiled extraction gets a new chat, also while filing or after a failed filing.
+    // The extraction stays as it is.
+    .post("/:id/chat", async (c) => {
+      const { started, created } = await db.write(async (tx) => {
+        const e = await requireExtraction(tx, c.req.param("id"));
+        return chatAbout(tx, {
+          kind: "extraction",
+          id: e.id,
+          title: e.title,
+          body: e.body,
+          watchId: e.watchId,
+          chatId: e.chatId,
+          team: e.team,
+          blocked: e.status === "unfiled" ? null : `extraction is already ${e.status}`,
+          facts: [`Team: ${e.team}`],
+        });
+      });
+      return c.json(started satisfies ChatOfItem, created ? 201 : 200);
     })
     .post("/:id/drop", async (c) => {
       const row = await db.write(async (tx) => {

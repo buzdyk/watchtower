@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
+import { Link, useNavigate } from "react-router";
 import {
   DEV_CUTOFF,
   EXTRACTION_PAGE_MAX,
@@ -372,8 +373,9 @@ type ListProps = {
   onChange: (extraction: Extraction) => void;
 };
 
-// The extractions of a watch, oldest first. Unfiled: File, Scope, Dev, Drop, and Fix here when fixable. No
-// action while the runner files it. A failed filing shows the error with the actions. Filed: its issue, and a
+// The extractions of a watch, oldest first. Unfiled: File, Scope, Dev, Drop, Fix here when fixable, and Chat. Only
+// Chat while the runner files it. A failed filing shows the error with the actions. After Chat, each status has
+// "Open chat". Filed: its issue, and a
 // link to the watch that Scope or Dev started. Fixing in an open watch: "Back to unfiled". Fixed: the short
 // sha. Dropped in an open watch: "File". Jev decided it: "Jev" and the probability. The merge filed it: "Watch Tower".
 export function ExtractionList({ extractions, fixable, open, onChange }: ListProps) {
@@ -458,6 +460,7 @@ const errorText = (err: unknown) => (err instanceof Error ? err.message : String
 
 function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit, draft, onDraft }: CardProps) {
   const client = useClient();
+  const navigate = useNavigate();
   const id = useId();
   const status = e.filing ? "filing" : e.status;
   const fileable = e.status === "unfiled" && !e.filing;
@@ -538,6 +541,26 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
       (err) => mounted.current && setError(errorText(err)),
     );
   }, [pending]);
+
+  // Chat starts a chat about the extraction and goes to its page. The extraction stays as it is. An unfiled
+  // extraction gets Chat, also while the runner files it, until it has a chat.
+  const chattable = e.status === "unfiled" && !e.startedChatId;
+  const startChat = async () => {
+    setSending(true);
+    setError(null);
+    try {
+      const { chat } = await client.extractions.chat(e.id);
+      navigate(`/chats/${encodeURIComponent(chat.id)}`);
+    } catch (err) {
+      setError(errorText(err));
+      setSending(false);
+    }
+  };
+  const chatButton = chattable && (
+    <button type="button" className="secondary" disabled={sending} onClick={startChat}>
+      Chat
+    </button>
+  );
 
   // A decided row shows the time of the decision, the order of the Processed tab. Another row shows the
   // time of its creation.
@@ -682,7 +705,14 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
                   <HintPercent hint={e.hint} action={action} />
                 </button>
               ))}
+              {chatButton}
             </div>
+          )}
+          {e.filing && chatButton && <div className="actions">{chatButton}</div>}
+          {e.startedChatId && (
+            <p className="run-links">
+              <Link to={`/chats/${encodeURIComponent(e.startedChatId)}`}>Open chat</Link>
+            </p>
           )}
           {fileable && fixable === "next" && (
             <p id={`${id}-fix-next`} className="fix-next-note">

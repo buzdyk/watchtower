@@ -21,7 +21,7 @@ const started = (issue: string | null, prompt = "") => ({
 
 // A started chat (ADR 0038).
 const startedChat = (prompt = "") => ({
-  chat: { id: "c9", team: "WT", startedBy: "user" as const, createdAt: "2026-10-20T10:00:00.000Z", closedAt: null },
+  chat: { id: "c9", team: "WT", startedBy: "user" as const, createdAt: "2026-10-20T10:00:00.000Z", closedAt: null, extractionId: null, askId: null },
   run: run({ id: "r9", watchId: null, chatId: "c9", issue: null, kind: "chat", prompt }),
 });
 

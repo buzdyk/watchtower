@@ -190,6 +190,21 @@ describe.skipIf(!serverUrl)("the api on one Postgres, from two api processes", (
         }
       });
 
+      // The read of the chat of the item and the insert run in one write, and the unique index backs it. Both
+      // requests get the same chat: 201 to one, 200 to the other.
+      it("gives one chat to two Chat requests of an extraction at the same time", async () => {
+        const [first, second] = pair();
+        for (let i = 0; i < 10; i++) {
+          const { body: started } = await call(first, "POST", "/watches", { issue: nextIssue(), prompt: "Look into the logs" });
+          const { body: e } = await call(first, "POST", "/extractions", { runId: started.run.id, title: "Retry", team: "WT" });
+          const results = await Promise.all([first, second].map((app) => call(app, "POST", `/extractions/${e.id}/chat`)));
+          expect(results.map((r) => r.status).sort()).toEqual([200, 201]);
+          expect(results[0]!.body.chat.id).toBe(results[1]!.body.chat.id);
+          const { rows } = await one.$client.query("SELECT id FROM chats WHERE extraction_id = $1", [e.id]);
+          expect(rows).toHaveLength(1);
+        }
+      });
+
       // The read of the current version and the insert run in one write. A read outside the write lets both
       // writes see no version, and the second breaks bundle_versions_bundle_number_unique.
       it("gives 201 to one of two bundle writes on the same base at the same time, and 409 to the other", async () => {

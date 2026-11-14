@@ -338,6 +338,8 @@ export function createClient(options: ClientOptions) {
       record: (input: s.RecordAsk) => call("POST", "/asks", s.Ask, input),
       done: (askId: string) => call("POST", `/asks/${id(askId)}/done`, s.Ask),
       dismiss: (askId: string) => call("POST", `/asks/${id(askId)}/dismiss`, s.Ask),
+      // Starts a chat about an open ask, or gives the chat that the ask has. The ask stays as it is.
+      chat: (askId: string) => call("POST", `/asks/${id(askId)}/chat`, s.ChatOfItem),
     },
     searches: {
       // A search of the web on the watch of the run. 409 when the run ended.
@@ -377,6 +379,9 @@ export function createClient(options: ClientOptions) {
       file: (extractionId: string, input: s.FileExtraction = {}) =>
         call("POST", `/extractions/${id(extractionId)}/file`, s.Extraction, input),
       drop: (extractionId: string) => call("POST", `/extractions/${id(extractionId)}/drop`, s.Extraction),
+      // Starts a chat about an unfiled extraction, or gives the chat that the extraction has. The extraction stays
+      // as it is.
+      chat: (extractionId: string) => call("POST", `/extractions/${id(extractionId)}/chat`, s.ChatOfItem),
       // Links the Linear issue. The extraction is then filed. After Scope or Dev, the watch on the issue
       // starts, once.
       link: (extractionId: string, input: s.LinkExtraction) =>

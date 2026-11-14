@@ -1205,6 +1205,9 @@ export const Chat = z.object({
   createdAt: Timestamp,
   // When the user closed the chat. Null while it is open.
   closedAt: Timestamp.nullable(),
+  // The extraction or the ask whose Chat started the chat. At most one of the two is set.
+  extractionId: Id.nullable(),
+  askId: Id.nullable(),
 });
 
 // One item of GET /chats. title: the first line of the prompt of the first run, else "No prompt". latestRun: the
@@ -1245,6 +1248,10 @@ export const CreateChat = z.object({
 });
 
 export const StartedChat = z.object({ chat: Chat, run: Run });
+
+// The answer of Chat on an extraction or an ask (POST /extractions/:id/chat, POST /asks/:id/chat). 201 with a new
+// chat and its first run, or 200 with the chat that the item has, and no run. An item has one chat at most.
+export const ChatOfItem = z.object({ chat: Chat, run: Run.nullable() });
 
 // The body of POST /chats/:id/runs: a new chat run in the chat. The prompt is the first message to the agent.
 export const StartChatRun = z.object({ prompt: z.string().trim().min(1) });
@@ -2158,6 +2165,8 @@ export const Extraction = z.object({
   sha: Sha.nullable(),
   // The watch that the link started on the new issue, after Scope or Dev. Null for a plain File.
   startedWatchId: Id.nullable(),
+  // The chat that Chat started about the extraction. Null before the first Chat.
+  startedChatId: Id.nullable(),
   // The hint for EXTRACTION_QUESTION. Null until Jev answers.
   hint: ExtractionHint.nullable(),
   // Who took the last action: File, Drop or Fix here. Null while unfiled and not filing.
@@ -2250,6 +2259,8 @@ export const Ask = z.object({
   watchIssueTitle: z.string().nullable(),
   // The kind of the run that recorded the ask.
   runKind: RunKind.nullable(),
+  // The chat that Chat started about the ask. Null before the first Chat.
+  startedChatId: Id.nullable(),
   createdAt: Timestamp,
   // When the user marked the ask done or dismissed it. Null for an open ask.
   closedAt: Timestamp.nullable(),
@@ -2754,6 +2765,7 @@ export type ChatListQuery = z.input<typeof ChatListQuery>;
 export type ChatWithRuns = z.infer<typeof ChatWithRuns>;
 export type CreateChat = z.input<typeof CreateChat>;
 export type StartedChat = z.infer<typeof StartedChat>;
+export type ChatOfItem = z.infer<typeof ChatOfItem>;
 export type StartChatRun = z.input<typeof StartChatRun>;
 export type MergeDecision = z.infer<typeof MergeDecision>;
 export type PutMergeVerdict = z.input<typeof PutMergeVerdict>;

@@ -1021,7 +1021,7 @@ describe("extractions page", () => {
 
     const buttons = async (v: View) => {
       const card = await within(page(v)).findByRole("article");
-      await waitFor(() => expect(within(card).getAllByRole("button")).toHaveLength(5));
+      await waitFor(() => expect(within(card).getAllByRole("button")).toHaveLength(6));
       return within(card)
         .getAllByRole("button")
         .map((b) => [b.textContent, b.className]);
@@ -1035,6 +1035,7 @@ describe("extractions page", () => {
         ["Scope, Jev hint 1%", "secondary"],
         ["Dev, Jev hint 1%", "secondary"],
         ["File, Jev hint 2%", "secondary"],
+        ["Chat", "secondary"],
       ]);
     });
 
