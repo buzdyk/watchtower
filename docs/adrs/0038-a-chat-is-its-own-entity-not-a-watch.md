@@ -15,6 +15,8 @@ no issue is a chat", and the chat branches of claim and resume.
 
 - A chat is a row of its own table `chats`: `id`, `team`, `startedBy`, `createdAt` and `closedAt`.
   Its routes are under `/chats`.
+- A chat records the extraction or the ask whose Chat started it: `extractionId` or `askId`. At
+  most one of the two is set. An extraction or an ask has one chat at most.
 - A chat has runs of kind `chat`, messages, extractions, searches and suggestions. These rows and
   the asks have a `chat_id` next to `watch_id`, and exactly one of the two is set. A chat run has
   no `record_ask`, so only the asks of a moved chat have a `chat_id`. The runner claims chat runs

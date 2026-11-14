@@ -7,6 +7,7 @@ import {
   type Activity,
   type Chat,
   ChatListQuery,
+  type ChatOfItem,
   type ChatListItem,
   type ChatWithRuns,
   CreateChat,
@@ -23,9 +24,9 @@ import {
   type WakeupReason,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
-import { chatFields, chats, extractions, fields, questions, runs, wakeups } from "../db/schema.ts";
+import { chatFields, chats, extractions, fields, issues, questions, runs, wakeups, watches } from "../db/schema.ts";
 import { conflict, notFound, now, readBody, validate } from "../http.ts";
-import { startedBy, writerOf } from "../writer.ts";
+import { startedBy, type Writer, writerOf } from "../writer.ts";
 import { ACTIVITY_RETENTION_DAYS, listWatchActivity } from "./activity.ts";
 import { listExtractions } from "./extractions.ts";
 import { addUserMessage, latestRunUnstarted, listMessages, messageWaits } from "./messages.ts";
@@ -60,15 +61,116 @@ async function insertChatRun(store: Store, chat: Chat, prompt: string): Promise<
 }
 
 // Starts the chat and its first run. The team of the input, else WT. A team other than WT gets 400 while it has no
-// runner report: no runner claims its runs (ADR 0033).
-export async function startChat(store: Store, input: { prompt: string; team?: Team; startedBy: Actor; startedVia?: Via }): Promise<StartedChat> {
+// runner report: no runner claims its runs (ADR 0033). extractionId or askId: the item whose Chat starts the chat.
+export async function startChat(
+  store: Store,
+  input: { prompt: string; team?: Team; startedBy: Actor; startedVia?: Via; extractionId?: string; askId?: string },
+): Promise<StartedChat> {
   const team = input.team ?? "WT";
   await requireRunnerTeam(store, team, "team");
   const [chat] = await store
     .insert(chats)
-    .values({ id: randomUUID(), team, startedBy: input.startedBy, startedVia: input.startedVia ?? null, createdAt: now() })
+    .values({
+      id: randomUUID(),
+      team,
+      startedBy: input.startedBy,
+      startedVia: input.startedVia ?? null,
+      createdAt: now(),
+      extractionId: input.extractionId ?? null,
+      askId: input.askId ?? null,
+    })
     .returning(chatFields);
   return { chat: chat!, run: await insertChatRun(store, chat!, input.prompt) };
+}
+
+// The item of Chat: an extraction or an ask. blocked: why Chat cannot start a new chat about it, or null. facts: the
+// lines of the first message after the watch. The new chat gets the team.
+export type ChatItem = {
+  kind: "extraction" | "ask";
+  id: string;
+  title: string;
+  body: string;
+  watchId: string | null;
+  chatId: string | null;
+  team: Team;
+  blocked: string | null;
+  facts: string[];
+};
+
+// The chat that Chat started about the item, or undefined.
+async function chatOfItem(store: Reader, item: Pick<ChatItem, "kind" | "id">): Promise<Chat | undefined> {
+  const column = item.kind === "extraction" ? chats.extractionId : chats.askId;
+  return first(store.select(chatFields).from(chats).where(eq(column, item.id)).limit(1));
+}
+
+// The team of the watch or the chat of a row.
+export async function ownerTeam(store: Reader, row: { watchId: string | null; chatId: string | null }): Promise<Team> {
+  if (row.watchId !== null) {
+    const watch = await first(store.select({ team: watches.team }).from(watches).where(eq(watches.id, row.watchId)).limit(1));
+    if (watch) return watch.team;
+  }
+  return (await requireChat(store, row.chatId ?? "")).team;
+}
+
+// The lines of the first message that name the watch of the item: its issue and the title of the issue, and its PR.
+// An item of a chat names the chat.
+async function ownerLines(store: Reader, item: Pick<ChatItem, "watchId" | "chatId">): Promise<string[]> {
+  if (item.watchId === null) return [`Chat: ${item.chatId}`];
+  const watch = await first(
+    store
+      .select({ issue: watches.issue, title: issues.title, prUrl: watches.prUrl })
+      .from(watches)
+      .leftJoin(issues, eq(issues.key, watches.issue))
+      .where(eq(watches.id, item.watchId))
+      .limit(1),
+  );
+  const issue = [watch?.issue ?? "no issue", watch?.title].filter(Boolean).join(" ");
+  return [`Watch: ${issue}`, `PR: ${watch?.prUrl ?? "none"}`];
+}
+
+// The first message of a chat about the item: what the agent does, the title and the body of the item, its watch or
+// its chat, and the facts of its kind. The first line names the item, so the chat list tells the chats apart.
+async function itemPrompt(store: Reader, item: ChatItem): Promise<string> {
+  return [
+    `Help the user decide on the ${item.kind} "${item.title}". The user takes the action on its card.`,
+    "",
+    `Title: ${item.title}`,
+    "Body:",
+    item.body || "(empty)",
+    "",
+    ...(await ownerLines(store, item)),
+    ...item.facts,
+  ].join("\n");
+}
+
+// Chat of an extraction or an ask: a new chat about the item and its first run, or the chat that the item has, also a
+// closed one. The item stays as it is. 409 with blocked when the item has no chat and cannot get one. A rival chat
+// after the read breaks the unique index of its column in a savepoint, and Chat gives the rival chat. The writer of the
+// request starts the chat.
+export async function chatAbout(store: Store, item: ChatItem, writer: Writer): Promise<{ started: ChatOfItem; created: boolean }> {
+  const before = await chatOfItem(store, item);
+  if (before) return { started: { chat: before, run: null }, created: false };
+  if (item.blocked) throw conflict(item.blocked);
+  const prompt = await itemPrompt(store, item);
+  const of = item.kind === "extraction" ? { extractionId: item.id } : { askId: item.id };
+  try {
+    const started = await store.transaction((sp) => startChat(sp, { prompt, team: item.team, ...startedBy("user", writer), ...of }));
+    return { started, created: true };
+  } catch (err) {
+    if (!itemConflict(err)) throw err;
+    const chat = await chatOfItem(store, item);
+    if (!chat) throw err;
+    return { started: { chat, run: null }, created: false };
+  }
+}
+
+// True for an error of the unique index of the item of a chat.
+function itemConflict(err: unknown): boolean {
+  for (let e = err; e instanceof Error; e = e.cause) {
+    const { code, constraint } = e as { code?: unknown; constraint?: unknown };
+    if (code === "23505" && (constraint === "chats_extraction_unique" || constraint === "chats_ask_unique")) return true;
+  }
+  return false;
 }
 
 // The wakeups that Close keeps pending: the runner files the extraction, and a filed extraction is not lost.

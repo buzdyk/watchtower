@@ -144,6 +144,23 @@ describe.each(WRITERS)("the writes of table 2 with $name", ({ headers, actor, vi
     expect(events.find((e) => e.id === `chat:${chat.id}-started`)).toMatchObject({ actor, via });
   });
 
+  it("POST /extractions/:id/chat and POST /asks/:id/chat: startedBy and startedVia of the new chat, and chat-started", async () => {
+    const { app, client } = await setup();
+    const writer = clientWith(app, headers);
+    const run = await agentRun(client, "WT-1");
+    const recorded = await client.extractions.record({ runId: run.id, ...extraction });
+    const ask = await client.asks.record({ runId: run.id, title: "Set LINEAR_TOKEN", body: "Put the token in .env." });
+    const ofExtraction = (await writer.extractions.chat(recorded.id)).chat;
+    const ofAsk = (await writer.asks.chat(ask.id)).chat;
+    for (const chat of [ofExtraction, ofAsk]) {
+      expect(chat).toMatchObject({ startedBy: actor, startedVia: via });
+      expect(await client.chats.get(chat.id)).toMatchObject({ startedBy: actor, startedVia: via });
+    }
+    const events = await feed(client);
+    expect(events.find((e) => e.id === `chat:${ofExtraction.id}-started`)).toMatchObject({ actor, via });
+    expect(events.find((e) => e.id === `chat:${ofAsk.id}-started`)).toMatchObject({ actor, via });
+  });
+
   it("POST /runs/:id/stop, POST /watches/:id/done and POST /chats/:id/close: run-failed, watch-done and chat-closed", async () => {
     const { app, call, client } = await setup();
     const writer = clientWith(app, headers);

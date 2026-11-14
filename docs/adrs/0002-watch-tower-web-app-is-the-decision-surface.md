@@ -41,8 +41,8 @@ the asking agent back to work.
 - The inbox is Routing, Questions, Extractions and Asks. Routing shows the open sightings.
   Questions shows each open question with its answer form and a link to the chat of its watch.
   Extractions shows the extractions of all the watches, the unfiled ones first. Each extraction
-  links to its watch. Asks shows the open actions that only the user can do, with Done, Dismiss
-  and a link to the watch of each ask.
+  links to its watch. Asks shows the open actions that only the user can do, with Dismiss, Chat,
+  Done and a link to the watch of each ask.
 - Events is at `/events`, outside the inbox. Events shows the events of all runs: questions,
   decisions, run status and PRs. Each event of a run links to the chat of its watch.
 - Routing shows in the nav only when it has open sightings or its load fails. On the Routing

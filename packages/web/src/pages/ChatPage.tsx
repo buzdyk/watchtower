@@ -1,10 +1,11 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { useParams } from "react-router";
+import { Link, useParams } from "react-router";
 import type { Chat, ChatWithRuns, Extraction, Message, Run, Watch } from "@watchtower/contract";
 import { useClient, type WebClient } from "../client.tsx";
 import { useChatBoxes } from "../components/ChatBox.tsx";
 import { FailedMark } from "../components/FailedMark.tsx";
+import { ownerPath } from "../owner.ts";
 import { Time } from "../components/Time.tsx";
 import { topicsOf } from "../topics.ts";
 import { useUnfiledExtractions, withChange } from "../unfiledExtractions.tsx";
@@ -170,6 +171,7 @@ function ChatView({ chatId }: { chatId: string }) {
               )}
             </p>
             <TeamLine team={chat.team} />
+            <AboutLine chat={chat} />
             <CloseOpen chat={chat} button={`${id}-close`} closedLine={`${id}-closed`} onChange={changeChat} />
             <RunAgain chat={chat} onStarted={runStarted} />
           </>
@@ -232,6 +234,52 @@ function ChatView({ chatId }: { chatId: string }) {
         {activity.data && <ActivityList activity={activity.data} runs={chat?.runs} />}
       </div>
     </section>
+  );
+}
+
+// The item whose Chat started the chat: "About the extraction <title>" or "About the ask <title>", with a link to the
+// page of the watch or the chat of the item. The line names the item without its title until the item loads. When the
+// read fails, the line says so with the error. A chat that no item started has no line.
+function AboutLine({ chat }: { chat: Chat }) {
+  const client = useClient();
+  const [item, setItem] = useState<{ title: string; path: string | null } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const kind = chat.extractionId ? "extraction" : chat.askId ? "ask" : null;
+  useEffect(() => {
+    let live = true;
+    const load = chat.extractionId
+      ? client.extractions.get(chat.extractionId)
+      : chat.askId
+        ? client.asks.get(chat.askId)
+        : null;
+    load?.then(
+      (found) => live && found && setItem({ title: found.title, path: ownerPath(found) }),
+      (err) => live && setError(err instanceof Error ? err.message : String(err)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [client, chat.extractionId, chat.askId]);
+  if (!kind) return null;
+  return (
+    <p className="card-meta">
+      {/* The failed read is a new alert element, as in LoadState. */}
+      {error ? (
+        <span key="error" className="state-error" role="alert">
+          About the {kind}: could not load it: {error}
+        </span>
+      ) : (
+        <span key="item">
+          About the {kind}
+          {item && (
+            <>
+              {" "}
+              {item.path ? <Link to={item.path}>{item.title}</Link> : item.title}
+            </>
+          )}
+        </span>
+      )}
+    </p>
   );
 }
 
