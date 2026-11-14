@@ -2,7 +2,8 @@ import { createSettingsWriter, DEFAULT_TEAM_SETTINGS, type TeamSettings } from "
 import { describe, expect, it } from "vitest";
 import { setup, TOKEN } from "./helpers.ts";
 
-// The settings of WT version 1: the values of watchtower.yaml on main, without the watchtower.yaml hold path.
+// The settings of WT version 1: the seed of the migration, the values of the runner settings file before ADR 0036,
+// without the hold path of that file.
 const SEED: TeamSettings = {
   mergeMain: "conflicts",
   handoffAfterDev: "auto",
@@ -40,12 +41,11 @@ async function twoVersions(call: Call) {
 const issues = (body: { issues?: { path: string; message: string }[] }) => (body.issues ?? []).map((i) => `${i.path}: ${i.message}`);
 
 describe("team settings", () => {
-  it("a new store gives WT version 1 with the values of watchtower.yaml on main, without the watchtower.yaml hold path", async () => {
+  it("a new store gives WT version 1 with the seed values", async () => {
     const { call } = await setup();
     const res = await call("GET", "/teams/WT/settings");
     expect(res.status).toBe(200);
-    expect(res.body).toMatchObject({ team: "WT", number: 1, note: "from watchtower.yaml", settings: SEED });
-    expect(res.body.settings.mergeHoldPaths).not.toContain("watchtower.yaml");
+    expect(res.body).toMatchObject({ team: "WT", number: 1, settings: SEED });
     expect((await call("GET", "/teams/WT/settings/versions")).body).toEqual([res.body]);
     expect((await call("GET", "/teams/WT/settings/versions/1")).body).toEqual(res.body);
   });

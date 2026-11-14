@@ -575,7 +575,7 @@ describe("prMergeInput", () => {
 
   it("gives a hold path after the 100th file, from a later page", async () => {
     const many: Array<[string, string | null]> = Array.from({ length: 150 }, (_, i) => [`src/f${i}.ts`, null]);
-    many[120] = ["watchtower.yaml", null];
+    many[120] = [".github/workflows/ci.yml", null];
     // GitHub gives the files after the 100th only to gh api --paginate.
     const exec = vi.fn<ExecFn>(async (_file, args) => {
       if (args[1] === "view") return { stdout: view({ changedFiles: 150 }), stderr: "" };
@@ -587,10 +587,10 @@ describe("prMergeInput", () => {
     const github = createGitHub({ env, exec });
     const { checks, files, ...pr } = await github.prMergeInput({ cwd: "/repo", url });
     expect(files).toHaveLength(150);
-    expect(files[120]).toBe("watchtower.yaml");
+    expect(files[120]).toBe(".github/workflows/ci.yml");
     expect(mergeVerdict({ pr, checks, files, round: closedRound, ownCommits: [], openQuestions: 0, config: { autoMerge: "rules", holdPaths: [...DEFAULT_MERGE_HOLD_PATHS] } })).toEqual({
       decision: "hold",
-      reasons: ["the PR touches hold paths: watchtower.yaml"],
+      reasons: ["the PR touches hold paths: .github/workflows/ci.yml"],
     });
   });
 

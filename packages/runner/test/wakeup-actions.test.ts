@@ -23,7 +23,7 @@ function actionsOf(linear = fakeLinear()) {
     queuedGithub: fakeGitHub() as unknown as GitHubPort,
     env: {},
     fileGiveUpMs: 60_000,
-    devAfterScoping: "manual",
+    devAfterScoping: () => "manual",
     liveWorktree: async (_r, worktree) => worktree,
     syncIssues: async () => true,
     stopped: () => false,

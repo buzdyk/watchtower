@@ -1941,7 +1941,7 @@ describe("the restart of the supervisor after a run that changed it", () => {
   });
 
   it("does not restart after a run whose steps changed no file that the supervisor loads", async () => {
-    const s = await setup([pullTurn("done", "Pulled.")], { exec: { files: ["packages/api/src/app.ts", "watchtower.yaml"] } });
+    const s = await setup([pullTurn("done", "Pulled.")], { exec: { files: ["packages/api/src/app.ts", "packages/runner/test/runs.test.ts"] } });
     s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "pull" }));
     await tickAndWait(s.supervisor);
     expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "done", opsFollowUp: "runner" }));

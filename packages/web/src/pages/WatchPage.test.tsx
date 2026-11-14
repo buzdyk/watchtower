@@ -5002,7 +5002,7 @@ describe("the watch page of a chat", () => {
 describe("the merge verdict on the watch page", () => {
   const pr = "https://github.com/buzdyk/watchtower/pull/9";
   const at = "2026-10-31T10:00:00.000Z";
-  const reasons = ["the PR touches hold paths: watchtower.yaml", "checks failed: test (failure)"];
+  const reasons = ["the PR touches hold paths: Makefile", "checks failed: test (failure)"];
   const verdictOf = (decision: "merge" | "wait" | "hold", why: string[]) => ({ decision, reasons: why, headSha: "c".repeat(40), at });
 
   it("shows a hold with each of its reasons, on each tab", async ({ signal }) => {

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { Release } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
 import { publishCwdFromCheckout } from "../src/publish-check.ts";
+import { fixedSettings } from "../src/config.ts";
 import { createRunner } from "../src/runner.ts";
 import { deferred, fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, MAIN_SHA, release, type Script, memoryBundleFs } from "./fakes.ts";
 
@@ -32,7 +33,7 @@ function setup(rows: Release[], { publish = true, team = "WT" } = {}) {
     linear,
     github,
     worktrees: fakeWorktrees(),
-    mergeMain: "never",
+    settings: fixedSettings({ mergeMain: "never" }),
     ...(publish && { publishCwd: "/cli" }),
     now: () => now,
     log: (line) => lines.push(line),

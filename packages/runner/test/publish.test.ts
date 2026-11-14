@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { LinearDeletedIdError, LinearLastingError, type LinearIssue } from "../src/linear.ts";
 import { changedIssues, epicMember, publishedIssues, publishId, textHash } from "../src/publish.ts";
+import { fixedSettings } from "../src/config.ts";
 import { createRunner, type RunnerDeps } from "../src/runner.ts";
 import { POST_TIMEOUT_MS } from "../src/post.ts";
 import {
@@ -22,6 +23,7 @@ import {
   run,
   RUNNER_ID,
   settled,
+  storeSettings,
   TEST_LEASE,
   wakeup,
   memoryBundleFs,
@@ -996,7 +998,7 @@ describe("sync after a publish", () => {
 
   it("queues the dev run after the sync that starts after a sync in flight, with dev_after_scoping auto", async () => {
     const single = draft({ members: epic().map(epicMember), docs: [draftDoc({ ref: "WT-12", markdown: spec })] });
-    const { fake, linear, end } = served(single, { devAfterScoping: "auto" });
+    const { fake, linear, end } = served(single, { settings: fixedSettings({ devAfterScoping: "auto" }) });
     fake.runs.create.mockImplementation(async (input) => run({ id: "run9", watchId: input.watchId, kind: "implementation", status: "queued" }));
     const hang = deferred();
     const list = linear.listIssues.getMockImplementation()!;
@@ -1018,7 +1020,7 @@ describe("sync after a publish", () => {
 
   it("queues no dev run when the sync that starts after a sync in flight fails, with one log line", async () => {
     const single = draft({ members: epic().map(epicMember), docs: [draftDoc({ ref: "WT-12", markdown: spec })] });
-    const { fake, linear, logs, end } = served(single, { devAfterScoping: "auto" });
+    const { fake, linear, logs, end } = served(single, { settings: fixedSettings({ devAfterScoping: "auto" }) });
     const hang = deferred();
     const list = linear.listIssues.getMockImplementation()!;
     linear.listIssues
@@ -1040,7 +1042,7 @@ describe("sync after a publish", () => {
 
   it("queues no dev run when the runner stops during the sync after the publish, with one log line", async () => {
     const single = draft({ members: epic().map(epicMember), docs: [draftDoc({ ref: "WT-12", markdown: spec })] });
-    const { fake, linear, logs, end } = served(single, { devAfterScoping: "auto" });
+    const { fake, linear, logs, end } = served(single, { settings: fixedSettings({ devAfterScoping: "auto" }) });
     const list = linear.listIssues.getMockImplementation()!;
     // The first tick syncs. The sync after the publish hangs until the stop aborts it.
     linear.listIssues.mockImplementationOnce(list).mockImplementationOnce(() => new Promise(() => {}));
@@ -1240,8 +1242,8 @@ describe("publishId", () => {
 
 // WT-72: with dev_after_scoping auto, the end of the publish queues a dev run for each published issue in Todo.
 describe("dev runs after a publish", () => {
-  const auto = (start?: ScopingDraft) => {
-    const t = setup(start, {}, { devAfterScoping: "auto" });
+  const auto = (start?: ScopingDraft, settings: RunnerDeps["settings"] = fixedSettings({ devAfterScoping: "auto" })) => {
+    const t = setup(start, {}, { settings });
     t.fake.runs.get.mockResolvedValue(run({ kind: "scoping", status: "waiting", watchId: "w-scope", sdkSessionId: "sdk-1" }));
     t.fake.runs.create.mockImplementation(async (input) =>
       run({ id: `run-${input.watchId}`, watchId: input.watchId, kind: "implementation", status: "queued" }),
@@ -1272,6 +1274,18 @@ describe("dev runs after a publish", () => {
     await publish();
     expect(state.draft.completedAt).not.toBeNull();
     expect(devRuns(fake)).toEqual([]);
+  });
+
+  // ADR 0036: the publish reads dev_after_scoping of the store when it ends the run, with no restart.
+  it("uses a new dev_after_scoping of the store at the next publish", async () => {
+    for (const [from, to, runs] of [["manual", "auto", 1], ["auto", "manual", 0]] as const) {
+      const store = await storeSettings({ devAfterScoping: from });
+      const { fake, publish } = auto(single(), store.settings);
+      await store.write({ devAfterScoping: to });
+      await publish();
+      expect(fake.runs.create.mock.calls, `${from} to ${to}`).toHaveLength(runs);
+      expect(store.lines).toEqual([`settings: dev_after_scoping: ${to} (store v2)`]);
+    }
   });
 
   it("queues a dev run of a single issue in Todo in the watch of the scoping run, after a sync of the moved issue", async () => {

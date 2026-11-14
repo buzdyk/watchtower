@@ -179,8 +179,8 @@ export function createAgentTurn({
   toolset: typeof createToolset;
   // True when the runs get record_check (ADR 0024).
   checks: boolean;
-  // The test PR of the check runs (ADR 0027), or null.
-  testPr: { pr: number; repo: string } | null;
+  // The test PR of the check runs (ADR 0027), or null. Each turn reads it, from release_test_pr of the settings.
+  testPr: () => { pr: number; repo: string } | null;
   search: WebSearch;
   // The bundle of the team of the runner: each turn loads it (ADR 0034).
   bundles: Bundles;
@@ -271,6 +271,8 @@ export function createAgentTurn({
     // A check run reads the checkout and the live api, as a chat reads the checkout, with the Linear read tools of
     // the proxy (ADR 0024).
     const checkRun = r.kind === "check";
+    // One value for the whole turn: the tools and the prompt name the same PR.
+    const test = checkRun ? testPr() : null;
     // A merge run works on its PR as a handoff run does, with only push_branch (ADR 0013). An answer run works on
     // its PR with save_replies, and pushes nothing (ADR 0025).
     const onPr = r.kind === "handoff" || r.kind === "merge" || r.kind === "answer";
@@ -332,7 +334,7 @@ export function createAgentTurn({
       checks,
       teams,
       // Only a check run gets the test tools (ADR 0027). The runner posts with its own token, in the primary checkout.
-      ...(checkRun && testPr ? { test: { ...testPr, github, cwd: root } } : {}),
+      ...(test ? { test: { ...test, github, cwd: root } } : {}),
       // Only a scoping run that holds the draft of its issue gets the draft tools. Each query call is a new turn.
       ...(drafting ? { scoping: { turn: randomUUID() } } : {}),
       // A scoping run and a chat search the web through a search session (ADR 0030).
@@ -482,7 +484,7 @@ export function createAgentTurn({
               type: "preset",
               preset: "claude_code",
               append: checkRun
-                ? checkSystemAppend(withLinear, testPr ? testPr.pr : null, bundle.dir)
+                ? checkSystemAppend(withLinear, test ? test.pr : null, bundle.dir)
                 : systemAppend(
                     withLinear,
                     r.issue !== null,
