@@ -790,8 +790,16 @@ check "status shows the supervisor and its process" '[[ $out == *"supervisor: $s
 rm -f "$tmp/supervisor-stop"
 out=$(m supervisor); sup_started "$sup"
 new=$(cat "$tmp/supervisor.pid")
-check "supervisor restarts it: a clean stop of the old session, and one new supervisor" '[ "$(session_count "$sup")" -eq 0 ] && [ -s "$tmp/supervisor-stop" ] && alive "$new" && [ "$new" != "$sup" ] && [ "$(sups)" -eq 1 ] && [[ $out == *"supervisor: stopping $sup"* ]]' 'sup_state "$sup"'
+check "supervisor restarts it: a clean stop of the old session, and one new supervisor" '[ "$(session_count "$sup")" -eq 0 ] && [ -s "$tmp/supervisor-stop" ] && [[ $out != *SIGKILL* ]] && alive "$new" && [ "$new" != "$sup" ] && [ "$(sups)" -eq 1 ] && [[ $out == *"supervisor: stopping $sup"* ]]' 'sup_state "$sup"'
 check "supervisor says how long the stop waits for an ops command" '[[ $out == *"supervisor: waits up to 1 s for an ops command in progress"* ]]'
+# A clean stop has no SIGKILL. sup_started waits until the SIGKILL ends the session, and the child can write
+# supervisor-stop before the SIGKILL. So a check of a clean stop also reads the SIGKILL line of make supervisor.
+m supervisor SUPERVISOR="sh test/stub-supervisor.sh $tmp linger" >/dev/null; sup_started
+linger=$(cat "$tmp/supervisor.pid")
+rm -f "$tmp/supervisor-stop"
+out=$(m supervisor); sup_started "$linger"
+check "a stub that stays after its child wrote supervisor-stop gets SIGKILL: supervisor-stop does not show a clean stop" \
+  '[[ $out == *"supervisor: no exit after 1 s, SIGKILL"* ]] && [ -s "$tmp/supervisor-stop" ] && [ "$(session_count "$linger")" -eq 0 ]' 'sup_state "$linger"'
 # A supervisor that waits for its ops command ignores SIGTERM. SIGKILL comes after SUPERVISOR_STOP_TIMEOUT, not
 # after STOP_TIMEOUT.
 m supervisor SUPERVISOR="sh test/stub-supervisor.sh $tmp stubborn" >/dev/null; sup_started
@@ -809,7 +817,7 @@ lost=$(cat "$tmp/supervisor.pid"); rm -f "$tmp/supervisor.pid"
 out=$(m COMPOSE=true up)
 check "up starts no second supervisor when one runs outside the pid file" '[ "$(sups)" -eq 1 ] && [[ $out == *"supervisor: runs outside the pid file"* ]]' sup_state
 out=$(m supervisor); sup_started "$lost"
-check "supervisor stops a supervisor outside the pid file, and starts one" '[ "$(session_count "$lost")" -eq 0 ] && [ "$(sups)" -eq 1 ] && alive "$(cat "$tmp/supervisor.pid")"' 'sup_state "$lost"'
+check "supervisor stops a supervisor outside the pid file cleanly, and starts one" '[ "$(session_count "$lost")" -eq 0 ] && [[ $out != *SIGKILL* ]] && [ "$(sups)" -eq 1 ] && alive "$(cat "$tmp/supervisor.pid")"' 'sup_state "$lost"'
 cur=$(cat "$tmp/supervisor.pid")
 out=$(WATCHTOWER_RUN=1 m supervisor 2>&1); rc=$?
 check "supervisor with the run marker fails, and stops and starts nothing" '[ $rc -ne 0 ] && [[ $out == *"supervisor: not started, WATCHTOWER_RUN is set"* ]] && alive "$cur" && [ "$(cat "$tmp/supervisor.pid")" = "$cur" ]'
@@ -886,7 +894,7 @@ out=$(m supervisor); sup_started "$loop"
 new=$(cat "$tmp/supervisor.pid")
 within3 '[ "$(starts)" -eq 3 ]'
 check "supervisor stops the loop and its supervisor cleanly, the loop starts no supervisor again, and one new loop starts" \
-  '[[ $out == *"supervisor: stopping $loop"* ]] && [ "$(session_count "$loop")" -eq 0 ] && [ -s "$tmp/supervisor-stop" ] && grep -q "^supervisor-loop: ends. A stop signal came." "$tmp/supervisor.log" && [ "$new" != "$loop" ] && alive "$new" && [ "$(loops)" -eq 1 ] && [ "$(sups)" -eq 1 ] && [ "$(starts)" -eq 3 ]' 'echo "loops: $(loops), starts: $(starts), $(sup_state "$loop")"'
+  '[[ $out == *"supervisor: stopping $loop"* ]] && [ "$(session_count "$loop")" -eq 0 ] && [ -s "$tmp/supervisor-stop" ] && [[ $out != *SIGKILL* ]] && grep -q "^supervisor-loop: ends. A stop signal came." "$tmp/supervisor.log" && [ "$new" != "$loop" ] && alive "$new" && [ "$(loops)" -eq 1 ] && [ "$(sups)" -eq 1 ] && [ "$(starts)" -eq 3 ]' 'echo "loops: $(loops), starts: $(starts), $(sup_state "$loop")"'
 m supervisor SUPERVISOR="sh test/stub-supervisor.sh $tmp fail" >/dev/null
 failed=$(cat "$tmp/supervisor.pid")
 within3 '[ "$(session_count "$failed")" -eq 0 ]'
@@ -904,7 +912,7 @@ new=$(cat "$tmp/supervisor.pid")
 within3 '[ -n "$(stub_child)" ]'
 sleep 0.5
 check "supervisor stops a loop whose supervisor exits with 75 on SIGTERM: one new start, no start in the old loop" \
-  '[ "$before" -eq 5 ] && [ "$(starts)" -eq 6 ] && [ "$(session_count "$t75")" -eq 0 ] && grep -q "^supervisor-loop: ends. A stop signal came. The last exit code of the supervisor: 75.$" "$tmp/supervisor.log" && [ "$(loops)" -eq 1 ] && [ "$(sups)" -eq 1 ]' 'echo "before: $before, starts: $(starts), loops: $(loops), $(sup_state "$t75")"'
+  '[ "$before" -eq 5 ] && [ "$(starts)" -eq 6 ] && [ "$(session_count "$t75")" -eq 0 ] && [[ $out != *SIGKILL* ]] && grep -q "^supervisor-loop: ends. A stop signal came. The last exit code of the supervisor: 75.$" "$tmp/supervisor.log" && [ "$(loops)" -eq 1 ] && [ "$(sups)" -eq 1 ]' 'echo "before: $before, starts: $(starts), loops: $(loops), $(sup_state "$t75")"'
 pkill -KILL -s "$new"; within3 '[ "$(sups)" -eq 0 ]'
 rm -f "$tmp/supervisor.pid"
 
@@ -942,7 +950,7 @@ check "the loop runs the new loop script after the exit with 75, with the same p
   '[ "$(starts)" -eq 2 ] && grep -qx "supervisor-loop: the new script in $loop" "$tmp/supervisor.log" && [ "$(cat "$tmp/supervisor.pid")" = "$loop" ] && [ "$(cut -d" " -f2 "$tmp/supervisor-starts" | sort -u)" = "$loop" ] && [ "$(ps -o sid= -p "$child" | tr -d " ")" = "$loop" ] && inloop "$child" && [ "$(loops)" -eq 1 ]'
 out=$(m supervisor SUPERVISOR="sh test/stub-supervisor.sh $tmp fail" "$lp")
 check "supervisor stops the new loop script and its supervisor cleanly" \
-  '[[ $out == *"supervisor: stopping $loop"* ]] && [ "$(session_count "$loop")" -eq 0 ] && [ -s "$tmp/supervisor-stop" ] && grep -q "^supervisor-loop: ends. A stop signal came." "$tmp/supervisor.log"'
+  '[[ $out == *"supervisor: stopping $loop"* ]] && [ "$(session_count "$loop")" -eq 0 ] && [ -s "$tmp/supervisor-stop" ] && [[ $out != *SIGKILL* ]] && grep -q "^supervisor-loop: ends. A stop signal came." "$tmp/supervisor.log"'
 within3 '[ "$(sups)" -eq 0 ]'
 rm -f "$tmp/supervisor.pid"
 
@@ -971,7 +979,7 @@ new=$(cat "$tmp/supervisor.pid")
 within3 '[ -n "$(stub_child)" ]'
 child=$(stub_child)
 check "after the wait, the handover stops the old supervisor cleanly and starts the loop in its place" \
-  '! alive "$h" && [ ! -e "$tmp/supervisor-handover.pid" ] && [ "$(session_count "$old")" -eq 0 ] && [ -s "$tmp/supervisor-stop" ] && [ "$new" != "$old" ] && [[ "$(tr "\0" " " <"/proc/$new/cmdline")" == *scripts/supervisor-loop* ]] && inloop "$child" && [ "$(sups)" -eq 1 ] && [ "$(loops)" -eq 1 ]'
+  '! alive "$h" && [ ! -e "$tmp/supervisor-handover.pid" ] && [ "$(session_count "$old")" -eq 0 ] && [ -s "$tmp/supervisor-stop" ] && ! grep -q SIGKILL "$tmp/supervisor.log" && [ "$new" != "$old" ] && [[ "$(tr "\0" " " <"/proc/$new/cmdline")" == *scripts/supervisor-loop* ]] && inloop "$child" && [ "$(sups)" -eq 1 ] && [ "$(loops)" -eq 1 ]'
 rm -f "$tmp/wait-started"
 out=$(m runner WAIT_OPS_IDLE="$wait_stub")
 check "runner starts no handover for a supervisor in the loop" \

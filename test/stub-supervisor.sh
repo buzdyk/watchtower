@@ -10,7 +10,8 @@
 # run of the supervisor. A later start waits while $1/supervisor-hold exists before it starts its child,
 # as a slow start of tsx. With the second argument fail, each start exits with 3. With the second argument term-75,
 # the stub exits with 75 after the exit of its child on SIGTERM, as a supervisor whose stop came after a run that
-# changed its code.
+# changed its code. With the second argument linger, the stub stays after the exit of its child on SIGTERM, as a
+# supervisor that does not exit. The stop then sends SIGKILL after the child wrote $1/supervisor-stop.
 export STUB_DIR="$1"
 echo "$$ $(ps -o sid= -p $$ | tr -d ' ')" >> "$STUB_DIR/supervisor-starts"
 if [ "$2" = fail ]; then echo "stub supervisor $$ exits with 3"; exit 3; fi
@@ -37,3 +38,4 @@ env | grep -E '^(WORKTREE|WORKTREE_RUNNER|MAKE[A-Z_]*|MFLAGS|DATA|ENV_FILE|PRIMA
 echo "stub supervisor $$ api $WATCHTOWER_API_URL"
 echo "stub team ${WATCHTOWER_TEAM:-}"
 while kill -0 "$child" 2>/dev/null; do wait "$child"; done
+if [ "$2" = linger ]; then while :; do sleep 0.1; done; fi
