@@ -19,6 +19,7 @@ import { IssueRoute } from "./pages/IssuePage.tsx";
 import { NotFoundPage } from "./pages/NotFoundPage.tsx";
 import { OpsPage } from "./pages/OpsPage.tsx";
 import { ProcessPage } from "./pages/ProcessPage.tsx";
+import { SettingsRoute, SettingsVersionRoute } from "./pages/Settings.tsx";
 import { RunRedirect, WatchPage } from "./pages/WatchPage.tsx";
 import { DonePage, StagePage } from "./pages/WatchesPage.tsx";
 import { UnfiledExtractionsProvider } from "./unfiledExtractions.tsx";
@@ -47,6 +48,9 @@ export function App() {
                     <Route path="bundles/:name/versions/:number" element={<BundleVersionRoute />} />
                     <Route path="bundles/:name/edit" element={<BundleEditRoute />} />
                     <Route path="bundles/:name/diff" element={<BundleDiffRoute />} />
+                    <Route path="settings" element={<Navigate to="/settings/WT" replace />} />
+                    <Route path="settings/:team" element={<SettingsRoute />} />
+                    <Route path="settings/:team/versions/:number" element={<SettingsVersionRoute />} />
                     <Route path="watches" element={<Navigate to="/watches/scoping" replace />} />
                     <Route path="watches/scoping" element={<StagePage key="scoping" stage="scoping" />} />
                     <Route path="watches/dev" element={<StagePage key="dev" stage="dev" />} />

@@ -1,74 +1,187 @@
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { mergeVerdict } from "@watchtower/contract";
+import { ApiRequestError, DEFAULT_TEAM_SETTINGS, mergeVerdict, NO_SETTINGS_VERSION_ERROR, type SettingsVersion, type TeamSettings } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
-import { AUTO_MERGE, CONFIG_PATH, configLog, DEFAULT_CONFIG, DEV_AFTER_SCOPING, HANDOFF_AFTER_DEV, loadConfig, MERGE_MAIN, parseConfig, withMaxRunsFlag } from "../src/config.ts";
+import { createTeamSettings, fixedSettings, maxRunsFlag } from "../src/config.ts";
+import { deferred, settingsVersion as version } from "./fakes.ts";
 
-const HOLD_PATHS = [
-  "docs/adrs/**",
-  ".github/**",
-  ".devcontainer/**",
-  "watchtower.yaml",
-  "packages/api/migrations/**",
-  "packages/contract/src/merge.ts",
-  "packages/runner/src/gate.ts",
-  "packages/runner/src/config.ts",
-  "packages/runner/src/merge-check.ts",
-  "packages/runner/src/publish-check.ts",
-  "packages/runner/src/test-tools.ts",
-  "packages/runner/src/pr-url.ts",
-  "packages/runner/src/search.ts",
-];
+// The fake api of the settings: each read gives the next answer, and the last answer after that.
+function fakeApi(...answers: (SettingsVersion | Error)[]) {
+  let reads = 0;
+  const read = async () => {
+    const answer = answers[Math.min(reads, answers.length - 1)]!;
+    reads += 1;
+    if (answer instanceof Error) throw answer;
+    return answer;
+  };
+  return { read, reads: () => reads };
+}
 
-describe("config", () => {
-  it("reads merge_main", () => {
-    for (const mode of ["never", "conflicts", "always"] as const) {
-      expect(parseConfig(`merge_main: ${mode}\n`).config).toEqual({ ...DEFAULT_CONFIG, mergeMain: mode });
+// The 404 of GET /teams/:team/settings for a team with no settings version.
+const notFound = () => new ApiRequestError(404, { error: NO_SETTINGS_VERSION_ERROR });
+
+function holder(api: ReturnType<typeof fakeApi>, maxRuns?: number) {
+  const lines: string[] = [];
+  const settings = createTeamSettings({ read: api.read, maxRuns, log: (line) => lines.push(line) });
+  return { settings, lines };
+}
+
+describe("the settings of the team", () => {
+  it("at the start, uses the version of the team and gives each setting with store vN as its source", async () => {
+    const { settings } = holder(fakeApi(version(3, { mergeMain: "always", autoMerge: "rules", mergeHoldPaths: ["docs/**", "Makefile"], releaseTestPr: 123, maxRuns: 3 })));
+    expect(await settings.start()).toEqual([
+      "merge_main: always (store v3)",
+      "handoff_after_dev: auto (store v3)",
+      "dev_after_scoping: manual (store v3)",
+      "auto_merge: rules (store v3)",
+      "merge_hold_paths: docs/**, Makefile (store v3)",
+      "release_test_pr: #123 (store v3)",
+      "max_runs: 3 (store v3)",
+    ]);
+    expect(settings.current()).toMatchObject({ mergeMain: "always", autoMerge: "rules", releaseTestPr: 123, maxRuns: 3 });
+  });
+
+  it("at the start, uses DEFAULT_TEAM_SETTINGS when the team has no version (404)", async () => {
+    const { settings } = holder(fakeApi(notFound()));
+    expect(await settings.start()).toEqual([
+      "merge_main: conflicts (default: no settings version)",
+      "handoff_after_dev: auto (default: no settings version)",
+      "dev_after_scoping: manual (default: no settings version)",
+      "auto_merge: never (default: no settings version)",
+      `merge_hold_paths: ${DEFAULT_TEAM_SETTINGS.mergeHoldPaths.join(", ")} (default: no settings version)`,
+      "release_test_pr: none (default: no settings version)",
+      "max_runs: 5 (default: no settings version)",
+    ]);
+    expect(settings.current()).toEqual(DEFAULT_TEAM_SETTINGS);
+  });
+
+  it("at the start, throws on another error of the read, so the runner does not start", async () => {
+    for (const err of [new ApiRequestError(500, { error: "db down" }), new ApiRequestError(401, null), new Error("fetch failed")]) {
+      await expect(holder(fakeApi(err)).settings.start()).rejects.toBe(err);
     }
   });
 
-  it("reads handoff_after_dev next to merge_main", () => {
-    for (const mode of ["auto", "manual"] as const) {
-      expect(parseConfig(`handoff_after_dev: ${mode}\n`).config).toEqual({ ...DEFAULT_CONFIG, handoffAfterDev: mode });
+  it("at the start, throws on a 404 that is not the 404 of no settings version, for example of an api with no settings route", async () => {
+    const err = new ApiRequestError(404, { error: "not found" });
+    await expect(holder(fakeApi(err)).settings.start()).rejects.toBe(err);
+  });
+
+  it("on a read again, keeps the values of the version and logs a failed read for the 404 of no settings version", async () => {
+    const api = fakeApi(version(1), version(2, { autoMerge: "rules" }), notFound());
+    const { settings, lines } = holder(api);
+    await settings.start();
+    await settings.refresh();
+    const changes: TeamSettings[] = [];
+    settings.onChange((next) => changes.push(next));
+    lines.length = 0;
+    await settings.refresh();
+    expect(settings.current().autoMerge).toBe("rules");
+    expect(lines).toEqual(["settings: the read failed, so the runner keeps the values of store v2: the api gives no settings version"]);
+    expect(changes).toEqual([]);
+  });
+
+  it("on a read again, keeps the values and logs a failed read for a 404 that is not the 404 of no settings version", async () => {
+    const api = fakeApi(version(2, { autoMerge: "rules" }), new ApiRequestError(404, { error: "not found" }));
+    const { settings, lines } = holder(api);
+    await settings.start();
+    await settings.refresh();
+    expect(settings.current().autoMerge).toBe("rules");
+    expect(lines).toEqual(["settings: the read failed, so the runner keeps the values of store v2: not found"]);
+  });
+
+  it("says none for an empty merge_hold_paths", async () => {
+    const { settings } = holder(fakeApi(version(1, { mergeHoldPaths: [] })));
+    expect(await settings.start()).toContain("merge_hold_paths: none (store v1)");
+  });
+
+  it("puts the --max-runs flag over max_runs of the store, and gives the flag as the source", async () => {
+    const api = fakeApi(version(1, { maxRuns: 3 }), version(2, { maxRuns: 9 }));
+    const { settings, lines } = holder(api, 7);
+    expect((await settings.start()).at(-1)).toBe("max_runs: 7 (flag --max-runs)");
+    expect(settings.current().maxRuns).toBe(7);
+    const changes: number[] = [];
+    settings.onChange((next) => changes.push(next.maxRuns));
+    await settings.refresh();
+    expect(settings.current().maxRuns).toBe(7);
+    expect(lines).toEqual([]);
+    expect(changes).toEqual([]);
+    expect((await holder(fakeApi(notFound()), 2).settings.start()).at(-1)).toBe("max_runs: 2 (flag --max-runs)");
+  });
+
+  it("reads the --max-runs flag as a whole number of 1 or more", () => {
+    expect(maxRunsFlag(undefined)).toBeUndefined();
+    expect(maxRunsFlag("7")).toBe(7);
+    for (const flag of ["0", "-1", "1.5", "", "x", "1e2"]) {
+      expect(() => maxRunsFlag(flag), flag).toThrow("--max-runs must be a whole number of 1 or more.");
     }
-    expect(parseConfig("merge_main: never\nhandoff_after_dev: manual\n")).toEqual({
-      config: { ...DEFAULT_CONFIG, mergeMain: "never", handoffAfterDev: "manual" },
-      set: ["merge_main", "handoff_after_dev"],
-    });
   });
 
-  it("reads dev_after_scoping, manual by default", () => {
-    expect(DEFAULT_CONFIG.devAfterScoping).toBe("manual");
-    for (const mode of ["auto", "manual"] as const) {
-      expect(parseConfig(`dev_after_scoping: ${mode}\n`)).toEqual({
-        config: { ...DEFAULT_CONFIG, devAfterScoping: mode },
-        set: ["dev_after_scoping"],
-      });
+  it("on a read again, logs one line for each changed setting with the new version, and calls the listeners", async () => {
+    const api = fakeApi(version(1), version(2, { autoMerge: "rules", mergeHoldPaths: ["docs/**"], maxRuns: 2 }), version(3, { autoMerge: "rules", mergeHoldPaths: ["docs/**"], maxRuns: 2 }));
+    const { settings, lines } = holder(api);
+    await settings.start();
+    const changes: [TeamSettings, TeamSettings][] = [];
+    settings.onChange((next, prev) => changes.push([next, prev]));
+    await settings.refresh();
+    expect(lines).toEqual(["settings: auto_merge: rules (store v2)", "settings: merge_hold_paths: docs/** (store v2)", "settings: max_runs: 2 (store v2)"]);
+    expect(settings.current()).toMatchObject({ autoMerge: "rules", mergeHoldPaths: ["docs/**"], maxRuns: 2 });
+    expect(changes).toEqual([[settings.current(), DEFAULT_TEAM_SETTINGS]]);
+    // A new version with the same values logs nothing.
+    lines.length = 0;
+    await settings.refresh();
+    expect(lines).toEqual([]);
+    expect(changes).toHaveLength(1);
+  });
+
+  it("keeps the last values when a read again fails, logs the error, and reads on the next change", async () => {
+    const api = fakeApi(version(4, { mergeMain: "always" }), new ApiRequestError(500, { error: "db down" }), version(5, { mergeMain: "never" }));
+    const { settings, lines } = holder(api);
+    await settings.start();
+    await settings.refresh();
+    expect(settings.current().mergeMain).toBe("always");
+    expect(lines).toEqual(["settings: the read failed, so the runner keeps the values of store v4: db down"]);
+    lines.length = 0;
+    await settings.refresh();
+    expect(settings.current().mergeMain).toBe("never");
+    expect(lines).toEqual(["settings: merge_main: never (store v5)"]);
+  });
+
+  it("reads again after a read in progress when a change comes during it, so the newest version wins", async () => {
+    const first = deferred();
+    const answers = [async () => (await first.promise, version(2, { autoMerge: "never" })), async () => version(3, { autoMerge: "rules" })];
+    let reads = 0;
+    const settings = createTeamSettings({ read: () => answers[reads++]!(), log: () => {} });
+    const a = settings.refresh();
+    const b = settings.refresh();
+    const c = settings.refresh();
+    first.resolve();
+    await Promise.all([a, b, c]);
+    expect(reads).toBe(2);
+    expect(settings.current().autoMerge).toBe("rules");
+  });
+
+  it("reads the newest version for a refresh that comes in the microtasks after the end of a read", async () => {
+    for (let n = 0; n <= 10; n += 1) {
+      let stored = version(1, { autoMerge: "never" });
+      const settings = createTeamSettings({ read: async () => stored, log: () => {} });
+      const changes: TeamSettings[] = [];
+      settings.onChange((next) => changes.push(next));
+      const a = settings.refresh();
+      stored = version(2, { autoMerge: "rules" });
+      let ticks = Promise.resolve();
+      for (let i = 0; i < n; i += 1) ticks = ticks.then(() => {});
+      const b = ticks.then(() => settings.refresh());
+      await Promise.all([a, b]);
+      expect(settings.current().autoMerge, `after ${n} microtasks`).toBe("rules");
+      expect(changes.at(-1)?.autoMerge, `after ${n} microtasks`).toBe("rules");
     }
-    expect(() => parseConfig("dev_after_scoping: always\n")).toThrow("dev_after_scoping must be one of auto, manual.");
   });
 
-  it("reads auto_merge and merge_hold_paths", () => {
-    for (const mode of ["never", "rules"] as const) {
-      expect(parseConfig(`auto_merge: ${mode}\n`)).toEqual({ config: { ...DEFAULT_CONFIG, autoMerge: mode }, set: ["auto_merge"] });
-    }
-    expect(parseConfig("merge_hold_paths:\n  - docs/**\n  - Makefile\n")).toEqual({
-      config: { ...DEFAULT_CONFIG, mergeHoldPaths: ["docs/**", "Makefile"] },
-      set: ["merge_hold_paths"],
-    });
-    expect(parseConfig("merge_hold_paths: []\n").config.mergeHoldPaths).toEqual([]);
+  it("fixedSettings keeps the default of a key with undefined", () => {
+    expect(fixedSettings({ maxRuns: undefined, mergeMain: "never" }).current()).toEqual({ ...DEFAULT_TEAM_SETTINGS, mergeMain: "never" });
   });
 
-  it("defaults auto_merge to never and merge_hold_paths to the paths that a person merges", () => {
-    expect(DEFAULT_CONFIG.autoMerge).toBe("never");
-    expect(DEFAULT_CONFIG.mergeHoldPaths).toEqual(HOLD_PATHS);
-    expect(parseConfig("merge_main: never\n").config).toMatchObject({ autoMerge: "never", mergeHoldPaths: HOLD_PATHS });
-  });
-
-  // A change to the merge rule, the merge check, the publish check, the test tools, the search session, the push gate or this
-  // config goes to a person.
-  it("holds a PR that touches the merge rule, the merge check, the publish check, the test tools, the search session, the push gate or the config under the default config", () => {
+  // A change to the merge rule, the merge check, the publish check, the test tools, the search session, the push gate or
+  // the config of the runner goes to a person.
+  it("holds a PR that touches the merge rule, the merge check, the publish check, the test tools, the search session, the push gate or the config under the default hold paths", () => {
     const head = "a".repeat(40);
     const id = "00000000-0000-4000-8000-000000000000";
     const round = { id, repo: "o/r", pr: 1, headSha: head, reviewerRunId: id, coversSha: head, findings: [], createdAt: "2026-10-31T00:00:00.000Z" };
@@ -80,123 +193,9 @@ describe("config", () => {
         ownCommits: [],
         files: ["packages/runner/src/runner.ts", file],
         openQuestions: 0,
-        config: { autoMerge: "rules", holdPaths: DEFAULT_CONFIG.mergeHoldPaths },
+        config: { autoMerge: "rules", holdPaths: [...DEFAULT_TEAM_SETTINGS.mergeHoldPaths] },
       });
       expect(verdict).toEqual({ decision: "hold", reasons: [`the PR touches hold paths: ${file}`] });
     }
-  });
-
-  it("gives the defaults for an empty file and a file that does not exist, and says when it read the file", async () => {
-    expect(parseConfig("# no settings\n")).toEqual({ config: DEFAULT_CONFIG, set: [] });
-    const dir = await mkdtemp(join(tmpdir(), "wt-config-"));
-    expect(await loadConfig(join(dir, "watchtower.yaml"))).toEqual({ config: DEFAULT_CONFIG, read: false, set: [] });
-    await writeFile(join(dir, "watchtower.yaml"), "merge_main: never\n");
-    expect(await loadConfig(join(dir, "watchtower.yaml"))).toEqual({ config: { ...DEFAULT_CONFIG, mergeMain: "never" }, read: true, set: ["merge_main"] });
-  });
-
-  it("throws on an unknown value, an unknown key and a file that is not a map", () => {
-    expect(() => parseConfig("merge_main: sometimes\n")).toThrow("merge_main must be one of never, conflicts, always.");
-    expect(() => parseConfig("handoff_after_dev: always\n")).toThrow("handoff_after_dev must be one of auto, manual.");
-    expect(() => parseConfig("handoff_after_dev: true\n")).toThrow("handoff_after_dev must be one of auto, manual.");
-    expect(() => parseConfig("auto_merge: always\n")).toThrow("auto_merge must be one of never, rules.");
-    expect(() => parseConfig("merge_hold_paths: docs/**\n")).toThrow("merge_hold_paths must be a list of globs.");
-    expect(() => parseConfig("merge_hold_paths:\n  - 3\n")).toThrow("merge_hold_paths must be a list of globs.");
-    expect(() => parseConfig("merge_hold_paths:\n  - ''\n")).toThrow("merge_hold_paths must be a list of globs.");
-    expect(() => parseConfig("auto_merg: rules\n")).toThrow("unknown setting auto_merg.");
-    for (const glob of ["/docs/**", "./docs/**", "docs/", "docs/{a,b}/**", "docs/[ab].md", "!docs/**", "docs/}", "docs/a]", " docs/**", "docs/** "]) {
-      expect(() => parseConfig(`merge_hold_paths:\n  - "${glob}"\n`)).toThrow(`merge_hold_paths glob ${glob} is not supported.`);
-    }
-    expect(() => parseConfig("merge_hold_paths:\n  - 'docs\\adrs\\**'\n")).toThrow("merge_hold_paths glob docs\\adrs\\** is not supported.");
-    expect(() => parseConfig("merge_mian: never\n")).toThrow("unknown setting merge_mian.");
-    expect(() => parseConfig("- never\n")).toThrow("must be a map of settings.");
-  });
-
-  it("gives each setting and its source for the start log", () => {
-    const config = { mergeMain: "always", handoffAfterDev: "manual", devAfterScoping: "auto", autoMerge: "rules", mergeHoldPaths: ["docs/**", "Makefile"], releaseTestPr: 123, maxRuns: 3 } as const;
-    const set = ["merge_main", "handoff_after_dev", "dev_after_scoping", "auto_merge", "merge_hold_paths", "release_test_pr", "max_runs"] as const;
-    expect(configLog({ config: { ...config, mergeHoldPaths: [...config.mergeHoldPaths] }, read: true, set: [...set] }, "/r/watchtower.yaml")).toEqual([
-      "merge_main: always (/r/watchtower.yaml)",
-      "handoff_after_dev: manual (/r/watchtower.yaml)",
-      "dev_after_scoping: auto (/r/watchtower.yaml)",
-      "auto_merge: rules (/r/watchtower.yaml)",
-      "merge_hold_paths: docs/**, Makefile (/r/watchtower.yaml)",
-      "release_test_pr: #123 (/r/watchtower.yaml)",
-      "max_runs: 3 (/r/watchtower.yaml)",
-    ]);
-    expect(configLog({ config: DEFAULT_CONFIG, read: false, set: [] }, "/r/watchtower.yaml")).toEqual([
-      "merge_main: conflicts (default: /r/watchtower.yaml does not exist)",
-      "handoff_after_dev: auto (default: /r/watchtower.yaml does not exist)",
-      "dev_after_scoping: manual (default: /r/watchtower.yaml does not exist)",
-      "auto_merge: never (default: /r/watchtower.yaml does not exist)",
-      `merge_hold_paths: ${HOLD_PATHS.join(", ")} (default: /r/watchtower.yaml does not exist)`,
-      "release_test_pr: none (default: /r/watchtower.yaml does not exist)",
-      "max_runs: 5 (default: /r/watchtower.yaml does not exist)",
-    ]);
-  });
-
-  it("says none for an empty merge_hold_paths in the start log", () => {
-    expect(configLog({ ...parseConfig("merge_hold_paths: []\n"), read: true }, "/r/watchtower.yaml")).toContain("merge_hold_paths: none (/r/watchtower.yaml)");
-  });
-
-  it("says that a setting has the default when the file does not set it", () => {
-    expect(configLog({ ...parseConfig("merge_main: always\n", "/r/watchtower.yaml"), read: true }, "/r/watchtower.yaml")).toEqual([
-      "merge_main: always (/r/watchtower.yaml)",
-      "handoff_after_dev: auto (default: not set in /r/watchtower.yaml)",
-      "dev_after_scoping: manual (default: not set in /r/watchtower.yaml)",
-      "auto_merge: never (default: not set in /r/watchtower.yaml)",
-      `merge_hold_paths: ${HOLD_PATHS.join(", ")} (default: not set in /r/watchtower.yaml)`,
-      "release_test_pr: none (default: not set in /r/watchtower.yaml)",
-      "max_runs: 5 (default: not set in /r/watchtower.yaml)",
-    ]);
-  });
-
-  // ADR 0027: the test PR of the check runs.
-  it("reads release_test_pr as the number of a PR, and no value as not set", () => {
-    expect(DEFAULT_CONFIG.releaseTestPr).toBeNull();
-    expect(parseConfig("release_test_pr: 123\n")).toEqual({ config: { ...DEFAULT_CONFIG, releaseTestPr: 123 }, set: ["release_test_pr"] });
-    expect(parseConfig("release_test_pr:\n").config.releaseTestPr).toBeNull();
-    for (const value of ["0", "-1", "1.5", '"123"', "'#123'", "[1]", "true"]) {
-      expect(() => parseConfig(`release_test_pr: ${value}\n`), value).toThrow("release_test_pr must be the number of a PR in WATCHTOWER_REPO.");
-    }
-  });
-
-  it("reads max_runs as a whole number of 1 or more, 5 by default", () => {
-    expect(DEFAULT_CONFIG.maxRuns).toBe(5);
-    expect(parseConfig("max_runs: 3\n")).toEqual({ config: { ...DEFAULT_CONFIG, maxRuns: 3 }, set: ["max_runs"] });
-    for (const value of ["0", "-1", "1.5", '"3"', "", "[3]", "true"]) {
-      expect(() => parseConfig(`max_runs: ${value}\n`, "watchtower.yaml"), value).toThrow(
-        "watchtower.yaml: max_runs must be a whole number of 1 or more.",
-      );
-    }
-  });
-
-  it("puts the --max-runs flag over max_runs of the file, and the file over the default", () => {
-    const file = { ...parseConfig("max_runs: 3\n"), read: true };
-    const none = { ...parseConfig("merge_main: never\n"), read: true };
-    const line = (loaded: Parameters<typeof configLog>[0]) => configLog(loaded, "/r/watchtower.yaml").at(-1);
-    expect(withMaxRunsFlag(file, "7").config.maxRuns).toBe(7);
-    expect(line(withMaxRunsFlag(file, "7"))).toBe("max_runs: 7 (flag --max-runs)");
-    expect(withMaxRunsFlag(file, undefined).config.maxRuns).toBe(3);
-    expect(line(withMaxRunsFlag(file, undefined))).toBe("max_runs: 3 (/r/watchtower.yaml)");
-    expect(withMaxRunsFlag(none, undefined).config.maxRuns).toBe(5);
-    expect(line(withMaxRunsFlag(none, undefined))).toBe("max_runs: 5 (default: not set in /r/watchtower.yaml)");
-    expect(line(withMaxRunsFlag({ config: DEFAULT_CONFIG, read: false, set: [] }, "2"))).toBe("max_runs: 2 (flag --max-runs)");
-    for (const flag of ["0", "-1", "1.5", "", "x", "1e2"]) {
-      expect(() => withMaxRunsFlag(file, flag), flag).toThrow("--max-runs must be a whole number of 1 or more.");
-    }
-  });
-
-  it("names the file in a YAML syntax error", () => {
-    expect(() => parseConfig("merge_main: never\nmerge_main: always\n", "x.yaml")).toThrow(/^x\.yaml: /);
-  });
-
-  // readFile, not loadConfig: a CONFIG_PATH that does not point at the file throws.
-  it("reads the watchtower.yaml of the repo at CONFIG_PATH", async () => {
-    const { config } = parseConfig(await readFile(CONFIG_PATH, "utf8"), CONFIG_PATH);
-    expect(MERGE_MAIN).toContain(config.mergeMain);
-    expect(HANDOFF_AFTER_DEV).toContain(config.handoffAfterDev);
-    expect(DEV_AFTER_SCOPING).toContain(config.devAfterScoping);
-    expect(AUTO_MERGE).toContain(config.autoMerge);
-    expect(config.mergeHoldPaths).toEqual(DEFAULT_CONFIG.mergeHoldPaths);
   });
 });

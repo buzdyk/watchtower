@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { ApiRequestError, type DoneRow, type OpsState, type Release } from "@watchtower/contract";
+import { ApiRequestError, DEFAULT_TEAM_SETTINGS, type DoneRow, type OpsState, type Release } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { axeViolations, headingFaults } from "../test/a11y.ts";
 import {
@@ -24,6 +24,7 @@ import {
   run,
   runDocument,
   search,
+  settingsVersion,
   sighting,
   stackRow,
   stackRun,
@@ -182,6 +183,11 @@ const states: Record<State, Overrides> = {
               { path: "scripts/prose-lint", content: "#!/bin/sh\necho lint\n", executable: false },
             ],
           }),
+    settings: async () => settingsVersion(),
+    settingsVersions: async () => [settingsVersion(), settingsVersion({ id: "sv1", number: 1, note: "Seed", settings: DEFAULT_TEAM_SETTINGS })],
+    // Version 2 changed autoMerge. Version 1 has the defaults.
+    settingsVersion: async (_team, number) =>
+      number === 2 ? settingsVersion() : settingsVersion({ id: "sv1", number: 1, note: "Seed", settings: DEFAULT_TEAM_SETTINGS }),
     feed: async () => ({
       events: [
         feedEvent({ id: "question:q1-asked", kind: "question-asked", waiting: true, text: "Asked: Which store?" }),
@@ -231,6 +237,9 @@ const states: Record<State, Overrides> = {
     bundles: down,
     bundleVersions: down,
     bundleVersion: down,
+    settings: down,
+    settingsVersions: down,
+    settingsVersion: down,
   },
 };
 
@@ -292,6 +301,10 @@ const pages: Record<string, Shows> = {
   "/bundles/wt/edit": { empty: text("No file yet."), data: () => within(main()).findByRole("list", { name: "Files" }), error: alert },
   "/bundles/wt/diff": { empty: alert, data: alert, error: alert },
   "/bundles/wt/diff?from=1&to=2": { empty: alert, data: () => within(main()).findByRole("list", { name: "Changed files" }), error: alert },
+  "/settings/WT": { empty: text("No version yet."), data: () => within(main()).findByRole("list", { name: "Versions" }), error: alert },
+  "/settings/NS": { empty: text("No version yet."), data: () => within(main()).findByRole("list", { name: "Versions" }), error: alert },
+  "/settings/WT/versions/2": { empty: alert, data: () => within(main()).findByRole("list", { name: "Changed keys" }), error: alert },
+  "/settings/WT/versions/1": { empty: alert, data: () => within(main()).findByRole("list", { name: "Changed keys" }), error: alert },
   "/no-such-page": {
     empty: () => screen.findByRole("heading", { level: 1, name: "Page not found" }),
     data: () => screen.findByRole("heading", { level: 1, name: "Page not found" }),
@@ -422,6 +435,32 @@ it("the bundle editor with a file open, a path that is not valid and a 409 has n
   await within(main()).findByRole("link", { name: "See the diff from v2 to v3" });
   act(() => fireEvent.click(within(main()).getByRole("button", { name: "Add file" })));
   await within(main()).findByText("The path is empty.");
+  await checkA11y();
+});
+
+// The settings form with a hold glob that is not valid, an error of a 400 at its key, and a save that got 409.
+it("the settings form with a glob that is not valid, a 400 and a 409 has no axe violations, its headings have no gaps, each item of a stack is a row and no paragraph holds a block", async () => {
+  let current = settingsVersion();
+  let status = 400;
+  const writeSettings = async (): Promise<never> => {
+    if (status === 409) {
+      current = settingsVersion({ id: "sv3", number: 3 });
+      throw new ApiRequestError(409, { error: "the current version of the settings of team NS is 3" });
+    }
+    throw new ApiRequestError(400, { error: "validation failed", issues: [{ path: "settings.maxRuns", message: "Too big" }] });
+  };
+  renderApp(fakeClient({ ...states.data, writeSettings, settings: async () => current }), "/settings/NS");
+  const globs = await within(main()).findByRole("textbox", { name: "Merge hold paths" });
+  act(() => fireEvent.change(within(main()).getByRole("textbox", { name: "Max runs" }), { target: { value: "9" } }));
+  act(() => fireEvent.click(within(main()).getByRole("button", { name: "Save" })));
+  await waitFor(() => expect(within(main()).getByRole("textbox", { name: "Max runs" })).toHaveAttribute("aria-invalid", "true"));
+  await checkA11y();
+  status = 409;
+  act(() => fireEvent.change(within(main()).getByRole("textbox", { name: "Max runs" }), { target: { value: "8" } }));
+  act(() => fireEvent.click(within(main()).getByRole("button", { name: "Save" })));
+  await within(main()).findByRole("link", { name: "See v3" });
+  act(() => fireEvent.change(globs, { target: { value: "/docs/{a,b}" } }));
+  await waitFor(() => expect(globs).toHaveAttribute("aria-invalid", "true"));
   await checkA11y();
 });
 

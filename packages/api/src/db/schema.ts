@@ -59,6 +59,7 @@ import type {
   SightingStatus,
   SuggestionItem,
   Team,
+  TeamSettings,
   Triage,
   Verdict,
   WakeupReason,
@@ -118,7 +119,7 @@ export const questions = pgTable(
     runId: text("run_id")
       .notNull()
       .references((): AnyPgColumn => runs.id),
-    // The issue of the watch. Null in a watch without an issue, until the user links an issue.
+    // The issue of the watch. Null in a watch without an issue.
     issue: text("issue"),
     question: text("question").notNull(),
     options: jsonb("options").$type<QuestionOption[]>().notNull(),
@@ -964,4 +965,20 @@ export const teamBundles = pgTable(
       .references(() => bundles.name),
   },
   (t) => [index("team_bundles_bundle_idx").on(t.bundle)],
+);
+
+// The runner settings of each team (ADR 0036). Each write makes a new version, and a version does not change: the
+// api has no update and no delete of a version. number: 1 for the first version of the team, then the highest
+// number + 1.
+export const teamSettingsVersions = pgTable(
+  "team_settings_versions",
+  {
+    id: text("id").primaryKey(),
+    team: text("team").$type<Team>().notNull(),
+    number: integer("number").notNull(),
+    note: text("note").notNull(),
+    settings: jsonb("settings").$type<TeamSettings>().notNull(),
+    createdAt: timestamptz("created_at").notNull(),
+  },
+  (t) => [uniqueIndex("team_settings_versions_team_number_unique").on(t.team, t.number)],
 );

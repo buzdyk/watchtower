@@ -834,7 +834,7 @@ const PULL_FILES_UNKNOWN = "git cannot read the files of the merge, so the follo
 
 const FOLLOW_UP_WHY: Record<OpsFollowUp, string> = {
   up: "The pull changed the dependencies or the image of the stack. They take effect after up.",
-  runner: "The pull changed the runner or watchtower.yaml. The change and the new dependencies of the runner take effect after runner.",
+  runner: "The pull changed the runner. The change and the new dependencies of the runner take effect after runner.",
 };
 
 function block(title: string, text: string): string {

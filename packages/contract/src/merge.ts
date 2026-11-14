@@ -33,7 +33,7 @@ export type MergeInput = {
   files: string[];
   // The open questions of the watch.
   openQuestions: number;
-  // auto_merge and merge_hold_paths of watchtower.yaml.
+  // auto_merge and merge_hold_paths of the runner settings of the team (ADR 0036).
   config: { autoMerge: "never" | "rules"; holdPaths: string[] };
 };
 

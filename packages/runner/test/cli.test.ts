@@ -166,6 +166,27 @@ describe("cli serve", () => {
     expect(requests).toBe(0);
   }, 60_000);
 
+  // ADR 0036: a failed read of the settings of the team stops the start, before the lease.
+  it("fails when the read of the settings of the team fails, says why and does not ask for the lease", async () => {
+    const requests: string[] = [];
+    const server = createServer((req, res) => {
+      requests.push(`${req.method} ${req.url}`);
+      res.writeHead(req.url === "/teams/WT/settings" ? 500 : 200, { "content-type": "application/json" });
+      res.end(JSON.stringify(req.url === "/teams/WT/settings" ? { error: "db down" } : {}));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    try {
+      const failed = await serve({ WATCHTOWER_RUN: "", LINEAR_TOKEN: "x", WATCHTOWER_API_URL: `http://127.0.0.1:${port}` });
+      expect(failed).toMatchObject({ code: 1 });
+      expect((failed as { stderr: string }).stderr).toContain("settings: the read of the settings of WT failed: db down");
+    } finally {
+      server.close();
+    }
+    expect(requests).toContain("GET /teams/WT/settings");
+    expect(requests.filter((r) => r.includes("/runner/lease"))).toEqual([]);
+  }, 60_000);
+
   it("fails on --max-runs 0", async () => {
     expect(await serve({ WATCHTOWER_RUN: "", LINEAR_TOKEN: "x" }, ["--max-runs", "0"])).toMatchObject({
       code: 1,

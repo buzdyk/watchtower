@@ -131,10 +131,6 @@ describe("ops", () => {
       expect(await call("POST", "/runs", { watchId: opsRun.watchId, kind, prompt: "go" }), kind).toMatchObject(notFit);
       expect(await call("POST", `/watches/${opsRun.watchId}/runs`, { kind, prompt: "go" }), kind).toMatchObject(notFit);
     }
-    expect(await call("POST", `/watches/${opsRun.watchId}/issue`, { issue: "WT-1" })).toMatchObject({
-      status: 409,
-      body: { error: "an ops watch takes no issue" },
-    });
     expect(await client.runs.list()).toEqual([{ ...opsRun, status: "done", updatedAt: expect.any(String) }]);
     expect((await client.watches.get(opsRun.watchId!)).issue).toBeNull();
   });

@@ -87,11 +87,11 @@ export function createHandoffShape({
   log,
 }: {
   jev: JevPort | undefined;
-  holdPaths: string[];
+  // merge_hold_paths of the settings of the team: each pick reads them.
+  holdPaths: () => string[];
   lineCounts?: (worktree: string, at: string) => Promise<BranchRead>;
   log: (message: string) => void;
 }) {
-  const globs = holdPaths.map(globRegex);
   return async (runId: string, { fullHandoff, worktree, base, title, description }: HandoffShapeInput, signal?: AbortSignal): Promise<HandoffShape> => {
     // The user override: no git read and no Jev call.
     if (fullHandoff) return pickShape({ fullHandoff, answer: null, held: false });
@@ -114,6 +114,7 @@ export function createHandoffShape({
       return pickShape({ fullHandoff, answer: null, held: false });
     }
     // Rule 4 reads each path of the branch, also the paths that do not go to Jev.
+    const globs = holdPaths().map(globRegex);
     const held = [...files.map((f) => f.path), ...paths].some((path) => globs.some((glob) => glob.test(path)));
     return pickShape({ fullHandoff, answer, held });
   };

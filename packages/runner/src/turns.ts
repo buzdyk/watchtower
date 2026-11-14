@@ -1,6 +1,5 @@
-import { type Client, type EpicMember, type Run, RunKind, samePr, STOPPED_BY_USER } from "@watchtower/contract";
+import { type Client, type EpicMember, type HandoffAfterDev, type Run, RunKind, samePr, STOPPED_BY_USER } from "@watchtower/contract";
 import { type createAgentTurn, type Outcome, STOPPED, type TurnEnd, type TurnOptions, type Working } from "./agent-turn.ts";
-import type { HandoffAfterDev } from "./config.ts";
 import { isStopped, message } from "./errors.ts";
 import type { GitHubPort } from "./github.ts";
 import type { LinearPort } from "./linear.ts";
@@ -27,8 +26,6 @@ export type StartInput = {
   // A scoping run on an issue opens the draft of the epic with these members: the issue first,
   // then its children.
   epic?: EpicMember[];
-  // Runs at the init message of the SDK in the first turn of the run.
-  onInit?: () => Promise<void>;
 };
 
 // The runs of the agent: the start of a claimed run, the end of each turn with the status of the run, the handoff
@@ -54,7 +51,8 @@ export function createTurns({
   root: string;
   // The ID of this runner process.
   runner: string;
-  handoffAfterDev: HandoffAfterDev;
+  // handoff_after_dev of the settings of the team, at the end of each turn.
+  handoffAfterDev: () => HandoffAfterDev;
   heartbeatMs: number;
   slots: Slots;
   agentTurn: Pick<ReturnType<typeof createAgentTurn>, "turn" | "dropDocuments">;
@@ -72,7 +70,7 @@ export function createTurns({
   // turn stops them at its end. Without it, the turn starts its own beats.
   async function startRun(
     claimed: Run,
-    { kind, prompt, cwd, branch, worktree, prUrl, baseSha, base, epic, onInit }: StartInput,
+    { kind, prompt, cwd, branch, worktree, prUrl, baseSha, base, epic }: StartInput,
     stopBeats?: () => void,
   ): Promise<Outcome> {
     return exclusive(claimed.id, async () => {
@@ -82,7 +80,7 @@ export function createTurns({
       await client.runs.heartbeat(claimed.id);
       const r: Working = { ...claimed, kind, worktree, branch, ...set, ...(prUrl ? { checkedPr: prUrl } : {}) };
       if (r.issue && epic) await client.drafts.open(r.issue, { runId: r.id, members: epic });
-      return run(r, prompt, cwd, { stopBeats, onInit });
+      return run(r, prompt, cwd, { stopBeats });
     });
   }
 
@@ -175,7 +173,7 @@ export function createTurns({
     // The end of a merge run also queues the handoff: a merge run queued after the dev run makes its queue get
     // 409 (WT-590).
     const handoffDue = (r.kind === "implementation" && !handedBack) || r.kind === "merge";
-    if (stored && outcome === "done" && handoffDue && handoffAfterDev === "auto") {
+    if (stored && outcome === "done" && handoffDue && handoffAfterDev() === "auto") {
       await queueHandoff(r, prUrl);
     }
     return outcome;

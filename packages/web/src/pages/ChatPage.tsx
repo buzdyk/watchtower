@@ -202,7 +202,7 @@ function ChatView({ chatId }: { chatId: string }) {
         )}
         {state.data && <AgentWorking run={state.data.chat.runs.at(-1)} />}
         {state.data && (
-          <ChatLog watchId={chatId} entries={state.data.entries} facts={state.data.facts} box={boxes.box} onStarted={started} onLink={null} />
+          <ChatLog entries={state.data.entries} facts={state.data.facts} box={boxes.box} onStarted={started} />
         )}
       </div>
       <div id={`${id}-extractions`} role="tabpanel" aria-labelledby={`${id}-extractions-tab`} hidden={tab !== "extractions"}>
