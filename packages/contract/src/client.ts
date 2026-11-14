@@ -426,9 +426,10 @@ export function createClient(options: ClientOptions) {
       // The oldest queued run, now running. Null on a 204: no run is queued. UnreadableRunError when the run does
       // not parse. UnreadableBodyError when the body is not JSON. Without kind: never an ops run (the runner).
       // kind ops: only an ops run (the supervisor). runner: the turn of the claimed run is of this process. team:
-      // only a run of a watch of the team.
-      claim: async (params: s.ClaimQuery): Promise<s.Run | null> => {
-        const json = await request("POST", `/runs/claim${query(params)}`);
+      // only a run of a watch of the team. forced: only a forced run, for the forced slot of the runner. Without it,
+      // the forced runs come first.
+      claim: async ({ forced, ...params }: s.ClaimQuery): Promise<s.Run | null> => {
+        const json = await request("POST", `/runs/claim${query({ ...params, forced: forced ? "true" : undefined })}`);
         if (json === undefined) return null;
         return readRunOrThrow(json);
       },
@@ -470,6 +471,10 @@ export function createClient(options: ClientOptions) {
       // STOPPED_BY_USER and gets stoppedAt, its pending wakeups end, and the runner gets a run-stopped wakeup.
       // 409 for another status, an ops run, or while a publish of the draft of the run waits for the runner.
       stop: (runId: string) => call("POST", `/runs/${id(runId)}/stop`, s.Run),
+      // The user starts a queued run now, past max_runs: the run gets forcedAt, and the runner gives it a free slot or
+      // its one forced slot. A forced run stays forced: a second call gives the run as it is. 409 for a run that is not
+      // queued, and for an ops run.
+      startNow: (runId: string) => call("POST", `/runs/${id(runId)}/start-now`, s.Run),
       // The runner starts the agent of the run, and then beats while the agent works. 409 RUN_IS_STOPPED on a
       // stopped run.
       heartbeat: (runId: string) => call("POST", `/runs/${id(runId)}/heartbeat`, s.Run),
@@ -703,7 +708,7 @@ export function createClient(options: ClientOptions) {
       // Also the wakeups that are not due yet, each with its dueAt. Without kind: no wakeup of an ops run (the
       // runner). kind ops: only the wakeups of ops runs (the supervisor). Read one wakeup at a time: a wakeup that
       // does not parse, such as a reason of a newer api, is not in the list, and the other wakeups are.
-      pending: async (params: s.ClaimQuery): Promise<s.Wakeup[]> => {
+      pending: async (params: Omit<s.ClaimQuery, "forced">): Promise<s.Wakeup[]> => {
         const rows = z.array(z.unknown()).parse(await request("GET", `/wakeups${query(params)}`));
         return rows.flatMap((row) => {
           const w = s.Wakeup.safeParse(row);

@@ -8,8 +8,6 @@ import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ApiRequestError,
-  HANDOFF_LIGHT_THRESHOLD,
-  HANDOFF_OUTPUT_THRESHOLD,
   STOPPED_BY_USER,
   ShapeReason as ShapeReasonSchema,
   type HandoffShape,
@@ -26,22 +24,6 @@ import { formatRelative } from "../time.ts";
 import type { WebClient } from "../client.tsx";
 import { CLOCK_MS } from "../useLive.ts";
 import { AgentWorking, RunCard, RunHeartbeat, resumeCommand } from "./RunCard.tsx";
-
-// The thresholds of the contract, or a value of a test. A test that sets one gives each axis another value, so it sees
-// that the card reads the threshold of each axis from the contract.
-const thresholds = vi.hoisted(() => ({ output: null as number | null, light: null as number | null }));
-vi.mock("@watchtower/contract", async (importOriginal) => {
-  const contract = await importOriginal<typeof import("@watchtower/contract")>();
-  return {
-    ...contract,
-    get HANDOFF_OUTPUT_THRESHOLD() {
-      return thresholds.output ?? contract.HANDOFF_OUTPUT_THRESHOLD;
-    },
-    get HANDOFF_LIGHT_THRESHOLD() {
-      return thresholds.light ?? contract.HANDOFF_LIGHT_THRESHOLD;
-    },
-  };
-});
 
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 
@@ -67,11 +49,13 @@ describe("handoff shape", () => {
     model: null,
     pOutput: null,
     pLight: null,
+    outputThreshold: null,
+    lightThreshold: null,
     ...overrides,
   });
   const handoff = (handoffShape: HandoffShape | null) => card(run({ kind: "handoff", issue: "WT-1", handoffShape }));
 
-  const jev = { model: "jev-latest@1.14.0", pOutput: 0.91, pLight: 0.42 };
+  const jev = { model: "jev-latest@1.14.0", pOutput: 0.91, pLight: 0.42, outputThreshold: 0.8, lightThreshold: 0.8 };
   const cases: { reason: ShapeReason; shape: HandoffShape; text: string[] }[] = [
     {
       reason: "jev",
@@ -141,26 +125,44 @@ describe("handoff shape", () => {
     expect(sure).toHaveTextContent("Review full, Jev was not sure, 57% that light review is enough");
   });
 
-  it("limits a jev-unsure axis just under the threshold of the contract to the threshold minus 1, on each axis", () => {
-    const output = HANDOFF_OUTPUT_THRESHOLD - 0.05;
-    const light = HANDOFF_LIGHT_THRESHOLD + 0.05;
-    Object.assign(thresholds, { output, light });
-    try {
-      // 4e-7 under a threshold rounds to it: floorPercent gives the threshold, and the card limits it.
-      const row = handoff(
-        shape({ ...jev, proofReason: "jev-unsure", pOutput: output - 4e-7, reviewReason: "jev-unsure", pLight: light - 4e-7 }),
-      );
-      const shown = (threshold: number) => Math.round(threshold * 100) - 1;
-      expect(row).toHaveTextContent(`Proof shots, Jev was not sure, ${shown(output)}% that output proof is enough`);
-      expect(row).toHaveTextContent(`Review full, Jev was not sure, ${shown(light)}% that light review is enough`);
-    } finally {
-      Object.assign(thresholds, { output: null, light: null });
-    }
+  // The card reads the threshold of each axis from the shape, not a constant: each axis gets a value that is not 0.8.
+  it("limits a jev-unsure axis just under the threshold of its shape to the threshold minus 1, on each axis", () => {
+    const output = 0.75;
+    const light = 0.85;
+    // 4e-7 under a threshold rounds to it: floorPercent gives the threshold, and the card limits it.
+    const row = handoff(
+      shape({
+        ...jev,
+        proofReason: "jev-unsure",
+        pOutput: output - 4e-7,
+        reviewReason: "jev-unsure",
+        pLight: light - 4e-7,
+        outputThreshold: output,
+        lightThreshold: light,
+      }),
+    );
+    expect(row).toHaveTextContent("Proof shots, Jev was not sure, 74% that output proof is enough");
+    expect(row).toHaveTextContent("Review full, Jev was not sure, 84% that light review is enough");
   });
 
-  it("shows the percent of a jev-unsure axis at the threshold or more, and does not limit it to 79%", () => {
-    const row = handoff(shape({ ...jev, proofReason: "jev-unsure", pOutput: 0.85, reviewReason: "jev-unsure" }));
+  it("shows the percent of a jev-unsure axis at or above the threshold of its shape, and does not limit it", () => {
+    const row = handoff(shape({ ...jev, proofReason: "jev-unsure", pOutput: 0.85, outputThreshold: 0.75, reviewReason: "jev-unsure" }));
     expect(row).toHaveTextContent("Proof shots, Jev was not sure, 85% that output proof is enough");
+  });
+
+  it("limits a jev-unsure axis under a threshold that is not a whole percent to the largest whole percent under it", () => {
+    const row = handoff(shape({ ...jev, proofReason: "jev-unsure", pOutput: 0.7505, outputThreshold: 0.751, reviewReason: "jev-unsure" }));
+    expect(row).toHaveTextContent("Proof shots, Jev was not sure, 75% that output proof is enough");
+  });
+
+  it("does not round a threshold just over a whole percent down to it, and shows that whole percent", () => {
+    const row = handoff(shape({ ...jev, proofReason: "jev-unsure", pOutput: 0.75, outputThreshold: 0.7500001, reviewReason: "jev-unsure" }));
+    expect(row).toHaveTextContent("Proof shots, Jev was not sure, 75% that output proof is enough");
+  });
+
+  it("limits a jev-unsure axis under a threshold of less than 1% to 0%, not less", () => {
+    const row = handoff(shape({ ...jev, proofReason: "jev-unsure", pOutput: 0.002, outputThreshold: 0.004, reviewReason: "jev-unsure" }));
+    expect(row).toHaveTextContent("Proof shots, Jev was not sure, 0% that output proof is enough");
   });
 
   it("shows no shape for a run with handoffShape null", () => {
@@ -908,5 +910,122 @@ describe("run card stack", () => {
   it("is not a live region: a screen reader does not announce a change of the stack", () => {
     const c = card(run({ stack: stack() }));
     expect(line(c)!.closest("[aria-live], [role=status], [role=alert]")).toBeNull();
+  });
+});
+
+describe("run card start now", () => {
+  afterEach(cleanup);
+
+  // The card as the watch page shows it: Start now puts the forced run in place of the run.
+  function StatefulCard({ initial }: { initial: Run }) {
+    const [r, setR] = useState(initial);
+    return <RunCard run={r} onStopped={setR} />;
+  }
+
+  function startCard(r: Run, startNow?: WebClient["runs"]["startNow"]) {
+    const client = fakeClient({ startNow });
+    render(
+      <ClientProvider client={client}>
+        <IssueTitlesProvider>
+          <MemoryRouter>
+            <StatefulCard initial={r} />
+          </MemoryRouter>
+        </IssueTitlesProvider>
+      </ClientProvider>,
+    );
+    return { client, article: screen.getByRole("article") };
+  }
+
+  it("calls the route on Start now, and shows the run as forced", async ({ signal }) => {
+    const user = setupUser(signal);
+    const r = run({ id: "r1", kind: "chat", status: "queued" });
+    const { client, article } = startCard(r, async () => ({ ...r, forcedAt: r.updatedAt }));
+    const button = within(article).getByRole("button", { name: "Start now" });
+    expect(button).toHaveAccessibleDescription("Goes past max_runs: the run takes the one extra slot of the team.");
+    await user.click(button);
+    await waitFor(() => expect(within(article).queryByRole("button", { name: "Start now" })).not.toBeInTheDocument());
+    expect(client.runs.startNow).toHaveBeenCalledOnce();
+    expect(client.runs.startNow).toHaveBeenCalledWith("r1");
+    expect(within(article).getByText(/^Forced .*: the run takes a free slot or the one extra slot of the team\. It waits while that slot is busy\.$/)).toBeInTheDocument();
+  });
+
+  // A blocker, a busy forced slot or a pause of the runner holds a forced run. The note says what the press did.
+  it("says that a forced run held by a blocker is forced, not started", () => {
+    const r = run({ kind: "implementation", status: "queued", heldBy: ["WT-7"], forcedAt: "2026-10-20T10:06:00.000Z" });
+    const { article } = startCard(r);
+    expect(within(article).queryByText(/Started now/)).not.toBeInTheDocument();
+    expect(
+      within(article).getByText(/^Forced .*: the run takes a free slot or the one extra slot of the team\. It waits while that slot is busy\.$/),
+    ).toBeInTheDocument();
+    expect(within(article).queryByRole("button", { name: "Start now" })).not.toBeInTheDocument();
+  });
+
+  it.each(["running", "waiting", "done", "failed", "interrupted"] as const)("shows no Start now on a %s run", (status) => {
+    const { article } = startCard(run({ kind: "implementation", status }));
+    expect(within(article).queryByRole("button", { name: "Start now" })).not.toBeInTheDocument();
+  });
+
+  it("shows no Start now on an ops run", () => {
+    const { article } = startCard(run({ kind: "ops", status: "queued" }));
+    expect(within(article).queryByRole("button", { name: "Start now" })).not.toBeInTheDocument();
+  });
+
+  it("shows the error of a 409 and keeps the button", async ({ signal }) => {
+    const user = setupUser(signal);
+    const { article } = startCard(run({ kind: "implementation", status: "queued" }), () =>
+      Promise.reject(new ApiRequestError(409, { error: "only a queued run can start now; the run is running" })),
+    );
+    await user.click(within(article).getByRole("button", { name: "Start now" }));
+    expect(await within(article).findByRole("alert")).toHaveTextContent(
+      "Could not start the run now: only a queued run can start now; the run is running",
+    );
+    expect(within(article).getByRole("button", { name: "Start now" })).toBeEnabled();
+  });
+
+  // A browser moves the focus from the disabled button to the body, and jsdom keeps it on the button. The test moves
+  // the focus to the issue link and then off it, so the body has the focus as in a browser.
+  const focusToBody = (article: HTMLElement) => {
+    const link = within(article).getByRole("link", { name: /^WT-12/ });
+    link.focus();
+    link.blur();
+    expect(document.body).toHaveFocus();
+  };
+
+  it("moves the focus to the Forced note after a start by keyboard", async ({ signal }) => {
+    const user = setupUser(signal);
+    const r = run({ id: "r1", kind: "implementation", status: "queued" });
+    let resolve: (started: Run) => void = () => {};
+    const { article } = startCard(r, () => new Promise<Run>((yes) => (resolve = yes)));
+    within(article).getByRole("button", { name: "Start now" }).focus();
+    await user.keyboard("{Enter}");
+    expect(within(article).getByRole("button", { name: "Starting…" })).toBeDisabled();
+    focusToBody(article);
+    resolve({ ...r, forcedAt: r.updatedAt });
+    await waitFor(() => expect(within(article).getByText(/^Forced/)).toHaveFocus());
+  });
+
+  it("moves the focus back to Start now after a failed start", async ({ signal }) => {
+    const user = setupUser(signal);
+    let reject: (err: Error) => void = () => {};
+    const { article } = startCard(run({ kind: "implementation", status: "queued" }), () => new Promise<Run>((_, no) => (reject = no)));
+    within(article).getByRole("button", { name: "Start now" }).focus();
+    await user.keyboard("{Enter}");
+    focusToBody(article);
+    reject(new ApiRequestError(409, { error: "the run is running" }));
+    expect(await within(article).findByRole("alert")).toHaveTextContent("Could not start the run now: the run is running");
+    expect(within(article).getByRole("button", { name: "Start now" })).toHaveFocus();
+  });
+
+  it("keeps the focus on the element that the user moved it to while the start was sent", async ({ signal }) => {
+    const user = setupUser(signal);
+    const r = run({ id: "r1", kind: "implementation", status: "queued" });
+    let resolve: (started: Run) => void = () => {};
+    const { article } = startCard(r, () => new Promise<Run>((yes) => (resolve = yes)));
+    await user.click(within(article).getByRole("button", { name: "Start now" }));
+    const link = within(article).getByRole("link", { name: /^WT-12/ });
+    link.focus();
+    resolve({ ...r, forcedAt: r.updatedAt });
+    await waitFor(() => expect(within(article).getByText(/^Forced/)).toBeInTheDocument());
+    expect(link).toHaveFocus();
   });
 });

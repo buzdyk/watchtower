@@ -49,6 +49,7 @@ export function fakeClient(overrides: {
   getRun?: WebClient["runs"]["get"];
   createRun?: WebClient["runs"]["create"];
   stopRun?: WebClient["runs"]["stop"];
+  startNow?: WebClient["runs"]["startNow"];
   watches?: WebClient["watches"]["list"];
   getWatch?: WebClient["watches"]["get"];
   // The chats (ADR 0038). getChat defaults to a 404: the store has no chat with the ID.
@@ -185,6 +186,7 @@ export function fakeClient(overrides: {
         overrides.createRun ?? (() => Promise.reject(new Error("not stubbed"))),
       ),
       stop: vi.fn<WebClient["runs"]["stop"]>(overrides.stopRun ?? (() => Promise.reject(new Error("not stubbed")))),
+      startNow: vi.fn<WebClient["runs"]["startNow"]>(overrides.startNow ?? (() => Promise.reject(new Error("not stubbed")))),
     },
     chats: {
       list: vi.fn<WebClient["chats"]["list"]>(overrides.chats ?? (() => Promise.resolve([]))),
