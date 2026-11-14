@@ -42,6 +42,7 @@ import { conflict, HttpError, issueHasActiveRun, notFound, now, readBody, valida
 import { ACTIVITY_RETENTION_DAYS, insertActivity, listRunActivity } from "./activity.ts";
 import { findBundleVersion } from "./bundles.ts";
 import { endChecks } from "./checks.ts";
+import { withdrawWaitingFixes } from "./extractions.ts";
 import { giveBackMessage, insertMessage, wakeForWaitingMessages } from "./messages.ts";
 import { failRunningRelease, finishRelease } from "./releases.ts";
 import { addReplyRound } from "./reply-rounds.ts";
@@ -338,7 +339,8 @@ export async function insertRun(
 
 // Stops the run with the error: the run fails and gets stoppedAt, the lock against each write that makes it active
 // again. Each pending wakeup of the run that starts a turn gets an ack with delivered false: no agent got it. A
-// chat-reply message goes to a later run of the watch. The runner gets a run-stopped wakeup.
+// chat-reply message goes to a later run of the watch, but a Fix here message that waits is withdrawn
+// (withdrawWaitingFixes). The runner gets a run-stopped wakeup.
 export async function stopRun(tx: Store, run: RunRow, error: string): Promise<RunRow> {
   const at = now();
   const [row] = await tx
@@ -352,6 +354,7 @@ export async function stopRun(tx: Store, run: RunRow, error: string): Promise<Ru
     .where(and(eq(wakeups.runId, run.id), isNull(wakeups.ackedAt), notInArray(wakeups.reason, keptOnStop)))
     .returning(fields(wakeups));
   for (const wakeup of acked) if (wakeup.reason === "chat-reply") await giveBackMessage(tx, wakeup, wakeup.refId);
+  await withdrawWaitingFixes(tx, row!);
   await addWakeup(tx, { reason: "run-stopped", runId: run.id, refId: run.id });
   await endOpsWatch(tx, run, row!);
   return row!;
@@ -550,6 +553,9 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         // watch that waits then gets a chat-reply wakeup for the run. The wakeups come before the end of an
         // ops watch, so that its checks of Mark done see them and the watch stays open.
         if (!run.sdkSessionId && row.sdkSessionId) await wakeForWaitingMessages(tx, row);
+        // The run ended with no session, for example a setup step of the claim failed: no agent reads a Fix here
+        // message that waits.
+        if (isEnded(row.status) && !row.sdkSessionId) await withdrawWaitingFixes(tx, row);
         await endOpsWatch(tx, run, row);
         return withStack(tx, row);
       });
@@ -573,6 +579,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
             .set({ status: "failed", error, updatedAt: now() })
             .where(eq(runs.id, run.id))
             .returning(fields(runs));
+          if (!row!.sdkSessionId) await withdrawWaitingFixes(tx, row!);
           await endOpsWatch(tx, run, row!);
           return withStack(tx, row!);
         }

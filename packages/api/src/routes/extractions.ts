@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, lte, notExists, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   CreateExtractionHint,
@@ -24,6 +24,7 @@ import {
   type RunStatus,
   type StartedWatch,
   type StartKind,
+  WORKTREE_RUN_KINDS,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { extractionHints, extractions, fields, issues, messages, type Row, runs, sightings, wakeups, watches } from "../db/schema.ts";
@@ -205,27 +206,32 @@ async function dropExtraction(tx: Store, extraction: Extraction, decidedBy: Extr
 
 // Why Fix here is not available on the extraction, or null. A done watch has no unfiled extraction. After the
 // merge of the PR, a fix goes to a merged branch (ADR 0016). Fix here starts no run, so the latest run of the
-// watch needs a worktree, or is a queued run that gets one at its claim: the message then waits until the run
-// gets its session (addUserMessage). An answer run has a worktree but does not push (ADR 0025), and Fix here
-// pushes. A stopped run gets no wakeup, so no agent reads the Fix here message.
+// watch needs a worktree, or gets one before its agent starts (getsWorktree): the message then waits until the
+// run gets its session (addUserMessage). An answer run has a worktree but does not push (ADR 0025), and Fix here
+// pushes. A stopped run, and a done or failed run with no session, get no wakeup, so no agent reads the Fix here
+// message. A run that ends with no session withdraws the message that waits (withdrawWaitingFixes).
 async function fixHereBlock(tx: Reader, extraction: Extraction): Promise<string | null> {
   const watch = await requireWatch(tx, extraction.watchId);
   if (watch.doneAt) return "the watch is done";
   if (watch.prMergedAt) return "the PR of the watch merged";
   const latest = await latestRun(tx, extraction.watchId);
-  if (latest?.kind === "answer") return "the latest run of the watch is an answer run, which does not push: file the extraction, or fix it in a handoff run";
-  if (latest?.stoppedAt) return "the latest run of the watch is stopped";
-  if (!latest?.worktree && !(latest && getsWorktree(latest))) return "the latest run of the watch has no worktree";
+  if (!latest) return "the latest run of the watch has no worktree";
+  if (latest.kind === "answer") return "the latest run of the watch is an answer run, which does not push: file the extraction, or fix it in a handoff run";
+  if (latest.stoppedAt) return "the latest run of the watch is stopped";
+  if (!latest.worktree && !getsWorktree(latest)) return "the latest run of the watch has no worktree";
+  if (endedUnstarted(latest)) return "the latest run of the watch ended before its agent started";
   return null;
 }
 
-// The kinds of run that the runner starts in the worktree of the issue, other than an answer run.
-const WORKTREE_KINDS: (RunKind | null)[] = ["implementation", "handoff", "merge"];
+// True for a done or failed run with no Agent SDK session: no agent of it reads a message.
+const endedUnstarted = (run: { status: RunStatus; sdkSessionId: string | null }) =>
+  (run.status === "done" || run.status === "failed") && !run.sdkSessionId;
 
-// True for a queued run that gets a worktree at its claim, for example a handoff that the runner queued after
-// the dev run.
-const getsWorktree = (run: { status: RunStatus; kind: RunKind | null }) =>
-  run.status === "queued" && WORKTREE_KINDS.includes(run.kind);
+// True for a run that gets the worktree of the issue before its agent starts: a queued run, for example a handoff
+// that the runner queued after the dev run, or a run that the runner claimed and sets up now. The runner writes the
+// worktree after its setup steps, and the session after that.
+const getsWorktree = (run: { status: RunStatus; kind: RunKind | null; sdkSessionId: string | null }) =>
+  WORKTREE_RUN_KINDS.includes(run.kind) && (run.status === "queued" || (run.status === "running" && !run.sdkSessionId));
 
 // The action of Fix here: a user message to the watch resumes the latest run.
 async function fixHere(tx: Store, extraction: Extraction, decidedBy: ExtractionDecider) {
@@ -267,6 +273,41 @@ async function withdrawFixMessage(tx: Store, messageId: string | null) {
   const at = now();
   await tx.update(wakeups).set({ ackedAt: at, delivered: false }).where(and(ofMessage, isNull(wakeups.ackedAt)));
   await tx.update(messages).set({ withdrawnAt: at }).where(and(eq(messages.id, messageId), isNull(messages.withdrawnAt)));
+}
+
+// The run ended or stopped, and no agent of it reads a Fix here message that waits: a message with no chat-reply
+// wakeup that waits or that gave it to the agent. The next run of the watch can be an answer run, which does not
+// push (ADR 0025), or a run with no worktree. So each such message is withdrawn, and its extraction is unfiled
+// again for the user. Only for the latest run of the watch: the messages after a later run go to that run.
+export async function withdrawWaitingFixes(tx: Store, run: { id: string; watchId: string }) {
+  if ((await latestRun(tx, run.watchId))?.id !== run.id) return;
+  const waiting = await tx
+    .select({ id: extractions.id, messageId: messages.id })
+    .from(extractions)
+    .innerJoin(messages, eq(messages.id, extractions.fixMessageId))
+    .where(
+      and(
+        eq(extractions.watchId, run.watchId),
+        eq(extractions.status, "fixing"),
+        isNull(messages.withdrawnAt),
+        notExists(
+          tx
+            .select({ id: wakeups.id })
+            .from(wakeups)
+            .where(
+              and(
+                eq(wakeups.reason, "chat-reply"),
+                eq(wakeups.refId, messages.id),
+                or(isNull(wakeups.ackedAt), eq(wakeups.delivered, true)),
+              ),
+            ),
+        ),
+      ),
+    );
+  for (const { id, messageId } of waiting) {
+    await withdrawFixMessage(tx, messageId);
+    await tx.update(extractions).set({ status: "unfiled", error: null, decidedBy: null }).where(eq(extractions.id, id));
+  }
 }
 
 // With auto, the action of the answer of the hint: File with no changes, Drop, or Fix here when it is available.
@@ -342,8 +383,15 @@ async function pendingHint(store: Reader, row: Pick<ExtractionRow, "id" | "watch
     )
     .orderBy(desc(messages.createdAt), desc(messages.seq))
     .limit(DIALOG_MESSAGES);
-  // Fix here refuses an answer run and a stopped run (fixHereBlock), so their worktree gives Jev no branch files.
+  // Fix here refuses an answer run, a stopped run and a run that ended with no session (fixHereBlock), so their
+  // worktree gives Jev no branch files. A run that gets its worktree later (getsWorktree) gives the worktree of the
+  // newest run of the watch that has one: the runner makes the run in the worktree of the issue, on the branch of
+  // that run.
   const latest = await latestRun(store, row.watchId);
+  const worktree =
+    !latest || latest.kind === "answer" || latest.stoppedAt || endedUnstarted(latest)
+      ? null
+      : (latest.worktree ?? (getsWorktree(latest) ? await newestWorktree(store, row.watchId) : null));
   return {
     extractionId: row.id,
     issue,
@@ -351,8 +399,21 @@ async function pendingHint(store: Reader, row: Pick<ExtractionRow, "id" | "watch
     body: row.body,
     team: row.team,
     dialog: before.reverse(),
-    worktree: latest?.kind === "answer" || latest?.stoppedAt ? null : (latest?.worktree ?? null),
+    worktree,
   } satisfies PendingExtractionHint;
+}
+
+// The worktree of the newest run of the watch that has one, or null.
+async function newestWorktree(store: Reader, watchId: string): Promise<string | null> {
+  const row = await first(
+    store
+      .select({ worktree: runs.worktree })
+      .from(runs)
+      .where(and(eq(runs.watchId, watchId), isNotNull(runs.worktree)))
+      .orderBy(desc(runs.createdAt), desc(runs.seq))
+      .limit(1),
+  );
+  return row?.worktree ?? null;
 }
 
 // Parses WATCHTOWER_EXTRACTION_AUTO. Off when the value is not set, empty or 0. Each value other than 1 or 0 stops
