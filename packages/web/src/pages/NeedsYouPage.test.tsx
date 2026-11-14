@@ -276,6 +276,13 @@ describe("the warnings of Needs you", () => {
     expect(await within(page()).findByText("Nothing needs you.")).toBeInTheDocument();
   });
 
+  it("does not warn when the last issue sync is exactly 10 minutes old", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-20T12:00:00.000Z"));
+    renderApp(fakeClient(quiet({ syncStatus: async () => ({ lastSyncAt: "2026-10-20T11:50:00.000Z" }) })));
+    expect(await within(page()).findByText("Nothing needs you.")).toBeInTheDocument();
+  });
+
   it("loads the issue sync of each team, and names the team", async () => {
     const client = fakeClient(
       quiet({
