@@ -27,8 +27,9 @@
   // .devcontainer/.env (git-ignored) holds the keys of .devcontainer/.env.example: make sure it exists so --env-file
   // never fails. Make sure ~/.claude exists for the bind mount below, and snapshot the host ~/.claude.json for
   // post-create.sh. Make the shared network of the devcontainers when it does not exist: the watchtower devcontainer
-  // makes it too, and the first one to start makes it.
-  "initializeCommand": "touch .devcontainer/.env && mkdir -p \"$HOME/.claude\" && { cp \"$HOME/.claude.json\" .devcontainer/.claude.json.seed 2>/dev/null || true; } && { docker network inspect watchtower-shared >/dev/null 2>&1 || docker network create watchtower-shared >/dev/null; }",
+  // makes it too, and the first one to start makes it. The create comes first: when two devcontainers start at the same
+  // time, the create of one fails because the network exists, and the inspect then passes.
+  "initializeCommand": "touch .devcontainer/.env && mkdir -p \"$HOME/.claude\" && { cp \"$HOME/.claude.json\" .devcontainer/.claude.json.seed 2>/dev/null || true; } && { docker network create watchtower-shared >/dev/null 2>&1 || docker network inspect watchtower-shared >/dev/null; }",
   // The shared network: the api is at http://watchtower:8100, the watchtower devcontainer.
   "runArgs": [
     "--env-file", "${localWorkspaceFolder}/.devcontainer/.env",

@@ -114,9 +114,9 @@ check "repos.sh with no GH_TOKEN and no clone stops with exit 1, before git clon
   '[ $rc -eq 1 ] && [[ $log != *"git clone"* ]]'
 check "post-create.sh runs repos.sh" 'grep -qxF "bash .devcontainer/repos.sh" .devcontainer/post-create.sh'
 
-# WT-794: the watchtower devcontainer and the template of a project devcontainer make and join the shared network
-# (ADR 0033). The api of the watchtower devcontainer is at http://watchtower:8100 on it.
-net='docker network inspect watchtower-shared >/dev/null 2>&1 || docker network create watchtower-shared >/dev/null'
+# The watchtower devcontainer and the template of a project devcontainer make and join the shared network (ADR 0033).
+# The api of the watchtower devcontainer is at http://watchtower:8100 on it.
+net='docker network create watchtower-shared >/dev/null 2>&1 || docker network inspect watchtower-shared >/dev/null'
 wt_init=$(jsonc_of .devcontainer/devcontainer.json 'j.initializeCommand')
 wt_args=$(jsonc_of .devcontainer/devcontainer.json 'j.runArgs.join(" ")')
 check "the watchtower devcontainer makes the shared network" '[[ $wt_init == *"$net"* ]]'
@@ -129,6 +129,30 @@ check "the project template makes the shared network" '[[ $tpl_init == *"$net"* 
 check "the project template joins the shared network" '[[ " $tpl_args " == *" --network watchtower-shared "* ]]'
 check "the project template reads the api of the watchtower devcontainer" \
   '[ "$(jsonc_of $tpl/devcontainer.json "j.containerEnv.WATCHTOWER_API_URL")" = http://watchtower:8100 ]'
+# Two devcontainers that start at the same time: the other devcontainer makes the network while this one makes its
+# first docker call. The stub docker gives that order: the create fails with "already exists", and an inspect passes
+# only after the first call. run_init runs the initializeCommand of $1 in a temp checkout with the stub docker, and
+# prints its exit code.
+run_init() {
+  local d
+  d=$(mktemp -d)
+  mkdir -p "$d/bin" "$d/home" "$d/ws/.devcontainer"
+  printf '%s\n' '#!/bin/sh' \
+    'made=; [ -f "$0.called" ] && made=1; : >"$0.called"' \
+    'case "$1 $2" in' \
+    '  "network create") echo "Error response from daemon: network with name $3 already exists" >&2; exit 1 ;;' \
+    '  "network inspect") [ -n "$made" ] && exit 0; exit 1 ;;' \
+    'esac' \
+    'exit 1' >"$d/bin/docker"
+  chmod +x "$d/bin/docker"
+  (cd "$d/ws" && HOME="$d/home" PATH="$d/bin:$PATH" sh -c "$(jsonc_of "$OLDPWD/$1" 'j.initializeCommand')" >/dev/null 2>&1)
+  echo $?
+  rm -rf "$d"
+}
+check "the watchtower devcontainer starts when another devcontainer makes the shared network at the same time" \
+  '[ "$(run_init .devcontainer/devcontainer.json)" = 0 ]'
+check "the project template starts when another devcontainer makes the shared network at the same time" \
+  '[ "$(run_init $tpl/devcontainer.json)" = 0 ]'
 check "the project template has the feature watchtower-runner" \
   '[ "$(jsonc_of $tpl/devcontainer.json "JSON.stringify(j.features[\"./watchtower-runner\"])")" = "{}" ]'
 check "the project template mounts ~/.claude for the Claude login" \
