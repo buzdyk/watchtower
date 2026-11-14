@@ -118,8 +118,7 @@ export type SearchRun = { id: string; watchId: string | null; chatId: string | n
 
 export type WebSearch = {
   // The fence with the findings. It throws when the run has no search left, or when the search failed.
-  // usage takes the modelUsage of the result message of the session: the caller posts it in the activity queue of
-  // the run. A session with no result message gives no usage.
+  // usage takes the modelUsage of the result message of the session. A session with no result message gives no usage.
   ask: (run: SearchRun, question: string, signal?: AbortSignal, usage?: (modelUsage: QueryUsage) => void) => Promise<string>;
 };
 

@@ -355,8 +355,9 @@ export type ActivityLog = {
   pending: () => number;
 };
 
-// Posts the activity of the run in the order of the events, and the usage of each query of the run, one post at a time. A post that the api does not
-// answer is tried again (retryPost), and the next post waits. A failed post is logged, and the next post goes on.
+// Posts the activity of the run in the order of the events, and the usage of each query of the run, one post at a
+// time. A post that the api does not answer is tried again (retryPost), and the next post waits. A failed post is
+// logged, and the next post goes on.
 export function activityLog({
   client,
   runId,

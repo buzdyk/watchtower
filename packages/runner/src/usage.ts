@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { ModelUsage as SdkModelUsage } from "@anthropic-ai/claude-agent-sdk";
 import type { CreateUsage, UsageSource } from "@watchtower/contract";
 
-// The modelUsage of the result message of an Agent SDK query. An old SDK or a stub can give no modelUsage.
+// The modelUsage of the result message of an Agent SDK query. A stub can give none.
 export type QueryUsage = Record<string, SdkModelUsage> | undefined;
 
 // The body of POST /runs/:id/usage for the result of one query: a new key, the source, and each model of modelUsage.
