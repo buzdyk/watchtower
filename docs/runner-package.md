@@ -35,7 +35,9 @@ the pack. A failed pack of `make install` or `make up` only warns. So the `pull`
 with their `make install`, publish the package of the new contract. `make runner-package` runs only the pack.
 
 The file name is the map: `<contract>.<digest>.tgz` is the package of `<contract>`, with the digest `<digest>`. The pack
-writes a temp file, then renames it, and removes the other packages. A failed pack removes its temp file.
+writes a temp file, then renames it, and removes the other packages. A failed pack removes its temp file. One pack runs
+at a time: a pack takes the lock `.data/runner-package/.lock` before it reads the files, up to `RUNNER_PACKAGE_WAIT`
+seconds (600). So a pack of older files that ends last does not remove the package of newer files.
 
 `GET /runner-package?contract=<contract>` of the api serves the file as `application/gzip`, with the digest as its
 `ETag`. `GET /health` gives the same digest as `digest`, with no token, when the api has a package of its contract. An
