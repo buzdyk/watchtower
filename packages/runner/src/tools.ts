@@ -47,9 +47,9 @@ export type ToolContext = {
   linear?: LinearPort;
   // Only an implementation or a handoff run with a branch and a worktree gets the issue tools.
   work?: Omit<IssueToolContext, "client" | "issue">;
-  // A handoff run gets the handoff tools for the PR, and no open_pr and no hand_back. A merge run
+  // A handoff run gets the handoff tools for the PR, its own hand_back (ADR 0039), and no open_pr. A merge run
   // (merge: true) gets only push_branch of them (ADR 0013). An answer run (answer: true) gets none of them, and
-  // save_replies (ADR 0025). A dev run gets upload_proof of them (ADR 0028).
+  // save_replies (ADR 0025). A merge and an answer run get no hand_back. A dev run gets upload_proof of them (ADR 0028).
   handoff?: { prUrl: string; merge?: boolean; answer?: boolean };
   // The values of the runner secrets, by name. upload_proof sends no file that contains one. A toolset without them
   // has no upload_proof.
@@ -366,8 +366,12 @@ export function createToolset({
 
   // A merge and an answer run write no document (ADR 0028).
   const documents = !handoff?.merge && !handoff?.answer;
+  // Only a handoff run hands back its PR (ADR 0039).
+  const handBackPr = handoff && !handoff.merge && !handoff.answer ? handoff.prUrl : undefined;
   const issueTools =
-    work && issue ? createIssueTools({ ...work, client, issue }, run, { inReview: Boolean(handoff), documents }) : null;
+    work && issue
+      ? createIssueTools({ ...work, client, issue }, run, { inReview: Boolean(handoff), documents, ...(handBackPr ? { handBackPr } : {}) })
+      : null;
   if (issueTools) tools.push(...issueTools.tools);
   const answerTools =
     handoff?.answer && work && issue

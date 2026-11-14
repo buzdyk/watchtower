@@ -471,6 +471,14 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
             throw conflict(HANDOFF_SHAPE_IS_SET);
           }
         }
+        // Only a handoff run hands back with its PR (ADR 0039), and only the runner of its turn writes the flag: a late
+        // write of a turn that another runner took gets 409. hand_back writes it alone, on the running run, and the
+        // end of the turn writes it again with the status.
+        if (input.handedBack !== undefined) {
+          if (run.kind !== "handoff") throw conflict(NOT_A_HANDOFF_RUN);
+          if (input.status === undefined && run.status !== "running") throw conflict(RUN_IS_NOT_RUNNING);
+          requireTurnRunner(run, input.runner);
+        }
         const { wakeupId, runner = null } = input;
         // The change to running with a wakeup is the lock of the turn of that wakeup: a runner that read the
         // wakeup before another runner ended its turn gets 409. The global write lock (ADR 0014) keeps the

@@ -447,7 +447,8 @@ export function createClient(options: ClientOptions) {
       // before the check of the runner. A body with handoffShape gets 409 on a run that is not a handoff run, on
       // a run that has another shape, on a run that is stopped or is not running, also a waiting run, and, with
       // a runner, on a run whose turn is of another runner. The same shape again is a retry: 200, and the shape
-      // does not change.
+      // does not change. A body with handedBack gets 409 on a run that is not a handoff run, without a status on a run
+      // that is not running, and, with a runner, on a run whose turn is of another runner.
       update: (runId: string, input: s.UpdateRun) =>
         call("PATCH", `/runs/${id(runId)}`, s.Run, input),
       // The bundle version that the running turn of the runner loaded (ADR 0034), before its query starts. 409
@@ -587,9 +588,10 @@ export function createClient(options: ClientOptions) {
       // and not the active ops run of the team.
       drain: (input: s.StartDrain, { team }: TeamOption = {}) =>
         call("PUT", `/runner/drain${query({ team })}`, s.RunnerDrain, input),
-      // Removes the drain record of the team, also when it has none.
-      endDrain: async ({ team }: TeamOption = {}): Promise<void> => {
-        await request("DELETE", `/runner/drain${query({ team })}`);
+      // Removes the drain record of the team. With since, only the record with that since goes: the caller gives the
+      // since of the record that it wrote. 204 also when no record goes.
+      endDrain: async ({ team, since }: s.EndDrainQuery = {}): Promise<void> => {
+        await request("DELETE", `/runner/drain${query({ team, since })}`);
       },
     },
     ops: {
