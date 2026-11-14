@@ -173,13 +173,13 @@ export function createClaim({
       const issue = await step(linear.getIssue(r.issue));
       // Linear derives the branch name from the title, so a new title after the dev run gives another name. The
       // branch of the newest run of the watch that has one wins: the dev run made it, and its PR is on it.
-      const watch = await step(client.watches.get(r.watchId));
+      const watch = await step(client.watches.get(r.watchId!));
       const branch = watch.runs.findLast((run) => run.branch)?.branch ?? issue.branch;
       if (r.kind === "handoff") {
         // The run works on the PR of the watch, in the worktree of the issue. The issue stays in its status.
         // The runner fetches origin for it: step 0 of its steps compares origin/main with origin/<base>.
         const cwd = await step(ensureWorktree({ key: issue.key, branch: branch }));
-        const { url: prUrl, base } = await step(watchPr(r.watchId, cwd, branch));
+        const { url: prUrl, base } = await step(watchPr(r.watchId!, cwd, branch));
         await step(fetchOrigin(cwd));
         // The runner picks the shape once (ADR 0031). A run that has its shape keeps it, and Jev gets no second call.
         let shape = r.handoffShape;
@@ -208,7 +208,7 @@ export function createClaim({
         // /answer-pr pins the head of the PR. A branch that is only ahead keeps its commits: the fix commits of an
         // earlier round that the user did not send. The issue keeps its status.
         const cwd = await step(ensureWorktree({ key: issue.key, branch: branch }));
-        const { url: prUrl } = await step(watchPr(r.watchId, cwd, branch));
+        const { url: prUrl } = await step(watchPr(r.watchId!, cwd, branch));
         await step(fetchOrigin(cwd));
         const { ahead, behind } = await step(github.fastForward({ cwd, branch: branch }));
         if (ahead > 0 && behind > 0) {
@@ -225,7 +225,7 @@ export function createClaim({
         // The run merges the base into the PR of the watch, in the worktree of the issue (ADR 0013).
         // The agent has no token, so the runner fetches the base for it. The issue stays in its status.
         const cwd = await step(ensureWorktree({ key: issue.key, branch: branch }));
-        const open = await step(watchPr(r.watchId, cwd, branch));
+        const open = await step(watchPr(r.watchId!, cwd, branch));
         const baseError = mergeBaseError(open);
         if (baseError) throw new Error(baseError);
         const prUrl = open.url;
@@ -297,7 +297,7 @@ export function createClaim({
 
   // The first message of a check run: the sha of its release, and each check of the run with the PR of its watch.
   async function checkRunPrompt(r: Run): Promise<string> {
-    const checks = (await client.watches.checks(r.watchId)).filter((c) => c.checkRunId === r.id);
+    const checks = (await client.watches.checks(r.watchId!)).filter((c) => c.checkRunId === r.id);
     if (checks.length === 0) throw new Error("The check run has no checks.");
     const release = checks[0]!.releaseId ? await client.releases.get(checks[0]!.releaseId) : null;
     const withPr = await Promise.all(
@@ -348,7 +348,7 @@ export function createClaim({
         await reportClaim();
       }
       if (!r) return;
-      const key = r.issue ?? r.watchId;
+      const key = r.issue ?? r.watchId ?? r.chatId!;
       if (slots.working(key)) {
         // 409 RUN_IS_STOPPED: the user stopped the run after the claim, and the api failed it.
         await client.runs

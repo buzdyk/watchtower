@@ -36,9 +36,12 @@ import { maskStrings } from "./run-env.ts";
 export type ToolContext = {
   client: Client;
   runId: string;
-  watchId: string;
-  // Null in a watch without an issue. Only that run gets suggest_issues. Each run gets
-  // ask_question and record_decision, but only a run with an issue comments in Linear.
+  // The watch or the chat of the run: exactly one of the two is set (ADR 0038). A run without chatId is a run of a
+  // watch.
+  watchId: string | null;
+  chatId?: string | null;
+  // Null in a chat and in a watch without an issue. Only such a run gets suggest_issues. Only a run with an issue
+  // comments in Linear.
   issue: string | null;
   // True when the run has the Linear read tools. The agent reads Linear for the list of
   // suggest_issues, so a run without them gets no suggest_issues.
@@ -144,6 +147,7 @@ export function createToolset({
   client,
   runId,
   watchId,
+  chatId = null,
   issue,
   readsLinear = false,
   linear,
@@ -194,7 +198,8 @@ export function createToolset({
     SuggestIssues.shape,
     (args, extra) =>
       call(SuggestIssues, args, async ({ items }) => {
-        const suggestion = await client.watches.suggest(watchId, { runId, items, toolCallId: toolCallId(extra) });
+        const input = { runId, items, toolCallId: toolCallId(extra) };
+        const suggestion = chatId !== null ? await client.chats.suggest(chatId, input) : await client.watches.suggest(watchId!, input);
         return { suggestionId: suggestion.id, status: "shown to the user" };
       }),
   );
@@ -225,6 +230,20 @@ export function createToolset({
       }),
   );
 
+  // A chat has only search_web, record_extraction and suggest_issues of the watchtower tools (ADR 0038). The person
+  // is in the chat, so the agent asks in its reply.
+  if (kind === "chat") {
+    const tools = [recordExtraction, ...(readsLinear ? [suggestIssues] : []), ...(search ? [searchWebTool(search)] : [])];
+    return {
+      tools: mask ? tools.map((t) => masking(t, mask)) : tools,
+      asked: () => false,
+      handedBack: () => false,
+      pr: () => null,
+      documented: () => false,
+      replies: () => null,
+    };
+  }
+
   // A check run does the checks of a live release (ADR 0024). It gets no other watchtower tool, but the test tools of
   // the test PR when release_test_pr is set (ADR 0027).
   if (kind === "check") {
@@ -248,9 +267,8 @@ export function createToolset({
   const tools: SdkMcpToolDefinition<any>[] = questionTools();
   if (!issue && readsLinear) tools.push(suggestIssues);
   tools.push(recordExtraction, recordAsk);
-  // A check that needs the change on main and live. A chat leads no PR, and only a run of the WT runner records one
-  // (ADR 0024, ADR 0033).
-  if (kind !== "chat" && checks) {
+  // A check that needs the change on main and live. Only a run of the WT runner records one (ADR 0024, ADR 0033).
+  if (checks) {
     tools.push(
       tool(
         RECORD_CHECK,
@@ -373,7 +391,7 @@ export function createToolset({
     tools.push(uploadProofTool({ issue, worktree: work.run.worktree, linear: work.linear, secrets }, run));
   }
   if (scoping && issue) tools.push(...createScopingTools({ ...scoping, client, runId, root: issue }, call, run).tools);
-  if (search && (kind === "scoping" || kind === "chat")) tools.push(searchWebTool(search));
+  if (search && kind === "scoping") tools.push(searchWebTool(search));
 
   return {
     tools: mask ? tools.map((t) => masking(t, mask)) : tools,

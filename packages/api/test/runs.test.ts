@@ -149,11 +149,12 @@ describe("runs", () => {
     }
   });
 
-  it("returns 400 for an answer run in a chat, with the article of the kind", async () => {
-    const { call, client } = await setup();
-    const { watch } = await client.watches.create({ prompt: "Look into the logs" });
+  it("returns 400 for an answer run in a watch without an issue, with the article of the kind", async () => {
+    const { call, client, db } = await setup();
+    const { watch, run } = await scopingWatchWithoutIssue(client, db, "Look into the logs");
+    await client.runs.update(run.id, { status: "done" });
     const res = await call("POST", "/runs", { watchId: watch.id, kind: "answer" });
-    expect(res).toMatchObject({ status: 400, body: { error: "a chat takes only chat runs, not an answer run" } });
+    expect(res).toMatchObject({ status: 400, body: { error: "an answer run needs a watch with an issue" } });
   });
 
   it("refuses an answer run while a run of the watch is queued, running, waiting or interrupted", async () => {
@@ -192,11 +193,11 @@ describe("runs", () => {
   });
 
   it("returns 400 for a run without a prompt in a watch without an issue", async () => {
-    const { call, client } = await setup();
-    const { watch, run } = await client.watches.create({ prompt: "Look into the logs" });
+    const { call, client, db } = await setup();
+    const { watch, run } = await scopingWatchWithoutIssue(client, db, "Look into the logs");
     await client.runs.update(run.id, { status: "done" });
     for (const prompt of [undefined, "   "]) {
-      const { status, body } = await call("POST", "/runs", { watchId: watch.id, kind: "chat", prompt });
+      const { status, body } = await call("POST", "/runs", { watchId: watch.id, kind: "scoping", prompt });
       expect(status).toBe(400);
       expect(body).toMatchObject({ error: "a run in a watch without an issue needs a prompt" });
       expect(body.issues).toEqual([{ path: "prompt", message: "a run in a watch without an issue needs a prompt" }]);
@@ -273,7 +274,7 @@ describe("runs", () => {
     const { client } = await setup();
     const run = await startRun(client, "WT-1");
     // A second run in the watch of the run, so the check of the open watch does not answer first.
-    const second = () => errorOf(client.runs.create({ watchId: run.watchId, kind: "scoping" }));
+    const second = () => errorOf(client.runs.create({ watchId: run.watchId!, kind: "scoping" }));
     const taken = { status: 409, body: { error: "issue WT-1 already has a queued, running, waiting or interrupted run" } };
 
     const queued = await second();
@@ -300,7 +301,7 @@ describe("runs", () => {
 
     await client.runs.update(run.id, { status: "failed", error: "worktree exists" });
     await syncTodo(client);
-    const retry = await client.runs.create({ watchId: run.watchId, kind: "implementation" });
+    const retry = await client.runs.create({ watchId: run.watchId!, kind: "implementation" });
     expect(retry.status).toBe("queued");
 
     // A failed run cannot go back to queued while the retry is queued.
@@ -1012,11 +1013,11 @@ describe("the active run indexes", () => {
   }
 
   it("give the 409 of the check for a second active run in a watch", async () => {
-    // A watch without an issue is a chat, so its runs are chat runs (ADR 0011).
-    const { call, client } = await race("same");
-    const { watch, run } = await client.watches.create({ prompt: "Explore" });
+    // A watch without an issue from before chats takes a scoping run with a prompt.
+    const { call, client, db } = await race("same");
+    const { watch, run } = await scopingWatchWithoutIssue(client, db, "Explore");
     await client.runs.update(run.id, { status: "done" });
-    expect(await call("POST", "/runs", { watchId: watch.id, kind: "chat", prompt: "race" })).toEqual({
+    expect(await call("POST", "/runs", { watchId: watch.id, kind: "scoping", prompt: "race" })).toEqual({
       status: 409,
       body: { error: "the watch already has a queued, running, waiting or interrupted run" },
     });
@@ -1034,15 +1035,14 @@ describe("the active run indexes", () => {
   });
 
   // The rival is in a watch with no issue, and has the id of the run. Thus the run breaks only runs_pkey.
-  // The watch of the run is a chat, so the run is a chat run (ADR 0011).
   it("leave any other unique violation to the 500", async () => {
     const { call, client, db } = await race("w2", "NEW.id");
     await db.execute(sql`INSERT INTO watches (id, issue, team, created_at) VALUES ('w2', NULL, 'WT', '2026-01-01T00:00:00.000Z')`);
-    const { watch, run } = await client.watches.create({ prompt: "Explore" });
+    const { watch, run } = await scopingWatchWithoutIssue(client, db, "Explore");
     await client.runs.update(run.id, { status: "done" });
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      expect(await call("POST", "/runs", { watchId: watch.id, kind: "chat", prompt: "race" })).toEqual({
+      expect(await call("POST", "/runs", { watchId: watch.id, kind: "scoping", prompt: "race" })).toEqual({
         status: 500,
         body: { error: "internal error" },
       });

@@ -13,7 +13,7 @@ afterEach(() => {
 async function withReview() {
   const ctx = await setup();
   const author = await ctx.client.runs.update((await agentRun(ctx.client)).id, { status: "done" });
-  await ctx.client.watches.setPr(author.watchId, { prUrl: "https://github.com/buzdyk/rental-ledger/pull/7" });
+  await ctx.client.watches.setPr(author.watchId!, { prUrl: "https://github.com/buzdyk/rental-ledger/pull/7" });
   const at = new Date().toISOString();
   const [reviewer] = await ctx.db
     .insert(runs)

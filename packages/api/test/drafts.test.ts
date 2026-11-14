@@ -23,7 +23,7 @@ async function opened() {
   // A later scoping run on WT-1 in a new watch, after the first one ended and its watch is done.
   const later = async () => {
     await t.client.runs.update(run.id, { status: "done" });
-    await t.client.watches.done(run.watchId);
+    await t.client.watches.done(run.watchId!);
     return agentRun(t.client, "WT-1");
   };
   // A publish that waits for the runner: a step of the runner needs it.
@@ -376,7 +376,7 @@ describe("draft publish", () => {
     await t.rooted();
     const child = await childDraft(t);
     await t.client.runs.update(child.run.id, { status: "done" });
-    await t.client.watches.done(child.run.watchId);
+    await t.client.watches.done(child.run.watchId!);
     const next = await agentRun(t.client, "WT-2");
     await t.client.drafts.open("WT-2", { runId: next.id, members: [members[1]!] });
     expect((await t.call("POST", "/drafts/WT-1/complete")).status).toBe(409);
@@ -409,7 +409,7 @@ describe("draft publish", () => {
       expect((await client.drafts.get("WT-1")).outdated).toBeNull();
       await client.runs.update(run.id, { status: "done" });
       await syncTodo(client);
-      await client.runs.create({ watchId: run.watchId, kind });
+      await client.runs.create({ watchId: run.watchId!, kind });
       const outdated = `${noun} run on WT-1 started after the scoping run`;
       expect((await client.drafts.get("WT-1")).outdated).toBe(outdated);
       const res = await call("POST", "/drafts/WT-1/complete");
@@ -422,7 +422,7 @@ describe("draft publish", () => {
     const { client, run, later } = await opened();
     await client.runs.update(run.id, { status: "done" });
     await syncTodo(client);
-    const dev = await client.runs.create({ watchId: run.watchId, kind: "implementation" });
+    const dev = await client.runs.create({ watchId: run.watchId!, kind: "implementation" });
     await client.runs.update(dev.id, { status: "done" });
     const next = await later();
     await client.drafts.open("WT-1", { runId: next.id, members });

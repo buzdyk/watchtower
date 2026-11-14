@@ -94,7 +94,7 @@ export async function exportStored(client: Client, extractions: StoredExtraction
     const startedKind = e.startedWatchId ? ((await watch(e.startedWatchId)).runs[0]?.kind ?? null) : null;
     const label = labelOf(e, startedKind);
     if (!label) continue;
-    cases.push({ id: e.id, label, also: alsoRight(e, label), source: "stored", ...(await text(client, e, await watch(e.watchId), base)) });
+    cases.push({ id: e.id, label, also: alsoRight(e, label), source: "stored", ...(await text(client, e, await watch(e.watchId!), base)) });
   }
   return cases;
 }

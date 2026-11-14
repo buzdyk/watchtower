@@ -211,7 +211,8 @@ export function createAgentTurn({
     if (r.kind !== "implementation" && r.kind !== "handoff" && r.kind !== "merge" && r.kind !== "answer") return undefined;
     if (!r.branch || !r.worktree) return undefined;
     return {
-      run: { id: r.id, watchId: r.watchId, branch: r.branch, worktree: r.worktree },
+      // A run with a branch is a run of a watch.
+      run: { id: r.id, watchId: r.watchId!, branch: r.branch, worktree: r.worktree },
       linear,
       github: queuedGithub,
       base: () => prBaseOf(r),
@@ -314,6 +315,7 @@ export function createAgentTurn({
       client,
       runId: r.id,
       watchId: r.watchId,
+      chatId: r.chatId,
       issue: r.issue,
       readsLinear: withLinear || chatRun,
       linear,
@@ -329,7 +331,7 @@ export function createAgentTurn({
       // Only a scoping run that holds the draft of its issue gets the draft tools. Each query call is a new turn.
       ...(drafting ? { scoping: { turn: randomUUID() } } : {}),
       // A scoping run and a chat search the web through a search session (ADR 0030).
-      ...(scoping || chatRun ? { search: (question: string, signal?: AbortSignal) => search.ask({ id: r.id, watchId: r.watchId }, question, signal) } : {}),
+      ...(scoping || chatRun ? { search: (question: string, signal?: AbortSignal) => search.ask({ id: r.id, watchId: r.watchId, chatId: r.chatId }, question, signal) } : {}),
     });
 
     // The hooks record the tool calls, the ends of the turns and the subagents of the run. They also run for
@@ -543,7 +545,7 @@ export function createAgentTurn({
             const linearStatus = message.mcp_servers.find((m) => m.name === LINEAR_SERVER)?.status ?? null;
             // A pending server gets no note: the runner reads the status only at the init.
             const note = linearNote(linearStatus);
-            if (note) await notes.noteOnce(r.id, r.watchId, note, LINEAR_NOTES);
+            if (note) await notes.noteOnce(r.id, r, note, LINEAR_NOTES);
           }
         } else if (message.type === "rate_limit_event") {
           const info = message.rate_limit_info;
@@ -798,7 +800,7 @@ export function createAgentTurn({
     if (r.checkedPr) return { url: r.checkedPr };
     if (!r.branch) return { error: `A ${r.kind} run has no branch.` };
     try {
-      const open = await watchPr(r.watchId, cwd, r.branch);
+      const open = await watchPr(r.watchId!, cwd, r.branch);
       const error = r.kind === "merge" ? mergeBaseError(open) : null;
       return error ? { error } : { url: open.url };
     } catch (err) {

@@ -4,6 +4,7 @@ import type { InProgressWatch } from "@watchtower/contract";
 import { type Api, first } from "../db/index.ts";
 import { extractions, fields, issues, questions, runs, watches } from "../db/schema.ts";
 import { messageWaits } from "./messages.ts";
+import { ofWatch } from "./owner.ts";
 import { withStack } from "./runs.ts";
 
 export function inProgressRoutes(db: Api) {
@@ -47,7 +48,7 @@ export function inProgressRoutes(db: Api) {
         latestRun: latest ? await withStack(db, latest) : null,
         openQuestions: asked?.count ?? 0,
         unfiledExtractions: unfiled?.count ?? 0,
-        messageWaits: await messageWaits(db, watch.id),
+        messageWaits: await messageWaits(db, ofWatch(watch.id)),
       });
     }
     return c.json(rows satisfies InProgressWatch[]);

@@ -4,6 +4,7 @@ import type { Activity } from "@watchtower/contract";
 import type { Reader, Store } from "../db/index.ts";
 import { activity, fields, type Row, runs } from "../db/schema.ts";
 import { now } from "../http.ts";
+import { byOwner, type Owner } from "./owner.ts";
 
 // The API keeps an activity row for this many days, when WATCHTOWER_ACTIVITY_RETENTION_DAYS is not set.
 export const ACTIVITY_RETENTION_DAYS = 30;
@@ -65,14 +66,14 @@ export async function listRunActivity(store: Reader, runId: string, limit: numbe
   return rows.map(toActivity);
 }
 
-// The activity of all the runs of the watch, newest first. The list skips each row that is older than the
+// The activity of all the runs of the watch or the chat, newest first. The list skips each row that is older than the
 // retention limit, as listRunActivity does.
-export async function listWatchActivity(store: Reader, watchId: string, limit: number, retentionDays: number): Promise<Activity[]> {
+export async function listWatchActivity(store: Reader, owner: Owner, limit: number, retentionDays: number): Promise<Activity[]> {
   const rows = await store
     .select(fields(activity))
     .from(activity)
     .innerJoin(runs, eq(runs.id, activity.runId))
-    .where(and(eq(runs.watchId, watchId), gte(activity.createdAt, cutoff(retentionDays))))
+    .where(and(byOwner(runs, owner), gte(activity.createdAt, cutoff(retentionDays))))
     .orderBy(desc(activity.at), desc(activity.seq))
     .limit(limit);
   return rows.map(toActivity);

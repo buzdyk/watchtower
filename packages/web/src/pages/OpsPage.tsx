@@ -11,6 +11,7 @@ import { topicsOf } from "../topics.ts";
 import { Time } from "../components/Time.tsx";
 import { useLive, useNow } from "../useLive.ts";
 import { STACK_REPORT_LIMIT_MS } from "./RunCard.tsx";
+import { ownerPath } from "../owner.ts";
 
 
 // The label of the button of each action.
@@ -712,7 +713,7 @@ function OpsCard({ action, run, followUp, disabled, onStart }: CardProps) {
             <span>Last op</span>
             <span className={`badge badge-${run.status}`}>{run.status}</span>
             <Time at={run.createdAt} />
-            <WatchIconLink to={`/watches/${encodeURIComponent(run.watchId)}`} label="Open the watch" size={14} />
+            <WatchIconLink to={ownerPath(run) ?? "/watches"} label="Open the watch" size={14} />
           </p>
           {/* The supervisor gives a failed op the error as its summary too: the row shows that text once, as the error. */}
           {run.summary && run.summary !== run.error && <p className="run-summary">{run.summary}</p>}

@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 import { query } from "@anthropic-ai/claude-agent-sdk";
-import { createClient, CreateWatch, type Team } from "@watchtower/contract";
+import { CreateChat, createClient, CreateWatch, type Team } from "@watchtower/contract";
 import { bundleRootFor } from "./bundle.ts";
 import { createCheckout } from "./checkout.ts";
 import { cliCheckout } from "./cli-checkout.ts";
@@ -26,7 +26,7 @@ const usage = `Usage:
   cli supervise
   cli wait-ops-idle
   cli run [WT-12] [--kind scoping|implementation|handoff|merge|answer|chat] [--prompt "text"]
-  A run without an issue starts a chat, in the team of WATCHTOWER_TEAM when it is set.
+  A run without an issue starts a chat (POST /chats), in the team of WATCHTOWER_TEAM when it is set.
   serve works for the team of WATCHTOWER_TEAM, for example WT.`;
 
 const api = {
@@ -73,7 +73,15 @@ switch (positionals[0]) {
     } catch (err) {
       fail((err as Error).message);
     }
-    const input = CreateWatch.safeParse({ issue, prompt: values.prompt, kind: values.kind, ...(team && { team }) });
+    // A run without an issue, with no --kind or with --kind chat, starts a chat (ADR 0038). A chat takes no issue.
+    if (issue === null && (values.kind === undefined || values.kind === "chat")) {
+      const chat = CreateChat.safeParse({ prompt: values.prompt, ...(team && { team }) });
+      if (!chat.success) fail(usage);
+      const started = await client.chats.start(chat.data);
+      console.log(`chat ${started.chat.id}, run ${started.run.id} ${started.run.status}`);
+      break;
+    }
+    const input = CreateWatch.safeParse({ issue, prompt: values.prompt, kind: values.kind });
     if (!input.success) fail(usage);
     const { watch, run } = await client.watches.create(input.data);
     console.log(`watch ${watch.id}, run ${run.id} ${run.status}`);

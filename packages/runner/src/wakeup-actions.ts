@@ -127,7 +127,7 @@ export function createWakeupActions({
   // thread again. When each reply is posted and each resolve went, the round is sent.
   async function sendReplies(wakeup: Wakeup): Promise<Outcome> {
     const r = await client.runs.get(wakeup.runId);
-    const round = (await client.watches.replyRounds(r.watchId)).find((x) => x.id === wakeup.refId);
+    const round = (await client.watches.replyRounds(r.watchId!)).find((x) => x.id === wakeup.refId);
     if (!round) throw new Error(`the watch ${r.watchId} has no reply round ${wakeup.refId}`);
     const posted = sentReplies.get(wakeup.id) ?? new Set<string>();
     sentReplies.set(wakeup.id, posted);
@@ -293,7 +293,7 @@ export function createWakeupActions({
         let queued: Run;
         if (key === root) {
           const { watchId } = await client.runs.get(wakeup.runId);
-          queued = await client.runs.create({ watchId, kind: "implementation" });
+          queued = await client.runs.create({ watchId: watchId!, kind: "implementation" });
         } else {
           const open = (await client.watches.list({ issue: key })).find((w) => w.doneAt === null);
           queued = open
