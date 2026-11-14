@@ -5,7 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { ApiRequestError, OpsAction, RunnerDrain } from "@watchtower/contract";
+import { ApiRequestError, DRAIN_MS, drainedError, OpsAction, RunnerDrain } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { DRAIN, drainEndLine, executeNote, GO_ON, NOT_IN_LOOP, NOT_INSTALLED, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP, SUPERVISOR_RESTART } from "../src/ops-tools.ts";
 import { changesSupervisor, commandEnv, composeJson, createOps, type Exec, FETCH_TIMEOUT_MS, githubRepo, INSTALL_TIMEOUT_MS, EXEC_OUTPUT_MAX, KILL_GRACE_MS, MERGE_TIMEOUT_MS, OPS_COMMANDS, MAIN_LINE_FORMAT, OUTPUT_TAIL, parseComposePs, parseMainLine, parseStatus, pullFollowUp, spawnExec, spawnStreams, STEP_TIMEOUTS } from "../src/ops.ts";
@@ -222,7 +222,8 @@ describe("the drain of op_execute", () => {
     });
     s.fake.runner.drain.mockImplementation(async (input, options) => {
       log.push("drain");
-      return s.drain.record = { ...input, since: "2026-10-28T10:00:00.000Z", until: "2026-10-28T10:10:00.000Z" };
+      const since = "2026-10-28T10:00:00.000Z";
+      return s.drain.record = { ...input, since, until: new Date(Date.parse(since) + DRAIN_MS).toISOString() };
     });
     s.fake.runner.endDrain.mockImplementation(async () => {
       log.push("end drain");
@@ -329,7 +330,7 @@ describe("the drain of op_execute", () => {
     const { call, fake, tools } = await drainSetup("up", DRAIN);
     await call(OP_EXECUTE);
     expect(drainTexts(fake)).toEqual([
-      `The runner ${RUNNER} claims no run and resumes no run until 2026-10-28T10:10:00.000Z. It asks each running run to stop at a safe point. The drain waits for these running runs:`,
+      `The runner ${RUNNER} claims no run and resumes no run until 2026-10-28T10:20:00.000Z. It asks each running run to stop at a safe point. The drain waits for these running runs:`,
       "  dev1 WT-7 dev",
       "The drain ended: no run of team WT is running.",
     ]);
@@ -337,7 +338,18 @@ describe("the drain of op_execute", () => {
     expect(tools.finished()!.summary).toContain("The drain ended: no run of the team was running. Then the restart ran.");
   });
 
-  it("up: a drain that ends at its until names the runs that the restart interrupts", async () => {
+  it("the timeline of the ops run says a run that stopped at a safe point, with its note, before the end of the drain", async () => {
+    const { call, fake } = await drainSetup("up", DRAIN);
+    fake.runs.get.mockImplementation(async (id) => ({ ...running[0]!, id, status: "interrupted", error: drainedError("Step 2 of the handoff: the grill.") }));
+    await call(OP_EXECUTE);
+    expect(fake.runs.get).toHaveBeenCalledWith("dev1");
+    expect(drainTexts(fake).slice(-2)).toEqual([
+      "Stopped at a safe point: dev1 WT-7 dev. Note: Step 2 of the handoff: the grill.",
+      "The drain ended: no run of team WT is running.",
+    ]);
+  });
+
+  it("up: a drain that ends at its until names the runs that the restart cuts", async () => {
     const { call, clock, fake, log, tools } = await drainSetup("up", DRAIN);
     // Each list of the running runs takes 1 minute, and dev1 stays running.
     fake.runs.list.mockImplementation(async () => {
@@ -555,7 +567,7 @@ describe("the drain of op_execute", () => {
     expect(drainEndLine({ end: "removed" })).toBe("The drain record was removed or replaced. Then the restart ran.");
   });
 
-  it("drainEndLine names the runs that the restart interrupts at until", () => {
+  it("drainEndLine names the runs that the restart cuts at until", () => {
     expect(drainEndLine({ end: "until", interrupted: ["dev1 WT-7 dev"] })).toBe("The drain ended at its until. The restart cut these runs in a turn: dev1 WT-7 dev.");
   });
 });

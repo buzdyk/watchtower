@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { drainedError } from "@watchtower/contract";
+import { DRAIN_MS, drainedError } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cliCheckout } from "../src/cli-checkout.ts";
 import { PRUNE_SCRIPT } from "../src/disk.ts";
@@ -558,7 +558,7 @@ describe("cli drain", () => {
         if (req.method === "PUT" && path === "/runner/drain") {
           bodies.push(JSON.parse(data));
           const since = new Date();
-          drain = { ...JSON.parse(data), since: since.toISOString(), until: new Date(since.getTime() + 600_000).toISOString() };
+          drain = { ...JSON.parse(data), since: since.toISOString(), until: new Date(since.getTime() + DRAIN_MS).toISOString() };
           sinces.push(since.toISOString());
           return json(drain);
         }
