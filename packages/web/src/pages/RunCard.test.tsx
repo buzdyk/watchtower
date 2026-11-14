@@ -99,7 +99,6 @@ describe("handoff shape", () => {
     for (const t of text) expect(row).toHaveTextContent(t);
   });
 
-  // The size reason names the limit that the shape recorded (WT-834), not a fixed number.
   it("shows the skimMaxLines of the shape in the reason size", () => {
     for (const skimMaxLines of [120, 0]) {
       const row = handoff(shape({ ...jev, skimMaxLines, proof: "output", proofReason: "jev", review: "skim", reviewReason: "size" }));

@@ -511,7 +511,7 @@ describe("createClaim", () => {
     // The claimed run has no shape on a first start.
     it("starts a first start with the blocks of the shape that Jev picked, the shape that it stores", async () => {
       const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.9 })) } satisfies JevPort;
-      // Over the skimMaxLines of the settings, so the size rule does not apply.
+      // Over a skimMaxLines of 50, so the size rule does not apply.
       const lineCounts = async () => ({ files: [{ path: "packages/runner/src/claim.ts", added: 60, removed: 1 }], paths: ["packages/runner/src/claim.ts"] });
       const pick = createHandoffShape({ jev, holdPaths: () => ["docs/adrs/**"], thresholds: () => ({ output: 0.8, light: 0.8, skimMaxLines: 50 }), lineCounts, log: () => {} });
       const claimed = run({ kind: "handoff", handoffShape: null });

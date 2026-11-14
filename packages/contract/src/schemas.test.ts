@@ -955,8 +955,7 @@ describe("handoff shapes", () => {
     expect(HandoffShape.safeParse(skim).success).toBe(false);
   });
 
-  // A shape from before WT-834 has the thresholds but no size limit: the read gives 50 with a Jev answer, skim or not,
-  // and null with none. A stored limit stays as it is.
+  // A stored limit stays as it is.
   it("reads a stored shape with no skimMaxLines key with 50 for a Jev answer, and null with none", () => {
     const { skimMaxLines: _m, ...old } = shape;
     const { skimMaxLines: _sm, ...oldNoJev } = noJev;

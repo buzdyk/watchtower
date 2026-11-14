@@ -85,8 +85,6 @@ describe("Run.handoffShape", () => {
     }
   });
 
-  // A shape from WT-814 has the thresholds but no size limit (WT-834): the read gives 50 with a Jev answer, skim or
-  // not, and null with none.
   it("reads a stored shape with no skimMaxLines key with 50 for a Jev answer, skim or not, and null with none", async () => {
     const { skimMaxLines: _m, ...oldJev } = jevShape;
     const { skimMaxLines: _sm, ...oldSafe } = safeShape;

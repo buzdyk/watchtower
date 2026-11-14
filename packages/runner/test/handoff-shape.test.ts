@@ -324,7 +324,6 @@ describe("the size rule of the pick of the shape", () => {
     expect(await setup({ files: sized(10), answer: jevAnswer(0.7, 0.3) }).pick("run1", input)).toMatchObject({ proof: "shots", review: "full" });
   });
 
-  // The limit comes from the settings of the team (WT-834), and the shape records it.
   it("the size rule reads skimMaxLines of the settings, and the shape records it", async () => {
     const thresholds = () => ({ ...THRESHOLDS, skimMaxLines: 20 });
     expect(await setup({ files: sized(21), answer: jevAnswer(0.9, 0.5), thresholds }).pick("run1", input)).toMatchObject({
@@ -351,6 +350,8 @@ describe("the size rule of the pick of the shape", () => {
     const thresholds = () => ({ ...THRESHOLDS, skimMaxLines: 0 });
     const empty = [{ path: "a.ts", added: 0, removed: 0 }];
     expect(await setup({ files: empty, answer: jevAnswer(0.9, 0.5), thresholds }).pick("run1", input)).toMatchObject({ ...skim, skimMaxLines: 0 });
+    const one = [{ path: "a.ts", added: 1, removed: 0 }];
+    expect(await setup({ files: one, answer: jevAnswer(0.9, 0.5), thresholds }).pick("run1", input)).toMatchObject({ review: "full", skimMaxLines: 0 });
     expect(await setup({ files: sized(11), answer: jevAnswer(0.9, 0.5), thresholds }).pick("run1", input)).toMatchObject({ review: "full", skimMaxLines: 0 });
   });
 
