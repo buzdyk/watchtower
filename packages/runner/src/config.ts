@@ -8,10 +8,6 @@ import { ApiRequestError, type ChangeTopic, DEFAULT_TEAM_SETTINGS, type Settings
 // runner reads the settings of its own team again.
 export const SETTINGS_TOPIC: ChangeTopic = "team_settings_versions";
 
-// The globs of the paths that hold a PR from a merge by the runner, with no settings version. They are paths of the
-// watchtower repo: a runner with another target repo sets merge_hold_paths on the settings page.
-export const DEFAULT_MERGE_HOLD_PATHS: readonly string[] = DEFAULT_TEAM_SETTINGS.mergeHoldPaths;
-
 // The error of the 404 of GET /teams/:team/settings for a team with no settings version (packages/api/src/routes/settings.ts).
 const NO_VERSION_ERROR = "settings of the team not found";
 

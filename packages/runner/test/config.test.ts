@@ -1,6 +1,6 @@
 import { ApiRequestError, DEFAULT_TEAM_SETTINGS, mergeVerdict, type SettingsVersion, type TeamSettings } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
-import { createTeamSettings, DEFAULT_MERGE_HOLD_PATHS, fixedSettings, maxRunsFlag } from "../src/config.ts";
+import { createTeamSettings, fixedSettings, maxRunsFlag } from "../src/config.ts";
 import { deferred, settingsVersion as version } from "./fakes.ts";
 
 // The fake api of the settings: each read gives the next answer, and the last answer after that.
@@ -46,7 +46,7 @@ describe("the settings of the team", () => {
       "handoff_after_dev: auto (default: no settings version)",
       "dev_after_scoping: manual (default: no settings version)",
       "auto_merge: never (default: no settings version)",
-      `merge_hold_paths: ${DEFAULT_MERGE_HOLD_PATHS.join(", ")} (default: no settings version)`,
+      `merge_hold_paths: ${DEFAULT_TEAM_SETTINGS.mergeHoldPaths.join(", ")} (default: no settings version)`,
       "release_test_pr: none (default: no settings version)",
       "max_runs: 5 (default: no settings version)",
     ]);
@@ -193,7 +193,7 @@ describe("the settings of the team", () => {
         ownCommits: [],
         files: ["packages/runner/src/runner.ts", file],
         openQuestions: 0,
-        config: { autoMerge: "rules", holdPaths: [...DEFAULT_MERGE_HOLD_PATHS] },
+        config: { autoMerge: "rules", holdPaths: [...DEFAULT_TEAM_SETTINGS.mergeHoldPaths] },
       });
       expect(verdict).toEqual({ decision: "hold", reasons: [`the PR touches hold paths: ${file}`] });
     }

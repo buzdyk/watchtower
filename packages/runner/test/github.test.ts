@@ -3,8 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { mergeVerdict } from "@watchtower/contract";
-import { DEFAULT_MERGE_HOLD_PATHS } from "../src/config.ts";
+import { DEFAULT_TEAM_SETTINGS, mergeVerdict } from "@watchtower/contract";
 import { createGitHub, HeadMovedError } from "../src/github.ts";
 import type { ExecFn } from "../src/worktree.ts";
 
@@ -569,7 +568,7 @@ describe("prMergeInput", () => {
     const { checks, files, ...pr } = input;
     const round = { id: "r", repo: "o/r", pr: 9, headSha: head, reviewerRunId: "x", coversSha: head, findings: [], createdAt: "2026-10-31T00:00:00.000Z" };
     expect(
-      mergeVerdict({ pr, checks, files, round, ownCommits: [], openQuestions: 0, config: { autoMerge: "rules", holdPaths: [...DEFAULT_MERGE_HOLD_PATHS] } }),
+      mergeVerdict({ pr, checks, files, round, ownCommits: [], openQuestions: 0, config: { autoMerge: "rules", holdPaths: [...DEFAULT_TEAM_SETTINGS.mergeHoldPaths] } }),
     ).toEqual({ decision: "hold", reasons: ["the PR touches hold paths: docs/adrs/0001.md"] });
   });
 
@@ -588,7 +587,7 @@ describe("prMergeInput", () => {
     const { checks, files, ...pr } = await github.prMergeInput({ cwd: "/repo", url });
     expect(files).toHaveLength(150);
     expect(files[120]).toBe(".github/workflows/ci.yml");
-    expect(mergeVerdict({ pr, checks, files, round: closedRound, ownCommits: [], openQuestions: 0, config: { autoMerge: "rules", holdPaths: [...DEFAULT_MERGE_HOLD_PATHS] } })).toEqual({
+    expect(mergeVerdict({ pr, checks, files, round: closedRound, ownCommits: [], openQuestions: 0, config: { autoMerge: "rules", holdPaths: [...DEFAULT_TEAM_SETTINGS.mergeHoldPaths] } })).toEqual({
       decision: "hold",
       reasons: ["the PR touches hold paths: .github/workflows/ci.yml"],
     });
