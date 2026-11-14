@@ -21,7 +21,7 @@ import type { GitHubPort } from "./github.ts";
 import type { LinearPort } from "./linear.ts";
 import type { Notes } from "./notes.ts";
 import type { KillResult, ProcessPort } from "./processes.ts";
-import { answersPrompt, chatReplyPrompt, issueLinkNote, resumePrompt, withIssueLine } from "./prompts.ts";
+import { answersPrompt, chatReplyPrompt, resumePrompt } from "./prompts.ts";
 import { masked } from "./run-env.ts";
 import type { Slots } from "./slots.ts";
 import type { Turns } from "./turns.ts";
@@ -458,17 +458,6 @@ export function createPoll({
         });
         for (const w of wakeups) if (w.reason === "question-answered") await logAnswer(w.refId);
       };
-      // A chat run whose watch got its issue by a link: the first turn on the issue gets the key, and the
-      // note marks the line as given for the run. The note posts at the init of the turn, so a turn that
-      // fails before the agent starts gives the line again next turn. A failed read or post also gives the
-      // line again next turn.
-      let onInit: (() => Promise<void>) | undefined;
-      if (r.kind === "chat" && r.issue) {
-        const note = issueLinkNote(r.issue);
-        const given = await step(notes.hasNote(r.id, r.watchId, [note]));
-        if (!given) prompt = withIssueLine(r.issue, prompt);
-        if (given === false) onInit = notes.noteAtInit(r.id, note);
-      }
       return await turns.run({ ...r, worktree }, prompt, cwd, {
         resumeId: r.sdkSessionId,
         onStart,
@@ -477,7 +466,6 @@ export function createPoll({
         chatBefore: before,
         afterTurn,
         stopBeats,
-        onInit,
         before: { status: r.status, error: r.error },
         ...(userMessage !== undefined && { message: userMessage }),
       });

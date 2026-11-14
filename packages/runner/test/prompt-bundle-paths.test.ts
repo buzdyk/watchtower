@@ -43,12 +43,12 @@ const isRepoSkill = (name: string) => REPO_SKILLS.includes(name);
 function promptTexts(): string[] {
   return [
     ...[null, BUNDLE].flatMap((bundle) => [
-      systemAppend(true, true, undefined, false, null, true, false, bundle),
-      systemAppend(true, false, undefined, true, "WT-1", true, true, bundle),
-      systemAppend(true, true, { pr: 12 }, false, null, true, false, bundle),
-      systemAppend(true, true, { pr: 12, merge: true }, false, null, true, false, bundle),
-      systemAppend(true, true, { pr: 12, answer: true }, false, null, true, false, bundle),
-      ...SHAPES.map((shape) => systemAppend(true, true, { pr: 12, shape }, false, null, true, false, bundle)),
+      systemAppend(true, true, undefined, false, true, false, bundle),
+      systemAppend(true, false, undefined, true, true, true, bundle),
+      systemAppend(true, true, { pr: 12 }, false, true, false, bundle),
+      systemAppend(true, true, { pr: 12, merge: true }, false, true, false, bundle),
+      systemAppend(true, true, { pr: 12, answer: true }, false, true, false, bundle),
+      ...SHAPES.map((shape) => systemAppend(true, true, { pr: 12, shape }, false, true, false, bundle)),
       checkSystemAppend(true, null, bundle),
       checkSystemAppend(true, 12, bundle),
     ]),

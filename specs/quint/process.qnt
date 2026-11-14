@@ -14,7 +14,7 @@
 // end, and each send of the replies of an answer run pushes. Of segment 4, the blockers, the hold and the stack: no
 // issue of the model has a blocker. Edits: commit gives the branch a commit with no changes left. The push gate.
 // Of segment 5, Scope and Dev of an extraction, the auto actions of Jev, unfix, and a filing that fails: the runner
-// files an extraction in one step. Of segment 6, a link of an issue to the chat, and the publish steps one by one.
+// files an extraction in one step. Of segment 6, the publish steps one by one.
 // Of ADR 0028, the dev run that ends done with a document of its issue and no PR, and moves the issue to In Review:
 // the model fails each dev run that ends with no PR.
 // A person moves an issue in Linear only to Done or Canceled: another move by a person can break each rule of the

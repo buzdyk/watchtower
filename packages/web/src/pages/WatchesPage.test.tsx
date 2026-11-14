@@ -569,7 +569,7 @@ describe("watches in progress", () => {
     ["dev", "Dev", ["WT-2: Sync the issues", "WT-5: Sync the issues"]],
     ["handoff", "Handoff", ["WT-3: Sync the issues", "WT-4: Sync the issues", "WT-9: Sync the issues"]],
     // Two chats without an issue get different names: the title names each.
-    ["chats", "Chats", ["No issue: Look at the logs", "No issue: Write an ADR", "WT-8: Chat"]],
+    ["chats", "Chats", ["No issue: Look at the logs", "No issue: Write an ADR"]],
   ] as const)("shows on /watches/%s only the watches of that section", async (stage, title, labels) => {
     const rows = [
       inProgressWatch({ id: "w1", issue: "WT-1", latestRun: run({ kind: "scoping" }) }),
@@ -578,9 +578,8 @@ describe("watches in progress", () => {
       inProgressWatch({ id: "w4", issue: "WT-4", latestRun: run({ kind: "merge" }) }),
       inProgressWatch({ id: "w5", issue: "WT-5", latestRun: run({ kind: null, branch: "greg/wt-5" }) }),
       inProgressWatch({ id: "w6", issue: null, issueTitle: null, issueStatus: null, prompt: "Look at the logs\nThe runner stops." }),
-      // A chat, with or without an issue.
+      // A chat has no issue (ADR 0037).
       inProgressWatch({ id: "w7", issue: null, issueTitle: null, issueStatus: null, prompt: "Write an ADR", latestRun: run({ issue: null, kind: "chat" }) }),
-      inProgressWatch({ id: "w8", issue: "WT-8", latestRun: run({ issue: "WT-8", kind: "chat" }) }),
       inProgressWatch({ id: "w9", issue: "WT-9", latestRun: run({ kind: "answer" }) }),
     ];
     const v = view(fakeClient({ inProgress: async () => rows }), `/watches/${stage}`);
@@ -939,8 +938,7 @@ describe("done list", () => {
     expect(unsynced).not.toHaveTextContent("Keep it small");
   });
 
-  it("shows a chat row: the first line of the prompt, a Chat badge, the duration and the message count, and a PR only when it has one", async () => {
-    const pr = "https://github.com/buzdyk/watchtower/pull/13";
+  it("shows a chat row: the first line of the prompt, a Chat badge, the duration and the message count, and no PR", async () => {
     const v = view(
       fakeClient({
         done: async () => [
@@ -958,17 +956,11 @@ describe("done list", () => {
               messageCount: 4,
             }),
           },
-          // A chat on an issue that opened a PR.
-          {
-            kind: "watch",
-            watch: doneWatch({ id: "w2", issue: "WT-2", issueTitle: "Store the runs", firstRunKind: "chat", prompt: "Any blind spots?", messageCount: 1, prUrl: pr, prOpenedAt: "2026-10-20T11:00:00.000Z" }),
-          },
         ],
       }),
       "/watches/done",
     );
     const chat = await v.findByRole("article", { name: "No issue: Look at the logs" });
-    const onIssue = v.getByRole("article", { name: "WT-2: Any blind spots?" });
     expect(within(chat).getByRole("link", { name: "No issue: Look at the logs" })).toHaveAttribute("href", "/watches/w1");
     expect(within(chat).getByText("Chat")).toBeInTheDocument();
     expect(chat).toHaveTextContent("Took 3m 20s");
@@ -976,10 +968,6 @@ describe("done list", () => {
     expect(chat).not.toHaveTextContent(/runs?\b/);
     expect(within(chat).queryByRole("link", { name: /Pull request/ })).not.toBeInTheDocument();
     for (const text of ["Closed on merge", "Marked done"]) expect(chat).not.toHaveTextContent(text);
-
-    expect(within(onIssue).getByRole("link", { name: "WT-2: Any blind spots?" })).toBeInTheDocument();
-    expect(onIssue).toHaveTextContent("1 message");
-    expect(within(onIssue).getByRole("link", { name: "Pull request #13" })).toHaveAttribute("href", pr);
   });
 
   it("shows an ops row as one line: the action label, the status of the op, the done date and a link to the watch", async () => {

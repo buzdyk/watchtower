@@ -6,7 +6,6 @@ import {
   CreateMessage,
   DEV_STATUSES,
   DONE_WAITS,
-  LinkWatch,
   SetWatchPr,
   StartKind,
   type Actor,
@@ -303,23 +302,6 @@ function WatchChat({ watchId }: { watchId: string }) {
     watchWrites.current += 1;
     state.update((chat) => ({ ...chat, watch: { ...chat.watch, ...watch } }));
   };
-  // The linked issue shows at once: the header, the Draft tab and the suggestion rows of the issue. The watch then
-  // gives its runs with the issue. The form or the button of the link goes from the page, so the heading of
-  // the issue gets the focus. The header shows before the focus moves, because the heading is new.
-  const linkIssue = async (key: string) => {
-    const watch = await client.watches.link(watchId, { issue: key });
-    flushSync(() => {
-      changeWatch(watch);
-      started(watch);
-    });
-    document.getElementById("page-title")?.focus();
-    reloadWatch();
-  };
-  // An ops watch and a check watch take no issue (ADR 0017, ADR 0024).
-  const onLink =
-    state.data && !state.data.watch.issue && !state.data.watch.doneAt && !isOps(state.data.watch) && !isCheck(state.data.watch)
-      ? linkIssue
-      : null;
   // The new run shows at once. The watch then tells what waits, as after a sent message.
   const runStarted = (run: Run) => {
     watchWrites.current += 1;
@@ -459,12 +441,10 @@ function WatchChat({ watchId }: { watchId: string }) {
         {state.data && <AgentWorking run={state.data.watch.runs.at(-1)} />}
         {state.data && (
           <ChatLog
-            watchId={watchId}
             entries={state.data.entries}
             facts={state.data.facts}
             box={boxes.box}
             onStarted={started}
-            onLink={onLink}
           />
         )}
       </div>
@@ -550,7 +530,6 @@ function WatchChat({ watchId }: { watchId: string }) {
           <div className="watch-controls">
             {/* A done watch has no PR control, so an open form and its text do not come back after Resume. */}
             {!state.data.watch.doneAt && <WatchPr prUrl={prUrl} onSet={setPr} />}
-            {onLink && <LinkIssueForm onLink={onLink} />}
             {/* The run buttons and Mark done share one row. The reasons and the errors go under it. */}
             <div className="watch-actions">
               {/* A new IssueRuns when the watch goes done or opens again, so the error of an old start
@@ -583,82 +562,6 @@ function WatchChat({ watchId }: { watchId: string }) {
         )}
       </div>
     </section>
-  );
-}
-
-// The user links a Linear issue to a watch that started without one. The form shows the error of the API as it is.
-function LinkIssueForm({ onLink }: { onLink: (issue: string) => Promise<void> }) {
-  const id = useId();
-  const [key, setKey] = useState("");
-  const [invalid, setInvalid] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [sending, setSending] = useState(false);
-  const input = useRef<HTMLInputElement>(null);
-  // The disabled form drops the focus while the link goes out. After a failed link, the focus goes back to
-  // the key when the form is enabled again, for a retry.
-  const refocus = useRef(false);
-  useEffect(() => {
-    if (!refocus.current || sending) return;
-    refocus.current = false;
-    input.current?.focus();
-  });
-
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    setError(null);
-    const parsed = LinkWatch.safeParse({ issue: key.trim().toUpperCase() });
-    if (!parsed.success) {
-      setInvalid(parsed.error.issues[0]?.message ?? "not an issue key");
-      input.current?.focus();
-      return;
-    }
-    setInvalid(null);
-    setSending(true);
-    try {
-      await onLink(parsed.data.issue);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-      refocus.current = true;
-    } finally {
-      setSending(false);
-    }
-  };
-
-  return (
-    <form className="link-issue" aria-label="Link an issue" onSubmit={submit} noValidate>
-      <fieldset className="watch-fields" disabled={sending}>
-        <legend className="visually-hidden">Link an issue</legend>
-        <div className="field">
-          <label htmlFor={`${id}-key`}>Issue key</label>
-          <input
-            ref={input}
-            id={`${id}-key`}
-            value={key}
-            onChange={(e) => setKey(e.target.value)}
-            placeholder="WT-12"
-            autoComplete="off"
-            spellCheck={false}
-            aria-invalid={invalid ? true : undefined}
-            aria-describedby={invalid ? `${id}-key-error` : undefined}
-          />
-          {invalid && (
-            <span id={`${id}-key-error`} className="field-error">
-              {invalid}
-            </span>
-          )}
-        </div>
-      </fieldset>
-      {error && (
-        <p className="state-error" role="alert">
-          Could not link the issue: {error}
-        </p>
-      )}
-      <div className="actions">
-        <button type="submit" className="secondary" disabled={sending}>
-          {sending ? "Linking…" : "Link issue"}
-        </button>
-      </div>
-    </form>
   );
 }
 
@@ -879,8 +782,8 @@ function IssueRuns({
     onFullHandoffSending(next === "full-handoff");
   };
   const [error, setError] = useState<{ noun: string; message: string } | null>(null);
-  // A chat takes only chat runs (ADR 0011), also after it got an issue.
-  if (!watch.issue || watch.doneAt || isChat(watch)) return null;
+  // A chat has no issue (ADR 0037), so it gets no button that starts another kind of run.
+  if (!watch.issue || watch.doneAt) return null;
   const running = watch.runs.some(isActive);
 
   const start = async (kind: StartKind, noun: string) => {
@@ -1339,9 +1242,6 @@ const isChat = (watch: WatchWithRuns) => watch.runs.some((r) => r.kind === "chat
 // A watch with an ops run is an ops watch: it takes no other run, no issue and no message (ADR 0017).
 const isOps = (watch: WatchWithRuns) => watch.runs.some((r) => r.kind === "ops");
 
-// A watch with a check run holds the release checks of a release: it takes no other run and no issue (ADR 0024).
-const isCheck = (watch: WatchWithRuns) => watch.runs.some((r) => r.kind === "check");
-
 // The kind of a new run that does the work of the run. A run from before the kind was stored is an
 // implementation run when it has a branch, as in the runner. Null for a kind that the page cannot start.
 function startKind(run: Run | undefined): StartKind | null {
@@ -1407,18 +1307,15 @@ function LoadState({ state: { data, error, loading } }: { state: Pick<Live<unkno
 }
 
 type ChatLogProps = {
-  // The watch of the messages.
-  watchId: string;
   entries: Entry[];
   facts: PickFacts | null;
   // The minimized or open state of a box, by its key.
   box: (key: string) => Box;
   onStarted: (watch: Watch) => void;
-  onLink: ((issue: string) => Promise<void>) | null;
 };
 
 // The questions are in the Inbox tab, not in the log.
-function ChatLog({ watchId, entries, facts, box, onStarted, onLink }: ChatLogProps) {
+function ChatLog({ entries, facts, box, onStarted }: ChatLogProps) {
   const shown = entries.filter((e) => e.kind !== "question");
   return (
     // The log does not announce: a load re-renders its entries, and a subagent group moves to the top with each
@@ -1437,10 +1334,8 @@ function ChatLog({ watchId, entries, facts, box, onStarted, onLink }: ChatLogPro
               ) : e.kind === "suggestion" ? (
                 <SuggestionList
                   suggestion={e.suggestion}
-                  watchId={watchId}
                   facts={facts}
                   onStarted={onStarted}
-                  onLink={onLink}
                   box={box(boxKey("suggestion", e.suggestion.id))}
                 />
               ) : e.kind === "message" ? (

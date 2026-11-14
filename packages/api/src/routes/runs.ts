@@ -291,8 +291,8 @@ const hasRun = async (store: Store, watchId: string) =>
 const aRun = (kind: StartKind) => `${/^[aeiou]/.test(kind) ? "an" : "a"} ${kind} run`;
 
 // Throws 400 on kind when the run does not fit the watch: a chat takes only chat runs, and a chat run goes
-// only in a chat, or as the first run of a watch without an issue (ADR 0011). An ops watch takes no other run
-// (ADR 0017). A check watch takes no other run (ADR 0024).
+// only in a chat, or as the first run of a watch without an issue (ADR 0011). A chat has no issue (ADR 0037).
+// An ops watch takes no other run (ADR 0017). A check watch takes no other run (ADR 0024).
 export async function requireChatFits(store: Store, watch: Watch, kind: StartKind) {
   if (await isOps(store, watch.id)) throw badKind(`an ops watch takes no other run, not ${aRun(kind)}`);
   if (await isCheck(store, watch.id)) throw badKind(`a check watch takes no other run, not ${aRun(kind)}`);

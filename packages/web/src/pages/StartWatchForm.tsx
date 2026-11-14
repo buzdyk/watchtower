@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { ApiRequestError, CreateWatch, type InProgressWatch, type StartedWatch } from "@watchtower/contract";
+import { ApiRequestError, CreateWatch, type StartedWatch } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { MAIN_TEAM, pickerTeams, useRunners, useTeams } from "../runners.tsx";
 import { unknownStartText } from "./startError.ts";
@@ -20,9 +20,6 @@ type Errors = { prompt?: string; issue?: string };
 
 // A start that the API does not answer in this time stops, so that "Starting…" does not stay until a reload.
 export const START_TIMEOUT_MS = 30_000;
-
-// A watch whose latest run is a chat run is a chat (ADR 0011). A chat takes only chat runs.
-export const isChatWatch = (watch: InProgressWatch) => watch.latestRun?.kind === "chat";
 
 // Starts a chat without an issue key, and a watch with a scoping run with one. The issue key is optional,
 // under "Advanced ›". A chat gets the team that the user picks, WT by default, when the api has two teams or more

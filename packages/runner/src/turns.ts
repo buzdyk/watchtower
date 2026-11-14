@@ -26,8 +26,6 @@ export type StartInput = {
   // A scoping run on an issue opens the draft of the epic with these members: the issue first,
   // then its children.
   epic?: EpicMember[];
-  // Runs at the init message of the SDK in the first turn of the run.
-  onInit?: () => Promise<void>;
 };
 
 // The runs of the agent: the start of a claimed run, the end of each turn with the status of the run, the handoff
@@ -72,7 +70,7 @@ export function createTurns({
   // turn stops them at its end. Without it, the turn starts its own beats.
   async function startRun(
     claimed: Run,
-    { kind, prompt, cwd, branch, worktree, prUrl, baseSha, base, epic, onInit }: StartInput,
+    { kind, prompt, cwd, branch, worktree, prUrl, baseSha, base, epic }: StartInput,
     stopBeats?: () => void,
   ): Promise<Outcome> {
     return exclusive(claimed.id, async () => {
@@ -82,7 +80,7 @@ export function createTurns({
       await client.runs.heartbeat(claimed.id);
       const r: Working = { ...claimed, kind, worktree, branch, ...set, ...(prUrl ? { checkedPr: prUrl } : {}) };
       if (r.issue && epic) await client.drafts.open(r.issue, { runId: r.id, members: epic });
-      return run(r, prompt, cwd, { stopBeats, onInit });
+      return run(r, prompt, cwd, { stopBeats });
     });
   }
 

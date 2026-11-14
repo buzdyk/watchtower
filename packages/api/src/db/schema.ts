@@ -118,7 +118,7 @@ export const questions = pgTable(
     runId: text("run_id")
       .notNull()
       .references((): AnyPgColumn => runs.id),
-    // The issue of the watch. Null in a watch without an issue, until the user links an issue.
+    // The issue of the watch. Null in a watch without an issue.
     issue: text("issue"),
     question: text("question").notNull(),
     options: jsonb("options").$type<QuestionOption[]>().notNull(),

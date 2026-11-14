@@ -68,7 +68,6 @@ function claimOf({ claims = [] as (Run | null | Error)[], maxRuns = 2, watch = w
     watchPr: async () => ({ url: "https://github.com/buzdyk/watchtower/pull/9", base: "main", createdAt: iso(T0) }) as never,
     mergeBaseError: () => null,
     handoffShape,
-    noteAtInit: () => async () => {},
     beat: () => () => {},
     startRun,
     now: () => clock.now,

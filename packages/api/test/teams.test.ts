@@ -71,17 +71,6 @@ describe("the team of a watch", () => {
     const { run: ns } = await client.ops.start({ action: "runner", team: "NS" });
     expect(await client.watches.get(ns.watchId)).toMatchObject({ team: "NS" });
   });
-
-  it("takes no issue of another team: 409", async () => {
-    const { call, client } = await setup();
-    await client.issues.upsert([issueInput({ key: "NS-4", team: "NS" }), issueInput({ key: "WT-4" })]);
-    const { watch } = await client.watches.create({ prompt: "Look into the logs" });
-    expect(await call("POST", `/watches/${watch.id}/issue`, { issue: "NS-4" })).toEqual({
-      status: 409,
-      body: { error: "issue NS-4 is not of the team of the watch, WT" },
-    });
-    expect(await client.watches.link(watch.id, { issue: "WT-4" })).toMatchObject({ issue: "WT-4", team: "WT" });
-  });
 });
 
 describe("the claim and the wakeups by team", () => {
