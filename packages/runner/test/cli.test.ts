@@ -386,7 +386,12 @@ describe("cli supervise", () => {
     expect(cwd).toBe(tmpdir());
     expect(stderr).toContain("supervisor: team WT, pid ");
     expect(stderr).not.toContain("WATCHTOWER_RUN is set");
-    // The checkout has no DIGEST: the supervisor gets packageDigest null, and installs no runner package.
+  }, 60_000);
+
+  // The checkout has no DIGEST: the supervisor gets packageDigest null, and installs no runner package.
+  it("says runner package none in the start line in a checkout with no DIGEST", async () => {
+    const { code, stderr } = await supervise({ WATCHTOWER_RUN: "" });
+    expect(code).toBeNull();
     expect(stderr).toMatch(/, runner package none\n/);
   }, 60_000);
 
