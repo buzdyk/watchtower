@@ -1396,8 +1396,10 @@ export const HANDOFF_SHAPE_IS_SET = "the run has a handoff shape";
 // The error of the 409 of a PATCH with handoffOutcome on a handoff run with no shape: the shape gives the counts
 // that the outcome has.
 export const HANDOFF_SHAPE_NOT_SET = "the run has no handoff shape";
-// The error of a run that the user stopped.
+// The error of a run that the user stopped, also through the overseer on behalf of the user (ADR 0040).
 export const STOPPED_BY_USER = "Stopped by the user.";
+// The error of a run that the overseer stopped for itself (ADR 0040).
+export const STOPPED_BY_OVERSEER = "Stopped by the overseer.";
 // The error of the active run of a watch whose issue left its team (ADR 0033): the issue moved to another team, or
 // Linear deleted it. The run stops as in a stop of the user, and the watch ends.
 export const ISSUE_LEFT_TEAM = "The issue left the team of the watch.";

@@ -470,7 +470,8 @@ export function createClient(options: ClientOptions) {
       interrupt: (runId: string, reason: string, more: Omit<s.InterruptRun, "reason"> = {}, options?: RequestOptions) =>
         call("POST", `/runs/${id(runId)}/interrupt`, s.Run, { reason, ...more } satisfies s.InterruptRun, options),
       // The user stops a running, waiting or interrupted run that is not an ops run. The run fails with
-      // STOPPED_BY_USER and gets stoppedAt, its pending wakeups end, and the runner gets a run-stopped wakeup.
+      // STOPPED_BY_USER, or STOPPED_BY_OVERSEER for a stop of the overseer (ADR 0040), and gets stoppedAt, its
+      // pending wakeups end, and the runner gets a run-stopped wakeup.
       // 409 for another status, an ops run, or while a publish of the draft of the run waits for the runner.
       stop: (runId: string) => call("POST", `/runs/${id(runId)}/stop`, s.Run),
       // The user starts a queued run now, past max_runs: the run gets forcedAt, and the runner gives it a free slot or

@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { type Actor, createClient, FEED_PAGE_MAX, type FeedEvent, type Via, WRITER_HEADERS } from "@watchtower/contract";
+import {
+  type Actor,
+  createClient,
+  FEED_PAGE_MAX,
+  type FeedEvent,
+  STOPPED_BY_OVERSEER,
+  STOPPED_BY_USER,
+  type Via,
+  WRITER_HEADERS,
+} from "@watchtower/contract";
 import { watches } from "../src/db/schema.ts";
 import { agentRun, issueInput, questionInput, setup, syncTodo, TOKEN } from "./helpers.ts";
 
@@ -159,6 +168,17 @@ describe.each(WRITERS)("the writes of table 2 with $name", ({ headers, actor, vi
     expect(events.find((e) => e.id === `run:${chat.run.id}-failed`)).toMatchObject({ actor, via });
     expect(events.find((e) => e.id === `watch:${watch.id}-done`)).toMatchObject({ actor, via, text: "Mark done." });
     expect(events.find((e) => e.id === `chat:${chat.chat.id}-closed`)).toMatchObject({ actor, via });
+  });
+
+  it("POST /runs/:id/stop: run.error and the detail of run-failed name the overseer only for a stop of the overseer", async () => {
+    const { app, client } = await setup();
+    const run = await agentRun(client, "WT-1");
+    const stopped = await clientWith(app, headers).runs.stop(run.id);
+    const error = actor === "overseer" ? STOPPED_BY_OVERSEER : STOPPED_BY_USER;
+    expect(stopped).toMatchObject({ status: "failed", error });
+    expect((await client.runs.get(run.id)).error).toBe(error);
+    const event = (await feed(client)).find((e) => e.id === `run:${run.id}-failed`);
+    expect(event).toMatchObject({ actor, via, kind: "run-failed", detail: error });
   });
 });
 

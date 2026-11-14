@@ -22,6 +22,7 @@ import {
   RUN_IS_RUNNING,
   RUN_IS_STOPPED,
   RUN_TURN_OF_OTHER_RUNNER,
+  STOPPED_BY_OVERSEER,
   STOPPED_BY_USER,
   StoredHandoffShape,
   UpdateRun,
@@ -717,7 +718,8 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
       });
       return c.json(row satisfies Run);
     })
-    // The user or the overseer (writerOf) stops the run. stoppedAt is the lock: no later change of status, heartbeat or wakeup makes the run
+    // The user or the overseer (writerOf) stops the run. The error is STOPPED_BY_OVERSEER for a stop of the overseer,
+    // else STOPPED_BY_USER. stoppedAt is the lock: no later change of status, heartbeat or wakeup makes the run
     // active again. Each wakeup that the stop acks gets delivered false: no agent got it. A chat-reply message
     // goes to a later run of the watch. An ops run is the supervisor's: no stop. While a publish of the draft of the
     // run waits for the runner (a scoping-complete wakeup of the run), the stop gets 409: an ack of that wakeup
@@ -737,7 +739,9 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
             .limit(1),
         );
         if (publish) throw conflict("a publish of the draft waits for the runner");
-        return withStack(tx, await stopRun(tx, run, STOPPED_BY_USER, writerOf(c)));
+        const writer = writerOf(c);
+        const error = writer.actor === "overseer" ? STOPPED_BY_OVERSEER : STOPPED_BY_USER;
+        return withStack(tx, await stopRun(tx, run, error, writer));
       });
       return c.json(row satisfies Run);
     })
