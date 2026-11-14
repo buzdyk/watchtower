@@ -391,7 +391,7 @@ describe("release checks", () => {
     });
   });
 
-  it("a check watch takes no other run and no issue", async () => {
+  it("a check watch takes no other run", async () => {
     const { call, checkRun } = await running();
     const res = await call("POST", `/watches/${checkRun.watchId}/runs`, { kind: "chat", prompt: "Hi" });
     expect(res.status).toBe(400);
