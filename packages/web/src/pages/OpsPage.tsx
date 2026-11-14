@@ -353,14 +353,18 @@ function DrainLine({
   const section = useRef<HTMLElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const mounted = useRef(false);
+  // True while the request of "Go on now" has no response.
+  const pending = useRef(false);
   // The line goes after "Go on now", or at a load or at until. When the focus is in the line, the tab panel of the
-  // line gets the focus. The line is still in the page when this cleanup runs.
+  // line gets the focus. The line is still in the page when this cleanup runs. A browser moves the focus from the
+  // disabled button to the body. When the line goes before the response, the tab panel gets that focus too.
   useLayoutEffect(() => {
     mounted.current = true;
     const el = section.current;
     return () => {
       mounted.current = false;
-      if (el?.contains(document.activeElement)) el.closest<HTMLElement>("[role=tabpanel]")?.focus();
+      const lost = document.activeElement === null || document.activeElement === document.body;
+      if (el?.contains(document.activeElement) || (pending.current && lost)) el?.closest<HTMLElement>("[role=tabpanel]")?.focus();
     };
   }, []);
   const client = useClient();
@@ -378,8 +382,10 @@ function DrainLine({
     setError(null);
     // A screen reader reads the status only when its text changes. The same text again must first go away.
     announce("");
+    pending.current = true;
     try {
       await client.runners.endDrain({ team, since: drain.since });
+      pending.current = false;
       if (mounted.current) {
         // A browser moves the focus from the disabled button to the body. Then the tab panel gets the focus.
         if (document.activeElement === document.body) section.current?.closest<HTMLElement>("[role=tabpanel]")?.focus();
@@ -389,6 +395,7 @@ function DrainLine({
       // show a new drain before the response arrives: that drain stays.
       live.update((list) => list.map((r) => (r.team === team && r.drain?.since === drain.since ? { ...r, drain: null } : r)));
     } catch (err) {
+      pending.current = false;
       // The button must be enabled before it can get the focus.
       flushSync(() => {
         setError(err instanceof Error ? err.message : String(err));

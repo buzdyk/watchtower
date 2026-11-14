@@ -1079,6 +1079,24 @@ describe("ops page", () => {
       expect(within(await line(v)).getByText("From make runner or make up in a console")).toBeInTheDocument();
     });
 
+    it("gives the focus to the tab panel when a new drain replaces the line before the end of the old drain arrives", async ({ signal }) => {
+      const user = setupUser(signal);
+      let state: RunnerDrain | null = drain();
+      // A browser moves the focus from the disabled button to the body. jsdom does not, so the stub does it.
+      const endDrain = () => {
+        (document.activeElement as HTMLElement | null)?.blur();
+        expect(document.activeElement).toBe(document.body);
+        return new Promise<void>(() => {});
+      };
+      const v = view(client(() => state, { endDrain }), COMMANDS);
+      within(await line(v)).getByRole("button", { name: "Go on now" }).focus();
+      await user.keyboard("{Enter}");
+      state = drain({ opsRunId: null, since: ago(1_000) });
+      await act(async () => changes.change("runner_report"));
+      expect(await within(await line(v)).findByText("From make runner or make up in a console")).toBeInTheDocument();
+      expect(document.activeElement).toBe(within(page(v)).getByRole("tabpanel", { name: "Commands" }));
+    });
+
     it("keeps the line with the error when the end of the drain fails", async ({ signal }) => {
       const user = setupUser(signal);
       const v = view(client(() => drain(), { endDrain: () => Promise.reject(new Error("HTTP 500")) }), COMMANDS);
