@@ -264,10 +264,10 @@ export function createOpsTools({
   let drainAnswer = false;
   // How the drain of op_execute ended. Null when no drain ran: the answer is not DRAIN, or no step restarted the runner.
   let drained: OpsDrainEnd | null = null;
-  // up and release: the running runs of other teams after the drain, just before the restart. The drain waits only for
-  // the runs of the team of the supervisor, so the restart stops the turns of these runs. The summary names them.
+  // A restart by make up: the running runs of other teams after the drain, just before the restart. The drain waits only
+  // for the runs of the team of the supervisor, so make up stops the turns of these runs. The summary names them.
   let notDrained: string[] = [];
-  // up and release: true when the list of the running runs of other teams after the drain failed. The summary then
+  // A restart by make up: true when the list of the running runs of other teams after the drain failed. The summary then
   // says that the restart can stop runs that it does not name.
   let notDrainedUnknown = false;
 
@@ -333,12 +333,11 @@ export function createOpsTools({
   // not named.
   const otherTeamRuns = async (): Promise<string[]> => (await runningRuns()).filter((x) => x.drainWaits === false).map(runLabel);
 
-  // The drain of the runner of the team, just before the step that restarts it (WT-818). The messages of the drain go
-  // to the timeline of this run, in their order. A drain that throws does not stop the restart: the restart then runs
-  // at once, as after a drain that did not start. up and release stop the runs of each team, and the drain waits only
-  // for the runs of the team, so the timeline names the runs of other teams: at the start of the drain, and again
-  // after it, as the restart stops them.
-  const drain = async () => {
+  // The drain of the runner of the team, just before the restart step (WT-818). Its messages go to the timeline of this
+  // run, in order. A drain that throws does not stop the restart. Only make up stops the runs of other teams: then the
+  // timeline names them at the start of the drain and after it. make runner restarts only the runner of the team.
+  const drain = async (step: string) => {
+    const stopsOthers = everyTeam && step === "make up";
     let said: Promise<void> = Promise.resolve();
     const say = (text: string) => {
       said = said
@@ -358,10 +357,12 @@ export function createOpsTools({
         return null;
       }
     };
-    if (everyTeam) {
+    if (stopsOthers) {
       const atStart = await listOthers("at its start");
       if (atStart?.length) say(`The drain waits only for the runs of team ${team}. It does not wait for these running runs of other teams: ${atStart.join(", ")}.`);
     }
+    // The question of up and release lists the runs of each team, so the end of the drain names the team, also before
+    // make runner.
     const teamSay = everyTeam ? (text: string) => say(text.replace("no run is running", `no run of team ${team} is running`)) : say;
     try {
       drained = await drainRunner({ client, team, opsRunId: r.id, say: teamSay, pollMs: drainPollMs, now });
@@ -369,7 +370,7 @@ export function createOpsTools({
       drained = { end: "failed", error: (err as Error).message };
       say(`The drain failed: ${sentence((err as Error).message)} The restart runs at once.`);
     }
-    if (everyTeam) {
+    if (stopsOthers) {
       const after = await listOthers("after it");
       if (after === null) {
         notDrainedUnknown = true;
@@ -870,6 +871,7 @@ export function createOpsTools({
   }
 
   // How the drain of op_execute ended, for the summary. None when the answer is not DRAIN, or when op_execute ran no steps.
+  // Only a drain before make up sets notDrained and notDrainedUnknown, so only make up names the runs of other teams.
   function drainLines(): string[] {
     if (!drainAnswer || !executed) return [];
     if (!drained) return [NO_DRAIN_LINE];

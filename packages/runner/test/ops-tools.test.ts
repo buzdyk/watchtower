@@ -387,7 +387,8 @@ describe("the drain of op_execute", () => {
     expect(tools.finished()!.summary).not.toContain("A person ended the drain");
   });
 
-  // up and release stop the runs of each team, and the drain waits only for the runs of the team of the supervisor.
+  // make up stops the runs of each team, and the drain waits only for the runs of the team of the supervisor. The release
+  // of the fake is the first release, so its follow-up is make up.
   for (const action of ["up", "release"] as const) {
     it(`${action}: on drain with only a run of another team running, the timeline and the summary name it as not drained`, async () => {
       const { call, fake, log, tools } = await drainSetup(action, DRAIN);
@@ -408,6 +409,27 @@ describe("the drain of op_execute", () => {
       expect(summary).not.toMatch(/no run (is|was) running/);
     });
   }
+
+  // make runner restarts only the runner of the team: the api does not restart, and the runner of another team goes on.
+  it("release with the follow-up make runner: on drain, the timeline and the summary name no run of another team", async () => {
+    const PREV = "c".repeat(40);
+    const { call, fake, log, tools } = await drainSetup("release", DRAIN, { over: { diffs: { [`${PREV}..${"b".repeat(40)}`]: ["packages/runner/src/ops.ts"] } } });
+    fake.releases.list.mockResolvedValue([release({ id: "rel0", runId: "old", status: "done", sha: PREV }), release({ prevSha: PREV })]);
+    const ns1 = run({ id: "ns1", kind: "implementation", issue: "NS-3", status: "running" });
+    fake.runs.list.mockImplementation(async (params) => (params?.team === "WT" ? [] : [ns1]));
+    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, followUp: "runner", drain: { end: "skipped" } });
+    expect(log.at(-1)).toBe("make runner");
+    const timeline = drainTexts(fake).join("\n");
+    expect(timeline).toContain("No drain: no run of team WT is running. The restart runs at once.");
+    expect(timeline).not.toContain("ns1");
+    expect(timeline).not.toContain("The restart stop");
+    await call(OP_HEALTH);
+    expect((await call(OP_FINISH, { status: "failed", summary: "Test." })).error).toBe(false);
+    const summary = tools.finished()!.summary;
+    expect(summary).toContain("No drain ran.");
+    expect(summary).not.toContain("ns1");
+    expect(summary).not.toContain("the restart stop");
+  });
 
   it("up: a run of another team that ends during the drain is not in the summary as stopped by the restart", async () => {
     const { call, fake, tools } = await drainSetup("up", DRAIN);
