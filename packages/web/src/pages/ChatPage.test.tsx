@@ -174,11 +174,16 @@ describe("Start now", () => {
     const client = fakeClient({ getChat, startNow: async () => forced });
     const v = view(client, "/chats/c1");
     const button = await v.findByRole("button", { name: "Start now" });
+    // Start now and its note are in the row of the agent status, so they line up with it.
+    const status = v.getByRole("complementary", { name: "Agent status" });
+    expect(status).toContainElement(button);
+    expect(status).toContainElement(v.getByText(/^Goes past max_runs:/));
     // The reload after the start gets the forced run.
     getChat.mockImplementation(async () => chatWithRuns({ runs: [forced] }));
     await user.click(button);
     expect(client.runs.startNow).toHaveBeenCalledWith("r9");
-    expect(await v.findByText(/^Forced .*: the run takes a free slot or the one extra slot of the team\./)).toBeInTheDocument();
+    const note = await v.findByText(/^Forced .*: the run takes a free slot or the one extra slot of the team\./);
+    expect(v.getByRole("complementary", { name: "Agent status" })).toContainElement(note);
     expect(v.queryByRole("button", { name: "Start now" })).not.toBeInTheDocument();
   });
 

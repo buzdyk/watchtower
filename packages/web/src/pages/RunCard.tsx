@@ -1,5 +1,5 @@
 import { Heart, HeartCrack, HeartPulse } from "lucide-react";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import {
   HANDOFF_LIGHT_THRESHOLD,
@@ -517,7 +517,8 @@ function Heartbeat({ at, waiting }: { at: string; waiting: boolean }) {
 }
 
 // The row is outside the message log, so a screen reader does not announce each new heartbeat age.
-export function AgentWorking({ run }: { run: Run | undefined }) {
+// children: the controls of the run, for example Start now, below the status text in the same row.
+export function AgentWorking({ run, children }: { run: Run | undefined; children?: ReactNode }) {
   const now = useNow();
   if (!run || (run.status !== "queued" && run.status !== "running" && run.status !== "interrupted")) return null;
   const agent = run.sdkSessionId ? (
@@ -548,6 +549,7 @@ export function AgentWorking({ run }: { run: Run | undefined }) {
           workingText(run, now)
         )}
       </p>
+      {children}
     </aside>
   );
 }

@@ -207,10 +207,14 @@ function ChatView({ chatId }: { chatId: string }) {
             onSent={sent}
           />
         )}
-        {state.data && <AgentWorking run={state.data.chat.runs.at(-1)} />}
+        {/* Start now of the latest chat run, in the row of the agent status. */}
+        {state.data && (
+          <AgentWorking run={state.data.chat.runs.at(-1)}>
+            {latest && <StartNow key={`${latest.id}-start`} run={latest} onStarted={runStopped} />}
+          </AgentWorking>
+        )}
         {/* Stop of the latest chat run, below the agent status. After a stop, Close gets the focus. */}
         {latest && <StopRun key={latest.id} run={latest} onStopped={runStopped} errorLine={`${id}-close`} timeLine="page-title" />}
-        {latest && <StartNow key={`${latest.id}-start`} run={latest} onStarted={runStopped} />}
         {state.data && (
           <ChatLog entries={state.data.entries} facts={state.data.facts} box={boxes.box} onStarted={started} />
         )}
