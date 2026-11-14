@@ -469,14 +469,4 @@ describe("watch row lock", () => {
     await client.questions.create(questionInput(run.id));
     expect(seen).toEqual([]);
   });
-
-  it("POST /watches/:id/issue locks the watch before it gives the issue to its questions", async () => {
-    const { client, db } = await setup();
-    await client.issues.upsert([issueInput({ key: "WT-7" })]);
-    const run = await agentRun(client, null);
-    await client.questions.create(questionInput(run.id));
-    const seen = watchLocksBeforeQuestionWrites(db.$client);
-    await client.watches.link(run.watchId, { issue: "WT-7" });
-    expect(seen).toEqual([expect.arrayContaining(["RowShareLock"])]);
-  });
 });

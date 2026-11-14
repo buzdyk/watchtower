@@ -1,12 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, count, desc, eq, inArray, isNull, ne, notExists, notInArray, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNull, ne, notExists, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   ActivityListQuery,
   CreateMessage,
   CreateSuggestion,
   CreateWatch,
-  LinkWatch,
   DEV_STATUSES,
   DONE_WAITS,
   DropChecks,
@@ -50,7 +49,7 @@ import {
   wakeups,
   watches,
 } from "../db/schema.ts";
-import { conflict, HttpError, issueHasActiveRun, notFound, now, readBody, teamOfKey, validate } from "../http.ts";
+import { conflict, notFound, now, readBody, teamOfKey, validate } from "../http.ts";
 import { ACTIVITY_RETENTION_DAYS, listWatchActivity } from "./activity.ts";
 import { listAsks } from "./asks.ts";
 import { dropChecks, dropChecksOfPr, listChecks } from "./checks.ts";
@@ -69,9 +68,8 @@ export async function requireWatch(store: Reader, id: string): Promise<Watch> {
   return row;
 }
 
-// requireWatch with a row lock (`for update`) until the commit. A link of an issue and a create of a question
-// in the watch take it before they read the issue or write a run: a create does not keep a null issue during a
-// link, and the two do not deadlock. Each write runs in db.write, which first takes the global write lock
+// requireWatch with a row lock (`for update`) until the commit. A create of a question in the watch takes it
+// before it reads the issue or writes a run. Each write runs in db.write, which first takes the global write lock
 // (ADR 0014), so the writes run one at a time on any pool or api process: the row lock is a second protection.
 export async function lockWatch(store: Store, id: string): Promise<Watch> {
   const row = await first(store.select(fields(watches)).from(watches).where(eq(watches.id, id)).limit(1).for("update"));
@@ -383,7 +381,7 @@ export async function requireDevStatus(store: Reader, issue: string): Promise<vo
   }
 }
 
-// True when the issue is closed in the store, the same check as linkIssue. An issue that is not in the store
+// True when the issue is closed in the store. An issue that is not in the store
 // is not closed: the runner reads the live status at the claim.
 export async function closedInStore(store: Reader, issue: string): Promise<boolean> {
   const row = await first(store.select().from(issues).where(eq(issues.key, issue)).limit(1));
@@ -407,47 +405,6 @@ async function startRun(store: Store, id: string, input: { kind: StartKind; prom
     await requireDevStatus(store, watch.issue);
   }
   return insertRun(store, watch, input.kind, input.prompt, { fromSighting: false });
-}
-
-// The runs of the watch and its questions without an issue take the issue. An open sighting of the
-// issue becomes watched, as in startWatch. The same issue again gives the watch as it is, also when
-// the issue closed after the link: the request writes nothing. The issue must be in the issue store
-// and not closed, and of the team of the watch (ADR 0033).
-// The lock comes first: a question that a create inserts in the watch during the link gets the issue. A create
-// of a question also locks the watch before it writes the run, so the two requests do not deadlock.
-async function linkIssue(store: Store, id: string, issue: string): Promise<Watch> {
-  const watch = await lockWatch(store, id);
-  if (watch.issue === issue) return watch;
-  if (watch.issue) throw conflict(`the watch already has issue ${watch.issue}`);
-  if (await isOps(store, watch.id)) throw conflict("an ops watch takes no issue");
-  if (await isCheck(store, watch.id)) throw conflict("a check watch takes no issue");
-  requireNotDone(watch);
-  if (teamOfKey(issue) !== watch.team) throw conflict(`issue ${issue} is not of the team of the watch, ${watch.team}`);
-  const row = await first(store.select().from(issues).where(eq(issues.key, issue)).limit(1));
-  if (!row) throw new HttpError(404, { error: `issue ${issue} is not synced or does not exist` });
-  if (isClosed(row)) throw conflict(`issue ${issue} is closed`);
-  await requireNoOpenWatch(store, issue);
-  // An issue has one active run at most, also when no watch holds the issue.
-  const run = await first(
-    store
-      .select({ id: runs.id })
-      .from(runs)
-      .where(and(eq(runs.issue, issue), inArray(runs.status, active)))
-      .limit(1),
-  );
-  if (run) throw issueHasActiveRun(issue);
-  const at = now();
-  // A finished run keeps its updatedAt: the run card shows it as the end of the run.
-  await store.update(runs).set({ issue, updatedAt: at }).where(and(eq(runs.watchId, watch.id), inArray(runs.status, active)));
-  await store.update(runs).set({ issue }).where(and(eq(runs.watchId, watch.id), notInArray(runs.status, active)));
-  const runIds = store.select({ id: runs.id }).from(runs).where(eq(runs.watchId, watch.id));
-  await store.update(questions).set({ issue }).where(and(inArray(questions.runId, runIds), isNull(questions.issue)));
-  await store
-    .update(sightings)
-    .set({ status: "watched", watchId: watch.id, decidedAt: at })
-    .where(and(eq(sightings.issue, issue), eq(sightings.status, "open")));
-  const [linked] = await store.update(watches).set({ issue }).where(eq(watches.id, watch.id)).returning(fields(watches));
-  return linked!;
 }
 
 // The PR of the watch. A new URL replaces the PR and its time. A new PR also clears prMergedAt, mergeDoneAt and mergeVerdict:
@@ -607,11 +564,6 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
     })
     .post("/:id/reopen", async (c) => {
       const watch = await db.write((tx) => reopen(tx, c.req.param("id")));
-      return c.json(watch satisfies Watch);
-    })
-    .post("/:id/issue", async (c) => {
-      const { issue } = await readBody(c, LinkWatch);
-      const watch = await db.write((tx) => linkIssue(tx, c.req.param("id"), issue));
       return c.json(watch satisfies Watch);
     })
     .post("/:id/pr", async (c) => {

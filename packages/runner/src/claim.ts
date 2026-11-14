@@ -25,7 +25,6 @@ import {
   chatPrompt,
   checkPrompt,
   handoffPrompt,
-  issueLinkNote,
   issuePrompt,
   mergePrompt,
   prNumber,
@@ -79,7 +78,6 @@ export function createClaim({
   watchPr,
   mergeBaseError,
   handoffShape,
-  noteAtInit,
   beat,
   startRun,
   now,
@@ -111,7 +109,6 @@ export function createClaim({
   mergeBaseError: (open: { url: string; base: string }) => string | null;
   // Picks the shape of a handoff run (ADR 0031).
   handoffShape: ReturnType<typeof createHandoffShape>;
-  noteAtInit: (runId: string, text: string) => () => Promise<void>;
   // Starts the beats of the run, and returns their stop.
   beat: (runId: string) => () => void;
   // Starts the agent of a claimed run.
@@ -150,17 +147,9 @@ export function createClaim({
     try {
       if (r.kind === "review") throw new Error("The runner does not start a review run.");
       if (r.kind === "chat") {
-        // A chat works in the primary checkout, on main, with or without an issue (ADR 0011).
+        // A chat works in the primary checkout, on main, and has no issue (ADR 0011).
         await step(updateCheckout(true));
-        // A chat on a watch that has its issue: the system prompt gives the key, and the note marks the
-        // line of issueLinkNote as given for the run. The note posts at the init, as in resume(), so a first turn that
-        // fails before the init gives the line on the next turn. The message stays first in the prompt.
-        const onInit = r.issue ? noteAtInit(r.id, issueLinkNote(r.issue)) : undefined;
-        await startRun(
-          r,
-          { kind: "chat", prompt: chatPrompt(r.prompt), cwd: root, branch: null, worktree: null, onInit },
-          stopBeats,
-        );
+        await startRun(r, { kind: "chat", prompt: chatPrompt(r.prompt), cwd: root, branch: null, worktree: null }, stopBeats);
         return;
       }
       if (r.kind === "check") {

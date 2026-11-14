@@ -163,7 +163,7 @@ export const Question = z.object({
   runId: Id,
   // The watch of the run.
   watchId: Id,
-  // The issue of the watch of the run. Null in a watch without an issue, until the user links an issue.
+  // The issue of the watch of the run. Null in a watch without an issue.
   issue: IssueKey.nullable(),
   question: z.string(),
   options: z.array(QuestionOption),
@@ -957,9 +957,6 @@ export const WAITING_STATUSES: readonly string[] = ["Backlog", "Scoping", SCOPED
 
 // The statuses of a sighting on which Dev starts a dev run. An issue leaves Scoping only with a spec (ADR 0003).
 export const SIGHTING_DEV_STATUSES: readonly string[] = ["Backlog", SCOPED_STATUS];
-
-// The body of POST /watches/:id/issue: the Linear issue of a watch that started without one.
-export const LinkWatch = z.object({ issue: IssueKey });
 
 // The body of POST /watches/:id/pr: the pull request of the watch. It replaces the PR that the watch had.
 // Only a GitHub pull request URL: the runner compares PRs by their /pull/<n> part, so any other URL makes
@@ -2408,7 +2405,6 @@ export type FeedEvent = z.infer<typeof FeedEvent>;
 export type FeedQuery = z.input<typeof FeedQuery>;
 export type FeedPage = z.infer<typeof FeedPage>;
 export type CreateWatch = z.input<typeof CreateWatch>;
-export type LinkWatch = z.input<typeof LinkWatch>;
 export type SetWatchPr = z.input<typeof SetWatchPr>;
 export type SetFullHandoff = z.input<typeof SetFullHandoff>;
 export type WatchWithRuns = z.infer<typeof WatchWithRuns>;

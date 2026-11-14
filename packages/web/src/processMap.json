@@ -247,13 +247,6 @@
           "to": "Watched",
           "what": "A watch on the issue starts, for example from the issue page.",
           "test": "sightingCreateWatchTest"
-        },
-        {
-          "name": "linkIssue",
-          "from": "SightingOpen",
-          "to": "Watched",
-          "what": "A chat links the issue.",
-          "test": "sightingLinkTest"
         }
       ],
       "anyMoves": [],

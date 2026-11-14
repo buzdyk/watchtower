@@ -29,9 +29,8 @@ function toQuestion({ answerOptionKey, answerText, answeredBy, answeredAt, toolC
 }
 
 // The issue of the watch of the run, or null in a watch without an issue. The input has no issue: the
-// contract drops an issue that an old client sends. The read locks the watch row, so a link of an issue to the
-// watch waits for the commit of the new row, or the read waits for the commit of the link. Call it before a
-// write of a run of the watch: a link locks the watch and then writes its runs.
+// contract drops an issue that an old client sends. The read locks the watch row (lockWatch). Call it before a
+// write of a run of the watch.
 async function watchIssue(store: Store, run: { watchId: string }): Promise<string | null> {
   return (await lockWatch(store, run.watchId)).issue;
 }
@@ -61,7 +60,7 @@ export function questionRoutes(db: Api) {
         // A stopped run gets no answer: its question would reopen the watch and block Mark done with no run to read
         // the answer.
         requireNotStopped(run);
-        // The watch lock comes before the read of the issue: a link of an issue waits for the commit of the question.
+        // The watch lock comes before the read of the issue.
         const issue = await watchIssue(tx, run);
         // The run status stays: the agent asks during a turn, and the runner sets the run waiting after the turn.
         // Until then an answer's change to running gets 409, and no second turn starts on the session.

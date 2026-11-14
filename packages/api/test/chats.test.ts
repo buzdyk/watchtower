@@ -74,7 +74,7 @@ describe("chats", () => {
     }
   });
 
-  it("returns 400 on kind for another kind in a chat, also after a link, on both routes", async () => {
+  it("returns 400 on kind for another kind in a chat, on both routes", async () => {
     const { call, client } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-7", status: "Todo" })]);
     const { watch, run } = await client.watches.create({ prompt: "Write an ADR" });
@@ -92,9 +92,7 @@ describe("chats", () => {
       }
     };
     await refused();
-    await client.watches.link(watch.id, { issue: "WT-7" });
-    await refused();
-    expect(await client.runs.create({ watchId: watch.id, kind: "chat" })).toMatchObject({ kind: "chat", issue: "WT-7" });
+    expect(await client.runs.create({ watchId: watch.id, kind: "chat", prompt: "Go on" })).toMatchObject({ kind: "chat", issue: null });
   });
 
   it("reopens a done chat while another chat is open", async () => {

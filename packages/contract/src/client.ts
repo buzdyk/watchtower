@@ -243,7 +243,6 @@ export function createClient(options: ClientOptions) {
       // Links the Linear issue to a watch that started without one. Its runs take the issue. 404 when the
       // issue store has no row for the key. 409 when the watch is done, has another issue or is an ops watch,
       // or when the issue is closed or has a watch that is not done or an active run.
-      link: (watchId: string, input: s.LinkWatch) => call("POST", `/watches/${id(watchId)}/issue`, s.Watch, input),
       // Sets the pull request of the watch. A new URL replaces the PR and prOpenedAt: openedAt, else the time
       // of the call. A new PR also sets prMergedAt and mergeDoneAt back to null. A new URL of the same PR, and
       // the same URL again, keep them.

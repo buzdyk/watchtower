@@ -392,14 +392,10 @@ describe("release checks", () => {
   });
 
   it("a check watch takes no other run and no issue", async () => {
-    const { call, client, checkRun } = await running();
+    const { call, checkRun } = await running();
     const res = await call("POST", `/watches/${checkRun.watchId}/runs`, { kind: "chat", prompt: "Hi" });
     expect(res.status).toBe(400);
     expect(res.body.error).toBe("a check watch takes no other run, not a chat run");
-    await client.issues.upsert([
-      { key: "WT-9", team: "WT", title: "T", status: "Todo", parent: null, labels: [], description: "", prs: [], closedAt: null, updatedAt: "2026-10-01T00:00:00.000Z", createdAt: "2026-10-01T00:00:00.000Z" },
-    ]);
-    expect(await call("POST", `/watches/${checkRun.watchId}/issue`, { issue: "WT-9" })).toEqual({ status: 409, body: { error: "a check watch takes no issue" } });
   });
 
   // The check runs share the one test watch of release_test_pr (ADR 0027): one check run at a time.
