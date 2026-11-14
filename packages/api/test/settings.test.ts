@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { createSettingsWriter, DEFAULT_TEAM_SETTINGS, type TeamSettings } from "@watchtower/contract";
+import { createSettingsWriter, DEFAULT_TEAM_SETTINGS, NO_SETTINGS_VERSION_ERROR, type TeamSettings } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { setup, TOKEN } from "./helpers.ts";
 
@@ -206,7 +206,7 @@ describe("team settings", () => {
     const { call } = await setup();
     const res = await call("GET", "/teams/NS/settings");
     expect(res.status).toBe(404);
-    expect(res.body.error).toBe("settings of the team not found");
+    expect(res.body.error).toBe(NO_SETTINGS_VERSION_ERROR);
     expect((await call("GET", "/teams/NS/settings/versions")).body).toEqual([]);
   });
 

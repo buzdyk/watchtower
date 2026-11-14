@@ -1,4 +1,4 @@
-import { ApiRequestError, DEFAULT_TEAM_SETTINGS, mergeVerdict, type SettingsVersion, type TeamSettings } from "@watchtower/contract";
+import { ApiRequestError, DEFAULT_TEAM_SETTINGS, mergeVerdict, NO_SETTINGS_VERSION_ERROR, type SettingsVersion, type TeamSettings } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { createTeamSettings, fixedSettings, maxRunsFlag } from "../src/config.ts";
 import { deferred, settingsVersion as version } from "./fakes.ts";
@@ -16,7 +16,7 @@ function fakeApi(...answers: (SettingsVersion | Error)[]) {
 }
 
 // The 404 of GET /teams/:team/settings for a team with no settings version.
-const notFound = () => new ApiRequestError(404, { error: "settings of the team not found" });
+const notFound = () => new ApiRequestError(404, { error: NO_SETTINGS_VERSION_ERROR });
 
 function holder(api: ReturnType<typeof fakeApi>, maxRuns?: number) {
   const lines: string[] = [];

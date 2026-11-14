@@ -1,4 +1,11 @@
-import { ApiRequestError, type ChangeTopic, DEFAULT_TEAM_SETTINGS, type SettingsVersion, type TeamSettings } from "@watchtower/contract";
+import {
+  ApiRequestError,
+  type ChangeTopic,
+  DEFAULT_TEAM_SETTINGS,
+  NO_SETTINGS_VERSION_ERROR,
+  type SettingsVersion,
+  type TeamSettings,
+} from "@watchtower/contract";
 
 // The runner settings of the team come from the store (ADR 0036): GET /teams/:team/settings at the start, and again
 // on each change of the topic SETTINGS_TOPIC and on each ready of the change stream. A person writes them on the
@@ -7,9 +14,6 @@ import { ApiRequestError, type ChangeTopic, DEFAULT_TEAM_SETTINGS, type Settings
 // The topic of the change stream for a new settings version, of any team. The event does not name the team, so the
 // runner reads the settings of its own team again.
 export const SETTINGS_TOPIC: ChangeTopic = "team_settings_versions";
-
-// The error of the 404 of GET /teams/:team/settings for a team with no settings version (packages/api/src/routes/settings.ts).
-const NO_VERSION_ERROR = "settings of the team not found";
 
 // The names of the settings in the log, as the settings page names them.
 const NAMES: Record<keyof TeamSettings, string> = {
@@ -79,7 +83,7 @@ export function createTeamSettings({
     try {
       return await read();
     } catch (err) {
-      if (err instanceof ApiRequestError && err.status === 404 && err.body?.error === NO_VERSION_ERROR) return null;
+      if (err instanceof ApiRequestError && err.status === 404 && err.body?.error === NO_SETTINGS_VERSION_ERROR) return null;
       throw err;
     }
   }

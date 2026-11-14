@@ -78,6 +78,10 @@ export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
   releaseTestPr: null,
 };
 
+// The error of the 404 of GET /teams/:team/settings for a team with no settings version. The runner uses it to tell
+// this 404 from another 404.
+export const NO_SETTINGS_VERSION_ERROR = "settings of the team not found";
+
 // number: 1 for the first version of the settings of the team, then 2, 3...
 export const SettingsVersion = z.object({
   id: Id,
