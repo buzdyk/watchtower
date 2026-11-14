@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { DEFAULT_TEAM_SETTINGS, globRegex, HandoffProof } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
-import { heldCase, LabelReview, readCases, report, reportTable, type Result, THRESHOLDS } from "../eval/handoff/cases.ts";
+import { heldCase, LabelReview, parseResults, readCases, report, reportTable, type Result, THRESHOLDS } from "../eval/handoff/cases.ts";
 import { askCases } from "../eval/handoff/run.ts";
 import handoff from "../src/jev-handoff.json" with { type: "json" };
 
@@ -99,6 +99,13 @@ describe("the cases of the handoff question", () => {
 
   it("picks no proof threshold when each threshold has a miss", () => {
     expect(report([result("b", "shots", "full", 0.95, 0.1)], [0.5, 0.9]).pick.proof).toBeNull();
+  });
+
+  it("reads the results of a run, and stops on a line of an older shape with a hint to run the eval again", () => {
+    const a = result("a", "output", "light", 0.95, 0.9);
+    expect(parseResults(`${JSON.stringify(a)}\n`, "results.jsonl")).toEqual([a]);
+    const { model: _, ...old } = a;
+    expect(() => parseResults(`${JSON.stringify(a)}\n${JSON.stringify(old)}\n`, "results.jsonl")).toThrow(/results\.jsonl:2:[\s\S]*Run the eval again\./);
   });
 
   it("checks the thresholds from 0.4 to 0.9 in steps of 0.05", () => {

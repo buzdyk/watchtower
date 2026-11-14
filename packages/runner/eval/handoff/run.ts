@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { DEFAULT_TEAM_SETTINGS } from "@watchtower/contract";
 import { createJev, type JevPort } from "../../src/jev.ts";
-import { type Case, heldCase, readCases, report, reportTable, type Result } from "./cases.ts";
+import { type Case, heldCase, parseResults, readCases, report, reportTable, type Result } from "./cases.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const OUT = join(HERE, "out");
@@ -60,7 +60,7 @@ async function main(command: string | undefined) {
   }
   if (command === "report") {
     if (!existsSync(RESULTS)) throw new Error(`No ${RESULTS}. Run the eval first.`);
-    print(readFileSync(RESULTS, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Result));
+    print(parseResults(readFileSync(RESULTS, "utf8"), RESULTS));
     return;
   }
   throw new Error("Usage: run.ts run | report");

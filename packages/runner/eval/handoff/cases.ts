@@ -36,7 +36,26 @@ const HOLD = DEFAULT_TEAM_SETTINGS.mergeHoldPaths.map(globRegex);
 export const heldCase = (c: Pick<Case, "files">) => c.files.some((f) => HOLD.some((glob) => glob.test(f.path)));
 
 // The answer of Jev for a case: the model that answered, pOutput and pLight. All three are null when the call failed.
-export type Result = Pick<Case, "id" | "label"> & { held: boolean; model: string | null; pOutput: number | null; pLight: number | null };
+export const Result = z.object({
+  id: z.string(),
+  label: Case.shape.label,
+  held: z.boolean(),
+  model: z.string().nullable(),
+  pOutput: z.number().nullable(),
+  pLight: z.number().nullable(),
+});
+export type Result = z.infer<typeof Result>;
+
+// The lines of out/results.jsonl. A line of an older shape stops the report: run the eval again.
+export const parseResults = (text: string, path: string): Result[] =>
+  text
+    .split("\n")
+    .filter((line) => line.trim())
+    .map((line, i) => {
+      const parsed = Result.safeParse(JSON.parse(line));
+      if (!parsed.success) throw new Error(`${path}:${i + 1}: ${z.prettifyError(parsed.error)}\nRun the eval again.`);
+      return parsed.data;
+    });
 
 export const THRESHOLDS = [0.4, 0.45, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9];
 
