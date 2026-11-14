@@ -1242,8 +1242,8 @@ describe("fix here", () => {
 
     it("refuses a fixed when the watch has prMergedAt, and the extraction stays fixing", async () => {
       const { call, client, db, run, e } = await fixing();
-      // The merge of the api unfixes the extraction, so the test sets prMergedAt in the store: the state of a merge
-      // that a fix here comes after.
+      // The merge unfixes the extraction of an open watch. The test sets prMergedAt in the store: the state of a watch
+      // that the user marked done before the merge and then reopened.
       await db.update(watches).set({ prMergedAt: mergedAt }).where(eq(watches.id, run.watchId!));
       expect(await call("POST", `/extractions/${e.id}/fixed`, { runId: run.id, sha })).toEqual({
         status: 409,
