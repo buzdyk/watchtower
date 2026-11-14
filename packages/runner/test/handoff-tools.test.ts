@@ -318,9 +318,9 @@ describe("contentType", () => {
 
 describe("hand_back of a handoff run (WT-193)", () => {
   const gap = "The spec does not say which store.";
-  // The newest round has an open blocking finding, an answered one and an open non-blocking one.
+  // The newest round of the run has an open blocking finding, an answered one and an open non-blocking one.
   const round = () => {
-    const r = review();
+    const r = { ...review(), reviewerRunId: "run1" };
     const answered = { ...r.findings[0]!, label: "B2" };
     const open = { ...answered, status: "open" as const };
     return {
@@ -346,7 +346,7 @@ describe("hand_back of a handoff run (WT-193)", () => {
       [
         `Handed back by Watch Tower (too-big): ${gap}`,
         "",
-        "Findings of the newest review round that are not accepted:",
+        "Findings of the newest review round of this run that are not accepted:",
         "- B1 (blocking, open): The PR has no store.",
         "- B2 (blocking, answered): Null input crashes.",
         "- N1 (non-blocking, open): A name is long.",
@@ -384,19 +384,44 @@ describe("hand_back of a handoff run (WT-193)", () => {
 
   it("names an answered blocking finding, and does not say No open findings", async () => {
     const { client, linear, call } = setup();
-    client.reviews.list.mockResolvedValueOnce([review()]);
+    client.reviews.list.mockResolvedValueOnce([{ ...review(), reviewerRunId: "run1" }]);
     await call("hand_back", { reason: "underscoped", gap });
     const body = linear.comment.mock.calls[0]![1];
     expect(body).toContain("- B1 (blocking, answered): Null input crashes.");
     expect(body).not.toContain("No open findings.");
   });
 
-  it("says No open findings when the PR has no round, or each finding of the newest round is accepted", async () => {
-    const none = setup();
-    await none.call("hand_back", { reason: "underscoped", gap });
-    expect(none.linear.comment).toHaveBeenCalledWith("WT-12", `Handed back by Watch Tower (underscoped): ${gap}\n\nNo open findings.`);
+  it("lists no round of another run, and says that the run opened no round", async () => {
+    const { client, linear, call } = setup();
+    // A round of an earlier run, with an open blocking finding.
+    client.reviews.list.mockResolvedValueOnce([{ ...round(), reviewerRunId: "run0" }]);
+    await call("hand_back", { reason: "underscoped", gap });
+    expect(linear.comment).toHaveBeenCalledWith("WT-12", `Handed back by Watch Tower (underscoped): ${gap}\n\nThis run opened no review round.`);
+  });
+
+  it("reads the newest round of the run, also when a round of another run is newer", async () => {
+    const { client, linear, call } = setup();
+    const own = round();
+    client.reviews.list.mockResolvedValueOnce([
+      { ...review(), id: "other", reviewerRunId: "run0" },
+      { ...own, findings: [own.findings[0]!] },
+      { ...own, id: "older", findings: [own.findings[2]!] },
+    ]);
+    await call("hand_back", { reason: "underscoped", gap });
+    expect(linear.comment).toHaveBeenCalledWith(
+      "WT-12",
+      [
+        `Handed back by Watch Tower (underscoped): ${gap}`,
+        "",
+        "Findings of the newest review round of this run that are not accepted:",
+        "- B1 (blocking, open): The PR has no store.",
+      ].join("\n"),
+    );
+  });
+
+  it("says No open findings when each finding of the newest round of the run is accepted", async () => {
     const closed = setup();
-    const accepted = review();
+    const accepted = { ...review(), reviewerRunId: "run1" };
     closed.client.reviews.list.mockResolvedValueOnce([
       { ...accepted, findings: accepted.findings.map((f) => ({ ...f, status: "accepted" as const })) },
       round(),
@@ -411,7 +436,7 @@ describe("hand_back of a handoff run (WT-193)", () => {
     const first = await call("hand_back", { reason: "underscoped", gap });
     expect(first.isError).toBe(true);
     expect(toolset.handedBack()).toBe(false);
-    linear.comments.mockResolvedValueOnce([linearComment(`Handed back by Watch Tower (underscoped): ${gap}\n\nNo open findings.`)]);
+    linear.comments.mockResolvedValueOnce([linearComment(`Handed back by Watch Tower (underscoped): ${gap}\n\nThis run opened no review round.`)]);
     const second = await call("hand_back", { reason: "underscoped", gap });
     expect(second.isError).toBeUndefined();
     expect(linear.comment).toHaveBeenCalledTimes(1);
@@ -440,7 +465,7 @@ describe("hand_back of a handoff run (WT-193)", () => {
 
   it("comments when only a comment from before the run has the same first line", async () => {
     const { toolset, linear, call } = setup();
-    linear.comments.mockResolvedValue([linearComment(`Handed back by Watch Tower (underscoped): ${gap}\n\nNo open findings.`, BEFORE_RUN)]);
+    linear.comments.mockResolvedValue([linearComment(`Handed back by Watch Tower (underscoped): ${gap}\n\nThis run opened no review round.`, BEFORE_RUN)]);
     const res = await call("hand_back", { reason: "underscoped", gap });
     expect(res.isError).toBeUndefined();
     expect(linear.comment).toHaveBeenCalledTimes(1);

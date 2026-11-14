@@ -24,12 +24,14 @@ after it gets the same PR from `open_pr`, because `openDraftPr` gives the open P
   its status and gets no comment.
 - After the draft, `hand_back` adds one comment to the issue:
   `Handed back by Watch Tower (<reason>): <gap>`, and each finding of the newest review round of
-  the PR that is not accepted (label, severity, status, scenario). An answered finding is in the
-  list: its verdict is still to come. When each finding is accepted, or the PR has no round, the
-  comment says "No open findings.". A second call adds no second comment. Then the issue moves to Scoping, and the run ends done.
+  the PR that the run opened (`reviewerRunId`) and that is not accepted (label, severity, status,
+  scenario). A round of another run is not in the comment: it is not the grill of this run. An
+  answered finding is in the list: its verdict is still to come. When each finding is accepted,
+  the comment says "No open findings.". When the run opened no round, the comment says "This run
+  opened no review round.". A second call adds no second comment. Then the issue moves to Scoping, and the run ends done.
 - The review round stays open. The merge rule
   ([ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md)) holds the PR: it is a
-  draft, and the round is not closed.
+  draft. A round that the run opened also holds it: the round is not closed.
 - The run records the hand back in `Run.handedBack`. `hand_back` sets it after the move to
   Scoping, before it returns, with the runner of the turn. The end of the turn sends it again.
   Only a handoff run takes it.

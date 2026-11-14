@@ -3994,7 +3994,7 @@ describe("handoff runs", () => {
     expect(github.markPrDraft).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", url: prUrl });
     expect(linear.comment).toHaveBeenCalledWith(
       "WT-12",
-      "Handed back by Watch Tower (too-big): The fixes need a second PR.\n\nNo open findings.",
+      "Handed back by Watch Tower (too-big): The fixes need a second PR.\n\nThis run opened no review round.",
     );
     expect(linear.setStatus).toHaveBeenLastCalledWith("WT-12", "Scoping");
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, handedBack: true }]);

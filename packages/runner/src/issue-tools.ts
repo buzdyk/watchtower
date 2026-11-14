@@ -43,17 +43,23 @@ export const HAND_BACK_PREFIX = "Handed back by Watch Tower: ";
 export const HandBackReason = z.enum(["underscoped", "too-big"]);
 // The text of the comment when each finding of the round is accepted.
 export const NO_OPEN_FINDINGS = "No open findings.";
+// The text of the comment when the run opened no review round of the PR.
+export const NO_ROUND_OF_RUN = "This run opened no review round.";
 
-// The comment of the hand back of a handoff run: the reason, the gap, and each finding of the newest round that is not
-// accepted, with its status. An answered finding is not done: its verdict is still to come.
-export function handoffHandBackComment(reason: z.infer<typeof HandBackReason>, gap: string, findings: Finding[]): string {
-  const open = findings.filter((f) => f.status !== "accepted");
-  const list = open.length
-    ? [
-        "Findings of the newest review round that are not accepted:",
-        ...open.map((f) => `- ${f.label} (${f.severity}, ${f.status}): ${f.scenario}`),
-      ].join("\n")
-    : NO_OPEN_FINDINGS;
+// The comment of the hand back of a handoff run: the reason, the gap, and each finding of the newest round of the run
+// that is not accepted, with its status. An answered finding is not done: its verdict is still to come. Null findings:
+// the run opened no round.
+export function handoffHandBackComment(reason: z.infer<typeof HandBackReason>, gap: string, findings: Finding[] | null): string {
+  const open = findings?.filter((f) => f.status !== "accepted") ?? [];
+  const list =
+    findings === null
+      ? NO_ROUND_OF_RUN
+      : open.length
+        ? [
+            "Findings of the newest review round of this run that are not accepted:",
+            ...open.map((f) => `- ${f.label} (${f.severity}, ${f.status}): ${f.scenario}`),
+          ].join("\n")
+        : NO_OPEN_FINDINGS;
   return `Handed back by Watch Tower (${reason}): ${gap}\n\n${list}`;
 }
 
@@ -207,7 +213,7 @@ export function createIssueTools(
     tools.push(
       tool(
         HAND_BACK,
-        "Hand the issue back to Scoping: reason underscoped when the spec does not cover the work of the PR, too-big when the fixes of the grill are too much for one PR. Say what is missing in gap. The PR goes back to draft, the findings of the newest review round that are not accepted go into the comment, and the round stays open. The run ends after this call.",
+        "Hand the issue back to Scoping: reason underscoped when the spec does not cover the work of the PR, too-big when the fixes of the grill are too much for one PR. Say what is missing in gap. The PR goes back to draft, the findings of the newest review round of this run that are not accepted go into the comment, and the round stays open. The run ends after this call.",
         { reason: HandBackReason, gap: z.string().min(1) },
         ({ reason, gap }) =>
           run(async () => {
@@ -216,8 +222,10 @@ export function createIssueTools(
             // After the draft, an error says so: the agent must not end the run with a draft PR on an issue In Review.
             try {
               const { repo, pr } = prOf(handBackPr);
-              const [newest] = await client.reviews.list({ repo, pr });
-              await commentOnce(handoffHandBackComment(reason, gap, newest?.findings ?? []));
+              // Only a round of this run: a round of an earlier run is not the grill of this handoff. The list comes
+              // newest first.
+              const own = (await client.reviews.list({ repo, pr })).find((round) => round.reviewerRunId === r.id);
+              await commentOnce(handoffHandBackComment(reason, gap, own?.findings ?? null));
               await linear.setStatus(issue, "Scoping");
             } catch (err) {
               const next =
