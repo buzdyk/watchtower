@@ -188,4 +188,4 @@ Rejected:
 - Skills: `handoff-pr` of the `wt` bundle (`/bundles/wt` in the web app).
 - Issues: WT-758 (handoff shapes), WT-430 (a limit for each repo), WT-111 (the skills in the
   runner), WT-816 (the outcome record), WT-815 (the thresholds), WT-825 (the `skim` review),
-  WT-814 (the thresholds and the size limit in the team settings).
+  WT-814 (the thresholds in the team settings).
