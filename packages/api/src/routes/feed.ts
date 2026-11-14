@@ -89,8 +89,8 @@ SELECT 'chat:' || c.id || '-closed', 1, c.closed_at, coalesce(c.closed_by, 'user
 FROM chats c WHERE c.closed_at IS NOT NULL
 UNION ALL
 -- How a watch became done: by a merge (merge_done_at = done_at), by the end of its ops or check run (the run ended
--- at done_at), or else by Mark done of the user or the overseer (done_by). A Mark done from before done_by has the
--- actor user.
+-- at done_at), or else by the user or the overseer (done_by): Mark done, or the Drop or the File of the last unfiled
+-- extraction (closeIfNoBlocker). A null done_by has the actor user.
 SELECT 'watch:' || d.id || '-done', 1, d.done_at, CASE WHEN d.how = 'user' THEN coalesce(d.done_by, 'user') ELSE 'watchtower' END,
   CASE WHEN d.how = 'user' THEN d.done_via END, 'watch-done', d.id, NULL, NULL,
   NULL, d.how, CASE WHEN d.how = 'merge' THEN d.pr_url END

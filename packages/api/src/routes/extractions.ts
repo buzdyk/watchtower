@@ -212,7 +212,7 @@ async function fileExtraction(
   await addWakeup(tx, { reason: "file-extraction", runId: extraction.runId, refId: extraction.id, then: then ?? null });
 }
 
-// by: the writer of the Drop route, who closes the watch when the drop ends its last blocker (closeAfterExtraction).
+// by: who closes the watch when the drop ends its last blocker (closeAfterExtraction, closeIfNoBlocker).
 async function dropExtraction(tx: Store, extraction: Extraction, decidedBy: ExtractionDecider, decidedVia: Via = null, by?: DoneBy) {
   await tx
     .update(extractions)

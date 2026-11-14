@@ -335,7 +335,7 @@ export async function closePublishedParent(tx: Store, watchId: string, at: strin
 
 // An unfiled extraction is a blocker of Mark done. When an extraction is filed or dropped, a watch that closes with
 // no PR tries the close again: a watch with an ops run or a check run, or a parent watch (isPublishedParent). A
-// watch of another kind waits for the merge of its PR or for Mark done. by: the writer of the File or the Drop
+// watch of another kind waits for the merge of its PR or for Mark done. by: the writer of doneBy and doneVia
 // (closeIfNoBlocker).
 export async function closeAfterExtraction(tx: Store, watchId: string | null, by?: DoneBy): Promise<void> {
   if (watchId === null) return;
