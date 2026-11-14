@@ -95,8 +95,11 @@ export const RETRY_MS = 1_000;
 // no call, so this time stays below the timeout of the calls of the api client (DEFAULT_TIMEOUT_MS) and the lease of
 // the runner (LEASE_TTL_MS).
 export const PAUSE_MAX_MS = 25_000;
-// The most time that each docker compose ps, pause and unpause of the pause of the watchers runs, before its SIGTERM.
+// The most time that each docker compose pause and unpause of the pause of the watchers runs, before its SIGTERM.
 export const DOCKER_TIMEOUT_MS = 3_000;
+// The most time of the docker compose ps before the pause of the watchers. It runs before the first pause, so it is not
+// in PAUSE_MAX_MS. A cold Docker Desktop can take more than DOCKER_TIMEOUT_MS: then no watcher pauses.
+export const DOCKER_PS_TIMEOUT_MS = 10_000;
 // The output of docker compose unpause on a container that is not paused: "Container <id> is not paused".
 export const NOT_PAUSED = /is not paused/;
 
@@ -556,7 +559,7 @@ export function createOps({
     // end, also when the merge or its cleanup still runs. So no watcher stays paused longer than PAUSE_MAX_MS. Each
     // call of end gives the same unpause.
     async function pause(): Promise<{ end: () => Promise<string[]> } | null> {
-      const watchers = await services(DOCKER_TIMEOUT_MS).then(
+      const watchers = await services(DOCKER_PS_TIMEOUT_MS).then(
         (list) => list.filter((s) => WATCHERS.includes(s.name)),
         (err: Error) => {
           output += `${err.message}\nSo the supervisor paused no service for the merge.\n`;

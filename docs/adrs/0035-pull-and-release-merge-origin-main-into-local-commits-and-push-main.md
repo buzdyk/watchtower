@@ -74,8 +74,9 @@ A release then runs its follow-up, as in ADR 0023. No input of the agent goes in
   already gets no pause, and gets the unpause after the merge. A failed pause goes in the output,
   and the merge runs all the same. A pause that failed or timed out can have paused the service, so
   that service gets the unpause too. An unpause that says "is not paused" passes: the service runs.
-  Each `docker compose` command of the pause has a timeout of 3 s, and then 2 s to exit after its
-  SIGTERM. The services pause at the same time, and unpause at the same time. An unpause that fails
+  Each `docker compose pause` and `unpause` has a timeout of 3 s, and then 2 s to exit after its
+  SIGTERM. The `docker compose ps` before the pause has a timeout of 10 s: a cold Docker Desktop can
+  take more than 3 s, and the ps runs before the first pause, so it is not in the 25 s. The services pause at the same time, and unpause at the same time. An unpause that fails
   runs again after 1 s, up to 3 tries in all, so an unpause lasts at most 17 s. When the merge or
   the cleanup still runs 8 s after the pause, the supervisor unpauses the services, and the summary
   says so. So a service stays paused at most 25 s (`PAUSE_MAX_MS`). `stillPaused` and the summary name a service that stays

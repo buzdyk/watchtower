@@ -9,6 +9,7 @@ import {
   CLEANUP_TRIES,
   createOps,
   DOCKER_MAX_MS,
+  DOCKER_PS_TIMEOUT_MS,
   DOCKER_TIMEOUT_MS,
   type Exec,
   FF_MERGE_STEP,
@@ -188,7 +189,22 @@ for (const action of ACTIONS) {
       expect(docker).toHaveLength(4);
       for (const [, , options] of docker) expect(options.timeout).toBe(DOCKER_TIMEOUT_MS);
       const ps = exec.exec.mock.calls.filter(([file, args]) => file === "docker" && args.includes("ps"));
-      expect(ps.some(([, , options]) => options.timeout === DOCKER_TIMEOUT_MS)).toBe(true);
+      expect(ps.some(([, , options]) => options.timeout === DOCKER_PS_TIMEOUT_MS)).toBe(true);
+    });
+
+    it("a docker compose ps that takes longer than DOCKER_TIMEOUT_MS, as on a cold Docker Desktop: the watchers pause all the same", async () => {
+      const { call, exec } = await opsSetup(action);
+      const inner = exec.exec.getMockImplementation()!;
+      // A ps that takes 5 s: it times out with a timeout below 5 s.
+      exec.exec.mockImplementation(async (file, args, options) => {
+        const line = [file, ...args].join(" ");
+        if (line.startsWith("docker compose ps ") && (options.timeout ?? Infinity) < 5_000) return { exitCode: 124, output: `${line} timed out after ${options.timeout! / 1000} s\n` };
+        return inner(file, args, options);
+      });
+      const res = await call(OP_EXECUTE);
+      expect(res.json.exitCode).toBe(0);
+      expect(res.json.outputTail).not.toContain("So the supervisor paused no service for the merge.");
+      expect(exec.state.composeLog).toEqual([...PAUSES, ...UNPAUSES]);
     });
 
     it("a merge step that runs longer than PAUSE_TIMER_MS: the timer unpauses the watchers before the merge ends, once", async () => {
@@ -446,6 +462,9 @@ it("the worst pause, the timer and then each try of the unpause, stays below the
   expect(UNPAUSE_MAX_MS).toBe(CLEANUP_TRIES * DOCKER_MAX_MS + (CLEANUP_TRIES - 1) * RETRY_MS);
   // The pauses run at the same time and end before the timer: the timer starts the unpause at PAUSE_TIMER_MS.
   expect(PAUSE_TIMER_MS).toBeGreaterThanOrEqual(DOCKER_MAX_MS);
+  // The timer starts at the first pause, after the docker compose ps: the ps is not in the bound, and has its own
+  // longer timeout.
+  expect(DOCKER_PS_TIMEOUT_MS).toBeGreaterThan(DOCKER_TIMEOUT_MS);
   const worst = PAUSE_TIMER_MS + UNPAUSE_MAX_MS;
   expect(worst).toBe(PAUSE_MAX_MS);
   expect(worst).toBeLessThan(DEFAULT_TIMEOUT_MS);
