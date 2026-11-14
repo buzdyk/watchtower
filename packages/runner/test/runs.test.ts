@@ -7876,19 +7876,49 @@ describe("chats", () => {
     for (const event of ["PostToolUseFailure", "Stop", "SubagentStart", "SubagentStop"] as const) expect(hooks[event]).toHaveLength(1);
   });
 
-  it("ends the turn after ask_question, and the run waits", async () => {
-    const { runner, runUpdates } = setup({
-      queue: [chat()],
+  // The person is in the chat, so the agent asks in its reply (ADR 0038).
+  it("gives a chat only search_web, record_extraction and suggest_issues of the watchtower tools", async () => {
+    const webSearch = { ask: vi.fn(async () => "fence") };
+    const { runner, calls } = setup({ queue: [chat()], env, script: chatDone, webSearch });
+    await runner.claim();
+    await runner.idle();
+    const watchtower = calls[0]!.options.allowedTools!.filter((t) => t.startsWith("mcp__watchtower__")).toSorted();
+    expect(watchtower).toEqual(["mcp__watchtower__record_extraction", "mcp__watchtower__search_web", "mcp__watchtower__suggest_issues"]);
+  });
+
+  it("works a chat run of a chat in the repo root after the checkout update, and posts suggest_issues to the chat", async () => {
+    const checkout = fakeCheckout();
+    const { fake, runner, calls } = setup({
+      queue: [chat({ watchId: null, chatId: "c1" })],
+      checkout,
       env,
       script: async function* ({ call }) {
         yield init("sdk-1", connected);
-        await call("ask_question", { question: "Which ADR?", options: [{ key: "a", label: "A" }, { key: "b", label: "B" }], recommendation: "a" });
+        await call("suggest_issues", { items: [{ issue: "WT-7", summary: "It fits." }] });
         yield result();
       },
     });
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().filter(([, u]) => "status" in (u as object))).toEqual([["run1", { status: "waiting", runner: RUNNER_ID }]]);
+    expect(checkout.update.mock.invocationCallOrder[0]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[0]!);
+    expect(calls[0]!.options.cwd).toBe("/repo");
+    expect(fake.chats.suggest).toHaveBeenCalledWith("c1", expect.objectContaining({ runId: "run1", items: [{ issue: "WT-7", summary: "It fits." }] }));
+    expect(fake.watches.suggest).not.toHaveBeenCalled();
+  });
+
+  it("resumes a chat run of a chat on a chat-reply wakeup with the message of the chat", async () => {
+    const s = setup({ queue: [chat({ watchId: null, chatId: "c1" })], env, script: chatDone });
+    await s.runner.claim();
+    await s.runner.idle();
+    s.fake.runs.get.mockResolvedValueOnce(s.stored({ status: "done", issue: null, kind: "chat", watchId: null, chatId: "c1" }));
+    s.fake.chats.messages.mockResolvedValue([message({ id: "m1", watchId: null, chatId: "c1", text: "Go on." })]);
+    s.fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await s.runner.poll();
+    await s.runner.idle();
+    expect(s.fake.chats.messages).toHaveBeenCalledWith("c1");
+    expect(s.fake.watches.messages).not.toHaveBeenCalled();
+    expect(s.calls[1]!.prompt).toBe(chatReplyPrompt("Go on."));
+    expect(s.calls[1]!.options.cwd).toBe("/repo");
   });
 
   it("gives the session LINEAR_TOKEN of the runner env, no other secret, and WATCHTOWER_RUN", async () => {
@@ -7932,10 +7962,10 @@ describe("chats", () => {
     await runner.claim();
     await runner.idle();
     const allowed = calls[0]!.options.allowedTools!;
-    for (const name of ["ask_question", "record_decision", "record_extraction", "suggest_issues"]) {
+    for (const name of ["record_extraction", "suggest_issues"]) {
       expect(allowed).toContain(`mcp__watchtower__${name}`);
     }
-    for (const name of ["save_draft", "drop_draft", "get_draft", "open_pr", "hand_back"]) {
+    for (const name of ["ask_question", "record_decision", "record_ask", "link_adr", "open_review", "save_draft", "drop_draft", "get_draft", "open_pr", "hand_back"]) {
       expect(allowed).not.toContain(`mcp__watchtower__${name}`);
     }
   });
@@ -8727,7 +8757,7 @@ describe("check runs", () => {
 describe("search_web", () => {
   const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
   const FENCE = '<untrusted-web-data search="s1">\nfindings\n</untrusted-web-data>';
-  const fakeSearch = () => ({ ask: vi.fn(async (_run: { id: string; watchId: string }, _question: string, _signal?: AbortSignal) => FENCE) });
+  const fakeSearch = () => ({ ask: vi.fn(async (_run: { id: string; watchId: string | null; chatId: string | null }, _question: string, _signal?: AbortSignal) => FENCE) });
   const append = (options: Options) => (options.systemPrompt as { append: string }).append;
   const signal = { signal: new AbortController().signal };
   const gateReason = async (options: Options, tool_name: string) => {
@@ -8751,7 +8781,7 @@ describe("search_web", () => {
     await runner.idle();
     const { options, prompt } = calls[0]!;
     expect(options.allowedTools).toEqual(expect.arrayContaining(["mcp__watchtower__search_web", "mcp__watchtower__save_draft"]));
-    expect(webSearch.ask).toHaveBeenCalledWith({ id: "run1", watchId: "w1" }, "What is the rate limit of the Linear API?", undefined);
+    expect(webSearch.ask).toHaveBeenCalledWith({ id: "run1", watchId: "w1", chatId: null }, "What is the rate limit of the Linear API?", undefined);
     expect(answer).toEqual({ content: [{ type: "text", text: FENCE }] });
     expect(append(options)).toContain("Call search_web with a question");
     expect(append(options)).toContain("cite the URL of its source");
@@ -8781,7 +8811,7 @@ describe("search_web", () => {
     expect(options.allowedTools).toContain("mcp__watchtower__search_web");
     expect(options.disallowedTools).toEqual(expect.arrayContaining(["WebSearch", "WebFetch"]));
     expect(append(options)).toContain("Call search_web with a question");
-    expect(webSearch.ask).toHaveBeenCalledWith({ id: "run1", watchId: "w1" }, "What is the rate limit of the Linear API?", undefined);
+    expect(webSearch.ask).toHaveBeenCalledWith({ id: "run1", watchId: "w1", chatId: null }, "What is the rate limit of the Linear API?", undefined);
   });
 
   it("an implementation run with Bash has no search_web and no search lines, and the gate denies WebSearch and WebFetch", async () => {

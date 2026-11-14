@@ -3,7 +3,7 @@ import { and, asc, eq, isNull, ne, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { AckWakeup, ClaimQuery, type FileThen, type Wakeup, type WakeupReason } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
-import { extractions, fields, runs, wakeups, watches } from "../db/schema.ts";
+import { chats, extractions, fields, runs, wakeups, watches } from "../db/schema.ts";
 import { conflict, notFound, now, parseJson, validate } from "../http.ts";
 import { giveBackMessage } from "./messages.ts";
 import { endOpsWatchAfterAck, ofClaimer } from "./runs.ts";
@@ -38,7 +38,7 @@ export function wakeupRoutes(db: Api) {
   return new Hono()
     // Each pending wakeup, also one that is not due yet: the runner reads its pause from them. kind=ops: only
     // the wakeups of ops runs, for the supervisor. Without kind: no wakeup of an ops run, for the runner
-    // (ADR 0017). Only the wakeups of the runs of the watches of the team. A file-extraction wakeup goes to the
+    // (ADR 0017). Only the wakeups of the runs of the watches and the chats of the team (ADR 0038). A file-extraction wakeup goes to the
     // runner of the team of its extraction, whatever the team of its watch (ADR 0033).
     .get("/", async (c) => {
       const { kind, team } = validate(ClaimQuery, c.req.query());
@@ -47,13 +47,14 @@ export function wakeupRoutes(db: Api) {
         .select(columns)
         .from(wakeups)
         .innerJoin(runs, eq(runs.id, wakeups.runId))
-        .innerJoin(watches, eq(watches.id, runs.watchId))
+        .leftJoin(watches, eq(watches.id, runs.watchId))
+        .leftJoin(chats, eq(chats.id, runs.chatId))
         .leftJoin(extractions, and(fileExtraction, eq(extractions.id, wakeups.refId)))
         .where(
           and(
             isNull(wakeups.ackedAt),
             ofClaimer(kind),
-            or(and(fileExtraction, eq(sql`${extractions.team}`, team)), and(ne(wakeups.reason, "file-extraction"), eq(watches.team, team))),
+            or(and(fileExtraction, eq(sql`${extractions.team}`, team)), and(ne(wakeups.reason, "file-extraction"), or(eq(watches.team, team), eq(chats.team, team)))),
           ),
         )
         .orderBy(asc(wakeups.createdAt), asc(wakeups.seq));

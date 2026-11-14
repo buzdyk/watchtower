@@ -253,7 +253,7 @@ export function createOpsTools({
 
   // True when a turn of this run posted the note of the command, with or without local commits.
   const notes = [executeNote(action, 0, team), executeNote(action, 1, team)];
-  const ranBefore = async () => (await client.watches.messages(r.watchId)).some((m) => m.runId === r.id && notes.includes(m.text));
+  const ranBefore = async () => (await client.watches.messages(r.watchId!)).some((m) => m.runId === r.id && notes.includes(m.text));
 
   // The contract version of the api, as GET /health gives it. Null when the api gives none, and the error when the
   // read fails.

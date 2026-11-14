@@ -112,9 +112,9 @@ export async function setup({
 }
 
 // A run whose agent started: running, with a heartbeat. An issue has one active run at a time, so two
-// active runs need two issues. Null: a run in a watch without an issue.
+// active runs need two issues. Null: a chat run (ADR 0038).
 export async function agentRun(client: Client, issue: string | null = "WT-1"): Promise<Run> {
-  const { run } = await client.watches.create(issue ? { issue } : { prompt: "Look into the logs" });
+  const { run } = issue ? await client.watches.create({ issue }) : await client.chats.start({ prompt: "Look into the logs" });
   await client.runs.update(run.id, { status: "running" });
   return client.runs.heartbeat(run.id);
 }
@@ -199,3 +199,10 @@ export const issueInput = (over: Partial<UpsertIssue> = {}): UpsertIssue => ({
 export const syncTodo = async (client: Client, issue = "WT-1") => {
   await client.issues.upsert([issueInput({ key: issue, status: "Todo" })]);
 };
+
+// A running run with a heartbeat in a watch without an issue from before chats (scopingWatchWithoutIssue).
+export async function runWithoutIssue(client: Client, db: Awaited<ReturnType<typeof freshDb>>): Promise<Run> {
+  const { run } = await scopingWatchWithoutIssue(client, db);
+  await client.runs.update(run.id, { status: "running" });
+  return client.runs.heartbeat(run.id);
+}

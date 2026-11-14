@@ -55,6 +55,7 @@ import { listAsks } from "./asks.ts";
 import { dropChecks, dropChecksOfPr, listChecks } from "./checks.ts";
 import { listExtractions } from "./extractions.ts";
 import { addUserMessage, latestRunUnstarted, listMessages, messageWaits } from "./messages.ts";
+import { ofWatch } from "./owner.ts";
 import { listReplyRounds } from "./reply-rounds.ts";
 import { listWatchDocuments } from "./run-documents.ts";
 import { active, insertRun, requireChatFits, selectRuns, toRuns } from "./runs.ts";
@@ -139,30 +140,28 @@ async function hasRunOfKind(store: Reader, watchId: string, kind: "chat" | "ops"
 }
 
 // Starts the watch and its first run. startedBy: who starts it. An open sighting of the issue becomes watched, with the
-// prompt as its message. More than one chat can be open (ADR 0019). A scoping run needs an issue that is
-// not closed in the store (requireOpenIssue). The team of a watch with an issue is the team of the issue (the refine
-// of CreateWatch gates it). A watch without an issue takes the team of the input, WT without it. Each watch of a team
-// other than WT gets 400 while the team has no runner report: no runner claims its runs (ADR 0033).
+// prompt as its message. A scoping run needs an issue that is not closed in the store (requireOpenIssue). The team of
+// a watch is the team of its issue (the refine of CreateWatch gates it). Each watch of a team other than WT gets 400
+// while the team has no runner report: no runner claims its runs (ADR 0033). A watch always has an issue: a chat
+// starts at POST /chats (ADR 0038).
 export async function startWatch(
   store: Store,
-  input: { issue: string | null; kind: StartKind; prompt: string; fromSighting: boolean; startedBy: Actor; team?: Team },
+  input: { issue: string; kind: StartKind; prompt: string; fromSighting: boolean; startedBy: Actor },
 ): Promise<StartedWatch> {
-  const team = input.issue ? teamOfKey(input.issue) : (input.team ?? "WT");
-  await requireRunnerTeam(store, team, input.issue ? "issue" : "team");
-  if (input.issue && input.kind === "scoping") await requireOpenIssue(store, input.issue);
-  if (input.issue) await requireNoOpenWatch(store, input.issue);
+  const team = teamOfKey(input.issue);
+  await requireRunnerTeam(store, team, "issue");
+  if (input.kind === "scoping") await requireOpenIssue(store, input.issue);
+  await requireNoOpenWatch(store, input.issue);
   const at = now();
   const [watch] = await store
     .insert(watches)
     .values({ id: randomUUID(), issue: input.issue, team, createdAt: at, startedBy: input.startedBy })
     .returning(fields(watches));
   const run = await insertRun(store, watch!, input.kind, input.prompt, { fromSighting: input.fromSighting });
-  if (input.issue) {
-    await store
-      .update(sightings)
-      .set({ status: "watched", message: input.prompt.trim() ? input.prompt : null, watchId: watch!.id, decidedAt: at })
-      .where(and(eq(sightings.issue, input.issue), eq(sightings.status, "open")));
-  }
+  await store
+    .update(sightings)
+    .set({ status: "watched", message: input.prompt.trim() ? input.prompt : null, watchId: watch!.id, decidedAt: at })
+    .where(and(eq(sightings.issue, input.issue), eq(sightings.status, "open")));
   return { watch: watch!, run };
 }
 
@@ -171,7 +170,8 @@ export async function startWatch(
 // stays done, because an issue has one watch that is not done at most. A watch on an issue that left its team
 // (leftTeam) stays done too. The question is still stored and shows on its watch and
 // its issue.
-export async function reopenForRun(store: Store, run: { watchId: string }) {
+export async function reopenForRun(store: Store, run: { watchId: string | null }) {
+  if (run.watchId === null) return;
   const watch = await requireWatch(store, run.watchId);
   if (!watch.doneAt) return;
   if (watch.issue && ((await leftTeam(store, watch.issue)) || (await openWatchOf(store, watch.issue)))) return;
@@ -238,7 +238,7 @@ export async function doneBlocker(store: Store, watch: Watch, skip?: string): Pr
   );
   if (finding) return "a review of the watch has an open finding";
   const chat = await isChat(store, watch.id);
-  if (!chat && (await messageWaits(store, watch.id))) return DONE_WAITS.messageWaits;
+  if (!chat && (await messageWaits(store, ofWatch(watch.id)))) return DONE_WAITS.messageWaits;
   if (!chat && (await answerWaits(store, watch.id))) return DONE_WAITS.answerWaits;
   const unfiled = await first(
     store
@@ -456,20 +456,20 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
       return c.json({
         ...watch,
         runs: await toRuns(db, list),
-        suggestions: await listSuggestions(db, watch.id),
-        messageWaits: await messageWaits(db, watch.id),
+        suggestions: await listSuggestions(db, ofWatch(watch.id)),
+        messageWaits: await messageWaits(db, ofWatch(watch.id)),
         answerWaits: await answerWaits(db, watch.id),
-        latestRunUnstarted: await latestRunUnstarted(db, watch.id),
+        latestRunUnstarted: await latestRunUnstarted(db, ofWatch(watch.id)),
         draftWaitRunId: await draftWaitRun(db, watch.id),
         issueStatus: await issueStatus(db, watch.issue),
-        searches: await listSearches(db, watch.id),
+        searches: await listSearches(db, ofWatch(watch.id)),
       } satisfies WatchWithRuns);
     })
     // The activity of all the runs of the watch, newest first.
     .get("/:id/activity", async (c) => {
       const { limit } = validate(ActivityListQuery, c.req.query());
       const watch = await requireWatch(db, c.req.param("id"));
-      return c.json((await listWatchActivity(db, watch.id, limit, activityRetentionDays)) satisfies Activity[]);
+      return c.json((await listWatchActivity(db, ofWatch(watch.id), limit, activityRetentionDays)) satisfies Activity[]);
     })
     .post("/:id/runs", async (c) => {
       const input = await readBody(c, StartWatchRun);
@@ -478,7 +478,7 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
     })
     .get("/:id/messages", async (c) => {
       const watch = await requireWatch(db, c.req.param("id"));
-      return c.json((await listMessages(db, watch.id)) satisfies Message[]);
+      return c.json((await listMessages(db, ofWatch(watch.id))) satisfies Message[]);
     })
     // A done watch gets no message: no run resumes in it. An ops watch gets no message: the ops agent reads
     // only the answers to its questions (ADR 0017).
@@ -488,7 +488,7 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
         const watch = await requireWatch(tx, c.req.param("id"));
         requireNotDone(watch);
         if (await isOps(tx, watch.id)) throw conflict("an ops watch takes no message");
-        return addUserMessage(tx, watch.id, input.text);
+        return addUserMessage(tx, ofWatch(watch.id), input.text);
       });
       return c.json(row satisfies Message, 201);
     })
@@ -496,13 +496,13 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
     .post("/:id/suggestions", async (c) => {
       const input = await readBody(c, CreateSuggestion);
       const { row, repeat } = await db.write(async (tx) =>
-        addSuggestion(tx, (await requireWatch(tx, c.req.param("id"))).id, input),
+        addSuggestion(tx, ofWatch((await requireWatch(tx, c.req.param("id"))).id), input),
       );
       return c.json(row satisfies Suggestion, repeat ? 200 : 201);
     })
     .get("/:id/extractions", async (c) => {
       const watch = await requireWatch(db, c.req.param("id"));
-      return c.json((await listExtractions(db, watch.id)) satisfies Extraction[]);
+      return c.json((await listExtractions(db, ofWatch(watch.id))) satisfies Extraction[]);
     })
     .get("/:id/asks", async (c) => {
       const watch = await requireWatch(db, c.req.param("id"));

@@ -5,18 +5,20 @@ import { AnswerQuestion, CreateQuestion, Question, RecordDecision, UpdateQuestio
 import { type Api, first, type Reader } from "../db/index.ts";
 import { fields, questions, type Row as StoredRow, runs } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
+import { requireWatchRun } from "./owner.ts";
 import { requireNotStopped, requireRun } from "./runs.ts";
 import { addWakeup } from "./wakeups.ts";
 import { reopenForRun, requireWatch } from "./watches.ts";
 
 const ListQuery = Question.pick({ status: true, issue: true, runId: true }).partial();
 
-// The watch comes from the run: a question in a watch without an issue links to its watch.
-type Row = StoredRow<typeof questions> & { watchId: string };
+// The watch or the chat comes from the run: a question in a watch without an issue links to its watch. A question of
+// a chat is a record from before ADR 0038.
+type Row = StoredRow<typeof questions> & { watchId: string | null; chatId: string | null };
 
 const selectQuestions = (store: Reader) =>
   store
-    .select({ ...fields(questions), watchId: runs.watchId })
+    .select({ ...fields(questions), watchId: runs.watchId, chatId: runs.chatId })
     .from(questions)
     .innerJoin(runs, eq(runs.id, questions.runId));
 
@@ -55,7 +57,8 @@ export function questionRoutes(db: Api) {
         const before = await sentBefore(tx, input.toolCallId);
         if (before) return { row: before, repeat: true };
         const at = now();
-        const run = await requireRun(tx, input.runId);
+        // The person is in the chat, so a chat run asks in its reply (ADR 0038).
+        const run = requireWatchRun(await requireRun(tx, input.runId), "question");
         // A stopped run gets no answer: its question would reopen the watch and block Mark done with no run to read
         // the answer.
         requireNotStopped(run);
@@ -67,7 +70,7 @@ export function questionRoutes(db: Api) {
           .insert(questions)
           .values({ id: randomUUID(), ...input, issue, status: "open", createdAt: at })
           .returning(fields(questions));
-        return { row: { ...inserted!, watchId: run.watchId }, repeat: false };
+        return { row: { ...inserted!, watchId: run.watchId, chatId: null }, repeat: false };
       });
       return c.json(toQuestion(row), repeat ? 200 : 201);
     })
@@ -77,7 +80,7 @@ export function questionRoutes(db: Api) {
       const { row, repeat } = await db.write(async (tx) => {
         const before = await sentBefore(tx, input.toolCallId);
         if (before) return { row: before, repeat: true };
-        const run = await requireRun(tx, input.runId);
+        const run = requireWatchRun(await requireRun(tx, input.runId), "decision");
         const issue = await watchIssue(tx, run);
         const at = now();
         const [inserted] = await tx
@@ -95,7 +98,7 @@ export function questionRoutes(db: Api) {
             createdAt: at,
           })
           .returning(fields(questions));
-        return { row: { ...inserted!, watchId: run.watchId }, repeat: false };
+        return { row: { ...inserted!, watchId: run.watchId, chatId: null }, repeat: false };
       });
       return c.json(toQuestion(row), repeat ? 200 : 201);
     })
@@ -119,7 +122,7 @@ export function questionRoutes(db: Api) {
       const row = await db.write(async (tx) => {
         const question = await requireQuestion(tx, c.req.param("id"));
         const [row] = await tx.update(questions).set({ adr }).where(eq(questions.id, question.id)).returning(fields(questions));
-        return { ...row!, watchId: question.watchId };
+        return { ...row!, watchId: question.watchId, chatId: question.chatId };
       });
       return c.json(toQuestion(row));
     })
@@ -150,7 +153,7 @@ export function questionRoutes(db: Api) {
         // no open question, another answer made the wakeup.
         if (!updated) throw conflict("question is already answered");
         await addWakeup(tx, { reason: "question-answered", runId: question.runId, refId: question.id });
-        return { ...updated!, watchId: question.watchId };
+        return { ...updated!, watchId: question.watchId, chatId: question.chatId };
       });
       return c.json(toQuestion(row));
     });

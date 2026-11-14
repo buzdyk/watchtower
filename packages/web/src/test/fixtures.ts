@@ -4,6 +4,8 @@ import {
   Bundle,
   BundleVersion,
   BundleVersionSummary,
+  ChatListItem,
+  ChatWithRuns,
   DEFAULT_TEAM_SETTINGS,
   Check,
   DoneWatch,
@@ -38,6 +40,7 @@ export function question(overrides: Partial<Question> = {}): Question {
     id: "q1",
     runId: "r1",
     watchId: "w1",
+    chatId: null,
     issue: "WT-12",
     question: "Which store holds agent messages?",
     options: [
@@ -58,6 +61,7 @@ export function run(overrides: Partial<Run> = {}): Run {
   return Run.parse({
     id: "r1",
     watchId: "w1",
+    chatId: null,
     issue: "WT-12",
     kind: "scoping",
     prompt: "",
@@ -94,6 +98,7 @@ export function message(overrides: Partial<Message> = {}): Message {
   return Message.parse({
     id: "m1",
     watchId: "w1",
+    chatId: null,
     author: "agent",
     runId: "r1",
     text: "Reading the API routes.",
@@ -125,6 +130,7 @@ export function extraction(overrides: Partial<Extraction> = {}): Extraction {
   return Extraction.parse({
     id: "e1",
     watchId: "w1",
+    chatId: null,
     runId: "r1",
     title: "Retry the Linear sync",
     body: "It stops after one error.",
@@ -147,6 +153,7 @@ export function ask(overrides: Partial<Ask> = {}): Ask {
   return Ask.parse({
     id: "k1",
     watchId: "w1",
+    chatId: null,
     runId: "r1",
     title: "Merge PR #12",
     body: "The checks pass. Only you can merge it.",
@@ -200,6 +207,7 @@ export function search(overrides: Partial<Search> = {}): Search {
   return Search.parse({
     id: "se1",
     watchId: "w1",
+    chatId: null,
     runId: "r1",
     question: "Does zod 4 keep .strict() on objects?",
     status: "done",
@@ -344,6 +352,7 @@ export function suggestion(overrides: Partial<Suggestion> = {}): Suggestion {
   return Suggestion.parse({
     id: "s1",
     watchId: "w1",
+    chatId: null,
     runId: "r1",
     items: [{ issue: "WT-20", summary: "It unblocks the proofs in runs." }],
     createdAt: "2026-10-20T10:01:00.000Z",
@@ -412,6 +421,7 @@ export function feedEvent(overrides: Partial<FeedEvent> = {}): FeedEvent {
     actor: "agent",
     kind: "run-done",
     watchId: "w1",
+    chatId: null,
     watchTitle: "Store the runs",
     issue: "WT-12",
     text: "Scoping run done in 5 min.",
@@ -490,4 +500,35 @@ export function settingsVersion(overrides: Partial<SettingsVersion> = {}): Setti
 // A runner of the team with no report and no lease: the team is one of the teams of GET /runners.
 export function runnerState(team: string, overrides: Partial<RunnerState> = {}): RunnerState {
   return RunnerState.parse({ team, report: null, lease: null, ...overrides });
+}
+
+// A chat (ADR 0038) with its runs, open by default.
+export function chatWithRuns(overrides: Partial<ChatWithRuns> = {}): ChatWithRuns {
+  return ChatWithRuns.parse({
+    id: "c1",
+    team: "WT",
+    startedBy: "user",
+    createdAt: "2026-10-20T10:00:00.000Z",
+    closedAt: null,
+    runs: [run({ id: "r9", watchId: null, chatId: "c1", issue: null, kind: "chat", status: "done", prompt: "Look into the logs", sdkSessionId: "sdk-9" })],
+    suggestions: [],
+    searches: [],
+    messageWaits: false,
+    latestRunUnstarted: false,
+    ...overrides,
+  });
+}
+
+export function chatListItem(overrides: Partial<ChatListItem> = {}): ChatListItem {
+  return ChatListItem.parse({
+    id: "c1",
+    team: "WT",
+    startedBy: "user",
+    createdAt: "2026-10-20T10:00:00.000Z",
+    closedAt: null,
+    title: "Look into the logs",
+    latestRun: { status: "done" },
+    unfiled: 0,
+    ...overrides,
+  });
 }
