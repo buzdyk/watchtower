@@ -2532,7 +2532,7 @@ button.link-button.mono {
     border-bottom: 1px solid var(--gray-6);
   }
 
-  /* The name of the column goes in the left margin of the cell, so the text and the icons of the cell keep their
+  /* The name of the column goes in the left padding of the cell, so the text and the icons of the cell keep their
      normal spaces. A flex cell puts a gap between each part. */
   .live-table td {
     position: relative;
