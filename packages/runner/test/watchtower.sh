@@ -52,6 +52,8 @@ case "$url" in
       [ -f "$STUB/api/$c.digest" ] && printf 'ETag: "%s"\r\n' "$(cat "$STUB/api/$c.digest")")
     if [ -n "$head" ]; then echo "$url" >>"$STUB/heads"; printf '%s\r\n\r\n' "$headers"; exit 0; fi
     echo "$url" >>"$STUB/downloads"
+    # $STUB/curl-hang holds a contract: its download waits until the file goes.
+    while [ "$(cat "$STUB/curl-hang" 2>/dev/null)" = "$c" ]; do sleep 0.1; done
     [ -z "$dump" ] || printf '%s\r\n\r\n' "$headers" >"$dump"
     cat "$STUB/api/$c.tgz"
     ;;
@@ -179,6 +181,25 @@ PATH="$tmp/mvbin:$PATH" w install "$B" >/dev/null 2>&1; rc=$?
 check "a SIGTERM after the rename keeps the new package that is current" \
   '[ $rc -eq 143 ] && [[ $(current) == "$tmp/home/packages/$B".* ]] && [ "$(cat "$tmp/home/current/CONTRACT")" = "$B" ]'
 w install "$A" >/dev/null 2>&1
+a2=$(current)
+
+# Two installs at the same time: the second waits for the first, and its prune does not remove the download of the first.
+echo "$B" >"$tmp/curl-hang"
+: >"$tmp/downloads"
+w install "$B" >"$tmp/first.out" 2>&1 &
+first=$!
+until_ "[ -s \"$tmp/downloads\" ]"
+out=$(WATCHTOWER_INSTALL_WAIT=1 timeout 10 "$repo/packages/runner/bin/watchtower" install "$A" 2>&1); rc=$?
+check "an install fails when another install holds the lock for the wait, and removes no directory of it" \
+  '[ $rc -ne 0 ] && [[ $out == *"another install runs"* ]] && [ "$(ls -d "$tmp/home/packages/$B".* 2>/dev/null | wc -l)" -ge 1 ]'
+w install "$A" >"$tmp/second.out" 2>&1 &
+second=$!
+sleep 0.5
+rm -f "$tmp/curl-hang"
+wait "$first"; rc1=$?
+wait "$second"; rc2=$?
+check "an install waits for the install that runs, and both make their package current in turn" \
+  '[ $rc1 -eq 0 ] && [ $rc2 -eq 0 ] && [ "$(cat "$tmp/home/current/CONTRACT")" = "$A" ] && [ "$(packages)" -eq 2 ]'
 a2=$(current)
 
 # Two installs with no watchtower runner between them: the runner and the supervisor still run in their package.

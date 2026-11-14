@@ -20,6 +20,7 @@
 #                         the supervisor get it, and use it as their checkout (cliCheckout).
 #   WATCHTOWER_STOP_WAIT  Seconds that the stop of the runner waits after SIGTERM, then SIGKILL. Default 30.
 #   WATCHTOWER_API_WAIT   Seconds that start waits for GET /health of the api. Default 60.
+#   WATCHTOWER_INSTALL_WAIT  Seconds that an install waits for an install that runs. Default 600.
 #
 # The digest: the file DIGEST of a package is the sha256 of its files (scripts/runner-package), and the api gives it as
 # the ETag of the package. A release of WT that changes the runner and not the contract gives a package with the same
@@ -117,6 +118,10 @@ install_package() {
   valid_contract "$contract" || fail "install: the contract must be 64 hex characters, not '$contract'."
   command -v pnpm >/dev/null || fail "install: pnpm is not on PATH."
   mkdir -p "$home/packages" || fail "install: cannot make $home/packages."
+  # One install at a time: the prune of an install must not remove the download or the extract of another install.
+  # The lock goes with the process, also after a kill.
+  exec 9>"$home/install.lock" || fail "install: cannot open $home/install.lock."
+  flock -w "${WATCHTOWER_INSTALL_WAIT:-600}" 9 || fail "install: another install runs, and holds $home/install.lock."
   dir=$(mktemp -d "$home/packages/$contract.XXXXXX") || fail "install: cannot make a directory in $home/packages."
   # A failed step removes the new directory. The current link does not change. A signal after the rename of the link
   # must not remove the directory that is current now.
