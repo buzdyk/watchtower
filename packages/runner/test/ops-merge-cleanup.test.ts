@@ -180,6 +180,25 @@ for (const action of ACTIONS) {
       );
     });
 
+    // chmod 0o000 does not stop root from reading a directory.
+    it.skipIf(process.getuid?.() === 0)("keeps an untracked file at an added path that lstat cannot read before the merge step", async () => {
+      const { call, cwd, exec, step } = await failing(action, { added: ["locked/a.txt"], failWrites: [] });
+      const locked = join(cwd, "locked");
+      await mkdir(locked);
+      await writeFile(join(locked, "a.txt"), "mine\n");
+      await chmod(locked, 0o000);
+      onTestFinished(() => chmod(locked, 0o755).catch(() => {}));
+      const fake = exec.exec.getMockImplementation()!;
+      exec.exec.mockImplementation(async (file, args, options) => {
+        if ([file, ...args].join(" ") === step) await chmod(locked, 0o755);
+        return fake(file, args, options);
+      });
+      const res = await call(OP_EXECUTE);
+      expect(res.json.failedStep).toBe(step);
+      expect(res.json.removedFiles ?? []).not.toContain("locked/a.txt");
+      expect(await exists(cwd, "locked/a.txt")).toBe(true);
+    });
+
     it("git cannot read which written paths are untracked: nothing is removed, and the summary names the paths that stay", async () => {
       const { call, cwd, exec, tools } = await failing(action);
       exec.state.fail[`${UNTRACKED} ${NEW.join(" ")}`] = { exitCode: 128, output: "fatal: not a git repository\n" };
@@ -191,7 +210,7 @@ for (const action of ACTIONS) {
       const summary = tools.finished()!.summary;
       expect(summary).not.toContain("removed no untracked file");
       expect(summary).toContain(
-        `git cannot read which files the failed merge wrote, so the supervisor removed no file. These new paths of origin/main stay: ${NEW.join(", ")}. The next pull or release fails on each untracked one of them until a person removes it.`,
+        `git cannot read which new paths of origin/main are untracked, so the supervisor removed no file. These new paths stay: ${NEW.join(", ")}. The next pull or release fails on each untracked one of them until a person removes it.`,
       );
     });
   });
