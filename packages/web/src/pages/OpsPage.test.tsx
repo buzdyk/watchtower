@@ -1008,7 +1008,8 @@ describe("ops page", () => {
 
     it("ends the drain of the team on a press of Go on now, and the line goes", async ({ signal }) => {
       const user = setupUser(signal);
-      let state: RunnerDrain | null = drain();
+      const first = drain();
+      let state: RunnerDrain | null = first;
       const c = client(() => state, {
         endDrain: async () => {
           state = null;
@@ -1017,7 +1018,7 @@ describe("ops page", () => {
       const v = view(c, COMMANDS);
       await user.click(within(await line(v)).getByRole("button", { name: "Go on now" }));
       expect(c.runners.endDrain).toHaveBeenCalledTimes(1);
-      expect(c.runners.endDrain).toHaveBeenCalledWith({ team: "WT" });
+      expect(c.runners.endDrain).toHaveBeenCalledWith({ team: "WT", since: first.since });
       await vi.waitFor(() => expect(within(page(v)).queryByText("Drain before a restart of the runner")).not.toBeInTheDocument());
     });
 

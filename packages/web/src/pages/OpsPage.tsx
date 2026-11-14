@@ -379,7 +379,7 @@ function DrainLine({
     // A screen reader reads the status only when its text changes. The same text again must first go away.
     announce("");
     try {
-      await client.runners.endDrain({ team });
+      await client.runners.endDrain({ team, since: drain.since });
       if (mounted.current) {
         // A browser moves the focus from the disabled button to the body. Then the tab panel gets the focus.
         if (document.activeElement === document.body) section.current?.closest<HTMLElement>("[role=tabpanel]")?.focus();
