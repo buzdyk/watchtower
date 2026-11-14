@@ -185,6 +185,20 @@ export function createBundleWriter(options: ClientOptions) {
 
 export type BundleWriter = ReturnType<typeof createBundleWriter>;
 
+// The write of the runner settings of a team (ADR 0036): a person writes them in the web app. createClient has only
+// the reads, so a run cannot write the settings of its team.
+export function createSettingsWriter(options: ClientOptions) {
+  const { call, id } = createTransport(options);
+  return {
+    // A new version with the given settings. 409 when base is not the number of the current version, and when the
+    // settings are equal to the settings of the current version.
+    write: (team: s.Team, input: s.WriteSettingsVersion) =>
+      call("POST", `/teams/${id(team)}/settings/versions`, s.SettingsVersion, input),
+  };
+}
+
+export type SettingsWriter = ReturnType<typeof createSettingsWriter>;
+
 export function createClient(options: ClientOptions) {
   const { request, call, query, id } = createTransport(options);
 
@@ -590,6 +604,14 @@ export function createClient(options: ClientOptions) {
       // The current version of the bundle of the team. 404 when the team has no bundle, or its bundle has no version.
       bundle: (team: s.Team, options?: RequestOptions) =>
         call("GET", `/teams/${id(team)}/bundle`, s.BundleVersion, undefined, options),
+      // The reads of the runner settings of the team (ADR 0036). The write is in createSettingsWriter.
+      // The current version. 404 when the team has no settings version.
+      settings: (team: s.Team, options?: RequestOptions) =>
+        call("GET", `/teams/${id(team)}/settings`, s.SettingsVersion, undefined, options),
+      // Newest first.
+      settingsVersions: (team: s.Team) => call("GET", `/teams/${id(team)}/settings/versions`, z.array(s.SettingsVersion)),
+      settingsVersion: (team: s.Team, number: number) =>
+        call("GET", `/teams/${id(team)}/settings/versions/${number}`, s.SettingsVersion),
     },
     supervisor: {
       // The API keeps only the last report of the supervisor of each team, and stamps the time.

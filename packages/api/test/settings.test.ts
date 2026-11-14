@@ -1,0 +1,182 @@
+import { createSettingsWriter, DEFAULT_TEAM_SETTINGS, type TeamSettings } from "@watchtower/contract";
+import { describe, expect, it } from "vitest";
+import { setup, TOKEN } from "./helpers.ts";
+
+// The settings of WT version 1: the values of watchtower.yaml on main, without the watchtower.yaml hold path.
+const SEED: TeamSettings = {
+  mergeMain: "conflicts",
+  handoffAfterDev: "auto",
+  devAfterScoping: "auto",
+  autoMerge: "never",
+  mergeHoldPaths: [
+    "docs/adrs/**",
+    ".github/**",
+    ".devcontainer/**",
+    "packages/api/migrations/**",
+    "packages/contract/src/merge.ts",
+    "packages/runner/src/gate.ts",
+    "packages/runner/src/config.ts",
+    "packages/runner/src/merge-check.ts",
+    "packages/runner/src/publish-check.ts",
+    "packages/runner/src/test-tools.ts",
+    "packages/runner/src/pr-url.ts",
+    "packages/runner/src/search.ts",
+  ],
+  maxRuns: 5,
+  releaseTestPr: null,
+};
+
+const settings: TeamSettings = { ...DEFAULT_TEAM_SETTINGS, mergeHoldPaths: ["docs/adrs/**"] };
+
+type Call = Awaited<ReturnType<typeof setup>>["call"];
+
+// NS has no settings version after the migrations. Versions 1 and 2 of NS.
+async function twoVersions(call: Call) {
+  await call("POST", "/teams/NS/settings/versions", { base: null, note: "first", settings });
+  return call("POST", "/teams/NS/settings/versions", { base: 1, note: "second", settings: { ...settings, autoMerge: "rules" } });
+}
+
+// The paths and messages of the issues of a 400.
+const issues = (body: { issues?: { path: string; message: string }[] }) => (body.issues ?? []).map((i) => `${i.path}: ${i.message}`);
+
+describe("team settings", () => {
+  it("a new store gives WT version 1 with the values of watchtower.yaml on main, without the watchtower.yaml hold path", async () => {
+    const { call } = await setup();
+    const res = await call("GET", "/teams/WT/settings");
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ team: "WT", number: 1, note: "from watchtower.yaml", settings: SEED });
+    expect(res.body.settings.mergeHoldPaths).not.toContain("watchtower.yaml");
+    expect((await call("GET", "/teams/WT/settings/versions")).body).toEqual([res.body]);
+    expect((await call("GET", "/teams/WT/settings/versions/1")).body).toEqual(res.body);
+  });
+
+  it("a write with base null on a team with no version gives 201 and version 1 with the given settings", async () => {
+    const { call } = await setup();
+    const res = await call("POST", "/teams/NS/settings/versions", { base: null, note: "first", settings });
+    expect(res.status).toBe(201);
+    expect(res.body).toMatchObject({ team: "NS", number: 1, note: "first", settings });
+    expect((await call("GET", "/teams/NS/settings")).body).toEqual(res.body);
+    expect((await call("GET", "/teams/NS/settings/versions/1")).body).toEqual(res.body);
+  });
+
+  it("a write with base = the current number gives 201 and version base + 1 with the given settings", async () => {
+    const { call } = await setup();
+    const res = await twoVersions(call);
+    expect(res.status).toBe(201);
+    expect(res.body).toMatchObject({ team: "NS", number: 2, note: "second", settings: { ...settings, autoMerge: "rules" } });
+    expect((await call("GET", "/teams/NS/settings")).body).toEqual(res.body);
+    // Newest first. Version 1 does not change.
+    const versions = (await call("GET", "/teams/NS/settings/versions")).body;
+    expect(versions.map((v: { number: number }) => v.number)).toEqual([2, 1]);
+    expect(versions[1].settings).toEqual(settings);
+    // The versions of WT do not change.
+    expect((await call("GET", "/teams/WT/settings")).body.number).toBe(1);
+  });
+
+  it("a write with another base gives 409 that names the current number", async () => {
+    const { call } = await setup();
+    await twoVersions(call);
+    for (const base of [null, 1, 3]) {
+      const res = await call("POST", "/teams/NS/settings/versions", { base, note: "", settings: DEFAULT_TEAM_SETTINGS });
+      expect(res.status).toBe(409);
+      expect(res.body.error).toBe("the current version of the settings of team NS is 2");
+    }
+    const res = await call("POST", "/teams/AB/settings/versions", { base: 1, note: "", settings });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe("team AB has no settings version");
+    expect((await call("GET", "/teams/NS/settings/versions")).body).toHaveLength(2);
+  });
+
+  it("a write with settings equal to the current version gives 409 and no new version", async () => {
+    const { call } = await setup();
+    // The same values in another key order.
+    const reordered = Object.fromEntries(Object.entries(SEED).reverse());
+    const res = await call("POST", "/teams/WT/settings/versions", { base: 1, note: "again", settings: reordered });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe("the settings are equal to the settings of version 1 of team WT");
+    expect((await call("GET", "/teams/WT/settings/versions")).body).toHaveLength(1);
+    // Another order of the hold paths is another value.
+    const other = { ...SEED, mergeHoldPaths: [...SEED.mergeHoldPaths].reverse() };
+    expect((await call("POST", "/teams/WT/settings/versions", { base: 1, note: "", settings: other })).status).toBe(201);
+  });
+
+  it("a write with a missing key, an unknown key, a bad value or a bad glob gives 400 that names the key", async () => {
+    const { call } = await setup();
+    const { maxRuns: _, ...missing } = settings;
+    const cases: [unknown, string][] = [
+      [{ base: null, note: "", settings: missing }, "settings.maxRuns"],
+      [{ base: null, note: "", settings: { ...settings, mergeMain: "sometimes" } }, "settings.mergeMain"],
+      [{ base: null, note: "", settings: { ...settings, handoffAfterDev: true } }, "settings.handoffAfterDev"],
+      [{ base: null, note: "", settings: { ...settings, devAfterScoping: null } }, "settings.devAfterScoping"],
+      [{ base: null, note: "", settings: { ...settings, autoMerge: "always" } }, "settings.autoMerge"],
+      [{ base: null, note: "", settings: { ...settings, maxRuns: 0 } }, "settings.maxRuns"],
+      [{ base: null, note: "", settings: { ...settings, maxRuns: 1.5 } }, "settings.maxRuns"],
+      [{ base: null, note: "", settings: { ...settings, releaseTestPr: 0 } }, "settings.releaseTestPr"],
+      [{ base: null, note: "", settings: { ...settings, releaseTestPr: "12" } }, "settings.releaseTestPr"],
+      [{ base: null, note: "", settings: { ...settings, mergeHoldPaths: "docs/**" } }, "settings.mergeHoldPaths"],
+      [{ base: null, settings }, "note"],
+      [{ note: "", settings }, "base"],
+      [{ base: 0, note: "", settings }, "base"],
+      [{ base: null, note: "" }, "settings"],
+    ];
+    for (const glob of ["/docs/**", "./docs/**", "docs/", " docs/**", "docs/** ", "docs/{a,b}", "docs/[ab]", "!docs", "docs\\a", ""]) {
+      cases.push([{ base: null, note: "", settings: { ...settings, mergeHoldPaths: ["docs/**", glob] } }, "settings.mergeHoldPaths.1"]);
+    }
+    for (const [body, key] of cases) {
+      const res = await call("POST", "/teams/NS/settings/versions", body);
+      expect(res.status, JSON.stringify(body)).toBe(400);
+      expect(issues(res.body).some((i) => i.startsWith(`${key}: `)), `${key} in ${issues(res.body).join("; ")}`).toBe(true);
+    }
+    // An unknown key: the issue names it.
+    for (const [body, path] of [
+      [{ base: null, note: "", settings: { ...settings, mergeMian: "never" } }, "settings"],
+      [{ base: null, note: "", settings, extra: 1 }, ""],
+    ] as const) {
+      const res = await call("POST", "/teams/NS/settings/versions", body);
+      expect(res.status).toBe(400);
+      const name = path === "" ? "extra" : "mergeMian";
+      expect(issues(res.body).some((i) => i.startsWith(`${path}: `) && i.includes(name)), issues(res.body).join("; ")).toBe(true);
+    }
+    expect((await call("GET", "/teams/NS/settings")).status).toBe(404);
+  });
+
+  it("a write or a read for a bad team gives 400", async () => {
+    const { call } = await setup();
+    expect((await call("POST", "/teams/wt/settings/versions", { base: null, note: "", settings })).status).toBe(400);
+    expect((await call("GET", "/teams/wt/settings")).status).toBe(400);
+    expect((await call("GET", "/teams/wt/settings/versions")).status).toBe(400);
+  });
+
+  it("GET /teams/:team/settings for a team with no version gives 404", async () => {
+    const { call } = await setup();
+    const res = await call("GET", "/teams/NS/settings");
+    expect(res.status).toBe(404);
+    expect(res.body.error).toBe("settings of the team not found");
+    expect((await call("GET", "/teams/NS/settings/versions")).body).toEqual([]);
+  });
+
+  it("a read of a version that does not exist gives 404", async () => {
+    const { call } = await setup();
+    await twoVersions(call);
+    for (const path of ["/teams/NS/settings/versions/3", "/teams/NS/settings/versions/0", "/teams/NS/settings/versions/x", "/teams/NS/settings/versions/01", "/teams/NS/settings/versions/2147483648", "/teams/AB/settings/versions/1"]) {
+      const res = await call("GET", path);
+      expect(res.status, path).toBe(404);
+      expect(res.body.error).toBe("settings version not found");
+    }
+  });
+
+  it("the settings writer of the contract writes a version, and the client reads it", async () => {
+    const { app, client } = await setup();
+    const writer = createSettingsWriter({
+      baseUrl: "http://watchtower.test",
+      token: TOKEN,
+      fetch: ((input: RequestInfo | URL, init?: RequestInit) =>
+        Promise.resolve(app.request(input instanceof Request ? input : String(input), init))) as typeof fetch,
+    });
+    const version = await writer.write("WT", { base: 1, note: "auto merge", settings: { ...SEED, autoMerge: "rules" } });
+    expect(version).toMatchObject({ team: "WT", number: 2, note: "auto merge" });
+    expect(await client.teams.settings("WT")).toEqual(version);
+    expect((await client.teams.settingsVersions("WT")).map((v) => v.number)).toEqual([2, 1]);
+    expect((await client.teams.settingsVersion("WT", 1)).settings).toEqual(SEED);
+  });
+});

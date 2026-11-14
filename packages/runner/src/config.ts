@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { isHoldGlob } from "@watchtower/contract";
 import { parse } from "yaml";
 
 // When the runner queues a merge run on an open PR that is behind origin/<prBase> (ADR 0013).
@@ -145,8 +146,7 @@ export function parseConfig(text: string, path = "watchtower.yaml"): { config: C
       if (!Array.isArray(value) || !value.every((glob) => typeof glob === "string" && glob.length > 0)) {
         throw new Error(`${path}: merge_hold_paths must be a list of globs.`);
       }
-      // globRegex knows only **, * and ?, over a path relative to the repo root.
-      const bad = value.find((glob: string) => /^\.?\/|\/$|^\s|\s$|[{}[\]!\\]/.test(glob));
+      const bad = value.find((glob: string) => !isHoldGlob(glob));
       if (bad !== undefined) {
         throw new Error(`${path}: merge_hold_paths glob ${bad} is not supported. Use **, * and ? in a path from the repo root.`);
       }

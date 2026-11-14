@@ -1546,6 +1546,89 @@ export const WriteBundleVersion = z
 
 export const SetTeamBundle = z.object({ bundle: BundleName });
 
+// --- Team settings -----------------------------------------------------------
+
+// The runner settings of each team (ADR 0036). Each write makes a new version, and a version does not change. A
+// person writes them in the web app: the runner client and the MCP tools of a run have only the reads.
+
+// When the runner queues a merge run on an open PR that is behind its base (ADR 0013). never: no merge run.
+// conflicts: only when a merge of the base has conflicts. always: on each new commit of the base.
+export const MergeMain = z.enum(["never", "conflicts", "always"]);
+// Whether the runner queues a handoff run when an implementation run ends done with a PR.
+export const HandoffAfterDev = z.enum(["auto", "manual"]);
+// Whether the runner queues the dev runs when the publish of a scoping run ends it done (ADR 0020).
+export const DevAfterScoping = z.enum(["auto", "manual"]);
+// Whether the runner merges a PR that passes the merge rule (ADR 0021).
+export const AutoMerge = z.enum(["never", "rules"]);
+
+// The message of a glob that the merge check does not support.
+export const HOLD_GLOB_MESSAGE = "a glob with **, * and ? only, in a path from the repo root";
+
+// True for a glob that the merge check supports: globRegex knows only **, * and ?, over a path from the repo root.
+// So no leading "/" or "./", no trailing "/", no space at an end, and none of {}[]!\.
+export const isHoldGlob = (glob: string) => glob.length > 0 && !/^\.?\/|\/$|^\s|\s$|[{}[\]!\\]/.test(glob);
+
+// A glob of the paths that hold a PR from a merge by the runner.
+export const HoldGlob = z.string().refine(isHoldGlob, { message: HOLD_GLOB_MESSAGE });
+
+// Each key is required, and a key that the schema does not name gives 400.
+export const TeamSettings = z.strictObject({
+  mergeMain: MergeMain,
+  handoffAfterDev: HandoffAfterDev,
+  devAfterScoping: DevAfterScoping,
+  autoMerge: AutoMerge,
+  // The globs of the paths that hold a PR from a merge by the runner: a person merges it.
+  mergeHoldPaths: z.array(HoldGlob),
+  // The most agent turns of the runner at a time. The --max-runs flag of serve goes over it.
+  maxRuns: z.number().int().min(1).max(INT4_MAX),
+  // The number of the test PR of the release checks (ADR 0027). Null: a check run has no test tools.
+  releaseTestPr: z.number().int().positive().max(INT4_MAX).nullable(),
+});
+
+// The settings of a team with no settings version. The merge hold paths are paths of the watchtower repo: they
+// include the merge rule, the merge check, the publish check (ADR 0026), the test tools and pr-url.ts (ADR 0027),
+// the search session (ADR 0030), the push gate and the config of the runner.
+export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
+  mergeMain: "conflicts",
+  handoffAfterDev: "auto",
+  devAfterScoping: "manual",
+  autoMerge: "never",
+  mergeHoldPaths: [
+    "docs/adrs/**",
+    ".github/**",
+    ".devcontainer/**",
+    "packages/api/migrations/**",
+    "packages/contract/src/merge.ts",
+    "packages/runner/src/gate.ts",
+    "packages/runner/src/config.ts",
+    "packages/runner/src/merge-check.ts",
+    "packages/runner/src/publish-check.ts",
+    "packages/runner/src/test-tools.ts",
+    "packages/runner/src/pr-url.ts",
+    "packages/runner/src/search.ts",
+  ],
+  maxRuns: 5,
+  releaseTestPr: null,
+};
+
+// number: 1 for the first version of the settings of the team, then 2, 3...
+export const SettingsVersion = z.object({
+  id: Id,
+  team: Team,
+  number: z.number().int().min(1),
+  note: z.string(),
+  createdAt: Timestamp,
+  settings: TeamSettings,
+});
+
+// base: the number of the current version, null for the first version. A write with another base gets 409, so a
+// write does not overwrite a version that the writer did not read.
+export const WriteSettingsVersion = z.strictObject({
+  base: z.number().int().min(1).nullable(),
+  note: z.string(),
+  settings: TeamSettings,
+});
+
 // --- Releases ----------------------------------------------------------------
 
 // A PR that a release brings (ADR 0023). issue: the issue of the newest watch with this PR URL. Null when no watch
@@ -2561,3 +2644,10 @@ export type Bundle = z.infer<typeof Bundle>;
 export type CreateBundle = z.input<typeof CreateBundle>;
 export type WriteBundleVersion = z.input<typeof WriteBundleVersion>;
 export type SetTeamBundle = z.input<typeof SetTeamBundle>;
+export type MergeMain = z.infer<typeof MergeMain>;
+export type HandoffAfterDev = z.infer<typeof HandoffAfterDev>;
+export type DevAfterScoping = z.infer<typeof DevAfterScoping>;
+export type AutoMerge = z.infer<typeof AutoMerge>;
+export type TeamSettings = z.infer<typeof TeamSettings>;
+export type SettingsVersion = z.infer<typeof SettingsVersion>;
+export type WriteSettingsVersion = z.input<typeof WriteSettingsVersion>;

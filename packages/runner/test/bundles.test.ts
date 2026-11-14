@@ -7,17 +7,17 @@ import { createToolset } from "../src/tools.ts";
 import { fakeClient, fakeGitHub, fakeLinear } from "./fakes.ts";
 import { opsSetup } from "./ops-fakes.ts";
 
-// A tool name that writes a bundle or sets the bundle of a team.
-const bundleTool = (name: string) => /bundle|instruction|skill/i.test(name);
+// A tool name that writes a bundle, sets the bundle of a team, or writes the settings of a team.
+const bundleTool = (name: string) => /bundle|instruction|skill|setting|config/i.test(name);
 
-// A run cannot write a bundle or set the bundle of a team (ADR 0034): the runner port has only the reads of the
-// bundles, and no MCP tool of a run writes one.
-describe("bundles in the runner", () => {
+// A run cannot write a bundle or set the bundle of a team (ADR 0034), and cannot write the settings of its team
+// (ADR 0036): the runner port has only the reads, and no MCP tool of a run writes one.
+describe("bundles and team settings in the runner", () => {
   it("the runner client has only the reads of the bundles: each of them sends a GET", async () => {
     const fetch = vi.fn(async () => new Response(JSON.stringify({}), { status: 200, headers: { "content-type": "application/json" } }));
     const client = createClient({ baseUrl: "http://api.test", fetch: fetch as unknown as typeof globalThis.fetch });
     expect(Object.keys(client.bundles).sort()).toEqual(["list", "version", "versions"]);
-    expect(Object.keys(client.teams)).toEqual(["bundle"]);
+    expect(Object.keys(client.teams).filter((key) => key.startsWith("bundle"))).toEqual(["bundle"]);
     // @ts-expect-error The runner client has no bundle write.
     expect(client.bundles.write).toBeUndefined();
     // @ts-expect-error The runner client has no create of a bundle.
@@ -34,7 +34,25 @@ describe("bundles in the runner", () => {
     ]);
   });
 
-  it("no tool of a run session of any kind writes a bundle or sets the bundle of a team", () => {
+  it("the runner client has only the reads of the team settings: each of them sends a GET", async () => {
+    const fetch = vi.fn(async () => new Response(JSON.stringify({}), { status: 200, headers: { "content-type": "application/json" } }));
+    const client = createClient({ baseUrl: "http://api.test", fetch: fetch as unknown as typeof globalThis.fetch });
+    expect(Object.keys(client.teams).sort()).toEqual(["bundle", "settings", "settingsVersion", "settingsVersions"]);
+    // @ts-expect-error The runner client has no settings write.
+    expect(client.teams.writeSettings).toBeUndefined();
+    // No method of the runner client writes the settings: the write is only in createSettingsWriter.
+    const methods = Object.values(client).flatMap((group) => (typeof group === "object" ? Object.keys(group) : []));
+    expect(methods.filter((m) => /setting/i.test(m)).sort()).toEqual(["settings", "settingsVersion", "settingsVersions"]);
+    await Promise.allSettled([client.teams.settings("WT"), client.teams.settingsVersions("WT"), client.teams.settingsVersion("WT", 1)]);
+    const calls = fetch.mock.calls as unknown as [string, RequestInit][];
+    expect(calls.map(([url, init]) => `${init.method} ${url}`)).toEqual([
+      "GET http://api.test/teams/WT/settings",
+      "GET http://api.test/teams/WT/settings/versions",
+      "GET http://api.test/teams/WT/settings/versions/1",
+    ]);
+  });
+
+  it("no tool of a run session of any kind writes a bundle, sets the bundle of a team or writes the settings of a team", () => {
     const { client } = fakeClient();
     const linear = fakeLinear();
     const github = fakeGitHub();
@@ -70,7 +88,7 @@ describe("bundles in the runner", () => {
     expect([...names].filter(bundleTool)).toEqual([]);
   });
 
-  it("no tool of an ops session writes a bundle or sets the bundle of a team", async () => {
+  it("no tool of an ops session writes a bundle, sets the bundle of a team or writes the settings of a team", async () => {
     expect(OPS_TOOLS.filter(bundleTool)).toEqual([]);
     expect(OPS_TOOL_NAMES.filter(bundleTool)).toEqual([]);
     for (const action of OpsAction.options) {
@@ -80,7 +98,7 @@ describe("bundles in the runner", () => {
     }
   });
 
-  it("no tool of a search session writes a bundle or sets the bundle of a team", () => {
+  it("no tool of a search session writes a bundle, sets the bundle of a team or writes the settings of a team", () => {
     const state: SessionState = {
       allowed: new Set(),
       queries: [],

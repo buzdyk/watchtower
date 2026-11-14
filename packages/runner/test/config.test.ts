@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mergeVerdict } from "@watchtower/contract";
+import { AutoMerge, DEFAULT_TEAM_SETTINGS, DevAfterScoping, HandoffAfterDev, MergeMain, mergeVerdict, TeamSettings } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { AUTO_MERGE, CONFIG_PATH, configLog, DEFAULT_CONFIG, DEV_AFTER_SCOPING, HANDOFF_AFTER_DEV, loadConfig, MERGE_MAIN, parseConfig, withMaxRunsFlag } from "../src/config.ts";
 
@@ -198,5 +198,27 @@ describe("config", () => {
     expect(DEV_AFTER_SCOPING).toContain(config.devAfterScoping);
     expect(AUTO_MERGE).toContain(config.autoMerge);
     expect(config.mergeHoldPaths).toEqual(DEFAULT_CONFIG.mergeHoldPaths);
+  });
+
+  // The store holds the settings of each team (ADR 0036). Until the runner reads them, the two sources agree.
+  describe("the team settings of the store", () => {
+    const withoutFile = (paths: readonly string[]) => paths.filter((p) => p !== "watchtower.yaml");
+
+    it("DEFAULT_TEAM_SETTINGS is DEFAULT_CONFIG without the watchtower.yaml hold path", () => {
+      expect(DEFAULT_TEAM_SETTINGS).toEqual({ ...DEFAULT_CONFIG, mergeHoldPaths: withoutFile(DEFAULT_CONFIG.mergeHoldPaths) });
+      expect(MergeMain.options).toEqual([...MERGE_MAIN]);
+      expect(HandoffAfterDev.options).toEqual([...HANDOFF_AFTER_DEV]);
+      expect(DevAfterScoping.options).toEqual([...DEV_AFTER_SCOPING]);
+      expect(AutoMerge.options).toEqual([...AUTO_MERGE]);
+    });
+
+    it("the seed migration writes WT version 1 with the values of watchtower.yaml, without the watchtower.yaml hold path", async () => {
+      const sql = await readFile(new URL("../../api/migrations/20261114012102_team_settings.sql", import.meta.url), "utf8");
+      const json = /'(\{"mergeMain".*\})'::jsonb/.exec(sql)?.[1];
+      expect(json).toBeDefined();
+      const seed = TeamSettings.parse(JSON.parse(json!));
+      const { config } = parseConfig(await readFile(CONFIG_PATH, "utf8"));
+      expect(seed).toEqual({ ...config, mergeHoldPaths: withoutFile(config.mergeHoldPaths) });
+    });
   });
 });
