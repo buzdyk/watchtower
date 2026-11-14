@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, cleanup, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { inProgressWatch, issue, run, sighting } from "../test/fixtures.ts";
@@ -305,6 +307,12 @@ describe("process page", () => {
     } finally {
       document.documentElement.style.fontSize = "";
     }
+  });
+
+  it("keeps the panel next to a wide diagram at least 20rem wide, so the title of an entity fits next to its chip", () => {
+    // jsdom has no layout: the rule of the grid is the pin.
+    const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
+    expect(css).toMatch(/\.process-diagram \{\s*display: grid;\s*grid-template-columns: minmax\(0, max-content\) minmax\(20rem, 1fr\);/);
   });
 
   it("shows the error of a failed load", async () => {
