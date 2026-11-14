@@ -5,7 +5,22 @@ import { join } from "node:path";
 import { DEFAULT_TIMEOUT_MS, LEASE_TTL_MS } from "@watchtower/contract";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { OP_EXECUTE, OP_FINISH, OP_HEALTH } from "../src/ops-tools.ts";
-import { CLEANUP_TRIES, createOps, DOCKER_TIMEOUT_MS, type Exec, FF_MERGE_STEP, PAUSE_MAX_MS, SERVICES, spawnExec, WATCHERS } from "../src/ops.ts";
+import {
+  CLEANUP_TRIES,
+  createOps,
+  DOCKER_MAX_MS,
+  DOCKER_TIMEOUT_MS,
+  type Exec,
+  FF_MERGE_STEP,
+  KILL_GRACE_MS,
+  PAUSE_MAX_MS,
+  PAUSE_TIMER_MS,
+  RETRY_MS,
+  SERVICES,
+  spawnExec,
+  UNPAUSE_MAX_MS,
+  WATCHERS,
+} from "../src/ops.ts";
 import { opsPrompt } from "../src/prompts.ts";
 import { ADDED, CHANGED, type ExecState, fakeExec, HEALTHY, isPause, opsSetup, RESTORE, STATUS, stubDocker } from "./ops-fakes.ts";
 
@@ -176,7 +191,7 @@ for (const action of ACTIONS) {
       expect(ps.some(([, , options]) => options.timeout === DOCKER_TIMEOUT_MS)).toBe(true);
     });
 
-    it("a merge step that runs longer than PAUSE_MAX_MS: the timer unpauses the watchers before the merge ends, once", async () => {
+    it("a merge step that runs longer than PAUSE_TIMER_MS: the timer unpauses the watchers before the merge ends, once", async () => {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       const { call, exec, tools } = await opsSetup(action);
       const inner = exec.exec.getMockImplementation()!;
@@ -188,13 +203,13 @@ for (const action of ACTIONS) {
         if (isPause(line)) events.push(line);
         if (line !== FF_MERGE_STEP) return inner(file, args, options);
         started();
-        await new Promise((resolve) => setTimeout(resolve, PAUSE_MAX_MS + 1));
+        await new Promise((resolve) => setTimeout(resolve, PAUSE_TIMER_MS + 1));
         events.push("the merge ended");
         return inner(file, args, options);
       });
       const pending = call(OP_EXECUTE);
       await merging;
-      await vi.advanceTimersByTimeAsync(PAUSE_MAX_MS);
+      await vi.advanceTimersByTimeAsync(PAUSE_TIMER_MS);
       // The unpause reads .env of the checkout: real I/O, not a timer. So the test waits up to 5 s of real time for it.
       const until = performance.now() + 5_000;
       while (events.filter((e) => e.includes(" unpause ")).length < 2 && performance.now() < until) await new Promise((resolve) => setImmediate(resolve));
@@ -203,10 +218,51 @@ for (const action of ACTIONS) {
       expect(events).toEqual([...PAUSES.map((p) => `docker compose ${p}`), ...UNPAUSES.map((p) => `docker compose ${p}`), "the merge ended"]);
       expect(exec.state.composeLog).toEqual([...PAUSES, ...UNPAUSES]);
       expect(res.json).toMatchObject({ exitCode: 0, unpausedEarly: true });
-      expect(res.json.outputTail).toContain(`ran longer than ${PAUSE_MAX_MS / 1000} s, so the supervisor unpauses watchtower-api and watchtower-web now.`);
+      expect(res.json.outputTail).toContain(`ran longer than ${PAUSE_TIMER_MS / 1000} s, so the supervisor unpauses watchtower-api and watchtower-web now.`);
       if (action === "release") await call(OP_HEALTH);
       await call(OP_FINISH, { status: "done", summary: "Done." });
-      expect(tools.finished()!.summary).toContain(`The merge step and its cleanup ran longer than ${PAUSE_MAX_MS / 1000} s, so the supervisor unpaused the api and the web app before they ended.`);
+      expect(tools.finished()!.summary).toContain(`The merge step and its cleanup ran longer than ${PAUSE_TIMER_MS / 1000} s, so the supervisor unpaused the api and the web app before they ended.`);
+    });
+
+    it("an unpause of the api that times out twice, then passes, after a long merge: the api stays paused at most PAUSE_MAX_MS", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      const { call, exec } = await opsSetup(action, {}, {}, RETRY_MS);
+      const inner = exec.exec.getMockImplementation()!;
+      let pausedAt: number | null = null;
+      let runningAt: number | null = null;
+      let unpauses = 0;
+      exec.exec.mockImplementation(async (file, args, options) => {
+        const line = [file, ...args].join(" ");
+        if (line === "docker compose pause watchtower-api") pausedAt = Date.now();
+        // A merge that runs longer than each bound: the timer unpauses the watchers.
+        if (line === FF_MERGE_STEP) await new Promise((resolve) => setTimeout(resolve, 60_000));
+        if (line !== "docker compose unpause watchtower-api") return inner(file, args, options);
+        unpauses += 1;
+        if (unpauses <= 2) {
+          // A timeout: SIGTERM at DOCKER_TIMEOUT_MS, then SIGKILL after KILL_GRACE_MS.
+          await new Promise((resolve) => setTimeout(resolve, DOCKER_MAX_MS));
+          return { exitCode: 124, output: `${line} timed out after ${DOCKER_TIMEOUT_MS / 1000} s\n` };
+        }
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+        const result = await inner(file, args, options);
+        runningAt = Date.now();
+        return result;
+      });
+      let done = false;
+      const pending = call(OP_EXECUTE).finally(() => (done = true));
+      // The steps read files of the checkout: real I/O, not a timer. So the fake clock moves in small steps.
+      while (!done) {
+        await vi.advanceTimersByTimeAsync(10);
+        for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve));
+      }
+      const res = await pending;
+      expect(res.json).toMatchObject({ exitCode: 0, unpausedEarly: true });
+      expect(res.json.stillPaused).toBeUndefined();
+      expect(unpauses).toBe(3);
+      const pausedFor = runningAt! - pausedAt!;
+      expect(pausedFor).toBeGreaterThan(PAUSE_TIMER_MS);
+      expect(pausedFor).toBeLessThanOrEqual(PAUSE_MAX_MS);
+      expect(pausedFor).toBeLessThan(DEFAULT_TIMEOUT_MS);
     });
 
     it("unpauses the watchers also when the merge step throws", async () => {
@@ -354,10 +410,15 @@ for (const action of ACTIONS) {
   });
 }
 
-it("PAUSE_MAX_MS stays below the timeout of the api client and the lease of the runner", () => {
-  expect(PAUSE_MAX_MS).toBe(20_000);
-  expect(PAUSE_MAX_MS).toBeLessThan(DEFAULT_TIMEOUT_MS);
-  expect(PAUSE_MAX_MS).toBeLessThan(LEASE_TTL_MS);
+it("the worst pause, the timer and then each try of the unpause, stays below the timeout of the api client and the lease of the runner", () => {
+  expect(DOCKER_MAX_MS).toBe(DOCKER_TIMEOUT_MS + KILL_GRACE_MS);
+  expect(UNPAUSE_MAX_MS).toBe(CLEANUP_TRIES * DOCKER_MAX_MS + (CLEANUP_TRIES - 1) * RETRY_MS);
+  // The pauses run at the same time and end before the timer: the timer starts the unpause at PAUSE_TIMER_MS.
+  expect(PAUSE_TIMER_MS).toBeGreaterThanOrEqual(DOCKER_MAX_MS);
+  const worst = PAUSE_TIMER_MS + UNPAUSE_MAX_MS;
+  expect(worst).toBe(PAUSE_MAX_MS);
+  expect(worst).toBeLessThan(DEFAULT_TIMEOUT_MS);
+  expect(worst).toBeLessThan(LEASE_TTL_MS);
 });
 
 it("execute tries the remove of an untracked file again after it fails", async () => {

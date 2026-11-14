@@ -89,12 +89,14 @@ export const WATCHERS: readonly string[] = ["watchtower-api", "watchtower-web"];
 // The most tries of each command of the cleanup after a failed merge: the remove of an untracked file, the restore of
 // the tracked files, and the unpause of the watchers. retryMs of createOps is the wait between two tries.
 export const CLEANUP_TRIES = 3;
-// The most time that the watchers stay paused, from the first pause. After it, the supervisor unpauses them, also when
-// the merge or its cleanup still runs. The paused api answers no call, so this time stays below the timeout of the
-// calls of the api client (DEFAULT_TIMEOUT_MS) and the lease of the runner (LEASE_TTL_MS).
-export const PAUSE_MAX_MS = 20_000;
-// The most time that each docker compose ps, pause and unpause of the pause of the watchers runs.
-export const DOCKER_TIMEOUT_MS = 5_000;
+// The wait between two tries of a command of the cleanup, retryMs of createOps. The unpause waits at most this time.
+export const RETRY_MS = 1_000;
+// The most time that a watcher stays paused, from the first pause to the end of the unpause. The paused api answers
+// no call, so this time stays below the timeout of the calls of the api client (DEFAULT_TIMEOUT_MS) and the lease of
+// the runner (LEASE_TTL_MS).
+export const PAUSE_MAX_MS = 25_000;
+// The most time that each docker compose ps, pause and unpause of the pause of the watchers runs, before its SIGTERM.
+export const DOCKER_TIMEOUT_MS = 3_000;
 // The output of docker compose unpause on a container that is not paused: "Container <id> is not paused".
 export const NOT_PAUSED = /is not paused/;
 
@@ -107,6 +109,14 @@ const LOG_LINES = 40;
 // The most time that a command of spawnExec has to exit after the SIGTERM of its timeout. After it, the command
 // gets SIGKILL.
 export const KILL_GRACE_MS = 2_000;
+// The most time of one docker compose pause or unpause: its timeout, then the time to exit after the SIGTERM.
+export const DOCKER_MAX_MS = DOCKER_TIMEOUT_MS + KILL_GRACE_MS;
+// The most time of the unpause of a watcher: CLEANUP_TRIES tries, with RETRY_MS between two tries. The watchers
+// unpause at the same time, each with its own tries.
+export const UNPAUSE_MAX_MS = CLEANUP_TRIES * DOCKER_MAX_MS + (CLEANUP_TRIES - 1) * RETRY_MS;
+// The time from the first pause to the start of the unpause, when the merge step and its cleanup run longer. Then the
+// unpause ends by PAUSE_MAX_MS. The pauses run at the same time, so they end by DOCKER_MAX_MS, before this time.
+export const PAUSE_TIMER_MS = PAUSE_MAX_MS - UNPAUSE_MAX_MS;
 // The most time that git fetch origin main of op_check and op_execute runs, as the fetches of checkout.ts and github.ts.
 export const FETCH_TIMEOUT_MS = 60_000;
 // The most time that the merge of a pull runs: git merge --ff-only origin/main, or git merge --no-edit origin/main.
@@ -215,7 +225,7 @@ export type ExecuteResult = {
   stillPaused?: string[];
   // pull and release: the command that unpauses stillPaused, with the project of the checkout. None with no stillPaused.
   unpauseCommand?: string;
-  // pull and release: true when the merge step and its cleanup ran longer than PAUSE_MAX_MS, so the supervisor
+  // pull and release: true when the merge step and its cleanup ran longer than PAUSE_TIMER_MS, so the supervisor
   // unpaused the watchers before they ended.
   unpausedEarly?: true;
   // release: the previous SHA, the SHA of the newest done release. Null for the first release.
@@ -273,7 +283,7 @@ export function createOps({
   exec,
   cwd,
   env = process.env,
-  retryMs = 1_000,
+  retryMs = RETRY_MS,
   log = console.error,
 }: {
   exec: Exec;
@@ -393,7 +403,7 @@ export function createOps({
     let restored: Pick<ExecuteResult, "restoredFiles" | "changesLeft"> = {};
     // The watchers that stay paused after the merge step.
     let stillPaused: string[] = [];
-    // True when the timer of PAUSE_MAX_MS unpaused the watchers before the merge step and its cleanup ended.
+    // True when the timer of PAUSE_TIMER_MS unpaused the watchers before the merge step and its cleanup ended.
     let unpausedEarly = false;
     const steps = async (list: readonly Step[]): Promise<ExecResult & { step: string | null }> => {
       for (const [file, ...args] of list) {
@@ -538,12 +548,13 @@ export function createOps({
       return { removedFiles, keptFiles };
     }
 
-    // Pauses each watcher that runs, one at a time. A watcher that is paused already, for example after an unpause
+    // Pauses each watcher that runs, all at the same time. A watcher that is paused already, for example after an unpause
     // that gave up, gets no pause, and gets the unpause too: docker compose up cannot start a paused container. A
     // failed read or pause goes in the output, and the merge runs all the same. A watcher whose pause failed gets the
     // unpause too: its state is not known. Null when no watcher gets an unpause.
-    // end: unpauses them, and gives the ones that stay paused. After PAUSE_MAX_MS from the first pause, a timer runs
-    // end, also when the merge or its cleanup still runs. Each call of end gives the same unpause.
+    // end: unpauses them, and gives the ones that stay paused. After PAUSE_TIMER_MS from the first pause, a timer runs
+    // end, also when the merge or its cleanup still runs. So no watcher stays paused longer than PAUSE_MAX_MS. Each
+    // call of end gives the same unpause.
     async function pause(): Promise<{ end: () => Promise<string[]> } | null> {
       const watchers = await services(DOCKER_TIMEOUT_MS).then(
         (list) => list.filter((s) => WATCHERS.includes(s.name)),
@@ -555,26 +566,27 @@ export function createOps({
       const toUnpause = watchers.filter((s) => s.state === "paused").map((s) => s.name);
       if (toUnpause.length) output += `${toUnpause.join(" and ")} ${toUnpause.length === 1 ? "was" : "were"} paused before the merge step, so the supervisor unpauses ${toUnpause.length === 1 ? "it" : "them"} after it.\n`;
       const start = Date.now();
-      for (const service of watchers.filter((s) => s.state === "running").map((s) => s.name)) {
-        const args = await compose("pause", service);
-        const result = await exec("docker", args, { ...options, timeout: DOCKER_TIMEOUT_MS });
-        output += `$ docker ${args.join(" ")}\n${result.output}`;
+      const running = watchers.filter((s) => s.state === "running").map((s) => s.name);
+      const argsOf = await Promise.all(running.map((service) => compose("pause", service)));
+      const results = await Promise.all(argsOf.map((args) => exec("docker", args, { ...options, timeout: DOCKER_TIMEOUT_MS })));
+      running.forEach((service, i) => {
+        output += `$ docker ${argsOf[i]!.join(" ")}\n${results[i]!.output}`;
         // A pause that did not exit 0, for example after its timeout, can have paused the service all the same: the
         // service gets the unpause too. The unpause of a service that is not paused passes.
         toUnpause.push(service);
-        if (result.exitCode !== 0) output += `docker compose pause exited with ${result.exitCode}, so the state of ${service} is not known. The merge runs, and the supervisor unpauses ${service} after it.\n`;
-      }
+        if (results[i]!.exitCode !== 0) output += `docker compose pause exited with ${results[i]!.exitCode}, so the state of ${service} is not known. The merge runs, and the supervisor unpauses ${service} after it.\n`;
+      });
       if (!toUnpause.length) return null;
       let ended: Promise<string[]> | null = null;
       const end = () => (ended ??= unpause(toUnpause));
       const timer = setTimeout(
         () => {
           unpausedEarly = true;
-          output += `The merge step and its cleanup ran longer than ${PAUSE_MAX_MS / 1000} s, so the supervisor unpauses ${toUnpause.join(" and ")} now.\n`;
+          output += `The merge step and its cleanup ran longer than ${PAUSE_TIMER_MS / 1000} s, so the supervisor unpauses ${toUnpause.join(" and ")} now.\n`;
           // The end of the step awaits the same unpause, and gets its error.
           end().catch(() => {});
         },
-        Math.max(0, PAUSE_MAX_MS - (Date.now() - start)),
+        Math.max(0, PAUSE_TIMER_MS - (Date.now() - start)),
       );
       return {
         end: () => {
@@ -584,29 +596,33 @@ export function createOps({
       };
     }
 
-    // Unpauses the watchers, with a new try after retryMs, up to CLEANUP_TRIES tries. Gives the ones that stay
-    // paused, and writes them to log.
+    // Unpauses the watchers, all at the same time. Each watcher gets a new try after retryMs (at most RETRY_MS), up to
+    // CLEANUP_TRIES tries, so its unpause ends by UNPAUSE_MAX_MS. Gives the ones that stay paused, and writes them to
+    // log.
     async function unpause(paused: string[]): Promise<string[]> {
-      let left = paused;
-      for (let tries = 1; left.length && tries <= CLEANUP_TRIES; tries++) {
-        if (tries > 1) await wait();
-        const next: string[] = [];
-        for (const service of left) {
-          const args = await compose("unpause", service);
-          const result = await exec("docker", args, { ...options, timeout: DOCKER_TIMEOUT_MS });
-          output += `$ docker ${args.join(" ")}\n${result.output}`;
-          // An unpause that timed out after it took effect, or the unpause of a service whose pause did not take
-          // effect: docker says that the container is not paused. Then the service runs.
-          if (result.exitCode !== 0 && NOT_PAUSED.test(result.output)) output += `${service} is not paused, so it runs.\n`;
-          else if (result.exitCode !== 0) {
-            output += `docker compose unpause exited with ${result.exitCode}.\n`;
-            next.push(service);
-          }
-        }
-        left = next;
-      }
+      const argsOf = await Promise.all(paused.map((service) => compose("unpause", service)));
+      const stays = await Promise.all(paused.map((service, i) => unpauseOne(service, argsOf[i]!)));
+      const left = paused.filter((_, i) => stays[i]);
       if (left.length) log(`ops: docker compose unpause failed, so ${left.join(" and ")} ${left.length === 1 ? "stays" : "stay"} paused. Run \`docker ${(await compose("unpause", ...left)).join(" ")}\` in ${cwd}.`);
       return left;
+    }
+
+    // The tries of the unpause of one watcher. True when it stays paused.
+    async function unpauseOne(service: string, args: string[]): Promise<boolean> {
+      for (let tries = 1; tries <= CLEANUP_TRIES; tries++) {
+        if (tries > 1) await new Promise<void>((resolve) => setTimeout(resolve, Math.min(retryMs, RETRY_MS)));
+        const result = await exec("docker", args, { ...options, timeout: DOCKER_TIMEOUT_MS });
+        output += `$ docker ${args.join(" ")}\n${result.output}`;
+        if (result.exitCode === 0) return false;
+        // An unpause that timed out after it took effect, or the unpause of a service whose pause did not take
+        // effect: docker says that the container is not paused. Then the service runs.
+        if (NOT_PAUSED.test(result.output)) {
+          output += `${service} is not paused, so it runs.\n`;
+          return false;
+        }
+        output += `docker compose unpause exited with ${result.exitCode}.\n`;
+      }
+      return true;
     }
 
     // The paths that the merge changes, and the changed tracked files of the checkout now. Null when git cannot read

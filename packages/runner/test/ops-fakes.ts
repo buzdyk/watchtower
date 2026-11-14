@@ -250,13 +250,14 @@ export async function tempCheckout(): Promise<string> {
 }
 
 // The ops tools of an ops run of the action of the supervisor of WT, on a fake client and a fake exec, with a clock that sleep moves.
-export async function opsSetup(action: OpsAction, over: Partial<ExecState> = {}, context: Partial<OpsToolContext> = {}) {
+// retryMs: the wait between two tries of a command of the cleanup.
+export async function opsSetup(action: OpsAction, over: Partial<ExecState> = {}, context: Partial<OpsToolContext> = {}, retryMs = 0) {
   const { fake, client, lease, drain } = fakeClient();
   const exec = fakeExec(over);
   const cwd = await tempCheckout();
   // The stderr of the supervisor.
   const log = vi.fn<(line: string) => void>();
-  const ops = createOps({ exec: exec.exec, cwd, env: { PATH: "/usr/bin", WATCHTOWER_RUN: "1", HOME: "/home/x" }, retryMs: 0, log });
+  const ops = createOps({ exec: exec.exec, cwd, env: { PATH: "/usr/bin", WATCHTOWER_RUN: "1", HOME: "/home/x" }, retryMs, log });
   const clock = { at: Date.parse("2026-10-28T10:00:00.000Z") };
   const r = run({ id: "ops1", watchId: "wops", issue: null, kind: "ops", opsAction: action });
   const make = () =>

@@ -73,10 +73,12 @@ A release then runs its follow-up, as in ADR 0023. No input of the agent goes in
   just before the merge. A service that does not run gets no pause. A service that is paused
   already gets no pause, and gets the unpause after the merge. A failed pause goes in the output,
   and the merge runs all the same. A pause that failed or timed out can have paused the service, so
-  that service gets the unpause too. An unpause that says "is not paused" passes: the service runs. Each `docker compose` command of the pause has a timeout of 5 s.
-  The pause lasts at most 20 s (`PAUSE_MAX_MS`): then the supervisor unpauses the services, also
-  when the merge or the cleanup still runs, and the summary says so. An unpause that fails runs
-  again after 1 s, up to 3 tries in all. `stillPaused` and the summary name a service that stays
+  that service gets the unpause too. An unpause that says "is not paused" passes: the service runs.
+  Each `docker compose` command of the pause has a timeout of 3 s, and then 2 s to exit after its
+  SIGTERM. The services pause at the same time, and unpause at the same time. An unpause that fails
+  runs again after 1 s, up to 3 tries in all, so an unpause lasts at most 17 s. When the merge or
+  the cleanup still runs 8 s after the pause, the supervisor unpauses the services, and the summary
+  says so. So a service stays paused at most 25 s (`PAUSE_MAX_MS`). `stillPaused` and the summary name a service that stays
   paused, and give the unpause command with the project of the checkout. The stderr of the
   supervisor has the same command.
 - The ops agent resolves no conflict. A person merges, resolves the conflict and pushes `main`.
@@ -122,8 +124,9 @@ Rejected:
   When branch protection on `main` rejects the push, the run fails at the push step.
 - The note of `op_execute` names the steps that run. A later turn finds the note of either command.
 - The Ops page and the api calls of the runner wait during the merge step and its cleanup, at most
-  20 s (`PAUSE_MAX_MS`). This is less than the timeout of an api call (30 s) and the lease of the
-  runner (60 s).
+  25 s (`PAUSE_MAX_MS`): 8 s before the timer starts the unpause, and 17 s for the tries of the
+  unpause. This is less than the timeout of an api call (30 s) and the lease of the runner (60 s).
+  A merge and a cleanup that last more than 8 s run with the services unpaused.
 
 ## Related
 

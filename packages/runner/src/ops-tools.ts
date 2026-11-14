@@ -10,7 +10,7 @@ import {
   FETCH_STEP,
   FF_MERGE_STEP,
   MERGE_STEP,
-  PAUSE_MAX_MS,
+  PAUSE_TIMER_MS,
   PUSH_STEP,
   type CheckoutFacts,
   type ExecuteResult,
@@ -1070,10 +1070,10 @@ function restoredLine({ restoredFiles: restored = [], changesLeft: left }: Execu
 }
 
 // The lines of the pause of the watchers: the ones that docker compose unpause did not start again after the merge
-// step, and an unpause at PAUSE_MAX_MS before the merge step and its cleanup ended.
+// step, and an unpause at PAUSE_TIMER_MS before the merge step and its cleanup ended.
 function pauseLines({ stillPaused: services, unpauseCommand, unpausedEarly }: ExecuteResult): string[] {
   const out: string[] = [];
-  if (unpausedEarly) out.push(`The merge step and its cleanup ran longer than ${PAUSE_MAX_MS / 1000} s, so the supervisor unpaused the api and the web app before they ended.`);
+  if (unpausedEarly) out.push(`The merge step and its cleanup ran longer than ${PAUSE_TIMER_MS / 1000} s, so the supervisor unpaused the api and the web app before they ended.`);
   if (services?.length) {
     const command = unpauseCommand ?? `docker compose unpause ${services.join(" ")}`;
     out.push(`docker compose unpause failed, so ${services.join(" and ")} ${services.length === 1 ? "stays" : "stay"} paused. A person runs \`${command}\` in the checkout.`);
