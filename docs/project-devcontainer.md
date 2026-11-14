@@ -10,9 +10,12 @@ app stay in the watchtower devcontainer. The template of a project devcontainer 
 1. Start the watchtower devcontainer first: its api serves the runner package.
 2. In the Watch Tower checkout, run `scripts/project-devcontainer <project checkout>`. It copies the template into the
    `.devcontainer/` of the project. A file that the project has already stays. The feature `watchtower-runner` is
-   copied again each time, with the bin of the runner package.
-3. Add `.devcontainer/.env` and `.devcontainer/.claude.json.seed` to the `.gitignore` of the project.
-4. Copy `.devcontainer/.env.example` to `.devcontainer/.env`, and set its keys (below).
+   copied again each time, with the bin of the runner package. The script also adds `.devcontainer/.env` and
+   `.devcontainer/.claude.json.seed` to the `.gitignore` of the project, when it does not have them: they hold
+   tokens, and each start of the container writes the seed again.
+3. Copy `.devcontainer/.env.example` to `.devcontainer/.env`, and set its keys (below).
+4. When the `WATCHTOWER_API_PORT` of the `.env` of the watchtower devcontainer is not 8100, set its port in
+   `WATCHTOWER_API_URL` of `containerEnv` of the `devcontainer.json` of the project (below).
 5. Open the project in its devcontainer.
 
 ## The parts of the template
@@ -25,6 +28,7 @@ app stay in the watchtower devcontainer. The template of a project devcontainer 
 | The clone | `post-create.sh` runs `repos.sh`: it clones the `origin` of `/workspace` into `WATCHTOWER_REPO`, `/workspace/repos/<name>`. `repos/` is a Docker volume. |
 | The Claude login | `~/.claude` of the host is bind-mounted, and `post-create.sh` seeds `~/.claude.json` from the snapshot of `initializeCommand`. It also installs Claude Code. |
 | Docker | Its own docker-in-docker, with the address pool `10.201.0.0/16`. |
+| The lock | `devcontainer-lock.json` locks the features from the registry to the versions of the watchtower devcontainer. The address pool needs version 2.17.0 or later of docker-in-docker. |
 
 ## The keys of `.env`
 
@@ -41,5 +45,10 @@ Rebuild the container after a change of `.env`.
 ## The watchtower devcontainer
 
 Its `initializeCommand` makes the network `watchtower-shared` too, and its `runArgs` join it with
-`--network-alias watchtower`. The api of its compose stack publishes port 8100 on the devcontainer, so the other
+`--network-alias watchtower`. The api of its compose stack publishes its port on the devcontainer, so the other
 devcontainers on the network reach it at `http://watchtower:8100`.
+
+The port is the `WATCHTOWER_API_PORT` of the `.env` of its primary checkout, 8100 by default. When it is not 8100, set
+`WATCHTOWER_API_URL` of `containerEnv` in the `devcontainer.json` of each project, for example
+`http://watchtower:8200`. A key of `.devcontainer/.env` does not win over `containerEnv`. `scripts/project-devcontainer`
+keeps the `devcontainer.json` of a project, so the change stays.

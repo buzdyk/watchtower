@@ -92,12 +92,13 @@ printf '#!/bin/sh\necho 1000\n' >"$ws/bin/id"
 printf '#!/bin/sh\necho "sudo $*" >>"$REPOS_LOG"\n' >"$ws/bin/sudo"
 printf '#!/bin/sh\necho "git $*" >>"$REPOS_LOG"\n[ "$1" = clone ] && mkdir -p "$3/.git"\nexit 0\n' >"$ws/bin/git"
 chmod +x "$ws/bin"/*
-# run_repos runs repos.sh with the owner of repos/ in $1 and GH_TOKEN in $2 (default x).
+# run_repos runs repos.sh, or the script REPOS_SH of $ws/.devcontainer, with the owner of repos/ in $1 and GH_TOKEN in
+# $2 (default x).
 run_repos() {
   rm -rf "$ws/repos"
   : >"$ws/log"
   REPOS_UID=$1 REPOS_LOG="$ws/log" GH_TOKEN=${2-x} PATH="$ws/bin:$PATH" \
-    bash "$ws/.devcontainer/repos.sh" >/dev/null 2>&1
+    bash "$ws/.devcontainer/${REPOS_SH:-repos.sh}" >/dev/null 2>&1
   rc=$?
   log=$(cat "$ws/log")
 }
@@ -175,15 +176,51 @@ check "project-devcontainer makes the other files of the template" \
   'cmp -s $tpl/post-create.sh "$proj/.devcontainer/post-create.sh" && cmp -s $tpl/repos.sh "$proj/.devcontainer/repos.sh" && cmp -s $tpl/.env.example "$proj/.devcontainer/.env.example"'
 check "project-devcontainer copies the feature with the bin of the runner package" \
   'cmp -s packages/runner/bin/watchtower "$proj/.devcontainer/watchtower-runner/watchtower" && [ -x "$proj/.devcontainer/watchtower-runner/watchtower" ] && [ -x "$proj/.devcontainer/watchtower-runner/install.sh" ]'
+check "project-devcontainer copies the lock of the features" \
+  'cmp -s $tpl/devcontainer-lock.json "$proj/.devcontainer/devcontainer-lock.json"'
 rm -rf "$proj"
 
-# Version 2.17.0 of the docker-in-docker feature has the dockerDefaultAddressPool option. The lock
-# must not go below it.
-version=$(node -e '
-  const lock = require("./.devcontainer/devcontainer-lock.json");
-  process.stdout.write(lock.features["ghcr.io/devcontainers/features/docker-in-docker:2"].version);
-')
-check "the locked feature version has the dockerDefaultAddressPool option" \
-  '[ "$(printf "2.17.0\n%s\n" "$version" | sort -V | head -1)" = "2.17.0" ]'
+# .devcontainer/.env and .devcontainer/.claude.json.seed of a project hold tokens: project-devcontainer puts them in
+# the .gitignore of the project, once. The .gitignore of the project has a last line with no newline.
+proj=$(mktemp -d)
+git -C "$proj" init -q
+printf 'node_modules/' >"$proj/.gitignore"
+scripts/project-devcontainer "$proj" >/dev/null && scripts/project-devcontainer "$proj" >/dev/null
+check "project-devcontainer makes git ignore .devcontainer/.env and .devcontainer/.claude.json.seed" \
+  'git -C "$proj" check-ignore -q .devcontainer/.env && git -C "$proj" check-ignore -q .devcontainer/.claude.json.seed'
+check "project-devcontainer keeps the lines of the .gitignore, and adds each line once" \
+  '[ "$(cat "$proj/.gitignore")" = "$(printf "node_modules/\n.devcontainer/.env\n.devcontainer/.claude.json.seed")" ]'
+rm -rf "$proj"
+
+# The repos.sh of the template clones only to /workspace/repos/<name>. It runs in the harness of run_repos. The bad
+# paths are in $ws, so that a repos.sh that clones anyway writes only there.
+cp $tpl/repos.sh "$ws/.devcontainer/project-repos.sh"
+for bad in "" "$ws/elsewhere"; do
+  WATCHTOWER_REPO=$bad REPOS_SH=project-repos.sh run_repos 1000
+  check "the repos.sh of the template with WATCHTOWER_REPO '$bad' stops with exit 1, before git clone" \
+    '[ $rc -eq 1 ] && [ -z "$log" ]'
+done
+
+# The install of the feature needs the bin watchtower that project-devcontainer copies into the feature.
+feat=$(mktemp -d)
+cp $tpl/watchtower-runner/install.sh "$feat/"
+out=$(sh "$feat/install.sh" 2>&1); rc=$?
+check "the install of the feature with no bin watchtower stops with exit 1" \
+  '[ $rc -eq 1 ] && [[ $out == *"no bin watchtower in the feature"* ]]'
+rm -rf "$feat"
+
+# Version 2.17.0 of the docker-in-docker feature has the dockerDefaultAddressPool option. The lock of the watchtower
+# devcontainer and the lock of the template must not go below it.
+for lock in .devcontainer/devcontainer-lock.json $tpl/devcontainer-lock.json; do
+  version=$(node -e '
+    const lock = require(process.argv[1]);
+    process.stdout.write(lock.features["ghcr.io/devcontainers/features/docker-in-docker:2"].version);
+  ' "./$lock")
+  check "the locked feature version of $lock has the dockerDefaultAddressPool option" \
+    '[ "$(printf "2.17.0\n%s\n" "$version" | sort -V | head -1)" = "2.17.0" ]'
+done
+# The template locks each feature of its devcontainer.json but the local feature ./watchtower-runner.
+check "the lock of the template has each feature of the template from a registry" \
+  '[ "$(jsonc_of $tpl/devcontainer.json "Object.keys(j.features).filter((f) => !f.startsWith(\"./\")).sort().join(\" \")")" = "$(node -e "process.stdout.write(Object.keys(require(process.argv[1]).features).sort().join(\" \"))" "./$tpl/devcontainer-lock.json")" ]'
 
 [ $fails -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

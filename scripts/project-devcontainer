@@ -6,7 +6,8 @@
 # Copies the template devcontainer/project/.devcontainer into the .devcontainer/ of the project. A file that the
 # project has already stays as it is, so a change of the project to devcontainer.json or post-create.sh is kept. The
 # feature watchtower-runner is always copied again, with the bin watchtower of the runner package
-# (packages/runner/bin/watchtower). See docs/project-devcontainer.md.
+# (packages/runner/bin/watchtower). The .gitignore of the project gets .devcontainer/.env and
+# .devcontainer/.claude.json.seed. See docs/project-devcontainer.md.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -16,7 +17,7 @@ template=$root/devcontainer/project/.devcontainer
 dest=$project/.devcontainer
 
 mkdir -p "$dest"
-for file in devcontainer.json .env.example post-create.sh repos.sh; do
+for file in devcontainer.json devcontainer-lock.json .env.example post-create.sh repos.sh; do
   if [ -e "$dest/$file" ]; then
     echo "kept    $dest/$file"
   else
@@ -30,3 +31,14 @@ cp -p "$template/watchtower-runner/devcontainer-feature.json" "$template/watchto
 cp "$root/packages/runner/bin/watchtower" "$dest/watchtower-runner/watchtower"
 chmod 755 "$dest/watchtower-runner/watchtower" "$dest/watchtower-runner/install.sh"
 echo "updated $dest/watchtower-runner"
+
+# .devcontainer/.env holds the tokens, and .devcontainer/.claude.json.seed the Claude login of the host: each start of
+# the container writes the seed again. The .gitignore of the project gets a line for each, when it has no such line.
+ignore=$project/.gitignore
+for line in .devcontainer/.env .devcontainer/.claude.json.seed; do
+  [ -f "$ignore" ] && grep -qxF "$line" "$ignore" && continue
+  # A last line with no newline gets one first.
+  [ -s "$ignore" ] && [ -n "$(tail -c 1 "$ignore")" ] && echo >>"$ignore"
+  echo "$line" >>"$ignore"
+  echo "ignored $line in $ignore"
+done

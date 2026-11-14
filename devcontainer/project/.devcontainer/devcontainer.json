@@ -36,6 +36,9 @@
     "--network", "watchtower-shared"
   ],
 
+  // The port of WATCHTOWER_API_URL is the WATCHTOWER_API_PORT of the .env of the primary checkout of the watchtower
+  // devcontainer, 8100 by default. When that port is not 8100, set it here: a key of .devcontainer/.env does not win
+  // over containerEnv.
   "containerEnv": {
     "WATCHTOWER_API_URL": "http://watchtower:8100",
     "WATCHTOWER_WORKSPACE": "/workspace"
