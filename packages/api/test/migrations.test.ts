@@ -15,6 +15,7 @@ import { activeRunStatuses } from "../src/db/schema.ts";
 import { finishRelease, releaseRoutes } from "../src/routes/releases.ts";
 import { chatRoutes } from "../src/routes/chats.ts";
 import { runRoutes } from "../src/routes/runs.ts";
+import { sightingRoutes } from "../src/routes/sightings.ts";
 import { watchRoutes } from "../src/routes/watches.ts";
 import { pgliteDb } from "./pglite.ts";
 
@@ -1204,9 +1205,14 @@ describe("migrations", { timeout: 60_000 }, () => {
     await db.execute(
       sql`INSERT INTO sightings (id, issue, status, message, watch_id, created_at, decided_at) VALUES ('si1', 'WT-5', 'watched', 'Go', 'open', ${at}, ${at})`,
     );
-    // A done chat that got an issue by a link.
+    // A done chat that got an issue by a link, its watched sighting, and a later open watch on the issue.
     await watch("done", "WT-6", done);
     await run("done-run", "done", "chat", "done", "WT-6");
+    await db.execute(
+      sql`INSERT INTO sightings (id, issue, status, message, watch_id, created_at, decided_at) VALUES ('si2', 'WT-6', 'watched', 'Go', 'done', ${at}, ${at})`,
+    );
+    await watch("later", "WT-6");
+    await run("later-run", "later", "scoping", "done", "WT-6");
     // An old watch with no issue and a waiting scoping run.
     await watch("old", null);
     await run("old-run", "old", "scoping", "waiting");
@@ -1229,7 +1235,7 @@ describe("migrations", { timeout: 60_000 }, () => {
 
     await migrate(db, migrationsFolder, silent);
 
-    expect(await rows(db, sql`SELECT id FROM watches ORDER BY id`)).toEqual([{ id: "check" }, { id: "issue" }, { id: "ops" }]);
+    expect(await rows(db, sql`SELECT id FROM watches ORDER BY id`)).toEqual([{ id: "check" }, { id: "issue" }, { id: "later" }, { id: "ops" }]);
     const chat = (id: string, closedAt: string | null) => ({ id, team: "WT", started_by: "user", created: true, closed_at: closedAt });
     expect(
       await rows(db, sql`SELECT id, team, started_by, created_at = ${at}::timestamptz AS created, to_char(closed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS closed_at FROM chats ORDER BY id`),
@@ -1239,6 +1245,7 @@ describe("migrations", { timeout: 60_000 }, () => {
       { id: "check-run", watch_id: "check", chat_id: null, kind: "check", issue: null, status: "done" },
       { id: "done-run", watch_id: null, chat_id: "done", kind: "chat", issue: null, status: "done" },
       { id: "issue-run", watch_id: "issue", chat_id: null, kind: "scoping", issue: "WT-1", status: "done" },
+      { id: "later-run", watch_id: "later", chat_id: null, kind: "scoping", issue: "WT-6", status: "done" },
       { id: "old-run", watch_id: null, chat_id: "old", kind: "chat", issue: null, status: "done" },
       { id: "open-run", watch_id: null, chat_id: "open", kind: "chat", issue: null, status: "done" },
       { id: "ops-run", watch_id: "ops", chat_id: null, kind: "ops", issue: null, status: "done" },
@@ -1252,7 +1259,12 @@ describe("migrations", { timeout: 60_000 }, () => {
       { status: "answered", answered_by: "watchtower", answer_text: "The chat moved to its own page (ADR 0038). No run reads this answer." },
     ]);
     expect(await rows(db, sql`SELECT status FROM asks`)).toEqual([{ status: "open" }]);
-    expect(await rows(db, sql`SELECT status, watch_id, decided_at FROM sightings`)).toEqual([{ status: "open", watch_id: null, decided_at: null }]);
+    // A sighting of a moved chat stays watched, with no watch (ADR 0037). It does not go back to the inbox.
+    const decided = { status: "watched", watch_id: null, decided: true };
+    expect(await rows(db, sql`SELECT id, status, watch_id, decided_at = ${at}::timestamptz AS decided FROM sightings ORDER BY id`)).toEqual([
+      { id: "si1", ...decided },
+      { id: "si2", ...decided },
+    ]);
     // Exactly one of watch_id and chat_id.
     await expect(db.execute(sql`INSERT INTO messages (id, author, text, created_at) VALUES ('m2', 'user', 'Hi', ${at})`)).rejects.toThrow();
     await expect(
@@ -1262,5 +1274,6 @@ describe("migrations", { timeout: 60_000 }, () => {
     const store = api(db);
     const moved = await (await chatRoutes(store).request("/open")).json();
     expect(moved).toMatchObject({ id: "open", runs: [{ id: "open-run", chatId: "open" }], searches: [{ id: "s1" }], suggestions: [{ id: "g1" }] });
+    expect(await (await sightingRoutes(store).request("/?status=open")).json()).toEqual([]);
   });
 });
