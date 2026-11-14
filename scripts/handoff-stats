@@ -26,6 +26,29 @@
 //              watch, and the extractions of the failed release checks of the watch, which are on the check watch.
 //              They count on the merged handoff of the watch.
 //
+// With --buckets, two more tables calibrate the thresholds of ADR 0031. Each counted handoff run goes in a bucket of
+// 0.05 by its pLight, and again by its pOutput: 0.80-0.85 holds 0.80 and up to but not 0.85, and 0.95-1.00 holds 1. A
+// run with a null probability (the reasons user and no-jev) or with no shape is in no bucket: a note gives the count.
+// Columns of the pLight table:
+//
+//   full       the runs with a full review and an outcome. A run with no outcome counts only in no-outcome.
+//   full-slice  of them, the runs whose outcome has a slice-grill blocker (sliceBlocking > 0). The blocker was fixed
+//              before the reviewer's seat ran, so this is a conservative proxy of a blocker that a light review misses.
+//   full-regrill  of them, the runs whose outcome has a re-grill blocker (regrillBlocking > 0).
+//   full-seat  of them, the runs with a blocking finding in a review round of the run (GET /reviews, reviewerRunId).
+//   light      the runs with a light review and an outcome.
+//   light-regrill  of them, the runs whose outcome has a re-grill blocker.
+//   light-answers  of them, the runs with an answer run, by the rule of the answers column.
+//   no-outcome  the runs of the bucket with no handoffOutcome: the run ended with no call of record_handoff_outcome.
+//
+// Columns of the pOutput table:
+//
+//   shots      the runs with a shots proof that took a shot, and an outcome (shotOnlyDefects is not null).
+//   shots-only  of them, the runs with a defect that only a shot showed (shotOnlyDefects > 0).
+//   output     the runs with an output proof and an outcome.
+//   output-defects  of them, the runs whose proof showed a defect (proofDefects > 0).
+//   no-outcome  the runs of the bucket with no handoffOutcome.
+//
 // A watch can get a new PR. The api gives only the time that the watch got its last PR (prOpenedAt). A handoff and an
 // answer run are on the same PR when both are before that time or both are at or after it. Thus the script cannot
 // tell the earlier PRs of a watch apart.
@@ -35,10 +58,11 @@
 // is not in hours/h, subagents/h and tools/h, and gets a note under the table.
 //
 // Usage:
-//   scripts/handoff-stats [--since <date>]
+//   scripts/handoff-stats [--since <date>] [--buckets]
 //
 //   --since DATE  the start of the window: a date, for example 2026-11-01, which is 00:00 UTC, or a time with Z or
 //                 an offset, for example 2026-11-01T09:00+08:00. Default: 7 days before now.
+//   --buckets     also print the pLight and the pOutput tables.
 //
 // WATCHTOWER_API_URL is the api, default http://localhost:8100. WATCHTOWER_TOKEN, when set, goes in each request.
 
@@ -64,11 +88,12 @@ const STOPS_PR_MERGED_AT = Date.parse("2026-11-10T07:15:57Z");
 
 function usage(message) {
   if (message) process.stderr.write(`handoff-stats: ${message}\n`);
-  process.stderr.write("usage: scripts/handoff-stats [--since <YYYY-MM-DD (UTC) | time with Z or offset>]\n");
+  process.stderr.write("usage: scripts/handoff-stats [--since <YYYY-MM-DD (UTC) | time with Z or offset>] [--buckets]\n");
   process.exit(2);
 }
 
 let since = new Date(Date.now() - 7 * DAY_MS);
+let buckets = false;
 const args = process.argv.slice(2);
 while (args.length > 0) {
   const arg = args.shift();
@@ -85,8 +110,10 @@ while (args.length > 0) {
     if (!(date || dateTime) || !realDay || Number.isNaN(since.getTime())) {
       usage(`--since needs a date (YYYY-MM-DD, UTC) or a time with Z or an offset, not "${value}"`);
     }
+  } else if (arg === "--buckets") {
+    buckets = true;
   } else if (arg === "-h" || arg === "--help") {
-    process.stdout.write("usage: scripts/handoff-stats [--since <YYYY-MM-DD (UTC) | time with Z or offset>]\n");
+    process.stdout.write("usage: scripts/handoff-stats [--since <YYYY-MM-DD (UTC) | time with Z or offset>] [--buckets]\n");
     process.exit(0);
   } else usage(`unknown argument ${arg}`);
 }
@@ -179,6 +206,9 @@ for (const run of handoffs) {
   row.tools += activities.filter((a) => a.kind === "tool").length;
 }
 
+// The answer runs of each counted handoff run, by its id, for the light-answers column.
+const answersOf = new Map();
+
 // The misses, one watch at a time.
 const byWatch = Map.groupBy(handoffs, (r) => r.watchId);
 for (const [watchId, ofWatch] of byWatch) {
@@ -195,7 +225,10 @@ for (const [watchId, ofWatch] of byWatch) {
 
   for (const answer of watchRuns.filter((r) => r.kind === "answer" && started(r))) {
     const handoff = handoffBefore(time(answer.createdAt));
-    if (handoff && counted.has(handoff.id) && onLastPr(handoff) === onLastPr(answer)) rows.get(shapeOf(handoff)).answers++;
+    if (handoff && counted.has(handoff.id) && onLastPr(handoff) === onLastPr(answer)) {
+      rows.get(shapeOf(handoff)).answers++;
+      answersOf.set(handoff.id, (answersOf.get(handoff.id) ?? 0) + 1);
+    }
   }
 
   // prMergedAt is the merge of the last PR.
@@ -234,11 +267,15 @@ const table = [
     ];
   }),
 ];
-const widths = table[0].map((_, i) => Math.max(...table.map((line) => line[i].length)));
-process.stdout.write(`handoff runs since ${since.toISOString()}\n\n`);
-for (const line of table) {
-  process.stdout.write(`${line.map((cell, i) => (i === 0 ? cell.padEnd(widths[i]) : cell.padStart(widths[i]))).join("  ")}\n`);
+// The first column to the left, the others to the right.
+function printTable(lines) {
+  const widths = lines[0].map((_, i) => Math.max(...lines.map((line) => line[i].length)));
+  for (const line of lines) {
+    process.stdout.write(`${line.map((cell, i) => (i === 0 ? cell.padEnd(widths[i]) : cell.padStart(widths[i]))).join("  ")}\n`);
+  }
 }
+process.stdout.write(`handoff runs since ${since.toISOString()}\n\n`);
+printTable(table);
 if (stopsRelease) {
   process.stdout.write(
     `\nA gap that starts before ${stopsRelease.finishedAt}, the end of the release of PR #${STOPS_PR}, counts as 30 min at most.\n`,
@@ -266,4 +303,63 @@ if (noActivity.length > 0) {
   process.stdout.write(
     `\n${noActivity.length} run(s) with no activity, for example older than the retention: not in hours/h, subagents/h and tools/h. ${noActivity.join(", ")}\n`,
   );
+}
+
+if (buckets) {
+  // The runs with a blocking finding in a review round that they opened: the reviewer's seat.
+  const seatBlockers = new Set(
+    (await get("/reviews")).filter((r) => r.findings.some((f) => f.severity === "blocking")).map((r) => r.reviewerRunId),
+  );
+  // The bucket of a probability: the lower bound, 2 decimals, and the upper bound. The round before the floor keeps
+  // 0.85 in 0.85-0.90, not in 0.80-0.85. 1 goes in the last bucket.
+  const bucketOf = (p) => {
+    const i = Math.min(19, Math.floor(Math.round(p * 1e6) / 5e4));
+    return `${(i * 0.05).toFixed(2)}-${((i + 1) * 0.05).toFixed(2)}`;
+  };
+  // The count of the runs of each bucket that pass each test of the columns, the buckets in order.
+  const bucketTable = (key, columns) => {
+    const byBucket = new Map();
+    for (const run of handoffs) {
+      const p = run.handoffShape?.[key];
+      if (p === null || p === undefined) continue;
+      const bucket = bucketOf(p);
+      if (!byBucket.has(bucket)) byBucket.set(bucket, columns.map(() => 0));
+      const counts = byBucket.get(bucket);
+      columns.forEach(([, test], i) => {
+        if (test(run, run.handoffShape, run.handoffOutcome ?? null)) counts[i]++;
+      });
+    }
+    return [
+      [key, ...columns.map(([name]) => name)],
+      ...[...byBucket.keys()].sort().map((bucket) => [bucket, ...byBucket.get(bucket).map(String)]),
+    ];
+  };
+  const pLight = bucketTable("pLight", [
+    ["full", (_, s, o) => s.review === "full" && o !== null],
+    ["full-slice", (_, s, o) => s.review === "full" && o !== null && o.sliceBlocking > 0],
+    ["full-regrill", (_, s, o) => s.review === "full" && o !== null && o.regrillBlocking > 0],
+    ["full-seat", (run, s, o) => s.review === "full" && o !== null && seatBlockers.has(run.id)],
+    ["light", (_, s, o) => s.review === "light" && o !== null],
+    ["light-regrill", (_, s, o) => s.review === "light" && o !== null && o.regrillBlocking > 0],
+    ["light-answers", (run, s, o) => s.review === "light" && o !== null && answersOf.has(run.id)],
+    ["no-outcome", (_, __, o) => o === null],
+  ]);
+  const pOutput = bucketTable("pOutput", [
+    ["shots", (_, s, o) => s.proof === "shots" && o !== null && o.shotOnlyDefects !== null],
+    ["shots-only", (_, s, o) => s.proof === "shots" && o !== null && o.shotOnlyDefects > 0],
+    ["output", (_, s, o) => s.proof === "output" && o !== null],
+    ["output-defects", (_, s, o) => s.proof === "output" && o !== null && o.proofDefects > 0],
+    ["no-outcome", (_, __, o) => o === null],
+  ]);
+  for (const [title, lines] of [
+    ["pLight buckets: the review", pLight],
+    ["pOutput buckets: the proof", pOutput],
+  ]) {
+    process.stdout.write(`\n${title}\n\n`);
+    printTable(lines);
+  }
+  const noBucket = handoffs.filter((r) => r.handoffShape?.pLight == null || r.handoffShape?.pOutput == null).length;
+  if (noBucket > 0) {
+    process.stdout.write(`\n${noBucket} handoff run(s) with no shape or with a null probability: in no bucket.\n`);
+  }
 }

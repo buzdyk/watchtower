@@ -3817,6 +3817,23 @@ describe("handoff runs", () => {
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
   });
 
+  it("record the outcome of a handoff run with the runner of the turn (ADR 0031)", async () => {
+    const outcome = { sliceBlocking: 1, sliceNonBlocking: 2, regrillBlocking: 0, proofDefects: 1, shotOnlyDefects: 0 };
+    const { fake, runner, runUpdates } = setup({
+      queue: [handoffRun()],
+      found: inReview,
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("record_handoff_outcome", outcome);
+        yield result();
+      },
+    });
+    withPr(fake);
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates()).toContainEqual(["run1", { handoffOutcome: outcome, runner: RUNNER_ID }]);
+  });
+
   it("fail when the branch has no open PR, and start no agent", async () => {
     const { runner, calls, github, runUpdates } = setup({ queue: [handoffRun()], found: inReview });
     github.findOpenPr.mockResolvedValueOnce(null);
