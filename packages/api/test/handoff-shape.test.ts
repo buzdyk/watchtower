@@ -65,7 +65,7 @@ describe("Run.handoffShape", () => {
     }
   });
 
-  // A raw reader, for example live_get of a release check, does not parse with the contract: the api fills the keys.
+  // The api fills the keys, so a reader that does not parse with the contract gets them.
   it("gives the threshold keys of a stored shape from before the thresholds in the raw JSON of the run reads", async () => {
     const { outputThreshold: _o, lightThreshold: _l, ...oldJev } = jevShape;
     const { outputThreshold: _so, lightThreshold: _sl, ...oldSafe } = safeShape;

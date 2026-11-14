@@ -180,9 +180,8 @@ const isQueuedCheck = (run: { kind: RunRow["kind"]; status: RunRow["status"] }) 
 // Run does not show turnWakeupId and turnRunner: only the change to running and the runner checks read them.
 // Only a queued check run gets the wait, and not when the wait is the run itself: a claim can start the run between
 // the two reads.
-// The shape goes through StoredHandoffShape, as the read of the settings does: a stored shape from before the
-// thresholds gets its threshold keys, so that a raw reader of the api gets them too. A shape that does not parse
-// throws, and the read gets 500. The PATCH of the shape compares the stored row, not this value.
+// The shape goes through StoredHandoffShape: a shape from before the thresholds gets its threshold keys. A shape that
+// does not parse gives 500.
 export function toRun(
   { run: { turnWakeupId: _wakeup, turnRunner: _runner, handoffShape, ...rest }, stack, version }: { run: RunRow; stack: StackRow | null; version: VersionRef },
   wait: CheckWait,

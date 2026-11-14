@@ -36,7 +36,8 @@ export const TeamSettings = z.strictObject({
   // The number of the test PR of the release checks (ADR 0027). Null: a check run has no test tools.
   releaseTestPr: z.number().int().positive().max(INT4_MAX).nullable(),
   // The thresholds of the pick of the shape of a handoff run (ADR 0031, rule 3). At or above it, the pOutput of Jev
-  // gives output proof, and the pLight of Jev gives light review. Each pick reads them.
+  // gives output proof, and the pLight of Jev gives light review, unless the size rule gives skim review: with output
+  // proof, a branch of at most HANDOFF_SKIM_MAX_LINES changed lines gets skim. Each pick reads them.
   outputProofThreshold: z.number().min(0).max(1),
   lightReviewThreshold: z.number().min(0).max(1),
 });

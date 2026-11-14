@@ -165,9 +165,9 @@ const HINTS: Record<SettingKey, string> = {
   maxRuns: "The most agent turns of the runner at a time. The --max-runs flag of serve goes over it.",
   releaseTestPr: "The number of the test PR of the release checks. Empty: a check run has no test tools.",
   outputProofThreshold:
-    "From 0 to 1. A handoff run gets output proof, with no screenshots, when Jev gives output proof a probability at or above it.",
+    "From 0 to 1. A handoff run gets output proof, with no screenshots, when Jev gives output proof a probability at or above it. With output proof, a branch of at most 50 changed lines gets skim review.",
   lightReviewThreshold:
-    "From 0 to 1. A handoff run gets light review when Jev gives light review a probability at or above it, and the PR touches no merge hold path.",
+    "From 0 to 1. A handoff run gets light review when Jev gives light review a probability at or above it, and the PR touches no merge hold path, unless the size rule gives skim review.",
 };
 
 const CHOICES = {
