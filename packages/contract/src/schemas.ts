@@ -706,8 +706,9 @@ export const ModelUsage = z.object({
 
 // The body of POST /runs/:id/usage: the modelUsage of the SDK result of one query, by model ID. The SDK adds up the
 // modelUsage of all the turns of a session, so the body carries the totals of the session, and the api stores the
-// difference to the rows of the session. key: the runner makes it for each query, so a retry of the same query adds
-// no row. sessionId: the SDK session of the query.
+// difference to the newest body of the session and model, in the order of at. A body with an at before the newest at
+// of the session is late: it adds a query and no tokens. key: the runner makes it for each query, so a retry of the
+// same query adds no row. sessionId: the SDK session of the query.
 export const CreateUsage = z.object({
   key: Id,
   sessionId: Id,

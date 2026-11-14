@@ -1,6 +1,8 @@
 -- The token usage and the estimated cost of each Agent SDK query of a run (WT-774): one row for each run, query key
--- and model. Each row has the difference to the rows before it of the same SDK session and model. No retention limit.
+-- and model. Each row has the difference to the session totals of the newest row of the same SDK session and model,
+-- and the session totals of its body. No retention limit.
 CREATE TABLE "run_usage" (
+	"seq" bigint GENERATED ALWAYS AS IDENTITY (sequence name "run_usage_seq_seq" INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START WITH 1 CACHE 1),
 	"run_id" text NOT NULL,
 	"key" text NOT NULL,
 	"session_id" text NOT NULL,
@@ -13,6 +15,11 @@ CREATE TABLE "run_usage" (
 	"cost_usd" double precision NOT NULL,
 	"cost_basis" text NOT NULL,
 	"at" timestamp with time zone NOT NULL,
+	"session_input_tokens" bigint NOT NULL,
+	"session_output_tokens" bigint NOT NULL,
+	"session_cache_read_tokens" bigint NOT NULL,
+	"session_cache_creation_tokens" bigint NOT NULL,
+	"session_cost_usd" double precision NOT NULL,
 	CONSTRAINT "run_usage_run_id_key_model_pk" PRIMARY KEY("run_id","key","model")
 );
 --> statement-breakpoint

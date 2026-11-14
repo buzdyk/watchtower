@@ -481,6 +481,7 @@ export const runStacks = pgTable("run_stacks", {
 export const runUsage = pgTable(
   "run_usage",
   {
+    seq,
     runId: text("run_id")
       .notNull()
       .references(() => runs.id),
@@ -495,6 +496,12 @@ export const runUsage = pgTable(
     costUsd: doublePrecision("cost_usd").notNull(),
     costBasis: text("cost_basis").$type<CostBasis>().notNull(),
     at: timestamptz("at").notNull(),
+    // The totals of the session in the body, so the next body of the session gets its difference.
+    sessionInputTokens: bigint("session_input_tokens", { mode: "number" }).notNull(),
+    sessionOutputTokens: bigint("session_output_tokens", { mode: "number" }).notNull(),
+    sessionCacheReadTokens: bigint("session_cache_read_tokens", { mode: "number" }).notNull(),
+    sessionCacheCreationTokens: bigint("session_cache_creation_tokens", { mode: "number" }).notNull(),
+    sessionCostUsd: doublePrecision("session_cost_usd").notNull(),
   },
   (t) => [primaryKey({ columns: [t.runId, t.key, t.model] })],
 );

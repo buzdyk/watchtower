@@ -111,6 +111,31 @@ describe("POST /runs/:id/usage", () => {
     expect(after).toEqual({ ...totals(2), inputTokens: 30 });
   });
 
+  it("takes the difference to the newest totals of the session after a reset: 25, 5, then 8 gives 33", async () => {
+    const { client } = await setup();
+    const run = await agentRun(client);
+    const sessionId = randomUUID();
+    for (const inputTokens of [25, 5]) await client.runs.addUsage(run.id, usage({ sessionId, models: { m: model({ inputTokens }) } }));
+    const after = await client.runs.addUsage(run.id, usage({ sessionId, models: { m: model({ inputTokens: 8 }) } }));
+    expect([after.inputTokens, after.queries]).toEqual([33, 3]);
+  });
+
+  it("stores zeros for a late body of the session: 250 at t2, then 100 at t1 gives 250", async () => {
+    const { call, client, db } = await setup();
+    const run = await agentRun(client);
+    const sessionId = randomUUID();
+    const [t1, t2, t3] = ["2026-11-14T10:00:00.000Z", "2026-11-14T10:01:00.000Z", "2026-11-14T10:02:00.000Z"];
+    await client.runs.addUsage(run.id, usage({ sessionId, at: t2, models: { m: model({ inputTokens: 250 }) } }));
+    const late = await call("POST", `/runs/${run.id}/usage`, usage({ sessionId, at: t1, models: { m: model({ inputTokens: 100 }) } }));
+    expect(late.status).toBe(201);
+    expect([late.body.inputTokens, late.body.queries]).toEqual([250, 2]);
+    const row = (await db.select().from(runUsage)).find((r) => r.at === t1)!;
+    expect([row.inputTokens, row.sessionInputTokens]).toEqual([0, 100]);
+    // The late row is not the newest: the next body gets the difference to the body at t2.
+    const after = await client.runs.addUsage(run.id, usage({ sessionId, at: t3, models: { m: model({ inputTokens: 300 }) } }));
+    expect([after.inputTokens, after.queries]).toEqual([300, 3]);
+  });
+
   it("adds up the totals of two sessions of the run, and the models of a session one by one", async () => {
     const { client } = await setup();
     const run = await agentRun(client);
