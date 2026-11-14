@@ -15,10 +15,18 @@
 # and the files CONTRACT and DIGEST. The digest is of the files before DIGEST. watchtower install runs pnpm install
 # --frozen-lockfile --prod for the runner in it. The script writes the package to a temp file, then renames it, so the
 # api never serves a part of a package. It removes the other packages.
+#
+# One pack at a time: a pack takes the lock OUT_DIR/.lock before it reads the files, and keeps it to its end. So a pack
+# of older files that ends last does not remove the package of newer files. RUNNER_PACKAGE_WAIT: the seconds that a
+# pack waits for the lock, default 600.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 out=${1:-$root/.data/runner-package}
+mkdir -p "$out"
+exec 9>"$out/.lock"
+flock -w "${RUNNER_PACKAGE_WAIT:-600}" 9 || { echo "runner-package: another pack runs, and holds $out/.lock." >&2; exit 1; }
+
 tsx=$root/packages/runner/node_modules/.bin/tsx
 [ -x "$tsx" ] || { echo "runner-package: $tsx is missing: run make install." >&2; exit 1; }
 
@@ -48,7 +56,6 @@ digest=$(cd "$stage" && {
 printf '%s' "$digest" | grep -Eqx '[0-9a-f]{64}' || { echo "runner-package: no digest: '$digest'" >&2; exit 1; }
 printf '%s\n' "$digest" >"$stage/DIGEST"
 
-mkdir -p "$out"
 tmp=$(mktemp "$out/.pack.XXXXXX")
 tar -czf "$tmp" -C "$stage" .
 chmod 644 "$tmp"

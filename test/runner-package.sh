@@ -20,7 +20,7 @@ digest=${pkg#"$contract".}
 digest=${digest%.tgz}
 check "the pack writes <contract>.<digest>.tgz, with the contract of the checkout" \
   '[ $rc -eq 0 ] && [ "$out" = "runner-package: $tmp/out/$contract.$digest.tgz" ] && [ -f "$tmp/out/$contract.$digest.tgz" ] && [[ $digest =~ ^[0-9a-f]{64}$ ]]'
-check "the pack removes the package of another contract, and leaves no temp file" '[ "$(ls -A "$tmp/out")" = "$contract.$digest.tgz" ]'
+check "the pack removes the package of another contract, and leaves no temp file" '[ "$(ls -A "$tmp/out" | grep -vx .lock)" = "$contract.$digest.tgz" ]'
 mkdir "$tmp/x"
 tar -xzf "$tmp/out/$contract.$digest.tgz" -C "$tmp/x"
 check "the package has the file CONTRACT" '[ "$(cat "$tmp/x/CONTRACT")" = "$contract" ]'
@@ -85,6 +85,25 @@ mkdir -p "$tmp/tarbin" "$tmp/out2"
 printf '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -czf ] && echo part >"$2"; shift; done\nexit 1\n' >"$tmp/tarbin/tar"
 chmod +x "$tmp/tarbin/tar"
 out=$(PATH="$tmp/tarbin:$PATH" scripts/runner-package "$tmp/out2" 2>&1); rc=$?
-check "a failed tar exits non-zero and leaves no temp file and no package" '[ $rc -ne 0 ] && [ -z "$(ls -A "$tmp/out2")" ]'
+check "a failed tar exits non-zero and leaves no temp file and no package" '[ $rc -ne 0 ] && [ -z "$(ls -A "$tmp/out2" | grep -vx .lock)" ]'
+
+# One pack at a time: a pack waits for the lock of another pack before it reads the files. A holder of the lock stands
+# in for the other pack, until $tmp/hold goes.
+mkdir -p "$tmp/out3"
+touch "$tmp/hold"
+flock "$tmp/out3/.lock" sh -c 'while [ -f "$0" ]; do sleep 0.1; done' "$tmp/hold" &
+holder=$!
+for _ in $(seq 50); do flock -n "$tmp/out3/.lock" true 2>/dev/null || break; sleep 0.1; done
+out=$(RUNNER_PACKAGE_WAIT=1 scripts/runner-package "$tmp/out3" 2>&1); rc=$?
+check "a pack fails when another pack holds the lock for the wait, and writes no package" \
+  '[ $rc -ne 0 ] && [[ $out == *"another pack runs"* ]] && [ -z "$(ls "$tmp/out3")" ]'
+scripts/runner-package "$tmp/out3" >"$tmp/pack3.out" 2>&1 &
+pack=$!
+sleep 3
+check "a pack waits for the lock of another pack, and writes no package before" '[ -z "$(ls "$tmp/out3")" ] && kill -0 $pack 2>/dev/null'
+rm -f "$tmp/hold"
+wait "$holder"
+wait "$pack"; rc=$?
+check "a pack writes its package after the other pack ends" '[ $rc -eq 0 ] && [ -f "$tmp/out3/$contract.$digest.tgz" ]'
 
 [ $fails -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
