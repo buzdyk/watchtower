@@ -427,6 +427,36 @@ describe("the warnings of Needs you", () => {
     await reload(2 * 60_000);
     await warningTexts(["Could not load the checkout of WT."]);
   });
+
+  it("does not blame the issue sync for an old last sync when a refresh fails", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let syncStatus = async () => ({ lastSyncAt: ago(9 * 60_000) });
+    renderApp(fakeClient(quiet({ syncStatus: () => syncStatus() })));
+    await within(page()).findByText("Nothing needs you.");
+    syncStatus = down;
+    await reload(2 * 60_000);
+    await warningTexts(["Could not load the issue sync of WT."]);
+  });
+
+  it("does not blame the runner for an old disk report when a refresh fails", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let disk = async () => ({ report: diskReport({ reportedAt: ago(4 * 60_000) }) });
+    renderApp(fakeClient(quiet({ disk: () => disk() })));
+    await within(page()).findByText("Nothing needs you.");
+    disk = down;
+    await reload(2 * 60_000);
+    await warningTexts(["Could not load the disks of WT."]);
+  });
+
+  it("does not say that no runner holds the lease when a refresh of the runners fails", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let runners = async () => [runner("WT")];
+    renderApp(fakeClient(quiet({ runners: () => runners() })));
+    await within(page()).findByText("Nothing needs you.");
+    runners = down;
+    await reload(2 * 60_000);
+    await warningTexts(["Could not load the runners."]);
+  });
 });
 
 describe("the new count on Needs you", () => {
