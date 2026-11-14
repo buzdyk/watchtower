@@ -8,7 +8,7 @@
 
 [ADR 0013](0013-merge-runs-and-the-update-of-the-primary-checkout.md) fast-forwards the primary checkout when it has no changes to tracked files. A new chat can start on a newer `main`.
 
-[ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md) gives each team its own runner, with one primary checkout. "The runner" is the runner of the team of the watch. A chat starts with a team, and the runner of that team claims it.
+[ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md) gives each team its own runner, with one primary checkout. "The runner" is the runner of the team of the watch or the chat. A chat starts with a team, and the runner of that team claims it.
 
 Status: accepted
 Date: 2026-10-25
