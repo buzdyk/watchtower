@@ -289,8 +289,14 @@ check "start installs nothing when the current package has the contract and the 
 check "start gives the mark of the hand-off to no runner and no supervisor" \
   'until_ "[ \$(grep -c \"^tsx src/cli.ts \(serve\|supervise\) \" \"$tmp/calls\") -ge 2 ]" && ! grep -q " mark [^u]" "$tmp/calls"'
 # The supervisor runs watchtower runner with the bin of the feature, in its own env. That bin hands off to the bin of
-# the current package.
+# the current package. The loop of the two starts above is of the first start, which had no package and so no hand-off.
+# The loop here is of a supervisor command that the bin of the repo hands off to the bin of the package.
+kill -TERM "$(pid_of supervisor)"
+until_ "! alive $(pid_of supervisor)"
+out=$(tw supervisor); rc=$?
 loop=$(pid_of supervisor)
+check "the supervisor command of the bin of the repo hands off, and starts a loop" \
+  '[ $rc -eq 0 ] && [ "$loop" != "$loop1" ] && alive "$loop" && [[ $out == *"supervisor: $loop, log in"* ]]'
 tr '\0' '\n' <"/proc/$loop/environ" | grep -v '^WATCHTOWER_HOME=' >"$tmp/loop-env"
 mkdir -p "$tmp/marker"
 cp -R "$a3/." "$tmp/marker/"
