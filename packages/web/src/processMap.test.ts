@@ -163,7 +163,22 @@ describe("the live items", () => {
     });
     expect(items.run).toEqual([
       { id: "r1", label: "WT-12", detail: "scoping", to: "/watches/w1", title: "Sync the issues", apiState: "waiting", state: "Waiting", note: "1 open question" },
-      { id: "r2", label: "WT-14", detail: "scoping", to: "/watches/w2", title: "Look at the logs", apiState: "done", state: "Done", note: null },
+      { id: "r2", label: "WT-14", detail: "scoping", to: "/watches/w2", title: "Not synced from Linear yet", apiState: "done", state: "Done", note: null },
+    ]);
+  });
+
+  it("gives a watch with no issue the first line of its prompt as the title, and the kind of its run when the prompt is empty", () => {
+    const items = liveItems(MACHINES, {
+      watches: [
+        inProgressWatch({ id: "w1", issue: null, issueTitle: null, prompt: "Look at the logs\nmore", latestRun: run({ id: "r1", kind: "ops", issue: null }) }),
+        inProgressWatch({ id: "w2", issue: null, issueTitle: null, prompt: "", latestRun: run({ id: "r2", kind: "check", issue: null }) }),
+      ],
+      issues: [],
+      sightings: [],
+    });
+    expect(items.run.map((i) => [i.id, i.title])).toEqual([
+      ["r2", "check run"],
+      ["r1", "Look at the logs"],
     ]);
   });
 

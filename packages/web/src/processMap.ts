@@ -159,7 +159,11 @@ export function liveItems(machines: Machine[], { watches, issues, sightings }: P
   // A watch with no issue is an ops or a check watch (ADR 0038).
   const LABELS: Partial<Record<RunKind, string>> = { ops: "Ops", check: "Check" };
   const labelOf = (watch: InProgressWatch) => watch.issue ?? ((watch.latestRun?.kind && LABELS[watch.latestRun.kind]) || "No issue");
-  const titleOf = (watch: InProgressWatch) => watch.issueTitle ?? (firstLine(watch.prompt) || `${watch.latestRun ? kindName(watch.latestRun) : "no"} run`);
+  // A watch with an issue and no title of the issue shows the text of the Watches page. Only a watch with no issue
+  // shows its prompt or the kind of its run.
+  const titleOf = (watch: InProgressWatch) =>
+    watch.issueTitle ??
+    (watch.issue ? "Not synced from Linear yet" : firstLine(watch.prompt) || `${watch.latestRun ? kindName(watch.latestRun) : "no"} run`);
 
   const runs = watches.flatMap((watch): ProcessItem[] => {
     const run = watch.latestRun;
