@@ -418,7 +418,7 @@ describe("the drain record of the runner", () => {
     expect((await client.runner.get()).drain).toEqual(newer);
     await client.runner.endDrain({ since: newer.since });
     expect((await client.runner.get()).drain).toBeNull();
-    // With no since, the DELETE removes any record: "Go on now" of the web app.
+    // With no since, the DELETE removes any record, for a caller that ends each drain, as "Go on now" of the web app.
     await client.runner.drain({ opsRunId: null, runner: A.runner });
     await client.runner.endDrain();
     expect((await client.runner.get()).drain).toBeNull();
