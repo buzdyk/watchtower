@@ -40,8 +40,8 @@ export type ToolContext = {
   // watch.
   watchId: string | null;
   chatId?: string | null;
-  // Null in a watch without an issue. Only that run gets suggest_issues. Each run gets
-  // ask_question and record_decision, but only a run with an issue comments in Linear.
+  // Null in a chat and in a watch without an issue. Only such a run gets suggest_issues. Only a run with an issue
+  // comments in Linear.
   issue: string | null;
   // True when the run has the Linear read tools. The agent reads Linear for the list of
   // suggest_issues, so a run without them gets no suggest_issues.
