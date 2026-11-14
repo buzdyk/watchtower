@@ -150,15 +150,21 @@ describe("statusAt on a write that keeps the status", () => {
     }
   });
 
-  it("is the time before a chat turn on a done run that ends done, and the change to running during the turn", async () => {
+  it("is the time before a chat turn on a done run that ends done after writes that keep the status, and the change to running during the turn", async () => {
     const { client } = await setup();
     const run = await agentRun(client);
     const t1 = tick();
     await client.runs.update(run.id, { status: "done" });
     const t2 = tick();
-    const turn = await client.runs.update(run.id, { status: "running", error: null, chatBefore: { status: "done", error: null } });
+    const worktree = "/repos/watchtower/.worktrees/wt-1";
+    const turn = await client.runs.update(run.id, { status: "running", error: null, worktree, chatBefore: { status: "done", error: null } });
     expect(turn.statusAt).toBe(t2);
     expect(await statusAtOf(client, run.id)).toBe(t2);
+    // A write during the turn that keeps the status does not change statusAt.
+    tick();
+    expect((await client.runs.update(run.id, { sdkSessionId: "sdk-1" })).statusAt).toBe(t2);
+    tick();
+    expect((await client.runs.putStack(run.id, report)).statusAt).toBe(t2);
     tick();
     expect((await client.runs.update(run.id, { status: "done", error: null })).statusAt).toBe(t1);
     expect(await statusAtOf(client, run.id)).toBe(t1);
