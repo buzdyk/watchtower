@@ -1079,7 +1079,7 @@ describe("runner report", () => {
     }
   });
 
-  it("needs heartbeatAt in the runner state, null before the first take", () => {
+  it("needs heartbeatAt in the runner state, and takes null or a time", () => {
     const state = { team: "WT", report: null, lease: null, drain: null };
     expect(RunnerState.safeParse(state).success).toBe(false);
     expect(RunnerState.parse({ ...state, heartbeatAt: null }).heartbeatAt).toBeNull();
