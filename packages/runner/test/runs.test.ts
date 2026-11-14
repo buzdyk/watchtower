@@ -7449,14 +7449,14 @@ describe("watches", () => {
     expect(calls[1]!.options.allowedTools).toContain("mcp__watchtower__save_draft");
   });
 
-  it("fail an implementation run in a watch without an issue", async () => {
-    const { fake, runner, runUpdates } = setup({ queue: [run({ issue: null, kind: "implementation" })] });
+  it.each(["scoping", "implementation"] as const)("fail the %s run of a watch without an issue", async (kind) => {
+    const { fake, linear, runner, runUpdates, calls } = setup({ queue: [run({ issue: null, kind })] });
     await runner.claim();
     await runner.idle();
+    expect(linear.getIssue).not.toHaveBeenCalled();
     expect(fake.runs.heartbeat).not.toHaveBeenCalled();
-    expect(runUpdates()).toEqual([
-      ["run1", { status: "failed", error: "The implementation run has no issue.", runner: RUNNER_ID }],
-    ]);
+    expect(calls).toHaveLength(0);
+    expect(runUpdates()).toEqual([["run1", { status: "failed", error: `The ${kind} run has no issue.`, runner: RUNNER_ID }]]);
   });
 
   it.each([
