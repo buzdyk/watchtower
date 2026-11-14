@@ -10,7 +10,7 @@
 
 WT-818 adds a drain before a restart of the runner. The go-on question of `runner`, `up` and `release` has three options: `go-on`, `drain` and `stop`. For `drain`, `op_execute` writes a drain record to the api before the command. When no non-ops run of the team is `running` at the start of the drain, `op_execute` writes no record and runs the command at once. The record is data in the api, not a signal to the runner process. It names the lease of the current runner. That runner claims no run and resumes no run until the record goes. `op_execute` waits until no non-ops run of the team is `running`, until `DRAIN_MS` (10 min) passes, or until a person presses "Go on now". Then it removes the record and runs the command. When `op_execute` stops with no cleanup, the record stays. The runner ignores the record after its `until` time. The api removes the record when its ops run ends.
 
-The drain waits only for `running` runs. A run at a question is `waiting`, so the drain does not wait for it. `make runner` and `make up` in a console drain through `watchtower-runner drain` before they stop the runner, unless `DRAIN=0`. The supervisor runs them with `DRAIN=0`, so its drain is only the drain of `op_execute`. The tools of the ops agent do not change.
+The drain waits only for `running` runs. A run at a question is `waiting`, so the drain does not wait for it. `make runner` and `make up` in a console drain through `watchtower-runner drain` before they stop the runner, unless `DRAIN=0`. The supervisor runs them with `DRAIN=0`, so its drain is only the drain of `op_execute`. The ops agent gets no new tool, and `op_execute` runs no new command.
 
 Status: accepted
 Date: 2026-10-28
