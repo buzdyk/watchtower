@@ -8,6 +8,10 @@
 
 [ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves the runner settings from `watchtower.yaml` to the store. The runner reads a change of the settings with no `runner` action.
 
+WT-818 adds a drain before a restart of the runner. The go-on question of `runner` and `up` has three options: `go-on`, `drain` and `stop`. For `drain`, `op_execute` writes a drain record to the api before the command. The record is not a signal: it names the lease of the current runner, and that runner claims no run and resumes no run until the record goes. `op_execute` waits until no non-ops run of the team is `running`, until `DRAIN_MS` (10 min) passes, or until a person presses "Go on now". Then it removes the record and runs the command.
+
+A run reaches its natural end when it leaves `running`: `waiting` at a question, `done` or `failed`. When no non-ops run is `running` at the start, no record is written, and the command runs at once. `make runner` and `make up` in a console drain through `watchtower-runner drain` before they stop the runner, unless `DRAIN=0`. The supervisor runs them with `DRAIN=0`, so its drain is only the drain of `op_execute`. The tools of the ops agent do not change.
+
 Status: accepted
 Date: 2026-10-28
 
@@ -120,9 +124,10 @@ Rejected:
   tries its api calls again until the api answers. A post of a chat message or of an activity
   record that gets no answer in 5 s is the exception: it gets at most 3 tries, as in the runner,
   and then the supervisor drops it.
-- `make runner` and `make up` stop the runs in a turn. The runs resume as WT-32 says. When
-  `op_check` finds running runs, the agent asks the user before it executes. When the user does
-  not approve, `op_execute` refuses.
+- `make runner` and `make up` stop the runs in a turn. With a drain, they stop only the runs that
+  are still `running` at the end of the drain. The runs resume as WT-32 says. When `op_check`
+  finds running runs, the agent asks the user before it executes. When the user answers `stop`
+  or does not answer, `op_execute` refuses.
 - When the supervisor does not run, the web app disables the buttons. The user runs
   `make supervisor` or `make up` in a console.
 - A pull that changes the code of the api or of the web app takes effect at once: `tsx watch` and
