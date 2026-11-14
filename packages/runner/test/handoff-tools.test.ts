@@ -26,7 +26,6 @@ function setup({
   answer = false,
   secrets = { GH_TOKEN: "gh-secret-123" },
   kind,
-  runner,
   linear = fakeLinear(),
 }: {
   handoff?: boolean;
@@ -34,7 +33,6 @@ function setup({
   answer?: boolean;
   secrets?: Record<string, string>;
   kind?: RunKind;
-  runner?: string;
   linear?: ReturnType<typeof fakeLinear>;
 } = {}) {
   const { fake, client } = fakeClient();
@@ -48,7 +46,6 @@ function setup({
     ...(handoff || merge || answer ? { handoff: { prUrl, merge, answer } } : {}),
     secrets,
     kind: kind ?? (merge ? "merge" : answer ? "answer" : handoff ? "handoff" : "implementation"),
-    ...(runner ? { runner } : {}),
   });
   const call = (name: string, args: Record<string, unknown>) =>
     toolset.tools.find((t) => t.name === name)!.handler(args, {});
@@ -327,11 +324,10 @@ describe("record_handoff_outcome (ADR 0031)", () => {
   });
 
   it("sends the outcome on the run, with the runner of the turn", async () => {
-    const runner = "00000000-0000-4000-8000-00000000000a";
-    const { client, call } = setup({ runner });
+    const { client, call } = setup();
     const res = await call("record_handoff_outcome", outcome);
     expect(res.isError).toBeUndefined();
-    expect(client.runs.update).toHaveBeenCalledWith("run1", { handoffOutcome: outcome, runner });
+    expect(client.runs.update).toHaveBeenCalledWith("run1", { handoffOutcome: outcome, runner: RUNNER_ID });
   });
 
   it("refuses shot-only defects above the defects, and sends nothing", async () => {

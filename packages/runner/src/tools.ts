@@ -73,8 +73,6 @@ export type ToolContext = {
   // search_web: the fence with the findings of a search session (ADR 0030). Only a scoping run and a chat get the
   // tool, also when the context of another run has `search`.
   search?: (question: string, signal?: AbortSignal) => Promise<string>;
-  // The ID of this runner process. A tool sends it on a write of the run, so the api can check the runner of the turn.
-  runner?: string;
 };
 
 export type Toolset = {
@@ -161,7 +159,6 @@ export function createToolset({
   test,
   search,
   secrets,
-  runner,
 }: ToolContext): Toolset {
   let asked = false;
 
@@ -390,7 +387,7 @@ export function createToolset({
     const context = { issue, branch: r.branch, worktree: r.worktree, ...pr, linear: l, github, secrets };
     const handoffTools = createHandoffTools(context, run);
     tools.push(...(merge ? handoffTools.filter((t) => t.name === PUSH_BRANCH) : handoffTools));
-    if (!merge) tools.push(recordHandoffOutcomeTool(client, runId, runner));
+    if (!merge) tools.push(recordHandoffOutcomeTool(client, runId, r.runner));
   } else if (kind === "implementation" && work && issue && secrets) {
     // A dev run uploads a file of its worktree for its document (ADR 0028).
     tools.push(uploadProofTool({ issue, worktree: work.run.worktree, linear: work.linear, secrets }, run));
@@ -410,14 +407,14 @@ export function createToolset({
 
 // record_handoff_outcome: the counts that the round of a handoff run does not have (ADR 0031). Only the main agent
 // calls it: the push gate denies it in a subagent. The api checks the nulls against the shape of the run.
-function recordHandoffOutcomeTool(client: Client, runId: string, runner: string | undefined): SdkMcpToolDefinition<any> {
+function recordHandoffOutcomeTool(client: Client, runId: string, runner: string): SdkMcpToolDefinition<any> {
   return tool(
     RECORD_HANDOFF_OUTCOME,
     "Record what the review and the proof of this handoff run found, in step 6 before close_review. sliceBlocking and sliceNonBlocking: the step 1 findings of a full review after the merge of the reports, null in a light review. regrillBlocking: the new blockers that the re-grills of steps 3 to 6 found in the fixes, the sum of each pass. proofDefects: the defects that step 5 showed. shotOnlyDefects: of them, the ones that only a screenshot or a video showed, null when the proof took no shot. A second call replaces the first.",
     HandoffOutcome.shape,
     (args) =>
       call(HandoffOutcome, args, async (handoffOutcome) => {
-        const updated = await client.runs.update(runId, { handoffOutcome, ...(runner ? { runner } : {}) });
+        const updated = await client.runs.update(runId, { handoffOutcome, runner });
         return { runId: updated.id, handoffOutcome: updated.handoffOutcome };
       }),
   );
