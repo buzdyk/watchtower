@@ -1441,20 +1441,26 @@ button.primary:disabled {
   text-overflow: ellipsis;
 }
 
-/* The overseer words of an answer (ADR 0040). On a narrow line they get 1 part of the free width, so that they do
-   not take the space of the question and the answer. The cut text stays in the DOM for a screen reader. */
+/* The overseer words of an answer (ADR 0040). A narrow line has no room for them: a screen reader still reads them,
+   and the open question shows them. A cut text would show "by …" for each writer. */
 .box-line > .via {
-  flex: 1 1 0;
-  min-width: 0;
-  max-width: max-content;
+  position: absolute;
+  width: 1px;
+  height: 1px;
   overflow: hidden;
-  text-overflow: ellipsis;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 /* On a wide line the overseer words keep their full width, and the question and the answer share the rest. */
 @media (min-width: 768px) {
   .box-line > .via {
+    position: static;
     flex: 0 0 auto;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip-path: none;
   }
 }
 
