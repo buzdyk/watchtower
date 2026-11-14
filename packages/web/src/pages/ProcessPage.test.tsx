@@ -85,8 +85,7 @@ describe("process page", () => {
     expect(within(diagram(v, "Run")).getByText("claim")).toBeInTheDocument();
     expect(within(diagram(v, "Run")).getByText("createRun")).toBeInTheDocument();
     expect(within(diagram(v, "Issue")).getAllByText("createIssue")).toHaveLength(3);
-    // The label of an arrow sits at a third of it, so a long label does not hide the arrowhead. At the middle, the
-    // label of this short arrow covered it.
+    // The label of an arrow sits at a third of it, so a long label does not hide the arrowhead.
     const edge = within(diagram(v, "Sighting")).getByText("decide, createWatch").closest("g")!;
     const [x0 = 0, , , , x2 = 0] = edge.querySelector("path")!.getAttribute("d")!.match(/-?[\d.]+/g)!.map(Number);
     expect(Number(edge.querySelector("text")!.getAttribute("x")) - x0).toBeLessThan((x2 - x0) * 0.4);
@@ -309,8 +308,8 @@ describe("process page", () => {
     }
   });
 
-  it("keeps the panel next to a wide diagram at least 20rem wide, so the title of an entity fits next to its chip", () => {
-    // jsdom has no layout: the rule of the grid is the pin.
+  it("gives the panel next to the diagram a minimum of 20rem in the grid of a wide page", () => {
+    // jsdom has no layout, so the test reads the rule of the grid. The proof shows the widths.
     const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
     expect(css).toMatch(/\.process-diagram \{\s*display: grid;\s*grid-template-columns: minmax\(0, max-content\) minmax\(20rem, 1fr\);/);
   });
