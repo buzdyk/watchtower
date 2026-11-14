@@ -31,7 +31,9 @@ export type Working = Run & { checkedPr?: string };
 export type TurnOptions = {
   // The Agent SDK session that the turn resumes.
   resumeId?: string | null;
-  onStart?: () => Promise<unknown>;
+  // The acks of the wakeups of the turn. delivered: false when the turn ends before its agent starts, after a failed
+  // PR check or bundle load. The agent then reads no chat message of the turn.
+  onStart?: (delivered: boolean) => Promise<unknown>;
   // True for a chat or review turn of a run that waits, and for its restart or usage-limit turn. The turn leaves
   // the run waiting, also when it fails.
   keepWaiting?: boolean;
@@ -357,8 +359,8 @@ export function createAgentTurn({
     // subagent message does not stop the agent, so it is not a hit.
     let rejected: SDKRateLimitInfo | null = null;
     let rateLimited = false;
-    // True from the call of query(), or of onStart after a failed PR check: the wakeups of the turn are delivered.
-    // A stop before it is a stop before the turn started.
+    // True from the call of query(), or of onStart after a failed PR check or bundle load: the wakeups of the turn
+    // have their acks. A stop before it is a stop before the turn started.
     let started = false;
     // True from the call of query(). A turn with no query gets no stop activity.
     let queried = false;
@@ -369,9 +371,10 @@ export function createAgentTurn({
       if (update) await update;
       if (pr && "error" in pr) {
         if (abortController.signal.aborted) throw new Error(STOPPED);
-        // The agent does not start. The ack ends the wakeup, so the run does not resume again.
+        // The agent does not start. The ack ends the wakeup, so the run does not resume again. No agent read a chat
+        // message of the turn.
         started = true;
-        await onStart?.();
+        await onStart?.(false);
         throw new TurnError(pr.error);
       }
       // The instructions of the turn (ADR 0034). With no bundle the agent does not start: no fallback to the checkout.
@@ -392,7 +395,7 @@ export function createAgentTurn({
       } catch (err) {
         if (abortController.signal.aborted) throw new Error(STOPPED);
         started = true;
-        await onStart?.();
+        await onStart?.(false);
         throw new TurnError(err instanceof NoBundleError ? err.message : `The runner could not record the bundle version of the turn: ${message(err)}`);
       }
       // The skills of the session, by their names in the plugin. The skill gate denies the other skills, also in a
@@ -531,7 +534,7 @@ export function createAgentTurn({
       const sent = head === prompt ? skillPrompt(prompt, runSkills) : `${head}${skillPrompt(userMessage!, runSkills)}`;
       const messages = query({ prompt: sent, options });
       queried = true;
-      await onStart?.();
+      await onStart?.(true);
       // The label of each subagent that an agent started in this query, by the ID of its Agent call. A
       // subagent can start a subagent, so the runner keeps the Agent calls of each thread.
       const subagents = new Map<string, string>();

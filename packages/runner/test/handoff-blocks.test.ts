@@ -72,6 +72,30 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
     });
   }
 
+  // The outcome record (ADR 0031): the steps count what they find, and step 6 records the counts before the close.
+  for (const { shape } of SHAPES) {
+    it(`ask the ${shape.proof} ${shape.review} shape for the counts of its outcome, and record them in step 6 before close_review`, () => {
+      const prompt = handoffPrompt(42, shape);
+      // The text of step n, up to the next step heading.
+      const step = (n: number) => prompt.slice(prompt.indexOf(`## ${n}. `), n < 6 ? prompt.indexOf(`## ${n + 1}. `) : undefined);
+      const full = shape.review === "full";
+      expect(step(1).includes("`sliceBlocking`") && step(1).includes("`sliceNonBlocking`")).toBe(full);
+      // Each step that re-grills a fix adds its new blockers to the sum: step 3, step 4 and the proof of step 5.
+      for (const n of [3, 4, 5]) expect(step(n)).toContain("`regrillBlocking`");
+      expect(step(5)).toContain("`proofDefects`");
+      expect(step(5).includes("`shotOnlyDefects`")).toBe(shape.proof === "shots");
+      const close = step(6);
+      const record = close.indexOf("Call `record_handoff_outcome`");
+      expect(record).toBeGreaterThan(-1);
+      expect(record).toBeLessThan(close.indexOf("Call `close_review` last"));
+      expect(close).toContain("Only you, the main agent,");
+      // A close that fails sends the agent back to fix: it records the new counts before the next close.
+      const flat = close.replace(/\s+/g, " ");
+      const again = flat.indexOf("call `record_handoff_outcome` again with the new counts before the next `close_review`");
+      expect(again).toBeGreaterThan(flat.indexOf("Call `close_review` last"));
+    });
+  }
+
   it("give the full shape the steps of /handoff-pr at the seed commit, with the same headings in the same order", () => {
     expect(steps(SKILL)).toHaveLength(7);
     expect(steps(handoffPrompt(42, { proof: "shots", review: "full" }))).toEqual(steps(SKILL));

@@ -99,7 +99,7 @@ export function createPoll({
   actions: Pick<ReturnType<typeof createWakeupActions>, "sendReplies" | "publish" | "file" | "prune" | "withChangedIssues">;
   acks: Acks;
   notes: Notes;
-  claiming: Pick<ReturnType<typeof createClaim>, "readPause" | "usagePaused" | "skipUnreadable" | "unfailed">;
+  claiming: Pick<ReturnType<typeof createClaim>, "readPause" | "usagePaused" | "readDrain" | "drained" | "skipUnreadable" | "unfailed">;
   // The worktree of the run, made again when the sweep removed it.
   liveWorktree: (r: Run, worktree: string) => Promise<string>;
   // Runs the task in the queue of the fetches and pushes of the runner.
@@ -267,7 +267,7 @@ export function createPoll({
           // After the writes: when a write fails, the next poll still has the read of the first try.
           readBefore.delete(wakeups[0]!.id);
           for (const w of wakeups) blocked.delete(w.id);
-          await client.wakeups.ack(wakeup.id);
+          await client.wakeups.ack(wakeup.id, { delivered: false });
           await notes.postNote(r.id, `Your message did not reach the agent: ${issue.key} is ${status} in Linear.`);
           return "failed";
         }
@@ -452,12 +452,15 @@ export function createPoll({
       // The prompt has each wakeup, so a failed ack does not fail the turn: a later poll acks the wakeup and
       // starts no turn. The acks come before the answer logs, so that a resume that runs again does not log
       // an answer again.
-      const onStart = async () => {
-        const sent = await Promise.allSettled(wakeups.map((w) => client.wakeups.ack(w.id)));
+      // delivered: false when the agent did not start. A chat-reply wakeup then gets an ack with delivered false, so
+      // its message waits for a run again, and a Fix here message of it can be withdrawn.
+      const onStart = async (delivered: boolean) => {
+        const reached = (w: Wakeup) => delivered || w.reason !== "chat-reply";
+        const sent = await Promise.allSettled(wakeups.map((w) => (reached(w) ? client.wakeups.ack(w.id) : client.wakeups.ack(w.id, { delivered: false }))));
         sent.forEach((ack, i) => {
           if (ack.status === "fulfilled") return;
           const w = wakeups[i]!;
-          acks.add(w);
+          acks.add(w, reached(w));
           log(`ack ${w.reason} ${w.refId}: ${ack.reason}. A later poll or the stop acks it.`);
         });
         for (const w of wakeups) if (w.reason === "question-answered") await logAnswer(w.refId);
@@ -539,6 +542,8 @@ export function createPoll({
     const pending = await client.wakeups.pending();
     if (stopped()) return;
     claiming.readPause(pending);
+    await claiming.readDrain();
+    if (stopped()) return;
     const ids = new Set(pending.map((w) => w.id));
     actions.prune(ids);
     for (const id of blocked.keys()) if (!ids.has(id)) blocked.delete(id);
@@ -554,9 +559,12 @@ export function createPoll({
     const restarted = (w: Wakeup) => CUT.has(w.reason);
     // A run-stopped wakeup goes first: the stop ends the work on its run before a later wakeup of the run starts work.
     const stoppedRun = (w: Wakeup) => w.reason === "run-stopped";
-    // A usage limit and a full disk hold the agent turns. A publish and a filing write only to Linear, so
-    // they go on.
-    const paused = claiming.usagePaused();
+    // A usage limit, a drain of this runner and a full disk hold the agent turns. A publish and a filing write
+    // only to Linear, so they go on.
+    // Both checks run, so that each logs its start and its end.
+    const usage = claiming.usagePaused();
+    const draining = claiming.drained();
+    const paused = usage || draining;
     const held = pending.some((w) => !NO_TURN.has(w.reason)) && ((await diskHeld()) || paused);
     // True after this poll left a wakeup for lack of a slot. The poll then starts no later resume: a slot can free
     // during an await of the poll, and a later wakeup must not take it before the wakeup that waits.

@@ -7,6 +7,7 @@ import {
   CreateQuestion,
   CreateReview,
   FixedExtraction,
+  HandoffOutcome,
   Id,
   isLivePath,
   RecordAsk,
@@ -46,8 +47,8 @@ export type ToolContext = {
   linear?: LinearPort;
   // Only an implementation or a handoff run with a branch and a worktree gets the issue tools.
   work?: Omit<IssueToolContext, "client" | "issue">;
-  // A handoff run gets the handoff tools for the PR, its own hand_back (ADR 0039), and no open_pr. A merge run
-  // (merge: true) gets only push_branch of them (ADR 0013). An answer run (answer: true) gets none of them, and
+  // A handoff run gets the handoff tools for the PR, its own hand_back (ADR 0039), record_handoff_outcome, and no
+  // open_pr. A merge run (merge: true) gets only push_branch of them (ADR 0013). An answer run (answer: true) gets none of them, and
   // save_replies (ADR 0025). A merge and an answer run get no hand_back. A dev run gets upload_proof of them (ADR 0028).
   handoff?: { prUrl: string; merge?: boolean; answer?: boolean };
   // The values of the runner secrets, by name. upload_proof sends no file that contains one. A toolset without them
@@ -98,6 +99,7 @@ export const LINK_ADR = "link_adr";
 export const RECORD_CHECK = "record_check";
 export const RECORD_CHECK_RESULT = "record_check_result";
 export const LIVE_GET = "live_get";
+export const RECORD_HANDOFF_OUTCOME = "record_handoff_outcome";
 
 // The most characters of a live_get body that the agent gets.
 export const LIVE_GET_MAX = 50_000;
@@ -384,6 +386,7 @@ export function createToolset({
     const context = { issue, branch: r.branch, worktree: r.worktree, ...pr, linear: l, github, secrets };
     const handoffTools = createHandoffTools(context, run);
     tools.push(...(merge ? handoffTools.filter((t) => t.name === PUSH_BRANCH) : handoffTools));
+    if (!merge) tools.push(recordHandoffOutcomeTool(client, runId, r.runner));
   } else if (kind === "implementation" && work && issue && secrets) {
     // A dev run uploads a file of its worktree for its document (ADR 0028).
     tools.push(uploadProofTool({ issue, worktree: work.run.worktree, linear: work.linear, secrets }, run));
@@ -399,6 +402,21 @@ export function createToolset({
     documented: () => issueTools?.documented() ?? false,
     replies: () => answerTools?.replies() ?? null,
   };
+}
+
+// record_handoff_outcome: the counts that the round of a handoff run does not have (ADR 0031). Only the main agent
+// calls it: the push gate denies it in a subagent. The api checks the nulls against the shape of the run.
+function recordHandoffOutcomeTool(client: Client, runId: string, runner: string): SdkMcpToolDefinition<any> {
+  return tool(
+    RECORD_HANDOFF_OUTCOME,
+    "Record what the review and the proof of this handoff run found, in step 6 before close_review. sliceBlocking and sliceNonBlocking: the step 1 findings of a full review after the merge of the reports, null in a light review. regrillBlocking: the new blockers that the re-grills of steps 3 to 6 found in the fixes, the sum of each pass. proofDefects: the defects that step 5 showed. shotOnlyDefects: of them, the ones that only a screenshot or a video showed, null when the proof took no shot. A second call replaces the first.",
+    HandoffOutcome.shape,
+    (args) =>
+      call(HandoffOutcome, args, async (handoffOutcome) => {
+        const updated = await client.runs.update(runId, { handoffOutcome, runner });
+        return { runId: updated.id, handoffOutcome: updated.handoffOutcome };
+      }),
+  );
 }
 
 // A path of the api from its root, not GET /events (isLivePath).

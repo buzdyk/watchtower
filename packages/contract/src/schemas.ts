@@ -740,6 +740,27 @@ export const HandoffShape = z
     if (shape.reviewReason === "hold-path" && shape.review !== "full") fail("review", "hold-path gives the full review");
   });
 
+// What the review and the proof of a handoff run found (ADR 0031), for the calibration of the thresholds. The round of
+// the run holds the findings of the reviewer's seat; this record holds only the counts that the round does not have.
+// The refine checks only the counts. The PATCH checks the nulls against the shape of the run.
+export const HandoffOutcome = z
+  .object({
+    // A full review: the blockers of step 1 after the merge of the reports. Null in a light review.
+    sliceBlocking: z.number().int().min(0).nullable(),
+    // A full review: the other findings of step 1 after the merge of the reports. Null in a light review.
+    sliceNonBlocking: z.number().int().min(0).nullable(),
+    // The new blockers that the re-grills of steps 3 to 6 found in the fixes, the sum of each pass.
+    regrillBlocking: z.number().int().min(0),
+    // The defects that the proof of step 5 showed.
+    proofDefects: z.number().int().min(0),
+    // Of proofDefects, the ones that only a screenshot or a video showed. Null when the proof took no shot.
+    shotOnlyDefects: z.number().int().min(0).nullable(),
+  })
+  .refine((o) => o.shotOnlyDefects === null || o.shotOnlyDefects <= o.proofDefects, {
+    message: "shotOnlyDefects is a part of proofDefects",
+    path: ["shotOnlyDefects"],
+  });
+
 // A run is one agent conversation inside a watch, from the claim to its end, and each resume after it.
 // The web app creates it. The runner claims it, starts the agent and reports back on the run.
 // handoff: the steps of the shape that the runner picks, on the PR of the watch, which must be the open PR of the
@@ -758,6 +779,9 @@ export const RunKind = z.enum(["scoping", "implementation", "review", "handoff",
 // The kinds that the web app, the CLI and the runner start in a watch. Not ops and not check: only the api makes
 // them. Not chat: a chat starts at POST /chats (ADR 0038).
 export const StartKind = z.enum(["scoping", "implementation", "handoff", "merge", "answer"]);
+// The kinds of run that the runner starts in the worktree of the issue, other than an answer run. A queued or
+// claimed run of these kinds gets the worktree before its agent starts.
+export const WORKTREE_RUN_KINDS: readonly (RunKind | null)[] = ["implementation", "handoff", "merge"];
 
 // waiting: the agent asked a question and waits for the answer.
 // interrupted: the runner stopped before the turn ended, or a Claude usage limit stopped it. A runner-restarted
@@ -906,6 +930,9 @@ export const Run = z.object({
   // The shape of a handoff run (ADR 0031). Null for a run that is not a handoff run, and null until the runner
   // picks the shape.
   handoffShape: HandoffShape.nullable(),
+  // What the review and the proof of a handoff run found (ADR 0031). Null for a run that is not a handoff run, and
+  // null until the main agent records it in step 6.
+  handoffOutcome: HandoffOutcome.nullable(),
   // True after the handoff run handed its issue back to Scoping (ADR 0039). False for each other run.
   handedBack: z.boolean(),
 });
@@ -1122,6 +1149,9 @@ export const UpdateRun = z
     // Only on a running handoff run, and only once: the runner sets it with runner at the start of the run
     // (ADR 0031). runs.update in client.ts gives the 409 answers.
     handoffShape: HandoffShape,
+    // Only on a running handoff run with a shape, from the runner of the turn (ADR 0031). A second write replaces
+    // it. runs.update in client.ts gives the 400 and 409 answers.
+    handoffOutcome: HandoffOutcome,
     // Only on a handoff run, with runner (ADR 0039). hand_back sets it alone on the running run, and the end of the
     // turn sends it again with the status.
     handedBack: z.literal(true),
@@ -1185,6 +1215,9 @@ export const RUN_IS_STOPPED = "the run is stopped";
 export const NOT_A_HANDOFF_RUN = "the run is not a handoff run";
 // The error of the 409 of a PATCH with handoffShape on a run that has another shape: the runner sets it once.
 export const HANDOFF_SHAPE_IS_SET = "the run has a handoff shape";
+// The error of the 409 of a PATCH with handoffOutcome on a handoff run with no shape: the shape gives the counts
+// that the outcome has.
+export const HANDOFF_SHAPE_NOT_SET = "the run has no handoff shape";
 // The error of a run that the user stopped.
 export const STOPPED_BY_USER = "Stopped by the user.";
 // The error of the active run of a watch whose issue left its team (ADR 0033): the issue moved to another team, or
@@ -2523,6 +2556,7 @@ export type HandoffProof = z.infer<typeof HandoffProof>;
 export type HandoffReview = z.infer<typeof HandoffReview>;
 export type ShapeReason = z.infer<typeof ShapeReason>;
 export type HandoffShape = z.infer<typeof HandoffShape>;
+export type HandoffOutcome = z.infer<typeof HandoffOutcome>;
 export type RunStackService = z.infer<typeof RunStackService>;
 export type RunStack = z.infer<typeof RunStack>;
 export type PutRunStack = z.input<typeof PutRunStack>;

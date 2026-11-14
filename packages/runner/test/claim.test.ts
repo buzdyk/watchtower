@@ -1,7 +1,7 @@
 import type { TeamClient } from "../src/team.ts";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { ApiRequestError, type Client, type HandoffShape, RUN_IS_STOPPED, RUN_TURN_OF_OTHER_RUNNER, type Run, UnreadableRunError, type WatchWithRuns } from "@watchtower/contract";
+import { ApiRequestError, type Client, DRAIN_MS, type RunnerDrain, type HandoffShape, RUN_IS_STOPPED, RUN_TURN_OF_OTHER_RUNNER, type Run, UnreadableRunError, type WatchWithRuns } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { createClaim } from "../src/claim.ts";
 import type { GitHubPort } from "../src/github.ts";
@@ -27,11 +27,32 @@ const USER_SHAPE: HandoffShape = { proof: "shots", proofReason: "user", review: 
 
 type PickShape = ReturnType<typeof createHandoffShape>;
 
-function claimOf({ claims = [] as (Run | null | Error)[], maxRuns = 2, watch = watchWithRuns() as WatchWithRuns, pick = (async () => SHAPE) as PickShape } = {}) {
+// The lease UUID of the runner of claimOf, and of another runner.
+const RUNNER = "6f1c2a52-0d5e-4a43-9b8e-3c1d7f0a2b11";
+const OTHER_RUNNER = "a2b0c9d4-5e6f-4a1b-8c2d-9e0f1a2b3c4d";
+
+const drainOf = (over: Partial<RunnerDrain> = {}): RunnerDrain => ({
+  opsRunId: null,
+  runner: RUNNER,
+  since: iso(T0 - 60_000),
+  until: iso(T0 - 60_000 + DRAIN_MS),
+  ...over,
+});
+
+function claimOf({
+  claims = [] as (Run | null | Error)[],
+  maxRuns = 2,
+  watch = watchWithRuns() as WatchWithRuns,
+  pick = (async () => SHAPE) as PickShape,
+  drain = null as RunnerDrain | null,
+} = {}) {
   const client = {
     watches: { get: vi.fn(async () => watch) },
     health: vi.fn(async () => ({ contract: CONTRACT_VERSION })),
-    runner: { report: vi.fn(async () => {}) },
+    runner: {
+      report: vi.fn(async () => {}),
+      get: vi.fn(async (): Promise<{ drain: RunnerDrain | null }> => ({ drain })),
+    },
     wakeups: { pending: vi.fn(async () => []) },
     runs: {
       listReadable: vi.fn(async () => ({ runs: [], unreadable: [] })),
@@ -58,7 +79,7 @@ function claimOf({ claims = [] as (Run | null | Error)[], maxRuns = 2, watch = w
     root: "/repo",
     prBase: "main",
     env: {},
-    runner: "runner-1",
+    runner: RUNNER,
     claimRetryMs: 60_000,
     leaseGone: () => false,
     diskHeld: async () => false,
@@ -119,6 +140,124 @@ describe("createClaim", () => {
     expect(client.runs.claim).not.toHaveBeenCalled();
   });
 
+  describe("the drain record (WT-818)", () => {
+    it("claims no run while the record names this runner and until has not passed, and logs the drain once", async () => {
+      const drain = drainOf();
+      const { claim, client, lines } = claimOf({ claims: [run()], drain });
+      await claim.claim();
+      await claim.claim();
+      expect(client.runs.claim).not.toHaveBeenCalled();
+      expect(client.runner.get).toHaveBeenCalledOnce();
+      expect(lines.filter((l) => l.startsWith("drain:"))).toEqual([
+        `drain: the runner claims no run and resumes no run until ${drain.until}. The runs in progress go on.`,
+      ]);
+    });
+
+    it("claims again when a read gives no record, and logs the end of the drain", async () => {
+      const claimed = run({ kind: "chat", issue: null });
+      const { claim, client, slots, lines } = claimOf({ claims: [claimed], drain: drainOf() });
+      await claim.claim();
+      expect(client.runs.claim).not.toHaveBeenCalled();
+      client.runner.get.mockResolvedValue({ drain: null });
+      await claim.readDrain();
+      await claim.claim();
+      expect(slots.claimed(claimed.id)).toBe(true);
+      expect(lines).toContain("drain: the drain ended. The runner claims and resumes runs again.");
+      await Promise.all(slots.claimTasks());
+      await settled();
+    });
+
+    const usual: [string, RunnerDrain | null][] = [
+      ["names another runner", drainOf({ runner: OTHER_RUNNER })],
+      ["is null", null],
+      ["has an until that passed", drainOf({ since: iso(T0 - DRAIN_MS - 1), until: iso(T0 - 1) })],
+    ];
+    it.each(usual)("claims as usual when the record %s", async (_case, drain) => {
+      const claimed = run({ kind: "chat", issue: null });
+      const { claim, slots, lines } = claimOf({ claims: [claimed], drain });
+      expect(claim.drained()).toBe(false);
+      await claim.claim();
+      expect(slots.claimed(claimed.id)).toBe(true);
+      expect(lines.filter((l) => l.startsWith("drain:"))).toEqual([]);
+      await Promise.all(slots.claimTasks());
+      await settled();
+    });
+
+    it("claims at the until of the record by the clock of the runner", async () => {
+      const drain = drainOf();
+      const claimed = run({ kind: "chat", issue: null });
+      const { claim, slots, clock } = claimOf({ claims: [claimed], drain });
+      await claim.claim();
+      expect(slots.claimed(claimed.id)).toBe(false);
+      clock.now = Date.parse(drain.until);
+      await claim.claim();
+      expect(slots.claimed(claimed.id)).toBe(true);
+      await Promise.all(slots.claimTasks());
+      await settled();
+    });
+
+    it("claims as usual when the record cannot be read, and logs the failure once", async () => {
+      const claimed = run({ kind: "chat", issue: null });
+      const { claim, client, slots, lines } = claimOf({ claims: [claimed] });
+      client.runner.get.mockRejectedValue(new Error("HTTP 503"));
+      await claim.readDrain();
+      await claim.claim();
+      await claim.readDrain();
+      expect(slots.claimed(claimed.id)).toBe(true);
+      expect(lines.filter((l) => l.startsWith("drain:"))).toEqual([
+        "drain: the runner cannot read the drain record, so it claims and resumes runs as usual: Error: HTTP 503",
+      ]);
+      await Promise.all(slots.claimTasks());
+      await settled();
+    });
+
+    it("keeps the drain record when a read fails during the drain, and claims at its until", async () => {
+      const drain = drainOf();
+      const claimed = run({ kind: "chat", issue: null });
+      const { claim, client, slots, clock, lines } = claimOf({ claims: [claimed], drain });
+      await claim.claim();
+      client.runner.get.mockRejectedValue(new Error("HTTP 503"));
+      await claim.readDrain();
+      await claim.claim();
+      expect(client.runs.claim).not.toHaveBeenCalled();
+      clock.now = Date.parse(drain.until);
+      await claim.readDrain();
+      await claim.claim();
+      expect(slots.claimed(claimed.id)).toBe(true);
+      expect(lines.filter((l) => l.startsWith("drain:"))).toEqual([
+        `drain: the runner claims no run and resumes no run until ${drain.until}. The runs in progress go on.`,
+        "drain: the runner cannot read the drain record, so it keeps the drain record of the last read: Error: HTTP 503",
+        "drain: the drain ended. The runner claims and resumes runs again.",
+      ]);
+      await Promise.all(slots.claimTasks());
+      await settled();
+    });
+
+    it("logs the drain once over a read that failed, and logs the end when a read then gives no record", async () => {
+      const drain = drainOf();
+      const claimed = run({ kind: "chat", issue: null });
+      const { claim, client, slots, lines } = claimOf({ claims: [claimed], drain });
+      await claim.claim();
+      client.runner.get.mockRejectedValueOnce(new Error("HTTP 503"));
+      await claim.readDrain();
+      await claim.claim();
+      await claim.readDrain();
+      await claim.claim();
+      expect(client.runs.claim).not.toHaveBeenCalled();
+      client.runner.get.mockResolvedValue({ drain: null });
+      await claim.readDrain();
+      await claim.claim();
+      expect(slots.claimed(claimed.id)).toBe(true);
+      expect(lines.filter((l) => l.startsWith("drain:"))).toEqual([
+        `drain: the runner claims no run and resumes no run until ${drain.until}. The runs in progress go on.`,
+        "drain: the runner cannot read the drain record, so it keeps the drain record of the last read: Error: HTTP 503",
+        "drain: the drain ended. The runner claims and resumes runs again.",
+      ]);
+      await Promise.all(slots.claimTasks());
+      await settled();
+    });
+  });
+
   it("fails an unreadable run, and tries again at the next claim when the fail fails", async () => {
     const { claim, client } = claimOf({ claims: [unreadableRun("run-9")] });
     client.runs.failUnreadable.mockRejectedValueOnce(new Error("down"));
@@ -169,7 +308,7 @@ describe("createClaim", () => {
         { fullHandoff: true, worktree: "/repo/.worktrees/wt-12", base: "origin/main", title: "Store the runs", description: "Keep each run in SQLite." },
         expect.any(AbortSignal),
       );
-      expect(client.runs.update).toHaveBeenCalledWith(claimed.id, { handoffShape: USER_SHAPE, runner: "runner-1" });
+      expect(client.runs.update).toHaveBeenCalledWith(claimed.id, { handoffShape: USER_SHAPE, runner: RUNNER });
       expect(client.runs.update.mock.invocationCallOrder[0]!).toBeLessThan(startRun.mock.invocationCallOrder[0]!);
       expect(lines).toContain(`run ${claimed.id}: the handoff shape is shots (user) and full (user)`);
     });
@@ -233,7 +372,7 @@ describe("createClaim", () => {
       expect(out.client.runs.update).toHaveBeenCalledWith(claimed.id, {
         status: "failed",
         error: "the write of the handoff shape failed: HTTP 500",
-        runner: "runner-1",
+        runner: RUNNER,
       });
     });
 
@@ -246,7 +385,7 @@ describe("createClaim", () => {
       await out.claim.claim();
       await Promise.all(out.slots.claimTasks());
       await settled();
-      expect(out.client.runs.update).toHaveBeenCalledWith(claimed.id, { handoffShape: SHAPE, runner: "runner-1" });
+      expect(out.client.runs.update).toHaveBeenCalledWith(claimed.id, { handoffShape: SHAPE, runner: RUNNER });
       expect(out.startRun).not.toHaveBeenCalled();
       expect(out.client.runs.update).toHaveBeenCalledWith(claimed.id, expect.objectContaining({
         status: "failed",

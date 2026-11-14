@@ -313,6 +313,39 @@ describe("contentType", () => {
   });
 });
 
+describe("record_handoff_outcome (ADR 0031)", () => {
+  const outcome = { sliceBlocking: 1, sliceNonBlocking: 2, regrillBlocking: 0, proofDefects: 1, shotOnlyDefects: null };
+
+  it("is only in a handoff toolset: not in a merge, an answer or a dev run", () => {
+    expect(setup().names).toContain("record_handoff_outcome");
+    expect(setup({ merge: true }).names).not.toContain("record_handoff_outcome");
+    expect(setup({ answer: true }).names).not.toContain("record_handoff_outcome");
+    expect(setup({ handoff: false }).names).not.toContain("record_handoff_outcome");
+  });
+
+  it("sends the outcome on the run, with the runner of the turn", async () => {
+    const { client, call } = setup();
+    const res = await call("record_handoff_outcome", outcome);
+    expect(res.isError).toBeUndefined();
+    expect(client.runs.update).toHaveBeenCalledWith("run1", { handoffOutcome: outcome, runner: RUNNER_ID });
+  });
+
+  it("refuses shot-only defects above the defects, and sends nothing", async () => {
+    const { client, call } = setup();
+    const res = await call("record_handoff_outcome", { ...outcome, proofDefects: 0, shotOnlyDefects: 1 });
+    expect(res.isError).toBe(true);
+    expect(client.runs.update).not.toHaveBeenCalled();
+  });
+
+  it("returns a 409 of the api as a tool error", async () => {
+    const { client, call, text } = setup();
+    client.runs.update.mockRejectedValueOnce(new Error("409: the run has no handoff shape"));
+    const res = await call("record_handoff_outcome", outcome);
+    expect(res.isError).toBe(true);
+    expect(text(res)).toContain("the run has no handoff shape");
+  });
+});
+
 describe("hand_back of a handoff run (WT-193)", () => {
   const gap = "The spec does not say which store.";
   // The newest round of the run has an open blocking finding, an answered one and an open non-blocking one.

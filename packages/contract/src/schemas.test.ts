@@ -13,6 +13,7 @@ import {
   CreateSightingHint,
   CreateRun,
   CreateWatch,
+  HandoffOutcome,
   HandoffShape,
   IssueKey,
   OpsState,
@@ -853,6 +854,27 @@ describe("handoff shapes", () => {
     expect(UpdateRun.parse({ handoffShape: shape })).toEqual({ handoffShape: shape });
     expect(UpdateRun.safeParse({ handoffShape: null }).success).toBe(false);
     expect(Run.shape.handoffShape.safeParse(null).success).toBe(true);
+  });
+
+  it("HandoffOutcome takes counts, nulls for the counts that a shape does not have, and shot-only defects up to the defects", () => {
+    const outcome = { sliceBlocking: 2, sliceNonBlocking: 3, regrillBlocking: 1, proofDefects: 2, shotOnlyDefects: 2 };
+    expect(HandoffOutcome.parse(outcome)).toEqual(outcome);
+    const light = { ...outcome, sliceBlocking: null, sliceNonBlocking: null, shotOnlyDefects: null };
+    expect(HandoffOutcome.parse(light)).toEqual(light);
+    expect(UpdateRun.parse({ handoffOutcome: outcome })).toEqual({ handoffOutcome: outcome });
+    expect(UpdateRun.safeParse({ handoffOutcome: null }).success).toBe(false);
+    expect(Run.shape.handoffOutcome.safeParse(null).success).toBe(true);
+    for (const bad of [
+      { ...outcome, shotOnlyDefects: 3 },
+      { ...outcome, regrillBlocking: null },
+      { ...outcome, proofDefects: null },
+      { ...outcome, sliceBlocking: -1 },
+      { ...outcome, sliceNonBlocking: 1.5 },
+    ]) {
+      expect(HandoffOutcome.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+    const { regrillBlocking: _, ...noRegrill } = outcome;
+    expect(HandoffOutcome.safeParse(noRegrill).success).toBe(false);
   });
 
   it("Watch.fullHandoff and the body of POST /watches/:id/full-handoff are a boolean", () => {

@@ -370,6 +370,32 @@ describe("a turn with no bundle", () => {
     expect(fake.wakeups.ack).toHaveBeenCalled();
   });
 
+  // No agent read the message, so its ack has delivered false: the message waits for a run again, and a Fix here
+  // message is not kept as read (WT-813).
+  it("acks a chat-reply wakeup with delivered false, and another wakeup as delivered", async () => {
+    const { fake, runner, calls } = setup();
+    fake.teams.bundle.mockRejectedValueOnce(new ApiRequestError(404, { error: "team WT has no bundle" }));
+    fake.runs.get.mockResolvedValue(run({ kind: "implementation", status: "waiting", sdkSessionId: "sdk-1", branch: "greg/wt-12", worktree: "/wt" }));
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Fix the sync." })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(fake.wakeups.ack.mock.calls).toEqual([["w1", { delivered: false }]]);
+  });
+
+  it("acks a question-answered wakeup as delivered when the bundle does not load", async () => {
+    const { fake, runner, calls } = setup();
+    fake.teams.bundle.mockRejectedValueOnce(new ApiRequestError(404, { error: "team WT has no bundle" }));
+    fake.runs.get.mockResolvedValue(run({ kind: "implementation", status: "waiting", sdkSessionId: "sdk-1", branch: "greg/wt-12", worktree: "/wt" }));
+    fake.questions.list.mockImplementation(async (params) => (params?.status === "open" ? [] : [question({ status: "answered" })]));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(fake.wakeups.ack.mock.calls).toEqual([["w1"]]);
+  });
+
   it("fails an answer run whose version has no answer-pr, and starts no agent", async () => {
     const { fake, runner, calls, fs, statusWrites } = setup({ queue: [run({ kind: "answer" })], found: inReview });
     fake.teams.bundle.mockResolvedValueOnce(

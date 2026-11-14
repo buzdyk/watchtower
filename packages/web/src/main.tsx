@@ -18,7 +18,7 @@ const api = createClient({ baseUrl: "/api" });
 // their writes.
 const client = {
   ...api,
-  runners: { list: api.runner.list },
+  runners: { list: api.runner.list, endDrain: api.runner.endDrain },
   bundles: { ...api.bundles, ...createBundleWriter({ baseUrl: "/api" }) },
   settings: {
     current: api.teams.settings,
