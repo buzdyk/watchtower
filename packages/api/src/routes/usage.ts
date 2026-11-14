@@ -44,9 +44,10 @@ export async function watchUsageTotals(store: Reader, watchId: string): Promise<
 // Stores the usage of one query of the run: one row for each model. False when the run already has the key: a retry
 // adds no row, also when its models differ. The run exists: the caller read it.
 // Each row keeps the session totals of the body. The baseline is the newest body (by at, then seq) of the same run and
-// session: a model that it does not have starts at zero. A reset (a /clear or a resume) sets all the models back, so
-// when one field of one model is below its baseline, all the rows take the body as is. Else each row gets the
-// difference. A late body (at before the newest at, or the same at with a field below) stores zeros.
+// session that is not late: a new model starts at zero. A reset (a /clear or a resume) sets all the models back, so when
+// one field of one model is below its baseline, or a model of the baseline is not in the body, all the rows take the
+// body as is. Else each row gets the difference. A late body (at before the baseline, or the same at and a reset)
+// stores zeros and is not a baseline.
 export async function insertUsage(tx: Store, runId: string, input: CreateUsage): Promise<boolean> {
   const known = await first(
     tx.select({ key: runUsage.key }).from(runUsage).where(and(eq(runUsage.runId, runId), eq(runUsage.key, input.key))).limit(1),
@@ -54,7 +55,12 @@ export async function insertUsage(tx: Store, runId: string, input: CreateUsage):
   if (known) return false;
   const session = and(eq(runUsage.runId, runId), eq(runUsage.sessionId, input.sessionId));
   const newest = await first(
-    tx.select({ key: runUsage.key, at: runUsage.at }).from(runUsage).where(session).orderBy(desc(runUsage.at), desc(runUsage.seq)).limit(1),
+    tx
+      .select({ key: runUsage.key, at: runUsage.at })
+      .from(runUsage)
+      .where(and(session, eq(runUsage.late, false)))
+      .orderBy(desc(runUsage.at), desc(runUsage.seq))
+      .limit(1),
   );
   const baseline = newest
     ? await tx
@@ -81,14 +87,16 @@ export async function insertUsage(tx: Store, runId: string, input: CreateUsage):
     };
     return { model, m, now, last: before.get(model) ?? zero };
   });
-  const reset = bodies.some(
-    ({ now, last }) =>
-      now.inputTokens < last.inputTokens ||
-      now.outputTokens < last.outputTokens ||
-      now.cacheReadTokens < last.cacheReadTokens ||
-      now.cacheCreationTokens < last.cacheCreationTokens ||
-      now.costUsd < last.costUsd,
-  );
+  const reset =
+    [...before.keys()].some((model) => !Object.hasOwn(input.models, model)) ||
+    bodies.some(
+      ({ now, last }) =>
+        now.inputTokens < last.inputTokens ||
+        now.outputTokens < last.outputTokens ||
+        now.cacheReadTokens < last.cacheReadTokens ||
+        now.cacheCreationTokens < last.cacheCreationTokens ||
+        now.costUsd < last.costUsd,
+    );
   const gap = newest ? Date.parse(input.at) - Date.parse(newest.at) : 1;
   const late = gap < 0 || (gap === 0 && reset);
   await tx.insert(runUsage).values(
@@ -118,6 +126,7 @@ export async function insertUsage(tx: Store, runId: string, input: CreateUsage):
         sessionCacheReadTokens: now.cacheReadTokens,
         sessionCacheCreationTokens: now.cacheCreationTokens,
         sessionCostUsd: now.costUsd,
+        late,
       };
     }),
   );

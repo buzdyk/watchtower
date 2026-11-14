@@ -476,7 +476,8 @@ export const runStacks = pgTable("run_stacks", {
 });
 
 // The token usage and the estimated cost of each Agent SDK query of a run: one row for each query key and model.
-// Each row has the difference to the newest body of the same SDK session, so a sum gives the total.
+// Each row has the difference to the newest body of the same SDK session, or the body as is after a reset, or zeros
+// for a late body. So a sum gives the total.
 // No retention limit: the totals of a run, a watch and a merged PR read all the rows.
 export const runUsage = pgTable(
   "run_usage",
@@ -502,6 +503,8 @@ export const runUsage = pgTable(
     sessionCacheReadTokens: bigint("session_cache_read_tokens", { mode: "number" }).notNull(),
     sessionCacheCreationTokens: bigint("session_cache_creation_tokens", { mode: "number" }).notNull(),
     sessionCostUsd: doublePrecision("session_cost_usd").notNull(),
+    // True for a late body: the row has zeros, and the next body of the session does not take it as its baseline.
+    late: boolean("late").notNull().default(false),
   },
   (t) => [primaryKey({ columns: [t.runId, t.key, t.model] })],
 );

@@ -137,6 +137,19 @@ describe("POST /runs/:id/usage", () => {
     expect([after.inputTokens, after.queries]).toEqual([29, 3]);
   });
 
+  it("takes a model of the baseline that is not in the body as a reset: {x:10,y:5}, {x:12}, then {x:15,y:6} gives 36", async () => {
+    const { client } = await setup();
+    const run = await agentRun(client);
+    const sessionId = randomUUID();
+    const body = (i: number, models: Record<string, number>) =>
+      usage({ sessionId, at: times[i], models: Object.fromEntries(Object.entries(models).map(([m, inputTokens]) => [m, model({ inputTokens })])) });
+    await client.runs.addUsage(run.id, body(0, { x: 10, y: 5 }));
+    // The SDK keeps each model of a session, so a body with no y is a reset: it stores x as is, and y starts at zero.
+    await client.runs.addUsage(run.id, body(1, { x: 12 }));
+    const after = await client.runs.addUsage(run.id, body(2, { x: 15, y: 6 }));
+    expect([after.inputTokens, after.queries]).toEqual([36, 3]);
+  });
+
   it("stores all the models of the body when one model is below its baseline: {x:10,y:5} then {x:3,y:7} gives 25", async () => {
     const { client } = await setup();
     const run = await agentRun(client);
@@ -157,6 +170,19 @@ describe("POST /runs/:id/usage", () => {
     expect([after.inputTokens, after.queries]).toEqual([250, 2]);
     const rows = await db.select().from(runUsage);
     expect(rows.map((r) => r.inputTokens).sort((a, b) => a - b)).toEqual([0, 250]);
+  });
+
+  it("does not take a late body with the same at as the baseline: 250 at t0, 100 at t0, then 300 at t1 gives 300", async () => {
+    const { client, db } = await setup();
+    const run = await agentRun(client);
+    const sessionId = randomUUID();
+    await client.runs.addUsage(run.id, usage({ sessionId, at: times[0], models: { m: model({ inputTokens: 250 }) } }));
+    await client.runs.addUsage(run.id, usage({ sessionId, at: times[0], models: { m: model({ inputTokens: 100 }) } }));
+    // The late row has the higher seq, but the next body gets the difference to the body of 250.
+    const after = await client.runs.addUsage(run.id, usage({ sessionId, at: times[1], models: { m: model({ inputTokens: 300 }) } }));
+    expect([after.inputTokens, after.queries]).toEqual([300, 3]);
+    const rows = await db.select().from(runUsage);
+    expect(rows.map((r) => [r.inputTokens, r.late]).sort((a, b) => Number(a[0]) - Number(b[0]))).toEqual([[0, true], [50, false], [250, false]]);
   });
 
   it("stores zeros for a late body of the session: 250 at t2, then 100 at t1 gives 250", async () => {
