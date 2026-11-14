@@ -59,12 +59,24 @@ const pageOf = (run: Run) =>
   run.watchId !== null ? `/watches/${encodeURIComponent(run.watchId)}` : `/chats/${encodeURIComponent(run.chatId!)}`;
 
 // The running runs of the team, each with a link to the page of its watch or chat. An ops run is not a run of the
-// runner: the supervisor runs it (ADR 0017). Nothing before the first load.
+// runner: the supervisor runs it (ADR 0017). Nothing before the first load. After a failed refresh, the list of the
+// last load is old, so the line does not show it.
 function RunningRuns({ team }: { team: string }) {
   const client = useClient();
   const runs = useLive(() => client.runs.list({ team, status: "running" }), topicsOf("runs"));
   const running = runs.data?.filter((run) => run.kind !== "ops");
-  if (!running) return runs.error ? <p className="card-meta">Could not load the running runs.</p> : null;
+  if (!running)
+    return runs.error ? (
+      <p className="card-meta" role="alert">
+        Could not load the running runs.
+      </p>
+    ) : null;
+  if (runs.error)
+    return (
+      <p className="card-meta" role="status">
+        Could not refresh the running runs.
+      </p>
+    );
   if (running.length === 0) return <p className="card-meta">No run running.</p>;
   return (
     <ul className="card-meta runner-runs" aria-label={`Running runs of ${team}`}>

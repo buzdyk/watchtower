@@ -353,6 +353,36 @@ describe.each(["/", "/ops"])("the heartbeat, the host, the code and the runs of 
     expect(within(ns).queryByText("No run running.")).toBeNull();
     expect(runs).not.toHaveBeenCalledWith({ team: "NS", status: "running" });
   });
+
+  it("alerts when the running runs do not load", async () => {
+    const v = view(fakeClient(twoTeams({ runs: down })), path);
+    const wt = await row(v, "WT");
+    await waitFor(() => expect(within(wt).getAllByRole("alert").map((a) => a.textContent)).toContain("Could not load the running runs."));
+    expect(within(wt).queryByRole("list", { name: "Running runs of WT" })).toBeNull();
+  });
+
+  it.each([
+    ["no run", []],
+    ["one run", [run({ id: "r1", watchId: "w1", issue: "WT-553", kind: "dev", status: "running" })]],
+  ])("does not show the old list as current after a failed refresh of the running runs, with %s", async (_, list) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let fail = false;
+    const v = view(fakeClient(twoTeams({ runs: async () => (fail ? down() : list) })), path);
+    const wt = await row(v, "WT");
+    await waitFor(() => expect(within(wt).queryByText("No run running.") ?? within(wt).queryByRole("list", { name: "Running runs of WT" })).not.toBeNull());
+    fail = true;
+    await reload();
+    await waitFor(() => expect(within(wt).getByText("Could not refresh the running runs.")).toHaveAttribute("role", "status"));
+    expect(within(wt).queryByText("No run running.")).toBeNull();
+    expect(within(wt).queryByRole("list", { name: "Running runs of WT" })).toBeNull();
+  });
+
+  it("says run for a running run with no kind", async () => {
+    const runs = async () => [run({ id: "r1", watchId: "w1", issue: "WT-553", kind: null, status: "running" })];
+    const v = view(fakeClient(twoTeams({ runs })), path);
+    const list = await within(await row(v, "WT")).findByRole("list", { name: "Running runs of WT" });
+    expect([...list.children].map((li) => li.textContent)).toEqual(["WT-553 run"]);
+  });
 });
 
 describe("the team of the Ops page", () => {
