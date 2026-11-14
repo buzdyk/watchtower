@@ -88,6 +88,11 @@ describe("config", () => {
     expect(DEFAULT_CONFIG.mergeHoldPaths).toContain("watchtower.yaml");
   });
 
+  // A team with no settings version gets DEFAULT_TEAM_SETTINGS (ADR 0036): the runner with no config file has the same values.
+  it("has the values of DEFAULT_TEAM_SETTINGS under the default config, apart from the hold paths", () => {
+    expect(DEFAULT_TEAM_SETTINGS).toEqual({ ...DEFAULT_CONFIG, mergeHoldPaths: DEFAULT_TEAM_SETTINGS.mergeHoldPaths });
+  });
+
   // A change to the merge rule, the merge check, the publish check, the test tools, the search session, the push gate or this
   // config goes to a person.
   it("holds a PR that touches the merge rule, the merge check, the publish check, the test tools, the search session, the push gate or the config under the default config", () => {
