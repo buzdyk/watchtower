@@ -1,7 +1,7 @@
 import { act, waitFor, within } from "@testing-library/react";
 import { ApiRequestError } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
-import { activity, ask, chatListItem, chatWithRuns, extraction, feedEvent, message, run, search, suggestion } from "../test/fixtures.ts";
+import { activity, ask, chatListItem, chatWithRuns, extraction, feedEvent, message, question, run, search, suggestion } from "../test/fixtures.ts";
 import { fakeClient, setupUser, view, type View } from "../test/render.tsx";
 
 // A chat is its own entity, not a watch (ADR 0038).
@@ -203,6 +203,20 @@ describe("links to a chat", () => {
     const client = fakeClient({ allAsks: async () => [ask({ watchId: null, chatId: "c1", watchIssue: null, runKind: "chat" })] });
     const v = view(client, "/inbox/asks");
     expect(await v.findByRole("link", { name: "Chat" })).toHaveAttribute("href", "/chats/c1");
+  });
+
+  it("links a question of a chat to its chat in the Questions inbox", async () => {
+    const client = fakeClient({ open: async () => [question({ watchId: null, chatId: "c1", issue: null })] });
+    const v = view(client, "/inbox/questions");
+    expect(await v.findByRole("link", { name: "Chat" })).toHaveAttribute("href", "/chats/c1");
+  });
+
+  it("links an extraction of a chat to its chat in the Extractions inbox", async () => {
+    const client = fakeClient({ allExtractions: async () => [extraction({ watchId: null, chatId: "c1", title: "Retry the sync" })] });
+    const v = view(client, "/inbox/extractions");
+    const card = await v.findByRole("article", { name: /Retry the sync/ });
+    expect(within(card).getByRole("link", { name: "Open the chat" })).toHaveAttribute("href", "/chats/c1");
+    expect(within(card).queryByRole("link", { name: "Open the watch" })).not.toBeInTheDocument();
   });
 
   it("links an event of a chat to its chat in the events", async () => {
