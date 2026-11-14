@@ -1,5 +1,5 @@
 import { act, waitFor, within } from "@testing-library/react";
-import { ApiRequestError, type Suggestion, type Watch } from "@watchtower/contract";
+import { ApiRequestError, ApiTimeoutError, StartedWatch, type Suggestion, type Watch, UnreadableBodyError } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { issue, message, run, suggestion, watch } from "../test/fixtures.ts";
 import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
@@ -291,6 +291,23 @@ describe("suggestion cards", () => {
     await user.click(await within(c).findByRole("button", { name: "Start dev" }));
     expect(await within(c).findByRole("alert")).toHaveTextContent("Could not start the watch: the store is locked");
     expect(within(c).getByRole("button", { name: "Start dev" })).toBeEnabled();
+  });
+
+  it.for([
+    ["a timeout", () => new ApiTimeoutError(30_000), "The API did not answer in 30 s, so the page does not know if it started the watch. Look in Watches before you start it again."],
+    ["a 201 whose body the client cannot read", () => new UnreadableBodyError(201, new SyntaxError("Unexpected end of JSON input")), "The API answered 201: it started the watch. The page cannot read the body of the answer: look in Watches for the watch."],
+    ["a 201 whose body does not agree with the schema", () => StartedWatch.safeParse({ watch: 1 }).error, "The API started the watch. The page cannot read the body of the answer: look in Watches for the watch."],
+  ] as const)("a start with %s tells that the API can have started the watch, not that the start failed", async ([, error, text], { signal }) => {
+    const user = setupUser(signal);
+    const { v } = page([suggestion()], {
+      issues: async () => [issue({ key: "WT-20", status: "Todo" })],
+      createWatch: () => Promise.reject(error()),
+    });
+    const c = await card(v, "WT-20");
+    await user.click(await within(c).findByRole("button", { name: "Start dev" }));
+    const alert = await within(c).findByRole("alert");
+    expect(alert).toHaveTextContent(text);
+    expect(alert).not.toHaveTextContent("Could not start");
   });
 
   it("gives the focus back to Start dev after a failed start", async ({ signal }) => {

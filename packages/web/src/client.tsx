@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode } from "react";
-import type { BundleWriter, Client } from "@watchtower/contract";
+import type { BundleWriter, Client, SettingsWriter } from "@watchtower/contract";
 
 // The part of the contract client the web app uses. Tests pass a fake with the same shape.
 export type WebClient = {
@@ -25,6 +25,14 @@ export type WebClient = {
   stacks: Pick<Client["stacks"], "get">;
   // The reads of the bundles, and the writes of createBundleWriter: only a person writes a bundle (ADR 0034).
   bundles: Pick<Client["bundles"], "list" | "versions" | "version"> & Pick<BundleWriter, "create" | "write" | "setTeam">;
+  // The reads of the runner settings of each team, and the write of createSettingsWriter: only a person writes the
+  // settings (ADR 0036).
+  settings: {
+    current: Client["teams"]["settings"];
+    versions: Client["teams"]["settingsVersions"];
+    version: Client["teams"]["settingsVersion"];
+    write: SettingsWriter["write"];
+  };
   feed: Client["feed"];
 };
 

@@ -1,6 +1,6 @@
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiRequestError, ApiTimeoutError, DONE_LIMIT, type DoneIssue, type DoneRow } from "@watchtower/contract";
+import { ApiRequestError, ApiTimeoutError, DONE_LIMIT, type DoneIssue, type DoneRow, StartedWatch, UnreadableBodyError } from "@watchtower/contract";
 import { doneWatch, inProgressWatch, issue, run, stackRow, stackRun, stacks, watch } from "../test/fixtures.ts";
 import { STACK_REPORT_LIMIT_MS } from "./RunCard.tsx";
 import { formatDate, formatRelative } from "../time.ts";
@@ -262,9 +262,10 @@ describe("start popup", () => {
     await act(async () => vi.advanceTimersByTime(29_000));
     expect(v.getByRole("button", { name: "Starting…" })).toBeDisabled();
     await act(async () => vi.advanceTimersByTime(1_000));
-    const message = "Could not start the watch: the API did not answer in 30 s. The API can still have started the watch: look in Chats before you start it again.";
+    const message = "The API did not answer in 30 s, so the page does not know if it started the watch. Look in Chats before you start it again.";
     expect(start(v)).toBeEnabled();
     expect(within(v.getByRole("form", { name: "Start a watch" })).getByRole("alert")).toHaveTextContent(message);
+    expect(within(v.getByRole("form", { name: "Start a watch" })).getByRole("alert")).not.toHaveTextContent("Could not start");
     expect(promptBox(v)).toHaveValue("Look into the logs");
 
     await user.click(within(v.getByRole("dialog")).getByRole("button", { name: "Close" }));
@@ -282,8 +283,31 @@ describe("start popup", () => {
     await user.type(promptBox(v), "Look into the logs");
     await user.click(start(v));
     expect(await within(v.getByRole("form", { name: "Start a watch" })).findByRole("alert")).toHaveTextContent(
-      "The API can still have started the watch: look in Watches before you start it again.",
+      "so the page does not know if it started the watch. Look in Watches before you start it again.",
     );
+  });
+
+  it("a 201 whose body the client cannot read tells that the API started the watch, not that the start failed", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(fakeClient({ createWatch: () => Promise.reject(new UnreadableBodyError(201, new SyntaxError("Unexpected end of JSON input"))) }), "/watches/dev");
+    await openForm(user, v);
+    await user.type(promptBox(v), "Look into the logs");
+    await user.click(start(v));
+    const alert = await within(v.getByRole("form", { name: "Start a watch" })).findByRole("alert");
+    expect(alert).toHaveTextContent("The API answered 201: it started the watch. The page cannot read the body of the answer: look in Chats for the watch.");
+    expect(alert).not.toHaveTextContent("Could not start");
+  });
+
+  it("a 201 whose body does not agree with the schema tells that the API started the watch, not that the start failed", async ({ signal }) => {
+    const user = setupUser(signal);
+    const zod = StartedWatch.safeParse({ watch: 1 }).error;
+    const v = view(fakeClient({ createWatch: () => Promise.reject(zod) }), "/watches/dev");
+    await openForm(user, v);
+    await user.type(promptBox(v), "Look into the logs");
+    await user.click(start(v));
+    const alert = await within(v.getByRole("form", { name: "Start a watch" })).findByRole("alert");
+    expect(alert).toHaveTextContent("The API started the watch. The page cannot read the body of the answer: look in Chats for the watch.");
+    expect(alert).not.toHaveTextContent("Could not start");
   });
 
   it("shares the prompt between the mobile menu and the side menu", async ({ signal }) => {
