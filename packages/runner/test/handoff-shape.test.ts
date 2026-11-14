@@ -3,27 +3,13 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { HANDOFF_LIGHT_THRESHOLD, HANDOFF_OUTPUT_THRESHOLD } from "@watchtower/contract";
-import { branchLineCounts, createHandoffShape } from "../src/handoff-shape.ts";
+import { DEFAULT_TEAM_SETTINGS, HandoffShape } from "@watchtower/contract";
+import { branchLineCounts, createHandoffShape, type ShapeThresholds } from "../src/handoff-shape.ts";
 import { type BranchFile, createJev, type HandoffAnswer, handoffFilesText, type JevPort } from "../src/jev.ts";
 import handoff from "../src/jev-handoff.json" with { type: "json" };
 
-// The thresholds of the contract, or a value of a test. A test that sets one gives each axis another value, so it sees
-// that the pick reads the threshold of each axis from the contract.
-const thresholds = vi.hoisted(() => ({ output: null as number | null, light: null as number | null }));
-vi.mock("@watchtower/contract", async (importOriginal) => {
-  const contract = await importOriginal<typeof import("@watchtower/contract")>();
-  return {
-    ...contract,
-    get HANDOFF_OUTPUT_THRESHOLD() {
-      return thresholds.output ?? contract.HANDOFF_OUTPUT_THRESHOLD;
-    },
-    get HANDOFF_LIGHT_THRESHOLD() {
-      return thresholds.light ?? contract.HANDOFF_LIGHT_THRESHOLD;
-    },
-  };
-});
-
+// The thresholds of DEFAULT_TEAM_SETTINGS, as the runner reads them from the settings of the team.
+const THRESHOLDS: ShapeThresholds = { output: DEFAULT_TEAM_SETTINGS.outputProofThreshold, light: DEFAULT_TEAM_SETTINGS.lightReviewThreshold };
 const HOLD_PATHS = ["docs/adrs/**", "packages/api/migrations/**"];
 const FILES: BranchFile[] = [
   { path: "packages/runner/src/claim.ts", added: 12, removed: 3 },
@@ -37,7 +23,14 @@ function setup({
   files = FILES,
   jev = true,
   holdPaths = () => HOLD_PATHS,
-}: { answer?: HandoffAnswer | Error; files?: BranchFile[] | Error; jev?: boolean; holdPaths?: () => string[] } = {}) {
+  thresholds = () => THRESHOLDS,
+}: {
+  answer?: HandoffAnswer | Error;
+  files?: BranchFile[] | Error;
+  jev?: boolean;
+  holdPaths?: () => string[];
+  thresholds?: () => ShapeThresholds;
+} = {}) {
   const port = {
     routing: vi.fn(),
     extraction: vi.fn(),
@@ -52,7 +45,7 @@ function setup({
     return { files, paths: files.map((f) => f.path) };
   });
   const lines: string[] = [];
-  const pick = createHandoffShape({ jev: jev ? port : undefined, holdPaths, lineCounts, log: (m) => lines.push(m) });
+  const pick = createHandoffShape({ jev: jev ? port : undefined, holdPaths, thresholds, lineCounts, log: (m) => lines.push(m) });
   return { pick, port, lineCounts, lines };
 }
 
@@ -69,6 +62,8 @@ describe("the pick of the shape of a handoff run (the first Contract table of WT
       model: null,
       pOutput: null,
       pLight: null,
+      outputThreshold: null,
+      lightThreshold: null,
     });
     expect(port.handoff).not.toHaveBeenCalled();
     expect(lineCounts).not.toHaveBeenCalled();
@@ -84,6 +79,8 @@ describe("the pick of the shape of a handoff run (the first Contract table of WT
       model: null,
       pOutput: null,
       pLight: null,
+      outputThreshold: null,
+      lightThreshold: null,
     });
     expect(lines).toEqual([]);
     expect(lineCounts).not.toHaveBeenCalled();
@@ -125,7 +122,7 @@ describe("the pick of the shape of a handoff run (the first Contract table of WT
   });
 
   it("Jev answers, pOutput ≥ threshold: output with the reason jev", async () => {
-    const { pick } = setup({ answer: jevAnswer(HANDOFF_OUTPUT_THRESHOLD, 0.1) });
+    const { pick } = setup({ answer: jevAnswer(0.8, 0.1) });
     expect(await pick("run1", input)).toMatchObject({ proof: "output", proofReason: "jev", model: "jev-latest@1.14.0", pOutput: 0.8, pLight: 0.1 });
   });
 
@@ -135,7 +132,7 @@ describe("the pick of the shape of a handoff run (the first Contract table of WT
   });
 
   it("Jev answers, pLight ≥ threshold: light with the reason jev", async () => {
-    const { pick } = setup({ answer: jevAnswer(0.1, HANDOFF_LIGHT_THRESHOLD) });
+    const { pick } = setup({ answer: jevAnswer(0.1, 0.8) });
     expect(await pick("run1", input)).toMatchObject({ review: "light", reviewReason: "jev", pLight: 0.8 });
   });
 
@@ -155,6 +152,8 @@ describe("the pick of the shape of a handoff run (the first Contract table of WT
       model: "jev-latest@1.14.0",
       pOutput: 0.95,
       pLight: 0.99,
+      outputThreshold: 0.8,
+      lightThreshold: 0.8,
     });
     expect(port.handoff).toHaveBeenCalledOnce();
   });
@@ -181,25 +180,33 @@ describe("the pick of the shape of a handoff run (the first Contract table of WT
     expect(port.handoff).toHaveBeenCalledOnce();
   });
 
-  it("the pick reads the threshold of each axis from the contract", async () => {
-    thresholds.output = 0.75;
-    thresholds.light = 0.85;
-    try {
-      expect(await setup({ answer: jevAnswer(0.77, 0.83) }).pick("run1", input)).toMatchObject({
-        proof: "output",
-        proofReason: "jev",
-        review: "full",
-        reviewReason: "jev-unsure",
-      });
-      expect(await setup({ answer: jevAnswer(0.74, 0.86) }).pick("run1", input)).toMatchObject({
-        proof: "shots",
-        proofReason: "jev-unsure",
-        review: "light",
-        reviewReason: "jev",
-      });
-    } finally {
-      thresholds.output = null;
-      thresholds.light = null;
+  // The thresholds come from the settings of the team (WT-814): a threshold that is not 0.8 on each axis, below and
+  // above the probability of Jev, and the shape records them.
+  it.for([
+    { p: [0.77, 0.83], shape: { proof: "output", proofReason: "jev", review: "full", reviewReason: "jev-unsure" } },
+    { p: [0.74, 0.86], shape: { proof: "shots", proofReason: "jev-unsure", review: "light", reviewReason: "jev" } },
+  ] as const)("reads outputProofThreshold and lightReviewThreshold of the settings: p $p", async ({ p, shape }) => {
+    const { pick } = setup({ answer: jevAnswer(p[0], p[1]), thresholds: () => ({ output: 0.75, light: 0.85 }) });
+    expect(await pick("run1", input)).toEqual({ ...shape, model: "jev-latest@1.14.0", pOutput: p[0], pLight: p[1], outputThreshold: 0.75, lightThreshold: 0.85 });
+  });
+
+  it("a new settings version with other thresholds applies to the next pick, with no restart", async () => {
+    let thresholds = THRESHOLDS;
+    const { pick } = setup({ answer: jevAnswer(0.7, 0.7), thresholds: () => thresholds });
+    expect(await pick("run1", input)).toMatchObject({ proofReason: "jev-unsure", reviewReason: "jev-unsure", outputThreshold: 0.8, lightThreshold: 0.8 });
+    thresholds = { output: 0.6, light: 0.65 };
+    expect(await pick("run1", input)).toMatchObject({ proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", outputThreshold: 0.6, lightThreshold: 0.65 });
+  });
+
+  it("a hold path with a Jev answer records the light threshold, and full with the reason hold-path", async () => {
+    const files = [{ path: "docs/adrs/0031-the-shape.md", added: 80, removed: 0 }];
+    const { pick } = setup({ files, answer: jevAnswer(0.5, 0.99), thresholds: () => ({ output: 0.3, light: 0.4 }) });
+    expect(await pick("run1", input)).toMatchObject({ proof: "output", review: "full", reviewReason: "hold-path", outputThreshold: 0.3, lightThreshold: 0.4 });
+  });
+
+  it("each shape that the pick gives parses as a HandoffShape", async () => {
+    for (const answer of [jevAnswer(0.8, 0.8), jevAnswer(0.79, 0.79), new Error("Jev: HTTP 503")]) {
+      expect(HandoffShape.safeParse(await setup({ answer }).pick("run1", input)).success).toBe(true);
     }
   });
 });
@@ -251,7 +258,7 @@ describe("the Jev handoff call", () => {
     const fetch = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response(JSON.stringify(answer)));
     const logs: string[] = [];
     const jev = createJev("t", { env: { GH_TOKEN: "runner-gh-value" }, log: (m) => logs.push(m), fetch });
-    const pick = createHandoffShape({ jev, holdPaths: () => HOLD_PATHS, log: (m) => logs.push(m) });
+    const pick = createHandoffShape({ jev, holdPaths: () => HOLD_PATHS, thresholds: () => THRESHOLDS, log: (m) => logs.push(m) });
 
     const shape = await pick("run1", { fullHandoff: false, worktree: repo(), base: "main", title: "Use runner-gh-value", description: "Spec." });
 
@@ -307,7 +314,7 @@ describe("the Jev handoff call", () => {
     const dir = stackedRepo();
     expect(await branchLineCounts(dir, "stack")).toEqual({ files: [{ path: "feat.ts", added: 1, removed: 0 }], paths: ["feat.ts"] });
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async (_call: { files: BranchFile[] }, _signal?: AbortSignal) => jevAnswer(0.9, 0.9)) } satisfies JevPort;
-    const pick = createHandoffShape({ jev, holdPaths: () => HOLD_PATHS, log: () => {} });
+    const pick = createHandoffShape({ jev, holdPaths: () => HOLD_PATHS, thresholds: () => THRESHOLDS, log: () => {} });
     expect(await pick("run1", { fullHandoff: false, worktree: dir, base: "stack", ...ISSUE })).toMatchObject({ review: "light", reviewReason: "jev" });
   });
 
@@ -330,7 +337,7 @@ describe("the Jev handoff call", () => {
   it("a stacked base reset to drop a commit with a migration that the branch has: review full, reason hold-path", async () => {
     const dir = stackedRepo({ reset: true });
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async (_call: { files: BranchFile[] }, _signal?: AbortSignal) => jevAnswer(0.9, 0.9)) } satisfies JevPort;
-    const pick = createHandoffShape({ jev, holdPaths: () => HOLD_PATHS, log: () => {} });
+    const pick = createHandoffShape({ jev, holdPaths: () => HOLD_PATHS, thresholds: () => THRESHOLDS, log: () => {} });
     expect(await pick("run1", { fullHandoff: false, worktree: dir, base: "stack", ...ISSUE })).toMatchObject({ review: "full", reviewReason: "hold-path" });
   });
 
@@ -348,7 +355,7 @@ describe("the Jev handoff call", () => {
 
   it("a non-ASCII path under a hold path holds the review: full with the reason hold-path", async () => {
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async (_call: { files: BranchFile[] }, _signal?: AbortSignal) => jevAnswer(0.9, 0.9)) } satisfies JevPort;
-    const pick = createHandoffShape({ jev, holdPaths: () => HOLD_PATHS, log: () => {} });
+    const pick = createHandoffShape({ jev, holdPaths: () => HOLD_PATHS, thresholds: () => THRESHOLDS, log: () => {} });
     const shape = await pick("run1", { fullHandoff: false, worktree: repo(), base: "main", ...ISSUE });
     expect(shape).toMatchObject({ proof: "output", proofReason: "jev", review: "full", reviewReason: "hold-path" });
     expect(jev.handoff.mock.calls[0]![0].files.map((f) => f.path)).toContain("docs/adrs/0032-café.md");

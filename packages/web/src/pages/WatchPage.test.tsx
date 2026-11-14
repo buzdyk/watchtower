@@ -4352,6 +4352,8 @@ describe("handoff shape", () => {
       model: null,
       pOutput: null,
       pLight: null,
+      outputThreshold: null,
+      lightThreshold: null,
     };
     const v = view(fakeClient({ getWatch: async () => withRuns(run({ kind: "handoff", status: "done", handoffShape })) }), "/watches/w1");
     await openRuns(user, v);

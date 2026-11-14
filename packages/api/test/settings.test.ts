@@ -65,6 +65,9 @@ const SEED: TeamSettings = {
   ],
   maxRuns: 5,
   releaseTestPr: null,
+  // The seed has no threshold keys: the read gives the defaults (ADR 0036, Read).
+  outputProofThreshold: 0.8,
+  lightReviewThreshold: 0.8,
 };
 
 const settings: TeamSettings = { ...DEFAULT_TEAM_SETTINGS, mergeHoldPaths: ["docs/adrs/**"] };
@@ -155,8 +158,12 @@ describe("team settings", () => {
   it("a write with a missing key, an unknown key, a bad value or a bad glob gives 400 that names the key", async () => {
     const { call } = await setup();
     const { maxRuns: _, ...missing } = settings;
+    const { outputProofThreshold: _o, ...noOutput } = settings;
+    const { lightReviewThreshold: _l, ...noLight } = settings;
     const cases: [unknown, string][] = [
       [{ base: null, note: "", settings: missing }, "settings.maxRuns"],
+      [{ base: null, note: "", settings: noOutput }, "settings.outputProofThreshold"],
+      [{ base: null, note: "", settings: noLight }, "settings.lightReviewThreshold"],
       [{ base: null, note: "", settings: { ...settings, mergeMain: "sometimes" } }, "settings.mergeMain"],
       [{ base: null, note: "", settings: { ...settings, handoffAfterDev: true } }, "settings.handoffAfterDev"],
       [{ base: null, note: "", settings: { ...settings, devAfterScoping: null } }, "settings.devAfterScoping"],
@@ -166,6 +173,11 @@ describe("team settings", () => {
       [{ base: null, note: "", settings: { ...settings, releaseTestPr: 0 } }, "settings.releaseTestPr"],
       [{ base: null, note: "", settings: { ...settings, releaseTestPr: "12" } }, "settings.releaseTestPr"],
       [{ base: null, note: "", settings: { ...settings, mergeHoldPaths: "docs/**" } }, "settings.mergeHoldPaths"],
+      [{ base: null, note: "", settings: { ...settings, outputProofThreshold: 1.01 } }, "settings.outputProofThreshold"],
+      [{ base: null, note: "", settings: { ...settings, outputProofThreshold: -0.1 } }, "settings.outputProofThreshold"],
+      [{ base: null, note: "", settings: { ...settings, outputProofThreshold: "0.8" } }, "settings.outputProofThreshold"],
+      [{ base: null, note: "", settings: { ...settings, lightReviewThreshold: 1.5 } }, "settings.lightReviewThreshold"],
+      [{ base: null, note: "", settings: { ...settings, lightReviewThreshold: null } }, "settings.lightReviewThreshold"],
       [{ base: null, settings }, "note"],
       [{ note: "", settings }, "base"],
       [{ base: 0, note: "", settings }, "base"],

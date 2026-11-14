@@ -98,7 +98,7 @@ describe("settings page", () => {
     expect(save(v)).toBeDisabled();
   });
 
-  it("Edit and Save sends one POST with base the current number, the note and all seven keys; on 201 the page shows the new version as current", async ({ signal }) => {
+  it("Edit and Save sends one POST with base the current number, the note and all nine keys; on 201 the page shows the new version as current", async ({ signal }) => {
     const user = setupUser(signal);
     const v3 = settingsVersion({ id: "sv3", number: 3, note: "Fewer runs", settings: { ...v2.settings, maxRuns: 3, releaseTestPr: 12 } });
     const writeSettings = vi.fn(async () => v3);
@@ -320,6 +320,47 @@ describe("settings page", () => {
     expect(save(v)).toBeDisabled();
   });
 
+  // WT-814: the thresholds of the handoff shape are settings of the team.
+  it("Edit and Save of the thresholds sends them as numbers; the hint of each tells what it does", async ({ signal }) => {
+    const user = setupUser(signal);
+    const settings = { ...v2.settings, outputProofThreshold: 0.65, lightReviewThreshold: 0.9 };
+    const writeSettings = vi.fn(async () => settingsVersion({ id: "sv3", number: 3, note: "", settings }));
+    const v = view(wt({ writeSettings }), "/settings/WT");
+    const f = within(await form(v));
+    const output = f.getByRole("textbox", { name: "Output proof threshold" });
+    const light = f.getByRole("textbox", { name: "Light review threshold" });
+    expect(output).toHaveValue("0.8");
+    expect(light).toHaveValue("0.8");
+    expect(output).toHaveAccessibleDescription(expect.stringContaining("gets output proof"));
+    expect(light).toHaveAccessibleDescription(expect.stringContaining("gets light review"));
+    await user.clear(output);
+    await user.type(output, "0.65");
+    await user.clear(light);
+    await user.type(light, ".9");
+    await user.click(save(v));
+    expect(writeSettings).toHaveBeenCalledWith("WT", { base: 2, note: "", settings });
+    const rows = within(main(v).getByRole("list", { name: "Versions" })).getAllByRole("listitem");
+    expect(rows[0]).toHaveTextContent("Changed: Output proof threshold, Light review threshold");
+  });
+
+  it("a threshold out of 0 to 1, empty or not a number is marked, and Save is disabled", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(wt(), "/settings/WT");
+    const f = within(await form(v));
+    const output = f.getByRole("textbox", { name: "Output proof threshold" });
+    for (const bad of ["1.2", "-0.1", "x", "0.8.1"]) {
+      await user.clear(output);
+      await user.type(output, bad);
+      expect(output, bad).toHaveAttribute("aria-invalid", "true");
+      expect(output).toHaveAccessibleDescription(expect.stringContaining("Give a number from 0 to 1."));
+      expect(save(v)).toBeDisabled();
+    }
+    await user.clear(output);
+    expect(output).toHaveAttribute("aria-invalid", "true");
+    await user.type(output, "1");
+    expect(output).not.toHaveAttribute("aria-invalid");
+  });
+
   it("the hint of Max runs tells that the --max-runs flag of serve goes over it", async () => {
     const field = within(await form(view(wt(), "/settings/WT"))).getByRole("textbox", { name: "Max runs" });
     expect(field).toHaveAccessibleDescription(expect.stringContaining("The --max-runs flag of serve goes over it."));
@@ -347,6 +388,8 @@ describe("settings version page", () => {
     const values = main(v).getByRole("region", { name: "Values" });
     expect(values).toHaveTextContent("Max runs5");
     expect(values).toHaveTextContent("Release test PRnone");
+    expect(values).toHaveTextContent("Output proof threshold0.8");
+    expect(values).toHaveTextContent("Light review threshold0.8");
     expect(within(values).getByText("docs/adrs/**")).toBeInTheDocument();
   });
 
@@ -361,6 +404,8 @@ describe("settings version page", () => {
       "Merge hold paths",
       "Max runs",
       "Release test PR",
+      "Output proof threshold",
+      "Light review threshold",
     ]);
     expect(within(changes).queryByText("Old")).not.toBeInTheDocument();
   });

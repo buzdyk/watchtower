@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { eq } from "drizzle-orm";
 import {
   ApiRequestError,
   HANDOFF_SHAPE_IS_SET,
@@ -8,6 +9,7 @@ import {
   RUN_IS_STOPPED,
   RUN_TURN_OF_OTHER_RUNNER,
 } from "@watchtower/contract";
+import { runs } from "../src/db/schema.ts";
 import { setup } from "./helpers.ts";
 
 const RUNNER_A = "00000000-0000-4000-8000-00000000000a";
@@ -30,6 +32,8 @@ const jevShape: HandoffShape = {
   model: "jev-latest@1.14.0",
   pOutput: 0.92,
   pLight: 0.85,
+  outputThreshold: 0.75,
+  lightThreshold: 0.85,
 };
 
 const safeShape: HandoffShape = {
@@ -40,9 +44,28 @@ const safeShape: HandoffShape = {
   model: null,
   pOutput: null,
   pLight: null,
+  outputThreshold: null,
+  lightThreshold: null,
 };
 
 describe("Run.handoffShape", () => {
+  // WT-814: a shape from before the thresholds has no key for them. The read gives 0.8 with a Jev answer, and null
+  // with none. No migration: the column is jsonb.
+  it("reads a stored shape from before the thresholds with 0.8 for a Jev answer, and null with none", async () => {
+    const { outputThreshold: _o, lightThreshold: _l, ...oldJev } = { ...jevShape, pOutput: 0.92, pLight: 0.81 };
+    const { outputThreshold: _so, lightThreshold: _sl, ...oldSafe } = safeShape;
+    for (const [old, read] of [
+      [oldJev, { ...oldJev, outputThreshold: 0.8, lightThreshold: 0.8 }],
+      [oldSafe, safeShape],
+    ] as const) {
+      const { client, db } = await setup();
+      const run = await runningHandoff(client);
+      await db.update(runs).set({ handoffShape: old as HandoffShape }).where(eq(runs.id, run.id));
+      expect((await client.runs.get(run.id)).handoffShape).toEqual(read);
+      expect((await client.watches.get(run.watchId!)).runs.map((r) => r.handoffShape)).toEqual([read]);
+    }
+  });
+
   it("is null on a new handoff run, and a PATCH sets it, and the run and watch reads give it", async () => {
     const { client } = await setup();
     const run = await runningHandoff(client);
@@ -124,7 +147,7 @@ describe("Run.handoffShape", () => {
     const { client } = await setup();
     const run = await runningHandoff(client);
     await client.runs.update(run.id, { handoffShape: jevShape });
-    for (const shape of [safeShape, { ...jevShape, pLight: 0.5 }]) {
+    for (const shape of [safeShape, { ...jevShape, pLight: 0.9 }]) {
       const err = await errorOf(client.runs.update(run.id, { handoffShape: shape }));
       expect(err).toBeInstanceOf(ApiRequestError);
       expect(err).toMatchObject({ status: 409, body: { error: HANDOFF_SHAPE_IS_SET } });

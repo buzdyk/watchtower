@@ -235,22 +235,22 @@ serve() {
 serve
 unset WATCHTOWER_TOKEN
 
-# contract_bad prints the ids of the runs of the fixture whose shape is not a HandoffShape of the contract, or whose
+# contract_bad prints the ids of the runs of the fixture whose shape is not a StoredHandoffShape of the contract, or whose
 # outcome is not a HandoffOutcome with the nulls of its shape, or "none". The contract is TypeScript: node strips the
 # types. It runs in packages/contract to find zod.
 contract_bad() {
   (cd packages/contract && node --experimental-strip-types --no-warnings --input-type=module -e '
-    const { HandoffOutcome, HandoffShape } = await import(`${process.cwd()}/src/schemas.ts`);
+    const { HandoffOutcome, StoredHandoffShape } = await import(`${process.cwd()}/src/schemas.ts`);
     const runs = JSON.parse(await (await import("node:fs/promises")).readFile(process.argv[1], "utf8"));
     const fits = (s, o) => o === null || (HandoffOutcome.safeParse(o).success
       && (s.review === "full") === (o.sliceBlocking !== null && o.sliceNonBlocking !== null)
       && (s.review === "light") === (o.sliceBlocking === null && o.sliceNonBlocking === null)
       && (s.proof === "shots" || o.shotOnlyDefects === null));
-    console.log(runs.filter(([, s, o]) => !HandoffShape.safeParse(s).success || !fits(s, o)).map(([id]) => id).join(" ") || "none");
+    console.log(runs.filter(([, s, o]) => !StoredHandoffShape.safeParse(s).success || !fits(s, o)).map(([id]) => id).join(" ") || "none");
   ' "$tmp/shapes.json" 2>&1)
 }
 bad=$(contract_bad)
-check "each shape and outcome of the fixture is a HandoffShape and a HandoffOutcome of the contract" '[ "$bad" = none ]'
+check "each shape and outcome of the fixture is a StoredHandoffShape and a HandoffOutcome of the contract" '[ "$bad" = none ]'
 
 out=$(scripts/handoff-stats --since 2026-11-03 2>&1)
 rc=$?

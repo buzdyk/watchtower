@@ -35,6 +35,10 @@ export const TeamSettings = z.strictObject({
   maxRuns: z.number().int().min(1).max(INT4_MAX),
   // The number of the test PR of the release checks (ADR 0027). Null: a check run has no test tools.
   releaseTestPr: z.number().int().positive().max(INT4_MAX).nullable(),
+  // The thresholds of the pick of the shape of a handoff run (ADR 0031, rule 3). At or above it, the pOutput of Jev
+  // gives output proof, and the pLight of Jev gives light review. Each pick reads them.
+  outputProofThreshold: z.number().min(0).max(1),
+  lightReviewThreshold: z.number().min(0).max(1),
 });
 
 // The settings of a team with no settings version. The hold paths are the default hold paths of ADR 0036: paths of
@@ -76,6 +80,8 @@ export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
   ],
   maxRuns: 5,
   releaseTestPr: null,
+  outputProofThreshold: 0.8,
+  lightReviewThreshold: 0.8,
 };
 
 // The error of the 404 of GET /teams/:team/settings for a team with no settings version. It tells this 404 from another
@@ -93,6 +99,8 @@ export const StoredTeamSettings = z.object({
   mergeHoldPaths: TeamSettings.shape.mergeHoldPaths.default(() => [...DEFAULT_TEAM_SETTINGS.mergeHoldPaths]),
   maxRuns: TeamSettings.shape.maxRuns.default(DEFAULT_TEAM_SETTINGS.maxRuns),
   releaseTestPr: TeamSettings.shape.releaseTestPr.default(DEFAULT_TEAM_SETTINGS.releaseTestPr),
+  outputProofThreshold: TeamSettings.shape.outputProofThreshold.default(DEFAULT_TEAM_SETTINGS.outputProofThreshold),
+  lightReviewThreshold: TeamSettings.shape.lightReviewThreshold.default(DEFAULT_TEAM_SETTINGS.lightReviewThreshold),
 });
 
 // number: 1 for the first version of the settings of the team, then 2, 3...

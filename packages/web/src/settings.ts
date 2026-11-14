@@ -9,6 +9,8 @@ export const SETTING_KEYS = [
   "mergeHoldPaths",
   "maxRuns",
   "releaseTestPr",
+  "outputProofThreshold",
+  "lightReviewThreshold",
 ] as const satisfies readonly (keyof TeamSettings)[];
 
 export type SettingKey = (typeof SETTING_KEYS)[number];
@@ -21,6 +23,8 @@ export const SETTING_LABELS: Record<SettingKey, string> = {
   mergeHoldPaths: "Merge hold paths",
   maxRuns: "Max runs",
   releaseTestPr: "Release test PR",
+  outputProofThreshold: "Output proof threshold",
+  lightReviewThreshold: "Light review threshold",
 };
 
 export const settingsPath = (team: string) => `/settings/${encodeURIComponent(team)}`;
@@ -50,4 +54,10 @@ export function wholeNumber(text: string, min: number): number | null {
   if (text.trim() === "") return null;
   const n = /^\d+$/.test(text.trim()) ? Number(text.trim()) : NaN;
   return Number.isSafeInteger(n) && n >= min && n <= INT4_MAX ? n : NaN;
+}
+
+// The number of a threshold field: a decimal number from 0 to 1. NaN for an empty field or another value.
+export function threshold(text: string): number {
+  const n = /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(text.trim()) ? Number(text.trim()) : NaN;
+  return n >= 0 && n <= 1 ? n : NaN;
 }
