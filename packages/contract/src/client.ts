@@ -314,9 +314,6 @@ export function createClient(options: ClientOptions) {
       // The activity of all the runs of the watch. Newest first, at most limit rows.
       activity: (watchId: string, params: { limit?: number } = {}) =>
         call("GET", `/watches/${id(watchId)}/activity${query(params)}`, z.array(s.Activity)),
-      // An issue list of the agent of the run, in the timeline of the watch.
-      suggest: (watchId: string, input: s.CreateSuggestion) =>
-        call("POST", `/watches/${id(watchId)}/suggestions`, s.Suggestion, input),
       // Oldest first.
       extractions: (watchId: string) =>
         call("GET", `/watches/${id(watchId)}/extractions`, z.array(s.Extraction)),
@@ -454,6 +451,8 @@ export function createClient(options: ClientOptions) {
       // second outcome replaces the first. It also gets 409 HANDOFF_SHAPE_NOT_SET on a handoff run with no shape, and
       // 400 when its nulls do not fit the shape: sliceBlocking and sliceNonBlocking are null only in a light review,
       // and shotOnlyDefects is null in an output proof.
+      // A body with handedBack gets 409 on a run that is not a handoff run, without a status on a run
+      // that is not running, and, with a runner, on a run whose turn is of another runner.
       update: (runId: string, input: s.UpdateRun) =>
         call("PATCH", `/runs/${id(runId)}`, s.Run, input),
       // The bundle version that the running turn of the runner loaded (ADR 0034), before its query starts. 409

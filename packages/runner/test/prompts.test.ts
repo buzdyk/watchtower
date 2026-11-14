@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerPrompt, answersPrompt, checkSystemAppend, handoffPrompt, issuePrompt, mergePrompt, opsPrompt, opsSystemPrompt, prNumber, resumePrompt, skillPrompt, systemAppend, chatPrompt } from "../src/prompts.ts";
+import { answerPrompt, answersPrompt, checkSystemAppend, handoffPrompt, issuePrompt, mergePrompt, opsPrompt, opsSystemPrompt, prNumber, resumePrompt, skillPrompt, systemAppend, chatPrompt, chatReplyPrompt } from "../src/prompts.ts";
 import { fakeClient, issue, question, review, verdictOf, wakeup } from "./fakes.ts";
 
 describe("record_extraction in the prompts", () => {
@@ -135,21 +135,24 @@ describe("record_check_result in the prompts", () => {
 });
 
 describe("suggest_issues in the prompts", () => {
-  it("tells only a run in a watch without an issue to send the issues with suggest_issues, and not in prose", () => {
+  it("tells only a chat to send the issues with suggest_issues, and not in prose", () => {
     const line =
       /^When the user asks which issues to pick up, read Linear, then call suggest_issues with the issues that fit\. Do not also list the same issues in prose\.$/m;
-    expect(systemAppend(true, false)).toMatch(line);
+    expect(systemAppend(true, false, undefined, true)).toMatch(line);
+    // A run of an ops or a check watch has no issue, and no suggest_issues (ADR 0038).
+    expect(systemAppend(true, false)).not.toContain("suggest_issues");
     expect(systemAppend(true, true)).not.toContain("suggest_issues");
   });
 
   // The agent reads Linear for the list. A run without the Linear tools has no suggest_issues.
   it("does not tell a run without the Linear tools about suggest_issues", () => {
+    expect(systemAppend(false, false, undefined, true)).not.toContain("suggest_issues");
     expect(systemAppend(false, false)).not.toContain("suggest_issues");
     expect(systemAppend(false, true)).not.toContain("suggest_issues");
   });
 
   it("tells the agent to list the issues in its reply when suggest_issues fails", () => {
-    expect(systemAppend(true, false)).toMatch(/^If suggest_issues fails, list the issues in your reply\.$/m);
+    expect(systemAppend(true, false, undefined, true)).toMatch(/^If suggest_issues fails, list the issues in your reply\.$/m);
   });
 });
 
@@ -188,6 +191,17 @@ describe("handoff prompts", () => {
     expect(systemAppend(true, true, { pr: 42 })).toContain("Call ask_question only when no subagent still runs.");
     expect(systemAppend(true, true, { pr: 42 })).not.toContain("send the answers back");
     expect(systemAppend(true, true)).not.toContain("push_branch");
+  });
+
+  it("tell a handoff run when to call hand_back, and that the round stays open (WT-193)", () => {
+    const append = systemAppend(true, true, { pr: 42 });
+    expect(append).toContain(
+      "Call hand_back only when the spec does not cover the work of the PR (reason underscoped), or when the fixes of the grill are too much for one PR (reason too-big).",
+    );
+    expect(append).toContain("Do not close the round: it stays open.");
+    expect(append).not.toContain("This run has no hand_back");
+    expect(systemAppend(true, true, { pr: 42, merge: true })).toContain("This run has no hand_back");
+    expect(systemAppend(true, true, { pr: 42, merge: true })).not.toContain("Call hand_back only");
   });
 
   it("tell only a handoff run that it writes a review round, with the review and verdict tools", () => {
@@ -467,6 +481,12 @@ describe("chats in the prompts", () => {
 
   it("gives no chat lines to the other runs", () => {
     expect(systemAppend(true, false)).not.toContain("This is a chat");
+  });
+
+  it("names the chat in the reply prompt of a chat run, and the watch in the reply prompt of a watch run", () => {
+    expect(chatReplyPrompt("Go on.", false, "chat")).toContain("The user wrote in the messages of the chat.");
+    expect(chatReplyPrompt("Go on.", false, "chat")).not.toMatch(/watch/);
+    expect(chatReplyPrompt("Go on.")).toContain("The user wrote in the messages of the watch.");
   });
 });
 

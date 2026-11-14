@@ -4,8 +4,9 @@ import { join } from "node:path";
 import type { RunKind } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { contentType } from "../src/handoff-tools.ts";
+import { LinearLastingError } from "../src/linear.ts";
 import { createToolset } from "../src/tools.ts";
-import { fakeClient, fakeGitHub, fakeLinear } from "./fakes.ts";
+import { BEFORE_RUN, fakeClient, fakeGitHub, fakeLinear, linearComment, review, RUN_CREATED_AT, RUNNER_ID } from "./fakes.ts";
 
 const root = mkdtempSync(join(tmpdir(), "handoff-"));
 const worktree = join(root, "wt");
@@ -26,17 +27,24 @@ function setup({
   secrets = { GH_TOKEN: "gh-secret-123" },
   kind,
   runner,
-}: { handoff?: boolean; merge?: boolean; answer?: boolean; secrets?: Record<string, string>; kind?: RunKind; runner?: string } = {}) {
+  linear = fakeLinear(),
+}: {
+  handoff?: boolean;
+  merge?: boolean;
+  answer?: boolean;
+  secrets?: Record<string, string>;
+  kind?: RunKind;
+  runner?: string;
+  linear?: ReturnType<typeof fakeLinear>;
+} = {}) {
   const { fake, client } = fakeClient();
-  const linear = fakeLinear();
   const github = fakeGitHub();
   const toolset = createToolset({
     client,
     runId: "run1",
-    watchId: "w1",
     issue: "WT-12",
     linear,
-    work: { run: { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree }, linear, github, base: async () => "main" },
+    work: { run: { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree, createdAt: RUN_CREATED_AT, runner: RUNNER_ID }, linear, github, base: async () => "main" },
     ...(handoff || merge || answer ? { handoff: { prUrl, merge, answer } } : {}),
     secrets,
     kind: kind ?? (merge ? "merge" : answer ? "answer" : handoff ? "handoff" : "implementation"),
@@ -49,13 +57,15 @@ function setup({
 }
 
 describe("handoff tools", () => {
-  it("are only in a handoff toolset, which has no open_pr and no hand_back", () => {
+  it("are only in a handoff toolset, which has no open_pr and its own hand_back", () => {
     const tools = ["push_branch", "update_pr", "upload_proof"];
     expect(setup().names).toEqual(
       expect.arrayContaining([...tools, "comment", "save_issue_document", "ask_question", "record_extraction", "link_adr"]),
     );
     expect(setup().names).not.toContain("open_pr");
-    expect(setup().names).not.toContain("hand_back");
+    expect(setup().names.filter((n) => n === "hand_back")).toHaveLength(1);
+    expect(setup().toolset.tools.find((t) => t.name === "hand_back")!.inputSchema).toHaveProperty("reason");
+    expect(setup({ merge: true }).names).not.toContain("hand_back");
     expect(setup({ handoff: false }).names).toContain("hand_back");
     expect(setup({ handoff: false }).names).not.toContain("push_branch");
     expect(setup({ handoff: false }).names).not.toContain("update_pr");
@@ -169,10 +179,9 @@ describe("handoff tools", () => {
     const toolset = createToolset({
       client,
       runId: "run1",
-      watchId: "w1",
       issue: "WT-12",
       linear,
-      work: { run: { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree }, linear, github: fakeGitHub(), base: async () => "main" },
+      work: { run: { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree, createdAt: RUN_CREATED_AT, runner: RUNNER_ID }, linear, github: fakeGitHub(), base: async () => "main" },
       ...(handoff ? { handoff: { prUrl } } : {}),
       kind,
     });
@@ -286,7 +295,6 @@ describe("save_issue_document", () => {
     const toolset = createToolset({
       client,
       runId: "run1",
-      watchId: "w1",
       issue: "WT-12",
       linear: fakeLinear(),
       kind,
@@ -339,5 +347,255 @@ describe("record_handoff_outcome (ADR 0031)", () => {
     const res = await call("record_handoff_outcome", outcome);
     expect(res.isError).toBe(true);
     expect(text(res)).toContain("the run has no handoff shape");
+  });
+});
+
+describe("hand_back of a handoff run (WT-193)", () => {
+  const gap = "The spec does not say which store.";
+  // The newest round of the run has an open blocking finding, an answered one and an open non-blocking one.
+  const round = () => {
+    const r = { ...review(), reviewerRunId: "run1" };
+    const answered = { ...r.findings[0]!, label: "B2" };
+    const open = { ...answered, status: "open" as const };
+    return {
+      ...r,
+      findings: [
+        { ...open, id: "f0", label: "B1", scenario: "The PR has no store." },
+        answered,
+        { ...open, id: "f2", label: "N1", severity: "non-blocking" as const, scenario: "A name is long." },
+      ],
+    };
+  };
+
+  it("puts the PR back to draft, comments the reason, the gap and the findings that are not accepted, and moves the issue to Scoping", async () => {
+    const { toolset, client, linear, github, call } = setup();
+    client.reviews.list.mockResolvedValueOnce([round(), { ...review(), id: "old" }]);
+    const res = await call("hand_back", { reason: "too-big", gap });
+    expect(res.isError).toBeUndefined();
+    expect(github.markPrDraft).toHaveBeenCalledWith({ cwd: worktree, url: prUrl });
+    expect(client.reviews.list).toHaveBeenCalledWith({ repo: "buzdyk/watchtower", pr: 9 });
+    expect(linear.comment).toHaveBeenCalledTimes(1);
+    expect(linear.comment).toHaveBeenCalledWith(
+      "WT-12",
+      [
+        `Handed back by Watch Tower (too-big): ${gap}`,
+        "",
+        "Findings of the newest review round of this run that are not accepted:",
+        "- B1 (blocking, open): The PR has no store.",
+        "- B2 (blocking, answered): Null input crashes.",
+        "- N1 (non-blocking, open): A name is long.",
+      ].join("\n"),
+    );
+    expect(linear.setStatus).toHaveBeenCalledWith("WT-12", "Scoping");
+    expect(github.markPrDraft.mock.invocationCallOrder[0]!).toBeLessThan(linear.comment.mock.invocationCallOrder[0]!);
+    expect(toolset.handedBack()).toBe(true);
+  });
+
+  it("hand_back stores handedBack on the run before it returns", async () => {
+    const { toolset, client, linear, call } = setup();
+    const res = await call("hand_back", { reason: "too-big", gap });
+    expect(res.isError).toBeUndefined();
+    expect(client.runs.update).toHaveBeenCalledWith("run1", { handedBack: true, runner: RUNNER_ID });
+    expect(linear.setStatus.mock.invocationCallOrder[0]!).toBeLessThan(client.runs.update.mock.invocationCallOrder[0]!);
+    expect(toolset.handedBack()).toBe(true);
+  });
+
+  it("hand_back ends without an error when the write of handedBack fails, and the end of the run sends it again", async () => {
+    const { toolset, client, call, text } = setup();
+    client.runs.update.mockRejectedValueOnce(new Error("HTTP 502"));
+    const res = await call("hand_back", { reason: "too-big", gap });
+    expect(res.isError).toBeUndefined();
+    expect(text(res)).toContain("the end of the run records the hand back");
+    expect(toolset.handedBack()).toBe(true);
+  });
+
+  it("hand_back does not store handedBack when a step before it fails", async () => {
+    const { client, linear, call } = setup();
+    linear.setStatus.mockRejectedValueOnce(new Error("Linear timed out."));
+    expect((await call("hand_back", { reason: "too-big", gap })).isError).toBe(true);
+    expect(client.runs.update).not.toHaveBeenCalled();
+  });
+
+  it("names an answered blocking finding, and does not say No open findings", async () => {
+    const { client, linear, call } = setup();
+    client.reviews.list.mockResolvedValueOnce([{ ...review(), reviewerRunId: "run1" }]);
+    await call("hand_back", { reason: "underscoped", gap });
+    const body = linear.comment.mock.calls[0]![1];
+    expect(body).toContain("- B1 (blocking, answered): Null input crashes.");
+    expect(body).not.toContain("No open findings.");
+  });
+
+  it("lists no round of another run, and says that the run opened no round", async () => {
+    const { client, linear, call } = setup();
+    // A round of an earlier run, with an open blocking finding.
+    client.reviews.list.mockResolvedValueOnce([{ ...round(), reviewerRunId: "run0" }]);
+    await call("hand_back", { reason: "underscoped", gap });
+    expect(linear.comment).toHaveBeenCalledWith("WT-12", `Handed back by Watch Tower (underscoped): ${gap}\n\nThis run opened no review round.`);
+  });
+
+  it("reads the newest round of the run, also when a round of another run is newer", async () => {
+    const { client, linear, call } = setup();
+    const own = round();
+    client.reviews.list.mockResolvedValueOnce([
+      { ...review(), id: "other", reviewerRunId: "run0" },
+      { ...own, findings: [own.findings[0]!] },
+      { ...own, id: "older", findings: [own.findings[2]!] },
+    ]);
+    await call("hand_back", { reason: "underscoped", gap });
+    expect(linear.comment).toHaveBeenCalledWith(
+      "WT-12",
+      [
+        `Handed back by Watch Tower (underscoped): ${gap}`,
+        "",
+        "Findings of the newest review round of this run that are not accepted:",
+        "- B1 (blocking, open): The PR has no store.",
+      ].join("\n"),
+    );
+  });
+
+  it("indents the lines after the first line of a scenario under its list item, and adds no second comment on a second call", async () => {
+    const { client, linear, call } = setup();
+    const stored: ReturnType<typeof linearComment>[] = [];
+    linear.comment.mockImplementation(async (_key: string, body: string) => {
+      stored.push(linearComment(body));
+    });
+    linear.comments.mockImplementation(async () => stored);
+    const r = round();
+    const findings = [{ ...r.findings[0]!, scenario: "The PR has no store:\r\n* the runs stay in memory.\nA restart loses them." }, r.findings[2]!];
+    client.reviews.list.mockResolvedValue([{ ...r, findings }]);
+    linear.setStatus.mockRejectedValueOnce(new Error("Linear timed out."));
+    expect((await call("hand_back", { reason: "underscoped", gap })).isError).toBe(true);
+    expect(linear.comment).toHaveBeenCalledWith(
+      "WT-12",
+      [
+        `Handed back by Watch Tower (underscoped): ${gap}`,
+        "",
+        "Findings of the newest review round of this run that are not accepted:",
+        "- B1 (blocking, open): The PR has no store:",
+        "  * the runs stay in memory.",
+        "  A restart loses them.",
+        "- N1 (non-blocking, open): A name is long.",
+      ].join("\n"),
+    );
+    expect((await call("hand_back", { reason: "underscoped", gap })).isError).toBeUndefined();
+    expect(linear.comment).toHaveBeenCalledTimes(1);
+  });
+
+  it("says No open findings when each finding of the newest round of the run is accepted", async () => {
+    const closed = setup();
+    const accepted = { ...review(), reviewerRunId: "run1" };
+    closed.client.reviews.list.mockResolvedValueOnce([
+      { ...accepted, findings: accepted.findings.map((f) => ({ ...f, status: "accepted" as const })) },
+      round(),
+    ]);
+    await closed.call("hand_back", { reason: "underscoped", gap });
+    expect(closed.linear.comment).toHaveBeenCalledWith("WT-12", `Handed back by Watch Tower (underscoped): ${gap}\n\nNo open findings.`);
+  });
+
+  it("adds no second comment on a second call after a failed step, and sets the draft and the status again", async () => {
+    const { toolset, linear, github, call } = setup();
+    linear.setStatus.mockRejectedValueOnce(new Error("Linear timed out."));
+    const first = await call("hand_back", { reason: "underscoped", gap });
+    expect(first.isError).toBe(true);
+    expect(toolset.handedBack()).toBe(false);
+    linear.comments.mockResolvedValueOnce([linearComment(`Handed back by Watch Tower (underscoped): ${gap}\n\nThis run opened no review round.`)]);
+    const second = await call("hand_back", { reason: "underscoped", gap });
+    expect(second.isError).toBeUndefined();
+    expect(linear.comment).toHaveBeenCalledTimes(1);
+    expect(github.markPrDraft).toHaveBeenCalledTimes(2);
+    expect(linear.setStatus).toHaveBeenCalledTimes(2);
+    expect(toolset.handedBack()).toBe(true);
+  });
+
+  it("adds no second comment on a second call when Linear stored the comment with a * item as a - item", async () => {
+    const { client, linear, call } = setup();
+    const stored: ReturnType<typeof linearComment>[] = [];
+    linear.comment.mockImplementation(async (_key: string, body: string) => {
+      stored.push(linearComment(body.replace(/^\* /gm, "- ")));
+    });
+    linear.comments.mockImplementation(async () => stored);
+    const r = round();
+    const findings = [{ ...r.findings[0]!, scenario: "The PR has no store:\n* the runs stay in memory." }];
+    client.reviews.list.mockResolvedValue([{ ...r, findings }]);
+    linear.setStatus.mockRejectedValueOnce(new Error("Linear timed out."));
+    const first = await call("hand_back", { reason: "underscoped", gap });
+    expect(first.isError).toBe(true);
+    const second = await call("hand_back", { reason: "underscoped", gap });
+    expect(second.isError).toBeUndefined();
+    expect(linear.comment).toHaveBeenCalledTimes(1);
+  });
+
+  it("comments when only a comment from before the run has the same first line", async () => {
+    const { toolset, linear, call } = setup();
+    linear.comments.mockResolvedValue([linearComment(`Handed back by Watch Tower (underscoped): ${gap}\n\nThis run opened no review round.`, BEFORE_RUN)]);
+    const res = await call("hand_back", { reason: "underscoped", gap });
+    expect(res.isError).toBeUndefined();
+    expect(linear.comment).toHaveBeenCalledTimes(1);
+    expect(toolset.handedBack()).toBe(true);
+  });
+
+  it("adds no second comment in a later turn of the run after a comment that Linear saved and that timed out", async () => {
+    const linear = fakeLinear();
+    const stored: ReturnType<typeof linearComment>[] = [];
+    linear.comment.mockImplementationOnce(async (_key: string, body: string) => {
+      stored.push(linearComment(body));
+      throw new Error("Linear timed out.");
+    });
+    linear.comments.mockImplementation(async () => stored);
+    // Each turn of the run gets a new toolset.
+    const turn1 = setup({ linear });
+    expect((await turn1.call("hand_back", { reason: "underscoped", gap })).isError).toBe(true);
+    const turn2 = setup({ linear });
+    const res = await turn2.call("hand_back", { reason: "underscoped", gap });
+    expect(res.isError).toBeUndefined();
+    expect(linear.comment).toHaveBeenCalledTimes(1);
+    expect(turn2.toolset.handedBack()).toBe(true);
+  });
+
+  it("says that the PR is a draft now and to call hand_back again when a step after the draft fails", async () => {
+    for (const fail of ["list", "comment", "status"] as const) {
+      const { toolset, client, linear, github, call, text } = setup();
+      if (fail === "list") client.reviews.list.mockRejectedValueOnce(new Error("HTTP 502"));
+      if (fail === "comment") linear.comment.mockRejectedValueOnce(new Error("Linear timed out."));
+      if (fail === "status") linear.setStatus.mockRejectedValueOnce(new Error("Linear timed out."));
+      const res = await call("hand_back", { reason: "too-big", gap });
+      expect(res.isError).toBe(true);
+      expect(github.markPrDraft).toHaveBeenCalledTimes(1);
+      expect(text(res)).toContain("The PR is a draft now, but the issue can still be In Review. Call hand_back again, or ask the user with ask_question.");
+      expect(toolset.handedBack()).toBe(false);
+    }
+  });
+
+  it("says once to call hand_back again after a timeout, and says to ask the user after a lasting error", async () => {
+    const timeout = setup();
+    timeout.linear.comment.mockRejectedValueOnce(new Error("Linear timed out."));
+    const again = timeout.text(await timeout.call("hand_back", { reason: "too-big", gap }));
+    expect(again.split(`Call hand_back again`).length - 1).toBe(1);
+    const lasting = setup();
+    lasting.linear.comment.mockRejectedValueOnce(new LinearLastingError("Linear refused the token."));
+    const ask = lasting.text(await lasting.call("hand_back", { reason: "too-big", gap }));
+    expect(ask).toContain("The PR is a draft now, but the issue can still be In Review.");
+    expect(ask).toContain("ask the user with ask_question");
+    expect(ask).not.toContain("again");
+  });
+
+  it("gives a tool error when the undo of ready fails: no comment and no change of status", async () => {
+    const { toolset, linear, github, call, text } = setup();
+    github.markPrDraft.mockRejectedValueOnce(new Error("gh pr ready --undo failed"));
+    const res = await call("hand_back", { reason: "too-big", gap });
+    expect(res.isError).toBe(true);
+    expect(text(res)).toContain("gh pr ready --undo failed");
+    expect(text(res)).not.toContain("draft now");
+    expect(linear.comment).not.toHaveBeenCalled();
+    expect(linear.setStatus).not.toHaveBeenCalled();
+    expect(toolset.handedBack()).toBe(false);
+  });
+
+  it("refuses a reason that is not underscoped or too-big", async () => {
+    const { toolset } = setup();
+    const schema = toolset.tools.find((t) => t.name === "hand_back")!.inputSchema as Record<string, { safeParse: (v: unknown) => { success: boolean } }>;
+    expect(schema.reason!.safeParse("underscoped").success).toBe(true);
+    expect(schema.reason!.safeParse("too-big").success).toBe(true);
+    expect(schema.reason!.safeParse("blocked").success).toBe(false);
   });
 });

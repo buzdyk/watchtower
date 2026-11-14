@@ -44,6 +44,10 @@ export const unfiledCount = (list: Extraction[]) => list.filter((e) => e.status 
 export const fixesHere = (latest: Pick<Run, "kind" | "worktree" | "stoppedAt"> | undefined) =>
   Boolean(latest?.worktree) && latest?.kind !== "answer" && !latest?.stoppedAt;
 
+// Why Fix here is disabled: the rule of fixesHere and of the merge (ADR 0016).
+const NOT_FIXABLE =
+  "Fix here needs a latest run of the watch with a worktree, not an answer run and not stopped, and a PR that did not merge. A queued run gets its worktree when it starts.";
+
 // An extraction with the facts of its watch that the row needs.
 type WatchedExtraction = { extraction: Extraction; fixable: boolean; open: boolean };
 
@@ -632,16 +636,25 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
                 Drop
                 <HintPercent hint={e.hint} action="drop" />
               </button>
-              {fixable && (
+              {/* Fix here shows also when the latest run of the watch cannot take the fix, disabled, so the Jev
+                  percent of fix stays in view. The note says why. A chat has no Fix here (ADR 0038). */}
+              {!e.chatId && (
                 <button
                   type="button"
                   className={kind("fix")}
-                  disabled={sending}
+                  disabled={sending || !fixable}
+                  aria-describedby={fixable ? undefined : `${id}-fix`}
+                  title={fixable ? undefined : NOT_FIXABLE}
                   onClick={() => send(() => client.extractions.fixHere(e.id))}
                 >
                   Fix here
                   <HintPercent hint={e.hint} action="fix" />
                 </button>
+              )}
+              {!fixable && !e.chatId && (
+                <span id={`${id}-fix`} className="visually-hidden">
+                  {NOT_FIXABLE}
+                </span>
               )}
               {FILE_ACTIONS.map(({ action, label }) => (
                 <button

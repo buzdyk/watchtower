@@ -2,14 +2,14 @@ import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
 import { describe, expect, it, vi } from "vitest";
 import { openDb, storeLabel } from "../src/db/index.ts";
-import { agentRun, questionInput, setup, scopingWatchWithoutIssue } from "./helpers.ts";
+import { agentRun, questionInput, setup } from "./helpers.ts";
 
 describe("the store", () => {
   // The routes that check, then write, run in one transaction each. On PGlite the transactions run one at a
   // time, so the second sees the write of the first.
   it("runs two requests that check, then write, one after the other", async () => {
     const { call, client, db } = await setup();
-    const { watch, run } = await scopingWatchWithoutIssue(client, db, "Look into the logs");
+    const { watch, run } = await client.watches.create({ issue: "WT-96", prompt: "Look into the logs" });
     await client.runs.update(run.id, { status: "done" });
 
     const results = await Promise.all([
@@ -39,7 +39,7 @@ describe("the store", () => {
   // gives the session to the connect listener of the pool of openDb.
   it("reads times as ISO strings when the database sets DateStyle 'SQL, DMY'", async () => {
     const { db, call, client } = await setup();
-    const { watch } = await scopingWatchWithoutIssue(client, db, "Look into the logs");
+    const { watch } = await client.watches.create({ issue: "WT-97", prompt: "Look into the logs" });
     await db.$client.exec("SET DateStyle = 'SQL, DMY'");
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     try {

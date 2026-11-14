@@ -48,7 +48,7 @@ describe("extraction hints", () => {
     ]);
   });
 
-  it("gives no issue in a watch without an issue, and no worktree when the latest run has none", async () => {
+  it("gives no issue in a chat, and no worktree when the latest run has none", async () => {
     const { client } = await setup();
     const run = await agentRun(client, null);
     await client.extractions.record({ runId: run.id, ...extraction });

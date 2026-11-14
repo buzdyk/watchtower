@@ -91,6 +91,7 @@ export function run(overrides: Partial<Run> = {}): Run {
     bundleVersion: null,
     handoffShape: null,
     handoffOutcome: null,
+    handedBack: false,
     ...overrides,
   });
 }
@@ -321,7 +322,6 @@ export function inProgressWatch(overrides: Partial<InProgressWatch> = {}): InPro
     ...watch(),
     issueTitle: "Sync the issues",
     issueStatus: "In Progress",
-    prompt: "",
     runCount: 1,
     doneRuns: 0,
     latestRun: run(),
@@ -332,19 +332,17 @@ export function inProgressWatch(overrides: Partial<InProgressWatch> = {}): InPro
   });
 }
 
-// A done issue watch, marked done. With issue: null, a done chat. The api gives no issue title and no Linear status
-// to a watch without an issue.
+// A done issue watch, marked done. With issue: null, a done ops watch: one run of the action runner. The api gives
+// no issue title and no Linear status to a watch without an issue.
 export function doneWatch(overrides: Partial<DoneWatch> = {}): DoneWatch {
-  const chat = overrides.issue === null;
+  const ops = overrides.issue === null;
   return DoneWatch.parse({
     ...watch({ doneAt: "2026-10-20T12:05:00.000Z" }),
-    issueTitle: chat ? null : "Sync the issues",
-    issueStatus: chat ? null : "Done",
-    prompt: chat ? "Look at the logs" : "",
-    firstRunKind: chat ? "chat" : "scoping",
-    ops: null,
-    runCount: chat ? 1 : 3,
-    messageCount: 5,
+    issueTitle: ops ? null : "Sync the issues",
+    issueStatus: ops ? null : "Done",
+    firstRunKind: ops ? "ops" : "scoping",
+    ops: ops && (overrides.firstRunKind ?? "ops") === "ops" ? { action: "runner", status: "done", tag: null } : null,
+    runCount: ops ? 1 : 3,
     ...overrides,
   });
 }

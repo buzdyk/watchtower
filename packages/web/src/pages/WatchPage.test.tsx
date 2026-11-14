@@ -1356,7 +1356,7 @@ describe("watch extractions", () => {
       await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
       for (const name of ["Retry the Linear sync", "Failed one"]) {
         const card = v.getByRole("article", { name });
-        expect(within(card).getAllByRole("button").map((b) => b.textContent)).toEqual(["Drop", "Scope", "Dev", "File"]);
+        expect(within(card).getAllByRole("button").map((b) => b.textContent)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File"]);
       }
       for (const name of ["Filing one", "Filed one"]) {
         expect(within(v.getByRole("article", { name })).queryByRole("button")).not.toBeInTheDocument();
@@ -1450,7 +1450,7 @@ describe("watch extractions", () => {
       await waitFor(() => expect(buttons(card)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File"]));
     });
 
-    it("shows no Fix here when the latest run has no worktree", async ({ signal }) => {
+    it("shows Fix here disabled when the latest run has no worktree", async ({ signal }) => {
       const user = setupUser(signal);
       // The run with the worktree is not the latest run.
       const { v } = extractions(async () => [extraction()], { getWatch: async () => withRuns(run({ ...inWorktree, id: "r0" }), started) });
@@ -1458,10 +1458,11 @@ describe("watch extractions", () => {
       const card = v.getByRole("article", { name: "Retry the Linear sync" });
       // The watch with its runs has loaded.
       await v.findByRole("log", { name: "Messages", hidden: true });
-      expect(buttons(card)).toEqual(["Drop", "Scope", "Dev", "File"]);
+      expect(buttons(card)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File"]);
+      expect(within(card).getByRole("button", { name: "Fix here" })).toBeDisabled();
     });
 
-    it("shows no Fix here when the latest run is an answer run, which does not push", async ({ signal }) => {
+    it("shows Fix here disabled when the latest run is an answer run, which does not push", async ({ signal }) => {
       const user = setupUser(signal);
       const answer = run({ ...inWorktree, id: "r2", kind: "answer" });
       const { v } = extractions(async () => [extraction()], { getWatch: async () => withRuns(started, answer) });
@@ -1469,10 +1470,11 @@ describe("watch extractions", () => {
       const card = v.getByRole("article", { name: "Retry the Linear sync" });
       // The watch with its runs has loaded.
       await v.findByRole("log", { name: "Messages", hidden: true });
-      expect(buttons(card)).toEqual(["Drop", "Scope", "Dev", "File"]);
+      expect(buttons(card)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File"]);
+      expect(within(card).getByRole("button", { name: "Fix here" })).toBeDisabled();
     });
 
-    it("shows no Fix here when the latest run is stopped, which gets no wakeup", async ({ signal }) => {
+    it("shows Fix here disabled when the latest run is stopped, which gets no wakeup", async ({ signal }) => {
       const user = setupUser(signal);
       const stopped = run({ ...inWorktree, id: "r2", status: "failed", stoppedAt: "2026-10-20T11:00:00.000Z" });
       const { v } = extractions(async () => [extraction()], { getWatch: async () => withRuns(started, stopped) });
@@ -1480,10 +1482,11 @@ describe("watch extractions", () => {
       const card = v.getByRole("article", { name: "Retry the Linear sync" });
       // The watch with its runs has loaded.
       await v.findByRole("log", { name: "Messages", hidden: true });
-      expect(buttons(card)).toEqual(["Drop", "Scope", "Dev", "File"]);
+      expect(buttons(card)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File"]);
+      expect(within(card).getByRole("button", { name: "Fix here" })).toBeDisabled();
     });
 
-    it("shows no Fix here after the merge of the PR of the watch", async ({ signal }) => {
+    it("shows Fix here disabled after the merge of the PR of the watch", async ({ signal }) => {
       const user = setupUser(signal);
       const merged = { ...withRuns(started, run({ ...inWorktree, id: "r2" })), prMergedAt: "2026-10-20T11:00:00.000Z" };
       const { v } = extractions(async () => [extraction()], { getWatch: async () => merged });
@@ -1491,7 +1494,8 @@ describe("watch extractions", () => {
       const card = v.getByRole("article", { name: "Retry the Linear sync" });
       // The watch with its runs has loaded.
       await v.findByRole("log", { name: "Messages", hidden: true });
-      expect(buttons(card)).toEqual(["Drop", "Scope", "Dev", "File"]);
+      expect(buttons(card)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File"]);
+      expect(within(card).getByRole("button", { name: "Fix here" })).toBeDisabled();
     });
 
     it("fixes here: the card shows fixing with Back to unfiled only, and the status element announces it", async ({ signal }) => {
@@ -2568,7 +2572,7 @@ describe("watch header", () => {
           withRuns(
             run({ id: "r1", kind: "implementation", status: "done", branch: "buzdykgregory/wt-12-old" }),
             run({ id: "r2", kind: "handoff", status: "done", branch: "buzdykgregory/wt-12-store" }),
-            run({ id: "r3", kind: "chat", status: "done", branch: null }),
+            run({ id: "r3", kind: "answer", status: "done", branch: null }),
           ),
         getIssue: async () => issue({ key: "WT-12", title: "Store the agent messages" }),
       }),
@@ -4725,14 +4729,14 @@ describe("the disk hold on the watch page", () => {
     return v;
   };
 
-  it("names the low disks and the limit, says that the runs wait, and links to the Dashboard", async () => {
+  it("names the low disks and the limit, says that the runs wait, and links to the Ops page of the team", async () => {
     const v = await page({ disk: async () => held() });
     const line = (await v.findByText(/Disk space is low/)).closest("p")!;
     expect(line).toHaveTextContent(
-      "Disk space is low: /var/lib/docker and / have less than 5.0 GiB free. No run starts or resumes, so a sent message or an answer waits until there is space again. See the Dashboard.",
+      "Disk space is low: /var/lib/docker and / have less than 5.0 GiB free. No run starts or resumes, so a sent message or an answer waits until there is space again. See Ops.",
     );
     expect(line.closest("[role=status]")).not.toBeNull();
-    expect(within(line).getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/");
+    expect(within(line).getByRole("link", { name: "Ops" })).toHaveAttribute("href", "/ops?team=WT");
   });
 
   it("shows no line when the runner does not hold the runs", async () => {
@@ -4825,45 +4829,6 @@ describe("the disk hold on the watch page", () => {
     state = held({ held: false });
     await reload();
     expect(hold(v)).toBeNull();
-  });
-});
-
-// A chat: a watch with a chat run (ADR 0011).
-describe("the watch page of a chat", () => {
-  const chatWatch = (...runs: ReturnType<typeof run>[]) => ({
-    ...watch({ issue: null }),
-    messageWaits: false,
-    answerWaits: false,
-    latestRunUnstarted: false, draftWaitRunId: null,
-    issueStatus: null,
-    suggestions: [], searches: [],
-    runs,
-  });
-
-  it("shows the kind Chat and Mark done", async ({ signal }) => {
-    const user = setupUser(signal);
-    const client = fakeClient({ getWatch: async () => chatWatch(run({ issue: null, kind: "chat", status: "done" })) });
-    const v = view(client, "/watches/w1");
-    expect(await v.findByRole("heading", { level: 1, name: "Chat" })).toBeInTheDocument();
-    await openActions(user, v);
-    await user.click(actions(v).getByRole("button", { name: "Mark done" }));
-    await user.click(actions(v).getByRole("button", { name: "Confirm" }));
-    expect(client.watches.done).toHaveBeenCalledWith("w1");
-  });
-
-  it("shows no button that starts another kind of run", async ({ signal }) => {
-    const user = setupUser(signal);
-    const v = view(fakeClient({ getWatch: async () => chatWatch(run({ issue: null, kind: "chat", status: "done" })) }), "/watches/w1");
-    expect(await v.findByRole("heading", { level: 1, name: "Chat" })).toBeInTheDocument();
-    await openActions(user, v);
-    expect(actions(v).getByRole("button", { name: "Mark done" })).toBeInTheDocument();
-    expect(v.queryByRole("button", { name: /^Hand off/ })).not.toBeInTheDocument();
-    expect(v.queryByRole("form", { name: "Start dev run" })).not.toBeInTheDocument();
-  });
-
-  it("keeps the heading Watch for a watch without an issue and with no chat run", async () => {
-    const v = view(fakeClient({ getWatch: async () => chatWatch(run({ issue: null, kind: "scoping", status: "done" })) }), "/watches/w1");
-    expect(await v.findByRole("heading", { level: 1, name: "Watch" })).toBeInTheDocument();
   });
 });
 

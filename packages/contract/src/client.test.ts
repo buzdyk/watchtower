@@ -29,6 +29,7 @@ const run = {
   bundleVersion: null,
   handoffShape: null,
   handoffOutcome: null,
+  handedBack: false,
   error: null,
   chatBefore: null,
   sdkSessionId: null,

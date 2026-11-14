@@ -445,6 +445,8 @@ export const runs = pgTable(
     // What the review and the proof of a handoff run found (Run.handoffOutcome). The main agent records it in step 6,
     // and a second record replaces it. Null for the other kinds, and for a run from before the column.
     handoffOutcome: jsonb("handoff_outcome").$type<HandoffOutcome>(),
+    // True after the handoff run handed back (Run.handedBack). Only a handoff run sets it.
+    handedBack: boolean("handed_back").notNull().default(false),
   },
   (t) => [
     index("runs_status_idx").on(t.status),
@@ -727,7 +729,7 @@ export const searches = pgTable(
   ],
 );
 
-// An issue list that the agent of a watch without an issue sent with suggest_issues.
+// An issue list that the agent of a chat sent with suggest_issues (ADR 0038).
 export const suggestions = pgTable(
   "suggestions",
   {

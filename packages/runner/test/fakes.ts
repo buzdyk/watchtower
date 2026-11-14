@@ -62,6 +62,7 @@ import type {
   CreateIssueInput,
   BlockingPage,
   IssuePage,
+  LinearComment,
   LinearIssue,
   ListBlockingsInput,
   ListIssuesInput,
@@ -79,6 +80,15 @@ import type { QueryFn } from "../src/runner.ts";
 import { createToolset, type Toolset } from "../src/tools.ts";
 
 const now = "2026-10-23T10:00:00.000Z";
+// The createdAt of the fake run, and of the fake run context of the issue tools.
+export const RUN_CREATED_AT = now;
+// A time before the fake run: the time of a comment of an earlier run.
+export const BEFORE_RUN = "2026-10-22T10:00:00.000Z";
+
+// A comment of an issue. The default time is the start of the fake run, so the comment is of the run.
+export function linearComment(body: string, createdAt = now): LinearComment {
+  return { body, createdAt };
+}
 
 // The bundle files of a version: the skills of the handoff and the answer runs, a binding and a script.
 export const BUNDLE_FILES: BundleFile[] = [
@@ -176,12 +186,14 @@ export function review(): Review {
   };
 }
 
+// A chat run is a run of chat c1, with no watch and no issue (ADR 0038).
 export function run(over: Partial<Run> = {}): Run {
+  const chat = over.kind === "chat";
   return {
     id: "run1",
-    watchId: "w1",
-    chatId: null,
-    issue: "WT-12",
+    watchId: chat ? null : "w1",
+    chatId: chat ? "c1" : null,
+    issue: chat ? null : "WT-12",
     kind: null,
     prompt: "",
     status: "running",
@@ -210,6 +222,7 @@ export function run(over: Partial<Run> = {}): Run {
     bundleVersion: null,
     handoffShape: null,
     handoffOutcome: null,
+    handedBack: false,
     ...over,
   };
 }
@@ -298,7 +311,7 @@ export function fakeLinear(found: LinearIssue = issue()) {
     children: vi.fn(async (_key: string): Promise<LinearIssue[]> => []),
     setStatus: vi.fn(async (_key: string, _state: string) => now),
     comment: vi.fn(async (_key: string, _body: string) => {}),
-    comments: vi.fn(async (_key: string): Promise<string[]> => []),
+    comments: vi.fn(async (_key: string): Promise<LinearComment[]> => []),
     setDescription: vi.fn(
       async (_key: string, markdown: string, title?: string): Promise<WrittenIssue> => ({
         updatedAt: now,
@@ -350,6 +363,7 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
     pushHead: vi.fn(async (_input: { cwd: string; branch: string; sha?: string }) => {}),
     setPrBody: vi.fn(async (_input: { cwd: string; url: string; body: string }) => {}),
     markPrReady: vi.fn(async (_input: { cwd: string; url: string }) => {}),
+    markPrDraft: vi.fn(async (_input: { cwd: string; url: string }) => {}),
     prState: vi.fn(
       async (_input: { cwd: string; url: string }): Promise<PrState & { base: string }> => ({ state: "OPEN", mergedAt: null, base: "main" }),
     ),
@@ -750,16 +764,6 @@ export function fakeClient() {
       dropChecks: vi.fn(async (_watchId: string, _input: { prUrl: string; reason: "closed" | "other-repo" }): Promise<Check[]> => []),
       // Newest first.
       replyRounds: vi.fn(async (_watchId: string): Promise<ReplyRound[]> => []),
-      suggest: vi.fn(
-        async (watchId: string, input: { runId: string; items: Suggestion["items"] }): Promise<Suggestion> => ({
-          id: "s1",
-          watchId,
-          chatId: null,
-          runId: input.runId,
-          items: input.items,
-          createdAt: now,
-        }),
-      ),
     },
     // The chats (ADR 0038).
     chats: {

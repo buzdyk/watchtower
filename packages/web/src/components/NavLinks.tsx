@@ -42,7 +42,7 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
     <ul className="nav-links">
       <li>
         <NavLink to="/" end onClick={onNavigate}>
-          Dashboard
+          Needs you
         </NavLink>
       </li>
       <li>

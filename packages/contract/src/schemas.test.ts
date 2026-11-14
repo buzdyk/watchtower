@@ -531,7 +531,6 @@ describe("the watch rows", () => {
     doneAt: null,
     issueTitle: null,
     issueStatus: null,
-    prompt: "Look at the logs",
     runCount: 0,
     doneRuns: 0,
     latestRun: null,
@@ -548,7 +547,7 @@ describe("the watch rows", () => {
   });
 
   it("give a done watch row the title facts, the kind of the first run, the op and the counts", () => {
-    const facts = { issueTitle: null, issueStatus: null, prompt: "", firstRunKind: "ops", runCount: 1, messageCount: 0 };
+    const facts = { issueTitle: null, issueStatus: null, firstRunKind: "ops", runCount: 1 };
     const row = { kind: "watch", watch: { ...watch, ...facts, ops: { action: "release", status: "done", tag: "release-12" } } };
     expect(DoneRow.parse(row)).toEqual(row);
     expect(DoneRow.safeParse({ kind: "watch", watch }).success).toBe(false);

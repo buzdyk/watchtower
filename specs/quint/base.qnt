@@ -22,16 +22,13 @@ module base {
   pure val SUPERVISOR = 3
   pure val PROCS = RUNNERS.union(Set(SUPERVISOR))
 
-  // Each run belongs to one fixed watch. Watch 1 is a chat (ADR 0011): Mark done of a chat does
-  // not wait for an answer (closeWaits in packages/api/src/routes/watches.ts).
+  // Each run belongs to one fixed watch. A chat is no watch (ADR 0038), so the model has no chat and no chat run.
   pure val runWatch: int -> int = Map(1 -> 1, 2 -> 2, 3 -> 3, 4 -> 4, 5 -> 1, 6 -> 2, 7 -> 2, 8 -> 2, 9 -> 3)
-  pure val CHATS = Set(1)
-  pure def isChat(watch: int): bool = CHATS.contains(watch)
 
   // --- Types ------------------------------------------------------------------------------
 
   type RunStatus = NoRun | Queued | Running | Waiting | Interrupted | Done | Failed
-  type RunKind = Scoping | Implementation | Review | Handoff | Merge | Answer | Chat | Ops | Check
+  type RunKind = Scoping | Implementation | Review | Handoff | Merge | Answer | Ops | Check
   type QuestionStatus = NoQuestion | Open | Answered
   type WakeupReason = QuestionAnswered | ChatReply | RunnerRestarted | UsageLimit
 
@@ -366,13 +363,13 @@ module base {
     pending(w).filter(k => k.runId == r and k.reason == QuestionAnswered)
 
   // The checks of Mark done (doneBlocker in packages/api/src/routes/watches.ts) that the model has: no
-  // active run, no open question, and, except in a chat, no answer that waits for its run. The open question of
+  // active run, no open question, and no answer that waits for its run. The open question of
   // a stopped run does not block: its answer resumes no run. The model leaves out the checks of findings,
   // messages and unfiled extractions.
   pure def doneBlocked(w: World, watch: int): bool = or {
     activeRuns(w, watch).size() > 0,
     runsOf(watch).exists(r => hasOpenQuestion(w, r) and not(w.runs.get(r).stopped)),
-    not(isChat(watch)) and runsOf(watch).exists(r => pendingAnswers(w, r).size() > 0),
+    runsOf(watch).exists(r => pendingAnswers(w, r).size() > 0),
   }
 
   // The checks of POST /runs/:id/stop (packages/api/src/routes/runs.ts): a running, waiting or interrupted run
@@ -574,7 +571,7 @@ module base_machine {
 
   // A run of each kind.
   action createRun(r: int): bool = {
-    nondet kind = Set(Scoping, Implementation, Review, Handoff, Merge, Answer, Chat, Ops, Check).oneOf()
+    nondet kind = Set(Scoping, Implementation, Review, Handoff, Merge, Answer, Ops, Check).oneOf()
     createRunOf(r, kind)
   }
 

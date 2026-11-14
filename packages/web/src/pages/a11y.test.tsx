@@ -62,7 +62,6 @@ const doneRows = (): DoneRow[] => {
   return [
     { kind: "issue", issue: { key, title, status, prs, closedAt, updatedAt } },
     { kind: "watch", watch: doneWatch({ id: "w2", issue: "WT-2", doneAt: "2026-10-20T12:00:00.000Z", issueTitle: null }) },
-    { kind: "watch", watch: doneWatch({ id: "w3", issue: null, firstRunKind: "chat", prompt: "Look at the logs" }) },
     { kind: "watch", watch: doneWatch({ id: "w4", issue: null, firstRunKind: "ops", ops: { action: "release", status: "done", tag: "release-12" } }) },
     { kind: "watch", watch: doneWatch({ id: "w5", issue: null, firstRunKind: "check" }) },
   ];
@@ -252,7 +251,11 @@ const alert = () => within(main()).findAllByRole("alert");
 // loads, and the data state is not an empty page.
 type Shows = Record<State, () => Promise<unknown>>;
 const pages: Record<string, Shows> = {
-  "/": { empty: text("0 open"), data: text("1 open"), error: alert },
+  "/": {
+    empty: text("Issue sync of WT: no sync yet."),
+    data: () => within(main()).findAllByRole("list", { name: "Items" }),
+    error: text("Could not load the sightings."),
+  },
   "/inbox/routing": { empty: text("No open sightings."), data: article("WT-30 New issue"), error: alert },
   "/inbox/questions": { empty: text("No open questions."), data: article("Which store holds agent messages?"), error: alert },
   "/inbox/extractions": { empty: text(/^No /), data: article(/./), error: alert },
