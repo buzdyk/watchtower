@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { and, asc, eq, isNotNull, type SQL, sql } from "drizzle-orm";
 import {
   DRAIN_MS,
+  EndDrainQuery,
   LEASE_TTL_MS,
   ReleaseLease,
   type RunnerDrain,
@@ -15,7 +16,7 @@ import {
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { runnerReport } from "../db/schema.ts";
-import { HttpError, now, readBody, teamOf } from "../http.ts";
+import { HttpError, now, readBody, teamOf, validate } from "../http.ts";
 import { activeOpsRun } from "./runs.ts";
 
 type LeaseRow = { leaseRunner: string | null; leasePid: number | null; leaseExpiresAt: string | null };
@@ -190,10 +191,13 @@ export function runnerRoutes(db: Api) {
         });
         return c.json(drain);
       })
-      // Removes the drain record of the team. 204 also with no record.
+      // Removes the drain record of the team. With since, only the record with that since goes, so that a late end of
+      // an older drain does not remove the record of a newer drain. With no since, any record goes. 204 also when no
+      // record goes: then the write changes no row and sends no event.
       .delete("/drain", async (c) => {
-        const team = teamOf(c);
-        await db.write((tx) => clearDrain(tx, eq(runnerReport.team, team)));
+        const { team, since } = validate(EndDrainQuery, c.req.query());
+        const ofSince = since === undefined ? undefined : eq(runnerReport.drainSince, since);
+        await db.write((tx) => clearDrain(tx, and(eq(runnerReport.team, team), ofSince)));
         return c.body(null, 204);
       })
   );

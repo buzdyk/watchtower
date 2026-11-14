@@ -402,6 +402,31 @@ describe("the drain record of the runner", () => {
     expect((await client.runner.get({ team: "NS" })).drain).toBeNull();
   });
 
+  it("removes only the record with the since of the DELETE, and any record with no since", async () => {
+    const { call, client } = await setup();
+    const run = await runningOps(client);
+    const at = Date.now();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(at);
+    // A drain from a console, then the drain of the ops run, which replaces it.
+    const older = await client.runner.drain({ opsRunId: null, runner: A.runner });
+    vi.setSystemTime(at + 1_000);
+    const newer = await client.runner.drain({ opsRunId: run.id, runner: A.runner });
+    vi.useRealTimers();
+    // The late end of the console drain keeps the record of the ops run.
+    await client.runner.endDrain({ since: older.since });
+    expect((await client.runner.get()).drain).toEqual(newer);
+    await client.runner.endDrain({ since: newer.since });
+    expect((await client.runner.get()).drain).toBeNull();
+    // With no since, the DELETE removes any record: "Go on now" of the web app.
+    await client.runner.drain({ opsRunId: null, runner: A.runner });
+    await client.runner.endDrain();
+    expect((await client.runner.get()).drain).toBeNull();
+    for (const since of ["a", "2026-10-26", "0000-01-01T00:00:00.000Z"]) {
+      expect((await call("DELETE", `/runner/drain?since=${since}`)).status, since).toBe(400);
+    }
+  });
+
   it("gives drain null in GET /runner after until", async () => {
     const { client } = await setup();
     const drain = await client.runner.drain({ opsRunId: null, runner: A.runner });
