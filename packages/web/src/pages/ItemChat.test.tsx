@@ -101,6 +101,13 @@ describe("Chat on an ask", () => {
     // The nav reads the open asks for its count. The chat page reads no list of all the asks.
     expect(client.asks.list.mock.calls.filter(([params]) => params?.status !== "open")).toEqual([]);
   });
+  it("says that the ask of the chat page could not load when its read fails", async () => {
+    // allAsks has no k1, so the read of the ask gives 404.
+    const client = fakeClient({ getChat: async () => chatWithRuns({ id: "c7", askId: "k1" }) });
+    const v = view(client, "/chats/c7");
+    expect(await v.findByText(/could not load it/)).toHaveTextContent(/^About the ask: could not load it: /);
+    expect(client.asks.get).toHaveBeenCalledWith("k1");
+  });
 });
 
 describe("Chat on an extraction", () => {
@@ -196,5 +203,15 @@ describe("Chat on an extraction", () => {
     const v = view(client, "/chats/c7");
     const about = await v.findByText(/^About the extraction/);
     expect(await within(about).findByRole("link", { name: "Retry the Linear sync" })).toHaveAttribute("href", "/chats/c1");
+  });
+
+  it("says that the extraction of the chat page could not load when its read fails", async () => {
+    const client = fakeClient({
+      getChat: async () => chatWithRuns({ id: "c7", extractionId: "e1" }),
+      getExtraction: async () => Promise.reject(new Error("extraction not found")),
+    });
+    const v = view(client, "/chats/c7");
+    expect(await v.findByText(/could not load it/)).toHaveTextContent(/^About the extraction: could not load it: extraction not found$/);
+    expect(client.extractions.get).toHaveBeenCalledWith("e1");
   });
 });

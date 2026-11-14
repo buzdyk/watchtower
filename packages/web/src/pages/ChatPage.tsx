@@ -238,11 +238,12 @@ function ChatView({ chatId }: { chatId: string }) {
 }
 
 // The item whose Chat started the chat: "About the extraction <title>" or "About the ask <title>", with a link to the
-// page of the watch or the chat of the item. The line names the item without its title until the item loads, or
-// when it does not load. A chat that no item started has no line.
+// page of the watch or the chat of the item. The line names the item without its title until the item loads. When the
+// read fails, the line says so with the error. A chat that no item started has no line.
 function AboutLine({ chat }: { chat: Chat }) {
   const client = useClient();
   const [item, setItem] = useState<{ title: string; path: string | null } | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const kind = chat.extractionId ? "extraction" : chat.askId ? "ask" : null;
   useEffect(() => {
     let live = true;
@@ -253,7 +254,7 @@ function AboutLine({ chat }: { chat: Chat }) {
         : null;
     load?.then(
       (found) => live && found && setItem({ title: found.title, path: ownerPath(found) }),
-      () => {},
+      (err) => live && setError(err instanceof Error ? err.message : String(err)),
     );
     return () => {
       live = false;
@@ -264,6 +265,7 @@ function AboutLine({ chat }: { chat: Chat }) {
     <p className="card-meta">
       <span>
         About the {kind}
+        {error && `: could not load it: ${error}`}
         {item && (
           <>
             {" "}
