@@ -554,12 +554,22 @@ a {
   background: var(--danger-muted);
 }
 
+/* A count that is information, not an alert: a plain number in gray. Gray 10 is below the 4.5:1 contrast of WCAG AA
+   for small text: the user asked for the lower contrast (WT-855). */
+.count-plain {
+  font-size: var(--text-sm);
+  font-weight: 400;
+  color: var(--gray-10);
+  font-variant-numeric: tabular-nums;
+}
+
 /* The count and the mark of a nav link stay together at the right edge. */
-.nav-links .count {
+.nav-links .count,
+.nav-links .count-plain {
   margin-left: auto;
 }
 
-.nav-links .count + .count {
+.nav-links .count-plain + .count {
   margin-left: var(--space-1);
 }
 
