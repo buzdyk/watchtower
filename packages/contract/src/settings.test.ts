@@ -39,6 +39,35 @@ describe("settings.ts", () => {
     }
   });
 
+  it("reads a version with no fullReviewPaths key with the default list, and a write needs a list of hold globs", () => {
+    const { fullReviewPaths: _f, ...old } = DEFAULT_TEAM_SETTINGS;
+    expect(DEFAULT_TEAM_SETTINGS.fullReviewPaths).toEqual([
+      "packages/runner/src/gate.ts",
+      "packages/contract/src/merge.ts",
+      "packages/runner/src/merge-check.ts",
+      "packages/runner/src/run-env.ts",
+      "packages/runner/src/mcp-servers.ts",
+      "packages/runner/src/tools.ts",
+      "packages/runner/src/handoff-tools.ts",
+      "packages/runner/src/answer-tools.ts",
+      "packages/runner/src/issue-tools.ts",
+      "packages/runner/src/scoping-tools.ts",
+      "packages/runner/src/ops-tools.ts",
+      "packages/runner/src/test-tools.ts",
+      "packages/runner/src/pr-url.ts",
+    ]);
+    expect(StoredTeamSettings.parse(old).fullReviewPaths).toEqual(DEFAULT_TEAM_SETTINGS.fullReviewPaths);
+    expect(StoredTeamSettings.parse(old).fullReviewPaths).not.toBe(DEFAULT_TEAM_SETTINGS.fullReviewPaths);
+    expect(StoredTeamSettings.parse({ ...old, fullReviewPaths: [] }).fullReviewPaths).toEqual([]);
+    const write = (settings: unknown) => WriteSettingsVersion.safeParse({ base: null, note: "", settings }).success;
+    expect(write({ ...DEFAULT_TEAM_SETTINGS, fullReviewPaths: [] })).toBe(true);
+    expect(write({ ...DEFAULT_TEAM_SETTINGS, fullReviewPaths: ["docs/**", "src/*.ts"] })).toBe(true);
+    expect(write(old)).toBe(false);
+    for (const bad of [["/docs/**"], ["./a.ts"], ["docs/"], ["{a,b}.ts"], [""], [" a.ts"], "docs/**", null]) {
+      expect(write({ ...DEFAULT_TEAM_SETTINGS, fullReviewPaths: bad }), JSON.stringify(bad)).toBe(false);
+    }
+  });
+
   it("reads a version with no skimMaxLines key with 50, and a write needs a whole number of 0 or more", () => {
     const { skimMaxLines: _m, ...old } = DEFAULT_TEAM_SETTINGS;
     expect(DEFAULT_TEAM_SETTINGS.skimMaxLines).toBe(50);

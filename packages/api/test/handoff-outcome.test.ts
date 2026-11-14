@@ -17,9 +17,9 @@ const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 
 type Client = Awaited<ReturnType<typeof setup>>["client"];
 
-const jev = { model: "jev-latest@1.14.0", pOutput: 0.92, pLight: 0.85, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50 };
+const jev = { model: "jev-latest@1.14.0", pOutput: 0.92, pLight: 0.85, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] };
 const shapes = {
-  shotsFull: { proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev", model: null, pOutput: null, pLight: null, outputThreshold: null, lightThreshold: null, skimMaxLines: null },
+  shotsFull: { proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev", model: null, pOutput: null, pLight: null, outputThreshold: null, lightThreshold: null, skimMaxLines: null, reviewPaths: null },
   outputLight: { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", ...jev },
   outputSkim: { proof: "output", proofReason: "jev", review: "skim", reviewReason: "size", ...jev, pLight: 0.5 },
 } satisfies Record<string, HandoffShape>;

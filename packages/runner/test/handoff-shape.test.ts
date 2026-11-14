@@ -15,7 +15,7 @@ const THRESHOLDS: ShapeThresholds = {
   skimMaxLines: DEFAULT_TEAM_SETTINGS.skimMaxLines,
 };
 
-const HOLD_PATHS = ["docs/adrs/**", "packages/api/migrations/**"];
+const REVIEW_PATHS = ["docs/adrs/**", "packages/api/migrations/**"];
 const FILES: BranchFile[] = [
   { path: "packages/runner/src/claim.ts", added: 12, removed: 3 },
   { path: "packages/runner/test/claim.test.ts", added: 40, removed: 0 },
@@ -27,13 +27,13 @@ function setup({
   answer,
   files = FILES,
   jev = true,
-  holdPaths = () => HOLD_PATHS,
+  reviewPaths = () => REVIEW_PATHS,
   thresholds = () => THRESHOLDS,
 }: {
   answer?: HandoffAnswer | Error;
   files?: BranchFile[] | Error;
   jev?: boolean;
-  holdPaths?: () => string[];
+  reviewPaths?: () => string[];
   thresholds?: () => ShapeThresholds;
 } = {}) {
   const port = {
@@ -50,7 +50,7 @@ function setup({
     return { files, paths: files.map((f) => f.path) };
   });
   const lines: string[] = [];
-  const pick = createHandoffShape({ jev: jev ? port : undefined, holdPaths, thresholds, lineCounts, log: (m) => lines.push(m) });
+  const pick = createHandoffShape({ jev: jev ? port : undefined, reviewPaths, thresholds, lineCounts, log: (m) => lines.push(m) });
   return { pick, port, lineCounts, lines };
 }
 
@@ -70,6 +70,7 @@ describe("the pick of the shape of a handoff run (the first Contract table of WT
       outputThreshold: null,
       lightThreshold: null,
       skimMaxLines: null,
+      reviewPaths: null,
     });
     expect(port.handoff).not.toHaveBeenCalled();
     expect(lineCounts).not.toHaveBeenCalled();
@@ -88,6 +89,7 @@ describe("the pick of the shape of a handoff run (the first Contract table of WT
       outputThreshold: null,
       lightThreshold: null,
       skimMaxLines: null,
+      reviewPaths: null,
     });
     expect(lines).toEqual([]);
     expect(lineCounts).not.toHaveBeenCalled();
@@ -148,43 +150,91 @@ describe("the pick of the shape of a handoff run (the first Contract table of WT
     expect(await pick("run1", input)).toMatchObject({ review: "full", reviewReason: "jev-unsure", pLight: 0.79 });
   });
 
-  it("the PR touches a merge hold path: full with the reason hold-path wins over Jev, and the proof stays as Jev gives it", async () => {
+  it("a branch path matches a full review path: full with the reason review-path wins over Jev, the shape lists the matches, and the proof stays as Jev gives it", async () => {
     const files = [...FILES, { path: "docs/adrs/0031-the-shape.md", added: 80, removed: 0 }];
     const { pick, port } = setup({ files, answer: jevAnswer(0.95, 0.99) });
     expect(await pick("run1", input)).toEqual({
       proof: "output",
       proofReason: "jev",
       review: "full",
-      reviewReason: "hold-path",
+      reviewReason: "review-path",
       model: "jev-latest@1.14.0",
       pOutput: 0.95,
       pLight: 0.99,
       outputThreshold: 0.8,
       lightThreshold: 0.8,
       skimMaxLines: 50,
+      reviewPaths: ["docs/adrs/0031-the-shape.md"],
     });
     expect(port.handoff).toHaveBeenCalledOnce();
   });
 
-  // The hold paths come from the settings of the team, which change with no restart: each pick reads them again.
-  it("a new merge_hold_paths applies to the next pick: full with the reason hold-path", async () => {
-    let holdPaths = HOLD_PATHS;
-    const { pick } = setup({ answer: jevAnswer(0.95, 0.99), holdPaths: () => holdPaths });
-    expect(await pick("run1", input)).toMatchObject({ review: "light", reviewReason: "jev" });
-    holdPaths = ["packages/runner/src/*.ts"];
-    expect(await pick("run1", input)).toMatchObject({ review: "full", reviewReason: "hold-path" });
+  it("no path matches: rule 3 picks the review, and reviewPaths is []", async () => {
+    expect(await setup({ answer: jevAnswer(0.95, 0.99) }).pick("run1", input)).toMatchObject({ review: "light", reviewReason: "jev", reviewPaths: [] });
+  });
+
+  // The default lists: docs/adrs/** and the migrations hold the merge, but they are not full review paths (WT-845).
+  it("a branch path matches only a merge hold path of the default settings: rule 4 does not apply", async () => {
+    const files = [
+      { path: "docs/adrs/0031-the-shape.md", added: 80, removed: 0 },
+      { path: "packages/api/migrations/20261114_x.sql", added: 3, removed: 0 },
+      { path: "packages/contract/src/client.ts", added: 3, removed: 0 },
+    ];
+    const reviewPaths = () => DEFAULT_TEAM_SETTINGS.fullReviewPaths;
+    expect(await setup({ files, answer: jevAnswer(0.95, 0.99), reviewPaths }).pick("run1", input)).toMatchObject({
+      review: "light",
+      reviewReason: "jev",
+      reviewPaths: [],
+    });
+    expect(await setup({ files, answer: jevAnswer(0.95, 0.5), reviewPaths }).pick("run1", input)).toMatchObject({
+      review: "full",
+      reviewReason: "jev-unsure",
+      reviewPaths: [],
+    });
+    const tools = [...files, { path: "packages/runner/src/tools.ts", added: 1, removed: 0 }];
+    expect(await setup({ files: tools, answer: jevAnswer(0.95, 0.99), reviewPaths }).pick("run1", input)).toMatchObject({
+      review: "full",
+      reviewReason: "review-path",
+      reviewPaths: ["packages/runner/src/tools.ts"],
+    });
+  });
+
+  it("an empty fullReviewPaths: rule 4 never applies", async () => {
+    const files = [{ path: "docs/adrs/0031-the-shape.md", added: 80, removed: 0 }];
+    expect(await setup({ files, answer: jevAnswer(0.95, 0.99), reviewPaths: () => [] }).pick("run1", input)).toMatchObject({
+      review: "light",
+      reviewReason: "jev",
+      reviewPaths: [],
+    });
+  });
+
+  it("records the matched paths sorted, with no repeats, and at most 20", async () => {
+    const files = Array.from({ length: 25 }, (_, i) => ({ path: `docs/adrs/${String(24 - i).padStart(4, "0")}.md`, added: 1, removed: 0 }));
+    const { pick } = setup({ files, answer: jevAnswer(0.95, 0.99) });
+    const shape = await pick("run1", input);
+    expect(shape.reviewPaths).toEqual(Array.from({ length: 20 }, (_, i) => `docs/adrs/${String(i).padStart(4, "0")}.md`));
+    expect(HandoffShape.safeParse(shape).success).toBe(true);
+  });
+
+  // The full review paths come from the settings of the team, which change with no restart: each pick reads them again.
+  it("a new full_review_paths applies to the next pick: full with the reason review-path", async () => {
+    let reviewPaths = REVIEW_PATHS;
+    const { pick } = setup({ answer: jevAnswer(0.95, 0.99), reviewPaths: () => reviewPaths });
+    expect(await pick("run1", input)).toMatchObject({ review: "light", reviewReason: "jev", reviewPaths: [] });
+    reviewPaths = ["packages/runner/src/*.ts"];
+    expect(await pick("run1", input)).toMatchObject({ review: "full", reviewReason: "review-path", reviewPaths: ["packages/runner/src/claim.ts"] });
   });
 
   // Rule 4 applies only after rule 3: with no Jev answer, the pick ends at rule 2.
-  it("the PR touches a merge hold path with no JEV_API_TOKEN: shots and full with the reason no-jev", async () => {
+  it("a branch path matches a full review path with no JEV_API_TOKEN: shots and full with the reason no-jev, and no review paths", async () => {
     const { pick } = setup({ jev: false, files: [{ path: "packages/api/migrations/20261110_x.sql", added: 3, removed: 0 }] });
-    expect(await pick("run1", input)).toMatchObject({ proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev" });
+    expect(await pick("run1", input)).toMatchObject({ proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev", reviewPaths: null });
   });
 
-  it("the PR touches a merge hold path and the Jev call fails: shots and full with the reason no-jev", async () => {
+  it("a branch path matches a full review path and the Jev call fails: shots and full with the reason no-jev", async () => {
     const files = [{ path: "packages/api/migrations/20261110_x.sql", added: 3, removed: 0 }];
     const { pick, port } = setup({ files, answer: new Error("Jev: HTTP 503") });
-    expect(await pick("run1", input)).toMatchObject({ proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev" });
+    expect(await pick("run1", input)).toMatchObject({ proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev", reviewPaths: null });
     expect(port.handoff).toHaveBeenCalledOnce();
   });
 
@@ -203,6 +253,7 @@ describe("the pick of the shape of a handoff run (the first Contract table of WT
       outputThreshold: 0.75,
       lightThreshold: 0.85,
       skimMaxLines: 50,
+      reviewPaths: [],
     });
   });
 
@@ -214,15 +265,17 @@ describe("the pick of the shape of a handoff run (the first Contract table of WT
     expect(await pick("run1", input)).toMatchObject({ proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", outputThreshold: 0.6, lightThreshold: 0.65 });
   });
 
-  it("a hold path with a Jev answer records the light threshold, and full with the reason hold-path", async () => {
+  it("a full review path with a Jev answer records the light threshold, and full with the reason review-path", async () => {
     const files = [{ path: "docs/adrs/0031-the-shape.md", added: 80, removed: 0 }];
     const { pick } = setup({ files, answer: jevAnswer(0.5, 0.99), thresholds: () => ({ output: 0.3, light: 0.4, skimMaxLines: 50 }) });
-    expect(await pick("run1", input)).toMatchObject({ proof: "output", review: "full", reviewReason: "hold-path", outputThreshold: 0.3, lightThreshold: 0.4 });
+    expect(await pick("run1", input)).toMatchObject({ proof: "output", review: "full", reviewReason: "review-path", outputThreshold: 0.3, lightThreshold: 0.4 });
   });
 
   it("each shape that the pick gives parses as a HandoffShape", async () => {
     for (const answer of [jevAnswer(0.8, 0.8), jevAnswer(0.79, 0.79), new Error("Jev: HTTP 503")]) {
       expect(HandoffShape.safeParse(await setup({ answer }).pick("run1", input)).success).toBe(true);
+      const files = [...FILES, { path: "docs/adrs/0031-the-shape.md", added: 1, removed: 0 }];
+      expect(HandoffShape.safeParse(await setup({ answer, files }).pick("run1", input)).success).toBe(true);
     }
   });
 });
@@ -259,6 +312,7 @@ describe("the size rule of the pick of the shape", () => {
         outputThreshold: 0.8,
         lightThreshold: 0.8,
         skimMaxLines: 50,
+        reviewPaths: [],
       });
     }
   });
@@ -290,13 +344,14 @@ describe("the size rule of the pick of the shape", () => {
     });
   });
 
-  it("a small branch that touches a merge hold path: full with the reason hold-path, and the proof stays output", async () => {
+  it("a small branch that matches a full review path: full with the reason review-path, and the proof stays output", async () => {
     const files = [{ path: "packages/api/migrations/20261114_x.sql", added: 3, removed: 0 }];
     expect(await setup({ files, answer: jevAnswer(0.9, 0.9) }).pick("run1", input)).toMatchObject({
       proof: "output",
       proofReason: "jev",
       review: "full",
-      reviewReason: "hold-path",
+      reviewReason: "review-path",
+      reviewPaths: ["packages/api/migrations/20261114_x.sql"],
     });
   });
 
@@ -311,6 +366,7 @@ describe("the size rule of the pick of the shape", () => {
       outputThreshold: 0.6,
       lightThreshold: 0.9,
       skimMaxLines: 50,
+      reviewPaths: [],
     });
     expect(await setup({ files: sized(10), answer: jevAnswer(0.59, 0.3), thresholds }).pick("run1", input)).toMatchObject({
       proof: "shots",
@@ -330,6 +386,7 @@ describe("the size rule of the pick of the shape", () => {
       review: "full",
       reviewReason: "jev-unsure",
       skimMaxLines: 20,
+      reviewPaths: [],
     });
     expect(await setup({ files: sized(20), answer: jevAnswer(0.9, 0.5), thresholds }).pick("run1", input)).toEqual({
       ...skim,
@@ -339,11 +396,12 @@ describe("the size rule of the pick of the shape", () => {
       outputThreshold: 0.8,
       lightThreshold: 0.8,
       skimMaxLines: 20,
+      reviewPaths: [],
     });
     // 120 is over the default 50: with the default, the same branch gives no skim.
     const wide = () => ({ ...THRESHOLDS, skimMaxLines: 120 });
     expect(await setup({ files: sized(120), answer: jevAnswer(0.9, 0.5), thresholds: wide }).pick("run1", input)).toMatchObject({ ...skim, skimMaxLines: 120 });
-    expect(await setup({ files: sized(120), answer: jevAnswer(0.9, 0.5) }).pick("run1", input)).toMatchObject({ review: "full", skimMaxLines: 50 });
+    expect(await setup({ files: sized(120), answer: jevAnswer(0.9, 0.5) }).pick("run1", input)).toMatchObject({ review: "full", skimMaxLines: 50, reviewPaths: [] });
   });
 
   it("a limit of 0 gives skim only to a branch with no changed lines", async () => {
@@ -358,7 +416,7 @@ describe("the size rule of the pick of the shape", () => {
   it("a new skimMaxLines applies to the next pick, with no restart", async () => {
     let thresholds = THRESHOLDS;
     const { pick } = setup({ files: sized(80), answer: jevAnswer(0.9, 0.5), thresholds: () => thresholds });
-    expect(await pick("run1", input)).toMatchObject({ review: "full", skimMaxLines: 50 });
+    expect(await pick("run1", input)).toMatchObject({ review: "full", skimMaxLines: 50, reviewPaths: [] });
     thresholds = { ...THRESHOLDS, skimMaxLines: 80 };
     expect(await pick("run1", input)).toMatchObject({ ...skim, skimMaxLines: 80 });
   });
@@ -371,7 +429,7 @@ describe("the Jev handoff call", () => {
   });
 
   // A repo with a main branch and a branch that changes a text file, adds a binary file, renames a file and adds a
-  // file with a non-ASCII path under a hold path.
+  // file with a non-ASCII path under a full review path.
   function repo(): string {
     const dir = mkdtempSync(join(tmpdir(), "handoff-shape-"));
     dirs.push(dir);
@@ -411,7 +469,7 @@ describe("the Jev handoff call", () => {
     const fetch = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response(JSON.stringify(answer)));
     const logs: string[] = [];
     const jev = createJev("t", { env: { GH_TOKEN: "runner-gh-value" }, log: (m) => logs.push(m), fetch });
-    const pick = createHandoffShape({ jev, holdPaths: () => HOLD_PATHS, thresholds: () => THRESHOLDS, log: (m) => logs.push(m) });
+    const pick = createHandoffShape({ jev, reviewPaths: () => REVIEW_PATHS, thresholds: () => THRESHOLDS, log: (m) => logs.push(m) });
 
     const shape = await pick("run1", { fullHandoff: false, worktree: repo(), base: "main", title: "Use runner-gh-value", description: "Spec." });
 
@@ -426,14 +484,14 @@ describe("the Jev handoff call", () => {
     expect(sent).not.toContain("SECRET_CONTENT");
     expect(sent).not.toContain("@@");
     expect(logs).toEqual(["jev handoff: 1 redactions"]);
-    // The branch adds an ADR, so the review is full with the reason hold-path.
-    expect(shape).toMatchObject({ proof: "output", proofReason: "jev", review: "full", reviewReason: "hold-path", model: "jev-latest@1.14.0" });
+    // The branch adds an ADR, so the review is full with the reason review-path.
+    expect(shape).toMatchObject({ proof: "output", proofReason: "jev", review: "full", reviewReason: "review-path", model: "jev-latest@1.14.0" });
   });
 
   // A stacked branch: feature starts on stack, stack is amended after that, so the merge base of feature and
-  // stack is the commit of main. The stack PR adds a migration, a hold path. With content, the amend also changes
-  // the migration. With reset, a force-push takes the commit of the stack PR out of stack, and stack is main again.
-  // The stack PR also adds src/big.ts, a file that is not a hold path.
+  // stack is the commit of main. The stack PR adds a migration, a full review path. With content, the amend also
+  // changes the migration. With reset, a force-push takes the commit of the stack PR out of stack, and stack is main again.
+  // The stack PR also adds src/big.ts, a file that is not a full review path.
   function stackedRepo({ content = false, reset = false }: { content?: boolean; reset?: boolean } = {}): string {
     const dir = mkdtempSync(join(tmpdir(), "handoff-shape-"));
     dirs.push(dir);
@@ -467,7 +525,7 @@ describe("the Jev handoff call", () => {
     const dir = stackedRepo();
     expect(await branchLineCounts(dir, "stack")).toEqual({ files: [{ path: "feat.ts", added: 1, removed: 0 }], paths: ["feat.ts"] });
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async (_call: { files: BranchFile[] }, _signal?: AbortSignal) => jevAnswer(0.9, 0.9)) } satisfies JevPort;
-    const pick = createHandoffShape({ jev, holdPaths: () => HOLD_PATHS, thresholds: () => THRESHOLDS, log: () => {} });
+    const pick = createHandoffShape({ jev, reviewPaths: () => REVIEW_PATHS, thresholds: () => THRESHOLDS, log: () => {} });
     expect(await pick("run1", { fullHandoff: false, worktree: dir, base: "stack", ...ISSUE })).toMatchObject({ review: "skim", reviewReason: "size" });
   });
 
@@ -478,7 +536,7 @@ describe("the Jev handoff call", () => {
     expect(await branchLineCounts(dir, "stack")).toEqual({ files: [{ path: "feat.ts", added: 1, removed: 0 }], paths: ["feat.ts"] });
   });
 
-  // The paths keep the migration: the branch has a version of it that differs from the base. Rule 4 holds the
+  // The paths keep the migration: the branch has a version of it that differs from the base. Rule 4 gives the full
   // review then, so the error is on the safe side.
   it("a stacked base that was amended with a change of its files after the branch: only the files of the branch go to Jev", async () => {
     expect(await branchLineCounts(stackedRepo({ content: true }), "stack")).toEqual({
@@ -487,11 +545,15 @@ describe("the Jev handoff call", () => {
     });
   });
 
-  it("a stacked base reset to drop a commit with a migration that the branch has: review full, reason hold-path", async () => {
+  it("a stacked base reset to drop a commit with a migration that the branch has: review full, reason review-path", async () => {
     const dir = stackedRepo({ reset: true });
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async (_call: { files: BranchFile[] }, _signal?: AbortSignal) => jevAnswer(0.9, 0.9)) } satisfies JevPort;
-    const pick = createHandoffShape({ jev, holdPaths: () => HOLD_PATHS, thresholds: () => THRESHOLDS, log: () => {} });
-    expect(await pick("run1", { fullHandoff: false, worktree: dir, base: "stack", ...ISSUE })).toMatchObject({ review: "full", reviewReason: "hold-path" });
+    const pick = createHandoffShape({ jev, reviewPaths: () => REVIEW_PATHS, thresholds: () => THRESHOLDS, log: () => {} });
+    expect(await pick("run1", { fullHandoff: false, worktree: dir, base: "stack", ...ISSUE })).toMatchObject({
+      review: "full",
+      reviewReason: "review-path",
+      reviewPaths: ["packages/api/migrations/0001_x.sql"],
+    });
   });
 
   // The reset takes src/big.ts out of stack, so the PR brings it after step 0 merges the base, and Jev gets it.
@@ -506,11 +568,11 @@ describe("the Jev handoff call", () => {
     });
   });
 
-  it("a non-ASCII path under a hold path holds the review: full with the reason hold-path", async () => {
+  it("a non-ASCII path under a full review path gives the full review with the reason review-path", async () => {
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async (_call: { files: BranchFile[] }, _signal?: AbortSignal) => jevAnswer(0.9, 0.9)) } satisfies JevPort;
-    const pick = createHandoffShape({ jev, holdPaths: () => HOLD_PATHS, thresholds: () => THRESHOLDS, log: () => {} });
+    const pick = createHandoffShape({ jev, reviewPaths: () => REVIEW_PATHS, thresholds: () => THRESHOLDS, log: () => {} });
     const shape = await pick("run1", { fullHandoff: false, worktree: repo(), base: "main", ...ISSUE });
-    expect(shape).toMatchObject({ proof: "output", proofReason: "jev", review: "full", reviewReason: "hold-path" });
+    expect(shape).toMatchObject({ proof: "output", proofReason: "jev", review: "full", reviewReason: "review-path", reviewPaths: ["docs/adrs/0032-café.md"] });
     expect(jev.handoff.mock.calls[0]![0].files.map((f) => f.path)).toContain("docs/adrs/0032-café.md");
   });
 

@@ -52,11 +52,12 @@ describe("handoff shape", () => {
     outputThreshold: null,
     lightThreshold: null,
     skimMaxLines: null,
+    reviewPaths: null,
     ...overrides,
   });
   const handoff = (handoffShape: HandoffShape | null) => card(run({ kind: "handoff", issue: "WT-1", handoffShape }));
 
-  const jev = { model: "jev-latest@1.14.0", pOutput: 0.91, pLight: 0.42, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50 };
+  const jev = { model: "jev-latest@1.14.0", pOutput: 0.91, pLight: 0.42, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] };
   const cases: { reason: ShapeReason; shape: HandoffShape; text: string[] }[] = [
     {
       reason: "jev",
@@ -74,8 +75,21 @@ describe("handoff shape", () => {
       text: ["Proof shots, no Jev answer", "Review full, no Jev answer"],
     },
     {
+      reason: "review-path",
+      shape: shape({
+        ...jev,
+        proofReason: "jev-unsure",
+        pOutput: 0.5,
+        pLight: 0.95,
+        reviewReason: "review-path",
+        reviewPaths: ["packages/runner/src/gate.ts", "packages/runner/src/tools.ts"],
+      }),
+      text: ["Review full, full review path: packages/runner/src/gate.ts, packages/runner/src/tools.ts, 95% that light review is enough"],
+    },
+    // A stored shape from before WT-845.
+    {
       reason: "hold-path",
-      shape: shape({ ...jev, proofReason: "jev-unsure", pOutput: 0.5, pLight: 0.95, reviewReason: "hold-path" }),
+      shape: shape({ ...jev, proofReason: "jev-unsure", pOutput: 0.5, pLight: 0.95, reviewReason: "hold-path", reviewPaths: null }),
       text: ["Review full, merge hold path, 95% that light review is enough"],
     },
     {

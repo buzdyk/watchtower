@@ -31,6 +31,9 @@ export const TeamSettings = z.strictObject({
   autoMerge: AutoMerge,
   // The globs of the paths that hold a PR from a merge by the runner: a person merges it.
   mergeHoldPaths: z.array(HoldGlob),
+  // The globs of the paths that give a handoff run the full review (ADR 0031, rule 4): the files that change what a
+  // run can do. Each pick reads them. Empty: rule 4 never applies.
+  fullReviewPaths: z.array(HoldGlob),
   // The most agent turns of the runner at a time. The --max-runs flag of serve goes over it.
   maxRuns: z.number().int().min(1).max(INT4_MAX),
   // The number of the test PR of the release checks (ADR 0027). Null: a check run has no test tools.
@@ -45,8 +48,8 @@ export const TeamSettings = z.strictObject({
   skimMaxLines: z.number().int().min(0).max(INT4_MAX),
 });
 
-// The settings of a team with no settings version. The hold paths are the default hold paths of ADR 0036: paths of
-// the watchtower repo.
+// The settings of a team with no settings version. The hold paths are the default hold paths of ADR 0036, and the full
+// review paths the default full review paths of ADR 0031: paths of the watchtower repo.
 export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
   mergeMain: "conflicts",
   handoffAfterDev: "auto",
@@ -82,6 +85,21 @@ export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
     "packages/runner/test/bundles.test.ts",
     "packages/runner/test/settings.test.ts",
   ],
+  fullReviewPaths: [
+    "packages/runner/src/gate.ts",
+    "packages/contract/src/merge.ts",
+    "packages/runner/src/merge-check.ts",
+    "packages/runner/src/run-env.ts",
+    "packages/runner/src/mcp-servers.ts",
+    "packages/runner/src/tools.ts",
+    "packages/runner/src/handoff-tools.ts",
+    "packages/runner/src/answer-tools.ts",
+    "packages/runner/src/issue-tools.ts",
+    "packages/runner/src/scoping-tools.ts",
+    "packages/runner/src/ops-tools.ts",
+    "packages/runner/src/test-tools.ts",
+    "packages/runner/src/pr-url.ts",
+  ],
   maxRuns: 5,
   releaseTestPr: null,
   outputProofThreshold: 0.8,
@@ -102,6 +120,7 @@ export const StoredTeamSettings = z.object({
   devAfterScoping: DevAfterScoping.default(DEFAULT_TEAM_SETTINGS.devAfterScoping),
   autoMerge: AutoMerge.default(DEFAULT_TEAM_SETTINGS.autoMerge),
   mergeHoldPaths: TeamSettings.shape.mergeHoldPaths.default(() => [...DEFAULT_TEAM_SETTINGS.mergeHoldPaths]),
+  fullReviewPaths: TeamSettings.shape.fullReviewPaths.default(() => [...DEFAULT_TEAM_SETTINGS.fullReviewPaths]),
   maxRuns: TeamSettings.shape.maxRuns.default(DEFAULT_TEAM_SETTINGS.maxRuns),
   releaseTestPr: TeamSettings.shape.releaseTestPr.default(DEFAULT_TEAM_SETTINGS.releaseTestPr),
   outputProofThreshold: TeamSettings.shape.outputProofThreshold.default(DEFAULT_TEAM_SETTINGS.outputProofThreshold),

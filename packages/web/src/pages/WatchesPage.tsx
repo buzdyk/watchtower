@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { Link } from "react-router";
 import {
   DONE_LIMIT,
@@ -22,7 +22,8 @@ import { TeamCheckouts } from "../components/RunnerRow.tsx";
 import { MAIN_TEAM, useTeams, useTeamsFailed } from "../runners.tsx";
 import { formatDate, formatDuration } from "../time.ts";
 import { Time } from "../components/Time.tsx";
-import { useLive, useNow } from "../useLive.ts";
+import { type Live, useLive, useNow } from "../useLive.ts";
+import { useOpenWatches } from "../openWatches.tsx";
 import { topicsOf } from "../topics.ts";
 import { doneStillUp, OPS_ACTIONS, stacksAreOld } from "./OpsPage.tsx";
 import { HeldBy, RunHeartbeat, WaitsForCheck } from "./RunCard.tsx";
@@ -30,12 +31,11 @@ import { STAGES, type Stage, stageOf } from "../stages.ts";
 
 // The watches of one section that are not done, newest first. The API picks the rows and their order.
 // Scoping runs read the primary checkout of the runner of their team, so their pages show the state of each.
+// The page reads the shared load of the nav counts, so a bulk action changes the page and the counts at once.
 export function StagePage({ stage }: { stage: Stage }) {
-  const client = useClient();
-  const state = useLive(
-    async (): Promise<InProgressWatch[]> => (await client.inProgress.list()).filter((w) => stageOf(w) === stage),
-    topicsOf("inProgress"),
-  );
+  const open = useOpenWatches();
+  const data = useMemo(() => open.data?.filter((w) => stageOf(w) === stage), [open.data, stage]);
+  const state: Live<InProgressWatch[]> = { ...open, data };
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   // The result of the last bulk action. It stays when the action moved the last watch from the page.
   const [result, setResult] = useState<BulkResult | null>(null);
@@ -70,7 +70,15 @@ export function StagePage({ stage }: { stage: Stage }) {
               picked={picked}
               onResult={setResult}
               onSelect={(ids) => setSelected(new Set(ids))}
-              onDone={(ids) => state.update((list) => list.filter((w) => !ids.has(w.id)))}
+              onDone={(moved) =>
+                state.update((list) =>
+                  list.flatMap((w) => {
+                    if (!moved.has(w.id)) return [w];
+                    const run = moved.get(w.id);
+                    return run ? [withRun(w, run)] : [];
+                  }),
+                )
+              }
             />
             <ul className="stack">
               {rows.map((w) => (
@@ -95,7 +103,21 @@ export function StagePage({ stage }: { stage: Stage }) {
 
 type BulkResult = { ok: string; failed: string[] };
 
-type BulkAction = { key: string; label: string; verb: string; run: (id: string) => Promise<unknown> };
+// run returns the new run of the watch, or null when the watch is done and leaves every stage.
+type BulkAction = {
+  key: string;
+  label: string;
+  verb: string;
+  run: (w: InProgressWatch) => Promise<Run | null>;
+};
+
+// The row of the shared load with the new run of a bulk action. A load after the click can already have the run and
+// newer facts, so the row stays as it is. Else the new run is the newest run, so stageOf puts the watch in its stage
+// before the next load. The other facts of the row stay as the load gave them.
+function withRun(w: InProgressWatch, run: Run): InProgressWatch {
+  if (w.latestRun?.id === run.id) return w;
+  return { ...w, latestRun: run, runCount: w.runCount + 1 };
+}
 
 // The select-all box and the actions for the selected watches. An action runs on each watch in turn. The
 // watches that it fails on stay selected, with the reasons.
@@ -112,8 +134,9 @@ function BulkBar({
   picked: InProgressWatch[];
   onResult: (result: BulkResult | null) => void;
   onSelect: (ids: string[]) => void;
-  // The watches that the action moved from the page.
-  onDone: (ids: ReadonlySet<string>) => void;
+  // The new run of each watch that the action changed, or null for a done watch. The shared load and each
+  // stage read the row, so a watch in Dev after Start dev is in the Dev page and its count.
+  onDone: (moved: ReadonlyMap<string, Run | null>) => void;
 }) {
   const client = useClient();
   const [busy, setBusy] = useState<string | null>(null);
@@ -124,22 +147,29 @@ function BulkBar({
             key: "dev",
             label: "Start dev",
             verb: "Started dev on",
-            run: (id: string) => client.watches.startRun(id, { kind: "dev", prompt: "" }),
+            run: (w: InProgressWatch) => client.watches.startRun(w.id, { kind: "dev", prompt: "" }),
           },
         ]
       : []),
-    { key: "done", label: "Mark done", verb: "Marked done", run: (id: string) => client.watches.done(id) },
+    {
+      key: "done",
+      label: "Mark done",
+      verb: "Marked done",
+      run: async (w: InProgressWatch) => {
+        await client.watches.done(w.id);
+        return null;
+      },
+    },
   ];
   const all = picked.length === rows.length;
   const apply = async (action: BulkAction) => {
     setBusy(action.key);
     onResult(null);
-    const done = new Set<string>();
+    const done = new Map<string, Run | null>();
     const failed: string[] = [];
     for (const w of picked) {
       try {
-        await action.run(w.id);
-        done.add(w.id);
+        done.set(w.id, await action.run(w));
       } catch (err) {
         failed.push(`${w.issue ?? titleOf(inProgressFacts(w))}: ${err instanceof Error ? err.message : String(err)}`);
       }

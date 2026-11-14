@@ -1,7 +1,8 @@
 #!/bin/bash
 # Checks scripts/handoff-stats against a fixture api: the window, the rows for each shape and the row with no shape,
 # the counts from the activity of each run, and the misses (answer runs after a handoff, extractions after the merge).
-# With --buckets: the pLight and the pOutput tables, from the outcome of each run and the review rounds.
+# With --buckets: the pLight and the pOutput tables, from the outcome of each run and the review rounds, and the tables
+# of the review reasons and of the matched review paths.
 set -u
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
@@ -32,6 +33,11 @@ const shapes = {
 const shape = (proof, review) => shapes[`${proof}/${review}`];
 // The size rule gives skim at any pLight, with output proof.
 const skim = { proof: "output", proofReason: "jev", review: "skim", reviewReason: "size", ...jev(0.9, 0.56) };
+// Rule 4 gives full with the reason review-path and the paths that matched, whatever pLight is (WT-845).
+const reviewPath = (reviewPaths) => ({
+  proof: "output", proofReason: "jev", review: "full", reviewReason: "review-path", ...jev(0.3, 0.3),
+  outputThreshold: 0.3, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths,
+});
 // The outcome of a run (ADR 0031): the slice counts only in a full review, a shot-only count only in a shots proof.
 const outcome = (sliceBlocking, sliceNonBlocking, regrillBlocking, proofDefects, shotOnlyDefects) =>
   ({ sliceBlocking, sliceNonBlocking, regrillBlocking, proofDefects, shotOnlyDefects });
@@ -80,7 +86,7 @@ const runs = [
     run("h15", "w10", "handoff", at(5, 10), {
       handoffShape: {
         proof: "shots", proofReason: "jev-unsure", review: "full", reviewReason: "jev-unsure", ...jev(0.85, 0.6),
-        outputThreshold: 0.9, lightThreshold: 0.8, skimMaxLines: 50,
+        outputThreshold: 0.9, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [],
       },
       handoffOutcome: outcome(0, 3, 2, 0, 0),
     }),
@@ -95,6 +101,10 @@ const runs = [
     run("h19", "w14", "handoff", at(5, 10), { handoffShape: skim, handoffOutcome: outcome(null, null, 1, 0, null) }),
     run("a7", "w14", "answer", at(5, 14)),
     run("h20", "w15", "handoff", at(5, 10), { handoffShape: skim, handoffOutcome: outcome(null, null, 0, 0, null) }),
+    // Two runs that rule 4 gave the full review with the reason review-path (WT-845), in buckets of their own, with no
+    // outcome. Both matched tools.ts, and h21 also gate.ts.
+    run("h21", "w16", "handoff", at(5, 10), { handoffShape: reviewPath(["packages/runner/src/gate.ts", "packages/runner/src/tools.ts"]) }),
+    run("h22", "w17", "handoff", at(5, 10), { handoffShape: reviewPath(["packages/runner/src/tools.ts"]) }),
   ] : []),
 ];
 const watches = {
@@ -113,6 +123,8 @@ const watches = {
   w13: { id: "w13", prOpenedAt: null, prMergedAt: null },
   w14: { id: "w14", prOpenedAt: null, prMergedAt: null },
   w15: { id: "w15", prOpenedAt: null, prMergedAt: null },
+  w16: { id: "w16", prOpenedAt: null, prMergedAt: null },
+  w17: { id: "w17", prOpenedAt: null, prMergedAt: null },
 };
 // The review rounds, by the run that opened them: the reviewer's seat. h9, h2 and h17 have a blocker. h15 has only a
 // non-blocking finding. h2 has a null probability, so its blocker is in no bucket. h17 has no outcome, so its blocker
@@ -343,20 +355,35 @@ check "--buckets exits 0" '[ $rc -eq 0 ]'
 check "--buckets keeps the table of the shapes" '[ "$(row shots/full)" = "shots/full 2 2.00 2.0 2.0 1 1 2" ]'
 check "the pLight table: a bucket of 0.05 for each pLight, full, light and skim runs, the slice, re-grill and seat blockers, the answer runs and no outcome; a run with no outcome only in no-outcome" \
   '[ "$(table "pLight buckets")" = "pLight full full-slice full-regrill full-seat light light-regrill light-answers skim skim-regrill skim-answers no-outcome
+0.30-0.35 0 0 0 0 0 0 0 0 0 0 2
 0.55-0.60 0 0 0 0 0 0 0 2 1 1 0
 0.60-0.65 1 0 1 0 0 0 0 0 0 0 0
 0.90-0.95 1 1 0 1 2 1 1 0 0 0 3
 0.95-1.00 0 0 0 0 1 0 0 0 0 0 0" ]'
 check "the pOutput table: shots runs with a shot, shot-only defects, output runs, output runs with a defect and no outcome; a run with no outcome only in no-outcome" \
   '[ "$(table "pOutput buckets")" = "pOutput shots shots-only output output-defects no-outcome
+0.30-0.35 0 0 0 0 2
 0.50-0.55 1 1 0 0 0
 0.85-0.90 1 0 0 0 0
 0.90-0.95 0 0 4 1 3
 0.95-1.00 0 0 1 0 0" ]'
 check "a run with a null probability or no shape is in no bucket, and a note gives the count" \
   '[[ $out == *"5 handoff run(s) with no shape or with a null probability: in no bucket."* ]]'
+check "the review reasons table: the count of the runs for each review reason, in name order, with review-path and the hold-path of a stored shape" \
+  '[ "$(table "Review reasons")" = "reviewReason handoffs
+hold-path 2
+jev 5
+jev-unsure 1
+review-path 2
+size 2
+user 1" ]'
+check "the review paths table: the count of the runs that each matched path gave the full review, the most first" \
+  '[ "$(table "Review paths")" = "reviewPath handoffs
+packages/runner/src/tools.ts 2
+packages/runner/src/gate.ts 1" ]'
 out=$(scripts/handoff-stats --since 2026-11-03 2>&1)
 check "with no --buckets, no bucket table" '[[ $out != *"buckets"* ]]'
+check "with no --buckets, no review reasons and no review paths" '[[ $out != *"Review reasons"* ]] && [[ $out != *"Review paths"* ]]'
 serve
 
 out=$(scripts/handoff-stats --since 2026-12-01 2>&1)
