@@ -9,6 +9,7 @@ import { CopyButton } from "./components/CopyButton.tsx";
 import { IssueIconLink, PrIconLink } from "./components/IconLinks.tsx";
 import { MergeVerdict } from "./components/MergeVerdict.tsx";
 import { RUN_STATUS_ICONS, RunStatusIcon } from "./components/RunStatusIcon.tsx";
+import { MARK_ICONS } from "./pages/LiveWork.tsx";
 import { RunHeartbeat, WaitsForCheck } from "./pages/RunCard.tsx";
 import { run } from "./test/fixtures.ts";
 
@@ -32,8 +33,9 @@ const iconTags = (text: string) => {
 };
 
 // The files whose icons go next to --text-xs: the run count and the heartbeat of a row header, and the eye button of a
-// box next to its .card-meta line.
-const SMALL = ["components/ChatBox.tsx", "components/RunStatusIcon.tsx", "pages/RunCard.tsx"];
+// box next to its .card-meta line. The marks of the live table on the Process page are 14 px too, as the heartbeat
+// icon in the same row.
+const SMALL = ["components/ChatBox.tsx", "components/RunStatusIcon.tsx", "pages/LiveWork.tsx", "pages/RunCard.tsx"];
 // The files whose icon takes its size from a prop: the caller sets 14 next to --text-xs. This scan does not read the
 // callers: expectSmallIcons and expectWatchIcon (test/iconLinks.ts) check the icon size in the tests of the pages.
 const BY_PROP = ["components/CopyButton.tsx", "components/IconLinks.tsx"];
@@ -53,6 +55,7 @@ describe("icon size and stroke", () => {
         "components/IconLinks.tsx",
         "components/NavLinks.tsx",
         "components/RunStatusIcon.tsx",
+        "pages/LiveWork.tsx",
         "pages/RunCard.tsx",
       ].sort(),
     );
@@ -84,6 +87,11 @@ describe("run status icon", () => {
   it("has a different icon for each run status", () => {
     const icons = RunStatus.options.map((status) => RUN_STATUS_ICONS[status]);
     expect(new Set(icons).size).toBe(RunStatus.options.length);
+  });
+
+  it("is the icon of the mark of the live table for the same run status", () => {
+    expect(MARK_ICONS.interrupted).toBe(RUN_STATUS_ICONS.interrupted);
+    expect(MARK_ICONS.failed).toBe(RUN_STATUS_ICONS.failed);
   });
 
   it.each(RunStatus.options)("shows the %s icon at 14 px, hidden from a screen reader", (status) => {

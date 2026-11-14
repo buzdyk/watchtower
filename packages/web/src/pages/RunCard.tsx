@@ -12,12 +12,7 @@ import { floorPercent } from "../percent.ts";
 import { formatDate, formatDuration, formatRelative } from "../time.ts";
 import { Time } from "../components/Time.tsx";
 import { useNow } from "../useLive.ts";
-
-// The runner sends a heartbeat each 30 s while the agent of a run works. After four missed heartbeats,
-// a running run is unhealthy. A waiting run has no agent at work, so it gets no heartbeats: its icon
-// shows the last one and no health. The heartbeat is for information only: it does not change the
-// status of a run.
-const HEARTBEAT_LIMIT_MS = 2 * 60_000;
+import { healthy } from "../stuck.ts";
 
 // The runner reports the stack of a worktree each 30 s (WT-158). After three missed reports, the web app does not
 // trust the last one: the state of the stack is unknown.
@@ -516,10 +511,6 @@ export function stackState(stack: NonNullable<Run["stack"]>): string {
 export function RunHeartbeat({ run }: { run: Run }) {
   if ((run.status !== "running" && run.status !== "waiting") || run.lastHeartbeatAt === null) return null;
   return <Heartbeat at={run.lastHeartbeatAt} waiting={run.status === "waiting"} />;
-}
-
-function healthy(at: string, now: number): boolean {
-  return now - new Date(at).getTime() <= HEARTBEAT_LIMIT_MS;
 }
 
 // The icon is 14 px, because it goes next to --text-xs. It renders again on each tick of the clock of the page, so
