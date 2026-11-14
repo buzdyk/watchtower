@@ -133,6 +133,8 @@ const shapeRuns = [
   ...Array.from({ length: 8 }, (_, i) => run(`x${i}`, `wx${i}`, "handoff", at(5, 10), { handoffShape: light50, usage: usage(1) })),
   // s12: a merged PR #11 of an other repo, not the #11 of origin: unknown, and no revert.
   run("s12", "w31", "handoff", at(5, 10), { handoffShape: skim50, usage: usage(1) }),
+  // s8: a light run that failed before the reviewer's seat, with usage and no review round, on a merged PR #10.
+  run("s8", "w32", "handoff", at(5, 10), { status: "failed", handoffShape: light50, usage: usage(1) }),
 ];
 const runs = process.argv[3] === "shapes" ? shapeRuns : baseRuns;
 const watches = {
@@ -160,6 +162,7 @@ const open = (id) => ({ id, prUrl: null, prOpenedAt: null, prMergedAt: null });
 Object.assign(watches, {
   w20: merged("w20", 10), w21: merged("w21", 11), w22: merged("w22", 12), w23: merged("w23", 13), w24: merged("w24", 14),
   w25: merged("w25", 15), w26: open("w26"), w27: open("w27"),
+  w32: merged("w32", 10),
   w31: { ...merged("w31", 11), prUrl: "https://github.com/other/watchtower/pull/11" },
   ...Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`wx${i}`, open(`wx${i}`)])),
 });
@@ -177,6 +180,10 @@ const reviews = process.argv[3] === "shapes" ? [
   { id: "rv7", reviewerRunId: "s3", findings: [answered("blocking", "fix")] },
   // s4 has no usage: its blocker is not in $/blocker.
   { id: "rv8", reviewerRunId: "s4", findings: [answered("blocking", "fix")] },
+  // Each other handoff run opens a round with no finding, except s8.
+  ...shapeRuns
+    .filter((r) => r.kind === "handoff" && !["s1", "s2", "s3", "s4", "s8"].includes(r.id))
+    .map((r) => ({ id: `rv-${r.id}`, reviewerRunId: r.id, findings: [] })),
 ] : [
   { id: "rv1", reviewerRunId: "h9", findings: [finding("non-blocking"), finding("blocking")] },
   { id: "rv2", reviewerRunId: "h2", findings: [finding("blocking")] },
@@ -472,17 +479,18 @@ out=$(cd "$repo" && "$root/scripts/handoff-stats" --since 2026-11-03 --shapes 2>
 rc=$?
 echo "$out"
 check "--shapes exits 0" '[ $rc -eq 0 ]'
-check "--shapes keeps the table of the shapes" '[ "$(row output/light | head -1 | cut -d" " -f2)" = 11 ]'
+check "--shapes keeps the table of the shapes" '[ "$(row output/light | head -1 | cut -d" " -f2)" = 12 ]'
 check "the shapes table: cost/run of the runs with usage, the seat faults by the triage of the last answer, the slice and re-grill blockers of the runs with a count, not-fault, \$/blocker, the misses and the reverts" \
   '[ "$(table "Shapes:")" = "shape runs cost/run seat-B/run seat-N/run slice-B/run regrill-B/run not-fault \$/blocker answers extractions reverts
 none* 1 - 0.00 0.00 - - 0 - 0 0 0
-output/light 11 1.50 0.09 0.00 - 0.00 1 15.00 1 1 1
+output/light 12 1.45 0.09 0.00 - 0.00 1 16.00 1 1 1
 output/skim* 2 1.50 0.50 0.50 - 1.00 1 1.50 0 0 0
 shots/full* 3 7.50 0.67 0.00 1.00 0.50 0 3.75 0 0 1" ]'
 check "\$/blocker divides the cost by the blockers of the runs with usage only, not by the blocker of a run with no usage" \
   '[ "$(table "Shapes:" | grep "^shots/full" | cut -d" " -f4,9)" = "0.67 3.75" ]'
 check "the size bands table: ≤skim by the limit of the shape, a shape with no limit in ≤200, ≤500, >500, and unknown for an open PR and a merge not in the log" \
   '[ "$(table "Size bands:")" = "size/review runs cost/run seat-B/run seat-N/run slice-B/run regrill-B/run not-fault \$/blocker answers extractions reverts
+≤skim/light* 1 1.00 - - - - 0 - 0 0 0
 ≤skim/skim* 1 2.00 1.00 1.00 - 1.00 1 1.00 0 0 0
 ≤200/full* 1 5.00 0.00 0.00 0.00 0.00 0 - 0 0 0
 ≤200/light* 1 4.00 1.00 0.00 - 0.00 1 4.00 0 1 1
@@ -507,6 +515,10 @@ check "an origin/main from before some merges gives a note with the count of the
   '[[ $(nomerge) == "4 merged handoff run(s) "*"run git fetch origin main to read newer merges. s12, s4, s5, s6" ]]'
 git -C "$repo" update-ref refs/remotes/origin/main "$(git -C "$repo" rev-parse main)"
 out=$(cd "$repo" && "$root/scripts/handoff-stats" --since 2026-11-03 --shapes 2>&1)
+check "seat-B/run and seat-N/run divide by the runs that opened a review round: a failed run with no round does not lower them" \
+  '[ "$(table "Shapes:" | grep "^output/light" | cut -d" " -f4,5)" = "0.09 0.00" ] && [ "$(table "Size bands:" | grep "^≤skim/light" | cut -d" " -f4,5)" = "- -" ]'
+check "the runs that opened no review round get a note" \
+  '[[ $out == *"1 handoff run(s) that opened no review round: not in seat-B/run and seat-N/run."* ]]'
 check "a row under 10 runs gets a note" '[[ $out == *"* fewer than 10 runs: too few runs for a change of a threshold."* ]]'
 check "the runs with no usage get a note" '[[ $out == *"3 handoff run(s) with no usage: not in cost/run and \$/blocker."* ]]'
 check "a finding with no answer gets a note" '[[ $out == *"1 finding(s) with no answer: not in seat-B/run, seat-N/run and not-fault."* ]]'

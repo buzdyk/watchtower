@@ -74,9 +74,10 @@
 //   runs       the counted handoff runs of the row.
 //   cost/run   the sum of usage.costUsd (GET /runs) for each run with usage. A note gives the count of the runs with
 //              no usage.
-//   seat-B/run, seat-N/run  the blocking and the non-blocking faults for each run: the findings of the review rounds
-//              of the run (reviewerRunId) whose last answer has the triage fix or file. Each finding is accepted
-//              before close_review, so the status of a finding is no signal.
+//   seat-B/run, seat-N/run  the blocking and the non-blocking faults for each run that opened a review round: the
+//              findings of the review rounds of the run (reviewerRunId) whose last answer has the triage fix or file.
+//              Each finding is accepted before close_review, so the status of a finding is no signal. A run that opened
+//              no round, for example a run that failed before the reviewer's seat, is not in them: a note gives the count.
 //   slice-B/run, regrill-B/run  the sliceBlocking and the regrillBlocking of handoffOutcome for each run with that
 //              count. A run with no outcome, or with a null count (slice in a light or skim review), is not in it.
 //   not-fault  the findings whose last answer has the triage answer. A note gives the count of the findings with no
@@ -507,6 +508,7 @@ if (shapes) {
   const MIN_RUNS = 10;
   let noUsage = 0;
   let noAnswer = 0;
+  let noRound = 0;
   // The sums of the columns of each row, by the key that keyOf gives a run.
   const shapeTable = (keyOf, order) => {
     const sums = new Map();
@@ -515,7 +517,7 @@ if (shapes) {
       if (key === null) continue;
       if (!sums.has(key)) {
         sums.set(key, {
-          runs: 0, withUsage: 0, cost: 0, usageBlockers: 0, seatB: 0, seatN: 0, slice: 0, withSlice: 0, regrill: 0, withRegrill: 0,
+          runs: 0, withUsage: 0, cost: 0, usageBlockers: 0, withRound: 0, seatB: 0, seatN: 0, slice: 0, withSlice: 0, regrill: 0, withRegrill: 0,
           notFault: 0, answers: 0, extractions: 0, reverts: 0,
         });
       }
@@ -523,6 +525,7 @@ if (shapes) {
       s.runs++;
       // The blockers of the run: the seat, the slice and the re-grill blockers.
       let blockers = 0;
+      if (findingsOf.has(run.id)) s.withRound++;
       for (const finding of findingsOf.get(run.id) ?? []) {
         const triage = triageOf(finding);
         if (triage === "fix" || triage === "file") {
@@ -563,8 +566,8 @@ if (shapes) {
           s.runs < MIN_RUNS ? `${key}*` : key,
           String(s.runs),
           per(s.cost, s.withUsage, 2),
-          per(s.seatB, s.runs, 2),
-          per(s.seatN, s.runs, 2),
+          per(s.seatB, s.withRound, 2),
+          per(s.seatN, s.withRound, 2),
           per(s.slice, s.withSlice, 2),
           per(s.regrill, s.withRegrill, 2),
           String(s.notFault),
@@ -578,6 +581,7 @@ if (shapes) {
   };
   for (const run of handoffs) {
     if (!run.usage) noUsage++;
+    if (!findingsOf.has(run.id)) noRound++;
     noAnswer += (findingsOf.get(run.id) ?? []).filter((f) => triageOf(f) === null).length;
   }
   const byShape = shapeTable(shapeOf, (a, b) => (a === "none" ? -1 : b === "none" ? 1 : a < b ? -1 : a > b ? 1 : 0));
@@ -600,6 +604,7 @@ if (shapes) {
     process.stdout.write(`\n* fewer than ${MIN_RUNS} runs: too few runs for a change of a threshold.\n`);
   }
   if (noUsage > 0) process.stdout.write(`\n${noUsage} handoff run(s) with no usage: not in cost/run and $/blocker.\n`);
+  if (noRound > 0) process.stdout.write(`\n${noRound} handoff run(s) that opened no review round: not in seat-B/run and seat-N/run.\n`);
   if (noAnswer > 0) process.stdout.write(`\n${noAnswer} finding(s) with no answer: not in seat-B/run, seat-N/run and not-fault.\n`);
   const noShape = handoffs.filter((r) => !r.handoffShape).length;
   if (noShape > 0) process.stdout.write(`\n${noShape} handoff run(s) with no shape: not in the size bands.\n`);
