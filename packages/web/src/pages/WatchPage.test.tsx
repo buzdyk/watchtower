@@ -1297,7 +1297,7 @@ describe("watch extractions", () => {
     });
     const card = await v.findByRole("article", { name: "Retry the sync" });
     expect(within(card).getByText("filing")).toBeInTheDocument();
-    expect(within(card).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(card).getAllByRole("button").map((b) => b.textContent)).toEqual(["Chat"]);
     expect(within(card).getByRole("heading", { name: "Retry the sync" })).toHaveFocus();
     expect(within(card).getByRole("status")).toHaveTextContent("The extraction is filing.");
   });
@@ -1378,11 +1378,11 @@ describe("watch extractions", () => {
       await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
       for (const name of ["Retry the Linear sync", "Failed one"]) {
         const card = v.getByRole("article", { name });
-        expect(within(card).getAllByRole("button").map((b) => b.textContent)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File"]);
+        expect(within(card).getAllByRole("button").map((b) => b.textContent)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File", "Chat"]);
       }
-      for (const name of ["Filing one", "Filed one"]) {
-        expect(within(v.getByRole("article", { name })).queryByRole("button")).not.toBeInTheDocument();
-      }
+      // Only Chat while the runner files it.
+      expect(within(v.getByRole("article", { name: "Filing one" })).getAllByRole("button").map((b) => b.textContent)).toEqual(["Chat"]);
+      expect(within(v.getByRole("article", { name: "Filed one" })).queryByRole("button")).not.toBeInTheDocument();
     });
 
     it.for([
@@ -1413,7 +1413,7 @@ describe("watch extractions", () => {
       });
       const card = await v.findByRole("article", { name: "Retry the sync" });
       expect(within(card).getByText("filing")).toBeInTheDocument();
-      expect(within(card).queryByRole("button")).not.toBeInTheDocument();
+      expect(within(card).getAllByRole("button").map((b) => b.textContent)).toEqual(["Chat"]);
       expect(within(card).getByRole("status")).toHaveTextContent("The extraction is filing.");
     });
 
@@ -1471,7 +1471,7 @@ describe("watch extractions", () => {
       const { v } = fixable(async () => [extraction()]);
       await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
       const card = v.getByRole("article", { name: "Retry the Linear sync" });
-      await waitFor(() => expect(buttons(card)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File"]));
+      await waitFor(() => expect(buttons(card)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File", "Chat"]));
     });
 
     it("shows Fix here disabled when the latest run has no worktree", async ({ signal }) => {
@@ -1482,7 +1482,7 @@ describe("watch extractions", () => {
       const card = v.getByRole("article", { name: "Retry the Linear sync" });
       // The watch with its runs has loaded.
       await v.findByRole("log", { name: "Messages", hidden: true });
-      expect(buttons(card)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File"]);
+      expect(buttons(card)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File", "Chat"]);
       expect(within(card).getByRole("button", { name: "Fix here" })).toBeDisabled();
     });
 
@@ -1494,7 +1494,7 @@ describe("watch extractions", () => {
       const card = v.getByRole("article", { name: "Retry the Linear sync" });
       // The watch with its runs has loaded.
       await v.findByRole("log", { name: "Messages", hidden: true });
-      expect(buttons(card)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File"]);
+      expect(buttons(card)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File", "Chat"]);
       expect(within(card).getByRole("button", { name: "Fix here" })).toBeDisabled();
     });
 
@@ -1506,7 +1506,7 @@ describe("watch extractions", () => {
       const card = v.getByRole("article", { name: "Retry the Linear sync" });
       // The watch with its runs has loaded.
       await v.findByRole("log", { name: "Messages", hidden: true });
-      expect(buttons(card)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File"]);
+      expect(buttons(card)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File", "Chat"]);
       expect(within(card).getByRole("button", { name: "Fix here" })).toBeDisabled();
     });
 
@@ -1518,7 +1518,7 @@ describe("watch extractions", () => {
       const card = v.getByRole("article", { name: "Retry the Linear sync" });
       // The watch with its runs has loaded.
       await v.findByRole("log", { name: "Messages", hidden: true });
-      expect(buttons(card)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File"]);
+      expect(buttons(card)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File", "Chat"]);
       expect(within(card).getByRole("button", { name: "Fix here" })).toBeDisabled();
     });
 
@@ -1547,7 +1547,7 @@ describe("watch extractions", () => {
         const card = v.getByRole("article", { name: "Retry the Linear sync" });
         const fix = await within(card).findByRole("button", { name: "Fix here" });
         expect(fix).toHaveAccessibleDescription(note);
-        expect(buttons(card)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File"]);
+        expect(buttons(card)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File", "Chat"]);
         await user.click(fix);
         expect(client.extractions.fixHere).toHaveBeenCalledWith("e1");
         expect(await within(card).findByText("fixing")).toBeInTheDocument();
@@ -1590,7 +1590,7 @@ describe("watch extractions", () => {
           if (show) {
             expect(await within(card).findByRole("button", { name: "Fix here" })).toHaveAccessibleDescription(note);
           } else {
-            expect(buttons(card)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File"]);
+            expect(buttons(card)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File", "Chat"]);
             expect(within(card).getByRole("button", { name: "Fix here" })).toBeDisabled();
             expect(within(card).queryByText(note)).toBeNull();
           }
@@ -1605,7 +1605,7 @@ describe("watch extractions", () => {
         const card = v.getByRole("article", { name: "Retry the Linear sync" });
         // The watch with its runs has loaded.
         await v.findByRole("log", { name: "Messages", hidden: true });
-        expect(buttons(card)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File"]);
+        expect(buttons(card)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File", "Chat"]);
         expect(within(card).getByRole("button", { name: "Fix here" })).toBeDisabled();
         expect(within(card).queryByText(note)).toBeNull();
       });
@@ -1718,7 +1718,7 @@ describe("watch extractions", () => {
       await user.click(within(card).getByRole("button", { name: "Back to unfiled" }));
       expect(client.extractions.unfix).toHaveBeenCalledWith("e1");
       expect(await within(card).findByText("unfiled")).toHaveClass("badge-unfiled");
-      expect(buttons(card)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File"]);
+      expect(buttons(card)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File", "Chat"]);
       expect(within(card).getByRole("heading", { name: "Retry the Linear sync" })).toHaveFocus();
       expect(within(card).getByRole("status")).toHaveTextContent("The extraction is unfiled.");
     });
@@ -1780,7 +1780,7 @@ describe("watch extractions", () => {
     await reload();
     const card = v.getByRole("article", { name: "Retry the Linear sync" });
     expect(within(card).getByText("filing")).toBeInTheDocument();
-    expect(within(card).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(card).getAllByRole("button").map((b) => b.textContent)).toEqual(["Chat"]);
     expect(within(card).getByRole("heading", { name: "Retry the Linear sync" })).toHaveFocus();
     expect(within(card).getByRole("status")).toHaveTextContent("The extraction is filing in another tab.");
 
@@ -3221,7 +3221,7 @@ describe("watch asks", () => {
     const [open, closed] = panel(v).getAllByRole("article");
     expect(open).toHaveAccessibleName("Merge PR #12");
     expect(open).toHaveTextContent("The checks pass. Only you can merge it.");
-    expect(within(open!).getAllByRole("button").map((b) => b.textContent)).toEqual(["Dismiss", "Done"]);
+    expect(within(open!).getAllByRole("button").map((b) => b.textContent)).toEqual(["Dismiss", "Chat", "Done"]);
     expect(within(closed!).getByText("dismissed")).toBeInTheDocument();
     expect(within(closed!).queryByRole("button")).not.toBeInTheDocument();
   });

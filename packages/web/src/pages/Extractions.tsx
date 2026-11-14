@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
+import { Link, useNavigate } from "react-router";
 import {
   DEV_CUTOFF,
   EXTRACTION_PAGE_MAX,
@@ -373,10 +374,11 @@ type ListProps = {
   onChange: (extraction: Extraction) => void;
 };
 
-// The extractions of a watch, oldest first. Unfiled: File, Scope, Dev, Drop, and Fix here when fixable. No
-// action while the runner files it. A failed filing shows the error with the actions. Filed: its issue, and a
-// link to the watch that Scope or Dev started. Fixing in an open watch: "Back to unfiled". Fixed: the short
-// sha. Dropped in an open watch: "File". Jev decided it: "Jev" and the probability. The merge filed it: "Watch Tower".
+// The extractions of a watch, oldest first. Unfiled: File, Scope, Dev, Drop, Fix here when fixable, and Chat.
+// Filing: only Chat. A failed filing shows the error with the actions. After Chat, each status has "Open chat".
+// Filed: its issue, and a link to the watch that Scope or Dev started. Fixing in an open watch: "Back to unfiled".
+// Fixed: the short sha. Dropped in an open watch: "File". Jev decided it: "Jev" and the probability. The merge
+// filed it: "Watch Tower".
 export function ExtractionList({ extractions, fixable, open, onChange }: ListProps) {
   if (extractions.length === 0) return <p className="state">No extractions yet.</p>;
   return (
@@ -471,6 +473,7 @@ const errorText = (err: unknown) => (err instanceof Error ? err.message : String
 
 function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit, draft, onDraft }: CardProps) {
   const client = useClient();
+  const navigate = useNavigate();
   const id = useId();
   const status = e.filing ? "filing" : e.status;
   const fileable = e.status === "unfiled" && !e.filing;
@@ -488,6 +491,8 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
   const [fromDraft, setFromDraft] = useState(editing !== null);
   const [sendingHere, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Chat changes nothing on the extraction, so its error has its own text.
+  const [chatError, setChatError] = useState<string | null>(null);
   const sending = sendingHere || Boolean(draft?.sending);
   const shownError = error ?? draft?.error ?? null;
   // The new state after File, Drop, Fix here or Back to unfiled. The status element announces it.
@@ -516,12 +521,14 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
   const sent = (changed: Extraction) => {
     onChange(changed);
     setEditing(null);
+    setChatError(null);
     setAnnouncement(`The extraction is ${changed.filing ? "filing" : changed.status}.`);
     focusHeading();
   };
   const send = async (action: () => Promise<Extraction>) => {
     setSending(true);
     setError(null);
+    setChatError(null);
     try {
       sent(await action());
     } catch (err) {
@@ -534,6 +541,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
   // draft, a failure keeps it with the error. This runs also when a change of tab or page unmounted the row.
   const sendDraft = (request: Promise<Extraction>, was: FileDraft, set: NonNullable<CardProps["onDraft"]>) => {
     setError(null);
+    setChatError(null);
     set(e.id, { ...was, sending: request, error: null });
     request.then(
       () => set(e.id, null),
@@ -551,6 +559,29 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
       (err) => mounted.current && setError(errorText(err)),
     );
   }, [pending]);
+
+  // Chat starts a chat about the extraction and goes to its page. The extraction stays as it is. An unfiled
+  // extraction gets Chat, also while the runner files it, until it has a chat.
+  const chattable = e.status === "unfiled" && !e.startedChatId;
+  // The api can answer after the user went to another page. Then the row is gone, and Chat does not go to the chat.
+  const startChat = async () => {
+    setSending(true);
+    setError(null);
+    setChatError(null);
+    try {
+      const { chat } = await client.extractions.chat(e.id);
+      if (mounted.current) navigate(`/chats/${encodeURIComponent(chat.id)}`);
+    } catch (err) {
+      if (!mounted.current) return;
+      setChatError(errorText(err));
+      setSending(false);
+    }
+  };
+  const chatButton = chattable && (
+    <button type="button" className="secondary" disabled={sending} onClick={startChat}>
+      Chat
+    </button>
+  );
 
   // A decided row shows the time of the decision, the order of the Processed tab. Another row shows the
   // time of its creation.
@@ -697,7 +728,14 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
                   <HintPercent hint={e.hint} action={action} />
                 </button>
               ))}
+              {chatButton}
             </div>
+          )}
+          {e.filing && chatButton && <div className="actions">{chatButton}</div>}
+          {e.startedChatId && (
+            <p className="run-links">
+              <Link to={`/chats/${encodeURIComponent(e.startedChatId)}`}>Open chat</Link>
+            </p>
           )}
           {fileable && fixable === "next" && (
             <p id={`${id}-fix-next`} className="fix-next-note">
@@ -734,6 +772,11 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
       {shownError && (
         <p className="state-error" role="alert">
           Could not change the extraction: {shownError}
+        </p>
+      )}
+      {chatError && (
+        <p className="state-error" role="alert">
+          Could not start the chat: {chatError}
         </p>
       )}
     </article>

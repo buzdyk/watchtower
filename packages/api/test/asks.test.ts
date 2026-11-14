@@ -28,6 +28,7 @@ describe("asks", () => {
       watchIssue: "WT-1",
       watchIssueTitle: null,
       runKind: run.kind,
+      startedChatId: null,
       createdAt: expect.any(String),
       closedAt: null,
     });

@@ -33,7 +33,7 @@ async function cli(args: string[], env: Record<string, string> = {}): Promise<un
       bodies.push(JSON.parse(data || "null"));
       paths.push(`${req.method} ${req.url}`);
       if (req.url === "/chats") {
-        const chat = { id: "c1", team: "WT", startedBy: "user", createdAt: "2026-01-01T00:00:00.000Z", closedAt: null };
+        const chat = { id: "c1", team: "WT", startedBy: "user", createdAt: "2026-01-01T00:00:00.000Z", closedAt: null, extractionId: null, askId: null };
         res.writeHead(201, { "content-type": "application/json" });
         res.end(JSON.stringify({ chat, run: run({ watchId: null, chatId: "c1", issue: null, kind: "chat", status: "queued" }) }));
         return;
