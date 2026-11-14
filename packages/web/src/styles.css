@@ -2744,16 +2744,15 @@ button.link-button.mono {
   margin: calc(-1 * var(--space-1)) 0;
 }
 
-/* The title of a release row: the items of its line, with the copy button after them. */
-.release-title {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: inherit;
-  align-items: center;
+/* The toggle of the summary of a release, closed at first. */
+.release-summary {
+  margin-top: var(--space-2);
 }
 
-.release-title + .copy-wrap {
-  margin: calc(-1 * var(--space-1)) 0;
+.release-summary > summary {
+  font-size: var(--text-sm);
+  color: var(--gray-11);
+  cursor: pointer;
 }
 
 .badge-draft {

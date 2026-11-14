@@ -1911,6 +1911,10 @@ export const Release = z.object({
   publishError: z.string().nullable(),
 });
 
+// One item of GET /releases: the release with the summary of its run, the report of op_finish. Null while the run
+// runs, and when the run ended with no summary.
+export const ReleaseListItem = Release.extend({ summary: z.string().nullable() });
+
 // The body of PUT /runs/:id/release: the end of the release. The API fills the issue of each PR from the watches.
 // prsError: why the PR list could not be read, with no PRs and no commits. A body with no prsError or no commits, from
 // a supervisor before the field, gets null or no commits. Strict: any other field gives 400.
@@ -2761,6 +2765,7 @@ export type ReleasePr = z.infer<typeof ReleasePr>;
 export type ReleaseCommit = z.infer<typeof ReleaseCommit>;
 export type ReleaseStatus = z.infer<typeof ReleaseStatus>;
 export type Release = z.infer<typeof Release>;
+export type ReleaseListItem = z.infer<typeof ReleaseListItem>;
 export type PutRelease = z.input<typeof PutRelease>;
 export type ReleaseListQuery = z.infer<typeof ReleaseListQuery>;
 export type PutPublish = z.infer<typeof PutPublish>;
