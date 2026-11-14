@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { DEFAULT_TIMEOUT_MS, LEASE_TTL_MS } from "@watchtower/contract";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { OP_EXECUTE, OP_FINISH, OP_HEALTH } from "../src/ops-tools.ts";
-import { CLEANUP_TRIES, createOps, DOCKER_TIMEOUT_MS, type Exec, FF_MERGE_STEP, PAUSE_MAX_MS, SERVICES, spawnExec } from "../src/ops.ts";
+import { CLEANUP_TRIES, createOps, DOCKER_TIMEOUT_MS, type Exec, FF_MERGE_STEP, PAUSE_MAX_MS, SERVICES, spawnExec, WATCHERS } from "../src/ops.ts";
 import { opsPrompt } from "../src/prompts.ts";
 import { ADDED, CHANGED, type ExecState, fakeExec, HEALTHY, isPause, opsSetup, RESTORE, STATUS, stubDocker } from "./ops-fakes.ts";
 
@@ -79,12 +79,50 @@ for (const action of ACTIONS) {
       expect(exec.lines()).toContain("docker compose -p wt-main unpause watchtower-web");
     });
 
-    it("a pause that fails: the merge runs all the same, and only the paused watcher gets an unpause", async () => {
+    it("a pause that fails: the merge runs all the same, and the unpause of the watcher that is not paused passes", async () => {
       const { call, exec } = await opsSetup(action, { fail: { "docker compose pause watchtower-api": { exitCode: 1, output: "no such container\n" } } });
       const res = await call(OP_EXECUTE);
       expect(res.json.exitCode).toBe(0);
-      expect(res.json.outputTail).toContain("docker compose pause exited with 1, so watchtower-api runs during the merge.");
-      expect(exec.lines().filter((l) => l.includes(" unpause "))).toEqual(["docker compose unpause watchtower-web"]);
+      expect(res.json.outputTail).toContain("docker compose pause exited with 1, so the state of watchtower-api is not known. The merge runs, and the supervisor unpauses watchtower-api after it.");
+      expect(res.json.outputTail).toContain("watchtower-api is not paused, so it runs.");
+      expect(exec.lines().filter((l) => l.includes(" unpause "))).toEqual(UNPAUSES.map((u) => `docker compose ${u}`));
+      expect(res.json.stillPaused).toBeUndefined();
+    });
+
+    it("a pause that times out after docker paused the service: the service gets the unpause, and runs", async () => {
+      const { call, exec, log } = await opsSetup(action);
+      const inner = exec.exec.getMockImplementation()!;
+      exec.exec.mockImplementation(async (file, args, options) => {
+        const line = [file, ...args].join(" ");
+        const result = await inner(file, args, options);
+        return line === "docker compose pause watchtower-api" ? { exitCode: 124, output: `${line} timed out after ${DOCKER_TIMEOUT_MS / 1000} s\n` } : result;
+      });
+      const res = await call(OP_EXECUTE);
+      expect(res.json.exitCode).toBe(0);
+      expect(exec.state.composeLog).toEqual([...PAUSES, ...UNPAUSES]);
+      expect(exec.state.services.filter((s) => WATCHERS.includes(s.name)).map((s) => s.state)).toEqual(["running", "running"]);
+      expect(res.json.stillPaused).toBeUndefined();
+      expect(log).not.toHaveBeenCalled();
+    });
+
+    it("an unpause that times out after docker unpaused the service: the try after it says not paused, and nothing stays paused", async () => {
+      const { call, exec, log } = await opsSetup(action);
+      const inner = exec.exec.getMockImplementation()!;
+      let timedOut = false;
+      exec.exec.mockImplementation(async (file, args, options) => {
+        const line = [file, ...args].join(" ");
+        const result = await inner(file, args, options);
+        if (line !== "docker compose unpause watchtower-api" || timedOut) return result;
+        timedOut = true;
+        return { exitCode: 124, output: `${line} timed out after ${DOCKER_TIMEOUT_MS / 1000} s\n` };
+      });
+      const res = await call(OP_EXECUTE);
+      expect(res.json.exitCode).toBe(0);
+      expect(exec.lines().filter((l) => l === "docker compose unpause watchtower-api")).toHaveLength(2);
+      expect(res.json.outputTail).toContain("watchtower-api is not paused, so it runs.");
+      expect(res.json.stillPaused).toBeUndefined();
+      expect(res.json.unpauseCommand).toBeUndefined();
+      expect(log).not.toHaveBeenCalled();
     });
 
     it("an unpause that keeps failing: the result, the summary and the stderr name the service and the command with the project", async () => {

@@ -95,6 +95,8 @@ export const CLEANUP_TRIES = 3;
 export const PAUSE_MAX_MS = 20_000;
 // The most time that each docker compose ps, pause and unpause of the pause of the watchers runs.
 export const DOCKER_TIMEOUT_MS = 5_000;
+// The output of docker compose unpause on a container that is not paused: "Container <id> is not paused".
+export const NOT_PAUSED = /is not paused/;
 
 // The most characters of output that a result keeps: the end of the output.
 export const OUTPUT_TAIL = 4000;
@@ -538,7 +540,8 @@ export function createOps({
 
     // Pauses each watcher that runs, one at a time. A watcher that is paused already, for example after an unpause
     // that gave up, gets no pause, and gets the unpause too: docker compose up cannot start a paused container. A
-    // failed read or pause goes in the output, and the merge runs all the same. Null when no watcher gets an unpause.
+    // failed read or pause goes in the output, and the merge runs all the same. A watcher whose pause failed gets the
+    // unpause too: its state is not known. Null when no watcher gets an unpause.
     // end: unpauses them, and gives the ones that stay paused. After PAUSE_MAX_MS from the first pause, a timer runs
     // end, also when the merge or its cleanup still runs. Each call of end gives the same unpause.
     async function pause(): Promise<{ end: () => Promise<string[]> } | null> {
@@ -556,8 +559,10 @@ export function createOps({
         const args = await compose("pause", service);
         const result = await exec("docker", args, { ...options, timeout: DOCKER_TIMEOUT_MS });
         output += `$ docker ${args.join(" ")}\n${result.output}`;
-        if (result.exitCode === 0) toUnpause.push(service);
-        else output += `docker compose pause exited with ${result.exitCode}, so ${service} runs during the merge.\n`;
+        // A pause that did not exit 0, for example after its timeout, can have paused the service all the same: the
+        // service gets the unpause too. The unpause of a service that is not paused passes.
+        toUnpause.push(service);
+        if (result.exitCode !== 0) output += `docker compose pause exited with ${result.exitCode}, so the state of ${service} is not known. The merge runs, and the supervisor unpauses ${service} after it.\n`;
       }
       if (!toUnpause.length) return null;
       let ended: Promise<string[]> | null = null;
@@ -590,7 +595,10 @@ export function createOps({
           const args = await compose("unpause", service);
           const result = await exec("docker", args, { ...options, timeout: DOCKER_TIMEOUT_MS });
           output += `$ docker ${args.join(" ")}\n${result.output}`;
-          if (result.exitCode !== 0) {
+          // An unpause that timed out after it took effect, or the unpause of a service whose pause did not take
+          // effect: docker says that the container is not paused. Then the service runs.
+          if (result.exitCode !== 0 && NOT_PAUSED.test(result.output)) output += `${service} is not paused, so it runs.\n`;
+          else if (result.exitCode !== 0) {
             output += `docker compose unpause exited with ${result.exitCode}.\n`;
             next.push(service);
           }

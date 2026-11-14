@@ -198,6 +198,10 @@ export function fakeExec(over: Partial<ExecState> = {}) {
     const paused = line.match(/^docker compose (?:-p \S+ )?(pause|unpause) (\S+)$/);
     if (paused) {
       state.composeLog.push(`${paused[1]} ${paused[2]}`);
+      // As docker: the unpause of a container that is not paused fails.
+      if (paused[1] === "unpause" && state.services.find((s) => s.name === paused[2])?.state !== "paused") {
+        return { exitCode: 1, output: `Error response from daemon: Container 0123abcd is not paused\n` };
+      }
       state.services = state.services.map((s) => (s.name === paused[2] ? { ...s, state: paused[1] === "pause" ? "paused" : "running" } : s));
       return out("");
     }

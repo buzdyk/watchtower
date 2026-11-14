@@ -72,7 +72,8 @@ A release then runs its follow-up, as in ADR 0023. No input of the agent goes in
   step and the cleanup after it, then unpauses them. The reads of the paths come after the pause,
   just before the merge. A service that does not run gets no pause. A service that is paused
   already gets no pause, and gets the unpause after the merge. A failed pause goes in the output,
-  and the merge runs all the same. Each `docker compose` command of the pause has a timeout of 5 s.
+  and the merge runs all the same. A pause that failed or timed out can have paused the service, so
+  that service gets the unpause too. An unpause that says "is not paused" passes: the service runs. Each `docker compose` command of the pause has a timeout of 5 s.
   The pause lasts at most 20 s (`PAUSE_MAX_MS`): then the supervisor unpauses the services, also
   when the merge or the cleanup still runs, and the summary says so. An unpause that fails runs
   again after 1 s, up to 3 tries in all. `stillPaused` and the summary name a service that stays
