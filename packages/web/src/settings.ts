@@ -56,8 +56,10 @@ export function wholeNumber(text: string, min: number): number | null {
   return Number.isSafeInteger(n) && n >= min && n <= INT4_MAX ? n : NaN;
 }
 
-// The number of a threshold field: a decimal number from 0 to 1. NaN for an empty field or another value.
+// The number of a threshold field: a decimal number from 0 to 1, with an exponent or not. String gives the exponent
+// form for a small number, for example 1e-7, so the form loads a stored value with it. NaN for an empty field or
+// another value.
 export function threshold(text: string): number {
-  const n = /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(text.trim()) ? Number(text.trim()) : NaN;
+  const n = /^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(text.trim()) ? Number(text.trim()) : NaN;
   return n >= 0 && n <= 1 ? n : NaN;
 }

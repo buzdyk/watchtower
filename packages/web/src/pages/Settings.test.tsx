@@ -320,7 +320,6 @@ describe("settings page", () => {
     expect(save(v)).toBeDisabled();
   });
 
-  // WT-814: the thresholds of the handoff shape are settings of the team.
   it("Edit and Save of the thresholds sends them as numbers; the hint of each tells what it does", async ({ signal }) => {
     const user = setupUser(signal);
     const settings = { ...v2.settings, outputProofThreshold: 0.65, lightReviewThreshold: 0.9 };
@@ -347,18 +346,32 @@ describe("settings page", () => {
     const user = setupUser(signal);
     const v = view(wt(), "/settings/WT");
     const f = within(await form(v));
-    const output = f.getByRole("textbox", { name: "Output proof threshold" });
-    for (const bad of ["1.2", "-0.1", "x", "0.8.1"]) {
-      await user.clear(output);
-      await user.type(output, bad);
-      expect(output, bad).toHaveAttribute("aria-invalid", "true");
-      expect(output).toHaveAccessibleDescription(expect.stringContaining("Give a number from 0 to 1."));
-      expect(save(v)).toBeDisabled();
+    for (const name of ["Output proof threshold", "Light review threshold"]) {
+      const field = f.getByRole("textbox", { name });
+      for (const bad of ["1.2", "-0.1", "x", "0.8.1"]) {
+        await user.clear(field);
+        await user.type(field, bad);
+        expect(field, `${name} ${bad}`).toHaveAttribute("aria-invalid", "true");
+        expect(field).toHaveAccessibleDescription(expect.stringContaining("Give a number from 0 to 1."));
+        expect(save(v)).toBeDisabled();
+      }
+      await user.clear(field);
+      expect(field, name).toHaveAttribute("aria-invalid", "true");
+      await user.type(field, "1");
+      expect(field, name).not.toHaveAttribute("aria-invalid");
     }
-    await user.clear(output);
-    expect(output).toHaveAttribute("aria-invalid", "true");
-    await user.type(output, "1");
+  });
+
+  it("a stored threshold that String gives with an exponent loads as valid, and Save is enabled after an edit", async ({ signal }) => {
+    const user = setupUser(signal);
+    const current = settingsVersion({ settings: { ...v2.settings, outputProofThreshold: 1e-7 } });
+    const v = view(wt({ settings: async () => current }), "/settings/WT");
+    const f = within(await form(v));
+    const output = f.getByRole("textbox", { name: "Output proof threshold" });
+    expect(output).toHaveValue("1e-7");
     expect(output).not.toHaveAttribute("aria-invalid");
+    await user.selectOptions(f.getByRole("combobox", { name: "Auto merge" }), "never");
+    expect(save(v)).toBeEnabled();
   });
 
   it("the hint of Max runs tells that the --max-runs flag of serve goes over it", async () => {
