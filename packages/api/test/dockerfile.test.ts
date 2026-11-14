@@ -48,6 +48,10 @@ describe("Dockerfile", () => {
     expect(dockerfile).toMatch(/^ENV HOME=\/home\/watchtower$/m);
     expect(user).toBeGreaterThan(-1);
     expect(user).toBeLessThan(install);
+    // Root makes /app and HOME and gives them to the user, before USER: the user cannot do it.
+    const owner = lines.indexOf('RUN mkdir -p /app /home/watchtower && chown "$WATCHTOWER_UID:$WATCHTOWER_GID" /app /home/watchtower');
+    expect(owner).toBeGreaterThan(-1);
+    expect(owner).toBeLessThan(user);
     const copies = lines.filter((line) => /^COPY\s/.test(line));
     expect(copies.filter((line) => !line.includes("--chown=$WATCHTOWER_UID:$WATCHTOWER_GID"))).toEqual([]);
   });
