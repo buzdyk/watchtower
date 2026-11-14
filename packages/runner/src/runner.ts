@@ -323,6 +323,8 @@ export function createRunner({
     delivered: acks.has,
     leaseLapsed: () => leasing.lapsed(),
     runnerStopped: () => runnerStopped,
+    // The claim comes after the agent turn, and reads the drain record on each poll.
+    draining: () => claiming.drained(),
     now,
     log,
   });

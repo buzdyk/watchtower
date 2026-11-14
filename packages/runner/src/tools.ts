@@ -6,6 +6,7 @@ import {
   CreateFindingVerdict,
   CreateQuestion,
   CreateReview,
+  DrainStop,
   FixedExtraction,
   HandoffOutcome,
   Id,
@@ -72,6 +73,9 @@ export type ToolContext = {
   // search_web: the fence with the findings of a search session (ADR 0030). Only a scoping run and a chat get the
   // tool, also when the context of another run has `search`.
   search?: (question: string, signal?: AbortSignal) => Promise<string>;
+  // True while a drain record names the runner of the run. drain_stop refuses without it. Without the
+  // function, no drain.
+  draining?: () => boolean;
 };
 
 export type Toolset = {
@@ -80,6 +84,8 @@ export type Toolset = {
   asked: () => boolean;
   // True after hand_back moved the issue to Scoping. The run must then end.
   handedBack: () => boolean;
+  // The note of the drain_stop call of this turn that a drain took, or null. The turn must then end.
+  drained: () => string | null;
   // The result of the last open_pr call of this turn. An error after the push has `pushed`, and the PR that gh
   // gave before the error. Null when the turn did not call it.
   pr: () => { url: string } | { error: string; pushed?: true; opened?: string } | null;
@@ -100,6 +106,10 @@ export const RECORD_CHECK = "record_check";
 export const RECORD_CHECK_RESULT = "record_check_result";
 export const LIVE_GET = "live_get";
 export const RECORD_HANDOFF_OUTCOME = "record_handoff_outcome";
+export const DRAIN_STOP = "drain_stop";
+
+// The text of drain_stop when no drain names the runner of the run.
+export const NO_DRAIN = "No drain names the runner of this run. Do not stop: go on with the work.";
 
 // The most characters of a live_get body that the agent gets.
 export const LIVE_GET_MAX = 50_000;
@@ -141,6 +151,22 @@ export function askQuestionTool(client: Client, runId: string, onAsked: () => vo
   );
 }
 
+// drain_stop: the agent stopped at a safe point for a drain of its runner. It refuses when no drain names the
+// runner, and the turn goes on. onStop runs with the note: the turn must then end.
+export function drainStopTool(draining: () => boolean, onStop: (note: string) => void): SdkMcpToolDefinition<any> {
+  return tool(
+    DRAIN_STOP,
+    "Stop your turn at a safe point for a drain of the runner, only after Watch Tower asks for it. note: where the work stopped and the next step. Your turn ends after the call, and the run resumes in this session with the note after the restart. Without a drain, the call is refused and the turn goes on.",
+    DrainStop.shape,
+    (args) =>
+      call(DrainStop, args, async ({ note }) => {
+        if (!draining()) throw new Error(NO_DRAIN);
+        onStop(note);
+        return { status: "stopped for the drain" };
+      }),
+  );
+}
+
 export function createToolset({
   client,
   runId,
@@ -158,8 +184,12 @@ export function createToolset({
   test,
   search,
   secrets,
+  draining = () => false,
 }: ToolContext): Toolset {
   let asked = false;
+  let drained: string | null = null;
+  // Each run of a watch or a chat stops for a drain. An ops run has no toolset.
+  const drainStop = drainStopTool(draining, (note) => (drained = note));
 
   // The API takes the issue of the watch.
   const questionTools = (): SdkMcpToolDefinition<any>[] => {
@@ -234,11 +264,12 @@ export function createToolset({
   // A chat has only search_web, record_extraction and suggest_issues of the watchtower tools (ADR 0038). The person
   // is in the chat, so the agent asks in its reply.
   if (kind === "chat") {
-    const tools = [recordExtraction, ...(readsLinear ? [suggestIssues] : []), ...(search ? [searchWebTool(search)] : [])];
+    const tools = [recordExtraction, ...(readsLinear ? [suggestIssues] : []), ...(search ? [searchWebTool(search)] : []), drainStop];
     return {
       tools: mask ? tools.map((t) => masking(t, mask)) : tools,
       asked: () => false,
       handedBack: () => false,
+      drained: () => drained,
       pr: () => null,
       documented: () => false,
       replies: () => null,
@@ -254,11 +285,13 @@ export function createToolset({
       recordAsk,
       ...checkRunTools(client, runId),
       ...(test ? createTestTools({ ...test, client }, call) : []),
+      drainStop,
     ];
     return {
       tools: mask ? tools.map((t) => masking(t, mask)) : tools,
       asked: () => asked,
       handedBack: () => false,
+      drained: () => drained,
       pr: () => null,
       documented: () => false,
       replies: () => null,
@@ -393,11 +426,13 @@ export function createToolset({
   }
   if (scoping && issue) tools.push(...createScopingTools({ ...scoping, client, runId, root: issue }, call, run).tools);
   if (search && kind === "scoping") tools.push(searchWebTool(search));
+  tools.push(drainStop);
 
   return {
     tools: mask ? tools.map((t) => masking(t, mask)) : tools,
     asked: () => asked,
     handedBack: () => issueTools?.handedBack() ?? false,
+    drained: () => drained,
     pr: () => issueTools?.pr() ?? null,
     documented: () => issueTools?.documented() ?? false,
     replies: () => answerTools?.replies() ?? null,

@@ -68,9 +68,9 @@ describe("record_check", () => {
 });
 
 describe("the tools of a check run", () => {
-  it("are only ask_question, record_extraction, record_ask, record_check_result and live_get", () => {
+  it("are only ask_question, record_extraction, record_ask, record_check_result, live_get and drain_stop", () => {
     const { toolset } = setup("check", null);
-    expect(toolset.tools.map((t) => t.name)).toEqual(["ask_question", "record_extraction", "record_ask", "record_check_result", "live_get"]);
+    expect(toolset.tools.map((t) => t.name)).toEqual(["ask_question", "record_extraction", "record_ask", "record_check_result", "live_get", "drain_stop"]);
   });
 
   it.each(["passed", "failed", "needs-user"] as const)("record_check_result sends %s with the run ID of the runner", async (result) => {
