@@ -243,12 +243,12 @@ describe("bundle lines", () => {
   it("name the plugin directory in the system prompt of each session, and say how its paths and skill names read", () => {
     const line = `The skills, the bindings and the scripts of this run are in the plugin directory ${dir}. In the files of that directory and in the steps of your first message, the paths docs/skills/, docs/agents/ and scripts/ are relative to that directory, not to the checkout, and /<name> is /wt:<name>. A file that is not in that directory, for example scripts/install-deps or scripts/mode-repro, is in the checkout.`;
     const sessions = [
-      systemAppend(true, true, undefined, false, null, true, false, dir),
-      systemAppend(true, true, { pr: 42 }, false, null, true, false, dir),
-      systemAppend(true, true, { pr: 42, answer: true }, false, null, true, false, dir),
-      systemAppend(true, true, { pr: 42, merge: true }, false, null, true, false, dir),
-      systemAppend(true, true, undefined, false, null, true, true, dir),
-      systemAppend(true, false, undefined, true, null, true, true, dir),
+      systemAppend(true, true, undefined, false, true, false, dir),
+      systemAppend(true, true, { pr: 42 }, false, true, false, dir),
+      systemAppend(true, true, { pr: 42, answer: true }, false, true, false, dir),
+      systemAppend(true, true, { pr: 42, merge: true }, false, true, false, dir),
+      systemAppend(true, true, undefined, false, true, true, dir),
+      systemAppend(true, false, undefined, true, true, true, dir),
       checkSystemAppend(true, null, dir),
       checkSystemAppend(true, 7, dir),
     ];
@@ -257,8 +257,8 @@ describe("bundle lines", () => {
   });
 
   it("give the binding of the runner tools and open-threads with the full path in the plugin directory", () => {
-    const handoff = systemAppend(true, true, { pr: 42 }, false, null, true, false, dir);
-    const answer = systemAppend(true, true, { pr: 42, answer: true }, false, null, true, false, dir);
+    const handoff = systemAppend(true, true, { pr: 42 }, false, true, false, dir);
+    const answer = systemAppend(true, true, { pr: 42, answer: true }, false, true, false, dir);
     expect(handoff).toContain(`${dir}/docs/agents/runner-tools.md maps each write of the skills to its runner tool.`);
     expect(answer).toContain(`${dir}/docs/agents/runner-tools.md maps each write of the skills to its runner tool.`);
     expect(answer).toContain(`Take each threadId from \`${dir}/scripts/open-threads 42 --json\`.`);
@@ -274,8 +274,8 @@ describe("bundle lines", () => {
       "Tell each subagent that runs a skill: the skills, the bindings and the scripts of this run are in the plugin directory /b/x. In the files of that directory, the paths docs/skills/, docs/agents/ and scripts/ are relative to that directory, not to the checkout, and /<name> is /wt:<name>. A file that is not in that directory is in the checkout.";
     const runs: Parameters<typeof systemAppend>[2][] = [{ pr: 42, shape: { proof: "shots", review: "full" } }, { pr: 42 }, { pr: 42, answer: true }];
     for (const run of runs) {
-      expect(systemAppend(true, true, run, false, null, true, false, "/b/x").split("\n").filter((l) => l === line)).toHaveLength(1);
-      expect(systemAppend(true, true, run, false, null, true, false, null)).not.toContain("Tell each subagent that runs a skill");
+      expect(systemAppend(true, true, run, false, true, false, "/b/x").split("\n").filter((l) => l === line)).toHaveLength(1);
+      expect(systemAppend(true, true, run, false, true, false, null)).not.toContain("Tell each subagent that runs a skill");
     }
   });
 
@@ -455,13 +455,6 @@ describe("chats in the prompts", () => {
     expect(append).toContain("suggest_issues");
     expect(append).not.toContain("Linear is read-only for you.");
     expect(systemAppend(true, true, undefined, true)).not.toContain("suggest_issues");
-  });
-
-  it("gives the key line only to a chat run that has an issue", () => {
-    const line = /^This watch is on WT-7\.$/m;
-    expect(systemAppend(true, true, undefined, true, "WT-7")).toMatch(line);
-    expect(systemAppend(true, false, undefined, true)).not.toContain("This watch is on");
-    expect(systemAppend(true, true, undefined, false, "WT-7")).not.toContain("This watch is on");
   });
 
   it("tells a chat that the linear server of .mcp.json uses LINEAR_TOKEN of the devcontainer", () => {

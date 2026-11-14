@@ -2387,7 +2387,6 @@ describe("a resume on a closed issue", () => {
     ["a merge run", { kind: "merge" as const }],
     ["a check run", { kind: "check" as const }],
     ["a chat run", { kind: "chat" as const }],
-    ["a scoping run with no issue", { kind: "scoping" as const, issue: null }],
   ])("does not read the issue for %s", async (_name, over) => {
     const { fake, runner, linear, calls } = setup(async function* () {
       yield init("sdk-1");
@@ -2396,6 +2395,7 @@ describe("a resume on a closed issue", () => {
     linear.getIssue.mockResolvedValue(issue({ status: "Done", closedAt }));
     fake.runs.get.mockResolvedValue(stored({ ...over, status: "done" }));
     fake.watches.messages.mockResolvedValue([message({ id: "m1" })]);
+    fake.chats.messages.mockResolvedValue([message({ id: "m1" })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
     await runner.idle();

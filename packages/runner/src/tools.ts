@@ -40,8 +40,8 @@ export type ToolContext = {
   // watch.
   watchId: string | null;
   chatId?: string | null;
-  // Null in a watch without an issue. Only that run gets suggest_issues. Each run gets
-  // ask_question and record_decision, but only a run with an issue comments in Linear.
+  // Null in a chat, and in an ops or a check watch (ADR 0038). Only a run with no issue gets suggest_issues. Each run
+  // of a watch gets ask_question and record_decision, but only a run with an issue comments in Linear.
   issue: string | null;
   // True when the run has the Linear read tools. The agent reads Linear for the list of
   // suggest_issues, so a run without them gets no suggest_issues.
@@ -164,7 +164,7 @@ export function createToolset({
 }: ToolContext): Toolset {
   let asked = false;
 
-  // The API takes the issue of the watch, so a run without an issue asks too.
+  // The API takes the issue of the watch.
   const questionTools = (): SdkMcpToolDefinition<any>[] => {
     const askQuestion = askQuestionTool(client, runId, () => (asked = true));
 
@@ -191,7 +191,7 @@ export function createToolset({
     return [askQuestion, recordDecision];
   };
 
-  // The user of a watch without an issue asks which issues to pick up. The list shows as cards in the messages of the watch.
+  // The person of a chat asks which issues to pick up. The list shows as cards in the messages of the chat.
   const suggestIssues = tool(
     SUGGEST_ISSUES,
     "Send a list of Linear issues that fit the ask of the user. Each item is an issue key and a summary of one or two sentences: why the issue fits. The watch page shows the list as cards with a button that starts a watch. The run goes on.",
@@ -295,7 +295,7 @@ export function createToolset({
           return { extractionId: extraction.id, status: extraction.status, sha: extraction.sha };
         }),
     ),
-    // A question ID is enough, so every run gets it: also a run in a watch without an issue.
+    // A question ID is enough, so every run of a watch gets it.
     tool(
       LINK_ADR,
       "Link a decision to the ADR that records it: the URL of the ADR file on GitHub or of the PR that adds it. A new link replaces the old one. Null clears it. The run goes on.",

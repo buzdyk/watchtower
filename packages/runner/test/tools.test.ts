@@ -199,7 +199,7 @@ describe("watchtower tools", () => {
     expect(toolset.tools.map((t) => t.name)).toContain("record_ask");
   });
 
-  it("gives suggest_issues only to a run in a watch without an issue that has the Linear tools", () => {
+  it("gives suggest_issues only to a run with no issue that has the Linear tools", () => {
     const { client } = fakeClient();
     const names = (issue: string | null, readsLinear?: boolean) =>
       createToolset({ client, runId: "run1", watchId: "w1", issue, readsLinear }).tools.map((t) => t.name);
@@ -834,7 +834,9 @@ describe("search_web", () => {
   const FENCE = '<untrusted-web-data search="s1">\n{}\n</untrusted-web-data>';
   const toolset = (kind: "scoping" | "chat" | "implementation" | "handoff" | "answer" | "merge" | "check", search: (q: string, signal?: AbortSignal) => Promise<string> = async () => FENCE) => {
     const { client } = fakeClient();
-    return createToolset({ client, runId: "run1", watchId: "w1", issue: kind === "chat" ? null : "WT-12", kind, search, mask: (t) => t.replaceAll("lin-secret", "[redacted]") });
+    // A chat run is a run of a chat, with no watch and no issue (ADR 0038).
+    const owner = kind === "chat" ? { watchId: null, chatId: "c1", issue: null } : { watchId: "w1", issue: "WT-12" };
+    return createToolset({ client, runId: "run1", ...owner, kind, search, mask: (t) => t.replaceAll("lin-secret", "[redacted]") });
   };
   const names = (kind: Parameters<typeof toolset>[0]) => toolset(kind).tools.map((t) => t.name);
 

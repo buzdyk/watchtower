@@ -42,16 +42,6 @@ export function createNotes({ client, log }: { client: Client; log: (message: st
     }
   }
 
-  // Posts the note at the first init of the turn. An SDK stream can send more than one init message.
-  function noteAtInit(runId: string, text: string): () => Promise<void> {
-    let posted = false;
-    return async () => {
-      if (posted) return;
-      posted = true;
-      await postNote(runId, text);
-    };
-  }
-
   // Posts the note in the messages of the watch. A failed post logs, and the turn goes on.
   // True when the post succeeds.
   async function postNote(runId: string, text: string): Promise<boolean> {
@@ -61,7 +51,7 @@ export function createNotes({ client, log }: { client: Client; log: (message: st
     );
   }
 
-  return { noteOnce, hasNote, noteAtInit, postNote };
+  return { noteOnce, hasNote, postNote };
 }
 
 export type Notes = ReturnType<typeof createNotes>;

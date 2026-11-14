@@ -371,7 +371,6 @@ export function createRunner({
     watchPr: agentTurn.watchPr,
     mergeBaseError: agentTurn.mergeBaseError,
     handoffShape: createHandoffShape({ jev, holdPaths: mergeHoldPaths, log }),
-    noteAtInit: notes.noteAtInit,
     beat: turns.beat,
     startRun: turns.startRun,
     now,

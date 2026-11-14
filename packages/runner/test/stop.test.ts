@@ -136,7 +136,7 @@ describe("stop of a run", () => {
   });
 
   it("a stop that comes during the write of the end of the turn: the 409 RUN_IS_STOPPED gives no end run error line", async () => {
-    const { fake, runner, lines } = setup({ queue: [run({ issue: null, kind: "scoping" })] });
+    const { fake, runner, lines } = setup({ queue: [run({ watchId: null, chatId: "c1", issue: null, kind: "chat" })] });
     fake.runs.update.mockImplementation(async (_id, input) => {
       if ("status" in (input as object)) throw isStopped();
       return run();
@@ -473,8 +473,8 @@ describe("stop of a run", () => {
     const signals = new Map<string, AbortSignal>();
     const { fake, runner, processes, statusWrites } = setup({
       queue: [
-        run({ id: "run1", watchId: "wa", issue: null, kind: "scoping" }),
-        run({ id: "run2", watchId: "wb", issue: null, kind: "scoping" }),
+        run({ id: "run1", watchId: "wa", issue: "WT-1", kind: "scoping" }),
+        run({ id: "run2", watchId: "wb", issue: "WT-2", kind: "scoping" }),
       ],
       script: async function* ({ options }) {
         const id = options.env!.WATCHTOWER_RUN_ID as "run1" | "run2";

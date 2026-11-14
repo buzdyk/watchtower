@@ -182,8 +182,6 @@ export function createPrFlow({
     for (const w of [...watches].reverse()) {
       if (stopped() || merging >= maxMergeRuns) return;
       if (!w.issue || !w.prUrl || (w.latestRun && ACTIVE.includes(w.latestRun.status))) continue;
-      // A chat gets no merge run: the api refuses a merge run in a chat (ADR 0011).
-      if (w.latestRun?.kind === "chat") continue;
       try {
         if (await queueMerge(w, w.issue, baseSha)) merging++;
         mergeErrors.delete(w.issue);

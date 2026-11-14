@@ -175,12 +175,14 @@ export function review(): Review {
   };
 }
 
+// A chat run is a run of chat c1, with no watch and no issue (ADR 0038).
 export function run(over: Partial<Run> = {}): Run {
+  const chat = over.kind === "chat";
   return {
     id: "run1",
-    watchId: "w1",
-    chatId: null,
-    issue: "WT-12",
+    watchId: chat ? null : "w1",
+    chatId: chat ? "c1" : null,
+    issue: chat ? null : "WT-12",
     kind: null,
     prompt: "",
     status: "running",

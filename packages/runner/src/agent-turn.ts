@@ -49,8 +49,6 @@ export type TurnOptions = {
   afterTurn?: () => Promise<void>;
   // Stops the beats of the run. The beats start before the turn, so a slow PR check does not stop them.
   stopBeats?: () => void;
-  // Runs at the init message of the SDK, when the agent starts. It logs its errors.
-  onInit?: () => Promise<void>;
   // The status and the error of the run before the lock of a resume turn. A stop before the turn starts puts
   // the run back to them. Undefined in the first turn of a claimed run.
   before?: { status: Run["status"]; error: string | null };
@@ -258,7 +256,6 @@ export function createAgentTurn({
       chatBefore,
       afterTurn,
       stopBeats = () => {},
-      onInit,
       before,
       message: userMessage,
     }: TurnOptions = {},
@@ -435,7 +432,7 @@ export function createAgentTurn({
             systemPrompt: {
               type: "preset",
               preset: "claude_code",
-              append: systemAppend(true, r.issue !== null, undefined, true, r.issue, true, true, bundle.dir),
+              append: systemAppend(true, false, undefined, true, true, true, bundle.dir),
             },
             // The activity hooks, the skill gate and the stop after ask_question. No push gate. The hooks of the
             // settings run too.
@@ -490,7 +487,6 @@ export function createAgentTurn({
                     r.issue !== null,
                     handoff && { pr: handoff.pr, merge: handoff.merge, answer: handoff.answer, shape: r.handoffShape },
                     false,
-                    null,
                     checks,
                     scoping,
                     bundle.dir,
@@ -555,7 +551,6 @@ export function createAgentTurn({
             const note = linearNote(linearStatus);
             if (note) await notes.noteOnce(r.id, r, note, LINEAR_NOTES);
           }
-          await onInit?.();
         } else if (message.type === "rate_limit_event") {
           const info = message.rate_limit_info;
           const hit = info.isUsingOverage !== true || info.overageStatus === "rejected";
