@@ -206,10 +206,17 @@ export function createIssueTools(
           run(async () => {
             // The draft comes first: when the undo fails, the issue keeps its status and gets no comment.
             await github.markPrDraft({ cwd: r.worktree, url: handBackPr });
-            const { repo, pr } = prOf(handBackPr);
-            const [newest] = await client.reviews.list({ repo, pr });
-            await commentOnce(handoffHandBackComment(reason, gap, newest?.findings ?? []));
-            await linear.setStatus(issue, "Scoping");
+            // After the draft, an error says so: the agent must not end the run with a draft PR on an issue In Review.
+            try {
+              const { repo, pr } = prOf(handBackPr);
+              const [newest] = await client.reviews.list({ repo, pr });
+              await commentOnce(handoffHandBackComment(reason, gap, newest?.findings ?? []));
+              await linear.setStatus(issue, "Scoping");
+            } catch (err) {
+              throw new Error(
+                `${describeError(err)} The PR is a draft now, but the issue can still be In Review. Call ${HAND_BACK} again, or ask the user with ask_question.`,
+              );
+            }
             handedBack = true;
             return { status: "handed back to Scoping", pr: "draft" };
           }),

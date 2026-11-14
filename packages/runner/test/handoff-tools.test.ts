@@ -391,12 +391,27 @@ describe("hand_back of a handoff run (WT-193)", () => {
     expect(linear.comment).toHaveBeenCalledTimes(1);
   });
 
+  it("says that the PR is a draft now and to call hand_back again when a step after the draft fails", async () => {
+    for (const fail of ["list", "comment", "status"] as const) {
+      const { toolset, client, linear, github, call, text } = setup();
+      if (fail === "list") client.reviews.list.mockRejectedValueOnce(new Error("HTTP 502"));
+      if (fail === "comment") linear.comment.mockRejectedValueOnce(new Error("Linear timed out."));
+      if (fail === "status") linear.setStatus.mockRejectedValueOnce(new Error("Linear timed out."));
+      const res = await call("hand_back", { reason: "too-big", gap });
+      expect(res.isError).toBe(true);
+      expect(github.markPrDraft).toHaveBeenCalledTimes(1);
+      expect(text(res)).toContain("The PR is a draft now, but the issue can still be In Review. Call hand_back again, or ask the user with ask_question.");
+      expect(toolset.handedBack()).toBe(false);
+    }
+  });
+
   it("gives a tool error when the undo of ready fails: no comment and no change of status", async () => {
     const { toolset, linear, github, call, text } = setup();
     github.markPrDraft.mockRejectedValueOnce(new Error("gh pr ready --undo failed"));
     const res = await call("hand_back", { reason: "too-big", gap });
     expect(res.isError).toBe(true);
     expect(text(res)).toContain("gh pr ready --undo failed");
+    expect(text(res)).not.toContain("draft now");
     expect(linear.comment).not.toHaveBeenCalled();
     expect(linear.setStatus).not.toHaveBeenCalled();
     expect(toolset.handedBack()).toBe(false);
