@@ -188,10 +188,11 @@ export function createClient(options: ClientOptions) {
   const { request, call, query, id } = createTransport(options);
 
   return {
-    // GET /health answers when the api runs. contract is the CONTRACT_VERSION of the api. It is optional, so
-    // that a client can read an api that does not send it.
+    // GET /health answers when the api runs. contract is the CONTRACT_VERSION of the api. digest is the digest of the
+    // runner package of that contract, when the api has one. Both are optional, so that a client can read an api that
+    // does not send them. The schema is not in the contract version, and an older client drops digest.
     health: (options?: RequestOptions) =>
-      call("GET", "/health", z.object({ ok: z.literal(true), contract: z.string().optional() }), undefined, options),
+      call("GET", "/health", z.object({ ok: z.literal(true), contract: z.string().optional(), digest: z.string().optional() }), undefined, options),
     questions: {
       create: (input: s.CreateQuestion) => call("POST", "/questions", s.Question, input),
       // A decision the agent took without asking: an answered question, with no wakeup.

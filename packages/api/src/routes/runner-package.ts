@@ -29,6 +29,13 @@ async function findPackage(dir: string, contract: string) {
   return found;
 }
 
+// The digest of the newest package of the contract in the directory, or null when the directory has none. GET /health
+// gives it, so that the supervisor of a project devcontainer sees a new package with no token (ADR 0033, Runner
+// package). It is the ETag of GET /runner-package.
+export async function packageDigest(dir: string, contract: string): Promise<string | null> {
+  return (await findPackage(dir, contract))?.digest ?? null;
+}
+
 // GET /runner-package?contract=<v>: the runner package of the contract version of the api, as gzip tar (ADR 0033,
 // Runner package). The file <contract>.<digest>.tgz is the map from a contract version to a package. The ETag is the
 // digest of the files of the package, as the file DIGEST of the package has it: watchtower start installs the package

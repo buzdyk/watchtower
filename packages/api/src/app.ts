@@ -25,7 +25,7 @@ import { replyRoundRoutes, replyRoutes } from "./routes/reply-rounds.ts";
 import { reviewRoutes } from "./routes/reviews.ts";
 import { runRoutes } from "./routes/runs.ts";
 import { runnerRoutes, runnersRoutes } from "./routes/runner.ts";
-import { runnerPackageRoutes } from "./routes/runner-package.ts";
+import { packageDigest, RUNNER_PACKAGE_DIR, runnerPackageRoutes } from "./routes/runner-package.ts";
 import { searchRoutes } from "./routes/searches.ts";
 import { sightingRoutes } from "./routes/sightings.ts";
 import { wakeupRoutes } from "./routes/wakeups.ts";
@@ -36,7 +36,8 @@ import { watchRoutes } from "./routes/watches.ts";
 // in after that deletes the row.
 // changes: the feed of GET /events. eventPingMs: the interval of its ping event.
 // extractionAuto: the API does the action of the answer of each hint for EXTRACTION_QUESTION (WATCHTOWER_EXTRACTION_AUTO).
-// runnerPackageDir: the directory of the runner package of GET /runner-package. Default RUNNER_PACKAGE_DIR.
+// runnerPackageDir: the directory of the runner package of GET /runner-package and of the digest of GET /health.
+// Default RUNNER_PACKAGE_DIR.
 export type AppOptions = {
   db: Db;
   changes: ChangeFeed;
@@ -47,12 +48,18 @@ export type AppOptions = {
   runnerPackageDir?: string;
 };
 
-export function createApp({ db: store, changes, token, activityRetentionDays, eventPingMs, extractionAuto, runnerPackageDir }: AppOptions) {
+export function createApp({ db: store, changes, token, activityRetentionDays, eventPingMs, extractionAuto, runnerPackageDir = RUNNER_PACKAGE_DIR }: AppOptions) {
   const app = new Hono();
   // The routes write only through db.write.
   const db = api(store);
 
-  app.get("/health", (c) => c.json({ ok: true, contract: CONTRACT_VERSION }));
+  // GET /health has no token. digest is the digest of the runner package of the contract of the api, when the api has
+  // one: the supervisor of a project devcontainer installs the package when the digest is not the DIGEST of its own
+  // package (docs/runner-package.md).
+  app.get("/health", async (c) => {
+    const digest = await packageDigest(runnerPackageDir, CONTRACT_VERSION);
+    return c.json({ ok: true, contract: CONTRACT_VERSION, ...(digest ? { digest } : {}) });
+  });
   if (token) app.use("*", bearerAuth(token));
   // Postgres does not store the character U+0000, so a path or query parameter with it gets a 400 and not a 500.
   // The URL parser writes U+0000 in the path as %00. The check reads the raw path, so a bad % escape cannot throw.

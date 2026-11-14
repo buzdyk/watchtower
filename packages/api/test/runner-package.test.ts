@@ -84,4 +84,21 @@ describe("GET /runner-package", () => {
     const { get } = await withPackage(Buffer.from("x"));
     expect((await get(`?contract=${CONTRACT_VERSION}`, null)).status).toBe(401);
   });
+
+  // The supervisor of a project devcontainer reads the digest on GET /health, with no token, and installs the package
+  // of the api when the digest is not the DIGEST of its own package.
+  it("gives the digest of the newest package of the contract on GET /health, with no token", async () => {
+    const { dir, call } = await withPackage(Buffer.from("old"));
+    await utimes(join(dir, `${CONTRACT_VERSION}.${DIGEST}.tgz`), new Date(1_000_000), new Date(1_000_000));
+    const newer = "e".repeat(64);
+    await writeFile(join(dir, `${CONTRACT_VERSION}.${newer}.tgz`), "new");
+    await writeFile(join(dir, `${"0".repeat(64)}.${"f".repeat(64)}.tgz`), "of another contract");
+    expect(await call("GET", "/health", undefined, null)).toEqual({ status: 200, body: { ok: true, contract: CONTRACT_VERSION, digest: newer } });
+  });
+
+  it("gives no digest on GET /health when the api has no package of its contract", async () => {
+    const { dir, call } = await withPackage(null);
+    await writeFile(join(dir, `${"0".repeat(64)}.${"f".repeat(64)}.tgz`), "of another contract");
+    expect(await call("GET", "/health", undefined, null)).toEqual({ status: 200, body: { ok: true, contract: CONTRACT_VERSION } });
+  });
 });

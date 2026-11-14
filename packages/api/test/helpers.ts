@@ -82,7 +82,8 @@ export async function setup({
   eventPingMs,
   logger,
   extractionAuto,
-  runnerPackageDir,
+  // A directory that does not exist: the tests do not read the packages of the checkout.
+  runnerPackageDir = "/nonexistent/runner-package",
 }: {
   token?: string;
   activityRetentionDays?: number;
