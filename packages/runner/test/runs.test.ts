@@ -678,6 +678,41 @@ describe("claim", () => {
         send = onEvent;
         return new Promise((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
       };
+      const gate = deferred();
+      const { fake, runner, calls } = setup({
+        queue: [run({ id: "r1", issue: "WT-1" }), run({ id: "r2", issue: "WT-2" }), run({ id: "r3", issue: "WT-3" })],
+        pollMs: 60 * 60_000,
+        changes,
+        settings: store.settings,
+        script: async function* () {
+          yield init("sdk-1");
+          await gate.promise;
+          yield result();
+        },
+      });
+      const stop = new AbortController();
+      const serving = runner.serve(stop.signal);
+      await vi.waitFor(() => expect(calls).toHaveLength(1));
+      // One slot: the runner does not read the queue again.
+      expect(fake.runs.claim).toHaveBeenCalledTimes(1);
+      store.put({ maxRuns: 3 });
+      send({ kind: "change", topic: "team_settings_versions" });
+      // The wait of the tick is an hour: only the new count claims the two queued runs at once.
+      await vi.waitFor(() => expect(calls).toHaveLength(3), { timeout: 1_000 });
+      expect(store.lines).toEqual(["settings: max_runs: 3 (store v2)"]);
+      gate.resolve();
+      stop.abort();
+      await serving;
+      await runner.idle();
+    });
+
+    it("with a higher max_runs of the store, resumes up to the new count at once", async () => {
+      const store = await storeSettings({ maxRuns: 1 });
+      let send: (event: StreamEvent) => void = () => {};
+      const changes: ChangeStream = (onEvent, signal) => {
+        send = onEvent;
+        return new Promise((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+      };
       const s = interrupted(1, [], undefined, { pollMs: 60 * 60_000, changes, settings: store.settings });
       const { runner, calls, gates, end } = s;
       const stop = new AbortController();
