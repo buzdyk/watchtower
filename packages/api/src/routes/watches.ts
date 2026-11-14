@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, count, desc, eq, inArray, isNull, ne, notExists, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, exists, inArray, isNotNull, isNull, ne, notExists, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   ActivityListQuery,
@@ -35,6 +35,7 @@ import {
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import {
+  draftDocs,
   drafts,
   extractions,
   fields,
@@ -263,6 +264,67 @@ export async function closeWaits(store: Store, watchId: string) {
         isNull(wakeups.ackedAt),
       ),
     );
+}
+
+// The watch closes with no PR after the checks of Mark done (doneBlocker), with the close steps of Mark done: the
+// waits close (closeWaits), and a watch with no PR drops its waiting checks (dropChecks). A done watch keeps its
+// doneAt. A blocker keeps the watch open: a later event tries the close again. True when the watch closed.
+export async function closeIfNoBlocker(tx: Store, watchId: string, at: string): Promise<boolean> {
+  const watch = await requireWatch(tx, watchId);
+  if (watch.doneAt || (await doneBlocker(tx, watch))) return false;
+  await closeWaits(tx, watch.id);
+  await dropChecks(tx, watch);
+  await tx.update(watches).set({ doneAt: at }).where(eq(watches.id, watch.id));
+  return true;
+}
+
+// True when a scoping run of the watch ended done and its draft is published with at least one child: a doc with a
+// ref other than the root, and not a cancel. The children get their own watches and the root gets no dev run (ADR
+// 0020), so the watch has no more work.
+export async function isPublishedParent(store: Reader, watchId: string): Promise<boolean> {
+  const row = await first(
+    store
+      .select({ root: drafts.root })
+      .from(drafts)
+      .innerJoin(runs, eq(runs.id, drafts.runId))
+      .where(
+        and(
+          eq(runs.watchId, watchId),
+          eq(runs.kind, "scoping"),
+          eq(runs.status, "done"),
+          isNotNull(drafts.completedAt),
+          exists(
+            store
+              .select({ ref: draftDocs.ref })
+              .from(draftDocs)
+              .where(and(eq(draftDocs.root, drafts.root), ne(draftDocs.ref, drafts.root), ne(draftDocs.action, "cancel"))),
+          ),
+        ),
+      )
+      .limit(1),
+  );
+  return row !== undefined;
+}
+
+// The parent watch closes when its scoping run ended done and its draft is published with a child, in the order
+// that the two come (isPublishedParent).
+export async function closePublishedParent(tx: Store, watchId: string, at: string): Promise<void> {
+  if (await isPublishedParent(tx, watchId)) await closeIfNoBlocker(tx, watchId, at);
+}
+
+// An unfiled extraction is a blocker of Mark done. When an extraction is filed or dropped, a watch that closes with
+// no PR tries the close again: a watch with an ops run or a check run, or a parent watch (isPublishedParent). A
+// watch of another kind waits for the merge of its PR or for Mark done.
+export async function closeAfterExtraction(tx: Store, watchId: string | null): Promise<void> {
+  if (watchId === null) return;
+  const opsRun = await first(
+    tx
+      .select({ id: runs.id })
+      .from(runs)
+      .where(and(eq(runs.watchId, watchId), inArray(runs.kind, ["ops", "check"])))
+      .limit(1),
+  );
+  if (opsRun || (await isPublishedParent(tx, watchId))) await closeIfNoBlocker(tx, watchId, now());
 }
 
 // The waiting scoping run of the watch that waits only for the publish of its draft: the run holds the draft, the

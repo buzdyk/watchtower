@@ -66,7 +66,8 @@ import { clearDrain } from "./runner.ts";
 import { listRunDocuments, putRunDocument } from "./run-documents.ts";
 import { addWakeup } from "./wakeups.ts";
 import {
-  doneBlocker,
+  closeIfNoBlocker,
+  closePublishedParent,
   isCheck,
   isOps,
   issueOf,
@@ -152,9 +153,14 @@ async function endOpsWatch(tx: Store, before: RunRow, row: RunRow) {
 
 async function closeOpsWatch(tx: Store, row: RunRow) {
   if (row.watchId === null) return;
-  const watch = await requireWatch(tx, row.watchId);
-  if (watch.doneAt || (await doneBlocker(tx, watch))) return;
-  await tx.update(watches).set({ doneAt: row.updatedAt }).where(eq(watches.id, watch.id));
+  await closeIfNoBlocker(tx, row.watchId, row.updatedAt);
+}
+
+// A scoping run that ends done closes its watch when its draft is published with a child (closePublishedParent).
+// The publish usually completes the draft after the end of the run: then /drafts/:root/publish/done closes it.
+async function endParentWatch(tx: Store, before: RunRow, row: RunRow) {
+  if (row.kind !== "scoping" || row.watchId === null || isEnded(before.status) || row.status !== "done") return;
+  await closePublishedParent(tx, row.watchId, row.updatedAt);
 }
 
 // A delivered ack can come after the end of the turn that got the wakeup: a failed ack is sent again on a later
@@ -600,6 +606,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         // message that waits.
         if (isEnded(row.status) && !row.sdkSessionId) await withdrawWaitingFixes(tx, row);
         await endOpsWatch(tx, run, row);
+        await endParentWatch(tx, run, row);
         return withStack(tx, row);
       });
       return c.json(run satisfies Run);
