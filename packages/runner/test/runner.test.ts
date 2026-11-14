@@ -8,7 +8,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it, vi } from "vitest";
 import { ApiRequestError, ApiTimeoutError, type Client, DRAIN_MS, drainedError, Run, RUN_IS_NOT_RUNNING, RUN_IS_RUNNING, RUN_TURN_OF_OTHER_RUNNER, UnreadableRunError, WAKEUP_NOT_PENDING } from "@watchtower/contract";
 import { LinearLastingError } from "../src/linear.ts";
-import { DRAINED_PROMPT, drainedPrompt, RESTART_PROMPT, USAGE_LIMIT_PROMPT } from "../src/prompts.ts";
+import { DRAINED_NOTE_LOST, DRAINED_PROMPT, drainedPrompt, drainRequest, RESTART_PROMPT, USAGE_LIMIT_PROMPT } from "../src/prompts.ts";
 import { ACTIVITY_FLUSH_MS, createRunner, type RunnerDeps, STOP_ACK_TIMEOUT_MS } from "../src/runner.ts";
 import { POST_TIMEOUT_MS } from "../src/post.ts";
 import { createWorktrees, type ExecFn } from "../src/worktree.ts";
@@ -3879,6 +3879,18 @@ describe("restarts", () => {
       const NOTE = "Step 3 of the handoff: the fixes are committed. Next: re-grill the fix commits.";
       const LEASE = { runner: randomUUID(), pid: 4243 };
       const drainRecord = () => ({ opsRunId: null, runner: LEASE.runner, since: new Date().toISOString(), until: new Date(Date.now() + DRAIN_MS).toISOString() });
+      // The additionalContext of each PostToolUse hook with no matcher for one tool result of the main agent.
+      async function contextOf(options: { hooks?: Partial<Record<string, { matcher?: string; hooks: HookCallback[] }[]>> }): Promise<string[]> {
+        const input = { hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: {}, tool_response: "", tool_use_id: "toolu_1" } as never;
+        const outputs = [];
+        for (const m of options.hooks!.PostToolUse!.filter((m) => m.matcher === undefined)) {
+          for (const hook of m.hooks) outputs.push(await hook(input, "toolu_1", { signal: new AbortController().signal }));
+        }
+        return outputs.flatMap((o) => {
+          const context = (o as { hookSpecificOutput?: { additionalContext?: string } }).hookSpecificOutput?.additionalContext;
+          return context === undefined ? [] : [context];
+        });
+      }
 
       it("resumes the same session first, before a chat message of the run, with the drained prompt and the note", async () => {
         const drained = wakeup({ id: "w2", reason: "drained", refId: "run1" });
@@ -3933,9 +3945,27 @@ describe("restarts", () => {
         await b.runner.poll();
         await b.runner.idle();
         expect(b.calls).toHaveLength(1);
-        expect(b.calls[0]!.prompt).toContain(NOTE);
+        expect(b.calls[0]!.prompt).toBe([DRAINED_PROMPT, "", "Note:", "", NOTE].join("\n"));
         expect(b.calls[0]!.options.resume).toBe("sdk-1");
         expect(pending).toEqual([]);
+      });
+
+      // Another write replaced the error of the run before the resume turn, for example the heartbeat check or a stop
+      // before the turn started. The drained wakeup still goes first: the prompt does not give that error as the note.
+      it("names the drain_stop call of the session when the error of the run does not keep the note", async () => {
+        const { client, pending } = store(stored({ status: "interrupted", error: STOPPED }), [
+          wakeup({ id: "w1", reason: "drained", refId: "run1" }),
+          wakeup({ id: "w2", reason: "runner-restarted", refId: "run1" }),
+        ]);
+        const b = runner(client, oneResult);
+
+        await b.runner.poll();
+        await b.runner.idle();
+        expect(b.calls).toHaveLength(1);
+        expect(b.calls[0]!.prompt).toBe([DRAINED_PROMPT, "", "Note:", "", DRAINED_NOTE_LOST].join("\n"));
+        expect(b.calls[0]!.prompt).not.toContain(STOPPED);
+        expect(b.calls[0]!.prompt).toContain("Find it in your last drain_stop call in this session.");
+        expect(pending.map((w) => w.id)).not.toContain("w1");
       });
 
       it("ends the drained wakeup of a run that is not interrupted, as a runner-restarted wakeup", async () => {
@@ -3966,15 +3996,82 @@ describe("restarts", () => {
         );
         await a.runner.poll();
         await a.runner.idle();
-        expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", drainedError(NOTE), { drained: true, runner: LEASE.runner });
+        expect(fake.runs.interrupt).toHaveBeenCalledWith(
+          "run1",
+          drainedError(NOTE),
+          { drained: true, runner: LEASE.runner },
+          { timeoutMs: POST_TIMEOUT_MS },
+        );
         expect(current()).toMatchObject({ status: "interrupted", error: drainedError(NOTE) });
         expect(pending).toEqual([expect.objectContaining({ reason: "drained", refId: "run1" })]);
 
         const b = runner(client, oneResult);
         await b.runner.poll();
         await b.runner.idle();
-        expect(b.calls[0]!.prompt).toContain(NOTE);
+        expect(b.calls[0]!.prompt).toBe(drainedPrompt(drainedError(NOTE)));
         expect(b.calls[0]!.options.resume).toBe("sdk-1");
+        // The drained turn completes the chat turn on the waiting run: the run waits again.
+        expect(current().status).toBe("waiting");
+      });
+
+      // The api did not answer the first try: the runner tries the drained interrupt again, so the heartbeat check
+      // does not interrupt the run later as runner-restarted, without the note.
+      it("tries the drained interrupt again when the api does not answer", async () => {
+        const { fake, client, pending, drain, run: current } = store(stored({ status: "waiting" }), [wakeup({ reason: "chat-reply", refId: "m1" })]);
+        fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Go on." })]);
+        fake.questions.list.mockResolvedValue([]);
+        fake.runs.interrupt.mockImplementationOnce(async () => {
+          throw new ApiTimeoutError(POST_TIMEOUT_MS);
+        });
+        const a = runner(
+          client,
+          async function* ({ call }) {
+            yield init("sdk-1");
+            drain.record = drainRecord();
+            await a.runner.poll();
+            await call("drain_stop", { note: NOTE });
+            yield result();
+          },
+          { lease: LEASE },
+        );
+        await a.runner.poll();
+        await a.runner.idle();
+        const sent = ["run1", drainedError(NOTE), { drained: true, runner: LEASE.runner }, { timeoutMs: POST_TIMEOUT_MS }];
+        expect(fake.runs.interrupt.mock.calls).toEqual([sent, sent]);
+        expect(current()).toMatchObject({ status: "interrupted", error: drainedError(NOTE) });
+        expect(pending).toEqual([expect.objectContaining({ reason: "drained", refId: "run1" })]);
+      });
+
+      // The request comes once in each turn: the hook of a new turn sends it again.
+      it("gives the drain request again in the turn after the resume", async () => {
+        const { fake, client, pending, drain, run: current } = store(stored({ status: "waiting" }), [wakeup({ reason: "chat-reply", refId: "m1" })]);
+        fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Go on." })]);
+        fake.questions.list.mockResolvedValue([]);
+        const contexts: string[][] = [];
+        const a = runner(
+          client,
+          async function* ({ options, call }) {
+            yield init("sdk-1");
+            drain.record = drainRecord();
+            await a.runner.poll();
+            contexts.push(await contextOf(options));
+            contexts.push(await contextOf(options));
+            if (contexts.length === 2) await call("drain_stop", { note: NOTE });
+            yield result();
+          },
+          { lease: LEASE },
+        );
+        await a.runner.poll();
+        await a.runner.idle();
+        expect(current().status).toBe("interrupted");
+        drain.record = null;
+        await a.nextPoll();
+        await a.runner.poll();
+        await a.runner.idle();
+        expect(a.calls).toHaveLength(2);
+        expect(a.calls[1]!.prompt.startsWith(DRAINED_PROMPT)).toBe(true);
+        expect(contexts).toEqual([[drainRequest("scoping")], [], [drainRequest("scoping")], []]);
+        expect(pending).toEqual([]);
       });
     });
 
@@ -4427,6 +4524,34 @@ describe("restarts", () => {
       expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: "interrupted" }));
       expect(pending.map((w) => w.id)).toEqual(["w1", "wr"]);
       expect(current().status).toBe("interrupted");
+    });
+
+    // The error of a drained run keeps the note. The interrupt again gives it back, so the pending drained wakeup
+    // resumes the run with the note, not with STOPPED.
+    it("interrupts a drained run again with its note, and the next runner resumes it with the note", async () => {
+      const NOTE = "Step 3 of the handoff: the fixes are committed. Next: re-grill the fix commits.";
+      const { fake, client, pending, run: current } = store(stored({ status: "interrupted", error: drainedError(NOTE) }), [
+        wakeup({ reason: "drained", refId: "run1" }),
+      ]);
+      const gate = holdDraft(fake);
+      const a = runner(client, async function* () {
+        yield result();
+      });
+      await stopDuring(a.runner, () => expect(fake.drafts.get).toHaveBeenCalled(), gate);
+      expect(a.calls).toHaveLength(0);
+      expect(fake.wakeups.ack).not.toHaveBeenCalled();
+      expect(fake.runs.interrupt).toHaveBeenCalledExactlyOnceWith("run1", drainedError(NOTE), { runner: a.id });
+      expect(current()).toMatchObject({ status: "interrupted", error: drainedError(NOTE) });
+      expect(pending.map((w) => w.reason)).toEqual(["drained", "runner-restarted"]);
+
+      const b = runner(client, async function* () {
+        yield result();
+      });
+      await b.runner.poll();
+      await b.runner.idle();
+      expect(b.calls).toHaveLength(1);
+      expect(b.calls[0]!.prompt).toBe(drainedPrompt(drainedError(NOTE)));
+      expect(b.calls[0]!.prompt).toContain(NOTE);
     });
 
     it("logs one line and leaves the run running when the put back fails, and keeps the answer pending", async () => {

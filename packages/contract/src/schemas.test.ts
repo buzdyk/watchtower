@@ -1027,9 +1027,9 @@ describe("drain stop", () => {
     expect(InterruptRun.safeParse({ reason: "r", drained: true, resumeAt: "2026-10-28T15:00:00.000Z" }).success).toBe(false);
   });
 
-  it("drainedNote gives back the note of drainedError, and an error with no prefix as it is", () => {
+  it("drainedNote gives back the note of drainedError, and null for an error with no prefix", () => {
     expect(drainedNote(drainedError(" Next: re-grill. "))).toBe("Next: re-grill.");
-    expect(drainedNote("Other error.")).toBe("Other error.");
-    expect(drainedNote(null)).toBe("");
+    expect(drainedNote("Other error.")).toBeNull();
+    expect(drainedNote(null)).toBeNull();
   });
 });

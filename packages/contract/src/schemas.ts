@@ -886,8 +886,8 @@ export const StartKind = z.enum(["scoping", "dev", "handoff", "merge", "answer"]
 export const WORKTREE_RUN_KINDS: readonly (RunKind | null)[] = ["dev", "handoff", "merge"];
 
 // waiting: the agent asked a question and waits for the answer.
-// interrupted: the runner stopped before the turn ended, or a Claude usage limit stopped it. A runner-restarted
-// or usage-limit wakeup resumes the run.
+// interrupted: the runner stopped before the turn ended, a Claude usage limit stopped it, or the agent stopped it
+// for a drain. A runner-restarted, usage-limit or drained wakeup resumes the run.
 export const RunStatus = z.enum(["queued", "running", "waiting", "interrupted", "done", "failed"]);
 
 // A service of a compose stack, as docker compose ps gives it.
@@ -983,9 +983,9 @@ export const Run = z.object({
   base: z.string().nullable(),
   error: z.string().nullable(),
   // The status and the error of the run before a chat turn on it. The change to running of the chat turn sets
-  // it, so a stop, a crash or a usage limit in that turn keeps it. A restart or usage-limit turn sends it again
-  // and ends as the chat turn would have ended. A review turn on a waiting run sets the waiting status, so its
-  // restart or usage-limit turn also leaves the run waiting. Null for the other turns.
+  // it, so a stop, a crash, a usage limit or a drain in that turn keeps it. A restart, usage-limit or drained turn
+  // sends it again and ends as the chat turn would have ended. A review turn on a waiting run sets the waiting
+  // status, so its restart, usage-limit or drained turn also leaves the run waiting. Null for the other turns.
   chatBefore: ChatBefore.nullable(),
   // The Agent SDK session ID. Known after the first message of the agent.
   sdkSessionId: z.string().nullable(),
@@ -1236,7 +1236,7 @@ export const PutMergeVerdict = z.object({
 export const unfiledBlock = (n: number) => `the watch has ${n} unfiled ${n === 1 ? "extraction" : "extractions"}`;
 export const isUnfiledBlock = (blocked: string) => /^the watch has \d+ unfiled extractions?$/.test(blocked);
 
-// No interrupted: only POST /runs/:id/interrupt sets it, with the runner-restarted or usage-limit wakeup that
+// No interrupted: only POST /runs/:id/interrupt sets it, with the runner-restarted, usage-limit or drained wakeup that
 // resumes the run.
 export const UpdateRun = z
   .object({
@@ -1296,7 +1296,7 @@ export const UpdateRun = z
 // counted in the INTERRUPT_LIMIT count, and it does not reset that count. runner: the process of the turn
 // that ends, as in UpdateRun. 409 RUN_TURN_OF_OTHER_RUNNER when the turn of the run is of another process.
 // The heartbeat check sends none: it interrupts a turn of another process.
-// drained: the agent stopped the turn at a safe point with drain_stop (WT-847). The wakeup is drained, and reason is
+// drained: the agent stopped the turn at a safe point with drain_stop. The wakeup is drained, and reason is
 // the drainedError of the note. It is not counted in the INTERRUPT_LIMIT count, and it does not reset that count.
 export const InterruptRun = z
   .object({
@@ -1307,15 +1307,17 @@ export const InterruptRun = z
   })
   .refine((input) => !(input.drained && input.resumeAt), { message: "a drained interrupt has no resumeAt", path: ["drained"] });
 
-// The input of the watchtower tool drain_stop (WT-847). note: where the work stopped and the next step.
+// The input of the watchtower tool drain_stop. note: where the work stopped and the next step.
 export const DrainStop = z.object({ note: z.string().trim().min(1) });
 
 // The error of a run that the agent stopped for a drain: the note of drain_stop after this prefix. The drained resume
 // prompt gives the note back to the agent.
 export const DRAINED = "Stopped at a safe point for a drain of the runner. Note: ";
 export const drainedError = (note: string) => `${DRAINED}${note.trim()}`;
-// The note of a drainedError. An error without the prefix is the note as it is.
-export const drainedNote = (error: string | null) => (error?.startsWith(DRAINED) ? error.slice(DRAINED.length) : (error ?? ""));
+// The note of a drainedError. Null for an error without the prefix: another write replaced the error, for example a
+// stop of the runner or the heartbeat check before the resume turn started.
+export const drainedNote = (error: string | null): string | null =>
+  error?.startsWith(DRAINED) ? error.slice(DRAINED.length) : null;
 
 // The most runner-restarted wakeups in a row for one run. The next interrupt without resumeAt or drained fails the
 // run. A usage-limit or a drained wakeup is not counted.

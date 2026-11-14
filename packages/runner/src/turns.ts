@@ -4,6 +4,7 @@ import { isStopped, message } from "./errors.ts";
 import type { GitHubPort } from "./github.ts";
 import type { LinearPort } from "./linear.ts";
 import { haltLine } from "./poll.ts";
+import { retryPost } from "./post.ts";
 import type { KillResult } from "./processes.ts";
 import type { Slots } from "./slots.ts";
 
@@ -146,8 +147,9 @@ export function createTurns({
       // The API sets the run interrupted with a runner-restarted wakeup, or failed after too many in a row.
       // At a usage limit, the wakeup is usage-limit, due at resumeAt, and the run does not fail. The pause
       // also holds in this runner, so it holds when the call fails. After drain_stop, the wakeup is drained, the
-      // error of the run keeps the note, and the run does not fail (WT-847).
-      // When the call fails, the run stays running, and the heartbeat check of the next runner finds it.
+      // error of the run keeps the note, and the run does not fail.
+      // When the call fails, the run stays running, and the heartbeat check of the next runner finds it. The
+      // drained interrupt is tried again when the api does not answer: the heartbeat check loses the note.
       if (usageLimit) holdUsage(usageLimit.resumeAt, usageLimit.limit);
       // The interrupt carries this runner: 409 when another runner resumed the run.
       const more = {
@@ -155,9 +157,20 @@ export function createTurns({
         ...(drained !== undefined ? { drained: true as const } : {}),
         runner: runner,
       };
-      const reason = drained !== undefined ? drainedError(drained) : (error ?? STOPPED);
+      // A stop before the turn started interrupts an interrupted run again with its error, as the put back of the
+      // poll does: the error of a drained run keeps the note for its pending drained wakeup.
+      const reason =
+        drained !== undefined
+          ? drainedError(drained)
+          : stoppedBeforeStart && back?.status === "interrupted"
+            ? (back.error ?? STOPPED)
+            : (error ?? STOPPED);
       let stoppedNow = false;
-      const stored = await client.runs.interrupt(r.id, reason, more).catch((err) => {
+      const interrupt =
+        drained !== undefined
+          ? retryPost((o) => client.runs.interrupt(r.id, reason, more, o))
+          : client.runs.interrupt(r.id, reason, more);
+      const stored = await interrupt.catch((err) => {
         if (byUser(err)) stoppedNow = true;
         else log(`interrupt run ${r.id}: ${err}`);
         return null;

@@ -466,8 +466,8 @@ export function createClient(options: ClientOptions) {
       // ended at a Claude usage limit: the wakeup is usage-limit, due at resumeAt, and the run does not fail. With
       // drained, the agent stopped at a safe point for a drain: the wakeup is drained, and the run does not fail.
       // 409 when the run is not running, or, with a runner, when the turn of the run is of another runner.
-      interrupt: (runId: string, reason: string, more: Omit<s.InterruptRun, "reason"> = {}) =>
-        call("POST", `/runs/${id(runId)}/interrupt`, s.Run, { reason, ...more } satisfies s.InterruptRun),
+      interrupt: (runId: string, reason: string, more: Omit<s.InterruptRun, "reason"> = {}, options?: RequestOptions) =>
+        call("POST", `/runs/${id(runId)}/interrupt`, s.Run, { reason, ...more } satisfies s.InterruptRun, options),
       // The user stops a running, waiting or interrupted run that is not an ops run. The run fails with
       // STOPPED_BY_USER and gets stoppedAt, its pending wakeups end, and the runner gets a run-stopped wakeup.
       // 409 for another status, an ops run, or while a publish of the draft of the run waits for the runner.
