@@ -345,7 +345,7 @@ export async function unfixMerged(tx: Store, watchId: string) {
     .where(and(eq(extractions.watchId, watchId), eq(extractions.status, "fixing")));
   for (const { id, messageId } of fixing) {
     await withdrawFixMessage(tx, messageId);
-    await tx.update(extractions).set({ status: "unfiled", error: null, decidedBy: null }).where(eq(extractions.id, id));
+    await tx.update(extractions).set({ status: "unfiled", error: null, decidedBy: null, decidedVia: null }).where(eq(extractions.id, id));
   }
 }
 

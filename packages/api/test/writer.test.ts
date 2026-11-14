@@ -162,6 +162,22 @@ describe.each(WRITERS)("the writes of table 2 with $name", ({ headers, actor, vi
   });
 });
 
+describe("the merge of the PR of a watch", () => {
+  it("a Fix here of the overseer goes back to unfiled with no decidedBy and no decidedVia", async () => {
+    const { app, client } = await setup();
+    const overseer = clientWith(app, OVERSEER);
+    const run = await agentRun(client, "WT-1");
+    await client.runs.update(run.id, { worktree: "/wt/WT-1", branch: "wt-1", sdkSessionId: "sdk-1" });
+    const prUrl = "https://github.com/buzdyk/watchtower/pull/1";
+    await client.watches.setPr(run.watchId!, { prUrl });
+    const recorded = await client.extractions.record({ runId: run.id, ...extraction });
+    await overseer.extractions.fixHere(recorded.id);
+    expect(await client.extractions.get(recorded.id)).toMatchObject({ status: "fixing", decidedBy: "overseer", decidedVia: "overseer" });
+    await client.watches.merged(run.watchId!, { prUrl, mergedAt: "2026-11-14T00:00:00.000Z" });
+    expect(await client.extractions.get(recorded.id)).toMatchObject({ status: "unfiled", decidedBy: null, decidedVia: null });
+  });
+});
+
 describe("the headers of the overseer", () => {
   it("a start of the runner keeps its starter, with no via", async () => {
     const { app } = await setup();
