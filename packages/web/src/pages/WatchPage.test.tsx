@@ -1,4 +1,4 @@
-import { act, cleanup, render, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useNavigate } from "react-router";
 import { ACTIVITY_LIST_LIMIT, ApiRequestError, type Run, type ScopingDraft } from "@watchtower/contract";
 import { readFileSync } from "node:fs";
@@ -28,6 +28,13 @@ const openRuns = async (user: User, v: View) => user.click(await v.findByRole("t
 // The controls of the watch are in the Actions tab. The queries in the panel fail while another tab shows.
 const openActions = async (user: User, v: View) => user.click(await v.findByRole("tab", { name: "Actions" }));
 const actions = (v: View) => within(v.getByRole("tabpanel", { name: "Actions" }));
+// The questions, the extractions and the asks are in the Inbox tab. The helper waits for the watch to load, then
+// selects the tab.
+const openInbox = async (v: View) => {
+  await v.findByRole("log", { name: "Messages", hidden: true });
+  fireEvent.click(v.getByRole("tab", { name: /^Inbox/ }));
+};
+const inbox = (v: View) => within(v.getByRole("tabpanel", { name: /^Inbox/ }));
 
 const started = run({ status: "running", lastHeartbeatAt: "2026-10-20T09:58:00.000Z", claimedAt: "2026-10-20T09:58:00.000Z" });
 
@@ -43,6 +50,7 @@ function chat(questions: () => Promise<ReturnType<typeof question>[]>, more: Par
 describe("watch messages", () => {
   it("shows the question with its issue, context and options", async () => {
     const { v } = chat(async () => [question()]);
+    await openInbox(v);
     const q = await v.findByRole("article", { name: "Which store holds agent messages?" });
     expect(within(q).getByRole("link", { name: "WT-12" })).toHaveAttribute(
       "href",
@@ -57,7 +65,7 @@ describe("watch messages", () => {
 
   it("marks the recommended option", async () => {
     const { v } = chat(async () => [question({ recommendation: "linear" })]);
-    await v.findByRole("log", { name: "Messages" });
+    await openInbox(v);
     expect(v.getByRole("radio", { name: "Linear agent sessions Recommended" })).toBeInTheDocument();
     expect(v.getByRole("radio", { name: "SQLite file" })).toBeInTheDocument();
   });
@@ -71,7 +79,7 @@ describe("watch messages", () => {
           answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z" },
         }),
     });
-    await v.findByRole("log", { name: "Messages" });
+    await openInbox(v);
     const confirm = within(card(v)).getByRole("button", { name: "Confirm answer" });
     expect(confirm).toBeDisabled();
 
@@ -98,7 +106,7 @@ describe("watch messages", () => {
     });
     const nav = v.getByRole("navigation", { name: "Main" });
     expect(await within(nav).findByRole("link", { name: /^Questions\s*1\s*open$/ })).toBeInTheDocument();
-    await v.findByRole("log", { name: "Messages" });
+    await openInbox(v);
     await user.click(v.getByRole("radio", { name: /SQLite file/ }));
     await user.click(v.getByRole("button", { name: "Confirm answer" }));
     await waitFor(() => expect(within(card(v)).queryByRole("radio")).not.toBeInTheDocument());
@@ -112,7 +120,7 @@ describe("watch messages", () => {
         answer: { optionKey: "sqlite", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z" },
       }),
     ]);
-    await v.findByRole("log", { name: "Messages" });
+    await openInbox(v);
     expect(card(v)).not.toHaveFocus();
   });
 
@@ -125,7 +133,7 @@ describe("watch messages", () => {
           answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z" },
         }),
     });
-    await v.findByRole("log", { name: "Messages" });
+    await openInbox(v);
     await user.click(v.getByRole("radio", { name: "Write my own answer" }));
     const confirm = v.getByRole("button", { name: "Confirm answer" });
     expect(confirm).toBeDisabled();
@@ -140,7 +148,7 @@ describe("watch messages", () => {
     const { client, v } = chat(async () => [question()], {
       answer: () => Promise.reject(new ApiRequestError(500, { error: "database is locked" })),
     });
-    await v.findByRole("log", { name: "Messages" });
+    await openInbox(v);
     await user.click(v.getByRole("radio", { name: /SQLite file/ }));
     await user.click(v.getByRole("button", { name: "Confirm answer" }));
     expect(await within(card(v)).findByRole("alert")).toHaveTextContent("database is locked");
@@ -162,7 +170,7 @@ describe("watch messages", () => {
     });
     const nav = v.getByRole("navigation", { name: "Main" });
     expect(await within(nav).findByRole("link", { name: /^Questions\s*1\s*open$/ })).toBeInTheDocument();
-    await v.findByRole("log", { name: "Messages" });
+    await openInbox(v);
     await user.click(v.getByRole("radio", { name: /SQLite file/ }));
     await user.click(v.getByRole("button", { name: "Confirm answer" }));
     await waitFor(() => expect(within(card(v)).queryByRole("radio")).not.toBeInTheDocument());
@@ -182,7 +190,7 @@ describe("watch messages", () => {
       answer: () => Promise.reject(new ApiRequestError(409, { error: "question is already answered" })),
       getQuestion: () => Promise.reject(new Error("network down")),
     });
-    await v.findByRole("log", { name: "Messages" });
+    await openInbox(v);
     await user.click(v.getByRole("radio", { name: /SQLite file/ }));
     await user.click(v.getByRole("button", { name: "Confirm answer" }));
     await waitFor(() => expect(client.questions.get).toHaveBeenCalledWith("q1"));
@@ -207,7 +215,7 @@ describe("watch messages", () => {
     expect(v.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("shows the run, then messages and questions newest first", async () => {
+  it("shows the messages newest first in the log, and the questions in the Inbox tab", async () => {
     const { client, v } = chat(async () => [question()], {
       messages: async () => [
         message({ id: "m1", text: "Reading the API routes." }),
@@ -220,13 +228,12 @@ describe("watch messages", () => {
     expect(within(log).getByRole("list")).toBeInTheDocument();
     const items = within(log).getAllByRole("article");
     const names = items.map((a) => a.getAttribute("aria-label") ?? a.querySelector("h2")?.textContent);
-    expect(names).toEqual([
-      "Agent message",
-      "Which store holds agent messages?",
-      "Agent message",
-    ]);
+    expect(names).toEqual(["Agent message", "Agent message"]);
     expect(items[0]).toHaveTextContent("I have a question.");
-    expect(items[2]).toHaveTextContent("Reading the API routes.");
+    expect(items[1]).toHaveTextContent("Reading the API routes.");
+    await openInbox(v);
+    const questions = within(inbox(v).getByRole("region", { name: "Questions" })).getByRole("list", { name: "Questions" });
+    expect(within(questions).getByRole("article", { name: "Which store holds agent messages?" })).toBeVisible();
     expect(client.watches.messages).toHaveBeenCalledWith("w1");
     expect(client.questions.list).toHaveBeenCalledWith({ runId: "r1" });
     expect(v.queryByRole("link", { name: "Chat" })).not.toBeInTheDocument();
@@ -240,7 +247,7 @@ describe("watch messages", () => {
         answer: { optionKey: "sqlite", text: "Keep it local.", answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z" },
       }),
     ]);
-    await v.findByRole("log", { name: "Messages" });
+    await openInbox(v);
     await user.click(within(card(v)).getByRole("button", { name: "Show" }));
     expect(within(card(v)).queryByRole("radio")).not.toBeInTheDocument();
     expect(within(card(v)).queryByRole("button", { name: "Confirm answer" })).not.toBeInTheDocument();
@@ -263,7 +270,7 @@ describe("watch messages", () => {
         answer: { optionKey: "linear", text: "Keep it.", answeredBy: "user", answeredAt: "2026-10-20T10:06:00.000Z" },
       }),
     ]);
-    await v.findByRole("log", { name: "Messages" });
+    await openInbox(v);
     const auto = card(v);
     const own = card(v, "Which port?");
     expect(within(auto).getByText("auto-resolved")).toBeVisible();
@@ -294,6 +301,7 @@ describe("watch messages", () => {
   it("shows an open question of a run whose agent has not started", async () => {
     const client = fakeClient({ getWatch: async () => withRuns(run()), ofRun: async () => [question()] });
     const v = view(client, "/watches/w1");
+    await openInbox(v);
     expect(await v.findByRole("article", { name: "Which store holds agent messages?" })).toBeInTheDocument();
     expect(client.questions.list).toHaveBeenCalledWith({ runId: "r1" });
   });
@@ -466,10 +474,12 @@ describe("watch messages", () => {
     });
     const v = view(client, "/watches/w1");
     const log = await v.findByRole("log", { name: "Messages" });
-    const asked = await within(log).findByRole("article", { name: "Which **store**?" });
-    expect(asked).toHaveTextContent("Use **SQLite**.");
     expect(within(log).getByRole("article", { name: "Your message" })).toHaveTextContent("Read **the logs**.");
     expect(log.querySelector("strong")).toBeNull();
+    await openInbox(v);
+    const asked = inbox(v).getByRole("article", { name: "Which **store**?" });
+    expect(asked).toHaveTextContent("Use **SQLite**.");
+    expect(asked.querySelector("strong")).toBeNull();
   });
 
   it("shows a subagent message as Markdown", async ({ signal }) => {
@@ -693,11 +703,12 @@ describe("watch messages", () => {
         messages: async () => [message()],
       });
       expect(await v.findByText("Reading the API routes.")).toBeInTheDocument();
-      expect(await v.findByRole("article", { name: "Which store holds agent messages?" })).toBeInTheDocument();
       expect(v.getByText("The ops agent reads only the answers to its questions, not messages.")).toBeInTheDocument();
       expect(v.queryByRole("form", { name: "Send a message" })).not.toBeInTheDocument();
       expect(v.queryByRole("textbox", { name: "Message" })).not.toBeInTheDocument();
       expect(v.queryByText(/A new run reads it when it starts/)).not.toBeInTheDocument();
+      await openInbox(v);
+      expect(inbox(v).getByRole("article", { name: "Which store holds agent messages?" })).toBeInTheDocument();
     });
   }
 
@@ -743,6 +754,7 @@ describe("action boxes of the messages", () => {
   it("starts an open question open, and the eye button minimizes it to the link and the text, then opens it again", async ({ signal }) => {
     const user = setupUser(signal);
     const { v } = chat(async () => [question()]);
+    await openInbox(v);
     await v.findByRole("radio", { name: /SQLite file/ });
     expect(toggle(v)).toHaveAccessibleName("Minimize");
     expect(toggle(v)).toHaveAccessibleDescription("Which store holds agent messages?");
@@ -777,6 +789,7 @@ describe("action boxes of the messages", () => {
   it("keeps the chosen option of a question that the user minimizes and opens", async ({ signal }) => {
     const user = setupUser(signal);
     const { v } = chat(async () => [question()]);
+    await openInbox(v);
     await user.click(await v.findByRole("radio", { name: /SQLite file/ }));
     await user.click(toggle(v));
     await user.click(toggle(v));
@@ -785,7 +798,7 @@ describe("action boxes of the messages", () => {
 
   it("starts an answered question minimized, with the badge, the text and the answer label", async () => {
     const { v } = chat(async () => [answeredQuestion()]);
-    await v.findByRole("log", { name: "Messages" });
+    await openInbox(v);
     await waitFor(() => expect(toggle(v)).toHaveAccessibleName("Show"));
     expect(toggle(v)).toHaveAttribute("aria-expanded", "false");
     expect(body(v)).not.toBeVisible();
@@ -800,6 +813,7 @@ describe("action boxes of the messages", () => {
   it("keeps a question that the user answers on the page open, with the focus on it", async ({ signal }) => {
     const user = setupUser(signal);
     const { v } = chat(async () => [question()], { answer: async () => answeredQuestion() });
+    await openInbox(v);
     await user.click(await v.findByRole("radio", { name: /Linear agent sessions/ }));
     await user.click(v.getByRole("button", { name: "Confirm answer" }));
     await waitFor(() => expect(within(card(v)).getByText("answered")).toBeInTheDocument());
@@ -821,6 +835,7 @@ describe("action boxes of the messages", () => {
           held.resolve = () => done(answeredQuestion());
         }),
     });
+    await openInbox(v);
     await user.click(await v.findByRole("radio", { name: /Linear agent sessions/ }));
     await user.click(v.getByRole("button", { name: "Confirm answer" }));
 
@@ -844,6 +859,7 @@ describe("action boxes of the messages", () => {
           held.reject = fail;
         }),
     });
+    await openInbox(v);
     await user.click(await v.findByRole("radio", { name: /Linear agent sessions/ }));
     await user.click(v.getByRole("button", { name: "Confirm answer" }));
     await user.click(toggle(v));
@@ -869,6 +885,7 @@ describe("action boxes of the messages", () => {
           held.reject = fail;
         }),
     });
+    await openInbox(v);
     await user.click(await v.findByRole("radio", { name: /Linear agent sessions/ }));
     await user.click(v.getByRole("button", { name: "Confirm answer" }));
     await user.click(toggle(v));
@@ -893,6 +910,7 @@ describe("action boxes of the messages", () => {
     const { v } = chat(async () => questions, {
       answer: () => Promise.reject(new ApiRequestError(500, { error: "database is locked" })),
     });
+    await openInbox(v);
     await user.click(await v.findByRole("radio", { name: /Linear agent sessions/ }));
     await user.click(v.getByRole("button", { name: "Confirm answer" }));
     expect(await v.findByRole("alert")).toHaveTextContent("database is locked");
@@ -907,14 +925,14 @@ describe("action boxes of the messages", () => {
   it("starts a box in its stored state, not in its default", async () => {
     localStorage.setItem(key, "open");
     let { v } = chat(async () => [answeredQuestion()]);
-    await v.findByRole("log", { name: "Messages" });
+    await openInbox(v);
     await waitFor(() => expect(toggle(v)).toHaveAccessibleName("Minimize"));
     expect(toggle(v)).toHaveAttribute("aria-expanded", "true");
     cleanup();
 
     localStorage.setItem(key, "min");
     ({ v } = chat(async () => [question()]));
-    await v.findByRole("log", { name: "Messages" });
+    await openInbox(v);
     await waitFor(() => expect(toggle(v)).toHaveAccessibleName("Show"));
     expect(toggle(v)).toHaveAttribute("aria-expanded", "false");
   });
@@ -922,12 +940,13 @@ describe("action boxes of the messages", () => {
   it("keeps a box that the user minimized after a reload of the page", async ({ signal }) => {
     const user = setupUser(signal);
     let { v } = chat(async () => [question()]);
+    await openInbox(v);
     await v.findByRole("radio", { name: /SQLite file/ });
     await user.click(toggle(v));
     cleanup();
 
     ({ v } = chat(async () => [question()]));
-    await v.findByRole("log", { name: "Messages" });
+    await openInbox(v);
     await waitFor(() => expect(toggle(v)).toHaveAccessibleName("Show"));
     expect(toggle(v)).toHaveAttribute("aria-expanded", "false");
   });
@@ -940,7 +959,7 @@ describe("action boxes of the messages", () => {
     });
     await openActions(user, v);
     await user.click(await actions(v).findByRole("link", { name: "Open the question" }));
-    expect(v.getByRole("tab", { name: "Messages" })).toHaveAttribute("aria-selected", "true");
+    expect(v.getByRole("tab", { name: /^Inbox/ })).toHaveAttribute("aria-selected", "true");
     expect(toggle(v)).toHaveAccessibleName("Minimize");
     expect(toggle(v)).toHaveAttribute("aria-expanded", "true");
     expect(card(v).closest("li")).toHaveFocus();
@@ -949,7 +968,7 @@ describe("action boxes of the messages", () => {
     cleanup();
 
     ({ v } = chat(async () => [answeredQuestion()]));
-    await v.findByRole("log", { name: "Messages" });
+    await openInbox(v);
     await waitFor(() => expect(toggle(v)).toHaveAccessibleName("Show"));
     expect(toggle(v)).toHaveAttribute("aria-expanded", "false");
   });
@@ -966,7 +985,7 @@ describe("action boxes of the messages", () => {
     cleanup();
 
     ({ v } = chat(async () => [answeredQuestion()]));
-    await v.findByRole("log", { name: "Messages" });
+    await openInbox(v);
     await waitFor(() => expect(toggle(v)).toHaveAccessibleName("Show"));
     expect(toggle(v)).toHaveAttribute("aria-expanded", "false");
   });
@@ -981,6 +1000,7 @@ describe("action boxes of the messages", () => {
     });
     try {
       const { v } = chat(async () => [question()]);
+    await openInbox(v);
       await v.findByRole("radio", { name: /SQLite file/ });
       await user.click(toggle(v));
       expect(toggle(v)).toHaveAccessibleName("Show");
@@ -1100,7 +1120,7 @@ describe("the announcement of new messages", () => {
     messages = [message({ id: "m2", author: "user", text: "Go on.", createdAt: "2026-10-20T10:01:00.000Z" }), ...messages];
     questions = [question({ createdAt: "2026-10-20T10:02:00.000Z" })];
     await reload();
-    await v.findByRole("article", { name: "Which store holds agent messages?" });
+    await v.findByRole("article", { name: "Which store holds agent messages?", hidden: true });
     await waitFor(() => expect(status).toHaveTextContent(/^Question: Which store holds agent messages\?$/));
   });
   it("announces the new messages of a poll oldest first, each with the name of its author", async () => {
@@ -1161,7 +1181,7 @@ describe("watch extractions", () => {
     await v.findByRole("log", { name: "Messages" });
     await waitFor(() => expect(client.watches.extractions).toHaveBeenCalledWith("w1"));
     expect(v.getByRole("tab", { name: "Messages" })).toHaveAttribute("aria-selected", "true");
-    expect(v.getByRole("tab", { name: "Extractions" })).toHaveAttribute("aria-selected", "false");
+    expect(v.getByRole("tab", { name: "Inbox" })).toHaveAttribute("aria-selected", "false");
     expect(v.getByRole("tabpanel", { name: "Messages" })).toBeVisible();
   });
 
@@ -1169,17 +1189,17 @@ describe("watch extractions", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let list = [extraction({ id: "e1" }), extraction({ id: "e2", status: "filed", issue: "WT-200" })];
     const { v } = extractions(async () => list);
-    expect(await v.findByRole("tab", { name: /^Extractions\s*1\s*unfiled$/ })).toBeInTheDocument();
+    expect(await v.findByRole("tab", { name: /^Inbox\s*1\s*waiting$/ })).toBeInTheDocument();
 
     list = [...list, extraction({ id: "e3", title: "Second" })];
     await reload();
-    expect(tab(v, /^Extractions/)).toHaveAccessibleName(/^Extractions\s*2\s*unfiled$/);
+    expect(tab(v, /^Inbox/)).toHaveAccessibleName(/^Inbox\s*2\s*waiting$/);
   });
 
   it("marks the tab when the extractions could not load", async () => {
     const { v } = extractions(() => Promise.reject(new Error("the API is down")));
-    expect(await v.findByRole("tab", { name: /^Extractions\s*could not load$/ })).toBeInTheDocument();
-    expect(tab(v, /^Extractions/)).toHaveTextContent(/^Extractions\s*!could not load$/);
+    expect(await v.findByRole("tab", { name: /^Inbox\s*could not load$/ })).toBeInTheDocument();
+    expect(tab(v, /^Inbox/)).toHaveTextContent(/^Inbox\s*!could not load$/);
   });
 
   it("lists the extractions with their status and the issue of a filed one", async ({ signal }) => {
@@ -1188,11 +1208,11 @@ describe("watch extractions", () => {
       extraction({ id: "e1" }),
       extraction({ id: "e2", title: "Filed one", status: "filed", issue: "WT-200" }),
     ]);
-    await user.click(await v.findByRole("tab", { name: /^Extractions/ }));
-    expect(tab(v, /^Extractions/)).toHaveAttribute("aria-selected", "true");
+    await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
+    expect(tab(v, /^Inbox/)).toHaveAttribute("aria-selected", "true");
     expect(v.queryByRole("tabpanel", { name: "Messages" })).not.toBeInTheDocument();
     expect(v.getByRole("log", { name: "Messages", hidden: true })).not.toBeVisible();
-    const list = within(v.getByRole("tabpanel", { name: /^Extractions/ })).getByRole("list", { name: "Extractions" });
+    const list = within(v.getByRole("tabpanel", { name: /^Inbox/ })).getByRole("list", { name: "Extractions" });
     const [unfiled, filed] = within(list).getAllByRole("article");
     expect(unfiled).toHaveAccessibleName("Retry the Linear sync");
     expect(unfiled).toHaveTextContent("It stops after one error.");
@@ -1208,8 +1228,8 @@ describe("watch extractions", () => {
     const createdAt = "2026-10-20T08:00:00.000Z";
     const decidedAt = "2026-10-22T15:00:00.000Z";
     const { v } = extractions(async () => [extraction({ id: "e1", title: "Filed one", status: "filed", issue: "WT-200", createdAt, decidedAt })]);
-    await user.click(await v.findByRole("tab", { name: /^Extractions/ }));
-    const filed = await within(v.getByRole("tabpanel", { name: /^Extractions/ })).findByRole("article");
+    await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
+    const filed = await within(v.getByRole("tabpanel", { name: /^Inbox/ })).findByRole("article");
     expect(within(filed).getByText(formatRelative(decidedAt))).toHaveAttribute("dateTime", decidedAt);
     expect(within(filed).queryByText(formatRelative(createdAt))).toBeNull();
   });
@@ -1217,7 +1237,7 @@ describe("watch extractions", () => {
   it("shows the body of an extraction as Markdown", async ({ signal }) => {
     const user = setupUser(signal);
     const { v } = extractions(async () => [extraction({ body: "It stops after **one** error." })]);
-    await user.click(await v.findByRole("tab", { name: /^Extractions/ }));
+    await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
     const card = v.getByRole("article", { name: "Retry the Linear sync" });
     expect(card).toHaveTextContent("It stops after one error.");
     expect(card.querySelector(".message-markdown strong")).toHaveTextContent(/^one$/);
@@ -1228,7 +1248,7 @@ describe("watch extractions", () => {
     const { client, v } = extractions(async () => [extraction()], {
       fileExtraction: async (_id, input) => extraction({ ...input, filing: true }),
     });
-    await user.click(await v.findByRole("tab", { name: /^Extractions/ }));
+    await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
     await user.click(v.getByRole("button", { name: "File" }));
     const title = v.getByRole("textbox", { name: "Title" });
     await user.clear(title);
@@ -1255,7 +1275,7 @@ describe("watch extractions", () => {
     const user = setupUser(signal, { advanceTimers: vi.advanceTimersByTime });
     let list = [extraction({ id: "e1" })];
     const { v } = extractions(async () => list, { fileExtraction: async (id) => extraction({ id, filing: true }) });
-    await user.click(await v.findByRole("tab", { name: /^Extractions/ }));
+    await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
     await user.click(v.getByRole("button", { name: "File" }));
     await user.click(v.getByRole("button", { name: "File to Linear" }));
     const card = await v.findByRole("article", { name: "Retry the Linear sync" });
@@ -1271,7 +1291,7 @@ describe("watch extractions", () => {
   it("shows an extraction that the runner files as filing, with no File or Drop", async ({ signal }) => {
     const user = setupUser(signal);
     const { v } = extractions(async () => [extraction({ id: "e1", filing: true })]);
-    await user.click(await v.findByRole("tab", { name: /^Extractions/ }));
+    await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
     const card = v.getByRole("article", { name: "Retry the Linear sync" });
     expect(within(card).getByText("filing")).toBeInTheDocument();
     expect(within(card).queryByRole("button", { name: "File" })).not.toBeInTheDocument();
@@ -1283,7 +1303,7 @@ describe("watch extractions", () => {
     const { client, v } = extractions(async () => [extraction({ id: "e1", error: 'Linear team WT has no status "Backlog".' })], {
       fileExtraction: async (id) => extraction({ id, filing: true }),
     });
-    await user.click(await v.findByRole("tab", { name: /^Extractions\s*1\s*unfiled$/ }));
+    await user.click(await v.findByRole("tab", { name: /^Inbox\s*1\s*waiting$/ }));
     const card = v.getByRole("article", { name: "Retry the Linear sync" });
     expect(within(card).getByText("unfiled")).toBeInTheDocument();
     expect(within(card).getByText('The runner could not file it: Linear team WT has no status "Backlog".')).toBeInTheDocument();
@@ -1302,7 +1322,7 @@ describe("watch extractions", () => {
     const user = setupUser(signal, { advanceTimers: vi.advanceTimersByTime });
     let list = [extraction({ id: "e1", filing: true })];
     const { v } = extractions(async () => list);
-    await user.click(await v.findByRole("tab", { name: /^Extractions/ }));
+    await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
     const card = v.getByRole("article", { name: "Retry the Linear sync" });
     expect(within(card).getByRole("status")).toBeEmptyDOMElement();
     list = [extraction({ id: "e1", error: "Linear could not look up the issue: forbidden" })];
@@ -1323,7 +1343,7 @@ describe("watch extractions", () => {
         extraction({ id: "e3", title: "Filing one", filing: true }),
         extraction({ id: "e4", title: "Filed one", status: "filed", issue: "WT-200" }),
       ]);
-      await user.click(await v.findByRole("tab", { name: /^Extractions/ }));
+      await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
       for (const name of ["Retry the Linear sync", "Failed one"]) {
         const card = v.getByRole("article", { name });
         expect(within(card).getAllByRole("button").map((b) => b.textContent)).toEqual(["Drop", "Scope", "Dev", "File"]);
@@ -1341,7 +1361,7 @@ describe("watch extractions", () => {
       const { client, v } = extractions(async () => [extraction()], {
         fileExtraction: async (_id, input) => extraction({ ...input, filing: true }),
       });
-      await user.click(await v.findByRole("tab", { name: /^Extractions/ }));
+      await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
       await user.click(v.getByRole("button", { name: button }));
       const title = v.getByRole("textbox", { name: "Title" });
       await user.clear(title);
@@ -1369,7 +1389,7 @@ describe("watch extractions", () => {
       const { client, v } = extractions(async () => [extraction()], {
         fileExtraction: async (id) => extraction({ id, filing: true }),
       });
-      await user.click(await v.findByRole("tab", { name: /^Extractions/ }));
+      await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
       await user.click(v.getByRole("button", { name: "File" }));
       await user.click(v.getByRole("button", { name: "File to Linear" }));
       expect(client.extractions.file).toHaveBeenCalledWith("e1", expect.not.objectContaining({ then: expect.anything() }));
@@ -1378,7 +1398,7 @@ describe("watch extractions", () => {
     it("cancels the form of Dev without a request, and gives the focus back to Dev", async ({ signal }) => {
       const user = setupUser(signal);
       const { client, v } = extractions(async () => [extraction()]);
-      await user.click(await v.findByRole("tab", { name: /^Extractions/ }));
+      await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
       await user.click(v.getByRole("button", { name: "Dev" }));
       await user.click(v.getByRole("button", { name: "Cancel" }));
       expect(v.queryByRole("textbox", { name: "Title" })).not.toBeInTheDocument();
@@ -1392,7 +1412,7 @@ describe("watch extractions", () => {
         extraction({ id: "e1", status: "filed", issue: "WT-200", startedWatchId: "w2" }),
         extraction({ id: "e2", title: "Filed one", status: "filed", issue: "WT-201" }),
       ]);
-      await user.click(await v.findByRole("tab", { name: /^Extractions/ }));
+      await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
       const started = v.getByRole("article", { name: "Retry the Linear sync" });
       expect(within(started).getByRole("link", { name: "WT-200" })).toHaveAttribute("href", "/issues/WT-200");
       expectWatchIcon(started, "Open the watch of WT-200", "/watches/w2");
@@ -1415,7 +1435,7 @@ describe("watch extractions", () => {
     it("shows Fix here next to File, Scope, Dev and Drop when the latest run has a worktree", async ({ signal }) => {
       const user = setupUser(signal);
       const { v } = fixable(async () => [extraction()]);
-      await user.click(await v.findByRole("tab", { name: /^Extractions/ }));
+      await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
       const card = v.getByRole("article", { name: "Retry the Linear sync" });
       await waitFor(() => expect(buttons(card)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File"]));
     });
@@ -1424,7 +1444,7 @@ describe("watch extractions", () => {
       const user = setupUser(signal);
       // The run with the worktree is not the latest run.
       const { v } = extractions(async () => [extraction()], { getWatch: async () => withRuns(run({ ...inWorktree, id: "r0" }), started) });
-      await user.click(await v.findByRole("tab", { name: /^Extractions/ }));
+      await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
       const card = v.getByRole("article", { name: "Retry the Linear sync" });
       // The watch with its runs has loaded.
       await v.findByRole("log", { name: "Messages", hidden: true });
@@ -1435,7 +1455,7 @@ describe("watch extractions", () => {
       const user = setupUser(signal);
       const answer = run({ ...inWorktree, id: "r2", kind: "answer" });
       const { v } = extractions(async () => [extraction()], { getWatch: async () => withRuns(started, answer) });
-      await user.click(await v.findByRole("tab", { name: /^Extractions/ }));
+      await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
       const card = v.getByRole("article", { name: "Retry the Linear sync" });
       // The watch with its runs has loaded.
       await v.findByRole("log", { name: "Messages", hidden: true });
@@ -1446,7 +1466,7 @@ describe("watch extractions", () => {
       const user = setupUser(signal);
       const stopped = run({ ...inWorktree, id: "r2", status: "failed", stoppedAt: "2026-10-20T11:00:00.000Z" });
       const { v } = extractions(async () => [extraction()], { getWatch: async () => withRuns(started, stopped) });
-      await user.click(await v.findByRole("tab", { name: /^Extractions/ }));
+      await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
       const card = v.getByRole("article", { name: "Retry the Linear sync" });
       // The watch with its runs has loaded.
       await v.findByRole("log", { name: "Messages", hidden: true });
@@ -1457,7 +1477,7 @@ describe("watch extractions", () => {
       const user = setupUser(signal);
       const merged = { ...withRuns(started, run({ ...inWorktree, id: "r2" })), prMergedAt: "2026-10-20T11:00:00.000Z" };
       const { v } = extractions(async () => [extraction()], { getWatch: async () => merged });
-      await user.click(await v.findByRole("tab", { name: /^Extractions/ }));
+      await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
       const card = v.getByRole("article", { name: "Retry the Linear sync" });
       // The watch with its runs has loaded.
       await v.findByRole("log", { name: "Messages", hidden: true });
@@ -1469,7 +1489,7 @@ describe("watch extractions", () => {
       const { client, v } = fixable(async () => [extraction({ id: "e1" })], {
         fixHere: async (id) => extraction({ id, status: "fixing" }),
       });
-      await user.click(await v.findByRole("tab", { name: /^Extractions/ }));
+      await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
       const card = v.getByRole("article", { name: "Retry the Linear sync" });
       await user.click(await within(card).findByRole("button", { name: "Fix here" }));
       expect(client.extractions.fixHere).toHaveBeenCalledWith("e1");
@@ -1489,7 +1509,7 @@ describe("watch extractions", () => {
           return extraction({ id, status: "fixing" });
         },
       });
-      await user.click(await v.findByRole("tab", { name: /^Extractions/ }));
+      await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
       const card = v.getByRole("article", { name: "Retry the Linear sync" });
       await user.click(await within(card).findByRole("button", { name: "Fix here" }));
       await openActions(user, v);
@@ -1511,7 +1531,7 @@ describe("watch extractions", () => {
       await openActions(user, v);
       const markDone = actions(v).getByRole("button", { name: "Mark done" });
       await waitFor(() => expect(markDone).toHaveAccessibleDescription("Mark done waits for the reply to the message."));
-      await user.click(await v.findByRole("tab", { name: /^Extractions/ }));
+      await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
       const card = v.getByRole("article", { name: "Retry the Linear sync" });
       await user.click(await within(card).findByRole("button", { name: "Back to unfiled" }));
       // The unfiled extraction blocks Mark done for its own reason.
@@ -1525,7 +1545,7 @@ describe("watch extractions", () => {
       const { v } = fixable(async () => [extraction({ id: "e1" })], {
         fixHere: () => Promise.reject(new Error("the latest run of the watch has no worktree")),
       });
-      await user.click(await v.findByRole("tab", { name: /^Extractions/ }));
+      await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
       const card = v.getByRole("article", { name: "Retry the Linear sync" });
       await user.click(await within(card).findByRole("button", { name: "Fix here" }));
       expect(await within(card).findByRole("alert")).toHaveTextContent(
@@ -1538,7 +1558,7 @@ describe("watch extractions", () => {
     it("shows a fixing extraction with its badge and Back to unfiled only", async ({ signal }) => {
       const user = setupUser(signal);
       const { v } = fixable(async () => [extraction({ status: "fixing" })]);
-      await user.click(await v.findByRole("tab", { name: /^Extractions/ }));
+      await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
       const card = v.getByRole("article", { name: "Retry the Linear sync" });
       // The watch with its runs has loaded.
       await v.findByRole("log", { name: "Messages", hidden: true });
@@ -1551,7 +1571,7 @@ describe("watch extractions", () => {
       const { v } = fixable(async () => [extraction({ status: "fixing" })], {
         getWatch: async () => ({ ...withRuns(inWorktree), doneAt: "2026-10-20T12:00:00.000Z" }),
       });
-      await user.click(await v.findByRole("tab", { name: /^Extractions/ }));
+      await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
       const card = v.getByRole("article", { name: "Retry the Linear sync" });
       // The done watch has loaded.
       await v.findByRole("button", { name: "Resume", hidden: true });
@@ -1564,7 +1584,7 @@ describe("watch extractions", () => {
       const { client, v } = fixable(async () => [extraction({ id: "e1", status: "fixing" })], {
         unfix: async (id) => extraction({ id, status: "unfiled" }),
       });
-      await user.click(await v.findByRole("tab", { name: /^Extractions/ }));
+      await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
       const card = v.getByRole("article", { name: "Retry the Linear sync" });
       // The watch with its runs has loaded.
       await v.findByRole("log", { name: "Messages", hidden: true });
@@ -1581,7 +1601,7 @@ describe("watch extractions", () => {
       const { v } = fixable(async () => [extraction({ id: "e1", status: "fixing" })], {
         unfix: () => Promise.reject(new Error("extraction is fixed, not fixing")),
       });
-      await user.click(await v.findByRole("tab", { name: /^Extractions/ }));
+      await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
       const card = v.getByRole("article", { name: "Retry the Linear sync" });
       await user.click(await within(card).findByRole("button", { name: "Back to unfiled" }));
       expect(await within(card).findByRole("alert")).toHaveTextContent(
@@ -1594,7 +1614,7 @@ describe("watch extractions", () => {
     it("shows a fixed extraction with its badge, the short sha with its copy button, and no action", async ({ signal }) => {
       const user = setupUser(signal);
       const { v } = fixable(async () => [extraction({ status: "fixed", sha })]);
-      await user.click(await v.findByRole("tab", { name: /^Extractions/ }));
+      await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
       const card = v.getByRole("article", { name: "Retry the Linear sync" });
       // The watch with its runs has loaded.
       await v.findByRole("log", { name: "Messages", hidden: true });
@@ -1612,7 +1632,7 @@ describe("watch extractions", () => {
   it("cancels the file form without a request, and gives the focus back to File", async ({ signal }) => {
     const user = setupUser(signal);
     const { client, v } = extractions(async () => [extraction()]);
-    await user.click(await v.findByRole("tab", { name: /^Extractions/ }));
+    await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
     await user.click(v.getByRole("button", { name: "File" }));
     await user.click(v.getByRole("button", { name: "Cancel" }));
     expect(v.queryByRole("textbox", { name: "Title" })).not.toBeInTheDocument();
@@ -1625,7 +1645,7 @@ describe("watch extractions", () => {
     const user = setupUser(signal, { advanceTimers: vi.advanceTimersByTime });
     let list = [extraction({ id: "e1" })];
     const { v } = extractions(async () => list);
-    await user.click(await v.findByRole("tab", { name: /^Extractions/ }));
+    await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
     await user.click(v.getByRole("button", { name: "File" }));
     expect(v.getByRole("button", { name: "File to Linear" })).toBeInTheDocument();
 
@@ -1650,7 +1670,7 @@ describe("watch extractions", () => {
     const user = setupUser(signal, { advanceTimers: vi.advanceTimersByTime });
     let list = [extraction({ id: "e1" })];
     const { v } = extractions(async () => list);
-    await user.click(await v.findByRole("tab", { name: /^Extractions/ }));
+    await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
     const card = v.getByRole("article", { name: "Retry the Linear sync" });
     for (const [changed, state] of [
       [{ status: "dropped", decidedBy: "jev" }, "dropped"],
@@ -1676,7 +1696,7 @@ describe("watch extractions", () => {
     const user = setupUser(signal, { advanceTimers: vi.advanceTimersByTime });
     let list = [extraction({ id: "e1" })];
     const { v } = extractions(async () => list);
-    await user.click(await v.findByRole("tab", { name: /^Extractions/ }));
+    await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
     const card = v.getByRole("article", { name: "Retry the Linear sync" });
     await user.click(within(card).getByRole("button", { name: "File" }));
     list = [extraction({ id: "e1", filing: true, decidedBy: "watchtower" })];
@@ -1690,7 +1710,7 @@ describe("watch extractions", () => {
     const user = setupUser(signal, { advanceTimers: vi.advanceTimersByTime });
     const list = [extraction({ id: "e1", status: "dropped", decidedBy: "jev" })];
     const { v } = extractions(async () => list);
-    await user.click(await v.findByRole("tab", { name: /^Extractions/ }));
+    await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
     const card = v.getByRole("article", { name: "Retry the Linear sync" });
     await user.click(await within(card).findByRole("button", { name: "File" }));
     await reload();
@@ -1704,7 +1724,7 @@ describe("watch extractions", () => {
     const list = [extraction({ id: "e1", status: "dropped", decidedBy: "jev" })];
     let current = withRuns(started);
     const { v } = extractions(async () => list, { getWatch: async () => current });
-    await user.click(await v.findByRole("tab", { name: /^Extractions/ }));
+    await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
     const card = v.getByRole("article", { name: "Retry the Linear sync" });
     await user.click(await within(card).findByRole("button", { name: "File" }));
 
@@ -1724,7 +1744,7 @@ describe("watch extractions", () => {
     const { v } = extractions(async () => list, {
       fileExtraction: () => new Promise((resolve) => (answer = resolve)),
     });
-    await user.click(await v.findByRole("tab", { name: /^Extractions/ }));
+    await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
     await user.click(v.getByRole("button", { name: "File" }));
     await user.click(v.getByRole("button", { name: "File to Linear" }));
     const card = v.getByRole("article", { name: "Retry the Linear sync" });
@@ -1743,11 +1763,11 @@ describe("watch extractions", () => {
     const { client, v } = extractions(async () => [extraction({ id: "e1" }), extraction({ id: "e2", title: "Second" })], {
       dropExtraction: async (id) => extraction({ id, status: "dropped" }),
     });
-    await user.click(await v.findByRole("tab", { name: /^Extractions\s*2\s*unfiled$/ }));
+    await user.click(await v.findByRole("tab", { name: /^Inbox\s*2\s*waiting$/ }));
     const card = v.getByRole("article", { name: "Retry the Linear sync" });
     await user.click(within(card).getByRole("button", { name: "Drop" }));
     expect(client.extractions.drop).toHaveBeenCalledWith("e1");
-    await waitFor(() => expect(tab(v, /^Extractions/)).toHaveAccessibleName(/^Extractions\s*1\s*unfiled$/));
+    await waitFor(() => expect(tab(v, /^Inbox/)).toHaveAccessibleName(/^Inbox\s*1\s*waiting$/));
     expect(within(card).getByText("dropped")).toBeInTheDocument();
     // File undoes the drop: it is the only action of a dropped extraction.
     expect(within(card).getAllByRole("button").map((b) => b.textContent)).toEqual(["File"]);
@@ -1758,7 +1778,7 @@ describe("watch extractions", () => {
   it("shows the error when a drop fails and keeps the buttons", async ({ signal }) => {
     const user = setupUser(signal);
     const { v } = extractions(async () => [extraction()], { dropExtraction: () => Promise.reject(new Error("extraction is already filed")) });
-    await user.click(await v.findByRole("tab", { name: /^Extractions/ }));
+    await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
     await user.click(v.getByRole("button", { name: "Drop" }));
     expect(await v.findByRole("alert")).toHaveTextContent("extraction is already filed");
     expect(v.getByRole("button", { name: "Drop" })).toBeEnabled();
@@ -1773,11 +1793,10 @@ describe("watch extractions", () => {
     await user.keyboard("{ArrowRight}");
     expect(tab(v, "Runs")).toHaveFocus();
     await user.keyboard("{ArrowRight}");
-    expect(tab(v, /^Extractions/)).toHaveFocus();
-    expect(tab(v, /^Extractions/)).toHaveAttribute("aria-selected", "true");
+    expect(tab(v, /^Inbox/)).toHaveFocus();
+    expect(tab(v, /^Inbox/)).toHaveAttribute("aria-selected", "true");
+    expect(v.getByText("No questions.")).toBeVisible();
     expect(v.getByText("No extractions yet.")).toBeVisible();
-    await user.keyboard("{ArrowRight}");
-    expect(tab(v, "Asks")).toHaveFocus();
     expect(v.getByText("No asks yet.")).toBeVisible();
     await user.keyboard("{ArrowRight}");
     expect(tab(v, "Activity")).toHaveFocus();
@@ -2355,7 +2374,7 @@ describe("watch draft", () => {
     expect(within(panel).queryByText("complete")).toBeNull();
   });
 
-  it("shows the diff from previous to markdown, and the markdown of a new doc", async ({ signal }) => {
+  it("shows the diff from previous to markdown, and the markdown of a new doc rendered", async ({ signal }) => {
     const user = setupUser(signal);
     const { v } = drafted({ getDraft: async () => epic });
     await user.click(await v.findByRole("tab", { name: "Draft" }));
@@ -2369,16 +2388,18 @@ describe("watch draft", () => {
 
     const created = within(panel).getByRole("article", { name: "Retry the sync" });
     expect(within(created).queryByRole("figure")).toBeNull();
-    expect(within(created).getByText(/## What\s+Retry\./)).toBeVisible();
+    // The headings of the spec start below the card title (h3).
+    expect(within(created).getByRole("heading", { level: 4, name: "What" })).toBeVisible();
+    expect(within(created).getByText("Retry.")).toBeVisible();
+    expect(created.querySelector(".spec-markdown")).not.toHaveTextContent("##");
     // jsdom has no layout, so no box is wider than its content, and no box is a tab stop.
     expect(within(diff).queryByRole("group")).toBeNull();
-    expect(within(created).queryByRole("group")).toBeNull();
     expect(panel.querySelectorAll("pre.spec[tabindex]")).toHaveLength(0);
   });
 
-  // .spec wraps its lines, so only a long word, for example a URL, makes a box scroll to the side.
-  // A keyboard user can then focus the box of the diff and of the markdown, and scroll it.
-  it("puts the box of the diff and of the markdown in the tab order only while the content is wider than the box", async ({ signal }) => {
+  // .spec wraps its lines, so only a long word, for example a URL, makes the box scroll to the side.
+  // A keyboard user can then focus the box of the diff, and scroll it.
+  it("puts the box of the diff in the tab order only while the content is wider than the box", async ({ signal }) => {
     const layout = mockOverflow({ scrollWidth: 300, clientWidth: 300 });
     try {
       const user = setupUser(signal);
@@ -2386,8 +2407,7 @@ describe("watch draft", () => {
       await user.click(await v.findByRole("tab", { name: "Draft" }));
       const panel = v.getByRole("tabpanel", { name: "Draft" });
       const diff = within(await within(panel).findByRole("region", { name: "Parent" })).getByRole("figure", { name: "Changes in the last turn" });
-      const created = within(panel).getByRole("article", { name: "Retry the sync" });
-      const boxes = [diff.querySelector("pre.spec")!, created.querySelector("pre.spec")!];
+      const boxes = [diff.querySelector("pre.spec")!];
       for (const box of boxes) {
         expect(box).not.toHaveAttribute("tabindex");
         expect(box).not.toHaveAttribute("role");
@@ -2396,7 +2416,6 @@ describe("watch draft", () => {
 
       act(() => layout.resize({ scrollWidth: 600, clientWidth: 300 }));
       expect(within(diff).getByRole("group", { name: "Changes" })).toBe(boxes[0]);
-      expect(within(created).getByRole("group", { name: "Markdown" })).toBe(boxes[1]);
       for (const box of boxes) expect(box).toHaveAttribute("tabindex", "0");
 
       act(() => layout.resize({ scrollWidth: 300, clientWidth: 300 }));
@@ -2417,7 +2436,8 @@ describe("watch draft", () => {
     await user.click(await v.findByRole("tab", { name: "Draft" }));
     const parent = await within(v.getByRole("tabpanel", { name: "Draft" })).findByRole("region", { name: "Parent" });
     expect(within(parent).queryByRole("figure")).toBeNull();
-    expect(within(parent).getByText(/## What\s+Store the runs\./)).toBeVisible();
+    expect(within(parent).getByRole("heading", { level: 4, name: "What" })).toBeVisible();
+    expect(within(parent).getByText("Store the runs.")).toBeVisible();
   });
 
   it("marks the tab when the draft could not load", async () => {
@@ -2445,10 +2465,10 @@ describe("watch draft", () => {
     expect(tab(v, "Draft")).toHaveAccessibleName("Draft");
   });
 
-  it("shows the tabs Messages, Runs, Extractions, Asks, Activity, Draft and Actions, with Messages selected, and no tab, panel or log named Chat", async () => {
+  it("shows the tabs Messages, Runs, Inbox, Activity, Draft and Actions, with Messages selected, and no tab, panel or log named Chat", async () => {
     const { v } = drafted();
     await v.findByRole("tab", { name: "Draft" });
-    expect(v.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Messages", "Runs", "Extractions", "Asks", "Activity", "Draft", "Actions"]);
+    expect(v.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Messages", "Runs", "Inbox", "Activity", "Draft", "Actions"]);
     expect(tab(v, "Messages")).toHaveAttribute("aria-selected", "true");
     expect(v.getByRole("tabpanel", { name: "Messages" })).toBeVisible();
     expect(v.getByRole("log", { name: "Messages" })).toBeVisible();
@@ -2476,7 +2496,7 @@ describe("watch draft", () => {
     expect(client.drafts.get).not.toHaveBeenCalled();
   });
 
-  it("moves between Messages, Runs, Extractions, Asks, Activity and Actions with the arrow keys in a watch without an issue", async ({ signal }) => {
+  it("moves between Messages, Runs, Inbox, Activity and Actions with the arrow keys in a watch without an issue", async ({ signal }) => {
     const user = setupUser(signal);
     const v = view(fakeClient({ getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], runs: [started] }) }), "/watches/w1");
     await v.findByRole("log", { name: "Messages" });
@@ -2484,9 +2504,7 @@ describe("watch draft", () => {
     await user.keyboard("{ArrowRight}");
     expect(tab(v, "Runs")).toHaveFocus();
     await user.keyboard("{ArrowRight}");
-    expect(tab(v, /^Extractions/)).toHaveFocus();
-    await user.keyboard("{ArrowRight}");
-    expect(tab(v, "Asks")).toHaveFocus();
+    expect(tab(v, /^Inbox/)).toHaveFocus();
     await user.keyboard("{ArrowRight}");
     expect(tab(v, "Activity")).toHaveFocus();
     await user.keyboard("{ArrowRight}");
@@ -3013,7 +3031,7 @@ describe("the Actions tab", () => {
 
 describe("watch asks", () => {
   const tab = (v: View, name: string | RegExp) => v.getByRole("tab", { name });
-  const panel = (v: View) => within(v.getByRole("tabpanel", { name: /^Asks/ }));
+  const panel = (v: View) => within(v.getByRole("tabpanel", { name: /^Inbox/ }));
 
   function asks(list: () => Promise<ReturnType<typeof ask>[]>, more: Parameters<typeof fakeClient>[0] = {}) {
     const client = fakeClient({ getWatch: async () => withRuns(started), asks: list, ...more });
@@ -3024,29 +3042,29 @@ describe("watch asks", () => {
   it("counts the open asks of the watch, and the count goes up when the agent records one", async () => {
     let list = [ask({ id: "k1" }), ask({ id: "k2", status: "done", closedAt: "2026-10-20T11:00:00.000Z" })];
     const { client, v } = asks(async () => list);
-    expect(await v.findByRole("tab", { name: /^Asks\s*1\s*open$/ })).toBeInTheDocument();
+    expect(await v.findByRole("tab", { name: /^Inbox\s*1\s*waiting$/ })).toBeInTheDocument();
     expect(client.watches.asks).toHaveBeenCalledWith("w1");
     list = [...list, ask({ id: "k3", title: "Set LINEAR_TOKEN" })];
     await act(async () => changes.change("asks"));
-    expect(await v.findByRole("tab", { name: /^Asks\s*2\s*open$/ })).toBeInTheDocument();
+    expect(await v.findByRole("tab", { name: /^Inbox\s*2\s*waiting$/ })).toBeInTheDocument();
   });
 
   it("shows no count when the watch has no open asks, and marks the tab when the asks could not load", async ({ signal }) => {
     let { v } = asks(() => Promise.reject(new Error("the API is down")));
-    expect(await v.findByRole("tab", { name: /^Asks\s*could not load$/ })).toBeInTheDocument();
+    expect(await v.findByRole("tab", { name: /^Inbox\s*could not load$/ })).toBeInTheDocument();
     cleanup();
     const user = setupUser(signal);
     ({ v } = asks(async () => [ask({ status: "dismissed", closedAt: "2026-10-20T11:00:00.000Z" })]));
-    await user.click(await v.findByRole("tab", { name: /^Asks/ }));
+    await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
     // The list shows the dismissed ask, so the load is done before the check of the name.
     expect(await panel(v).findByRole("article", { name: "Merge PR #12" })).toBeInTheDocument();
-    expect(tab(v, /^Asks/)).toHaveAccessibleName("Asks");
+    expect(tab(v, /^Inbox/)).toHaveAccessibleName("Inbox");
   });
 
   it("lists the asks oldest first: an open one has Done and Dismiss, a closed one shows its status", async ({ signal }) => {
     const user = setupUser(signal);
     const { v } = asks(async () => [ask({ id: "k1" }), ask({ id: "k2", title: "Log in to Fly", status: "dismissed", closedAt: "2026-10-20T11:00:00.000Z" })]);
-    await user.click(await v.findByRole("tab", { name: /^Asks/ }));
+    await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
     const [open, closed] = panel(v).getAllByRole("article");
     expect(open).toHaveAccessibleName("Merge PR #12");
     expect(open).toHaveTextContent("The checks pass. Only you can merge it.");
@@ -3059,7 +3077,7 @@ describe("watch asks", () => {
     const user = setupUser(signal);
     const url = "https://github.com/buzdyk/watchtower/pull/12";
     const { v } = asks(async () => [ask({ id: "k1", url, urlLabel: "PR #12", runKind: "handoff" }), ask({ id: "k2", title: "No kind", runKind: null })]);
-    await user.click(await v.findByRole("tab", { name: /^Asks/ }));
+    await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
     const card = await panel(v).findByRole("article", { name: "Merge PR #12" });
     expect(within(card).getAllByRole("link").map((l) => [l.textContent, l.getAttribute("href")])).toEqual([["PR #12", url]]);
     expect(within(card).getByText("Asked in the handoff run")).toBeInTheDocument();
@@ -3072,7 +3090,7 @@ describe("watch asks", () => {
   it.for(["done", "dismissed"] as const)("shows the body of a %s ask as Markdown", async (status, { signal }) => {
     const user = setupUser(signal);
     const { v } = asks(async () => [ask({ status, closedAt: "2026-10-20T11:00:00.000Z", body: "1. **Merge** the PR.\n2. Run `make up`." })]);
-    await user.click(await v.findByRole("tab", { name: /^Asks/ }));
+    await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
     const card = await panel(v).findByRole("article", { name: "Merge PR #12" });
     expect(within(card).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Merge the PR.", "Run make up."]);
     expect(card.querySelector("ol strong")).toHaveTextContent(/^Merge$/);
@@ -3086,21 +3104,21 @@ describe("watch asks", () => {
     const { client, v } = asks(async () => [open], { allAsks: async () => [open], doneAsk: async () => done });
     const side = v.getByRole("navigation", { name: "Main" });
     expect(await within(side).findByRole("link", { name: /^Asks\s*1\s*open$/ })).toBeInTheDocument();
-    await user.click(await v.findByRole("tab", { name: /^Asks\s*1\s*open$/ }));
+    await user.click(await v.findByRole("tab", { name: /^Inbox\s*1\s*waiting$/ }));
     const card = panel(v).getByRole("article", { name: "Merge PR #12" });
     await user.click(within(card).getByRole("button", { name: "Done" }));
     expect(client.asks.done).toHaveBeenCalledWith("k1");
     expect(await within(card).findByText("done")).toHaveClass("badge-done");
     expect(within(card).queryByRole("button")).not.toBeInTheDocument();
     expect(within(card).getByRole("heading", { name: "Merge PR #12" })).toHaveFocus();
-    expect(tab(v, /^Asks/)).toHaveAccessibleName("Asks");
+    expect(tab(v, /^Inbox/)).toHaveAccessibleName("Inbox");
     expect(within(side).getByRole("link", { name: "Asks" })).toBeInTheDocument();
   });
 
   it("does not block Mark done with an open ask", async ({ signal }) => {
     const user = setupUser(signal);
     const { v } = asks(async () => [ask()], { getWatch: async () => withRuns(run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })) });
-    expect(await v.findByRole("tab", { name: /^Asks\s*1\s*open$/ })).toBeInTheDocument();
+    expect(await v.findByRole("tab", { name: /^Inbox\s*1\s*waiting$/ })).toBeInTheDocument();
     await openActions(user, v);
     await waitFor(() => expect(actions(v).getByRole("button", { name: /^Mark done/ })).toBeEnabled());
   });
@@ -3293,7 +3311,7 @@ describe("mark a watch done", () => {
     expect(actions(v).getAllByText(/^Mark done waits for/)).toHaveLength(1);
 
     await user.click(actions(v).getByRole("link", { name: "Open the question" }));
-    expect(v.getByRole("tab", { name: "Messages" })).toHaveAttribute("aria-selected", "true");
+    expect(v.getByRole("tab", { name: /^Inbox/ })).toHaveAttribute("aria-selected", "true");
     expect(card(v).closest("li")).toHaveFocus();
   });
 
@@ -3327,7 +3345,7 @@ describe("mark a watch done", () => {
     await waitFor(() => expect(markDone(v)).toHaveAccessibleDescription(reason));
     expect(markDone(v)).toBeDisabled();
 
-    await user.click(v.getByRole("tab", { name: "Messages" }));
+    await user.click(v.getByRole("tab", { name: /^Inbox/ }));
     await user.click(within(card(v)).getByRole("radio", { name: "Linear agent sessions" }));
     await user.click(within(card(v)).getByRole("button", { name: "Confirm answer" }));
     await openActions(user, v);
@@ -3344,6 +3362,7 @@ describe("mark a watch done", () => {
       ofRun: async () => [question()],
     });
     // The open question shows on the page, and stays open.
+    await openInbox(v);
     await v.findByRole("article", { name: "Which store holds agent messages?" });
     await openActions(user, v);
     await waitFor(() => expect(markDone(v)).toBeEnabled());
@@ -3373,7 +3392,7 @@ describe("mark a watch done", () => {
       expect(markDone(v)).toHaveAccessibleDescription("Mark done waits for a run to end and an answer to the open question."),
     );
 
-    await user.click(v.getByRole("tab", { name: "Messages" }));
+    await user.click(v.getByRole("tab", { name: /^Inbox/ }));
     await user.click(within(card(v)).getByRole("radio", { name: "Linear agent sessions" }));
     await user.click(within(card(v)).getByRole("button", { name: "Confirm answer" }));
     await openActions(user, v);
@@ -3417,7 +3436,7 @@ describe("mark a watch done", () => {
       expect(markDone(v)).toHaveAccessibleDescription("Mark done waits for a run to end and an answer to the open question."),
     );
 
-    await user.click(v.getByRole("tab", { name: "Messages" }));
+    await user.click(v.getByRole("tab", { name: /^Inbox/ }));
     await user.click(within(card(v)).getByRole("radio", { name: "Linear agent sessions" }));
     await user.click(within(card(v)).getByRole("button", { name: "Confirm answer" }));
     await waitFor(() => expect(client.watches.get).toHaveBeenCalledTimes(2));
@@ -3457,7 +3476,7 @@ describe("mark a watch done", () => {
       expect(markDone(v)).toHaveAccessibleDescription("Mark done waits for a run to end and an answer to the open question."),
     );
 
-    await user.click(v.getByRole("tab", { name: "Messages" }));
+    await user.click(v.getByRole("tab", { name: /^Inbox/ }));
     await user.click(within(card(v)).getByRole("radio", { name: "Linear agent sessions" }));
     await user.click(within(card(v)).getByRole("button", { name: "Confirm answer" }));
     await openActions(user, v);
@@ -3718,20 +3737,20 @@ describe("mark a watch done", () => {
     expect(markDone(v)).toBeDisabled();
   });
 
-  it("disables the button while extractions are unfiled, with the count and a link to the Extractions tab", async ({ signal }) => {
+  it("disables the button while extractions are unfiled, with the count and a link to the Inbox tab", async ({ signal }) => {
     const user = setupUser(signal);
     const { client, v } = page({
       extractions: async () => [extraction({ id: "e1" }), extraction({ id: "e2" }), extraction({ id: "e3", status: "dropped" })],
     });
     await openActions(user, v);
-    const link = await actions(v).findByRole("link", { name: "Open the Extractions tab" });
+    const link = await actions(v).findByRole("link", { name: "Open the Inbox tab" });
     expect(markDone(v)).toBeDisabled();
     expect(markDone(v)).toHaveAccessibleDescription(
       "Mark done waits for 2 unfiled extractions to be filed or dropped.",
     );
     await user.click(link);
-    expect(v.getByRole("tab", { name: /^Extractions/ })).toHaveAttribute("aria-selected", "true");
-    expect(v.getByRole("tab", { name: /^Extractions/ })).toHaveFocus();
+    expect(v.getByRole("tab", { name: /^Inbox/ })).toHaveAttribute("aria-selected", "true");
+    expect(v.getByRole("tab", { name: /^Inbox/ })).toHaveFocus();
     expect(client.watches.done).not.toHaveBeenCalled();
   });
 
@@ -3739,7 +3758,7 @@ describe("mark a watch done", () => {
     const user = setupUser(signal);
     const { v } = page({ extractions: async () => [extraction({ id: "e1", filing: true })] });
     await openActions(user, v);
-    await actions(v).findByRole("link", { name: "Open the Extractions tab" });
+    await actions(v).findByRole("link", { name: "Open the Inbox tab" });
     expect(markDone(v)).toBeDisabled();
     expect(markDone(v)).toHaveAccessibleDescription(
       "Mark done waits for the runner to file 1 extraction.",
@@ -3750,7 +3769,7 @@ describe("mark a watch done", () => {
     const user = setupUser(signal);
     const { v } = page({ extractions: async () => [extraction({ id: "e1" }), extraction({ id: "e2", filing: true })] });
     await openActions(user, v);
-    await actions(v).findByRole("link", { name: "Open the Extractions tab" });
+    await actions(v).findByRole("link", { name: "Open the Inbox tab" });
     expect(markDone(v)).toHaveAccessibleDescription(
       "Mark done waits for 1 unfiled extraction to be filed or dropped and the runner to file 1 extraction.",
     );
@@ -3768,7 +3787,7 @@ describe("mark a watch done", () => {
     list = [extraction({ id: "e1", status: "filed", issue: "WT-200" })];
     await reload();
     expect(markDone(v)).toBeEnabled();
-    expect(actions(v).queryByRole("link", { name: "Open the Extractions tab" })).not.toBeInTheDocument();
+    expect(actions(v).queryByRole("link", { name: "Open the Inbox tab" })).not.toBeInTheDocument();
   });
 
   it("disables the button and tells why while the extractions load", async ({ signal }) => {
@@ -3811,7 +3830,7 @@ describe("mark a watch done", () => {
       "Mark done waits for an answer to the open question.",
     );
     expect(v.queryByText(isDoneLine)).toBeNull();
-    await user.click(v.getByRole("tab", { name: "Messages" }));
+    await user.click(v.getByRole("tab", { name: /^Inbox/ }));
     expect(card(v)).toBeInTheDocument();
   });
 
@@ -3923,7 +3942,7 @@ describe("mark a watch done", () => {
     expect(doneLine).toHaveTextContent(`Watch done ${formatRelative(doneAt)}`);
     expect(within(doneLine).getByText(formatRelative(doneAt))).toHaveAttribute("dateTime", doneAt);
     expect(actions(v).queryByRole("button", { name: /^Mark done/ })).not.toBeInTheDocument();
-    await user.click(v.getByRole("tab", { name: "Messages" }));
+    await user.click(v.getByRole("tab", { name: /^Inbox/ }));
     expect(v.queryByRole("textbox")).not.toBeInTheDocument();
   });
 });

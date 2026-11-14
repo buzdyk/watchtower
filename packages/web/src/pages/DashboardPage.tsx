@@ -1,6 +1,5 @@
 import { Link } from "react-router";
 import { NewCount } from "../components/Announce.tsx";
-import { LiveScene } from "../components/LiveScene.tsx";
 import { RunnerRows } from "../components/RunnerRow.tsx";
 import type { Live } from "../useLive.ts";
 import { useOpenAsks } from "../openAsks.tsx";
@@ -8,9 +7,9 @@ import { useOpenQuestions } from "../openQuestions.tsx";
 import { useOpenSightings } from "../openSightings.tsx";
 import { useUnfiledExtractions } from "../unfiledExtractions.tsx";
 
-// A basic start page: the scene of the live work, one line for each inbox page and the events, and one row for each
-// team runner: its repo, lease and version, the state of its primary checkout, the free space of its disks, and a
-// warning when it stopped claiming runs.
+// A basic start page: one line for each inbox page and the events, and one row for each team runner: its repo, lease
+// and version, the state of its primary checkout, the free space of its disks, and a warning when it stopped claiming
+// runs.
 export function DashboardPage() {
   const sightings = useOpenSightings();
   const questions = useOpenQuestions();
@@ -25,7 +24,6 @@ export function DashboardPage() {
       <NewCount list={questions.data} one="question" many="questions" />
       <NewCount list={extractions.data} one="extraction" many="extractions" status="unfiled" />
       <NewCount list={asks.data} one="ask" many="asks" />
-      <LiveScene />
       <ul className="stack stack-loose dashboard">
         <li>
           <Link to="/inbox/routing">Routing</Link>

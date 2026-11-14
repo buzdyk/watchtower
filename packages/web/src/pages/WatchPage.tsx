@@ -67,8 +67,9 @@ type Chat = { watch: WatchWithRuns; entries: Entry[]; facts: PickFacts | null; f
 type SubagentGroup = { kind: "subagent"; subagent: MessageSubagent; messages: Message[] };
 
 // One watch in tabs. Messages: the prompts of its runs, the messages of the user and of the agent,
-// its questions and the issue lists of the agent, newest first, below the message box. A done watch and an ops watch have no message box. Extractions: the work
-// without a ticket that its agents recorded. Asks: the actions that its agents left to the user. Searches: the searches
+// and the issue lists of the agent, newest first, below the message box. A done watch and an ops watch have no message box.
+// Inbox: what waits for the user. The questions of its runs, the work without a ticket that its agents recorded
+// (extractions), and the actions that its agents left to the user (asks). Searches: the searches
 // of the web of its runs, only on a watch with searches. Activity: the tool calls and the subagents of its runs, newest
 // first. Draft: the spec drafts of the epic of its issue;
 // a watch without an issue has no draft. Actions: the controls of the watch.
@@ -106,7 +107,7 @@ function RunRedirectTo({ runId }: { runId: string }) {
   );
 }
 
-type Tab = "messages" | "runs" | "extractions" | "asks" | "checks" | "searches" | "activity" | "draft" | "actions";
+type Tab = "messages" | "runs" | "inbox" | "checks" | "searches" | "activity" | "draft" | "actions";
 
 function WatchChat({ watchId }: { watchId: string }) {
   const client = useClient();
@@ -182,8 +183,11 @@ function WatchChat({ watchId }: { watchId: string }) {
     asks.update((list) => list.map((a) => (a.id === ask.id ? ask : a)));
     openAsks.update((list) => withAskChange(list, ask));
   };
+  const questions = state.data?.entries.flatMap((e) => (e.kind === "question" ? [e.question] : [])) ?? [];
   const unfiled = extractions.data ? unfiledCount(extractions.data) : 0;
   const open = asks.data ? openCount(asks.data) : 0;
+  // The badge of the Inbox tab: the open questions, the unfiled extractions and the open asks.
+  const waiting = questions.filter((q) => q.status === "open").length + unfiled + open;
   const tabs: { key: Tab; label: ReactNode }[] = [
     { key: "messages", label: "Messages" },
     {
@@ -197,39 +201,21 @@ function WatchChat({ watchId }: { watchId: string }) {
       ),
     },
     {
-      key: "extractions",
+      key: "inbox",
       label: (
         <>
-          Extractions
-          {unfiled > 0 && (
+          Inbox
+          {waiting > 0 && (
             <>
               {" "}
               <span className="count">
-                {unfiled}
-                <span className="visually-hidden"> unfiled</span>
+                {waiting}
+                <span className="visually-hidden"> waiting</span>
               </span>
             </>
           )}
-          {/* With no count, the tab looks the same as a watch with no unfiled extractions. */}
-          {!extractions.data && extractions.error && <FailedMark />}
-        </>
-      ),
-    },
-    {
-      key: "asks",
-      label: (
-        <>
-          Asks
-          {open > 0 && (
-            <>
-              {" "}
-              <span className="count">
-                {open}
-                <span className="visually-hidden"> open</span>
-              </span>
-            </>
-          )}
-          {!asks.data && asks.error && <FailedMark />}
+          {/* With no count, the tab looks the same as a watch with nothing that waits. */}
+          {((!extractions.data && extractions.error) || (!asks.data && asks.error)) && <FailedMark />}
         </>
       ),
     },
@@ -276,12 +262,12 @@ function WatchChat({ watchId }: { watchId: string }) {
     setTab(next);
     document.getElementById(`${id}-${next}-tab`)?.focus();
   };
-  // The Messages panel shows before the focus moves, because a hidden element cannot take the focus. The question
+  // The Inbox panel shows before the focus moves, because a hidden element cannot take the focus. The question
   // opens, so the user sees the full question. It opens for this page only: the link is not a choice of the user for
   // the box, so an answered question does not start open after a reload.
   const showQuestion = (questionId: string) => {
     flushSync(() => {
-      setTab("messages");
+      setTab("inbox");
       boxes.show(boxKey("question", questionId));
     });
     document.getElementById(`${id}-question-${questionId}`)?.focus();
@@ -473,14 +459,10 @@ function WatchChat({ watchId }: { watchId: string }) {
         {state.data && <AgentWorking run={state.data.watch.runs.at(-1)} />}
         {state.data && (
           <ChatLog
-            idPrefix={id}
             watchId={watchId}
             entries={state.data.entries}
             facts={state.data.facts}
-            focusId={focusId}
             box={boxes.box}
-            onAnswered={answered}
-            onGone={gone}
             onStarted={started}
             onLink={onLink}
           />
@@ -502,24 +484,49 @@ function WatchChat({ watchId }: { watchId: string }) {
         )}
       </div>
       <div
-        id={`${id}-extractions`}
+        id={`${id}-inbox`}
         role="tabpanel"
-        aria-labelledby={`${id}-extractions-tab`}
-        hidden={tab !== "extractions"}
+        aria-labelledby={`${id}-inbox-tab`}
+        hidden={tab !== "inbox"}
+        className="stack stack-loose"
       >
-        <LoadState state={extractions} />
-        {extractions.data && (
-          <ExtractionList
-            extractions={extractions.data}
-            fixable={Boolean(state.data && !state.data.watch.prMergedAt && fixesHere(state.data.watch.runs.at(-1)))}
-            open={Boolean(state.data && !state.data.watch.doneAt)}
-            onChange={changed}
-          />
-        )}
-      </div>
-      <div id={`${id}-asks`} role="tabpanel" aria-labelledby={`${id}-asks-tab`} hidden={tab !== "asks"}>
-        <LoadState state={asks} />
-        {asks.data && <AskList asks={asks.data} onChange={askChanged} />}
+        <section aria-labelledby={`${id}-questions-title`}>
+          <h2 id={`${id}-questions-title`} className="section-title">
+            Questions
+          </h2>
+          <LoadState state={state} />
+          {state.data && (
+            <QuestionList
+              idPrefix={id}
+              questions={questions}
+              focusId={focusId}
+              box={boxes.box}
+              onAnswered={answered}
+              onGone={gone}
+            />
+          )}
+        </section>
+        <section aria-labelledby={`${id}-extractions-title`}>
+          <h2 id={`${id}-extractions-title`} className="section-title">
+            Extractions
+          </h2>
+          <LoadState state={extractions} />
+          {extractions.data && (
+            <ExtractionList
+              extractions={extractions.data}
+              fixable={Boolean(state.data && !state.data.watch.prMergedAt && fixesHere(state.data.watch.runs.at(-1)))}
+              open={Boolean(state.data && !state.data.watch.doneAt)}
+              onChange={changed}
+            />
+          )}
+        </section>
+        <section aria-labelledby={`${id}-asks-title`}>
+          <h2 id={`${id}-asks-title`} className="section-title">
+            Asks
+          </h2>
+          <LoadState state={asks} />
+          {asks.data && <AskList asks={asks.data} onChange={askChanged} />}
+        </section>
       </div>
       <div id={`${id}-checks`} role="tabpanel" aria-labelledby={`${id}-checks-tab`} hidden={tab !== "checks"}>
         <LoadState state={checks} />
@@ -562,8 +569,8 @@ function WatchChat({ watchId }: { watchId: string }) {
                 onShowQuestion={showQuestion}
                 extractions={extractions.data ?? null}
                 extractionsFailed={Boolean(extractions.error)}
-                extractionsTab={`#${id}-extractions`}
-                onShowExtractions={() => selectTab("extractions")}
+                extractionsTab={`#${id}-inbox`}
+                onShowExtractions={() => selectTab("inbox")}
                 doneLine={`${id}-done`}
                 onChange={changeWatch}
                 onStarted={runStarted}
@@ -1074,7 +1081,7 @@ const list = (items: string[]) =>
 
 // The user ends the watch after a confirm. The button is disabled while a run is active, a question is open, a
 // message or an answer waits for the agent (not in a chat) or an extraction is unfiled, and until the extractions
-// load. One line next to the button tells why, with links to the open question and the Extractions tab. A done
+// load. One line next to the button tells why, with links to the open question and the Inbox tab. A done
 // watch shows Resume, which opens the watch again. The header tells when the watch was done.
 function MarkDone({
   watch,
@@ -1277,7 +1284,7 @@ function MarkDone({
                   onShowExtractions();
                 }}
               >
-                Open the Extractions tab
+                Open the Inbox tab
               </a>
             </>
           )}
@@ -1400,37 +1407,29 @@ function LoadState({ state: { data, error, loading } }: { state: Pick<Live<unkno
 }
 
 type ChatLogProps = {
-  // The prefix of the element IDs of the open questions, for links to them.
-  idPrefix: string;
   // The watch of the messages.
   watchId: string;
   entries: Entry[];
   facts: PickFacts | null;
-  focusId: string | null;
   // The minimized or open state of a box, by its key.
   box: (key: string) => Box;
-  onAnswered: (q: Question) => void;
-  onGone: (q: Question) => void;
   onStarted: (watch: Watch) => void;
   onLink: ((issue: string) => Promise<void>) | null;
 };
 
-function ChatLog({ idPrefix, watchId, entries, facts, focusId, box, onAnswered, onGone, onStarted, onLink }: ChatLogProps) {
+// The questions are in the Inbox tab, not in the log.
+function ChatLog({ watchId, entries, facts, box, onStarted, onLink }: ChatLogProps) {
+  const shown = entries.filter((e) => e.kind !== "question");
   return (
     // The log does not announce: a load re-renders its entries, and a subagent group moves to the top with each
     // new message, so the log would read old messages again. ChatNews reads each new message once.
     <div role="log" aria-label="Messages" aria-live="off">
-      {entries.length === 0 ? (
+      {shown.length === 0 ? (
         <p className="state">No messages yet.</p>
       ) : (
         <ol className="stack chat">
-          {groupSubagents(entries).map((e) => (
-            <li
-              key={e.kind === "subagent" ? `subagent-${e.subagent.id}` : entryKey(e)}
-              {...(e.kind === "question" && e.question.status === "open"
-                ? { id: `${idPrefix}-question-${e.question.id}`, tabIndex: -1 }
-                : {})}
-            >
+          {groupSubagents(shown).map((e) => (
+            <li key={e.kind === "subagent" ? `subagent-${e.subagent.id}` : entryKey(e)}>
               {e.kind === "subagent" ? (
                 <SubagentMessages group={e} box={box} />
               ) : e.kind === "prompt" ? (
@@ -1450,25 +1449,41 @@ function ChatLog({ idPrefix, watchId, entries, facts, focusId, box, onAnswered, 
                 ) : (
                   <AgentMessage message={e.message} box={box(boxKey("message", e.message.id))} />
                 )
-              ) : e.question.status === "open" ? (
-                <QuestionCard
-                  question={e.question}
-                  onAnswered={onAnswered}
-                  onGone={onGone}
-                  box={box(boxKey("question", e.question.id))}
-                />
-              ) : (
-                <AnsweredQuestion
-                  question={e.question}
-                  focus={e.question.id === focusId}
-                  box={box(boxKey("question", e.question.id))}
-                />
-              )}
+              ) : null}
             </li>
           ))}
         </ol>
       )}
     </div>
+  );
+}
+
+type QuestionListProps = {
+  // The prefix of the element IDs of the open questions, for links to them.
+  idPrefix: string;
+  // Newest first.
+  questions: Question[];
+  focusId: string | null;
+  box: (key: string) => Box;
+  onAnswered: (q: Question) => void;
+  onGone: (q: Question) => void;
+};
+
+// The questions of the runs of the watch, newest first. An open question has an answer form.
+function QuestionList({ idPrefix, questions, focusId, box, onAnswered, onGone }: QuestionListProps) {
+  if (questions.length === 0) return <p className="state">No questions.</p>;
+  return (
+    <ol className="stack chat" aria-label="Questions">
+      {questions.map((q) => (
+        <li key={q.id} {...(q.status === "open" ? { id: `${idPrefix}-question-${q.id}`, tabIndex: -1 } : {})}>
+          {q.status === "open" ? (
+            <QuestionCard question={q} onAnswered={onAnswered} onGone={onGone} box={box(boxKey("question", q.id))} />
+          ) : (
+            <AnsweredQuestion question={q} focus={q.id === focusId} box={box(boxKey("question", q.id))} />
+          )}
+        </li>
+      ))}
+    </ol>
   );
 }
 

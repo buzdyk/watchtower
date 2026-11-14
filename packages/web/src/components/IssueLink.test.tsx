@@ -85,7 +85,7 @@ describe("issue title next to the key", () => {
     expectNoTitle(within(card).getByRole("link", { name: "WT-12" }));
   });
 
-  it("shows the title on the run card and the question card of the watch messages", async ({ signal }) => {
+  it("shows the title on the run card and the question card of the watch", async ({ signal }) => {
     const user = setupUser(signal);
     const v = view(
       fakeClient({
@@ -95,6 +95,8 @@ describe("issue title next to the key", () => {
       }),
       "/watches/w1",
     );
+    // The questions are in the Inbox tab.
+    await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
     const questionCard = await v.findByRole("article", { name: "Which store holds agent messages?" });
     await within(questionCard).findByText("Store the runs");
     expectTitle(questionCard, "WT-12", "Store the runs");
@@ -136,8 +138,8 @@ describe("issue title next to the key", () => {
     );
     // The issue titles have loaded.
     await v.findAllByText("Store the runs");
-    await user.click(v.getByRole("tab", { name: /^Extractions/ }));
-    return within(v.getByRole("tabpanel", { name: /^Extractions/ })).getByRole("article");
+    await user.click(v.getByRole("tab", { name: /^Inbox/ }));
+    return within(v.getByRole("tabpanel", { name: /^Inbox/ })).getByRole("article");
   }
 
   it("shows the title of the issue of a filed extraction when the issue has a new title", async ({ signal }) => {
