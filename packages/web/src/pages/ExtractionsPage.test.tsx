@@ -938,6 +938,23 @@ describe("extractions page", () => {
       expect(tab(v, "Open")).toHaveFocus();
     });
 
+    it.for([
+      { decidedBy: "overseer", decidedVia: "overseer", words: "The extraction is dropped by the overseer." },
+      { decidedBy: "user", decidedVia: "overseer", words: "The extraction is dropped by the user, via the overseer." },
+    ] as const)("announces a drop with decidedBy $decidedBy and decidedVia $decidedVia after a load: $words", async ({ decidedBy, decidedVia, words }, { signal }) => {
+      const user = setupUser(signal);
+      let dropped = false;
+      const row = () => (dropped ? extraction({ status: "dropped", decidedBy, decidedVia, decidedAt: "2026-10-21T10:00:00.000Z" }) : extraction());
+      const { v } = open(() => [row()], { getExtraction: async () => row() });
+      await edit(user, await card(v, "Retry the Linear sync"), "File", "My draft");
+      await roundTrip(v, user);
+      const c = await card(v, "Retry the Linear sync");
+      dropped = true;
+      await act(async () => changes.change("extractions"));
+      await waitFor(() => expect(within(c).queryByLabelText("Title")).toBeNull());
+      expect(within(c).getByRole("status")).toHaveTextContent(words);
+    });
+
     it("leaves the focus in the form of another card when a load closes the form of a card", async ({ signal }) => {
       const user = setupUser(signal);
       let status: "unfiled" | "fixing" = "unfiled";

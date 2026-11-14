@@ -34,6 +34,15 @@ describe("the chat page", () => {
     expect(client.watches.get).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { startedBy: "overseer", startedVia: "overseer", words: "Started by the overseer" },
+    { startedBy: "user", startedVia: "overseer", words: "Started by the user, via the overseer" },
+    { startedBy: "user", startedVia: null, words: "Started by the user" },
+  ] as const)("the start line of a chat with startedBy $startedBy and startedVia $startedVia: $words", async ({ startedBy, startedVia, words }) => {
+    const v = view(fakeClient({ getChat: async () => chatWithRuns({ startedBy, startedVia }) }), "/chats/c1");
+    expect(await v.findByText(words)).toBeInTheDocument();
+  });
+
   it("has no Searches tab without searches", async () => {
     const v = view(fakeClient({ getChat: async () => chatWithRuns() }), "/chats/c1");
     await waitFor(() => expect(tabNames(v)).toEqual(["Messages", "Extractions", "Activity"]));
