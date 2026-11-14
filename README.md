@@ -43,7 +43,7 @@ Open http://localhost:4800. For the details, see:
 
 - [docs/stack.md](docs/stack.md): the database, compose only, `pnpm dev:api` and `pnpm dev:web`, the API token.
 - [docs/worktrees.md](docs/worktrees.md): worktrees, their stacks, and a run of the runner.
-- [docs/runner.md](docs/runner.md): the runner, its team, its env and `watchtower.yaml`.
+- [docs/runner.md](docs/runner.md): the runner, its team, its env and the settings of its team (the settings page of the web app).
 - [docs/supervisor.md](docs/supervisor.md): the supervisor, the ops actions and the ops agent.
 - [docs/events.md](docs/events.md): the stream of changes at `GET /events`.
 - [docs/migrations.md](docs/migrations.md): a change to the schema.

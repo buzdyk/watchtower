@@ -54,10 +54,12 @@ A resume that ends at the block of its wakeup, with a live stream, gets no skip.
 The limit comes from, in this order:
 
 - `MAX_RUNS=N` on the command line of make or in the env of make, which passes `--max-runs N` to `serve`.
-- `max_runs: N` in `watchtower.yaml`. `make runner` with no `MAX_RUNS` passes no flag, so the file keeps the limit across restarts. The runner action of the Ops page runs `make runner` in the env of the supervisor: a `MAX_RUNS` in that env passes the flag at each restart.
-- The default, 5.
+- `max_runs` of the settings of the team: see [The settings of the team](#the-settings-of-the-team). `make runner` with no `MAX_RUNS` passes no flag, so the settings keep the limit across restarts. The runner action of the Ops page runs `make runner` in the env of the supervisor: a `MAX_RUNS` in that env passes the flag at each restart.
+- The default, 5, when the team has no settings version.
 
-A `max_runs` that is not a whole number of 1 or more stops the start: `watchtower.yaml: max_runs must be a whole number of 1 or more.` The start log has one line `max_runs: N (<source>)`.
+A `--max-runs` that is not a whole number of 1 or more stops the start: `--max-runs must be a whole number of 1 or more.` The start log has one line `max_runs: N (<source>)`.
+
+A new `max_runs` in the settings applies with no restart. With a higher limit, the runner claims and resumes up to the new limit at once. With a lower limit, no turn stops: the runner starts no new turn until the turns are under the limit. With `--max-runs`, a new `max_runs` of the settings does not apply.
 
 ## The stop
 
@@ -261,9 +263,15 @@ With either setting, a queued dev run is held while an open blocker in its team 
 
 A blocker in another team does not hold or stack a dev run: its code is in another repo, and the runner does no work over two repos (WT-424).
 
-## watchtower.yaml
+## The settings of the team
 
-`watchtower.yaml` is at the root of the checkout that runs the runner, not of `WATCHTOWER_REPO`. The runner reads the file only when it starts. A pull or a release that changes the file gives the follow-up `runner`, or `up` when a file of the `up` row changed too: see [supervisor.md](supervisor.md#the-follow-up-of-a-pull). A key or a value that the runner does not know stops its start. The start log names each value and its source.
+The store holds the runner settings of each team, with versions ([ADR 0036](adrs/0036-the-store-holds-the-runner-settings-of-each-team.md)). A person changes them on the settings page of the web app. A run cannot change them. No file of the checkout gives settings.
+
+The runner reads the settings of its team (`GET /teams/:team/settings`) when it starts, and again on each change of the topic `team_settings_versions` and on each `ready` of the stream of changes ([events.md](events.md)). A change needs no commit and no restart: the next merge check, merge queue, handoff queue, publish or check run uses the new value.
+
+- **The start.** The start log has one line for each setting: `<key>: <value> (<source>)`. The source is `store vN`, `default: no settings version` when the team has no version (404), or `flag --max-runs`. When the read fails with another error, the runner does not start: `make runner` shows the error, and the runner exits 1.
+- **A change.** The runner logs one line for each changed setting with the new version, for example `settings: auto_merge: rules (store v3)`.
+- **A failed read after the start.** The runner keeps the last values and logs the error. The next change or `ready` reads again.
 
 | Key | Values | Default |
 |---|---|---|
@@ -272,9 +280,10 @@ A blocker in another team does not hold or stack a dev run: its code is in anoth
 | `dev_after_scoping` | `auto`: the publish of a scoping run queues the dev runs ([ADR 0020](adrs/0020-the-publish-queues-the-dev-runs.md)), or `manual`: the user starts each dev run | `manual` |
 | `auto_merge` | `never`, or `rules`: the runner merges a PR when the merge rule gives `merge` ([ADR 0021](adrs/0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md)). With either value, the merge check stores the verdict on the watch. | `never` |
 | `max_runs` | the most agent turns of the runner at a time: the claimed runs and the resume turns. A whole number of 1 or more. The `--max-runs` flag of `serve` goes over it: see [The limit of the turns](#the-limit-of-the-turns). | `5` |
-| `merge_hold_paths` | the globs of the paths that hold a PR from a merge by the runner. A glob is a path from the root of `WATCHTOWER_REPO`, with `**`, `*` and `?` only. A list in the file replaces the default list. The defaults are paths of the watchtower repo: for another `WATCHTOWER_REPO`, set `merge_hold_paths`. | `docs/adrs/**`, `.github/**`, `.devcontainer/**`, `watchtower.yaml`, `packages/api/migrations/**`, `packages/contract/src/merge.ts`, `packages/runner/src/gate.ts`, `packages/runner/src/config.ts`, `packages/runner/src/merge-check.ts`, `packages/runner/src/publish-check.ts`, `packages/runner/src/test-tools.ts`, `packages/runner/src/pr-url.ts`, `packages/runner/src/search.ts` |
+| `release_test_pr` | the number of the test PR of the release checks in `WATCHTOWER_REPO` ([ADR 0027](adrs/0027-a-check-run-writes-to-one-test-pr-through-the-runner.md)). A check run then gets the test tools, which write only to this PR and its watch, and the merge check holds the PR. None: a check run only reads. | none |
+| `merge_hold_paths` | the globs of the paths that hold a PR from a merge by the runner. A glob is a path from the root of `WATCHTOWER_REPO`, with `**`, `*` and `?` only. The defaults are paths of the watchtower repo: for another `WATCHTOWER_REPO`, set `merge_hold_paths`. | `docs/adrs/**`, `.github/**`, `.devcontainer/**`, `packages/api/migrations/**`, `packages/contract/src/merge.ts`, `packages/runner/src/gate.ts`, `packages/runner/src/config.ts`, `packages/runner/src/merge-check.ts`, `packages/runner/src/publish-check.ts`, `packages/runner/src/test-tools.ts`, `packages/runner/src/pr-url.ts`, `packages/runner/src/search.ts` |
 
-With no file, each key has its default.
+With no settings version, each key has its default.
 
 ## The activity log
 
