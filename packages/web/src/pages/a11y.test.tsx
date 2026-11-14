@@ -423,8 +423,11 @@ it("the settings form with a glob that is not valid, a 400 and a 409 has no axe 
   let current = settingsVersion();
   let status = 400;
   const writeSettings = async (): Promise<never> => {
-    if (status === 409) current = settingsVersion({ id: "sv3", number: 3 });
-    throw new ApiRequestError(status, { error: "validation failed", issues: [{ path: "settings.maxRuns", message: "Too big" }] });
+    if (status === 409) {
+      current = settingsVersion({ id: "sv3", number: 3 });
+      throw new ApiRequestError(409, { error: "the current version of the settings of team NS is 3" });
+    }
+    throw new ApiRequestError(400, { error: "validation failed", issues: [{ path: "settings.maxRuns", message: "Too big" }] });
   };
   renderApp(fakeClient({ ...states.data, writeSettings, settings: async () => current }), "/settings/NS");
   const globs = await within(main()).findByRole("textbox", { name: "Merge hold paths" });
