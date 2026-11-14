@@ -514,8 +514,9 @@ describe("activityLog", () => {
 describe("usageBody", () => {
   it("gives each model of modelUsage, with costUSD as costUsd and list for a model with no costBasis", () => {
     const { costBasis: _, ...noBasis } = modelUsage({ costUSD: 0.2 });
-    expect(usageBody("turn", { "claude-opus-5-5": modelUsage(), "claude-haiku-5-5": noBasis }, at, "k1")).toEqual({
+    expect(usageBody("turn", { "claude-opus-5-5": modelUsage(), "claude-haiku-5-5": noBasis }, "s1", at, "k1")).toEqual({
       key: "k1",
+      sessionId: "s1",
       source: "turn",
       models: {
         "claude-opus-5-5": { inputTokens: 100, outputTokens: 20, cacheReadInputTokens: 3000, cacheCreationInputTokens: 400, costUsd: 0.05, costBasis: "list" },
@@ -523,12 +524,12 @@ describe("usageBody", () => {
       },
       at,
     });
-    expect(usageBody("ops", { m: modelUsage({ costBasis: "managed" }) }, at, "k1")?.models.m?.costBasis).toBe("managed");
+    expect(usageBody("ops", { m: modelUsage({ costBasis: "managed" }) }, "s1", at, "k1")?.models.m?.costBasis).toBe("managed");
   });
 
   it("gives null for an empty or absent modelUsage", () => {
-    expect(usageBody("turn", {}, at)).toBeNull();
-    expect(usageBody("turn", undefined, at)).toBeNull();
+    expect(usageBody("turn", {}, "s1", at)).toBeNull();
+    expect(usageBody("turn", undefined, "s1", at)).toBeNull();
   });
 });
 
@@ -536,16 +537,16 @@ describe("activityLog usage", () => {
   const signal = new AbortController().signal;
   const usage = { "claude-opus-5-5": modelUsage() };
 
-  it("posts the usage of each query with a new key and the source, in the queue", async () => {
+  it("posts the usage of each query with a new key, its session and the source, in the queue", async () => {
     const { fake, client } = fakeClient();
     const log = activityLog({ client, runId: "run1", mask, log: () => {}, now: () => new Date(at) });
-    log.usage("turn", usage);
-    log.usage("search", usage);
+    log.usage("turn", usage, "s1");
+    log.usage("search", usage, "s2");
     await log.flush();
     const bodies = fake.runs.addUsage.mock.calls.map(([runId, body]) => ({ runId, ...body }));
     expect(bodies).toEqual([
-      { runId: "run1", key: expect.any(String), source: "turn", models: { "claude-opus-5-5": expect.objectContaining({ costUsd: 0.05 }) }, at },
-      { runId: "run1", key: expect.any(String), source: "search", models: { "claude-opus-5-5": expect.objectContaining({ costUsd: 0.05 }) }, at },
+      { runId: "run1", key: expect.any(String), sessionId: "s1", source: "turn", models: { "claude-opus-5-5": expect.objectContaining({ costUsd: 0.05 }) }, at },
+      { runId: "run1", key: expect.any(String), sessionId: "s2", source: "search", models: { "claude-opus-5-5": expect.objectContaining({ costUsd: 0.05 }) }, at },
     ]);
     expect(bodies[0]!.key).not.toBe(bodies[1]!.key);
   });
@@ -553,8 +554,8 @@ describe("activityLog usage", () => {
   it("posts nothing for an empty modelUsage", async () => {
     const { fake, client } = fakeClient();
     const log = activityLog({ client, runId: "run1", mask, log: () => {} });
-    log.usage("turn", {});
-    log.usage("ops", undefined);
+    log.usage("turn", {}, "s1");
+    log.usage("ops", undefined, "s1");
     await log.flush();
     expect(fake.runs.addUsage).not.toHaveBeenCalled();
     expect(log.pending()).toBe(0);
@@ -564,8 +565,8 @@ describe("activityLog usage", () => {
     const { fake, client } = fakeClient();
     const log = activityLog({ client, runId: "run1", mask, log: () => {} });
     const zero = modelUsage({ inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: 0 });
-    log.usage("turn", { m: zero });
-    log.usage("turn", { m: zero, "claude-opus-5-5": modelUsage() });
+    log.usage("turn", { m: zero }, "s1");
+    log.usage("turn", { m: zero, "claude-opus-5-5": modelUsage() }, "s1");
     await log.flush();
     expect(fake.runs.addUsage.mock.calls.map(([, body]) => Object.keys(body.models))).toEqual([["claude-opus-5-5"]]);
   });
@@ -578,7 +579,7 @@ describe("activityLog usage", () => {
     const log = activityLog({ client, runId: "run1", mask, log: (l) => lines.push(l) });
     vi.useFakeTimers();
     try {
-      log.usage("turn", usage);
+      log.usage("turn", usage, "s1");
       await vi.advanceTimersByTimeAsync(3_000);
       await log.flush();
     } finally {
@@ -596,7 +597,7 @@ describe("activityLog usage", () => {
     fake.runs.addUsage.mockRejectedValueOnce(new ApiRequestError(400, null));
     const lines: string[] = [];
     const log = activityLog({ client, runId: "run1", mask, log: (l) => lines.push(l) });
-    log.usage("turn", usage);
+    log.usage("turn", usage, "s1");
     log.stop();
     await log.flush();
     expect(lines).toHaveLength(1);
@@ -608,7 +609,7 @@ describe("activityLog usage", () => {
     const { fake, client } = fakeClient();
     const lines: string[] = [];
     const log = activityLog({ client, runId: "run1", mask, log: (l) => lines.push(l) });
-    log.usage("turn", { m: null } as never);
+    log.usage("turn", { m: null } as never, "s1");
     await log.flush();
     expect(lines).toHaveLength(1);
     expect(fake.runs.addUsage).not.toHaveBeenCalled();
@@ -622,7 +623,7 @@ describe("activityLog usage", () => {
       return { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, costUsd: 0, queries: 1 };
     });
     const log = activityLog({ client, runId: "run1", mask, log: () => {} });
-    log.usage("turn", usage);
+    log.usage("turn", usage, "s1");
     let flushed = false;
     void log.flush().then(() => (flushed = true));
     await settled();
@@ -638,7 +639,7 @@ describe("activityLog usage", () => {
     const { fake, client } = fakeClient();
     const log = activityLog({ client, runId: "run1", mask, log: () => {} });
     await log.hooks.Stop[0]!.hooks[0]!({ ...base, hook_event_name: "Stop", stop_hook_active: false } as HookInput, undefined, { signal });
-    log.usage("turn", usage);
+    log.usage("turn", usage, "s1");
     log.stop();
     await log.flush();
     expect(fake.runs.addActivity.mock.calls.map(([, a]) => a.kind)).toEqual(["stop"]);

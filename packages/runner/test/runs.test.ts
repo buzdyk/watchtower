@@ -3118,14 +3118,14 @@ describe("the usage of the queries of a turn", () => {
     };
   const opus = { inputTokens: 100, outputTokens: 20, cacheReadInputTokens: 3000, cacheCreationInputTokens: 400, costUsd: 0.5, costBasis: "list" };
 
-  it("posts the modelUsage of the result with a new key and the source turn", async () => {
+  it("posts the modelUsage of the result with a new key, the session of the result and the source turn", async () => {
     const { fake, runner, runUpdates } = setup({
-      script: doneWith({ modelUsage: usage }),
+      script: doneWith({ modelUsage: usage, session_id: "sdk-result" }),
     });
     await runner.claim();
     await runner.idle();
     expect(fake.runs.addUsage.mock.calls).toEqual([
-      ["run1", { key: expect.any(String), source: "turn", models: { "claude-opus-5-5": opus }, at: expect.any(String) }, { timeoutMs: POST_TIMEOUT_MS }],
+      ["run1", { key: expect.any(String), sessionId: "sdk-result", source: "turn", models: { "claude-opus-5-5": opus }, at: expect.any(String) }, { timeoutMs: POST_TIMEOUT_MS }],
     ]);
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
   });
@@ -8882,7 +8882,7 @@ describe("search_web", () => {
   const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
   const FENCE = '<untrusted-web-data search="s1">\nfindings\n</untrusted-web-data>';
   const fakeSearch = () => ({
-    ask: vi.fn(async (_run: { id: string; watchId: string | null; chatId: string | null }, _question: string, _signal?: AbortSignal, _usage?: (modelUsage: QueryUsage) => void) => FENCE),
+    ask: vi.fn(async (_run: { id: string; watchId: string | null; chatId: string | null }, _question: string, _signal?: AbortSignal, _usage?: (modelUsage: QueryUsage, sessionId: string) => void) => FENCE),
   });
   const append = (options: Options) => (options.systemPrompt as { append: string }).append;
   const signal = { signal: new AbortController().signal };
@@ -8918,7 +8918,7 @@ describe("search_web", () => {
   it("posts the usage of the search session with the source search, in the queue of the turn", async () => {
     const webSearch = fakeSearch();
     webSearch.ask.mockImplementationOnce(async (_run, _question, _signal, usage) => {
-      usage?.({ "claude-haiku-5-5": modelUsage() });
+      usage?.({ "claude-haiku-5-5": modelUsage() }, "sdk-search");
       return FENCE;
     });
     const posted = deferred();
@@ -8935,7 +8935,7 @@ describe("search_web", () => {
     posted.resolve();
     await runner.idle();
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", expect.objectContaining({ status: "waiting" }));
-    expect(fake.runs.addUsage.mock.calls.map(([runId, body]) => [runId, body.source, Object.keys(body.models)])).toEqual([["run1", "search", ["claude-haiku-5-5"]]]);
+    expect(fake.runs.addUsage.mock.calls.map(([runId, body]) => [runId, body.sessionId, body.source, Object.keys(body.models)])).toEqual([["run1", "sdk-search", "search", ["claude-haiku-5-5"]]]);
   });
 
   it("a scoping run without the draft tools has search_web too", async () => {

@@ -336,7 +336,7 @@ export function createAgentTurn({
       // Only a scoping run that holds the draft of its issue gets the draft tools. Each query call is a new turn.
       ...(drafting ? { scoping: { turn: randomUUID() } } : {}),
       // A scoping run and a chat search the web through a search session (ADR 0030).
-      ...(scoping || chatRun ? { search: (question: string, signal?: AbortSignal) => search.ask({ id: r.id, watchId: r.watchId, chatId: r.chatId }, question, signal, (usage) => activity.usage("search", usage)) } : {}),
+      ...(scoping || chatRun ? { search: (question: string, signal?: AbortSignal) => search.ask({ id: r.id, watchId: r.watchId, chatId: r.chatId }, question, signal, (usage, sessionId) => activity.usage("search", usage, sessionId)) } : {}),
     });
 
     let sdkSessionId = r.sdkSessionId;
@@ -570,7 +570,7 @@ export function createAgentTurn({
           }
         } else if (message.type === "result") {
           // A result with success or with an error: the tokens of the query are spent.
-          activity.usage("turn", message.modelUsage);
+          activity.usage("turn", message.modelUsage, message.session_id);
           const failed = resultError(message);
           error = failed === null ? null : masked(failed, env);
         }

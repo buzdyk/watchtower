@@ -118,8 +118,8 @@ export type SearchRun = { id: string; watchId: string | null; chatId: string | n
 
 export type WebSearch = {
   // The fence with the findings. It throws when the run has no search left, or when the search failed.
-  // usage takes the modelUsage of the result message of the session. A session with no result message gives no usage.
-  ask: (run: SearchRun, question: string, signal?: AbortSignal, usage?: (modelUsage: QueryUsage) => void) => Promise<string>;
+  // usage takes the modelUsage and the SDK session of the result message of the session. A session with no result message gives no usage.
+  ask: (run: SearchRun, question: string, signal?: AbortSignal, usage?: (modelUsage: QueryUsage, sessionId: string) => void) => Promise<string>;
 };
 
 export function createWebSearch({
@@ -160,7 +160,7 @@ export function createWebSearch({
     return seeding;
   }
 
-  async function ask(run: SearchRun, question: string, signal?: AbortSignal, usage?: (modelUsage: QueryUsage) => void): Promise<string> {
+  async function ask(run: SearchRun, question: string, signal?: AbortSignal, usage?: (modelUsage: QueryUsage, sessionId: string) => void): Promise<string> {
     const runId = run.id;
     const asked = SearchQuestion.parse(question);
     // A run that already stopped starts no session and uses no search. Like the 6th call, it posts no record.
@@ -214,7 +214,7 @@ export function createWebSearch({
       });
       for await (const message of query({ prompt: searchPrompt(asked), options })) {
         if (message.type === "result") {
-          usage?.(message.modelUsage);
+          usage?.(message.modelUsage, message.session_id);
           if (message.subtype !== "success") error = [message.subtype, ...(message.errors ?? [])].join(": ");
           else if (message.is_error) error = message.result || "error";
         }

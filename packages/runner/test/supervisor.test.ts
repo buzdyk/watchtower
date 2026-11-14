@@ -936,7 +936,7 @@ describe("the supervisor", () => {
     const s = await setup([
       async function* () {
         yield init("sdk-ops");
-        yield result({ subtype: "error_max_turns", modelUsage: { "claude-opus-5-5": modelUsage({ costBasis: undefined }) } });
+        yield result({ subtype: "error_max_turns", session_id: "sdk-ops", modelUsage: { "claude-opus-5-5": modelUsage({ costBasis: undefined }) } });
       },
     ]);
     s.fake.runs.claim.mockResolvedValueOnce(opsRun());
@@ -946,6 +946,7 @@ describe("the supervisor", () => {
         "ops1",
         {
           key: expect.any(String),
+          sessionId: "sdk-ops",
           source: "ops",
           models: { "claude-opus-5-5": { inputTokens: 100, outputTokens: 20, cacheReadInputTokens: 3000, cacheCreationInputTokens: 400, costUsd: 0.05, costBasis: "list" } },
           at: expect.any(String),

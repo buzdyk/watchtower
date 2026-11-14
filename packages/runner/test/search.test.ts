@@ -567,17 +567,17 @@ describe("the end of the search", () => {
     expect(fake.searches.record).toHaveBeenCalledWith(expect.objectContaining({ status: "failed", error: "Claude Code exited with code 1" }));
   });
 
-  it("gives the modelUsage of the result to the caller, also for an error result", async () => {
+  it("gives the modelUsage and the session of the result to the caller, also for an error result", async () => {
     const usage = { "claude-haiku-5-5": modelUsage() };
     const { search } = harness(async function* (agent) {
       for await (const _ of goodAgent(agent)) {
         // The findings are recorded; the result is an error.
       }
-      yield result({ subtype: "error_max_turns", is_error: true, errors: [], modelUsage: usage });
+      yield result({ subtype: "error_max_turns", is_error: true, errors: [], session_id: "sdk-search", modelUsage: usage });
     }, {}, { [DOCS]: html(DOCS_HTML) });
     const onUsage = vi.fn();
     await expect(search.ask(RUN1, QUESTION, undefined, onUsage)).rejects.toThrow("error_max_turns");
-    expect(onUsage.mock.calls).toEqual([[usage]]);
+    expect(onUsage.mock.calls).toEqual([[usage, "sdk-search"]]);
   });
 
   it("gives no usage for a session that ends with no result message", async () => {

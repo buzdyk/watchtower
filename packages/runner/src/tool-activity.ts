@@ -346,9 +346,9 @@ export type ActivityLog = {
   // Posts the stop of a turn that ends with no Stop or StopFailure hook (a hook that ends it, an abort, or an
   // error). When the last activity of the run is already a stop of the agent, it posts nothing.
   stop: () => void;
-  // Posts the modelUsage of the result message of one query, with a new key. An empty modelUsage posts nothing.
-  // The post is in the queue, so the flush before the status of the run waits for it.
-  usage: (source: UsageSource, modelUsage: QueryUsage) => void;
+  // Posts the modelUsage of the result message of one query, with a new key and the SDK session of the query. An
+  // empty modelUsage posts nothing. The post is in the queue, so the flush before the status of the run waits for it.
+  usage: (source: UsageSource, modelUsage: QueryUsage, sessionId: string) => void;
   // Resolves when each post that started has ended.
   flush: () => Promise<void>;
   // The number of posts that have not ended.
@@ -396,10 +396,10 @@ export function activityLog({
   };
   // The usage is not an activity: it does not change stopped. Each try of retryPost sends the same key. The post never
   // changes what the run does: a modelUsage that it cannot read is logged.
-  const usage = (source: UsageSource, modelUsage: QueryUsage) => {
+  const usage = (source: UsageSource, modelUsage: QueryUsage, sessionId: string) => {
     let body: CreateUsage | null;
     try {
-      body = usageBody(source, modelUsage, now().toISOString());
+      body = usageBody(source, modelUsage, sessionId, now().toISOString());
     } catch (err) {
       log(`usage ${runId}: ${err}`);
       return;
