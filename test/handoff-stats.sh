@@ -122,6 +122,8 @@ const userFull = { ...shape("shots", "full"), skimMaxLines: null };
 const shapeRuns = [
   // s0: no shape and no usage.
   run("s0", "w27", "handoff", at(5, 10)),
+  // s16: an earlier full run on PR #10 of w20, before the merged handoff s1: it gets the band of the PR, ≤skim.
+  run("s16", "w20", "handoff", at(5, 8), { handoffShape: full50, usage: usage(2) }),
   run("s1", "w20", "handoff", at(5, 10), { handoffShape: skim50, usage: usage(2), handoffOutcome: outcome(null, null, 1, 0, null) }),
   run("s2", "w21", "handoff", at(5, 10), { handoffShape: light50, usage: usage(4), handoffOutcome: outcome(null, null, 0, 0, null) }),
   run("s3", "w22", "handoff", at(5, 10), { handoffShape: full50, usage: usage(10), handoffOutcome: outcome(2, 0, 1, 0, 0) }),
@@ -516,11 +518,12 @@ none* 1 - 0.00 0.00 - - 0 - 0 0 0
 output/full* 3 1.00 0.00 0.00 - - 0 - 0 0 1
 output/light 12 1.45 0.09 0.00 - 0.00 1 16.00 1 1 1
 output/skim* 5 1.20 0.20 0.20 - 1.00 1 3.00 0 0 0
-shots/full* 3 7.50 0.67 0.00 1.00 0.50 0 3.75 0 0 1" ]'
+shots/full* 4 5.67 0.50 0.00 1.00 0.50 0 4.25 0 0 1" ]'
 check "\$/blocker divides the cost by the blockers of the runs with usage only, not by the blocker of a run with no usage" \
-  '[ "$(table "Shapes:" | grep "^shots/full" | cut -d" " -f4,9)" = "0.67 3.75" ]'
+  '[ "$(table "Shapes:" | grep "^shots/full" | cut -d" " -f4,9)" = "0.50 4.25" ]'
 check "the size bands table: ≤skim by the limit of the shape, a shape with no limit in ≤200, ≤500, >500, and unknown for an open PR and a merge not in the log" \
   '[ "$(table "Size bands:")" = "size/review runs cost/run seat-B/run seat-N/run slice-B/run regrill-B/run not-fault \$/blocker answers extractions reverts
+≤skim/full* 1 2.00 0.00 0.00 - - 0 - 0 0 0
 ≤skim/light* 1 1.00 - - - - 0 - 0 0 0
 ≤skim/skim* 2 1.50 0.50 0.50 - 1.00 1 1.50 0 0 0
 ≤200/full* 3 2.33 0.00 0.00 0.00 0.00 0 - 0 0 1
@@ -533,10 +536,10 @@ unknown/light 10 1.22 0.00 0.00 - - 0 - 1 0 0
 unknown/skim* 1 1.00 0.00 0.00 - - 0 - 0 0 0" ]'
 check "a PR of an other repo with the number of a PR of origin is unknown, with no revert, and not in the band of that PR" \
   '[ "$(table "Size bands:" | grep "^unknown/skim")" = "unknown/skim* 1 1.00 0.00 0.00 - - 0 - 0 0 0" ] && [ "$(table "Size bands:" | grep "^≤200/skim" | cut -d" " -f2,12)" = "1 0" ]'
-# nomerge prints the line of the note on the merged handoffs with no merge commit in origin/main.
-nomerge() { echo "$out" | grep "merged handoff run(s) with a PR that is not of the repo of origin"; }
-check "the merged handoffs with a PR of an other repo or no merge commit in origin/main get a note: band unknown, revert not known, fetch" \
-  '[[ $(nomerge) == "2 merged handoff run(s) with a PR that is not of the repo of origin (o/watchtower), or with no merge commit in origin/main: their size band is unknown, and reverts counts them as 0, but their revert is not known. The last commit of origin/main is of 20"*": run git fetch origin main to read newer merges. s12, s6" ]]'
+# nomerge prints the line of the note on the handoffs on a merged PR with no merge commit in origin/main.
+nomerge() { echo "$out" | grep "handoff run(s) on a merged PR that is not of the repo of origin"; }
+check "the handoffs on a merged PR of an other repo or with no merge commit in origin/main get a note: band unknown, revert not known, fetch" \
+  '[[ $(nomerge) == "2 handoff run(s) on a merged PR that is not of the repo of origin (o/watchtower), or with no merge commit in origin/main: their size band is unknown, and reverts counts the merged handoff of the PR as 0, but its revert is not known. The last commit of origin/main is of 20"*": run git fetch origin main to read newer merges. s12, s6" ]]'
 lower=$(table "Shapes:"; table "Size bands:")
 git -C "$repo" remote set-url origin https://github.com/O/Watchtower.git
 out=$(cd "$repo" && "$root/scripts/handoff-stats" --since 2026-11-03 --shapes 2>&1)
@@ -544,12 +547,12 @@ check "an origin URL in an other letter case gives the same bands and reverts" '
 git -C "$repo" remote set-url origin https://github.com/o/watchtower.git
 git -C "$repo" update-ref refs/remotes/origin/main "$before13"
 out=$(cd "$repo" && "$root/scripts/handoff-stats" --since 2026-11-03 --shapes 2>&1)
-check "an origin/main from before some merges gives a note with the count of the merged handoffs with no merge commit in it" \
-  '[[ $(nomerge) == "10 merged handoff run(s) "*"run git fetch origin main to read newer merges. s10, s11, s12, s13, s14, s15, s4, s5, s6, s9" ]]'
+check "an origin/main from before some merges gives a note with the count of the handoffs on a merged PR with no merge commit in it" \
+  '[[ $(nomerge) == "10 handoff run(s) "*"run git fetch origin main to read newer merges. s10, s11, s12, s13, s14, s15, s4, s5, s6, s9" ]]'
 git -C "$repo" update-ref refs/remotes/origin/main "$(git -C "$repo" rev-parse main)"
 out=$(cd "$repo" && "$root/scripts/handoff-stats" --since 2026-11-03 --shapes 2>&1)
 check "a git revert -m 1 of the merge of a PR, merged from a branch, is a revert of the PR; a revert of a commit that is no merge commit is not" \
-  '[ "$(table "Size bands:" | grep "^≤200/full" | cut -d" " -f12)" = 1 ] && [ "$(table "Size bands:" | grep "^≤skim/" | cut -d" " -f12 | tr "\n" " ")" = "0 0 " ] && [ "$(git -C "$repo" log --format=%s origin/main | grep -c "^Revert \"change 10\"")" = 1 ]'
+  '[ "$(table "Size bands:" | grep "^≤200/full" | cut -d" " -f12)" = 1 ] && [ "$(table "Size bands:" | grep "^≤skim/" | cut -d" " -f12 | tr "\n" " ")" = "0 0 0 " ] && [ "$(git -C "$repo" log --format=%s origin/main | grep -c "^Revert \"change 10\"")" = 1 ]'
 # bandrun BAND/REVIEW prints the runs of the row of the size bands table.
 bandrun() { table "Size bands:" | awk -v k="$1" '$1 == k || $1 == k "*" { print $2 }'; }
 check "a PR on the edge of a band is in the band: 50 lines on a limit of 50 in ≤skim, 200 lines in ≤200, 500 lines in ≤500" \
@@ -558,6 +561,8 @@ check "a PR that renames a file of 600 lines is >500, as the size rule counts a 
   '[ "$(table "Size bands:" | grep "^>500/skim" | cut -d" " -f2)" = 1 ]'
 check "a PR with only a binary file is not ≤skim, as the size rule, but ≤200 by its text lines" \
   '[ "$(table "Size bands:" | grep "^≤200/skim" | cut -d" " -f2)" = 1 ] && [ "$(table "Size bands:" | grep "^≤skim/skim" | cut -d" " -f2)" = 2 ]'
+check "an earlier handoff on the merged PR of its watch gets the band of the PR, not unknown" \
+  '[ "$(table "Size bands:" | grep "^≤skim/full")" = "≤skim/full* 1 2.00 0.00 0.00 - - 0 - 0 0 0" ] && [ -z "$(table "Size bands:" | grep "^unknown/full")" ]'
 check "seat-B/run and seat-N/run divide by the runs that opened a review round: a failed run with no round does not lower them" \
   '[ "$(table "Shapes:" | grep "^output/light" | cut -d" " -f4,5)" = "0.09 0.00" ] && [ "$(table "Size bands:" | grep "^≤skim/light" | cut -d" " -f4,5)" = "- -" ]'
 check "the runs that opened no review round get a note" \

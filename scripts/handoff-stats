@@ -87,18 +87,20 @@
 //   answers, extractions  the misses, by the rules of the main table.
 //   reverts    the merged handoffs whose PR has a revert on origin/main: a commit whose message says
 //              "Reverts <owner>/<repo>#N" in any letter case, a commit whose message says "This reverts commit <sha>"
-//              of the merge commit of the PR (git revert -m 1), or a merge of a branch revert-N-….
+//              of the merge commit of the PR (git revert -m 1), or a merge of a branch revert-N-…. As the extractions,
+//              a revert counts on the merged handoff only, not on an earlier handoff on the same PR.
 //
 // The size bands: ≤skim, at most the skimMaxLines of the shape (only a shape with a size limit), ≤200, ≤500 and >500
-// changed lines, and unknown: the run is not the merged handoff of its watch, the PR is not of the repo of origin, or
-// its merge commit is not in git log origin/main. The names of the repo compare in lower case, as in GitHub. The script
-// does no fetch: run git fetch origin main first. A note gives the count of the merged handoffs with an unknown band,
-// and the date of the last commit of origin/main. reverts counts them as 0, but their revert is not known. The changed
-// lines are the added and the removed lines of git diff -z --numstat --no-renames <merge>^1 <merge>, in the checkout
-// of the current directory, as the size rule of the runner counts them: a rename is a delete and an add. A PR with a
-// binary file is not in ≤skim, as the size rule, and its text lines give its band. The merge commit is "Merge pull
-// request #N from …", or a squash whose subject ends "(#N)". The script reads no GitHub api. A row with fewer than 10
-// runs gets a * and a note: too few runs for a change of a threshold.
+// changed lines, and unknown: the run is not on a merged PR (a handoff of the watch on its last PR, before the merge),
+// the PR is not of the repo of origin, or its merge commit is not in git log origin/main. Each handoff on a merged PR
+// gets its band, not only the merged handoff. The names of the repo compare in lower case, as in GitHub. The script
+// does no fetch: run git fetch origin main first. A note gives the count of the runs on a merged PR with an unknown
+// band, and the date of the last commit of origin/main. reverts counts the merged handoff of such a PR as 0, but its
+// revert is not known. The changed lines are the added and the removed lines of git diff -z --numstat --no-renames
+// <merge>^1 <merge>, in the checkout of the current directory, as the size rule of the runner counts them: a rename
+// is a delete and an add. A PR with a binary file is not in ≤skim, as the size rule, and its text lines give its
+// band. The merge commit is "Merge pull request #N from …", or a squash whose subject ends "(#N)". The script reads
+// no GitHub api. A row with fewer than 10 runs gets a * and a note: too few runs for a change of a threshold.
 //
 // Usage:
 //   scripts/handoff-stats [--since <date>] [--buckets] [--shapes]
@@ -255,8 +257,12 @@ for (const run of handoffs) {
 
 // The answer runs of each counted handoff run, by its id, for the light-answers and skim-answers columns.
 const answersOf = new Map();
-// The merged handoff runs, by their id: the prUrl of the watch and the extraction misses.
+// The merged handoff runs, by their id: the prUrl of the watch and the extraction misses. Only the last handoff before
+// the merge is in it: the extractions and the reverts count on it.
 const mergedOf = new Map();
+// The prUrl of each counted handoff run on a merged PR, by its id: each handoff of the watch on its last PR before the
+// merge, not only the last. The size band reads it.
+const prOf = new Map();
 
 // The misses, one watch at a time.
 const byWatch = Map.groupBy(handoffs, (r) => r.watchId);
@@ -283,6 +289,7 @@ for (const [watchId, ofWatch] of byWatch) {
   // prMergedAt is the merge of the last PR.
   if (watch.prMergedAt) {
     const mergedAt = time(watch.prMergedAt);
+    for (const run of ofWatch) if (onLastPr(run) && time(run.createdAt) < mergedAt) prOf.set(run.id, watch.prUrl);
     const handoff = handoffBefore(mergedAt);
     if (handoff && counted.has(handoff.id) && onLastPr(handoff)) {
       rows.get(shapeOf(handoff)).merged++;
@@ -508,10 +515,10 @@ if (shapes) {
     }
     return { lines, binary };
   };
-  // The size band of a run: the PR of a merged handoff, by its changed lines. The skim band applies only to a shape
-  // with a size limit.
+  // The size band of a run: its merged PR, by its changed lines. Each handoff on the PR gets the band, not only the
+  // merged handoff. The skim band applies only to a shape with a size limit.
   const bandOf = (run) => {
-    const changed = changedLines(prNumber(mergedOf.get(run.id)?.prUrl));
+    const changed = changedLines(prNumber(prOf.get(run.id)));
     if (changed === null) return "unknown";
     const { lines, binary } = changed;
     // As the size rule: a PR with a binary file is not small. Its other bands count only its text lines.
@@ -576,6 +583,8 @@ if (shapes) {
         s.usageBlockers += blockers;
       }
       s.answers += answersOf.get(run.id) ?? 0;
+      // The extractions and the reverts are misses of the merged handoff only, as in the main table: an earlier
+      // handoff on the same PR did not give the PR to the merge, and the revert of a PR counts one time.
       const merged = mergedOf.get(run.id);
       if (merged) {
         s.extractions += merged.extractions;
@@ -636,18 +645,19 @@ if (shapes) {
   if (log === null) {
     process.stdout.write("\ngit log origin/main failed in this directory: each size band is unknown, and the revert of each PR is not known.\n");
   } else {
-    // A merged handoff whose PR has no merge commit in origin/main: its band is unknown, and reverts counts it as 0
-    // because the script cannot read a revert of it. The note gives the count, so that 0 does not read as no revert.
-    const noMerge = [...mergedOf]
-      .filter(([, m]) => {
-        const number = prNumber(m.prUrl);
+    // A handoff on a merged PR that has no merge commit in origin/main: its band is unknown, and reverts counts the
+    // merged handoff as 0 because the script cannot read a revert of the PR. The note gives the count, so that 0 does
+    // not read as no revert.
+    const noMerge = [...prOf]
+      .filter(([, prUrl]) => {
+        const number = prNumber(prUrl);
         return number === null || !mergeCommits.has(number);
       })
       .map(([id]) => id)
       .sort();
     if (noMerge.length > 0) {
       process.stdout.write(
-        `\n${noMerge.length} merged handoff run(s) with a PR that is not of the repo of origin (${originRepo ?? "origin is not a GitHub URL"}), or with no merge commit in origin/main: their size band is unknown, and reverts counts them as 0, but their revert is not known. The last commit of origin/main is of ${tipDate}: run git fetch origin main to read newer merges. ${noMerge.join(", ")}\n`,
+        `\n${noMerge.length} handoff run(s) on a merged PR that is not of the repo of origin (${originRepo ?? "origin is not a GitHub URL"}), or with no merge commit in origin/main: their size band is unknown, and reverts counts the merged handoff of the PR as 0, but its revert is not known. The last commit of origin/main is of ${tipDate}: run git fetch origin main to read newer merges. ${noMerge.join(", ")}\n`,
       );
     }
   }
