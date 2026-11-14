@@ -12,6 +12,13 @@ afterEach(() => {
 const menuButton = (v: View) => v.getByRole("button", { name: "Menu" });
 const popup = (v: View) => v.queryByRole("navigation", { name: "Menu" });
 
+// The rules of styles.css with no comments, and the body of the rule of one selector.
+function stylesheet() {
+  const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const rule = (selector: string) => new RegExp(`(^|\\})\\s*${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`, "m").exec(css)?.[2];
+  return { css, rule };
+}
+
 describe("layout", () => {
   it("shows the minor nav links in gray 11, with no opacity that takes the contrast below what axe asks for", () => {
     // Vitest gives an empty string for a CSS import, so the test reads the file. jsdom has no layout, so it
@@ -30,8 +37,7 @@ describe("layout", () => {
 
   it("has small group titles with space above them, no indent on the links of a group, and a side menu that scrolls", () => {
     // jsdom has no layout, so the test checks the rules.
-    const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-    const rule = (selector: string) => new RegExp(`(^|\\})\\s*${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`, "m").exec(css)?.[2];
+    const { css, rule } = stylesheet();
     expect(rule(".nav-title")).toMatch(/font-size:\s*var\(--text-xs\);/);
     expect(rule(".nav-title")).toMatch(/letter-spacing:\s*0\.06em;/);
     expect(rule(".nav-title")).toMatch(/padding:\s*var\(--space-4\) var\(--space-3\) var\(--space-1\);/);
@@ -43,6 +49,17 @@ describe("layout", () => {
     // The start button of the Chats page is a target of 2rem, more than the 24px minimum of WCAG 2.5.8.
     expect(rule(".start-add")).toMatch(/width:\s*2rem;/);
     expect(rule(".start-add")).toMatch(/height:\s*2rem;/);
+  });
+
+  it("puts the title of a page and its start button on one line, with the space of a plain title under them", () => {
+    // jsdom has no layout, so the test checks the rules.
+    const { css, rule } = stylesheet();
+    expect(rule(".page-head")).toMatch(/display:\s*flex;/);
+    // The start button stays on the title line on a narrow screen.
+    expect(rule(".page-head")).not.toMatch(/flex-wrap:\s*wrap/);
+    expect(rule(".page .page-head h1")).toMatch(/margin:\s*0;/);
+    // The runner rows have the same space under a title line as under a plain title.
+    expect(css).toMatch(/\.page h1 \+ \.runner-rows,\s*\.page-head \+ \.runner-rows\s*\{/);
   });
 
   it("has a skip link first, which moves the focus to main", async ({ signal }) => {

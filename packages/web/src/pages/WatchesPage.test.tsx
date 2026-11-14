@@ -193,8 +193,7 @@ describe("start popup", () => {
     const v = view(fakeClient(), "/chats");
     const title = await v.findByRole("heading", { level: 1, name: "Chats" });
     expect(plus(v)).toBeVisible();
-    expect(title.parentElement).toHaveClass("page-head");
-    expect(title.parentElement).toContainElement(plus(v));
+    expect(title.nextElementSibling).toBe(plus(v));
     expect(v.queryByRole("form", { name: "Start a watch" })).not.toBeInTheDocument();
   });
 

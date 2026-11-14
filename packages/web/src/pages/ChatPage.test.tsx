@@ -244,7 +244,7 @@ describe("the watch page of a moved chat", () => {
   });
 });
 
-describe("Chats in the nav", () => {
+describe("the Chats page", () => {
   it("lists the open chats of GET /chats, and the closed ones on Closed", async ({ signal }) => {
     const user = setupUser(signal);
     const client = fakeClient({

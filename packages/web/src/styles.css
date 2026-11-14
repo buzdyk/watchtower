@@ -422,7 +422,7 @@ a {
   margin: 0;
 }
 
-/* A target of 26px, more than the 24px minimum of WCAG 2.5.8. */
+/* A target of 2rem (32px), more than the 24px minimum of WCAG 2.5.8. */
 .start-add {
   flex: none;
   width: 2rem;

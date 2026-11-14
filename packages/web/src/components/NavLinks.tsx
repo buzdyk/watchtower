@@ -96,7 +96,7 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
           ))}
         </ul>
       </li>
-      {/* A chat is not a watch, so it has its own item, after the stages (ADR 0038). Its page has the start button. */}
+      {/* A chat is not a watch, so it has its own item, after the stages (ADR 0038). Its page has the start button (ADR 0019). */}
       <li>
         <NavLink to="/chats" onClick={onNavigate}>
           Chats
