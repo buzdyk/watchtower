@@ -250,8 +250,8 @@ install:
 	scripts/install-deps
 	@$(RUNNER_PACKAGE) || echo "runner-package: warning, the pack failed: a project devcontainer cannot install the package of this contract."
 
-## Pack the runner package of the contract of this checkout into .data/runner-package/<contract>.tgz (ADR 0033,
-## Runner package). GET /runner-package of the api serves it to watchtower install of a project devcontainer.
+## Pack the runner package of the contract of this checkout into .data/runner-package/<contract>.<digest>.tgz (ADR
+## 0033, Runner package). GET /runner-package of the api serves it to watchtower install of a project devcontainer.
 ## See scripts/runner-package and docs/runner-package.md.
 runner-package:
 	@$(RUNNER_PACKAGE)
