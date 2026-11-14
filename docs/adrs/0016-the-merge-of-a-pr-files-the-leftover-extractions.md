@@ -47,8 +47,9 @@ The merge filing works as follows:
 - A watch with `mergeDoneAt` gets no filing, also after a reopen.
 - After the merge, Fix here is not available, to the user or to Jev: the fix goes to a merged
   branch. The fix-here route returns 409, and the web shows no Fix here.
-- When the merged route first stores the merge of an open watch, each fixing extraction of the
-  watch goes back to unfiled, as `/unfix` does, and the merge files it. The fixed route returns
+- When the merged route gets the merge of an open watch, each fixing extraction of the watch
+  goes back to unfiled, as `/unfix` does, and the merge files it. This also holds for a watch
+  that the user marked done before the merge and then reopened. The fixed route returns
   409 after the merge, and `fix_extraction` asks GitHub for the state of the PR before it calls
   the API: a fix after the merge is not in the PR.
 

@@ -46,9 +46,11 @@
 //   markDone        doneBlocker in packages/api/src/routes/watches.ts: the checks of the base, a message that waits
 //                   (messageWaits), and last the unfiled extractions (unfiledBlock).
 //   checkMerged     endMergedWatch() and fileLeftovers() in packages/runner/src/pr-flow.ts, and markMerged in
-//                   watches.ts: the first store of the merge sets each fixing extraction back to unfiled
+//                   watches.ts: on an open watch, each call sets each fixing extraction back to unfiled
 //                   (unfixMerged). When the unfiled block is the only block, the runner files each unfiled
 //                   extraction that is not filing and has no error, with leftover.
+//   checkMergedDone markMerged on a watch that the user marked done: it stores prMergedAt, and changes no
+//                   extraction.
 module extractions {
   import base.* from "./base"
   import pr as S3 from "./pr"
@@ -353,14 +355,23 @@ module extractions {
 
   action checkMerged: bool = all {
     S3::canCheckMerged(SOURCE),
-    // The first store of the merge sets each fixing extraction back to unfiled, before the checks of Mark done.
-    val merged = S3::setPr(w, SOURCE, p => { ...p, mergedSeen: true })
-    val y = if (S3::pr(SOURCE).mergedSeen) merged else unfixAll(merged, SOURCE)
+    // Each call sets each fixing extraction back to unfiled, before the checks of Mark done. This also holds after
+    // an earlier store of the merge on the done watch (checkMergedDone).
+    val y = unfixAll(S3::setPr(w, SOURCE, p => { ...p, mergedSeen: true }), SOURCE)
     val z = if (onlyUnfiledBlockIn(y, SOURCE)) fileLeftovers(y, SOURCE) else y
     S3::w' = (
       if (blockedIn(y, SOURCE)) z
       else S3::setPr({ ...y, watchDone: y.watchDone.set(SOURCE, true) }, SOURCE, p => { ...p, mergeDone: true, mergeEnds: p.mergeEnds + 1 })
     ).tick(),
+  }
+
+  // The runner reads the merge of the PR of a watch that the user marked done. The api stores the merge, and the
+  // watch stays done with its fixing extractions.
+  action checkMergedDone: bool = all {
+    w.watchDone.get(SOURCE),
+    S3::pr(SOURCE).status == PrMerged,
+    not(S3::pr(SOURCE).mergeDone),
+    S3::w' = S3::setPr(w, SOURCE, p => { ...p, mergedSeen: true }).tick(),
   }
 
   action markDone(watch: int): bool = all {
@@ -379,7 +390,7 @@ module extractions {
     { nondet e = EXTRACTIONS.oneOf() any { defer(e), unfix(e), createIssue(e), link(e), ackFile(e), userStartsWatch(e) } },
     { nondet e = EXTRACTIONS.oneOf() nondet lookupOk = Bool.oneOf() giveUp(e, lookupOk) },
     { nondet watch = Set(2, 3, 4).oneOf() markDone(watch) },
-    mergePr, closePr, reopen, checkMerged,
+    mergePr, closePr, reopen, checkMerged, checkMergedDone,
   }
 
   // --- Rules that must always hold ----------------------------------------------------------------
@@ -418,6 +429,9 @@ module extractions {
   // No fixed extraction whose fix came after the merge of the PR: that fix is not in the PR (WT-595).
   val fixInPr = EXTRACTIONS.forall(e => ext(e).status == Fixed implies not(ext(e).fixedAfterMerge))
 
+  // No fixing extraction in a watch that the merge ended: the merge files it as a leftover first (WT-595).
+  val noFixingAfterMergeDone = EXTRACTIONS.forall(e => ext(e).status == Fixing implies not(S3::pr(ext(e).watch).mergeDone))
+
   // The runner files a leftover with File, and no watch starts. The watch can get a new PR later, so the rule
   // does not read the PR: leftoverTest and leftoverWaitsTest show when the filing comes.
   val leftoverNoWatch = EXTRACTIONS.forall(e => ext(e).decidedBy == DecidedByWatchtower implies and {
@@ -437,6 +451,7 @@ module extractions {
     jevOnlyWithAuto,
     leftoverNoWatch,
     fixInPr,
+    noFixingAfterMergeDone,
   }
 
   // --- Witnesses ---------------------------------------------------------------------------------
@@ -643,5 +658,19 @@ module extractions {
       .expect(and {
         inv, ext(1).status == Unfiled, ext(1).fileWakeup, ext(1).decidedBy == DecidedByWatchtower, not(messageWaits(2)),
         not(canResumeFix(2)), not(canFixed(1, 2)),
+      })
+
+  // WT-595: the user marks the watch done while the extraction is fixing, and the PR then merges. The store of the
+  // merge on the done watch changes no extraction. After a reopen, the next check sets the extraction back to
+  // unfiled and files it as a leftover, so the watch does not end with it fixing.
+  run fixingDoneMergeReopenTest =
+    recorded(false).then(devDone(2)).then(decide(ByUser, 1, FixAction))
+      .then(resumeFix(2)).then(endFixTurn(2, Done))
+      .then(markDone(2)).then(mergePr).then(checkMergedDone)
+      .expect(and { inv, w.watchDone.get(2), ext(1).status == Fixing, S3::pr(2).mergedSeen })
+      .then(reopen).then(checkMerged)
+      .expect(and {
+        inv, not(w.watchDone.get(2)), not(S3::pr(2).mergeDone), ext(1).status == Unfiled, ext(1).fileWakeup,
+        ext(1).decidedBy == DecidedByWatchtower,
       })
 }
