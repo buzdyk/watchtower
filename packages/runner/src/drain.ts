@@ -250,7 +250,7 @@ async function runningRuns(client: Client, team: Team): Promise<RunningRun[]> {
 async function readRun(client: Client, runId: string): Promise<{ status: Run["status"]; note: string | null } | null> {
   try {
     const run = await client.runs.get(runId);
-    return { status: run.status, note: run.status === "interrupted" && run.error?.startsWith(DRAINED) ? drainedNote(run.error).trim() : null };
+    return { status: run.status, note: run.status === "interrupted" && run.error?.startsWith(DRAINED) ? drainedNote(run.error)?.trim() ?? null : null };
   } catch {
     return null;
   }
