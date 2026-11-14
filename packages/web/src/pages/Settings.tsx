@@ -38,7 +38,8 @@ export function SettingsRoute() {
 }
 
 // The runner settings of a team (ADR 0036): a team picker, a form on the current version, and the list of the
-// versions. The form loads once, so a new version while it is open does not change its base: a save then gets 409.
+// versions. The form loads once, so a new version while it is open does not change its base: the form tells about the
+// new version, and a save then gets 409.
 function SettingsPage({ team }: { team: string }) {
   const client = useClient();
   // The current version, or null for a team with no version: GET /teams/:team/settings gives 404.
