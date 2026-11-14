@@ -332,9 +332,6 @@ const inProgressFacts = (watch: InProgressWatch): TitleFacts => ({
   ops: watch.latestRun?.opsAction ? { action: watch.latestRun.opsAction, tag: null } : null,
 });
 
-// The title of a watch in progress, as its row on the page of its stage shows it.
-export const inProgressTitle = (watch: InProgressWatch): string => titleOf(inProgressFacts(watch));
-
 const doneFacts = (watch: DoneWatch): TitleFacts => ({ ...watch, runKind: watch.firstRunKind });
 
 function kindOf(watch: TitleFacts): WatchKind {

@@ -75,7 +75,7 @@ describe("layout", () => {
     expect(v.getAllByText("Watch Tower").length).toBeGreaterThan(0);
     await within(side).findByRole("link", { name: /^Routing/ });
     expect(within(side).getAllByRole("link").map((l) => l.textContent)).toEqual([
-      "Needs you",
+      "Dashboard",
       "Routing 1 open",
       "Questions",
       "Extractions",
@@ -109,7 +109,7 @@ describe("layout", () => {
   });
 
   for (const [path, name] of [
-    ["/", "Needs you"],
+    ["/", "Dashboard"],
     ["/inbox/routing", "Routing"],
     ["/inbox/questions", "Questions"],
     ["/inbox/extractions", "Extractions"],
@@ -130,6 +130,12 @@ describe("layout", () => {
       expect(await v.findByRole("heading", { level: 1, name })).toBeInTheDocument();
     });
   }
+
+  it("links from the not-found page to the Dashboard", async () => {
+    const v = view(fakeClient(), "/nope");
+    expect(await v.findByRole("heading", { level: 1, name: "Page not found" })).toBeInTheDocument();
+    expect(within(v.getByRole("main")).getByRole("link", { name: "Go to Dashboard" })).toHaveAttribute("href", "/");
+  });
 
   it("shows the open sighting count on Routing and the open question count on Questions", async () => {
     const v = view(
@@ -162,10 +168,9 @@ describe("layout", () => {
   it("shows no count when nothing is open", async () => {
     const v = view(fakeClient());
     const side = v.getByRole("navigation", { name: "Main" });
-    // Needs you shows Loading… until the lists have loaded.
+    // The dashboard shows "0 open" for each list when the lists have loaded.
     const main = v.getByRole("main");
-    await within(main).findByRole("heading", { level: 1, name: "Needs you" });
-    await waitFor(() => expect(within(main).queryByText("Loading…")).toBeNull());
+    await waitFor(() => expect(within(main).getAllByText("0 open")).toHaveLength(4));
     expect(within(side).getByRole("link", { name: "Questions" })).toBeInTheDocument();
     expect(within(side).getByRole("link", { name: "Extractions" })).toBeInTheDocument();
     expect(within(side).getByRole("link", { name: "Asks" })).toBeInTheDocument();
@@ -244,7 +249,7 @@ describe("layout", () => {
       const user = setupUser(signal);
       const v = view(fakeClient());
       const side = v.getByRole("navigation", { name: "Main" });
-      await waitFor(() => expect(within(v.getByRole("main")).queryByText("Loading…")).toBeNull());
+      await waitFor(() => expect(within(v.getByRole("main")).getAllByText("0 open")).toHaveLength(4));
       expect(routing(side)).toBeNull();
       await user.click(menuButton(v));
       expect(within(popup(v)!).getByRole("link", { name: "Questions" })).toBeInTheDocument();
@@ -252,12 +257,9 @@ describe("layout", () => {
     });
 
     it("is not in the nav before the first load is done", async () => {
-      const client = fakeClient({ sightings: () => new Promise(() => {}) });
-      const v = view(client);
+      const v = view(fakeClient({ sightings: () => new Promise(() => {}) }));
       const side = v.getByRole("navigation", { name: "Main" });
-      // The other lists load.
-      await waitFor(() => expect(client.asks.list).toHaveBeenCalled());
-      await act(async () => {});
+      await waitFor(() => expect(within(v.getByRole("main")).getAllByText("0 open")).toHaveLength(3));
       expect(routing(side)).toBeNull();
     });
 
@@ -336,6 +338,15 @@ describe("layout", () => {
       const v = view(fakeClient(), "/inbox/routing");
       expect(await v.findByRole("heading", { level: 1, name: "Routing" })).toBeInTheDocument();
       expect(await v.findByText("No open sightings.")).toBeInTheDocument();
+    });
+
+    it("leaves the Routing line on the dashboard, with its count, when it is not in the nav", async () => {
+      const v = view(fakeClient());
+      const side = v.getByRole("navigation", { name: "Main" });
+      const main = v.getByRole("main");
+      await waitFor(() => expect(within(main).getAllByText("0 open")).toHaveLength(4));
+      expect(routing(side)).toBeNull();
+      expect(within(main).getByRole("link", { name: "Routing" }).closest("li")).toHaveTextContent("Routing 0 open");
     });
   });
 
@@ -483,7 +494,7 @@ describe("mobile menu", () => {
     const nav = popup(v);
     expect(nav).toBeInTheDocument();
     expect(menuButton(v).getAttribute("aria-controls")).toBe(nav?.parentElement?.id);
-    expect(within(nav!).getByRole("link", { name: "Needs you" })).toHaveFocus();
+    expect(within(nav!).getByRole("link", { name: "Dashboard" })).toHaveFocus();
 
     await user.keyboard("{Escape}");
     expect(popup(v)).not.toBeInTheDocument();
