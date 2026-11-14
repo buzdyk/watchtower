@@ -248,8 +248,8 @@ export function createOpsTools({
   let drainAnswer = false;
   // How the drain of op_execute ended. Null when no drain ran: the answer is not DRAIN, or no step restarted the runner.
   let drained: OpsDrainEnd | null = null;
-  // up and release: the running runs of other teams at the start of the drain. The drain waits only for the runs of
-  // the team of the supervisor, so the restart stops the turns of these runs.
+  // up and release: the running runs of other teams after the drain, just before the restart. The drain waits only for
+  // the runs of the team of the supervisor, so the restart stops the turns of these runs. The summary names them.
   let notDrained: string[] = [];
 
   const ok = (value: unknown): CallToolResult => ({ content: [{ type: "text", text: JSON.stringify(maskStrings(value, mask)) }] });
@@ -308,8 +308,8 @@ export function createOpsTools({
   // The drain of the runner of the team, just before the step that restarts it (WT-818). The messages of the drain go
   // to the timeline of this run, in their order. A drain that throws does not stop the restart: the restart then runs
   // at once, as after a drain that did not start. up and release stop the runs of each team, and the drain waits only
-  // for the runs of the team: the timeline names the runs of other teams, and drainRunner says "no run of team <team>
-  // is running", not "no run is running".
+  // for the runs of the team, so the timeline names the runs of other teams: at the start of the drain, and again
+  // after it, as the restart stops them.
   const drain = async () => {
     let said: Promise<void> = Promise.resolve();
     const say = (text: string) => {
@@ -320,13 +320,19 @@ export function createOpsTools({
           (err: Error) => log(`ops run ${r.id}: the message of the drain was not posted: ${err.message}`),
         );
     };
-    if (everyTeam) {
+    // The running runs of other teams, or none when the list fails. A run can start or end during the drain, so the
+    // list at the start of the drain is not the list of the restart.
+    const listOthers = async (when: string): Promise<string[]> => {
       try {
-        notDrained = await otherTeamRuns();
+        return await otherTeamRuns();
       } catch (err) {
-        log(`ops run ${r.id}: the drain cannot list the running runs of other teams: ${(err as Error).message}`);
+        log(`ops run ${r.id}: the drain cannot list the running runs of other teams ${when}: ${(err as Error).message}`);
+        return [];
       }
-      if (notDrained.length) say(`The drain waits only for the runs of team ${team}. It does not wait for these running runs of other teams, and the restart stops their turns: ${notDrained.join(", ")}.`);
+    };
+    if (everyTeam) {
+      const atStart = await listOthers("at its start");
+      if (atStart.length) say(`The drain waits only for the runs of team ${team}. It does not wait for these running runs of other teams: ${atStart.join(", ")}.`);
     }
     const teamSay = everyTeam ? (text: string) => say(text.replace("no run is running", `no run of team ${team} is running`)) : say;
     try {
@@ -334,6 +340,10 @@ export function createOpsTools({
     } catch (err) {
       drained = { end: "failed", error: (err as Error).message };
       say(`The drain failed: ${sentence((err as Error).message)} The restart runs at once.`);
+    }
+    if (everyTeam) {
+      notDrained = await listOthers("after it");
+      if (notDrained.length) say(`The restart stops the turns of these running runs of other teams: ${notDrained.join(", ")}.`);
     }
     await said;
   };
@@ -826,7 +836,7 @@ export function createOpsTools({
     return out;
   }
 
-  // How the drain of op_execute ended, for the summary. None when the answer is not DRAIN.
+  // How the drain of op_execute ended, for the summary. None when the answer is not DRAIN, or when op_execute ran no steps.
   function drainLines(): string[] {
     if (!drainAnswer || !executed) return [];
     if (!drained) return [NO_DRAIN_LINE];
