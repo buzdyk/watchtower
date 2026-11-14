@@ -697,8 +697,11 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
           .set({ status: "filed", issue, error: null, startedWatchId: started?.watch.id ?? null, decidedAt: now() })
           .where(eq(extractions.id, extraction.id))
           .returning(fields(extractions));
-        // The writer of File also closes the watch when the link ends its last blocker.
-        await closeAfterExtraction(tx, extraction.watchId, { actor: starter.startedBy, via: starter.startedVia });
+        // The writer of File also closes the watch when the link ends its last blocker. Only a File of the user or
+        // the overseer has a writer for doneBy and doneVia: after a File of Jev, or with no decider, they stay null.
+        const decider = extraction.decidedBy;
+        const by = decider === "user" || decider === "overseer" ? { actor: starter.startedBy, via: starter.startedVia } : undefined;
+        await closeAfterExtraction(tx, extraction.watchId, by);
         return toExtraction(tx, row!);
       });
       return c.json(row satisfies Extraction);

@@ -10,7 +10,7 @@ import {
   type Via,
   WRITER_HEADERS,
 } from "@watchtower/contract";
-import { watches } from "../src/db/schema.ts";
+import { extractions, watches } from "../src/db/schema.ts";
 import { agentRun, issueInput, questionInput, setup, syncTodo, TOKEN } from "./helpers.ts";
 
 // The writer of a request from the headers of the overseer (ADR 0040, WT-865).
@@ -383,6 +383,16 @@ describe("doneBy and doneVia after a reopen and after an end that is not Mark do
     expect((await client.watches.get(run.watchId!)).doneAt).not.toBeNull();
     const event = (await feed(client)).find((e) => e.id === `watch:${run.watchId}-done`);
     expect(event).toMatchObject({ actor: "user", via: null, kind: "watch-done" });
+  });
+
+  it("the link of the last extraction after a File of Jev: doneBy and doneVia stay null", async () => {
+    const t = await setup();
+    const { watchId, extractionId } = await openOps(t);
+    await t.client.extractions.file(extractionId);
+    await t.db.update(extractions).set({ decidedBy: "jev", decidedVia: null }).where(eq(extractions.id, extractionId));
+    await t.client.extractions.link(extractionId, { issue: "WT-200" });
+    expect((await t.client.watches.get(watchId)).doneAt).not.toBeNull();
+    expect(await doneOf(t.db, watchId)).toEqual({ doneBy: null, doneVia: null });
   });
 
   it("a Drop with no header writes the user over a value in the row; the end of an issue that leaves the team and the merge write null", async () => {
