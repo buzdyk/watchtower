@@ -67,6 +67,6 @@ the asking agent back to work.
 ## Consequences
 
 - Watch Tower needs its own web app; a Linear-only setup is ruled out.
-- The user's attention goes to Needs you, the inbox, the watch chats and the decision log. The user decides
-  once on each new issue, as a sighting, and does not read the full queue.
+- The user's attention goes to Needs you, the inbox, the watch chats and the decision log. The
+  user decides once on each new issue, as a sighting, and does not read the full queue.
 - Scoping agents need repo access. A run pauses for an answer and resumes after it, as the same run.
