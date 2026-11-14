@@ -170,6 +170,9 @@ describe("Chats in the nav", () => {
     await user.click(v.getByRole("button", { name: "Closed" }));
     expect(await v.findByRole("article", { name: "Old chat" })).toBeInTheDocument();
     expect(client.chats.list).toHaveBeenCalledWith({ closed: true });
+    // The filter button keeps the focus when the list changes.
+    expect(v.getByRole("button", { name: "Closed" })).toHaveFocus();
+    expect(v.getByRole("button", { name: "Closed" })).toHaveAttribute("aria-pressed", "true");
   });
 
   it("goes from /watches/chats to /chats", async () => {

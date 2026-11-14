@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router";
 import type { ChatListItem } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
-import { PageBody } from "../components/PageBody.tsx";
+import { PageState } from "../components/PageBody.tsx";
 import { TeamCheckouts } from "../components/RunnerRow.tsx";
 import { Time } from "../components/Time.tsx";
 import { useTeams } from "../runners.tsx";
@@ -10,35 +10,36 @@ import { topicsOf } from "../topics.ts";
 import { useLive } from "../useLive.ts";
 
 // The chats (ADR 0038), newest first: the open ones, or the closed ones. A chat reads the primary checkout of the
-// runner of its team, so the page shows the state of each checkout.
+// runner of its team, so the page shows the state of each checkout. The filters are outside the keyed list, so a
+// filter button keeps the focus when the list changes.
 export function ChatsPage() {
   const [closed, setClosed] = useState(false);
-  return <ChatList key={String(closed)} closed={closed} onClosed={setClosed} />;
+  return (
+    <section className="page" aria-labelledby="page-title">
+      <h1 id="page-title" tabIndex={-1}>
+        Chats
+      </h1>
+      {!closed && <TeamCheckouts />}
+      <div className="filters" role="group" aria-label="Chats">
+        <button type="button" className="filter" aria-pressed={!closed} onClick={() => setClosed(false)}>
+          Open
+        </button>
+        <button type="button" className="filter" aria-pressed={closed} onClick={() => setClosed(true)}>
+          Closed
+        </button>
+      </div>
+      {/* A new list for each filter, so the chats of the other filter do not show. */}
+      <ChatList key={String(closed)} closed={closed} />
+    </section>
+  );
 }
 
-function ChatList({ closed, onClosed }: { closed: boolean; onClosed: (closed: boolean) => void }) {
+function ChatList({ closed }: { closed: boolean }) {
   const client = useClient();
   const state = useLive(() => client.chats.list({ closed }), topicsOf("chats"));
   const teams = useTeams();
   return (
-    <PageBody
-      title="Chats"
-      state={state}
-      empty={closed ? "No closed chats." : "No open chats."}
-      intro={
-        <>
-          {!closed && <TeamCheckouts />}
-          <div className="filters" role="group" aria-label="Chats">
-            <button type="button" className="filter" aria-pressed={!closed} onClick={() => onClosed(false)}>
-              Open
-            </button>
-            <button type="button" className="filter" aria-pressed={closed} onClick={() => onClosed(true)}>
-              Closed
-            </button>
-          </div>
-        </>
-      }
-    >
+    <PageState state={state} empty={closed ? "No closed chats." : "No open chats."}>
       {(rows) => (
         <ul className="stack" aria-label={closed ? "Closed chats" : "Open chats"}>
           {rows.map((chat) => (
@@ -48,7 +49,7 @@ function ChatList({ closed, onClosed }: { closed: boolean; onClosed: (closed: bo
           ))}
         </ul>
       )}
-    </PageBody>
+    </PageState>
   );
 }
 
