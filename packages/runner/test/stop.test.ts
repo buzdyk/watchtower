@@ -2,6 +2,7 @@ import type { Options } from "@anthropic-ai/claude-agent-sdk";
 import { ApiRequestError, type Run, RUN_IS_STOPPED, STOPPED_BY_USER } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
 import type { DiskPort } from "../src/disk.ts";
+import { fixedSettings } from "../src/config.ts";
 import { createRunner } from "../src/runner.ts";
 import {
   deferred,
@@ -74,7 +75,7 @@ function setup({
     worktrees,
     processes,
     heartbeatMs,
-    maxRuns,
+    settings: fixedSettings({ maxRuns }),
     disk,
     log: (line) => lines.push(line),
   });

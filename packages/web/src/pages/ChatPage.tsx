@@ -11,7 +11,7 @@ import { useUnfiledExtractions, withChange } from "../unfiledExtractions.tsx";
 import { useLive } from "../useLive.ts";
 import { ActivityList } from "./Activity.tsx";
 import { ExtractionList, unfiledCount } from "./Extractions.tsx";
-import { AgentWorking } from "./RunCard.tsx";
+import { AgentWorking, StopRun } from "./RunCard.tsx";
 import { SearchList } from "./Searches.tsx";
 import type { PickFacts } from "./Suggestions.tsx";
 import { ChatLog, ChatNews, type Entry, FactsNote, LoadState, loadEntries, MessageBox, TeamLine } from "./WatchPage.tsx";
@@ -65,6 +65,7 @@ function ChatView({ chatId }: { chatId: string }) {
   const boxes = useChatBoxes();
   const chat = state.data?.chat;
   const closed = Boolean(chat?.closedAt);
+  const latest = chat?.runs.at(-1);
 
   const changed = (extraction: Extraction) => {
     extractions.update((list) => list.map((e) => (e.id === extraction.id ? extraction : e)));
@@ -96,6 +97,12 @@ function ChatView({ chatId }: { chatId: string }) {
   const runStarted = (run: Run) => {
     chatWrites.current += 1;
     state.update((s) => ({ ...s, chat: { ...s.chat, runs: [...s.chat.runs, run], latestRunUnstarted: false } }));
+  };
+  // The stopped run shows at once, so Close is enabled. The chat then loads again for its other facts.
+  const runStopped = (run: Run) => {
+    chatWrites.current += 1;
+    state.update((s) => ({ ...s, chat: { ...s.chat, runs: s.chat.runs.map((r) => (r.id === run.id ? run : r)) } }));
+    reloadChat();
   };
 
   const unfiled = extractions.data ? unfiledCount(extractions.data) : 0;
@@ -163,7 +170,7 @@ function ChatView({ chatId }: { chatId: string }) {
               )}
             </p>
             <TeamLine team={chat.team} />
-            <CloseOpen chat={chat} closedLine={`${id}-closed`} onChange={changeChat} />
+            <CloseOpen chat={chat} button={`${id}-close`} closedLine={`${id}-closed`} onChange={changeChat} />
             <RunAgain chat={chat} onStarted={runStarted} />
           </>
         )}
@@ -201,8 +208,10 @@ function ChatView({ chatId }: { chatId: string }) {
           />
         )}
         {state.data && <AgentWorking run={state.data.chat.runs.at(-1)} />}
+        {/* Stop of the latest chat run, below the agent status. After a stop, Close gets the focus. */}
+        {latest && <StopRun key={latest.id} run={latest} onStopped={runStopped} errorLine={`${id}-close`} timeLine="page-title" />}
         {state.data && (
-          <ChatLog watchId={chatId} entries={state.data.entries} facts={state.data.facts} box={boxes.box} onStarted={started} onLink={null} />
+          <ChatLog entries={state.data.entries} facts={state.data.facts} box={boxes.box} onStarted={started} />
         )}
       </div>
       <div id={`${id}-extractions`} role="tabpanel" aria-labelledby={`${id}-extractions-tab`} hidden={tab !== "extractions"}>
@@ -223,8 +232,8 @@ function ChatView({ chatId }: { chatId: string }) {
 
 // Close while the chat run is queued, running or interrupted gives 409: the button is disabled then. Open opens a closed chat. The
 // closed line gets the focus after Close, and the title after Open.
-// closedLine: the ID of the closed line in the header.
-function CloseOpen({ chat, closedLine, onChange }: { chat: ChatWithRuns; closedLine: string; onChange: (chat: Chat) => void }) {
+// button: the ID of the button. closedLine: the ID of the closed line in the header.
+function CloseOpen({ chat, button, closedLine, onChange }: { chat: ChatWithRuns; button: string; closedLine: string; onChange: (chat: Chat) => void }) {
   const client = useClient();
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -246,7 +255,7 @@ function CloseOpen({ chat, closedLine, onChange }: { chat: ChatWithRuns; closedL
   };
   return (
     <div className="actions">
-      <button type="button" className="secondary" onClick={act} disabled={sending || (!chat.closedAt && busy)} aria-describedby={busy && !chat.closedAt ? "chat-busy" : undefined}>
+      <button id={button} type="button" className="secondary" onClick={act} disabled={sending || (!chat.closedAt && busy)} aria-describedby={busy && !chat.closedAt ? "chat-busy" : undefined}>
         {chat.closedAt ? (sending ? "Opening…" : "Open") : sending ? "Closing…" : "Close"}
       </button>
       {busy && !chat.closedAt && (
@@ -263,8 +272,8 @@ function CloseOpen({ chat, closedLine, onChange }: { chat: ChatWithRuns; closedL
   );
 }
 
-// The latest run ended before its agent got a session, so no agent reads the message that waits, and no message
-// starts a run. A new chat run with the prompt of the latest run reads the message when its agent gets a session.
+// No agent reads the message that waits: the latest run ended before its agent got a session, or the user stopped
+// it. A new chat run with the prompt of the latest run reads the message when its agent gets a session.
 function RunAgain({ chat, onStarted }: { chat: ChatWithRuns; onStarted: (run: Run) => void }) {
   const client = useClient();
   const [sending, setSending] = useState(false);

@@ -1,5 +1,4 @@
-import { type Client, type InProgressWatch, mergeVerdict, type MergeVerdict, type Review, samePr, type Team } from "@watchtower/contract";
-import type { AutoMerge } from "./config.ts";
+import { type AutoMerge, type Client, type InProgressWatch, mergeVerdict, type MergeVerdict, type Review, samePr, type Team } from "@watchtower/contract";
 import { type GitHubPort, HeadMovedError, type PrMergeInput } from "./github.ts";
 import { ACTIVE } from "./order.ts";
 import { isTestPrUrl } from "./pr-url.ts";
@@ -16,7 +15,7 @@ export function createMergeCheck({
   root,
   autoMerge,
   holdPaths,
-  testPr = null,
+  testPr = () => null,
   targetRepo = null,
   fetchOrigin,
   stopped,
@@ -28,11 +27,12 @@ export function createMergeCheck({
   github: GitHubPort;
   // The checkout that gh runs in.
   root: string;
-  autoMerge: AutoMerge;
-  holdPaths: string[];
+  // auto_merge, merge_hold_paths and release_test_pr of the settings of the team: each check of a watch reads them.
+  autoMerge: () => AutoMerge;
+  holdPaths: () => string[];
   // The test PR of release_test_pr (ADR 0027), with its owner/repo in lower case, or null for the number only. The
   // check holds it: a check run starts handoff runs on it, and a merge changes the base.
-  testPr?: { pr: number; repo: string | null } | null;
+  testPr?: () => { pr: number; repo: string | null } | null;
   // The owner/repo of root (repos.target), in lower case, or null when the runner cannot read it. git reads the commits
   // after the round in root, so the check reads them only for a PR of this repo. With null, each PR is of root, as in
   // baseOf of pr-flow.ts.
@@ -85,11 +85,12 @@ export function createMergeCheck({
     // The hold of a failed merge is for an open PR. A closed PR gets the hold of the rule, also at the same head.
     if (pr.state !== "OPEN" || failedMerges.get(w.id)?.headSha !== pr.headSha) failedMerges.delete(w.id);
     const failed = failedMerges.get(w.id);
+    const test = testPr();
     // The test PR of release_test_pr gets a hold, also when the rule gives merge (ADR 0027). Without the target repo,
     // the PR can be of another repo: the reason does not say that it is the test PR.
     const verdict =
-      testPr && isTestPrUrl(prUrl, testPr.pr, testPr.repo)
-        ? { decision: "hold" as const, reasons: [testHold(testPr)] }
+      test && isTestPrUrl(prUrl, test.pr, test.repo)
+        ? { decision: "hold" as const, reasons: [testHold(test)] }
       : failed
         ? { decision: "hold" as const, reasons: [failed.reason] }
         : await ruleVerdict(w, prUrl, name, pr);
@@ -101,7 +102,7 @@ export function createMergeCheck({
       log(`merge verdict ${name}: ${verdict.decision} at ${pr.headSha.slice(0, 7)}${verdict.reasons.length ? `: ${verdict.reasons.join("; ")}` : ""}`);
     }
     // With auto_merge never, the rule gives no merge. The check of the config also stops a merge.
-    if (verdict.decision !== "merge" || autoMerge !== "rules") return null;
+    if (verdict.decision !== "merge" || autoMerge() !== "rules") return null;
     // The pass reads the list of the watches once, and the user can start a run or set a new PR during the pass. So
     // the check reads the watch again directly before the merge.
     const current = await client.watches.get(w.id);
@@ -130,7 +131,7 @@ export function createMergeCheck({
     const { checks, files, ...facts } = pr;
     const covers = round?.coversSha ?? null;
     const ownCommits = covers === null || covers === pr.headSha ? [] : await commitsAfter(w.id, name, prUrl, covers, pr);
-    return mergeVerdict({ pr: facts, checks, round, ownCommits, files, openQuestions: w.openQuestions, config: { autoMerge, holdPaths } });
+    return mergeVerdict({ pr: facts, checks, round, ownCommits, files, openQuestions: w.openQuestions, config: { autoMerge: autoMerge(), holdPaths: holdPaths() } });
   }
 
   // The commits after the round with changes of their own: a merge run merges the base after the review. root can

@@ -2987,41 +2987,12 @@ describe("the Actions tab", () => {
     expect(v.queryByRole("log", { name: "Messages" })).not.toBeInTheDocument();
   });
 
-  it("shows Link issue only in the Actions panel of a watch without an issue", async ({ signal }) => {
-    const user = setupUser(signal);
-    const v = view(fakeClient({ getWatch: async () => ({ ...withRuns(run({ issue: null })), issue: null }) }), "/watches/w1");
-    await v.findByRole("log", { name: "Messages" });
-    expect(v.queryByRole("form", { name: "Link an issue" })).not.toBeInTheDocument();
-    await user.click(v.getByRole("tab", { name: "Actions" }));
-    expect(actions(v).getByRole("form", { name: "Link an issue" })).toBeInTheDocument();
-  });
-
-  it("does not show Link issue on an ops watch, which takes no issue", async ({ signal }) => {
-    const user = setupUser(signal);
-    const v = view(
-      fakeClient({ getWatch: async () => ({ ...withRuns(run({ issue: null, kind: "ops", opsAction: "pull" })), issue: null }) }),
-      "/watches/w1",
-    );
-    await v.findByRole("log", { name: "Messages" });
-    await openActions(user, v);
-    expect(actions(v).queryByRole("form", { name: "Link an issue" })).not.toBeInTheDocument();
-  });
-
-  it("does not show Link issue on a check watch, which takes no issue", async ({ signal }) => {
-    const user = setupUser(signal);
-    const v = view(fakeClient({ getWatch: async () => ({ ...withRuns(run({ issue: null, kind: "check" })), issue: null }) }), "/watches/w1");
-    await v.findByRole("log", { name: "Messages" });
-    await openActions(user, v);
-    expect(actions(v).queryByRole("form", { name: "Link an issue" })).not.toBeInTheDocument();
-  });
-
-  it("gives the PR form and the link form the width of the panel", async ({ signal }) => {
+  it("gives the PR form the width of the panel", async ({ signal }) => {
     const user = setupUser(signal);
     const v = view(fakeClient({ getWatch: async () => ({ ...withRuns(run({ issue: null })), issue: null }) }), "/watches/w1");
     await openActions(user, v);
     await user.click(await actions(v).findByRole("button", { name: "Set PR" }));
     const controls = actions(v).getByRole("form", { name: "Set the PR" }).parentElement!;
-    expect(actions(v).getByRole("form", { name: "Link an issue" }).parentElement).toBe(controls);
     // jsdom does no layout. A grid that sets justify-items shrinks its forms to the default width of a text field.
     const rules = rulesOf(controls.className);
     expect(rules.join(";")).toMatch(/display:\s*grid/);
@@ -4439,125 +4410,46 @@ describe("hand off", () => {
   });
 });
 
-describe("link an issue to the watch", () => {
-  const unlinked = (over: Partial<ReturnType<typeof watch>> = {}) => ({
-    ...watch({ issue: null, ...over }),
-    messageWaits: false,
-    answerWaits: false,
-    latestRunUnstarted: false, draftWaitRunId: null,
-    issueStatus: null,
-    suggestions: [], searches: [],
-    runs: [run({ issue: null, status: "running" })],
-  });
-  const form = (v: View) => actions(v).findByRole("form", { name: "Link an issue" });
-
-  it("links the key that the user writes, and the page shows the issue at once", async ({ signal }) => {
+// A chat takes no issue (ADR 0037): no watch page has a form that links an issue.
+describe("no link of an issue", () => {
+  it("shows no link form in a chat, in a watch without an issue, in a watch with an issue or in a done watch", async ({ signal }) => {
     const user = setupUser(signal);
-    // The first load gives the watch. The loads after the link do not end, so only the answer of the link
-    // can show the issue.
-    let calls = 0;
-    const client = fakeClient({
-      getWatch: () => (calls++ === 0 ? Promise.resolve(unlinked()) : new Promise(() => {})),
-      linkWatch: async (_id, input) => watch({ issue: input.issue }),
-      getIssue: async () => issue({ key: "WT-7", title: "Retry the sync" }),
+    const noIssue = (over: Partial<ReturnType<typeof watch>> = {}, kind: Run["kind"] = "chat") => ({
+      ...watch({ issue: null, ...over }),
+      messageWaits: false,
+      answerWaits: false,
+      latestRunUnstarted: false, draftWaitRunId: null,
+      issueStatus: null,
+      suggestions: [], searches: [],
+      runs: [run({ issue: null, kind, status: "done" })],
     });
-    const v = view(client, "/watches/w1");
-    await openActions(user, v);
-    const f = await form(v);
-    await user.type(within(f).getByLabelText("Issue key"), " wt-7 ");
-    await user.click(within(f).getByRole("button", { name: "Link issue" }));
-    expect(client.watches.link).toHaveBeenCalledWith("w1", { issue: "WT-7" });
-    expect(await v.findByRole("heading", { level: 1, name: "Retry the sync" })).toHaveFocus();
-    expect(v.getByRole("tab", { name: "Draft" })).toBeInTheDocument();
-    expect(actions(v).queryByRole("form", { name: "Link an issue" })).not.toBeInTheDocument();
-  });
-
-  it("does not send a key that is not an issue key", async ({ signal }) => {
-    const user = setupUser(signal);
-    const client = fakeClient({ getWatch: async () => unlinked() });
-    const v = view(client, "/watches/w1");
-    await openActions(user, v);
-    const f = await form(v);
-    await user.type(within(f).getByLabelText("Issue key"), "sync");
-    await user.click(within(f).getByRole("button", { name: "Link issue" }));
-    expect(within(f).getByLabelText("Issue key")).toHaveAttribute("aria-invalid", "true");
-    expect(within(f).getByText("Linear issue key, for example WT-12")).toBeInTheDocument();
-    expect(client.watches.link).not.toHaveBeenCalled();
-  });
-
-  it("shows the error of a link that the API refuses, keeps the form, and gives the key the focus for a retry", async ({ signal }) => {
-    const user = setupUser(signal);
-    const v = view(
-      fakeClient({
-        getWatch: async () => unlinked(),
-        linkWatch: () =>
-          Promise.reject(new ApiRequestError(409, { error: "issue WT-7 already has a watch that is not done: w5" })),
-      }),
-      "/watches/w1",
-    );
-    await openActions(user, v);
-    const f = await form(v);
-    await user.type(within(f).getByLabelText("Issue key"), "WT-7");
-    await user.click(within(f).getByRole("button", { name: "Link issue" }));
-    expect(await within(f).findByRole("alert")).toHaveTextContent(
-      "Could not link the issue: issue WT-7 already has a watch that is not done: w5",
-    );
-    expect(within(f).getByRole("button", { name: "Link issue" })).toBeEnabled();
-    await waitFor(() => expect(within(f).getByLabelText("Issue key")).toHaveFocus());
-  });
-
-  it("shows the 404 of an issue that is not synced as the error of the link, and stays on the watch", async ({ signal }) => {
-    const user = setupUser(signal);
-    const v = view(
-      fakeClient({
-        getWatch: async () => unlinked(),
-        linkWatch: () => Promise.reject(new ApiRequestError(404, { error: "issue WT-7 is not synced or does not exist" })),
-      }),
-      "/watches/w1",
-    );
-    await openActions(user, v);
-    const f = await form(v);
-    await user.type(within(f).getByLabelText("Issue key"), "WT-7");
-    await user.click(within(f).getByRole("button", { name: "Link issue" }));
-    expect(await within(f).findByRole("alert")).toHaveTextContent(
-      "Could not link the issue: issue WT-7 is not synced or does not exist",
-    );
-    expect(v.getByRole("log", { name: "Messages", hidden: true })).toBeInTheDocument();
-    await waitFor(() => expect(within(f).getByLabelText("Issue key")).toHaveFocus());
-  });
-
-  it("shows no link form in a watch with an issue or in a done watch", async ({ signal }) => {
-    const user = setupUser(signal);
-    let v = view(fakeClient({ getWatch: async () => withRuns(started) }), "/watches/w1");
-    await openActions(user, v);
-    // The watch has loaded.
-    await v.findByRole("log", { name: "Messages", hidden: true });
-    expect(actions(v).queryByRole("form", { name: "Link an issue" })).not.toBeInTheDocument();
-    cleanup();
-    v = view(fakeClient({ getWatch: async () => unlinked({ doneAt: "2026-10-20T11:00:00.000Z" }) }), "/watches/w1");
-    await openActions(user, v);
-    // The watch has loaded.
-    await v.findByRole("log", { name: "Messages", hidden: true });
-    expect(actions(v).queryByRole("form", { name: "Link an issue" })).not.toBeInTheDocument();
+    for (const loaded of [noIssue(), noIssue({}, "scoping"), withRuns(started), noIssue({ doneAt: "2026-10-20T11:00:00.000Z" })]) {
+      const v = view(fakeClient({ getWatch: async () => loaded }), "/watches/w1");
+      await openActions(user, v);
+      // The watch has loaded.
+      await v.findByRole("log", { name: "Messages", hidden: true });
+      expect(actions(v).queryByRole("form", { name: "Link an issue" })).not.toBeInTheDocument();
+      expect(actions(v).queryByLabelText("Issue key")).not.toBeInTheDocument();
+      cleanup();
+    }
   });
 });
 
 describe("a load of the watch that ends after a write of the page", () => {
   const pr = "https://github.com/buzdyk/watchtower/pull/9";
   const doneAt = "2026-10-21T12:00:00.000Z";
-  const unlinked = () => ({
-    ...watch({ issue: null }),
+  const onIssue = () => ({
+    ...watch({ issue: "WT-7" }),
     messageWaits: false,
     answerWaits: false,
     latestRunUnstarted: false, draftWaitRunId: null,
     issueStatus: null,
     suggestions: [], searches: [],
-    runs: [run({ issue: null, status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })],
+    runs: [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })],
   });
-  const linked = () => ({ ...unlinked(), issue: "WT-7", runs: [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })] });
-  // The second load is the load after the link. It is held open until the test ends it with the watch from
+  // The second load is the load after a sent message. It is held open until the test ends it with the watch from
   // before the next write. The loads after it do not end.
-  const page = (more: Parameters<typeof fakeClient>[0] = {}, first = unlinked, second = linked) => {
+  const page = (more: Parameters<typeof fakeClient>[0] = {}, first = onIssue, second = onIssue) => {
     const held = { resolve: () => {} };
     let calls = 0;
     const client = fakeClient({
@@ -4567,7 +4459,7 @@ describe("a load of the watch that ends after a write of the page", () => {
         if (calls === 2) return new Promise((done) => (held.resolve = () => done(second())));
         return new Promise(() => {});
       },
-      linkWatch: async (_id, input) => watch({ issue: input.issue }),
+      addMessage: async () => message({ id: "m9", author: "user", runId: null, text: "Go on." }),
       getIssue: async () => issue({ key: "WT-7", title: "Retry the sync" }),
       extractions: async () => [],
       ...more,
@@ -4575,19 +4467,19 @@ describe("a load of the watch that ends after a write of the page", () => {
     const v = view(client, "/watches/w1");
     return { client, held, v };
   };
-  const link = async (user: User, v: View) => {
-    await openActions(user, v);
-    const f = await actions(v).findByRole("form", { name: "Link an issue" });
-    await user.type(within(f).getByLabelText("Issue key"), "WT-7");
-    await user.click(within(f).getByRole("button", { name: "Link issue" }));
+  // A sent message starts the second load.
+  const send = async (user: User, v: View) => {
     await v.findByRole("heading", { level: 1, name: "Retry the sync" });
+    await user.type(await v.findByRole("textbox", { name: "Message" }), "Go on.");
+    await user.click(v.getByRole("button", { name: "Send" }));
+    await openActions(user, v);
   };
   const header = (v: View) => v.getByRole("heading", { level: 1 }).closest("header")!;
 
-  it("keeps the new PR in the header when the load after the link ends with no PR", async ({ signal }) => {
+  it("keeps the new PR in the header when the load after a sent message ends with no PR", async ({ signal }) => {
     const user = setupUser(signal);
     const { client, held, v } = page({ setWatchPr: async (_id, input) => watch({ issue: "WT-7", prUrl: input.prUrl }) });
-    await link(user, v);
+    await send(user, v);
     await waitFor(() => expect(client.watches.get).toHaveBeenCalledTimes(2));
     await user.click(await actions(v).findByRole("button", { name: "Set PR" }));
     await user.type(within(actions(v).getByRole("form", { name: "Set the PR" })).getByLabelText("Pull request URL"), pr);
@@ -4599,10 +4491,10 @@ describe("a load of the watch that ends after a write of the page", () => {
     expect(within(header(v)).getByRole("link", { name: "Pull request #9" })).toBeInTheDocument();
   });
 
-  it("keeps the done line in the header when the load after the link ends with the watch open", async ({ signal }) => {
+  it("keeps the done line in the header when the load after a sent message ends with the watch open", async ({ signal }) => {
     const user = setupUser(signal);
     const { client, held, v } = page({ doneWatch: async () => watch({ issue: "WT-7", doneAt }) });
-    await link(user, v);
+    await send(user, v);
     await waitFor(() => expect(client.watches.get).toHaveBeenCalledTimes(2));
     const markDone = actions(v).getByRole("button", { name: /^Mark done/ });
     await waitFor(() => expect(markDone).toBeEnabled());
@@ -4616,10 +4508,10 @@ describe("a load of the watch that ends after a write of the page", () => {
     expect(actions(v).queryByRole("button", { name: /^Mark done/ })).not.toBeInTheDocument();
   });
 
-  it("keeps the merge run when the load after the link ends without it", async ({ signal }) => {
+  it("keeps the merge run when the load after a sent message ends without it", async ({ signal }) => {
     const user = setupUser(signal);
     const { client, held, v } = page({ createRun: async () => run({ id: "r2", issue: "WT-7", kind: "merge", status: "queued" }) });
-    await link(user, v);
+    await send(user, v);
     await waitFor(() => expect(client.watches.get).toHaveBeenCalledTimes(2));
     const mergeMain = (v: View) => actions(v).getByRole("button", { name: /^Merge main/ });
     await waitFor(() => expect(mergeMain(v)).toBeEnabled());
@@ -4631,17 +4523,17 @@ describe("a load of the watch that ends after a write of the page", () => {
     expect(mergeMain(v)).toBeDisabled();
   });
 
-  // The load after Run again does not end, so the page has no newer load when the load after the link ends.
-  it("keeps the new run when the load after the link ends without it", async ({ signal }) => {
+  // The load after Run again does not end, so the page has no newer load when the load after a sent message ends.
+  it("keeps the new run when the load after a sent message ends without it", async ({ signal }) => {
     const user = setupUser(signal);
-    const failed = run({ issue: null, status: "failed" });
-    const waits = () => ({ ...unlinked(), messageWaits: true, latestRunUnstarted: true, draftWaitRunId: null, runs: [failed] });
+    const failed = run({ status: "failed" });
+    const waits = () => ({ ...onIssue(), messageWaits: true, latestRunUnstarted: true, draftWaitRunId: null, runs: [failed] });
     const { client, held, v } = page(
       { createRun: async () => run({ id: "r2", issue: "WT-7", createdAt: "2026-10-20T10:10:00.000Z" }) },
       waits,
-      () => ({ ...waits(), issue: "WT-7" }),
+      waits,
     );
-    await link(user, v);
+    await send(user, v);
     await waitFor(() => expect(client.watches.get).toHaveBeenCalledTimes(2));
     await user.click(await actions(v).findByRole("button", { name: "Run again" }));
     await waitFor(() => expect(actions(v).queryByRole("button", { name: "Run again" })).not.toBeInTheDocument());
@@ -4939,7 +4831,7 @@ describe("the disk hold on the watch page", () => {
 describe("the merge verdict on the watch page", () => {
   const pr = "https://github.com/buzdyk/watchtower/pull/9";
   const at = "2026-10-31T10:00:00.000Z";
-  const reasons = ["the PR touches hold paths: watchtower.yaml", "checks failed: test (failure)"];
+  const reasons = ["the PR touches hold paths: Makefile", "checks failed: test (failure)"];
   const verdictOf = (decision: "merge" | "wait" | "hold", why: string[]) => ({ decision, reasons: why, headSha: "c".repeat(40), at });
 
   it("shows a hold with each of its reasons, on each tab", async ({ signal }) => {

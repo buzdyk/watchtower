@@ -6,6 +6,7 @@ import {
   BundleVersionSummary,
   ChatListItem,
   ChatWithRuns,
+  DEFAULT_TEAM_SETTINGS,
   Check,
   DoneWatch,
   DraftDoc,
@@ -23,6 +24,7 @@ import {
   RunnerState,
   ScopingDraft,
   Search,
+  SettingsVersion,
   Sighting,
   SightingHint,
   Stacks,
@@ -477,6 +479,19 @@ export function bundleSummary(overrides: Partial<BundleVersionSummary> = {}): Bu
 // The bundle wt with version 2 current, the bundle of WT.
 export function bundle(overrides: Partial<Bundle> = {}): Bundle {
   return Bundle.parse({ name: "wt", current: bundleSummary(), teams: ["WT"], ...overrides });
+}
+
+// Version 2 of the settings of WT: version 1 with autoMerge rules.
+export function settingsVersion(overrides: Partial<SettingsVersion> = {}): SettingsVersion {
+  return SettingsVersion.parse({
+    id: "sv2",
+    team: "WT",
+    number: 2,
+    note: "Merge by the rules",
+    createdAt: "2026-11-14T10:00:00.000Z",
+    settings: { ...DEFAULT_TEAM_SETTINGS, autoMerge: "rules" },
+    ...overrides,
+  });
 }
 
 // A runner of the team with no report and no lease: the team is one of the teams of GET /runners.

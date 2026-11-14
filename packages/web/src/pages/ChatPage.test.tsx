@@ -105,6 +105,66 @@ describe("the chat page", () => {
   });
 });
 
+describe("Stop", () => {
+  it.for(["running", "interrupted"] as const)(
+    "stops a %s chat run with POST /runs/:id/stop, and Close is then enabled and gets the focus",
+    async (status, { signal }) => {
+      const user = setupUser(signal);
+      const busy = run({ id: "r9", watchId: null, chatId: "c1", issue: null, kind: "chat", status });
+      const stopped = { ...busy, status: "failed" as const, error: "Stopped by the user." };
+      const getChat = vi.fn(async () => chatWithRuns({ runs: [busy] }));
+      const client = fakeClient({ getChat, stopRun: async () => stopped });
+      const v = view(client, "/chats/c1");
+      expect(await v.findByRole("button", { name: "Close" })).toBeDisabled();
+      await user.click(v.getByRole("button", { name: "Stop" }));
+      // The reload after the stop gets the stopped run.
+      getChat.mockImplementation(async () => chatWithRuns({ runs: [stopped] }));
+      await user.click(v.getByRole("button", { name: "Confirm" }));
+      expect(client.runs.stop).toHaveBeenCalledWith("r9");
+      await waitFor(() => expect(v.getByRole("button", { name: "Close" })).toBeEnabled());
+      expect(v.getByRole("button", { name: "Close" })).toHaveFocus();
+      expect(v.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
+      expect(v.queryByText(/Close the chat after its turn/)).not.toBeInTheDocument();
+    },
+  );
+
+  it("enables Close and gives it the focus before the reload after the stop ends", async ({ signal }) => {
+    const user = setupUser(signal);
+    const busy = run({ id: "r9", watchId: null, chatId: "c1", issue: null, kind: "chat", status: "running" });
+    const stopped = { ...busy, status: "failed" as const, error: "Stopped by the user." };
+    const getChat = vi.fn(async () => chatWithRuns({ runs: [busy] }));
+    const client = fakeClient({ getChat, stopRun: async () => stopped });
+    const v = view(client, "/chats/c1");
+    expect(await v.findByRole("button", { name: "Close" })).toBeDisabled();
+    await user.click(v.getByRole("button", { name: "Stop" }));
+    // The reload after the stop does not end: only the stopped run of the stop enables Close.
+    getChat.mockImplementation(() => new Promise(() => {}));
+    await user.click(v.getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(v.getByRole("button", { name: "Close" })).toBeEnabled());
+    expect(v.getByRole("button", { name: "Close" })).toHaveFocus();
+  });
+
+  it("shows Run again after the stop when the reload gives a message that waits and an unstarted latest run", async ({ signal }) => {
+    const user = setupUser(signal);
+    const busy = run({ id: "r9", watchId: null, chatId: "c1", issue: null, kind: "chat", status: "running", prompt: "Look into the logs" });
+    const stopped = { ...busy, status: "failed" as const, error: "Stopped by the user." };
+    const getChat = vi.fn(async () => chatWithRuns({ runs: [busy], messageWaits: true }));
+    const client = fakeClient({ getChat, stopRun: async () => stopped });
+    const v = view(client, "/chats/c1");
+    await user.click(await v.findByRole("button", { name: "Stop" }));
+    getChat.mockImplementation(async () => chatWithRuns({ runs: [stopped], messageWaits: true, latestRunUnstarted: true }));
+    await user.click(v.getByRole("button", { name: "Confirm" }));
+    expect(await v.findByRole("button", { name: "Run again" })).toBeInTheDocument();
+  });
+
+  it.each(["queued", "done", "failed"] as const)("is not there for a %s chat run", async (status) => {
+    const latest = run({ id: "r9", watchId: null, chatId: "c1", issue: null, kind: "chat", status });
+    const v = view(fakeClient({ getChat: async () => chatWithRuns({ runs: [latest] }) }), "/chats/c1");
+    expect(await v.findByRole("button", { name: "Close" })).toBeInTheDocument();
+    expect(v.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
+  });
+});
+
 describe("Run again", () => {
   const failed = run({ id: "r9", watchId: null, chatId: "c1", issue: null, kind: "chat", status: "failed", prompt: "Look into the logs", sdkSessionId: null });
   const stuck = { runs: [failed], messageWaits: true, latestRunUnstarted: true };

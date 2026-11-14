@@ -65,7 +65,6 @@ export function fakeClient(overrides: {
   createWatch?: WebClient["watches"]["create"];
   doneWatch?: WebClient["watches"]["done"];
   reopenWatch?: WebClient["watches"]["reopen"];
-  linkWatch?: WebClient["watches"]["link"];
   setWatchPr?: WebClient["watches"]["setPr"];
   setFullHandoff?: WebClient["watches"]["setFullHandoff"];
   startWatchRun?: WebClient["watches"]["startRun"];
@@ -145,6 +144,13 @@ export function fakeClient(overrides: {
   createBundle?: WebClient["bundles"]["create"];
   writeBundle?: WebClient["bundles"]["write"];
   setTeamBundle?: WebClient["bundles"]["setTeam"];
+  // The current settings version of a team. Defaults to a 404: the team has no version.
+  settings?: WebClient["settings"]["current"];
+  // The settings versions of a team, newest first. Defaults to none.
+  settingsVersions?: WebClient["settings"]["versions"];
+  // One settings version. Defaults to a 404.
+  settingsVersion?: WebClient["settings"]["version"];
+  writeSettings?: WebClient["settings"]["write"];
 } = {}) {
   const open = overrides.open ?? (() => Promise.resolve([]));
   const answered = overrides.answered ?? (() => Promise.resolve([]));
@@ -207,9 +213,6 @@ export function fakeClient(overrides: {
       ),
       reopen: vi.fn<WebClient["watches"]["reopen"]>(
         overrides.reopenWatch ?? (() => Promise.reject(new Error("not stubbed"))),
-      ),
-      link: vi.fn<WebClient["watches"]["link"]>(
-        overrides.linkWatch ?? (() => Promise.reject(new Error("not stubbed"))),
       ),
       setPr: vi.fn<WebClient["watches"]["setPr"]>(
         overrides.setWatchPr ?? (() => Promise.reject(new Error("not stubbed"))),
@@ -338,6 +341,16 @@ export function fakeClient(overrides: {
       create: vi.fn<WebClient["bundles"]["create"]>(overrides.createBundle ?? (() => Promise.reject(new Error("not stubbed")))),
       write: vi.fn<WebClient["bundles"]["write"]>(overrides.writeBundle ?? (() => Promise.reject(new Error("not stubbed")))),
       setTeam: vi.fn<WebClient["bundles"]["setTeam"]>(overrides.setTeamBundle ?? (() => Promise.reject(new Error("not stubbed")))),
+    },
+    settings: {
+      current: vi.fn<WebClient["settings"]["current"]>(
+        overrides.settings ?? (() => Promise.reject(new ApiRequestError(404, { error: "settings of the team not found" }))),
+      ),
+      versions: vi.fn<WebClient["settings"]["versions"]>(overrides.settingsVersions ?? (() => Promise.resolve([]))),
+      version: vi.fn<WebClient["settings"]["version"]>(
+        overrides.settingsVersion ?? (() => Promise.reject(new ApiRequestError(404, { error: "settings version not found" }))),
+      ),
+      write: vi.fn<WebClient["settings"]["write"]>(overrides.writeSettings ?? (() => Promise.reject(new Error("not stubbed")))),
     },
   } satisfies WebClient;
 }

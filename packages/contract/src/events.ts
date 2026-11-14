@@ -38,6 +38,7 @@ export const CHANGE_TOPICS = [
   "suggestions",
   "supervisor_report",
   "team_bundles",
+  "team_settings_versions",
   "wakeups",
   "watches",
 ] as const;

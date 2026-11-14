@@ -114,4 +114,15 @@ describe("uniqueConflict", () => {
       .catch((e: unknown) => e);
     expect(uniqueConflict(bundle)).toMatchObject({ status: 409, body: { error: "bundle wt exists" } });
   });
+
+  it("gives 409 for a second settings version of a team with the same number", async () => {
+    const { db } = await setup();
+    // The seed migration wrote WT version 1. A write that skips the check of the base: a second version 1.
+    const version = await api(db)
+      .write((tx) =>
+        tx.execute(sql`INSERT INTO team_settings_versions (id, team, number, note, settings, created_at) VALUES ('v', 'WT', 1, '', '{}'::jsonb, now())`),
+      )
+      .catch((e: unknown) => e);
+    expect(uniqueConflict(version)).toMatchObject({ status: 409, body: { error: "another write made version 1 of the settings of team WT" } });
+  });
 });

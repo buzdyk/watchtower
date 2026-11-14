@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { DiskPort } from "../src/disk.ts";
 import { branchFilesOf, createOrder, lastDevBranch, pickOrder } from "../src/order.ts";
 import { createHints } from "../src/hints.ts";
+import { fixedSettings } from "../src/config.ts";
 import { createRunner } from "../src/runner.ts";
 import {
   fakeClient,
@@ -104,7 +105,7 @@ function setup({
     linear,
     github,
     worktrees,
-    ...(maxRuns ? { maxRuns } : {}),
+    settings: fixedSettings({ maxRuns }),
     ...(disk ? { disk } : {}),
   });
   const order = createOrder({ client, linear, github, root: "/repo" });

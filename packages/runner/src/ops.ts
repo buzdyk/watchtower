@@ -451,9 +451,9 @@ function startSeconds(pid: number): number | null {
 
 // The follow-up of a pull from the files that it changed (ADR 0017). A change to the image or the
 // dependencies of the stack takes effect after up. A change to the runner (and the contract that it loads)
-// takes effect after runner: the pull installed the dependencies of the runner. The runner reads watchtower.yaml
-// only at its start, so a change to it takes effect after runner too. up also starts the runner again. The api and
-// the web app reload the rest on their own.
+// takes effect after runner: the pull installed the dependencies of the runner. up also starts the runner again. The
+// runner settings are in the store (ADR 0036): no file of them gives a follow-up. The api and the web app reload the
+// rest on their own.
 export function pullFollowUp(files: string[]): OpsFollowUp | null {
   const up = (f: string) => {
     const base = f.split("/").at(-1)!;
@@ -464,7 +464,7 @@ export function pullFollowUp(files: string[]): OpsFollowUp | null {
     return ["pnpm-lock.yaml", "pnpm-workspace.yaml", "compose.yaml"].includes(f) || f.split("/").includes("drizzle");
   };
   if (files.some(up)) return "up";
-  const runner = (f: string) => f.startsWith("packages/runner/") || f.startsWith("packages/contract/") || f === "watchtower.yaml";
+  const runner = (f: string) => f.startsWith("packages/runner/") || f.startsWith("packages/contract/");
   if (files.some(runner)) return "runner";
   return null;
 }

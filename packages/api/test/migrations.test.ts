@@ -1157,6 +1157,70 @@ describe("migrations", { timeout: 60_000 }, () => {
     expect(column).toEqual({ is_nullable: "YES", column_default: null });
   });
 
+  it("clear the issue of each chat, open or done, of its runs and of its questions, and the watch of its sightings", async () => {
+    const db = emptyDb();
+    await migrate(db, migrationsUpTo("20261113180620_issue_previous_keys"), silent);
+    const at = "2026-01-01T00:00:00.000Z";
+    for (const key of ["WT-7", "WT-8", "WT-9"]) {
+      await db.execute(
+        sql`INSERT INTO issues (key, team, title, status, labels, description, prs, updated_at, synced_at) VALUES (${key}, 'WT', '', 'Todo', '[]', '', '[]', ${at}, ${at})`,
+      );
+    }
+    // An open chat on WT-7, a done chat on WT-8, and a scoping watch on WT-9 that keeps its issue.
+    await db.execute(
+      sql`INSERT INTO watches (id, issue, team, created_at, done_at) VALUES ('open', 'WT-7', 'WT', ${at}, NULL), ('done', 'WT-8', 'WT', ${at}, ${at}), ('scope', 'WT-9', 'WT', ${at}, NULL)`,
+    );
+    await db.execute(
+      sql`INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at) VALUES ('open', 'open', 'WT-7', 'chat', 'Hi', 'waiting', ${at}, ${at}), ('done', 'done', 'WT-8', 'chat', 'Hi', 'done', ${at}, ${at}), ('scope', 'scope', 'WT-9', 'scoping', '', 'waiting', ${at}, ${at})`,
+    );
+    for (const run of ["open", "done", "scope"]) {
+      await db.execute(
+        sql`INSERT INTO questions (id, run_id, issue, question, options, recommendation, context, status, created_at) SELECT ${run}, ${run}, issue, 'Which?', '[]', 'a', '', 'open', ${at} FROM runs WHERE id = ${run}`,
+      );
+    }
+    // The sighting of a chat stays watched and loses its watch. The sighting of the scoping watch keeps its watch.
+    await db.execute(
+      sql`INSERT INTO sightings (id, issue, status, watch_id, created_at, decided_at) VALUES ('s7', 'WT-7', 'watched', 'open', ${at}, ${at}), ('s9', 'WT-9', 'watched', 'scope', ${at}, ${at})`,
+    );
+    await migrate(db, migrationsUpTo("20261114013326_chat_no_issue"), silent);
+    expect(await rows(db, sql`SELECT id, issue FROM watches ORDER BY id`)).toEqual([
+      { id: "done", issue: null },
+      { id: "open", issue: null },
+      { id: "scope", issue: "WT-9" },
+    ]);
+    expect(await rows(db, sql`SELECT id, issue FROM runs ORDER BY id`)).toEqual([
+      { id: "done", issue: null },
+      { id: "open", issue: null },
+      { id: "scope", issue: "WT-9" },
+    ]);
+    expect(await rows(db, sql`SELECT id, issue FROM questions ORDER BY id`)).toEqual([
+      { id: "done", issue: null },
+      { id: "open", issue: null },
+      { id: "scope", issue: "WT-9" },
+    ]);
+    expect(await rows(db, sql`SELECT id, status, watch_id FROM sightings ORDER BY id`)).toEqual([
+      { id: "s7", status: "watched", watch_id: null },
+      { id: "s9", status: "watched", watch_id: "scope" },
+    ]);
+    // The chats migration moves both chats to chats (ADR 0038).
+    await migrate(db, migrationsFolder, silent);
+    expect(await rows(db, sql`SELECT id FROM watches ORDER BY id`)).toEqual([{ id: "scope" }]);
+    const post = (routes: { request: (path: string, init: RequestInit) => Response | Promise<Response> }, path: string, body: unknown) =>
+      routes.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    // The done chat opens again as a chat with no issue.
+    const opened = await post(chatRoutes(api(db)), "/done/open", {});
+    expect(opened.status).toBe(200);
+    expect(await opened.json()).toMatchObject({ id: "done", closedAt: null });
+    // A scoping watch on the issue of the open chat, and a dev watch on the issue of the done chat, start.
+    const routes = watchRoutes(api(db));
+    const scoping = await post(routes, "/", { issue: "WT-7", kind: "scoping" });
+    expect(scoping.status).toBe(201);
+    expect((await scoping.json()).watch.issue).toBe("WT-7");
+    const dev = await post(routes, "/", { issue: "WT-8", kind: "implementation" });
+    expect(dev.status).toBe(201);
+    expect((await dev.json()).run).toMatchObject({ kind: "implementation", issue: "WT-8" });
+  });
+
   it("give each old run a null handoff_shape and each old watch a false full_handoff, and the reads show them", async () => {
     const db = emptyDb();
     const before = migrationsUpTo("20261109172930_watch_started_by");
@@ -1213,10 +1277,13 @@ describe("migrations", { timeout: 60_000 }, () => {
     );
     await watch("later", "WT-6");
     await run("later-run", "later", "scoping", "done", "WT-6");
-    // An old watch with no issue and a waiting scoping run, with a check, and an extraction of another watch that
-    // started it.
+    // An old watch with no issue and a waiting scoping run, with a check, a watched sighting, and an extraction of
+    // another watch that started it. The chat_no_issue migration does not change its sighting: it has no chat run.
     await watch("old", null);
     await run("old-run", "old", "scoping", "waiting");
+    await db.execute(
+      sql`INSERT INTO sightings (id, issue, status, message, watch_id, created_at, decided_at) VALUES ('si3', 'WT-10', 'watched', 'Go', 'old', ${at}, ${at})`,
+    );
     await db.execute(
       sql`INSERT INTO checks (id, watch_id, run_id, title, body, status, created_at) VALUES ('k-old', 'old', 'old-run', 'Check it', 'Open the page.', 'open', ${at})`,
     );
@@ -1279,6 +1346,7 @@ describe("migrations", { timeout: 60_000 }, () => {
     expect(await rows(db, sql`SELECT id, status, watch_id, decided_at = ${at}::timestamptz AS decided FROM sightings ORDER BY id`)).toEqual([
       { id: "si1", ...decided },
       { id: "si2", ...decided },
+      { id: "si3", ...decided },
     ]);
     // Exactly one of watch_id and chat_id.
     await expect(db.execute(sql`INSERT INTO messages (id, author, text, created_at) VALUES ('m2', 'user', 'Hi', ${at})`)).rejects.toThrow();

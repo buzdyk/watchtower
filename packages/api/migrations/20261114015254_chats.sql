@@ -1,9 +1,6 @@
--- WT-811: a chat is its own entity, not a watch (ADR 0038). The migration moves each watch with a chat run, and each
--- watch with no issue and no ops or check run, to "chats" with the same id. Its runs, messages, extractions, searches,
--- suggestions and asks get chat_id and lose watch_id, and its runs get the kind chat. An open question of a moved run
--- gets an answer by watchtower, and a waiting moved run becomes done. A sighting of a moved watch stays watched, with
--- no watch (ADR 0037). A check of a moved watch is dropped: no release runs it, as the watch has no PR. The watch row
--- is gone.
+-- A chat is its own entity (ADR 0038): each watch with a chat run, or with no issue and no ops or check run, moves
+-- to "chats" with the same id, with its rows. Open questions get an answer by watchtower. Waiting runs become done.
+-- Sightings stay watched with no watch (ADR 0037). Checks of a moved watch are dropped: no release runs them.
 CREATE TABLE "chats" (
 	"seq" bigint GENERATED ALWAYS AS IDENTITY (sequence name "chats_seq_seq" INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START WITH 1 CACHE 1),
 	"id" text PRIMARY KEY NOT NULL,

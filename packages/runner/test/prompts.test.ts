@@ -460,6 +460,10 @@ describe("chats in the prompts", () => {
     expect(systemAppend(true, true, undefined, true)).not.toContain("suggest_issues");
   });
 
+  it("gives a chat no issue line", () => {
+    expect(systemAppend(true, false, undefined, true)).not.toContain("This watch is on");
+  });
+
   it("tells a chat that the linear server of .mcp.json uses LINEAR_TOKEN of the devcontainer", () => {
     expect(systemAppend(true, false, undefined, true)).toContain("The linear server of .mcp.json uses LINEAR_TOKEN of the devcontainer.");
   });

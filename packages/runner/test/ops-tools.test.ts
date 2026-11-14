@@ -715,13 +715,14 @@ describe("the follow-up of a pull", () => {
     expect(pullFollowUp(["packages/contract/src/schemas.ts"])).toBe("runner");
   });
 
-  // The runner reads watchtower.yaml only at its start.
-  it("is runner when watchtower.yaml changed and no up rule matches, and up with a file of the up rule", () => {
-    expect(pullFollowUp(["watchtower.yaml"])).toBe("runner");
-    expect(pullFollowUp(["watchtower.yaml", "packages/api/src/app.ts", "docs/runner.md"])).toBe("runner");
-    expect(pullFollowUp(["watchtower.yaml", "compose.yaml"])).toBe("up");
-    expect(pullFollowUp(["watchtower.yaml", "pnpm-lock.yaml"])).toBe("up");
-    expect(pullFollowUp(["docs/watchtower.yaml"])).toBeNull();
+  // The runner settings are in the store (ADR 0036): a settings file at the root of the checkout is no runner file.
+  it("is none for a YAML file at the root that no up rule names", () => {
+    expect(pullFollowUp(["watchtower.yaml"])).toBeNull();
+    expect(pullFollowUp(["watchtower.yaml", "docs/runner.md"])).toBeNull();
+    expect(pullFollowUp(["docs/runner.md"])).toBeNull();
+    expect(pullFollowUp(["settings.yaml"])).toBeNull();
+    expect(pullFollowUp(["settings.yaml", "packages/api/src/app.ts", "docs/runner.md"])).toBeNull();
+    expect(pullFollowUp(["settings.yaml", "compose.yaml"])).toBe("up");
   });
 
   it("is none for changes that the api and the web app reload", () => {
@@ -857,7 +858,7 @@ describe("a pull that changes the supervisor", () => {
   });
 
   it("does not say it when the pull changed no file that the supervisor loads", async () => {
-    const { call, tools } = await opsSetup("pull", { files: ["packages/runner/test/runs.test.ts", "packages/runner/eval/extraction/run.ts", "packages/api/src/app.ts", "watchtower.yaml"] });
+    const { call, tools } = await opsSetup("pull", { files: ["packages/runner/test/runs.test.ts", "packages/runner/eval/extraction/run.ts", "packages/api/src/app.ts", "docs/runner.md"] });
     await call(OP_EXECUTE);
     await call(OP_FINISH, { status: "done", summary: "Pulled." });
     expect(tools.finished()!.summary).not.toContain("make supervisor");
@@ -1374,14 +1375,14 @@ describe("a release", () => {
     expect(tools.supervisorChange()).toBeNull();
   });
 
-  it("runs make runner when the files since the previous release change watchtower.yaml and no file of the up rule", async () => {
-    const { call, exec } = await since(["watchtower.yaml", "docs/runner.md"]);
+  it("runs make runner when the files since the previous release change a test of the runner and no file of the up rule", async () => {
+    const { call, exec } = await since(["packages/runner/test/runs.test.ts", "docs/runner.md"]);
     expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, followUp: "runner" });
     expect(exec.lines().filter((l) => !isRead(l))).toEqual([FETCH, ...PULL, "make runner"]);
   });
 
-  it("runs make up when the files since the previous release change watchtower.yaml and a file of the up rule", async () => {
-    const { call, exec } = await since(["watchtower.yaml", "compose.yaml"]);
+  it("runs make up when the files since the previous release change a test of the runner and a file of the up rule", async () => {
+    const { call, exec } = await since(["packages/runner/test/runs.test.ts", "compose.yaml"]);
     expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, followUp: "up" });
     expect(exec.lines().filter((l) => !isRead(l))).toEqual([FETCH, ...PULL, "make up"]);
   });

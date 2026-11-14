@@ -1,9 +1,11 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { ApiRequestError, ApiTimeoutError, CreateChat, CreateWatch } from "@watchtower/contract";
+import { ApiRequestError, CreateChat, CreateWatch } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { MAIN_TEAM, pickerTeams, useRunners, useTeams } from "../runners.tsx";
+import { unknownStartText } from "./startError.ts";
 
-// The parent holds the prompt, "sending" and the error of the API, so that they can outlive the form.
+// The parent holds the prompt, "sending" and the error of the API, so that they can outlive the form. The error is the full
+// text of the alert.
 type Props = {
   prompt: string;
   onPromptChange: (prompt: string) => void;
@@ -76,9 +78,10 @@ export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChang
     } catch (err) {
       const found = err instanceof ApiRequestError && err.status === 400 ? fieldErrors(err.body?.issues ?? []) : {};
       if (found.prompt || found.issue) setErrors(found);
-      else if (err instanceof ApiTimeoutError)
-        onErrorChange(`${err.message}. The API can still have started the ${chat ? "chat" : "watch"}: look in ${place} before you start it again.`);
-      else onErrorChange(err instanceof Error ? err.message : String(err));
+      else {
+        const thing = chat ? "chat" : "watch";
+        onErrorChange(unknownStartText(err, place, thing) ?? `Could not start the ${thing}: ${err instanceof Error ? err.message : String(err)}`);
+      }
     } finally {
       onSendingChange(false);
     }
@@ -156,7 +159,7 @@ export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChang
       </fieldset>
       {error && (
         <p className="state-error" role="alert">
-          Could not start the watch: {error}
+          {error}
         </p>
       )}
       <div className="actions">

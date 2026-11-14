@@ -32,7 +32,12 @@ const FILES: BranchFile[] = [
 const ISSUE = { title: "Runner: the shape", description: "Pick the shape." };
 const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", ...ISSUE };
 
-function setup({ answer, files = FILES, jev = true }: { answer?: HandoffAnswer | Error; files?: BranchFile[] | Error; jev?: boolean } = {}) {
+function setup({
+  answer,
+  files = FILES,
+  jev = true,
+  holdPaths = () => HOLD_PATHS,
+}: { answer?: HandoffAnswer | Error; files?: BranchFile[] | Error; jev?: boolean; holdPaths?: () => string[] } = {}) {
   const port = {
     routing: vi.fn(),
     extraction: vi.fn(),
@@ -47,7 +52,7 @@ function setup({ answer, files = FILES, jev = true }: { answer?: HandoffAnswer |
     return { files, paths: files.map((f) => f.path) };
   });
   const lines: string[] = [];
-  const pick = createHandoffShape({ jev: jev ? port : undefined, holdPaths: HOLD_PATHS, lineCounts, log: (m) => lines.push(m) });
+  const pick = createHandoffShape({ jev: jev ? port : undefined, holdPaths, lineCounts, log: (m) => lines.push(m) });
   return { pick, port, lineCounts, lines };
 }
 
@@ -154,6 +159,15 @@ describe("the pick of the shape of a handoff run (the first Contract table of WT
     expect(port.handoff).toHaveBeenCalledOnce();
   });
 
+  // The hold paths come from the settings of the team, which change with no restart: each pick reads them again.
+  it("a new merge_hold_paths applies to the next pick: full with the reason hold-path", async () => {
+    let holdPaths = HOLD_PATHS;
+    const { pick } = setup({ answer: jevAnswer(0.95, 0.99), holdPaths: () => holdPaths });
+    expect(await pick("run1", input)).toMatchObject({ review: "light", reviewReason: "jev" });
+    holdPaths = ["packages/runner/src/*.ts"];
+    expect(await pick("run1", input)).toMatchObject({ review: "full", reviewReason: "hold-path" });
+  });
+
   // Rule 4 applies only after rule 3: with no Jev answer, the pick ends at rule 2.
   it("the PR touches a merge hold path with no JEV_API_TOKEN: shots and full with the reason no-jev", async () => {
     const { pick } = setup({ jev: false, files: [{ path: "packages/api/migrations/20261110_x.sql", added: 3, removed: 0 }] });
@@ -237,7 +251,7 @@ describe("the Jev handoff call", () => {
     const fetch = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response(JSON.stringify(answer)));
     const logs: string[] = [];
     const jev = createJev("t", { env: { GH_TOKEN: "runner-gh-value" }, log: (m) => logs.push(m), fetch });
-    const pick = createHandoffShape({ jev, holdPaths: HOLD_PATHS, log: (m) => logs.push(m) });
+    const pick = createHandoffShape({ jev, holdPaths: () => HOLD_PATHS, log: (m) => logs.push(m) });
 
     const shape = await pick("run1", { fullHandoff: false, worktree: repo(), base: "main", title: "Use runner-gh-value", description: "Spec." });
 
@@ -293,7 +307,7 @@ describe("the Jev handoff call", () => {
     const dir = stackedRepo();
     expect(await branchLineCounts(dir, "stack")).toEqual({ files: [{ path: "feat.ts", added: 1, removed: 0 }], paths: ["feat.ts"] });
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async (_call: { files: BranchFile[] }, _signal?: AbortSignal) => jevAnswer(0.9, 0.9)) } satisfies JevPort;
-    const pick = createHandoffShape({ jev, holdPaths: HOLD_PATHS, log: () => {} });
+    const pick = createHandoffShape({ jev, holdPaths: () => HOLD_PATHS, log: () => {} });
     expect(await pick("run1", { fullHandoff: false, worktree: dir, base: "stack", ...ISSUE })).toMatchObject({ review: "light", reviewReason: "jev" });
   });
 
@@ -316,7 +330,7 @@ describe("the Jev handoff call", () => {
   it("a stacked base reset to drop a commit with a migration that the branch has: review full, reason hold-path", async () => {
     const dir = stackedRepo({ reset: true });
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async (_call: { files: BranchFile[] }, _signal?: AbortSignal) => jevAnswer(0.9, 0.9)) } satisfies JevPort;
-    const pick = createHandoffShape({ jev, holdPaths: HOLD_PATHS, log: () => {} });
+    const pick = createHandoffShape({ jev, holdPaths: () => HOLD_PATHS, log: () => {} });
     expect(await pick("run1", { fullHandoff: false, worktree: dir, base: "stack", ...ISSUE })).toMatchObject({ review: "full", reviewReason: "hold-path" });
   });
 
@@ -334,7 +348,7 @@ describe("the Jev handoff call", () => {
 
   it("a non-ASCII path under a hold path holds the review: full with the reason hold-path", async () => {
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async (_call: { files: BranchFile[] }, _signal?: AbortSignal) => jevAnswer(0.9, 0.9)) } satisfies JevPort;
-    const pick = createHandoffShape({ jev, holdPaths: HOLD_PATHS, log: () => {} });
+    const pick = createHandoffShape({ jev, holdPaths: () => HOLD_PATHS, log: () => {} });
     const shape = await pick("run1", { fullHandoff: false, worktree: repo(), base: "main", ...ISSUE });
     expect(shape).toMatchObject({ proof: "output", proofReason: "jev", review: "full", reviewReason: "hold-path" });
     expect(jev.handoff.mock.calls[0]![0].files.map((f) => f.path)).toContain("docs/adrs/0032-café.md");

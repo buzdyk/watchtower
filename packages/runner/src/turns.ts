@@ -1,6 +1,5 @@
-import { type Client, type EpicMember, type Run, RunKind, samePr, STOPPED_BY_USER } from "@watchtower/contract";
+import { type Client, type EpicMember, type HandoffAfterDev, type Run, RunKind, samePr, STOPPED_BY_USER } from "@watchtower/contract";
 import { type createAgentTurn, type Outcome, STOPPED, type TurnEnd, type TurnOptions, type Working } from "./agent-turn.ts";
-import type { HandoffAfterDev } from "./config.ts";
 import { isStopped, message } from "./errors.ts";
 import type { GitHubPort } from "./github.ts";
 import type { LinearPort } from "./linear.ts";
@@ -52,7 +51,8 @@ export function createTurns({
   root: string;
   // The ID of this runner process.
   runner: string;
-  handoffAfterDev: HandoffAfterDev;
+  // handoff_after_dev of the settings of the team, at the end of each turn.
+  handoffAfterDev: () => HandoffAfterDev;
   heartbeatMs: number;
   slots: Slots;
   agentTurn: Pick<ReturnType<typeof createAgentTurn>, "turn" | "dropDocuments">;
@@ -173,7 +173,7 @@ export function createTurns({
     // The end of a merge run also queues the handoff: a merge run queued after the dev run makes its queue get
     // 409 (WT-590).
     const handoffDue = (r.kind === "implementation" && !handedBack) || r.kind === "merge";
-    if (stored && outcome === "done" && handoffDue && handoffAfterDev === "auto") {
+    if (stored && outcome === "done" && handoffDue && handoffAfterDev() === "auto") {
       await queueHandoff(r, prUrl);
     }
     return outcome;

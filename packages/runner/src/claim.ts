@@ -147,7 +147,7 @@ export function createClaim({
     try {
       if (r.kind === "review") throw new Error("The runner does not start a review run.");
       if (r.kind === "chat") {
-        // A chat works in the primary checkout, on main (ADR 0011, ADR 0038).
+        // A chat works in the primary checkout, on main, and has no issue (ADR 0011, ADR 0037, ADR 0038).
         await step(updateCheckout(true));
         await startRun(r, { kind: "chat", prompt: chatPrompt(r.prompt), cwd: root, branch: null, worktree: null }, stopBeats);
         return;
