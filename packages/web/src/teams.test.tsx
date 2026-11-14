@@ -226,6 +226,15 @@ describe.each(["/", "/ops"])("the runner rows on %s", (path) => {
     expect(await within(wt).findByRole("alert")).toHaveTextContent("Could not load the state of the claim of the runner.");
     expect(await rowsOf(v)).toHaveLength(1);
   });
+
+  it("says after the list that only the runner of WT shows when the teams do not load", async () => {
+    const v = view(fakeClient(twoTeams({ runners: down })), path);
+    expect(await v.findByText(/^Could not load the teams/)).toHaveTextContent("Could not load the teams: only the runner of WT shows.");
+    expect(v.getByText(/^Could not load the teams/)).toHaveAttribute("role", "status");
+    const list = v.getByRole("list", { name: "Runners" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+    expect(list.nextElementSibling).toBe(v.getByText(/^Could not load the teams/));
+  });
 });
 
 describe("the team of the Ops page", () => {
@@ -329,8 +338,8 @@ describe("the team of the Ops page", () => {
   it("shows no ops when the URL has NS and the runners do not load, and does not read or start the ops of WT", async () => {
     const client = fakeClient(twoTeams({ runners: down, ops: async () => ops }));
     const v = view(client, "/ops?team=NS&tab=commands");
-    expect(await v.findByText(/^Could not load the teams/)).toHaveTextContent("Could not load the teams. The ops of NS do not show.");
-    expect(v.getByText(/^Could not load the teams/)).toHaveAttribute("role", "alert");
+    expect(await v.findByText(/^Could not load the teams\. The ops/)).toHaveTextContent("Could not load the teams. The ops of NS do not show.");
+    expect(v.getByText(/^Could not load the teams\. The ops/)).toHaveAttribute("role", "alert");
     await act(async () => {});
     expect(v.queryByRole("list", { name: "Ops actions" })).toBeNull();
     expect(v.queryByRole("button", { name: "Restart the runner" })).toBeNull();
@@ -343,7 +352,7 @@ describe("the team of the Ops page", () => {
     const v = view(client, "/ops?team=");
     expect(await v.findByRole("tab", { name: "Releases" })).toBeInTheDocument();
     await waitFor(() => expect(client.ops.get).toHaveBeenCalledWith({ team: "WT" }));
-    expect(v.queryByText(/^Could not load the teams/)).toBeNull();
+    expect(v.queryByText(/^Could not load the teams\. The ops/)).toBeNull();
   });
 
   it("opens WT when the URL has NS and the list loaded with no NS", async () => {

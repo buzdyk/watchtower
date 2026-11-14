@@ -21,17 +21,27 @@ export function RepoOf({ team }: { team: string }) {
   return report.repo ? <code>{report.repo}</code> : <span>repo unknown</span>;
 }
 
-// One row for each team (ADR 0033), in the order of GET /runners. WT is always one of them.
+// One row for each team (ADR 0033), in the order of GET /runners. WT is always one of them. After a failed first
+// load of the teams, only WT shows, and a line after the list says why. The claim line of the WT row alerts the
+// failed load, so this line is a status and the page alerts once.
 export function RunnerRows() {
   const teams = useTeams();
+  const failed = useTeamsFailed();
   return (
-    <ul className="runner-rows" aria-label="Runners">
-      {teams.map((team) => (
-        <li key={team}>
-          <RunnerRow team={team} />
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul className="runner-rows" aria-label="Runners">
+        {teams.map((team) => (
+          <li key={team}>
+            <RunnerRow team={team} />
+          </li>
+        ))}
+      </ul>
+      {failed && (
+        <p className="card-meta" role="status">
+          Could not load the teams: only the runner of WT shows.
+        </p>
+      )}
+    </>
   );
 }
 
