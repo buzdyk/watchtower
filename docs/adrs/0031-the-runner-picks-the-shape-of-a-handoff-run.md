@@ -4,7 +4,7 @@
 
 [ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) removes `watchtower.yaml`. The process profile of a team is its bundle ([ADR 0034](0034-the-store-holds-the-instructions-of-the-runs.md)).
 
-[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) holds the threshold of each axis of rule 3: the `outputProofThreshold` and the `lightReviewThreshold` of the settings of the team. A change of a threshold goes to the settings, not to the contract.
+[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) holds the threshold of each axis of rule 3 and the limit of the size rule: the `outputProofThreshold`, the `lightReviewThreshold` and the `skimMaxLines` of the settings of the team. A change of a threshold or of the limit goes to the settings, not to the contract.
 
 Status: accepted
 Date: 2026-11-10
@@ -47,8 +47,9 @@ change, `shots` and `output` give the same proof.
 
 `HandoffShape` in `packages/contract` holds the value of each axis and the reason for each value:
 `jev`, `jev-unsure`, `no-jev`, `hold-path`, `user` or `size`. It also holds the Jev model that
-answered, and the two probabilities `pOutput` and `pLight`, and the thresholds `outputThreshold`
-and `lightThreshold` of the pick. With no Jev answer, all five are null. `Run.handoffShape`
+answered, the two probabilities `pOutput` and `pLight`, the thresholds `outputThreshold` and
+`lightThreshold` of the pick, and the limit `skimMaxLines` of the size rule at the pick. With no
+Jev answer, all six are null. `Run.handoffShape`
 stores it. It is null for a run that is not a handoff run, and null until the runner picks the
 shape.
 
@@ -70,8 +71,10 @@ rules apply in this order:
    the team, 0.8 by default. The shape records the thresholds of its pick.
    The size rule applies after this rule, before rule 4: when the proof is `output`, each file
    of the branch has line counts (no binary file), and the added and removed lines of all files
-   are at most `HANDOFF_SKIM_MAX_LINES` (50), the review is `skim` with the reason `size`. The
-   size rule reads the line counts that go to Jev. It does not read `pLight`: on 2026-11-14 the
+   are at most the limit, the review is `skim` with the reason `size`. The limit is
+   `skimMaxLines`, a setting of the team, 50 by default. The shape records the limit of its
+   pick, also when the size rule does not give `skim`. The size rule reads the line counts that
+   go to Jev. It does not read `pLight`: on 2026-11-14 the
    first 10 shaped runs had `pLight` at most 0.56, so a second `pLight` threshold does not apply.
    Only the size rule gives `skim`.
 4. Hold paths: this rule applies only after rule 3 and the size rule. When a path of a file that
@@ -166,8 +169,8 @@ Rejected:
 - A small PR that the size rule does not pick gets `light` review when Jev is sure, and a small web
   PR also gets `output` proof.
   When Jev is not sure, fails or has no token, the run gets the full process of `/handoff-pr`.
-- A PR with `output` proof, no binary file and at most 50 changed lines gets `skim` review, with
-  no subagent, when it touches no hold path.
+- A PR with `output` proof, no binary file and at most `skimMaxLines` changed lines gets `skim`
+  review, with no subagent, when it touches no hold path.
 - A PR that touches a hold path at the pick gets `full` review, also when Jev is sure. A hold
   path that a fix adds after the pick does not change the review, but the PR still waits for a
   person to merge it.
@@ -175,8 +178,8 @@ Rejected:
 - `scripts/handoff-stats` gives the hours, the subagents, the tool calls and the misses of the
   handoff runs for each shape.
 - `scripts/handoff-stats --buckets` gives the outcomes of the handoff runs for each bucket of
-  `pLight` and `pOutput`. A change of a threshold goes to the settings of the team. A change of
-  `HANDOFF_SKIM_MAX_LINES` goes to this ADR and to the contract.
+  `pLight` and `pOutput`. A change of a threshold or of `skimMaxLines` goes to the settings of
+  the team.
 - A change to the steps of `/handoff-pr` goes to the instruction blocks in the runner too.
 - Answer runs and merge runs keep their process.
 
@@ -188,4 +191,5 @@ Rejected:
 - Skills: `handoff-pr` of the `wt` bundle (`/bundles/wt` in the web app).
 - Issues: WT-758 (handoff shapes), WT-430 (a limit for each repo), WT-111 (the skills in the
   runner), WT-816 (the outcome record), WT-815 (the thresholds), WT-825 (the `skim` review),
-  WT-814 (the thresholds in the team settings).
+  WT-814 (the thresholds in the team settings), WT-834 (the limit of the size rule in the team
+  settings).
