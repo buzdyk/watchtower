@@ -31,7 +31,7 @@ Only the runner of `WT` records release checks (`record_check`), gives a check r
 
 ### The runner rows of the web app
 
-The Ops page shows one runner row for each team of `GET /runners`, in its order. `WT` always has a row. A row has the team, the repo of the runner report, the lease, the version, then the checkout, disk and claim lines of the runner of that team. The lease part names the pid of the holder, or says that no runner holds the lease. For a lease that expired, it also gives the end of that lease. A released lease is null in the api and has no end time, so the row gives no time for it. After a failed refresh of `GET /runners`, it says that the lease did not refresh. After a failed first load, the row shows only the team, and the claim line says that it could not load the state of the claim. The version part compares the contract of the runner report with the `contract` of `GET /health`: current, older (with a link to Restart the runner of that team on the Ops page), or unknown. The sections below say "the row of the team" for this row. Scoping and Chats show the checkout part of each row. Needs you shows a warning, with a link to the Ops page of the team, when the lease, the version, the checkout, the disks or the claim of the row warn. It also warns of a usage limit: a pause at a usage limit, or a reset time that passed while the runner did not resume.
+The Ops page shows one runner row for each team of `GET /runners`, in its order. `WT` always has a row. A row has the team, the repo of the runner report, the lease, the turns (see [The forced slot](#the-forced-slot)), the version, then the checkout, disk and claim lines of the runner of that team. The lease part names the pid of the holder, or says that no runner holds the lease. For a lease that expired, it also gives the end of that lease. A released lease is null in the api and has no end time, so the row gives no time for it. After a failed refresh of `GET /runners`, it says that the lease did not refresh. After a failed first load, the row shows only the team, and the claim line says that it could not load the state of the claim. The version part compares the contract of the runner report with the `contract` of `GET /health`: current, older (with a link to Restart the runner of that team on the Ops page), or unknown. The sections below say "the row of the team" for this row. Scoping and Chats show the checkout part of each row. Needs you shows a warning, with a link to the Ops page of the team, when the lease, the version, the checkout, the disks or the claim of the row warn. It also warns of a usage limit: a pause at a usage limit, or a reset time that passed while the runner did not resume.
 
 With two teams or more, the start form of a chat has a Team picker, `WT` first and picked. A watch on an issue takes the team of the key and has no picker.
 
@@ -50,6 +50,20 @@ A slot can free while the poll or the claim waits for the api. When the poll lea
 A resume can end with no turn or with an error and leave its wakeup pending: the runner cannot read the run, the resume fails, or the run is blocked and the stream of the changes is down. A retry of a blocked wakeup that ends with no turn for another cause also gets this skip. Such an end starts no tick. The next poll skips the wakeup, and so does each poll less than 30 s after the end: the time of the fallback poll of `serve`. Thus the later wakeups and the claim get the slot. A poll that skips a wakeup also skips the later wakeups of its run, so a restart or usage-limit wakeup stays first.
 
 A resume that ends at the block of its wakeup, with a live stream, gets no skip. The wakeup waits for a change of the runs, as that change can end the block. Each heartbeat of a running run is a change of the runs. The end of the resume of the blocked wakeup starts a tick at once. In that tick the wakeup waits for the next change, and the later wakeups and the claim get the slot that the resume held.
+
+### The forced slot
+
+Start now on a queued run (`POST /runs/:id/start-now`, on the watch page and the chat page) marks the run forced: the run gets `forcedAt`. The runner has one more slot for each team, the forced slot. A forced run takes a slot of `max_runs` when one is free, else the forced slot. At most one forced turn runs at a time. A second forced run waits in the queue until a slot of `max_runs` or the forced slot frees. An ops run cannot start now, and a run that is not queued cannot start now.
+
+The claim gives the forced runs first, the oldest `forcedAt` first, then the other runs, the oldest first. When each slot of `max_runs` is taken, or a wakeup waits for one, the claim asks for a forced run only (`forced=true`) and puts it in the forced slot. The wakeup keeps its wait for a slot of `max_runs`.
+
+The force holds for each turn of the run until the run ends: done or failed clears `forcedAt`. When no slot of `max_runs` is free, the poll reads the run of a wakeup once, and a resume of a forced run takes the forced slot when it is free. When the forced slot is busy too, the wakeup waits as a wakeup with no slot.
+
+The force skips only the limit of the slots. A blocker (`heldBy`, ADR 0018), the wait for a check run, a usage-limit pause, a disk hold and a drain still hold a forced run.
+
+The claim reports the turns of the runner when they change: `max_runs`, the active turns, and the turns in the forced slot. The row of the team on the Ops page shows them, for example `6 of 5 turns (1 forced)`, or `4 of 5 turns` with no forced turn. An older runner sends no turns, and the row has no turns part.
+
+### The source of the limit
 
 The limit comes from, in this order:
 
