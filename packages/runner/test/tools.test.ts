@@ -303,7 +303,6 @@ describe("watchtower tools", () => {
     );
   });
 
-  // A run files a finding as the extraction that record_extraction returned (WT-141).
   it("answer_finding files a finding with an extraction ID", async () => {
     const { fake, call } = setup();
     const res = await call("answer_finding", { findingId: "f1", triage: "file", body: "Filed.", extractionId: "ex1" });

@@ -635,7 +635,6 @@ describe("review prompt", () => {
     expect(fake.reviews.get).not.toHaveBeenCalled();
   });
 
-  // A finding filed as an extraction shows the extraction, then the Linear issue once the user files it (WT-141).
   it("shows the extraction of a filed answer, then its Linear issue", async () => {
     const { fake, client } = fakeClient();
     const r = review();

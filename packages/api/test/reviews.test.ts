@@ -159,8 +159,6 @@ describe("findings", () => {
     expect((await call("GET", `/findings/${finding.id}`)).body.status).toBe("open");
   });
 
-  // A run that files a finding as an extraction answers it with the extraction ID. The read gives the Linear issue
-  // of the extraction once the user files it (WT-141).
   it("files a finding as an extraction, then gives its Linear issue", async () => {
     const { client, call, review, reviewer, author } = await withReview();
     const finding = (await call("POST", `/reviews/${review.id}/findings`, findingInput("N1"))).body;
