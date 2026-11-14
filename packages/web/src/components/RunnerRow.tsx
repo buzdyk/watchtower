@@ -59,7 +59,7 @@ const pageOf = (run: Run) =>
   run.watchId !== null ? `/watches/${encodeURIComponent(run.watchId)}` : `/chats/${encodeURIComponent(run.chatId!)}`;
 
 // The text of the link to the page of a run: Chat for a run of a chat, else the issue of the watch, else Watch. A
-// check run of a watch can have no issue.
+// check run of a watch can have no issue. The kind follows the link, but not the kind chat: the link says Chat.
 const labelOf = (run: Run) => (run.chatId !== null ? "Chat" : (run.issue ?? "Watch"));
 
 // The name of the link for a screen reader. Two chats have the same text, so the name of a chat link has the chat id.
@@ -91,7 +91,8 @@ function RunningRuns({ team }: { team: string }) {
         <li key={run.id}>
           <Link to={pageOf(run)} aria-label={nameOf(run)}>
             {labelOf(run)}
-          </Link> {run.kind ?? "run"}
+          </Link>
+          {run.kind === "chat" ? null : ` ${run.kind ?? "run"}`}
         </li>
       ))}
     </ul>

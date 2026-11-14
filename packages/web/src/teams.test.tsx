@@ -337,7 +337,7 @@ describe.each(["/", "/ops"])("the heartbeat, the host, the code and the runs of 
     });
     const v = view(fakeClient(twoTeams({ runners: async () => [runner("NS"), runner("WT", { heartbeatAt: ago(1000) })], runs })), path);
     const list = await within(await row(v, "WT")).findByRole("list", { name: "Running runs of WT" });
-    expect([...list.children].map((li) => li.textContent)).toEqual(["WT-553 dev", "Chat chat"]);
+    expect([...list.children].map((li) => li.textContent)).toEqual(["WT-553 dev", "Chat"]);
     expect(within(list).getByRole("link", { name: "WT-553" })).toHaveAttribute("href", "/watches/w1");
     expect(within(list).getByRole("link", { name: "Chat c1" })).toHaveAttribute("href", "/chats/c1");
     expect(runs).toHaveBeenCalledWith({ team: "WT", status: "running" });
