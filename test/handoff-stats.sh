@@ -2,7 +2,8 @@
 # Checks scripts/handoff-stats against a fixture api: the window, the rows for each shape and the row with no shape,
 # the counts from the activity of each run, and the misses (answer runs after a handoff, extractions after the merge).
 # With --buckets: the pLight and the pOutput tables, from the outcome of each run and the review rounds, and the tables
-# of the review reasons and of the matched review paths.
+# of the review reasons and of the matched review paths. With --shapes: the tables of the shapes and of the size bands,
+# from the usage of each run, the triage of the findings, the outcome, and the merges and reverts of a git fixture.
 set -u
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
@@ -58,7 +59,7 @@ const act = (kind, time, agent = null) => ({ kind, at: time, agent });
 // w9: a handoff after the merge of PR #386, with a gap of 1 h, then a gap of 2 h that starts at the end of r4. Then a
 // wait of 5 h after a stop, and a gap of exactly 4 h.
 const { handoffShape: _, ...noField } = run("h3", "w2", "handoff", at(5, 10));
-const runs = [
+const baseRuns = [
   run("h1", "w1", "handoff", at(3, 10), { handoffShape: shape("output", "light"), handoffOutcome: outcome(null, null, 1, 0, null) }),
   run("h8", "w1", "handoff", at(3, 12), { status: "failed", claimedAt: null }),
   run("h14", "w1", "handoff", at(3, 13), { status: "failed", sdkSessionId: null }),
@@ -107,6 +108,31 @@ const runs = [
     run("h22", "w17", "handoff", at(5, 10), { handoffShape: reviewPath(["packages/runner/src/tools.ts"]) }),
   ] : []),
 ];
+// With the second argument shapes (WT-877), only these runs. The PRs of the watches are in the git fixture of the test:
+// #10 has 30 changed lines, #11 150, #12 300, #13 600, #14 10 (a squash), and #15 is not in the log. A commit reverts #11
+// by its message, and a merge of the branch revert-12-… reverts #12.
+const usage = (costUsd) => ({ inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheCreationTokens: 0, costUsd, queries: 1 });
+const light50 = { ...shape("output", "light"), skimMaxLines: 50 };
+const skim50 = { ...skim, skimMaxLines: 50 };
+const full50 = { proof: "shots", proofReason: "jev-unsure", review: "full", reviewReason: "jev-unsure", ...jev(0.5, 0.5), skimMaxLines: 50 };
+const userFull = { ...shape("shots", "full"), skimMaxLines: null };
+const shapeRuns = [
+  // s0: no shape and no usage.
+  run("s0", "w27", "handoff", at(5, 10)),
+  run("s1", "w20", "handoff", at(5, 10), { handoffShape: skim50, usage: usage(2), handoffOutcome: outcome(null, null, 1, 0, null) }),
+  run("s2", "w21", "handoff", at(5, 10), { handoffShape: light50, usage: usage(4), handoffOutcome: outcome(null, null, 0, 0, null) }),
+  run("s3", "w22", "handoff", at(5, 10), { handoffShape: full50, usage: usage(10), handoffOutcome: outcome(2, 0, 1, 0, 0) }),
+  // s4: no usage and no outcome.
+  run("s4", "w23", "handoff", at(5, 10), { handoffShape: full50, usage: null }),
+  // s5: a shape with no size limit, on a PR of 10 lines: ≤200, not ≤skim.
+  run("s5", "w24", "handoff", at(5, 10), { handoffShape: userFull, usage: usage(5), handoffOutcome: outcome(0, 0, 0, 0, null) }),
+  run("s6", "w25", "handoff", at(5, 10), { handoffShape: light50, usage: usage(3) }),
+  run("s7", "w26", "handoff", at(5, 10), { handoffShape: light50, usage: null }),
+  run("sa", "w26", "answer", at(5, 14)),
+  // 8 more light runs on open PRs: output/light has 11 runs, and unknown/light exactly 10.
+  ...Array.from({ length: 8 }, (_, i) => run(`x${i}`, `wx${i}`, "handoff", at(5, 10), { handoffShape: light50, usage: usage(1) })),
+];
+const runs = process.argv[3] === "shapes" ? shapeRuns : baseRuns;
 const watches = {
   w1: { id: "w1", prOpenedAt: at(2, 0), prMergedAt: at(5, 0) },
   w2: { id: "w2", prOpenedAt: null, prMergedAt: null },
@@ -126,11 +152,27 @@ const watches = {
   w16: { id: "w16", prOpenedAt: null, prMergedAt: null },
   w17: { id: "w17", prOpenedAt: null, prMergedAt: null },
 };
+const merged = (id, number) =>
+  ({ id, prUrl: `https://github.com/o/watchtower/pull/${number}`, prOpenedAt: at(5, 0), prMergedAt: at(6, 0) });
+const open = (id) => ({ id, prUrl: null, prOpenedAt: null, prMergedAt: null });
+Object.assign(watches, {
+  w20: merged("w20", 10), w21: merged("w21", 11), w22: merged("w22", 12), w23: merged("w23", 13), w24: merged("w24", 14),
+  w25: merged("w25", 15), w26: open("w26"), w27: open("w27"),
+  ...Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`wx${i}`, open(`wx${i}`)])),
+});
 // The review rounds, by the run that opened them: the reviewer's seat. h9, h2 and h17 have a blocker. h15 has only a
 // non-blocking finding. h2 has a null probability, so its blocker is in no bucket. h17 has no outcome, so its blocker
 // is not in full-seat.
 const finding = (severity) => ({ severity });
-const reviews = [
+const answered = (severity, ...triages) => ({ severity, answers: triages.map((triage) => ({ triage })) });
+const reviews = process.argv[3] === "shapes" ? [
+  // s1: a blocker fixed after an answer was disputed, a non-blocking finding filed, and a non-blocking finding that is
+  // not a fault.
+  { id: "rv5", reviewerRunId: "s1", findings: [answered("blocking", "answer", "fix"), answered("non-blocking", "file"), answered("non-blocking", "answer")] },
+  // s2: a blocker filed, a blocker that is not a fault, and a blocker with no answer.
+  { id: "rv6", reviewerRunId: "s2", findings: [answered("blocking", "file"), answered("blocking", "fix", "answer"), answered("blocking")] },
+  { id: "rv7", reviewerRunId: "s3", findings: [answered("blocking", "fix")] },
+] : [
   { id: "rv1", reviewerRunId: "h9", findings: [finding("non-blocking"), finding("blocking")] },
   { id: "rv2", reviewerRunId: "h2", findings: [finding("blocking")] },
   { id: "rv3", reviewerRunId: "h15", findings: [finding("non-blocking")] },
@@ -196,6 +238,8 @@ const extractions = {
   ],
   // After the merge of the new PR of w6: not a miss of h9, which is on the PR before it.
   w6: [{ id: "e4", createdAt: at(6, 10) }],
+  // After the merge of the PR of s2.
+  w21: [{ id: "e5", createdAt: at(6, 10) }],
 };
 // The failed release checks of w1: e3 is on the check watch, e2 is the same extraction as above.
 const checks = { w1: [{ extractionId: "e3" }, { extractionId: "e2" }, { extractionId: null }] };
@@ -384,6 +428,67 @@ packages/runner/src/gate.ts 1" ]'
 out=$(scripts/handoff-stats --since 2026-11-03 2>&1)
 check "with no --buckets, no bucket table" '[[ $out != *"buckets"* ]]'
 check "with no --buckets, no review reasons and no review paths" '[[ $out != *"Review reasons"* ]] && [[ $out != *"Review paths"* ]]'
+serve
+
+# The git fixture of --shapes: origin is o/watchtower, and origin/main holds the merges of the PRs of the shapes
+# fixture and the two reverts.
+root=$(pwd)
+repo="$tmp/repo"
+git init -q -b main "$repo"
+(
+  cd "$repo"
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+  git commit -q --allow-empty -m init
+  # pr NUMBER LINES [BRANCH] merges a branch that adds a file of LINES lines, as GitHub merges a PR.
+  pr() {
+    git checkout -q -b "${3:-b$1}"
+    seq 1 "$2" >"f$1"
+    git add "f$1" && git commit -q -m "change $1"
+    git checkout -q main
+    git merge -q --no-ff "${3:-b$1}" -m "Merge pull request #$1 from o/${3:-b$1}"
+  }
+  pr 10 30
+  pr 11 150
+  pr 12 300
+  pr 13 600
+  # A squash: one commit on main whose subject ends with the PR number.
+  seq 1 10 >f14 && git add f14 && git commit -q -m "a squash (#14)"
+  git commit -q --allow-empty -m 'Revert "change 11"' -m "Reverts o/watchtower#11"
+  pr 20 1 revert-12-b12
+  git remote add origin https://github.com/o/watchtower.git
+  git update-ref refs/remotes/origin/main HEAD
+)
+serve shapes
+bad=$(contract_bad)
+check "the runs of the shapes fixture have a StoredHandoffShape and a HandoffOutcome of the contract" '[ "$bad" = none ]'
+out=$(cd "$repo" && "$root/scripts/handoff-stats" --since 2026-11-03 --shapes 2>&1)
+rc=$?
+echo "$out"
+check "--shapes exits 0" '[ $rc -eq 0 ]'
+check "--shapes keeps the table of the shapes" '[ "$(row output/light | head -1 | cut -d" " -f2)" = 11 ]'
+check "the shapes table: cost/run of the runs with usage, the seat faults by the triage of the last answer, the slice and re-grill blockers of the runs with a count, not-fault, \$/blocker, the misses and the reverts" \
+  '[ "$(table "Shapes:")" = "shape runs cost/run seat-B/run seat-N/run slice-B/run regrill-B/run not-fault \$/blocker answers extractions reverts
+none* 1 - 0.00 0.00 - - 0 - 0 0 0
+output/light 11 1.50 0.09 0.00 - 0.00 1 15.00 1 1 1
+output/skim* 1 2.00 1.00 1.00 - 1.00 1 1.00 0 0 0
+shots/full* 3 7.50 0.33 0.00 1.00 0.50 0 3.75 0 0 1" ]'
+check "the size bands table: ≤skim by the limit of the shape, a shape with no limit in ≤200, ≤500, >500, and unknown for an open PR and a merge not in the log" \
+  '[ "$(table "Size bands:")" = "size/review runs cost/run seat-B/run seat-N/run slice-B/run regrill-B/run not-fault \$/blocker answers extractions reverts
+≤skim/skim* 1 2.00 1.00 1.00 - 1.00 1 1.00 0 0 0
+≤200/full* 1 5.00 0.00 0.00 0.00 0.00 0 - 0 0 0
+≤200/light* 1 4.00 1.00 0.00 - 0.00 1 4.00 0 1 1
+≤500/full* 1 10.00 1.00 0.00 2.00 1.00 0 2.50 0 0 1
+>500/full* 1 - 0.00 0.00 - - 0 - 0 0 0
+unknown/light 10 1.22 0.00 0.00 - - 0 - 1 0 0" ]'
+check "a row under 10 runs gets a note" '[[ $out == *"* fewer than 10 runs: too few runs for a change of a threshold."* ]]'
+check "the runs with no usage get a note" '[[ $out == *"3 handoff run(s) with no usage: not in cost/run and \$/blocker."* ]]'
+check "a finding with no answer gets a note" '[[ $out == *"1 finding(s) with no answer: not in seat-B/run, seat-N/run and not-fault."* ]]'
+check "a run with no shape gets a note" '[[ $out == *"1 handoff run(s) with no shape: not in the size bands."* ]]'
+out=$(cd "$tmp" && "$root/scripts/handoff-stats" --since 2026-11-03 --shapes 2>&1)
+check "outside a checkout, each size band is unknown and a note says so" \
+  '[ "$(table "Size bands:" | cut -d" " -f1 | tail -n +2 | tr "\n" " ")" = "unknown/full* unknown/light unknown/skim* " ] && [[ $out == *"git log origin/main failed"* ]]'
+out=$(cd "$repo" && "$root/scripts/handoff-stats" --since 2026-11-03 2>&1)
+check "with no --shapes, no shapes and no size bands tables" '[[ $out != *"Shapes:"* ]] && [[ $out != *"Size bands:"* ]]'
 serve
 
 out=$(scripts/handoff-stats --since 2026-12-01 2>&1)

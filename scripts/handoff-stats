@@ -66,12 +66,41 @@
 // A run at the limit gets a note under the table. A run with no activity, for example a run older than the retention,
 // is not in hours/h, subagents/h and tools/h, and gets a note under the table.
 //
+// With --shapes, two more tables set the thresholds of ADR 0031 by cost (WT-877): the cost of each shape against the
+// faults that it found and the faults that it missed. The rows of the first table are the shapes, as in the main table.
+// The rows of the second table are the size band of the PR and the review value, for example ≤200/full. A run with no
+// shape is not in the second table: a note gives the count. Only the counted handoff runs go in. Columns:
+//
+//   runs       the counted handoff runs of the row.
+//   cost/run   the sum of usage.costUsd (GET /runs) for each run with usage. A note gives the count of the runs with
+//              no usage.
+//   seat-B/run, seat-N/run  the blocking and the non-blocking faults for each run: the findings of the review rounds
+//              of the run (reviewerRunId) whose last answer has the triage fix or file. Each finding is accepted
+//              before close_review, so the status of a finding is no signal.
+//   slice-B/run, regrill-B/run  the sliceBlocking and the regrillBlocking of handoffOutcome for each run with that
+//              count. A run with no outcome, or with a null count (slice in a light or skim review), is not in it.
+//   not-fault  the findings whose last answer has the triage answer. A note gives the count of the findings with no
+//              answer, which are in no column.
+//   $/blocker  the cost of the row ÷ (seat-B + slice-B + regrill-B), the sums of the row. - when that sum is 0 or no
+//              run of the row has usage.
+//   answers, extractions  the misses, by the rules of the main table.
+//   reverts    the merged handoffs whose PR has a revert on origin/main: a commit whose message says
+//              "Reverts <owner>/<repo>#N", or a merge of a branch revert-N-….
+//
+// The size bands: ≤skim, at most the skimMaxLines of the shape (only a shape with a size limit), ≤200, ≤500 and >500
+// changed lines, and unknown: the run is not the merged handoff of its watch, the PR is not of the repo of origin, or
+// its merge commit is not in git log origin/main. The changed lines are the insertions and the deletions of
+// git diff --shortstat <merge>^1 <merge>, in the checkout of the current directory. The merge commit is "Merge pull
+// request #N from …", or a squash whose subject ends "(#N)". The script reads no GitHub api. A row with fewer than 10
+// runs gets a * and a note: too few runs for a change of a threshold.
+//
 // Usage:
-//   scripts/handoff-stats [--since <date>] [--buckets]
+//   scripts/handoff-stats [--since <date>] [--buckets] [--shapes]
 //
 //   --since DATE  the start of the window: a date, for example 2026-11-01, which is 00:00 UTC, or a time with Z or
 //                 an offset, for example 2026-11-01T09:00+08:00. Default: 7 days before now.
 //   --buckets     also print the pLight, the pOutput, the review reasons and the review paths tables.
+//   --shapes      also print the tables of the shapes and of the size bands. Run it in a checkout of the repo.
 //
 // WATCHTOWER_API_URL is the api, default http://localhost:8100. WATCHTOWER_TOKEN, when set, goes in each request.
 
@@ -97,12 +126,13 @@ const STOPS_PR_MERGED_AT = Date.parse("2026-11-10T07:15:57Z");
 
 function usage(message) {
   if (message) process.stderr.write(`handoff-stats: ${message}\n`);
-  process.stderr.write("usage: scripts/handoff-stats [--since <YYYY-MM-DD (UTC) | time with Z or offset>] [--buckets]\n");
+  process.stderr.write("usage: scripts/handoff-stats [--since <YYYY-MM-DD (UTC) | time with Z or offset>] [--buckets] [--shapes]\n");
   process.exit(2);
 }
 
 let since = new Date(Date.now() - 7 * DAY_MS);
 let buckets = false;
+let shapes = false;
 const args = process.argv.slice(2);
 while (args.length > 0) {
   const arg = args.shift();
@@ -121,8 +151,10 @@ while (args.length > 0) {
     }
   } else if (arg === "--buckets") {
     buckets = true;
+  } else if (arg === "--shapes") {
+    shapes = true;
   } else if (arg === "-h" || arg === "--help") {
-    process.stdout.write("usage: scripts/handoff-stats [--since <YYYY-MM-DD (UTC) | time with Z or offset>] [--buckets]\n");
+    process.stdout.write("usage: scripts/handoff-stats [--since <YYYY-MM-DD (UTC) | time with Z or offset>] [--buckets] [--shapes]\n");
     process.exit(0);
   } else usage(`unknown argument ${arg}`);
 }
@@ -217,6 +249,8 @@ for (const run of handoffs) {
 
 // The answer runs of each counted handoff run, by its id, for the light-answers and skim-answers columns.
 const answersOf = new Map();
+// The merged handoff runs, by their id: the prUrl of the watch and the extraction misses.
+const mergedOf = new Map();
 
 // The misses, one watch at a time.
 const byWatch = Map.groupBy(handoffs, (r) => r.watchId);
@@ -253,7 +287,9 @@ for (const [watchId, ofWatch] of byWatch) {
           extractions.set(check.extractionId, await get(`/extractions/${encodeURIComponent(check.extractionId)}`));
         }
       }
-      rows.get(shapeOf(handoff)).extractions += [...extractions.values()].filter((e) => time(e.createdAt) > mergedAt).length;
+      const misses = [...extractions.values()].filter((e) => time(e.createdAt) > mergedAt).length;
+      rows.get(shapeOf(handoff)).extractions += misses;
+      mergedOf.set(handoff.id, { prUrl: watch.prUrl, extractions: misses });
     }
   }
 }
@@ -391,4 +427,168 @@ if (buckets) {
     if (lines.length > 1) printTable(lines);
     else process.stdout.write("none\n");
   }
+}
+
+if (shapes) {
+  const { execFileSync } = await import("node:child_process");
+  // The output of git in the current directory, or null when git fails, for example outside a checkout or with no
+  // origin/main.
+  const git = (...gitArgs) => {
+    try {
+      return execFileSync("git", gitArgs, { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] });
+    } catch {
+      return null;
+    }
+  };
+  // The owner/repo of origin, as in a PR URL. Null when the checkout has no origin.
+  const originRepo = (git("remote", "get-url", "origin") ?? "").trim().match(/github\.com[:/]([^/\s]+\/[^/\s]+?)(\.git)?$/)?.[1] ?? null;
+  // Each commit of origin/main: its sha and its message. A NUL ends a field, so a message can hold any other character.
+  const log = git("log", "origin/main", "--format=%H%x00%B%x00");
+  const commits = [];
+  if (log !== null) {
+    const fields = log.split("\0");
+    for (let i = 0; i + 1 < fields.length; i += 2) commits.push({ sha: fields[i].trim(), message: fields[i + 1] });
+  }
+  // The merge commit of each PR number: a merge "Merge pull request #N from …", or a squash whose subject ends "(#N)".
+  // The newest commit of the log comes first, so the first match is the last merge.
+  const mergeCommits = new Map();
+  // The PR numbers with a revert: a commit that says "Reverts <owner>/<repo>#N", or a merge of a branch revert-N-….
+  const reverted = new Set();
+  const escaped = (originRepo ?? "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  for (const { sha, message } of commits) {
+    const subject = message.split("\n")[0];
+    const number = subject.match(/^Merge pull request #(\d+) from /)?.[1] ?? subject.match(/\(#(\d+)\)\s*$/)?.[1];
+    if (number && !mergeCommits.has(Number(number))) mergeCommits.set(Number(number), sha);
+    if (originRepo) for (const m of message.matchAll(new RegExp(`Reverts ${escaped}#(\\d+)\\b`, "g"))) reverted.add(Number(m[1]));
+    const branch = subject.match(/^Merge pull request #\d+ from [^/\s]+\/revert-(\d+)-/)?.[1];
+    if (branch) reverted.add(Number(branch));
+  }
+  // The PR number of a prUrl of the repo of origin, or null.
+  const prNumber = (prUrl) => {
+    const m = prUrl?.match(/^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)$/);
+    return m && m[1] === originRepo ? Number(m[2]) : null;
+  };
+  // The changed lines of a merged PR, from its merge commit: insertions and deletions. Null when the PR is not in the
+  // log of origin/main.
+  const changedLines = (number) => {
+    const sha = number === null ? undefined : mergeCommits.get(number);
+    if (!sha) return null;
+    const stat = git("diff", "--shortstat", `${sha}^1`, sha);
+    if (stat === null) return null;
+    const count = (word) => Number(stat.match(new RegExp(`(\\d+) ${word}`))?.[1] ?? 0);
+    return count("insertion") + count("deletion");
+  };
+  // The size band of a run: the PR of a merged handoff, by its changed lines. The skim band applies only to a shape
+  // with a size limit.
+  const bandOf = (run) => {
+    const lines = changedLines(prNumber(mergedOf.get(run.id)?.prUrl));
+    if (lines === null) return "unknown";
+    const skimMax = run.handoffShape?.skimMaxLines;
+    if (skimMax !== null && skimMax !== undefined && lines <= skimMax) return "≤skim";
+    if (lines <= 200) return "≤200";
+    if (lines <= 500) return "≤500";
+    return ">500";
+  };
+
+  // The findings of the review rounds of each run, by the run that opened the round.
+  const findingsOf = new Map();
+  for (const review of await get("/reviews")) {
+    if (!findingsOf.has(review.reviewerRunId)) findingsOf.set(review.reviewerRunId, []);
+    findingsOf.get(review.reviewerRunId).push(...review.findings);
+  }
+  // The triage of the last answer of a finding: fix and file are faults, answer is not a fault. Null with no answer.
+  const triageOf = (finding) => finding.answers.at(-1)?.triage ?? null;
+  const MIN_RUNS = 10;
+  let noUsage = 0;
+  let noAnswer = 0;
+  // The sums of the columns of each row, by the key that keyOf gives a run.
+  const shapeTable = (keyOf, order) => {
+    const sums = new Map();
+    for (const run of handoffs) {
+      const key = keyOf(run);
+      if (key === null) continue;
+      if (!sums.has(key)) {
+        sums.set(key, {
+          runs: 0, withUsage: 0, cost: 0, seatB: 0, seatN: 0, slice: 0, withSlice: 0, regrill: 0, withRegrill: 0,
+          notFault: 0, answers: 0, extractions: 0, reverts: 0,
+        });
+      }
+      const s = sums.get(key);
+      s.runs++;
+      if (run.usage) {
+        s.withUsage++;
+        s.cost += run.usage.costUsd;
+      }
+      for (const finding of findingsOf.get(run.id) ?? []) {
+        const triage = triageOf(finding);
+        if (triage === "fix" || triage === "file") s[finding.severity === "blocking" ? "seatB" : "seatN"]++;
+        else if (triage === "answer") s.notFault++;
+      }
+      const outcome = run.handoffOutcome ?? null;
+      if (outcome !== null && outcome.sliceBlocking !== null) {
+        s.withSlice++;
+        s.slice += outcome.sliceBlocking;
+      }
+      if (outcome !== null && outcome.regrillBlocking !== null) {
+        s.withRegrill++;
+        s.regrill += outcome.regrillBlocking;
+      }
+      s.answers += answersOf.get(run.id) ?? 0;
+      const merged = mergedOf.get(run.id);
+      if (merged) {
+        s.extractions += merged.extractions;
+        if (reverted.has(prNumber(merged.prUrl))) s.reverts++;
+      }
+    }
+    const keys = [...sums.keys()].sort(order);
+    return [
+      ["runs", "cost/run", "seat-B/run", "seat-N/run", "slice-B/run", "regrill-B/run", "not-fault", "$/blocker", "answers", "extractions", "reverts"],
+      ...keys.map((key) => {
+        const s = sums.get(key);
+        const blockers = s.seatB + s.slice + s.regrill;
+        return [
+          s.runs < MIN_RUNS ? `${key}*` : key,
+          String(s.runs),
+          per(s.cost, s.withUsage, 2),
+          per(s.seatB, s.runs, 2),
+          per(s.seatN, s.runs, 2),
+          per(s.slice, s.withSlice, 2),
+          per(s.regrill, s.withRegrill, 2),
+          String(s.notFault),
+          blockers === 0 || s.withUsage === 0 ? "-" : (s.cost / blockers).toFixed(2),
+          String(s.answers),
+          String(s.extractions),
+          String(s.reverts),
+        ];
+      }),
+    ];
+  };
+  for (const run of handoffs) {
+    if (!run.usage) noUsage++;
+    noAnswer += (findingsOf.get(run.id) ?? []).filter((f) => triageOf(f) === null).length;
+  }
+  const byShape = shapeTable(shapeOf, (a, b) => (a === "none" ? -1 : b === "none" ? 1 : a < b ? -1 : a > b ? 1 : 0));
+  const BANDS = ["≤skim", "≤200", "≤500", ">500", "unknown"];
+  const REVIEWS = ["full", "light", "skim"];
+  const rank = (key) => {
+    const [band, review] = key.split("/");
+    return BANDS.indexOf(band) * REVIEWS.length + REVIEWS.indexOf(review);
+  };
+  const bySize = shapeTable((run) => (run.handoffShape ? `${bandOf(run)}/${run.handoffShape.review}` : null), (a, b) => rank(a) - rank(b));
+  for (const [title, first, lines] of [
+    ["Shapes: the cost against the faults found and missed", "shape", byShape],
+    ["Size bands: the size of the PR and the review", "size/review", bySize],
+  ]) {
+    process.stdout.write(`\n${title}\n\n`);
+    if (lines.length > 1) printTable([[first, ...lines[0]], ...lines.slice(1)]);
+    else process.stdout.write("none\n");
+  }
+  if ([...byShape, ...bySize].slice(1).some((line) => line[0].endsWith("*"))) {
+    process.stdout.write(`\n* fewer than ${MIN_RUNS} runs: too few runs for a change of a threshold.\n`);
+  }
+  if (noUsage > 0) process.stdout.write(`\n${noUsage} handoff run(s) with no usage: not in cost/run and $/blocker.\n`);
+  if (noAnswer > 0) process.stdout.write(`\n${noAnswer} finding(s) with no answer: not in seat-B/run, seat-N/run and not-fault.\n`);
+  const noShape = handoffs.filter((r) => !r.handoffShape).length;
+  if (noShape > 0) process.stdout.write(`\n${noShape} handoff run(s) with no shape: not in the size bands.\n`);
+  if (log === null) process.stdout.write("\ngit log origin/main failed in this directory: each size band is unknown, and no PR has a revert.\n");
 }
