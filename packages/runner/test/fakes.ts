@@ -660,7 +660,7 @@ export function fakeClient() {
       ),
       failUnreadable: vi.fn(async (_id: string, _error: string): Promise<void> => {}),
       heartbeat: vi.fn(async (id: string) => run({ id, lastHeartbeatAt: now })),
-      interrupt: vi.fn(async (id: string, reason: string, _more?: { resumeAt?: string }) =>
+      interrupt: vi.fn(async (id: string, reason: string, _more?: { resumeAt?: string; drained?: true }) =>
         run({ id, status: "interrupted", error: reason }),
       ),
       addMessage: vi.fn(async (runId: string, input: { text: string }, _options?: RequestOptions) =>

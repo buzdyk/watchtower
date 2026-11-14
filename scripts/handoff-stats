@@ -52,6 +52,12 @@
 //   output-defects  of them, the runs whose proof showed a defect (proofDefects > 0).
 //   no-outcome  the runs of the bucket with no handoffOutcome.
 //
+// With --buckets, two more tables show what gives the full review (WT-845). The review reasons table gives the count
+// of the counted handoff runs for each reviewReason of their shape, in name order: review-path is rule 4, which reads
+// the full review paths, and hold-path is rule 4 of a shape from before WT-845, which read the merge hold paths. The
+// review paths table gives, for each path in the reviewPaths of a shape, the count of the runs that it matched, the
+// most first. A run can match more than one path.
+//
 // A watch can get a new PR. The api gives only the time that the watch got its last PR (prOpenedAt). A handoff and an
 // answer run are on the same PR when both are before that time or both are at or after it. Thus the script cannot
 // tell the earlier PRs of a watch apart.
@@ -65,7 +71,7 @@
 //
 //   --since DATE  the start of the window: a date, for example 2026-11-01, which is 00:00 UTC, or a time with Z or
 //                 an offset, for example 2026-11-01T09:00+08:00. Default: 7 days before now.
-//   --buckets     also print the pLight and the pOutput tables.
+//   --buckets     also print the pLight, the pOutput, the review reasons and the review paths tables.
 //
 // WATCHTOWER_API_URL is the api, default http://localhost:8100. WATCHTOWER_TOKEN, when set, goes in each request.
 
@@ -367,5 +373,22 @@ if (buckets) {
   const noBucket = handoffs.filter((r) => r.handoffShape?.pLight == null || r.handoffShape?.pOutput == null).length;
   if (noBucket > 0) {
     process.stdout.write(`\n${noBucket} handoff run(s) with no shape or with a null probability: in no bucket.\n`);
+  }
+  // The count of the runs for each key that keysOf gives a run, as the rows of a table.
+  const countTable = (header, keysOf, order) => {
+    const counts = new Map();
+    for (const run of handoffs) for (const key of keysOf(run)) counts.set(key, (counts.get(key) ?? 0) + 1);
+    return [header, ...[...counts.entries()].sort(order).map(([key, count]) => [key, String(count)])];
+  };
+  const byName = ([a], [b]) => (a < b ? -1 : a > b ? 1 : 0);
+  const reasons = countTable(["reviewReason", "handoffs"], (run) => (run.handoffShape ? [run.handoffShape.reviewReason] : []), byName);
+  const paths = countTable(["reviewPath", "handoffs"], (run) => run.handoffShape?.reviewPaths ?? [], (a, b) => b[1] - a[1] || byName(a, b));
+  for (const [title, lines] of [
+    ["Review reasons: what picked the review", reasons],
+    ["Review paths: the full review paths that matched", paths],
+  ]) {
+    process.stdout.write(`\n${title}\n\n`);
+    if (lines.length > 1) printTable(lines);
+    else process.stdout.write("none\n");
   }
 }

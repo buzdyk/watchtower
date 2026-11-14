@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
-import { ApiRequestError, type HandoffAfterDev, type InProgressWatch, type MergeMain, type ReplyRound, type ReplyRoundStatus, Run, UnreadableBodyError, UnreadableRunError, type WaitingChecks, type Wakeup } from "@watchtower/contract";
+import { ApiRequestError, DRAIN_MS, drainedError, type HandoffAfterDev, type InProgressWatch, type MergeMain, type ReplyRound, type ReplyRoundStatus, Run, UnreadableBodyError, UnreadableRunError, type WaitingChecks, type Wakeup } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { describe, expect, it, vi } from "vitest";
 import { createCheckout } from "../src/checkout.ts";
@@ -13,7 +13,7 @@ import { fixedSettings } from "../src/config.ts";
 import { createRunner, linearNote, type RunnerDeps } from "../src/runner.ts";
 import { POST_TIMEOUT_MS } from "../src/post.ts";
 import type { QueryUsage } from "../src/usage.ts";
-import { chatReplyPrompt, handoffPrompt } from "../src/prompts.ts";
+import { chatReplyPrompt, drainRequest, handoffPrompt } from "../src/prompts.ts";
 import { handoffSkills } from "../src/handoff/blocks.ts";
 import { pluginSkill } from "../src/bundle.ts";
 import type { ChangeStream, StreamEvent } from "../src/events.ts";
@@ -1858,6 +1858,209 @@ describe("dev runs", () => {
     expect(hookOutput).toMatchObject({ continue: false });
     expect(linear.setStatus).toHaveBeenLastCalledWith("WT-12", "Scoping");
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
+  });
+
+  // The drain request and drain_stop (WT-847). The drain record names the runner from the middle of the turn: a drain
+  // at the claim claims no run.
+  describe("a drain of the runner during the turn", () => {
+    const NOTE = "The changes are committed on the branch. Next: open the PR.";
+    const drainRecord = () => ({ opsRunId: null, runner: RUNNER_ID, since: new Date().toISOString(), until: new Date(Date.now() + DRAIN_MS).toISOString() });
+    const signal = new AbortController().signal;
+    const toolResult = (over: Record<string, unknown> = {}) =>
+      ({ hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: {}, tool_response: "", tool_use_id: "toolu_1", ...over }) as never;
+    const toolFailure = (over: Record<string, unknown> = {}) =>
+      ({ hook_event_name: "PostToolUseFailure", tool_name: "Bash", tool_input: {}, error: "exit 1", tool_use_id: "toolu_1", ...over }) as never;
+    // The additionalContext of each hook with no matcher of the event of the input, for one tool result.
+    async function contextOf(options: Options, input: never): Promise<string[]> {
+      const event = (input as { hook_event_name: "PostToolUse" | "PostToolUseFailure" }).hook_event_name;
+      const outputs = [];
+      for (const m of options.hooks![event]!.filter((m) => m.matcher === undefined)) {
+        for (const hook of m.hooks) outputs.push(await hook(input, "toolu_1", { signal }));
+      }
+      return outputs.flatMap((o) => {
+        const context = (o as { hookSpecificOutput?: { additionalContext?: string } }).hookSpecificOutput?.additionalContext;
+        return context === undefined ? [] : [context];
+      });
+    }
+
+    it("adds the request to the next tool result of the main agent once, not to a subagent call, and drain_stop interrupts the run with a drained wakeup", async () => {
+      const shared = fakeClient();
+      const contexts: string[][] = [];
+      let stopOutput: unknown;
+      const { runner, fake, runUpdates } = setup({
+        shared,
+        script: async function* ({ options, call }) {
+          yield init("sdk-1");
+          contexts.push(await contextOf(options, toolResult()));
+          shared.drain.record = drainRecord();
+          await runner.poll();
+          contexts.push(await contextOf(options, toolResult({ agent_id: "agent-1", agent_type: "general-purpose" })));
+          contexts.push(await contextOf(options, toolFailure({ agent_id: "agent-1", agent_type: "general-purpose" })));
+          // A failed tool call of the main agent gets the request too.
+          contexts.push(await contextOf(options, toolFailure()));
+          contexts.push(await contextOf(options, toolResult()));
+          await call("drain_stop", { note: NOTE });
+          const matcher = options.hooks!.PostToolUse!.find((m) => m.matcher === "mcp__watchtower__drain_stop")!;
+          stopOutput = await matcher.hooks[0]!({} as never, "t1", { signal });
+          yield result({ subtype: "error_during_execution" });
+        },
+      });
+      await runner.claim();
+      await runner.idle();
+      expect(contexts).toEqual([[], [], [], [drainRequest("dev")], []]);
+      expect(stopOutput).toMatchObject({ continue: false, stopReason: "Stopped for a drain of the runner." });
+      expect(fake.runs.addMessage).toHaveBeenCalledWith(
+        "run1",
+        { text: `The agent stopped at a safe point for a drain of the runner. Note: ${NOTE}` },
+        { timeoutMs: POST_TIMEOUT_MS },
+      );
+      expect(fake.runs.interrupt).toHaveBeenCalledExactlyOnceWith(
+        "run1",
+        drainedError(NOTE),
+        { drained: true, runner: RUNNER_ID },
+        { timeoutMs: POST_TIMEOUT_MS },
+      );
+      expect(runUpdates().some(([, u]) => (u as { status?: string }).status === "done" || (u as { status?: string }).status === "failed")).toBe(false);
+    });
+
+    it("refuses drain_stop with no drain, and the turn goes on to its usual end", async () => {
+      let refused: unknown;
+      const { runner, fake, runUpdates } = setup({
+        script: async function* ({ tools, call }) {
+          yield init("sdk-1");
+          refused = await call("drain_stop", { note: NOTE });
+          await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+          expect(tools.drained()).toBeNull();
+          yield result();
+        },
+      });
+      await runner.claim();
+      await runner.idle();
+      expect(refused).toMatchObject({ isError: true });
+      expect(fake.runs.interrupt).not.toHaveBeenCalled();
+      expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
+    });
+
+    it("ends the run as usual when the agent ends the turn another way after the request", async () => {
+      const shared = fakeClient();
+      const { runner, fake, runUpdates } = setup({
+        shared,
+        script: async function* ({ options, call }) {
+          yield init("sdk-1");
+          shared.drain.record = drainRecord();
+          await runner.poll();
+          expect(await contextOf(options, toolResult())).toEqual([drainRequest("dev")]);
+          await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+          yield result();
+        },
+      });
+      await runner.claim();
+      await runner.idle();
+      expect(fake.runs.interrupt).not.toHaveBeenCalled();
+      expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
+    });
+
+    // A hand back ends the run, also after the request (WT-847: the usual end).
+    it("ends the run as after a hand back when the agent hands back after the request", async () => {
+      const shared = fakeClient();
+      const { runner, fake, linear, runUpdates } = setup({
+        shared,
+        script: async function* ({ options, call }) {
+          yield init("sdk-1");
+          shared.drain.record = drainRecord();
+          await runner.poll();
+          expect(await contextOf(options, toolResult())).toEqual([drainRequest("dev")]);
+          await call("hand_back", { gap: "No store chosen." });
+          yield result({ subtype: "error_during_execution" });
+        },
+      });
+      await runner.claim();
+      await runner.idle();
+      expect(fake.runs.interrupt).not.toHaveBeenCalled();
+      expect(linear.setStatus).toHaveBeenLastCalledWith("WT-12", "Scoping");
+      expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
+    });
+
+    it("ends the run as after a hand back, not drained, when the agent calls hand_back and drain_stop in one turn", async () => {
+      const shared = fakeClient();
+      const { runner, fake, linear, runUpdates } = setup({
+        shared,
+        script: async function* ({ call }) {
+          yield init("sdk-1");
+          shared.drain.record = drainRecord();
+          await runner.poll();
+          await call("hand_back", { gap: "No store chosen." });
+          await call("drain_stop", { note: NOTE });
+          yield result({ subtype: "error_during_execution" });
+        },
+      });
+      await runner.claim();
+      await runner.idle();
+      expect(fake.runs.interrupt).not.toHaveBeenCalled();
+      expect(fake.runs.addMessage).not.toHaveBeenCalledWith("run1", { text: expect.stringContaining("drain") }, expect.anything());
+      expect(linear.setStatus).toHaveBeenLastCalledWith("WT-12", "Scoping");
+      expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
+    });
+
+    // agent-turn gives the hook the kind of the run: each kind gets its safe point.
+    const inReview = issue({ status: "In Review" });
+    const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
+    it.each([
+      ["scoping", run({ kind: "scoping" }), issue({ status: "Scoping" })],
+      ["handoff", run({ kind: "handoff" }), inReview],
+      ["merge", run({ kind: "merge" }), inReview],
+      ["answer", run({ kind: "answer" }), inReview],
+      ["check", run({ id: "cr1", watchId: "wc1", issue: null, kind: "check", prompt: "" }), inReview],
+      ["chat", run({ issue: null, kind: "chat", prompt: "Hi" }), inReview],
+    ] as const)("gives a %s run the request of its kind", async (kind, queued, found) => {
+      const shared = fakeClient();
+      let contexts: string[] | undefined;
+      const { runner, fake, calls } = setup({
+        shared,
+        queue: [queued],
+        found,
+        script: async function* ({ options }) {
+          yield init("sdk-1");
+          shared.drain.record = drainRecord();
+          await runner.poll();
+          contexts = await contextOf(options, toolResult());
+          yield result();
+        },
+      });
+      fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
+      if (kind === "check") {
+        fake.watches.checks.mockResolvedValue([checkOf({ id: "c1", watchId: "w1", status: "running", releaseId: "rel1", checkRunId: "cr1" })]);
+      }
+      await runner.claim();
+      await runner.idle();
+      expect(calls).toHaveLength(1);
+      expect(contexts).toEqual([drainRequest(kind)]);
+    });
+
+    it("sets the run waiting after a question that comes after the request", async () => {
+      const shared = fakeClient();
+      const { runner, fake, runUpdates } = setup({
+        shared,
+        script: async function* ({ call }) {
+          yield init("sdk-1");
+          shared.drain.record = drainRecord();
+          await runner.poll();
+          await call("ask_question", {
+            question: "SQLite or Postgres?",
+            options: [
+              { key: "a", label: "SQLite" },
+              { key: "b", label: "Postgres" },
+            ],
+            recommendation: "a",
+          });
+          yield result({ subtype: "error_during_execution" });
+        },
+      });
+      await runner.claim();
+      await runner.idle();
+      expect(fake.runs.interrupt).not.toHaveBeenCalled();
+      expect(runUpdates().at(-1)).toEqual(["run1", { status: "waiting", runner: RUNNER_ID }]);
+    });
   });
 
   it("hand_back comments once and moves the issue to Scoping", async () => {
@@ -3833,7 +4036,7 @@ describe("handoff runs", () => {
     // With no Jev, the run gets the safe shape before its turn (ADR 0031).
     expect(runUpdates()[0]).toEqual([
       "run1",
-      { handoffShape: { proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev", model: null, pOutput: null, pLight: null, outputThreshold: null, lightThreshold: null, skimMaxLines: null }, runner: RUNNER_ID },
+      { handoffShape: { proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev", model: null, pOutput: null, pLight: null, outputThreshold: null, lightThreshold: null, skimMaxLines: null, reviewPaths: null }, runner: RUNNER_ID },
     ]);
     expect(runUpdates()[1]).toEqual(["run1", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs", cwd: "/repo/.worktrees/wt-12" }]);
     // The agent ends: the run is done, and the issue stays In Review.
@@ -3984,7 +4187,7 @@ describe("handoff runs", () => {
   });
 
   it("run the steps and get the skills and the lines of the stored shape (ADR 0031)", async () => {
-    const shape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev@1", pOutput: 0.9, pLight: 0.9, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50 } as const;
+    const shape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev@1", pOutput: 0.9, pLight: 0.9, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] as string[] } as const;
     const { fake, runner, calls } = setup({ queue: [handoffRun({ handoffShape: shape })], found: inReview });
     withPr(fake);
     await runner.claim();
@@ -3998,7 +4201,7 @@ describe("handoff runs", () => {
   });
 
   it("run the steps of a skim shape with only proof-pr, and tell the main agent that it holds the two seats (WT-825)", async () => {
-    const shape = { proof: "output", proofReason: "jev", review: "skim", reviewReason: "size", model: "jev@1", pOutput: 0.9, pLight: 0.5, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50 } as const;
+    const shape = { proof: "output", proofReason: "jev", review: "skim", reviewReason: "size", model: "jev@1", pOutput: 0.9, pLight: 0.5, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] as string[] } as const;
     const { fake, runner, calls } = setup({ queue: [handoffRun({ handoffShape: shape })], found: inReview });
     withPr(fake);
     await runner.claim();
@@ -4260,7 +4463,7 @@ describe("handoff runs", () => {
   });
 
   it("keep the skills and the lines of the stored shape on a resume (ADR 0031)", async () => {
-    const shape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev@1", pOutput: 0.9, pLight: 0.9, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50 } as const;
+    const shape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev@1", pOutput: 0.9, pLight: 0.9, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] as string[] } as const;
     const { runner, calls } = resumeHandoff({ handoffShape: shape });
     await runner.poll();
     await runner.idle();
@@ -4272,7 +4475,7 @@ describe("handoff runs", () => {
 
   it("resume a handoff run with the shape that it stored, and ask Jev no second time (ADR 0031)", async () => {
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn() };
-    const handoffShape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.9, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50 } as const;
+    const handoffShape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.9, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] as string[] } as const;
     const { runner, calls, runUpdates } = resumeHandoff({ handoffShape }, "question-answered", jev);
     await runner.poll();
     await runner.idle();
@@ -8039,17 +8242,111 @@ describe("chats", () => {
     const hooks = calls[0]!.options.hooks!;
     expect(hooks.PreToolUse!.map((h) => h.matcher)).toEqual(["Skill"]);
     expect(hooks.PostToolUse![0]!.matcher).toBe("mcp__watchtower__ask_question");
-    for (const event of ["PostToolUseFailure", "Stop", "SubagentStart", "SubagentStop"] as const) expect(hooks[event]).toHaveLength(1);
+    for (const event of ["Stop", "SubagentStart", "SubagentStop"] as const) expect(hooks[event]).toHaveLength(1);
+    // The activity record, then the drain request.
+    expect(hooks.PostToolUseFailure).toHaveLength(2);
+  });
+
+  // The chat options have their own hooks: the drain request on a tool result and on a failed tool call, and the
+  // end of the turn after drain_stop.
+  it("gives a chat the drain request, ends its turn after drain_stop, and interrupts the run with a drained wakeup", async () => {
+    const NOTE = "The reply is half written. Next: finish the reply.";
+    const shared = fakeClient();
+    const signal = new AbortController().signal;
+    const contexts: string[][] = [];
+    let stopOutput: unknown;
+    async function contextOf(options: Options, event: "PostToolUse" | "PostToolUseFailure"): Promise<string[]> {
+      const input = { hook_event_name: event, tool_name: "Read", tool_input: {}, tool_response: "", error: "no file", tool_use_id: "toolu_1" } as never;
+      const outputs = [];
+      for (const m of options.hooks![event]!.filter((m) => m.matcher === undefined)) {
+        for (const hook of m.hooks) outputs.push(await hook(input, "toolu_1", { signal }));
+      }
+      return outputs.flatMap((o) => {
+        const context = (o as { hookSpecificOutput?: { additionalContext?: string } }).hookSpecificOutput?.additionalContext;
+        return context === undefined ? [] : [context];
+      });
+    }
+    const { runner, fake, runUpdates } = setup({
+      shared,
+      queue: [chat()],
+      env,
+      script: async function* ({ options, call }) {
+        yield init("sdk-1", connected);
+        contexts.push(await contextOf(options, "PostToolUse"));
+        shared.drain.record = {
+          opsRunId: null,
+          runner: RUNNER_ID,
+          since: new Date().toISOString(),
+          until: new Date(Date.now() + DRAIN_MS).toISOString(),
+        };
+        await runner.poll();
+        contexts.push(await contextOf(options, "PostToolUse"));
+        contexts.push(await contextOf(options, "PostToolUseFailure"));
+        await call("drain_stop", { note: NOTE });
+        const matcher = options.hooks!.PostToolUse!.find((m) => m.matcher === "mcp__watchtower__drain_stop")!;
+        stopOutput = await matcher.hooks[0]!({} as never, "t1", { signal });
+        yield result({ subtype: "error_during_execution" });
+      },
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(contexts).toEqual([[], [drainRequest("chat")], []]);
+    expect(stopOutput).toMatchObject({ continue: false, stopReason: "Stopped for a drain of the runner." });
+    expect(fake.runs.addMessage).toHaveBeenCalledWith(
+      "run1",
+      { text: `The agent stopped at a safe point for a drain of the runner. Note: ${NOTE}` },
+      { timeoutMs: POST_TIMEOUT_MS },
+    );
+    expect(fake.runs.interrupt).toHaveBeenCalledExactlyOnceWith(
+      "run1",
+      drainedError(NOTE),
+      { drained: true, runner: RUNNER_ID },
+      { timeoutMs: POST_TIMEOUT_MS },
+    );
+    expect(runUpdates().some(([, u]) => ["done", "failed"].includes((u as { status?: string }).status ?? ""))).toBe(false);
+  });
+
+  it("gives a chat the drain request on a failed tool call of the main agent", async () => {
+    const shared = fakeClient();
+    let context: unknown;
+    const { runner } = setup({
+      shared,
+      queue: [chat()],
+      env,
+      script: async function* ({ options }) {
+        yield init("sdk-1", connected);
+        shared.drain.record = {
+          opsRunId: null,
+          runner: RUNNER_ID,
+          since: new Date().toISOString(),
+          until: new Date(Date.now() + DRAIN_MS).toISOString(),
+        };
+        await runner.poll();
+        const input = { hook_event_name: "PostToolUseFailure", tool_name: "Read", tool_input: {}, error: "no file", tool_use_id: "toolu_1" } as never;
+        const hooks = options.hooks!.PostToolUseFailure!.filter((m) => m.matcher === undefined).flatMap((m) => m.hooks);
+        const outputs = await Promise.all(hooks.map((hook) => hook(input, "toolu_1", { signal: new AbortController().signal })));
+        context = outputs.map((o) => (o as { hookSpecificOutput?: { additionalContext?: string } }).hookSpecificOutput?.additionalContext).filter(Boolean);
+        yield result();
+      },
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(context).toEqual([drainRequest("chat")]);
   });
 
   // The person is in the chat, so the agent asks in its reply (ADR 0038).
-  it("gives a chat only search_web, record_extraction and suggest_issues of the watchtower tools", async () => {
+  it("gives a chat only search_web, record_extraction, suggest_issues and drain_stop of the watchtower tools", async () => {
     const webSearch = { ask: vi.fn(async () => "fence") };
     const { runner, calls } = setup({ queue: [chat()], env, script: chatDone, webSearch });
     await runner.claim();
     await runner.idle();
     const watchtower = calls[0]!.options.allowedTools!.filter((t) => t.startsWith("mcp__watchtower__")).toSorted();
-    expect(watchtower).toEqual(["mcp__watchtower__record_extraction", "mcp__watchtower__search_web", "mcp__watchtower__suggest_issues"]);
+    expect(watchtower).toEqual([
+      "mcp__watchtower__drain_stop",
+      "mcp__watchtower__record_extraction",
+      "mcp__watchtower__search_web",
+      "mcp__watchtower__suggest_issues",
+    ]);
   });
 
   it("works a chat run of a chat in the repo root after the checkout update, and posts suggest_issues to the chat", async () => {
@@ -8597,7 +8894,7 @@ describe("check runs", () => {
       "Read",
       "Glob",
       "Grep",
-      ...["ask_question", "record_extraction", "record_ask", "record_check_result", "live_get"].map((t) => `mcp__watchtower__${t}`),
+      ...["ask_question", "record_extraction", "record_ask", "record_check_result", "live_get", "drain_stop"].map((t) => `mcp__watchtower__${t}`),
     ]);
     expect(options.env).not.toHaveProperty("GH_TOKEN");
     expect(options.env).not.toHaveProperty("LINEAR_TOKEN");
@@ -8653,7 +8950,7 @@ describe("check runs", () => {
       await runner.claim();
       await runner.idle();
       const { options } = calls[0]!;
-      expect(options.allowedTools).toEqual(["Read", "Glob", "Grep", ...mcp(BASE)]);
+      expect(options.allowedTools).toEqual(["Read", "Glob", "Grep", ...mcp([...BASE, "drain_stop"])]);
       expect(append(options)).toContain("and it only reads.");
       expect(append(options)).toContain("for example because it needs a write or a browser.");
       expect(append(options)).not.toContain("test_post");
@@ -8665,7 +8962,7 @@ describe("check runs", () => {
       await runner.claim();
       await runner.idle();
       const { options } = calls[0]!;
-      expect(options.allowedTools).toEqual(["Read", "Glob", "Grep", ...mcp([...BASE, ...TEST_TOOL_NAMES])]);
+      expect(options.allowedTools).toEqual(["Read", "Glob", "Grep", ...mcp([...BASE, ...TEST_TOOL_NAMES, "drain_stop"])]);
       expect(options.tools).toEqual(["Read", "Glob", "Grep"]);
       expect(options.disallowedTools).toEqual(["Agent", "Bash", "Edit", "Write", "NotebookEdit", "WebSearch", "WebFetch"]);
       expect(options.env).not.toHaveProperty("GH_TOKEN");
@@ -8699,9 +8996,9 @@ describe("check runs", () => {
       await runner.claim();
       await runner.idle();
       expect(calls.map((c) => c.options.allowedTools)).toEqual([
-        ["Read", "Glob", "Grep", ...mcp(BASE)],
-        ["Read", "Glob", "Grep", ...mcp([...BASE, ...TEST_TOOL_NAMES])],
-        ["Read", "Glob", "Grep", ...mcp(BASE)],
+        ["Read", "Glob", "Grep", ...mcp([...BASE, "drain_stop"])],
+        ["Read", "Glob", "Grep", ...mcp([...BASE, ...TEST_TOOL_NAMES, "drain_stop"])],
+        ["Read", "Glob", "Grep", ...mcp([...BASE, "drain_stop"])],
       ]);
       expect(append(calls[1]!.options)).toContain("A write goes only to the test PR #123 and its watch.");
     });
@@ -8727,7 +9024,7 @@ describe("check runs", () => {
       withChecks(fake);
       await runner.claim();
       await runner.idle();
-      expect(calls[0]!.options.allowedTools).toEqual(["Read", "Glob", "Grep", ...mcp(BASE)]);
+      expect(calls[0]!.options.allowedTools).toEqual(["Read", "Glob", "Grep", ...mcp([...BASE, "drain_stop"])]);
       expect(lines.filter((l) => l.startsWith("release_test_pr"))).toEqual([
         "release_test_pr: the runner cannot read the GitHub repo of the origin of WATCHTOWER_REPO, so no check run gets the test tools of PR #123",
       ]);

@@ -4,7 +4,7 @@
 
 [ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) removes `watchtower.yaml`. The process profile of a team is its bundle ([ADR 0034](0034-the-store-holds-the-instructions-of-the-runs.md)).
 
-[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) holds the threshold of each axis of rule 3 and the limit of the size rule: the `outputProofThreshold`, the `lightReviewThreshold` and the `skimMaxLines` of the settings of the team. A change of a threshold or of the limit goes to the settings, not to the contract.
+[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) holds the threshold of each axis of rule 3, the limit of the size rule and the full review paths of rule 4: the `outputProofThreshold`, the `lightReviewThreshold`, the `skimMaxLines` and the `fullReviewPaths` of the settings of the team. A change of a threshold, of the limit or of the full review paths goes to the settings, not to the contract.
 
 Status: accepted
 Date: 2026-11-10
@@ -46,14 +46,19 @@ round. The proof axis changes the proof only for a PR with a web change. For a P
 change, `shots` and `output` give the same proof.
 
 `HandoffShape` in `packages/contract` holds the value of each axis and the reason for each value:
-`jev`, `jev-unsure`, `no-jev`, `hold-path`, `user` or `size`. It also holds the Jev model that
+`jev`, `jev-unsure`, `no-jev`, `review-path`, `user` or `size`. It also holds the Jev model that
 answered, the two probabilities `pOutput` and `pLight`, the thresholds `outputThreshold` and
-`lightThreshold` of the pick, and the limit `skimMaxLines` of the size rule at the pick. With no
-Jev answer, all six are null. `Run.handoffShape`
+`lightThreshold` of the pick, the limit `skimMaxLines` of the size rule at the pick, and
+`reviewPaths`: the paths of the branch that matched a full review path (rule 4), sorted, at most
+20, and `[]` when no path matched. With no Jev answer, all seven are null. `Run.handoffShape`
 stores it. It is null for a run that is not a handoff run, and null until the runner picks the
 shape. A stored shape with a Jev answer and no threshold keys reads 0.8 for each threshold. A
-stored shape with a Jev answer and no `skimMaxLines` key reads 50. With no Jev answer, the read
-gives null for these keys.
+stored shape with a Jev answer and no `skimMaxLines` key reads 50. A stored shape with no
+`reviewPaths` key reads null. With no Jev answer, the read gives null for these keys.
+
+The reason `hold-path` is rule 4 of the shapes from before WT-845, when rule 4 read the merge hold
+paths. A stored shape keeps it, and the watch page shows it. A write of a new shape with
+`hold-path` gets 400.
 
 ### The pick
 
@@ -79,14 +84,25 @@ rules apply in this order:
    go to Jev. It does not read `pLight`: on 2026-11-14 the
    first 10 shaped runs had `pLight` at most 0.56, so a second `pLight` threshold does not apply.
    Only the size rule gives `skim`.
-4. Hold paths: this rule applies only after rule 3 and the size rule. When a path of a file that
-   the branch changes matches a merge hold path
-   ([ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md)), the review is
-   `full` with the reason `hold-path`. This rule reads each path of the branch, also the paths
-   that do not go to Jev. This rule wins over the answer of Jev and over the size rule. The proof
-   axis stays as rule 3 gives it. Rule 4 reads the paths at the pick. A hold path that a fix of
-   the run adds does not change the shape. The merge rule of ADR 0021 still holds that PR for a
-   person.
+4. Full review paths: this rule applies only after rule 3 and the size rule. When a path of a
+   file that the branch changes matches a glob of `fullReviewPaths`, a setting of the team, the
+   review is `full` with the reason `review-path`, and `reviewPaths` lists the paths that
+   matched. This rule reads each path of the branch, also the paths that do not go to Jev. This
+   rule wins over the answer of Jev and over the size rule. The proof axis stays as rule 3 gives
+   it. Rule 4 reads the paths at the pick. A full review path that a fix of the run adds does not
+   change the shape. When `fullReviewPaths` is empty, this rule never applies.
+   The default `fullReviewPaths` are the files that give powers to a run: the merge rule and its
+   check (`packages/contract/src/merge.ts`, `packages/runner/src/merge-check.ts`), the gate
+   (`packages/runner/src/gate.ts`), the env of a run (`packages/runner/src/run-env.ts`), the
+   MCP server build (`packages/runner/src/mcp-servers.ts`), the tool lists
+   (`packages/runner/src/tools.ts` and the `*-tools.ts` files of the handoff, answer, issue,
+   scoping, ops and test runs) and the PR URL check (`packages/runner/src/pr-url.ts`).
+   Rule 4 does not read the merge hold paths
+   ([ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md)). A PR that touches
+   only a merge hold path gets its review from rule 3 and the size rule, and the merge rule of
+   ADR 0021 still holds that PR for a person. On 2026-11-14, 23 of 35 shaped handoff runs got
+   `full` with the reason `hold-path` when rule 4 read the merge hold paths, most for
+   `docs/adrs/**`, `packages/contract/src/client.ts` and the migrations (WT-845).
 
 When the runner cannot store `handoffShape`, the run does not start. It fails with an error that
 names the failed write, and a new start of the run picks again. So the stored shape is always
@@ -154,7 +170,9 @@ The review round of the run holds the findings of the reviewer's seat, and
 merge. `scripts/handoff-stats --buckets` puts each run in a bucket of 0.05 by its `pLight` and
 by its `pOutput`, and counts the outcomes of each bucket. The `pLight` table has the columns
 `skim`, `skim-regrill` and `skim-answers` for the `skim` runs. A run with a null probability is
-in no bucket. A run with no outcome counts only in the `no-outcome` column of its bucket.
+in no bucket. A run with no outcome counts only in the `no-outcome` column of its bucket. Two more
+tables give the count of the runs for each review reason, `review-path` and `hold-path`
+included, and the count of the runs for each path of `reviewPaths`.
 
 A `full` run with a slice-grill blocker is the proxy for a blocker that a `light` review misses.
 The fix of that blocker comes before the reviewer's seat, so the proxy can only raise a
@@ -172,16 +190,18 @@ Rejected:
   PR also gets `output` proof.
   When Jev is not sure, fails or has no token, the run gets the full process of `/handoff-pr`.
 - A PR with `output` proof, no binary file and at most `skimMaxLines` changed lines gets `skim`
-  review, with no subagent, when it touches no hold path.
-- A PR that touches a hold path at the pick gets `full` review, also when Jev is sure. A hold
-  path that a fix adds after the pick does not change the review, but the PR still waits for a
-  person to merge it.
+  review, with no subagent, when it touches no full review path.
+- A PR that touches a full review path at the pick gets `full` review, also when Jev is sure. A
+  full review path that a fix adds after the pick does not change the review.
+- A PR that touches a merge hold path and no full review path gets the review of rule 3 and the
+  size rule. It still waits for a person to merge it.
 - The watch page shows the shape and the reason for each axis.
 - `scripts/handoff-stats` gives the hours, the subagents, the tool calls and the misses of the
   handoff runs for each shape.
 - `scripts/handoff-stats --buckets` gives the outcomes of the handoff runs for each bucket of
-  `pLight` and `pOutput`. A change of a threshold or of `skimMaxLines` goes to the settings of
-  the team.
+  `pLight` and `pOutput`, and the count of the runs for each review reason and for each matched
+  full review path. A change of a threshold, of `skimMaxLines` or of `fullReviewPaths` goes to
+  the settings of the team.
 - A change to the steps of `/handoff-pr` goes to the instruction blocks in the runner too.
 - Answer runs and merge runs keep their process.
 
@@ -194,4 +214,4 @@ Rejected:
 - Issues: WT-758 (handoff shapes), WT-430 (a limit for each repo), WT-111 (the skills in the
   runner), WT-816 (the outcome record), WT-815 (the thresholds), WT-825 (the `skim` review),
   WT-814 (the thresholds in the team settings), WT-834 (the limit of the size rule in the team
-  settings).
+  settings), WT-845 (the full review paths of rule 4).

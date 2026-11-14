@@ -229,6 +229,21 @@ describe("the supervisor", () => {
     expect(options.mcpServers!.watchtower).toHaveProperty("timeout", 60 * 60_000);
     expect(options.allowedTools).toEqual(OPS_TOOLS.map((t) => `mcp__watchtower__${t}`));
     expect(OPS_TOOL_NAMES).toEqual(options.allowedTools);
+    // An ops run gets no drain request: no drain_stop, and no PostToolUse hook adds context in a drain.
+    expect(options.allowedTools).not.toContain("mcp__watchtower__drain_stop");
+    for (const event of ["PostToolUse", "PostToolUseFailure"] as const) {
+      for (const m of options.hooks![event] ?? []) {
+        if (m.matcher !== undefined) continue;
+        for (const hook of m.hooks) {
+          const out = await (hook as HookCallback)(
+            { hook_event_name: event, tool_name: `mcp__watchtower__${OP_CHECK}`, tool_input: {}, tool_response: "", error: "", tool_use_id: "t1", session_id: "s", transcript_path: "", cwd: "" } as never,
+            "t1",
+            { signal: new AbortController().signal },
+          );
+          expect(JSON.stringify(out ?? {})).not.toContain("additionalContext");
+        }
+      }
+    }
     expect(options).not.toHaveProperty("permissionMode");
     expect(options.disallowedTools).toBeUndefined();
     expect(typeof options.systemPrompt).toBe("string");

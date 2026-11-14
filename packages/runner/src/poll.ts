@@ -32,8 +32,9 @@ const NO_HEARTBEAT = "No heartbeat. The runner stopped without a clean shutdown.
 // The missed heartbeats after which a running run that no runner process runs is interrupted.
 const STALE_BEATS = 3;
 
-// The wakeups whose turn completes a turn that was cut: a stop of the runner, or a usage limit.
-const CUT = new Set<string>(["runner-restarted", "usage-limit"]);
+// The wakeups whose turn completes a turn that was cut: a stop of the runner, a usage limit, or a stop of the agent at
+// a safe point for a drain.
+const CUT = new Set<string>(["runner-restarted", "usage-limit", "drained"]);
 // The wakeups of an answer of the user. A review-disputed wakeup is not in the set: it is a verdict of the reviewer
 // run, so its block gets no "Your answer waits" note.
 const ANSWERED = new Set<string>(["question-answered", "review-answered"]);
@@ -183,7 +184,7 @@ export function createPoll({
     const seen = runsSeen();
     // One turn gets each pending answer of the run. The poll starts it only when the run has no open
     // question, so no answer to a question of this turn comes later. A delivered answer is in an earlier turn.
-    // A restart or usage-limit turn also gets the pending answers: the poll starts it first, and an answer
+    // A restart, usage-limit or drained turn also gets the pending answers: the poll starts it first, and an answer
     // can come while the run is running with no turn, for example when the change to waiting failed.
     let wakeups = [wakeup];
     let answered: Wakeup[] = [];
@@ -296,8 +297,8 @@ export function createPoll({
     const between = wakeup.reason === "chat-reply" || CUT.has(wakeup.reason) || review;
     const asked = between && (await client.questions.list({ runId: r.id, status: "open" })).length > 0;
     // The status and the error of the run before the chat turn. The change to running of a chat turn keeps
-    // them on the run, so a restart or usage-limit turn after a stop, a crash or a usage limit in that turn
-    // runs as the chat turn, and ends as the chat turn would have ended. A review turn keeps only a waiting
+    // them on the run, so a restart, usage-limit or drained turn after a stop, a crash, a usage limit or a drain in
+    // that turn runs as the chat turn, and ends as the chat turn would have ended. A review turn keeps only a waiting
     // status, so its restart turn also leaves the run waiting.
     const before =
       wakeup.reason === "chat-reply" && (r.status === "done" || r.status === "failed" || r.status === "waiting")
@@ -328,7 +329,7 @@ export function createPoll({
     } else if (wakeup.reason === "question-answered") {
       prompt = answersPrompt(await batchQuestions(r.id, wakeups));
     } else {
-      prompt = await resumePrompt(client, wakeup, questionOpen);
+      prompt = await resumePrompt(client, wakeup, questionOpen, r.error);
       // A run with another open question waits for that answer too: its answer turn gets all the answers. A
       // restart turn that leaves the run waiting, for example of a chat turn on a waiting run, keeps the answers
       // pending too: the answer turn after it gets them.
@@ -401,7 +402,7 @@ export function createPoll({
       // A running run with no turn gets no heartbeat: the heartbeat check interrupts it, and its runner-restarted
       // wakeup goes first, with the pending answers. The error of the 409 gives the case, as the watch can change
       // after the update. One log line for each wakeup. A message or an answer of the user gets one note for each
-      // batch, marked when its post succeeds. A restart or usage-limit wakeup gets none. A 409 on a run that was
+      // batch, marked when its post succeeds. A restart, usage-limit or drained wakeup gets none. A 409 on a run that was
       // not running at the read is a race with the resume of another runner: no note.
       const until = err.message === RUN_IS_RUNNING ? "it stops running" : "the other run ends";
       const many = wakeups.length > 1;
@@ -557,7 +558,7 @@ export function createPoll({
     for (const id of forcedRuns.keys()) if (!ids.has(id)) forcedRuns.delete(id);
     for (const id of resumeSkips.keys()) if (!ids.has(id)) resumeSkips.delete(id);
     for (const id of issueUnread) if (!ids.has(id)) issueUnread.delete(id);
-    // A runner-restarted or usage-limit wakeup goes before the other wakeups of its run. Its turn completes the
+    // A runner-restarted, usage-limit or drained wakeup goes before the other wakeups of its run. Its turn completes the
     // turn that the stop or the limit cut, and a later wakeup then resumes the run. Else a chat turn ends the
     // run, and the restart turn then resumes a run that has no work to continue.
     const restarted = (w: Wakeup) => CUT.has(w.reason);

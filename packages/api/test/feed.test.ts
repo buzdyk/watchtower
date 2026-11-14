@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { type Client, EXTRACTION_QUESTION, type FeedEvent, FEED_PAGE_MAX, STOPPED_BY_USER } from "@watchtower/contract";
+import { type Client, drainedError, EXTRACTION_QUESTION, type FeedEvent, FEED_PAGE_MAX, STOPPED_BY_USER } from "@watchtower/contract";
 import { chats, extractions, questions, releases, runs, watches } from "../src/db/schema.ts";
 import { agentRun, decisionInput, issueInput, questionInput, setup } from "./helpers.ts";
 
@@ -190,6 +190,20 @@ describe("GET /feed", () => {
       .set({ claimedAt: "2026-11-01T10:00:00.000Z", updatedAt: "2026-11-01T10:03:00.000Z" })
       .where(eq(runs.id, other.id));
     expect(byId(await all(client), `run:${other.id}-done`)).toMatchObject({ text: "Scoping run done in 3 min." });
+  });
+
+  it("run done after a drained resume: no duration, as claimedAt is the time of the first turn", async () => {
+    const { client, db } = await setup();
+    await client.watches.create({ issue: "WT-1" });
+    const run = (await client.runs.claim({ runner: RUNNER, team: "WT" }))!;
+    await client.runs.interrupt(run.id, drainedError("Next: open the PR."), { drained: true, runner: RUNNER });
+    const [wakeup] = await client.wakeups.pending({ team: "WT" });
+    expect(wakeup).toMatchObject({ reason: "drained", runId: run.id });
+    await client.runs.update(run.id, { status: "running", error: null, wakeupId: wakeup!.id, runner: RUNNER });
+    await client.wakeups.ack(wakeup!.id);
+    await client.runs.update(run.id, { status: "done", runner: RUNNER });
+    await db.update(runs).set({ claimedAt: "2026-11-01T10:00:00.000Z" }).where(eq(runs.id, run.id));
+    expect(byId(await all(client), `run:${run.id}-done`)).toMatchObject({ kind: "run-done", text: "Scoping run done." });
   });
 
   it("run stopped by the user: actor user, so the user filter gives it and the agent filter does not", async () => {
