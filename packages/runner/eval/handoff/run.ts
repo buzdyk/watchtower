@@ -4,8 +4,8 @@
 //   pnpm --filter @watchtower/runner eval:handoff report   prints the report of out/results.jsonl again
 //
 // run reads JEV_API_TOKEN. Both print, for each threshold of each axis, the count of cases that get the cheap
-// value, the misses and the waste, and the pick of each axis. outputProofThreshold and lightReviewThreshold in the settings of a team are the pick from this
-// report (ADR 0036). The report gives the values of DEFAULT_TEAM_SETTINGS.
+// value, the misses and the waste, and the pick of each axis. outputProofThreshold and lightReviewThreshold in the
+// settings of a team are the pick from this report (ADR 0036). The report gives the values of DEFAULT_TEAM_SETTINGS.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";

@@ -47,9 +47,10 @@ at the threshold or over it.
 - `waste`: the cases that get the safe value with the cheap value as their label: `shots` on an
   `output` case, `full` on a `light` case.
 
-A miss costs more than a waste. The last line gives the pick of each axis: the lowest threshold with no
-misses, or none when each threshold has a miss. For the review pick, a held case counts as a miss. The
-hold-path rule can change (WT-845), and the value must not depend on it.
+A miss costs more than a waste. The line after the tables gives the pick of each axis: the lowest
+threshold with no misses, or none when each threshold has a miss. When no case has an answer, the line
+gives no pick. For the review pick, a held case counts as a miss. The hold-path rule can change
+(WT-845), and the value must not depend on it.
 
 Set the pick of the proof axis as the `outputProofThreshold` and the pick of the review axis as the
 `lightReviewThreshold` of the settings of the team, on the settings page of the web app

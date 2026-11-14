@@ -59,13 +59,10 @@ export const parseResults = (text: string, path: string): Result[] =>
 
 export const THRESHOLDS = [0.4, 0.45, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9];
 
-// For each threshold of each axis, over the cases with an answer: cheap, the count of cases that get the cheap
-// value (output, light), right, the count of them with the cheap value as the label, misses, the cases that get
-// the cheap value with the safe value as the label (output on a shots case, light on a full case), and waste, the
-// cases with the cheap value as the label that get the safe value. held: the light misses on a case that touches a
-// merge hold path. Rule 4 gives them full review, so they are not in misses.
-// pick: the lowest threshold of each axis with no miss, null when each threshold has a miss. For the review pick a
-// held case counts as a miss: the hold-path rule can change (WT-845), and the value must not depend on it.
+// One row for each threshold of each axis, over the cases with an answer (README.md): cheap, right, misses and waste.
+// held: the light misses on a case that touches a merge hold path. Rule 4 gives them full review, so they are not in
+// misses. pick: the lowest threshold with no miss, null when each has one or when no case has an answer. For the
+// review pick a held case counts as a miss, so the value does not depend on the hold-path rule (WT-845).
 export function report(results: Result[], thresholds = THRESHOLDS) {
   const scored = results.filter(
     (r): r is Result & { pOutput: number; pLight: number } => r.model !== null && r.pOutput !== null && r.pLight !== null,
@@ -106,7 +103,7 @@ const ids = (list: string[]) => list.join(", ") || "none";
 
 const pick = (x: number | null) => (x === null ? "none, each threshold has a miss" : String(x));
 
-// The report as two Markdown tables and the picks, for the PR and the document of the issue.
+// The report as two Markdown tables and the picks.
 export function reportTable(r: ReturnType<typeof report>): string {
   return [
     `${r.cases} cases, ${r.failed} failed calls. Labels: ${r.output} output, ${r.light} light. Jev: ${r.models.join(", ") || "none"}.`,
