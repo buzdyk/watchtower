@@ -171,8 +171,13 @@ export type ExecuteResult = {
   // merge step failed with the exit code of the read, and the output has the read.
   mergeNotRun?: true;
   // pull and release: the paths that the supervisor removed after a failed merge. They are untracked files
-  // that origin/main adds, and that did not exist before the merge step. None when no cleanup ran.
+  // that origin/main adds, and that did not exist before the merge step. None when no cleanup ran, or when git cannot
+  // read which of these paths are untracked: then nothing is removed, and keptFiles has each of them.
   removedFiles?: string[];
+  // pull and release: the paths of origin/main that the failed merge wrote, and that stay after the cleanup: the
+  // untracked files that the supervisor cannot remove. When git cannot read which paths are untracked, each path
+  // that origin/main adds and that did not exist before the merge step. None when no cleanup ran.
+  keptFiles?: string[];
   // release: the previous SHA, the SHA of the newest done release. Null for the first release.
   prevSha?: string | null;
   // release: the follow-up of the files since the previous SHA, up when the files are not known, null for none. It
@@ -318,7 +323,7 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
     // Null when git cannot read them: then no cleanup runs after a failed merge.
     let added: Added | null = null;
     // The cleanup after a failed merge that did not move HEAD. None when no cleanup ran.
-    let cleaned: Pick<ExecuteResult, "removedFiles"> = {};
+    let cleaned: Pick<ExecuteResult, "removedFiles" | "keptFiles"> = {};
     const steps = async (list: readonly Step[]): Promise<ExecResult & { step: string | null }> => {
       for (const [file, ...args] of list) {
         const step = [file, ...args].join(" ");
@@ -409,22 +414,22 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
       return { paths, existed };
     }
 
-    // Removes each added path that did not exist before the merge step and is untracked now: a failed merge wrote it.
-    // Then removes each directory of a removed path that did not exist before the merge step and is empty now. A
-    // tracked file stays (ADR 0017). An error goes in the output, and the other paths are still removed. Each removed
-    // path goes in the output.
-    async function removeAdded({ paths, existed }: Added): Promise<Pick<ExecuteResult, "removedFiles">> {
+    // Removes each added path that is untracked now and did not exist before the merge step, then the new directories
+    // that this leaves empty. A tracked file stays (ADR 0017). A failed remove goes in the output, and the path goes in
+    // keptFiles. When git cannot read which paths are untracked, nothing is removed, and each path goes in keptFiles.
+    async function removeAdded({ paths, existed }: Added): Promise<Pick<ExecuteResult, "removedFiles" | "keptFiles">> {
       const written: string[] = [];
       for (const path of paths) if (!existed.has(path) && (await exists(path))) written.push(path);
-      if (!written.length) return { removedFiles: [] };
+      if (!written.length) return { removedFiles: [], keptFiles: [] };
       const args = [...UNTRACKED_READ, ...written];
       const read = await exec("git", args, { ...options, whole: true });
       if (read.exitCode !== 0) {
         output += `$ git ${UNTRACKED_READ.join(" ")} <${written.length} paths>\n${read.output}git exited with ${read.exitCode}, so the supervisor removed no file.\n`;
-        return { removedFiles: [] };
+        return { keptFiles: written };
       }
       const untracked = new Set(nulList(read.output));
       const removedFiles: string[] = [];
+      const keptFiles: string[] = [];
       for (const path of written) {
         if (!untracked.has(path)) continue;
         try {
@@ -432,6 +437,7 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
           removedFiles.push(path);
           output += `removed ${path}: an untracked file of origin/main that the failed merge wrote.\n`;
         } catch (err) {
+          keptFiles.push(path);
           output += `cannot remove ${path}: ${(err as Error).message}\n`;
         }
       }
@@ -439,7 +445,7 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
       const dirs = [...new Set(removedFiles.flatMap(parents))].filter((dir) => !existed.has(dir));
       dirs.sort((a, b) => b.length - a.length);
       for (const dir of dirs) await rmdir(join(cwd, dir)).catch(() => {});
-      return { removedFiles };
+      return { removedFiles, keptFiles };
     }
 
     async function pulled(): Promise<Pick<ExecuteResult, "changedFiles" | "headMoved">> {

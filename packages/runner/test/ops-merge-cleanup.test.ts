@@ -133,8 +133,8 @@ for (const action of ACTIONS) {
       for (const f of NEW) expect(await exists(cwd, f)).toBe(true);
     });
 
-    it("a remove that fails: the other paths are still removed, the output has the error, and removedFiles lists only the removed paths", async () => {
-      const { call, cwd, exec, step } = await failing(action);
+    it("a remove that fails: the other paths are still removed, the output has the error, and the summary names the file that stays", async () => {
+      const { call, cwd, exec, step, tools } = await failing(action);
       const fake = exec.exec.getMockImplementation()!;
       const locked = join(cwd, "packages/api/src/db/migrations");
       exec.exec.mockImplementation(async (file, args, options) => {
@@ -145,9 +145,31 @@ for (const action of ACTIONS) {
       onTestFinished(() => chmod(locked, 0o755).catch(() => {}));
       const res = await call(OP_EXECUTE);
       expect(res.json.removedFiles).toEqual([NEW[1]]);
+      expect(res.json.keptFiles).toEqual([NEW[0]]);
       expect(res.json.outputTail).toContain(`cannot remove ${NEW[0]}: EACCES`);
       expect(await exists(cwd, NEW[0]!)).toBe(true);
       expect(await exists(cwd, NEW[1]!)).toBe(false);
+      await finish(call, action);
+      const summary = tools.finished()!.summary;
+      expect(summary).not.toContain("wrote 1 new file");
+      expect(summary).toContain(
+        `The failed merge wrote 2 new files of origin/main. The supervisor removed 1 of 2: ${NEW[1]}. This file stays: ${NEW[0]}. The next pull or release fails on it until a person removes it.`,
+      );
+    });
+
+    it("git cannot read which written paths are untracked: nothing is removed, and the summary names the paths that stay", async () => {
+      const { call, cwd, exec, tools } = await failing(action);
+      exec.state.fail[`${UNTRACKED} ${NEW.join(" ")}`] = { exitCode: 128, output: "fatal: not a git repository\n" };
+      const res = await call(OP_EXECUTE);
+      expect(res.json.removedFiles).toBeUndefined();
+      expect(res.json.keptFiles).toEqual(NEW);
+      for (const f of NEW) expect(await exists(cwd, f)).toBe(true);
+      await finish(call, action);
+      const summary = tools.finished()!.summary;
+      expect(summary).not.toContain("removed no untracked file");
+      expect(summary).toContain(
+        `git cannot read which files the failed merge wrote, so the supervisor removed no file. These new paths of origin/main stay: ${NEW.join(", ")}. The next pull or release fails on each untracked one of them until a person removes it.`,
+      );
     });
   });
 }

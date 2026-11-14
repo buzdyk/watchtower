@@ -851,7 +851,7 @@ export function createOpsTools({
         out.push("Nothing was reset, stashed or forced.");
         if (executed.failedStep === mergeStep && executed.exitCode === 124) out.push(leftChanges);
       }
-      if (pulls && executed.removedFiles) out.push(removedLine(executed.removedFiles));
+      if (pulls && (executed.removedFiles || executed.keptFiles)) out.push(removedLine(executed));
       out.push(...drainLines());
       if (action === "release") out.push(NEW_RELEASE_LINE);
       out.push(block("The end of the output", executed.outputTail));
@@ -1022,11 +1022,19 @@ function stoppedMergeLine(e: ExecuteResult): string {
 }
 
 // The line of the cleanup after a failed merge that did not move HEAD: the untracked files of origin/main that the
-// merge wrote, and that the supervisor removed.
-function removedLine(files: string[]): string {
-  return files.length
-    ? `The failed merge wrote ${count(files.length, "new file")} of origin/main. The supervisor removed ${files.length === 1 ? "it" : "them"}: ${files.join(", ")}.`
-    : "After the failed merge, the supervisor removed no untracked file of origin/main.";
+// merge wrote, the ones that the supervisor removed, and the ones that stay. No removedFiles: git cannot read which
+// files are untracked, so nothing was removed, and keptFiles has each new path.
+function removedLine({ removedFiles: removed, keptFiles: kept = [] }: ExecuteResult): string {
+  const them = (n: number) => (n === 1 ? "it" : "them");
+  if (!removed) {
+    return `git cannot read which files the failed merge wrote, so the supervisor removed no file. These new paths of origin/main stay: ${kept.join(", ")}. The next pull or release fails on each untracked one of them until a person removes it.`;
+  }
+  const written = removed.length + kept.length;
+  if (!written) return "After the failed merge, the supervisor removed no untracked file of origin/main.";
+  const wrote = `The failed merge wrote ${count(written, "new file")} of origin/main.`;
+  if (!kept.length) return `${wrote} The supervisor removed ${them(written)}: ${removed.join(", ")}.`;
+  const stay = `${kept.length === 1 ? "This file stays" : "These files stay"}: ${kept.join(", ")}. The next pull or release fails on ${them(kept.length)} until a person removes ${them(kept.length)}.`;
+  return `${wrote} The supervisor removed ${removed.length} of ${written}${removed.length ? `: ${removed.join(", ")}` : ""}. ${stay}`;
 }
 
 // The items as a list in a sentence: "a", "a and b", or "a, b and c".
