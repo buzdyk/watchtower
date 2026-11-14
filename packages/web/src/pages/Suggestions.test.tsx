@@ -377,9 +377,9 @@ describe("suggestion cards", () => {
     expect(await within(c).findByRole("link", { name: "Go to the watch of WT-20" })).toHaveFocus();
   });
 
-  it.for([["Start dev", "createWatch"]] as const)(
-    "moves no focus when a load without a watch of the issue comes between a 409 on %s and a load with a watch",
-    async ([name, route], { signal }) => {
+  it(
+    "moves no focus when a load without a watch of the issue comes between a 409 on Start dev and a load with a watch",
+    async ({ signal }) => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       const user = setupUser(signal, { advanceTimers: vi.advanceTimersByTime });
       const { held, call } = heldFailure();
@@ -387,17 +387,17 @@ describe("suggestion cards", () => {
       const { v } = page([suggestion()], {
         issues: async () => [issue({ key: "WT-20", status: "Todo", closedAt: null })],
         watches: async () => open,
-        [route]: call,
+        createWatch: call,
       });
       const c = await card(v, "WT-20");
-      const button = await within(c).findByRole("button", { name });
+      const button = await within(c).findByRole("button", { name: "Start dev" });
       button.focus();
       await user.keyboard("{Enter}");
       await blurWhenDisabled(button);
       act(() => held.reject(new ApiRequestError(409, { error: "the issue has an active watch" })));
-      await waitFor(() => expect(within(c).getByRole("button", { name })).toHaveFocus());
+      await waitFor(() => expect(within(c).getByRole("button", { name: "Start dev" })).toHaveFocus());
       await reload();
-      expect(within(c).getByRole("button", { name })).toBeInTheDocument();
+      expect(within(c).getByRole("button", { name: "Start dev" })).toBeInTheDocument();
       act(() => button.blur());
       expect(document.body).toHaveFocus();
       open = [watch({ id: "w5", issue: "WT-20" })];
@@ -409,9 +409,9 @@ describe("suggestion cards", () => {
 
   // The row of WT-20 waits after a 409 on Start dev. A start on the row of WT-21 copies the facts, but is not a load:
   // the wait stays, and the next load that finds the watch of WT-20 gives its link the focus.
-  it.for(["Start dev"] as const)(
-    "keeps the wait of a 409 when %s on the card of another issue copies the facts",
-    async (name, { signal }) => {
+  it(
+    "keeps the wait of a 409 when Start dev on the card of another issue copies the facts",
+    async ({ signal }) => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       const user = setupUser(signal, { advanceTimers: vi.advanceTimersByTime });
       const { held, call } = heldFailure();
@@ -442,7 +442,7 @@ describe("suggestion cards", () => {
       await blurWhenDisabled(button);
       act(() => held.reject(new ApiRequestError(409, { error: "the issue has an active run" })));
       await waitFor(() => expect(within(a).getByRole("button", { name: "Start dev" })).toHaveFocus());
-      await user.click(within(b).getByRole("button", { name }));
+      await user.click(within(b).getByRole("button", { name: "Start dev" }));
       const other = { id: "w9", issue: "WT-21" };
       await within(b).findByRole("link", { name: "Go to the watch of WT-21" });
       act(() => (document.activeElement as HTMLElement | null)?.blur());
@@ -485,7 +485,7 @@ describe("suggestion cards", () => {
     expect(await within(c).findByRole("link", { name: "Go to the watch of WT-20" })).toHaveFocus();
   });
 
-  it.for([["Start dev", "createWatch"]] as const)("ends the wait of a 409 on a new %s on the card", async ([name, route], { signal }) => {
+  it("ends the wait of a 409 on a new Start dev on the card", async ({ signal }) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = setupUser(signal, { advanceTimers: vi.advanceTimersByTime });
     const first = heldFailure();
@@ -495,19 +495,19 @@ describe("suggestion cards", () => {
     const { v } = page([suggestion()], {
       issues: async () => [issue({ key: "WT-20", status: "Todo", closedAt: null })],
       watches: async () => open,
-      [route]: () => (++calls === 1 ? first.call() : second.call()),
+      createWatch: () => (++calls === 1 ? first.call() : second.call()),
     });
     const c = await card(v, "WT-20");
-    const button = await within(c).findByRole("button", { name });
+    const button = await within(c).findByRole("button", { name: "Start dev" });
     button.focus();
     await user.keyboard("{Enter}");
     await blurWhenDisabled(button);
     act(() => first.held.reject(new ApiRequestError(409, { error: "the issue has an active watch" })));
-    await waitFor(() => expect(within(c).getByRole("button", { name })).toHaveFocus());
+    await waitFor(() => expect(within(c).getByRole("button", { name: "Start dev" })).toHaveFocus());
     await user.keyboard("{Enter}");
     await blurWhenDisabled(button);
     act(() => second.held.reject(new ApiRequestError(500, { error: "down" })));
-    await waitFor(() => expect(within(c).getByRole("button", { name })).toHaveFocus());
+    await waitFor(() => expect(within(c).getByRole("button", { name: "Start dev" })).toHaveFocus());
     act(() => button.blur());
     expect(document.body).toHaveFocus();
     open = [watch({ id: "w5", issue: "WT-20" })];
@@ -548,9 +548,9 @@ describe("suggestion cards", () => {
     expect(document.body).toHaveFocus();
   });
 
-  it.for([["Start dev", "createWatch"]] as const)(
-    "keeps the wait of a 409 on %s that lands after the commit of a load without a watch, before the passive effects",
-    async ([name, route], { signal }) => {
+  it(
+    "keeps the wait of a 409 on Start dev that lands after the commit of a load without a watch, before the passive effects",
+    async ({ signal }) => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       const user = setupUser(signal, { advanceTimers: vi.advanceTimersByTime });
       const { held, call } = heldFailure();
@@ -559,10 +559,10 @@ describe("suggestion cards", () => {
       const { v } = page([suggestion()], {
         issues: async () => [issue({ key: "WT-20", title, status: "Todo", closedAt: null })],
         watches: async () => open,
-        [route]: call,
+        createWatch: call,
       });
       const c = await card(v, "WT-20");
-      const button = await within(c).findByRole("button", { name });
+      const button = await within(c).findByRole("button", { name: "Start dev" });
       button.focus();
       await user.keyboard("{Enter}");
       await blurWhenDisabled(button);
@@ -577,7 +577,7 @@ describe("suggestion cards", () => {
       title = "Prove the runs";
       await vi.advanceTimersByTimeAsync(CLOCK_MS);
       changes.ready();
-      await waitFor(() => expect(within(c).getByRole("button", { name })).toHaveFocus());
+      await waitFor(() => expect(within(c).getByRole("button", { name: "Start dev" })).toHaveFocus());
       act(() => button.blur());
       expect(document.body).toHaveFocus();
       open = [watch({ id: "w5", issue: "WT-20" })];
