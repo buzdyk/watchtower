@@ -1,12 +1,13 @@
 import { act, render, within } from "@testing-library/react";
-import type { OpsState, Release, Run } from "@watchtower/contract";
+import { type OpsState, type Release, type Run, SUPERVISOR_STALE_MS } from "@watchtower/contract";
 import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChangesProvider } from "../changes.tsx";
 import { ClientProvider } from "../client.tsx";
+import { RunnersProvider } from "../runners.tsx";
 import { run, stackRow, stackRun, stacks } from "../test/fixtures.ts";
 import { mockClipboard } from "../test/clipboard.ts";
-import { OpsPage, RELEASES_PAGE, SUPERVISOR_STALE_MS } from "./OpsPage.tsx";
+import { OpsPage, RELEASES_PAGE } from "./OpsPage.tsx";
 import { STACK_REPORT_LIMIT_MS } from "./RunCard.tsx";
 import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
 import { formatRelative } from "../time.ts";
@@ -16,6 +17,8 @@ import { expectSmallIcons, expectWatchIcon } from "../test/iconLinks.ts";
 const page = (v: View) => v.getByRole("region", { name: "Ops" });
 const side = (v: View) => v.getByRole("navigation", { name: "Main" });
 const card = (v: View, name: string) => within(page(v)).getByRole("article", { name });
+// The status of the starts. The runner rows above it have statuses of their own.
+const announcement = (v: View) => page(v).querySelector<HTMLElement>(".visually-hidden[role=status]")!;
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 const LABELS = ["Restart the runner", "Pull main", "Docker up"];
 // The rows of runner, pull and up are in the Commands tab. The Release row is in the Releases tab, the default.
@@ -47,6 +50,7 @@ const release = (overrides: Partial<Release>): Release => ({
   prevSha: null,
   failedStep: null,
   prs: [],
+  commits: [],
   prsError: null,
   startedAt: "2026-11-01T10:00:00.000Z",
   finishedAt: "2026-11-01T10:05:00.000Z",
@@ -75,7 +79,7 @@ describe("ops page", () => {
   it("has a nav link Ops after Events and Process", async () => {
     const v = view(fakeClient(), "/");
     const links = within(side(v)).getAllByRole("link").map((l) => l.textContent);
-    expect(links.slice(links.indexOf("Events"))).toEqual(["Events", "Process", "Ops"]);
+    expect(links.slice(links.indexOf("Events"))).toEqual(["Events", "Process", "Bundles", "Ops"]);
     expect(within(side(v)).getByRole("link", { name: "Ops" })).toHaveAttribute("href", "/ops");
   });
 
@@ -206,7 +210,7 @@ describe("ops page", () => {
     const pull = card(v, "Pull main");
     expect(within(pull).getByText("Follow-up: Docker up.")).toBeInTheDocument();
     await user.click(within(pull).getByRole("button", { name: "Follow-up: Docker up" }));
-    expect(client.ops.start).toHaveBeenCalledWith({ action: "up" });
+    expect(client.ops.start).toHaveBeenCalledWith({ action: "up", team: "WT" });
   });
 
   it("does not name the follow-up when an op of the follow-up started after the last op", async () => {
@@ -218,7 +222,7 @@ describe("ops page", () => {
     expect(within(card(v, "Pull main")).queryByRole("button", { name: "Follow-up: Docker up" })).not.toBeInTheDocument();
   });
 
-  it("sends only the action, and disables the buttons while the new op is active", async ({ signal }) => {
+  it("sends only the action and the team, and disables the buttons while the new op is active", async ({ signal }) => {
     const user = setupUser(signal);
     const client = fakeClient({
       ops: async () => ops(),
@@ -228,11 +232,11 @@ describe("ops page", () => {
     const [runner] = await buttons(v);
     await user.click(runner!);
     expect(client.ops.start).toHaveBeenCalledTimes(1);
-    expect(client.ops.start.mock.calls[0]).toEqual([{ action: "runner" }]);
-    expect(Object.keys(client.ops.start.mock.calls[0]![0])).toEqual(["action"]);
+    expect(client.ops.start.mock.calls[0]).toEqual([{ action: "runner", team: "WT" }]);
+    expect(Object.keys(client.ops.start.mock.calls[0]![0])).toEqual(["action", "team"]);
     expect(await within(card(v, "Restart the runner")).findByText("queued")).toBeInTheDocument();
     for (const button of await buttons(v)) expect(button).toBeDisabled();
-    expect(within(page(v)).getByRole("status")).toHaveTextContent("Restart the runner started.");
+    expect(announcement(v)).toHaveTextContent("Restart the runner started.");
   });
 
   it("changes the announcement on a second start of the same action, so that a screen reader reads it again", async ({ signal }) => {
@@ -251,9 +255,9 @@ describe("ops page", () => {
     await act(async () => changes.change("runs"));
     expect(await within(card(v, "Restart the runner")).findByText("done")).toBeInTheDocument();
     await user.click((await buttons(v))[0]!);
-    expect(within(page(v)).getByRole("status")).toBeEmptyDOMElement();
+    expect(announcement(v)).toBeEmptyDOMElement();
     await act(async () => finish(started));
-    expect(within(page(v)).getByRole("status")).toHaveTextContent("Restart the runner started.");
+    expect(announcement(v)).toHaveTextContent("Restart the runner started.");
   });
 
   it("shows the active op on a 409", async ({ signal }) => {
@@ -267,7 +271,7 @@ describe("ops page", () => {
     await user.click(up!);
     expect(await within(card(v, "Pull main")).findByText("waiting")).toHaveClass("badge-waiting");
     expectWatchIcon(card(v, "Pull main"), "Open the watch", "/watches/w9");
-    expect(within(page(v)).getByRole("status")).toHaveTextContent("Pull main is active. Wait until it ends.");
+    expect(announcement(v)).toHaveTextContent("Pull main is active. Wait until it ends.");
     for (const button of await buttons(v)) expect(button).toBeDisabled();
   });
 
@@ -383,7 +387,7 @@ describe("ops page", () => {
     expect(await within(page(v)).findByRole("button", { name: "Pull main" })).toBeEnabled();
   });
 
-  it("presses Release and sends POST /ops with the action release, and only the action", async ({ signal }) => {
+  it("presses Release and sends POST /ops with the action release and the team, and nothing else", async ({ signal }) => {
     const user = setupUser(signal);
     const client = fakeClient({
       ops: async () => ops(),
@@ -391,7 +395,7 @@ describe("ops page", () => {
     });
     const v = view(client, "/ops");
     await user.click(await releaseButton(v));
-    expect(client.ops.start).toHaveBeenCalledWith({ action: "release" });
+    expect(client.ops.start).toHaveBeenCalledWith({ action: "release", team: "WT" });
     expect(await within(page(v)).findByText("Release started.")).toHaveAttribute("role", "status");
     expect(within(card(v, "Release")).getByText("queued")).toHaveClass("badge-queued");
   });
@@ -733,6 +737,36 @@ describe("ops page", () => {
       expect(within(row).queryByRole("list", { name: "PRs" })).not.toBeInTheDocument();
     });
 
+    it("a release with commits with no PR is a full card that lists each commit after the PRs, under the visible label Commits with no PR: the 12-char SHA as a link, then the subject", async () => {
+      const pr = { number: 281, title: "Add the release", url: "https://github.com/o/r/pull/281", issue: null };
+      const commit = (c: string, subject: string) => ({ sha: c.repeat(40), subject, url: `https://github.com/o/r/commit/${c.repeat(40)}` });
+      const row = await one(release({ prevSha: SHA, prs: [pr], commits: [commit("d", "docs: a typo"), commit("e", "Fix the feed (#8)")] }));
+      expect(isLine(row)).toBe(false);
+      const lists = within(row).getAllByRole("list");
+      expect(lists).toHaveLength(2);
+      // The commits have a visible label between the two lists, and it names the list of the commits.
+      const label = within(row).getByText("Commits with no PR");
+      expect(lists[1]).toHaveAccessibleName("Commits with no PR");
+      expect(lists[1]).toHaveAttribute("aria-labelledby", label.id);
+      expect(lists[0]!.compareDocumentPosition(label) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(label.compareDocumentPosition(lists[1]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(lists[0]).toHaveAccessibleName("PRs");
+      const items = within(within(row).getByRole("list", { name: "Commits with no PR" })).getAllByRole("listitem");
+      expect(items.map((i) => i.textContent)).toEqual([`${"d".repeat(12)} docs: a typo`, `${"e".repeat(12)} Fix the feed (#8)`]);
+      expect(within(items[0]!).getByRole("link", { name: "d".repeat(12) })).toHaveAttribute("href", `https://github.com/o/r/commit/${"d".repeat(40)}`);
+    });
+
+    it.each([
+      ["done", { prevSha: SHA }],
+      ["failed", { status: "failed", failedStep: "make up", prevSha: SHA }],
+    ] as const)("a %s release with commits and no PRs is not one line, and shows its commits, not the No PRs state", async (_, overrides) => {
+      const commit = { sha: "d".repeat(40), subject: "docs: a typo", url: `https://github.com/o/r/commit/${"d".repeat(40)}` };
+      const row = await one(release({ ...overrides, commits: [commit] }));
+      expect(isLine(row)).toBe(false);
+      expect(within(row).getByRole("list", { name: "Commits with no PR" })).toBeInTheDocument();
+      expect(within(row).queryByText("No PRs.")).not.toBeInTheDocument();
+    });
+
     it("a running release is a full card", async () => {
       const row = await one(release({ status: "running", sha: null, finishedAt: null, prevSha: SHA }));
       expect(isLine(row)).toBe(false);
@@ -826,10 +860,12 @@ describe("ops page", () => {
         render(
           <ClientProvider client={fakeClient({ ops: async () => ops() })}>
             <ChangesProvider source={changes}>
-              <MemoryRouter initialEntries={["/ops"]}>
-                <OpsPage />
-                <Probe />
-              </MemoryRouter>
+              <RunnersProvider>
+                <MemoryRouter initialEntries={["/ops"]}>
+                  <OpsPage />
+                  <Probe />
+                </MemoryRouter>
+              </RunnersProvider>
             </ChangesProvider>
           </ClientProvider>,
         ).container,

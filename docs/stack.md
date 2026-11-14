@@ -10,13 +10,14 @@
 2. It removes each `watchtower-*` network that no container uses, running or stopped. Each network holds a subnet of the Docker address pools. Networks that stay use up the pools, and then compose up fails. A stopped container needs its network to start again, so its network stays. A network younger than `NET_GRACE` seconds (default 300) also stays: it can belong to the compose up of another worktree that has not made its containers yet.
 3. It makes `.data/pg`. Else Docker makes it as root for the bind mount, and `watchtower-db` cannot write to it.
 4. It runs `docker compose up` with `--renew-anon-volumes`, so each container gets the `node_modules` of the new image. Without it, a new container keeps the old anonymous `node_modules` volumes and does not have a new package.
-5. It starts the runner. When compose fails, no runner runs until the next `make up` or `make runner`.
+5. It seeds the bundle of `WT` ([ADR 0034](adrs/0034-the-store-holds-the-instructions-of-the-runs.md)): `pnpm --filter @watchtower/api bundle:seed`. The command runs where `make` runs, in the devcontainer, and not in the api container: it needs the checkout and git. It waits for `GET /health` of the api, at most 120 s. The api answers only after it applied the migrations. The command reads `docs/skills/`, `docs/agents/`, `scripts/prose-lint`, `scripts/prose-lint.d/` and `scripts/open-threads` at `origin/main` of the checkout, with the git file mode. It writes them as version 1 of bundle `wt` through the api with `WATCHTOWER_TOKEN`. When bundle `wt` has a version, it writes no version. Then, when no bundle has the team `WT`, it sets `wt` as the bundle of `WT`. When the seed writes a version and the checkout has no `origin/main`, the seed fails: run `git fetch origin`. When the seed fails, `make up` fails and starts no runner.
+6. It starts the runner. When compose or the seed fails, no runner runs until the next `make up` or `make runner`.
 
 ## make prune
 
-`make prune [PRUNE_AGE=<N>h|<N>m|<N>s]` frees the space of the docker-in-docker. It removes the containers that stopped more than `PRUNE_AGE` ago (default 72h), the build cache older than `PRUNE_AGE`, and the anonymous volumes that no container uses. It removes a container that never started when it was made more than `PRUNE_AGE` ago. It does not touch a running container, a named volume, an image, a network or a bind mount.
+`make prune [PRUNE_AGE=<N>h|<N>m|<N>s]` frees the space of the docker-in-docker. It calls `packages/runner/bin/prune`, the prune script of the runner package, which a runner from the package also runs. It removes the containers that stopped more than `PRUNE_AGE` ago (default 72h), the build cache older than `PRUNE_AGE`, and the anonymous volumes that no container uses. It removes a container that never started when it was made more than `PRUNE_AGE` ago. It does not touch a running container, a named volume, an image, a network or a bind mount.
 
-The container step prints the name of each container that it removes, and their number. The other steps print the space that Docker freed. When a step fails, it warns and the next step runs, and then `make prune` exits with a non-zero code. A person runs it, and the runner runs it when `/var/lib/docker` falls below `WATCHTOWER_DISK_MIN_FREE_GIB` (see the disk hold in `docs/runner.md`). The process of the runner has no `WATCHTOWER_RUN`, and the runner removes it from the env of the prune. In a run of the runner (`WATCHTOWER_RUN` is set), it fails and does no step: an agent must not remove the data of other stacks.
+The container step prints the name of each container that it removes, and their number. The other steps print the space that Docker freed. When a step fails, it warns and the next step runs, and then `make prune` exits with a non-zero code. A person runs it, and the runner runs the script when `/var/lib/docker` falls below `WATCHTOWER_DISK_MIN_FREE_GIB` (see the disk hold in `docs/runner.md`). The process of the runner has no `WATCHTOWER_RUN`, and the runner removes it from the env of the prune. In a run of the runner (`WATCHTOWER_RUN` is set), it fails and does no step: an agent must not remove the data of other stacks.
 
 ## Browser
 
@@ -36,6 +37,8 @@ To start the database, the api, the web app and the browser without make, make `
 mkdir -p .data/pg
 WATCHTOWER_UID=$(id -u) WATCHTOWER_GID=$(id -g) docker compose up -d --build
 ```
+
+Compose does not seed the bundle of `WT`. Run `pnpm --filter @watchtower/api bundle:seed` in the checkout after the start, with the `WATCHTOWER_API_URL` and `WATCHTOWER_TOKEN` of the api in the env.
 
 ## Dev servers
 

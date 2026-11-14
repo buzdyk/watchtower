@@ -221,7 +221,7 @@ describe("createSyncJob", () => {
       listIssues: vi.fn(async () => ({ issues: [], gone: [], next: null })),
       listBlockings: vi.fn(async () => ({ blockings: [], next: null })),
     } as unknown as LinearPort;
-    return { job: createSyncJob({ client, linear, syncMs: 60_000, hints: undefined, hintMs: 30_000, log: () => {} }), client };
+    return { job: createSyncJob({ team: "WT", client, linear, syncMs: 60_000, hints: undefined, hintMs: 30_000, log: () => {} }), client };
   }
 
   it("a forced sync during a sync in flight starts one more sync after it", async () => {
@@ -249,7 +249,7 @@ describe("createSyncJob", () => {
     const hints = {
       hint: (signal: AbortSignal) => new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(void (aborted = true)))),
     };
-    const job = createSyncJob({ client: {} as Client, linear: {} as LinearPort, syncMs: 60_000, hints, hintMs: 30_000, log: () => {} });
+    const job = createSyncJob({ team: "WT", client: {} as Client, linear: {} as LinearPort, syncMs: 60_000, hints, hintMs: 30_000, log: () => {} });
     void job.hint();
     await job.stop();
     expect(aborted).toBe(true);

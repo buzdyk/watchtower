@@ -19,9 +19,10 @@ cd "$(dirname "$0")/.."
 # they test it.
 # The prune checks use the default NET_GRACE of 300 s and PRUNE_AGE of 72h, not the values of the shell.
 # STUB_DELAY of the shell does not delay each stub: the checks below set it only where they test it.
-unset WATCHTOWER_RUN WORKTREE_RUNNER NET_GRACE PRUNE_AGE STUB_DELAY MAX_RUNS
+# WATCHTOWER_TEAM of the shell does not set the team of the runner: the checks below set it only where they test it.
+unset WATCHTOWER_RUN WORKTREE_RUNNER NET_GRACE PRUNE_AGE STUB_DELAY MAX_RUNS WATCHTOWER_TEAM
 tmp=$(mktemp -d)
-mkdir -p "$tmp/docker/ps" "$tmp/docker/created" "$tmp/docker/containers" && : > "$tmp/docker/networks"
+mkdir -p "$tmp/docker/ps" "$tmp/docker/created" "$tmp/docker/containers" && : > "$tmp/docker/networks" && mkdir -p "$tmp/seed"
 fails=0
 
 # The fake API returns four running runs: one without an issue, one without a kind and an ops run.
@@ -59,6 +60,10 @@ cleanup() {
   for pid in $(pgrep -f "^sh test/stub-supervisor.sh $tmp( |$)"); do
     pkill -KILL -s "$(ps -o sid= -p "$pid" | tr -d ' ')" 2>/dev/null; kill -KILL "$pid" 2>/dev/null
   done
+  # The loops and the handovers of the supervisor lead their own sessions.
+  for pid in $(pgrep -f "supervisor-loop sh test/stub-supervisor.sh $tmp( |$)") $(pgrep -f "$tmp/supervisor-handover.pid"); do
+    pkill -KILL -s "$pid" 2>/dev/null
+  done
   kill -KILL "$(cat "$tmp/sibling" 2>/dev/null)" 2>/dev/null
   for pid in $(cat "$tmp/standins" 2>/dev/null); do pkill -KILL -s "$pid" 2>/dev/null; done
   kill "$api" 2>/dev/null
@@ -79,7 +84,7 @@ export STUB_CWD="$checkout/packages/runner"
 m() {
   make --no-print-directory DATA="$tmp" RUNNER_CWD="$checkout/packages/runner" WATCHTOWER_API_URL="http://localhost:$port" WORKTREE= \
     DOCKER="sh test/stub-docker.sh $tmp/docker" RUNNER="sh test/stub-runner.sh $tmp ${STUB:-}" SUPERVISOR="sh test/stub-supervisor.sh $tmp" \
-    STOP_TIMEOUT=1 SUPERVISOR_STOP_TIMEOUT=1 LIST_TIMEOUT=30 "$@"
+    SEED="sh test/stub-seed.sh $tmp/seed" STOP_TIMEOUT=1 SUPERVISOR_STOP_TIMEOUT=1 LIST_TIMEOUT=30 "$@"
 }
 check() {
   if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi
@@ -146,6 +151,14 @@ check "a restart with no running run prints no list line" '[[ $out != *"running 
 
 m runner >/dev/null; m runner >/dev/null
 check "repeated restarts leave one runner" '[ "$(stubs)" -eq 1 ]'
+
+# The team of the runner (ADR 0033). The stub runner prints its WATCHTOWER_TEAM.
+team_of() { : > "$tmp/runner.log"; "$@" >/dev/null; logged "^stub runner "; grep "^stub team " "$tmp/runner.log"; }
+check "runner gives the runner the team WT when the shell and the command line have none" '[ "$(team_of m runner)" = "stub team WT" ]'
+ns_shell() { WATCHTOWER_TEAM=NS m runner; }
+check "runner gives the runner the WATCHTOWER_TEAM of the shell" '[ "$(team_of ns_shell)" = "stub team NS" ]'
+check "runner gives the runner the WATCHTOWER_TEAM of the command line" '[ "$(team_of m runner WATCHTOWER_TEAM=NS)" = "stub team NS" ]'
+check "the team restarts leave one runner" '[ "$(stubs)" -eq 1 ]'
 
 out=$(m status 2>/dev/null)
 check "status shows the pid" '[[ $out == *"runner: $(cat "$tmp/runner.pid")"* ]]'
@@ -369,9 +382,17 @@ out=$(MAX_RUNS=3 make -s -f Makefile -f - ENV_FILE="$tmp/env" print <<<'print: ;
 check "runner with MAX_RUNS=3 in the env of make passes --max-runs 3" '[ "$out" = "[pnpm --filter @watchtower/runner start serve --max-runs 3]" ]'
 m runner >/dev/null
 old=$(cat "$tmp/runner.pid")
+: > "$tmp/seed/calls"
 m COMPOSE="sh $tmp/compose" up >/dev/null
 check "up stops the runner before compose starts" '[ "$(cat "$tmp/calls")" = "compose without runner" ]'
 check "up starts one new runner after compose" '! alive "$old" && alive "$(cat "$tmp/runner.pid")" && [ "$(stubs)" -eq 1 ]'
+check "up seeds the bundle on the api of the checkout" '[ "$(cat "$tmp/seed/calls")" = "seed api http://localhost:$port" ]'
+m runner >/dev/null
+old=$(cat "$tmp/runner.pid")
+: > "$tmp/calls"
+out=$(m COMPOSE="sh $tmp/compose" SEED=false up 2>&1); rc=$?
+check "up fails when the seed fails, and starts no runner" '[ $rc -ne 0 ] && [ "$(cat "$tmp/calls")" = "compose without runner" ] && [ "$(stubs)" -eq 0 ]'
+m runner >/dev/null
 
 printf 'COMPOSE_PROJECT_NAME=wt-test\nWATCHTOWER_API_PORT=10100\n' > "$tmp/env"
 out=$(COMPOSE_PROJECT_NAME=primary WATCHTOWER_API_PORT=8100 make -n up ENV_FILE="$tmp/env" 2>/dev/null)
@@ -459,7 +480,7 @@ w() {
   WATCHTOWER_API_URL=http://localhost:8100 make --no-print-directory DATA="$tmp" RUNNER_CWD="$checkout/packages/runner" ENV_FILE="$tmp/wt-env" \
     PRIMARY_ENV_FILE="${PRIMARY_ENV:-$tmp/primary-env}" \
     WORKTREE=1 DOCKER="sh test/stub-docker.sh $tmp/docker" COMPOSE="sh $tmp/compose" RUNNER="sh test/stub-runner.sh $tmp" \
-    SUPERVISOR="sh test/stub-supervisor.sh $tmp" STOP_TIMEOUT=1 SUPERVISOR_STOP_TIMEOUT=1 "$@"
+    SUPERVISOR="sh test/stub-supervisor.sh $tmp" SEED="sh test/stub-seed.sh $tmp/seed" STOP_TIMEOUT=1 SUPERVISOR_STOP_TIMEOUT=1 "$@"
 }
 out=$(WATCHTOWER_API_URL=http://localhost:8100 make -s -f Makefile -f - ENV_FILE="$tmp/env" WORKTREE=1 print <<<'print: ; @echo $$WATCHTOWER_API_URL')
 check "in a worktree, the URL of the worktree wins over the shell" '[ "$out" = "http://localhost:10100" ]'
@@ -688,99 +709,49 @@ start=$(date +%s)
 hc WHISPER_URL=http://10.255.255.1 >/dev/null
 check "host-check stops at the timeout" '[ $(( $(date +%s) - start )) -le 3 ]'
 
-# make prune. The container step selects the containers itself, by the time that they stopped, and
-# removes them with docker rm. The volume and build cache prunes have no -a or --all, so a named
-# volume, the anonymous volume of a kept container and build cache in use stay. Images, networks
-# and the bind mounts stay because make prune makes no other docker call and touches no file.
-# ago <seconds> gives the RFC 3339 time of that many seconds ago, as docker inspect gives it.
+# make prune calls packages/runner/bin/prune with PRUNE_AGE and DOCKER: the checks of the prune itself are in
+# packages/runner/test/prune.sh. These check that make prune gives the same output and exit code.
 ago() { date -u -d "@$(( $(date +%s) - $1 ))" +%Y-%m-%dT%H:%M:%S.123456789Z; }
-zero=0001-01-01T00:00:00Z
-# ctr <name> <status> <Created> <FinishedAt>: a container with the id id-<name>.
 ctr() { echo "$2 $3 $4 /$1" > "$ds/containers/id-$1"; }
-day=86400
-prune_set() {
-  reset other_default
-  ctr bad-date exited "$(ago $((5 * day)))" not-a-time
-  ctr zero-finished dead "$(ago $((5 * day)))" $zero
-  ctr created-old created "$(ago $((4 * day)))" $zero
-  ctr created-young created "$(ago 3600)" $zero
-  ctr exited-old exited "$(ago $((5 * day)))" "$(ago $((4 * day)))"
-  ctr pin exited "$(ago $((5 * day)))" "$(ago 600)"
-  ctr running running "$(ago $((5 * day)))" $zero
-  ctr running-stale running "$(ago $((5 * day)))" "$(ago $((4 * day)))"
-  echo id-running-stale > "$ds/ps-stale"
-}
 has() { [ -e "$ds/containers/id-$1" ]; }
-prune_set
-mkdir -p "$tmp/pg" && echo keep > "$tmp/pg/PG_VERSION"
-out=$(d prune 2>&1); rc=$?
-check "prune lists the stopped containers, inspects them in one call, removes the old ones, then runs the two prunes" '[ $rc -eq 0 ] && [ "$(cat "$ds/calls")" = "docker info
-docker ps -aq --filter status=exited --filter status=created --filter status=dead
-docker inspect -f {{.Id}} {{.State.Status}} {{.Created}} {{.State.FinishedAt}} {{.Name}} id-bad-date id-created-old id-created-young id-exited-old id-pin id-running-stale id-zero-finished
-docker rm id-created-old id-exited-old
-docker volume prune -f
-docker builder prune -f --filter until=72h" ]'
-check "prune keeps an exited container created 5 days ago and stopped 10 minutes ago" 'has pin && [[ $out != *"removed pin"* ]]'
-check "prune removes an exited container that stopped more than PRUNE_AGE ago and prints its name" '! has exited-old && [[ $out == *"prune: removed exited-old"* ]]'
-check "prune removes a container that never started, created more than PRUNE_AGE ago" '! has created-old && [[ $out == *"prune: removed created-old"* ]]'
-check "prune keeps a container that never started, created less than PRUNE_AGE ago" 'has created-young && [[ $out != *"removed created-young"* ]]'
-check "prune keeps a running container, also one that started after the ps, and calls rm without -f or -v" 'has running && has running-stale && ! grep -E "^docker rm .*(-f|-v|--force|--volumes)" "$ds/calls"'
-check "prune keeps a container whose time date cannot read and warns" 'has bad-date && [[ $out == *"prune: kept id-bad-date, the age check failed"* ]]'
-check "prune keeps an exited or dead container with the zero FinishedAt of Docker and warns" 'has zero-finished && [[ $out == *"prune: kept id-zero-finished, the age check failed"* ]]'
-check "prune prints the number of removed containers in place of the Docker total of the container step" '[[ $out == *"prune: containers removed: 2"* ]] && [[ $out != *"(container)"* ]]'
-check "prune removes no named volume and no build cache in use: no -a, no --all" '! grep -E -- " (-a|--all)( |$)" "$ds/calls"'
-check "prune touches no image, network, other container or bind mount" '! grep -E "docker (image|network|system|container|stop|kill|compose)" "$ds/calls" && [ "$(grep "^docker rm" "$ds/calls")" = "docker rm id-created-old id-exited-old" ] && grep -qx other_default "$ds/networks" && [ "$(cat "$tmp/pg/PG_VERSION")" = keep ]'
-check "prune prints the space that the volume and build cache steps freed" '[ "$(grep -cE "^Total( reclaimed space)?:" <<<"$out")" -eq 2 ] && [[ $out == *"(volume)"* && $out == *"(builder)"* ]]'
-
 reset other_default
-ctr pin exited "$(ago $((5 * day)))" "$(ago 600)"
+ctr exited-old exited "$(ago $((5 * 86400)))" "$(ago $((4 * 86400)))"
+ctr pin exited "$(ago $((5 * 86400)))" "$(ago 600)"
 out=$(d prune 2>&1); rc=$?
-check "prune with no stopped container past PRUNE_AGE makes no rm call and removes 0 containers" '[ $rc -eq 0 ] && has pin && ! grep -q "^docker rm" "$ds/calls" && [[ $out == *"prune: containers removed: 0"* ]]'
+check "make prune runs the steps of bin/prune with the default PRUNE_AGE of 72h" '[ $rc -eq 0 ] && ! has exited-old && has pin && [[ $out == *"prune: removed exited-old"* ]] && [[ $out == *"prune: containers removed: 1"* ]] && grep -qx "docker builder prune -f --filter until=72h" "$ds/calls"'
 reset other_default
+ctr young exited "$(ago $((5 * 86400)))" "$(ago 1770)"
+ctr old exited "$(ago $((5 * 86400)))" "$(ago 1830)"
+out=$(d prune PRUNE_AGE=30m 2>&1); rc=$?
+check "make prune PRUNE_AGE=30m gives the age to bin/prune" '[ $rc -eq 0 ] && has young && ! has old && grep -qx "docker builder prune -f --filter until=30m" "$ds/calls"'
+reset other_default
+out=$(d prune PRUNE_AGE="72h x" 2>&1); rc=$?
+check "make prune with a bad PRUNE_AGE fails as bin/prune does" '[ $rc -ne 0 ] && [[ $out == *"prune: PRUNE_AGE must be a whole number of h, m or s"* ]] && [ ! -s "$ds/calls" ]'
+reset other_default; echo volume > "$ds/prune-fails"
 out=$(d prune 2>&1); rc=$?
-check "prune with no stopped container makes no inspect and no rm call" '[ $rc -eq 0 ] && ! grep -qE "^docker (inspect|rm)" "$ds/calls" && [[ $out == *"prune: containers removed: 0"* ]]'
-
-for age in 24h 30m 90s; do
-  case $age in 24h) s=$((24 * 3600)) ;; 30m) s=1800 ;; 90s) s=90 ;; esac
-  reset other_default
-  ctr young exited "$(ago $((5 * day)))" "$(ago $((s - 30)))"
-  ctr old exited "$(ago $((5 * day)))" "$(ago $((s + 30)))"
-  out=$(d prune PRUNE_AGE=$age 2>&1); rc=$?
-  check "prune PRUNE_AGE=$age removes a container stopped more than $age ago, keeps a younger one, and gives the age to the build cache prune" '[ $rc -eq 0 ] && has young && ! has old && grep -qx "docker builder prune -f --filter until=$age" "$ds/calls"'
-done
-for age in 72 72d 1.5h 1h30m h -1h "" "72h x"; do
-  reset other_default
-  out=$(d prune PRUNE_AGE="$age" 2>&1); rc=$?
-  check "prune PRUNE_AGE=\"$age\" fails, says why and makes no docker call" '[ $rc -ne 0 ] && [[ $out == *"prune: PRUNE_AGE must be a whole number of h, m or s"* ]] && [ ! -s "$ds/calls" ]'
-done
-
-for call in ps inspect rm; do
-  prune_set; echo "$call" > "$ds/container-fails"
-  out=$(d prune 2>&1); rc=$?
-  check "a failed docker $call warns, the volume and build cache steps run, prune exits non-zero" '[ $rc -ne 0 ] && [[ $out == *"prune: warning, the container prune failed"* ]] && [ "$(grep -c " prune -f" "$ds/calls")" -eq 2 ] && [ "$(grep -cE "^Total( reclaimed space)?:" <<<"$out")" -eq 2 ]'
-done
-check "a failed docker rm still reports the containers that it removed" '! has exited-old && has created-old && [[ $out == *"prune: containers removed: 1"* ]]'
-for step in volume builder; do
-  reset other_default; echo "$step" > "$ds/prune-fails"
-  name=$step; [ "$step" = builder ] && name="build cache"
-  out=$(d prune 2>&1); rc=$?
-  check "a failed $step prune warns, the other steps run, prune exits non-zero" '[ $rc -ne 0 ] && [[ $out == *"prune: warning, the $name prune failed"* ]] && [ "$(grep -c " prune -f" "$ds/calls")" -eq 2 ] && [[ $out == *"prune: containers removed: 0"* ]] && [ "$(grep -cE "^Total( reclaimed space)?:" <<<"$out")" -eq 1 ]'
-done
+check "make prune exits non-zero when a step of bin/prune fails" '[ $rc -ne 0 ] && [[ $out == *"prune: warning, the volume prune failed"* ]]'
 rm -f "$ds/prune-fails"
-reset; rm -f "$ds/networks"
-out=$(d prune 2>&1); rc=$?
-check "prune without docker fails, says why and runs no step" '[ $rc -ne 0 ] && [[ $out == *"prune: docker is not reachable"* ]] && [ "$(cat "$ds/calls")" = "docker info" ]'
 reset other_default
 out=$(WATCHTOWER_RUN=1 d prune 2>&1); rc=$?
-check "prune with the run marker fails, says why and makes no docker call" '[ $rc -ne 0 ] && [[ $out == *"prune: not run, WATCHTOWER_RUN is set"* ]] && [ ! -s "$ds/calls" ]'
+check "make prune with the run marker fails, says why and makes no docker call" '[ $rc -ne 0 ] && [[ $out == *"prune: not run, WATCHTOWER_RUN is set"* ]] && [ ! -s "$ds/calls" ]'
+out=$(d prune WATCHTOWER_RUN=1 2>&1); rc=$?
+check "make prune WATCHTOWER_RUN=1 on the command line fails too" '[ $rc -ne 0 ] && [[ $out == *"prune: not run, WATCHTOWER_RUN is set"* ]] && [ ! -s "$ds/calls" ]'
 
-# The supervisor (ADR 0017): only make supervisor stops it. make up starts it when it does not run.
+# The supervisor (ADR 0017): make up, make down and make runner do not stop it. make up starts it when it does not run.
 sups() { pgrep -f "^sh test/stub-supervisor.sh $tmp( |$)" | wc -l; }
 m supervisor >/dev/null
 out=$(m supervisor)
 sup=$(cat "$tmp/supervisor.pid")
 check "supervisor starts, writes its pid and leads a new session" 'alive "$sup" && [[ $out == *"supervisor: $sup, log in $tmp/supervisor.log"* ]] && [ "$(ps -o sid= -p "$sup" | tr -d " ")" = "$sup" ] && [ "$(sups)" -eq 1 ]'
 check "the supervisor gets no state of make in its env" '! grep "^stub env " "$tmp/supervisor.log"'
+# The team of the supervisor (ADR 0033): as for the runner, the supervisor itself has no default.
+sup_team() { : > "$tmp/supervisor.log"; "$@" >/dev/null; for _ in $(seq 30); do grep -q "^stub team " "$tmp/supervisor.log" && break; sleep 0.1; done; grep "^stub team " "$tmp/supervisor.log"; }
+check "supervisor gives the supervisor the team WT when the shell and the command line have none" '[ "$(sup_team m supervisor)" = "stub team WT" ]'
+ns_sup() { WATCHTOWER_TEAM=NS m supervisor; }
+check "supervisor gives the supervisor the WATCHTOWER_TEAM of the shell" '[ "$(sup_team ns_sup)" = "stub team NS" ]'
+check "supervisor gives the supervisor the WATCHTOWER_TEAM of the command line" '[ "$(sup_team m supervisor WATCHTOWER_TEAM=NS)" = "stub team NS" ]'
+m supervisor >/dev/null
+sup=$(cat "$tmp/supervisor.pid")
 out=$(m COMPOSE=true up)
 check "up leaves the supervisor alive, and starts no second one" 'alive "$sup" && [ "$(cat "$tmp/supervisor.pid")" = "$sup" ] && [ "$(sups)" -eq 1 ] && [[ $out == *"supervisor: $sup runs, not restarted"* ]]'
 m COMPOSE=true down >/dev/null
@@ -845,6 +816,154 @@ check "supervisor with the pid of a process whose session has no supervisor: no 
   '[[ $out != *"supervisor: stopping $q"* ]] && intact && [ "$(cat "$tmp/supervisor.pid")" != "$q" ] && [ "$(sups)" -eq 1 ]'
 pkill -KILL -s "$(cat "$tmp/supervisor.pid")"; for _ in $(seq 30); do [ "$(sups)" -eq 0 ] && break; sleep 0.1; done
 pkill -KILL -s "$q"; rm -f "$tmp/supervisor.pid"
+
+# The loop of the supervisor (scripts/supervisor-loop): an exit with 75 starts the supervisor again in the same
+# session. A stop of the loop and another exit code end it.
+# Waits up to 3 s for the shell text $1 to be true.
+within3() { for _ in $(seq 30); do eval "$1" && return 0; sleep 0.1; done; return 1; }
+# True when the process $1 has the marker of the loop in its env.
+inloop() { tr '\0' '\n' <"/proc/$1/environ" 2>/dev/null | grep -qx SUPERVISOR_LOOP=1; }
+# The "cli.ts supervise" processes of the stub supervisors of this test.
+stub_child() {
+  for p in $(pgrep -f "cli.ts supervise$"); do [ "$(readlink "/proc/$p/cwd" 2>/dev/null)" = "$checkout/packages/runner" ] && echo "$p"; done
+}
+loops() { pgrep -f "supervisor-loop sh test/stub-supervisor.sh $tmp( |$)" | wc -l; }
+starts() { wc -l < "$tmp/supervisor-starts"; }
+rm -f "$tmp/supervisor-starts" "$tmp/supervisor-restarted"; : > "$tmp/supervisor-starts"; : > "$tmp/supervisor.log"
+# The second start of the stub waits on the hold file: no "cli.ts supervise" process runs while the loop starts the
+# supervisor again.
+: > "$tmp/supervisor-hold"
+once="sh test/stub-supervisor.sh $tmp restart-once"
+m supervisor SUPERVISOR="$once" >/dev/null
+loop=$(cat "$tmp/supervisor.pid")
+within3 '[ "$(starts)" -eq 2 ]'
+check "the loop leads the session of the supervisor, and the pid file has its pid" \
+  '[ "$(ps -o sid= -p "$loop" | tr -d " ")" = "$loop" ] && [[ "$(tr "\0" " " <"/proc/$loop/cmdline")" == *"scripts/supervisor-loop $once"* ]] && [ "$(loops)" -eq 1 ]'
+check "the supervisor exits with 75, and the loop starts it again in the same session" \
+  '[ "$(starts)" -eq 2 ] && [ "$(cut -d" " -f2 "$tmp/supervisor-starts" | sort -u)" = "$loop" ] && grep -q "^supervisor-loop: the supervisor exited with 75" "$tmp/supervisor.log"'
+out=$(m status 2>/dev/null)
+check "status counts the loop as the supervisor while the loop starts the supervisor again" '[ -z "$(stub_child)" ] && [[ $out == *"supervisor: $loop (pid file)"* ]]'
+out=$(m COMPOSE=true up SUPERVISOR="$once")
+check "up starts no second loop while the loop starts the supervisor again" \
+  '[[ $out == *"supervisor: $loop runs, not restarted"* ]] && [ "$(loops)" -eq 1 ] && [ "$(starts)" -eq 2 ] && [[ $out != *handover* ]]'
+rm -f "$tmp/supervisor-hold"
+within3 '[ -n "$(stub_child)" ]'
+child=$(stub_child)
+check "the new supervisor runs in the session of the loop, with the marker of the loop, and appends to the log" \
+  '[ "$(ps -o sid= -p "$child" | tr -d " ")" = "$loop" ] && inloop "$child" && grep -q "^stub supervisor .* exits with 75$" "$tmp/supervisor.log" && within3 "grep -q \"^stub supervisor .* api \" \"$tmp/supervisor.log\""'
+out=$(m COMPOSE=true up SUPERVISOR="$once")
+check "up starts no second loop, and no handover for a supervisor in the loop" \
+  '[[ $out == *"supervisor: $loop runs, not restarted"* ]] && [ "$(loops)" -eq 1 ] && [ "$(sups)" -eq 1 ] && [ "$(starts)" -eq 2 ] && [[ $out != *handover* ]]'
+rm -f "$tmp/supervisor-stop"
+out=$(m supervisor)
+new=$(cat "$tmp/supervisor.pid")
+within3 '[ "$(starts)" -eq 3 ]'
+check "supervisor stops the loop and its supervisor cleanly, the loop starts no supervisor again, and one new loop starts" \
+  '[[ $out == *"supervisor: stopping $loop"* ]] && [ "$(session_count "$loop")" -eq 0 ] && [ -s "$tmp/supervisor-stop" ] && grep -q "^supervisor-loop: ends. A stop signal came." "$tmp/supervisor.log" && [ "$new" != "$loop" ] && alive "$new" && [ "$(loops)" -eq 1 ] && [ "$(sups)" -eq 1 ] && [ "$(starts)" -eq 3 ]'
+m supervisor SUPERVISOR="sh test/stub-supervisor.sh $tmp fail" >/dev/null
+failed=$(cat "$tmp/supervisor.pid")
+within3 '[ "$(session_count "$failed")" -eq 0 ]'
+check "the loop ends when the supervisor exits with another code, and no supervisor runs" \
+  '[ "$(session_count "$failed")" -eq 0 ] && [ "$(sups)" -eq 0 ] && [ "$(starts)" -eq 4 ] && grep -q "^supervisor-loop: ends. The last exit code of the supervisor: 3.$" "$tmp/supervisor.log"'
+rm -f "$tmp/supervisor.pid"
+# A supervisor that exits with 75 on the SIGTERM of make supervisor: the stop of the loop wins, and the loop starts
+# no supervisor again.
+m supervisor SUPERVISOR="sh test/stub-supervisor.sh $tmp term-75" >/dev/null
+t75=$(cat "$tmp/supervisor.pid")
+within3 '[ -n "$(stub_child)" ]'
+before=$(starts)
+out=$(m supervisor)
+new=$(cat "$tmp/supervisor.pid")
+within3 '[ -n "$(stub_child)" ]'
+sleep 0.5
+check "supervisor stops a loop whose supervisor exits with 75 on SIGTERM: one new start, no start in the old loop" \
+  '[ "$before" -eq 5 ] && [ "$(starts)" -eq 6 ] && [ "$(session_count "$t75")" -eq 0 ] && grep -q "^supervisor-loop: ends. A stop signal came. The last exit code of the supervisor: 75.$" "$tmp/supervisor.log" && [ "$(loops)" -eq 1 ] && [ "$(sups)" -eq 1 ]'
+pkill -KILL -s "$new"; within3 '[ "$(sups)" -eq 0 ]'
+rm -f "$tmp/supervisor.pid"
+
+# The loop with the real form of SUPERVISOR: tsx in the runner package with env -C. tsx gives the exit code of the
+# script to the loop: 75 starts the script again, 0 ends the loop.
+cat > "$tmp/exit-75-once.mjs" <<'EOF2'
+import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+const dir = process.argv[2];
+appendFileSync(`${dir}/tsx-starts`, `${process.cwd()}\n`);
+if (!existsSync(`${dir}/tsx-restarted`)) {
+  writeFileSync(`${dir}/tsx-restarted`, "");
+  process.exit(75);
+}
+EOF2
+rm -f "$tmp/tsx-starts" "$tmp/tsx-restarted"
+out=$(timeout 60 sh scripts/supervisor-loop env -C "$PWD/packages/runner" node_modules/.bin/tsx "$tmp/exit-75-once.mjs" "$tmp" 2>&1); rc=$?
+check "the loop starts tsx again after its exit with 75, and ends after its exit with 0" \
+  '[ $rc -eq 0 ] && [ "$(wc -l < "$tmp/tsx-starts")" -eq 2 ] && [ "$(sort -u "$tmp/tsx-starts")" = "$PWD/packages/runner" ] && [[ $out == *"supervisor-loop: the supervisor exited with 75. It starts again on the new code."* ]] && [[ $out == *"supervisor-loop: ends. The last exit code of the supervisor: 0."* ]]'
+
+# A pull or a release can change scripts/supervisor-loop. After the exit with 75, the loop runs the new script with
+# exec: the same pid and the same session, and the new script starts the supervisor again. The test changes a copy of
+# the script as git does: a new file in its place.
+mkdir -p "$tmp/loop"; cp scripts/supervisor-loop "$tmp/loop/supervisor-loop"
+lp="SUPERVISOR_LOOP_SCRIPT=$tmp/loop/supervisor-loop"
+rm -f "$tmp/supervisor-restarted" "$tmp/supervisor-hold" "$tmp/supervisor-stop"; : > "$tmp/supervisor-starts"; : > "$tmp/supervisor-hold-first"; : > "$tmp/supervisor.log"
+m supervisor SUPERVISOR="$once" "$lp" >/dev/null
+loop=$(cat "$tmp/supervisor.pid")
+within3 '[ "$(starts)" -eq 1 ]'
+{ head -n 1 "$tmp/loop/supervisor-loop"; echo 'echo "supervisor-loop: the new script in $$"'; tail -n +2 "$tmp/loop/supervisor-loop"; } > "$tmp/loop/new"
+mv "$tmp/loop/new" "$tmp/loop/supervisor-loop"
+rm -f "$tmp/supervisor-hold-first"
+within3 '[ "$(starts)" -eq 2 ] && [ -n "$(stub_child)" ]'
+child=$(stub_child)
+check "the loop runs the new loop script after the exit with 75, with the same pid, session and pid file" \
+  '[ "$(starts)" -eq 2 ] && grep -qx "supervisor-loop: the new script in $loop" "$tmp/supervisor.log" && [ "$(cat "$tmp/supervisor.pid")" = "$loop" ] && [ "$(cut -d" " -f2 "$tmp/supervisor-starts" | sort -u)" = "$loop" ] && [ "$(ps -o sid= -p "$child" | tr -d " ")" = "$loop" ] && inloop "$child" && [ "$(loops)" -eq 1 ]'
+out=$(m supervisor SUPERVISOR="sh test/stub-supervisor.sh $tmp fail" "$lp")
+check "supervisor stops the new loop script and its supervisor cleanly" \
+  '[[ $out == *"supervisor: stopping $loop"* ]] && [ "$(session_count "$loop")" -eq 0 ] && [ -s "$tmp/supervisor-stop" ] && grep -q "^supervisor-loop: ends. A stop signal came." "$tmp/supervisor.log"'
+within3 '[ "$(sups)" -eq 0 ]'
+rm -f "$tmp/supervisor.pid"
+
+# The handover (handover_supervisor): the supervisor of the release that brings the loop runs outside it. The stub
+# of the old supervisor starts as the Makefile without the loop started it: the pid file has its own pid.
+rm -f "$tmp/wait-started" "$tmp/ops-idle" "$tmp/supervisor-stop" "$tmp/supervisor-handover.pid"
+setsid sh -c 'echo $$ > "$1/supervisor.pid"; exec sh test/stub-supervisor.sh "$1"' old "$tmp" </dev/null >>"$tmp/supervisor.log" 2>&1 &
+disown
+within3 '[ -n "$(stub_child)" ] && [ -s "$tmp/supervisor.pid" ]'
+old=$(cat "$tmp/supervisor.pid")
+wait_stub="sh test/stub-wait.sh $tmp"
+out=$(m runner WAIT_OPS_IDLE="$wait_stub")
+h=$(cat "$tmp/supervisor-handover.pid" 2>/dev/null)
+within3 '[ -s "$tmp/wait-started" ]'
+check "runner starts a handover in a session of its own for a supervisor outside the loop, and returns while the wait runs" \
+  '[[ $out == *"supervisor: not in the loop: $(stub_child). The handover $h waits for the end of the ops run"* ]] && alive "$h" && [ "$(ps -o sid= -p "$h" | tr -d " ")" = "$h" ] && [ "$(wc -l < "$tmp/wait-started")" -eq 1 ] && alive "$old" && [ "$(sups)" -eq 1 ]'
+out=$(m runner WAIT_OPS_IDLE="$wait_stub")
+check "a second runner starts no second handover" \
+  '[[ $out == *"supervisor: the handover $h runs, no second one"* ]] && [ "$(cat "$tmp/supervisor-handover.pid")" = "$h" ] && [ "$(wc -l < "$tmp/wait-started")" -eq 1 ] && alive "$old"'
+out=$(m COMPOSE=true up WAIT_OPS_IDLE="$wait_stub")
+check "up starts no second handover and no second supervisor while the handover waits" \
+  '[[ $out == *"supervisor: the handover $h runs, no second one"* ]] && [[ $out == *"supervisor: $old runs, not restarted"* ]] && [ "$(wc -l < "$tmp/wait-started")" -eq 1 ] && [ "$(sups)" -eq 1 ]'
+: > "$tmp/ops-idle"
+for _ in $(seq 100); do alive "$h" || break; sleep 0.1; done
+new=$(cat "$tmp/supervisor.pid")
+within3 '[ -n "$(stub_child)" ]'
+child=$(stub_child)
+check "after the wait, the handover stops the old supervisor cleanly and starts the loop in its place" \
+  '! alive "$h" && [ ! -e "$tmp/supervisor-handover.pid" ] && [ "$(session_count "$old")" -eq 0 ] && [ -s "$tmp/supervisor-stop" ] && [ "$new" != "$old" ] && [[ "$(tr "\0" " " <"/proc/$new/cmdline")" == *scripts/supervisor-loop* ]] && inloop "$child" && [ "$(sups)" -eq 1 ] && [ "$(loops)" -eq 1 ]'
+rm -f "$tmp/wait-started"
+out=$(m runner WAIT_OPS_IDLE="$wait_stub")
+check "runner starts no handover for a supervisor in the loop" \
+  '[[ $out != *handover* ]] && [ ! -e "$tmp/wait-started" ] && [ "$(cat "$tmp/supervisor.pid")" = "$new" ] && alive "$new"'
+m supervisor >/dev/null; pkill -KILL -s "$(cat "$tmp/supervisor.pid")"; rm -f "$tmp/supervisor.pid"
+for _ in $(seq 30); do [ "$(sups)" -eq 0 ] && break; sleep 0.1; done
+out=$(m runner WAIT_OPS_IDLE="$wait_stub")
+check "runner starts no handover when no supervisor runs" '[[ $out != *handover* ]] && [ ! -e "$tmp/wait-started" ] && [ "$(sups)" -eq 0 ]'
+# A supervisor that exits, for example with 75 in the loop, leaves an environ that cannot be read (201) or that is
+# empty (202) between the scan and the read. The fake proc dir has both. The handover does not count them.
+mkdir -p "$tmp/proc-sup/201" "$tmp/proc-sup/202"
+for p in 201 202; do
+  ln -s "$checkout/packages/runner" "$tmp/proc-sup/$p/cwd"
+  printf 'node\0cli.ts\0supervise\0' > "$tmp/proc-sup/$p/cmdline"
+done
+: > "$tmp/proc-sup/202/environ"
+out=$(m PROC="$tmp/proc-sup" WAIT_OPS_IDLE="$wait_stub" -f Makefile -f - hand <<<'hand: ; @$(supervisor_pids); $(handover_supervisor)' 2>"$tmp/hand.err")
+check "the handover does not count a supervisor whose environ cannot be read or is empty, and starts nothing" \
+  '[ "$out" = "$(printf "201\n202")" ] && [ ! -e "$tmp/supervisor-handover.pid" ] && [ ! -e "$tmp/wait-started" ] && [ ! -s "$tmp/hand.err" ]'
 
 # Make exports each variable of its command line to its commands. The runner and the supervisor get none
 # of them, also not one that the Makefile does not read (FOO), and no MAKE_ name of the state of make.

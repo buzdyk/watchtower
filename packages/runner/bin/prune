@@ -1,0 +1,62 @@
+#!/bin/sh
+# Frees the space of the docker-in-docker: removes the containers that stopped more than PRUNE_AGE ago
+# (default 72h), the build cache older than PRUNE_AGE, and the anonymous volumes that no container uses.
+# PRUNE_AGE is a whole number of h, m or s. DOCKER is the docker command, docker by default: the tests
+# point it at a stub. make prune calls this script, and the runner calls it on a low docker disk, so a
+# runner from the package can prune. With WATCHTOWER_RUN, it fails: an agent must not remove the data of
+# other stacks. See docs/stack.md.
+if [ -n "${WATCHTOWER_RUN:-}" ]; then
+  echo "prune: not run, WATCHTOWER_RUN is set: a run of the runner never removes the data of other stacks." >&2
+  exit 1
+fi
+age=${PRUNE_AGE-72h}
+docker=${DOCKER:-docker}
+n=${age%[hms]}
+case "$n" in '' | *[!0-9]*) n= ;; esac
+if [ -z "$n" ] || [ "$n" = "$age" ]; then
+  echo "prune: PRUNE_AGE must be a whole number of h, m or s" >&2
+  exit 1
+fi
+case "$age" in *h) max=$(expr "$n" \* 3600) ;; *m) max=$(expr "$n" \* 60) ;; *) max=$(expr "$n" + 0) ;; esac
+# $docker is split into words on purpose: the stub of the tests is a command with arguments.
+if ! $docker info >/dev/null 2>&1; then echo "prune: docker is not reachable" >&2; exit 1; fi
+failed=
+
+# The container step. The until filter of container prune compares the creation time, so the step
+# selects by FinishedAt, or by Created for a container that never started. rm has no -f, so a container
+# that started after the ps stays. A zero time, or a time that date cannot read, keeps it.
+echo "prune: containers that stopped more than $age ago"
+if ! ids=$($docker ps -aq --filter status=exited --filter status=created --filter status=dead) ||
+  ! rows=$([ -z "$ids" ] || $docker inspect -f '{{.Id}} {{.State.Status}} {{.Created}} {{.State.FinishedAt}} {{.Name}}' $ids); then
+  echo "prune: warning, the container prune failed" >&2
+  failed=1
+else
+  now=$(date +%s)
+  old=$(printf '%s\n' "$rows" | while read -r id status created finished name; do
+    case "$status" in created) at=$created ;; exited | dead) at=$finished ;; *) continue ;; esac
+    if [ -z "$at" ] || [ "$at" = 0001-01-01T00:00:00Z ] || ! t=$(date -d "$at" +%s 2>/dev/null); then
+      echo "prune: kept $id, the age check failed" >&2
+      continue
+    fi
+    [ $((now - t)) -gt "$max" ] && echo "$id ${name#/}"
+  done)
+  removed=
+  if [ -n "$old" ]; then
+    removed=$($docker rm $(printf '%s\n' "$old" | cut -d' ' -f1)) || {
+      echo "prune: warning, the container prune failed" >&2
+      failed=1
+    }
+  fi
+  count=0
+  for id in $removed; do
+    echo "prune: removed $(printf '%s\n' "$old" | awk -v id="$id" '$1 == id { print $2 }')"
+    count=$((count + 1))
+  done
+  echo "prune: containers removed: $count"
+fi
+
+echo "prune: anonymous volumes that no container uses"
+$docker volume prune -f || { echo "prune: warning, the volume prune failed" >&2; failed=1; }
+echo "prune: build cache older than $age"
+$docker builder prune -f --filter "until=$age" || { echo "prune: warning, the build cache prune failed" >&2; failed=1; }
+[ -z "$failed" ]

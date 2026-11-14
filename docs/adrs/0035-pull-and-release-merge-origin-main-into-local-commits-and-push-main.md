@@ -1,0 +1,85 @@
+# 0035. Pull and release merge origin/main into local commits and push main
+
+Status: accepted
+Date: 2026-11-13
+
+## Context
+
+`pull` ([ADR 0017](0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md)) and
+`release` ([ADR 0023](0023-a-release-is-a-fourth-ops-action-that-records-the-sha-and-the-prs.md)) use
+`git merge --ff-only origin/main`. `op_execute` refused a checkout on `main` with commits that
+`origin/main` does not have. A person then merged `origin/main` and pushed `main` by hand, as on
+2026-11-10. The release record lists the PRs on the second parent of such a merge, and the commits
+with no PR of the main line.
+
+## Decision
+
+The steps of `pull` and `release` come from the checkout after `git fetch origin main`. `ahead` is
+the count of the commits of `main` that `origin/main` does not have.
+
+| Checkout | Steps |
+| -- | -- |
+| `ahead` 0 | `git fetch origin main && git merge --ff-only origin/main && make install` |
+| `ahead` more than 0 | `git fetch origin main && git merge --no-edit origin/main && git push origin main && make install` |
+
+A release then runs its follow-up, as in ADR 0023. No input of the agent goes into a step.
+
+- The merge has a timeout of 60 s, and the push 120 s.
+- The push runs with `GIT_TERMINAL_PROMPT=0` and the git credentials of the checkout. The
+  supervisor gets no new token.
+- The merge commit takes the git identity of the checkout.
+- With `behind` 0, the merge is a no-op and makes no merge commit. The push sends the local commits.
+- When the merge fails or times out and a merge is in progress (`MERGE_HEAD`), the supervisor reads
+  the files with a conflict, then runs `git merge --abort`. HEAD and the work tree go back to where
+  they were. The run fails at the merge step, and the summary lists the files. Nothing is pushed.
+  The supervisor aborts only a merge that the run started: `MERGE_HEAD` did not exist before the
+  merge step.
+- When git cannot read `MERGE_HEAD` before the merge step, the merge does not run, and no abort
+  runs. The run fails at the merge step, and the output has the read.
+- The ops agent resolves no conflict. A person merges, resolves the conflict and pushes `main`.
+- When the push is rejected, the run fails at the push step. The merge commit stays, and nothing
+  resets it. The next `pull` or `release` merges `origin/main` again, and pushes again.
+- When the push times out, the run fails at the push step, and `origin/main` can have the local
+  commits. Nothing is reset. The next `pull` or `release` fetches `origin/main` and pushes what it
+  does not have.
+- A pull that fails at the push names the follow-up of the merged files, as after a failed
+  `make install`.
+- `op_execute` still refuses a checkout on another branch, a checkout with changes to tracked
+  files, and a fetch that fails. It also refuses a checkout with a merge in progress, for example
+  the merge of a person with its conflicts resolved.
+
+The update of the primary checkout by the runner
+([ADR 0013](0013-merge-runs-and-the-update-of-the-primary-checkout.md)) does not change: it still
+skips a base with commits that `origin/<base>` does not have.
+
+Rejected:
+
+- A rebase of the local commits onto `origin/main`: it rewrites commits, and the push then needs a
+  force.
+- An ops agent that resolves conflicts: it needs tools that edit files, and ADR 0017 gives it none.
+- A reset of the merge commit after a failed push: ADR 0017 forbids a reset, and the next run
+  pushes the same commit.
+
+## Consequences
+
+- A release with local commits on `main` makes a merge commit that is not a PR merge. The release
+  record lists the PRs of its second parent and the commits with no PR (ADR 0023).
+- A release that fails at the fetch, the merge or the push with local commits leaves HEAD with
+  commits that `origin/main` does not have. Its record lists the main line to the end of the
+  range: `git merge-base HEAD origin/main`, the newest commit that both HEAD and `origin/main`
+  have. So GitHub has a page for each commit, and the list has no commit of `origin/main` that the
+  release did not merge into HEAD. The `sha` of the record stays the sha of HEAD. When
+  `origin/main` has HEAD, the end is HEAD. After a failed push that follows a merge, the end is
+  `origin/main`. After a failed fetch, an aborted merge or a release with no `op_execute`, the end
+  is the old base of the local commits. A release with no local commits lists the main line to
+  HEAD, also when it failed before `op_execute` after `op_check` fetched `origin/main`.
+- `main` on `origin` gets merge commits and direct commits from the checkout of the supervisor.
+  When branch protection on `main` rejects the push, the run fails at the push step.
+- The note of `op_execute` names the steps that run. A later turn finds the note of either command.
+
+## Related
+
+- [ADR 0017](0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md)
+- [ADR 0023](0023-a-release-is-a-fourth-ops-action-that-records-the-sha-and-the-prs.md)
+- [ADR 0013](0013-merge-runs-and-the-update-of-the-primary-checkout.md)
+- [ADR 0007](0007-runner-implementation-runs-commit-and-push.md)

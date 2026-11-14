@@ -8,10 +8,10 @@ const execFileAsync: ExecFn = promisify(execFile);
 // The time limit of the read of a repo on GitHub, so that a slow network does not hold the start of the runner.
 const GH_TIMEOUT_MS = 30_000;
 
-// The two GitHub repos of the runner (ADR 0024), owner/repo in lower case. watchtower: the origin of the cli checkout.
-// Only a release of Watch Tower runs a release check. target: the origin of WATCHTOWER_REPO, where the runs work.
-// Null when the runner cannot read the origin. why: the reason of each null, for the startup line.
-export type RunnerRepos = { watchtower: string | null; target: string | null; why?: { watchtower?: string; target?: string } };
+// The GitHub repo of the runner, owner/repo in lower case: the origin of WATCHTOWER_REPO, where the runs work. The
+// runner report sends it (ADR 0033). Null when the runner cannot read the origin. why: the reason of the null, for the
+// startup line.
+export type RunnerRepos = { target: string | null; why?: string };
 
 // The repo of the origin of a checkout, or the reason why the runner cannot read it.
 export type OriginRead = { repo: string; why?: never } | { repo: null; why: string };
@@ -50,12 +50,10 @@ export async function originRepo(cwd: string, exec: ExecFn = execFileAsync): Pro
   return (await readOrigin(cwd, exec)).repo;
 }
 
-// The repos of the runner: the origin of the cli checkout is watchtower, and the origin of WATCHTOWER_REPO is target.
-export async function runnerRepos({ cliCheckout, repo }: { cliCheckout: string; repo: string }, exec: ExecFn = execFileAsync): Promise<RunnerRepos> {
-  const watchtower = await readOrigin(cliCheckout, exec);
+// The repo of the runner: the origin of WATCHTOWER_REPO is target.
+export async function runnerRepos({ repo }: { repo: string }, exec: ExecFn = execFileAsync): Promise<RunnerRepos> {
   const target = await readOrigin(repo, exec);
-  const why = { ...(watchtower.why && { watchtower: watchtower.why }), ...(target.why && { target: target.why }) };
-  return { watchtower: watchtower.repo, target: target.repo, ...(Object.keys(why).length > 0 && { why }) };
+  return { target: target.repo, ...(target.why && { why: target.why }) };
 }
 
 // The first line of the stderr of a failed command, else the message of the error. A timeout has no stderr.
@@ -69,10 +67,4 @@ function errorText(err: unknown): string {
 export function prRepo(url: string): string | null {
   const m = /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/pull\/\d+/.exec(url);
   return m ? m[1]!.toLowerCase() : null;
-}
-
-// True when the runs record release checks: the target repo is the Watch Tower repo. A check of another repo waits
-// for a release that never comes, so those runs get no record_check.
-export function recordsChecks({ watchtower, target }: RunnerRepos): boolean {
-  return watchtower !== null && watchtower === target;
 }

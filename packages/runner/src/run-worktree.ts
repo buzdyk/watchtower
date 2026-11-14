@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { Client, Run } from "@watchtower/contract";
 import { message } from "./errors.ts";
+import { TargetRepoError } from "./makefile.ts";
 import { masked } from "./run-env.ts";
 import type { StackSweepPort } from "./stacks.ts";
 import { inWorktrees, type WorktreePort } from "./worktree.ts";
@@ -49,7 +50,8 @@ export function createRunWorktree({
   // make worktree fetches origin outside the queue of the fetches, so the runner fetches in the root through the
   // queue first, and make skips its fetch. Only the fetch waits in the queue, not the install. A fetch that fails
   // logs as the WARN line of the script, and make runs on the refs that it has. When make then fails, its error
-  // gets the masked error of the fetch, because the fetch is a possible cause.
+  // gets the masked error of the fetch, because the fetch is a possible cause. A TargetRepoError comes before make
+  // worktree, so it does not get the error of the fetch.
   async function ensureWorktree(input: { key: string; branch: string; base?: string }): Promise<string> {
     let fetchError: string | undefined;
     try {
@@ -62,7 +64,7 @@ export function createRunWorktree({
       // make worktree waits for the slot of the sweep that runs. A later slot reads this claimed run.
       return await worktrees.ensureWorktree({ ...input, fetched: true });
     } catch (err) {
-      if (fetchError === undefined) throw err;
+      if (fetchError === undefined || err instanceof TargetRepoError) throw err;
       throw new Error(`${message(err)} (before make worktree, git fetch origin failed: ${fetchError})`, { cause: err });
     }
   }

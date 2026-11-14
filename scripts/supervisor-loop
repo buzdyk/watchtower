@@ -1,0 +1,44 @@
+#!/bin/sh
+# scripts/supervisor-loop: the loop around the supervisor (ADR 0017). start_supervisor of the Makefile starts it,
+# detached in a session of its own, with the command of the supervisor as its arguments.
+#
+# The loop runs the command and reads its own exit code. 75 (SUPERVISOR_RESTART_EXIT of the runner): the
+# supervisor ended a run that changed its code, so the loop runs this script again with exec, in the same process and
+# the same session, and the new script starts the supervisor again. A pull or a release that changed this script thus
+# also loads the new loop. Another code, or an exit by a signal: the loop ends, as after a crash of the supervisor.
+# $0 is the path of this script: start_supervisor gives an absolute path.
+#
+# SIGTERM or SIGINT to the loop goes to the supervisor as SIGTERM. The loop then ends after the exit of the
+# supervisor, also on 75: make supervisor stops the loop and the supervisor.
+#
+# Each supervisor of the loop has SUPERVISOR_LOOP=1 in its env. Only a supervisor with it exits with 75. The Makefile
+# reads it in /proc/<pid>/environ: a supervisor without it is not in the loop, and make up and make runner start a
+# handover for it.
+
+RESTART=75
+
+export SUPERVISOR_LOOP=1
+# As nohup: the session has no terminal, and a SIGHUP does not stop the supervisor.
+trap '' HUP
+# A stop signal before this trap stops the loop with no supervisor: the default action of the signal.
+stop=
+child=
+trap 'stop=1; [ -z "$child" ] || kill -TERM "$child" 2>/dev/null' TERM INT
+
+# A simple command in the background: the child is the supervisor itself, so the SIGTERM reaches it.
+"$@" </dev/null &
+child=$!
+# A stop signal that came before child was set did not reach this supervisor.
+[ -z "$stop" ] || kill -TERM "$child" 2>/dev/null
+wait "$child"; code=$?
+# A signal to the loop ends the wait before the exit of the supervisor. Wait for that exit.
+while kill -0 "$child" 2>/dev/null; do wait "$child"; code=$?; done
+child=
+if [ -z "$stop" ] && [ "$code" -eq "$RESTART" ]; then
+  echo "supervisor-loop: the supervisor exited with $RESTART. It starts again on the new code."
+  # From here, a stop signal has its default action: it stops the loop before or during the exec.
+  trap - TERM INT
+  # A stop signal that came before the trap reset set stop.
+  [ -n "$stop" ] || exec sh "$0" "$@"
+fi
+echo "supervisor-loop: ends.${stop:+ A stop signal came.} The last exit code of the supervisor: $code."

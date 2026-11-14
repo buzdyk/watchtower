@@ -18,7 +18,7 @@ import {
 } from "../src/jev.ts";
 import extraction from "../src/jev-extraction.json" with { type: "json" };
 import { createRunner } from "../src/runner.ts";
-import { fakeClient, fakeGitHub, fakeLinear, fakeWorktrees, TEST_LEASE } from "./fakes.ts";
+import { fakeClient, fakeGitHub, fakeLinear, fakeWorktrees, TEST_LEASE, memoryBundleFs } from "./fakes.ts";
 
 const MODEL = "jev-latest@1.14.0";
 const probabilities = { file: 0.05, drop: 0.02, fix: 0.91, scope: 0.01, dev: 0.01 };
@@ -191,7 +191,7 @@ describe("branch files", () => {
 });
 
 describe("extraction hints", () => {
-  const jevWith = (extractionFn: JevPort["extraction"]) => ({ injection: vi.fn(), routing: vi.fn(), extraction: vi.fn(extractionFn) });
+  const jevWith = (extractionFn: JevPort["extraction"]) => ({ injection: vi.fn(), handoff: vi.fn(), routing: vi.fn(), extraction: vi.fn(extractionFn) });
 
   it("asks Jev about each pending extraction with the branch files of its worktree, and stores the hint for the question", async () => {
     const { fake, client } = fakeClient();
@@ -392,6 +392,8 @@ describe("serve", () => {
   function setup(jev?: JevPort, prBase?: string) {
     const { fake, client } = fakeClient();
     const runner = createRunner({
+      team: "WT",
+      bundleFs: memoryBundleFs(),
       lease: TEST_LEASE,
       prBase,
       client,
@@ -417,7 +419,7 @@ describe("serve", () => {
   }
 
   it("gives the pending extractions a hint on a tick", async () => {
-    const jev = { injection: vi.fn(), routing: vi.fn(), extraction: vi.fn(async () => ({ model: MODEL, probabilities })) };
+    const jev = { injection: vi.fn(), handoff: vi.fn(), routing: vi.fn(), extraction: vi.fn(async () => ({ model: MODEL, probabilities })) };
     const { fake, runner } = setup(jev);
     // A worktree that does not exist has no branch files.
     fake.extractions.pendingHints.mockResolvedValue([pending({ worktree: "/nowhere/wt-440" })]);
@@ -441,7 +443,7 @@ describe("serve", () => {
     git("add", ".");
     git("commit", "-q", "-m", "b");
 
-    const jev = { injection: vi.fn(), routing: vi.fn(), extraction: vi.fn(async () => ({ model: MODEL, probabilities })) };
+    const jev = { injection: vi.fn(), handoff: vi.fn(), routing: vi.fn(), extraction: vi.fn(async () => ({ model: MODEL, probabilities })) };
     const { fake, runner } = setup(jev, "develop");
     fake.extractions.pendingHints.mockResolvedValue([pending({ worktree: dir })]);
     await serveUntil(runner, () => fake.extractions.addHint.mock.calls.length > 0);

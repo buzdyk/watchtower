@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useId, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { ApiRequestError, IssueKey, type Question, type Run, type Watch } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
@@ -20,7 +20,7 @@ export function IssueRoute() {
 }
 
 // runs: newest first. The page shows no run list: the runs give the status of each watch. watchOf maps
-// the run of each question to the watch of the run. It also holds the runs that are not in runs.
+// the run of each question to the watch of the run.
 type IssueData = { open: Question[]; answered: Question[]; runs: Run[]; watches: Watch[]; watchOf: Map<string, string> };
 
 type Tab = "watches" | "questions" | "answers";
@@ -30,10 +30,6 @@ type Tab = "watches" | "questions" | "answers";
 export function IssuePage({ issue }: { issue: string }) {
   const client = useClient();
   const id = useId();
-  // The watch of a run does not change. So the page keeps the watch of each run that it got by ID,
-  // and gets only the other runs on the next load.
-  // IssueRoute keys the page by the issue, so a new issue starts with no runs.
-  const known = useRef({ watchOf: new Map<string, string>() });
   const state = useLive(async (): Promise<IssueData> => {
     const [open, answered, runs, watches] = await Promise.all([
       client.questions.list({ status: "open", issue }),
@@ -41,19 +37,9 @@ export function IssuePage({ issue }: { issue: string }) {
       client.runs.list({ issue }),
       client.watches.list({ issue }),
     ]);
-    // When an issue moves to a new key, its questions move, but a busy run stays on the old key. The
-    // page gets such a run by its ID, for the link to its watch. Each question has a run, so a
-    // failure of runs.get fails the load.
-    const listed = new Set(runs.map((r) => r.id));
-    const missing = [...new Set([...open, ...answered].map((q) => q.runId))].filter(
-      (id) => !listed.has(id) && !known.current.watchOf.has(id),
-    );
-    await Promise.all(
-      missing.map(async (id) => {
-        known.current.watchOf.set(id, (await client.runs.get(id)).watchId);
-      }),
-    );
-    const watchOf = new Map([...known.current.watchOf, ...runs.map((r) => [r.id, r.watchId] as const)]);
+    // A question, its run and its watch keep the key of the issue, also when the issue moves to a new key
+    // (WT-796). So the runs of the issue have the run of each question, except in rows from before WT-796.
+    const watchOf = new Map(runs.map((r) => [r.id, r.watchId] as const));
     return { open, answered: newestFirst(answered), runs, watches, watchOf };
   }, topicsOf("questions", "runs", "watches"));
   const { data, error, loading } = state;
@@ -157,7 +143,10 @@ export function IssuePage({ issue }: { issue: string }) {
                   // The new ADR shows now, before the next load.
                   state.update((d) => ({ ...d, answered: d.answered.map((a) => (a.id === updated.id ? updated : a)) }))
                 }
-                links={<WatchIconLink to={`/watches/${encodeURIComponent(watchOf(data, q))}`} label="Open the watch" size={14} />}
+                links={(() => {
+                  const watchId = watchOf(data, q);
+                  return watchId && <WatchIconLink to={`/watches/${encodeURIComponent(watchId)}`} label="Open the watch" size={14} />;
+                })()}
               />
             )}
           </Panel>
@@ -177,9 +166,9 @@ function latestRun(runs: Run[], watch: Watch): Run | null {
   return runs.find((r) => r.watchId === watch.id) ?? null;
 }
 
-// The load gets the run of each question, so watchOf has the run of each question.
-function watchOf(data: IssueData, question: Question): string {
-  return data.watchOf.get(question.runId)!;
+// Undefined for a question whose run is on another key: a row that the api wrote before WT-796 can have it.
+function watchOf(data: IssueData, question: Question): string | undefined {
+  return data.watchOf.get(question.runId);
 }
 
 function WatchLink({ watchId, children }: { watchId: string; children: ReactNode }) {
@@ -187,13 +176,15 @@ function WatchLink({ watchId, children }: { watchId: string; children: ReactNode
 }
 
 // The user answers the question on the page of its watch. The page shows no answer form.
-function OpenQuestion({ question, watchId }: { question: Question; watchId: string }) {
+function OpenQuestion({ question, watchId }: { question: Question; watchId: string | undefined }) {
   return (
     <article className="row" aria-label={question.question}>
       <h2 className="card-title">{question.question}</h2>
-      <p className="run-links">
-        <WatchLink watchId={watchId}>Answer in the watch</WatchLink>
-      </p>
+      {watchId && (
+        <p className="run-links">
+          <WatchLink watchId={watchId}>Answer in the watch</WatchLink>
+        </p>
+      )}
     </article>
   );
 }

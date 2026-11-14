@@ -1225,7 +1225,7 @@ describe("the disk hold on the questions page", () => {
   const held = (over: { held?: boolean; reportedAt?: string } = {}) => ({
     report: { minFree: 5 * GIB, disks, held: true, reportedAt: ago(60_000), ...over },
   });
-  const hold = (v: View) => v.queryByText(/Disk space is low/);
+  const hold = (v: View) => v.queryByText(/^Disk space of/);
   const page = async (more: Parameters<typeof fakeClient>[0]) => {
     const v = view(fakeClient({ runs: async () => [run()], open: async () => [question()], ...more }), "/inbox/questions");
     await v.findByRole("article", { name: "Which store holds agent messages?" });
@@ -1234,13 +1234,117 @@ describe("the disk hold on the questions page", () => {
 
   it("names the low disks, says that an answer waits, and links to the Dashboard", async () => {
     const v = await page({ disk: async () => held() });
-    const line = (await v.findByText(/Disk space is low/)).closest("p")!;
+    const line = (await v.findByText(/^Disk space of/)).closest("p")!;
     expect(line).toHaveTextContent(
-      "Disk space is low: /var/lib/docker and / have less than 5.0 GiB free. No run starts or resumes, so a sent message or an answer waits until there is space again. See the Dashboard.",
+      "Disk space of WT is low: /var/lib/docker and / have less than 5.0 GiB free. No run starts or resumes, so a sent message or an answer waits until there is space again. See the Dashboard.",
     );
     expect([...line.querySelectorAll("code")].map((c) => c.textContent)).toEqual(["/var/lib/docker", "/"]);
     expect(line.closest("[role=status]")).not.toBeNull();
     expect(within(line).getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/");
+  });
+
+  it("shows the hold of the team of each open question, with the team in the line", async () => {
+    const disk = vi.fn(async ({ team }: { team?: string } = {}) => held({ held: team === "NS" }));
+    const v = await page({ open: async () => [question({ issue: "NS-4", watchId: "w2", runId: "r2" })], disk });
+    const line = (await v.findByText(/^Disk space of/)).closest("p")!;
+    expect(line).toHaveTextContent(/^Disk space of NS is low: /);
+    expect(disk).toHaveBeenCalledWith({ team: "NS" });
+    expect(disk).not.toHaveBeenCalledWith({ team: "WT" });
+  });
+
+  it("shows one line for each team that has an open question and a held disk, WT first", async () => {
+    const v = await page({
+      // The NS question is newer, so it is first on the page. The lines keep the order of the teams.
+      open: async () => [
+        question(),
+        question({ id: "q2", issue: "NS-4", watchId: "w2", runId: "r2", question: "Which port?", createdAt: "2026-10-20T11:00:00.000Z" }),
+      ],
+      disk: async () => held(),
+    });
+    await waitFor(() => expect(v.getAllByText(/^Disk space of/)).toHaveLength(2));
+    expect(v.getAllByText(/^Disk space of/).map((l) => l.closest("p")!.textContent!.slice(0, 16))).toEqual([
+      "Disk space of WT",
+      "Disk space of NS",
+    ]);
+  });
+
+  it("takes the team of a chat question from its watch", async () => {
+    const disk = vi.fn(async ({ team }: { team?: string } = {}) => held({ held: team === "NS" }));
+    const watches = vi.fn(async () => [watch({ id: "w2", issue: null, team: "NS" })]);
+    const v = await page({ open: async () => [question({ issue: null, watchId: "w2", runId: "r2" })], watches, disk });
+    expect(await v.findByText(/^Disk space of NS is low/)).toBeInTheDocument();
+    expect(watches).toHaveBeenCalled();
+    expect(disk).not.toHaveBeenCalledWith({ team: "WT" });
+  });
+
+  it("takes WT for a chat question when the watches do not load", async () => {
+    const disk = vi.fn(async () => held());
+    const watches = vi.fn(async (): Promise<never> => {
+      throw new Error("down");
+    });
+    const v = await page({ open: async () => [question({ issue: null, watchId: "w2", runId: "r2" })], watches, disk });
+    expect(await v.findByText(/^Disk space of WT is low/)).toBeInTheDocument();
+    expect(disk).toHaveBeenCalledWith({ team: "WT" });
+  });
+
+  it("keeps the line of a team when a chat question opens and the next disk load fails", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let fail = false;
+    const disk = vi.fn(async () => {
+      if (fail) throw new Error("down");
+      return held();
+    });
+    let open = [question()];
+    const v = await page({ open: async () => open, watches: async () => [watch({ id: "w2", issue: null })], disk });
+    const line = (await v.findByText(/^Disk space of WT is low/)).closest("p")!;
+    const loads = disk.mock.calls.length;
+    fail = true;
+    open = [question(), question({ id: "q2", issue: null, watchId: "w2", runId: "r2", question: "Which port?" })];
+    await act(async () => changes.change("questions"));
+    await v.findByRole("article", { name: "Which port?" });
+    await act(async () => {});
+    expect(disk.mock.calls.length).toBe(loads);
+    expect(v.getByText(/^Disk space of WT is low/).closest("p")).toBe(line);
+  });
+
+  it("waits for a new load of the watches for a chat question that opens after the last one left", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const disk = vi.fn(async ({ team }: { team?: string } = {}) => held({ held: team === "WT" }));
+    let list = [watch({ id: "w2", issue: null, team: "NS" })];
+    let release: () => void = () => {};
+    let gate = Promise.resolve();
+    const watches = vi.fn(async () => {
+      await gate;
+      return list;
+    });
+    const chat = (id: string, watchId: string, text: string) => question({ id, issue: null, watchId, runId: `r-${id}`, question: text });
+    let open = [chat("q2", "w2", "Which port?")];
+    const v = view(fakeClient({ runs: async () => [run()], open: async () => open, watches, disk }), "/inbox/questions");
+    await v.findByRole("article", { name: "Which port?" });
+    await waitFor(() => expect(watches).toHaveBeenCalled());
+    await act(async () => {});
+    open = [];
+    await act(async () => changes.change("questions"));
+    expect(await v.findByText("No open questions.")).toBeInTheDocument();
+    // The next load of the watches waits, and the new chat is on a watch of NS that the old list does not have.
+    gate = new Promise((r) => (release = r));
+    list = [...list, watch({ id: "w3", issue: null, team: "NS" })];
+    open = [chat("q3", "w3", "Which host?")];
+    await act(async () => changes.change("questions"));
+    await v.findByRole("article", { name: "Which host?" });
+    await act(async () => {});
+    expect(v.queryByText(/^Disk space of WT/)).toBeNull();
+    await act(async () => release());
+    await act(async () => {});
+    expect(v.queryByText(/^Disk space of WT/)).toBeNull();
+  });
+
+  it("loads no watches when each open question has an issue", async () => {
+    const watches = vi.fn(async () => []);
+    const disk = vi.fn(async () => held());
+    await page({ watches, disk });
+    await waitFor(() => expect(disk).toHaveBeenCalled());
+    expect(watches).not.toHaveBeenCalled();
   });
 
   it("shows no line when the runner does not hold the runs", async () => {
@@ -1288,7 +1392,7 @@ describe("the disk hold on the questions page", () => {
     await waitFor(() => expect(disk).toHaveBeenCalled());
     const before = v.queryAllByRole("status");
     await act(async () => resolve(held()));
-    const line = (await v.findByText(/Disk space is low/)).closest("p")!;
+    const line = (await v.findByText(/^Disk space of/)).closest("p")!;
     expect(before).toContain(line.closest("[role=status]"));
   });
 
@@ -1297,7 +1401,7 @@ describe("the disk hold on the questions page", () => {
     const disk = vi.fn(async () => held());
     let open = [question()];
     const v = await page({ open: async () => open, disk });
-    expect(await v.findByText(/Disk space is low/)).toBeInTheDocument();
+    expect(await v.findByText(/^Disk space of/)).toBeInTheDocument();
     open = [];
     await reload();
     expect(await v.findByText("No open questions.")).toBeInTheDocument();
@@ -1312,7 +1416,7 @@ describe("the disk hold on the questions page", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let state = held();
     const v = await page({ disk: async () => state });
-    expect(await v.findByText(/Disk space is low/)).toBeInTheDocument();
+    expect(await v.findByText(/^Disk space of/)).toBeInTheDocument();
     state = held({ held: false });
     await reload();
     expect(hold(v)).toBeNull();

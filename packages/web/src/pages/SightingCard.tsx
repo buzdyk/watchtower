@@ -12,7 +12,10 @@ import { BlockedBadge } from "../components/Blockers.tsx";
 import { IssueIconLink } from "../components/IconLinks.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { Markdown } from "../components/Markdown.tsx";
+import { RepoOf } from "../components/RunnerRow.tsx";
 import { Time } from "../components/Time.tsx";
+import { floorPercent } from "../percent.ts";
+import { teamOfIssue } from "../runners.tsx";
 
 // A request to move the focus to a row, or to the page title.
 export type Focus = { target: string };
@@ -46,10 +49,9 @@ const isLong = (text: string) => text.length > LONG_CHARS || text.split("\n").le
 export const withoutWhat = (text: string) => text.replace(/^\s*(?:#{1,6}\s*)?What\s*:?\s*\n+/i, "");
 
 // The percent that the Jev hint gives an action, as the buttons of an extraction show it: P(dev) for Dev, and
-// 1 - P(dev) for Scope. It rounds down to a whole percent, after a round to six decimals that removes the float
-// error, so 0.29 shows 29% and not 28%. Dev never shows the cutoff when the answer is scoping.
+// 1 - P(dev) for Scope. It rounds down to a whole percent. Dev never shows the cutoff when the answer is scoping.
 export const percentText = ({ answer, pDev }: SightingHint, action: "scope" | "dev") => {
-  const shown = Math.floor(Math.round((action === "dev" ? pDev : 1 - pDev) * 1e6) / 1e4);
+  const shown = floorPercent(action === "dev" ? pDev : 1 - pDev);
   return `${action === "dev" && answer !== "dev" ? Math.min(shown, Math.round(DEV_CUTOFF * 100) - 1) : shown}%`;
 };
 
@@ -121,6 +123,9 @@ export function SightingCard({ sighting, open, focus, onDecided, onKeep, onDraft
       <p className="card-meta">
         {!sighting.issueTitle && <IssueLink issue={sighting.issue} />}
         {sighting.issueStatus && <span>{sighting.issueStatus}</span>}
+        {/* The runner of the team of the issue syncs it and claims the runs of its watch (ADR 0033). */}
+        <span>Team {teamOfIssue(sighting.issue)}</span>
+        <RepoOf team={teamOfIssue(sighting.issue)} />
         <Time at={sighting.createdAt} />
         <BlockedBadge issue={sighting.issue} blockers={sighting.issueBlockers} />
         {sighting.issueTitle && <IssueIconLink issue={sighting.issue} size={14} />}

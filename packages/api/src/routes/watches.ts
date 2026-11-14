@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, count, desc, eq, inArray, isNull, ne, notExists, notInArray } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNull, ne, notExists, notInArray, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   ActivityListQuery,
@@ -12,6 +12,7 @@ import {
   DropChecks,
   MergedWatch,
   PutMergeVerdict,
+  SetFullHandoff,
   SetWatchPr,
   StartWatchRun,
   Watch,
@@ -32,6 +33,7 @@ import {
   type StartKind,
   type StartedWatch,
   type Suggestion,
+  type Team,
   type WatchWithRuns,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
@@ -48,7 +50,7 @@ import {
   wakeups,
   watches,
 } from "../db/schema.ts";
-import { conflict, HttpError, issueHasActiveRun, notFound, now, readBody, validate } from "../http.ts";
+import { conflict, HttpError, issueHasActiveRun, notFound, now, readBody, teamOfKey, validate } from "../http.ts";
 import { ACTIVITY_RETENTION_DAYS, listWatchActivity } from "./activity.ts";
 import { listAsks } from "./asks.ts";
 import { dropChecks, dropChecksOfPr, listChecks } from "./checks.ts";
@@ -58,6 +60,7 @@ import { listReplyRounds } from "./reply-rounds.ts";
 import { listWatchDocuments } from "./run-documents.ts";
 import { active, insertRun, requireChatFits, selectRuns, toRuns } from "./runs.ts";
 import { listSearches } from "./searches.ts";
+import { requireRunnerTeam } from "./runner.ts";
 import { addSuggestion, listSuggestions } from "./suggestions.ts";
 
 export async function requireWatch(store: Reader, id: string): Promise<Watch> {
@@ -98,6 +101,28 @@ async function requireNoOpenWatch(store: Reader, issue: string) {
   if (other) throw conflict(`issue ${issue} already has a watch that is not done: ${other.id}`);
 }
 
+// True when the issue left its team (ADR 0033): the issue store has no row of the key, and a stored issue had the key
+// before it moved to another team (previousKeys). An issue that is not synced yet, or that Linear deleted, did not
+// leave its team.
+async function leftTeam(store: Reader, issue: string): Promise<boolean> {
+  const row = await first(store.select({ key: issues.key }).from(issues).where(eq(issues.key, issue)).limit(1));
+  if (row) return false;
+  const moved = await first(
+    store
+      .select({ key: issues.key })
+      .from(issues)
+      .where(sql`${issues.previousKeys} @> ${JSON.stringify([issue])}::jsonb`)
+      .limit(1),
+  );
+  return Boolean(moved);
+}
+
+// Throws 409 when the issue of the watch left its team (leftTeam): the runner of the team of the watch cannot reach
+// the issue, so the watch stays done.
+async function requireIssueInTeam(store: Reader, issue: string) {
+  if (await leftTeam(store, issue)) throw conflict(`issue ${issue} left its team: it has another key now`);
+}
+
 // A watch with a chat run is a chat (ADR 0011).
 export async function isChat(store: Reader, watchId: string): Promise<boolean> {
   return hasRunOfKind(store, watchId, "chat");
@@ -126,17 +151,21 @@ async function hasRunOfKind(store: Reader, watchId: string, kind: "chat" | "ops"
 
 // Starts the watch and its first run. startedBy: who starts it. An open sighting of the issue becomes watched, with the
 // prompt as its message. More than one chat can be open (ADR 0019). A scoping run needs an issue that is
-// not closed in the store (requireOpenIssue).
+// not closed in the store (requireOpenIssue). The team of a watch with an issue is the team of the issue (the refine
+// of CreateWatch gates it). A watch without an issue takes the team of the input, WT without it. Each watch of a team
+// other than WT gets 400 while the team has no runner report: no runner claims its runs (ADR 0033).
 export async function startWatch(
   store: Store,
-  input: { issue: string | null; kind: StartKind; prompt: string; fromSighting: boolean; startedBy: Actor },
+  input: { issue: string | null; kind: StartKind; prompt: string; fromSighting: boolean; startedBy: Actor; team?: Team },
 ): Promise<StartedWatch> {
+  const team = input.issue ? teamOfKey(input.issue) : (input.team ?? "WT");
+  await requireRunnerTeam(store, team, input.issue ? "issue" : "team");
   if (input.issue && input.kind === "scoping") await requireOpenIssue(store, input.issue);
   if (input.issue) await requireNoOpenWatch(store, input.issue);
   const at = now();
   const [watch] = await store
     .insert(watches)
-    .values({ id: randomUUID(), issue: input.issue, createdAt: at, startedBy: input.startedBy })
+    .values({ id: randomUUID(), issue: input.issue, team, createdAt: at, startedBy: input.startedBy })
     .returning(fields(watches));
   const run = await insertRun(store, watch!, input.kind, input.prompt, { fromSighting: input.fromSighting });
   if (input.issue) {
@@ -150,12 +179,13 @@ export async function startWatch(
 
 // A run of a done watch asked a question, so the watch is open again: the run waits for the answer,
 // and the page shows the question and Mark done. When another watch on the issue is not done, the watch
-// stays done, because an issue has one watch that is not done at most. The question is still stored and
-// shows on its watch and its issue.
+// stays done, because an issue has one watch that is not done at most. A watch on an issue that left its team
+// (leftTeam) stays done too. The question is still stored and shows on its watch and
+// its issue.
 export async function reopenForRun(store: Store, run: { watchId: string }) {
   const watch = await requireWatch(store, run.watchId);
   if (!watch.doneAt) return;
-  if (watch.issue && (await openWatchOf(store, watch.issue))) return;
+  if (watch.issue && ((await leftTeam(store, watch.issue)) || (await openWatchOf(store, watch.issue)))) return;
   await store.update(watches).set({ doneAt: null }).where(eq(watches.id, watch.id));
 }
 
@@ -235,7 +265,7 @@ export async function doneBlocker(store: Store, watch: Watch, skip?: string): Pr
 // Each chat-reply, answer or review-disputed wakeup with no ack gets an ack with delivered false, so the runner does
 // not resume a run of the done watch. An active run blocks Mark done, so no turn is in progress. After Resume, a
 // message waits again.
-async function closeWaits(store: Store, watchId: string) {
+export async function closeWaits(store: Store, watchId: string) {
   const ofWatch = store.select({ id: runs.id }).from(runs).where(eq(runs.watchId, watchId));
   await store
     .update(wakeups)
@@ -325,11 +355,15 @@ async function markMerged(store: Store, id: string, prUrl: string, mergedAt: str
 }
 
 // The user opens a done watch again, to start more runs or send more messages in it. The runs stay as
-// they are. An open watch stays as it is.
+// they are. An open watch stays as it is. A watch on an issue that left its team stays done
+// (requireIssueInTeam).
 async function reopen(store: Store, id: string): Promise<Watch> {
   const watch = await requireWatch(store, id);
   if (!watch.doneAt) return watch;
-  if (watch.issue) await requireNoOpenWatch(store, watch.issue);
+  if (watch.issue) {
+    await requireIssueInTeam(store, watch.issue);
+    await requireNoOpenWatch(store, watch.issue);
+  }
   const [row] = await store.update(watches).set({ doneAt: null }).where(eq(watches.id, watch.id)).returning(fields(watches));
   return row!;
 }
@@ -378,7 +412,7 @@ async function startRun(store: Store, id: string, input: { kind: StartKind; prom
 // The runs of the watch and its questions without an issue take the issue. An open sighting of the
 // issue becomes watched, as in startWatch. The same issue again gives the watch as it is, also when
 // the issue closed after the link: the request writes nothing. The issue must be in the issue store
-// and not closed.
+// and not closed, and of the team of the watch (ADR 0033).
 // The lock comes first: a question that a create inserts in the watch during the link gets the issue. A create
 // of a question also locks the watch before it writes the run, so the two requests do not deadlock.
 async function linkIssue(store: Store, id: string, issue: string): Promise<Watch> {
@@ -388,6 +422,7 @@ async function linkIssue(store: Store, id: string, issue: string): Promise<Watch
   if (await isOps(store, watch.id)) throw conflict("an ops watch takes no issue");
   if (await isCheck(store, watch.id)) throw conflict("a check watch takes no issue");
   requireNotDone(watch);
+  if (teamOfKey(issue) !== watch.team) throw conflict(`issue ${issue} is not of the team of the watch, ${watch.team}`);
   const row = await first(store.select().from(issues).where(eq(issues.key, issue)).limit(1));
   if (!row) throw new HttpError(404, { error: `issue ${issue} is not synced or does not exist` });
   if (isClosed(row)) throw conflict(`issue ${issue} is closed`);
@@ -428,6 +463,15 @@ async function setPr(store: Store, id: string, prUrl: string, openedAt?: string)
     .set({ prUrl, prOpenedAt: openedAt ?? now(), ...merge })
     .where(eq(watches.id, watch.id))
     .returning(fields(watches));
+  return row!;
+}
+
+// Sets or clears the fullHandoff flag of the watch (ADR 0031). A done watch takes it too: the flag starts no run.
+// The same value again writes nothing, so it sends no change event.
+async function setFullHandoff(store: Store, id: string, fullHandoff: boolean): Promise<Watch> {
+  const watch = await requireWatch(store, id);
+  if (watch.fullHandoff === fullHandoff) return watch;
+  const [row] = await store.update(watches).set({ fullHandoff }).where(eq(watches.id, watch.id)).returning(fields(watches));
   return row!;
 }
 
@@ -573,6 +617,11 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
     .post("/:id/pr", async (c) => {
       const { prUrl, openedAt } = await readBody(c, SetWatchPr);
       const watch = await db.write((tx) => setPr(tx, c.req.param("id"), prUrl, openedAt));
+      return c.json(watch satisfies Watch);
+    })
+    .post("/:id/full-handoff", async (c) => {
+      const { fullHandoff } = await readBody(c, SetFullHandoff);
+      const watch = await db.write((tx) => setFullHandoff(tx, c.req.param("id"), fullHandoff));
       return c.json(watch satisfies Watch);
     });
 }

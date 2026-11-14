@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, expect, it, vi } from "vitest";
-import { ApiRequestError, ApiTimeoutError, createClient, DEFAULT_TIMEOUT_MS, UnreadableBodyError, UnreadableRunError } from "./client.ts";
+import { ApiRequestError, ApiTimeoutError, type Client, createClient, DEFAULT_TIMEOUT_MS, UnreadableBodyError, UnreadableRunError } from "./client.ts";
 import { CreateActivity } from "./schemas.ts";
 
 const run = {
@@ -24,6 +24,9 @@ const run = {
   waitsForCheck: null,
   fromSighting: false,
   stoppedAt: null,
+  bundleVersionId: null,
+  bundleVersion: null,
+  handoffShape: null,
   error: null,
   chatBefore: null,
   sdkSessionId: null,
@@ -189,7 +192,7 @@ describe("runs.failUnreadable", () => {
 
 describe("watches.create", () => {
   const started = {
-    watch: { id: "w1", issue: "WT-12", createdAt: run.createdAt, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null },
+    watch: { id: "w1", issue: "WT-12", team: "WT", createdAt: run.createdAt, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, fullHandoff: false },
     run: { ...run, status: "queued", claimedAt: null },
   };
   const input = { prompt: "Look into it", issue: "WT-12" };
@@ -465,6 +468,18 @@ describe("watches.list", () => {
   });
 });
 
+describe("watches.setFullHandoff", () => {
+  it("posts the flag to /watches/:id/full-handoff and parses the watch", async () => {
+    const watch = { id: "w1", issue: "WT-12", team: "WT", createdAt: run.createdAt, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, fullHandoff: true };
+    const c = client(200, watch);
+    expect(await c.api.watches.setFullHandoff("w1", { fullHandoff: true })).toEqual(watch);
+    const [url, init] = c.fetch.mock.calls[0]!;
+    expect(url).toBe("http://api/watches/w1/full-handoff");
+    expect(init?.method).toBe("POST");
+    expect(JSON.parse(String(init?.body))).toEqual({ fullHandoff: true });
+  });
+});
+
 describe("reply rounds", () => {
   const reply = {
     id: "rp1",
@@ -557,5 +572,59 @@ describe("wakeups.pending", () => {
     const { fetch, api } = client(200, [wakeup, { ...wakeup, id: "wk2", reason: "a-newer-reason" }, wk3]);
     expect(await api.wakeups.pending({ kind: "ops" })).toEqual([wakeup, wk3]);
     expect(fetch.mock.calls[0]![0]).toBe("http://api/wakeups?kind=ops");
+  });
+});
+
+describe("the team of a route", () => {
+  const state = { team: "NS", report: null, lease: null };
+  const lease = { runner: "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01", pid: 101 };
+
+  it("sends no team when the call has none, so the api reads WT", async () => {
+    const { fetch, api } = client(200, { ...state, team: "WT" });
+    await api.runner.get();
+    expect(fetch.mock.calls[0]![0]).toBe("http://api/runner");
+  });
+
+  it("sends the team in the query of each route that keeps one state for each team", async () => {
+    const { fetch, api } = client(200, state);
+    await api.runner.get({ team: "NS" });
+    await api.runner.report({ claimStop: null, usageLimit: null }, { team: "NS" });
+    const leased = client(200, { ...lease, expiresAt: "2026-10-26T10:00:00.000Z" });
+    await leased.api.runner.lease(lease, { team: "NS", timeoutMs: 1_000 });
+    const released = client(204);
+    await released.api.runner.release({ runner: lease.runner }, { team: "NS" });
+    expect([...fetch.mock.calls, ...leased.fetch.mock.calls, ...released.fetch.mock.calls].map((c) => c[0])).toEqual([
+      "http://api/runner?team=NS",
+      "http://api/runner?team=NS",
+      "http://api/runner/lease?team=NS",
+      "http://api/runner/lease?team=NS",
+    ]);
+
+    // Only the url is under test: the client sends the input as it is, and a response that its schema refuses
+    // does not change the url.
+    const input = {} as never;
+    const calls: [(api: Client) => Promise<unknown>, string][] = [
+      [(api) => api.checkout.get({ team: "NS" }), "http://api/checkout?team=NS"],
+      [(api) => api.checkout.report(input, { team: "NS" }), "http://api/checkout?team=NS"],
+      [(api) => api.disk.get({ team: "NS" }), "http://api/disk?team=NS"],
+      [(api) => api.disk.report(input, { team: "NS" }), "http://api/disk?team=NS"],
+      [(api) => api.stacks.get({ team: "NS" }), "http://api/stacks?team=NS"],
+      [(api) => api.stacks.put(input, { team: "NS" }), "http://api/stacks?team=NS"],
+      [(api) => api.issues.cursor({ team: "NS" }), "http://api/issues/cursor?team=NS"],
+      [(api) => api.issues.synced({ team: "NS" }), "http://api/issues/sync?team=NS"],
+      [(api) => api.issues.syncStatus({ team: "NS" }), "http://api/issues/sync?team=NS"],
+      [(api) => api.issues.setBlockers([], { team: "NS" }), "http://api/issues/blockers?team=NS"],
+    ];
+    for (const [send, url] of calls) {
+      const { fetch, api } = client(200, {});
+      await send(api).catch(() => undefined);
+      expect(fetch.mock.calls[0]![0]).toBe(url);
+    }
+  });
+
+  it("lists the runners from GET /runners", async () => {
+    const { fetch, api } = client(200, [state]);
+    expect(await api.runner.list()).toEqual([state]);
+    expect(fetch.mock.calls[0]![0]).toBe("http://api/runners");
   });
 });

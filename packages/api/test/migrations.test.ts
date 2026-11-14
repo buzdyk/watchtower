@@ -13,6 +13,8 @@ import { migrationName } from "../src/db/new.ts";
 import * as schema from "../src/db/schema.ts";
 import { activeRunStatuses } from "../src/db/schema.ts";
 import { finishRelease, releaseRoutes } from "../src/routes/releases.ts";
+import { runRoutes } from "../src/routes/runs.ts";
+import { watchRoutes } from "../src/routes/watches.ts";
 import { pgliteDb } from "./pglite.ts";
 
 const hashesFolder = fileURLToPath(new URL("./migration-hashes", import.meta.url));
@@ -288,7 +290,7 @@ describe("migrations", { timeout: 60_000 }, () => {
 
     it("apply nothing, and keep the rows of the drizzle table and of the store", async () => {
       const db = await drizzleStore(names().at(-1)!);
-      await db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES ('w1', 'WT-1', '2026-01-01T00:00:00.000Z')`);
+      await db.execute(sql`INSERT INTO watches (id, issue, team, created_at) VALUES ('w1', 'WT-1', 'WT', '2026-01-01T00:00:00.000Z')`);
       const before = await drizzleRows(db);
       const executed: string[] = [];
       const dialect = new PgDialect();
@@ -336,7 +338,7 @@ describe("migrations", { timeout: 60_000 }, () => {
   it("apply nothing on a second run", async () => {
     const db = emptyDb();
     await migrate(db, migrationsFolder, silent);
-    await db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES ('w1', 'WT-1', '2026-01-01T00:00:00.000Z')`);
+    await db.execute(sql`INSERT INTO watches (id, issue, team, created_at) VALUES ('w1', 'WT-1', 'WT', '2026-01-01T00:00:00.000Z')`);
     const before = await rows(db, sql`SELECT name, applied_at FROM migrations.applied ORDER BY name`);
     await migrate(db, migrationsFolder, silent);
     expect(await rows(db, sql`SELECT name, applied_at FROM migrations.applied ORDER BY name`)).toEqual(before);
@@ -454,7 +456,7 @@ describe("migrations", { timeout: 60_000 }, () => {
     const db = emptyDb();
     await migrate(db, migrationsFolder, silent);
     await db.execute(
-      sql`INSERT INTO watches (id, issue, created_at) VALUES ('w2', 'WT-2', '2026-01-02T00:00:00.000Z'), ('w1', 'WT-1', '2026-01-01T00:00:00.000Z')`,
+      sql`INSERT INTO watches (id, issue, team, created_at) VALUES ('w2', 'WT-2', 'WT', '2026-01-02T00:00:00.000Z'), ('w1', 'WT-1', 'WT', '2026-01-01T00:00:00.000Z')`,
     );
     const dir = withMigrations([
       {
@@ -670,7 +672,7 @@ describe("migrations", { timeout: 60_000 }, () => {
     const db = emptyDb();
     await migrate(db, migrationsFolder, silent);
     const at = "2026-01-01T00:00:00.000Z";
-    await db.execute(sql`INSERT INTO watches (id, issue, created_at, done_at) VALUES ('w1', 'WT-1', ${at}, ${at}), ('w2', 'WT-1', ${at}, null)`);
+    await db.execute(sql`INSERT INTO watches (id, issue, team, created_at, done_at) VALUES ('w1', 'WT-1', 'WT', ${at}, ${at}), ('w2', 'WT-1', 'WT', ${at}, null)`);
     const addRun = (id: string, watchId: string, status: string) =>
       db.execute(
         sql`INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at) VALUES (${id}, ${watchId}, 'WT-1', 'implementation', '', ${status}, ${at}, ${at})`,
@@ -686,7 +688,7 @@ describe("migrations", { timeout: 60_000 }, () => {
     await migrate(db, migrationsFolder, silent);
     const at = "2026-01-01T00:00:00.000Z";
     const addWatch = (id: string, doneAt: string | null) =>
-      db.execute(sql`INSERT INTO watches (id, issue, created_at, done_at) VALUES (${id}, 'WT-1', ${at}, ${doneAt})`);
+      db.execute(sql`INSERT INTO watches (id, issue, team, created_at, done_at) VALUES (${id}, 'WT-1', 'WT', ${at}, ${doneAt})`);
     await addWatch("w1", at);
     await addWatch("w2", null);
     await expect(addWatch("w3", null)).rejects.toMatchObject({
@@ -707,7 +709,7 @@ describe("migrations", { timeout: 60_000 }, () => {
     const db = emptyDb();
     await migrate(db, migrationsFolder, silent);
     const at = "2026-01-01T00:00:00.000Z";
-    await db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES ('w1', NULL, ${at})`);
+    await db.execute(sql`INSERT INTO watches (id, issue, team, created_at) VALUES ('w1', NULL, 'WT', ${at})`);
     const addRun = (id: string, status: string) =>
       db.execute(
         sql`INSERT INTO runs (id, watch_id, kind, prompt, status, created_at, updated_at) VALUES (${id}, 'w1', 'scoping', '', ${status}, ${at}, ${at})`,
@@ -1056,6 +1058,78 @@ describe("migrations", { timeout: 60_000 }, () => {
     ]);
   });
 
+  it("make the one-row reports, the lease and the issue sync rows the rows of WT, and copy the first sync to each team of the stored issues", async () => {
+    const db = emptyDb();
+    await migrate(db, migrationsUpTo("20261110071046_drop_runs_worktree_idx"), silent);
+    const at = "2026-01-01T00:00:00.000Z";
+    const later = "2026-01-02T00:00:00.000Z";
+    await db.execute(
+      sql`INSERT INTO runner_report (id, claim_stop_reason, claim_stop_since, claim_retry_at, reported_at, lease_runner, lease_pid, lease_expires_at) VALUES (1, 'stopped', ${at}, ${later}, ${at}, 'runner-a', 7, ${later})`,
+    );
+    await db.execute(sql`INSERT INTO checkout_report (id, status, base, reported_at) VALUES (1, 'current', 'main', ${at})`);
+    await db.execute(sql`INSERT INTO disk_report (id, min_free, disks, held, reported_at) VALUES (1, 5, '[]', false, ${at})`);
+    await db.execute(sql`INSERT INTO stacks_report (id, stacks, error, reported_at) VALUES (1, '[]', null, ${at})`);
+    await db.execute(sql`INSERT INTO issue_sync (id, first_sync_at) VALUES (1, ${at})`);
+    await db.execute(sql`INSERT INTO issue_sync_status (id, last_sync_at) VALUES (1, ${later})`);
+    for (const [key, team] of [["WT-1", "WT"], ["NS-1", "NS"], ["NS-2", "NS"]]) {
+      await db.execute(
+        sql`INSERT INTO issues (key, team, title, status, labels, description, prs, updated_at, synced_at) VALUES (${key}, ${team}, '', 'Todo', '[]', '', '[]', ${at}, ${at})`,
+      );
+    }
+    await migrate(db, migrationsFolder, silent);
+    expect(
+      await rows(db, sql`SELECT team, claim_stop_reason, lease_runner, lease_pid, repo, contract FROM runner_report`),
+    ).toEqual([{ team: "WT", claim_stop_reason: "stopped", lease_runner: "runner-a", lease_pid: 7, repo: null, contract: null }]);
+    for (const table of ["checkout_report", "disk_report", "stacks_report", "issue_sync_status"]) {
+      expect(await rows(db, sql`SELECT team FROM ${sql.identifier(table)}`)).toEqual([{ team: "WT" }]);
+    }
+    const firstSyncs = await rows<{ team: string; first_sync_at: string | Date }>(
+      db,
+      sql`SELECT team, first_sync_at FROM issue_sync ORDER BY team`,
+    );
+    expect(firstSyncs.map((r) => ({ team: r.team, at: new Date(r.first_sync_at).toISOString() }))).toEqual([
+      { team: "NS", at },
+      { team: "WT", at },
+    ]);
+  });
+
+  it("give each watch the prefix of the key of its issue, and WT to a watch with no issue", async () => {
+    const db = emptyDb();
+    await migrate(db, migrationsUpTo("20261113154612_team_runner"), silent);
+    const at = "2026-01-01T00:00:00.000Z";
+    await db.execute(
+      sql`INSERT INTO watches (id, issue, created_at) VALUES ('w1', 'WT-1', ${at}), ('w2', 'NS-12', ${at}), ('w3', NULL, ${at}), ('w4', 'ABC-3', ${at})`,
+    );
+    await migrate(db, migrationsFolder, silent);
+    expect(await rows(db, sql`SELECT id, team FROM watches ORDER BY id`)).toEqual([
+      { id: "w1", team: "WT" },
+      { id: "w2", team: "NS" },
+      { id: "w3", team: "WT" },
+      { id: "w4", team: "ABC" },
+    ]);
+  });
+
+  it("make the supervisor report of the store the report of WT", async () => {
+    const db = emptyDb();
+    await migrate(db, migrationsUpTo("20261113161010_watch_team"), silent);
+    const at = "2026-01-01T00:00:00.000Z";
+    await db.execute(sql`INSERT INTO supervisor_report (id, pid, reported_at) VALUES (1, 42, ${at})`);
+    await migrate(db, migrationsFolder, silent);
+    expect(await rows(db, sql`SELECT team, pid FROM supervisor_report`)).toEqual([{ team: "WT", pid: 42 }]);
+  });
+
+  it("make no first sync on a store with no first sync", async () => {
+    const db = emptyDb();
+    await migrate(db, migrationsUpTo("20261110071046_drop_runs_worktree_idx"), silent);
+    const at = "2026-01-01T00:00:00.000Z";
+    await db.execute(
+      sql`INSERT INTO issues (key, team, title, status, labels, description, prs, updated_at, synced_at) VALUES ('NS-1', 'NS', '', 'Todo', '[]', '', '[]', ${at}, ${at})`,
+    );
+    await migrate(db, migrationsFolder, silent);
+    expect(await rows(db, sql`SELECT team FROM issue_sync`)).toEqual([]);
+    expect(await rows(db, sql`SELECT team FROM runner_report`)).toEqual([]);
+  });
+
   it("give each old run a null stopped_at", async () => {
     const db = emptyDb();
     const before = migrationsUpTo("20261108033258_run_cwd");
@@ -1078,5 +1152,26 @@ describe("migrations", { timeout: 60_000 }, () => {
       sql`SELECT is_nullable, column_default FROM information_schema.columns WHERE table_name = 'runs' AND column_name = 'stopped_at'`,
     );
     expect(column).toEqual({ is_nullable: "YES", column_default: null });
+  });
+
+  it("give each old run a null handoff_shape and each old watch a false full_handoff, and the reads show them", async () => {
+    const db = emptyDb();
+    const before = migrationsUpTo("20261109172930_watch_started_by");
+    await migrate(db, before, silent);
+    const at = "2026-01-01T00:00:00.000Z";
+    for (const kind of ["handoff", "implementation"]) {
+      await db.execute(sql`INSERT INTO watches (id, created_at) VALUES (${kind}, ${at})`);
+      await db.execute(
+        sql`INSERT INTO runs (id, watch_id, kind, prompt, status, created_at, updated_at) VALUES (${kind}, ${kind}, ${kind}, '', 'done', ${at}, ${at})`,
+      );
+    }
+    await migrate(db, migrationsFolder, silent);
+    const store = api(db);
+    for (const kind of ["handoff", "implementation"]) {
+      const watch = await (await watchRoutes(store).request(`/${kind}`)).json();
+      expect(watch.fullHandoff).toBe(false);
+      expect(watch.runs.map((r: { handoffShape: unknown }) => r.handoffShape)).toEqual([null]);
+      expect((await (await runRoutes(store).request(`/${kind}`)).json()).handoffShape).toBeNull();
+    }
   });
 });

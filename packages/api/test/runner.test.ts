@@ -12,6 +12,9 @@ const stopped = {
   usageLimit: null,
 };
 
+// A report with no repo and no contract, as an older runner sends.
+const none = { repo: null, contract: null };
+
 const paused = {
   claimStop: null,
   usageLimit: { since: "2026-10-26T09:00:00.000Z", resetsAt: "2026-10-26T14:00:00.000Z", limit: "five_hour" },
@@ -20,7 +23,7 @@ const paused = {
 describe("runner", () => {
   it("gives no report before the first one", async () => {
     const { client } = await setup();
-    expect(await client.runner.get()).toEqual({ report: null, lease: null });
+    expect(await client.runner.get()).toEqual({ team: "WT", report: null, lease: null });
   });
 
   it("stores the last report with the time of the API, and replaces it on the next", async () => {
@@ -31,7 +34,7 @@ describe("runner", () => {
     const after = Date.now();
     expect(put.status).toBe(200);
     const first = put.body as RunnerState;
-    expect(first).toEqual({ report: { ...stopped, reportedAt: expect.any(String) }, lease: null });
+    expect(first).toEqual({ team: "WT", report: { ...stopped, ...none, reportedAt: expect.any(String) }, lease: null });
     expect(first.report!.reportedAt).not.toBe("2000-01-01T00:00:00.000Z");
     expect(Date.parse(first.report!.reportedAt)).toBeGreaterThanOrEqual(before);
     expect(Date.parse(first.report!.reportedAt)).toBeLessThanOrEqual(after);
@@ -40,7 +43,7 @@ describe("runner", () => {
     // The wait makes the time of the next report later than the first.
     await new Promise((resolve) => setTimeout(resolve, 5));
     const second = await client.runner.report({ claimStop: null, usageLimit: null });
-    expect(second.report).toEqual({ claimStop: null, usageLimit: null, reportedAt: expect.any(String) });
+    expect(second.report).toEqual({ claimStop: null, usageLimit: null, ...none, reportedAt: expect.any(String) });
     expect(second.report!.reportedAt > first.report!.reportedAt).toBe(true);
     expect(await client.runner.get()).toEqual(second);
   });
@@ -56,6 +59,10 @@ describe("runner", () => {
       { claimStop: null },
       { claimStop: null, usageLimit: { ...paused.usageLimit, resetsAt: "later" } },
       { claimStop: null, usageLimit: { since: paused.usageLimit.since, limit: null } },
+      { ...stopped, repo: "watchtower" },
+      { ...stopped, repo: "buzdyk/watch tower" },
+      { ...stopped, repo: "buzdyk/watchtower/x" },
+      { ...stopped, contract: "" },
       {},
     ]) {
       expect((await call("PUT", "/runner", body)).status).toBe(400);
@@ -66,14 +73,14 @@ describe("runner", () => {
   it("stores the pause at a usage limit, with or without the limit, and clears it on a report with none", async () => {
     const { client } = await setup();
     const first = await client.runner.report(paused);
-    expect(first.report).toEqual({ ...paused, reportedAt: expect.any(String) });
+    expect(first.report).toEqual({ ...paused, ...none, reportedAt: expect.any(String) });
     expect(await client.runner.get()).toEqual(first);
     const unknown = { ...paused, usageLimit: { ...paused.usageLimit, limit: null } };
-    expect((await client.runner.report(unknown)).report).toEqual({ ...unknown, reportedAt: expect.any(String) });
+    expect((await client.runner.report(unknown)).report).toEqual({ ...unknown, ...none, reportedAt: expect.any(String) });
     const both = { ...stopped, usageLimit: paused.usageLimit };
-    expect((await client.runner.report(both)).report).toEqual({ ...both, reportedAt: expect.any(String) });
+    expect((await client.runner.report(both)).report).toEqual({ ...both, ...none, reportedAt: expect.any(String) });
     const cleared = await client.runner.report({ claimStop: null, usageLimit: null });
-    expect(cleared.report).toEqual({ claimStop: null, usageLimit: null, reportedAt: expect.any(String) });
+    expect(cleared.report).toEqual({ claimStop: null, usageLimit: null, ...none, reportedAt: expect.any(String) });
   });
 
   it("needs the token", async () => {
@@ -118,7 +125,7 @@ describe("the runner lease", () => {
     const { client, db } = await setup();
     expect((await client.runner.get()).lease).toBeNull();
     const { lease } = await client.runner.lease(A);
-    expect(await client.runner.get()).toEqual({ report: null, lease });
+    expect(await client.runner.get()).toEqual({ team: "WT", report: null, lease });
     await db.update(runnerReport).set({ leaseExpiresAt: "2000-01-01T00:00:00.000Z" });
     expect((await client.runner.get()).lease).toEqual({ ...lease, expiresAt: "2000-01-01T00:00:00.000Z" });
     await db.update(runnerReport).set({ leaseExpiresAt: null });
@@ -202,7 +209,7 @@ describe("the runner lease", () => {
   it("keeps the report apart from the lease", async () => {
     const { client } = await setup();
     const { lease } = await client.runner.lease(A);
-    expect(await client.runner.get()).toEqual({ report: null, lease });
+    expect(await client.runner.get()).toEqual({ team: "WT", report: null, lease });
     const report = await client.runner.report(stopped);
     expect(report.lease).toEqual(lease);
     expect((await client.runner.lease(B)).held).toBe(false);
@@ -218,5 +225,87 @@ describe("the runner lease", () => {
     expect((await call("DELETE", "/runner/lease", {})).status).toBe(400);
     expect((await call("PUT", "/runner/lease", A, null)).status).toBe(401);
     expect((await call("DELETE", "/runner/lease", A, null)).status).toBe(401);
+  });
+});
+
+const C = { runner: "9a3c6e1d-4b2f-4e8a-8c7d-1f2e3d4c5b03", pid: 303 };
+const repo = "buzdyk/novel-site";
+const contract = "a".repeat(64);
+
+describe("the runner of each team", () => {
+  it("stores the repo and the contract of the report, and null when the report has none", async () => {
+    const { client } = await setup();
+    const sent = await client.runner.report({ ...stopped, repo, contract }, { team: "NS" });
+    expect(sent).toEqual({ team: "NS", report: { ...stopped, repo, contract, reportedAt: expect.any(String) }, lease: null });
+    expect(await client.runner.get({ team: "NS" })).toEqual(sent);
+    expect((await client.runner.report(stopped, { team: "NS" })).report).toEqual({ ...stopped, ...none, reportedAt: expect.any(String) });
+  });
+
+  it("keeps one report for each team, and reads WT with no team", async () => {
+    const { client } = await setup();
+    const ns = await client.runner.report({ ...paused, repo }, { team: "NS" });
+    const wt = await client.runner.report(stopped);
+    expect(await client.runner.get({ team: "NS" })).toEqual(ns);
+    expect(await client.runner.get({ team: "WT" })).toEqual(wt);
+    expect(wt.team).toBe("WT");
+    expect(await client.runner.get({ team: "OPS" })).toEqual({ team: "OPS", report: null, lease: null });
+  });
+
+  it("gives the lease of a team while a runner of another team holds its own, and 409 to a second runner of the team", async () => {
+    const { call, client } = await setup();
+    const wt = await client.runner.lease(A);
+    const ns = await client.runner.lease(B, { team: "NS" });
+    expect(ns).toEqual({ held: true, lease: { ...B, expiresAt: expect.any(String) } });
+    expect(await call("PUT", "/runner/lease?team=NS", C)).toEqual({ status: 409, body: ns.lease });
+    expect(await client.runner.lease(C)).toEqual({ held: false, lease: wt.lease });
+    expect((await client.runner.get({ team: "NS" })).lease).toEqual(ns.lease);
+    expect((await client.runner.get()).lease).toEqual(wt.lease);
+  });
+
+  it("releases the lease of the team only", async () => {
+    const { client } = await setup();
+    await client.runner.lease(A, { team: "NS" });
+    const wt = await client.runner.lease(B);
+    // A release by A of the lease of WT keeps the lease of B, and the lease of A on NS.
+    await client.runner.release({ runner: A.runner });
+    expect((await client.runner.get()).lease).toEqual(wt.lease);
+    expect((await client.runner.get({ team: "NS" })).lease).toMatchObject(A);
+    await client.runner.release({ runner: A.runner }, { team: "NS" });
+    expect((await client.runner.get({ team: "NS" })).lease).toBeNull();
+    expect((await client.runner.get()).lease).toEqual(wt.lease);
+  });
+
+  it("lists each team with a runner report in GET /runners, in the order of team, and not a team with only a lease", async () => {
+    const { client } = await setup();
+    expect(await client.runner.list()).toEqual([]);
+    const wt = await client.runner.report(stopped);
+    const ns = await client.runner.report({ ...paused, repo, contract }, { team: "NS" });
+    const { lease } = await client.runner.lease(A, { team: "NS" });
+    await client.runner.lease(B, { team: "OPS" });
+    expect(await client.runner.list()).toEqual([{ ...ns, lease }, wt]);
+  });
+
+  it("answers 400 for a team that is not a team key", async () => {
+    const { call } = await setup();
+    for (const team of ["wt", "1W", "W-T", ""]) {
+      const q = `team=${encodeURIComponent(team)}`;
+      expect((await call("GET", `/runner?${q}`)).status).toBe(400);
+      expect((await call("PUT", `/runner?${q}`, stopped)).status).toBe(400);
+      expect((await call("PUT", `/runner/lease?${q}`, A)).status).toBe(400);
+      expect((await call("DELETE", `/runner/lease?${q}`, { runner: A.runner })).status).toBe(400);
+    }
+  });
+
+  it("keeps the state of a team whose key has a digit", async () => {
+    const { client } = await setup();
+    const ab2 = await client.runner.report(stopped, { team: "AB2" });
+    expect(ab2).toMatchObject({ team: "AB2" });
+    const { lease } = await client.runner.lease(A, { team: "AB2" });
+    expect(await client.runner.get({ team: "AB2" })).toEqual({ ...ab2, lease });
+  });
+
+  it("needs the token for GET /runners", async () => {
+    const { call } = await setup();
+    expect((await call("GET", "/runners", undefined, null)).status).toBe(401);
   });
 });

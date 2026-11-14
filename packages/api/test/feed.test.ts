@@ -103,7 +103,7 @@ describe("watches.started_by", () => {
   it("a watch from before the migration has null, and its start has no actor", async () => {
     const { client, db } = await setup();
     const id = randomUUID();
-    await db.insert(watches).values({ id, issue: null, createdAt: new Date().toISOString() });
+    await db.insert(watches).values({ id, issue: null, team: "WT", createdAt: new Date().toISOString() });
     expect(await startedBy(client, id)).toBeNull();
     expect(byId(await all(client), `watch:${id}-started`)).toMatchObject({ actor: null, kind: "watch-started" });
     expect(byId(await all(client, "user"), `watch:${id}-started`)).toBeUndefined();
@@ -405,7 +405,7 @@ describe("GET /feed", () => {
     const { client, db } = await setup();
     const { watch } = await client.watches.create({ issue: "WT-9" });
     const id = randomUUID();
-    await db.insert(watches).values({ id, issue: null, createdAt: new Date().toISOString() });
+    await db.insert(watches).values({ id, issue: null, team: "WT", createdAt: new Date().toISOString() });
     const events = await all(client);
     expect(byId(events, `watch:${watch.id}-started`)).toMatchObject({ watchTitle: "WT-9", issue: "WT-9" });
     expect(byId(events, `watch:${id}-started`)).toMatchObject({ watchTitle: "No prompt", issue: null });
@@ -497,7 +497,7 @@ describe("GET /feed", () => {
   it("each id has its source: a watch and a run with the same id (old data) give different ids", async () => {
     const { client, db } = await setup();
     const run = await claimedRun(client, "WT-1");
-    await db.insert(watches).values({ id: run.id, issue: null, createdAt: new Date().toISOString() });
+    await db.insert(watches).values({ id: run.id, issue: null, team: "WT", createdAt: new Date().toISOString() });
     await client.runs.update(run.id, { status: "done" });
     await client.watches.done(run.id);
     const events = await all(client);

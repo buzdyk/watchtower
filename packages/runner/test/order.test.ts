@@ -19,6 +19,7 @@ import {
   TEST_LEASE,
   wakeup,
   type Script,
+  memoryBundleFs,
 } from "./fakes.ts";
 
 // The cases of the Contract table in the spec of the dev run order (WT-120). WT-12 is the issue of the run.
@@ -94,6 +95,8 @@ function setup({
   );
   const q = fakeQuery(done);
   const runner = createRunner({
+    team: "WT",
+    bundleFs: memoryBundleFs(),
     lease: TEST_LEASE,
     client,
     query: q.query,
@@ -715,7 +718,7 @@ describe("the order of a dev run", () => {
           worktree: "/repo/.worktrees/wt-12",
         },
       ]);
-      const jev = { injection: vi.fn(), routing: vi.fn(), extraction: vi.fn(async () => ({ model: "jev-latest@1.14.0", probabilities })) };
+      const jev = { injection: vi.fn(), handoff: vi.fn(), routing: vi.fn(), extraction: vi.fn(async () => ({ model: "jev-latest@1.14.0", probabilities })) };
       await createHints({ client: t.client, jev, branchFiles: branchFilesOf(files, t.order, "main"), log: () => {} }).hint();
       expect(files.mock.calls).toEqual([["/repo/.worktrees/wt-12", "origin/main"]]);
       expect(t.fake.extractions.addHint).toHaveBeenCalledTimes(1);

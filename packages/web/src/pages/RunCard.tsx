@@ -1,10 +1,19 @@
 import { Heart, HeartCrack, HeartPulse } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import type { Run } from "@watchtower/contract";
+import { Link } from "react-router";
+import {
+  HANDOFF_LIGHT_THRESHOLD,
+  HANDOFF_OUTPUT_THRESHOLD,
+  type HandoffShape,
+  type Run,
+  type ShapeReason,
+} from "@watchtower/contract";
+import { versionPath } from "../bundles.ts";
 import { useClient } from "../client.tsx";
 import { CopySha, CopyValue } from "../components/CopyButton.tsx";
 import { WatchIconLink } from "../components/IconLinks.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
+import { floorPercent } from "../percent.ts";
 import { formatDate, formatDuration, formatRelative } from "../time.ts";
 import { Time } from "../components/Time.tsx";
 import { useNow } from "../useLive.ts";
@@ -47,6 +56,7 @@ export function RunCard({ run, onStopped, showStack = true }: RunCardProps) {
       </p>
       <RunIds run={run} />
       <RunTime run={run} id={timeLine} />
+      <HandoffShapeLine run={run} />
       <HeldBy run={run} />
       <WaitsForCheck run={run} />
       {showStack && <RunStackLine run={run} />}
@@ -62,7 +72,7 @@ export function RunCard({ run, onStopped, showStack = true }: RunCardProps) {
 }
 
 // The values of the run that the user copies: the run ID (a UUID, shown as its first 8 characters), the branch, and the
-// base SHA of a merge run.
+// base SHA of a merge run. Then the bundle version that the last turn loaded (ADR 0034), with a link to it.
 function RunIds({ run }: { run: Run }) {
   return (
     <p className="card-meta">
@@ -79,7 +89,67 @@ function RunIds({ run }: { run: Run }) {
           Base <CopySha sha={run.baseSha} label="Copy base SHA" size={14} />
         </span>
       )}
+      {run.bundleVersion && (
+        <span>
+          Bundle{" "}
+          <Link to={versionPath(run.bundleVersion.bundle, run.bundleVersion.number)}>
+            {run.bundleVersion.bundle} v{run.bundleVersion.number}
+          </Link>
+        </span>
+      )}
     </p>
+  );
+}
+
+// Why an axis of the shape took its value (ADR 0031).
+const SHAPE_REASONS: Record<ShapeReason, string> = {
+  jev: "Jev was sure",
+  "jev-unsure": "Jev was not sure",
+  "no-jev": "no Jev answer",
+  "hold-path": "merge hold path",
+  user: "Full handoff on the watch",
+};
+
+// The shape of a handoff run (ADR 0031). Nothing for a run with no shape.
+export function HandoffShapeLine({ run }: { run: Run }) {
+  const shape = run.handoffShape;
+  if (!shape) return null;
+  return (
+    <p className="card-meta">
+      <ShapeAxis name="Proof" value={shape.proof} reason={shape.proofReason} p={shape.pOutput} cheap="output proof" sureAt={HANDOFF_OUTPUT_THRESHOLD} />
+      <ShapeAxis name="Review" value={shape.review} reason={shape.reviewReason} p={shape.pLight} cheap="light review" sureAt={HANDOFF_LIGHT_THRESHOLD} />
+      {shape.model && <span>Jev model {shape.model}</span>}
+    </p>
+  );
+}
+
+function ShapeAxis({
+  name,
+  value,
+  reason,
+  p,
+  cheap,
+  sureAt,
+}: {
+  name: string;
+  value: HandoffShape["proof"] | HandoffShape["review"];
+  reason: ShapeReason;
+  p: number | null;
+  cheap: string;
+  // The threshold of the axis (ADR 0031, rule 3): Jev is sure of the cheap value at it or more.
+  sureAt: number;
+}) {
+  // floorPercent can round a value just under sureAt up to it: a jev-unsure axis under sureAt shows at most sureAt - 1.
+  const shown = p === null ? null : floorPercent(p);
+  const percent =
+    shown !== null && reason === "jev-unsure" && p !== null && p < sureAt
+      ? Math.min(shown, Math.round(sureAt * 100) - 1)
+      : shown;
+  return (
+    <span>
+      {name} <strong>{value}</strong>, {SHAPE_REASONS[reason]}
+      {percent !== null && `, ${percent}% that ${cheap} is enough`}
+    </span>
   );
 }
 

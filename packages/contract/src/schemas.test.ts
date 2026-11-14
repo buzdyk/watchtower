@@ -3,6 +3,7 @@ import {
   ACTIVITY_NAME_MAX,
   ACTIVITY_SUMMARY_MAX,
   AnswerQuestion,
+  ClaimQuery,
   CreateActivity,
   CreateExtractionHint,
   CreateFindingAnswer,
@@ -10,6 +11,8 @@ import {
   CreateSightingHint,
   CreateRun,
   CreateWatch,
+  HandoffShape,
+  IssueKey,
   OpsState,
   PutPublish,
   PutRelease,
@@ -31,11 +34,17 @@ import {
   OpenDraft,
   Question,
   RecordDecision,
+  Run,
+  RunListQuery,
+  SetFullHandoff,
   SaveDraftDoc,
   SuggestIssues,
   Timestamp,
+  Team,
+  TeamQuery,
   UpdateQuestion,
   UpdateRun,
+  Watch,
   isUnfiledBlock,
   unfiledBlock,
 } from "./schemas.ts";
@@ -59,6 +68,40 @@ describe("Timestamp", () => {
     for (const at of ["0001-01-01T00:00:00Z", "2026-10-29T06:00:00.000Z", "9999-12-31T23:59:59.999Z"]) {
       expect(Timestamp.safeParse(at).success).toBe(true);
     }
+  });
+});
+
+describe("Team and IssueKey", () => {
+  it("take a team key with a digit after its first letter, as Linear gives", () => {
+    for (const team of ["WT", "AB2", "A1B"]) expect(Team.safeParse(team).success).toBe(true);
+    for (const team of ["", "wt", "2B", "W-T", "W T"]) expect(Team.safeParse(team).success).toBe(false);
+    for (const key of ["WT-12", "AB2-3"]) expect(IssueKey.safeParse(key).success).toBe(true);
+    for (const key of ["2B-3", "ab2-3", "AB2", "AB2-", "AB2-x"]) expect(IssueKey.safeParse(key).success).toBe(false);
+  });
+});
+
+describe("the team of a watch, a claim and a list", () => {
+  it("is WT for a watch with no team, for example from an older api", () => {
+    const watch = {
+      id: "00000000-0000-4000-8000-000000000001",
+      issue: null,
+      createdAt: "2026-10-20T10:00:00.000Z",
+      doneAt: null,
+      prUrl: null,
+      prOpenedAt: null,
+      prMergedAt: null,
+      mergeDoneAt: null,
+      mergeVerdict: null,
+      startedBy: null,
+      fullHandoff: false,
+    };
+    expect(Watch.parse(watch).team).toBe("WT");
+  });
+
+  it("is WT for a claim and a team query with no team, and no team for a run list with no team", () => {
+    expect(ClaimQuery.parse({}).team).toBe("WT");
+    expect(TeamQuery.parse({}).team).toBe("WT");
+    expect(RunListQuery.parse({}).team).toBeUndefined();
   });
 });
 
@@ -252,6 +295,16 @@ describe("CreateWatch", () => {
     expect(CreateWatch.parse({ issue: "WT-12", startedBy: "watchtower" }).startedBy).toBe("watchtower");
     expect(CreateWatch.parse({ issue: "WT-12", startedBy: "agent" }).startedBy).toBe("agent");
     expect(CreateWatch.safeParse({ issue: "WT-12", startedBy: "jev" }).success).toBe(false);
+  });
+
+  it("refuses a team that is not the team of the issue, and takes the team of the issue or a team for a chat", () => {
+    const result = CreateWatch.safeParse({ issue: "WT-4", team: "NS" });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues).toEqual([
+      expect.objectContaining({ path: ["team"], message: "the team of a watch with an issue is the team of the issue" }),
+    ]);
+    expect(CreateWatch.parse({ issue: "NS-4", team: "NS" }).team).toBe("NS");
+    expect(CreateWatch.parse({ prompt: "Look into the logs", team: "NS" }).team).toBe("NS");
   });
 });
 
@@ -454,6 +507,7 @@ describe("the watch rows", () => {
   const watch = {
     id: "00000000-0000-4000-8000-000000000001",
     issue: null,
+    team: "WT",
     createdAt: "2026-10-20T10:00:00.000Z",
     doneAt: "2026-10-20T12:00:00.000Z",
     prUrl: null,
@@ -462,6 +516,7 @@ describe("the watch rows", () => {
     mergeDoneAt: null,
     mergeVerdict: null,
     startedBy: null,
+    fullHandoff: false,
   };
   const inProgress = {
     ...watch,
@@ -513,9 +568,10 @@ describe("unfiledBlock", () => {
 });
 
 describe("ops", () => {
-  it("takes only an action of the list in StartOps", () => {
-    for (const action of ["runner", "pull", "up"]) expect(StartOps.parse({ action })).toEqual({ action });
-    for (const body of [{}, { action: "down" }, { action: "up", command: "make down" }]) {
+  it("takes only an action of the list and a team in StartOps, WT with no team", () => {
+    for (const action of ["runner", "pull", "up"]) expect(StartOps.parse({ action })).toEqual({ action, team: "WT" });
+    expect(StartOps.parse({ action: "runner", team: "NS" })).toEqual({ action: "runner", team: "NS" });
+    for (const body of [{}, { action: "down" }, { action: "up", command: "make down" }, { action: "up", team: "ns" }]) {
       expect(StartOps.safeParse(body).success, JSON.stringify(body)).toBe(false);
     }
   });
@@ -542,9 +598,10 @@ describe("ops follow-up", () => {
 
 describe("releases", () => {
   const ok = { status: "done", sha: "a".repeat(40), failedStep: null, prs: [{ number: 3, title: "t", url: "https://github.com/o/r/pull/3" }] };
+  const commit = { sha: "d".repeat(40), subject: "docs: a typo", url: `https://github.com/o/r/commit/${"d".repeat(40)}` };
 
   it("takes the end of a release, and no other field in it or in a PR", () => {
-    expect(PutRelease.parse(ok)).toEqual({ ...ok, prsError: null });
+    expect(PutRelease.parse(ok)).toEqual({ ...ok, commits: [], prsError: null });
     expect(PutRelease.safeParse({ ...ok, finishedAt: "2026-11-01T00:00:00.000Z" }).success).toBe(false);
     expect(PutRelease.safeParse({ ...ok, prs: [{ ...ok.prs[0], issue: "WT-1" }] }).success).toBe(false);
     expect(PutRelease.safeParse({ ...ok, status: "running" }).success).toBe(false);
@@ -583,8 +640,18 @@ describe("releases", () => {
     expect(PutRelease.parse({ ...none, prsError: "The release has no PR list." }).prsError).toBe("The release has no PR list.");
     const withPr = PutRelease.safeParse({ ...ok, prsError: "The release has no PR list." });
     expect(withPr.success).toBe(false);
-    expect(withPr.error?.issues).toMatchObject([{ path: ["prsError"], message: "a release with prsError has no PRs" }]);
+    expect(withPr.error?.issues).toMatchObject([{ path: ["prsError"], message: "a release with prsError has no PRs and no commits" }]);
+    const withCommit = PutRelease.safeParse({ ...none, commits: [commit], prsError: "The release has no PR list." });
+    expect(withCommit.success).toBe(false);
+    expect(withCommit.error?.issues).toMatchObject([{ path: ["prsError"], message: "a release with prsError has no PRs and no commits" }]);
     expect(PutRelease.safeParse({ ...none, prsError: "" }).success).toBe(false);
+  });
+
+  it("takes the commits with no PR, and no other field in a commit", () => {
+    expect(PutRelease.parse({ ...ok, commits: [commit] }).commits).toEqual([commit]);
+    expect(PutRelease.safeParse({ ...ok, commits: [{ ...commit, issue: "WT-1" }] }).success).toBe(false);
+    expect(PutRelease.safeParse({ ...ok, commits: [{ ...commit, sha: "abc" }] }).success).toBe(false);
+    expect(PutRelease.safeParse({ ...ok, commits: [{ ...commit, url: "not a url" }] }).success).toBe(false);
   });
 
   describe("PutPublish", () => {
@@ -705,5 +772,85 @@ describe("record check result", () => {
       expect(RecordCheckResult.safeParse({ ...result, url }).success).toBe(false);
     }
     expect(RecordCheckResult.safeParse({ ...result, urlLabel: "Release" }).success).toBe(false);
+  });
+});
+
+describe("handoff shapes", () => {
+  const shape = {
+    proof: "output",
+    proofReason: "jev",
+    review: "full",
+    reviewReason: "hold-path",
+    model: "jev-latest@1.14.0",
+    pOutput: 0.9,
+    pLight: 0.95,
+  };
+
+  const noJev = { proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev", model: null, pOutput: null, pLight: null };
+  const jev = { model: "jev-latest@1.14.0", pOutput: 0.5, pLight: 0.5 };
+
+  it("takes each shape that the rules of the pick can give", () => {
+    expect(HandoffShape.safeParse(shape).success).toBe(true);
+    expect(HandoffShape.safeParse(noJev).success).toBe(true);
+    expect(HandoffShape.safeParse({ ...noJev, proofReason: "user", reviewReason: "user" }).success).toBe(true);
+    for (const [proof, proofReason] of [["output", "jev"], ["shots", "jev-unsure"]]) {
+      for (const [review, reviewReason] of [["light", "jev"], ["full", "jev-unsure"], ["full", "hold-path"]]) {
+        expect(HandoffShape.safeParse({ ...jev, proof, proofReason, review, reviewReason }).success).toBe(true);
+      }
+    }
+  });
+
+  it("refuses a shape that the rules of the pick cannot give", () => {
+    for (const bad of [
+      // user and no-jev give the safe value, with no Jev answer, on both axes.
+      { ...noJev, proof: "output" },
+      { ...noJev, review: "light" },
+      { ...noJev, proof: "output", proofReason: "user", reviewReason: "user" },
+      { ...noJev, model: "jev-latest@1.14.0" },
+      { ...noJev, pOutput: 0.9 },
+      { ...noJev, pLight: 0.9 },
+      { ...noJev, proofReason: "user" },
+      { ...shape, proofReason: "user" },
+      { ...shape, proof: "shots", proofReason: "user" },
+      { ...noJev, reviewReason: "jev-unsure", ...jev },
+      // A Jev answer has the model and both probabilities.
+      { ...shape, model: null },
+      { ...shape, pOutput: null },
+      { ...shape, pLight: null },
+      { ...shape, model: "" },
+      // jev gives the cheap value, jev-unsure the safe value.
+      { ...shape, proof: "shots" },
+      { ...shape, proof: "output", proofReason: "jev-unsure" },
+      { ...shape, review: "full", reviewReason: "jev" },
+      { ...shape, review: "light", reviewReason: "jev-unsure" },
+      // hold-path is only on the review, and gives full.
+      { ...shape, proof: "shots", proofReason: "hold-path" },
+      { ...shape, review: "light" },
+    ]) {
+      expect(HandoffShape.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+  });
+
+  it("refuses another value, a probability out of 0 to 1, and a missing key", () => {
+    expect(HandoffShape.safeParse({ ...shape, proof: "video" }).success).toBe(false);
+    expect(HandoffShape.safeParse({ ...shape, review: "none" }).success).toBe(false);
+    expect(HandoffShape.safeParse({ ...shape, proofReason: "guess" }).success).toBe(false);
+    expect(HandoffShape.safeParse({ ...shape, pOutput: 1.1 }).success).toBe(false);
+    expect(HandoffShape.safeParse({ ...shape, pLight: -0.1 }).success).toBe(false);
+    const { model: _, ...noModel } = shape;
+    expect(HandoffShape.safeParse(noModel).success).toBe(false);
+  });
+
+  it("UpdateRun takes a shape but not null, and Run takes null", () => {
+    expect(UpdateRun.parse({ handoffShape: shape })).toEqual({ handoffShape: shape });
+    expect(UpdateRun.safeParse({ handoffShape: null }).success).toBe(false);
+    expect(Run.shape.handoffShape.safeParse(null).success).toBe(true);
+  });
+
+  it("Watch.fullHandoff and the body of POST /watches/:id/full-handoff are a boolean", () => {
+    expect(Watch.shape.fullHandoff.safeParse(false).success).toBe(true);
+    expect(Watch.shape.fullHandoff.safeParse(null).success).toBe(false);
+    expect(SetFullHandoff.parse({ fullHandoff: true })).toEqual({ fullHandoff: true });
+    expect(SetFullHandoff.safeParse({}).success).toBe(false);
   });
 });

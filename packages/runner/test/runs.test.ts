@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
@@ -11,9 +11,11 @@ import { textHash } from "../src/publish.ts";
 import { CONTRACT_STOP } from "../src/claim.ts";
 import { createRunner, linearNote, type RunnerDeps } from "../src/runner.ts";
 import { POST_TIMEOUT_MS } from "../src/post.ts";
-import { chatReplyPrompt } from "../src/prompts.ts";
+import { chatReplyPrompt, handoffPrompt } from "../src/prompts.ts";
+import { handoffSkills } from "../src/handoff/blocks.ts";
+import { pluginSkill } from "../src/bundle.ts";
 import type { ChangeStream, StreamEvent } from "../src/events.ts";
-import type { ExecFn } from "../src/worktree.ts";
+import { createWorktrees, type ExecFn } from "../src/worktree.ts";
 import {
   assistant,
   check as checkOf,
@@ -41,7 +43,14 @@ import {
   wakeup,
   watchWithRuns,
   type Script,
+  claimReport,
+  claimCalls,
+  WT,
+  memoryBundleFs,
 } from "./fakes.ts";
+
+// The first message of a handoff run that starts with no Jev: the blocks of the safe shape (ADR 0031).
+const SAFE_PROMPT = handoffPrompt(9, { proof: "shots", review: "full" });
 
 // An implementation run ends done only with a PR, so it opens one. A scoping run has no open_pr.
 const done: Script = async function* ({ tools, call }) {
@@ -73,6 +82,9 @@ function setup({
   webSearch,
   pollMs,
   changes,
+  team = "WT",
+  worktreePort,
+  jev,
 }: {
   script?: Script;
   found?: LinearIssue;
@@ -97,6 +109,10 @@ function setup({
   webSearch?: RunnerDeps["webSearch"];
   pollMs?: number;
   changes?: ChangeStream;
+  team?: string;
+  // A real worktree port, in place of the fake one.
+  worktreePort?: RunnerDeps["worktrees"];
+  jev?: RunnerDeps["jev"];
 } = {}) {
   const { fake, client } = shared ?? fakeClient();
   for (const r of queue) fake.runs.claim.mockResolvedValueOnce(r);
@@ -105,13 +121,15 @@ function setup({
   const worktrees = fakeWorktrees();
   const github = fakeGitHub();
   const runner = createRunner({
+    team,
+    bundleFs: memoryBundleFs(),
     lease: TEST_LEASE,
     client,
     query: q.query,
     toolset: q.toolset,
     linear,
     github,
-    worktrees,
+    worktrees: worktreePort ?? worktrees,
     maxRuns,
     env,
     linearToken,
@@ -130,6 +148,7 @@ function setup({
     webSearch,
     pollMs,
     changes,
+    jev,
   });
   const runUpdates = () => fake.runs.update.mock.calls;
   // A stored run that the runner resumes, as the API gives it back.
@@ -171,6 +190,119 @@ describe("claim", () => {
     await runner.idle();
     expect(calls[0]!.options.tools).toEqual(["Read", "Glob", "Grep"]);
     expect(linear.setStatus).not.toHaveBeenCalled();
+  });
+
+  // The contract of a target repo (docs/target-repo.md): a real worktree port reads a fake Makefile, and a fake exec
+  // stands in for make worktree.
+  describe("the targets of the target repo", () => {
+    function repoWithMakefile(makefile: string | null) {
+      const repo = mkdtempSync(join(tmpdir(), "runner-targets-"));
+      if (makefile !== null) writeFileSync(join(repo, "Makefile"), makefile);
+      const make = vi.fn<ExecFn>(async (_file, _args, { env }) => {
+        const path = join(repo, ".worktrees", env.NAME!);
+        mkdirSync(path, { recursive: true });
+        return { stdout: `WORKTREE=${path}\n`, stderr: "" };
+      });
+      return { repo, make, worktreePort: createWorktrees({ repo, base: "origin/main", exec: make, log: () => {} }) };
+    }
+
+    it("works a dev run in a repo in stack mode, with make install in the prompt", async () => {
+      const { repo, make, worktreePort } = repoWithMakefile("worktree:\nup:\ndown:\ninstall:\n");
+      const { runner, calls } = setup({ worktreePort });
+      await runner.claim();
+      await runner.idle();
+      expect(make).toHaveBeenCalledOnce();
+      expect(calls[0]!.options.cwd).toBe(join(repo, ".worktrees", "wt-12"));
+      expect(calls[0]!.prompt).toContain("run `make install` in the worktree root");
+    });
+
+    it("works a dev run in a repo with no stack, and names no make install in the prompt", async () => {
+      const { repo, make, worktreePort } = repoWithMakefile("worktree:\n\tscripts/worktree\n");
+      const { runner, calls } = setup({ worktreePort });
+      await runner.claim();
+      await runner.idle();
+      expect(make).toHaveBeenCalledOnce();
+      expect(calls[0]!.options.cwd).toBe(join(repo, ".worktrees", "wt-12"));
+      expect(calls[0]!.prompt).not.toContain("run `make install`");
+      expect(calls[0]!.prompt).toContain("The repo has no `make install`");
+    });
+
+    it.each([
+      ["only up", "worktree:\nup:\n", "down", "The Makefile of"],
+      ["only down", "worktree:\ndown:\n", "up", "The Makefile of"],
+      ["no worktree", "up:\ndown:\n", "worktree", "The Makefile of"],
+      ["no Makefile", null, "worktree", "has no Makefile"],
+    ])("fails a dev run before make worktree in a repo with %s, and names the missing targets", async (_name, makefile, missing, where) => {
+      const { make, worktreePort } = repoWithMakefile(makefile);
+      const { fake, runner, calls } = setup({ worktreePort });
+      await runner.claim();
+      await runner.idle();
+      expect(make).not.toHaveBeenCalled();
+      expect(calls).toEqual([]);
+      const failed = fake.runs.update.mock.calls.find(([, set]) => (set as { status?: string }).status === "failed");
+      const error = (failed![1] as { error: string }).error;
+      expect(error).toContain(where);
+      expect(error).toContain(`misses the make targets ${missing}.`);
+      expect(error).toContain("See docs/target-repo.md");
+    });
+
+    // The partial set is the cause, not the fetch: the error does not name the fetch.
+    it("fails a dev run with the error of a partial set alone when the fetch of origin also fails", async () => {
+      const { repo, make, worktreePort } = repoWithMakefile("worktree:\nup:\n");
+      const { fake, runner, github } = setup({ worktreePort });
+      github.fetch.mockRejectedValueOnce(new Error("git fetch failed: fatal: unable to access"));
+      await runner.claim();
+      await runner.idle();
+      expect(make).not.toHaveBeenCalled();
+      const failed = fake.runs.update.mock.calls.find(([, set]) => (set as { status?: string }).status === "failed");
+      expect((failed![1] as { error: string }).error).toBe(
+        `The Makefile of ${repo} misses the make targets down. A target repo has worktree, up and down, or worktree only. ` +
+          "See docs/target-repo.md of Watch Tower.",
+      );
+    });
+
+    // The claim reads the Makefile before the fetch. A Makefile that stops to read during the fetch fails the read of
+    // make worktree.
+    it("fails a dev run with the error of a Makefile that does not read alone when the fetch of origin also fails", async () => {
+      const { repo, worktreePort } = repoWithMakefile("worktree:\n");
+      const { fake, runner, github } = setup({ worktreePort });
+      github.fetch.mockImplementationOnce(async () => {
+        rmSync(join(repo, "Makefile"));
+        mkdirSync(join(repo, "Makefile"));
+        throw new Error("git fetch failed: fatal: unable to access");
+      });
+      await runner.claim();
+      await runner.idle();
+      const failed = fake.runs.update.mock.calls.find(([, set]) => (set as { status?: string }).status === "failed");
+      const error = (failed![1] as { error: string }).error;
+      expect(error).toMatch(new RegExp(`^The Makefile of ${repo} does not read: EISDIR`));
+      expect(error).not.toContain("git fetch origin failed");
+    });
+
+    it("fails a dev run before make worktree with the error of a Makefile that does not read", async () => {
+      const { repo, make, worktreePort } = repoWithMakefile(null);
+      mkdirSync(join(repo, "Makefile"));
+      const { fake, runner, calls } = setup({ worktreePort });
+      await runner.claim();
+      await runner.idle();
+      expect(make).not.toHaveBeenCalled();
+      expect(calls).toEqual([]);
+      const failed = fake.runs.update.mock.calls.find(([, set]) => (set as { status?: string }).status === "failed");
+      const error = (failed![1] as { error: string }).error;
+      expect(error).toContain(`The Makefile of ${repo} does not read: EISDIR`);
+      expect(error).not.toContain("has no Makefile");
+    });
+
+    it("starts a scoping run in a repo with a partial set of targets", async () => {
+      const { repo, make, worktreePort } = repoWithMakefile("worktree:\nup:\n");
+      const { fake, runner, calls } = setup({ worktreePort, queue: [run({ kind: "scoping" })], found: issue({ status: "Scoping" }) });
+      await runner.claim();
+      await runner.idle();
+      expect(make).not.toHaveBeenCalled();
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.options.cwd).toBe(repo);
+      expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: "failed" }));
+    });
   });
 
   // The store of the api can be one sync old: the live issue decides.
@@ -1083,7 +1215,7 @@ describe("claim", () => {
       expect.stringContaining("The runner stops claiming runs until 2026-10-26T09:01:00.000Z."),
     );
     // The first claim reports that the runner claims. The stop reports again, with the cause on one line.
-    expect(fake.runner.report.mock.calls).toEqual([
+    expect(claimCalls(fake.runner.report)).toEqual([
       [{ claimStop: null, usageLimit: null }],
       [
         {
@@ -1112,10 +1244,10 @@ describe("claim", () => {
     clock += 60_000;
     await runner.claim();
     expect(fake.runs.claim).toHaveBeenCalledTimes(2);
-    expect(fake.runner.report).toHaveBeenLastCalledWith({
+    expect(fake.runner.report).toHaveBeenLastCalledWith(claimReport({
       claimStop: expect.objectContaining({ since: "2026-10-26T09:00:00.000Z", retryAt: "2026-10-26T09:03:00.000Z" }),
       usageLimit: null,
-    });
+    }), WT);
     clock += 119_999;
     await runner.claim();
     expect(fake.runs.claim).toHaveBeenCalledTimes(2);
@@ -1125,7 +1257,7 @@ describe("claim", () => {
     await runner.claim();
     await runner.idle();
     expect(fake.runs.update).toHaveBeenCalledWith("run2", { status: "done", runner: RUNNER_ID });
-    expect(fake.runner.report).toHaveBeenLastCalledWith({ claimStop: null, usageLimit: null });
+    expect(fake.runner.report).toHaveBeenLastCalledWith(claimReport({ claimStop: null, usageLimit: null }), WT);
     expect(log).toHaveBeenCalledWith(expect.stringContaining("The runner claims runs again."));
 
     // A new stop starts from the first wait, with a new since.
@@ -1133,7 +1265,7 @@ describe("claim", () => {
     await runner.claim();
     const since = new Date(clock).toISOString();
     const retryAt = new Date(clock + 60_000).toISOString();
-    expect(fake.runner.report).toHaveBeenLastCalledWith({ claimStop: expect.objectContaining({ since, retryAt }), usageLimit: null });
+    expect(fake.runner.report).toHaveBeenLastCalledWith(claimReport({ claimStop: expect.objectContaining({ since, retryAt }), usageLimit: null }), WT);
   });
 
   it("stops on an UnreadableBodyError with the body reason, backs off and reports the stop", async () => {
@@ -1145,10 +1277,10 @@ describe("claim", () => {
     fake.runs.claim.mockRejectedValueOnce(cutOff()).mockRejectedValueOnce(cutOff());
     await runner.claim();
     expect(log).toHaveBeenCalledWith(`claim: ${reason}. The runner stops claiming runs until 2026-10-26T09:01:00.000Z.`);
-    expect(fake.runner.report).toHaveBeenLastCalledWith({
+    expect(fake.runner.report).toHaveBeenLastCalledWith(claimReport({
       claimStop: { reason, since: "2026-10-26T09:00:00.000Z", retryAt: "2026-10-26T09:01:00.000Z" },
       usageLimit: null,
-    });
+    }), WT);
     expect(fake.runs.failUnreadable).not.toHaveBeenCalled();
 
     clock += 59_999;
@@ -1158,10 +1290,10 @@ describe("claim", () => {
     clock += 1;
     await runner.claim();
     expect(fake.runs.claim).toHaveBeenCalledTimes(2);
-    expect(fake.runner.report).toHaveBeenLastCalledWith({
+    expect(fake.runner.report).toHaveBeenLastCalledWith(claimReport({
       claimStop: { reason, since: "2026-10-26T09:00:00.000Z", retryAt: "2026-10-26T09:03:00.000Z" },
       usageLimit: null,
-    });
+    }), WT);
   });
 
   it("stops on an UnreadableRunError with a JSON null body with the parse reason, not the body reason", async () => {
@@ -1171,10 +1303,10 @@ describe("claim", () => {
     await runner.claim();
     expect(log).toHaveBeenCalledWith(expect.stringMatching(/^claim: The claimed run without an ID does not parse: /));
     expect(log).not.toHaveBeenCalledWith(expect.stringContaining("cannot be read as JSON"));
-    expect(fake.runner.report).toHaveBeenLastCalledWith({
+    expect(fake.runner.report).toHaveBeenLastCalledWith(claimReport({
       claimStop: expect.objectContaining({ reason: expect.stringMatching(/^The claimed run without an ID does not parse: /) }),
       usageLimit: null,
-    });
+    }), WT);
   });
 
   it("clears the stop when the claim after the wait gives no run", async () => {
@@ -1184,7 +1316,7 @@ describe("claim", () => {
     await runner.claim();
     clock = 60_000;
     await runner.claim();
-    expect(fake.runner.report).toHaveBeenLastCalledWith({ claimStop: null, usageLimit: null });
+    expect(fake.runner.report).toHaveBeenLastCalledWith(claimReport({ claimStop: null, usageLimit: null }), WT);
     await runner.claim();
     expect(fake.runs.claim).toHaveBeenCalledTimes(3);
   });
@@ -1212,7 +1344,7 @@ describe("claim", () => {
     expect(fake.runs.claim).toHaveBeenCalledTimes(1);
     await runner.claim();
     await runner.claim();
-    expect(fake.runner.report.mock.calls).toEqual([[{ claimStop: null, usageLimit: null }], [{ claimStop: null, usageLimit: null }]]);
+    expect(claimCalls(fake.runner.report)).toEqual([[{ claimStop: null, usageLimit: null }], [{ claimStop: null, usageLimit: null }]]);
   });
 
   it("sends the stop again on the next claim when its report fails, inside the wait", async () => {
@@ -1229,7 +1361,7 @@ describe("claim", () => {
       claimStop: expect.objectContaining({ since: "2026-10-26T09:00:00.000Z", retryAt: "2026-10-26T09:01:00.000Z" }),
       usageLimit: null,
     };
-    expect(fake.runner.report.mock.calls).toEqual([[{ claimStop: null, usageLimit: null }], [stop], [stop]]);
+    expect(claimCalls(fake.runner.report)).toEqual([[{ claimStop: null, usageLimit: null }], [stop], [stop]]);
     expect(fake.runs.claim).toHaveBeenCalledTimes(1);
   });
 
@@ -1243,7 +1375,7 @@ describe("claim", () => {
     clock = 60_000;
     await runner.claim();
     await runner.claim();
-    expect(fake.runner.report.mock.calls).toEqual([
+    expect(claimCalls(fake.runner.report)).toEqual([
       [{ claimStop: null, usageLimit: null }],
       [{ claimStop: expect.objectContaining({ retryAt: new Date(60_000).toISOString() }), usageLimit: null }],
       [{ claimStop: null, usageLimit: null }],
@@ -1260,7 +1392,7 @@ describe("claim", () => {
       expect(fake.health).toHaveBeenCalledTimes(1);
       expect(fake.health).toHaveBeenCalledWith({ timeoutMs: 5_000 });
       expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done", runner: RUNNER_ID });
-      expect(fake.runner.report.mock.calls).toEqual([[{ claimStop: null, usageLimit: null }]]);
+      expect(claimCalls(fake.runner.report)).toEqual([[{ claimStop: null, usageLimit: null }]]);
     });
 
     it("stops claiming with the restart reason when the api has another contract, and reports the stop", async () => {
@@ -1273,10 +1405,10 @@ describe("claim", () => {
       expect(CONTRACT_STOP).toBe(
         "The contract of this runner is not the contract of the api. Restart the runner: make runner, or the runner action of the Ops page",
       );
-      expect(fake.runner.report).toHaveBeenLastCalledWith({
+      expect(fake.runner.report).toHaveBeenLastCalledWith(claimReport({
         claimStop: { reason: CONTRACT_STOP, since: "2026-10-26T09:00:00.000Z", retryAt: "2026-10-26T09:01:00.000Z" },
         usageLimit: null,
-      });
+      }), WT);
       expect(log).toHaveBeenCalledWith(`claim: ${CONTRACT_STOP}. The runner stops claiming runs until 2026-10-26T09:01:00.000Z.`);
 
       // Inside the wait the runner does not read the version again. After it, the check backs off as a stop does.
@@ -1287,10 +1419,10 @@ describe("claim", () => {
       await runner.claim();
       expect(fake.health).toHaveBeenCalledTimes(2);
       expect(fake.runs.claim).not.toHaveBeenCalled();
-      expect(fake.runner.report).toHaveBeenLastCalledWith({
+      expect(fake.runner.report).toHaveBeenLastCalledWith(claimReport({
         claimStop: { reason: CONTRACT_STOP, since: "2026-10-26T09:00:00.000Z", retryAt: "2026-10-26T09:03:00.000Z" },
         usageLimit: null,
-      });
+      }), WT);
     });
 
     it("clears the version stop and claims when the api has the contract of this runner again", async () => {
@@ -1311,10 +1443,10 @@ describe("claim", () => {
         null,
         expect.stringMatching(/^The claimed run without an ID does not parse: /),
       ]);
-      expect(fake.runner.report).toHaveBeenLastCalledWith({
+      expect(fake.runner.report).toHaveBeenLastCalledWith(claimReport({
         claimStop: expect.objectContaining({ since: new Date(60_000).toISOString(), retryAt: new Date(120_000).toISOString() }),
         usageLimit: null,
-      });
+      }), WT);
     });
 
     it("claims when GET /health fails", async () => {
@@ -1324,7 +1456,7 @@ describe("claim", () => {
       await runner.claim();
       await runner.idle();
       expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done", runner: RUNNER_ID });
-      expect(fake.runner.report.mock.calls).toEqual([[{ claimStop: null, usageLimit: null }]]);
+      expect(claimCalls(fake.runner.report)).toEqual([[{ claimStop: null, usageLimit: null }]]);
       expect(log).toHaveBeenCalledWith(expect.stringContaining("the runner cannot read the contract version of the api"));
     });
 
@@ -1353,7 +1485,7 @@ describe("claim", () => {
       await runner.claim();
       await runner.idle();
       expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done", runner: RUNNER_ID });
-      expect(fake.runner.report.mock.calls).toEqual([[{ claimStop: null, usageLimit: null }]]);
+      expect(claimCalls(fake.runner.report)).toEqual([[{ claimStop: null, usageLimit: null }]]);
     });
 
     it("lets the claim handle its error when GET /health fails", async () => {
@@ -1381,10 +1513,10 @@ describe("claim", () => {
       expect(fake.runner.report.mock.calls.map(([r]) => r.claimStop?.reason ?? null)).toEqual([null, CONTRACT_STOP]);
       fake.health.mockResolvedValueOnce({ ok: true, contract: "other" });
       await runner.claim();
-      expect(fake.runner.report).toHaveBeenLastCalledWith({
+      expect(fake.runner.report).toHaveBeenLastCalledWith(claimReport({
         claimStop: { reason: CONTRACT_STOP, since: new Date(0).toISOString(), retryAt: new Date(180_000).toISOString() },
         usageLimit: null,
-      });
+      }), WT);
     });
 
     it("starts a new series for a stop for an unreadable claim after a version stop", async () => {
@@ -1396,14 +1528,14 @@ describe("claim", () => {
       fake.health.mockResolvedValueOnce({ ok: true });
       fake.runs.claim.mockRejectedValueOnce(unreadable({ id: 7 }));
       await runner.claim();
-      expect(fake.runner.report).toHaveBeenLastCalledWith({
+      expect(fake.runner.report).toHaveBeenLastCalledWith(claimReport({
         claimStop: {
           reason: expect.stringMatching(/^The claimed run without an ID does not parse: /),
           since: new Date(60_000).toISOString(),
           retryAt: new Date(120_000).toISOString(),
         },
         usageLimit: null,
-      });
+      }), WT);
     });
 
     it("starts a new series for a version stop after a stop for an unreadable claim", async () => {
@@ -1411,17 +1543,17 @@ describe("claim", () => {
       const { fake, runner } = setup({ queue: [], now: () => clock });
       fake.runs.claim.mockRejectedValueOnce(unreadable({ id: 7 }));
       await runner.claim();
-      expect(fake.runner.report).toHaveBeenLastCalledWith({
+      expect(fake.runner.report).toHaveBeenLastCalledWith(claimReport({
         claimStop: expect.objectContaining({ since: new Date(0).toISOString(), retryAt: new Date(60_000).toISOString() }),
         usageLimit: null,
-      });
+      }), WT);
       clock = 60_000;
       fake.health.mockResolvedValueOnce({ ok: true, contract: "other" });
       await runner.claim();
-      expect(fake.runner.report).toHaveBeenLastCalledWith({
+      expect(fake.runner.report).toHaveBeenLastCalledWith(claimReport({
         claimStop: { reason: CONTRACT_STOP, since: new Date(60_000).toISOString(), retryAt: new Date(120_000).toISOString() },
         usageLimit: null,
-      });
+      }), WT);
     });
 
     it("a restarted runner has no stop, and compares again before its first claim", async () => {
@@ -1430,10 +1562,10 @@ describe("claim", () => {
       await first.runner.claim();
       expect(first.fake.runs.claim).not.toHaveBeenCalled();
 
-      expect(first.fake.runner.report).toHaveBeenLastCalledWith({
+      expect(first.fake.runner.report).toHaveBeenLastCalledWith(claimReport({
         claimStop: expect.objectContaining({ reason: CONTRACT_STOP }),
         usageLimit: null,
-      });
+      }), WT);
 
       // A new process: a new runner on the same api, which now has the contract of the runner. The api still
       // has the stop of the first runner, and run1 is still in the queue.
@@ -1446,7 +1578,7 @@ describe("claim", () => {
       expect(fake.health).toHaveBeenCalledTimes(1);
       expect(fake.runs.claim).toHaveBeenCalled();
       expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done", runner: RUNNER_ID });
-      expect(fake.runner.report.mock.calls).toEqual([[{ claimStop: null, usageLimit: null }]]);
+      expect(claimCalls(fake.runner.report)).toEqual([[{ claimStop: null, usageLimit: null }]]);
     });
   });
 
@@ -2857,7 +2989,7 @@ describe("implementation runs", () => {
     expect(calls[0]!.options.allowedTools).toContain("mcp__watchtower__hand_back");
     expect(calls[0]!.options.cwd).toBe("/wt");
     // Only the heartbeat check of the poll lists runs. The tools do not come from a list of runs.
-    expect(fake.runs.list.mock.calls).toEqual([[{ status: "running" }]]);
+    expect(fake.runs.list.mock.calls).toEqual([[{ status: "running", team: "WT" }]]);
   });
 });
 
@@ -2898,7 +3030,7 @@ describe("handoff runs that the runner queues", () => {
     fake.runs.claim.mockResolvedValueOnce(run({ id: "run9", kind: "handoff" }));
     await runner.claim();
     await runner.idle();
-    expect(calls[1]!.prompt).toBe("/handoff-pr 9");
+    expect(calls[1]!.prompt).toBe(SAFE_PROMPT);
     expect(calls[1]!.options.cwd).toBe("/repo/.worktrees/wt-12");
     expect(runUpdates()).toContainEqual(["run9", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs", cwd: "/repo/.worktrees/wt-12" }]);
   });
@@ -3421,7 +3553,7 @@ describe("handoff runs", () => {
     ({ hook_event_name: "PreToolUse", tool_name, tool_input, agent_id }) as never;
   const signal = { signal: new AbortController().signal };
 
-  it("run /handoff-pr on the PR of the watch in the worktree of the issue", async () => {
+  it("run the blocks of the safe shape on the PR of the watch in the worktree of the issue, for a run with no shape", async () => {
     const { fake, runner, calls, linear, worktrees, github, runUpdates } = setup({
       queue: [handoffRun()],
       found: inReview,
@@ -3431,11 +3563,16 @@ describe("handoff runs", () => {
     await runner.idle();
     expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true });
     expect(github.findOpenPr).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" });
-    expect(calls[0]!.prompt).toBe("/handoff-pr 9");
+    expect(calls[0]!.prompt).toBe(SAFE_PROMPT);
     expect(calls[0]!.options.cwd).toBe("/repo/.worktrees/wt-12");
     // A subagent of the handoff runs in the foreground, so the end of the main turn does not cancel it.
     expect(calls[0]!.options.env).toMatchObject({ CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" });
-    expect(runUpdates()[0]).toEqual(["run1", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs", cwd: "/repo/.worktrees/wt-12" }]);
+    // With no Jev, the run gets the safe shape before its turn (ADR 0031).
+    expect(runUpdates()[0]).toEqual([
+      "run1",
+      { handoffShape: { proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev", model: null, pOutput: null, pLight: null }, runner: RUNNER_ID },
+    ]);
+    expect(runUpdates()[1]).toEqual(["run1", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs", cwd: "/repo/.worktrees/wt-12" }]);
     // The agent ends: the run is done, and the issue stays In Review.
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
     expect(linear.setStatus).not.toHaveBeenCalled();
@@ -3445,13 +3582,13 @@ describe("handoff runs", () => {
     expect(github.findOpenPr).toHaveBeenCalledTimes(1);
   });
 
-  it("run /handoff-pr on a stacked PR, whose base is not main", async () => {
+  it("run the blocks of the safe shape on a stacked PR, whose base is not main", async () => {
     const { fake, runner, calls, github, runUpdates } = setup({ queue: [handoffRun()], found: inReview });
     withPr(fake);
     github.findOpenPr.mockResolvedValueOnce({ url: prUrl, base: "greg/wt-11", createdAt: PR_OPENED_AT });
     await runner.claim();
     await runner.idle();
-    expect(calls[0]!.prompt).toBe("/handoff-pr 9");
+    expect(calls[0]!.prompt).toBe(SAFE_PROMPT);
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
   });
 
@@ -3464,7 +3601,7 @@ describe("handoff runs", () => {
     expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo/.worktrees/wt-12" }]]);
     expect(github.fetch.mock.invocationCallOrder[1]).toBeGreaterThan(github.findOpenPr.mock.invocationCallOrder[0]!);
     expect(github.fetch.mock.invocationCallOrder[1]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[0]!);
-    expect(calls[0]!.prompt).toBe("/handoff-pr 9");
+    expect(calls[0]!.prompt).toBe(SAFE_PROMPT);
   });
 
   it("fail with the error of git when the fetch fails, and start no agent", async () => {
@@ -3482,7 +3619,7 @@ describe("handoff runs", () => {
     await runner.claim();
     await runner.idle();
     expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl, openedAt: PR_OPENED_AT });
-    expect(calls[0]!.prompt).toBe("/handoff-pr 9");
+    expect(calls[0]!.prompt).toBe(SAFE_PROMPT);
   });
 
   it("send to setPr the time that the PR opened on GitHub, not the time of the run, for a watch with no PR", async () => {
@@ -3528,7 +3665,7 @@ describe("handoff runs", () => {
     github.findOpenPr.mockResolvedValueOnce({ url: prUrl, base: "main", createdAt: PR_OPENED_AT });
     await runner.claim();
     await runner.idle();
-    expect(calls[0]!.prompt).toBe("/handoff-pr 9");
+    expect(calls[0]!.prompt).toBe(SAFE_PROMPT);
     expect(github.setPrBody).toHaveBeenCalledWith(expect.objectContaining({ url: prUrl }));
     expect(fake.watches.setPr).not.toHaveBeenCalled();
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
@@ -3566,14 +3703,40 @@ describe("handoff runs", () => {
     expect(runUpdates()).toEqual([["run1", { status: "failed", error: "A handoff run needs a watch with an issue.", runner: RUNNER_ID }]]);
   });
 
-  it("get Agent, Skill, only the skills of /handoff-pr, the runner tools, no open_pr and no hand_back", async () => {
+  it("run the steps and get the skills and the lines of the stored shape (ADR 0031)", async () => {
+    const shape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev@1", pOutput: 0.9, pLight: 0.9 } as const;
+    const { fake, runner, calls } = setup({ queue: [handoffRun({ handoffShape: shape })], found: inReview });
+    withPr(fake);
+    await runner.claim();
+    await runner.idle();
+    expect(calls[0]!.prompt).toBe(handoffPrompt(9, { proof: "output", review: "light" }));
+    expect(calls[0]!.prompt).toContain("`/proof-pr 9 output`");
+    // A light review runs no /grill-pr agent, and the steps replace handoff-pr.
+    expect(calls[0]!.options.skills).toEqual(handoffSkills(shape).map(pluginSkill));
+    expect(calls[0]!.options.skills).toEqual(["wt:grill-pr-review", "wt:proof-pr"]);
+    expect((calls[0]!.options.systemPrompt as { append: string }).append).toContain("Follow the steps in your first message");
+  });
+
+  it("start a run with no shape with the blocks, the skills and the lines of the shape that it picks, not /handoff-pr (ADR 0031)", async () => {
+    const { fake, runner, calls } = setup({ queue: [handoffRun({ handoffShape: null })], found: inReview });
+    withPr(fake);
+    await runner.claim();
+    await runner.idle();
+    expect(calls[0]!.prompt).toBe(SAFE_PROMPT);
+    expect(calls[0]!.options.skills).toEqual(handoffSkills({ proof: "shots", review: "full" }).map(pluginSkill));
+    const append = (calls[0]!.options.systemPrompt as { append: string }).append;
+    expect(append).toContain("Follow the steps in your first message");
+    expect(append).toContain("close_review, as the steps say.");
+  });
+
+  it("get Agent, Skill, only the skills of the safe shape, the runner tools, no open_pr and no hand_back", async () => {
     const { runner, calls } = setup({ queue: [handoffRun()], found: inReview });
     await runner.claim();
     await runner.idle();
     const { options } = calls[0]!;
     expect(options.tools).toEqual(["Read", "Glob", "Grep", "Edit", "Write", "Bash", "Agent", "Skill"]);
-    expect(options.skills).toEqual(["handoff-pr", "grill-pr", "grill-pr-review", "proof-pr"]);
-    // No agents definition: its skills field would preload the four skills into each subagent.
+    expect(options.skills).toEqual(["wt:grill-pr", "wt:grill-pr-review", "wt:proof-pr"]);
+    // No agents definition: its skills field would preload the skills into each subagent.
     expect(options.agents).toBeUndefined();
     expect(options.permissionMode).toBe("bypassPermissions");
     expect(options.allowedTools).toEqual(
@@ -3688,8 +3851,8 @@ describe("handoff runs", () => {
   });
 
   // A resume of a stored handoff run in a watch with the PR, on an answer or on a chat message.
-  function resumeHandoff(over: Partial<Run>, reason: "question-answered" | "chat-reply" = "question-answered") {
-    const s = setup({ queue: [], script: async function* () { yield result(); } });
+  function resumeHandoff(over: Partial<Run>, reason: "question-answered" | "chat-reply" = "question-answered", jev?: RunnerDeps["jev"]) {
+    const s = setup({ queue: [], script: async function* () { yield result(); }, jev });
     s.fake.runs.get.mockResolvedValue(s.stored({ kind: "handoff", branch: "greg/wt-12", worktree: "/wt", ...over }));
     s.fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
     s.fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why?" })]);
@@ -3728,6 +3891,38 @@ describe("handoff runs", () => {
     expect(github.findOpenPr).toHaveBeenCalledWith({ cwd: "/wt", branch: "greg/wt-12" });
     expect(fake.watches.get).toHaveBeenCalledWith("w1");
     expect(calls[0]!.options.allowedTools).toContain("mcp__watchtower__update_pr");
+  });
+
+  it("keep handoff-pr and the lines of /handoff-pr on a resume of a run with no shape (ADR 0031)", async () => {
+    const { runner, calls } = resumeHandoff({ handoffShape: null });
+    await runner.poll();
+    await runner.idle();
+    expect(calls[0]!.options.skills).toEqual(["wt:handoff-pr", "wt:grill-pr", "wt:grill-pr-review", "wt:proof-pr"]);
+    const append = (calls[0]!.options.systemPrompt as { append: string }).append;
+    expect(append).not.toContain("Follow the steps in your first message");
+    expect(append).toContain("close_review, as /wt:handoff-pr says.");
+  });
+
+  it("keep the skills and the lines of the stored shape on a resume (ADR 0031)", async () => {
+    const shape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev@1", pOutput: 0.9, pLight: 0.9 } as const;
+    const { runner, calls } = resumeHandoff({ handoffShape: shape });
+    await runner.poll();
+    await runner.idle();
+    expect(calls[0]!.options.skills).toEqual(["wt:grill-pr-review", "wt:proof-pr"]);
+    const append = (calls[0]!.options.systemPrompt as { append: string }).append;
+    expect(append).toContain("Follow the steps in your first message");
+    expect(append).toContain("close_review, as the steps say.");
+  });
+
+  it("resume a handoff run with the shape that it stored, and ask Jev no second time (ADR 0031)", async () => {
+    const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn() };
+    const handoffShape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.9 } as const;
+    const { runner, calls, runUpdates } = resumeHandoff({ handoffShape }, "question-answered", jev);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(1);
+    expect(jev.handoff).not.toHaveBeenCalled();
+    expect(runUpdates().filter(([, change]) => "handoffShape" in (change as object))).toEqual([]);
   });
 
   it("resume a handoff run on a stacked PR, whose base is not main", async () => {
@@ -3883,7 +4078,7 @@ describe("answer runs", () => {
     expect(github.findOpenPr).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" });
     expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo/.worktrees/wt-12" }]]);
     expect(github.fetch.mock.invocationCallOrder[1]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[0]!);
-    expect(calls[0]!.prompt).toBe("/answer-pr 9");
+    expect(calls[0]!.prompt).toBe("/wt:answer-pr 9");
     expect(calls[0]!.options.cwd).toBe("/repo/.worktrees/wt-12");
     expect(runUpdates()[0]).toEqual(["run1", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs", cwd: "/repo/.worktrees/wt-12" }]);
   });
@@ -3897,7 +4092,7 @@ describe("answer runs", () => {
     expect(github.fastForward).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" });
     expect(github.fastForward.mock.invocationCallOrder[0]).toBeGreaterThan(github.fetch.mock.invocationCallOrder[1]!);
     expect(github.fastForward.mock.invocationCallOrder[0]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[0]!);
-    expect(calls[0]!.prompt).toBe("/answer-pr 9");
+    expect(calls[0]!.prompt).toBe("/wt:answer-pr 9");
   });
 
   it("start the agent when the branch is only ahead of origin: the commits of a round that the user did not send", async () => {
@@ -3906,7 +4101,7 @@ describe("answer runs", () => {
     github.fastForward.mockResolvedValueOnce({ ahead: 3, behind: 0 });
     await runner.claim();
     await runner.idle();
-    expect(calls[0]!.prompt).toBe("/answer-pr 9");
+    expect(calls[0]!.prompt).toBe("/wt:answer-pr 9");
   });
 
   it("fail when the branch and origin diverged, and start no agent", async () => {
@@ -3935,7 +4130,7 @@ describe("answer runs", () => {
     await runner.claim();
     await runner.idle();
     expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl, openedAt: PR_OPENED_AT });
-    expect(calls[0]!.prompt).toBe("/answer-pr 9");
+    expect(calls[0]!.prompt).toBe("/wt:answer-pr 9");
   });
 
   it("put the message of the user after /answer-pr", async () => {
@@ -3943,7 +4138,7 @@ describe("answer runs", () => {
     withPr(fake);
     await runner.claim();
     await runner.idle();
-    expect(calls[0]!.prompt).toMatch(/^\/answer-pr 9\n[\s\S]*Skip the nits\.$/);
+    expect(calls[0]!.prompt).toMatch(/^\/wt:answer-pr 9\n[\s\S]*Skip the nits\.$/);
   });
 
   it("fail when the branch has no open PR, and start no agent", async () => {
@@ -4016,7 +4211,7 @@ describe("answer runs", () => {
     await runner.idle();
     const { options } = calls[0]!;
     expect(options.tools).toEqual(["Read", "Glob", "Grep", "Edit", "Write", "Bash", "Agent", "Skill"]);
-    expect(options.skills).toEqual(["answer-pr", "grill-pr"]);
+    expect(options.skills).toEqual(["wt:answer-pr", "wt:grill-pr"]);
     expect(options.agents).toBeUndefined();
     expect(options.allowedTools).toEqual(
       expect.arrayContaining(["Agent", "Skill", "mcp__watchtower__save_replies", "mcp__watchtower__ask_question", "mcp__watchtower__record_extraction"]),
@@ -4027,7 +4222,7 @@ describe("answer runs", () => {
     expect(options.hooks!.PostToolUse!.map((m) => m.matcher)).not.toContain("mcp__watchtower__hand_back");
     const append = (options.systemPrompt as { append: string }).append;
     expect(append).toContain("answer run on PR #9");
-    expect(append).toContain("§6 of /answer-pr ends at save_replies");
+    expect(append).toContain("§6 of /wt:answer-pr ends at save_replies");
     expect(append).toContain("QUESTIONS — PR #9 <step>");
   });
 
@@ -4209,7 +4404,7 @@ describe("answer runs", () => {
     const { options } = s.calls[0]!;
     expect(options.resume).toBe("sdk-1");
     expect(options.allowedTools).toContain("mcp__watchtower__save_replies");
-    expect(options.skills).toEqual(["answer-pr", "grill-pr"]);
+    expect(options.skills).toEqual(["wt:answer-pr", "wt:grill-pr"]);
     expect(s.runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
   });
 });
@@ -4247,13 +4442,14 @@ describe("merge runs", () => {
     expect(linear.setStatus).not.toHaveBeenCalled();
   });
 
-  it("get the write tools and push_branch, and no subagents, skills, PR or proof tools, open_pr or hand_back", async () => {
+  it("get the write tools and push_branch, and no subagents, Skill tool, PR or proof tools, open_pr or hand_back", async () => {
     const { runner, calls } = setup({ queue: [mergeRun()], found: inReview });
     await runner.claim();
     await runner.idle();
     const { options } = calls[0]!;
     expect(options.tools).toEqual(["Read", "Glob", "Grep", "Edit", "Write", "Bash"]);
-    expect(options.skills).toBeUndefined();
+    // The skills of the bundle, as each run kind other than a handoff and an answer run. The run has no Skill tool.
+    expect(options.skills).toEqual(["wt:answer-pr", "wt:grill-pr", "wt:grill-pr-review", "wt:handoff-pr", "wt:proof-pr"]);
     expect(options.permissionMode).toBe("bypassPermissions");
     expect(options.allowedTools).toEqual(
       expect.arrayContaining(["mcp__watchtower__push_branch", "mcp__watchtower__ask_question", "mcp__watchtower__record_extraction"]),
@@ -4560,6 +4756,7 @@ describe("merge runs that the runner queues", () => {
   const watchRow = (over: Partial<InProgressWatch> = {}): InProgressWatch => ({
     id: "w1",
     issue: "WT-12",
+    team: "WT",
     createdAt: run().createdAt,
     doneAt: null,
     prOpenedAt: run().createdAt,
@@ -4567,6 +4764,7 @@ describe("merge runs that the runner queues", () => {
     mergeDoneAt: null,
     mergeVerdict: null,
     startedBy: null,
+    fullHandoff: false,
     issueTitle: "Store the runs",
     issueStatus: "In Review",
     prompt: "",
@@ -4600,6 +4798,14 @@ describe("merge runs that the runner queues", () => {
     expect(github.behind).toHaveBeenCalledWith({ cwd: "/repo", branch, base: "main" });
     expect(github.findOpenPr).toHaveBeenCalledWith({ cwd: "/repo", branch });
     expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge", baseSha: MAIN_SHA });
+  });
+
+  // ADR 0033: the merge queue of a runner works only on the watches of its team.
+  it("queue no merge run for a watch of another team", async () => {
+    const { fake, runner, github } = behind([watchRow({ issue: "NS-12", team: "NS" })]);
+    await runner.queueMerges();
+    expect(github.behind).not.toHaveBeenCalled();
+    expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
   it("queue no merge run when the PR is up to date with main", async () => {
@@ -5176,6 +5382,7 @@ describe("watches that the merge of their PR ends", () => {
   const watchRow = (over: Partial<InProgressWatch> = {}): InProgressWatch => ({
     id: "w1",
     issue: "WT-12",
+    team: "WT",
     createdAt: run().createdAt,
     doneAt: null,
     prUrl,
@@ -5184,6 +5391,7 @@ describe("watches that the merge of their PR ends", () => {
     mergeDoneAt: null,
     mergeVerdict: null,
     startedBy: null,
+    fullHandoff: false,
     issueTitle: "Store the runs",
     issueStatus: "In Review",
     prompt: "",
@@ -5196,14 +5404,27 @@ describe("watches that the merge of their PR ends", () => {
     ...over,
   });
   // A runner with a clock that the test moves. mergeMain is never, so the check of merged PRs runs alone.
-  function open(rows: InProgressWatch[], repos?: RunnerDeps["repos"], prBase?: string) {
+  function open(rows: InProgressWatch[], repos?: RunnerDeps["repos"], prBase?: string, team?: string) {
     let at = 0;
     const lines: string[] = [];
-    const ctx = setup({ queue: [], now: () => at, mergeMain: "never", log: (line) => lines.push(line), repos, prBase });
+    const ctx = setup({ queue: [], now: () => at, mergeMain: "never", log: (line) => lines.push(line), repos, prBase, team });
     ctx.fake.inProgress.list.mockResolvedValue(rows);
     const later = () => (at += 60_000);
     return { ...ctx, lines, later };
   }
+
+  // ADR 0033: the runner of a team ends only the watches of its team.
+  it("check only the watches of the team of the runner", async () => {
+    const { fake, runner, github } = open([watchRow({ id: "w-ns", issue: "NS-4", team: "NS" }), watchRow()]);
+    github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "main" });
+    await runner.checkMergedPrs();
+    expect(github.prState).toHaveBeenCalledTimes(1);
+    expect(fake.watches.merged.mock.calls.map((c) => c[0])).toEqual(["w1"]);
+    const ns = open([watchRow({ id: "w-ns", issue: "NS-4", team: "NS" }), watchRow()], undefined, undefined, "NS");
+    ns.github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "main" });
+    await ns.runner.checkMergedPrs();
+    expect(ns.fake.watches.merged.mock.calls.map((c) => c[0])).toEqual(["w-ns"]);
+  });
 
   it("call the route with the merge time when the PR merged, also in a watch without an issue", async () => {
     const { fake, runner, github, lines } = open([watchRow(), watchRow({ id: "w2", issue: null })]);
@@ -5849,7 +6070,7 @@ describe("watches that the merge of their PR ends", () => {
   // A runner that targets a product repo whose base is develop. The PR of Watch Tower merges into main, the default
   // branch of its repo, and its chain is in its repo (WT-662, ADR 0024).
   describe("of a PR in another repo than the target repo", () => {
-    const product = { watchtower: "buzdyk/watchtower", target: "buzdyk/hapsland" };
+    const product = { target: "buzdyk/hapsland" };
     const landedAt = "2026-10-28T10:00:00.000Z";
     const baseUrl = (n: number) => `https://github.com/buzdyk/watchtower/pull/${n}`;
     // The PR of greg/wt-11 in the repo of Watch Tower. The product repo has a branch with the same name, whose PR
@@ -5968,7 +6189,7 @@ describe("watches that the merge of their PR ends", () => {
 
     it("use prBase when the runner cannot read the target repo, or the URL is not a GitHub PR", async () => {
       const url = "https://gitlab.com/buzdyk/watchtower/-/merge_requests/9";
-      const unread = open([watchRow()], { watchtower: "buzdyk/watchtower", target: null }, "develop");
+      const unread = open([watchRow()], { target: null }, "develop");
       unread.github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "develop" });
       await unread.runner.checkMergedPrs();
       expect(unread.github.defaultBranch).not.toHaveBeenCalled();
@@ -5983,7 +6204,7 @@ describe("watches that the merge of their PR ends", () => {
 
   // ADR 0024: the poll also covers each watch with waiting checks (WT-656).
   describe("with waiting checks", () => {
-    const repos = { watchtower: "buzdyk/watchtower", target: "buzdyk/watchtower" };
+    const repos = { target: "buzdyk/watchtower" };
     const doneAt = "2026-10-28T08:00:00.000Z";
     const waiting = (over: Partial<WaitingChecks> = {}): WaitingChecks => ({ watchId: "w5", prUrl, doneAt, prMergedAt: null, ...over });
     const dropped = (reason: string) => [checkOf({ watchId: "w5", status: "dropped", resultBody: reason })];
@@ -5994,11 +6215,10 @@ describe("watches that the merge of their PR ends", () => {
       return ctx;
     }
 
-    it("drop the checks of a PR in another repo than Watch Tower, open or done, with no call to GitHub", async () => {
+    it("drop the checks of a PR in another repo than the target repo of the WT runner, open or done, with no call to GitHub", async () => {
       const other = "https://github.com/Buzdyk/Hapsland/pull/3";
       const { fake, runner, github, lines } = poll([waiting({ prUrl: other }), waiting({ watchId: "w6", prUrl: other, doneAt: null })], {
-        watchtower: "buzdyk/watchtower",
-        target: "buzdyk/hapsland",
+        target: "buzdyk/watchtower",
       });
       fake.watches.dropChecks.mockResolvedValueOnce(dropped("other"));
       await runner.checkMergedPrs();
@@ -6011,9 +6231,18 @@ describe("watches that the merge of their PR ends", () => {
       expect(lines).toEqual([`merged check watch w5: ${other} is in another repo than Watch Tower, so the runner dropped 1 waiting release check`]);
     });
 
-    it("drop nothing for another repo when the runner cannot read the repo of Watch Tower", async () => {
+    it("poll no waiting check in the runner of a team other than WT", async () => {
+      const ctx = open([], repos, undefined, "NS");
+      ctx.fake.checks.waiting.mockResolvedValue([waiting({ prUrl: "https://github.com/buzdyk/hapsland/pull/3" }), waiting()]);
+      await ctx.runner.checkMergedPrs();
+      expect(ctx.fake.checks.waiting).not.toHaveBeenCalled();
+      expect(ctx.fake.watches.dropChecks).not.toHaveBeenCalled();
+      expect(ctx.github.prState).not.toHaveBeenCalled();
+    });
+
+    it("drop nothing for another repo when the runner cannot read its repo", async () => {
       const other = "https://github.com/buzdyk/hapsland/pull/3";
-      const { fake, runner } = poll([waiting({ prUrl: other, doneAt: null })], { watchtower: null, target: "buzdyk/hapsland" });
+      const { fake, runner } = poll([waiting({ prUrl: other, doneAt: null })], { target: null });
       await runner.checkMergedPrs();
       expect(fake.watches.dropChecks).not.toHaveBeenCalled();
     });
@@ -6041,7 +6270,7 @@ describe("watches that the merge of their PR ends", () => {
       const { fake, runner, github, lines } = poll([waiting()]);
       github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "main" });
       fake.watches.merged.mockImplementation(async (id, input) => ({
-        watch: { id, issue: "WT-12", createdAt: doneAt, doneAt, prUrl, prOpenedAt: doneAt, prMergedAt: input.mergedAt, mergeDoneAt: null, mergeVerdict: null, startedBy: null },
+        watch: { id, issue: "WT-12", team: "WT", createdAt: doneAt, doneAt, prUrl, prOpenedAt: doneAt, prMergedAt: input.mergedAt, mergeDoneAt: null, mergeVerdict: null, startedBy: null, fullHandoff: false },
         blocked: null,
       }));
       await runner.checkMergedPrs();
@@ -6063,42 +6292,8 @@ describe("watches that the merge of their PR ends", () => {
       expect(fake.watches.merged).toHaveBeenCalledWith("w5", { prUrl, mergedAt: landedAt });
     });
 
-    // A runner that targets a product repo whose base is develop: the PR of Watch Tower merges into main (WT-656).
-    function product(items: WaitingChecks[]) {
-      let at = 0;
-      const lines: string[] = [];
-      const repos = { watchtower: "buzdyk/watchtower", target: "buzdyk/hapsland" };
-      const ctx = setup({ queue: [], now: () => at, mergeMain: "never", log: (line) => lines.push(line), repos, prBase: "develop" });
-      ctx.fake.inProgress.list.mockResolvedValue([]);
-      ctx.fake.checks.waiting.mockResolvedValue(items);
-      return { ...ctx, lines };
-    }
-
-    it("set prMergedAt of a done watch whose PR merged into the default branch of its repo, when the runner targets another repo", async () => {
-      const { fake, runner, github } = product([waiting()]);
-      github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "main" });
-      await runner.checkMergedPrs();
-      expect(github.defaultBranch).toHaveBeenCalledWith({ cwd: "/repo", repo: "buzdyk/watchtower" });
-      expect(github.branchPrs).not.toHaveBeenCalled();
-      expect(fake.watches.merged).toHaveBeenCalledWith("w5", { prUrl, mergedAt });
-    });
-
-    it("walk the chain of a stacked PR in the repo of the PR, to the default branch of that repo, when the runner targets another repo", async () => {
-      const landedAt = "2026-10-28T10:00:00.000Z";
-      const { fake, runner, github } = product([waiting()]);
-      github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "greg/wt-11" });
-      github.branchPrs.mockImplementation(async ({ branch, repo }) =>
-        repo === "buzdyk/watchtower" && branch === "greg/wt-11"
-          ? [{ url: "https://github.com/buzdyk/watchtower/pull/8", state: "MERGED", mergedAt: landedAt, base: "main" }]
-          : [],
-      );
-      await runner.checkMergedPrs();
-      expect(github.branchPrs).toHaveBeenCalledWith({ cwd: "/repo", branch: "greg/wt-11", repo: "buzdyk/watchtower" });
-      expect(fake.watches.merged).toHaveBeenCalledWith("w5", { prUrl, mergedAt: landedAt });
-    });
-
     it("compare with prBase when the runner cannot read the target repo", async () => {
-      const ctx = setup({ queue: [], mergeMain: "never", repos: { watchtower: "buzdyk/watchtower", target: null }, prBase: "develop" });
+      const ctx = setup({ queue: [], mergeMain: "never", repos: { target: null }, prBase: "develop" });
       ctx.fake.inProgress.list.mockResolvedValue([]);
       ctx.fake.checks.waiting.mockResolvedValue([waiting()]);
       ctx.github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "develop" });
@@ -6344,7 +6539,7 @@ describe("the primary checkout", () => {
         commit: "3333333cccc",
         behind: 2,
         reason: "a turn runs in the checkout",
-      }),
+      }, WT),
     );
     expect(checkout.check).toHaveBeenCalledWith("a turn runs in the checkout");
     expect(checkout.update).not.toHaveBeenCalled();
@@ -6376,7 +6571,7 @@ describe("the primary checkout", () => {
     clock += 60_000;
     await runner.updateCheckout();
     await vi.waitFor(() => expect(checkout.check).toHaveBeenCalledTimes(1));
-    await vi.waitFor(() => expect(fake.checkout.report).toHaveBeenCalledWith(expect.objectContaining({ reason: "a turn runs in the checkout" })));
+    await vi.waitFor(() => expect(fake.checkout.report).toHaveBeenCalledWith(expect.objectContaining({ reason: "a turn runs in the checkout" }), WT));
     await settled();
     await runner.updateCheckout();
     await settled();
@@ -6451,7 +6646,7 @@ describe("the primary checkout", () => {
     expect(stopped).toBe(false);
     fetch.resolve();
     await stop;
-    expect(fake.checkout.report).toHaveBeenCalledWith(expect.objectContaining({ reason: "a turn runs in the checkout" }));
+    expect(fake.checkout.report).toHaveBeenCalledWith(expect.objectContaining({ reason: "a turn runs in the checkout" }), WT);
   });
 
   it("does not hold a turn in the checkout while a check runs", async () => {
@@ -6559,7 +6754,7 @@ describe("the primary checkout", () => {
       commit: "1111111aaaa",
       behind: 3,
       reason: "docker compose ls timed out after 15s",
-    });
+    }, WT);
     const steps = exec.mock.calls.map(([file, args]) => (file === "docker" ? "docker" : args[0]));
     expect(steps.filter((step) => step === "docker")).toHaveLength(1);
     expect(steps.indexOf("fetch")).toBeLessThan(steps.indexOf("rev-list"));
@@ -6593,7 +6788,7 @@ describe("the primary checkout", () => {
       commit: "1111111aaaa",
       behind: 0,
       reason: "docker compose ls timed out after 15s",
-    });
+    }, WT);
   });
 
   // A git that answers at once, except a fetch that waits for fetched. Docker lists a stack of the checkout that is up.
@@ -6628,7 +6823,7 @@ describe("the primary checkout", () => {
       commit: "1111111aaaa",
       behind: 3,
       reason: "a compose stack of the checkout is up, and new files would restart it",
-    });
+    }, WT);
     expect(exec.mock.calls.map(([, args]) => args[0])).not.toContain("merge");
   });
 
@@ -6647,7 +6842,7 @@ describe("the primary checkout", () => {
       commit: "1111111aaaa",
       behind: null,
       reason: "a compose stack of the checkout is up, and new files would restart it; git fetch failed: fatal: unable to access",
-    });
+    }, WT);
   });
 
   it("runs the skip of a local blocker in the queue of the fetches, and starts no second update while it runs", async () => {
@@ -6670,7 +6865,7 @@ describe("the primary checkout", () => {
     expect(stopped).toBe(false);
     pending.resolve();
     await stop;
-    expect(fake.checkout.report).toHaveBeenCalledWith(expect.objectContaining({ reason: "the checkout has uncommitted changes", behind: 2 }));
+    expect(fake.checkout.report).toHaveBeenCalledWith(expect.objectContaining({ reason: "the checkout has uncommitted changes", behind: 2 }), WT);
   });
 
   it("waits for the fetch and the update when no local blocker stops the fast-forward", async () => {
@@ -6706,7 +6901,7 @@ describe("the primary checkout", () => {
     expect(fake.checkout.report).not.toHaveBeenCalled();
     pending.resolve();
     await runner.stop();
-    expect(fake.checkout.report).toHaveBeenCalledWith(expect.objectContaining({ reason: "docker compose ls timed out after 15s", behind: 3 }));
+    expect(fake.checkout.report).toHaveBeenCalledWith(expect.objectContaining({ reason: "docker compose ls timed out after 15s", behind: 3 }), WT);
   });
 
   it("updates at most once in checkoutMs on the serve tick, and logs a skip with the same reason once", async () => {
@@ -6777,7 +6972,7 @@ describe("the primary checkout", () => {
     await runner.updateCheckout(true);
     await runner.stop();
     expect(fake.checkout.report).toHaveBeenCalledWith(
-      expect.objectContaining({ reason: "git fetch failed: fatal: Authentication failed for token [redacted]" }),
+      expect.objectContaining({ reason: "git fetch failed: fatal: Authentication failed for token [redacted]" }), WT,
     );
   });
 
@@ -7552,12 +7747,12 @@ describe("chats", () => {
     expect(linearNote("disabled")).toContain("The settings of Claude Code disable the server.");
   });
 
-  it("gives the session the activity hooks and the stop after ask_question, and no push gate", async () => {
+  it("gives the session the activity hooks, the skill gate and the stop after ask_question, and no push gate", async () => {
     const { runner, calls } = setup({ queue: [chat()], env, script: chatDone });
     await runner.claim();
     await runner.idle();
     const hooks = calls[0]!.options.hooks!;
-    expect(hooks.PreToolUse).toBeUndefined();
+    expect(hooks.PreToolUse!.map((h) => h.matcher)).toEqual(["Skill"]);
     expect(hooks.PostToolUse![0]!.matcher).toBe("mcp__watchtower__ask_question");
     for (const event of ["PostToolUseFailure", "Stop", "SubagentStart", "SubagentStop"] as const) expect(hooks[event]).toHaveLength(1);
   });
@@ -8069,6 +8264,8 @@ describe("serve on the changes of the store", () => {
     const { fake, client } = fakeClient();
     const stream = fakeChanges();
     const runner = createRunner({
+      team: "WT",
+      bundleFs: memoryBundleFs(),
       lease: TEST_LEASE,
       client,
       query: () => (async function* () {})(),
@@ -8127,6 +8324,8 @@ describe("serve on the changes of the store", () => {
     const stream = fakeChanges();
     const calls: string[] = [];
     const runner = createRunner({
+      team: "WT",
+      bundleFs: memoryBundleFs(),
       lease: TEST_LEASE,
       client,
       query: () =>
@@ -8397,7 +8596,7 @@ describe("check runs", () => {
 
   // ADR 0027: with release_test_pr, a check run also writes to the test PR and its watch, through the runner.
   describe("with release_test_pr", () => {
-    const repos = { watchtower: "buzdyk/watchtower", target: "buzdyk/watchtower" };
+    const repos = { target: "buzdyk/watchtower" };
     const TEST_URL = "https://github.com/buzdyk/watchtower/pull/123";
     const TEST_TOOL_NAMES = ["test_start_run", "test_post", "test_send_replies", "test_wait"];
     const BASE = ["ask_question", "record_extraction", "record_ask", "record_check_result", "live_get"];
@@ -8452,7 +8651,7 @@ describe("check runs", () => {
         queue: [checkRun()],
         env,
         script: passAll,
-        repos: { watchtower: "buzdyk/watchtower", target: null },
+        repos: { target: null },
         releaseTestPr: 123,
         log: (l) => lines.push(l),
       });
@@ -8501,33 +8700,66 @@ describe("check runs", () => {
     });
   });
 
-  describe("by the target repo (WT-656)", () => {
+  describe("by the team of the runner (ADR 0033)", () => {
     const CHECK = "mcp__watchtower__record_check";
     const ASK_LINE = "When a check can be done only after the change is on main and live, call record_ask";
 
-    it("gives record_check and its line when the target repo is the repo of Watch Tower", async () => {
+    it("sends the team on the lease, the claim and the runner report, with the repo and the contract version", async () => {
+      const { fake, runner } = setup({ env, team: "NS", repos: { target: "buzdyk/hapsland" } });
+      const stop = new AbortController();
+      const serving = runner.serve(stop.signal);
+      await vi.waitFor(() => expect(fake.runs.claim).toHaveBeenCalled());
+      stop.abort();
+      await serving;
+      await runner.stop();
+      await runner.release();
+      expect(fake.runner.lease).toHaveBeenCalledWith(TEST_LEASE, expect.objectContaining({ team: "NS" }));
+      expect(fake.runs.claim).toHaveBeenCalledWith(expect.objectContaining({ team: "NS" }));
+      expect(fake.wakeups.pending).toHaveBeenCalledWith({ team: "NS" });
+      expect(fake.runner.report).toHaveBeenCalledWith(
+        { claimStop: null, usageLimit: null, repo: "buzdyk/hapsland", contract: CONTRACT_VERSION },
+        { team: "NS" },
+      );
+      expect(fake.runner.release).toHaveBeenCalledWith({ runner: TEST_LEASE.runner }, expect.objectContaining({ team: "NS" }));
+    });
+
+    it("gives record_extraction the teams of GET /runners that are in ExtractionTeam, and only its own team when the list fails", async () => {
+      const descriptions: string[] = [];
+      const script: Script = async function* ({ tools }) {
+        descriptions.push(tools.tools.find((t) => t.name === "record_extraction")!.description);
+        yield init("sdk-1");
+        yield result();
+      };
+      const listed = setup({ env, team: "NS", script });
+      listed.fake.runner.list.mockResolvedValue([
+        { team: "AB", report: null, lease: null },
+        { team: "WT", report: null, lease: null },
+      ]);
+      await listed.runner.claim();
+      await listed.runner.idle();
+      expect(descriptions.at(-1)).toContain("the Linear team (NS, WT).");
       const lines: string[] = [];
-      const { runner, calls } = setup({ env, repos: { watchtower: "buzdyk/watchtower", target: "buzdyk/watchtower" }, log: (l) => lines.push(l) });
+      const failed = setup({ env, team: "NS", script, log: (l) => lines.push(l) });
+      failed.fake.runner.list.mockRejectedValue(new Error("HTTP 503"));
+      await failed.runner.claim();
+      await failed.runner.idle();
+      expect(descriptions.at(-1)).toContain("the Linear team (NS).");
+      expect(lines).toContain("run run1: the runner cannot list the runners, so record_extraction takes only NS: Error: HTTP 503");
+    });
+
+    it("gives record_check and its line in the runner of WT", async () => {
+      const lines: string[] = [];
+      const { runner, calls } = setup({ env, repos: { target: "buzdyk/watchtower" }, log: (l) => lines.push(l) });
       await runner.claim();
       await runner.idle();
       expect(calls[0]!.options.allowedTools).toContain(CHECK);
       expect(append(calls[0]!.options)).toContain("call record_check with a short title");
       expect(append(calls[0]!.options)).not.toContain(ASK_LINE);
-      expect(lines.filter((l) => l.startsWith("release checks"))).toEqual([]);
+      expect(lines.filter((l) => l.startsWith("repo:"))).toEqual([]);
     });
 
-    it("names the reason of each origin that the runner cannot read in the line", async () => {
-      const lines: string[] = [];
-      const repos = { watchtower: null, target: null, why: { watchtower: "gh repo view buzdyk/watchtower: HTTP 401", target: "the origin is not a GitHub URL" } };
-      setup({ env, repos, log: (l) => lines.push(l) });
-      expect(lines.filter((l) => l.startsWith("release checks"))).toEqual([
-        "release checks: the runner cannot read the GitHub repo of the origin of the cli checkout and WATCHTOWER_REPO " +
-          "(gh repo view buzdyk/watchtower: HTTP 401; the origin is not a GitHub URL), so no run gets record_check, and the poll drops no check of another repo",
-      ]);
-    });
-
-    it("gives no record_check, and the line of record_ask, when the target repo is another repo", async () => {
-      const { runner, calls } = setup({ env, repos: { watchtower: "buzdyk/watchtower", target: "buzdyk/hapsland" } });
+    it("gives no record_check, and the line of record_ask, in the runner of another team, also in the Watch Tower repo", async () => {
+      const { runner, calls } = setup({ env, team: "NS", repos: { target: "buzdyk/watchtower" } });
       await runner.claim();
       await runner.idle();
       expect(calls[0]!.options.allowedTools).not.toContain(CHECK);
@@ -8536,22 +8768,33 @@ describe("check runs", () => {
       expect(append(calls[0]!.options)).not.toContain("call record_check");
     });
 
-    it.each([
-      [{ watchtower: null, target: "buzdyk/watchtower" }, "the cli checkout", ", and the poll drops no check of another repo"],
-      [{ watchtower: "buzdyk/watchtower", target: null }, "WATCHTOWER_REPO", ""],
-      [{ watchtower: null, target: null }, "the cli checkout and WATCHTOWER_REPO", ", and the poll drops no check of another repo"],
-    ] as const)("gives no record_check, with one log line, when the runner cannot read an origin (%o)", async (repos, which, poll) => {
+    it("gives record_check in the runner of WT also when it cannot read its repo, with one line and the reason", async () => {
       const lines: string[] = [];
-      const { runner, calls } = setup({ env, queue: [run(), run({ id: "r2", issue: "WT-13" })], repos, log: (l) => lines.push(l) });
-      await runner.claim();
+      const repos = { target: null, why: "the origin is not a GitHub URL" };
+      const { runner, calls } = setup({ env, repos, log: (l) => lines.push(l) });
       await runner.claim();
       await runner.idle();
-      expect(calls).toHaveLength(2);
-      for (const c of calls) expect(c.options.allowedTools).not.toContain(CHECK);
-      expect(append(calls[0]!.options)).toContain(ASK_LINE);
-      expect(lines.filter((l) => l.startsWith("release checks"))).toEqual([
-        `release checks: the runner cannot read the GitHub repo of the origin of ${which}, so no run gets record_check${poll}`,
+      expect(calls[0]!.options.allowedTools).toContain(CHECK);
+      expect(lines.filter((l) => l.startsWith("repo:"))).toEqual([
+        "repo: the runner cannot read the GitHub repo of the origin of WATCHTOWER_REPO (the origin is not a GitHub URL), " +
+          "so the runner report has no repo, and the poll drops no check of another repo",
       ]);
+    });
+
+    it("says only the report in the line of a runner of another team, which polls no check", () => {
+      const lines: string[] = [];
+      setup({ env, team: "NS", repos: { target: null }, log: (l) => lines.push(l) });
+      expect(lines.filter((l) => l.startsWith("repo:"))).toEqual([
+        "repo: the runner cannot read the GitHub repo of the origin of WATCHTOWER_REPO, so the runner report has no repo",
+      ]);
+    });
+
+    it("gives a check run no test tools in the runner of another team", async () => {
+      const { fake, runner, calls } = setup({ queue: [checkRun()], env, team: "NS", repos: { target: "buzdyk/watchtower" }, releaseTestPr: 123 });
+      withChecks(fake);
+      await runner.claim();
+      await runner.idle();
+      expect(calls[0]!.options.allowedTools).not.toContain("mcp__watchtower__test_post");
     });
   });
 });

@@ -1,4 +1,4 @@
-import type { Client } from "@watchtower/contract";
+import type { Client, Team } from "@watchtower/contract";
 import type { LinearPort } from "./linear.ts";
 import { periodic } from "./periodic.ts";
 import { createSync } from "./sync.ts";
@@ -6,6 +6,7 @@ import { createSync } from "./sync.ts";
 // The sync of the Linear issues with its resync, and the Jev hints, in the background.
 export function createSyncJob({
   client,
+  team,
   linear,
   syncMs,
   hints,
@@ -13,6 +14,8 @@ export function createSyncJob({
   log,
 }: {
   client: Client;
+  // The team of the runner: the sync of its issues.
+  team: Team;
   linear: LinearPort;
   syncMs: number;
   // Without it, sightings and extractions get no hint.
@@ -22,7 +25,7 @@ export function createSyncJob({
 }) {
   // True after stop(). A sync does not start then.
   let stopped = false;
-  const issueSync = createSync({ client, linear });
+  const issueSync = createSync({ client, linear, team });
   // The sync of the Linear issues. stop() aborts it, so that the sync does not wait for Linear. A run gives false
   // when the sync failed or the runner stopped, else true. It logs its own error.
   const sync = periodic({

@@ -124,12 +124,12 @@ export async function agentRun(client: Client, issue: string | null = "WT-1"): P
 export async function scopingWatchWithoutIssue(client: Client, db: Awaited<ReturnType<typeof freshDb>>, prompt = "Look into the logs") {
   const at = new Date().toISOString();
   const watchId = randomUUID();
-  await db.insert(schema.watches).values({ id: watchId, issue: null, createdAt: at });
+  await db.insert(schema.watches).values({ id: watchId, issue: null, team: "WT", createdAt: at });
   const runId = randomUUID();
   await db
     .insert(schema.runs)
     .values({ id: runId, watchId, issue: null, kind: "scoping", prompt, status: "queued", createdAt: at, updatedAt: at });
-  const watch: Watch = { id: watchId, issue: null, createdAt: at, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null };
+  const watch: Watch = { id: watchId, issue: null, team: "WT", createdAt: at, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, fullHandoff: false };
   return { watch, run: await client.runs.get(runId) };
 }
 

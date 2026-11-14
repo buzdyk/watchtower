@@ -56,6 +56,7 @@ export function fakeClient(overrides: {
   reopenWatch?: WebClient["watches"]["reopen"];
   linkWatch?: WebClient["watches"]["link"];
   setWatchPr?: WebClient["watches"]["setPr"];
+  setFullHandoff?: WebClient["watches"]["setFullHandoff"];
   startWatchRun?: WebClient["watches"]["startRun"];
   messages?: WebClient["watches"]["messages"];
   addMessage?: WebClient["watches"]["addMessage"];
@@ -106,13 +107,15 @@ export function fakeClient(overrides: {
   // Defaults to a 404: the issue has no draft.
   getDraft?: WebClient["drafts"]["get"];
   completeDraft?: WebClient["drafts"]["complete"];
-  // The state of the primary checkout of the runner. Defaults to no report yet.
+  // The state of the primary checkout of the runner of the team. Defaults to no report yet.
   checkout?: WebClient["checkout"]["get"];
   // The free space of the disks of the runner. Defaults to a load that does not end, so the Dashboard shows
   // no disk line, and the tests of the checkout line find only its status.
   disk?: WebClient["disk"]["get"];
-  // The state of the claim of the runner. Defaults to no report yet.
-  runner?: WebClient["runner"]["get"];
+  // The runner of each team that has a runner report (GET /runners). Defaults to none.
+  runners?: WebClient["runners"]["list"];
+  // GET /health. Defaults to an api that sends no contract version.
+  health?: WebClient["health"];
   // The supervisor report and the last op of each action. Defaults to no report and no ops.
   ops?: WebClient["ops"]["get"];
   startOps?: WebClient["ops"]["start"];
@@ -122,10 +125,20 @@ export function fakeClient(overrides: {
   stacks?: WebClient["stacks"]["get"];
   // The pages of GET /feed. Defaults to an empty feed.
   feed?: WebClient["feed"];
+  // The bundles, in name order. Defaults to none.
+  bundles?: WebClient["bundles"]["list"];
+  // The versions of a bundle, newest first. Defaults to none.
+  bundleVersions?: WebClient["bundles"]["versions"];
+  // One version. Defaults to a 404.
+  bundleVersion?: WebClient["bundles"]["version"];
+  createBundle?: WebClient["bundles"]["create"];
+  writeBundle?: WebClient["bundles"]["write"];
+  setTeamBundle?: WebClient["bundles"]["setTeam"];
 } = {}) {
   const open = overrides.open ?? (() => Promise.resolve([]));
   const answered = overrides.answered ?? (() => Promise.resolve([]));
   return {
+    health: vi.fn<WebClient["health"]>(overrides.health ?? (() => Promise.resolve({ ok: true as const }))),
     questions: {
       list: vi.fn<WebClient["questions"]["list"]>(async (params = {}) => {
         if (params.runId) return (overrides.ofRun ?? (() => Promise.resolve([])))(params);
@@ -175,6 +188,9 @@ export function fakeClient(overrides: {
       ),
       setPr: vi.fn<WebClient["watches"]["setPr"]>(
         overrides.setWatchPr ?? (() => Promise.reject(new Error("not stubbed"))),
+      ),
+      setFullHandoff: vi.fn<WebClient["watches"]["setFullHandoff"]>(
+        overrides.setFullHandoff ?? (() => Promise.reject(new Error("not stubbed"))),
       ),
       startRun: vi.fn<WebClient["watches"]["startRun"]>(
         overrides.startWatchRun ?? (() => Promise.reject(new Error("not stubbed"))),
@@ -270,8 +286,8 @@ export function fakeClient(overrides: {
     disk: {
       get: vi.fn<WebClient["disk"]["get"]>(overrides.disk ?? (() => new Promise(() => {}))),
     },
-    runner: {
-      get: vi.fn<WebClient["runner"]["get"]>(overrides.runner ?? (() => Promise.resolve({ report: null, lease: null }))),
+    runners: {
+      list: vi.fn<WebClient["runners"]["list"]>(overrides.runners ?? (() => Promise.resolve([]))),
     },
     ops: {
       get: vi.fn<WebClient["ops"]["get"]>(
@@ -288,6 +304,16 @@ export function fakeClient(overrides: {
       ),
     },
     feed: vi.fn<WebClient["feed"]>(overrides.feed ?? (() => Promise.resolve({ events: [], next: null }))),
+    bundles: {
+      list: vi.fn<WebClient["bundles"]["list"]>(overrides.bundles ?? (() => Promise.resolve([]))),
+      versions: vi.fn<WebClient["bundles"]["versions"]>(overrides.bundleVersions ?? (() => Promise.resolve([]))),
+      version: vi.fn<WebClient["bundles"]["version"]>(
+        overrides.bundleVersion ?? (() => Promise.reject(new ApiRequestError(404, { error: "bundle version not found" }))),
+      ),
+      create: vi.fn<WebClient["bundles"]["create"]>(overrides.createBundle ?? (() => Promise.reject(new Error("not stubbed")))),
+      write: vi.fn<WebClient["bundles"]["write"]>(overrides.writeBundle ?? (() => Promise.reject(new Error("not stubbed")))),
+      setTeam: vi.fn<WebClient["bundles"]["setTeam"]>(overrides.setTeamBundle ?? (() => Promise.reject(new Error("not stubbed")))),
+    },
   } satisfies WebClient;
 }
 

@@ -4,6 +4,8 @@
 
 [ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md) gives each team its own supervisor. `POST /ops` takes a team, and the Ops page picks it. The api keeps one supervisor report and heartbeat for each team. A supervisor claims only the ops runs of its team, and at most one ops run is active for each team. The supervisor of a project devcontainer has only the `runner` action: it installs the runner package again at the contract version of the api and starts the runner again. After its ops run ends, the supervisor starts again on the new package. `pull` and `up` exist only for `WT`, in the watchtower devcontainer.
 
+[ADR 0035](0035-pull-and-release-merge-origin-main-into-local-commits-and-push-main.md) changes the pull for a checkout with commits that `origin/main` does not have: the pull merges `origin/main` into them with `git merge --no-edit`, pushes `main`, then runs `make install`. `op_execute` does not refuse such a checkout. A merge in progress after a failed merge gets `git merge --abort`.
+
 Status: accepted
 Date: 2026-10-28
 
@@ -43,9 +45,18 @@ runner never claims an ops run or its wakeups, and its stale-heartbeat check ski
 supervisor runs the stale-heartbeat check for ops runs, as the runner does for the other runs.
 
 `make up`, `make down` and `make runner` do not stop the supervisor. `make up` starts it when it
-does not run, with the conditions under which it starts the runner. Only `make supervisor`
-restarts it. The supervisor reports to the api each minute. When no current report exists, the
-web app disables the buttons.
+does not run, with the conditions under which it starts the runner. The supervisor runs in the
+loop of `scripts/supervisor-loop`. `make supervisor` stops the loop and starts a new one. A
+supervisor that a Makefile without the loop started gets a handover: `make runner` and `make up`
+start a detached process that waits for the end of the ops run and then runs `make supervisor`.
+The supervisor reports to the api each minute. When no current report exists, the web app
+disables the buttons.
+
+After a run that changed the code of the supervisor ends, and when its `make install` exited 0,
+the supervisor stops and exits with 75. The loop then starts it again on the new code. When
+`make install` failed or did not run, the old supervisor stays. The next pull or release whose
+`make install` exits 0 then restarts it. A supervisor out of the loop does not exit: the summary
+says to run `make supervisor`.
 
 The agent of an ops run has only fixed tools:
 
@@ -81,7 +92,9 @@ or has commits that `origin/main` does not have.
 action in an answer to a question of this ops run.
 
 An ops run does not start another action. A pull names the follow-up action from the files that it
-changed, and the user presses its button. `runner` and `up` name no follow-up.
+changed, and the user presses its button. A change to `watchtower.yaml` names `runner`: the runner
+reads it only at its start. `runner` and `up` name no follow-up. The restart of the supervisor is
+not an action: the supervisor does it after the run.
 
 Rejected:
 
@@ -115,11 +128,17 @@ Rejected:
   change to a `package.json`, the lockfile, `pnpm-workspace.yaml`, `drizzle/`,
   `packages/api/migrations/`, `compose.yaml` or a Dockerfile takes effect after the `up` action.
   The pull installs the dependencies of the runner, and they take effect after the `runner` or the
-  `up` action. A change to the supervisor takes effect only after `make supervisor`.
+  `up` action. A change to `watchtower.yaml` takes effect after the `runner` action. A change to
+  the supervisor (`packages/runner/src`, `packages/contract`, `packages/runner/package.json`,
+  `packages/runner/tsconfig.json`, `tsconfig.base.json`, `pnpm-lock.yaml`, `scripts/supervisor-loop`) takes effect after
+  the run of the pull, when its `make install` exited 0: the supervisor exits with 75, and the loop
+  runs the new `scripts/supervisor-loop` and starts the supervisor again. Each `make` command reads
+  the `Makefile` again. A pull or a release needs no command in a shell.
 - A new action, or a change to the tools of the ops agent, needs a new ADR.
 
 ## Related
 
 - ADRs: [0010](0010-the-runner-reports-the-stacks-of-its-runs.md),
   [0013](0013-merge-runs-and-the-update-of-the-primary-checkout.md).
-- Issues: WT-466 (epic), WT-527 (ADR), WT-528 (api), WT-529 (supervisor), WT-530 (web), WT-32.
+- Issues: WT-466 (epic), WT-527 (ADR), WT-528 (api), WT-529 (supervisor), WT-530 (web), WT-32,
+  WT-800 (the restart of the supervisor).

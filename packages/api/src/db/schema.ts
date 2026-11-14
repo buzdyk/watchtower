@@ -28,6 +28,8 @@ import type {
   ExtractionAction,
   ExtractionDecider,
   ExtractionStatus,
+  ExtractionTeam,
+  HandoffShape,
   FileThen,
   Finding,
   Watch,
@@ -40,6 +42,7 @@ import type {
   PublishFailure,
   QuestionOption,
   QuestionStatus,
+  ReleaseCommit,
   ReleasePr,
   ReleaseStatus,
   ReplyRoundStatus,
@@ -255,6 +258,7 @@ export const releases = pgTable(
     prevSha: text("prev_sha"),
     failedStep: text("failed_step"),
     prs: jsonb("prs").$type<ReleasePr[]>().notNull(),
+    commits: jsonb("commits").$type<ReleaseCommit[]>().notNull().default([]),
     prsError: text("prs_error"),
     startedAt: timestamptz("started_at").notNull(),
     finishedAt: timestamptz("finished_at"),
@@ -324,6 +328,8 @@ export const watches = pgTable(
     seq,
     id: text("id").primaryKey(),
     issue: text("issue"),
+    // The team of the watch (ADR 0033). The claim, the wakeups and the run list filter by it.
+    team: text("team").$type<Team>().notNull(),
     createdAt: timestamptz("created_at").notNull(),
     // Set when the user marks the watch done, or when the merge of its PR does.
     doneAt: timestamptz("done_at"),
@@ -338,6 +344,8 @@ export const watches = pgTable(
     mergeVerdict: jsonb("merge_verdict").$type<NonNullable<Watch["mergeVerdict"]>>(),
     // Who started the watch. Null for a watch from before the column: the migration does not fill it in.
     startedBy: text("started_by").$type<Actor>(),
+    // True: each handoff run of the watch gets the full shape (Watch.fullHandoff). False for a watch from before the column.
+    fullHandoff: boolean("full_handoff").notNull().default(false),
   },
   (t) => [
     index("watches_issue_idx").on(t.issue),
@@ -407,6 +415,12 @@ export const runs = pgTable(
     // When the user stopped the run. The lock of the stop: no later change of status, heartbeat or wakeup makes
     // the run active again.
     stoppedAt: timestamptz("stopped_at"),
+    // The bundle version that the turn loaded (ADR 0034). The claim sets it null. The change to running of a
+    // turn sets it, or a write of the runner of the turn on the running run after a claim.
+    bundleVersionId: text("bundle_version_id").references((): AnyPgColumn => bundleVersions.id),
+    // The shape of a handoff run (Run.handoffShape). The runner sets it once. Null for the other kinds, and for a
+    // run from before the column.
+    handoffShape: jsonb("handoff_shape").$type<HandoffShape>(),
   },
   (t) => [
     index("runs_status_idx").on(t.status),
@@ -521,10 +535,13 @@ export const issues = pgTable(
     closedAt: timestamptz("closed_at"),
     updatedAt: timestamptz("updated_at").notNull(),
     syncedAt: timestamptz("synced_at").notNull(),
-    // True: the issue can become a sighting. Linear created it after the first sync started. Or it moved in from a
-    // team that Watch Tower does not store, and Linear changed it after the first sync started. Or a change after the
-    // first sync gave it another status.
+    // True: the issue can become a sighting. Linear created it after the first sync of its team started. Or it moved
+    // in from a team that Watch Tower does not store, and Linear changed it after the first sync of its new team
+    // started. Or a change after the first sync of its team gave it another status.
     sightable: boolean("sightable").notNull().default(false),
+    // The keys that the issue had before it moved to another team (UpsertIssue.previousKeys). A done watch on one of
+    // these keys stays done (ADR 0033). Empty for an issue that did not move, and for a row from before the column.
+    previousKeys: jsonb("previous_keys").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
   },
   (t) => [index("issues_status_idx").on(t.status), index("issues_updated_at_idx").on(t.updatedAt)],
 );
@@ -556,7 +573,7 @@ export const extractions = pgTable(
       .references(() => runs.id),
     title: text("title").notNull(),
     body: text("body").notNull(),
-    team: text("team").$type<Team>().notNull(),
+    team: text("team").$type<ExtractionTeam>().notNull(),
     status: text("status").$type<ExtractionStatus>().notNull(),
     issue: text("issue"),
     // Why the last filing failed for good.
@@ -688,21 +705,23 @@ export const suggestions = pgTable(
   (t) => [index("suggestions_watch_idx").on(t.watchId), uniqueIndex("suggestions_tool_call_idx").on(t.toolCallId)],
 );
 
-// One row: when the first sync started. Issues that Linear creates after it can become sightings.
+// One row for each team: when the first sync of the team started. Issues of the team that Linear creates after it
+// can become sightings.
 export const issueSync = pgTable("issue_sync", {
-  id: integer("id").primaryKey(),
+  team: text("team").primaryKey(),
   firstSyncAt: timestamptz("first_sync_at").notNull(),
 });
 
-// One row: when the last issue sync ended with no error. No row before the first such sync.
+// One row for each team: when the last issue sync of the team ended with no error. No row before the first such sync.
 export const issueSyncStatus = pgTable("issue_sync_status", {
-  id: integer("id").primaryKey(),
+  team: text("team").primaryKey(),
   lastSyncAt: timestamptz("last_sync_at").notNull(),
 });
 
-// One row: the last report of the update of the primary checkout of the runner. No row before the first report.
+// One row for each team: the last report of the update of the primary checkout of the runner of the team. No row
+// before the first report.
 export const checkoutReport = pgTable("checkout_report", {
-  id: integer("id").primaryKey(),
+  team: text("team").primaryKey(),
   status: text("status").$type<CheckoutUpdateStatus>().notNull(),
   base: text("base").notNull(),
   commit: text("commit"),
@@ -711,31 +730,31 @@ export const checkoutReport = pgTable("checkout_report", {
   reportedAt: timestamptz("reported_at").notNull(),
 });
 
-// The last check of the disks of the runner, in one row, as the checkout report.
+// The last check of the disks of the runner of each team, in one row for each team, as the checkout report.
 export const diskReport = pgTable("disk_report", {
-  id: integer("id").primaryKey(),
+  team: text("team").primaryKey(),
   minFree: bigint("min_free", { mode: "number" }).notNull(),
   disks: jsonb("disks").$type<DiskSpace[]>().notNull(),
   held: boolean("held").notNull(),
   reportedAt: timestamptz("reported_at").notNull(),
 });
 
-// One row: the last snapshot of the worktree stacks of the host (ADR 0032), as the checkout report. A new snapshot
-// replaces the row. stacks is null when docker compose ls failed, and error says why. The run ids are checked on
-// the write: an id that is not a run is stored as null.
+// One row for each team: the last snapshot of the worktree stacks of the host (ADR 0032), as the checkout report.
+// A new snapshot replaces the row. stacks is null when docker compose ls failed, and error says why. The run ids are
+// checked on the write: an id that is not a run is stored as null.
 export const stacksReport = pgTable("stacks_report", {
-  id: integer("id").primaryKey(),
+  team: text("team").primaryKey(),
   stacks: jsonb("stacks").$type<StackReport[]>(),
   error: text("error"),
   reportedAt: timestamptz("reported_at").notNull(),
 });
 
-// One row: the last report of the state of the claim of the runner, and the runner lease. No row
-// before the first report or lease. The three claim columns are all null when the runner claims runs.
-// reportedAt is null when the lease made the row and no report came yet. The three lease columns are all
-// null when no runner holds the lease.
+// One row for each team (ADR 0033): the last report of the state of the claim of the runner of the team, and its
+// runner lease. No row before the first report or lease of the team. The three claim columns are all null when the
+// runner claims runs. reportedAt is null when the lease made the row and no report came yet. The three lease columns
+// are all null when no runner holds the lease.
 export const runnerReport = pgTable("runner_report", {
-  id: integer("id").primaryKey(),
+  team: text("team").primaryKey(),
   claimStopReason: text("claim_stop_reason"),
   claimStopSince: timestamptz("claim_stop_since"),
   claimRetryAt: timestamptz("claim_retry_at"),
@@ -743,16 +762,19 @@ export const runnerReport = pgTable("runner_report", {
   usageLimitSince: timestamptz("usage_limit_since"),
   usageLimitResetsAt: timestamptz("usage_limit_resets_at"),
   usageLimitType: text("usage_limit_type"),
+  // The GitHub repo (owner/name) and the CONTRACT_VERSION of the runner. Null when the runner did not send them.
+  repo: text("repo"),
+  contract: text("contract"),
   reportedAt: timestamptz("reported_at"),
   leaseRunner: text("lease_runner"),
   leasePid: integer("lease_pid"),
   leaseExpiresAt: timestamptz("lease_expires_at"),
 });
 
-// One row: the last report of the supervisor (ADR 0017). No row before the first report. A new report
-// replaces it.
+// One row for each team: the last report of the supervisor of the team (ADR 0017, ADR 0033). No row before the first
+// report. A new report of the team replaces it.
 export const supervisorReport = pgTable("supervisor_report", {
-  id: integer("id").primaryKey(),
+  team: text("team").primaryKey(),
   pid: integer("pid").notNull(),
   reportedAt: timestamptz("reported_at").notNull(),
 });
@@ -850,4 +872,53 @@ export const draftDocs = pgTable(
     turn: text("turn").notNull(),
   },
   (t) => [primaryKey({ columns: [t.root, t.ref] })],
+);
+
+// The instructions of the runs (ADR 0034). A bundle is a named set of files. Each write makes a new version, and
+// a version does not change: the api has no update and no delete of a version or of its files.
+export const bundles = pgTable("bundles", {
+  seq,
+  name: text("name").primaryKey(),
+  createdAt: timestamptz("created_at").notNull(),
+});
+
+// number: 1 for the first version of the bundle, then the highest number + 1.
+export const bundleVersions = pgTable(
+  "bundle_versions",
+  {
+    seq,
+    id: text("id").primaryKey(),
+    bundle: text("bundle")
+      .notNull()
+      .references(() => bundles.name),
+    number: integer("number").notNull(),
+    note: text("note").notNull(),
+    createdAt: timestamptz("created_at").notNull(),
+  },
+  (t) => [unique("bundle_versions_bundle_number_unique").on(t.bundle, t.number)],
+);
+
+export const bundleFiles = pgTable(
+  "bundle_files",
+  {
+    versionId: text("version_id")
+      .notNull()
+      .references(() => bundleVersions.id),
+    path: text("path").notNull(),
+    content: text("content").notNull(),
+    executable: boolean("executable").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.versionId, t.path] })],
+);
+
+// The bundle of each team. A team has at most one bundle; a bundle can be the bundle of many teams.
+export const teamBundles = pgTable(
+  "team_bundles",
+  {
+    team: text("team").$type<Team>().primaryKey(),
+    bundle: text("bundle")
+      .notNull()
+      .references(() => bundles.name),
+  },
+  (t) => [index("team_bundles_bundle_idx").on(t.bundle)],
 );

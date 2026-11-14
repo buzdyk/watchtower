@@ -60,14 +60,14 @@ const change = (topic: string) => ({ event: "change", data: JSON.stringify({ top
 const at = "2026-01-01T00:00:00.000Z";
 // An issue has one open watch at most, so a second watch takes another issue.
 const addWatch = (db: Pick<Db, "execute">, id: string, issue = "WT-1") =>
-  db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES (${id}, ${issue}, ${at})`);
+  db.execute(sql`INSERT INTO watches (id, issue, team, created_at) VALUES (${id}, ${issue}, 'WT', ${at})`);
 // A change of another table: the events before it are all the events of the changes before it.
 const mark = (db: Db) =>
   db.execute(
-    sql`INSERT INTO issue_sync (id, first_sync_at) VALUES (1, ${at}) ON CONFLICT (id) DO UPDATE SET first_sync_at = excluded.first_sync_at`,
+    sql`INSERT INTO issue_sync (team, first_sync_at) VALUES ('WT', ${at}) ON CONFLICT (team) DO UPDATE SET first_sync_at = excluded.first_sync_at`,
   );
 const addReport = (db: Pick<Db, "execute">) =>
-  db.execute(sql`INSERT INTO checkout_report (id, status, base, reported_at) VALUES (1, 'updated', 'main', ${at})`);
+  db.execute(sql`INSERT INTO checkout_report (team, status, base, reported_at) VALUES ('WT', 'updated', 'main', ${at})`);
 
 describe("GET /events", () => {
   it("sends ready first, then a change after the commit of each insert, update and delete", async () => {
@@ -152,7 +152,7 @@ describe("GET /events", () => {
     expect(await stream.next()).toEqual([ready]);
     await db.execute(sql`UPDATE watches SET issue = 'WT-2' WHERE id = 'none'`);
     await db.execute(sql`DELETE FROM drafts`);
-    await db.execute(sql`INSERT INTO watches (id, issue, created_at) SELECT 'w1', 'WT-1', ${at} WHERE false`);
+    await db.execute(sql`INSERT INTO watches (id, issue, team, created_at) SELECT 'w1', 'WT-1', 'WT', ${at} WHERE false`);
     await mark(db);
     expect(await stream.next()).toEqual([change("issue_sync")]);
   });
@@ -325,24 +325,34 @@ describe("GET /events", () => {
   });
 });
 
+// The topics of the changes after the set, up to the mark.
+async function topicsOf(app: Awaited<ReturnType<typeof setup>>["app"], db: Db, set: () => Promise<unknown>) {
+  const stream = await connect(app);
+  expect(await stream.next()).toEqual([ready]);
+  await set();
+  await mark(db);
+  const topics: string[] = [];
+  while (topics.at(-1) !== "issue_sync") topics.push(...(await stream.next()).map((f) => JSON.parse((f as { data: string }).data).topic));
+  await stream.cancel();
+  return topics;
+}
+
+describe("POST /watches/:id/full-handoff on GET /events", () => {
+  it("sends no watches change for a second POST /watches/:id/full-handoff of the same value", async () => {
+    const { app, db, client } = await setup();
+    const { watch } = await client.watches.create({ issue: "WT-1" });
+    expect(await topicsOf(app, db, () => client.watches.setFullHandoff(watch.id, { fullHandoff: false }))).toEqual(["issue_sync"]);
+    expect(await topicsOf(app, db, () => client.watches.setFullHandoff(watch.id, { fullHandoff: true }))).toContain("watches");
+    expect(await topicsOf(app, db, () => client.watches.setFullHandoff(watch.id, { fullHandoff: true }))).toEqual(["issue_sync"]);
+  });
+});
+
 // The runner sets the blockers on each Linear sync. A set with no change must send no change, or the web app
 // loads its views again on each sync.
 describe("PUT /issues/blockers on GET /events", () => {
   const open = { key: "WT-2", status: "In Progress", closedAt: null };
   const done = { key: "NS-9", status: "Done", closedAt: "2026-10-02T00:00:00.000Z" };
   const other = { key: "OPS-3", status: "Todo", closedAt: null };
-
-  // The topics of the changes after the set, up to the mark.
-  async function topicsOf(app: Awaited<ReturnType<typeof setup>>["app"], db: Db, set: () => Promise<unknown>) {
-    const stream = await connect(app);
-    expect(await stream.next()).toEqual([ready]);
-    await set();
-    await mark(db);
-    const topics: string[] = [];
-    while (topics.at(-1) !== "issue_sync") topics.push(...(await stream.next()).map((f) => JSON.parse((f as { data: string }).data).topic));
-    await stream.cancel();
-    return topics;
-  }
 
   it("sends no change for a second set of the same blockers", async () => {
     const { app, db, client } = await setup();

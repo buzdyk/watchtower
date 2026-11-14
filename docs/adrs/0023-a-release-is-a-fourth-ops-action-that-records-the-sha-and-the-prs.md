@@ -6,6 +6,8 @@
 
 [ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md) gives each team its own supervisor. A release exists only for `WT`: only the supervisor of the watchtower devcontainer runs it, on the `/workspace` of that devcontainer. At most one ops run is active for each team.
 
+[ADR 0035](0035-pull-and-release-merge-origin-main-into-local-commits-and-push-main.md) changes the pull of a release for a checkout with commits that `origin/main` does not have: the release merges `origin/main` into them, pushes `main`, then runs `make install` and the follow-up. `op_execute` does not refuse such a checkout.
+
 Status: accepted
 Date: 2026-11-01
 
@@ -75,20 +77,25 @@ The record of a release is a row in a `releases` table in the api. The row has:
     ran;
   - null when the run ends `failed` with no report;
 - the PRs;
+- the commits with no PR;
 - the PR list error: why the supervisor could not read the PR list, the line that the run summary
-  has. Then the release has no PRs. It is null when the supervisor read the list, for the first
-  release, and when the run ends with no report;
+  has. Then the release has no PRs and no commits. It is null when the supervisor read the list,
+  for the first release, and when the run ends with no report;
 - the start time and the end time.
 
 `POST /ops` with `release` writes the run and its release in one write. The previous SHA is the SHA
 of the newest `done` release. It is null for the first release.
 
-The PRs of a release are the merge commits `Merge pull request #N from …` in
-`git log --first-parent <previous SHA>..HEAD`. Each PR has its number, its title and its URL, and
-the issue of the watch that has its PR URL. When the previous SHA is null, the release has no PRs.
-When the supervisor cannot read the release of the run or the PRs from git, the release has no PRs and
-the report has the PR list error (`prsError`). A release with a report, a previous SHA, no PRs and no
-error has no merged PR.
+The PRs of a release are the merge commits `Merge pull request #N from …` on the main line from the
+previous SHA to HEAD. The main line is the first-parent chain from HEAD down to the previous SHA. A
+merge commit that is not a PR merge (the merge of a pull or a release) also brings the main line of its
+second parent. The second parent of a PR merge does not count. Each PR has its number, its title and its
+URL, and the issue of the watch that has its PR URL. The commits of the main line that no PR brought (a
+direct commit, a squash commit) are the commits of the release, each with its SHA, its subject and its
+URL. A merge commit that is not a PR merge is not in the commits. When the previous SHA is null, the
+release has no PRs and no commits. When the supervisor cannot read the release of the run or the PRs
+from git, the release has no PRs and no commits, and the report has the PR list error (`prsError`). A
+release with a report, a previous SHA, no PRs and no error has no merged PR.
 The supervisor reports the release to the api once, at `op_finish`, before it ends the run. A turn
 that ends without `op_finish` also reports the release once, as `failed`. When the report fails, the
 run does not end `done`. When the run of a release ends `failed` with no report, the api sets the
@@ -119,9 +126,15 @@ Rejected:
 - A failed release can leave the checkout at a SHA after the SHA of the newest `done` release. The
   next release takes its PRs and its follow-up from the SHA of the newest `done` release, so no PR
   and no follow-up goes missing.
-- A release does not restart the supervisor. When the previous SHA is null, or the files between
-  the previous SHA and HEAD change `packages/runner/src` or `packages/contract`, the summary says
-  to run `make supervisor`, as for a pull.
+- A release does not run `make supervisor`. When the previous SHA is null, or the files between
+  the previous SHA and HEAD change the code of the supervisor (`packages/runner/src`,
+  `packages/contract`, `packages/runner/package.json`, `packages/runner/tsconfig.json`,
+  `tsconfig.base.json`, `pnpm-lock.yaml`, `scripts/supervisor-loop`), and `make install` exited 0, the summary says that
+  the supervisor starts again on the new code after the run, as for a pull. After the report and the end of the run, the
+  supervisor exits with 75, and the loop (`scripts/supervisor-loop`) starts it again
+  ([ADR 0017](0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md)). A release
+  whose `make install` failed or did not run keeps the old supervisor until a pull or a release
+  whose `make install` exits 0.
 - A supervisor restart in the middle of a release resumes the run as for each ops run. After a
   restart that comes after `op_execute`, the result of the steps is lost, and the release ends
   `failed` with the failed step `op_execute`.

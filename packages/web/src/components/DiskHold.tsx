@@ -7,17 +7,19 @@ import { DISK_REPORT_MAX_AGE_MS, LowDisks } from "./DiskLine.tsx";
 // While a disk is below the limit, the runner claims no run and resumes no run, so a sent message or an
 // answer waits. A failed first load, no report or an old report shows no line: the Dashboard tells these
 // states. A failed load keeps the last report, so the line stays until that report is old.
-// The page puts the hold in a status that is already there, so a screen reader reads the line.
-export function DiskHold() {
+// The page puts the hold in a status that is already there, so a screen reader reads the line. The hold is of the
+// disks of the runner of the team (ADR 0033). A page with the holds of more than one team names the team in the line.
+export function DiskHold({ team, named = false }: { team: string; named?: boolean }) {
   const client = useClient();
-  const { data } = useLive(() => client.disk.get(), topicsOf("disk"));
+  const { data } = useLive(() => client.disk.get({ team }), topicsOf("disk"));
   const now = useNow();
   const report = data?.report;
   const held = report?.held && now - Date.parse(report.reportedAt) < DISK_REPORT_MAX_AGE_MS ? report : null;
   if (!held) return null;
   return (
     <p className="checkout-state checkout-warn disk-hold">
-      Disk space is low: <LowDisks report={held} />. No run starts or resumes, so a sent message or an answer waits until
+      {named ? `Disk space of ${team} is low: ` : "Disk space is low: "}
+      <LowDisks report={held} />. No run starts or resumes, so a sent message or an answer waits until
       there is space again. See the <Link to="/">Dashboard</Link>.
     </p>
   );

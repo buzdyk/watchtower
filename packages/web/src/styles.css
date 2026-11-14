@@ -581,6 +581,44 @@ a {
   font-size: var(--text-sm);
 }
 
+/* One row for each team runner (ADR 0033): a head line, then the lines of the checkout, the disks and the claim. */
+.runner-rows {
+  display: grid;
+  gap: var(--space-4);
+  margin: var(--space-4) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.page h1 + .runner-rows {
+  margin: 0 0 var(--space-4);
+}
+
+.runner-rows > li > .checkout-state,
+.runner-row > .checkout-state {
+  margin-top: var(--space-2);
+}
+
+.runner-head {
+  margin: 0;
+  color: var(--gray-11);
+}
+
+.runner-team {
+  font-weight: 600;
+  color: var(--gray-12);
+}
+
+.runner-head.runner-warn {
+  color: var(--attention-fg);
+}
+
+/* The team picker of the Ops page, between the runner rows and the tabs. */
+.ops-team {
+  max-width: 12rem;
+  margin: var(--space-4) 0;
+}
+
 /* Under the title of a page, the line comes before the list. */
 .page h1 + .checkout-state {
   margin: 0 0 var(--space-4);
@@ -640,6 +678,17 @@ a {
   margin: var(--space-2) 0 0;
   padding-left: var(--space-5);
   font-size: var(--text-sm);
+}
+
+.release-list-label {
+  margin: var(--space-3) 0 0;
+  color: var(--gray-11);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.release-list-label + .release-prs {
+  margin-top: var(--space-1);
 }
 
 .checkout-state.checkout-warn {
@@ -1731,6 +1780,28 @@ button.link-button:disabled {
   display: contents;
 }
 
+/* The Full handoff box next to the run buttons. */
+.full-handoff {
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: center;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.full-handoff input {
+  margin: 0;
+}
+
+/* The hint of the Full handoff box goes under the row, at full width, before the reasons and the errors. */
+.full-handoff-hint {
+  flex-basis: 100%;
+  order: 1;
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--gray-11);
+}
+
 .watch-actions .watch-blocked,
 .watch-actions .state-error {
   flex-basis: 100%;
@@ -2077,6 +2148,86 @@ button.secondary:disabled {
 .diff del {
   color: var(--danger-fg);
   background: var(--danger-muted);
+}
+
+/* Bundles */
+
+/* .field and button.link-button set font: inherit with a higher specificity, so .mono names them too. */
+.mono,
+.field .mono,
+button.link-button.mono {
+  font-family: var(--font-mono);
+}
+
+.bundle-section {
+  margin-top: var(--space-5);
+}
+
+.bundle-file-row,
+.bundle-team {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.bundle-file-row a[aria-current],
+.bundle-file-row button[aria-pressed="true"] {
+  font-weight: 600;
+}
+
+.bundle-team .state-error {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.bundle-file {
+  margin-top: var(--space-4);
+}
+
+.bundle-file h3 {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+/* The raw text of a file keeps its lines: a long line makes the box scroll to the side. */
+.bundle-text {
+  white-space: pre;
+}
+
+.bundle-file-fields {
+  width: 100%;
+  margin-top: var(--space-4);
+}
+
+.bundle-content,
+.bundle-content textarea {
+  width: 100%;
+}
+
+.bundle-check {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  font-size: var(--text-sm);
+}
+
+.badge-added {
+  color: var(--success-fg);
+  background: var(--success-muted);
+}
+
+.badge-removed {
+  color: var(--danger-fg);
+  background: var(--danger-muted);
+}
+
+.badge-changed {
+  color: var(--accent-fg);
+  background: var(--accent-muted);
 }
 
 /* Suggested issues: the rows of one list sit inside the card of the list. */

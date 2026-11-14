@@ -17,6 +17,7 @@ outer='trap "" INT; sh -c "$STUB_INNER" cli.ts serve inner; :'
 child=$!
 [ "${2:-}" = ignore-term ] || trap 'kill -TERM -- "-$child" 2>/dev/null' TERM
 env | grep -E '^(WORKTREE|WORKTREE_RUNNER|MAKE[A-Z_]*|MFLAGS|DATA|ENV_FILE|PRIMARY_ENV_FILE|RUNNER|SUPERVISOR|RUNNER_CWD|DOCKER|COMPOSE|STOP_TIMEOUT|FOO)=' | sed 's/^/stub env /'
+echo "stub team ${WATCHTOWER_TEAM:-}"
 # This line comes after the trap: it marks the stub as ready.
 echo "stub runner $$ api $WATCHTOWER_API_URL"
 while kill -0 "$child" 2>/dev/null; do wait "$child"; done
