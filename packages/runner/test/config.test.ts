@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mergeVerdict } from "@watchtower/contract";
+import { AutoMerge, DEFAULT_TEAM_SETTINGS, DevAfterScoping, HandoffAfterDev, MergeMain, mergeVerdict } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { AUTO_MERGE, CONFIG_PATH, configLog, DEFAULT_CONFIG, DEV_AFTER_SCOPING, HANDOFF_AFTER_DEV, loadConfig, MERGE_MAIN, parseConfig, withMaxRunsFlag } from "../src/config.ts";
 
@@ -9,7 +9,6 @@ const HOLD_PATHS = [
   "docs/adrs/**",
   ".github/**",
   ".devcontainer/**",
-  "watchtower.yaml",
   "packages/api/migrations/**",
   "packages/contract/src/merge.ts",
   "packages/runner/src/gate.ts",
@@ -19,6 +18,23 @@ const HOLD_PATHS = [
   "packages/runner/src/test-tools.ts",
   "packages/runner/src/pr-url.ts",
   "packages/runner/src/search.ts",
+  "packages/runner/src/tools.ts",
+  "packages/runner/src/handoff-tools.ts",
+  "packages/runner/src/answer-tools.ts",
+  "packages/runner/src/issue-tools.ts",
+  "packages/runner/src/scoping-tools.ts",
+  "packages/runner/src/ops-tools.ts",
+  "packages/runner/src/mcp-servers.ts",
+  "packages/runner/src/run-env.ts",
+  "packages/contract/src/client.ts",
+  "packages/contract/src/settings.ts",
+  "packages/api/src/routes/settings.ts",
+  "packages/api/src/routes/bundles.ts",
+  "packages/api/src/bundle-seed.ts",
+  "packages/runner/src/bundle.ts",
+  "packages/runner/test/bundles.test.ts",
+  "packages/runner/test/settings.test.ts",
+  "watchtower.yaml",
 ];
 
 describe("config", () => {
@@ -64,6 +80,17 @@ describe("config", () => {
     expect(DEFAULT_CONFIG.autoMerge).toBe("never");
     expect(DEFAULT_CONFIG.mergeHoldPaths).toEqual(HOLD_PATHS);
     expect(parseConfig("merge_main: never\n").config).toMatchObject({ autoMerge: "never", mergeHoldPaths: HOLD_PATHS });
+  });
+
+  // DEFAULT_TEAM_SETTINGS is the one source of the default hold paths (ADR 0036). The runner adds watchtower.yaml.
+  it("holds each default hold path of DEFAULT_TEAM_SETTINGS and watchtower.yaml under the default config", () => {
+    for (const path of DEFAULT_TEAM_SETTINGS.mergeHoldPaths) expect(DEFAULT_CONFIG.mergeHoldPaths).toContain(path);
+    expect(DEFAULT_CONFIG.mergeHoldPaths).toContain("watchtower.yaml");
+  });
+
+  // A team with no settings version gets DEFAULT_TEAM_SETTINGS (ADR 0036): the runner with no config file has the same values.
+  it("has the values of DEFAULT_TEAM_SETTINGS under the default config, apart from the hold paths", () => {
+    expect(DEFAULT_TEAM_SETTINGS).toEqual({ ...DEFAULT_CONFIG, mergeHoldPaths: DEFAULT_TEAM_SETTINGS.mergeHoldPaths });
   });
 
   // A change to the merge rule, the merge check, the publish check, the test tools, the search session, the push gate or this
@@ -198,5 +225,14 @@ describe("config", () => {
     expect(DEV_AFTER_SCOPING).toContain(config.devAfterScoping);
     expect(AUTO_MERGE).toContain(config.autoMerge);
     expect(config.mergeHoldPaths).toEqual(DEFAULT_CONFIG.mergeHoldPaths);
+  });
+
+  // The contract enums of the settings of the store (ADR 0036) have the values of the config lists. The seed of WT
+  // version 1 copies the values of one day, so no test compares it with watchtower.yaml: the api settings test pins it.
+  it("the settings enums of the contract have the values of the config lists", () => {
+    expect(MergeMain.options).toEqual([...MERGE_MAIN]);
+    expect(HandoffAfterDev.options).toEqual([...HANDOFF_AFTER_DEV]);
+    expect(DevAfterScoping.options).toEqual([...DEV_AFTER_SCOPING]);
+    expect(AutoMerge.options).toEqual([...AUTO_MERGE]);
   });
 });
