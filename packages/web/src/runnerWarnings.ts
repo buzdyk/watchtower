@@ -1,8 +1,7 @@
 import type { CheckoutReport, DiskReport, RunnerReport, RunnerState } from "@watchtower/contract";
 
-// The warning tests of the lines of a runner row. The row, Needs you and the disk hold use them, so they warn in the
-// same cases. Needs you warns in each case of the row other than a usage limit past its reset, which is not a pause.
-// The disk hold warns only of a disk below the limit.
+// The warning tests of the lines of a runner row. Each place that warns of a runner state uses them, so all warn in
+// the same cases. A usage limit past its reset is not a pause: usagePaused is false for it.
 
 // The runner reports each update of its primary checkout once a minute at most (ADR 0013). A report this
 // old says that the runner does not check the checkout.
