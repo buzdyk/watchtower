@@ -3198,6 +3198,34 @@ describe("handoff runs that the runner queues", () => {
     expect(lines).toContain(`run run9: queued a handoff of ${prUrl} after run run2`);
   });
 
+  it("queue no handoff run after a merge run that ends done when the handoff run handed back and no dev run ended done after it (WT-193)", async () => {
+    // The issue left Scoping with no new dev run.
+    const { fake, runner, runUpdates } = setup({ queue: [mergeRun({ id: "run3" })], found: issue({ status: "In Review" }) });
+    afterDev(fake, [
+      run({ id: "run2", kind: "handoff", status: "done", handedBack: true, createdAt: later, updatedAt: later }),
+      mergeEnded({ id: "run3" }),
+    ]);
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run3", { status: "done", runner: RUNNER_ID }]);
+    expect(queued(fake)).toEqual([]);
+  });
+
+  it("queue the handoff run after a merge run that ends done when a dev run ended done after the hand back (WT-193)", async () => {
+    // The queue after the second dev run got 409, as in WT-590.
+    const { fake, runner, runUpdates } = setup({ queue: [mergeRun({ id: "run4" })], found: issue({ status: "In Review" }) });
+    afterDev(fake, [
+      run({ id: "run2", kind: "handoff", status: "done", handedBack: true, createdAt: later, updatedAt: later }),
+      run({ id: "run3", kind: "implementation", status: "done", prUrl, createdAt: later, updatedAt: later }),
+      mergeEnded({ id: "run4" }),
+    ]);
+    fake.runs.create.mockResolvedValueOnce(run({ id: "run9", kind: "handoff", status: "queued" }));
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run4", { status: "done", runner: RUNNER_ID }]);
+    expect(queued(fake)).toEqual([[{ watchId: "w1", kind: "handoff" }]]);
+  });
+
   it("queue no handoff run after a merge run that ends done when the PR has a handoff run", async () => {
     const { fake, runner, runUpdates } = setup({ queue: [mergeRun({ id: "run3" })], found: issue({ status: "In Review" }) });
     afterDev(fake, [
