@@ -211,6 +211,17 @@ describe("handoff prompts", () => {
     expect(systemAppend(true, true, { pr: 42, merge: true })).not.toMatch(line);
     expect(systemAppend(true, true)).not.toMatch(line);
   });
+
+  it("tell a skim handoff run that the main agent holds the two seats and starts no subagent (WT-825)", () => {
+    const append = systemAppend(true, true, { pr: 42, shape: { proof: "output", review: "skim" } });
+    expect(append).toMatch(
+      /^This run is the author and the reviewer of a review round of the PR\. You write the round with open_review, post_finding, answer_finding, resolve_finding and close_review, as the steps say\. You, the main agent, hold the two seats, and start no subagent\.$/m,
+    );
+    expect(append).not.toContain("Different agents hold the two seats.");
+    expect(systemAppend(true, true, { pr: 42, shape: { proof: "output", review: "light" } })).toContain("Different agents hold the two seats.");
+    expect(systemAppend(true, true, { pr: 42, shape: { proof: "output", review: "full" } })).toContain("Different agents hold the two seats.");
+    expect(systemAppend(true, true, { pr: 42 })).toContain("Different agents hold the two seats.");
+  });
 });
 
 describe("answer prompts", () => {

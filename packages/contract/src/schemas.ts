@@ -686,18 +686,22 @@ export const OpsFollowUp = OpsAction.extract(["runner", "up"]);
 
 // The proof of a handoff run (ADR 0031). shots: the proof of /proof-pr. output: commands and their output only.
 export const HandoffProof = z.enum(["shots", "output"]);
-// The review of a handoff run (ADR 0031). light: one reviewer subagent, the fixes of the main agent and the verdicts
-// of a new reviewer subagent. full: steps 1 to 3 of /handoff-pr.
-export const HandoffReview = z.enum(["light", "full"]);
-// Why an axis of the shape took its value: Jev was sure, Jev was not sure, no Jev answer, a merge hold path, or the
-// fullHandoff flag of the watch.
-export const ShapeReason = z.enum(["jev", "jev-unsure", "no-jev", "hold-path", "user"]);
+// The review of a handoff run (ADR 0031). skim: the main agent holds both seats and starts no subagent. light: one
+// reviewer subagent, the fixes of the main agent and the verdicts of a new reviewer subagent. full: steps 1 to 3 of
+// /handoff-pr.
+export const HandoffReview = z.enum(["skim", "light", "full"]);
+// Why an axis of the shape took its value: Jev was sure, Jev was not sure, no Jev answer, a merge hold path, the
+// fullHandoff flag of the watch, or a small branch (the size rule, only for the review).
+export const ShapeReason = z.enum(["jev", "jev-unsure", "no-jev", "hold-path", "user", "size"]);
 // The reasons that end the pick (ADR 0031, rules 1 and 2): both axes have the same one, and no Jev answer.
 const pickEnds: ReadonlySet<string> = new Set(["user", "no-jev"]);
 // The threshold of each axis (ADR 0031, rule 3): at or above it, the axis takes its cheap value. The eval of
 // packages/runner/eval/handoff tunes them. A change goes to ADR 0031 too.
 export const HANDOFF_OUTPUT_THRESHOLD = 0.8;
 export const HANDOFF_LIGHT_THRESHOLD = 0.8;
+// The size rule (ADR 0031): a branch with output proof, a line count for each file and at most this many added and
+// removed lines gets the skim review. A change goes to ADR 0031 too.
+export const HANDOFF_SKIM_MAX_LINES = 50;
 // The shape of a handoff run (ADR 0031). The safe side is shots and full. The refine accepts only a shape that the
 // rules of the pick can give. It does not check the threshold.
 export const HandoffShape = z
@@ -738,6 +742,11 @@ export const HandoffShape = z
     }
     if (shape.proofReason === "hold-path") fail("proofReason", "hold-path applies only to the review");
     if (shape.reviewReason === "hold-path" && shape.review !== "full") fail("review", "hold-path gives the full review");
+    // The size rule: only it gives skim, and only with output proof.
+    if (shape.proofReason === "size") fail("proofReason", "size applies only to the review");
+    if (shape.reviewReason === "size" && shape.review !== "skim") fail("review", "size gives the skim review");
+    if (shape.review === "skim" && shape.reviewReason !== "size") fail("reviewReason", "only size gives the skim review");
+    if (shape.review === "skim" && shape.proof !== "output") fail("proof", "the skim review has output proof");
   });
 
 // What the review and the proof of a handoff run found (ADR 0031), for the calibration of the thresholds. The round of
