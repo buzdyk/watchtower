@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
 import { Hono } from "hono";
-import { INT4_MAX, type SettingsVersion, Team, type TeamSettings, WriteSettingsVersion } from "@watchtower/contract";
+import { INT4_MAX, type SettingsVersion, StoredTeamSettings, Team, type TeamSettings, WriteSettingsVersion } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { teamSettingsVersions } from "../db/schema.ts";
 import { conflict, notFound, now, readBody, validate } from "../http.ts";
@@ -17,9 +17,15 @@ const columns = {
   settings: teamSettingsVersions.settings,
 };
 
+type Row = Omit<SettingsVersion, "settings"> & { settings: unknown };
+
+// A stored version as the api gives it (ADR 0036, Read): a missing key has the value of DEFAULT_TEAM_SETTINGS, and
+// a key that the schema does not name is dropped.
+const readVersion = (row: Row): SettingsVersion => ({ ...row, settings: StoredTeamSettings.parse(row.settings) });
+
 // The newest version of the settings of the team, or undefined for a team with no version.
-const currentVersion = (store: Reader, team: Team): Promise<SettingsVersion | undefined> =>
-  first(
+async function currentVersion(store: Reader, team: Team): Promise<SettingsVersion | undefined> {
+  const row = await first(
     store
       .select(columns)
       .from(teamSettingsVersions)
@@ -27,6 +33,8 @@ const currentVersion = (store: Reader, team: Team): Promise<SettingsVersion | un
       .orderBy(desc(teamSettingsVersions.number))
       .limit(1),
   );
+  return row && readVersion(row);
+}
 
 // True when the two settings have the same value for each key. The order of the hold paths counts.
 function sameSettings(a: TeamSettings, b: TeamSettings): boolean {
@@ -72,7 +80,7 @@ async function requireVersion(store: Reader, team: Team, param: string): Promise
         )
       : undefined;
   if (!row) throw notFound("settings version");
-  return row;
+  return readVersion(row);
 }
 
 export function settingsRoutes(db: Api) {
@@ -92,7 +100,7 @@ export function settingsRoutes(db: Api) {
           .from(teamSettingsVersions)
           .where(eq(teamSettingsVersions.team, team))
           .orderBy(desc(teamSettingsVersions.number));
-        return c.json(rows satisfies SettingsVersion[]);
+        return c.json(rows.map(readVersion) satisfies SettingsVersion[]);
       })
       .get("/:team/settings/versions/:number", async (c) =>
         c.json((await requireVersion(db, validate(Team, c.req.param("team")), c.req.param("number"))) satisfies SettingsVersion),

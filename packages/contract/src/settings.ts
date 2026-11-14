@@ -78,6 +78,19 @@ export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
   releaseTestPr: null,
 };
 
+// The settings of a stored version (ADR 0036, Read). A version does not change, so a version from before a new key
+// has no value for it: the read gives the value of DEFAULT_TEAM_SETTINGS. The read drops a key that the schema does not
+// name. A write uses the strict TeamSettings.
+export const StoredTeamSettings = z.object({
+  mergeMain: MergeMain.default(DEFAULT_TEAM_SETTINGS.mergeMain),
+  handoffAfterDev: HandoffAfterDev.default(DEFAULT_TEAM_SETTINGS.handoffAfterDev),
+  devAfterScoping: DevAfterScoping.default(DEFAULT_TEAM_SETTINGS.devAfterScoping),
+  autoMerge: AutoMerge.default(DEFAULT_TEAM_SETTINGS.autoMerge),
+  mergeHoldPaths: TeamSettings.shape.mergeHoldPaths.default(() => [...DEFAULT_TEAM_SETTINGS.mergeHoldPaths]),
+  maxRuns: TeamSettings.shape.maxRuns.default(DEFAULT_TEAM_SETTINGS.maxRuns),
+  releaseTestPr: TeamSettings.shape.releaseTestPr.default(DEFAULT_TEAM_SETTINGS.releaseTestPr),
+});
+
 // number: 1 for the first version of the settings of the team, then 2, 3...
 export const SettingsVersion = z.object({
   id: Id,
@@ -85,7 +98,7 @@ export const SettingsVersion = z.object({
   number: z.number().int().min(1),
   note: z.string(),
   createdAt: Timestamp,
-  settings: TeamSettings,
+  settings: StoredTeamSettings,
 });
 
 // base: the number of the current version, null for the first version. A write with another base gets 409, so a
