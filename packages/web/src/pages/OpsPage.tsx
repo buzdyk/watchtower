@@ -616,7 +616,8 @@ function Releases({
   onMore,
 }: {
   releases?: ReleaseListItem[];
-  // The last release op, or null. Only the running release of that op shows its state.
+  // The last release op, or null. The running release of that op shows the state of the op; another running release
+  // shows "Running".
   op: Run | null;
   loading: boolean;
   error?: Error;
@@ -724,8 +725,8 @@ function ReleaseLine({ release }: { release: ReleaseListItem }) {
   );
 }
 
-// The state line of a running release. The user answers the question of a waiting release on this tab, so the row
-// says that the release waits. The state comes from the last release op when its run is the run of the release.
+// The state line of a running release. The user answers the question of a waiting release on its watch, not on this
+// tab, so the row says that the release waits. The state comes from the last release op when its run is the run of the release.
 // Another running release shows "Running".
 const releaseState = (op: Run | null, runId: string): string => {
   if (op?.id !== runId) return "Running";
