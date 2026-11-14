@@ -124,7 +124,7 @@ describe("settings page", () => {
     expect(rows[0]).toHaveTextContent("Changed: Max runs, Release test PR");
   });
 
-  it("a 409 for base names the current version, keeps the edits and links it; the next Save has that base", async ({ signal }) => {
+  it("a 409 for base names the current version and links it; the form takes its values and keeps the edits; the next Save has that base", async ({ signal }) => {
     const user = setupUser(signal);
     const v3 = settingsVersion({ id: "sv3", number: 3, note: "Other tab", settings: { ...v2.settings, mergeMain: "always" } });
     let current = v2;
@@ -139,12 +139,38 @@ describe("settings page", () => {
     await user.type(f.getByRole("textbox", { name: "Note" }), "More runs");
     await user.click(save(v));
     const alert = await main(v).findByRole("alert");
-    expect(alert).toHaveTextContent("Version 3 is now the current version of WT. Your edits are kept");
+    expect(alert).toHaveTextContent("Version 3 is now the current version of WT. The form shows its values and keeps your changes.");
+    expect(alert).not.toHaveTextContent("also changed");
     expect(within(alert).getByRole("link", { name: "See v3" })).toHaveAttribute("href", "/settings/WT/versions/3");
+    // The other writer changed Merge main, and this form did not: the form takes its value.
+    expect(f.getByRole("combobox", { name: "Merge main" })).toHaveValue("always");
     expect(f.getByRole("textbox", { name: "Max runs" })).toHaveValue("8");
     expect(f.getByRole("textbox", { name: "Note" })).toHaveValue("More runs");
     await user.click(save(v));
     expect(writeSettings).toHaveBeenLastCalledWith("WT", expect.objectContaining({ base: 3 }));
+    const settings = (writeSettings.mock.lastCall as unknown as [string, { settings: SettingsVersion["settings"] }])[1].settings;
+    expect(settings.mergeMain).toBe("always");
+    expect(settings.maxRuns).toBe(8);
+  });
+
+  it("a 409 for base names each key that both versions changed to different values; the form keeps the value of the user", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v3 = settingsVersion({ id: "sv3", number: 3, note: "Other tab", settings: { ...v2.settings, mergeMain: "always", maxRuns: 2 } });
+    let current = v2;
+    const writeSettings = vi.fn(async (): Promise<SettingsVersion> => {
+      current = v3;
+      throw new ApiRequestError(409, { error: "the current version of the settings of team WT is 3" });
+    });
+    const v = view(wt({ writeSettings, settings: async () => current }), "/settings/WT");
+    const f = within(await form(v));
+    await user.clear(f.getByRole("textbox", { name: "Max runs" }));
+    await user.type(f.getByRole("textbox", { name: "Max runs" }), "8");
+    await user.click(save(v));
+    const alert = await main(v).findByRole("alert");
+    expect(alert).toHaveTextContent("Version 3 also changed Max runs to a different value: the form keeps your value.");
+    expect(alert).not.toHaveTextContent("Merge main");
+    expect(f.getByRole("textbox", { name: "Max runs" })).toHaveValue("8");
+    expect(f.getByRole("combobox", { name: "Merge main" })).toHaveValue("always");
   });
 
   it("a 400 shows the error at its key and keeps the edits", async ({ signal }) => {

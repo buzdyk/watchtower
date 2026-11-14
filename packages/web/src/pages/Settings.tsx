@@ -180,8 +180,9 @@ function SettingsForm({ team, start, onSaved }: { team: string; start: SettingsV
   const [error, setError] = useState<string | null>(null);
   // The errors of a 400, at their key. An edit of the key clears its error.
   const [apiErrors, setApiErrors] = useState<Partial<Record<SettingKey, string>>>({});
-  // The current version after a save got 409 for its base.
-  const [conflict, setConflict] = useState<number | null>(null);
+  // The current version after a save got 409 for its base, and the keys that it and the form changed to different
+  // values.
+  const [conflict, setConflict] = useState<{ number: number; keys: SettingKey[] } | null>(null);
   const [saved, setSaved] = useState<number | null>(null);
 
   const errors = fieldErrors(fields);
@@ -224,12 +225,18 @@ function SettingsForm({ team, start, onSaved }: { team: string; start: SettingsV
         setApiErrors(byKey);
         if (other.length > 0 || Object.keys(byKey).length === 0) setError(`Could not save: ${other.join("; ") || errorText(err)}`);
       } else {
-        // A 409 for the base: the form moves its base to the current version and keeps the edits, so a new Save
-        // writes them over it. A 409 for settings equal to the current version keeps the base.
+        // A 409 for the base: the form moves its base to the current version key by key. A key that the user did not
+        // change takes the value of the current version. A key that the user changed keeps the value of the user, so
+        // a new Save writes only the changes of the user over the current version. A 409 for settings equal to the
+        // current version keeps the base.
         const now = status === 409 ? await currentVersion(client, team) : null;
         if (now && now.number !== base.number) {
+          const mine = changedKeys(base.settings, draft);
+          const theirs = changedKeys(base.settings, now.settings);
+          const different = changedKeys(draft, now.settings);
           setBase({ number: now.number, settings: now.settings });
-          setConflict(now.number);
+          setFields(Object.assign(fieldsOf(now.settings), Object.fromEntries(mine.map((key) => [key, fields[key]]))));
+          setConflict({ number: now.number, keys: mine.filter((key) => theirs.includes(key) && different.includes(key)) });
         } else setError(`Could not save: ${errorText(err)}`);
       }
     } finally {
@@ -311,11 +318,13 @@ function SettingsForm({ team, start, onSaved }: { team: string; start: SettingsV
         </div>
         {conflict !== null && (
           <p className="state-error" role="alert">
-            Version {conflict} is now the current version of {team}. Your edits are kept, and a new Save writes them over
-            version {conflict}.{" "}
+            Version {conflict.number} is now the current version of {team}. The form shows its values and keeps your
+            changes. A new Save writes your changes over version {conflict.number}.
+            {conflict.keys.length > 0 &&
+              ` Version ${conflict.number} also changed ${conflict.keys.map((k) => SETTING_LABELS[k]).join(", ")} to a different value: the form keeps your value.`}{" "}
             {/* In a new tab: the edits stay in this page. */}
-            <Link to={settingsVersionPath(team, conflict)} target="_blank" rel="noopener">
-              See v{conflict}
+            <Link to={settingsVersionPath(team, conflict.number)} target="_blank" rel="noopener">
+              See v{conflict.number}
             </Link>
           </p>
         )}
