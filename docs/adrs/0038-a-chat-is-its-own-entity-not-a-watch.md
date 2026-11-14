@@ -23,8 +23,10 @@ a chat", and the chat branches of claim and resume.
   `ask_question`, `record_decision`, `link_adr`, `record_ask`, `record_check` or review tools.
 - A chat starts watches: the Start button of a suggestion card, and Scope and Dev of an extraction. A
   watch always has an issue, apart from an ops watch and a check watch.
-- Close and Open replace Mark done and Reopen for a chat. Close refuses only while the chat run is
-  queued or running.
+- Close and Open replace Mark done and Reopen for a chat. Close refuses while the chat run is
+  queued, running or interrupted. Close acks each unacked wakeup of the chat with delivered false,
+  and dismisses the open questions of the chat (a moved chat can have them). Open resumes no run;
+  an unread message waits again. Unfiled extractions stay in the inbox and do not block Close.
 - [ADR 0011](0011-chats-run-in-the-primary-checkout.md) (the primary checkout and the setup of the
   session, apart from the `watchtower` tools), [ADR 0019](0019-chats-are-read-only.md) (read-only,
   more than one open chat) and
