@@ -171,7 +171,8 @@ const NO_DRAIN_LINE = "The answer was drain, and no step restarted the runner, s
 export function drainEndLine(d: OpsDrainEnd): string {
   switch (d.end) {
     case "skipped":
-      return "No drain ran: no runner held a live lease, the api did not answer, or no run was running. The restart ran at once. The timeline of the run says why.";
+      // drainRunner skips for more than one reason, and gives none of them: the timeline has the reason.
+      return "No drain ran. The restart ran at once. The timeline of the run says why.";
     case "idle":
       return "The drain ended: no run was running. Then the restart ran.";
     case "until":

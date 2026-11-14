@@ -332,6 +332,21 @@ describe("the drain of op_execute", () => {
     expect(log).toEqual(["make up"]);
   });
 
+  it("a write of the drain record that fails: the summary names no cause, and the timeline gives it", async () => {
+    const { call, fake, log, tools } = await drainSetup("up", DRAIN);
+    fake.runner.drain.mockRejectedValue(new ApiRequestError(400, { error: "the runner holds no lease" }));
+    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, drain: { end: "skipped" } });
+    expect(log).toEqual(["make up"]);
+    expect(drainTexts(fake).at(-1)).toMatch(/^No drain: the write of the drain record failed \(.+\)\. The restart runs at once\.$/);
+    await call(OP_FINISH, { status: "failed", summary: "Test." });
+    expect(tools.finished()!.summary).toContain("No drain ran. The restart ran at once. The timeline of the run says why.");
+    expect(tools.finished()!.summary).not.toContain("the api did not answer");
+  });
+
+  it("drainEndLine of a skipped drain names no cause", () => {
+    expect(drainEndLine({ end: "skipped" })).toBe("No drain ran. The restart ran at once. The timeline of the run says why.");
+  });
+
   it("drainEndLine names the runs that the restart interrupts at until", () => {
     expect(drainEndLine({ end: "until", interrupted: ["dev1 WT-7 implementation"] })).toBe("The drain ended at its until. The restart interrupted these runs: dev1 WT-7 implementation.");
   });
