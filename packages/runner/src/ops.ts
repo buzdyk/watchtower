@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
-import { open, readFile, readlink, stat } from "node:fs/promises";
+import { lstat, open, readFile, readlink, rm, rmdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { OpsAction, OpsFollowUp, ReleaseCommit, ReleasePr, RunStackService } from "@watchtower/contract";
 import { MAKE_STATE } from "./run-env.ts";
@@ -119,6 +119,12 @@ export const FILES_READ = [...NO_QUOTES, "diff", "--name-only", "-z"];
 export const MERGE_BASE_READ = ["merge-base", "HEAD", "origin/main"];
 // The read of the files with a conflict of a merge in progress.
 export const CONFLICTS_READ = [...FILES_READ, "--diff-filter=U"];
+// The read of the paths that origin/main adds to HEAD, before the merge step: a failed merge can write them as
+// untracked files. With --no-renames, the new path of a renamed file is an added path too.
+export const ADDED_READ = [...FILES_READ, "--no-renames", "--diff-filter=A", "HEAD", "origin/main"];
+// The read of the untracked files among the paths that follow it. The paths are literal, not patterns. Without
+// --exclude-standard, an ignored file is untracked too.
+export const UNTRACKED_READ = ["--literal-pathspecs", ...NO_QUOTES, "ls-files", "-z", "--others", "--"];
 // The read of the changed tracked files of the checkout.
 export const STATUS_READ = [...NO_QUOTES, "status", "--porcelain", "-z", "--untracked-files=no"];
 // The read of MERGE_HEAD: exit 0 when a merge is in progress, 1 when it is not.
@@ -164,6 +170,14 @@ export type ExecuteResult = {
   // pull and release: true when git cannot read MERGE_HEAD before the merge step. Then the merge did not run, the
   // merge step failed with the exit code of the read, and the output has the read.
   mergeNotRun?: true;
+  // pull and release: the paths that the supervisor removed after a failed merge. They are untracked files
+  // that origin/main adds, and that did not exist before the merge step. None when no cleanup ran, or when git cannot
+  // read which of these paths are untracked: then nothing is removed, and keptFiles has each of them.
+  removedFiles?: string[];
+  // pull and release: the paths of origin/main that the failed merge wrote, and that stay after the cleanup: the
+  // untracked files that the supervisor cannot remove. When git cannot read which paths are untracked, each path
+  // that origin/main adds and that did not exist before the merge step. None when no cleanup ran.
+  keptFiles?: string[];
   // release: the previous SHA, the SHA of the newest done release. Null for the first release.
   prevSha?: string | null;
   // release: the follow-up of the files since the previous SHA, up when the files are not known, null for none. It
@@ -172,6 +186,17 @@ export type ExecuteResult = {
 };
 
 export type OpsPort = ReturnType<typeof createOps>;
+
+// The paths that origin/main adds to HEAD, read before the merge step. existed: the paths and the directories of the
+// paths that existed in the work tree then.
+type Added = { paths: string[]; existed: Set<string> };
+
+// The directories of a path of git, the deepest first: "a/b/c.txt" gives "a/b" and "a".
+function parents(path: string): string[] {
+  const out: string[] = [];
+  for (let i = path.lastIndexOf("/"); i > 0; i = path.lastIndexOf("/", i - 1)) out.push(path.slice(0, i));
+  return out;
+}
 
 // The env of a command has no WATCHTOWER_RUN: with it, make up starts no runner and make runner fails. The
 // state of make (MAKE_STATE) goes too, as in the start of the runner by the Makefile. WORKTREE_RUNNER
@@ -294,6 +319,11 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
     let mergeOfRun = false;
     // True when git cannot read MERGE_HEAD before the merge step: then the merge did not run.
     let mergeNotRun = false;
+    // The paths that origin/main adds, read before the merge step, with the ones that existed in the work tree then.
+    // Null when git cannot read them: then no cleanup runs after a failed merge.
+    let added: Added | null = null;
+    // The cleanup after a failed merge that did not move HEAD. None when no cleanup ran.
+    let cleaned: Pick<ExecuteResult, "removedFiles" | "keptFiles"> = {};
     const steps = async (list: readonly Step[]): Promise<ExecResult & { step: string | null }> => {
       for (const [file, ...args] of list) {
         const step = [file, ...args].join(" ");
@@ -310,6 +340,7 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
           }
           mergeOfRun = read.exitCode === 1;
         }
+        if (pulls && (step === FF_MERGE_STEP || step === MERGE_STEP)) added = await addedPaths();
         const result = await exec(file, args, { ...options, env, timeout: STEP_TIMEOUTS[step] });
         output += `$ ${step}\n${result.output}`;
         if (pulls && (step === FF_MERGE_STEP || step === MERGE_STEP)) {
@@ -324,6 +355,9 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
             headUnknown = true;
             return null;
           });
+          // A merge that failed and did not move HEAD can leave the new files of origin/main as untracked files.
+          // When HEAD moved, or git cannot read it, the files can be in HEAD: they stay.
+          if (!merged && added && after !== null && after === before) cleaned = await removeAdded(added);
         }
         if (result.exitCode !== 0) return { ...result, step };
       }
@@ -332,7 +366,7 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
     let end = await steps(pulls ? actionSteps(action, ahead) : OPS_COMMANDS[action]);
     const { changedFiles: mergeFiles, ...facts } = {
       ...(await pulled()),
-      ...(pulls ? { localCommits: ahead, ...stopped } : {}),
+      ...(pulls ? { localCommits: ahead, ...stopped, ...cleaned } : {}),
       ...(mergeNotRun ? { mergeNotRun } : {}),
     };
     const release = action === "release" ? await sinceRelease() : {};
@@ -363,6 +397,57 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
       return { ...conflicts, aborted: abort.exitCode === 0 };
     }
 
+    // The paths that origin/main adds to HEAD, and the ones of them and of their directories that exist in the work
+    // tree now. Null when git cannot read them: the read goes in the output, and the merge runs all the same.
+    async function addedPaths(): Promise<Added | null> {
+      const read = await exec("git", ADDED_READ, { ...options, whole: true });
+      if (read.exitCode !== 0) {
+        output += `$ git ${ADDED_READ.join(" ")}\n${read.output}git exited with ${read.exitCode}, so no cleanup runs after a failed merge.\n`;
+        return null;
+      }
+      const paths = nulList(read.output);
+      const existed = new Set<string>();
+      for (const path of paths) {
+        if (await exists(path)) existed.add(path);
+        for (const dir of parents(path)) if (!existed.has(dir) && (await exists(dir))) existed.add(dir);
+      }
+      return { paths, existed };
+    }
+
+    // Removes each added path that is untracked now and did not exist before the merge step, then the new directories
+    // that this leaves empty. A tracked file stays (ADR 0017). A failed remove goes in the output, and the path goes in
+    // keptFiles. When git cannot read which paths are untracked, nothing is removed, and each path goes in keptFiles.
+    async function removeAdded({ paths, existed }: Added): Promise<Pick<ExecuteResult, "removedFiles" | "keptFiles">> {
+      const written: string[] = [];
+      for (const path of paths) if (!existed.has(path) && (await exists(path))) written.push(path);
+      if (!written.length) return { removedFiles: [], keptFiles: [] };
+      const args = [...UNTRACKED_READ, ...written];
+      const read = await exec("git", args, { ...options, whole: true });
+      if (read.exitCode !== 0) {
+        output += `$ git ${UNTRACKED_READ.join(" ")} <${written.length} paths>\n${read.output}git exited with ${read.exitCode}, so the supervisor removed no file.\n`;
+        return { keptFiles: written };
+      }
+      const untracked = new Set(nulList(read.output));
+      const removedFiles: string[] = [];
+      const keptFiles: string[] = [];
+      for (const path of written) {
+        if (!untracked.has(path)) continue;
+        try {
+          await rm(join(cwd, path));
+          removedFiles.push(path);
+          output += `removed ${path}: an untracked file of origin/main that the failed merge wrote.\n`;
+        } catch (err) {
+          keptFiles.push(path);
+          output += `cannot remove ${path}: ${(err as Error).message}\n`;
+        }
+      }
+      // The deepest directory first. rmdir fails on a directory that is not empty: it stays.
+      const dirs = [...new Set(removedFiles.flatMap(parents))].filter((dir) => !existed.has(dir));
+      dirs.sort((a, b) => b.length - a.length);
+      for (const dir of dirs) await rmdir(join(cwd, dir)).catch(() => {});
+      return { removedFiles, keptFiles };
+    }
+
     async function pulled(): Promise<Pick<ExecuteResult, "changedFiles" | "headMoved">> {
       if (before === null) return {};
       // The merge can have moved HEAD, so neither the move nor its files are known.
@@ -388,6 +473,16 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
       output += `$ git ${args.join(" ")}\n${result.output}git exited with ${result.exitCode}, so the follow-up is up.\n`;
       return {};
     }
+  }
+
+  // True when the path exists in the work tree, also as a broken symlink. Only ENOENT and ENOTDIR give false. Each
+  // other error, as EACCES, gives true: before the merge step, the path then stays; after it, a path that git cannot
+  // read is not in the untracked list, so it stays.
+  async function exists(path: string): Promise<boolean> {
+    return lstat(join(cwd, path)).then(
+      () => true,
+      (err: NodeJS.ErrnoException) => err.code !== "ENOENT" && err.code !== "ENOTDIR",
+    );
   }
 
   // Runs the steps of runner in a project, step by step, as execute does. Throws, and runs nothing, for a contract
