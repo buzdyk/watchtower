@@ -75,9 +75,9 @@ export const packageInstalls = (contract: string, digest: string | null) => {
 // supervisor claims as usual. It logs once.
 export const runnerWaits = (runs: string[]) =>
   `supervisor: the runner package of the api is installed. The supervisor runs watchtower runner when no run of the team runs. Running: ${runs.join(", ")}.`;
-// The log line when a stop of the user comes after the install and before watchtower runner, with no runner run that
-// installed the package in that time. The runner keeps its
-// package. The next supervisor runs on the new package, and starts the runner again on it (runnerRestarts).
+// The log line when a stop of the user comes after the install and before watchtower runner, and no runner run installed
+// the package in that time. The runner keeps its package. The next supervisor runs on the new package, and starts the
+// runner again on it (runnerRestarts).
 export const RUNNER_NOT_RESTARTED =
   "supervisor: the stop came before watchtower runner, so the runner keeps its old package. The next supervisor starts the runner again on the new package when no run of the team runs";
 // The log line before watchtower runner for a runner of another package than the package of this supervisor: a stop
@@ -287,12 +287,9 @@ export function createSupervisor({
     otherContract = other;
   }
 
-  // The install of the package of the api with no ops run and no agent turn, before an ops claim: the steps of the
-  // runner action of a project (watchtower install <contract>, then watchtower runner). It runs when the api gives
-  // another package (apiPackage). Only a supervisor that installs (installs), only when no run of the team runs, and at
-  // most one try of a package each PACKAGE_RETRY_MS. True when the install or watchtower runner starts: the tick then
-  // claims no run. After an install that exited 0, the next ticks run only watchtower runner, when no run of the team
-  // runs (pendingStart). When the api gives no other package, a runner of another package starts again (restartRunner).
+  // The steps of the runner action of a project with no ops run and no agent turn, when the api gives another package
+  // and no run of the team runs (docs/supervisor.md). One try of a package each PACKAGE_RETRY_MS. True when a step
+  // starts: the tick then claims no run. With pendingStart, only watchtower runner runs.
   async function installPackage(health: ApiHealth | null): Promise<boolean> {
     if (!installs) return false;
     if (pendingStart) {
@@ -361,13 +358,9 @@ export function createSupervisor({
     return [...runs.filter((r) => r.status === "running").map((r) => r.id), ...unreadable.map((err) => err.runId ?? "a run without an ID")];
   }
 
-  // The steps of installPackage. watchtower install runs at once: it does not stop the runner. The runner can claim a
-  // run during the install, so watchtower runner, which stops the runner, runs only when no run of the team runs. When
-  // runs of the team run, the start is pending (pendingStart): the supervisor claims as usual, and a later tick runs
-  // watchtower runner. A failed install keeps the old package current: the supervisor goes on with it. A stop of the
-  // user before watchtower runner wins: the supervisor exits with 0, and the next supervisor starts the runner again
-  // (restartRunner). After watchtower runner, the supervisor stops, and serve gives "restart": the loop starts it
-  // again on the new package.
+  // watchtower install at once, then watchtower runner only when no run of the team runs: the runner can claim a run
+  // during the install. Else the start is pending (pendingStart), and the supervisor claims as usual. After watchtower
+  // runner, serve gives "restart", and the loop starts the supervisor on the new package.
   async function installThenStart(contract: string, key: string): Promise<void> {
     const install = projectRunnerSteps(contract)[0]!.join(" ");
     const installed = await ops.executeProjectInstall(contract).catch((err: Error) => failed(err, install));
@@ -403,12 +396,9 @@ export function createSupervisor({
 
   const failed = (err: Error, step: string): ExecuteResult => ({ exitCode: 1, outputTail: err.message, failedStep: step });
 
-  // watchtower runner, when the runner runs another package than this supervisor and no run of the team runs. A stop
-  // can come after the install of the supervisor before this one and before its watchtower runner. One try for each
-  // package of the runner: a runner that still runs another package after it, for example after a watchtower install by
-  // hand, does not start again at each poll. The package of the runner after the start also counts: after such an
-  // install, the runner starts on another package, and it does not start again for it. True when watchtower runner
-  // starts: the tick then claims no run.
+  // watchtower runner, when the runner runs another package than this supervisor and no run of the team runs, for
+  // example after a stop while a start was pending. One try for each package of the runner, also the package after the
+  // start, so a watchtower install by hand does not restart the runner at each poll. True when watchtower runner starts.
   async function restartRunner(): Promise<boolean> {
     const digest = await ops.runnerPackageDigest().catch(() => null);
     if (digest === null || digest === packageDigest || restartedRunners.has(digest)) return false;
