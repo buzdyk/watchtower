@@ -53,7 +53,7 @@ export function ProcessPage() {
           {state.data ? "Could not refresh. Showing the last data." : `Could not load: ${state.error.message}`}
         </p>
       )}
-      {state.data && <LiveWork watches={state.data.watches} sightings={state.data.sightings} />}
+      {state.data && <LiveWork watches={state.data.watches} sightings={state.data.sightings} stale={state.error !== undefined} />}
       <p className="process-intro">
         The status machines of the Quint specs in <code>specs/quint</code>, with the live runs, issues, sightings and PRs
         in their states. A live state that the spec does not have shows in red.

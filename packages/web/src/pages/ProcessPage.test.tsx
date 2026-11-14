@@ -373,6 +373,35 @@ describe("process page", () => {
       expect(within(table).getByText("Stale heartbeat")).toBeInTheDocument();
     });
 
+    it("gives no marks of time while the data is old after a failed load", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const watches = [inProgressWatch({ latestRun: run({ status: "running", lastHeartbeatAt: ago(10_000), statusAt: ago(MIN) }) })];
+      let fail = false;
+      const inProgress = vi.fn(async () => {
+        if (fail) throw new Error("down");
+        return watches;
+      });
+      const v = view(fakeClient({ inProgress }), "/process");
+      const table = await within(page(v)).findByRole("table");
+      expect(within(table).queryByText("Stale heartbeat")).toBeNull();
+      fail = true;
+      // Past the heartbeat limit and a fallback load: the load fails, and the page keeps the last data.
+      await act(() => vi.advanceTimersByTimeAsync(HEARTBEAT_LIMIT_MS + FALLBACK_LOAD_MS));
+      expect(inProgress.mock.calls.length).toBeGreaterThan(1);
+      expect(within(page(v)).getByRole("alert")).toHaveTextContent("Could not refresh. Showing the last data.");
+      expect(within(liveTable(v)).queryByText("Stale heartbeat")).toBeNull();
+    });
+
+    it("shows the time since the merge for a merged PR, not the time since it opened", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-10-25T12:00:00Z"));
+      const merged = inProgressWatch({ id: "w1", issue: "WT-1", prUrl: prUrl(1), prOpenedAt: ago(5 * 24 * 60 * MIN), prMergedAt: ago(60 * MIN) });
+      const v = view(fakeClient({ inProgress: async () => [merged] }), "/process");
+      const table = await within(page(v)).findByRole("table");
+      const prCell = () => within(table).getAllByRole("row")[1]!.querySelector("td[data-label='PR']")!;
+      expect(prCell().textContent).toBe("Merged · 1h 0m");
+    });
+
     it("filters by team, only with more than one team", async ({ signal }) => {
       const user = setupUser(signal);
       const one = view(fakeClient({ inProgress: async () => [inProgressWatch({ id: "w1", issue: "WT-1" })] }), "/process");

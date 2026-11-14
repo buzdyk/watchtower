@@ -48,6 +48,15 @@ describe("marksOf", () => {
     expect(kinds(waiting(ago(WAITING_LIMIT_MS - 1000)))).toEqual([]);
   });
 
+  it("gives no marks of time when the data is old, and keeps the other marks", () => {
+    const old = (over: Parameters<typeof run>[0]) => marksOf(inProgressWatch({ latestRun: run(over) }), null).map((m) => m.kind);
+    expect(old({ status: "running", lastHeartbeatAt: ago(HEARTBEAT_LIMIT_MS * 10), claimedAt: ago(HEARTBEAT_LIMIT_MS * 10) })).toEqual([]);
+    expect(old({ status: "queued", statusAt: ago(QUEUED_LIMIT_MS * 10) })).toEqual([]);
+    expect(old({ status: "waiting", statusAt: ago(WAITING_LIMIT_MS * 10) })).toEqual([]);
+    expect(old({ status: "failed" })).toEqual(["failed"]);
+    expect(old({ status: "interrupted" })).toEqual(["interrupted"]);
+  });
+
   it("marks an open PR when the newest run is a done dev run", () => {
     const pr = (over: Parameters<typeof run>[0], merged = false) =>
       inProgressWatch({ prUrl, prOpenedAt: ago(1000), prMergedAt: merged ? ago(500) : null, latestRun: run({ status: "done", ...over }) });

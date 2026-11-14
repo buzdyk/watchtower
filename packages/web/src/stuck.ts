@@ -6,8 +6,8 @@ import { MACHINES, prState, specState, type Machine, type MachineId } from "./pr
 // unhealthy. Before the first heartbeat, the claim time counts, as in the runner. A waiting run gets no heartbeats.
 export const HEARTBEAT_LIMIT_MS = 2 * 60_000;
 
-// A queued run that no blocker and no check run holds waits long after this time. It can also wait for a free slot of
-// max_runs.
+// A queued run that no blocker and no check run holds waits long after this time. A queued run that waits for a free
+// slot of max_runs also gets the mark.
 export const QUEUED_LIMIT_MS = 30 * 60_000;
 
 // A waiting run waits long after this time: its question has had no answer for a day.
@@ -19,14 +19,18 @@ export type Mark = { kind: MarkKind; text: string };
 export const healthy = (at: string, now: number): boolean => now - new Date(at).getTime() <= HEARTBEAT_LIMIT_MS;
 
 // The marks of a watch that is not done: what is stuck in its newest run, its PR or its states. Empty: nothing is
-// stuck. A PR that is open while the newest run is a done dev run got no handoff (WT-590, WT-596).
-export function marksOf(watch: InProgressWatch, now: number, machines: Machine[] = MACHINES): Mark[] {
+// stuck. A PR that is open while the newest run is a done dev run got no handoff (WT-590, WT-596). now is null when
+// the data is old, for example after a failed load: the data does not tell if a run got a heartbeat or a new status
+// since then, so the marks of time (stale heartbeat, waits long) do not show.
+export function marksOf(watch: InProgressWatch, now: number | null, machines: Machine[] = MACHINES): Mark[] {
   const marks: Mark[] = [];
   const run = watch.latestRun;
-  const since = (at: string) => now - new Date(at).getTime();
   if (run) {
     if (run.status === "interrupted") marks.push({ kind: "interrupted", text: "Interrupted" });
     if (run.status === "failed") marks.push({ kind: "failed", text: "Failed" });
+  }
+  if (run && now !== null) {
+    const since = (at: string) => now - new Date(at).getTime();
     // The last sign of life of a running run. A run with no claim time has its status time.
     if (run.status === "running" && !healthy(run.lastHeartbeatAt ?? run.claimedAt ?? run.statusAt, now))
       marks.push({ kind: "stale-heartbeat", text: "Stale heartbeat" });
@@ -53,8 +57,8 @@ export function marksOf(watch: InProgressWatch, now: number, machines: Machine[]
 export type LiveRow = { watch: InProgressWatch; marks: Mark[]; statusAt: string };
 
 // The rows of the live table: the rows with a mark first, then the oldest status first. A watch with no run has
-// the time of the watch.
-export function liveRows(watches: InProgressWatch[], now: number, machines: Machine[] = MACHINES): LiveRow[] {
+// the time of the watch. now is null when the data is old, as in marksOf.
+export function liveRows(watches: InProgressWatch[], now: number | null, machines: Machine[] = MACHINES): LiveRow[] {
   const rows = watches.map((watch) => ({ watch, marks: marksOf(watch, now, machines), statusAt: watch.latestRun?.statusAt ?? watch.createdAt }));
   return rows.sort(
     (a, b) =>

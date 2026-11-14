@@ -25,8 +25,10 @@ const plural = (count: number, one: string, more: string) => `${count} ${count =
 
 // The live work at the top of the Process page: one row for each watch that is not done, the stuck ones first. It
 // reads the data of the page and the clock of the page, so a mark and a time in a status change also when no load
-// ends. The rows have no actions: the Watches pages have them.
-export function LiveWork({ watches, sightings }: { watches: InProgressWatch[]; sightings: Sighting[] }) {
+// ends. The rows have no actions: the Watches pages have them. stale: the last load failed, so the data is old. Then
+// the rows get no marks of time: the sort, the Only stuck filter, the count of the rows and the Marks cells all read the
+// marks of liveRows.
+export function LiveWork({ watches, sightings, stale }: { watches: InProgressWatch[]; sightings: Sighting[]; stale: boolean }) {
   const now = useNow();
   const id = useId();
   const [team, setTeam] = useState<string | null>(null);
@@ -36,7 +38,7 @@ export function LiveWork({ watches, sightings }: { watches: InProgressWatch[]; s
   const picked = team !== null && teams.includes(team) ? team : null;
   const rows = liveRows(
     watches.filter((w) => picked === null || w.team === picked),
-    now,
+    stale ? null : now,
   ).filter((r) => !onlyStuck || r.marks.length > 0);
   const open = sightings.filter((s) => s.status === "open").length;
 
@@ -103,6 +105,8 @@ function LiveRowView({ row, now }: { row: LiveRow; now: number }) {
   const { watch, marks } = row;
   const run = watch.latestRun;
   const pr = prState(watch);
+  // The time since the PR got its state: the open time of an open PR, the merge time of a merged PR.
+  const prAt = pr === "merged" ? watch.prMergedAt : watch.prOpenedAt;
   const title = watchTitle(watch);
   return (
     <tr className={marks.length > 0 ? "live-stuck" : undefined}>
@@ -129,10 +133,10 @@ function LiveRowView({ row, now }: { row: LiveRow; now: number }) {
         ) : (
           <>
             {pr === "open" ? "Open" : "Merged"}
-            {watch.prOpenedAt && (
+            {prAt && (
               <>
                 {" · "}
-                <Since at={watch.prOpenedAt} now={now} />
+                <Since at={prAt} now={now} />
               </>
             )}
           </>
