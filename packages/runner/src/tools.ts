@@ -304,11 +304,13 @@ export function createToolset({
             if (prUrl && (await prCheck.github.prState({ cwd: prCheck.cwd, url: prUrl })).state === "MERGED") {
               const now = await client.extractions.get(extractionId);
               if (now.status === "fixed" && now.sha === input.sha) return { extractionId: now.id, status: now.status, sha: now.sha };
-              return {
-                extractionId,
-                status: "not fixed",
-                reason: `The PR ${prUrl} merged, so the fix is not in it. The extraction is not marked fixed: its status is ${now.status}. A fixing extraction stays fixing until the runner stores the merge of the watch, which files it as a leftover.`,
-              };
+              const reason =
+                now.status === "fixed"
+                  ? `The PR ${prUrl} merged, so the fix is not in it. The extraction is already fixed in ${now.sha}.`
+                  : now.status === "fixing"
+                    ? `The PR ${prUrl} merged, so the fix is not in it. The extraction is not marked fixed, and it stays fixing. The user can set it back to unfiled.`
+                    : `The PR ${prUrl} merged, so the fix is not in it. The extraction is not marked fixed: its status is ${now.status}.`;
+              return { extractionId, status: "not fixed", reason };
             }
           }
           const extraction = await client.extractions.fixed(extractionId, input);

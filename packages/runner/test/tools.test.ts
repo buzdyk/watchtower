@@ -226,7 +226,7 @@ describe("watchtower tools", () => {
       expect(JSON.parse((res.content[0] as { text: string }).text)).toEqual({ extractionId: "e1", status: "fixed", sha });
     });
 
-    it("gives the status that the api holds when the PR merged into another branch, and promises no filing", async () => {
+    it("tells the agent that a fixing extraction stays fixing when the PR merged into another branch, with no promise of a filing", async () => {
       const { fake, github, call } = withPr(prUrl);
       github.prState.mockResolvedValueOnce({ state: "MERGED", mergedAt: "2026-10-28T09:00:00Z", base: "wt-500-base" });
       fake.extractions.get.mockResolvedValueOnce(extraction({ id: "e1", status: "fixing" }));
@@ -235,8 +235,21 @@ describe("watchtower tools", () => {
       const out = JSON.parse((res.content[0] as { text: string }).text);
       expect(out).toMatchObject({ extractionId: "e1", status: "not fixed" });
       expect(out.reason).toBe(
-        `The PR ${prUrl} merged, so the fix is not in it. The extraction is not marked fixed: its status is fixing. A fixing extraction stays fixing until the runner stores the merge of the watch, which files it as a leftover.`,
+        `The PR ${prUrl} merged, so the fix is not in it. The extraction is not marked fixed, and it stays fixing. The user can set it back to unfiled.`,
       );
+    });
+
+    it("names the sha of the earlier fix when a call after the merge gives another sha", async () => {
+      const shaA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+      const { fake, github, call } = withPr(prUrl);
+      github.prState.mockResolvedValueOnce({ state: "MERGED", mergedAt: "2026-10-28T09:00:00Z", base: "main" });
+      fake.extractions.get.mockResolvedValueOnce(extraction({ id: "e1", status: "fixed", sha: shaA }));
+      const res = await call({ extractionId: "e1", sha });
+      expect(fake.extractions.fixed).not.toHaveBeenCalled();
+      const out = JSON.parse((res.content[0] as { text: string }).text);
+      expect(out).toMatchObject({ extractionId: "e1", status: "not fixed" });
+      expect(out.reason).toContain(`already fixed in ${shaA}`);
+      expect(out.reason).not.toContain("its status is fixed");
     });
 
     it("calls the api when the PR is open, or closed with no merge", async () => {
