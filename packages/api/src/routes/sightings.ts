@@ -134,12 +134,12 @@ export function sightingRoutes(db: Api) {
               `issue ${sighting.issue} is ${sighting.issueStatus ?? "not synced"}: a dev run needs ${SIGHTING_DEV_STATUSES.join(" or ")}`,
             );
           }
-          const kind = input.action === "dev" ? "implementation" : "scoping";
+          const kind = input.action === "dev" ? "dev" : "scoping";
           await startWatch(tx, {
             issue: sighting.issue,
             kind,
             prompt: input.message ?? "",
-            fromSighting: kind === "implementation",
+            fromSighting: kind === "dev",
             startedBy: "watchtower",
           });
         }

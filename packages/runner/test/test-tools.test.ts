@@ -65,7 +65,7 @@ describe("the test tools of a check run", () => {
   it("are not tools of a run of another kind", () => {
     const { client } = fakeClient();
     const test = { pr: TEST_PR, repo: "buzdyk/watchtower", github: fakeGitHub(), cwd: "/repo" };
-    for (const kind of ["implementation", "handoff", "answer", "chat", null] as const) {
+    for (const kind of ["dev", "handoff", "answer", "chat", null] as const) {
       const names = createToolset({ client, runId: "r1", issue: "WT-12", kind, test }).tools.map((t) => t.name);
       for (const name of TEST_TOOLS) expect(names, `${kind}`).not.toContain(name);
     }
@@ -182,7 +182,7 @@ describe("the test tools of a check run", () => {
 
     it("refuses another kind without a request", async () => {
       const { call, writes } = setup();
-      for (const kind of ["merge", "implementation", "chat"]) expect((await call("test_start_run", { pr: TEST_PR, kind })).isError).toBe(true);
+      for (const kind of ["merge", "dev", "chat"]) expect((await call("test_start_run", { pr: TEST_PR, kind })).isError).toBe(true);
       expect(writes()).toEqual([]);
     });
   });

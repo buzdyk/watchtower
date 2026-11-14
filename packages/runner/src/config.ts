@@ -24,6 +24,7 @@ const NAMES: Record<keyof TeamSettings, string> = {
   mergeHoldPaths: "merge_hold_paths",
   outputProofThreshold: "output_proof_threshold",
   lightReviewThreshold: "light_review_threshold",
+  skimMaxLines: "skim_max_lines",
   releaseTestPr: "release_test_pr",
   maxRuns: "max_runs",
 };

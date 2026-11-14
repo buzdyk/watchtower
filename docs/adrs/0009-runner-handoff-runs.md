@@ -40,7 +40,7 @@ applies in a subagent.
   with no PR takes the open PR of the branch.
 - A handoff run will run in the worktree of the issue, on the branch of the PR. Its first
   message will be `/handoff-pr <PR number>`.
-- A handoff run will get the tools of an implementation run, and also `Agent` and `Skill`. The
+- A handoff run will get the tools of a dev run, and also `Agent` and `Skill`. The
   session will list only the skills that `/handoff-pr` uses: `handoff-pr`, `grill-pr`,
   `grill-pr-review` and `proof-pr`. The SDK will enforce this limit for the main agent. The limit
   is meant for each subagent too. The first live run will check it.

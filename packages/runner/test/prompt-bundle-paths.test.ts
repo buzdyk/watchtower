@@ -24,7 +24,7 @@ import { issue } from "./fakes.ts";
 // Each bundle of a team needs each file that a prompt names (WT-430).
 
 const BUNDLE = "/bundle";
-const KINDS: RunKind[] = ["scoping", "implementation", "review", "handoff", "merge", "answer", "chat", "ops", "check"];
+const KINDS: RunKind[] = ["scoping", "dev", "review", "handoff", "merge", "answer", "chat", "ops", "check"];
 const SHAPES: Shape[] = [
   ...(["shots", "output"] as const).flatMap((proof) => (["full", "light"] as const).map((review) => ({ proof, review }))),
   { proof: "output", review: "skim" },

@@ -27,6 +27,7 @@ import { DiskHold } from "../components/DiskHold.tsx";
 import { RepoOf } from "../components/RunnerRow.tsx";
 import { FailedMark } from "../components/FailedMark.tsx";
 import { IssueHeader } from "../components/IssueHeader.tsx";
+import { UsageLine } from "../components/UsageLine.tsx";
 import { MergeVerdict } from "../components/MergeVerdict.tsx";
 import { PrMergedBadge } from "../components/PrMergedBadge.tsx";
 import { Markdown } from "../components/Markdown.tsx";
@@ -380,6 +381,8 @@ function WatchChat({ watchId }: { watchId: string }) {
   );
   // Only the runner of the team of the watch claims its runs (ADR 0033).
   const teamLine = state.data && <TeamLine team={state.data.watch.team} />;
+  // The sums of all the runs of the watch. Each load of the watch reads them again.
+  const usageLine = <UsageLine usage={state.data?.watch.usage ?? null} label="Tokens of all runs" />;
   // A chat moved from the watches to its own page (ADR 0038): the watch id of a moved chat is its chat id.
   if (!state.data && state.error instanceof ApiRequestError && state.error.status === 404) return <MovedChat id={watchId} />;
   return (
@@ -394,6 +397,7 @@ function WatchChat({ watchId }: { watchId: string }) {
           )}
           {teamLine}
           {branchLine}
+          {usageLine}
         </IssueHeader>
       ) : (
         <header className="watch-header">
@@ -413,6 +417,7 @@ function WatchChat({ watchId }: { watchId: string }) {
           )}
           {teamLine}
           {branchLine}
+          {usageLine}
         </header>
       )}
       {/* The status is in the page before the hold, so a screen reader reads the line when the hold starts.
@@ -908,7 +913,7 @@ function FullHandoff({
   );
 }
 
-// An implementation run on the issue, after the scoping run or a failed dev run: the issue is in DEV_STATUSES
+// A dev run on the issue, after the scoping run or a failed dev run: the issue is in DEV_STATUSES
 // and no run of the watch is active. The message is optional: it is the first user message of the run. The
 // new run hides the form. IssueRuns keeps the sending state, so a start of any run or a write of the Full handoff
 // box disables the form and the run buttons.
@@ -930,10 +935,10 @@ function StartDevRun({
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    onSending("implementation");
+    onSending("dev");
     setError(null);
     try {
-      onStarted(await client.watches.startRun(watchId, { kind: "implementation", prompt }));
+      onStarted(await client.watches.startRun(watchId, { kind: "dev", prompt }));
       // The form goes from the page with its button, so the heading of the issue gets the focus.
       document.getElementById("page-title")?.focus();
     } catch (err) {
@@ -959,7 +964,7 @@ function StartDevRun({
       )}
       <div className="actions">
         <button type="submit" className="primary" disabled={sending !== null}>
-          {sending === "implementation" ? "Starting…" : "Start dev run"}
+          {sending === "dev" ? "Starting…" : "Start dev run"}
         </button>
       </div>
     </form>
@@ -1256,11 +1261,11 @@ function MarkDone({
 // A watch with an ops run is an ops watch: it takes no other run, no issue and no message (ADR 0017).
 const isOps = (watch: WatchWithRuns) => watch.runs.some((r) => r.kind === "ops");
 
-// The kind of a new run that does the work of the run. A run from before the kind was stored is an
-// implementation run when it has a branch, as in the runner. Null for a kind that the page cannot start.
+// The kind of a new run that does the work of the run. A run from before the kind was stored is a
+// dev run when it has a branch, as in the runner. Null for a kind that the page cannot start.
 function startKind(run: Run | undefined): StartKind | null {
   if (!run) return null;
-  const kind = StartKind.safeParse(run.kind ?? (run.branch ? "implementation" : "scoping"));
+  const kind = StartKind.safeParse(run.kind ?? (run.branch ? "dev" : "scoping"));
   return kind.success ? kind.data : null;
 }
 

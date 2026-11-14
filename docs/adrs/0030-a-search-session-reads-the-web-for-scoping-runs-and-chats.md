@@ -91,7 +91,7 @@ JSON, so a finding cannot close the fence.
 
 The findings go only to the store and to the scoping run or the chat that asked. No other run has
 `search_web`. The push gate denies `WebSearch` and `WebFetch` in each run that has the gate: an
-implementation, handoff, answer, merge, scoping and check run. A chat and a check run also
+dev, handoff, answer, merge, scoping and check run. A chat and a check run also
 disallow them. A run with `Bash` never gets a web tool.
 
 Rejected:

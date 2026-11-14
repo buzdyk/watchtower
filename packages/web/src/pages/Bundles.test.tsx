@@ -471,7 +471,8 @@ describe("the editor", () => {
         { path: "docs/agents/v3.md", content: "From v3\n", executable: false },
       ],
     });
-    expect(await main(v).findByRole("heading", { level: 1 })).toHaveTextContent("wt v4");
+    // The editor has a heading too: wait for the heading of the new version, not for any heading.
+    await main(v).findByRole("heading", { level: 1, name: "wt v4" });
   });
 
   it("Move the base names each file that the user and vN both changed, and keeps the text of the user in it", async ({ signal }) => {
@@ -700,12 +701,12 @@ describe("the bundle version on the run card of the watch page", () => {
 
   it("shows name vN with a link to the version for a run with a bundle version, and no bundle for a run with none", async ({ signal }) => {
     const user = setupUser(signal);
-    const loaded = run({ id: "r2", kind: "implementation", status: "done", bundleVersionId: "bv2", bundleVersion: { bundle: "wt", number: 2 } });
+    const loaded = run({ id: "r2", kind: "dev", status: "done", bundleVersionId: "bv2", bundleVersion: { bundle: "wt", number: 2 } });
     const none = run({ id: "r1", kind: "scoping", status: "done" });
     const v = view(fakeClient({ getWatch: async () => withRuns(none, loaded) }), "/watches/w1");
     await user.click(await v.findByRole("tab", { name: /^Runs/ }));
     const list = await v.findByRole("list", { name: "Runs" });
-    const card = within(list).getByRole("article", { name: "WT-12 implementation" });
+    const card = within(list).getByRole("article", { name: "WT-12 dev" });
     expect(within(card).getByRole("link", { name: "wt v2" })).toHaveAttribute("href", "/bundles/wt/versions/2");
     expect(within(card).getByText(/^Bundle/)).toHaveTextContent("Bundle wt v2");
     const other = within(list).getByRole("article", { name: "WT-12 scoping" });

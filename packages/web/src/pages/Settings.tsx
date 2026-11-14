@@ -6,7 +6,6 @@ import {
   AutoMerge,
   DEFAULT_TEAM_SETTINGS,
   DevAfterScoping,
-  HANDOFF_SKIM_MAX_LINES,
   HandoffAfterDev,
   MergeMain,
   type SettingsVersion,
@@ -116,6 +115,7 @@ type Fields = {
   releaseTestPr: string;
   outputProofThreshold: string;
   lightReviewThreshold: string;
+  skimMaxLines: string;
 };
 
 const fieldsOf = (s: TeamSettings): Fields => ({
@@ -128,6 +128,7 @@ const fieldsOf = (s: TeamSettings): Fields => ({
   releaseTestPr: s.releaseTestPr === null ? "" : String(s.releaseTestPr),
   outputProofThreshold: String(s.outputProofThreshold),
   lightReviewThreshold: String(s.lightReviewThreshold),
+  skimMaxLines: String(s.skimMaxLines),
 });
 
 // The error of each field that is not valid in the form.
@@ -138,6 +139,8 @@ function fieldErrors(fields: Fields): Partial<Record<SettingKey, string>> {
   const maxRuns = wholeNumber(fields.maxRuns, 1);
   if (maxRuns === null || Number.isNaN(maxRuns)) errors.maxRuns = "Give a whole number of 1 or more.";
   if (Number.isNaN(wholeNumber(fields.releaseTestPr, 1))) errors.releaseTestPr = "Give the number of a PR, or leave it empty.";
+  const skimMaxLines = wholeNumber(fields.skimMaxLines, 0);
+  if (skimMaxLines === null || Number.isNaN(skimMaxLines)) errors.skimMaxLines = "Give a whole number of 0 or more.";
   for (const key of THRESHOLDS) if (Number.isNaN(threshold(fields[key]))) errors[key] = "Give a number from 0 to 1.";
   return errors;
 }
@@ -153,6 +156,7 @@ const settingsOf = (fields: Fields): TeamSettings => ({
   releaseTestPr: wholeNumber(fields.releaseTestPr, 1),
   outputProofThreshold: threshold(fields.outputProofThreshold),
   lightReviewThreshold: threshold(fields.lightReviewThreshold),
+  skimMaxLines: wholeNumber(fields.skimMaxLines, 0)!,
 });
 
 const THRESHOLDS = ["outputProofThreshold", "lightReviewThreshold"] as const;
@@ -166,9 +170,11 @@ const HINTS: Record<SettingKey, string> = {
   maxRuns: "The most agent turns of the runner at a time, besides the forced slot. The --max-runs flag of serve goes over it.",
   releaseTestPr: "The number of the test PR of the release checks. Empty: a check run has no test tools.",
   outputProofThreshold:
-    `From 0 to 1. A handoff run gets output proof, with no screenshots, when Jev gives output proof a probability at or above it. With output proof, a branch of at most ${HANDOFF_SKIM_MAX_LINES} changed lines gets skim review.`,
+    "From 0 to 1. A handoff run gets output proof, with no screenshots, when Jev gives output proof a probability at or above it. With output proof, the size rule gives skim review to a branch with no more changed lines than the skim size limit, when the PR touches no merge hold path.",
   lightReviewThreshold:
     "From 0 to 1. A handoff run gets light review when Jev gives light review a probability at or above it, and the PR touches no merge hold path, unless the size rule gives skim review.",
+  skimMaxLines:
+    "A whole number of 0 or more. A handoff run with output proof gets skim review when the added and removed lines of its branch are at most this number, and the PR touches no merge hold path.",
 };
 
 const CHOICES = {
@@ -184,7 +190,7 @@ const issueKey = (path: string): SettingKey | null => {
   return root === "settings" && key && key in SETTING_LABELS ? (key as SettingKey) : null;
 };
 
-// One Save sends the note and all nine keys as one new version, with base the number of the current version. newest
+// One Save sends the note and all ten keys as one new version, with base the number of the current version. newest
 // is the number of the newest version of the list, which loads again on a new version.
 function SettingsForm({
   team,
@@ -389,6 +395,15 @@ function SettingsForm({
             <input {...control(key)} inputMode="decimal" value={fields[key]} onChange={(e) => edit(key, e.target.value)} autoComplete="off" />
           </Field>
         ))}
+        <Field id={`${id}-skimMaxLines`} label={SETTING_LABELS.skimMaxLines} hint={HINTS.skimMaxLines} error={shown.skimMaxLines}>
+          <input
+            {...control("skimMaxLines")}
+            inputMode="numeric"
+            value={fields.skimMaxLines}
+            onChange={(e) => edit("skimMaxLines", e.target.value)}
+            autoComplete="off"
+          />
+        </Field>
         <div className="field">
           <label htmlFor={`${id}-note`}>Note</label>
           <input id={`${id}-note`} value={note} onChange={(e) => setNote(e.target.value)} disabled={sending} autoComplete="off" />

@@ -12,6 +12,7 @@ import { CONTRACT_STOP, PROJECT_CONTRACT_STOP } from "../src/claim.ts";
 import { fixedSettings } from "../src/config.ts";
 import { createRunner, linearNote, type RunnerDeps } from "../src/runner.ts";
 import { POST_TIMEOUT_MS } from "../src/post.ts";
+import type { QueryUsage } from "../src/usage.ts";
 import { chatReplyPrompt, handoffPrompt } from "../src/prompts.ts";
 import { handoffSkills } from "../src/handoff/blocks.ts";
 import { pluginSkill } from "../src/bundle.ts";
@@ -50,12 +51,13 @@ import {
   claimCalls,
   WT,
   memoryBundleFs,
+  modelUsage,
 } from "./fakes.ts";
 
 // The first message of a handoff run that starts with no Jev: the blocks of the safe shape (ADR 0031).
 const SAFE_PROMPT = handoffPrompt(9, { proof: "shots", review: "full" });
 
-// An implementation run ends done only with a PR, so it opens one. A scoping run has no open_pr.
+// A dev run ends done only with a PR, so it opens one. A scoping run has no open_pr.
 const done: Script = async function* ({ tools, call }) {
   yield init("sdk-1");
   if (tools.tools.some((t) => t.name === "open_pr")) await call("open_pr", { title: "Store the runs", body: "Adds a table." });
@@ -161,7 +163,7 @@ function setup({
 }
 
 describe("claim", () => {
-  it("works a Todo issue as an implementation run in its worktree", async () => {
+  it("works a Todo issue as a dev run in its worktree", async () => {
     const { fake, runner, calls, linear, worktrees, runUpdates } = setup();
     await runner.claim();
     await runner.idle();
@@ -337,7 +339,7 @@ describe("claim", () => {
 
   it("uses the kind of the run before the status", async () => {
     const { runner, linear, calls } = setup({
-      queue: [run({ kind: "implementation" })],
+      queue: [run({ kind: "dev" })],
       found: issue({ status: "In Progress" }),
     });
     await runner.claim();
@@ -350,7 +352,7 @@ describe("claim", () => {
     "works the dev run of Dev on a sighting on an issue in %s, and the issue ends In Progress",
     async (status) => {
       const { runner, linear, calls, worktrees } = setup({
-        queue: [run({ kind: "implementation", fromSighting: true })],
+        queue: [run({ kind: "dev", fromSighting: true })],
         found: issue({ status }),
       });
       await runner.claim();
@@ -364,7 +366,7 @@ describe("claim", () => {
 
   it.each(["Todo", "In Progress"])("works a dev run not from a sighting on an issue in %s", async (status) => {
     const { runner, linear, calls, worktrees } = setup({
-      queue: [run({ kind: "implementation", fromSighting: false })],
+      queue: [run({ kind: "dev", fromSighting: false })],
       found: issue({ status }),
     });
     await runner.claim();
@@ -391,7 +393,7 @@ describe("claim", () => {
     "fails a dev run with fromSighting $fromSighting on an issue in $named, with no worktree and no status change",
     async ({ fromSighting, status, named, needs }) => {
       const { fake, runner, calls, linear, worktrees, runUpdates } = setup({
-        queue: [run({ kind: "implementation", fromSighting })],
+        queue: [run({ kind: "dev", fromSighting })],
         found: issue({ status }),
       });
       await runner.claim();
@@ -1702,7 +1704,7 @@ describe("claim", () => {
   });
 });
 
-describe("implementation runs", () => {
+describe("dev runs", () => {
   const secrets = {
     GH_TOKEN: "gh",
     GITHUB_TOKEN: "gh2",
@@ -1762,7 +1764,7 @@ describe("implementation runs", () => {
     expect(linear.uploadAttachment).toHaveBeenCalledWith(expect.objectContaining({ issue: "WT-12", filename: "style-a.png" }));
   });
 
-  it("get the implementation prompt with the steps", async () => {
+  it("get the dev prompt with the steps", async () => {
     const { runner, calls } = setup({ queue: [run()] });
     await runner.claim();
     await runner.idle();
@@ -2182,7 +2184,7 @@ describe("implementation runs", () => {
     await runner.claim();
     await runner.idle();
     expect(await fake.runs.documents("run1")).toEqual([]);
-    fake.runs.get.mockResolvedValue(stored({ kind: "implementation", branch: "greg/wt-12", worktree: "/wt" }));
+    fake.runs.get.mockResolvedValue(stored({ kind: "dev", branch: "greg/wt-12", worktree: "/wt" }));
     fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
     await runner.poll();
     await runner.idle();
@@ -2344,7 +2346,7 @@ describe("implementation runs", () => {
         id,
         prUrl,
         prOpenedAt: run().createdAt,
-        runs: [run({ kind: "implementation", status: "done", prUrl })],
+        runs: [run({ kind: "dev", status: "done", prUrl })],
       }),
     );
     github.push.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("git push failed: rejected"));
@@ -2441,7 +2443,7 @@ describe("implementation runs", () => {
     });
     fake.runs.get.mockResolvedValue(
       stored({
-        kind: "implementation",
+        kind: "dev",
         status: "done",
         branch: "greg/wt-12",
         worktree: "/wt",
@@ -2474,7 +2476,7 @@ describe("implementation runs", () => {
       },
     });
     fake.runs.get.mockResolvedValue(
-      stored({ kind: "implementation", branch: "greg/wt-12", worktree: "/wt", prUrl: "https://github.com/buzdyk/watchtower/pull/9" }),
+      stored({ kind: "dev", branch: "greg/wt-12", worktree: "/wt", prUrl: "https://github.com/buzdyk/watchtower/pull/9" }),
     );
     fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
     await runner.poll();
@@ -2506,7 +2508,7 @@ describe("implementation runs", () => {
         yield result();
       },
     });
-    fake.runs.get.mockResolvedValue(stored({ kind: "implementation", status: "done", branch: "greg/wt-12", worktree: "/wt" }));
+    fake.runs.get.mockResolvedValue(stored({ kind: "dev", status: "done", branch: "greg/wt-12", worktree: "/wt" }));
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why did you hand it back?" })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
@@ -2517,8 +2519,8 @@ describe("implementation runs", () => {
     expect(calls[0]!.options.env).toMatchObject({ CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" });
   });
 
-  // The agent has no GitHub token (ADR 0012), so the runner fetches origin before each resume of an implementation run.
-  it("fetch origin in the worktree before the turn of a resumed implementation run", async () => {
+  // The agent has no GitHub token (ADR 0012), so the runner fetches origin before each resume of a dev run.
+  it("fetch origin in the worktree before the turn of a resumed dev run", async () => {
     const { fake, runner, github, calls, stored } = setup({
       queue: [],
       script: async function* () {
@@ -2526,7 +2528,7 @@ describe("implementation runs", () => {
         yield result();
       },
     });
-    fake.runs.get.mockResolvedValue(stored({ kind: "implementation", status: "done", branch: "greg/wt-12", worktree: "/wt" }));
+    fake.runs.get.mockResolvedValue(stored({ kind: "dev", status: "done", branch: "greg/wt-12", worktree: "/wt" }));
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Merge origin/main, then go on." })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "w1", reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
@@ -2537,7 +2539,7 @@ describe("implementation runs", () => {
     expect(calls).toHaveLength(1);
   });
 
-  it("start the turn of a resumed implementation run when the fetch of origin fails, and log the error", async () => {
+  it("start the turn of a resumed dev run when the fetch of origin fails, and log the error", async () => {
     const log = vi.fn();
     const { fake, runner, github, calls, stored } = setup({
       log,
@@ -2548,7 +2550,7 @@ describe("implementation runs", () => {
       },
     });
     github.fetch.mockRejectedValueOnce(new Error("git fetch failed: fatal: unable to access"));
-    fake.runs.get.mockResolvedValue(stored({ kind: "implementation", status: "done", branch: "greg/wt-12", worktree: "/wt" }));
+    fake.runs.get.mockResolvedValue(stored({ kind: "dev", status: "done", branch: "greg/wt-12", worktree: "/wt" }));
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Go on." })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
@@ -2559,7 +2561,7 @@ describe("implementation runs", () => {
     );
   });
 
-  it("not fetch origin for a resumed implementation run when the runner stops before the fetch", async () => {
+  it("not fetch origin for a resumed dev run when the runner stops before the fetch", async () => {
     const { fake, runner, github, stored } = setup({
       queue: [],
       script: async function* () {
@@ -2567,14 +2569,14 @@ describe("implementation runs", () => {
         yield result();
       },
     });
-    fake.runs.get.mockResolvedValue(stored({ kind: "implementation", status: "done", branch: "greg/wt-12", worktree: "/wt" }));
+    fake.runs.get.mockResolvedValue(stored({ kind: "dev", status: "done", branch: "greg/wt-12", worktree: "/wt" }));
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Go on." })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     let stopping: Promise<void> | undefined;
     fake.runs.update.mockImplementation(async (_id: string, input: unknown) => {
       const patch = input as Partial<Run>;
       if (patch.status === "running" && !stopping) stopping = runner.stop();
-      return stored({ kind: "implementation", worktree: "/wt", ...patch });
+      return stored({ kind: "dev", worktree: "/wt", ...patch });
     });
     await runner.poll();
     await runner.idle();
@@ -2614,7 +2616,7 @@ describe("implementation runs", () => {
       },
     });
     fake.runs.get.mockResolvedValue(
-      stored({ kind: "implementation", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
+      stored({ kind: "dev", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
     );
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why did it fail?" })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
@@ -2639,7 +2641,7 @@ describe("implementation runs", () => {
       },
     });
     fake.runs.get.mockResolvedValue(
-      stored({ kind: "implementation", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
+      stored({ kind: "dev", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
     );
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why did it fail?" })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
@@ -2663,7 +2665,7 @@ describe("implementation runs", () => {
     });
     fake.runs.get.mockResolvedValue(
       stored({
-        kind: "implementation",
+        kind: "dev",
         status: "interrupted",
         chatBefore: { status: "failed", error: "The agent ended without a PR." },
         branch: "greg/wt-12",
@@ -2690,7 +2692,7 @@ describe("implementation runs", () => {
       },
     });
     fake.runs.get.mockResolvedValue(
-      stored({ kind: "implementation", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
+      stored({ kind: "dev", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
     );
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why did it fail?" })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
@@ -2720,7 +2722,7 @@ describe("implementation runs", () => {
       },
     });
     fake.runs.get.mockResolvedValue(
-      stored({ kind: "implementation", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
+      stored({ kind: "dev", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
     );
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why did it fail?" })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
@@ -2749,7 +2751,7 @@ describe("implementation runs", () => {
       },
     });
     fake.runs.get.mockResolvedValue(
-      stored({ kind: "implementation", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
+      stored({ kind: "dev", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
     );
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Open the PR." })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
@@ -2770,7 +2772,7 @@ describe("implementation runs", () => {
     });
     github.ahead.mockResolvedValue(0);
     fake.runs.get.mockResolvedValue(
-      stored({ kind: "implementation", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
+      stored({ kind: "dev", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
     );
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Write the plan." })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
@@ -2795,7 +2797,7 @@ describe("implementation runs", () => {
     });
     github.ahead.mockResolvedValue(2);
     fake.runs.get.mockResolvedValue(
-      stored({ kind: "implementation", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
+      stored({ kind: "dev", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
     );
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Write the plan." })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
@@ -2825,7 +2827,7 @@ describe("implementation runs", () => {
     github.ahead.mockResolvedValue(3);
     fake.runs.get.mockResolvedValue(
       stored({
-        kind: "implementation",
+        kind: "dev",
         status: "failed",
         error: "push failed",
         prUrl: "https://github.com/o/r/pull/7",
@@ -2859,7 +2861,7 @@ describe("implementation runs", () => {
     s.github.ahead.mockResolvedValue(0);
     fake.runs.get.mockResolvedValue(
       s.stored({
-        kind: "implementation",
+        kind: "dev",
         status: "failed",
         error: "push failed",
         prUrl: "https://github.com/o/r/pull/7",
@@ -2889,7 +2891,7 @@ describe("implementation runs", () => {
     });
     github.ahead.mockResolvedValue(0);
     fake.runs.get.mockResolvedValue(
-      stored({ kind: "implementation", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
+      stored({ kind: "dev", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
     );
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Write the plan." })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
@@ -2914,7 +2916,7 @@ describe("implementation runs", () => {
     fake = s.fake;
     s.github.ahead.mockResolvedValue(0);
     fake.runs.get.mockResolvedValue(
-      s.stored({ kind: "implementation", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
+      s.stored({ kind: "dev", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
     );
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Write the plan." })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
@@ -2936,7 +2938,7 @@ describe("implementation runs", () => {
       },
     });
     github.ahead.mockResolvedValue(0);
-    fake.runs.get.mockResolvedValue(stored({ kind: "implementation", status: "done", branch: "greg/wt-12", worktree: "/wt" }));
+    fake.runs.get.mockResolvedValue(stored({ kind: "dev", status: "done", branch: "greg/wt-12", worktree: "/wt" }));
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Update the plan." })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
@@ -2959,7 +2961,7 @@ describe("implementation runs", () => {
     github.remoteBranches.mockResolvedValue(["main", "greg/wt-11"]);
     fake.runs.get.mockResolvedValue(
       stored({
-        kind: "implementation",
+        kind: "dev",
         status: "failed",
         error: "The agent ended without a PR.",
         branch: "greg/wt-12",
@@ -2987,7 +2989,7 @@ describe("implementation runs", () => {
     });
     linear.saveDocument.mockRejectedValueOnce(new Error("The document doc9 is not a document of WT-12."));
     fake.runs.get.mockResolvedValue(
-      stored({ kind: "implementation", status: "failed", error: "The turn of the agent failed: overloaded.", branch: "greg/wt-12", worktree: "/wt" }),
+      stored({ kind: "dev", status: "failed", error: "The turn of the agent failed: overloaded.", branch: "greg/wt-12", worktree: "/wt" }),
     );
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Update the plan." })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
@@ -3009,7 +3011,7 @@ describe("implementation runs", () => {
     });
     fake.runs.putDocument.mockRejectedValueOnce(new ApiRequestError(503, null));
     fake.runs.get.mockResolvedValue(
-      stored({ kind: "implementation", status: "failed", error: "The turn of the agent failed: overloaded.", branch: "greg/wt-12", worktree: "/wt" }),
+      stored({ kind: "dev", status: "failed", error: "The turn of the agent failed: overloaded.", branch: "greg/wt-12", worktree: "/wt" }),
     );
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Write the plan." })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
@@ -3030,7 +3032,7 @@ describe("implementation runs", () => {
       },
     });
     github.push.mockRejectedValueOnce(new Error("git push failed: rejected"));
-    fake.runs.get.mockResolvedValue(stored({ kind: "implementation", status: "failed", branch: "greg/wt-12", worktree: "/wt" }));
+    fake.runs.get.mockResolvedValue(stored({ kind: "dev", status: "failed", branch: "greg/wt-12", worktree: "/wt" }));
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Open the PR." })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
@@ -3051,7 +3053,7 @@ describe("implementation runs", () => {
     });
     github.ahead.mockResolvedValue(0);
     fake.runs.get.mockResolvedValue(
-      stored({ kind: "implementation", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
+      stored({ kind: "dev", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
     );
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Open the PR." })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
@@ -3077,7 +3079,7 @@ describe("implementation runs", () => {
     });
     github.ahead.mockResolvedValue(0);
     fake.runs.get.mockResolvedValue(
-      stored({ kind: "implementation", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
+      stored({ kind: "dev", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
     );
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Write the plan." })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
@@ -3094,7 +3096,7 @@ describe("implementation runs", () => {
 
   it("get the issue tools again after a restart, from the run", async () => {
     const { fake, runner, calls, stored } = setup({ queue: [] });
-    fake.runs.get.mockResolvedValueOnce(stored({ kind: "implementation", branch: "greg/wt-12", worktree: "/wt" }));
+    fake.runs.get.mockResolvedValueOnce(stored({ kind: "dev", branch: "greg/wt-12", worktree: "/wt" }));
     fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
     await runner.poll();
     await runner.idle();
@@ -3102,6 +3104,99 @@ describe("implementation runs", () => {
     expect(calls[0]!.options.cwd).toBe("/wt");
     // Only the heartbeat check of the poll lists runs. The tools do not come from a list of runs.
     expect(fake.runs.list.mock.calls).toEqual([[{ status: "running", team: "WT" }]]);
+  });
+});
+
+describe("the usage of the queries of a turn", () => {
+  const usage = { "claude-opus-5-5": modelUsage({ costUSD: 0.5, costBasis: undefined }) };
+  // The done script, with the usage on its result.
+  const doneWith = (over: Record<string, unknown>): Script =>
+    async function* ({ call }) {
+      yield init("sdk-1");
+      await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+      yield result(over);
+    };
+  const opus = { inputTokens: 100, outputTokens: 20, cacheReadInputTokens: 3000, cacheCreationInputTokens: 400, costUsd: 0.5, costBasis: "list" };
+
+  it("posts the modelUsage of the result with the session of the result and the source turn", async () => {
+    const { fake, runner, runUpdates } = setup({
+      script: doneWith({ modelUsage: usage, session_id: "sdk-result" }),
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(fake.runs.addUsage.mock.calls).toEqual([
+      ["run1", { key: expect.any(String), sessionId: "sdk-result", source: "turn", models: { "claude-opus-5-5": opus }, at: expect.any(String) }, { timeoutMs: POST_TIMEOUT_MS }],
+    ]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
+  });
+
+  it("posts the modelUsage of an error result, and the run fails as before", async () => {
+    const { fake, runner, runUpdates } = setup({
+      script: async function* () {
+        yield init("sdk-1");
+        yield result({ subtype: "error_max_turns", modelUsage: usage });
+      },
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(fake.runs.addUsage).toHaveBeenCalledTimes(1);
+    expect(fake.runs.addUsage.mock.calls[0]![1]).toMatchObject({ source: "turn" });
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "error_max_turns", runner: RUNNER_ID }]);
+  });
+
+  it("posts nothing for a query that ends with no result message", async () => {
+    const { fake, runner } = setup({
+      script: async function* () {
+        yield init("sdk-1");
+        throw new Error("the Claude Code process exited");
+      },
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(fake.runs.addUsage).not.toHaveBeenCalled();
+  });
+
+  it("posts nothing for an empty modelUsage", async () => {
+    const { fake, runner } = setup({
+      script: async function* () {
+        yield init("sdk-1");
+        yield result({ modelUsage: {} });
+      },
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(fake.runs.addUsage).not.toHaveBeenCalled();
+  });
+
+  it("logs a failed post, and the run gets its status as before", async () => {
+    const lines: string[] = [];
+    const { fake, runner, runUpdates } = setup({
+      log: (l) => lines.push(l),
+      script: doneWith({ modelUsage: usage }),
+    });
+    fake.runs.addUsage.mockRejectedValueOnce(new ApiRequestError(400, null));
+    await runner.claim();
+    await runner.idle();
+    expect(lines.filter((l) => l.startsWith("usage run1: "))).toHaveLength(1);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
+  });
+
+  it("gives the run its status after the usage post", async () => {
+    const posted = deferred();
+    const { fake, runner } = setup({
+      script: doneWith({ modelUsage: usage }),
+    });
+    fake.runs.addUsage.mockImplementationOnce(async () => {
+      await posted.promise;
+      return { inputTokens: 100, outputTokens: 20, cacheReadTokens: 3000, cacheCreationTokens: 400, costUsd: 0.5, queries: 1 };
+    });
+    await runner.claim();
+    await vi.waitFor(() => expect(fake.runs.addUsage).toHaveBeenCalled());
+    await settled();
+    expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: "done" }));
+    posted.resolve();
+    await runner.idle();
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done", runner: RUNNER_ID });
   });
 });
 
@@ -3117,7 +3212,7 @@ describe("handoff runs that the runner queues", () => {
         id,
         prUrl,
         prOpenedAt: at,
-        runs: [run({ kind: "implementation", status: "done", prUrl }), ...runs],
+        runs: [run({ kind: "dev", status: "done", prUrl }), ...runs],
       }),
     );
   const queued = (fake: ReturnType<typeof setup>["fake"]) => fake.runs.create.mock.calls.filter(([i]) => i.kind === "handoff");
@@ -3125,9 +3220,9 @@ describe("handoff runs that the runner queues", () => {
   const mergeRun = (over: Partial<Run> = {}) => run({ id: "run2", kind: "merge", ...over });
   const mergeEnded = (over: Partial<Run> = {}) => mergeRun({ status: "done", createdAt: later, updatedAt: later, ...over });
 
-  it("queue a handoff run on the watch after an implementation run ends done with a PR, which runs in the worktree and on the branch of the issue", async () => {
+  it("queue a handoff run on the watch after a dev run ends done with a PR, which runs in the worktree and on the branch of the issue", async () => {
     const lines: string[] = [];
-    const { fake, runner, runUpdates, calls } = setup({ queue: [run({ kind: "implementation" })], log: (l) => lines.push(l) });
+    const { fake, runner, runUpdates, calls } = setup({ queue: [run({ kind: "dev" })], log: (l) => lines.push(l) });
     afterDev(fake);
     fake.runs.create.mockResolvedValueOnce(run({ id: "run9", kind: "handoff", status: "queued" }));
     await runner.claim();
@@ -3151,7 +3246,7 @@ describe("handoff runs that the runner queues", () => {
     const devBranch = "greg/wt-12-store-the-runs-of-a-watch";
     const { fake, github, runUpdates, runner } = setup({ queue: [run({ id: "run9", kind: "handoff" })] });
     fake.watches.get.mockResolvedValue(
-      watchWithRuns({ id: "w1", runs: [run({ id: "run1", kind: "implementation", status: "done", branch: devBranch })] }),
+      watchWithRuns({ id: "w1", runs: [run({ id: "run1", kind: "dev", status: "done", branch: devBranch })] }),
     );
     await runner.claim();
     await runner.idle();
@@ -3160,10 +3255,10 @@ describe("handoff runs that the runner queues", () => {
   });
 
   it("queue a handoff run when the write of the PR to the run fails after the watch holds it", async () => {
-    const { fake, runner, runUpdates } = setup({ queue: [run({ kind: "implementation" })] });
+    const { fake, runner, runUpdates } = setup({ queue: [run({ kind: "dev" })] });
     // The watch holds the PR. The run has no PR: the write failed.
     fake.watches.get.mockResolvedValue(
-      watchWithRuns({ prUrl, prOpenedAt: at, runs: [run({ kind: "implementation", status: "done", prUrl: null })] }),
+      watchWithRuns({ prUrl, prOpenedAt: at, runs: [run({ kind: "dev", status: "done", prUrl: null })] }),
     );
     fake.runs.update.mockImplementation(async (id: string, input: unknown) => {
       if ((input as { prUrl?: string }).prUrl) throw new Error("HTTP 500");
@@ -3176,13 +3271,13 @@ describe("handoff runs that the runner queues", () => {
   });
 
   it("queue a handoff run on the PR of the turn when the write to a run with an earlier PR fails", async () => {
-    const { fake, runner } = setup({ queue: [run({ kind: "implementation" })] });
+    const { fake, runner } = setup({ queue: [run({ kind: "dev" })] });
     // The run keeps its earlier PR: the write of the new PR failed. The watch holds the new PR.
     fake.watches.get.mockResolvedValue(
       watchWithRuns({
         prUrl,
         prOpenedAt: at,
-        runs: [run({ kind: "implementation", status: "done", prUrl: "https://github.com/buzdyk/watchtower/pull/1" })],
+        runs: [run({ kind: "dev", status: "done", prUrl: "https://github.com/buzdyk/watchtower/pull/1" })],
       }),
     );
     fake.runs.update.mockImplementation(async (id: string, input: unknown) => {
@@ -3196,7 +3291,7 @@ describe("handoff runs that the runner queues", () => {
 
   it("queue the handoff run after a merge run that ends done, when the queue after the dev run got 409 (WT-590)", async () => {
     const lines: string[] = [];
-    const { fake, runner, runUpdates, linear } = setup({ queue: [run({ kind: "implementation" })], log: (l) => lines.push(l) });
+    const { fake, runner, runUpdates, linear } = setup({ queue: [run({ kind: "dev" })], log: (l) => lines.push(l) });
     afterDev(fake);
     // The merge check queued a merge run before the queue of the handoff run.
     fake.runs.create.mockRejectedValueOnce(
@@ -3238,7 +3333,7 @@ describe("handoff runs that the runner queues", () => {
     const { fake, runner, runUpdates } = setup({ queue: [mergeRun({ id: "run4" })], found: issue({ status: "In Review" }) });
     afterDev(fake, [
       run({ id: "run2", kind: "handoff", status: "done", handedBack: true, createdAt: later, updatedAt: later }),
-      run({ id: "run3", kind: "implementation", status: "done", prUrl, createdAt: later, updatedAt: later }),
+      run({ id: "run3", kind: "dev", status: "done", prUrl, createdAt: later, updatedAt: later }),
       mergeEnded({ id: "run4" }),
     ]);
     fake.runs.create.mockResolvedValueOnce(run({ id: "run9", kind: "handoff", status: "queued" }));
@@ -3276,7 +3371,7 @@ describe("handoff runs that the runner queues", () => {
     const { fake, runner, runUpdates } = setup({ queue: [mergeRun({ id: "run3" })], found: issue({ status: "In Progress" }) });
     // A later dev run on the same PR failed.
     afterDev(fake, [
-      run({ id: "run2", kind: "implementation", status: "failed", prUrl, createdAt: later, updatedAt: later }),
+      run({ id: "run2", kind: "dev", status: "failed", prUrl, createdAt: later, updatedAt: later }),
       mergeEnded({ id: "run3" }),
     ]);
     await runner.claim();
@@ -3293,7 +3388,7 @@ describe("handoff runs that the runner queues", () => {
         id,
         prUrl,
         prOpenedAt: at,
-        runs: [run({ kind: "implementation", status: "done", prUrl: "https://github.com/buzdyk/watchtower/pull/8" }), mergeEnded()],
+        runs: [run({ kind: "dev", status: "done", prUrl: "https://github.com/buzdyk/watchtower/pull/8" }), mergeEnded()],
       }),
     );
     await runner.claim();
@@ -3306,7 +3401,7 @@ describe("handoff runs that the runner queues", () => {
     const { fake, runner, runUpdates } = setup({ queue: [mergeRun({ id: "run3" })], found: issue({ status: "In Progress" }) });
     // A later dev run handed back with no open_pr, and the user then moved the issue out of Scoping.
     afterDev(fake, [
-      run({ id: "run2", kind: "implementation", status: "done", prUrl: null, createdAt: later, updatedAt: later }),
+      run({ id: "run2", kind: "dev", status: "done", prUrl: null, createdAt: later, updatedAt: later }),
       mergeEnded({ id: "run3" }),
     ]);
     await runner.claim();
@@ -3360,7 +3455,7 @@ describe("handoff runs that the runner queues", () => {
           prUrl,
           prOpenedAt: at,
           prMergedAt,
-          runs: [run({ kind: "implementation", status: "done", prUrl }), mergeEnded()],
+          runs: [run({ kind: "dev", status: "done", prUrl }), mergeEnded()],
         }),
       );
       await runner.claim();
@@ -3387,7 +3482,7 @@ describe("handoff runs that the runner queues", () => {
   });
 
   it("queue no handoff run when the done of the dev run fails", async () => {
-    const { fake, runner } = setup({ queue: [run({ kind: "implementation" })] });
+    const { fake, runner } = setup({ queue: [run({ kind: "dev" })] });
     afterDev(fake);
     fake.runs.update.mockImplementation(async (id: string, input: unknown) => {
       if ((input as { status?: string }).status === "done") throw new Error("HTTP 500");
@@ -3400,7 +3495,7 @@ describe("handoff runs that the runner queues", () => {
   });
 
   it("queue no handoff run with handoffAfterDev manual", async () => {
-    const { fake, runner, runUpdates } = setup({ queue: [run({ kind: "implementation" })], handoffAfterDev: "manual" });
+    const { fake, runner, runUpdates } = setup({ queue: [run({ kind: "dev" })], handoffAfterDev: "manual" });
     afterDev(fake);
     await runner.claim();
     await runner.idle();
@@ -3411,22 +3506,22 @@ describe("handoff runs that the runner queues", () => {
   // ADR 0036: the end of the next turn reads handoff_after_dev of the store.
   it("uses a new handoff_after_dev of the store at the end of the next dev run", async () => {
     const store = await storeSettings({ handoffAfterDev: "manual" });
-    const { fake, runner } = setup({ queue: [run({ id: "run1", kind: "implementation" })], settings: store.settings });
+    const { fake, runner } = setup({ queue: [run({ id: "run1", kind: "dev" })], settings: store.settings });
     afterDev(fake);
     await runner.claim();
     await runner.idle();
     expect(queued(fake)).toEqual([]);
     await store.write({ handoffAfterDev: "auto" });
-    fake.runs.claim.mockResolvedValueOnce(run({ id: "run3", kind: "implementation" }));
+    fake.runs.claim.mockResolvedValueOnce(run({ id: "run3", kind: "dev" }));
     await runner.claim();
     await runner.idle();
     expect(queued(fake)).toHaveLength(1);
     expect(store.lines).toEqual(["settings: handoff_after_dev: auto (store v2)"]);
   });
 
-  it("queue no handoff run after an implementation run that fails", async () => {
+  it("queue no handoff run after a dev run that fails", async () => {
     const { fake, runner, runUpdates } = setup({
-      queue: [run({ kind: "implementation" })],
+      queue: [run({ kind: "dev" })],
       script: async function* () {
         yield init("sdk-1");
         yield result();
@@ -3440,9 +3535,9 @@ describe("handoff runs that the runner queues", () => {
     expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
-  it("queue no handoff run after an implementation run that waits for an answer", async () => {
+  it("queue no handoff run after a dev run that waits for an answer", async () => {
     const { fake, runner } = setup({
-      queue: [run({ kind: "implementation" })],
+      queue: [run({ kind: "dev" })],
       script: async function* ({ call }) {
         yield init("sdk-1");
         await call("open_pr", { title: "Store the runs", body: "Adds a table." });
@@ -3464,9 +3559,9 @@ describe("handoff runs that the runner queues", () => {
     expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
-  it("queue no handoff run after an implementation run that the stop interrupts", async () => {
+  it("queue no handoff run after a dev run that the stop interrupts", async () => {
     const { fake, runner } = setup({
-      queue: [run({ kind: "implementation" })],
+      queue: [run({ kind: "dev" })],
       script: async function* ({ options, call }) {
         yield init("sdk-1");
         await call("open_pr", { title: "Store the runs", body: "Adds a table." });
@@ -3484,16 +3579,16 @@ describe("handoff runs that the runner queues", () => {
     expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
-  it("queue no handoff run after an implementation run that hands back with no PR", async () => {
+  it("queue no handoff run after a dev run that hands back with no PR", async () => {
     const { fake, runner, runUpdates } = setup({
-      queue: [run({ kind: "implementation" })],
+      queue: [run({ kind: "dev" })],
       script: async function* ({ call }) {
         yield init("sdk-1");
         await call("hand_back", { gap: "No store chosen." });
         yield result();
       },
     });
-    fake.watches.get.mockResolvedValue(watchWithRuns({ runs: [run({ kind: "implementation", status: "done" })] }));
+    fake.watches.get.mockResolvedValue(watchWithRuns({ runs: [run({ kind: "dev", status: "done" })] }));
     await runner.claim();
     await runner.idle();
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
@@ -3502,7 +3597,7 @@ describe("handoff runs that the runner queues", () => {
 
   it("queue no handoff run after a hand back on a watch that has a PR", async () => {
     const { fake, runner, runUpdates } = setup({
-      queue: [run({ kind: "implementation" })],
+      queue: [run({ kind: "dev" })],
       script: async function* ({ call }) {
         yield init("sdk-1");
         await call("hand_back", { gap: "No store chosen." });
@@ -3510,7 +3605,7 @@ describe("handoff runs that the runner queues", () => {
       },
     });
     fake.watches.get.mockResolvedValue(
-      watchWithRuns({ prUrl, prOpenedAt: at, runs: [run({ kind: "implementation", status: "done", prUrl: null })] }),
+      watchWithRuns({ prUrl, prOpenedAt: at, runs: [run({ kind: "dev", status: "done", prUrl: null })] }),
     );
     await runner.claim();
     await runner.idle();
@@ -3518,9 +3613,9 @@ describe("handoff runs that the runner queues", () => {
     expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
-  it("queue no handoff run after an implementation run that opens a PR and then hands back", async () => {
+  it("queue no handoff run after a dev run that opens a PR and then hands back", async () => {
     const { fake, runner, runUpdates } = setup({
-      queue: [run({ kind: "implementation" })],
+      queue: [run({ kind: "dev" })],
       script: async function* ({ call }) {
         yield init("sdk-1");
         await call("open_pr", { title: "Store the runs", body: "Adds a table." });
@@ -3537,11 +3632,11 @@ describe("handoff runs that the runner queues", () => {
   });
 
   it("queue no handoff run when the PR of the run is not the PR of the watch", async () => {
-    const { fake, runner, runUpdates } = setup({ queue: [run({ kind: "implementation" })] });
+    const { fake, runner, runUpdates } = setup({ queue: [run({ kind: "dev" })] });
     // The user gave the watch another PR after the dev run opened its PR.
     const other = "https://github.com/buzdyk/watchtower/pull/8";
     fake.watches.get.mockResolvedValue(
-      watchWithRuns({ prUrl: other, prOpenedAt: at, runs: [run({ kind: "implementation", status: "done", prUrl })] }),
+      watchWithRuns({ prUrl: other, prOpenedAt: at, runs: [run({ kind: "dev", status: "done", prUrl })] }),
     );
     await runner.claim();
     await runner.idle();
@@ -3550,7 +3645,7 @@ describe("handoff runs that the runner queues", () => {
   });
 
   it("queue a handoff run after a dev run ends done on a watch whose handoff run handed back (WT-193)", async () => {
-    const { fake, runner, runUpdates } = setup({ queue: [run({ kind: "implementation" })] });
+    const { fake, runner, runUpdates } = setup({ queue: [run({ kind: "dev" })] });
     afterDev(fake, [run({ id: "run2", kind: "handoff", status: "done", handedBack: true, createdAt: later, updatedAt: later })]);
     await runner.claim();
     await runner.idle();
@@ -3568,7 +3663,7 @@ describe("handoff runs that the runner queues", () => {
         },
       });
       afterDev(fake, [run({ id: "run2", kind: "handoff", status, createdAt: later, updatedAt: later })]);
-      fake.runs.get.mockResolvedValue(stored({ kind: "implementation", status: "done", branch: "greg/wt-12", worktree: "/wt", prUrl }));
+      fake.runs.get.mockResolvedValue(stored({ kind: "dev", status: "done", branch: "greg/wt-12", worktree: "/wt", prUrl }));
       fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why SQLite?" })]);
       fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
       await runner.poll();
@@ -3589,7 +3684,7 @@ describe("handoff runs that the runner queues", () => {
     });
     // An earlier turn opened the PR and then handed back: the issue is in Scoping. This turn calls no hand_back.
     afterDev(fake);
-    fake.runs.get.mockResolvedValue(stored({ kind: "implementation", status: "done", branch: "greg/wt-12", worktree: "/wt", prUrl }));
+    fake.runs.get.mockResolvedValue(stored({ kind: "dev", status: "done", branch: "greg/wt-12", worktree: "/wt", prUrl }));
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why did you hand it back?" })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
@@ -3608,9 +3703,9 @@ describe("handoff runs that the runner queues", () => {
     });
     // The watch has no handoff run, and stays open after the merge: the checks of Mark done failed.
     fake.watches.get.mockResolvedValue(
-      watchWithRuns({ prUrl, prOpenedAt: at, prMergedAt: later, runs: [run({ kind: "implementation", status: "done", prUrl })] }),
+      watchWithRuns({ prUrl, prOpenedAt: at, prMergedAt: later, runs: [run({ kind: "dev", status: "done", prUrl })] }),
     );
-    fake.runs.get.mockResolvedValue(stored({ kind: "implementation", status: "done", branch: "greg/wt-12", worktree: "/wt", prUrl }));
+    fake.runs.get.mockResolvedValue(stored({ kind: "dev", status: "done", branch: "greg/wt-12", worktree: "/wt", prUrl }));
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why SQLite?" })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
@@ -3620,7 +3715,7 @@ describe("handoff runs that the runner queues", () => {
   });
 
   it("queue a handoff run when the only handoff run of the watch ended before its PR", async () => {
-    const { fake, runner } = setup({ queue: [run({ kind: "implementation" })] });
+    const { fake, runner } = setup({ queue: [run({ kind: "dev" })] });
     afterDev(fake, [run({ id: "run0", kind: "handoff", status: "done", createdAt: earlier, updatedAt: earlier })]);
     await runner.claim();
     await runner.idle();
@@ -3628,7 +3723,7 @@ describe("handoff runs that the runner queues", () => {
   });
 
   it("queue no second handoff run when a handoff run that started before prOpenedAt was active after it", async () => {
-    const { fake, runner } = setup({ queue: [run({ kind: "implementation" })] });
+    const { fake, runner } = setup({ queue: [run({ kind: "dev" })] });
     // The handoff run started at t0 - 60s. The PR got its time at t0 - 59s, for example from the web form.
     // The dev run then gets the same PR from open_pr.
     const t0 = Date.parse(at);
@@ -3638,7 +3733,7 @@ describe("handoff runs that the runner queues", () => {
         prUrl,
         prOpenedAt: iso(-59_000),
         runs: [
-          run({ kind: "implementation", status: "done", prUrl }),
+          run({ kind: "dev", status: "done", prUrl }),
           run({ id: "run0", kind: "handoff", status: "done", createdAt: iso(-60_000), updatedAt: iso(-30_000) }),
         ],
       }),
@@ -3649,7 +3744,7 @@ describe("handoff runs that the runner queues", () => {
   });
 
   it("queue no second handoff run when the handoff run that gave the watch its PR started after the PR opened on GitHub", async () => {
-    const { fake, runner } = setup({ queue: [run({ kind: "implementation" })] });
+    const { fake, runner } = setup({ queue: [run({ kind: "dev" })] });
     // A user opened the PR at t0 - 1h. The handoff run started at t0 - 60s and gave the PR to the watch with
     // its GitHub open time. The dev run then gets the same PR from open_pr.
     const t0 = Date.parse(at);
@@ -3659,7 +3754,7 @@ describe("handoff runs that the runner queues", () => {
         prUrl,
         prOpenedAt: iso(-3_600_000),
         runs: [
-          run({ kind: "implementation", status: "done", prUrl }),
+          run({ kind: "dev", status: "done", prUrl }),
           run({ id: "run0", kind: "handoff", status: "done", createdAt: iso(-60_000), updatedAt: iso(-30_000) }),
         ],
       }),
@@ -3670,7 +3765,7 @@ describe("handoff runs that the runner queues", () => {
   });
 
   it("queue a handoff run when a handoff run failed after the PR opened on GitHub and before the watch took the PR", async () => {
-    const { fake, runner } = setup({ queue: [run({ kind: "implementation" })] });
+    const { fake, runner } = setup({ queue: [run({ kind: "dev" })] });
     // A user opened the PR at t0 - 1h and closed it. A handoff run failed at t0 - 30min. The user opened the PR
     // again, and a merge run gave the PR to the watch with its GitHub open time. The dev run then ends done.
     const t0 = Date.parse(at);
@@ -3680,7 +3775,7 @@ describe("handoff runs that the runner queues", () => {
         prUrl,
         prOpenedAt: iso(-3_600_000),
         runs: [
-          run({ kind: "implementation", status: "done", prUrl }),
+          run({ kind: "dev", status: "done", prUrl }),
           run({ id: "run0", kind: "handoff", status: "failed", createdAt: iso(-1_900_000), updatedAt: iso(-1_800_000) }),
         ],
       }),
@@ -3693,7 +3788,7 @@ describe("handoff runs that the runner queues", () => {
   it("log one line when the API refuses the handoff run, and leave the dev run done", async () => {
     for (const refusal of ["the watch is done", "the watch already has a queued, running, waiting or interrupted run"]) {
       const lines: string[] = [];
-      const { fake, runner, runUpdates } = setup({ queue: [run({ kind: "implementation" })], log: (l) => lines.push(l) });
+      const { fake, runner, runUpdates } = setup({ queue: [run({ kind: "dev" })], log: (l) => lines.push(l) });
       afterDev(fake);
       fake.runs.create.mockRejectedValueOnce(new ApiRequestError(409, { error: refusal }));
       await runner.claim();
@@ -3735,7 +3830,7 @@ describe("handoff runs", () => {
     // With no Jev, the run gets the safe shape before its turn (ADR 0031).
     expect(runUpdates()[0]).toEqual([
       "run1",
-      { handoffShape: { proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev", model: null, pOutput: null, pLight: null, outputThreshold: null, lightThreshold: null }, runner: RUNNER_ID },
+      { handoffShape: { proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev", model: null, pOutput: null, pLight: null, outputThreshold: null, lightThreshold: null, skimMaxLines: null }, runner: RUNNER_ID },
     ]);
     expect(runUpdates()[1]).toEqual(["run1", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs", cwd: "/repo/.worktrees/wt-12" }]);
     // The agent ends: the run is done, and the issue stays In Review.
@@ -3886,7 +3981,7 @@ describe("handoff runs", () => {
   });
 
   it("run the steps and get the skills and the lines of the stored shape (ADR 0031)", async () => {
-    const shape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev@1", pOutput: 0.9, pLight: 0.9, outputThreshold: 0.8, lightThreshold: 0.8 } as const;
+    const shape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev@1", pOutput: 0.9, pLight: 0.9, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50 } as const;
     const { fake, runner, calls } = setup({ queue: [handoffRun({ handoffShape: shape })], found: inReview });
     withPr(fake);
     await runner.claim();
@@ -3900,7 +3995,7 @@ describe("handoff runs", () => {
   });
 
   it("run the steps of a skim shape with only proof-pr, and tell the main agent that it holds the two seats (WT-825)", async () => {
-    const shape = { proof: "output", proofReason: "jev", review: "skim", reviewReason: "size", model: "jev@1", pOutput: 0.9, pLight: 0.5, outputThreshold: 0.8, lightThreshold: 0.8 } as const;
+    const shape = { proof: "output", proofReason: "jev", review: "skim", reviewReason: "size", model: "jev@1", pOutput: 0.9, pLight: 0.5, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50 } as const;
     const { fake, runner, calls } = setup({ queue: [handoffRun({ handoffShape: shape })], found: inReview });
     withPr(fake);
     await runner.claim();
@@ -3965,7 +4060,7 @@ describe("handoff runs", () => {
     expect(append).toContain("This run is the author and the reviewer of a review round of the PR.");
   });
 
-  it("get the hand_back hook, as an implementation run, and a merge run gets none", async () => {
+  it("get the hand_back hook, as a dev run, and a merge run gets none", async () => {
     const matchers = async (s: ReturnType<typeof setup>) => {
       await s.runner.claim();
       await s.runner.idle();
@@ -4162,7 +4257,7 @@ describe("handoff runs", () => {
   });
 
   it("keep the skills and the lines of the stored shape on a resume (ADR 0031)", async () => {
-    const shape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev@1", pOutput: 0.9, pLight: 0.9, outputThreshold: 0.8, lightThreshold: 0.8 } as const;
+    const shape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev@1", pOutput: 0.9, pLight: 0.9, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50 } as const;
     const { runner, calls } = resumeHandoff({ handoffShape: shape });
     await runner.poll();
     await runner.idle();
@@ -4174,7 +4269,7 @@ describe("handoff runs", () => {
 
   it("resume a handoff run with the shape that it stored, and ask Jev no second time (ADR 0031)", async () => {
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn() };
-    const handoffShape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.9, outputThreshold: 0.8, lightThreshold: 0.8 } as const;
+    const handoffShape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.9, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50 } as const;
     const { runner, calls, runUpdates } = resumeHandoff({ handoffShape }, "question-answered", jev);
     await runner.poll();
     await runner.idle();
@@ -5027,7 +5122,7 @@ describe("merge runs that the runner queues", () => {
     issueStatus: "In Review",
     runCount: 1,
     doneRuns: 0,
-    latestRun: run({ kind: "implementation", status: "done", branch }),
+    latestRun: run({ kind: "dev", status: "done", branch }),
     prUrl,
     openQuestions: 0,
     unfiledExtractions: 0,
@@ -7734,7 +7829,7 @@ describe("watches", () => {
     expect(calls[1]!.options.allowedTools).toContain("mcp__watchtower__save_draft");
   });
 
-  it.each(["scoping", "implementation"] as const)("fail the %s run of a watch without an issue", async (kind) => {
+  it.each(["scoping", "dev"] as const)("fail the %s run of a watch without an issue", async (kind) => {
     const { fake, linear, runner, runUpdates, calls } = setup({ queue: [run({ issue: null, kind })] });
     await runner.claim();
     await runner.idle();
@@ -7746,7 +7841,7 @@ describe("watches", () => {
 
   it.each([
     ["scoping", issue({ status: "Scoping" })],
-    ["implementation", issue()],
+    ["dev", issue()],
   ] as const)("put the prompt of a %s run on an issue after the issue prompt, as the user message", async (kind, found) => {
     const { runner, calls } = setup({ found, queue: [run({ kind, prompt: "  Keep it small.  " })] });
     await runner.claim();
@@ -7790,7 +7885,7 @@ describe("Linear access", () => {
 
   it.each([
     ["scoping", { found: issue({ status: "Scoping" }), queue: [run()] }],
-    ["implementation", {}],
+    ["dev", {}],
   ])("gives each %s run the Linear proxy in the runner process, without the token", async (_kind, over) => {
     const { linearMcp, tokens } = fakeLinearMcp();
     const { runner, calls } = setup({
@@ -8002,7 +8097,7 @@ describe("chats", () => {
 
   it.each([
     ["scoping", run({ kind: "scoping", prompt: "Look" })],
-    ["implementation", run({ kind: "implementation" })],
+    ["dev", run({ kind: "dev" })],
   ] as const)("gives the session of a %s run no secret", async (_kind, queued) => {
     const { runner, calls } = setup({ queue: [queued], env });
     await runner.claim();
@@ -8786,7 +8881,9 @@ describe("check runs", () => {
 describe("search_web", () => {
   const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
   const FENCE = '<untrusted-web-data search="s1">\nfindings\n</untrusted-web-data>';
-  const fakeSearch = () => ({ ask: vi.fn(async (_run: { id: string; watchId: string | null; chatId: string | null }, _question: string, _signal?: AbortSignal) => FENCE) });
+  const fakeSearch = () => ({
+    ask: vi.fn(async (_run: { id: string; watchId: string | null; chatId: string | null }, _question: string, _signal?: AbortSignal, _usage?: (modelUsage: QueryUsage, sessionId: string) => void) => FENCE),
+  });
   const append = (options: Options) => (options.systemPrompt as { append: string }).append;
   const signal = { signal: new AbortController().signal };
   const gateReason = async (options: Options, tool_name: string) => {
@@ -8810,12 +8907,35 @@ describe("search_web", () => {
     await runner.idle();
     const { options, prompt } = calls[0]!;
     expect(options.allowedTools).toEqual(expect.arrayContaining(["mcp__watchtower__search_web", "mcp__watchtower__save_draft"]));
-    expect(webSearch.ask).toHaveBeenCalledWith({ id: "run1", watchId: "w1", chatId: null }, "What is the rate limit of the Linear API?", undefined);
+    expect(webSearch.ask).toHaveBeenCalledWith({ id: "run1", watchId: "w1", chatId: null }, "What is the rate limit of the Linear API?", undefined, expect.any(Function));
     expect(answer).toEqual({ content: [{ type: "text", text: FENCE }] });
     expect(append(options)).toContain("Call search_web with a question");
     expect(append(options)).toContain("cite the URL of its source");
     expect(prompt).toContain("cite the URLs of its sources in the spec");
     expect(await gateReason(options, "WebSearch")).toMatchObject({ permissionDecision: "deny" });
+  });
+
+  it("posts the usage of the search session with the source search, in the queue of the turn", async () => {
+    const webSearch = fakeSearch();
+    webSearch.ask.mockImplementationOnce(async (_run, _question, _signal, usage) => {
+      usage?.({ "claude-haiku-5-5": modelUsage() }, "sdk-search");
+      return FENCE;
+    });
+    const posted = deferred();
+    const { fake, runner } = setup({ found: issue({ status: "Scoping" }), queue: [run()], webSearch, script: searchOnce });
+    fake.runs.addUsage.mockImplementationOnce(async () => {
+      await posted.promise;
+      return { inputTokens: 100, outputTokens: 20, cacheReadTokens: 3000, cacheCreationTokens: 400, costUsd: 0.5, queries: 1 };
+    });
+    await runner.claim();
+    await vi.waitFor(() => expect(fake.runs.addUsage).toHaveBeenCalled());
+    await settled();
+    // The flush before the status of the run waits for the search usage post. A scoping run ends as waiting.
+    expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: expect.any(String) }));
+    posted.resolve();
+    await runner.idle();
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", expect.objectContaining({ status: "waiting" }));
+    expect(fake.runs.addUsage.mock.calls.map(([runId, body]) => [runId, body.sessionId, body.source, Object.keys(body.models)])).toEqual([["run1", "sdk-search", "search", ["claude-haiku-5-5"]]]);
   });
 
   it("a scoping run without the draft tools has search_web too", async () => {
@@ -8840,10 +8960,10 @@ describe("search_web", () => {
     expect(options.allowedTools).toContain("mcp__watchtower__search_web");
     expect(options.disallowedTools).toEqual(expect.arrayContaining(["WebSearch", "WebFetch"]));
     expect(append(options)).toContain("Call search_web with a question");
-    expect(webSearch.ask).toHaveBeenCalledWith({ id: "run1", watchId: null, chatId: "c1" }, "What is the rate limit of the Linear API?", undefined);
+    expect(webSearch.ask).toHaveBeenCalledWith({ id: "run1", watchId: null, chatId: "c1" }, "What is the rate limit of the Linear API?", undefined, expect.any(Function));
   });
 
-  it("an implementation run with Bash has no search_web and no search lines, and the gate denies WebSearch and WebFetch", async () => {
+  it("a dev run with Bash has no search_web and no search lines, and the gate denies WebSearch and WebFetch", async () => {
     const webSearch = fakeSearch();
     const { runner, calls } = setup({ queue: [run()], webSearch });
     await runner.claim();

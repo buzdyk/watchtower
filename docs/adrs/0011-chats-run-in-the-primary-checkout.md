@@ -39,7 +39,7 @@ watch page.
 ## Decision
 
 A chat is a watch that starts without an issue, with write access to `worktrees.root`. A person
-leads it. The person starts it and marks it done. A scoping run or an implementation run goes to
+leads it. The person starts it and marks it done. A scoping run or a dev run goes to
 an output, a draft or a PR, and the runner drives it there. A chat has no output of its own.
 
 A chat keeps all that a watch without an issue has: the messages turn by turn, the extractions,

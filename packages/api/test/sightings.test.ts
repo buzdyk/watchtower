@@ -286,7 +286,7 @@ describe("sightings", () => {
 
     for (const [issue, action, kind] of [
       ["WT-2", "scope", "scoping"],
-      ["WT-3", "dev", "implementation"],
+      ["WT-3", "dev", "dev"],
     ] as const) {
       const decided = await client.sightings.decide(byIssue.get(issue)!, { action, message: "  " });
       expect(decided).toMatchObject({ status: "watched", message: null });
@@ -302,7 +302,7 @@ describe("sightings", () => {
     const decided = await client.sightings.decide(sighting!.id, { action: "dev", message: "Keep it small." });
     expect(decided).toMatchObject({ status: "watched", message: "Keep it small." });
     const watch = await client.watches.get(decided.watchId!);
-    expect(watch.runs).toMatchObject([{ kind: "implementation", prompt: "Keep it small.", status: "queued", fromSighting: true }]);
+    expect(watch.runs).toMatchObject([{ kind: "dev", prompt: "Keep it small.", status: "queued", fromSighting: true }]);
   });
 
   it("starts a watch with a dev run on dev, for an issue in Backlog", async () => {
@@ -313,7 +313,7 @@ describe("sightings", () => {
     const decided = await client.sightings.decide(sighting!.id, { action: "dev" });
     expect(decided).toMatchObject({ status: "watched" });
     const watch = await client.watches.get(decided.watchId!);
-    expect(watch.runs).toMatchObject([{ kind: "implementation", status: "queued", fromSighting: true }]);
+    expect(watch.runs).toMatchObject([{ kind: "dev", status: "queued", fromSighting: true }]);
   });
 
   it("returns 409 on dev for an issue in Scoping, and starts no watch", async () => {
@@ -413,7 +413,7 @@ describe("sightings", () => {
     const { client } = await synced();
     await client.issues.upsert([issueInput({ key: "WT-2", updatedAt: after() })]);
 
-    const { watch } = await client.watches.create({ issue: "WT-2", kind: "implementation", prompt: "Go." });
+    const { watch } = await client.watches.create({ issue: "WT-2", kind: "dev", prompt: "Go." });
     expect(await client.sightings.list()).toMatchObject([{ status: "watched", watchId: watch.id, message: "Go." }]);
   });
 

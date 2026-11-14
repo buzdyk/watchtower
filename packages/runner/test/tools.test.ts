@@ -461,7 +461,7 @@ describe("record_decision", () => {
 describe("link_adr", () => {
   const adr = "https://github.com/buzdyk/watchtower/pull/12";
 
-  it("is in every toolset: with and without an issue, scoping and implementation", () => {
+  it("is in every toolset: with and without an issue, scoping and dev", () => {
     const { client } = fakeClient();
     const noIssue = createToolset({ client, runId: "run1", issue: null }).tools.map((t) => t.name);
     for (const names of [setup().toolset.tools.map((t) => t.name), noIssue, issueSetup().names, scopingSetup().names]) {
@@ -855,7 +855,7 @@ describe("secret masking", () => {
 
 describe("search_web", () => {
   const FENCE = '<untrusted-web-data search="s1">\n{}\n</untrusted-web-data>';
-  const toolset = (kind: "scoping" | "chat" | "implementation" | "handoff" | "answer" | "merge" | "check", search: (q: string, signal?: AbortSignal) => Promise<string> = async () => FENCE) => {
+  const toolset = (kind: "scoping" | "chat" | "dev" | "handoff" | "answer" | "merge" | "check", search: (q: string, signal?: AbortSignal) => Promise<string> = async () => FENCE) => {
     const { client } = fakeClient();
     // A chat run is a run of a chat, with no watch and no issue (ADR 0038).
     const owner = kind === "chat" ? { chatId: "c1", issue: null } : { issue: "WT-12" };
@@ -875,7 +875,7 @@ describe("search_web", () => {
   it("is in the tools of a scoping run and a chat only, also when another run gets a search", () => {
     expect(names("scoping")).toContain("search_web");
     expect(names("chat")).toContain("search_web");
-    for (const kind of ["implementation", "handoff", "answer", "merge", "check"] as const) expect(names(kind)).not.toContain("search_web");
+    for (const kind of ["dev", "handoff", "answer", "merge", "check"] as const) expect(names(kind)).not.toContain("search_web");
   });
 
   it("returns the fence as text, sends the question masked, and gives a tool error when the search fails", async () => {

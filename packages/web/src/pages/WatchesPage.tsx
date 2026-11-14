@@ -124,7 +124,7 @@ function BulkBar({
             key: "dev",
             label: "Start dev",
             verb: "Started dev on",
-            run: (id: string) => client.watches.startRun(id, { kind: "implementation", prompt: "" }),
+            run: (id: string) => client.watches.startRun(id, { kind: "dev", prompt: "" }),
           },
         ]
       : []),
@@ -331,9 +331,6 @@ const inProgressFacts = (watch: InProgressWatch): TitleFacts => ({
   runKind: watch.latestRun?.kind ?? null,
   ops: watch.latestRun?.opsAction ? { action: watch.latestRun.opsAction, tag: null } : null,
 });
-
-// The title of a watch in progress, as its row on the page of its stage shows it.
-export const inProgressTitle = (watch: InProgressWatch): string => titleOf(inProgressFacts(watch));
 
 const doneFacts = (watch: DoneWatch): TitleFacts => ({ ...watch, runKind: watch.firstRunKind });
 

@@ -29,6 +29,7 @@ import {
   stackRow,
   stackRun,
   stacks,
+  usage,
   watch,
   chatListItem,
   chatWithRuns,
@@ -45,7 +46,7 @@ const down = async (): Promise<never> => {
 
 const started = run({ id: "r2", status: "running", lastHeartbeatAt: "2026-10-20T09:58:00.000Z", claimedAt: "2026-10-20T09:58:00.000Z" });
 // The answer run of the reply round rr1 of the fixtures.
-const answer = run({ id: "r1", kind: "answer", status: "done" });
+const answer = run({ id: "r1", kind: "answer", status: "done", usage: usage() });
 const withRuns = (runs: ReturnType<typeof run>[], searches: ReturnType<typeof search>[] = []) => ({
   ...watch(),
   messageWaits: false,
@@ -70,7 +71,7 @@ const doneRows = (): DoneRow[] => {
 // One watch in progress for each stage: the kind of its newest run picks the stage.
 const inProgress = () => [
   inProgressWatch({ id: "w1", issue: "WT-12", latestRun: run({ kind: "scoping" }) }),
-  inProgressWatch({ id: "w2", issue: "WT-13", latestRun: run({ id: "r3", watchId: "w2", issue: "WT-13", kind: "implementation" }) }),
+  inProgressWatch({ id: "w2", issue: "WT-13", latestRun: run({ id: "r3", watchId: "w2", issue: "WT-13", kind: "dev" }) }),
   inProgressWatch({ id: "w3", issue: "WT-14", latestRun: run({ id: "r4", watchId: "w3", issue: "WT-14", kind: "handoff" }) }),
 ];
 const opsState = (): OpsState => ({
@@ -131,7 +132,7 @@ const states: Record<State, Overrides> = {
     runs: async () => [started],
     getRun: async () => started,
     watches: async () => [watch()],
-    getWatch: async () => withRuns([answer, started], [search()]),
+    getWatch: async () => ({ ...withRuns([answer, started], [search()]), usage: usage() }),
     // A heading in a message has no card title above it.
     messages: async () => [message({ text: "## The logs\n\nThe runner restarted." })],
     activity: async () => [activity()],
@@ -252,11 +253,8 @@ const alert = () => within(main()).findAllByRole("alert");
 // loads, and the data state is not an empty page.
 type Shows = Record<State, () => Promise<unknown>>;
 const pages: Record<string, Shows> = {
-  "/": {
-    empty: text("Issue sync of WT: no sync yet."),
-    data: () => within(main()).findAllByRole("list", { name: "Items" }),
-    error: text("Could not load the sightings."),
-  },
+  // The runner rows have alerts of their own, so the error state of "/" looks for the alert of a count.
+  "/": { empty: text("0 open"), data: text("1 open"), error: () => within(main()).findAllByText((_, e) => /^Routing: Could not load\.$/.test(e?.textContent?.trim() ?? ""), { selector: "[role=alert]" }) },
   "/inbox/routing": { empty: text("No open sightings."), data: article("WT-30 New issue"), error: alert },
   "/inbox/questions": { empty: text("No open questions."), data: article("Which store holds agent messages?"), error: alert },
   "/inbox/extractions": { empty: text(/^No /), data: article(/./), error: alert },

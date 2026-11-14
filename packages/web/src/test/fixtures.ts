@@ -29,6 +29,7 @@ import {
   SightingHint,
   Stacks,
   Suggestion,
+  UsageTotals,
   Watch,
 } from "@watchtower/contract";
 
@@ -53,6 +54,19 @@ export function question(overrides: Partial<Question> = {}): Question {
     answer: null,
     adr: null,
     createdAt: "2026-10-20T10:00:00.000Z",
+    ...overrides,
+  });
+}
+
+// The sums of the usage rows of a run or a watch.
+export function usage(overrides: Partial<UsageTotals> = {}): UsageTotals {
+  return UsageTotals.parse({
+    inputTokens: 1_234_567,
+    outputTokens: 45_600,
+    cacheReadTokens: 3_000_000,
+    cacheCreationTokens: 400_000,
+    costUsd: 4.1,
+    queries: 3,
     ...overrides,
   });
 }
@@ -166,7 +180,7 @@ export function ask(overrides: Partial<Ask> = {}): Ask {
     urlLabel: null,
     watchIssue: "WT-1",
     watchIssueTitle: "Sync the issues",
-    runKind: "implementation",
+    runKind: "dev",
     createdAt: "2026-10-20T10:04:00.000Z",
     closedAt: null,
     ...overrides,
@@ -450,7 +464,7 @@ export function stackRow(overrides: Partial<StackRow> = {}): StackRow {
 
 // The run of a stack, of an open watch.
 export function stackRun(overrides: Partial<NonNullable<StackRow["run"]>> = {}): NonNullable<StackRow["run"]> {
-  return { id: "r1", watchId: "w1", issue: "WT-12", kind: "implementation", status: "running", watchDone: false, ...overrides };
+  return { id: "r1", watchId: "w1", issue: "WT-12", kind: "dev", status: "running", watchDone: false, ...overrides };
 }
 
 // A snapshot of GET /stacks, reported now.

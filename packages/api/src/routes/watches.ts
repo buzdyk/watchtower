@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, count, desc, eq, inArray, isNull, ne, notExists, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, exists, inArray, isNotNull, isNull, ne, notExists, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   ActivityListQuery,
@@ -35,6 +35,7 @@ import {
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import {
+  draftDocs,
   drafts,
   extractions,
   fields,
@@ -266,6 +267,75 @@ export async function closeWaits(store: Store, watchId: string) {
     );
 }
 
+// The watch closes with no PR after the checks of Mark done (doneBlocker), with the close steps of Mark done: the
+// waits close (closeWaits), and a watch with no PR drops its waiting checks (dropChecks). A done watch keeps its
+// doneAt. A blocker keeps the watch open: a later event tries the close again. True when the watch closed.
+export async function closeIfNoBlocker(tx: Store, watchId: string, at: string): Promise<boolean> {
+  const watch = await requireWatch(tx, watchId);
+  if (watch.doneAt || (await doneBlocker(tx, watch))) return false;
+  await closeWaits(tx, watch.id);
+  await dropChecks(tx, watch);
+  await tx.update(watches).set({ doneAt: at }).where(eq(watches.id, watch.id));
+  return true;
+}
+
+// True when a scoping run of the watch ended done and its draft is published with at least one child: a doc with a
+// ref other than the root, and not a cancel. The children get their own watches and the root gets no dev run (ADR
+// 0020), so the watch has no more work. A watch with a PR or with a dev run is not a parent watch: it
+// waits for the merge of its PR or for Mark done.
+export async function isPublishedParent(store: Reader, watchId: string): Promise<boolean> {
+  const row = await first(
+    store
+      .select({ root: drafts.root })
+      .from(drafts)
+      .innerJoin(runs, eq(runs.id, drafts.runId))
+      .innerJoin(watches, eq(watches.id, runs.watchId))
+      .where(
+        and(
+          eq(runs.watchId, watchId),
+          isNull(watches.prUrl),
+          notExists(
+            store
+              .select({ id: runs.id })
+              .from(runs)
+              .where(and(eq(runs.watchId, watchId), eq(runs.kind, "dev"))),
+          ),
+          eq(runs.kind, "scoping"),
+          eq(runs.status, "done"),
+          isNotNull(drafts.completedAt),
+          exists(
+            store
+              .select({ ref: draftDocs.ref })
+              .from(draftDocs)
+              .where(and(eq(draftDocs.root, drafts.root), ne(draftDocs.ref, drafts.root), ne(draftDocs.action, "cancel"))),
+          ),
+        ),
+      )
+      .limit(1),
+  );
+  return row !== undefined;
+}
+
+// Closes the watch when isPublishedParent holds and no blocker of Mark done remains.
+export async function closePublishedParent(tx: Store, watchId: string, at: string): Promise<void> {
+  if (await isPublishedParent(tx, watchId)) await closeIfNoBlocker(tx, watchId, at);
+}
+
+// An unfiled extraction is a blocker of Mark done. When an extraction is filed or dropped, a watch that closes with
+// no PR tries the close again: a watch with an ops run or a check run, or a parent watch (isPublishedParent). A
+// watch of another kind waits for the merge of its PR or for Mark done.
+export async function closeAfterExtraction(tx: Store, watchId: string | null): Promise<void> {
+  if (watchId === null) return;
+  const opsRun = await first(
+    tx
+      .select({ id: runs.id })
+      .from(runs)
+      .where(and(eq(runs.watchId, watchId), inArray(runs.kind, ["ops", "check"])))
+      .limit(1),
+  );
+  if (opsRun || (await isPublishedParent(tx, watchId))) await closeIfNoBlocker(tx, watchId, now());
+}
+
 // The waiting scoping run of the watch that waits only for the publish of its draft: the run holds the draft, the
 // draft is not published, and no wakeup of the run waits. For example, the agent saved no spec, and the API refuses
 // the publish of a draft with no spec. Null when the watch has no such run.
@@ -387,7 +457,7 @@ async function startRun(store: Store, id: string, input: { kind: StartKind; prom
   requireNotDone(watch);
   await requireRunFits(store, watch, input.kind);
   if (input.kind === "scoping") await requireOpenIssue(store, issueOf(watch));
-  if (input.kind === "implementation") await requireDevStatus(store, issueOf(watch));
+  if (input.kind === "dev") await requireDevStatus(store, issueOf(watch));
   return insertRun(store, watch, input.kind, input.prompt, { fromSighting: false });
 }
 
@@ -427,7 +497,7 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
     .post("/", async (c) => {
       const input = await readBody(c, CreateWatch);
       const started = await db.write(async (tx) => {
-        if (input.kind === "implementation" && input.issue) await requireDevStatus(tx, input.issue);
+        if (input.kind === "dev" && input.issue) await requireDevStatus(tx, input.issue);
         return startWatch(tx, { ...input, fromSighting: false });
       });
       return c.json(started satisfies StartedWatch, 201);

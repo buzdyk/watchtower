@@ -34,7 +34,7 @@ import { byOwner, ofWatch, type Owner, ownerOf } from "./owner.ts";
 import { active, requireRun } from "./runs.ts";
 import { requireRunnerTeam } from "./runner.ts";
 import { addWakeup } from "./wakeups.ts";
-import { closedInStore, requireNotDone, requireWatch, startWatch } from "./watches.ts";
+import { closeAfterExtraction, closedInStore, requireNotDone, requireWatch, startWatch } from "./watches.ts";
 
 type ExtractionRow = Row<typeof extractions>;
 
@@ -203,6 +203,7 @@ async function fileExtraction(
 
 async function dropExtraction(tx: Store, extraction: Extraction, decidedBy: ExtractionDecider) {
   await tx.update(extractions).set({ status: "dropped", error: null, decidedBy, decidedAt: now() }).where(eq(extractions.id, extraction.id));
+  await closeAfterExtraction(tx, extraction.watchId);
 }
 
 // Why Fix here is not available on the extraction, or null. A done watch has no unfiled extraction. After the
@@ -648,7 +649,7 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
         // the start when the issue has an active run or an open watch. A rival can still come in the transaction
         // after the check, so the start runs in a savepoint: its conflict rolls back only the start. Any other
         // error rolls back the link. The check also skips a scoping start when the issue is closed in the store.
-        const kind = then === "scope" ? "scoping" : "implementation";
+        const kind = then === "scope" ? "scoping" : "dev";
         // Only the user picks Scope or Dev, so the user starts the watch.
         const start = { issue, kind, prompt: "", fromSighting: false, startedBy: "user" } as const;
         const started = then && (await canStartWatch(tx, issue, kind)) ? await startIfNoActiveRun(tx, start) : null;
@@ -657,6 +658,7 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
           .set({ status: "filed", issue, error: null, startedWatchId: started?.watch.id ?? null, decidedAt: now() })
           .where(eq(extractions.id, extraction.id))
           .returning(fields(extractions));
+        await closeAfterExtraction(tx, extraction.watchId);
         return toExtraction(tx, row!);
       });
       return c.json(row satisfies Extraction);

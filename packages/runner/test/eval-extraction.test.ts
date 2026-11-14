@@ -27,7 +27,7 @@ describe("the label of a stored extraction", () => {
     expect(labelOf({ status: "fixing", startedWatchId: null }, null)).toBe("fix");
     expect(labelOf({ status: "fixed", startedWatchId: null }, null)).toBe("fix");
     expect(labelOf({ status: "filed", startedWatchId: "w2" }, "scoping")).toBe("scope");
-    expect(labelOf({ status: "filed", startedWatchId: "w2" }, "implementation")).toBe("dev");
+    expect(labelOf({ status: "filed", startedWatchId: "w2" }, "dev")).toBe("dev");
     expect(labelOf({ status: "filed", startedWatchId: null }, null)).toBe("file");
   });
 

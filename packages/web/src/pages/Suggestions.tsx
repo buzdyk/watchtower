@@ -41,7 +41,7 @@ export async function loadPickFacts(client: WebClient, keys: string[]): Promise<
 const START: Record<string, { kind: StartKind; label: string }> = {
   Backlog: { kind: "scoping", label: "Start scoping" },
   Scoping: { kind: "scoping", label: "Start scoping" },
-  Todo: { kind: "implementation", label: "Start dev" },
+  Todo: { kind: "dev", label: "Start dev" },
 };
 
 type ListProps = {

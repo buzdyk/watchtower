@@ -52,7 +52,7 @@ export function labelOf(
       return "fix";
     case "filed":
       if (startedKind === "scoping") return "scope";
-      if (startedKind === "implementation") return "dev";
+      if (startedKind === "dev") return "dev";
       return "file";
   }
 }

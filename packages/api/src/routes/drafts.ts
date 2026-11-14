@@ -22,6 +22,7 @@ import { draftDocs, drafts, fields, issues, questions, type Row, runs, wakeups }
 import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
 import { active, requireNotStopped, requireRun } from "./runs.ts";
 import { addWakeup } from "./wakeups.ts";
+import { closePublishedParent } from "./watches.ts";
 
 type DraftRow = typeof drafts.$inferSelect;
 type DocRow = Row<typeof draftDocs>;
@@ -50,7 +51,7 @@ async function publishing(store: Reader, root: string): Promise<boolean> {
 }
 
 // The noun of each later run kind, with its article.
-const RUN_NOUN: Partial<Record<RunKind, string>> = { implementation: "a dev", handoff: "a handoff", merge: "a merge", answer: "an answer" };
+const RUN_NOUN: Partial<Record<RunKind, string>> = { dev: "a dev", handoff: "a handoff", merge: "a merge", answer: "an answer" };
 
 // Why the draft cannot publish any more, or null. The work of the issue went on without the publish: the
 // issue is closed, or a dev, handoff, merge or answer run on the root started after the scoping run of the
@@ -64,7 +65,7 @@ async function outdated(store: Reader, row: DraftRow): Promise<string | null> {
     store
       .select({ kind: runs.kind })
       .from(runs)
-      .where(and(eq(runs.issue, row.root), inArray(runs.kind, ["implementation", "handoff", "merge", "answer"]), gt(runs.seq, draftRun)))
+      .where(and(eq(runs.issue, row.root), inArray(runs.kind, ["dev", "handoff", "merge", "answer"]), gt(runs.seq, draftRun)))
       .orderBy(asc(runs.seq))
       .limit(1),
   );
@@ -457,6 +458,10 @@ export function draftRoutes(db: Api) {
           .set({ completedAt: at, updatedAt: at, publishFailure: null })
           .where(eq(drafts.root, root))
           .returning();
+        // The watch of the run closes when its scoping run ended done and the draft has a published child
+        // (closePublishedParent).
+        const run = await requireRun(tx, runId);
+        if (run.watchId) await closePublishedParent(tx, run.watchId, at);
         return toDraft(tx, row!);
       });
       return c.json(draft satisfies ScopingDraft);

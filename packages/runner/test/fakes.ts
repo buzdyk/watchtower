@@ -1,6 +1,6 @@
 import type { TeamClient } from "../src/team.ts";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
-import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { ModelUsage, Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type {
   Ask,
   BundleFile,
@@ -59,7 +59,7 @@ import type {
   WatchWithRuns,
   ChatWithRuns,
 } from "@watchtower/contract";
-import { ApiRequestError, DRAIN_MS, CreateActivity, DEFAULT_TEAM_SETTINGS, type SettingsVersion, type TeamSettings, CreateReplyRound, FinishReplyRound, PostedReply, PutPublish, PutRelease, PutRunDocument as PutRunDocumentBody, type Release, SetWatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
+import { ApiRequestError, DRAIN_MS, CreateActivity, CreateUsage, type UsageTotals, DEFAULT_TEAM_SETTINGS, type SettingsVersion, type TeamSettings, CreateReplyRound, FinishReplyRound, PostedReply, PutPublish, PutRelease, PutRunDocument as PutRunDocumentBody, type Release, SetWatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
 import { expect, vi } from "vitest";
 import { createTeamSettings } from "../src/config.ts";
 import type {
@@ -672,6 +672,19 @@ export function fakeClient() {
         runId,
         createdAt: now,
       })),
+      // The totals of one query: the fake keeps no rows.
+      addUsage: vi.fn(async (_runId: string, input: CreateUsage, _options?: RequestOptions): Promise<UsageTotals> => {
+        const models = Object.values(CreateUsage.parse(input).models);
+        const sum = (f: (m: (typeof models)[number]) => number) => models.reduce((n, m) => n + f(m), 0);
+        return {
+          inputTokens: sum((m) => m.inputTokens),
+          outputTokens: sum((m) => m.outputTokens),
+          cacheReadTokens: sum((m) => m.cacheReadInputTokens),
+          cacheCreationTokens: sum((m) => m.cacheCreationInputTokens),
+          costUsd: sum((m) => m.costUsd),
+          queries: 1,
+        };
+      }),
       // A second save of the same document keeps the action and createdAt, as the API does. The watch is w1. The
       // rule of the API: the body must parse, else a 400 with the issues.
       putDocument: vi.fn(async (runId: string, documentId: string, body: PutRunDocument): Promise<RunDocument> => {
@@ -714,7 +727,7 @@ export function fakeClient() {
       // A new watch on the issue, with its first run queued.
       create: vi.fn(async (input: { issue?: string | null; kind?: string; startedBy?: string }) => ({
         watch: { id: `w-${input.issue}`, issue: input.issue ?? null, createdAt: now, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, fullHandoff: false },
-        run: run({ id: `run-${input.issue}`, watchId: `w-${input.issue}`, issue: input.issue ?? null, kind: "implementation", status: "queued" }),
+        run: run({ id: `run-${input.issue}`, watchId: `w-${input.issue}`, issue: input.issue ?? null, kind: "dev", status: "queued" }),
       })),
       // The rule of the API: a URL that is not a GitHub pull request URL fails, as the 400 of the route does.
       // With no openedAt, the fake writes the fixed time now.
@@ -874,7 +887,7 @@ export function fakeClient() {
         urlLabel: input.urlLabel ?? null,
         watchIssue: "WT-1",
         watchIssueTitle: null,
-        runKind: "implementation",
+        runKind: "dev",
         createdAt: now,
         closedAt: null,
       })),
@@ -1105,6 +1118,22 @@ export function result(over: Record<string, unknown> = {}): SDKMessage {
     session_id: "sdk-1",
     ...over,
   } as SDKMessage;
+}
+
+// The modelUsage of one model in a result message, as the SDK gives it.
+export function modelUsage(over: Partial<ModelUsage> = {}): ModelUsage {
+  return {
+    inputTokens: 100,
+    outputTokens: 20,
+    cacheReadInputTokens: 3000,
+    cacheCreationInputTokens: 400,
+    webSearchRequests: 0,
+    costUSD: 0.05,
+    contextWindow: 200_000,
+    maxOutputTokens: 32_000,
+    costBasis: "list",
+    ...over,
+  };
 }
 
 export function deferred() {
