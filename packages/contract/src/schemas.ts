@@ -474,8 +474,8 @@ export const WakeupReason = z.enum([
 ]);
 
 // What starts after the filing of an extraction. scope: the new issue is in Scoping, and the link starts
-// a watch with a scoping run. dev: the new issue is in SCOPED_STATUS, and the link starts a watch with an
-// implementation run.
+// a watch with a scoping run. dev: the new issue is in SCOPED_STATUS, and the link starts a watch with a
+// dev run.
 export const FileThen = z.enum(["scope", "dev"]);
 
 export const Wakeup = z.object({
@@ -871,13 +871,13 @@ export const HandoffOutcome = z
 // check: does the release checks of a live release, in a new watch without an issue (ADR 0024). Only the api makes
 // it, when a release that brings the PR of a waiting check, or that starts after
 // its merge, becomes done. It only reads.
-export const RunKind = z.enum(["scoping", "implementation", "review", "handoff", "merge", "answer", "chat", "ops", "check"]);
+export const RunKind = z.enum(["scoping", "dev", "review", "handoff", "merge", "answer", "chat", "ops", "check"]);
 // The kinds that the web app, the CLI and the runner start in a watch. Not ops and not check: only the api makes
 // them. Not chat: a chat starts at POST /chats (ADR 0038).
-export const StartKind = z.enum(["scoping", "implementation", "handoff", "merge", "answer"]);
+export const StartKind = z.enum(["scoping", "dev", "handoff", "merge", "answer"]);
 // The kinds of run that the runner starts in the worktree of the issue, other than an answer run. A queued or
 // claimed run of these kinds gets the worktree before its agent starts.
-export const WORKTREE_RUN_KINDS: readonly (RunKind | null)[] = ["implementation", "handoff", "merge"];
+export const WORKTREE_RUN_KINDS: readonly (RunKind | null)[] = ["dev", "handoff", "merge"];
 
 // waiting: the agent asked a question and waits for the answer.
 // interrupted: the runner stopped before the turn ended, or a Claude usage limit stopped it. A runner-restarted

@@ -190,7 +190,7 @@ function OpenQuestion({ question, watchId }: { question: Question; watchId: stri
   );
 }
 
-// Starts an implementation run in the newest watch of the issue that is not done. When every watch
+// Starts a dev run in the newest watch of the issue that is not done. When every watch
 // of the issue is done, or the issue has no watch, a new watch starts. A done watch gets no run, so a
 // watch that another tab marked done after the list also gets a new watch.
 function StartDevRun({ issue }: { issue: string }) {
@@ -204,11 +204,11 @@ function StartDevRun({ issue }: { issue: string }) {
     setError(null);
     try {
       const watch = (await client.watches.list({ issue })).find((w) => !w.doneAt);
-      const newWatch = async () => (await client.watches.create({ issue, kind: "implementation" })).watch.id;
+      const newWatch = async () => (await client.watches.create({ issue, kind: "dev" })).watch.id;
       let watchId: string;
       try {
         watchId = watch
-          ? (await client.runs.create({ watchId: watch.id, kind: "implementation" })).watchId!
+          ? (await client.runs.create({ watchId: watch.id, kind: "dev" })).watchId!
           : await newWatch();
       } catch (err) {
         // Another tab marked the watch done after the list loaded.

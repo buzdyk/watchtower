@@ -183,7 +183,7 @@ describe("run card", () => {
   });
 
   it("shows the blockers that hold a queued dev run, each with its link", () => {
-    const held = card(run({ kind: "implementation", issue: "WT-12", heldBy: ["WT-7", "WT-8"], createdAt: minutesAgo(2) }));
+    const held = card(run({ kind: "dev", issue: "WT-12", heldBy: ["WT-7", "WT-8"], createdAt: minutesAgo(2) }));
     expect(held).toHaveTextContent("Waiting for WT-7, WT-8");
     expect(within(held).getByRole("link", { name: "WT-7" })).toHaveAttribute("href", "/issues/WT-7");
     expect(within(held).getByRole("link", { name: "WT-8" })).toHaveAttribute("href", "/issues/WT-8");
@@ -224,7 +224,7 @@ describe("run card", () => {
   });
 
   it("shows no wait on a queued run that is not held", () => {
-    expect(card(run({ kind: "implementation" }))).not.toHaveTextContent("Waiting for");
+    expect(card(run({ kind: "dev" }))).not.toHaveTextContent("Waiting for");
   });
 
   it("shows no PR link on a run with a PR: the PR belongs to the watch", () => {
@@ -242,9 +242,9 @@ describe("run card", () => {
 
   it("shows a running run from its claim", () => {
     const running = card(
-      run({ kind: "implementation", status: "running", createdAt: minutesAgo(10), claimedAt: minutesAgo(3) }),
+      run({ kind: "dev", status: "running", createdAt: minutesAgo(10), claimedAt: minutesAgo(3) }),
     );
-    expect(running).toHaveAttribute("aria-label", "WT-12 implementation");
+    expect(running).toHaveAttribute("aria-label", "WT-12 dev");
     expect(within(running).getByText("running")).toBeInTheDocument();
     expect(within(running).getByText(/^Running for 3m/)).toBeInTheDocument();
   });
@@ -394,12 +394,12 @@ describe("run card stop", () => {
   }
 
   it.each(["running", "waiting", "interrupted"] as const)("shows Stop on a %s run", (status) => {
-    const { article } = stopCard(run({ kind: "implementation", status }));
+    const { article } = stopCard(run({ kind: "dev", status }));
     expect(within(article).getByRole("button", { name: "Stop" })).toBeInTheDocument();
   });
 
   it.each(["queued", "done", "failed"] as const)("shows no Stop on a %s run", (status) => {
-    const { article } = stopCard(run({ kind: "implementation", status }));
+    const { article } = stopCard(run({ kind: "dev", status }));
     expect(within(article).queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
   });
 
@@ -410,7 +410,7 @@ describe("run card stop", () => {
 
   it("asks to confirm, and a cancel sends no call", async ({ signal }) => {
     const user = setupUser(signal);
-    const { client, article } = stopCard(run({ kind: "implementation", status: "running" }));
+    const { client, article } = stopCard(run({ kind: "dev", status: "running" }));
     await user.click(within(article).getByRole("button", { name: "Stop" }));
     const group = within(article).getByRole("group", { name: "Stop this run? It ends failed and never resumes." });
     expect(within(group).getByRole("button", { name: "Confirm" })).toHaveFocus();
@@ -422,7 +422,7 @@ describe("run card stop", () => {
 
   it("stops the run once on a confirm and shows the failed run with its reason", async ({ signal }) => {
     const user = setupUser(signal);
-    const r = run({ id: "r1", kind: "implementation", status: "waiting" });
+    const r = run({ id: "r1", kind: "dev", status: "waiting" });
     const { client, article } = stopCard(r, async () => ({ ...r, status: "failed", error: STOPPED_BY_USER, stoppedAt: r.updatedAt }));
     await user.click(within(article).getByRole("button", { name: "Stop" }));
     await user.click(within(article).getByRole("button", { name: "Confirm" }));
@@ -435,7 +435,7 @@ describe("run card stop", () => {
 
   it("shows the error of a 409 on the card and keeps the run", async ({ signal }) => {
     const user = setupUser(signal);
-    const { client, article } = stopCard(run({ kind: "implementation", status: "running" }), () =>
+    const { client, article } = stopCard(run({ kind: "dev", status: "running" }), () =>
       Promise.reject(new ApiRequestError(409, { error: "run is not active" })),
     );
     await user.click(within(article).getByRole("button", { name: "Stop" }));
@@ -450,7 +450,7 @@ describe("run card stop", () => {
   // moves the focus to the issue link and then off it, so the body has the focus as in a browser.
   it("moves the focus to the reason of the stopped run after a confirm by keyboard", async ({ signal }) => {
     const user = setupUser(signal);
-    const r = run({ id: "r1", kind: "implementation", status: "running" });
+    const r = run({ id: "r1", kind: "dev", status: "running" });
     let resolve: (stopped: Run) => void = () => {};
     const { article } = stopCard(r, () => new Promise<Run>((yes) => (resolve = yes)));
     within(article).getByRole("button", { name: "Stop" }).focus();
@@ -468,7 +468,7 @@ describe("run card stop", () => {
 
   it("keeps the focus on the element that the user moved it to while the stop was sent", async ({ signal }) => {
     const user = setupUser(signal);
-    const r = run({ id: "r1", kind: "implementation", status: "running" });
+    const r = run({ id: "r1", kind: "dev", status: "running" });
     let resolve: (stopped: Run) => void = () => {};
     const { article } = stopCard(r, () => new Promise<Run>((yes) => (resolve = yes)));
     await user.click(within(article).getByRole("button", { name: "Stop" }));
@@ -483,7 +483,7 @@ describe("run card stop", () => {
   it("keeps the focus on the element that the user moved it to while a failed stop was sent", async ({ signal }) => {
     const user = setupUser(signal);
     let reject: (err: Error) => void = () => {};
-    const { article } = stopCard(run({ kind: "implementation", status: "running" }), () => new Promise<Run>((_, no) => (reject = no)));
+    const { article } = stopCard(run({ kind: "dev", status: "running" }), () => new Promise<Run>((_, no) => (reject = no)));
     await user.click(within(article).getByRole("button", { name: "Stop" }));
     await user.click(within(article).getByRole("button", { name: "Confirm" }));
     const link = within(article).getByRole("link", { name: /^WT-12/ });
@@ -495,7 +495,7 @@ describe("run card stop", () => {
 
   it("sends one stop when the user clicks Stopping… again", async ({ signal }) => {
     const user = setupUser(signal);
-    const { client, article } = stopCard(run({ kind: "implementation", status: "running" }), () => new Promise<Run>(() => {}));
+    const { client, article } = stopCard(run({ kind: "dev", status: "running" }), () => new Promise<Run>(() => {}));
     await user.click(within(article).getByRole("button", { name: "Stop" }));
     await user.click(within(article).getByRole("button", { name: "Confirm" }));
     const stopping = within(article).getByRole("button", { name: "Stopping…" });
@@ -522,7 +522,7 @@ describe("run card stop", () => {
 
   it("closes the confirm group when the run ends and becomes active again", async ({ signal }) => {
     const user = setupUser(signal);
-    const r = run({ kind: "implementation", status: "running" });
+    const r = run({ kind: "dev", status: "running" });
     const { article, rerender } = rerenderCard(r);
     await user.click(within(article).getByRole("button", { name: "Stop" }));
     expect(within(article).getByRole("group")).toBeInTheDocument();
@@ -534,7 +534,7 @@ describe("run card stop", () => {
 
   it("moves the focus from Confirm to the error line when a load shows the run failed", async ({ signal }) => {
     const user = setupUser(signal);
-    const r = run({ kind: "implementation", status: "running" });
+    const r = run({ kind: "dev", status: "running" });
     const { article, rerender } = rerenderCard(r);
     await user.click(within(article).getByRole("button", { name: "Stop" }));
     expect(within(article).getByRole("button", { name: "Confirm" })).toHaveFocus();
@@ -544,7 +544,7 @@ describe("run card stop", () => {
 
   it("moves the focus from Confirm to the time line when a load shows the run done", async ({ signal }) => {
     const user = setupUser(signal);
-    const r = run({ kind: "implementation", status: "running" });
+    const r = run({ kind: "dev", status: "running" });
     const { article, rerender } = rerenderCard(r);
     await user.click(within(article).getByRole("button", { name: "Stop" }));
     expect(within(article).getByRole("button", { name: "Confirm" })).toHaveFocus();
@@ -553,7 +553,7 @@ describe("run card stop", () => {
   });
 
   it("keeps the focus where it is when a load shows the run done and the focus is not on the stop", async () => {
-    const r = run({ kind: "implementation", status: "running" });
+    const r = run({ kind: "dev", status: "running" });
     const { article, rerender } = rerenderCard(r);
     expect(within(article).getByRole("button", { name: "Stop" })).not.toHaveFocus();
     rerender({ ...r, status: "done" });
@@ -562,7 +562,7 @@ describe("run card stop", () => {
 
   it("moves the focus to the time line when the stop fails after a load shows the run done", async ({ signal }) => {
     const user = setupUser(signal);
-    const r = run({ kind: "implementation", status: "running" });
+    const r = run({ kind: "dev", status: "running" });
     let reject: (err: Error) => void = () => {};
     const { article, rerender } = rerenderCard(r, () => new Promise<Run>((_, no) => (reject = no)));
     await user.click(within(article).getByRole("button", { name: "Stop" }));
@@ -576,7 +576,7 @@ describe("run card stop", () => {
 
   it("removes the old stop error when the run ends and becomes active again", async ({ signal }) => {
     const user = setupUser(signal);
-    const r = run({ kind: "implementation", status: "running" });
+    const r = run({ kind: "dev", status: "running" });
     const { article, rerender } = rerenderCard(r, () => Promise.reject(new ApiRequestError(409, { error: "run is not active" })));
     await user.click(within(article).getByRole("button", { name: "Stop" }));
     await user.click(within(article).getByRole("button", { name: "Confirm" }));
@@ -966,7 +966,7 @@ describe("run card start now", () => {
 
   // A blocker, a busy forced slot or a pause of the runner holds a forced run. The note says what the press did.
   it("says that a forced run held by a blocker is forced, not started", () => {
-    const r = run({ kind: "implementation", status: "queued", heldBy: ["WT-7"], forcedAt: "2026-10-20T10:06:00.000Z" });
+    const r = run({ kind: "dev", status: "queued", heldBy: ["WT-7"], forcedAt: "2026-10-20T10:06:00.000Z" });
     const { article } = startCard(r);
     expect(within(article).queryByText(/Started now/)).not.toBeInTheDocument();
     expect(
@@ -976,7 +976,7 @@ describe("run card start now", () => {
   });
 
   it.each(["running", "waiting", "done", "failed", "interrupted"] as const)("shows no Start now on a %s run", (status) => {
-    const { article } = startCard(run({ kind: "implementation", status }));
+    const { article } = startCard(run({ kind: "dev", status }));
     expect(within(article).queryByRole("button", { name: "Start now" })).not.toBeInTheDocument();
   });
 
@@ -987,7 +987,7 @@ describe("run card start now", () => {
 
   it("shows the error of a 409 and keeps the button", async ({ signal }) => {
     const user = setupUser(signal);
-    const { article } = startCard(run({ kind: "implementation", status: "queued" }), () =>
+    const { article } = startCard(run({ kind: "dev", status: "queued" }), () =>
       Promise.reject(new ApiRequestError(409, { error: "only a queued run can start now; the run is running" })),
     );
     await user.click(within(article).getByRole("button", { name: "Start now" }));
@@ -1008,7 +1008,7 @@ describe("run card start now", () => {
 
   it("moves the focus to the Forced note after a start by keyboard", async ({ signal }) => {
     const user = setupUser(signal);
-    const r = run({ id: "r1", kind: "implementation", status: "queued" });
+    const r = run({ id: "r1", kind: "dev", status: "queued" });
     let resolve: (started: Run) => void = () => {};
     const { article } = startCard(r, () => new Promise<Run>((yes) => (resolve = yes)));
     within(article).getByRole("button", { name: "Start now" }).focus();
@@ -1022,7 +1022,7 @@ describe("run card start now", () => {
   it("moves the focus back to Start now after a failed start", async ({ signal }) => {
     const user = setupUser(signal);
     let reject: (err: Error) => void = () => {};
-    const { article } = startCard(run({ kind: "implementation", status: "queued" }), () => new Promise<Run>((_, no) => (reject = no)));
+    const { article } = startCard(run({ kind: "dev", status: "queued" }), () => new Promise<Run>((_, no) => (reject = no)));
     within(article).getByRole("button", { name: "Start now" }).focus();
     await user.keyboard("{Enter}");
     focusToBody(article);
@@ -1033,7 +1033,7 @@ describe("run card start now", () => {
 
   it("keeps the focus on the element that the user moved it to while the start was sent", async ({ signal }) => {
     const user = setupUser(signal);
-    const r = run({ id: "r1", kind: "implementation", status: "queued" });
+    const r = run({ id: "r1", kind: "dev", status: "queued" });
     let resolve: (started: Run) => void = () => {};
     const { article } = startCard(r, () => new Promise<Run>((yes) => (resolve = yes)));
     await user.click(within(article).getByRole("button", { name: "Start now" }));

@@ -260,7 +260,7 @@ describe("CreateWatch", () => {
   // A chat starts at POST /chats (ADR 0038).
   it("starts a scoping run on an issue by default, and refuses a watch without an issue on issue", () => {
     expect(CreateWatch.parse({ issue: "WT-12" })).toEqual({ prompt: "", issue: "WT-12", kind: "scoping", startedBy: "user" });
-    for (const kind of [undefined, "scoping", "implementation", "handoff", "merge", "answer"]) {
+    for (const kind of [undefined, "scoping", "dev", "handoff", "merge", "answer"]) {
       const result = CreateWatch.safeParse({ prompt: "Look", kind });
       expect(result.success).toBe(false);
       expect(result.error?.issues).toEqual([expect.objectContaining({ path: ["issue"], message: "a watch needs an issue: start a chat at /chats" })]);

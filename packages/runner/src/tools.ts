@@ -45,7 +45,7 @@ export type ToolContext = {
   readsLinear?: boolean;
   // Gets a comment for each recorded decision of a run with an issue.
   linear?: LinearPort;
-  // Only an implementation or a handoff run with a branch and a worktree gets the issue tools.
+  // Only a dev or a handoff run with a branch and a worktree gets the issue tools.
   work?: Omit<IssueToolContext, "client" | "issue">;
   // A handoff run gets the handoff tools for the PR, its own hand_back (ADR 0039), record_handoff_outcome, and no
   // open_pr. A merge run (merge: true) gets only push_branch of them (ADR 0013). An answer run (answer: true) gets none of them, and
@@ -387,7 +387,7 @@ export function createToolset({
     const handoffTools = createHandoffTools(context, run);
     tools.push(...(merge ? handoffTools.filter((t) => t.name === PUSH_BRANCH) : handoffTools));
     if (!merge) tools.push(recordHandoffOutcomeTool(client, runId, r.runner));
-  } else if (kind === "implementation" && work && issue && secrets) {
+  } else if (kind === "dev" && work && issue && secrets) {
     // A dev run uploads a file of its worktree for its document (ADR 0028).
     tools.push(uploadProofTool({ issue, worktree: work.run.worktree, linear: work.linear, secrets }, run));
   }

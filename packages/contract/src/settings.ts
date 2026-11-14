@@ -6,7 +6,7 @@ import { Id, INT4_MAX, Team, Timestamp } from "./schemas.ts";
 // When the runner queues a merge run on an open PR that is behind its base (ADR 0013). never: no merge run.
 // conflicts: only when a merge of the base has conflicts. always: on each new commit of the base.
 export const MergeMain = z.enum(["never", "conflicts", "always"]);
-// Whether the runner queues a handoff run when an implementation run ends done with a PR.
+// Whether the runner queues a handoff run when a dev run ends done with a PR.
 export const HandoffAfterDev = z.enum(["auto", "manual"]);
 // Whether the runner queues the dev runs when the publish of a scoping run ends it done (ADR 0020).
 export const DevAfterScoping = z.enum(["auto", "manual"]);

@@ -84,7 +84,7 @@ export function prTitle(key: string, title: string): string {
   return `${key}: ${rest}`;
 }
 
-// The tools of an implementation run: open the draft PR, comment, save a document of the issue, and hand back.
+// The tools of a dev run: open the draft PR, comment, save a document of the issue, and hand back.
 // With `inReview`, the PR is open and the issue stays In Review, so the tools leave out open_pr and hand_back. With
 // `handBackPr` too, a handoff run hands back its PR (ADR 0039): hand_back puts the PR back to draft first. Without
 // `documents`, the tools leave out save_issue_document: only a dev and a handoff run write a document.

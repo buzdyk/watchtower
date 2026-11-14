@@ -24,7 +24,7 @@ async function watchWithRun(
   issue = "WT-1",
 ) {
   await syncTodo(client, issue);
-  const { watch, run } = await client.watches.create({ issue, kind: "implementation" });
+  const { watch, run } = await client.watches.create({ issue, kind: "dev" });
   await start(client, run.id);
   // The run is running already: a second change to running is a 409.
   const { status, ...rest } = state;
@@ -93,7 +93,7 @@ describe("watch messages", () => {
     expect(await client.watches.get(watch.id)).toMatchObject({ messageWaits: true, latestRunUnstarted: true });
 
     // Run again: the new run gets the message when its agent gets a session.
-    const next = await client.runs.create({ watchId: watch.id, kind: "implementation" });
+    const next = await client.runs.create({ watchId: watch.id, kind: "dev" });
     await start(client, next.id);
     await client.runs.update(next.id, { sdkSessionId: "sdk-2" });
     expect(await client.wakeups.pending({ team: "WT" })).toEqual([
@@ -121,7 +121,7 @@ describe("watch messages", () => {
   it("resumes the latest run, not an older run", async () => {
     const { client } = await setup();
     const { watch } = await watchWithRun(client, { status: "done", sdkSessionId: "sdk-1" });
-    const next = await client.runs.create({ watchId: watch.id, kind: "implementation" });
+    const next = await client.runs.create({ watchId: watch.id, kind: "dev" });
     await start(client, next.id);
     await client.runs.update(next.id, { status: "waiting", sdkSessionId: "sdk-2" });
 
@@ -133,7 +133,7 @@ describe("watch messages", () => {
     const { client } = await setup();
     // An earlier run that could resume. The message goes to the latest run, not to it.
     const { watch } = await watchWithRun(client, { status: "done", sdkSessionId: "sdk-1" });
-    const latest = await client.runs.create({ watchId: watch.id, kind: "implementation" });
+    const latest = await client.runs.create({ watchId: watch.id, kind: "dev" });
     expect(latest.status).toBe("queued");
     const message = await client.watches.addMessage(watch.id, { text: "And the API." });
     expect(await client.watches.messages(watch.id)).toEqual([message]);
@@ -198,7 +198,7 @@ describe("watch messages", () => {
     expect(first).toMatchObject({ delivered: false });
     expect((await client.watches.get(watch.id)).messageWaits).toBe(true);
 
-    const next = await client.runs.create({ watchId: watch.id, kind: "implementation" });
+    const next = await client.runs.create({ watchId: watch.id, kind: "dev" });
     await start(client, next.id);
     await client.runs.update(next.id, { sdkSessionId: "sdk-2" });
     expect(await client.wakeups.pending({ team: "WT" })).toEqual([
@@ -212,7 +212,7 @@ describe("watch messages", () => {
     const message = await client.watches.addMessage(watch.id, { text: "One more thing." });
     const [wakeup] = await client.wakeups.pending({ team: "WT" });
     // A later run with a session comes before the runner gives the message back.
-    const next = await client.runs.create({ watchId: watch.id, kind: "implementation" });
+    const next = await client.runs.create({ watchId: watch.id, kind: "dev" });
     await start(client, next.id);
     await client.runs.update(next.id, { status: "waiting", sdkSessionId: "sdk-2" });
 
@@ -310,7 +310,7 @@ describe("watch messages", () => {
     vi.setSystemTime(new Date("2026-10-21T10:02:00.000Z"));
     await client.watches.addMessage(watch.id, { text: "Thanks." });
     vi.setSystemTime(new Date("2026-10-21T10:03:00.000Z"));
-    const next = await client.runs.create({ watchId: watch.id, kind: "implementation" });
+    const next = await client.runs.create({ watchId: watch.id, kind: "dev" });
     vi.setSystemTime(new Date("2026-10-21T10:04:00.000Z"));
     await client.runs.addMessage(next.id, { text: "Second run." });
     // A message of another watch does not show.

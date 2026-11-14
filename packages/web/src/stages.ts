@@ -12,18 +12,18 @@ export const STAGES = {
 
 export type Stage = keyof typeof STAGES;
 
-// The kind of the newest run of a watch. A run from before the kind was stored is an implementation run when it has a
+// The kind of the newest run of a watch. A run from before the kind was stored is a dev run when it has a
 // branch, as in the runner. Null for a watch with no run.
 export function latestKindOf(watch: InProgressWatch): RunKind | null {
   const run = watch.latestRun;
   if (!run) return null;
-  return run.kind ?? (run.branch ? "implementation" : "scoping");
+  return run.kind ?? (run.branch ? "dev" : "scoping");
 }
 
 export function stageOf(watch: InProgressWatch): Stage {
   if (!watch.issue) return "scoping";
   const kind = latestKindOf(watch) ?? "scoping";
-  if (kind === "implementation") return "dev";
+  if (kind === "dev") return "dev";
   if (kind === "handoff" || kind === "merge" || kind === "answer") return "handoff";
   return "scoping";
 }

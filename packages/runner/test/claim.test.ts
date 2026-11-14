@@ -278,7 +278,7 @@ describe("createClaim", () => {
     });
 
     it("a forced run that the claim finds blocked goes back to the queue and frees the forced slot", async () => {
-      const forced = run({ kind: "implementation", issue: "WT-12", forcedAt: iso(T0) });
+      const forced = run({ kind: "dev", issue: "WT-12", forcedAt: iso(T0) });
       const { claim, client, slots, startRun, lines } = claimOf({ claims: [forced], maxRuns: 1, heldBy: ["WT-11"] });
       const ends = fill(slots, 1);
       await claim.claim();

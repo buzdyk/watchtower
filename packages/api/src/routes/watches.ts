@@ -281,7 +281,7 @@ export async function closeIfNoBlocker(tx: Store, watchId: string, at: string): 
 
 // True when a scoping run of the watch ended done and its draft is published with at least one child: a doc with a
 // ref other than the root, and not a cancel. The children get their own watches and the root gets no dev run (ADR
-// 0020), so the watch has no more work. A watch with a PR or with an implementation run is not a parent watch: it
+// 0020), so the watch has no more work. A watch with a PR or with a dev run is not a parent watch: it
 // waits for the merge of its PR or for Mark done.
 export async function isPublishedParent(store: Reader, watchId: string): Promise<boolean> {
   const row = await first(
@@ -298,7 +298,7 @@ export async function isPublishedParent(store: Reader, watchId: string): Promise
             store
               .select({ id: runs.id })
               .from(runs)
-              .where(and(eq(runs.watchId, watchId), eq(runs.kind, "implementation"))),
+              .where(and(eq(runs.watchId, watchId), eq(runs.kind, "dev"))),
           ),
           eq(runs.kind, "scoping"),
           eq(runs.status, "done"),
@@ -457,7 +457,7 @@ async function startRun(store: Store, id: string, input: { kind: StartKind; prom
   requireNotDone(watch);
   await requireRunFits(store, watch, input.kind);
   if (input.kind === "scoping") await requireOpenIssue(store, issueOf(watch));
-  if (input.kind === "implementation") await requireDevStatus(store, issueOf(watch));
+  if (input.kind === "dev") await requireDevStatus(store, issueOf(watch));
   return insertRun(store, watch, input.kind, input.prompt, { fromSighting: false });
 }
 
@@ -497,7 +497,7 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
     .post("/", async (c) => {
       const input = await readBody(c, CreateWatch);
       const started = await db.write(async (tx) => {
-        if (input.kind === "implementation" && input.issue) await requireDevStatus(tx, input.issue);
+        if (input.kind === "dev" && input.issue) await requireDevStatus(tx, input.issue);
         return startWatch(tx, { ...input, fromSighting: false });
       });
       return c.json(started satisfies StartedWatch, 201);

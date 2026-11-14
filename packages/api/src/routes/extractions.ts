@@ -649,7 +649,7 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
         // the start when the issue has an active run or an open watch. A rival can still come in the transaction
         // after the check, so the start runs in a savepoint: its conflict rolls back only the start. Any other
         // error rolls back the link. The check also skips a scoping start when the issue is closed in the store.
-        const kind = then === "scope" ? "scoping" : "implementation";
+        const kind = then === "scope" ? "scoping" : "dev";
         // Only the user picks Scope or Dev, so the user starts the watch.
         const start = { issue, kind, prompt: "", fromSighting: false, startedBy: "user" } as const;
         const started = then && (await canStartWatch(tx, issue, kind)) ? await startIfNoActiveRun(tx, start) : null;

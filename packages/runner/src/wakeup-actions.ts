@@ -293,12 +293,12 @@ export function createWakeupActions({
         let queued: Run;
         if (key === root) {
           const { watchId } = await client.runs.get(wakeup.runId);
-          queued = await client.runs.create({ watchId: watchId!, kind: "implementation" });
+          queued = await client.runs.create({ watchId: watchId!, kind: "dev" });
         } else {
           const open = (await client.watches.list({ issue: key })).find((w) => w.doneAt === null);
           queued = open
-            ? await client.runs.create({ watchId: open.id, kind: "implementation" })
-            : (await client.watches.create({ issue: key, kind: "implementation", startedBy: "watchtower" })).run;
+            ? await client.runs.create({ watchId: open.id, kind: "dev" })
+            : (await client.watches.create({ issue: key, kind: "dev", startedBy: "watchtower" })).run;
         }
         log(`run ${queued.id}: queued a dev run of ${key} after the publish of ${root}`);
       } catch (err) {

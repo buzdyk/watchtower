@@ -592,7 +592,7 @@ describe("watches in progress", () => {
   ] as const)("shows on /watches/%s only the watches of that section", async (stage, title, labels) => {
     const rows = [
       inProgressWatch({ id: "w1", issue: "WT-1", latestRun: run({ kind: "scoping" }) }),
-      inProgressWatch({ id: "w2", issue: "WT-2", latestRun: run({ kind: "implementation" }) }),
+      inProgressWatch({ id: "w2", issue: "WT-2", latestRun: run({ kind: "dev" }) }),
       inProgressWatch({ id: "w3", issue: "WT-3", latestRun: run({ kind: "handoff" }) }),
       inProgressWatch({ id: "w4", issue: "WT-4", latestRun: run({ kind: "merge" }) }),
       inProgressWatch({ id: "w5", issue: "WT-5", latestRun: run({ kind: null, branch: "greg/wt-5" }) }),
@@ -619,7 +619,7 @@ describe("watches in progress", () => {
   });
 
   it("shows the blockers that hold the queued dev run of a watch", async () => {
-    const latestRun = run({ kind: "implementation", heldBy: ["WT-7", "WT-8"] });
+    const latestRun = run({ kind: "dev", heldBy: ["WT-7", "WT-8"] });
     const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ latestRun })] }), "/watches/dev");
     const card = await v.findByRole("article");
     expect(card).toHaveTextContent("Waiting for WT-7, WT-8");
@@ -648,7 +648,7 @@ describe("watches in progress", () => {
 
   it("shows on one header line the key, the title, the Linear status, the run count, the heartbeat, the start date and the PR", async () => {
     const latestRun = run({
-      kind: "implementation",
+      kind: "dev",
       status: "running",
       lastHeartbeatAt: new Date().toISOString(),
     });
@@ -679,7 +679,7 @@ describe("watches in progress", () => {
     expect(pr).toHaveAttribute("href", "https://github.com/buzdyk/watchtower/pull/7");
     expect(pr).toHaveTextContent(/^#7$/);
     // No run kind and no run status badge.
-    expect(card).not.toHaveTextContent("implementation");
+    expect(card).not.toHaveTextContent("dev");
     expect(card.querySelector(".badge-running")).toBeNull();
     expect(card).not.toHaveTextContent(/\d+ runs?\b(?! done)/);
   });
@@ -1289,7 +1289,7 @@ describe("bulk actions", () => {
     const client = fakeClient({ inProgress: async () => scoping() });
     client.watches.startRun.mockImplementation(async (id) => {
       if (id === "w2") throw new ApiRequestError(409, { error: "issue WT-2 is Scoping: a dev run needs Todo or In Progress" });
-      return run({ id: `r-${id}`, watchId: id, kind: "implementation" });
+      return run({ id: `r-${id}`, watchId: id, kind: "dev" });
     });
     const v = view(client, "/watches/scoping");
     await user.click(await v.findByRole("checkbox", { name: "Select all" }));
@@ -1297,7 +1297,7 @@ describe("bulk actions", () => {
     await user.click(v.getByRole("button", { name: "Start dev" }));
 
     for (const id of ["w1", "w2", "w3"]) {
-      expect(client.watches.startRun).toHaveBeenCalledWith(id, { kind: "implementation", prompt: "" });
+      expect(client.watches.startRun).toHaveBeenCalledWith(id, { kind: "dev", prompt: "" });
     }
     const alert = await v.findByRole("alert");
     expect(alert).toHaveTextContent("Started dev on 2 watches.");
@@ -1310,7 +1310,7 @@ describe("bulk actions", () => {
   it("offers Mark done and no Start dev outside Scoping", async ({ signal }) => {
     const user = setupUser(signal);
     const client = fakeClient({
-      inProgress: async () => [inProgressWatch({ id: "w5", issue: "WT-5", latestRun: run({ kind: "implementation" }) })],
+      inProgress: async () => [inProgressWatch({ id: "w5", issue: "WT-5", latestRun: run({ kind: "dev" }) })],
       doneWatch: async (id) => watch({ id, issue: "WT-5", doneAt: "2026-10-26T12:00:00.000Z" }),
     });
     const v = view(client, "/watches/dev");

@@ -175,7 +175,7 @@ export function createTurns({
     if (stoppedNow) return "failed";
     // The end of a merge run also queues the handoff: a merge run queued after the dev run makes its queue get
     // 409 (WT-590).
-    const handoffDue = (r.kind === "implementation" && !handedBack) || r.kind === "merge";
+    const handoffDue = (r.kind === "dev" && !handedBack) || r.kind === "merge";
     if (stored && outcome === "done" && handoffDue && handoffAfterDev() === "auto") {
       await queueHandoff(r, prUrl);
     }
@@ -195,7 +195,7 @@ export function createTurns({
       // A handoff run counts when its last update is not before the open of the PR. After a dev run, a failed handoff
       // run does not count. A handoff run that handed back counts only after a merge run, until a later dev run ends
       // done (ADR 0039). The runs of the watch come in the order of their creation.
-      const devDoneAfter = (i: number) => watch.runs.some((d, j) => j > i && d.kind === "implementation" && d.status === "done");
+      const devDoneAfter = (i: number) => watch.runs.some((d, j) => j > i && d.kind === "dev" && d.status === "done");
       const counts = (x: Run, i: number) =>
         x.kind === "handoff" &&
         (!x.handedBack || (afterMerge && !devDoneAfter(i))) &&
@@ -204,7 +204,7 @@ export function createTurns({
       if (watch.runs.some(counts)) return;
       // After a merge run, only when the last dev run ended done with the PR. The run data stores no hand back of a dev
       // run: the Scoping check below finds a dev run that handed back.
-      const dev = watch.runs.findLast((x) => x.kind === "implementation");
+      const dev = watch.runs.findLast((x) => x.kind === "dev");
       if (afterMerge && (dev?.status !== "done" || !dev.prUrl || !samePr(dev.prUrl, watch.prUrl))) return;
       // An issue in Scoping is not finished: a hand back left it there.
       if (r.issue && (await linear.getIssue(r.issue)).status === "Scoping") return;

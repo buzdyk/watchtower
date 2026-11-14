@@ -64,7 +64,7 @@ describe("done", () => {
     await client.issues.upsert([issueInput({ key: "WT-1", status: "In Progress", title: "Store the runs" })]);
     const withIssue = await client.watches.create({ issue: "WT-1" });
     await client.runs.update(withIssue.run.id, { status: "done" });
-    const dev = await client.runs.create({ watchId: withIssue.watch.id, kind: "implementation" });
+    const dev = await client.runs.create({ watchId: withIssue.watch.id, kind: "dev" });
     await client.runs.update(dev.id, { status: "done" });
     await client.watches.done(withIssue.watch.id);
     const other = await client.watches.create({ issue: "WT-2", prompt: "Look at the logs" });

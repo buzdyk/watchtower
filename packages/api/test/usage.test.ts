@@ -39,13 +39,13 @@ const totals = (n: number) => ({
   queries: n,
 });
 
-// The watch with a done scoping run and a running implementation run, and the PR of the watch.
+// The watch with a done scoping run and a running dev run, and the PR of the watch.
 async function twoRuns(client: Client) {
   await syncTodo(client);
   const scoping = await agentRun(client, "WT-1");
   await client.runs.update(scoping.id, { status: "done" });
   const watchId = scoping.watchId!;
-  const dev = await client.watches.startRun(watchId, { kind: "implementation" });
+  const dev = await client.watches.startRun(watchId, { kind: "dev" });
   await client.runs.update(dev.id, { status: "running" });
   return { watchId, scoping, dev };
 }
