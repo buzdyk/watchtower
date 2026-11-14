@@ -1039,6 +1039,22 @@ describe("ops page", () => {
       expect(announcement(v)).toHaveTextContent("The drain ended. The restart runs now.");
     });
 
+    it("gives the focus to the tab panel when the drain ends after Go on now and the focus is on the body", async ({ signal }) => {
+      const user = setupUser(signal);
+      let state: RunnerDrain | null = drain();
+      // A browser moves the focus from the disabled button to the body. jsdom does not, so the stub does it.
+      const endDrain = async () => {
+        (document.activeElement as HTMLElement | null)?.blur();
+        expect(document.activeElement).toBe(document.body);
+        state = null;
+      };
+      const v = view(client(() => state, { endDrain }), COMMANDS);
+      within(await line(v)).getByRole("button", { name: "Go on now" }).focus();
+      await user.keyboard("{Enter}");
+      await vi.waitFor(() => expect(within(page(v)).queryByText("Drain before a restart of the runner")).not.toBeInTheDocument());
+      expect(document.activeElement).toBe(within(page(v)).getByRole("tabpanel", { name: "Commands" }));
+    });
+
     it("gives the focus to the tab panel when the line goes at a load with the focus in it", async () => {
       let state: RunnerDrain | null = drain();
       const v = view(client(() => state), COMMANDS);
