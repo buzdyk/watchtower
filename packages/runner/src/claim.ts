@@ -341,8 +341,15 @@ export function createClaim({
       claimStop = null;
       await reportClaim();
     }
-    // The awaits above can free a slot. A wakeup that waits for a slot gets it before a queued run. The api gives the
-    // forced runs first.
+    await claimRuns();
+    // The claims above can change the turns of the slots. The report shows them now, not at the next claim.
+    await reportClaim();
+  }
+
+  // Claims runs into the free slots of maxRuns, then a forced run into the forced slot.
+  async function claimRuns(): Promise<void> {
+    // The awaits of claim can free a slot. A wakeup that waits for a slot gets it before a queued run. The api gives
+    // the forced runs first.
     while (slots.free() && !slots.waiting() && !leaseGone()) {
       if (!(await claimOne(false))) return;
     }
@@ -466,7 +473,8 @@ export function createClaim({
   }
 
   // Tells the API the state of the claim, the pause at a usage limit and the turns of the slots, with the repo and the
-  // contract version of the runner, when the API does not have it yet. Each claim sends the turns of its start.
+  // contract version of the runner, when the API does not have it yet. Each claim sends the turns at its start and
+  // at its end, when they changed.
   // A failed report logs, and the next claim tries again.
   async function reportClaim(): Promise<void> {
     const claimStopReport = claimStop && {
