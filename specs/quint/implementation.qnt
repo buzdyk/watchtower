@@ -4,7 +4,8 @@
 // claim, the live status check, the hold and the stack, the hold check of the queue, the sync of the issue
 // store, the agent turn (edit, commit, git push, open_pr, hand_back), the end of the turn, and a chat turn on
 // a done or failed dev run. A Fix here of an extraction is a user message to the latest run of the watch: the
-// chat turn of userMessage. Watch 1 is a chat, and gets no dev run. Watches 3 and 4 have the same issue, so
+// chat turn of userMessage. Watch 1 has no issue, as an ops or a check watch, and gets no dev run. A chat is no watch
+// (ADR 0038), so the model has none. Watches 3 and 4 have the same issue, so
 // the model has two watches on one issue. The model keeps the run check of the api on the issue, and leaves
 // out the check of one open watch on each issue (requireNoOpenWatch).
 // Leaves out: the questions and the processes (segments 1 and 2): one runner, and no stop, crash or usage
@@ -19,7 +20,7 @@
 //   startDev     POST /watches/:id/runs {"kind":"implementation"} (startRun in packages/api/src/routes/watches.ts),
 //                and POST /runs (packages/api/src/routes/runs.ts). requireDevStatus: the issue store has the
 //                issue in DEV_STATUSES (Todo or In Progress, packages/contract/src/schemas.ts). insertRun:
-//                requireChatFits, and requireNoActiveRun on the issue and on the watch.
+//                requireRunFits, and requireNoActiveRun on the issue and on the watch.
 //   startOther   insertRun of a scoping run on the issue: the same run checks, and no status check.
 //   claim        POST /runs/claim (runs.ts): a queued run with an empty heldBy. The model leaves out the
 //                order of the claim (the oldest first).
@@ -55,7 +56,7 @@ module implementation {
   // Each issue is in Todo in Linear, and the issue store does not have it yet.
   action init = w' = { ...emptyWorld, issues: ISSUES.mapBy(_ => { ...noIssue, linear: Todo }) }
 
-  // The watches with an issue. Watch 1 is a chat.
+  // The watches with an issue. Watch 1 is an ops or a check watch: it has no issue.
   pure val DEV_WATCHES = Set(2, 3, 4)
   pure val issueOf: int -> int = Map(1 -> 0, 2 -> 1, 3 -> 2, 4 -> 2)
   // The "blocked by" relations in Linear. Blocker 3 is in another team.
@@ -110,7 +111,7 @@ module implementation {
 
   // --- The api -----------------------------------------------------------------------------------
 
-  // insertRun: no active run of the issue, and none in the watch. requireNotDone and requireChatFits.
+  // insertRun: no active run of the issue, and none in the watch. requireNotDone and requireRunFits.
   def canInsert(watch: int): bool = and {
     DEV_WATCHES.contains(watch),
     not(w.watchDone.get(watch)),

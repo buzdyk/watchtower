@@ -4,7 +4,7 @@ import { type Client, DONE_WAITS, INTERRUPT_LIMIT, type OpsState, Run, RUN_IS_NO
 import type { Store } from "../src/db/index.ts";
 import { runs, watches } from "../src/db/schema.ts";
 import { addUserMessage } from "../src/routes/messages.ts";
-import { issueInput, setup, TOKEN, scopingWatchWithoutIssue } from "./helpers.ts";
+import { issueInput, setup, TOKEN } from "./helpers.ts";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -102,7 +102,7 @@ describe("ops", () => {
 
   it("does not take an ops run in POST /runs, POST /watches/:id/runs or POST /watches", async () => {
     const { call, client, db } = await setup();
-    const { watch } = await scopingWatchWithoutIssue(client, db, "Look into the logs");
+    const { watch } = await client.watches.create({ issue: "WT-99", prompt: "Look into the logs" });
     // A watch with an issue and no active run takes a new run of each start kind: only the schema stops ops.
     const { watch: idle, run } = await client.watches.create({ issue: "WT-1" });
     await client.runs.update(run.id, { status: "done" });
@@ -166,7 +166,7 @@ describe("ops", () => {
   it("takes a message to a watch that is not an ops watch, while an ops watch is open", async () => {
     const { client, db } = await setup();
     await client.ops.start({ action: "pull" });
-    const { run } = await scopingWatchWithoutIssue(client, db, "Look into the logs");
+    const { run } = await client.watches.create({ issue: "WT-100", prompt: "Look into the logs" });
     const message = await client.watches.addMessage(run.watchId!, { text: "And the errors?" });
     expect(message).toMatchObject({ watchId: run.watchId, author: "user", text: "And the errors?" });
     expect(await client.watches.messages(run.watchId!)).toEqual([message]);
@@ -195,7 +195,7 @@ describe("ops", () => {
 
   it("does not show other runs in the last ops runs", async () => {
     const { client, db } = await setup();
-    await scopingWatchWithoutIssue(client, db, "Look into the logs");
+    await client.watches.create({ issue: "WT-101", prompt: "Look into the logs" });
     expect((await client.ops.get()).last).toEqual({ runner: null, pull: null, up: null, release: null });
   });
 });
@@ -387,7 +387,7 @@ describe("the watch of an ops run", () => {
 
   it("does not end the watch of a run of another kind", async () => {
     const { client, db } = await setup();
-    const { run: chat } = await scopingWatchWithoutIssue(client, db, "Look into the logs");
+    const { run: chat } = await client.watches.create({ issue: "WT-102", prompt: "Look into the logs" });
     const { run: dev } = await client.watches.create({ issue: "WT-1" });
     await client.runs.update(chat.id, { status: "done" });
     await client.runs.update(dev.id, { status: "failed", error: "gone" });
@@ -571,7 +571,7 @@ describe("the claim and the wakeups of ops runs", () => {
   it("gives the runner the oldest queued run that is not ops, and the supervisor the oldest queued ops run", async () => {
     const { call, client, db } = await setup();
     const { run: ops } = await client.ops.start({ action: "runner" });
-    const { run: scoping } = await scopingWatchWithoutIssue(client, db, "Look into the logs");
+    const { run: scoping } = await client.watches.create({ issue: "WT-103", prompt: "Look into the logs" });
     const { run: dev } = await client.watches.create({ issue: "WT-1" });
 
     expect(await client.runs.claim()).toMatchObject({ id: scoping.id, status: "running" });

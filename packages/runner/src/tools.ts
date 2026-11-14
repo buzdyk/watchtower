@@ -36,15 +36,12 @@ import { maskStrings } from "./run-env.ts";
 export type ToolContext = {
   client: Client;
   runId: string;
-  // The watch or the chat of the run: exactly one of the two is set (ADR 0038). A run without chatId is a run of a
-  // watch.
-  watchId: string | null;
+  // The chat of a chat run (ADR 0038). A run without chatId is a run of a watch.
   chatId?: string | null;
-  // Null in a chat and in a watch without an issue. Only such a run gets suggest_issues. Only a run with an issue
-  // comments in Linear.
+  // Null in a chat, and in an ops or a check watch (ADR 0038). Only a run with an issue comments in Linear.
   issue: string | null;
-  // True when the run has the Linear read tools. The agent reads Linear for the list of
-  // suggest_issues, so a run without them gets no suggest_issues.
+  // True when the run has the Linear read tools. Only a chat run gets suggest_issues, and only with these tools: the
+  // agent reads Linear for the list.
   readsLinear?: boolean;
   // Gets a comment for each recorded decision of a run with an issue.
   linear?: LinearPort;
@@ -146,7 +143,6 @@ export function askQuestionTool(client: Client, runId: string, onAsked: () => vo
 export function createToolset({
   client,
   runId,
-  watchId,
   chatId = null,
   issue,
   readsLinear = false,
@@ -164,7 +160,7 @@ export function createToolset({
 }: ToolContext): Toolset {
   let asked = false;
 
-  // The API takes the issue of the watch, so a run without an issue asks too.
+  // The API takes the issue of the watch.
   const questionTools = (): SdkMcpToolDefinition<any>[] => {
     const askQuestion = askQuestionTool(client, runId, () => (asked = true));
 
@@ -191,15 +187,19 @@ export function createToolset({
     return [askQuestion, recordDecision];
   };
 
-  // The user of a watch without an issue asks which issues to pick up. The list shows as cards in the messages of the watch.
+  // The watch or the chat of the run, as the descriptions of the tools name it.
+  const owner = chatId !== null ? "chat" : "watch";
+
+  // The person of a chat asks which issues to pick up. The list shows as cards in the messages of the chat.
   const suggestIssues = tool(
     SUGGEST_ISSUES,
-    "Send a list of Linear issues that fit the ask of the user. Each item is an issue key and a summary of one or two sentences: why the issue fits. The watch page shows the list as cards with a button that starts a watch. The run goes on.",
+    "Send a list of Linear issues that fit the ask of the user. Each item is an issue key and a summary of one or two sentences: why the issue fits. The chat page shows the list as cards with a button that starts a watch. The run goes on.",
     SuggestIssues.shape,
     (args, extra) =>
       call(SuggestIssues, args, async ({ items }) => {
         const input = { runId, items, toolCallId: toolCallId(extra) };
-        const suggestion = chatId !== null ? await client.chats.suggest(chatId, input) : await client.watches.suggest(watchId!, input);
+        // Only the toolset of a chat run has this tool, and a chat run has a chat (ADR 0038).
+        const suggestion = await client.chats.suggest(chatId!, input);
         return { suggestionId: suggestion.id, status: "shown to the user" };
       }),
   );
@@ -210,7 +210,7 @@ export function createToolset({
   const extractionTeam = first === undefined ? ExtractionTeam : z.enum([first, ...rest]);
   const recordExtraction = tool(
     RECORD_EXTRACTION,
-    `Record work that has no ticket as an extraction on this watch: a short title, what the work is, and the Linear team${first === undefined ? "" : ` (${[first, ...rest].join(", ")})`}. The user files it to Linear or drops it. The run goes on.`,
+    `Record work that has no ticket as an extraction on this ${owner}: a short title, what the work is, and the Linear team${first === undefined ? "" : ` (${[first, ...rest].join(", ")})`}. The user files it to Linear or drops it. The run goes on.`,
     { ...extractionShape, team: extractionTeam },
     (args, extra) =>
       call(RecordExtraction.extend({ team: extractionTeam }), { ...args, runId, toolCallId: toolCallId(extra) }, async (input) => {
@@ -265,7 +265,6 @@ export function createToolset({
   }
 
   const tools: SdkMcpToolDefinition<any>[] = questionTools();
-  if (!issue && readsLinear) tools.push(suggestIssues);
   tools.push(recordExtraction, recordAsk);
   // A check that needs the change on main and live. Only a run of the WT runner records one (ADR 0024, ADR 0033).
   if (checks) {
@@ -295,7 +294,7 @@ export function createToolset({
           return { extractionId: extraction.id, status: extraction.status, sha: extraction.sha };
         }),
     ),
-    // A question ID is enough, so every run gets it: also a run in a watch without an issue.
+    // A question ID is enough, so every run of a watch gets it.
     tool(
       LINK_ADR,
       "Link a decision to the ADR that records it: the URL of the ADR file on GitHub or of the PR that adds it. A new link replaces the old one. Null clears it. The run goes on.",

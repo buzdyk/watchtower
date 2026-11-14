@@ -3,12 +3,20 @@ import { eq } from "drizzle-orm";
 import { ApiRequestError, RUN_IS_RUNNING } from "@watchtower/contract";
 import { questions, watches } from "../src/db/schema.ts";
 import type { PGlite, Transaction } from "@electric-sql/pglite";
-import { agentRun, decisionInput, issueInput, questionInput, setup, runWithoutIssue } from "./helpers.ts";
+import type { Client } from "@watchtower/contract";
+import { agentRun, decisionInput, issueInput, questionInput, setup } from "./helpers.ts";
 
 async function withRun() {
   const ctx = await setup();
   const run = await agentRun(ctx.client);
   return { ...ctx, run };
+}
+
+// A running ops run with a heartbeat: an ops watch is the watch that has no issue (ADR 0038).
+async function opsRun(client: Client) {
+  const { run } = await client.ops.start({ action: "pull" });
+  await client.runs.update(run.id, { status: "running" });
+  return client.runs.heartbeat(run.id);
 }
 
 describe("questions", () => {
@@ -40,17 +48,17 @@ describe("questions", () => {
     expect(body.issue).toBe("WT-1");
   });
 
-  it("stores an open question with a null issue in a watch without an issue, and the run stays running", async () => {
-    const { call, client, db } = await setup();
-    const run = await runWithoutIssue(client, db);
+  it("stores an open question with a null issue in an ops watch, and the run stays running", async () => {
+    const { call, client } = await setup();
+    const run = await opsRun(client);
     const { status, body } = await call("POST", "/questions", { ...questionInput(run.id), issue: "WT-9" });
     expect(status).toBe(201);
     expect(body).toMatchObject({ runId: run.id, watchId: run.watchId, issue: null, status: "open", answer: null });
     expect((await client.runs.get(run.id)).status).toBe("running");
 
-    // The answer wakes the run, as in a watch with an issue.
+    // The answer wakes the run, as in a watch with an issue. The supervisor gets the wakeup of an ops run (ADR 0017).
     await client.questions.answer(body.id, { optionKey: "b" });
-    expect(await client.wakeups.pending()).toEqual([
+    expect(await client.wakeups.pending({ kind: "ops" })).toEqual([
       expect.objectContaining({ runId: run.id, reason: "question-answered", refId: body.id }),
     ]);
   });
@@ -277,9 +285,9 @@ describe("recorded decisions", () => {
     expect(body.issue).toBe("WT-1");
   });
 
-  it("stores a decision with a null issue in a watch without an issue", async () => {
-    const { client, call, db } = await setup();
-    const run = await runWithoutIssue(client, db);
+  it("stores a decision with a null issue in an ops watch", async () => {
+    const { client, call } = await setup();
+    const run = await opsRun(client);
     const { status, body } = await call("POST", "/questions/decisions", { ...decision(run.id), issue: "WT-9" });
     expect(status).toBe(201);
     expect(body).toMatchObject({ runId: run.id, issue: null, status: "answered", answer: { answeredBy: "agent" } });
@@ -434,7 +442,7 @@ describe("question writes", () => {
   // The runner sets the run waiting after the turn, so a create writes no run.
   it("POST /questions does not write the run", async () => {
     const { client, db } = await setup();
-    const run = await runWithoutIssue(client, db);
+    const run = await opsRun(client);
     const seen = queriesMatching(db.$client, /^update "runs"/);
     await client.questions.create(questionInput(run.id));
     expect(seen).toEqual([]);

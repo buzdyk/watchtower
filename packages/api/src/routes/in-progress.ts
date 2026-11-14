@@ -42,7 +42,6 @@ export function inProgressRoutes(db: Api) {
         ...watch,
         issueTitle,
         issueStatus,
-        prompt: list[0]?.prompt ?? "",
         runCount: list.length,
         doneRuns: list.filter((r) => r.status === "done").length,
         latestRun: latest ? await withStack(db, latest) : null,

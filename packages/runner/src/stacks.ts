@@ -44,7 +44,7 @@ const OUTPUT_TAIL = 500;
 // The statuses of a run that hold the stack of its worktree.
 const ACTIVE = new Set<Run["status"]>(["queued", "running"]);
 // The kinds of a run that never has a worktree: it runs in the main checkout, or the runner does not start it.
-const NO_WORKTREE = new Set<Run["kind"]>(["scoping", "chat", "ops", "review"]);
+const NO_WORKTREE = new Set<Run["kind"]>(["scoping", "ops", "review"]);
 
 // False when WATCHTOWER_STACK_CLEANUP is 0: then the runner does not sweep.
 export function stackCleanupOn(env: NodeJS.ProcessEnv): boolean {

@@ -147,7 +147,7 @@ export function createClaim({
     try {
       if (r.kind === "review") throw new Error("The runner does not start a review run.");
       if (r.kind === "chat") {
-        // A chat works in the primary checkout, on main, and has no issue (ADR 0011, ADR 0037).
+        // A chat works in the primary checkout, on main, and has no issue (ADR 0011, ADR 0037, ADR 0038).
         await step(updateCheckout(true));
         await startRun(r, { kind: "chat", prompt: chatPrompt(r.prompt), cwd: root, branch: null, worktree: null }, stopBeats);
         return;
@@ -159,17 +159,8 @@ export function createClaim({
         await startRun(r, { kind: "check", prompt, cwd: root, branch: null, worktree: null }, stopBeats);
         return;
       }
-      if (!r.issue) {
-        // A watch without an issue from before chats: a scoping run on the prompt of the user, in the repo root.
-        if (r.kind === "implementation") throw new Error("An implementation run needs a watch with an issue.");
-        if (r.kind === "handoff") throw new Error("A handoff run needs a watch with an issue.");
-        if (r.kind === "merge") throw new Error("A merge run needs a watch with an issue.");
-        if (r.kind === "answer") throw new Error("An answer run needs a watch with an issue.");
-        const prompt = chatPrompt(r.prompt);
-        await step(updateCheckout(true));
-        await startRun(r, { kind: "scoping", prompt, cwd: root, branch: null, worktree: null }, stopBeats);
-        return;
-      }
+      // Each watch has an issue apart from an ops or a check watch (ADR 0038), and the supervisor claims the ops runs.
+      if (!r.issue) throw new Error(`The ${r.kind} run has no issue.`);
       const issue = await step(linear.getIssue(r.issue));
       // Linear derives the branch name from the title, so a new title after the dev run gives another name. The
       // branch of the newest run of the watch that has one wins: the dev run made it, and its PR is on it.

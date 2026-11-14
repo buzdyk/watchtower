@@ -527,8 +527,7 @@ export const Suggestion = z.object({
   createdAt: Timestamp,
 });
 
-// The body of POST /watches/:id/suggestions and POST /chats/:id/suggestions. The run must be a run of the watch or
-// the chat.
+// The body of POST /chats/:id/suggestions. The run must be a run of the chat.
 export const CreateSuggestion = SuggestIssues.extend({
   runId: Id,
   // As in CreateQuestion.
@@ -995,14 +994,13 @@ export const DONE_WAITS = {
 export const WatchWithRuns = Watch.extend({
   // Oldest first.
   runs: z.array(Run),
-  // The issue lists of the agent. Oldest first.
+  // The issue lists of the agent. Oldest first. No route adds a list to a watch: each list is from before ADR 0038.
   suggestions: z.array(Suggestion),
-  // True while a user message waits for the agent: no agent read it yet. Mark done waits for the reply,
-  // except in a chat.
+  // True while a user message waits for the agent: no agent read it yet. Mark done waits for the reply.
   messageWaits: z.boolean(),
   // True while an answer to a question or to the findings of a review waits for its run: the runner did not
   // give it to the agent yet. A disputed verdict on an answer of the run also counts as an answer. Mark done waits
-  // for the run to read the answer, except in a chat.
+  // for the run to read the answer.
   answerWaits: z.boolean(),
   // True when the latest run ended before its agent started (it has no Agent SDK session ID), or the user
   // stopped it. No agent reads a new message now. The next run reads it when its agent has a session.
@@ -1737,8 +1735,6 @@ export const InProgressWatch = Watch.extend({
   // issue, or when the store has no row for the issue.
   issueTitle: z.string().nullable(),
   issueStatus: z.string().nullable(),
-  // The prompt of the first run. A watch without an issue has no other title.
-  prompt: z.string(),
   runCount: z.number().int().nonnegative(),
   // The runs of the watch with status "done".
   doneRuns: z.number().int().nonnegative(),
@@ -1761,17 +1757,12 @@ export const DoneIssue = Issue.pick({ key: true, title: true, status: true, prs:
 export const DoneWatch = Watch.extend({
   issueTitle: z.string().nullable(),
   issueStatus: z.string().nullable(),
-  prompt: z.string(),
   // The kind of the first run. Null for a watch with no run, or a first run from before the kind was stored.
   firstRunKind: RunKind.nullable(),
   // The ops run of an ops watch: its action, its status, and the tag of its release. tag: null for an action
   // other than release, and for a release with no tag. Null for a watch that is not an ops watch.
   ops: z.object({ action: OpsAction, status: RunStatus, tag: ReleaseTag.nullable() }).nullable(),
   runCount: z.number().int().nonnegative(),
-  // The messages of the user and of the main agent, and the prompt of each run that has a character that is not
-  // white space: the watch page shows such a prompt as a user message. A withdrawn message and a message of a
-  // subagent do not count.
-  messageCount: z.number().int().nonnegative(),
 });
 
 export const DoneRow = z.discriminatedUnion("kind", [
@@ -1984,7 +1975,8 @@ export const Ask = z.object({
   // The page where the user does the action, and its label. Null when the agent gave no page.
   url: z.string().nullable(),
   urlLabel: z.string().nullable(),
-  // The issue of the watch that asked. Null for a watch with no issue: a chat, an ops watch or a check watch.
+  // The issue of the watch that asked. Null for an ask of a chat, and for an ops or a check watch: they have no issue
+  // (ADR 0038).
   watchIssue: IssueKey.nullable(),
   // The title of that issue in the synced issues. Null when the store has no row for it.
   watchIssueTitle: z.string().nullable(),

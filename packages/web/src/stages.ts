@@ -1,9 +1,9 @@
 import type { InProgressWatch, RunKind } from "@watchtower/contract";
 
 // The sections of the watches that are not done. A watch with an issue is in the section of the kind
-// of its newest run. A merge or an answer run works on the PR, so it is a handoff. A watch without an issue, an ops
-// or a check watch, is in Scoping: as a scoping run, its run works in the primary checkout. A chat is not a watch: the
-// Chats page shows it (ADR 0038).
+// of its newest run. A merge or an answer run works on the PR, so it is a handoff. An ops or a check watch has no
+// issue, and is in Scoping: as a scoping run, its run works in the primary checkout. A chat is not a watch: the Chats
+// page shows it (ADR 0038).
 export const STAGES = {
   scoping: { title: "Scoping", empty: "No watches in scoping." },
   dev: { title: "Dev", empty: "No watches in dev." },

@@ -83,8 +83,7 @@ describe.skipIf(!serverUrl)("the api on one Postgres, from two api processes", (
     await one.$client.query(`TRUNCATE ${rows.map((r) => `"${r.tablename}"`).join(", ")} CASCADE`);
   });
 
-  // A watch on an issue whose first run is done: it takes a new run. A watch without an issue is a chat, and a
-  // chat takes only chat runs, so the watch has an issue. An issue has one watch that is not done at most, so
+  // A watch on an issue whose first run is done: it takes a new run. An issue has one watch that is not done at most, so
   // each watch gets an issue of its own: nextIssue gives a new key at each call.
   let issues = 0;
   const nextIssue = () => `WT-${++issues}`;

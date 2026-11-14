@@ -2575,7 +2575,9 @@ describe("implementation runs", () => {
       },
     });
     fake.runs.get.mockResolvedValue(stored({ status: "done", ...over }));
+    // A chat run reads the messages of its chat, another run the messages of its watch.
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Go on." })]);
+    fake.chats.messages.mockResolvedValue([message({ id: "m1", text: "Go on." })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
     await runner.idle();
@@ -3806,7 +3808,7 @@ describe("handoff runs", () => {
     await runner.claim();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "A handoff run needs a watch with an issue.", runner: RUNNER_ID }]]);
+    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "The handoff run has no issue.", runner: RUNNER_ID }]]);
   });
 
   it("run the steps and get the skills and the lines of the stored shape (ADR 0031)", async () => {
@@ -4297,7 +4299,7 @@ describe("answer runs", () => {
     await runner.claim();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "An answer run needs a watch with an issue.", runner: RUNNER_ID }]]);
+    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "The answer run has no issue.", runner: RUNNER_ID }]]);
   });
 
   it("give the session GH_TOKEN, as a handoff run", async () => {
@@ -4744,7 +4746,7 @@ describe("merge runs", () => {
     await runner.claim();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "A merge run needs a watch with an issue.", runner: RUNNER_ID }]]);
+    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "The merge run has no issue.", runner: RUNNER_ID }]]);
   });
 
   it("fail a resume of a merge run whose branch has no open PR any more, and start no agent", async () => {
@@ -4873,7 +4875,6 @@ describe("merge runs that the runner queues", () => {
     fullHandoff: false,
     issueTitle: "Store the runs",
     issueStatus: "In Review",
-    prompt: "",
     runCount: 1,
     doneRuns: 0,
     latestRun: run({ kind: "implementation", status: "done", branch }),
@@ -5508,7 +5509,6 @@ describe("watches that the merge of their PR ends", () => {
     fullHandoff: false,
     issueTitle: "Store the runs",
     issueStatus: "In Review",
-    prompt: "",
     runCount: 1,
     doneRuns: 1,
     latestRun: run({ kind: "handoff", status: "done" }),
@@ -6500,14 +6500,6 @@ describe("the primary checkout", () => {
     expect(checkout.update).toHaveBeenCalledTimes(1);
     expect(checkout.update.mock.invocationCallOrder[0]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[0]!);
     expect(calls[0]!.options.cwd).toBe("/repo");
-  });
-
-  it("updates before the run of a watch without an issue starts its agent", async () => {
-    const checkout = fakeCheckout();
-    const { runner } = setup({ queue: [run({ issue: null, prompt: "Look into the logs" })], checkout });
-    await runner.claim();
-    await runner.idle();
-    expect(checkout.update).toHaveBeenCalledTimes(1);
   });
 
   // make worktree skips its own fetch: the runner fetches in the root in the queue of the fetches, so that two
@@ -7549,120 +7541,57 @@ describe("scoping runs", () => {
 
 describe("watches", () => {
   const append = (options: Options) => (options.systemPrompt as { append: string }).append;
-  const unlinked = () => run({ issue: null, kind: "scoping", prompt: "Look into why the runner logs twice." });
-  const onIssue = () => run({ issue: "WT-7", kind: "scoping" });
-
-  it("work a scoping run in a watch without an issue from before chats on the prompt, in the repo root, without Linear", async () => {
-    const { fake, runner, calls, linear, worktrees, runUpdates } = setup({ queue: [unlinked()] });
-    await runner.claim();
-    await runner.idle();
-    expect(linear.getIssue).not.toHaveBeenCalled();
-    expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
-    expect(fake.runs.heartbeat).toHaveBeenCalledWith("run1");
-    // The prompt of a chat: the message as it is.
-    expect(calls[0]!.prompt).toBe("Look into why the runner logs twice.");
-    expect(fake.drafts.open).not.toHaveBeenCalled();
-    expect(runUpdates()).toEqual([
-      ["run1", { worktree: null, branch: null, cwd: "/repo" }],
-      ["run1", { sdkSessionId: "sdk-1" }],
-      ["run1", { status: "done", runner: RUNNER_ID }],
-    ]);
-  });
-
-  // A question of a chat belongs to its run and watch, so the run asks as a run on an issue.
-  it("give a scoping run in a watch without an issue no draft tools and no issue tools, but the question tools", async () => {
-    const { runner, calls } = setup({ queue: [unlinked()] });
-    await runner.claim();
-    await runner.idle();
-    const options = calls[0]!.options;
-    expect(options.tools).toEqual(["Read", "Glob", "Grep"]);
-    expect(options.allowedTools).toContain("mcp__watchtower__get_review");
-    for (const name of ["save_draft", "drop_draft", "get_draft", "open_pr", "hand_back"]) {
-      expect(options.allowedTools).not.toContain(`mcp__watchtower__${name}`);
-    }
-    expect(options.allowedTools).toContain("mcp__watchtower__ask_question");
-    expect(options.allowedTools).toContain("mcp__watchtower__record_decision");
-    expect(append(options)).not.toContain("This watch has no Linear issue");
-    expect(append(options)).toContain("call ask_question");
-  });
-
-  it("give a resumed scoping run on an issue with no draft the question tools, and no draft tools", async () => {
-    const { fake, runner, calls, stored } = setup({ queue: [onIssue()] });
-    await runner.claim();
-    await runner.idle();
-    expect(calls[0]!.options.allowedTools).toContain("mcp__watchtower__ask_question");
-    // The first turn reads and publishes its draft. The issue has no draft at the next turn.
-    fake.drafts.get.mockClear();
-    fake.drafts.complete.mockClear();
-    fake.runs.get.mockResolvedValueOnce(stored({ issue: "WT-7", kind: "scoping", status: "done", worktree: null }));
-    fake.drafts.get.mockRejectedValue(new ApiRequestError(404, { error: "draft not found" }));
-    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Look at the logs too." })]);
-    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
-    await runner.poll();
-    await runner.idle();
-    const options = calls[1]!.options;
-    expect(options.cwd).toBe("/repo");
-    expect(options.allowedTools).toContain("mcp__watchtower__ask_question");
-    expect(options.allowedTools).toContain("mcp__watchtower__record_decision");
-    for (const name of ["save_draft", "drop_draft", "get_draft"]) {
-      expect(options.allowedTools).not.toContain(`mcp__watchtower__${name}`);
-    }
-    expect(append(options)).toContain("call ask_question");
-    expect(fake.drafts.get).toHaveBeenCalledWith("WT-7");
-    expect(fake.drafts.complete).not.toHaveBeenCalled();
-  });
 
   // The next turn of a scoping run on WT-7, after the loads of the draft of WT-7 give this answer.
-  async function resumedScopingTurn(answer: (get: ReturnType<typeof setup>["fake"]["drafts"]["get"]) => void) {
-    const t = setup({ queue: [onIssue()] });
+  async function nextTurn(answer: (get: ReturnType<typeof setup>["fake"]["drafts"]["get"]) => void) {
+    const t = setup({ found: issue({ key: "WT-7", status: "Scoping" }), queue: [run({ issue: "WT-7", kind: "scoping" })] });
     await t.runner.claim();
     await t.runner.idle();
-    // The first turn publishes its draft.
+    // The first turn completes its own draft. The checks below are of the next turn.
     t.fake.drafts.complete.mockClear();
     t.fake.runs.get.mockResolvedValueOnce(t.stored({ issue: "WT-7", kind: "scoping", status: "done", worktree: null }));
     answer(t.fake.drafts.get);
-    t.fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Look at the logs too." })]);
+    t.fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Look again." })]);
     t.fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await t.runner.poll();
     await t.runner.idle();
     return t;
   }
 
-  it("give a resumed scoping run on an issue no draft tools when another run holds the draft of the issue", async () => {
-    const { fake, calls } = await resumedScopingTurn((get) => get.mockResolvedValue(draft({ root: "WT-7", runId: "run9" })));
+  it("give a run on an issue the question tools and no draft tools when the issue has no draft", async () => {
+    const { fake, calls } = await nextTurn((get) => get.mockRejectedValue(new ApiRequestError(404, { error: "draft not found" })));
+    const options = calls[1]!.options;
+    expect(options.allowedTools).toContain("mcp__watchtower__ask_question");
+    expect(options.allowedTools).toContain("mcp__watchtower__record_decision");
+    for (const name of ["save_draft", "drop_draft", "get_draft"]) {
+      expect(options.allowedTools).not.toContain(`mcp__watchtower__${name}`);
+    }
+    expect(fake.drafts.get).toHaveBeenCalledWith("WT-7");
+    expect(fake.drafts.complete).not.toHaveBeenCalled();
+  });
+
+  it("give a run no draft tools when another run holds the draft of the issue", async () => {
+    const { fake, calls } = await nextTurn((get) => get.mockResolvedValue(draft({ root: "WT-7", runId: "run9" })));
     expect(calls[1]!.options.allowedTools).toContain("mcp__watchtower__ask_question");
     expect(calls[1]!.options.allowedTools).not.toContain("mcp__watchtower__save_draft");
     expect(fake.drafts.complete).not.toHaveBeenCalled();
   });
 
-  it("give a resumed scoping run on an issue the draft tools when the draft does not load for a reason other than a 404", async () => {
-    const { calls } = await resumedScopingTurn((get) =>
+  it("give a run the draft tools when the draft does not load for a reason other than a 404", async () => {
+    const { calls } = await nextTurn((get) =>
       get.mockRejectedValue(new ApiRequestError(500, { error: "database is locked" })),
     );
     expect(calls[1]!.options.allowedTools).toContain("mcp__watchtower__save_draft");
   });
 
-  it("fail an implementation run in a watch without an issue", async () => {
-    const { fake, runner, runUpdates } = setup({ queue: [run({ issue: null, kind: "implementation" })] });
+  it.each(["scoping", "implementation"] as const)("fail the %s run of a watch without an issue", async (kind) => {
+    const { fake, linear, runner, runUpdates, calls } = setup({ queue: [run({ issue: null, kind })] });
     await runner.claim();
     await runner.idle();
+    expect(linear.getIssue).not.toHaveBeenCalled();
     expect(fake.runs.heartbeat).not.toHaveBeenCalled();
-    expect(runUpdates()).toEqual([
-      ["run1", { status: "failed", error: "An implementation run needs a watch with an issue.", runner: RUNNER_ID }],
-    ]);
-  });
-
-  it("resume a scoping run in a watch without an issue in the repo root", async () => {
-    const { fake, runner, calls, stored } = setup({ queue: [unlinked()] });
-    await runner.claim();
-    await runner.idle();
-    expect(calls[0]!.options.cwd).toBe("/repo");
-    fake.runs.get.mockResolvedValueOnce(stored({ issue: null, kind: "scoping", status: "done", worktree: null }));
-    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Look again." })]);
-    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
-    await runner.poll();
-    await runner.idle();
-    expect(calls[1]!.options.cwd).toBe("/repo");
+    expect(calls).toHaveLength(0);
+    expect(runUpdates()).toEqual([["run1", { status: "failed", error: `The ${kind} run has no issue.`, runner: RUNNER_ID }]]);
   });
 
   it.each([
@@ -7794,8 +7723,6 @@ describe("chats", () => {
     yield init("sdk-1", connected);
     yield result();
   };
-  const issueNotes = (fake: ReturnType<typeof setup>["fake"]) =>
-    fake.runs.addMessage.mock.calls.filter(([, m]) => m.text.startsWith("This watch is"));
   const notes = (fake: ReturnType<typeof setup>["fake"]) =>
     fake.runs.addMessage.mock.calls
       .filter(([, m]) => m.text.startsWith("The linear MCP server"));
@@ -7816,15 +7743,6 @@ describe("chats", () => {
       ["run1", { sdkSessionId: "sdk-1" }],
       ["run1", { status: "done", runner: RUNNER_ID }],
     ]);
-  });
-
-  it("works a chat with an issue in the repo root too, with no Linear read", async () => {
-    const { runner, calls, linear, worktrees } = setup({ queue: [chat({ issue: "WT-7" })], env, script: chatDone });
-    await runner.claim();
-    await runner.idle();
-    expect(linear.getIssue).not.toHaveBeenCalled();
-    expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
-    expect(calls[0]!.options.cwd).toBe("/repo");
   });
 
   it("gives the session the settings of a normal Claude Code session and only the read tools, with only the watchtower server and no Linear proxy", async () => {
@@ -7903,7 +7821,6 @@ describe("chats", () => {
     expect(checkout.update.mock.invocationCallOrder[0]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[0]!);
     expect(calls[0]!.options.cwd).toBe("/repo");
     expect(fake.chats.suggest).toHaveBeenCalledWith("c1", expect.objectContaining({ runId: "run1", items: [{ issue: "WT-7", summary: "It fits." }] }));
-    expect(fake.watches.suggest).not.toHaveBeenCalled();
   });
 
   it("resumes a chat run of a chat on a chat-reply wakeup with the message of the chat", async () => {
@@ -7917,7 +7834,8 @@ describe("chats", () => {
     await s.runner.idle();
     expect(s.fake.chats.messages).toHaveBeenCalledWith("c1");
     expect(s.fake.watches.messages).not.toHaveBeenCalled();
-    expect(s.calls[1]!.prompt).toBe(chatReplyPrompt("Go on."));
+    expect(s.calls[1]!.prompt).toBe(chatReplyPrompt("Go on.", false, "chat"));
+    expect(s.calls[1]!.prompt).toContain("The user wrote in the messages of the chat.");
     expect(s.calls[1]!.options.cwd).toBe("/repo");
   });
 
@@ -7933,7 +7851,7 @@ describe("chats", () => {
   });
 
   it.each([
-    ["scoping", run({ issue: null, kind: "scoping", prompt: "Look" })],
+    ["scoping", run({ kind: "scoping", prompt: "Look" })],
     ["implementation", run({ kind: "implementation" })],
   ] as const)("gives the session of a %s run no secret", async (_kind, queued) => {
     const { runner, calls } = setup({ queue: [queued], env });
@@ -7957,7 +7875,7 @@ describe("chats", () => {
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The token is [redacted].", subagent: null }, { timeoutMs: POST_TIMEOUT_MS });
   });
 
-  it("gives a chat without an issue the tools of a watch without an issue, suggest_issues included, and no draft tools", async () => {
+  it("gives a chat suggest_issues and record_extraction, and no question tools and no draft tools", async () => {
     const { runner, calls } = setup({ queue: [chat()], env, script: chatDone });
     await runner.claim();
     await runner.idle();
@@ -7968,45 +7886,6 @@ describe("chats", () => {
     for (const name of ["ask_question", "record_decision", "record_ask", "link_adr", "open_review", "save_draft", "drop_draft", "get_draft", "open_pr", "hand_back"]) {
       expect(allowed).not.toContain(`mcp__watchtower__${name}`);
     }
-  });
-
-  // A chat has no issue (ADR 0037): no turn gives it an issue line, an issue note or an issue tool. A row from before
-  // the migration, or from an older api, can still have an issue.
-  const issueLine = /This watch is (now )?on/;
-  const issueTools = ["save_draft", "drop_draft", "get_draft", "open_pr", "hand_back", "push_branch", "upload_proof", "save_issue_document"];
-  const noIssueTools = (options: Options) => {
-    for (const name of issueTools) expect(options.allowedTools).not.toContain(`mcp__watchtower__${name}`);
-  };
-
-  it("gives a claimed chat run no issue line in the system prompt or the prompt, no issue note and no issue tool", async () => {
-    const s = setup({ queue: [chat({ issue: "WT-7" })], env, script: chatDone });
-    await s.runner.claim();
-    await s.runner.idle();
-    expect(append(s.calls[0]!.options)).not.toMatch(issueLine);
-    expect(s.calls[0]!.prompt).toBe("/adr Chats in the checkout");
-    expect(issueNotes(s.fake)).toEqual([]);
-    noIssueTools(s.calls[0]!.options);
-  });
-
-  it.each([
-    ["chat-reply", "done", "m1"],
-    ["question-answered", "done", "ref1"],
-    ["review-answered", "done", "ref1"],
-    ["runner-restarted", "interrupted", "ref1"],
-  ] as const)("gives a chat run no issue line, no issue note and no issue tool on a %s resume", async (reason, status, refId) => {
-    const s = setup({ queue: [chat({ issue: "WT-7" })], env, script: chatDone });
-    await s.runner.claim();
-    await s.runner.idle();
-    s.fake.runs.get.mockResolvedValueOnce(s.stored({ issue: "WT-7", kind: "chat", status, worktree: null }));
-    s.fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Go on." })]);
-    s.fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason, refId })]);
-    await s.runner.poll();
-    await s.runner.idle();
-    expect(s.calls).toHaveLength(2);
-    expect(append(s.calls[1]!.options)).not.toMatch(issueLine);
-    expect(s.calls[1]!.prompt).not.toMatch(issueLine);
-    expect(issueNotes(s.fake)).toEqual([]);
-    noIssueTools(s.calls[1]!.options);
   });
 
   it("posts no note when the runner env has no GH_TOKEN and the linear server is connected", async () => {
@@ -8031,7 +7910,7 @@ describe("chats", () => {
     await runner.idle();
     expect(notes(fake)).toEqual([["run1", { text: linearNote(status) }, { timeoutMs: POST_TIMEOUT_MS }]]);
     fake.runs.get.mockResolvedValueOnce(stored({ kind: "chat", issue: null, status: "done", worktree: null }));
-    fake.watches.messages.mockResolvedValue([
+    fake.chats.messages.mockResolvedValue([
       message({ id: "m0", author: "agent", runId: "run1", text: linearNote(status)! }),
       message({ id: "m1", text: "Go on." }),
     ]);
@@ -8063,7 +7942,7 @@ describe("chats", () => {
     await runner.idle();
     expect(notes(fake)).toEqual([["run1", { text: linearNote("needs-auth") }, { timeoutMs: POST_TIMEOUT_MS }]]);
     fake.runs.get.mockResolvedValueOnce(stored({ kind: "chat", issue: null, status: "done", worktree: null }));
-    fake.watches.messages.mockResolvedValue([
+    fake.chats.messages.mockResolvedValue([
       message({ id: "m0", author: "agent", runId: "run1", text: linearNote("needs-auth")! }),
       message({ id: "m1", text: "Go on." }),
     ]);
@@ -8081,7 +7960,7 @@ describe("chats", () => {
     };
     const { fake, runner } = setup({ queue: [chat()], env, script });
     // Only the runner notes stop a note. The agent replies of the run have the same author.
-    fake.watches.messages.mockResolvedValue([message({ id: "m0", author: "agent", runId: "run1", text: "The linear MCP server is up." })]);
+    fake.chats.messages.mockResolvedValue([message({ id: "m0", author: "agent", runId: "run1", text: "The linear MCP server is up." })]);
     await runner.claim();
     await runner.idle();
     expect(notes(fake)).toEqual([["run1", { text: linearNote("failed") }, { timeoutMs: POST_TIMEOUT_MS }]]);
@@ -8094,7 +7973,7 @@ describe("chats", () => {
     };
     const { fake, runner } = setup({ queue: [chat()], env, script });
     // Only a message of the agent author is a note of the runner.
-    fake.watches.messages.mockResolvedValue([message({ id: "m0", author: "user", runId: "run1", text: linearNote("failed")! })]);
+    fake.chats.messages.mockResolvedValue([message({ id: "m0", author: "user", runId: "run1", text: linearNote("failed")! })]);
     await runner.claim();
     await runner.idle();
     expect(notes(fake)).toEqual([["run1", { text: linearNote("failed") }, { timeoutMs: POST_TIMEOUT_MS }]]);
@@ -8106,7 +7985,7 @@ describe("chats", () => {
       yield result();
     };
     const { fake, runner, runUpdates } = setup({ queue: [chat()], env: { PATH: "/bin" }, script });
-    fake.watches.messages.mockRejectedValue(new Error("api down"));
+    fake.chats.messages.mockRejectedValue(new Error("api down"));
     await runner.claim();
     await runner.idle();
     expect(notes(fake)).toEqual([]);
@@ -8118,7 +7997,7 @@ describe("chats", () => {
     await runner.claim();
     await runner.idle();
     fake.runs.get.mockResolvedValueOnce(stored({ kind: "chat", issue: null, status: reason === "chat-reply" ? "done" : "waiting", worktree: null }));
-    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Commit it." })]);
+    fake.chats.messages.mockResolvedValue([message({ id: "m1", text: "Commit it." })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason, refId: "m1" })]);
     await runner.poll();
     await runner.idle();
@@ -8811,7 +8690,7 @@ describe("search_web", () => {
     expect(options.allowedTools).toContain("mcp__watchtower__search_web");
     expect(options.disallowedTools).toEqual(expect.arrayContaining(["WebSearch", "WebFetch"]));
     expect(append(options)).toContain("Call search_web with a question");
-    expect(webSearch.ask).toHaveBeenCalledWith({ id: "run1", watchId: "w1", chatId: null }, "What is the rate limit of the Linear API?", undefined);
+    expect(webSearch.ask).toHaveBeenCalledWith({ id: "run1", watchId: null, chatId: "c1" }, "What is the rate limit of the Linear API?", undefined);
   });
 
   it("an implementation run with Bash has no search_web and no search lines, and the gate denies WebSearch and WebFetch", async () => {

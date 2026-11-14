@@ -4,7 +4,6 @@ import { Hono } from "hono";
 import {
   ActivityListQuery,
   CreateMessage,
-  CreateSuggestion,
   CreateWatch,
   DEV_STATUSES,
   DONE_WAITS,
@@ -31,7 +30,6 @@ import {
   type RunDocument,
   type StartKind,
   type StartedWatch,
-  type Suggestion,
   type Team,
   type WatchWithRuns,
 } from "@watchtower/contract";
@@ -58,10 +56,10 @@ import { addUserMessage, latestRunUnstarted, listMessages, messageWaits } from "
 import { ofWatch } from "./owner.ts";
 import { listReplyRounds } from "./reply-rounds.ts";
 import { listWatchDocuments } from "./run-documents.ts";
-import { active, insertRun, requireChatFits, selectRuns, toRuns } from "./runs.ts";
+import { active, insertRun, requireRunFits, selectRuns, toRuns } from "./runs.ts";
 import { listSearches } from "./searches.ts";
 import { requireRunnerTeam } from "./runner.ts";
-import { addSuggestion, listSuggestions } from "./suggestions.ts";
+import { listSuggestions } from "./suggestions.ts";
 
 export async function requireWatch(store: Reader, id: string): Promise<Watch> {
   const row = await first(store.select(fields(watches)).from(watches).where(eq(watches.id, id)).limit(1));
@@ -72,6 +70,12 @@ export async function requireWatch(store: Reader, id: string): Promise<Watch> {
 // Throws 409 when the watch is done. A done watch gets no new run, no new extraction and no new ask.
 export function requireNotDone(watch: Watch) {
   if (watch.doneAt) throw conflict("the watch is done");
+}
+
+// The issue of a watch that takes a run. Call it after requireRunFits, which gives 400 to a watch without an issue.
+export function issueOf(watch: Watch): string {
+  if (watch.issue === null) throw new Error(`watch ${watch.id} has no issue`);
+  return watch.issue;
 }
 
 // The watch on the issue that is not done, if there is one.
@@ -113,11 +117,6 @@ async function requireIssueInTeam(store: Reader, issue: string) {
   if (await leftTeam(store, issue)) throw conflict(`issue ${issue} left its team: it has another key now`);
 }
 
-// A watch with a chat run is a chat (ADR 0011).
-export async function isChat(store: Reader, watchId: string): Promise<boolean> {
-  return hasRunOfKind(store, watchId, "chat");
-}
-
 // An ops watch holds one ops run: it takes no other run, no issue and no message (ADR 0017).
 export async function isOps(store: Reader, watchId: string): Promise<boolean> {
   return hasRunOfKind(store, watchId, "ops");
@@ -128,7 +127,7 @@ export async function isCheck(store: Reader, watchId: string): Promise<boolean> 
   return hasRunOfKind(store, watchId, "check");
 }
 
-async function hasRunOfKind(store: Reader, watchId: string, kind: "chat" | "ops" | "check"): Promise<boolean> {
+async function hasRunOfKind(store: Reader, watchId: string, kind: "ops" | "check"): Promise<boolean> {
   const row = await first(
     store
       .select({ id: runs.id })
@@ -199,15 +198,14 @@ export async function answerWaits(store: Reader, watchId: string): Promise<boole
 }
 
 // The check of Mark done that keeps the watch open, with the text of its 409. Null when all the checks pass.
-// A queued run would start after the end, so it blocks the same as a running, waiting or interrupted run. An
-// open question blocks, because its answer resumes the run. An open question of a stopped run does not block: its
-// answer is stored, and it resumes no run. An open finding in a review of a run of the watch
-// blocks: a finding with no answer, or a finding with a disputed answer. An open finding of a review whose reviewer
-// run is stopped does not block: no verdict comes from that run. A message that waits for the agent
-// blocks, because it resumes the run. An answer that waits for its run blocks, because the resume of a done watch
-// fails. A chat skips these two checks, because a person leads it (closeWaits). An extraction that the runner
-// files is still unfiled. The unfiled check is last, and the merged-PR check of the runner matches its text with
-// isUnfiledBlock: when it is the block, the runner files the leftover extractions (ADR 0016).
+// A queued run would start after the end, so it blocks the same as a running, waiting or interrupted run. An open
+// question blocks, because its answer resumes the run. An open question of a stopped run does not block: its answer is
+// stored, and it resumes no run. An open finding in a review of a run of the watch blocks: a finding with no answer, or
+// a finding with a disputed answer. An open finding of a review whose reviewer run is stopped does not block: no
+// verdict comes from that run. A message that waits for the agent blocks, because it resumes the run. An answer that
+// waits for its run blocks, because the resume of a done watch fails. An extraction that the runner files is still
+// unfiled. The unfiled check is last, and the merged-PR check of the runner matches its text with isUnfiledBlock: when
+// it is the block, the runner files the leftover extractions (ADR 0016).
 // skip: a run that does not block.
 export async function doneBlocker(store: Store, watch: Watch, skip?: string): Promise<string | null> {
   const run = await first(
@@ -237,9 +235,8 @@ export async function doneBlocker(store: Store, watch: Watch, skip?: string): Pr
       .limit(1),
   );
   if (finding) return "a review of the watch has an open finding";
-  const chat = await isChat(store, watch.id);
-  if (!chat && (await messageWaits(store, ofWatch(watch.id)))) return DONE_WAITS.messageWaits;
-  if (!chat && (await answerWaits(store, watch.id))) return DONE_WAITS.answerWaits;
+  if (await messageWaits(store, ofWatch(watch.id))) return DONE_WAITS.messageWaits;
+  if (await answerWaits(store, watch.id)) return DONE_WAITS.answerWaits;
   const unfiled = await first(
     store
       .select({ count: count() })
@@ -305,7 +302,6 @@ async function markDone(store: Store, id: string): Promise<Watch> {
   const draftWait = await draftWaitRun(store, watch.id);
   const blocked = await doneBlocker(store, watch, draftWait ?? undefined);
   if (blocked) throw conflict(blocked);
-  if (await isChat(store, watch.id)) await closeWaits(store, watch.id);
   if (draftWait) {
     await store
       .update(runs)
@@ -333,7 +329,6 @@ async function markMerged(store: Store, id: string, prUrl: string, mergedAt: str
     const [row] = await store.update(watches).set({ prMergedAt }).where(eq(watches.id, watch.id)).returning(fields(watches));
     return { watch: row!, blocked };
   }
-  if (await isChat(store, watch.id)) await closeWaits(store, watch.id);
   const at = now();
   const [done] = await store
     .update(watches)
@@ -389,12 +384,9 @@ export async function requireOpenIssue(store: Reader, issue: string): Promise<vo
 async function startRun(store: Store, id: string, input: { kind: StartKind; prompt: string }): Promise<Run> {
   const watch = await requireWatch(store, id);
   requireNotDone(watch);
-  await requireChatFits(store, watch, input.kind);
-  if (input.kind === "scoping" && watch.issue) await requireOpenIssue(store, watch.issue);
-  if (input.kind === "implementation") {
-    if (!watch.issue) throw conflict("a dev run needs a watch with an issue");
-    await requireDevStatus(store, watch.issue);
-  }
+  await requireRunFits(store, watch, input.kind);
+  if (input.kind === "scoping") await requireOpenIssue(store, issueOf(watch));
+  if (input.kind === "implementation") await requireDevStatus(store, issueOf(watch));
   return insertRun(store, watch, input.kind, input.prompt, { fromSighting: false });
 }
 
@@ -491,14 +483,6 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
         return addUserMessage(tx, ofWatch(watch.id), input.text);
       });
       return c.json(row satisfies Message, 201);
-    })
-    // An issue list of the agent of a run of the watch. A done watch also takes it: it starts no run.
-    .post("/:id/suggestions", async (c) => {
-      const input = await readBody(c, CreateSuggestion);
-      const { row, repeat } = await db.write(async (tx) =>
-        addSuggestion(tx, ofWatch((await requireWatch(tx, c.req.param("id"))).id), input),
-      );
-      return c.json(row satisfies Suggestion, repeat ? 200 : 201);
     })
     .get("/:id/extractions", async (c) => {
       const watch = await requireWatch(db, c.req.param("id"));

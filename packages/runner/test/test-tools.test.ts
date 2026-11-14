@@ -22,7 +22,6 @@ function setup({ test = true, watches = [watchWithRuns({ id: "wt", prUrl: TEST_U
   const toolset = createToolset({
     client,
     runId: "cr1",
-    watchId: "wc1",
     issue: null,
     kind: "check",
     ...(test ? { test: { pr: TEST_PR, repo: "buzdyk/watchtower", github, cwd: "/repo", now: () => clock, sleep } } : {}),
@@ -67,7 +66,7 @@ describe("the test tools of a check run", () => {
     const { client } = fakeClient();
     const test = { pr: TEST_PR, repo: "buzdyk/watchtower", github: fakeGitHub(), cwd: "/repo" };
     for (const kind of ["implementation", "handoff", "answer", "chat", null] as const) {
-      const names = createToolset({ client, runId: "r1", watchId: "w1", issue: "WT-12", kind, test }).tools.map((t) => t.name);
+      const names = createToolset({ client, runId: "r1", issue: "WT-12", kind, test }).tools.map((t) => t.name);
       for (const name of TEST_TOOLS) expect(names, `${kind}`).not.toContain(name);
     }
   });
@@ -323,7 +322,7 @@ describe("the test tools of a check run", () => {
       fake.watches.list.mockResolvedValue([watchWithRuns({ id: "wt", prUrl: TEST_URL })]);
       fake.runs.get.mockResolvedValue(run({ id: "r7", watchId: "wt", status: "running" }));
       const test = { pr: TEST_PR, repo: "buzdyk/watchtower", github: fakeGitHub(), cwd: "/repo" };
-      const toolset = createToolset({ client, runId: "cr1", watchId: "wc1", issue: null, kind: "check", test });
+      const toolset = createToolset({ client, runId: "cr1", issue: null, kind: "check", test });
       const abort = new AbortController();
       const pending = toolset.tools.find((t) => t.name === "test_wait")!.handler({ runId: "r7" }, { signal: abort.signal });
       abort.abort();

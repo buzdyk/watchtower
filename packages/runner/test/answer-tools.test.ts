@@ -16,7 +16,6 @@ function setup() {
   const toolset = createToolset({
     client,
     runId: "run1",
-    watchId: "w1",
     issue: "WT-12",
     linear,
     work: { run: { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree }, linear, github, base: async () => "main" },
@@ -35,7 +34,6 @@ describe("the description of save_replies", () => {
     const toolset = createToolset({
       client,
       runId: "run1",
-      watchId: "w1",
       issue: "WT-12",
       linear,
       work: { run: { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree }, linear, github: fakeGitHub(), base: async () => "main" },

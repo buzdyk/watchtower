@@ -8,7 +8,8 @@ export function createSlots({
   // Starts a tick of serve at once.
   wake: () => void;
 }) {
-  // Issue key (or watch ID, in a watch without an issue) to the work on its run. One run for each at a time.
+  // Issue key, or the watch ID of a run with no issue, or the chat ID of a chat run, to the work on its run. One run for
+  // each at a time.
   const working = new Map<string, Promise<void>>();
   // IDs of the claimed runs whose work is in progress in this process, before and while their agent runs.
   const claimedIds = new Set<string>();

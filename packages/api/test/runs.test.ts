@@ -8,7 +8,7 @@ import {
   RUN_TURN_OF_OTHER_RUNNER,
   WAKEUP_NOT_PENDING,
 } from "@watchtower/contract";
-import { agentRun, questionInput, scopingWatchWithoutIssue, setup, startRun, syncTodo } from "./helpers.ts";
+import { agentRun, questionInput, setup, startRun, syncTodo } from "./helpers.ts";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 
@@ -50,18 +50,6 @@ describe("runs", () => {
     expect(body).not.toHaveProperty("turnRunner");
   });
 
-  it("returns 400 for an implementation run in a watch without an issue", async () => {
-    const { call, client, db } = await setup();
-    const { watch, run } = await scopingWatchWithoutIssue(client, db);
-    await client.runs.update(run.id, { status: "done" });
-    const { status, body } = await call("POST", "/runs", { watchId: watch.id, kind: "implementation" });
-    expect(status).toBe(400);
-    expect(body).toMatchObject({ error: "an implementation run needs a watch with an issue" });
-    expect(body.issues.map((i: { path: string }) => i.path)).toEqual(["kind"]);
-    // A scoping run in the same watch is fine.
-    expect((await client.runs.create({ watchId: watch.id, kind: "scoping", prompt: "Go on" })).issue).toBeNull();
-  });
-
   it("queues a handoff run in a watch with an issue", async () => {
     const { client } = await setup();
     await syncTodo(client);
@@ -69,16 +57,6 @@ describe("runs", () => {
     await client.runs.update(run.id, { status: "done" });
     const handoff = await client.runs.create({ watchId: watch.id, kind: "handoff" });
     expect(handoff).toMatchObject({ watchId: watch.id, issue: "WT-1", kind: "handoff", status: "queued" });
-  });
-
-  it("returns 400 for a handoff run in a watch without an issue", async () => {
-    const { call, client, db } = await setup();
-    const { watch, run } = await scopingWatchWithoutIssue(client, db);
-    await client.runs.update(run.id, { status: "done" });
-    const { status, body } = await call("POST", "/runs", { watchId: watch.id, kind: "handoff" });
-    expect(status).toBe(400);
-    expect(body).toMatchObject({ error: "a handoff run needs a watch with an issue" });
-    expect(body.issues.map((i: { path: string }) => i.path)).toEqual(["kind"]);
   });
 
   it("queues a merge run in a watch with an issue", async () => {
@@ -115,15 +93,6 @@ describe("runs", () => {
     expect(short.status).toBe(400);
   });
 
-  it("returns 400 for a merge run in a watch without an issue", async () => {
-    const { call, client, db } = await setup();
-    const { watch, run } = await scopingWatchWithoutIssue(client, db);
-    await client.runs.update(run.id, { status: "done" });
-    const { status, body } = await call("POST", "/runs", { watchId: watch.id, kind: "merge" });
-    expect(status).toBe(400);
-    expect(body).toMatchObject({ error: "a merge run needs a watch with an issue" });
-  });
-
   it("queues an answer run in a watch with an issue", async () => {
     const { client } = await setup();
     await syncTodo(client);
@@ -132,29 +101,6 @@ describe("runs", () => {
     const answer = await client.runs.create({ watchId: watch.id, kind: "answer" });
     expect(answer).toMatchObject({ watchId: watch.id, issue: "WT-1", kind: "answer", status: "queued", prUrl: null });
     expect((await client.watches.get(watch.id)).runs.at(-1)?.kind).toBe("answer");
-  });
-
-  it("returns 400 for an answer run in a watch without an issue", async () => {
-    const { call, client, db } = await setup();
-    const { watch, run } = await scopingWatchWithoutIssue(client, db);
-    await client.runs.update(run.id, { status: "done" });
-    for (const [path, body] of [
-      ["/runs", { watchId: watch.id, kind: "answer" }],
-      [`/watches/${watch.id}/runs`, { kind: "answer" }],
-    ] as const) {
-      const res = await call("POST", path, body);
-      expect(res.status).toBe(400);
-      expect(res.body).toMatchObject({ error: "an answer run needs a watch with an issue" });
-      expect(res.body.issues.map((i: { path: string }) => i.path)).toEqual(["kind"]);
-    }
-  });
-
-  it("returns 400 for an answer run in a watch without an issue, with the article of the kind", async () => {
-    const { call, client, db } = await setup();
-    const { watch, run } = await scopingWatchWithoutIssue(client, db, "Look into the logs");
-    await client.runs.update(run.id, { status: "done" });
-    const res = await call("POST", "/runs", { watchId: watch.id, kind: "answer" });
-    expect(res).toMatchObject({ status: 400, body: { error: "an answer run needs a watch with an issue" } });
   });
 
   it("refuses an answer run while a run of the watch is queued, running, waiting or interrupted", async () => {
@@ -190,19 +136,6 @@ describe("runs", () => {
     await client.runs.update(run.id, { status: "running" });
     expect((await client.runs.interrupt(run.id, "The runner stopped.")).status).toBe("interrupted");
     expect(await second()).toMatchObject({ status: 409 });
-  });
-
-  it("returns 400 for a run without a prompt in a watch without an issue", async () => {
-    const { call, client, db } = await setup();
-    const { watch, run } = await scopingWatchWithoutIssue(client, db, "Look into the logs");
-    await client.runs.update(run.id, { status: "done" });
-    for (const prompt of [undefined, "   "]) {
-      const { status, body } = await call("POST", "/runs", { watchId: watch.id, kind: "scoping", prompt });
-      expect(status).toBe(400);
-      expect(body).toMatchObject({ error: "a run in a watch without an issue needs a prompt" });
-      expect(body.issues).toEqual([{ path: "prompt", message: "a run in a watch without an issue needs a prompt" }]);
-    }
-    expect((await client.watches.get(watch.id)).runs).toHaveLength(1);
   });
 
   it("returns 409 for a run on a done watch", async () => {
@@ -998,13 +931,13 @@ describe("runs", () => {
 // first, and before its write. A trigger plays the second request: it inserts a rival run just before
 // the run with the prompt "race". The rival gets the id "rival", or the id of the run when rivalId is "NEW.id".
 describe("the active run indexes", () => {
-  async function race(rivalWatch: "same" | string, rivalId = "'rival'") {
+  async function race(rivalWatch: "same" | string, rivalId = "'rival'", rivalIssue = "NEW.issue") {
     const ctx = await setup();
     const watchId = rivalWatch === "same" ? "NEW.watch_id" : `'${rivalWatch}'`;
     await ctx.db.execute(
       sql.raw(`CREATE FUNCTION rival() RETURNS trigger AS $$ BEGIN
         INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at)
-          VALUES (${rivalId}, ${watchId}, NEW.issue, NEW.kind, 'rival', 'queued', NEW.created_at, NEW.updated_at);
+          VALUES (${rivalId}, ${watchId}, ${rivalIssue}, NEW.kind, 'rival', 'queued', NEW.created_at, NEW.updated_at);
         RETURN NEW;
       END $$ LANGUAGE plpgsql`),
     );
@@ -1013,9 +946,9 @@ describe("the active run indexes", () => {
   }
 
   it("give the 409 of the check for a second active run in a watch", async () => {
-    // A watch without an issue from before chats takes a scoping run with a prompt.
-    const { call, client, db } = await race("same");
-    const { watch, run } = await scopingWatchWithoutIssue(client, db, "Explore");
+    // The rival has no issue, so it breaks only runs_active_watch_unique.
+    const { call, client } = await race("same", "'rival'", "NULL");
+    const { watch, run } = await client.watches.create({ issue: "WT-1" });
     await client.runs.update(run.id, { status: "done" });
     expect(await call("POST", "/runs", { watchId: watch.id, kind: "scoping", prompt: "race" })).toEqual({
       status: 409,
@@ -1034,11 +967,11 @@ describe("the active run indexes", () => {
     });
   });
 
-  // The rival is in a watch with no issue, and has the id of the run. Thus the run breaks only runs_pkey.
+  // The rival is in another watch, has no issue, and has the id of the run. Thus the run breaks only runs_pkey.
   it("leave any other unique violation to the 500", async () => {
-    const { call, client, db } = await race("w2", "NEW.id");
+    const { call, client, db } = await race("w2", "NEW.id", "NULL");
     await db.execute(sql`INSERT INTO watches (id, issue, team, created_at) VALUES ('w2', NULL, 'WT', '2026-01-01T00:00:00.000Z')`);
-    const { watch, run } = await scopingWatchWithoutIssue(client, db, "Explore");
+    const { watch, run } = await client.watches.create({ issue: "WT-1" });
     await client.runs.update(run.id, { status: "done" });
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     try {

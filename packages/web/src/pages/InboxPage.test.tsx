@@ -216,13 +216,13 @@ describe("events", () => {
     expect(within(card).queryByRole("link")).not.toBeInTheDocument();
   });
 
-  it("links an open question in a watch without an issue to its chat", async () => {
+  it("links an open question of an ops watch, with no issue, to its watch", async () => {
     const events = [
-      feedEvent({ id: "question:q1-asked", kind: "question-asked", waiting: true, issue: null, watchTitle: "Look at the logs", text: "Asked: Which store?" }),
+      feedEvent({ id: "question:q1-asked", kind: "question-asked", waiting: true, issue: null, watchTitle: "Ops: pull", text: "Asked: Which store?" }),
     ];
     const v = view(fakeClient({ feed: async () => ({ events, next: null }) }), "/events");
-    const card = await v.findByRole("article", { name: "Look at the logs: Asked: Which store?" });
-    expect(within(card).getByRole("link", { name: "Answer in the chat" })).toHaveAttribute("href", "/watches/w1");
+    const card = await v.findByRole("article", { name: "Ops: pull: Asked: Which store?" });
+    expect(within(card).getByRole("link", { name: "Answer in the watch" })).toHaveAttribute("href", "/watches/w1");
   });
 
   it("links to the PR of an event with a prUrl, and to no PR without one", async () => {
@@ -328,9 +328,10 @@ describe("questions", () => {
   });
 
   it("shows a card without an issue with one link to its watch, in place of the issue key", async () => {
-    const chat = run({ id: "r2", watchId: "w2", issue: null, status: "waiting" });
+    // An ops watch is the watch that has no issue (ADR 0038).
+    const ops = run({ id: "r2", watchId: "w2", issue: null, kind: "ops", opsAction: "runner", status: "waiting" });
     const v = view(
-      fakeClient({ runs: async () => [chat], open: async () => [question({ runId: "r2", watchId: "w2", issue: null })] }),
+      fakeClient({ runs: async () => [ops], open: async () => [question({ runId: "r2", watchId: "w2", issue: null })] }),
       "/inbox/questions",
     );
     const open = await card(v);
@@ -1226,6 +1227,8 @@ describe("the disk hold on the questions page", () => {
     report: { minFree: 5 * GIB, disks, held: true, reportedAt: ago(60_000), ...over },
   });
   const hold = (v: View) => v.queryByText(/^Disk space of/);
+  // The run of an ops watch: the watch that has no issue (ADR 0038).
+  const opsRun = (id: string, watchId: string) => run({ id, watchId, issue: null, kind: "ops", opsAction: "runner", status: "waiting" });
   const page = async (more: Parameters<typeof fakeClient>[0]) => {
     const v = view(fakeClient({ runs: async () => [run()], open: async () => [question()], ...more }), "/inbox/questions");
     await v.findByRole("article", { name: "Which store holds agent messages?" });
@@ -1268,26 +1271,39 @@ describe("the disk hold on the questions page", () => {
     ]);
   });
 
-  it("takes the team of a chat question from its watch", async () => {
+  it("takes the team of an ops question from its watch", async () => {
     const disk = vi.fn(async ({ team }: { team?: string } = {}) => held({ held: team === "NS" }));
     const watches = vi.fn(async () => [watch({ id: "w2", issue: null, team: "NS" })]);
-    const v = await page({ open: async () => [question({ issue: null, watchId: "w2", runId: "r2" })], watches, disk });
+    const v = await page({ runs: async () => [run(), opsRun("r2", "w2")], open: async () => [question({ issue: null, watchId: "w2", runId: "r2" })], watches, disk });
     expect(await v.findByText(/^Disk space of NS is low/)).toBeInTheDocument();
     expect(watches).toHaveBeenCalled();
     expect(disk).not.toHaveBeenCalledWith({ team: "WT" });
   });
 
-  it("takes WT for a chat question when the watches do not load", async () => {
+  // An ops watch can be of each team (ADR 0033): WT is not a team for the question.
+  it("shows no line for an ops question when the watches do not load", async () => {
     const disk = vi.fn(async () => held());
     const watches = vi.fn(async (): Promise<never> => {
       throw new Error("down");
     });
-    const v = await page({ open: async () => [question({ issue: null, watchId: "w2", runId: "r2" })], watches, disk });
-    expect(await v.findByText(/^Disk space of WT is low/)).toBeInTheDocument();
-    expect(disk).toHaveBeenCalledWith({ team: "WT" });
+    const v = await page({ runs: async () => [run(), opsRun("r2", "w2")], open: async () => [question({ issue: null, watchId: "w2", runId: "r2" })], watches, disk });
+    await waitFor(() => expect(watches).toHaveBeenCalled());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 100)));
+    expect(disk).not.toHaveBeenCalledWith({ team: "WT" });
+    expect(hold(v)).toBeNull();
   });
 
-  it("keeps the line of a team when a chat question opens and the next disk load fails", async () => {
+  it("shows no line for an ops question whose watch is not in the loaded watches", async () => {
+    const disk = vi.fn(async () => held());
+    const watches = vi.fn(async () => [watch({ id: "w3", issue: null, team: "NS" })]);
+    const v = await page({ runs: async () => [run(), opsRun("r2", "w2")], open: async () => [question({ issue: null, watchId: "w2", runId: "r2" })], watches, disk });
+    await waitFor(() => expect(watches).toHaveBeenCalled());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 100)));
+    expect(disk).not.toHaveBeenCalled();
+    expect(hold(v)).toBeNull();
+  });
+
+  it("keeps the line of a team when an ops question opens and the next disk load fails", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let fail = false;
     const disk = vi.fn(async () => {
@@ -1295,7 +1311,7 @@ describe("the disk hold on the questions page", () => {
       return held();
     });
     let open = [question()];
-    const v = await page({ open: async () => open, watches: async () => [watch({ id: "w2", issue: null })], disk });
+    const v = await page({ runs: async () => [run(), opsRun("r2", "w2")], open: async () => open, watches: async () => [watch({ id: "w2", issue: null })], disk });
     const line = (await v.findByText(/^Disk space of WT is low/)).closest("p")!;
     const loads = disk.mock.calls.length;
     fail = true;
@@ -1307,7 +1323,7 @@ describe("the disk hold on the questions page", () => {
     expect(v.getByText(/^Disk space of WT is low/).closest("p")).toBe(line);
   });
 
-  it("waits for a new load of the watches for a chat question that opens after the last one left", async () => {
+  it("waits for a new load of the watches for an ops question that opens after the last one left", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const disk = vi.fn(async ({ team }: { team?: string } = {}) => held({ held: team === "WT" }));
     let list = [watch({ id: "w2", issue: null, team: "NS" })];
@@ -1317,19 +1333,20 @@ describe("the disk hold on the questions page", () => {
       await gate;
       return list;
     });
-    const chat = (id: string, watchId: string, text: string) => question({ id, issue: null, watchId, runId: `r-${id}`, question: text });
-    let open = [chat("q2", "w2", "Which port?")];
-    const v = view(fakeClient({ runs: async () => [run()], open: async () => open, watches, disk }), "/inbox/questions");
+    const opsQuestion = (id: string, watchId: string, text: string) => question({ id, issue: null, watchId, runId: `r-${id}`, question: text });
+    let open = [opsQuestion("q2", "w2", "Which port?")];
+    const runs = [run(), opsRun("r-q2", "w2"), opsRun("r-q3", "w3")];
+    const v = view(fakeClient({ runs: async () => runs, open: async () => open, watches, disk }), "/inbox/questions");
     await v.findByRole("article", { name: "Which port?" });
     await waitFor(() => expect(watches).toHaveBeenCalled());
     await act(async () => {});
     open = [];
     await act(async () => changes.change("questions"));
     expect(await v.findByText("No open questions.")).toBeInTheDocument();
-    // The next load of the watches waits, and the new chat is on a watch of NS that the old list does not have.
+    // The next load of the watches waits, and the new ops question is on a watch of NS that the old list does not have.
     gate = new Promise((r) => (release = r));
     list = [...list, watch({ id: "w3", issue: null, team: "NS" })];
-    open = [chat("q3", "w3", "Which host?")];
+    open = [opsQuestion("q3", "w3", "Which host?")];
     await act(async () => changes.change("questions"));
     await v.findByRole("article", { name: "Which host?" });
     await act(async () => {});

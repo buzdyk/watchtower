@@ -53,6 +53,7 @@ import {
   doneBlocker,
   isCheck,
   isOps,
+  issueOf,
   requireDevStatus,
   requireNotDone,
   requireOpenIssue,
@@ -296,10 +297,12 @@ const badKind = (error: string) => new HttpError(400, { error, issues: [{ path: 
 const aRun = (kind: StartKind) => `${/^[aeiou]/.test(kind) ? "an" : "a"} ${kind} run`;
 
 // Throws 400 on kind when the run does not fit the watch. An ops watch takes no other run (ADR 0017). A check watch
-// takes no other run (ADR 0024). StartKind has no chat: a chat run goes only in a chat (ADR 0038).
-export async function requireChatFits(store: Store, watch: Watch, kind: StartKind) {
+// takes no other run (ADR 0024). Each other run needs a watch with an issue. StartKind has no chat: a chat run goes
+// only in a chat (ADR 0038).
+export async function requireRunFits(store: Store, watch: Watch, kind: StartKind) {
   if (await isOps(store, watch.id)) throw badKind(`an ops watch takes no other run, not ${aRun(kind)}`);
   if (await isCheck(store, watch.id)) throw badKind(`a check watch takes no other run, not ${aRun(kind)}`);
+  if (watch.issue === null) throw badKind(`${aRun(kind)} needs a watch with an issue`);
 }
 
 // Queues a run in the watch. The run takes the issue of the watch. A done watch gets no run.
@@ -311,19 +314,7 @@ export async function insertRun(
   { baseSha = null, fromSighting }: { baseSha?: string | null; fromSighting: boolean },
 ): Promise<Run> {
   requireNotDone(watch);
-  await requireChatFits(store, watch, kind);
-  // An implementation run builds an issue: it needs its spec, its branch and its worktree. A handoff, a merge
-  // and an answer run work on the PR of the branch of the issue.
-  if (kind !== "scoping" && !watch.issue) {
-    throw badKind(`${aRun(kind)} needs a watch with an issue`);
-  }
-  // Without an issue, the prompt is the only message to the agent.
-  if (!watch.issue && !prompt.trim()) {
-    throw new HttpError(400, {
-      error: "a run in a watch without an issue needs a prompt",
-      issues: [{ path: "prompt", message: "a run in a watch without an issue needs a prompt" }],
-    });
-  }
+  await requireRunFits(store, watch, kind);
   const run = { watchId: watch.id, chatId: null, issue: watch.issue };
   await requireNoActiveRun(store, run);
   const at = now();
@@ -365,15 +356,14 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
   return new Hono()
     .post("/", async (c) => {
       const input = await readBody(c, CreateRun);
-      // The checks of a done watch and of a chat come first, as in startRun. A dev run needs an issue in
-      // DEV_STATUSES, and a scoping run an issue that is not closed in the store. A dev run in a watch without an
-      // issue gets the 400 of insertRun.
+      // The checks of a done watch and of the kind come first, as in startRun. A dev run needs an issue in
+      // DEV_STATUSES, and a scoping run an issue that is not closed in the store.
       const row = await db.write(async (tx) => {
         const watch = await requireWatch(tx, input.watchId);
         requireNotDone(watch);
-        await requireChatFits(tx, watch, input.kind);
-        if (input.kind === "implementation" && watch.issue) await requireDevStatus(tx, watch.issue);
-        if (input.kind === "scoping" && watch.issue) await requireOpenIssue(tx, watch.issue);
+        await requireRunFits(tx, watch, input.kind);
+        if (input.kind === "implementation") await requireDevStatus(tx, issueOf(watch));
+        if (input.kind === "scoping") await requireOpenIssue(tx, issueOf(watch));
         return insertRun(tx, watch, input.kind, input.prompt, { baseSha: input.baseSha, fromSighting: false });
       });
       return c.json(row satisfies Run, 201);

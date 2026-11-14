@@ -319,7 +319,7 @@ export function createPoll({
     if (wakeup.reason === "chat-reply") {
       const text = (await ownerMessages(client, r)).find((m) => m.id === wakeup.refId)?.text;
       if (text === undefined) throw new Error(`No message ${wakeup.refId} in ${r.chatId !== null ? `chat ${r.chatId}` : `watch ${r.watchId}`}.`);
-      prompt = chatReplyPrompt(text, questionOpen);
+      prompt = chatReplyPrompt(text, questionOpen, r.chatId !== null ? "chat" : "watch");
       userMessage = text.trim();
     } else if (wakeup.reason === "question-answered") {
       prompt = answersPrompt(await batchQuestions(r.id, wakeups));
@@ -488,7 +488,7 @@ export function createPoll({
     return [...listed, ...(await Promise.all(missing.map((id) => client.questions.get(id))))];
   }
 
-  // A question in a watch without an issue gets no Linear comment.
+  // A question with no issue, for example of an ops or a check run, gets no Linear comment.
   async function logAnswer(questionId: string): Promise<void> {
     try {
       const q = await client.questions.get(questionId);
