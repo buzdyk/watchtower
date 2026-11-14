@@ -178,7 +178,7 @@ describe("Start now", () => {
     getChat.mockImplementation(async () => chatWithRuns({ runs: [forced] }));
     await user.click(button);
     expect(client.runs.startNow).toHaveBeenCalledWith("r9");
-    expect(await v.findByText(/the run takes the one extra slot of the team when max_runs is full/)).toBeInTheDocument();
+    expect(await v.findByText(/^Forced .*: the run takes a free slot or the one extra slot of the team\./)).toBeInTheDocument();
     expect(v.queryByRole("button", { name: "Start now" })).not.toBeInTheDocument();
   });
 

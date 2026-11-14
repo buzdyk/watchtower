@@ -939,7 +939,18 @@ describe("run card start now", () => {
     await waitFor(() => expect(within(article).queryByRole("button", { name: "Start now" })).not.toBeInTheDocument());
     expect(client.runs.startNow).toHaveBeenCalledOnce();
     expect(client.runs.startNow).toHaveBeenCalledWith("r1");
-    expect(within(article).getByText(/the run takes the one extra slot of the team when max_runs is full/)).toBeInTheDocument();
+    expect(within(article).getByText(/^Forced .*: the run takes a free slot or the one extra slot of the team\. It waits while that slot is busy\.$/)).toBeInTheDocument();
+  });
+
+  // A blocker, a busy forced slot or a pause of the runner holds a forced run. The note says what the press did.
+  it("says that a forced run held by a blocker is forced, not started", () => {
+    const r = run({ kind: "implementation", status: "queued", heldBy: ["WT-7"], forcedAt: "2026-10-20T10:06:00.000Z" });
+    const { article } = startCard(r);
+    expect(within(article).queryByText(/Started now/)).not.toBeInTheDocument();
+    expect(
+      within(article).getByText(/^Forced .*: the run takes a free slot or the one extra slot of the team\. It waits while that slot is busy\.$/),
+    ).toBeInTheDocument();
+    expect(within(article).queryByRole("button", { name: "Start now" })).not.toBeInTheDocument();
   });
 
   it.each(["running", "waiting", "done", "failed", "interrupted"] as const)("shows no Start now on a %s run", (status) => {
@@ -973,7 +984,7 @@ describe("run card start now", () => {
     expect(document.body).toHaveFocus();
   };
 
-  it("moves the focus to the Started now note after a start by keyboard", async ({ signal }) => {
+  it("moves the focus to the Forced note after a start by keyboard", async ({ signal }) => {
     const user = setupUser(signal);
     const r = run({ id: "r1", kind: "implementation", status: "queued" });
     let resolve: (started: Run) => void = () => {};
@@ -983,7 +994,7 @@ describe("run card start now", () => {
     expect(within(article).getByRole("button", { name: "Starting…" })).toBeDisabled();
     focusToBody(article);
     resolve({ ...r, forcedAt: r.updatedAt });
-    await waitFor(() => expect(within(article).getByText(/^Started now/)).toHaveFocus());
+    await waitFor(() => expect(within(article).getByText(/^Forced/)).toHaveFocus());
   });
 
   it("moves the focus back to Start now after a failed start", async ({ signal }) => {
@@ -1007,7 +1018,7 @@ describe("run card start now", () => {
     const link = within(article).getByRole("link", { name: /^WT-12/ });
     link.focus();
     resolve({ ...r, forcedAt: r.updatedAt });
-    await waitFor(() => expect(within(article).getByText(/^Started now/)).toBeInTheDocument());
+    await waitFor(() => expect(within(article).getByText(/^Forced/)).toBeInTheDocument());
     expect(link).toHaveFocus();
   });
 });

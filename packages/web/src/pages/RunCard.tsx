@@ -287,15 +287,15 @@ export function StartNow({ run, onStarted }: { run: Run; onStarted?: (run: Run) 
     } else if (run.forcedAt) {
       // The note shows when the page has the forced run.
       focusNext.current = null;
-      document.getElementById(`${id}-started`)?.focus();
+      document.getElementById(`${id}-forced`)?.focus();
     }
   });
 
   if (run.status !== "queued" || run.kind === "ops") return null;
   if (run.forcedAt) {
     return (
-      <p id={`${id}-started`} tabIndex={-1} className="run-held">
-        Started now <Time at={run.forcedAt} />: the run takes the one extra slot of the team when max_runs is full.
+      <p id={`${id}-forced`} tabIndex={-1} className="run-held">
+        Forced <Time at={run.forcedAt} />: the run takes a free slot or the one extra slot of the team. It waits while that slot is busy.
       </p>
     );
   }
