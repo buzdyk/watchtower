@@ -65,6 +65,24 @@ describe("Run.handoffShape", () => {
     }
   });
 
+  // A raw reader, for example live_get of a release check, does not parse with the contract: the api fills the keys.
+  it("gives the threshold keys of a stored shape from before the thresholds in the raw JSON of the run reads", async () => {
+    const { outputThreshold: _o, lightThreshold: _l, ...oldJev } = jevShape;
+    const { outputThreshold: _so, lightThreshold: _sl, ...oldSafe } = safeShape;
+    for (const [old, threshold] of [
+      [oldJev, 0.8],
+      [oldSafe, null],
+    ] as const) {
+      const { call, client, db } = await setup();
+      const run = await runningHandoff(client);
+      await db.update(runs).set({ handoffShape: old as HandoffShape }).where(eq(runs.id, run.id));
+      const read = { ...old, outputThreshold: threshold, lightThreshold: threshold };
+      expect((await call("GET", `/runs/${run.id}`)).body.handoffShape).toStrictEqual(read);
+      expect((await call("GET", "/runs")).body.map((r: { handoffShape: unknown }) => r.handoffShape)).toStrictEqual([read]);
+      expect((await call("GET", `/watches/${run.watchId}`)).body.runs.map((r: { handoffShape: unknown }) => r.handoffShape)).toStrictEqual([read]);
+    }
+  });
+
   it("is null on a new handoff run, and a PATCH sets it, and the run and watch reads give it", async () => {
     const { client } = await setup();
     const run = await runningHandoff(client);
