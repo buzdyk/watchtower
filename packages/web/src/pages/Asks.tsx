@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 import type { Ask } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
@@ -87,7 +87,7 @@ type CardProps = {
   asker?: ReactNode;
 };
 
-// Dismiss, Chat and Done on an open ask. Chat starts a chat about the ask and goes to its page; the ask stays open.
+// Dismiss, Chat and Done on an open ask. Chat starts a chat about the ask and goes to its page. The ask stays open.
 // After the first Chat, the card has "Open chat" in place of Chat, on each status.
 function AskCard({ ask, onChange, asker }: CardProps) {
   const client = useClient();
@@ -95,6 +95,8 @@ function AskCard({ ask, onChange, asker }: CardProps) {
   const id = useId();
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Chat changes nothing on the ask, so its error has its own text.
+  const [chatError, setChatError] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
   // After Done or Dismiss, the buttons go away. The heading gets the focus.
   const heading = useRef<HTMLHeadingElement>(null);
@@ -102,6 +104,7 @@ function AskCard({ ask, onChange, asker }: CardProps) {
   const send = async (action: () => Promise<Ask>) => {
     setSending(true);
     setError(null);
+    setChatError(null);
     try {
       const changed = await action();
       setAnnouncement(`The ask is ${changed.status}.`);
@@ -114,14 +117,24 @@ function AskCard({ ask, onChange, asker }: CardProps) {
     }
   };
 
+  // The api can answer after the user went to another page. Then the card is gone, and Chat does not go to the chat.
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const chat = async () => {
     setSending(true);
     setError(null);
+    setChatError(null);
     try {
       const { chat } = await client.asks.chat(ask.id);
-      navigate(`/chats/${encodeURIComponent(chat.id)}`);
+      if (mounted.current) navigate(`/chats/${encodeURIComponent(chat.id)}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (!mounted.current) return;
+      setChatError(err instanceof Error ? err.message : String(err));
       setSending(false);
     }
   };
@@ -163,6 +176,11 @@ function AskCard({ ask, onChange, asker }: CardProps) {
       {error && (
         <p className="state-error" role="alert">
           Could not change the ask: {error}
+        </p>
+      )}
+      {chatError && (
+        <p className="state-error" role="alert">
+          Could not start the chat: {chatError}
         </p>
       )}
       {/* The page where the user does the action, first in the links. Then the chat about the ask. */}

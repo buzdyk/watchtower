@@ -1,9 +1,18 @@
 import { act, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { ask, chatWithRuns, extraction } from "../test/fixtures.ts";
+import { ask, chatWithRuns, extraction, run, watch } from "../test/fixtures.ts";
 import { fakeClient, setupUser, view } from "../test/render.tsx";
 
 // Chat on an extraction or an ask starts a chat about the item (WT-875).
+
+const withRuns = () => ({ ...watch(), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], usage: null, runs: [run()] });
+
+// A promise that the test resolves.
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => (resolve = r));
+  return { promise, resolve };
+}
 
 const started = (over: { extractionId?: string; askId?: string }) => {
   const chat = chatWithRuns({ id: "c7", extractionId: over.extractionId ?? null, askId: over.askId ?? null });
@@ -37,19 +46,57 @@ describe("Chat on an ask", () => {
     await act(async () => {});
   });
 
-  it("shows Open chat and no Chat for an ask with a chat, also when it is done", async () => {
-    const v = view(
-      fakeClient({ allAsks: async () => [ask({ startedChatId: "c7" })], asks: async () => [ask({ id: "k2", title: "Closed", status: "done", startedChatId: "c8" })] }),
-      "/inbox/asks",
-    );
+  it("shows Open chat and no Chat for an ask with a chat", async () => {
+    const v = view(fakeClient({ allAsks: async () => [ask({ startedChatId: "c7" })] }), "/inbox/asks");
     const card = await v.findByRole("article", { name: "Merge PR #12" });
     expect(within(card).getAllByRole("button").map((b) => b.textContent)).toEqual(["Dismiss", "Done"]);
     expect(within(card).getByRole("link", { name: "Open chat" })).toHaveAttribute("href", "/chats/c7");
   });
+
+  it("shows Open chat and no Chat for a done ask with a chat, in the asks of the watch", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(
+      fakeClient({
+        getWatch: async () => withRuns(),
+        asks: async () => [ask({ id: "k2", title: "Closed", status: "done", closedAt: "2026-10-20T11:00:00.000Z", startedChatId: "c8" })],
+      }),
+      "/watches/w1",
+    );
+    await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
+    const card = await v.findByRole("article", { name: "Closed" });
+    expect(within(card).queryByRole("button", { name: "Chat" })).not.toBeInTheDocument();
+    expect(within(card).getByRole("link", { name: "Open chat" })).toHaveAttribute("href", "/chats/c8");
+  });
+
+  it("stays on the page after the user goes to another page during Chat", async ({ signal }) => {
+    const user = setupUser(signal);
+    const answer = deferred<ReturnType<typeof started>>();
+    const client = fakeClient({ allAsks: async () => [ask()], chatAsk: () => answer.promise });
+    const v = view(client, "/inbox/asks");
+    const card = await v.findByRole("article", { name: "Merge PR #12" });
+    await user.click(within(card).getByRole("button", { name: "Chat" }));
+    await user.click(v.getByRole("link", { name: "Dashboard" }));
+    expect(await v.findByRole("heading", { level: 1, name: "Dashboard" })).toBeInTheDocument();
+    await act(async () => answer.resolve(started({ askId: "k1" })));
+    expect(v.queryByRole("heading", { level: 1, name: "Chat" })).not.toBeInTheDocument();
+    expect(v.getByRole("heading", { level: 1, name: "Dashboard" })).toBeInTheDocument();
+  });
+
+  it("says that it could not start the chat when Chat fails, and stays on the card", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = fakeClient({ allAsks: async () => [ask()], chatAsk: () => Promise.reject(new Error("team NS has no runner")) });
+    const v = view(client, "/inbox/asks");
+    const card = await v.findByRole("article", { name: "Merge PR #12" });
+    await user.click(within(card).getByRole("button", { name: "Chat" }));
+    expect(await within(card).findByRole("alert")).toHaveTextContent(/^Could not start the chat: team NS has no runner$/);
+    expect(within(card).getByRole("button", { name: "Chat" })).toBeEnabled();
+    expect(v.queryByRole("heading", { level: 1, name: "Chat" })).not.toBeInTheDocument();
+  });
 });
 
 describe("Chat on an extraction", () => {
-  it("shows Chat on an unfiled extraction, also while filing, and not on a filed one", async () => {
+  it("shows Chat on an unfiled extraction, also while filing, and not on a filed one", async ({ signal }) => {
+    const user = setupUser(signal);
     const v = view(
       fakeClient({
         allExtractions: async () => [
@@ -63,6 +110,34 @@ describe("Chat on an extraction", () => {
     const unfiled = await v.findByRole("article", { name: "Unfiled" });
     expect(within(unfiled).getByRole("button", { name: "Chat" })).toHaveClass("secondary");
     expect(within(v.getByRole("article", { name: "Filing" })).getAllByRole("button").map((b) => b.textContent)).toEqual(["Chat"]);
+    await user.click(v.getByRole("tab", { name: "Processed" }));
+    const filed = await v.findByRole("article", { name: "Filed" });
+    expect(within(filed).queryByRole("button", { name: "Chat" })).not.toBeInTheDocument();
+  });
+
+  it("stays on the page after the user goes to another page during Chat", async ({ signal }) => {
+    const user = setupUser(signal);
+    const answer = deferred<ReturnType<typeof started>>();
+    const client = fakeClient({ allExtractions: async () => [extraction()], chatExtraction: () => answer.promise });
+    const v = view(client, "/inbox/extractions");
+    const card = await v.findByRole("article", { name: "Retry the Linear sync" });
+    await user.click(within(card).getByRole("button", { name: "Chat" }));
+    await user.click(v.getByRole("link", { name: "Dashboard" }));
+    expect(await v.findByRole("heading", { level: 1, name: "Dashboard" })).toBeInTheDocument();
+    await act(async () => answer.resolve(started({ extractionId: "e1" })));
+    expect(v.queryByRole("heading", { level: 1, name: "Chat" })).not.toBeInTheDocument();
+    expect(v.getByRole("heading", { level: 1, name: "Dashboard" })).toBeInTheDocument();
+  });
+
+  it("says that it could not start the chat when Chat fails, and stays on the card", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = fakeClient({ allExtractions: async () => [extraction()], chatExtraction: () => Promise.reject(new Error("team NS has no runner")) });
+    const v = view(client, "/inbox/extractions");
+    const card = await v.findByRole("article", { name: "Retry the Linear sync" });
+    await user.click(within(card).getByRole("button", { name: "Chat" }));
+    expect(await within(card).findByRole("alert")).toHaveTextContent(/^Could not start the chat: team NS has no runner$/);
+    expect(within(card).getByRole("button", { name: "Chat" })).toBeEnabled();
+    expect(v.queryByRole("heading", { level: 1, name: "Chat" })).not.toBeInTheDocument();
   });
 
   it("starts a chat with Chat and goes to its page, which links back to the watch of the extraction", async ({ signal }) => {
