@@ -377,7 +377,7 @@ describe("the drain of op_execute", () => {
 
   it("a person ends the drain: the restart runs, and the summary says so", async () => {
     const { call, fake, drain, log, tools } = await drainSetup("runner", DRAIN, { lists: 100 });
-    fake.runner.get.mockImplementation(async ({ team = "WT" } = {}) => {
+    fake.runner.get.mockImplementation(async ({ team } = { team: "WT" }) => {
       const state = { team, report: null, lease: { runner: RUNNER, pid: 4242, expiresAt: "2026-10-28T11:00:00.000Z" }, drain: drain.record };
       // The read after the write of the record: "Go on now" removed it.
       if (drain.record) drain.record = null;
@@ -392,7 +392,7 @@ describe("the drain of op_execute", () => {
 
   it("another drain replaces the drain record: the restart runs, and the summary names no single cause", async () => {
     const { call, fake, drain, log, tools } = await drainSetup("runner", DRAIN, { lists: 100 });
-    fake.runner.get.mockImplementation(async ({ team = "WT" } = {}) => {
+    fake.runner.get.mockImplementation(async ({ team } = { team: "WT" }) => {
       const lease = { runner: RUNNER, pid: 4242, expiresAt: "2026-10-28T11:00:00.000Z" };
       // The read after the write of the record: another drain wrote a record with another since.
       const record = drain.record ? { ...drain.record, since: "2026-10-28T10:05:00.000Z" } : null;
@@ -503,16 +503,16 @@ describe("the drain of op_execute", () => {
   });
 
   // The real client parses the body of the write with RunnerDrain, and throws on a body that it cannot read.
-  it("a write of the drain record that gives a body the contract cannot read: no drain, the record is removed, and the restart runs", async () => {
+  it("a write of the drain record that gives a body the contract cannot read: no drain, no removal, and the restart runs", async () => {
     // dev1 runs for each list of the team: no drain list runs, and the lists of the team of up must not log its end.
     const { call, fake, log } = await drainSetup("up", DRAIN, { lists: 9 });
-    // A body with no since and no until: the parse of the real client throws. The api can hold the record, so the
-    // drain removes it.
+    // A body with no since and no until: the parse of the real client throws. The drain knows no since, so it sends no
+    // removal: a record that the api stored ends at its until.
     fake.runner.drain.mockImplementation(async (input) => RunnerDrain.parse(input));
     expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, drain: { end: "skipped" } });
-    expect(log).toEqual(["end drain", "make up"]);
-    expect(fake.runner.endDrain).toHaveBeenCalledTimes(1);
-    expect(drainTexts(fake).at(-1)).toMatch(/^No drain: the write of the drain record failed \(.+\)\. The restart runs at once\.$/s);
+    expect(log).toEqual(["make up"]);
+    expect(fake.runner.endDrain).not.toHaveBeenCalled();
+    expect(drainTexts(fake).at(-1)).toMatch(/^No drain: the write of the drain record failed \(.+\)\. The restart runs at once\. A record that the api stored ends at its until\.$/s);
   });
 
   it(`takes the newest answer ${GO_ON} or ${DRAIN} of this run`, async () => {
@@ -540,7 +540,7 @@ describe("the drain of op_execute", () => {
     expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, drain: { end: "skipped" } });
     expect(log).toEqual(["make up"]);
     expect(fake.runner.endDrain).not.toHaveBeenCalled();
-    expect(drainTexts(fake).at(-1)).toMatch(/^No drain: the write of the drain record failed \(.+\)\. The restart runs at once\.$/);
+    expect(drainTexts(fake).at(-1)).toMatch(/^No drain: the write of the drain record failed \(.+\)\. The restart runs at once\. A record that the api stored ends at its until\.$/);
     await call(OP_FINISH, { status: "failed", summary: "Test." });
     expect(tools.finished()!.summary).toContain("No drain ran. The restart ran at once. The timeline of the run says why.");
     expect(tools.finished()!.summary).not.toContain("the api did not answer");
