@@ -5,7 +5,7 @@ import { createClient, OpsAction, RunKind } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
 import { OPS_TOOLS } from "../src/ops-tools.ts";
 import { searchTools, type SessionState } from "../src/search.ts";
-import { OPS_TOOL_NAMES } from "../src/supervisor.ts";
+import { OPS_TOOL_NAMES } from "../src/mcp-servers.ts";
 import { createToolset } from "../src/tools.ts";
 import { fakeClient, fakeGitHub, fakeLinear } from "./fakes.ts";
 import { opsSetup } from "./ops-fakes.ts";

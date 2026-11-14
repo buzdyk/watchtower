@@ -1,11 +1,5 @@
 import { randomUUID } from "node:crypto";
-import {
-  createSdkMcpServer,
-  type HookCallback,
-  type Options,
-  type SDKMessage,
-  type SDKRateLimitInfo,
-} from "@anthropic-ai/claude-agent-sdk";
+import type { HookCallback, Options, SDKMessage, SDKRateLimitInfo } from "@anthropic-ai/claude-agent-sdk";
 import { ApiRequestError, type ChatBefore, type Client, type Run, samePr, STOPPED_BY_USER, type Team } from "@watchtower/contract";
 import { type Bundles, NoBundleError, pluginSkill, type TurnBundle } from "./bundle.ts";
 import { message } from "./errors.ts";
@@ -16,6 +10,7 @@ import { HAND_BACK, SAVE_ISSUE_DOCUMENT } from "./issue-tools.ts";
 import { LEASE_LAPSED } from "./lease.ts";
 import type { LinearPort } from "./linear.ts";
 import { type createLinearMcp, linearProxy } from "./linear-mcp.ts";
+import { runServer, runToolNames, SERVER } from "./mcp-servers.ts";
 import type { Notes } from "./notes.ts";
 import type { createOrder } from "./order.ts";
 import { retryPost } from "./post.ts";
@@ -93,7 +88,6 @@ function failedTurn(replied: boolean): string {
   return replied ? "The turn of the agent failed" : "The agent could not reply";
 }
 
-const SERVER = "watchtower";
 // The wakeups that start no agent turn.
 export const NO_TURN = new Set<string>(["scoping-complete", "file-extraction", "send-replies", "run-stopped"]);
 const BASE_TOOLS = ["Read", "Glob", "Grep"];
@@ -425,10 +419,10 @@ export function createAgentTurn({
             // the MCP servers of .mcp.json. The runner adds only its own server.
             settingSources: CHAT_SETTINGS,
             ...plugin,
-            mcpServers: { [SERVER]: createSdkMcpServer({ name: SERVER, tools: tools.tools }) },
+            mcpServers: { [SERVER]: runServer(tools.tools) },
             tools: CHAT_TOOLS,
             disallowedTools: CHAT_DISALLOWED,
-            allowedTools: tools.tools.map((t) => `mcp__${SERVER}__${t.name}`),
+            allowedTools: runToolNames(tools.tools),
             // No terminal is there to answer a permission prompt.
             permissionMode: "bypassPermissions",
             allowDangerouslySkipPermissions: true,
@@ -454,7 +448,7 @@ export function createAgentTurn({
             abortController,
             env: sessionEnv(env, r.kind, r.id),
             mcpServers: {
-              [SERVER]: createSdkMcpServer({ name: SERVER, tools: tools.tools }),
+              [SERVER]: runServer(tools.tools),
               ...(linearServer ? { [LINEAR_SERVER]: linearServer } : {}),
             },
             // Only the servers above. A Linear server from a user or project config would skip the read-only rule.
@@ -462,7 +456,7 @@ export function createAgentTurn({
             // The proxy gives only the Linear read tools. The push gate also denies every Linear tool that does not read.
             allowedTools: [
               ...(implementing ? writeTools : BASE_TOOLS),
-              ...tools.tools.map((t) => `mcp__${SERVER}__${t.name}`),
+              ...runToolNames(tools.tools),
               ...(withLinear ? [`mcp__${LINEAR_SERVER}`] : []),
             ],
             ...(implementing

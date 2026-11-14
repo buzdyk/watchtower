@@ -34,4 +34,15 @@ describe("the team settings in the runner", () => {
     expect(files.length).toBeGreaterThan(0);
     expect(files.filter((file) => /createSettingsWriter/.test(readFileSync(file, "utf8")))).toEqual([]);
   });
+
+  // ADR 0036, Edit: mcp-servers.ts builds the MCP servers of the runs and of the ops session, and a hold path keeps a
+  // change to it from an auto merge. The search session builds its own server in search.ts, also a hold path.
+  it("only mcp-servers.ts and search.ts under packages/runner/src refer to createSdkMcpServer", () => {
+    const src = fileURLToPath(new URL("../src", import.meta.url));
+    const files = readdirSync(src, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => join(entry.parentPath, entry.name));
+    const builds = files.filter((file) => /createSdkMcpServer/.test(readFileSync(file, "utf8")));
+    expect(builds.map((file) => file.slice(src.length + 1)).sort()).toEqual(["mcp-servers.ts", "search.ts"]);
+  });
 });

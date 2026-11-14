@@ -25,9 +25,6 @@ const CHECK_FILES = [
   "packages/runner/test/settings.test.ts",
 ];
 
-// The check file that later work adds: the MCP server build of the runs.
-const LATER_CHECK_FILES = ["packages/runner/src/mcp-servers.ts"];
-
 const REPO_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 
 // The settings of WT version 1, as the seed migration writes them, with the check files of ADR 0036.
@@ -101,9 +98,8 @@ describe("team settings", () => {
       expect(DEFAULT_TEAM_SETTINGS.mergeHoldPaths).toContain(file);
     }
     expect(DEFAULT_TEAM_SETTINGS.mergeHoldPaths).not.toContain("watchtower.yaml");
-    // Each check file is a file of the repo, so a hold path does not miss it. Later work adds the file of
-    // LATER_CHECK_FILES.
-    for (const file of CHECK_FILES.filter((f) => !LATER_CHECK_FILES.includes(f))) expect(existsSync(`${REPO_ROOT}${file}`), file).toBe(true);
+    // Each check file is a file of the repo, so a hold path does not miss it.
+    for (const file of CHECK_FILES) expect(existsSync(`${REPO_ROOT}${file}`), file).toBe(true);
   });
 
   it("a write with base null on a team with no version gives 201 and version 1 with the given settings", async () => {
