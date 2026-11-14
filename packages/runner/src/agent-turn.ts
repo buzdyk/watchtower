@@ -92,9 +92,9 @@ function failedTurn(replied: boolean): string {
 // The wakeups that start no agent turn.
 export const NO_TURN = new Set<string>(["scoping-complete", "file-extraction", "send-replies", "run-stopped"]);
 const BASE_TOOLS = ["Read", "Glob", "Grep"];
-const IMPLEMENTATION_TOOLS = [...BASE_TOOLS, "Edit", "Write", "Bash"];
+const DEV_TOOLS = [...BASE_TOOLS, "Edit", "Write", "Bash"];
 // A handoff run starts subagents and runs the skills that the steps of its shape call (ADR 0009, ADR 0031).
-const HANDOFF_TOOLS = [...IMPLEMENTATION_TOOLS, "Agent", "Skill"];
+const HANDOFF_TOOLS = [...DEV_TOOLS, "Agent", "Skill"];
 // The skills of a handoff run with no stored shape: it started with /handoff-pr before the runner picked shapes, and
 // keeps them on each resume (ADR 0009, ADR 0031). The names in the lists of skills are of skills of the bundle
 // (ADR 0034).
@@ -411,7 +411,7 @@ export function createAgentTurn({
       const gateSkills = { matcher: "Skill", hooks: [activity.gate(skillGate(skills))] };
       // A handoff, a merge and an answer run write to their worktree as a dev run does.
       const implementing = r.kind === "dev" || onPr;
-      const writeTools = r.kind === "handoff" || r.kind === "answer" ? HANDOFF_TOOLS : IMPLEMENTATION_TOOLS;
+      const writeTools = r.kind === "handoff" || r.kind === "answer" ? HANDOFF_TOOLS : DEV_TOOLS;
       const options: Options = chatRun
         ? {
             cwd,
