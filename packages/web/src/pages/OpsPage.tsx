@@ -352,8 +352,9 @@ function DrainLine({ team, drain, ops }: { team: string; drain: RunnerDrain; ops
     setError(null);
     try {
       await client.runners.endDrain({ team });
-      // The change event of runner_report loads the runners again. The line goes now, not at that load.
-      live.update((list) => list.map((r) => (r.team === team ? { ...r, drain: null } : r)));
+      // The change event of runner_report loads the runners again. The line goes now, not at that load. A load can
+      // show a new drain before the response arrives: that drain stays.
+      live.update((list) => list.map((r) => (r.team === team && r.drain?.since === drain.since ? { ...r, drain: null } : r)));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setEnding(false);

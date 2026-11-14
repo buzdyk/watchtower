@@ -996,6 +996,20 @@ describe("ops page", () => {
       await vi.waitFor(() => expect(within(page(v)).queryByText("Drain before a restart of the runner")).not.toBeInTheDocument());
     });
 
+    it("keeps the line of a new drain when the end of the old drain arrives after it", async ({ signal }) => {
+      const user = setupUser(signal);
+      let state: RunnerDrain | null = drain();
+      let resolve = () => {};
+      const c = client(() => state, { endDrain: () => new Promise<void>((r) => (resolve = r)) });
+      const v = view(c, COMMANDS);
+      await user.click(within(await line(v)).getByRole("button", { name: "Go on now" }));
+      state = drain({ opsRunId: null, since: ago(1_000) });
+      await act(async () => changes.change("runner_report"));
+      expect(await within(await line(v)).findByText("From make runner or make up in a console")).toBeInTheDocument();
+      await act(async () => resolve());
+      expect(within(await line(v)).getByText("From make runner or make up in a console")).toBeInTheDocument();
+    });
+
     it("keeps the line with the error when the end of the drain fails", async ({ signal }) => {
       const user = setupUser(signal);
       const v = view(client(() => drain(), { endDrain: () => Promise.reject(new Error("HTTP 500")) }), COMMANDS);
