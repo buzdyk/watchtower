@@ -150,7 +150,7 @@ const HINTS: Record<SettingKey, string> = {
   devAfterScoping: "Whether the runner queues the dev runs when a scoping run ends done.",
   autoMerge: "Whether the runner merges a PR that passes the merge rule.",
   mergeHoldPaths: "One glob on each line, from the repo root. The runner does not merge a PR that changes a path of a glob: a person merges it.",
-  maxRuns: "The most agent turns of the runner at a time.",
+  maxRuns: "The most agent turns of the runner at a time. The --max-runs flag of serve goes over it.",
   releaseTestPr: "The number of the test PR of the release checks. Empty: a check run has no test tools.",
 };
 

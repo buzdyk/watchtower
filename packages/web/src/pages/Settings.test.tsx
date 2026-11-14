@@ -255,6 +255,11 @@ describe("settings page", () => {
     expect(save(v)).toBeDisabled();
   });
 
+  it("the hint of Max runs tells that the --max-runs flag of serve goes over it", async () => {
+    const field = within(await form(view(wt(), "/settings/WT"))).getByRole("textbox", { name: "Max runs" });
+    expect(field).toHaveAccessibleDescription(expect.stringContaining("The --max-runs flag of serve goes over it."));
+  });
+
   it("releaseTestPr of a team that is not WT has the note that only the WT runner uses it", async () => {
     const ns = view(fakeClient(), "/settings/NS");
     const nsField = within(await form(ns, "NS")).getByRole("textbox", { name: "Release test PR" });
