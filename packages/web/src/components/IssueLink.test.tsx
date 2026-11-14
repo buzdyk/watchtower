@@ -89,7 +89,7 @@ describe("issue title next to the key", () => {
     const user = setupUser(signal);
     const v = view(
       fakeClient({
-        getWatch: async () => ({ ...watch(), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], runs: [run()] }),
+        getWatch: async () => ({ ...watch(), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], usage: null, runs: [run()] }),
         ofRun: async () => [question()],
         issues: async () => synced,
       }),
@@ -130,7 +130,7 @@ describe("issue title next to the key", () => {
     const user = setupUser(signal);
     const v = view(
       fakeClient({
-        getWatch: async () => ({ ...watch(), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], runs: [run()] }),
+        getWatch: async () => ({ ...watch(), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], usage: null, runs: [run()] }),
         extractions: async () => [extraction({ status: "filed", issue: "WT-200" })],
         issues: async () => [issue({ key: "WT-200", title: issueTitle }), ...synced],
       }),
@@ -164,7 +164,7 @@ describe("issue title next to the key", () => {
   it("shows No issue and no title for a run of a watch without an issue", async ({ signal }) => {
     const user = setupUser(signal);
     const client = fakeClient({
-      getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], runs: [run({ issue: null })] }),
+      getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], usage: null, runs: [run({ issue: null })] }),
       issues: async () => synced,
     });
     const v = view(client, "/watches/w1");

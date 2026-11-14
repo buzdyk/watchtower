@@ -227,6 +227,7 @@ export function run(over: Partial<Run> = {}): Run {
     handoffShape: null,
     handoffOutcome: null,
     handedBack: false,
+    usage: null,
     forcedAt: null,
     ...over,
   };
@@ -253,6 +254,7 @@ export function watchWithRuns(over: Partial<WatchWithRuns> = {}): WatchWithRuns 
     answerWaits: false,
     latestRunUnstarted: false, draftWaitRunId: null,
     issueStatus: null,
+    usage: null,
     ...over,
   };
 }

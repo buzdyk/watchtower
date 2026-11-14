@@ -484,6 +484,10 @@ export function createClient(options: ClientOptions) {
       // A tool call, an end of a turn, or a start or end of a subagent in the run.
       addActivity: (runId: string, input: s.CreateActivity, options?: RequestOptions) =>
         call("POST", `/runs/${id(runId)}/activity`, s.Activity, input, options),
+      // The usage of one Agent SDK query of the run, in each status of the run. 201 with the totals of the run. The
+      // same key again is a retry: 200, and the totals do not change. 404 when the run does not exist.
+      addUsage: (runId: string, input: s.CreateUsage, options?: RequestOptions) =>
+        call("POST", `/runs/${id(runId)}/usage`, s.UsageTotals, input, options),
       // Newest first, at most limit rows.
       activity: (runId: string, params: { limit?: number } = {}) =>
         call("GET", `/runs/${id(runId)}/activity${query(params)}`, z.array(s.Activity)),
@@ -657,6 +661,10 @@ export function createClient(options: ClientOptions) {
       // The API keeps only the last report of the supervisor of each team, and stamps the time.
       report: (input: s.PutSupervisor, { team }: TeamOption) =>
         call("PUT", `/supervisor${query({ team })}`, s.SupervisorReport, input),
+    },
+    usage: {
+      // The watches with a merged PR, each with the usage of all its runs. Newest merge first.
+      prs: () => call("GET", "/usage/prs", z.array(s.UsagePr)),
     },
     inProgress: {
       // The watches that are not done, newest first, with the facts that the list shows.
