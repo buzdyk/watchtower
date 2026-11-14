@@ -771,6 +771,15 @@ out=$(m supervisor); sup_started
 sup=$(cat "$tmp/supervisor.pid")
 check "supervisor starts, writes its pid and leads a new session" 'alive "$sup" && [[ $out == *"supervisor: $sup, log in $tmp/supervisor.log"* ]] && [ "$(ps -o sid= -p "$sup" | tr -d " ")" = "$sup" ] && [ "$(sups)" -eq 1 ]' sup_state
 check "the supervisor gets no state of make in its env" '! grep "^stub env " "$tmp/supervisor.log"'
+# A start that writes its pid file late: a setsid that waits 1.5 s before it runs setsid. The start waits for the pid
+# file up to SUPERVISOR_START_TIMEOUT, and says so when the file does not come.
+mkdir -p "$tmp/slow-setsid"
+printf '#!/bin/sh\nsleep 1.5\nexec %s "$@"\n' "$(command -v setsid)" > "$tmp/slow-setsid/setsid"; chmod +x "$tmp/slow-setsid/setsid"
+out=$(PATH="$tmp/slow-setsid:$PATH" m supervisor); sup_started
+slow=$(cat "$tmp/supervisor.pid")
+check "supervisor waits for the pid file of a slow start, and prints its pid" '[ -n "$slow" ] && [[ $out == *"supervisor: $slow, log in $tmp/supervisor.log"* ]]' sup_state
+out=$(PATH="$tmp/slow-setsid:$PATH" m supervisor SUPERVISOR_START_TIMEOUT=1); sup_started "$slow"
+check "supervisor says that no pid file came after SUPERVISOR_START_TIMEOUT" '[[ $out == *"supervisor: no pid file after 1 s, log in $tmp/supervisor.log"* ]]' sup_state
 # The team of the supervisor (ADR 0033): as for the runner, the supervisor itself has no default.
 sup_team() { : > "$tmp/supervisor.log"; "$@" >/dev/null; for _ in $(seq 30); do grep -q "^stub team " "$tmp/supervisor.log" && break; sleep 0.1; done; grep "^stub team " "$tmp/supervisor.log"; }
 check "supervisor gives the supervisor the team WT when the shell and the command line have none" '[ "$(sup_team m supervisor)" = "stub team WT" ]'
