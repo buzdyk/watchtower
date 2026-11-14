@@ -56,6 +56,10 @@ SUPERVISOR_LOG := $(DATA)/supervisor.log
 # run of the old supervisor. The test points WAIT_OPS_IDLE at a stub.
 SUPERVISOR_HANDOVER_PID := $(DATA)/supervisor-handover.pid
 WAIT_OPS_IDLE ?= env -C $(CURDIR)/packages/runner node_modules/.bin/tsx src/cli.ts wait-ops-idle
+# The drain before the stop of the runner (WT-818): make runner and make up run it when a runner of the checkout runs.
+# It waits until no run of the team is running, at most DRAIN_MS of the contract (10 min). DRAIN=0 skips it: the
+# supervisor runs make runner and make up with DRAIN=0. The test points DRAIN_RUNNER at a stub.
+DRAIN_RUNNER ?= env -C $(CURDIR)/packages/runner node_modules/.bin/tsx src/cli.ts drain
 # The loop is a file of the repo of this Makefile, also when make runs with -C in another dir.
 SUPERVISOR_LOOP_SCRIPT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))/scripts/supervisor-loop
 # The $$0 of the shell of the handover: supervisor_handover finds the handover by it in /proc/<pid>/cmdline.
@@ -151,7 +155,8 @@ export WATCHTOWER_UID WATCHTOWER_GID
 ## Start or restart the stack: stop the runner, prune the watchtower-* networks, make .data/pg,
 ## compose up (db, api, web, browser), seed the WT bundle when the store has none, then start the runner,
 ## and the supervisor when it does not run.
-## The old runner stops first, so that it does not claim a run from a new api that it cannot read.
+## The old runner stops first, so that it does not claim a run from a new api that it cannot read. Before the stop,
+## the drain waits for the running runs (drain_runner). DRAIN=0 skips it.
 ## With WATCHTOWER_RUN, the runner does not stop or start. In a worktree, no runner starts unless
 ## WORKTREE_RUNNER=1. The supervisor starts under the same conditions as the runner, and make up never
 ## stops it: the supervisor runs make up for the up action (ADR 0017). A supervisor outside the loop gets a
@@ -160,6 +165,7 @@ up:
 ifneq ($(WATCHTOWER_RUN),)
 	@echo "runner: not stopped, WATCHTOWER_RUN is set: a run of the runner made this call."
 else
+	@$(drain_runner)
 	@$(stop_runner)
 endif
 	@$(prune_networks)
@@ -189,10 +195,12 @@ else
 endif
 	$(COMPOSE) down -v
 
-## Restart the runner only. In a worktree too, against the api of the worktree. A supervisor outside the loop gets
-## a handover (handover_supervisor). With WATCHTOWER_RUN, it fails and does not stop or start a runner.
+## Restart the runner only. In a worktree too, against the api of the worktree. Before the stop, the drain waits for
+## the running runs (drain_runner). DRAIN=0 skips it. A supervisor outside the loop gets a handover
+## (handover_supervisor). With WATCHTOWER_RUN, it fails and does not stop or start a runner.
 runner:
 	@$(refuse_run)
+	@$(drain_runner)
 	@$(stop_runner)
 	@$(start_runner)
 	@$(handover_supervisor)
@@ -482,6 +490,16 @@ else \
 		echo "supervisor: not in the loop:$$outside. The handover $$(cat $(SUPERVISOR_HANDOVER_PID) 2>/dev/null) waits for the end of the ops run, then starts the supervisor again in the loop. Log in $(SUPERVISOR_LOG)"; \
 	fi; \
 fi
+endef
+
+# The drain of the runner of the team before stop_runner (WT-818): cli drain writes the drain record, waits, and removes
+# it. It exits 0 also when it does not drain, so the stop goes on. On Ctrl-C it exits 130: make stops, and the runner
+# does not restart. With DRAIN=0, or when no runner of the checkout runs, no drain: for example in a worktree with no
+# runner. The api is WATCHTOWER_API_URL, the api of the runner.
+define drain_runner
+if [ "$(DRAIN)" = 0 ]; then echo "runner: no drain, DRAIN=0."; \
+elif [ -z "$$($(runner_pid_file))$$($(runner_pids))" ]; then echo "runner: no drain, no runner of this checkout runs."; \
+else WATCHTOWER_TEAM='$(WATCHTOWER_TEAM)' $(DRAIN_RUNNER); fi
 endef
 
 # Stop each runner of the checkout (the pid file and runner_pids) and its session. SIGTERM goes to a

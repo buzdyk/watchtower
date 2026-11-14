@@ -1,0 +1,213 @@
+import { describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+import { type Client, DRAIN_MS, type Run, type RunnerDrain, type RunnerLease, UnreadableRunError } from "@watchtower/contract";
+import { drainRunner } from "../src/drain.ts";
+import { run } from "./fakes.ts";
+
+const RUNNER = "6f1c2a52-0d5e-4a43-9b8e-3c1d7f0a2b11";
+const OPS_RUN = "0b7e7a1e-3c55-4b8e-9a51-1f0a4d2c6e10";
+const iso = (ms: number) => new Date(ms).toISOString();
+
+// A fake api of one team: the lease, the drain record and the running runs. lengthMs is until minus since of the
+// record that it writes. Each list of the running runs takes the next entry of lists, and the last entry stays.
+function fakeApi({
+  lease = { runner: RUNNER, pid: 4242, expiresAt: iso(Date.now() + 60_000) } as RunnerLease | null,
+  lists = [[run({ id: "r1", issue: "WT-1", kind: "implementation", status: "running" })]] as (Run[] | Error)[],
+  lengthMs = DRAIN_MS,
+  unreadable = [] as UnreadableRunError[],
+} = {}) {
+  const state = { drain: null as RunnerDrain | null };
+  const fake = {
+    runner: {
+      get: vi.fn(async (_options?: { team?: string }) => ({ team: "WT", report: null, lease, drain: state.drain })),
+      drain: vi.fn(async (input: { opsRunId: string | null; runner: string }, _options?: { team?: string }) => {
+        const since = Date.now();
+        state.drain = { ...input, since: iso(since), until: iso(since + lengthMs) };
+        return state.drain;
+      }),
+      endDrain: vi.fn(async (_options?: { team?: string }) => {
+        state.drain = null;
+      }),
+    },
+    runs: {
+      listReadable: vi.fn(async (_params?: { status?: string; team?: string }) => {
+        const next = lists.length > 1 ? lists.shift()! : lists[0]!;
+        if (next instanceof Error) throw next;
+        return { runs: next, unreadable };
+      }),
+    },
+  };
+  return { fake, state, client: fake as unknown as Client };
+}
+
+function lines() {
+  const said: string[] = [];
+  return { said, say: (line: string) => said.push(line) };
+}
+
+describe("drainRunner", () => {
+  it("writes the record that names the runner of the lease, waits until no non-ops run is running, then removes it", async () => {
+    const r1 = run({ id: "r1", issue: "WT-1", kind: "implementation", status: "running" });
+    const ops = run({ id: "o1", issue: null, kind: "ops", status: "running" });
+    const { fake, state, client } = fakeApi({ lists: [[r1, ops], [r1, ops], [ops]] });
+    const { said, say } = lines();
+    const result = await drainRunner({ client, team: "NS", opsRunId: OPS_RUN, say, pollMs: 1 });
+    expect(result).toEqual({ end: "idle" });
+    expect(fake.runner.drain).toHaveBeenCalledWith({ opsRunId: OPS_RUN, runner: RUNNER }, { team: "NS" });
+    expect(fake.runner.get).toHaveBeenCalledWith({ team: "NS" });
+    expect(fake.runs.listReadable).toHaveBeenCalledWith({ status: "running", team: "NS" });
+    expect(fake.runner.endDrain).toHaveBeenCalledWith({ team: "NS" });
+    expect(state.drain).toBeNull();
+    expect(said[0]).toMatch(/^The runner 6f1c2a52-.* claims no run and resumes no run until .*\. The drain waits for these running runs:$/);
+    expect(said[1]).toBe("  r1 WT-1 implementation");
+    expect(said.at(-1)).toBe("The drain ended: no run is running.");
+  });
+
+  it.each([
+    ["no runner holds a lease", null],
+    ["the lease expired", { runner: RUNNER, pid: 4242, expiresAt: iso(Date.now() - 1) }],
+  ])("writes no record when %s", async (_case, lease) => {
+    const { fake, client } = fakeApi({ lease });
+    const { said, say } = lines();
+    expect(await drainRunner({ client, team: "WT", opsRunId: null, say, pollMs: 1 })).toEqual({ end: "skipped" });
+    expect(fake.runner.drain).not.toHaveBeenCalled();
+    expect(said).toEqual(["No drain: no runner holds a lease that has not expired. The restart runs at once."]);
+  });
+
+  it("writes no record when the api does not answer", async () => {
+    const { fake, client } = fakeApi();
+    fake.runner.get.mockRejectedValueOnce(new Error("fetch failed"));
+    const { said, say } = lines();
+    expect(await drainRunner({ client, team: "WT", opsRunId: null, say, pollMs: 1 })).toEqual({ end: "skipped" });
+    expect(fake.runner.drain).not.toHaveBeenCalled();
+    expect(said).toEqual(["No drain: the api did not answer (Error: fetch failed). The restart runs at once."]);
+  });
+
+  it("writes no record when no non-ops run is running", async () => {
+    const { fake, client } = fakeApi({ lists: [[run({ id: "o1", kind: "ops", status: "running" })]] });
+    const { said, say } = lines();
+    expect(await drainRunner({ client, team: "WT", opsRunId: null, say, pollMs: 1 })).toEqual({ end: "skipped" });
+    expect(fake.runner.drain).not.toHaveBeenCalled();
+    expect(said).toEqual(["No drain: no run is running. The restart runs at once."]);
+  });
+
+  it("counts a running run that the contract cannot read, unless its raw kind is ops", async () => {
+    const parsed = z.object({ id: z.string() }).safeParse({ id: 1 });
+    const unreadable = [
+      new UnreadableRunError("x1", { id: "x1", kind: "nope" }, parsed.error!),
+      new UnreadableRunError("x2", { id: "x2", kind: "ops" }, parsed.error!),
+    ];
+    const { fake, client } = fakeApi({ lists: [[]], unreadable, lengthMs: 30 });
+    const { said, say } = lines();
+    const result = await drainRunner({ client, team: "WT", opsRunId: null, say, pollMs: 1 });
+    expect(fake.runner.drain).toHaveBeenCalled();
+    expect(result).toEqual({ end: "until", interrupted: ["x1 nope (unreadable)"] });
+    expect(said).toContain("  x1 nope (unreadable)");
+  });
+
+  it("ends at until, removes the record and lists the runs that the restart interrupts", async () => {
+    const r1 = run({ id: "r1", issue: "WT-1", kind: "implementation", status: "running" });
+    const r2 = run({ id: "r2", issue: null, kind: "chat", status: "running" });
+    const { fake, state, client } = fakeApi({ lists: [[r1], [r1, r2]], lengthMs: 50 });
+    const { said, say } = lines();
+    const result = await drainRunner({ client, team: "WT", opsRunId: null, say, pollMs: 10 });
+    expect(result).toEqual({ end: "until", interrupted: ["r1 WT-1 implementation", "r2 no issue chat"] });
+    expect(fake.runner.endDrain).toHaveBeenCalledTimes(1);
+    expect(state.drain).toBeNull();
+    expect(said.slice(-3)).toEqual([
+      expect.stringMatching(/^The drain ended at .*\. The restart interrupts these runs:$/),
+      "  r1 WT-1 implementation",
+      "  r2 no issue chat",
+    ]);
+  });
+
+  it("ends at once when the record is gone, and does not remove it", async () => {
+    const { fake, state, client } = fakeApi();
+    const { said, say } = lines();
+    const drained = drainRunner({ client, team: "WT", opsRunId: null, say, pollMs: 5 });
+    await vi.waitFor(() => expect(state.drain).not.toBeNull());
+    // "Go on now" on the Ops page.
+    state.drain = null;
+    expect(await drained).toEqual({ end: "removed" });
+    expect(fake.runner.endDrain).not.toHaveBeenCalled();
+    expect(said.at(-1)).toBe("A person ended the drain.");
+  });
+
+  it("ends at once when a new record replaced it", async () => {
+    const { state, client } = fakeApi();
+    const { say } = lines();
+    const drained = drainRunner({ client, team: "WT", opsRunId: null, say, pollMs: 5 });
+    await vi.waitFor(() => expect(state.drain).not.toBeNull());
+    state.drain = { ...state.drain!, since: iso(Date.parse(state.drain!.since) + 1) };
+    expect(await drained).toEqual({ end: "removed" });
+  });
+
+  it("goes on through a read that fails, and says it once", async () => {
+    const r1 = run({ id: "r1", status: "running" });
+    const { fake, client } = fakeApi({ lists: [[r1], new Error("down"), new Error("down"), []] });
+    const { said, say } = lines();
+    expect(await drainRunner({ client, team: "WT", opsRunId: null, say, pollMs: 1 })).toEqual({ end: "idle" });
+    expect(fake.runner.endDrain).toHaveBeenCalledTimes(1);
+    expect(said.filter((line) => line.startsWith("No read of the drain (Error: down)."))).toHaveLength(1);
+  });
+
+  it("says each new list of the running runs", async () => {
+    const r1 = run({ id: "r1", issue: "WT-1", kind: "implementation", status: "running" });
+    const r2 = run({ id: "r2", issue: "WT-2", kind: "answer", status: "running" });
+    const { client } = fakeApi({ lists: [[r1, r2], [r1, r2], [r2], []] });
+    const { said, say } = lines();
+    await drainRunner({ client, team: "WT", opsRunId: null, say, pollMs: 1 });
+    expect(said).toEqual([
+      expect.stringMatching(/claims no run/),
+      "  r1 WT-1 implementation",
+      "  r2 WT-2 answer",
+      "The drain waits for these running runs:",
+      "  r2 WT-2 answer",
+      "The drain ended: no run is running.",
+    ]);
+  });
+
+  it("removes the record on an abort and ends aborted", async () => {
+    const { fake, state, client } = fakeApi();
+    const { said, say } = lines();
+    const abort = new AbortController();
+    const drained = drainRunner({ client, team: "WT", opsRunId: null, say, pollMs: 60_000, signal: abort.signal });
+    await vi.waitFor(() => expect(state.drain).not.toBeNull());
+    abort.abort();
+    expect(await drained).toEqual({ end: "aborted" });
+    expect(fake.runner.endDrain).toHaveBeenCalledTimes(1);
+    expect(state.drain).toBeNull();
+    expect(said.at(-1)).toBe("The drain stopped before its end. The drain record is removed.");
+  });
+
+  it("writes no record after an abort before the write", async () => {
+    const { fake, client } = fakeApi();
+    const abort = new AbortController();
+    fake.runner.get.mockImplementationOnce(() => new Promise(() => {}));
+    const { said, say } = lines();
+    const drained = drainRunner({ client, team: "WT", opsRunId: null, say, signal: abort.signal });
+    abort.abort();
+    expect(await drained).toEqual({ end: "aborted" });
+    expect(fake.runner.drain).not.toHaveBeenCalled();
+    expect(fake.runner.endDrain).not.toHaveBeenCalled();
+    expect(said).toEqual(["The drain stopped before its start."]);
+  });
+
+  it("goes on with the restart when the write of the record fails", async () => {
+    const { fake, client } = fakeApi();
+    fake.runner.drain.mockRejectedValueOnce(new Error("400 opsRunId is not the active ops run"));
+    const { said, say } = lines();
+    expect(await drainRunner({ client, team: "WT", opsRunId: OPS_RUN, say, pollMs: 1 })).toEqual({ end: "skipped" });
+    expect(said).toEqual([
+      "No drain: the write of the drain record failed (Error: 400 opsRunId is not the active ops run). The restart runs at once.",
+    ]);
+  });
+
+  it("says when the removal of the record fails", async () => {
+    const { fake, client } = fakeApi({ lists: [[run({ id: "r1", status: "running" })], []] });
+    fake.runner.endDrain.mockRejectedValueOnce(new Error("fetch failed"));
+    const { said, say } = lines();
+    expect(await drainRunner({ client, team: "WT", opsRunId: null, say, pollMs: 1 })).toEqual({ end: "idle" });
+    expect(said).toContainEqual(expect.stringMatching(/^The removal of the drain record failed \(Error: fetch failed\)\. The record ends at 20\d\d-.*Z\.$/));
+  });
+});

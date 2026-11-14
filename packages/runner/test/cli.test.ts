@@ -503,3 +503,120 @@ describe("cli wait-ops-idle", () => {
     }
   }, 60_000);
 });
+
+// make runner and make up run cli drain before they stop the runner (WT-818).
+describe("cli drain", () => {
+  const RUNNER = "6f1c2a52-0d5e-4a43-9b8e-3c1d7f0a2b11";
+  // A fake api of one team: a lease, the drain record, and the running runs. Each GET /runs takes the next entry of
+  // lists, and the last entry stays.
+  async function drainApi(lists: unknown[][]) {
+    const requests: string[] = [];
+    let drain: unknown = null;
+    const server = createServer((req, res) => {
+      let data = "";
+      req.on("data", (chunk) => (data += chunk));
+      req.on("end", () => {
+        requests.push(`${req.method} ${req.url}`);
+        const json = (body: unknown) => {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify(body));
+        };
+        const path = req.url!.split("?")[0];
+        if (req.method === "GET" && path === "/runner") {
+          const lease = { runner: RUNNER, pid: 4242, expiresAt: new Date(Date.now() + 60_000).toISOString() };
+          return json({ team: "NS", report: null, lease, drain });
+        }
+        if (req.method === "PUT" && path === "/runner/drain") {
+          const since = new Date();
+          drain = { ...JSON.parse(data), since: since.toISOString(), until: new Date(since.getTime() + 600_000).toISOString() };
+          return json(drain);
+        }
+        if (req.method === "DELETE" && path === "/runner/drain") {
+          drain = null;
+          res.writeHead(204);
+          return res.end();
+        }
+        if (path === "/runs") return json(lists.length > 1 ? lists.shift() : lists[0]);
+        res.writeHead(404);
+        res.end("{}");
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    return { server, requests, url: `http://127.0.0.1:${port}`, drain: () => drain };
+  }
+
+  it("drains the runner of the team until no run is running, removes the record and exits 0", async () => {
+    const running = run({ id: "r1", issue: "NS-1", kind: "implementation", status: "running" });
+    const api = await drainApi([[running], [running], []]);
+    try {
+      const { stdout } = await exec("node_modules/.bin/tsx", ["src/cli.ts", "drain", "--poll-ms", "100"], {
+        cwd: dir,
+        timeout: childMs,
+        env: { ...process.env, WATCHTOWER_API_URL: api.url, WATCHTOWER_TOKEN: "", WATCHTOWER_TEAM: "NS" },
+      });
+      expect(api.requests).toEqual([
+        "GET /runner?team=NS",
+        "GET /runs?status=running&team=NS",
+        "PUT /runner/drain?team=NS",
+        "GET /runner?team=NS",
+        "GET /runs?status=running&team=NS",
+        "GET /runner?team=NS",
+        "GET /runs?status=running&team=NS",
+        "DELETE /runner/drain?team=NS",
+      ]);
+      expect(stdout).toContain(`drain: The runner ${RUNNER} claims no run and resumes no run until`);
+      expect(stdout).toContain("drain:   r1 NS-1 implementation");
+      expect(stdout).toContain("drain: The drain ended: no run is running.");
+    } finally {
+      api.server.close();
+    }
+  }, 60_000);
+
+  it("exits 0 with no record when the api does not answer", async () => {
+    const api = await drainApi([[]]);
+    await new Promise<void>((resolve) => api.server.close(() => resolve()));
+    const { stdout } = await exec("node_modules/.bin/tsx", ["src/cli.ts", "drain"], {
+      cwd: dir,
+      timeout: childMs,
+      env: { ...process.env, WATCHTOWER_API_URL: api.url, WATCHTOWER_TOKEN: "", WATCHTOWER_TEAM: "WT" },
+    });
+    expect(stdout).toMatch(/^drain: No drain: the api did not answer \(.*\)\. The restart runs at once\.\n$/);
+  }, 60_000);
+
+  it("removes the record on Ctrl-C and exits 130", async () => {
+    const api = await drainApi([[run({ id: "r1", status: "running" })]]);
+    const child = spawn(join(dir, "node_modules/.bin/tsx"), ["src/cli.ts", "drain", "--poll-ms", "100"], {
+      cwd: dir,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: { ...process.env, WATCHTOWER_API_URL: api.url, WATCHTOWER_TOKEN: "", WATCHTOWER_TEAM: "WT" },
+    });
+    let stdout = "";
+    child.stdout.on("data", (chunk) => (stdout += chunk));
+    const exited = new Promise<number | null>((resolve) => child.on("exit", (code) => resolve(code)));
+    try {
+      await vi.waitFor(() => expect(api.drain()).not.toBeNull(), { timeout: childMs, interval: 50 });
+      child.kill("SIGINT");
+      expect(await exited, stdout).toBe(130);
+      expect(api.drain()).toBeNull();
+      expect(api.requests.at(-1)).toBe("DELETE /runner/drain?team=WT");
+      expect(stdout).toContain("drain: The drain stopped before its end. The drain record is removed.\ndrain: no restart.\n");
+    } finally {
+      child.kill("SIGKILL");
+      api.server.close();
+    }
+  }, 60_000);
+
+  it("exits 1 with no team", async () => {
+    await expect(
+      exec("node_modules/.bin/tsx", ["src/cli.ts", "drain"], {
+        cwd: dir,
+        timeout: childMs,
+        env: { ...process.env, WATCHTOWER_API_URL: "http://127.0.0.1:1", WATCHTOWER_TOKEN: "", WATCHTOWER_TEAM: "" },
+      }),
+    ).rejects.toMatchObject({
+      code: 1,
+      stderr: "drain: WATCHTOWER_TEAM is not set. Set it to the key of the Linear team of the runner, for example WT.\n",
+    });
+  }, 60_000);
+});
