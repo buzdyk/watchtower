@@ -1,5 +1,7 @@
 # 0034. The store holds the instructions of the runs
 
+[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves the settings of `watchtower.yaml`, which this ADR leaves out, to the store.
+
 Status: accepted
 Date: 2026-11-13
 

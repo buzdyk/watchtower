@@ -1,5 +1,7 @@
 # 0020. The publish queues the dev runs
 
+[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves `dev_after_scoping` from `watchtower.yaml` to the runner settings of the team in the store.
+
 Status: accepted
 Date: 2026-10-31
 
