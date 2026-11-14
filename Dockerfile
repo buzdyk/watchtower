@@ -10,10 +10,9 @@ ARG WATCHTOWER_GID=1000
 
 RUN npm install -g pnpm@12.15.0
 
-# /app, its node_modules and HOME belong to that user: pnpm, the vite cache and tsx write there. The
-# uid can have no entry in /etc/passwd, so HOME is set here. compose makes the anonymous node_modules
-# volumes from these directories, with their owner. make up renews them, so the volumes of an old
-# image, which belong to root, are not used.
+# /app, its node_modules and HOME belong to that user: pnpm, the vite cache and tsx write there.
+# The uid can have no entry in /etc/passwd, so HOME is set here. compose makes the anonymous
+# node_modules volumes from these directories, with their owner.
 RUN mkdir -p /app /home/watchtower && chown "$WATCHTOWER_UID:$WATCHTOWER_GID" /app /home/watchtower
 ENV HOME=/home/watchtower
 USER $WATCHTOWER_UID:$WATCHTOWER_GID
