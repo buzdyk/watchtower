@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { isHoldGlob } from "@watchtower/contract";
+import { DEFAULT_TEAM_SETTINGS, isHoldGlob } from "@watchtower/contract";
 import { parse } from "yaml";
 
 // When the runner queues a merge run on an open PR that is behind origin/<prBase> (ADR 0013).
@@ -40,25 +40,11 @@ export type Config = {
   maxRuns: number;
 };
 
-// The globs of the paths that hold a PR from a merge by the runner: a person merges it. They include the merge
-// rule, the merge check, the publish check (ADR 0026), the test tools and pr-url.ts, which their gate uses (ADR 0027),
-// the search session (ADR 0030), the push gate and this config: a change to them goes to a person. They are paths of the watchtower repo: a runner
-// with another target repo sets merge_hold_paths.
-export const DEFAULT_MERGE_HOLD_PATHS: readonly string[] = [
-  "docs/adrs/**",
-  ".github/**",
-  ".devcontainer/**",
-  "watchtower.yaml",
-  "packages/api/migrations/**",
-  "packages/contract/src/merge.ts",
-  "packages/runner/src/gate.ts",
-  "packages/runner/src/config.ts",
-  "packages/runner/src/merge-check.ts",
-  "packages/runner/src/publish-check.ts",
-  "packages/runner/src/test-tools.ts",
-  "packages/runner/src/pr-url.ts",
-  "packages/runner/src/search.ts",
-];
+// The globs of the paths that hold a PR from a merge by the runner: a person merges it. They are the default hold
+// paths of DEFAULT_TEAM_SETTINGS (ADR 0036), the one source of the list, and watchtower.yaml: the runner reads
+// watchtower.yaml until it reads the settings of the store. They are paths of the watchtower repo: a runner with
+// another target repo sets merge_hold_paths.
+export const DEFAULT_MERGE_HOLD_PATHS: readonly string[] = [...DEFAULT_TEAM_SETTINGS.mergeHoldPaths, "watchtower.yaml"];
 
 export const DEFAULT_CONFIG: Config = {
   mergeMain: "conflicts",
