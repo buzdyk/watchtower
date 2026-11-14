@@ -36,10 +36,8 @@ type Loaded<T> = { data: T | undefined; error: Error | undefined };
 // The loads of one team: the checkout and the disks of its runner, and its issue sync.
 type TeamLoads = { checkout: Loaded<CheckoutState>; disk: Loaded<DiskState>; sync: Loaded<IssueSyncStatus> };
 
-// A row of the page. id: unique on the page, so the new count can tell the new rows. The new count knows each id that
-// it saw, so the page gives it each id with an episode number (see useEpisodes): an id that comes back after it was
-// not in the last list is a new id, and the page announces the row again. An id can also have a key of the state, for
-// example the run or the start time, so that a state that ends and comes again between two loads is a new row.
+// A row of the page. id: unique on the page. It can end in a key of the state, for example the run or the start time,
+// so that a state that ends and comes again between two loads is a new row (see useEpisodes).
 type Row = { id: string; body: ReactNode };
 type Item = Row & { kind: string; at: string };
 type Warning = Row & { link?: string };
