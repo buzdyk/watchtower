@@ -6,6 +6,7 @@ import {
   AutoMerge,
   DEFAULT_TEAM_SETTINGS,
   DevAfterScoping,
+  HANDOFF_SKIM_MAX_LINES,
   HandoffAfterDev,
   MergeMain,
   type SettingsVersion,
@@ -26,6 +27,7 @@ import {
   settingsPath,
   settingsVersionPath,
   valueText,
+  threshold,
   wholeNumber,
 } from "../settings.ts";
 import { topicsOf } from "../topics.ts";
@@ -112,6 +114,8 @@ type Fields = {
   mergeHoldPaths: string;
   maxRuns: string;
   releaseTestPr: string;
+  outputProofThreshold: string;
+  lightReviewThreshold: string;
 };
 
 const fieldsOf = (s: TeamSettings): Fields => ({
@@ -122,6 +126,8 @@ const fieldsOf = (s: TeamSettings): Fields => ({
   mergeHoldPaths: s.mergeHoldPaths.join("\n"),
   maxRuns: String(s.maxRuns),
   releaseTestPr: s.releaseTestPr === null ? "" : String(s.releaseTestPr),
+  outputProofThreshold: String(s.outputProofThreshold),
+  lightReviewThreshold: String(s.lightReviewThreshold),
 });
 
 // The error of each field that is not valid in the form.
@@ -132,6 +138,7 @@ function fieldErrors(fields: Fields): Partial<Record<SettingKey, string>> {
   const maxRuns = wholeNumber(fields.maxRuns, 1);
   if (maxRuns === null || Number.isNaN(maxRuns)) errors.maxRuns = "Give a whole number of 1 or more.";
   if (Number.isNaN(wholeNumber(fields.releaseTestPr, 1))) errors.releaseTestPr = "Give the number of a PR, or leave it empty.";
+  for (const key of THRESHOLDS) if (Number.isNaN(threshold(fields[key]))) errors[key] = "Give a number from 0 to 1.";
   return errors;
 }
 
@@ -144,7 +151,11 @@ const settingsOf = (fields: Fields): TeamSettings => ({
   mergeHoldPaths: holdGlobs(fields.mergeHoldPaths),
   maxRuns: wholeNumber(fields.maxRuns, 1)!,
   releaseTestPr: wholeNumber(fields.releaseTestPr, 1),
+  outputProofThreshold: threshold(fields.outputProofThreshold),
+  lightReviewThreshold: threshold(fields.lightReviewThreshold),
 });
+
+const THRESHOLDS = ["outputProofThreshold", "lightReviewThreshold"] as const;
 
 const HINTS: Record<SettingKey, string> = {
   mergeMain: "When the runner queues a merge run on an open PR that is behind its base.",
@@ -154,6 +165,10 @@ const HINTS: Record<SettingKey, string> = {
   mergeHoldPaths: "One glob on each line, from the repo root. The runner does not merge a PR that changes a path of a glob: a person merges it.",
   maxRuns: "The most agent turns of the runner at a time. The --max-runs flag of serve goes over it.",
   releaseTestPr: "The number of the test PR of the release checks. Empty: a check run has no test tools.",
+  outputProofThreshold:
+    `From 0 to 1. A handoff run gets output proof, with no screenshots, when Jev gives output proof a probability at or above it. With output proof, a branch of at most ${HANDOFF_SKIM_MAX_LINES} changed lines gets skim review.`,
+  lightReviewThreshold:
+    "From 0 to 1. A handoff run gets light review when Jev gives light review a probability at or above it, and the PR touches no merge hold path, unless the size rule gives skim review.",
 };
 
 const CHOICES = {
@@ -169,7 +184,7 @@ const issueKey = (path: string): SettingKey | null => {
   return root === "settings" && key && key in SETTING_LABELS ? (key as SettingKey) : null;
 };
 
-// One Save sends the note and all seven keys as one new version, with base the number of the current version. newest
+// One Save sends the note and all nine keys as one new version, with base the number of the current version. newest
 // is the number of the newest version of the list, which loads again on a new version.
 function SettingsForm({
   team,
@@ -369,6 +384,11 @@ function SettingsForm({
             autoComplete="off"
           />
         </Field>
+        {THRESHOLDS.map((key) => (
+          <Field key={key} id={`${id}-${key}`} label={SETTING_LABELS[key]} hint={HINTS[key]} error={shown[key]}>
+            <input {...control(key)} inputMode="decimal" value={fields[key]} onChange={(e) => edit(key, e.target.value)} autoComplete="off" />
+          </Field>
+        ))}
         <div className="field">
           <label htmlFor={`${id}-note`}>Note</label>
           <input id={`${id}-note`} value={note} onChange={(e) => setNote(e.target.value)} disabled={sending} autoComplete="off" />

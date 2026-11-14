@@ -695,16 +695,15 @@ export const HandoffReview = z.enum(["skim", "light", "full"]);
 export const ShapeReason = z.enum(["jev", "jev-unsure", "no-jev", "hold-path", "user", "size"]);
 // The reasons that end the pick (ADR 0031, rules 1 and 2): both axes have the same one, and no Jev answer.
 const pickEnds: ReadonlySet<string> = new Set(["user", "no-jev"]);
-// The threshold of each axis (ADR 0031, rule 3): at or above it, the axis takes its cheap value. The eval of
-// packages/runner/eval/handoff tunes them. A change goes to ADR 0031 too.
-export const HANDOFF_OUTPUT_THRESHOLD = 0.8;
-export const HANDOFF_LIGHT_THRESHOLD = 0.8;
+// The threshold that the read gives each axis of a stored shape with a Jev answer and no threshold keys: the fixed
+// threshold of the pick before WT-814.
+const OLD_SHAPE_THRESHOLD = 0.8;
 // The size rule (ADR 0031): a branch with output proof, a line count for each file and at most this many added and
 // removed lines gets the skim review. A change goes to ADR 0031 too.
 export const HANDOFF_SKIM_MAX_LINES = 50;
 // The shape of a handoff run (ADR 0031). The safe side is shots and full. The refine accepts only a shape that the
-// rules of the pick can give. It does not check the threshold.
-export const HandoffShape = z
+// rules of the pick can give. It does not check the probabilities against the thresholds: HandoffShape does.
+const ShapeFields = z
   .object({
     proof: HandoffProof,
     proofReason: ShapeReason,
@@ -716,6 +715,10 @@ export const HandoffShape = z
     pOutput: z.number().min(0).max(1).nullable(),
     // The probability that light review is enough. Null when no Jev answer.
     pLight: z.number().min(0).max(1).nullable(),
+    // The outputProofThreshold and the lightReviewThreshold of the settings of the team at the pick (ADR 0036).
+    // Null when no Jev answer.
+    outputThreshold: z.number().min(0).max(1).nullable(),
+    lightThreshold: z.number().min(0).max(1).nullable(),
   })
   .superRefine((shape, ctx) => {
     const fail = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
@@ -723,18 +726,19 @@ export const HandoffShape = z
       { key: "proof", value: shape.proof, reason: shape.proofReason, safe: "shots", cheap: "output" },
       { key: "review", value: shape.review, reason: shape.reviewReason, safe: "full", cheap: "light" },
     ] as const;
+    const jevKeys = ["model", "pOutput", "pLight", "outputThreshold", "lightThreshold"] as const;
     if (pickEnds.has(shape.proofReason) || pickEnds.has(shape.reviewReason)) {
       // Rules 1 and 2: the pick ends with the safe value of each axis, the same reason on both, and no Jev answer.
       if (shape.proofReason !== shape.reviewReason) fail("reviewReason", "user and no-jev apply to both axes");
       for (const axis of axes) if (axis.value !== axis.safe) fail(axis.key, "user and no-jev give the safe value");
-      for (const key of ["model", "pOutput", "pLight"] as const) {
-        if (shape[key] !== null) fail(key, "a shape with no Jev answer has no Jev model and no probabilities");
+      for (const key of jevKeys) {
+        if (shape[key] !== null) fail(key, "a shape with no Jev answer has no Jev model, no probabilities and no thresholds");
       }
       return;
     }
     // Rules 3 and 4: Jev answered.
-    for (const key of ["model", "pOutput", "pLight"] as const) {
-      if (shape[key] === null) fail(key, "a shape with a Jev answer has the Jev model and the probabilities");
+    for (const key of jevKeys) {
+      if (shape[key] === null) fail(key, "a shape with a Jev answer has the Jev model, the probabilities and the thresholds");
     }
     for (const axis of axes) {
       if (axis.reason === "jev" && axis.value !== axis.cheap) fail(axis.key, "jev gives the cheap value");
@@ -748,6 +752,28 @@ export const HandoffShape = z
     if (shape.review === "skim" && shape.reviewReason !== "size") fail("reviewReason", "only size gives the skim review");
     if (shape.review === "skim" && shape.proof !== "output") fail("proof", "the skim review has output proof");
   });
+// The shape that the runner writes. Rule 3 also: jev needs a probability at or above the threshold of its axis, and
+// jev-unsure a probability below it.
+export const HandoffShape = ShapeFields.superRefine((shape, ctx) => {
+  const axes = [
+    { key: "proof", reason: shape.proofReason, p: shape.pOutput, threshold: shape.outputThreshold },
+    { key: "review", reason: shape.reviewReason, p: shape.pLight, threshold: shape.lightThreshold },
+  ] as const;
+  for (const { key, reason, p, threshold } of axes) {
+    if (p === null || threshold === null) continue;
+    if (reason === "jev" && p < threshold) ctx.addIssue({ code: "custom", path: [key], message: "jev needs a probability at or above the threshold" });
+    if (reason === "jev-unsure" && p >= threshold) ctx.addIssue({ code: "custom", path: [key], message: "jev-unsure needs a probability below the threshold" });
+  }
+});
+// The shape of a stored run. A shape from before the thresholds has no key for them: the read gives
+// OLD_SHAPE_THRESHOLD with a Jev answer, and null with none. The read does not check rule 3, so that a stored shape
+// does not make its run unreadable. A write uses HandoffShape.
+export const StoredHandoffShape = z.preprocess((value) => {
+  if (typeof value !== "object" || value === null) return value;
+  const shape = value as Record<string, unknown>;
+  const old = pickEnds.has(String(shape.proofReason)) || pickEnds.has(String(shape.reviewReason)) ? null : OLD_SHAPE_THRESHOLD;
+  return { outputThreshold: old, lightThreshold: old, ...shape };
+}, ShapeFields);
 
 // What the review and the proof of a handoff run found (ADR 0031), for the calibration of the thresholds. The round of
 // the run holds the findings of the reviewer's seat; this record holds only the counts that the round does not have.
@@ -938,7 +964,7 @@ export const Run = z.object({
   bundleVersion: z.object({ bundle: BundleName, number: z.number().int().min(1) }).nullable(),
   // The shape of a handoff run (ADR 0031). Null for a run that is not a handoff run, and null until the runner
   // picks the shape.
-  handoffShape: HandoffShape.nullable(),
+  handoffShape: StoredHandoffShape.nullable(),
   // What the review and the proof of a handoff run found (ADR 0031). Null for a run that is not a handoff run, and
   // null until the main agent records it in step 6.
   handoffOutcome: HandoffOutcome.nullable(),

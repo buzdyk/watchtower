@@ -22,6 +22,8 @@ const NAMES: Record<keyof TeamSettings, string> = {
   devAfterScoping: "dev_after_scoping",
   autoMerge: "auto_merge",
   mergeHoldPaths: "merge_hold_paths",
+  outputProofThreshold: "output_proof_threshold",
+  lightReviewThreshold: "light_review_threshold",
   releaseTestPr: "release_test_pr",
   maxRuns: "max_runs",
 };

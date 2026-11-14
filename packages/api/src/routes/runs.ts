@@ -23,6 +23,7 @@ import {
   RUN_IS_STOPPED,
   RUN_TURN_OF_OTHER_RUNNER,
   STOPPED_BY_USER,
+  StoredHandoffShape,
   UpdateRun,
   WAKEUP_NOT_PENDING,
   type Activity,
@@ -179,10 +180,13 @@ const isQueuedCheck = (run: { kind: RunRow["kind"]; status: RunRow["status"] }) 
 // Run does not show turnWakeupId and turnRunner: only the change to running and the runner checks read them.
 // Only a queued check run gets the wait, and not when the wait is the run itself: a claim can start the run between
 // the two reads.
+// The shape goes through StoredHandoffShape: a shape from before the thresholds gets its threshold keys. A shape that
+// does not parse gives 500.
 export function toRun(
-  { run: { turnWakeupId: _wakeup, turnRunner: _runner, ...row }, stack, version }: { run: RunRow; stack: StackRow | null; version: VersionRef },
+  { run: { turnWakeupId: _wakeup, turnRunner: _runner, handoffShape, ...rest }, stack, version }: { run: RunRow; stack: StackRow | null; version: VersionRef },
   wait: CheckWait,
 ): Run {
+  const row = { ...rest, handoffShape: handoffShape === null ? null : StoredHandoffShape.parse(handoffShape) };
   const kind = row.kind === "ops" ? row : { ...row, summary: null, opsFollowUp: null };
   const run = { ...kind, bundleVersion: version, waitsForCheck: isQueuedCheck(row) && wait?.runId !== row.id ? wait : null };
   if (!stack) return { ...run, stack: null };
