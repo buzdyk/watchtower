@@ -37,8 +37,9 @@ The publish of an epic with a child closes the watch of the root, with either va
 The children get their own watches and the root gets no dev run, so the watch has no more work. The watch
 closes with no PR after the checks of Mark done, with its close steps, when the scoping run ended done. The
 close comes at the end of the scoping run or at the publish, the later of the two. A watch with a PR or with a
-dev run stays open. A blocker of Mark done keeps the watch open, and the end of a later scoping run of the watch
-or the last file or drop of an extraction tries the close again.
+dev run stays open. A blocker of Mark done keeps the watch open. The end of a later scoping run of the watch,
+a delivered ack that comes after the end of the turn that got the wakeup, or the last file or drop of an
+extraction tries the close again.
 
 The hold of 0018 has one more case, with either value of `dev_after_scoping`. A queued dev run is held while
 an open blocker in its team has an active dev run and no branch on `origin`. `Run.heldBy` names that blocker.
