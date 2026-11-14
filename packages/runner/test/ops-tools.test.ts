@@ -411,6 +411,20 @@ describe("the drain of op_execute", () => {
     expect(tools.finished()!.summary).not.toContain("the restart stopped their turns");
   });
 
+  it("up: when the list of each team after the drain fails, the timeline and the summary say so", async () => {
+    const { call, fake, log, tools } = await drainSetup("up", DRAIN);
+    const list = fake.runs.list.getMockImplementation()!;
+    fake.runs.list.mockImplementation(async (params) => {
+      if (params?.team === undefined && log.includes("end drain")) throw new Error("the api did not answer");
+      return list(params);
+    });
+    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, drain: { end: "idle" } });
+    expect(log.at(-1)).toBe("make up");
+    expect(drainTexts(fake).at(-1)).toBe("The supervisor cannot list the running runs of other teams, so the restart can stop runs that the drain does not name.");
+    await call(OP_FINISH, { status: "failed", summary: "Test." });
+    expect(tools.finished()!.summary).toContain("The supervisor could not list the running runs of other teams after the drain, so the restart can have stopped runs that the summary does not name.");
+  });
+
   it("no live lease: no drain record, and the restart runs at once", async () => {
     const { call, fake, lease, log } = await drainSetup("up", DRAIN);
     lease.holder = null;
