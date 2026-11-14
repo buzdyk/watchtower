@@ -37,11 +37,11 @@ const client = () =>
   });
 
 describe("process page", () => {
-  it("has a nav link Process between Events and Ops", () => {
-    const v = view(fakeClient(), "/");
+  it("has a nav link Process after Events, last under More", () => {
+    const v = view(fakeClient(), "/process");
     const side = v.getByRole("navigation", { name: "Main" });
     const links = within(side).getAllByRole("link").map((l) => l.textContent);
-    expect(links.slice(links.indexOf("Events"))).toEqual(["Events", "Process", "Bundles", "Settings", "Ops"]);
+    expect(links.slice(links.indexOf("Ops"))).toEqual(["Ops", "Settings", "Done", "Events", "Process"]);
     expect(within(side).getByRole("link", { name: "Process" })).toHaveAttribute("href", "/process");
   });
 

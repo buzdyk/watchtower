@@ -14,6 +14,7 @@ import {
 } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { PageState } from "../components/PageBody.tsx";
+import { SettingsTabs } from "../components/SettingsTabs.tsx";
 import { Time } from "../components/Time.tsx";
 import { MAIN_TEAM, useTeams, useTeamsFailed } from "../runners.tsx";
 import {
@@ -60,8 +61,9 @@ function SettingsPage({ team }: { team: string }) {
   return (
     <section className="page" aria-labelledby="page-title">
       <h1 id="page-title" tabIndex={-1}>
-        Settings of {team}
+        Settings
       </h1>
+      <SettingsTabs current="runner" />
       <TeamPicker team={team} />
       <PageState state={start} empty="">
         {([current]) => <SettingsForm team={team} start={current ?? null} newest={versions.data?.[0]?.number} onSaved={saved} />}

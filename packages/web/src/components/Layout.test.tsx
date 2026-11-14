@@ -23,9 +23,28 @@ describe("layout", () => {
     expect(minor.join("")).not.toMatch(/opacity|(^|[^-])color:/m);
     const v = view(fakeClient());
     const side = v.getByRole("navigation", { name: "Main" });
-    for (const name of ["Done", "Events", "Process", "Ops"]) {
+    for (const name of ["Ops", "Settings"]) {
       expect(within(side).getByRole("link", { name }).closest(".nav-minor")).not.toBeNull();
     }
+  });
+
+  it("opens and closes More with a click, and keeps it open on a page of More", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(fakeClient());
+    const side = v.getByRole("navigation", { name: "Main" });
+    const more = within(side).getByRole("button", { name: "More" });
+    await user.click(more);
+    expect(more).toHaveAttribute("aria-expanded", "true");
+    const list = within(side).getByRole("list", { name: "More" });
+    expect(more).toHaveAttribute("aria-controls", list.id);
+    expect(within(list).getAllByRole("link").map((l) => l.textContent)).toEqual(["Done", "Events", "Process"]);
+    await user.click(more);
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    expect(within(side).queryByRole("list", { name: "More" })).toBeNull();
+    const done = view(fakeClient(), "/watches/done");
+    const doneSide = done.getByRole("navigation", { name: "Main" });
+    expect(within(doneSide).getByRole("button", { name: "More" })).toHaveAttribute("aria-expanded", "true");
+    expect(within(doneSide).getByRole("link", { name: "Done" })).toHaveAttribute("aria-current", "page");
   });
 
   it("has a skip link first, which moves the focus to main", async ({ signal }) => {
@@ -84,12 +103,8 @@ describe("layout", () => {
       "Dev",
       "Handoff",
       "Chats",
-      "Done",
-      "Events",
-      "Process",
-      "Bundles",
-      "Settings",
       "Ops",
+      "Settings",
     ]);
     expect(within(side).getByText("Inbox").closest("a")).toBeNull();
     const inbox = within(side).getByRole("list", { name: "Inbox" });
@@ -101,10 +116,14 @@ describe("layout", () => {
     const chats = within(side).getByRole("link", { name: "Chats" });
     expect(chats.closest("ul")).not.toBe(watches);
     expect(chats.parentElement).toContainElement(within(side).getByRole("button", { name: "Start a watch" }));
-    // Done and Events are for a look back: they go last, apart from the titles.
-    const done = within(side).getByRole("link", { name: "Done" });
-    expect(done.closest(".nav-minor")).toBe(within(side).getByRole("link", { name: "Events" }).closest(".nav-minor"));
-    expect(done.closest(".nav-minor")).not.toBeNull();
+    // Ops and Settings sit apart, in the minor group, with no icon.
+    const ops = within(side).getByRole("link", { name: "Ops" });
+    expect(ops.closest(".nav-minor")).toBe(within(side).getByRole("link", { name: "Settings" }).closest(".nav-minor"));
+    expect(ops.querySelector("svg")).toBeNull();
+    // Done, Events and Process are for a look back: they go last, under More, which is closed at the start.
+    const more = within(side).getByRole("button", { name: "More" });
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    expect(within(side).queryByRole("list", { name: "More" })).toBeNull();
     expect(within(side).getByRole("button", { name: "Start a watch" })).toBeInTheDocument();
   });
 
@@ -147,7 +166,7 @@ describe("layout", () => {
     const side = v.getByRole("navigation", { name: "Main" });
     expect(await within(side).findByRole("link", { name: /^Routing\s*3\s*open$/ })).toBeInTheDocument();
     expect(await within(side).findByRole("link", { name: /^Questions\s*2\s*open$/ })).toBeInTheDocument();
-    expect(within(side).getByRole("link", { name: "Events" })).toBeInTheDocument();
+    expect(within(side).getByRole("link", { name: "Ops" })).toBeInTheDocument();
   });
 
   it("shows the unfiled extraction count on Extractions", async () => {
@@ -308,7 +327,7 @@ describe("layout", () => {
       const v = view(fakeClient({ sightings: async () => open }), "/inbox/questions");
       const side = v.getByRole("navigation", { name: "Main" });
       await within(side).findByRole("link", { name: /^Routing\s*1\s*open$/ });
-      const events = within(side).getByRole("link", { name: "Events" });
+      const events = within(side).getByRole("link", { name: "Ops" });
       act(() => events.focus());
       open = [];
       await act(async () => changes.change("sightings"));
@@ -325,7 +344,7 @@ describe("layout", () => {
       open = [sighting()];
       await act(async () => changes.change("sightings"));
       await within(side).findByRole("link", { name: /^Routing\s*1\s*open$/ });
-      const events = within(side).getByRole("link", { name: "Events" });
+      const events = within(side).getByRole("link", { name: "Ops" });
       act(() => events.focus());
       open = [];
       await act(async () => changes.change("sightings"));
@@ -505,6 +524,7 @@ describe("mobile menu", () => {
     const user = setupUser(signal);
     const v = view(fakeClient());
     await user.click(menuButton(v));
+    await user.click(within(popup(v)!).getByRole("button", { name: "More" }));
     await user.click(within(popup(v)!).getByRole("link", { name: "Done" }));
 
     expect(popup(v)).not.toBeInTheDocument();

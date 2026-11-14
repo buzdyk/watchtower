@@ -1,5 +1,5 @@
-import { Wrench } from "lucide-react";
-import { useCallback, useEffect, useId, useRef } from "react";
+import { ChevronRight } from "lucide-react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { NavLink, useMatch } from "react-router";
 import { useOpenAsks } from "../openAsks.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
@@ -38,6 +38,12 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
   }, [showRouting]);
   // The side menu and the mobile menu both have the nav, so the id of the title is unique to each.
   const id = useId();
+  // More is closed at the start, and open when the page is one of its pages, so the current link shows.
+  const onMore = [useMatch("/watches/done"), useMatch("/events"), useMatch("/process")].some((m) => m !== null);
+  const [moreOpen, setMoreOpen] = useState(onMore);
+  useEffect(() => {
+    if (onMore) setMoreOpen(true);
+  }, [onMore]);
   return (
     <ul className="nav-links">
       <li>
@@ -104,27 +110,12 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
         </NavLink>
         <StartWatchDialog onNavigate={onNavigate} />
       </li>
-      {/* The pages for a look back and the ops page, not for work on an issue: they go last, in a quieter color. */}
+      {/* The ops page and the settings, not for work on an issue: they go after the work, in a quieter color. */}
       <li className="nav-minor">
         <ul className="nav-links">
           <li>
-            <NavLink to="/watches/done" onClick={onNavigate}>
-              Done
-            </NavLink>
-          </li>
-          <li>
-            <NavLink to="/events" onClick={onNavigate}>
-              Events
-            </NavLink>
-          </li>
-          <li>
-            <NavLink to="/process" onClick={onNavigate}>
-              Process
-            </NavLink>
-          </li>
-          <li>
-            <NavLink to="/bundles" onClick={onNavigate}>
-              Bundles
+            <NavLink to="/ops" onClick={onNavigate}>
+              Ops
             </NavLink>
           </li>
           <li>
@@ -132,15 +123,39 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
               Settings
             </NavLink>
           </li>
-          <li>
-            <NavLink to="/ops" onClick={onNavigate}>
-              <span className="nav-icon-label">
-                <Wrench size={16} aria-hidden="true" focusable="false" />
-                Ops
-              </span>
-            </NavLink>
-          </li>
         </ul>
+      </li>
+      {/* The pages for a look back go last. They show after a click on More, or when one of them is open. */}
+      <li>
+        <button
+          type="button"
+          className="nav-title nav-toggle"
+          aria-expanded={moreOpen}
+          aria-controls={`${id}-more`}
+          onClick={() => setMoreOpen((open) => !open)}
+        >
+          More
+          <ChevronRight className="nav-toggle-icon" size={16} aria-hidden="true" focusable="false" />
+        </button>
+        {moreOpen && (
+          <ul className="nav-links nav-sub" id={`${id}-more`} aria-label="More">
+            <li>
+              <NavLink to="/watches/done" onClick={onNavigate}>
+                Done
+              </NavLink>
+            </li>
+            <li>
+              <NavLink to="/events" onClick={onNavigate}>
+                Events
+              </NavLink>
+            </li>
+            <li>
+              <NavLink to="/process" onClick={onNavigate}>
+                Process
+              </NavLink>
+            </li>
+          </ul>
+        )}
       </li>
     </ul>
   );

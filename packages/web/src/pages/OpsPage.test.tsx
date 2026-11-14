@@ -76,10 +76,11 @@ afterEach(() => {
 });
 
 describe("ops page", () => {
-  it("has a nav link Ops after Events and Process", async () => {
+  it("has a nav link Ops before Settings, with no icon", async () => {
     const v = view(fakeClient(), "/");
     const links = within(side(v)).getAllByRole("link").map((l) => l.textContent);
-    expect(links.slice(links.indexOf("Events"))).toEqual(["Events", "Process", "Bundles", "Settings", "Ops"]);
+    expect(links.slice(links.indexOf("Ops"))).toEqual(["Ops", "Settings"]);
+    expect(within(side(v)).getByRole("link", { name: "Ops" }).querySelector("svg")).toBeNull();
     expect(within(side(v)).getByRole("link", { name: "Ops" })).toHaveAttribute("href", "/ops");
   });
 
