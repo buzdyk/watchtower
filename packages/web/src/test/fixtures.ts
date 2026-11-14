@@ -29,6 +29,7 @@ import {
   SightingHint,
   Stacks,
   Suggestion,
+  UsageTotals,
   Watch,
 } from "@watchtower/contract";
 
@@ -53,6 +54,19 @@ export function question(overrides: Partial<Question> = {}): Question {
     answer: null,
     adr: null,
     createdAt: "2026-10-20T10:00:00.000Z",
+    ...overrides,
+  });
+}
+
+// The sums of the usage rows of a run or a watch.
+export function usage(overrides: Partial<UsageTotals> = {}): UsageTotals {
+  return UsageTotals.parse({
+    inputTokens: 1_234_567,
+    outputTokens: 45_600,
+    cacheReadTokens: 3_000_000,
+    cacheCreationTokens: 400_000,
+    costUsd: 4.1,
+    queries: 3,
     ...overrides,
   });
 }

@@ -19,7 +19,7 @@ import {
 import { ClientProvider } from "../client.tsx";
 import { Time } from "../components/Time.tsx";
 import { IssueTitlesProvider } from "../issueTitles.tsx";
-import { run } from "../test/fixtures.ts";
+import { run, usage } from "../test/fixtures.ts";
 import { fakeClient, setupUser } from "../test/render.tsx";
 import { mockClipboard } from "../test/clipboard.ts";
 import { formatRelative } from "../time.ts";
@@ -903,5 +903,20 @@ describe("run card stack", () => {
   it("is not a live region: a screen reader does not announce a change of the stack", () => {
     const c = card(run({ stack: stack() }));
     expect(line(c)!.closest("[aria-live], [role=status], [role=alert]")).toBeNull();
+  });
+});
+
+describe("run card usage", () => {
+  const line = (c: HTMLElement) => within(c).queryByText(/^Tokens:/)?.closest("p") ?? null;
+
+  it("shows the input, output and cache tokens in short form, then the estimated cost", () => {
+    const c = card(run({ status: "done", usage: usage() }));
+    expect(line(c)).toHaveTextContent("Tokens: 1.2M input, 45.6K output, 3.4M cache≈ $4.10 at API prices");
+  });
+
+  it("shows no line for a run with no usage", () => {
+    const c = card(run({ status: "done", usage: null }));
+    expect(line(c)).toBeNull();
+    expect(c).not.toHaveTextContent("API prices");
   });
 });
