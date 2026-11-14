@@ -51,7 +51,9 @@ answered, the two probabilities `pOutput` and `pLight`, the thresholds `outputTh
 `lightThreshold` of the pick, and the limit `skimMaxLines` of the size rule at the pick. With no
 Jev answer, all six are null. `Run.handoffShape`
 stores it. It is null for a run that is not a handoff run, and null until the runner picks the
-shape.
+shape. A stored shape with a Jev answer and no threshold keys reads 0.8 for each threshold. A
+stored shape with a Jev answer and no `skimMaxLines` key reads 50. With no Jev answer, the read
+gives null for these keys.
 
 ### The pick
 
