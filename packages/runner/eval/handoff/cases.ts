@@ -62,10 +62,8 @@ export const parseResults = (text: string, path: string): Result[] =>
 
 export const THRESHOLDS = [0.4, 0.45, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9];
 
-// One row for each threshold of each axis, over the cases with an answer (README.md): cheap, right, misses and waste.
-// held: the light misses on a case that touches a merge hold path. Rule 4 gives them full review, so they are not in
-// misses. pick: the lowest threshold with no miss, null when each has one or when no case has an answer. For the
-// review pick a held case counts as a miss, so the value does not depend on the hold-path rule (WT-845).
+// One row for each threshold of each axis (README.md). pick: the lowest threshold with no miss, or null. A held case
+// counts as a review miss, so the review pick does not depend on the hold-path rule (WT-845).
 export function report(results: Result[], thresholds = THRESHOLDS) {
   const scored = results.filter(
     (r): r is Result & { pOutput: number; pLight: number } => r.model !== null && r.pOutput !== null && r.pLight !== null,
