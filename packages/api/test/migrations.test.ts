@@ -1154,7 +1154,7 @@ describe("migrations", { timeout: 60_000 }, () => {
     expect(column).toEqual({ is_nullable: "YES", column_default: null });
   });
 
-  it("clear the issue of each chat, open or done, of its runs and of its questions, and keep its sightings", async () => {
+  it("clear the issue of each chat, open or done, of its runs and of its questions, and the watch of its sightings", async () => {
     const db = emptyDb();
     await migrate(db, migrationsUpTo("20261113180620_issue_previous_keys"), silent);
     const at = "2026-01-01T00:00:00.000Z";
@@ -1175,7 +1175,10 @@ describe("migrations", { timeout: 60_000 }, () => {
         sql`INSERT INTO questions (id, run_id, issue, question, options, recommendation, context, status, created_at) SELECT ${run}, ${run}, issue, 'Which?', '[]', 'a', '', 'open', ${at} FROM runs WHERE id = ${run}`,
       );
     }
-    await db.execute(sql`INSERT INTO sightings (id, issue, status, watch_id, created_at, decided_at) VALUES ('s7', 'WT-7', 'watched', 'open', ${at}, ${at})`);
+    // The sighting of a chat stays watched and loses its watch. The sighting of the scoping watch keeps its watch.
+    await db.execute(
+      sql`INSERT INTO sightings (id, issue, status, watch_id, created_at, decided_at) VALUES ('s7', 'WT-7', 'watched', 'open', ${at}, ${at}), ('s9', 'WT-9', 'watched', 'scope', ${at}, ${at})`,
+    );
     await migrate(db, migrationsFolder, silent);
     expect(await rows(db, sql`SELECT id, issue FROM watches ORDER BY id`)).toEqual([
       { id: "done", issue: null },
@@ -1192,7 +1195,10 @@ describe("migrations", { timeout: 60_000 }, () => {
       { id: "open", issue: null },
       { id: "scope", issue: "WT-9" },
     ]);
-    expect(await rows(db, sql`SELECT id, status, watch_id FROM sightings`)).toEqual([{ id: "s7", status: "watched", watch_id: "open" }]);
+    expect(await rows(db, sql`SELECT id, status, watch_id FROM sightings ORDER BY id`)).toEqual([
+      { id: "s7", status: "watched", watch_id: null },
+      { id: "s9", status: "watched", watch_id: "scope" },
+    ]);
     const routes = watchRoutes(api(db));
     const post = (path: string, body: unknown) =>
       routes.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });

@@ -23,7 +23,9 @@ A chat starts separate watches on an issue: the Start button of a `suggest_issue
 Dev of an extraction.
 
 A migration clears the issue of each chat that has one: of the watch, of its runs and of its questions.
-The sightings that the link set to `watched` keep their status.
+The sightings that the link set to `watched` keep their status. The migration clears their watch, so the
+process map links the page of the issue, not the page of the chat. A move of the issue to another team does
+not delete such a sighting: `deleteWatchedSightingsOf` deletes only a watched sighting that has a watch.
 
 Rejected:
 
