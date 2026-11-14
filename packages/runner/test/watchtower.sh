@@ -341,6 +341,18 @@ out=$(tw start); rc=$?
 check "start installs nothing when the api gives no ETag and the contract is the same" \
   '[ $rc -eq 0 ] && [ "$(current)" = "$a5" ] && [ "$(wc -l <"$tmp/downloads")" -eq "$dl" ]'
 
+# A runner that does not start: the stub setsid fails for serve. The supervisor still starts, and start exits with the
+# code of the runner.
+kill -KILL "-$(pid_of runner)" 2>/dev/null
+kill -TERM "$(pid_of supervisor)"
+until_ "! alive $(pid_of supervisor)"
+mkdir -p "$tmp/setsidbin"
+printf '#!/bin/sh\ncase "$*" in *" serve"*) exit 1 ;; esac\nexec %s "$@"\n' "$(command -v setsid)" >"$tmp/setsidbin/setsid"
+chmod +x "$tmp/setsidbin/setsid"
+out=$(PATH="$tmp/setsidbin:$PATH" tw start); rc=$?
+check "start starts the supervisor also when the runner does not start, and exits with the code of the runner" \
+  '[ $rc -ne 0 ] && [ $rc -ne 124 ] && [[ $out == *"runner: no pid in"* ]] && ! alive "$(pid_of runner)" && alive "$(pid_of supervisor)"'
+
 kill -KILL "-$(pid_of runner)" "-$(pid_of supervisor)" 2>/dev/null
 rm -rf "$tmp/home" "$tmp/api/contract"
 out=$(tw start); rc=$?
