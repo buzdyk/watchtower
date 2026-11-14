@@ -4,7 +4,7 @@
 //   pnpm --filter @watchtower/runner eval:handoff report   prints the report of out/results.jsonl again
 //
 // run reads JEV_API_TOKEN. Both print, for each threshold of each axis, the count of cases that get the cheap
-// value and the misses. outputProofThreshold and lightReviewThreshold in the settings of a team are the pick from this
+// value, the misses and the waste, and the pick of each axis. outputProofThreshold and lightReviewThreshold in the settings of a team are the pick from this
 // report (ADR 0036). The report gives the values of DEFAULT_TEAM_SETTINGS.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -18,17 +18,17 @@ const OUT = join(HERE, "out");
 const RESULTS = join(OUT, "results.jsonl");
 
 // One call for each case, one after the other, with the state that a run sends: the issue and the branch files.
-// A failed call gives pOutput and pLight null and a line on stderr.
+// A failed call gives model, pOutput and pLight null and a line on stderr.
 export async function askCases(jev: Pick<JevPort, "handoff">, cases: Case[]): Promise<Result[]> {
   const results: Result[] = [];
   for (const c of cases) {
     const result = { id: c.id, label: c.label, held: heldCase(c) };
     try {
-      const { pOutput, pLight } = await jev.handoff({ title: c.title, description: c.description, files: c.files });
-      results.push({ ...result, pOutput, pLight });
+      const { model, pOutput, pLight } = await jev.handoff({ title: c.title, description: c.description, files: c.files });
+      results.push({ ...result, model, pOutput, pLight });
     } catch (err) {
       process.stderr.write(`${c.id}: ${err instanceof Error ? err.message : err}\n`);
-      results.push({ ...result, pOutput: null, pLight: null });
+      results.push({ ...result, model: null, pOutput: null, pLight: null });
     }
   }
   return results;

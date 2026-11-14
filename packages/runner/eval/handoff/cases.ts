@@ -2,8 +2,8 @@ import { readFileSync } from "node:fs";
 import { DEFAULT_TEAM_SETTINGS, globRegex, HandoffProof, HandoffReview } from "@watchtower/contract";
 import { z } from "zod";
 
-// The review values that Jev answers and that the eval labels: skim comes from the size rule, not from Jev. A skim
-// label is WT-815.
+// The review values that Jev answers and that the eval labels. A skim label is out of the eval: the size rule picks
+// skim, not Jev.
 export const LabelReview = HandoffReview.exclude(["skim"]);
 export type LabelReview = z.infer<typeof LabelReview>;
 
@@ -35,52 +35,68 @@ export const readCases = (path: string): Case[] =>
 const HOLD = DEFAULT_TEAM_SETTINGS.mergeHoldPaths.map(globRegex);
 export const heldCase = (c: Pick<Case, "files">) => c.files.some((f) => HOLD.some((glob) => glob.test(f.path)));
 
-// The answer of Jev for a case. pOutput and pLight are null when the call failed.
-export type Result = Pick<Case, "id" | "label"> & { held: boolean; pOutput: number | null; pLight: number | null };
+// The answer of Jev for a case: the model that answered, pOutput and pLight. All three are null when the call failed.
+export type Result = Pick<Case, "id" | "label"> & { held: boolean; model: string | null; pOutput: number | null; pLight: number | null };
 
-export const THRESHOLDS = [0.5, 0.6, 0.7, 0.8, 0.9];
+export const THRESHOLDS = [0.4, 0.45, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9];
 
 // For each threshold of each axis, over the cases with an answer: cheap, the count of cases that get the cheap
-// value (output, light), right, the count of them with the cheap value as the label, and misses, the cases that get
-// the cheap value with the safe value as the label (output on a shots case, light on a full case). held: the light
-// misses on a case that touches a merge hold path. Rule 4 gives them full review, so they are not in misses.
+// value (output, light), right, the count of them with the cheap value as the label, misses, the cases that get
+// the cheap value with the safe value as the label (output on a shots case, light on a full case), and waste, the
+// cases with the cheap value as the label that get the safe value. held: the light misses on a case that touches a
+// merge hold path. Rule 4 gives them full review, so they are not in misses.
+// pick: the lowest threshold of each axis with no miss, null when each threshold has a miss. For the review pick a
+// held case counts as a miss: the hold-path rule can change (WT-845), and the value must not depend on it.
 export function report(results: Result[], thresholds = THRESHOLDS) {
-  const scored = results.filter((r): r is Result & { pOutput: number; pLight: number } => r.pOutput !== null && r.pLight !== null);
+  const scored = results.filter(
+    (r): r is Result & { pOutput: number; pLight: number } => r.model !== null && r.pOutput !== null && r.pLight !== null,
+  );
   const proof = thresholds.map((threshold) => {
     const cheap = scored.filter((r) => r.pOutput >= threshold);
     const misses = cheap.filter((r) => r.label.proof === "shots").map((r) => r.id);
-    return { threshold, cheap: cheap.length, right: cheap.length - misses.length, misses };
+    const waste = scored.filter((r) => r.pOutput < threshold && r.label.proof === "output").map((r) => r.id);
+    return { threshold, cheap: cheap.length, right: cheap.length - misses.length, misses, waste };
   });
   const review = thresholds.map((threshold) => {
     const cheap = scored.filter((r) => r.pLight >= threshold);
     const wrong = cheap.filter((r) => r.label.review === "full");
     const misses = wrong.filter((r) => !r.held).map((r) => r.id);
     const held = wrong.filter((r) => r.held).map((r) => r.id);
-    return { threshold, cheap: cheap.length, right: cheap.length - wrong.length, misses, held };
+    const waste = scored.filter((r) => r.pLight < threshold && r.label.review === "light").map((r) => r.id);
+    return { threshold, cheap: cheap.length, right: cheap.length - wrong.length, misses, held, waste };
   });
   return {
     cases: results.length,
     failed: results.length - scored.length,
     output: scored.filter((r) => r.label.proof === "output").length,
     light: scored.filter((r) => r.label.review === "light").length,
+    models: [...new Set(scored.map((r) => r.model))],
     proof,
     review,
+    pick: {
+      proof: proof.find((x) => x.misses.length === 0)?.threshold ?? null,
+      review: review.find((x) => x.misses.length === 0 && x.held.length === 0)?.threshold ?? null,
+    },
   };
 }
 
 const ids = (list: string[]) => list.join(", ") || "none";
 
-// The report as two Markdown tables, for the PR.
+const pick = (x: number | null) => (x === null ? "none, each threshold has a miss" : String(x));
+
+// The report as two Markdown tables and the picks, for the PR and the document of the issue.
 export function reportTable(r: ReturnType<typeof report>): string {
   return [
-    `${r.cases} cases, ${r.failed} failed calls. Labels: ${r.output} output, ${r.light} light.`,
+    `${r.cases} cases, ${r.failed} failed calls. Labels: ${r.output} output, ${r.light} light. Jev: ${r.models.join(", ") || "none"}.`,
     "",
-    "| proof threshold | output | right | misses (output on a shots case) |",
-    "| -- | -- | -- | -- |",
-    ...r.proof.map((x) => `| ${x.threshold} | ${x.cheap} | ${x.right} | ${ids(x.misses)} |`),
-    "",
-    "| review threshold | light | right | misses (light on a full case) | held by rule 4 |",
+    "| proof threshold | output | right | misses (output on a shots case) | waste (shots on an output case) |",
     "| -- | -- | -- | -- | -- |",
-    ...r.review.map((x) => `| ${x.threshold} | ${x.cheap} | ${x.right} | ${ids(x.misses)} | ${ids(x.held)} |`),
+    ...r.proof.map((x) => `| ${x.threshold} | ${x.cheap} | ${x.right} | ${ids(x.misses)} | ${ids(x.waste)} |`),
+    "",
+    "| review threshold | light | right | misses (light on a full case) | held by rule 4 | waste (full on a light case) |",
+    "| -- | -- | -- | -- | -- | -- |",
+    ...r.review.map((x) => `| ${x.threshold} | ${x.cheap} | ${x.right} | ${ids(x.misses)} | ${ids(x.held)} | ${ids(x.waste)} |`),
+    "",
+    `Pick: outputProofThreshold ${pick(r.pick.proof)}. lightReviewThreshold ${pick(r.pick.review)} (a held case counts as a miss).`,
   ].join("\n");
 }
