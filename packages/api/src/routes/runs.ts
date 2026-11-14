@@ -24,6 +24,7 @@ import {
   RUN_TURN_OF_OTHER_RUNNER,
   STOPPED_BY_USER,
   UpdateRun,
+  CreateUsage,
   WAKEUP_NOT_PENDING,
   type Activity,
   type Message,
@@ -32,6 +33,7 @@ import {
   type RunStack,
   type StartKind,
   type Team,
+  type UsageTotals,
   type WakeupReason,
   type Watch,
   PutRelease,
@@ -64,6 +66,7 @@ import { failRunningRelease, finishRelease } from "./releases.ts";
 import { addReplyRound } from "./reply-rounds.ts";
 import { clearDrain } from "./runner.ts";
 import { listRunDocuments, putRunDocument } from "./run-documents.ts";
+import { insertUsage, runUsageSums, runUsageTotals, toUsage } from "./usage.ts";
 import { addWakeup } from "./wakeups.ts";
 import {
   doneBlocker,
@@ -173,18 +176,26 @@ export type CheckWait = Run["waitsForCheck"];
 
 const isQueuedCheck = (run: { kind: RunRow["kind"]; status: RunRow["status"] }) => run.kind === "check" && run.status === "queued";
 
-// The run with its last stack report, or with null when the run has no report, and with the bundle and the number
-// of its bundle version.
+// A run with the rows that toRun reads with it. usage: the sums of its usage rows, null for a run that is new.
+export type RunRead = { run: RunRow; stack: StackRow | null; version: VersionRef; usage: UsageTotals | null };
+
+// The run with its last stack report, or with null when the run has no report, with the bundle and the number
+// of its bundle version, and with the totals of its usage rows, or null when it has none.
 // Only an ops run has a summary and a follow-up. An old row of another kind can have a summary: the API drops it.
 // Run does not show turnWakeupId and turnRunner: only the change to running and the runner checks read them.
 // Only a queued check run gets the wait, and not when the wait is the run itself: a claim can start the run between
 // the two reads.
 export function toRun(
-  { run: { turnWakeupId: _wakeup, turnRunner: _runner, ...row }, stack, version }: { run: RunRow; stack: StackRow | null; version: VersionRef },
+  { run: { turnWakeupId: _wakeup, turnRunner: _runner, ...row }, stack, version, usage }: RunRead,
   wait: CheckWait,
 ): Run {
   const kind = row.kind === "ops" ? row : { ...row, summary: null, opsFollowUp: null };
-  const run = { ...kind, bundleVersion: version, waitsForCheck: isQueuedCheck(row) && wait?.runId !== row.id ? wait : null };
+  const run = {
+    ...kind,
+    bundleVersion: version,
+    waitsForCheck: isQueuedCheck(row) && wait?.runId !== row.id ? wait : null,
+    usage: toUsage(usage),
+  };
   if (!stack) return { ...run, stack: null };
   const { runId: _, ...report } = stack;
   return { ...run, stack: report satisfies RunStack };
@@ -214,19 +225,34 @@ export async function activeCheckRun(store: Reader, exceptId?: string): Promise<
 }
 
 // The runs, each with its waitsForCheck. One read of the active check run, and only when a row is a queued check run.
-export async function toRuns(store: Reader, rows: { run: RunRow; stack: StackRow | null; version: VersionRef }[]): Promise<Run[]> {
+export async function toRuns(store: Reader, rows: RunRead[]): Promise<Run[]> {
   const wait = rows.some((r) => isQueuedCheck(r.run)) ? await activeCheckRun(store) : null;
   return rows.map((r) => toRun(r, wait));
 }
 
-// The runs, each with its last stack report and the bundle and number of its bundle version in the same row. One
-// join for each, so the count of runs has no limit.
-export const selectRuns = (store: Reader) =>
-  store
-    .select({ run: fields(runs), stack: runStacks, version: { bundle: bundleVersions.bundle, number: bundleVersions.number } })
+// The runs, each with its last stack report, the bundle and number of its bundle version and the sums of its usage
+// rows in the same row. One join for each, so the count of runs has no limit.
+export const selectRuns = (store: Reader) => {
+  const usage = runUsageSums(store);
+  return store
+    .select({
+      run: fields(runs),
+      stack: runStacks,
+      version: { bundle: bundleVersions.bundle, number: bundleVersions.number },
+      usage: {
+        inputTokens: usage.inputTokens,
+        outputTokens: usage.outputTokens,
+        cacheReadTokens: usage.cacheReadTokens,
+        cacheCreationTokens: usage.cacheCreationTokens,
+        costUsd: usage.costUsd,
+        queries: usage.queries,
+      },
+    })
     .from(runs)
     .leftJoin(runStacks, eq(runStacks.runId, runs.id))
-    .leftJoin(bundleVersions, eq(bundleVersions.id, runs.bundleVersionId));
+    .leftJoin(bundleVersions, eq(bundleVersions.id, runs.bundleVersionId))
+    .leftJoinLateral(usage, sql`true`);
+};
 
 export const withStack = async (store: Reader, row: RunRow): Promise<Run> =>
   toRun(
@@ -234,6 +260,7 @@ export const withStack = async (store: Reader, row: RunRow): Promise<Run> =>
       run: row,
       stack: (await first(store.select().from(runStacks).where(eq(runStacks.runId, row.id)).limit(1))) ?? null,
       version: await versionRef(store, row.bundleVersionId),
+      usage: await runUsageTotals(store, row.id),
     },
     isQueuedCheck(row) ? await activeCheckRun(store) : null,
   );
@@ -340,8 +367,8 @@ export async function insertRun(
     .insert(runs)
     .values({ id: randomUUID(), ...run, kind, prompt, baseSha, fromSighting, status: "queued", createdAt: at, updatedAt: at })
     .returning(fields(runs));
-  // A new run has no stack report and no bundle version.
-  return toRun({ run: row!, stack: null, version: null }, null);
+  // A new run has no stack report, no bundle version and no usage row.
+  return toRun({ run: row!, stack: null, version: null, usage: null }, null);
 }
 
 // Stops the run with the error: the run fails and gets stoppedAt, the lock against each write that makes it active
@@ -734,6 +761,18 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         return insertActivity(tx, run.id, input, activityRetentionDays);
       });
       return c.json(row satisfies Activity, 201);
+    })
+    // The runner records the usage of each Agent SDK query of the run. A run in each status takes it: the usage is a
+    // fact of the query. The same key again is a retry: 200, and no new row.
+    .post("/:id/usage", async (c) => {
+      const input = await readBody(c, CreateUsage);
+      const { added, usage } = await db.write(async (tx) => {
+        const run = await requireRun(tx, c.req.param("id"));
+        const added = await insertUsage(tx, run.id, input);
+        return { added, usage: await runUsageTotals(tx, run.id) };
+      });
+      // The run has the key, so it has a row.
+      return c.json(usage! satisfies UsageTotals, added ? 201 : 200);
     })
     .get("/:id/activity", async (c) => {
       const { limit } = validate(ActivityListQuery, c.req.query());

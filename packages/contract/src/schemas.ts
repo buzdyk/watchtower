@@ -676,6 +676,57 @@ export const Watch = z.object({
   fullHandoff: z.boolean(),
 });
 
+// --- Usage -------------------------------------------------------------------
+
+// The token usage and the estimated cost of the Agent SDK queries of the runs. The store keeps each row with no
+// retention limit, not in activity.
+
+// The query of the runner that gave the usage: a turn of a run, a search of the web, or an ops query.
+export const UsageSource = z.enum(["turn", "search", "ops"]);
+// list: the cost at the API list prices. managed: the account of the runner has a plan with its own prices.
+// unknown: the runner does not know the prices of the account.
+export const CostBasis = z.enum(["list", "managed", "unknown"]);
+
+const tokens = z.number().int().min(0);
+
+export const ModelUsage = z.object({
+  inputTokens: tokens,
+  outputTokens: tokens,
+  cacheReadInputTokens: tokens,
+  cacheCreationInputTokens: tokens,
+  // An estimate at the API list prices.
+  costUsd: z.number().min(0),
+  costBasis: CostBasis,
+});
+
+// The body of POST /runs/:id/usage: the modelUsage of the result of one SDK query, by model ID. key: the runner
+// makes it for each query, so a retry of the same query adds no row.
+export const CreateUsage = z.object({
+  key: Id,
+  source: UsageSource,
+  models: z.record(z.string().min(1), ModelUsage).refine((m) => Object.keys(m).length > 0, "at least one model"),
+  at: Timestamp,
+});
+
+// The sums of the usage rows. queries: the number of keys.
+export const UsageTotals = z.object({
+  inputTokens: z.number().int(),
+  outputTokens: z.number().int(),
+  cacheReadTokens: z.number().int(),
+  cacheCreationTokens: z.number().int(),
+  costUsd: z.number(),
+  queries: z.number().int(),
+});
+
+// A watch with a merged PR, and the usage of all the runs of the watch. GET /usage/prs: newest merge first.
+export const UsagePr = z.object({
+  watchId: Id,
+  issue: IssueKey.nullable(),
+  prUrl: z.string(),
+  mergedAt: Timestamp,
+  usage: UsageTotals,
+});
+
 // --- Runs --------------------------------------------------------------------
 
 // The fixed ops actions (ADR 0017, ADR 0023). Each has one fixed command.
@@ -935,6 +986,8 @@ export const Run = z.object({
   handoffOutcome: HandoffOutcome.nullable(),
   // True after the handoff run handed its issue back to Scoping (ADR 0039). False for each other run.
   handedBack: z.boolean(),
+  // The sums of the usage rows of the run. Null: the run has no usage row.
+  usage: UsageTotals.nullable(),
 });
 
 // The query of GET /runs. team: only the runs of the watches of the team. Without it: the runs of all the teams.
@@ -1039,6 +1092,8 @@ export const WatchWithRuns = Watch.extend({
   issueStatus: z.string().nullable(),
   // The searches of the web of the runs of the watch. Oldest first.
   searches: z.array(Search),
+  // The sums of the usage rows of all the runs of the watch. Null: no run of the watch has a usage row.
+  usage: UsageTotals.nullable(),
 });
 
 export const StartedWatch = z.object({ watch: Watch, run: Run });
@@ -2552,6 +2607,12 @@ export type MergedWatch = z.input<typeof MergedWatch>;
 export type MergedWatchResult = z.infer<typeof MergedWatchResult>;
 export type ChatBefore = z.infer<typeof ChatBefore>;
 export type Run = z.infer<typeof Run>;
+export type UsageSource = z.infer<typeof UsageSource>;
+export type CostBasis = z.infer<typeof CostBasis>;
+export type ModelUsage = z.infer<typeof ModelUsage>;
+export type CreateUsage = z.input<typeof CreateUsage>;
+export type UsageTotals = z.infer<typeof UsageTotals>;
+export type UsagePr = z.infer<typeof UsagePr>;
 export type HandoffProof = z.infer<typeof HandoffProof>;
 export type HandoffReview = z.infer<typeof HandoffReview>;
 export type ShapeReason = z.infer<typeof ShapeReason>;

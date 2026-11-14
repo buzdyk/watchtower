@@ -485,6 +485,7 @@ describe("the team of a sighting and of a watch", () => {
     issueStatus: null,
     suggestions: [],
     searches: [],
+    usage: null,
     runs: [run({ status: "running" })],
   });
 

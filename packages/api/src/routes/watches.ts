@@ -57,6 +57,7 @@ import { ofWatch } from "./owner.ts";
 import { listReplyRounds } from "./reply-rounds.ts";
 import { listWatchDocuments } from "./run-documents.ts";
 import { active, insertRun, requireRunFits, selectRuns, toRuns } from "./runs.ts";
+import { watchUsageTotals } from "./usage.ts";
 import { listSearches } from "./searches.ts";
 import { requireRunnerTeam } from "./runner.ts";
 import { listSuggestions } from "./suggestions.ts";
@@ -455,6 +456,7 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
         draftWaitRunId: await draftWaitRun(db, watch.id),
         issueStatus: await issueStatus(db, watch.issue),
         searches: await listSearches(db, ofWatch(watch.id)),
+        usage: await watchUsageTotals(db, watch.id),
       } satisfies WatchWithRuns);
     })
     // The activity of all the runs of the watch, newest first.

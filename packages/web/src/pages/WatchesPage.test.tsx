@@ -34,7 +34,7 @@ function onChatPage(client: ReturnType<typeof fakeClient>) {
 
 // The page of the new watch.
 function onWatchPage(client: ReturnType<typeof fakeClient>, issue: string | null) {
-  client.watches.get.mockResolvedValue({ ...watch({ id: "w9", issue }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], runs: [] });
+  client.watches.get.mockResolvedValue({ ...watch({ id: "w9", issue }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], usage: null, runs: [] });
 }
 
 describe("start form", () => {
@@ -565,7 +565,7 @@ describe("watches in progress", () => {
         inProgressWatch({ id: "w1", issue: "WT-1" }),
         inProgressWatch({ id: "w2", issue: "WT-2", issueTitle: null, issueStatus: null }),
       ],
-      getWatch: async () => ({ ...watch({ id: "w1", issue: "WT-1" }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], runs: [] }),
+      getWatch: async () => ({ ...watch({ id: "w1", issue: "WT-1" }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], usage: null, runs: [] }),
     });
     const v = view(client, "/watches");
     expect(await v.findByRole("heading", { level: 1, name: "Scoping" })).toBeInTheDocument();

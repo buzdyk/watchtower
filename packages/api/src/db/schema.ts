@@ -21,6 +21,7 @@ import type {
   ChatBefore,
   ActivityStatus,
   AskStatus,
+  CostBasis,
   CheckStatus,
   CheckoutUpdateStatus,
   DiskSpace,
@@ -61,6 +62,7 @@ import type {
   Team,
   TeamSettings,
   Triage,
+  UsageSource,
   Verdict,
   WakeupReason,
 } from "@watchtower/contract";
@@ -472,6 +474,28 @@ export const runStacks = pgTable("run_stacks", {
   error: text("error"),
   reportedAt: timestamptz("reported_at").notNull(),
 });
+
+// The token usage and the estimated cost of each Agent SDK query of a run: one row for each query key and model.
+// No retention limit: the totals of a run, a watch and a merged PR read all the rows.
+export const runUsage = pgTable(
+  "run_usage",
+  {
+    runId: text("run_id")
+      .notNull()
+      .references(() => runs.id),
+    key: text("key").notNull(),
+    model: text("model").notNull(),
+    source: text("source").$type<UsageSource>().notNull(),
+    inputTokens: bigint("input_tokens", { mode: "number" }).notNull(),
+    outputTokens: bigint("output_tokens", { mode: "number" }).notNull(),
+    cacheReadTokens: bigint("cache_read_tokens", { mode: "number" }).notNull(),
+    cacheCreationTokens: bigint("cache_creation_tokens", { mode: "number" }).notNull(),
+    costUsd: doublePrecision("cost_usd").notNull(),
+    costBasis: text("cost_basis").$type<CostBasis>().notNull(),
+    at: timestamptz("at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.runId, t.key, t.model] })],
+);
 
 // A Linear document that a run created or updated. One row for each run and document. action is the action of the
 // first save.

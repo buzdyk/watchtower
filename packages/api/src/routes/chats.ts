@@ -54,7 +54,7 @@ async function insertChatRun(store: Store, chat: Chat, prompt: string): Promise<
     .values({ id: randomUUID(), ...run, kind: "chat", prompt, status: "queued", createdAt: at, updatedAt: at })
     .returning(fields(runs));
   // A new run has no stack report and no bundle version.
-  return toRun({ run: row!, stack: null, version: null }, null);
+  return toRun({ run: row!, stack: null, version: null, usage: null }, null);
 }
 
 // Starts the chat and its first run. The team of the input, else WT. A team other than WT gets 400 while it has no

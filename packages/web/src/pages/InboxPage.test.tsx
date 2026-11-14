@@ -193,7 +193,7 @@ describe("events", () => {
     const events = [feedEvent({ id: "a", watchId: "w7", watchTitle: "Fix the sync", text: "Done." })];
     const client = fakeClient({
       feed: async () => ({ events, next: null }),
-      getWatch: async () => ({ ...watch({ id: "w7" }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], runs: [] }),
+      getWatch: async () => ({ ...watch({ id: "w7" }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], usage: null, runs: [] }),
     });
     const v = view(client, "/events");
     const card = await v.findByRole("article", { name: "Fix the sync: Done." });

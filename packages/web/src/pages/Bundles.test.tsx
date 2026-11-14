@@ -694,6 +694,7 @@ describe("the bundle version on the run card of the watch page", () => {
     issueStatus: null as string | null,
     suggestions: [],
     searches: [],
+    usage: null,
     runs,
   });
 
