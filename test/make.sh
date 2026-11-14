@@ -870,6 +870,9 @@ rm -f "$tmp/supervisor-starts" "$tmp/supervisor-restarted"; : > "$tmp/supervisor
 : > "$tmp/supervisor-hold"
 once="sh test/stub-supervisor.sh $tmp restart-once"
 m supervisor SUPERVISOR="$once" >/dev/null
+# make supervisor waits only 1 s for the pid file. So each read of the pid file after a start without sup_started
+# waits for it first.
+within3 '[ -s "$tmp/supervisor.pid" ]'
 loop=$(cat "$tmp/supervisor.pid")
 within3 '[ "$(starts)" -eq 2 ]'
 check "the loop leads the session of the supervisor, and the pid file has its pid" \
@@ -896,6 +899,7 @@ within3 '[ "$(starts)" -eq 3 ]'
 check "supervisor stops the loop and its supervisor cleanly, the loop starts no supervisor again, and one new loop starts" \
   '[[ $out == *"supervisor: stopping $loop"* ]] && [ "$(session_count "$loop")" -eq 0 ] && [ -s "$tmp/supervisor-stop" ] && [[ $out != *SIGKILL* ]] && grep -q "^supervisor-loop: ends. A stop signal came." "$tmp/supervisor.log" && [ "$new" != "$loop" ] && alive "$new" && [ "$(loops)" -eq 1 ] && [ "$(sups)" -eq 1 ] && [ "$(starts)" -eq 3 ]' 'echo "loops: $(loops), starts: $(starts), $(sup_state "$loop")"'
 m supervisor SUPERVISOR="sh test/stub-supervisor.sh $tmp fail" >/dev/null
+within3 '[ -s "$tmp/supervisor.pid" ]'
 failed=$(cat "$tmp/supervisor.pid")
 within3 '[ "$(session_count "$failed")" -eq 0 ]'
 check "the loop ends when the supervisor exits with another code, and no supervisor runs" \
@@ -939,6 +943,7 @@ mkdir -p "$tmp/loop"; cp scripts/supervisor-loop "$tmp/loop/supervisor-loop"
 lp="SUPERVISOR_LOOP_SCRIPT=$tmp/loop/supervisor-loop"
 rm -f "$tmp/supervisor-restarted" "$tmp/supervisor-hold" "$tmp/supervisor-stop"; : > "$tmp/supervisor-starts"; : > "$tmp/supervisor-hold-first"; : > "$tmp/supervisor.log"
 m supervisor SUPERVISOR="$once" "$lp" >/dev/null
+within3 '[ -s "$tmp/supervisor.pid" ]'
 loop=$(cat "$tmp/supervisor.pid")
 within3 '[ "$(starts)" -eq 1 ]'
 { head -n 1 "$tmp/loop/supervisor-loop"; echo 'echo "supervisor-loop: the new script in $$"'; tail -n +2 "$tmp/loop/supervisor-loop"; } > "$tmp/loop/new"
@@ -975,6 +980,7 @@ check "up starts no second handover and no second supervisor while the handover 
   '[[ $out == *"supervisor: the handover $h runs, no second one"* ]] && [[ $out == *"supervisor: $old runs, not restarted"* ]] && [ "$(wc -l < "$tmp/wait-started")" -eq 1 ] && [ "$(sups)" -eq 1 ]'
 : > "$tmp/ops-idle"
 for _ in $(seq 100); do alive "$h" || break; sleep 0.1; done
+within3 '[ -s "$tmp/supervisor.pid" ]'
 new=$(cat "$tmp/supervisor.pid")
 within3 '[ -n "$(stub_child)" ]'
 child=$(stub_child)
