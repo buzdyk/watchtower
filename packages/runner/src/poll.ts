@@ -629,8 +629,9 @@ export function createPoll({
       if (stopped()) return;
       // No free slot, or an earlier wakeup waits for one: the wakeup stays pending, and a later poll tries it again.
       // The order of the wakeups thus holds, and a restart wakeup goes first. The poll runs before the claim, and
-      // slots.wait() stops the claim of a run that is not forced, so the resumes take the free slots first. A forced run takes the forced slot
-      // when it is free: the read of the run awaits, so the poll checks the slot and the stop again after it.
+      // slots.wait() stops the claim of a run that is not forced, so the resumes take the free slots first. A
+      // forced run takes the forced slot when it is free: the read of the run awaits, so the poll checks the slot and
+      // the stop again after it.
       const noSlot = waiting || !slots.free();
       const inForced = noSlot && slots.forcedFree() && (await forced(wakeup));
       if (stopped()) return;
