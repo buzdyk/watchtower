@@ -178,6 +178,14 @@ async function requireExtraction(store: Reader, id: string): Promise<Extraction>
   return toExtraction(store, row);
 }
 
+// Who starts the watch of Scope or Dev: the writer of File (decidedBy, decidedVia, ADR 0040). The user without a
+// decision of the overseer.
+function starterOf(extraction: Extraction): { startedBy: "user" | "overseer"; startedVia: Via } {
+  if (extraction.decidedBy === "overseer") return { startedBy: "overseer", startedVia: "overseer" };
+  if (extraction.decidedBy === "user" && extraction.decidedVia === "overseer") return { startedBy: "user", startedVia: "overseer" };
+  return { startedBy: "user", startedVia: null };
+}
+
 // Throws 409 when the extraction is not unfiled, or waits for the runner to file it.
 function requireUnfiled(extraction: Extraction) {
   if (extraction.status !== "unfiled") throw conflict(`extraction is already ${extraction.status}`);
@@ -679,8 +687,8 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
         // after the check, so the start runs in a savepoint: its conflict rolls back only the start. Any other
         // error rolls back the link. The check also skips a scoping start when the issue is closed in the store.
         const kind = then === "scope" ? "scoping" : "dev";
-        // Only the user picks Scope or Dev, so the user starts the watch.
-        const start = { issue, kind, prompt: "", fromSighting: false, startedBy: "user" } as const;
+        // The user or the overseer picks Scope or Dev, with File. The writer of that pick starts the watch.
+        const start = { issue, kind, prompt: "", fromSighting: false, ...starterOf(extraction) } as const;
         const started = then && (await canStartWatch(tx, issue, kind)) ? await startIfNoActiveRun(tx, start) : null;
         const [row] = await tx
           .update(extractions)

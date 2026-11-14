@@ -93,6 +93,20 @@ describe.each(WRITERS)("the writes of table 2 with $name", ({ headers, actor, vi
     expect(events.find((e) => e.id === `message:${message!.id}-message`)).toMatchObject({ actor, via, kind: "message" });
   });
 
+  it("POST /extractions/:id/file with then scope, then the link: the started watch has the writer of File, and watch-started", async () => {
+    const { app, client } = await setup();
+    const writer = clientWith(app, headers);
+    const run = await agentRun(client, "WT-1");
+    const recorded = await client.extractions.record({ runId: run.id, ...extraction });
+    await writer.extractions.file(recorded.id, { then: "scope" });
+    // The runner links the issue with no header.
+    const linked = await client.extractions.link(recorded.id, { issue: "WT-200" });
+    expect(linked.startedWatchId).not.toBeNull();
+    expect(await client.watches.get(linked.startedWatchId!)).toMatchObject({ issue: "WT-200", startedBy: actor, startedVia: via });
+    const event = (await feed(client)).find((e) => e.id === `watch:${linked.startedWatchId}-started`);
+    expect(event).toMatchObject({ actor, via, kind: "watch-started" });
+  });
+
   it("POST /watches/:id/messages and POST /chats/:id/messages: the message event, and the author stays user", async () => {
     const { app, client } = await setup();
     const writer = clientWith(app, headers);
