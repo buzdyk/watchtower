@@ -4,8 +4,9 @@ import { DONE_LIMIT, DONE_MAX, type DoneRow } from "@watchtower/contract";
 import { issue } from "../test/fixtures.ts";
 import { fakeClient, renderApp, setupUser } from "../test/render.tsx";
 
-// With the real values, the test clicks Show more 19 times and shows 1000 rows, and in a full `pnpm test` it
-// goes past 30 s. DONE_MAX is not a multiple of DONE_LIMIT, so the last Show more also stops at DONE_MAX.
+// With the real values, the test clicks Show more 19 times and shows 1000 rows, and in a full `pnpm test`, where 2
+// packages run at a time, it goes past 30 s. DONE_MAX is not a multiple of DONE_LIMIT, so the last Show more also
+// stops at DONE_MAX.
 vi.mock("@watchtower/contract", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@watchtower/contract")>()),
   DONE_LIMIT: 2,
