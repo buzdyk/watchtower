@@ -7425,6 +7425,7 @@ describe("scoping runs", () => {
 describe("watches", () => {
   const append = (options: Options) => (options.systemPrompt as { append: string }).append;
   const unlinked = () => run({ issue: null, kind: "scoping", prompt: "Look into why the runner logs twice." });
+  const onIssue = () => run({ issue: "WT-7", kind: "scoping" });
 
   it("work a scoping run in a watch without an issue from before chats on the prompt, in the repo root, without Linear", async () => {
     const { fake, runner, calls, linear, worktrees, runUpdates } = setup({ queue: [unlinked()] });
@@ -7460,15 +7461,16 @@ describe("watches", () => {
     expect(append(options)).toContain("call ask_question");
   });
 
-  it("give a run of a watch that got its issue by a link the question tools on its next turn, and no draft tools", async () => {
-    const { fake, runner, calls, stored } = setup({ queue: [unlinked()] });
+  it("give a resumed scoping run on an issue with no draft the question tools, and no draft tools", async () => {
+    const { fake, runner, calls, stored } = setup({ queue: [onIssue()] });
     await runner.claim();
     await runner.idle();
     expect(calls[0]!.options.allowedTools).toContain("mcp__watchtower__ask_question");
-    // The user linked WT-7 to the watch. The run has no draft on it.
+    // The first turn publishes its draft. The issue has no draft at the next turn.
+    fake.drafts.complete.mockClear();
     fake.runs.get.mockResolvedValueOnce(stored({ issue: "WT-7", kind: "scoping", status: "done", worktree: null }));
     fake.drafts.get.mockRejectedValue(new ApiRequestError(404, { error: "draft not found" }));
-    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "This watch is on WT-7 now." })]);
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Look at the logs too." })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
     await runner.idle();
@@ -7484,29 +7486,31 @@ describe("watches", () => {
     expect(fake.drafts.complete).not.toHaveBeenCalled();
   });
 
-  // The next turn of a run whose watch got WT-7 by a link, after the loads of the draft of WT-7 give this answer.
-  async function linkedTurn(answer: (get: ReturnType<typeof setup>["fake"]["drafts"]["get"]) => void) {
-    const t = setup({ queue: [unlinked()] });
+  // The next turn of a scoping run on WT-7, after the loads of the draft of WT-7 give this answer.
+  async function resumedScopingTurn(answer: (get: ReturnType<typeof setup>["fake"]["drafts"]["get"]) => void) {
+    const t = setup({ queue: [onIssue()] });
     await t.runner.claim();
     await t.runner.idle();
+    // The first turn publishes its draft.
+    t.fake.drafts.complete.mockClear();
     t.fake.runs.get.mockResolvedValueOnce(t.stored({ issue: "WT-7", kind: "scoping", status: "done", worktree: null }));
     answer(t.fake.drafts.get);
-    t.fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "This watch is on WT-7 now." })]);
+    t.fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Look at the logs too." })]);
     t.fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await t.runner.poll();
     await t.runner.idle();
     return t;
   }
 
-  it("give a run no draft tools when another run holds the draft of the issue", async () => {
-    const { fake, calls } = await linkedTurn((get) => get.mockResolvedValue(draft({ root: "WT-7", runId: "run9" })));
+  it("give a resumed scoping run on an issue no draft tools when another run holds the draft of the issue", async () => {
+    const { fake, calls } = await resumedScopingTurn((get) => get.mockResolvedValue(draft({ root: "WT-7", runId: "run9" })));
     expect(calls[1]!.options.allowedTools).toContain("mcp__watchtower__ask_question");
     expect(calls[1]!.options.allowedTools).not.toContain("mcp__watchtower__save_draft");
     expect(fake.drafts.complete).not.toHaveBeenCalled();
   });
 
-  it("give a run the draft tools when the draft does not load for a reason other than a 404", async () => {
-    const { calls } = await linkedTurn((get) =>
+  it("give a resumed scoping run on an issue the draft tools when the draft does not load for a reason other than a 404", async () => {
+    const { calls } = await resumedScopingTurn((get) =>
       get.mockRejectedValue(new ApiRequestError(500, { error: "database is locked" })),
     );
     expect(calls[1]!.options.allowedTools).toContain("mcp__watchtower__save_draft");
