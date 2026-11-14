@@ -214,13 +214,15 @@ function ChatView({ chatId }: { chatId: string }) {
   );
 }
 
-// Close while the chat run is queued or running gives 409: the button is disabled then. Open opens a closed chat. The
+// Close while the chat run is queued, running or interrupted gives 409: the button is disabled then. Open opens a closed chat. The
 // closed line gets the focus after Close, and the title after Open.
 function CloseOpen({ chat, onChange }: { chat: ChatWithRuns; onChange: (chat: Chat) => void }) {
   const client = useClient();
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const busy = chat.runs.some((r) => r.status === "queued" || r.status === "running");
+  const busy = chat.runs.some((r) => r.status === "queued" || r.status === "running" || r.status === "interrupted");
+  // The runner resumes an interrupted run, and the agent then ends its turn.
+  const interrupted = chat.runs.some((r) => r.status === "interrupted");
   const act = async () => {
     setSending(true);
     setError(null);
@@ -241,7 +243,7 @@ function CloseOpen({ chat, onChange }: { chat: ChatWithRuns; onChange: (chat: Ch
       </button>
       {busy && !chat.closedAt && (
         <span id="chat-busy" className="card-meta">
-          The agent is working: close the chat after its turn.
+          {interrupted ? "The runner resumes the run." : "The agent is working."} Close the chat after its turn.
         </span>
       )}
       {error && (

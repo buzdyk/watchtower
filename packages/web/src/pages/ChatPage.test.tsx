@@ -90,11 +90,15 @@ describe("the chat page", () => {
     expect(await v.findByRole("form", { name: "Send a message" })).toBeInTheDocument();
   });
 
-  it("disables Close while the chat run is queued or running", async () => {
-    const running = run({ id: "r9", watchId: null, chatId: "c1", issue: null, kind: "chat", status: "running" });
-    const v = view(fakeClient({ getChat: async () => chatWithRuns({ runs: [running] }) }), "/chats/c1");
+  it.each([
+    ["queued", "The agent is working."],
+    ["running", "The agent is working."],
+    ["interrupted", "The runner resumes the run."],
+  ] as const)("disables Close while the chat run is %s", async (status, line) => {
+    const busy = run({ id: "r9", watchId: null, chatId: "c1", issue: null, kind: "chat", status });
+    const v = view(fakeClient({ getChat: async () => chatWithRuns({ runs: [busy] }) }), "/chats/c1");
     expect(await v.findByRole("button", { name: "Close" })).toBeDisabled();
-    expect(v.getByText("The agent is working: close the chat after its turn.")).toBeInTheDocument();
+    expect(v.getByText(`${line} Close the chat after its turn.`)).toBeInTheDocument();
   });
 });
 
