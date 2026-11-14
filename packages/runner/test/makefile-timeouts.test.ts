@@ -7,7 +7,8 @@ import { FETCH_TIMEOUT_MS, INSTALL_TIMEOUT_MS, STEP_TIMEOUTS, actionSteps } from
 // The Makefile of this repo.
 const MAKEFILE = fileURLToPath(new URL("../../../Makefile", import.meta.url));
 
-// The restart step after the drain of op_execute: make runner, make up or watchtower runner.
+// The allowance for the restart step after the drain of op_execute: make runner, make up or watchtower runner. The
+// restart step has no timeout (STEP_TIMEOUTS of ops.ts), so a restart step that runs longer can still be killed.
 const RESTART_STEP_MS = 5 * 60_000;
 
 // The longest time before the drain: the fetch of the check of a release, then the steps of the pull with local

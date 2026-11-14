@@ -70,7 +70,8 @@ HANDOVER_MARK := watchtower-supervisor-handover
 # Seconds that make supervisor waits after SIGTERM, then SIGKILL. The supervisor waits for its ops command. Before
 # its restart step, op_execute of a release can run the fetch of the check (60 s) and the steps of the pull with
 # local commits (STEP_TIMEOUTS of packages/runner/src/ops.ts: fetch 60 s, merge 60 s, push 120 s, install 600 s), then
-# drain (DRAIN_MS of the contract, 1200 s). With 300 s for the restart step, the sum is 2400 s. The test
+# drain (DRAIN_MS of the contract, 1200 s). The restart step (make up or make runner) has no timeout: 300 s is only an
+# allowance for it, and the sum is 2400 s. A restart step that runs longer can still be killed. The test
 # makefile-timeouts.test.ts of the runner package keeps this value at that sum or more.
 SUPERVISOR_STOP_TIMEOUT ?= 2400
 # Seconds that the start of the supervisor waits for its pid file. The wait ends when the file is there.
