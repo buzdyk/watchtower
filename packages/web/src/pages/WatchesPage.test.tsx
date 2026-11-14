@@ -1391,4 +1391,22 @@ describe("bulk actions", () => {
     expect(within(card).getByText("3 of 4 runs done, latest run queued")).toBeInTheDocument();
     expect(within(card).getByText("1 open question")).toBeInTheDocument();
   });
+
+  it("counts the new run of a watch that Start dev moves before a load has it", async ({ signal }) => {
+    const user = setupUser(signal);
+    const devRun = run({ id: "r-w1", watchId: "w1", kind: "dev", status: "queued" });
+    const client = fakeClient({
+      inProgress: async () => [
+        inProgressWatch({ id: "w1", issue: "WT-1", runCount: 3, doneRuns: 3, latestRun: run({ watchId: "w1", kind: "scoping", status: "done" }) }),
+      ],
+    });
+    client.watches.startRun.mockResolvedValue(devRun);
+    const v = view(client, "/watches/scoping");
+    await user.click(await v.findByRole("checkbox", { name: "Select WT-1" }));
+    await user.click(v.getByRole("button", { name: "Start dev" }));
+    expect(await v.findByText("Started dev on 1 watch.")).toBeInTheDocument();
+    await user.click(within(v.getByRole("navigation", { name: "Main" })).getByRole("link", { name: /^Dev/ }));
+    const card = await v.findByRole("article", { name: "WT-1: Sync the issues" });
+    expect(within(card).getByText("3 of 4 runs done, latest run queued")).toBeInTheDocument();
+  });
 });
