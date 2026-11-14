@@ -3,6 +3,7 @@ import {
   type AnyPgColumn,
   bigint,
   boolean,
+  check,
   customType,
   doublePrecision,
   index,
@@ -57,6 +58,7 @@ import type {
   SightingStatus,
   SuggestionItem,
   Team,
+  TeamSettings,
   Triage,
   Verdict,
   WakeupReason,
@@ -116,7 +118,7 @@ export const questions = pgTable(
     runId: text("run_id")
       .notNull()
       .references((): AnyPgColumn => runs.id),
-    // The issue of the watch. Null in a watch without an issue, until the user links an issue.
+    // The issue of the watch. Null in a watch without an issue.
     issue: text("issue"),
     question: text("question").notNull(),
     options: jsonb("options").$type<QuestionOption[]>().notNull(),
@@ -353,9 +355,27 @@ export const watches = pgTable(
   ],
 );
 
+// A chat (ADR 0038): a person leads it in the primary checkout of the runner. It has runs of kind chat, messages,
+// extractions, searches and suggestions, and no issue.
+export const chats = pgTable("chats", {
+  seq,
+  id: text("id").primaryKey(),
+  // The team of the chat (ADR 0033). The claim, the wakeups and the run list filter by it.
+  team: text("team").$type<Team>().notNull(),
+  // Who started the chat. Null for a chat that moved from a watch with no startedBy.
+  startedBy: text("started_by").$type<Actor>(),
+  createdAt: timestamptz("created_at").notNull(),
+  // Set by Close, null after Open.
+  closedAt: timestamptz("closed_at"),
+});
+
+// The check of a row of a watch or a chat: exactly one of watch_id and chat_id is set (ADR 0038).
+const oneOwner = (name: string, t: { watchId: AnyPgColumn; chatId: AnyPgColumn }) =>
+  check(name, sql`(${t.watchId} is null) <> (${t.chatId} is null)`);
+
 // The statuses of an active run. A waiting run is active: the answer to its question resumes it. An
 // interrupted run is active: its runner-restarted or usage-limit wakeup resumes it. The routes check them, and the two
-// unique indexes of runs back the checks.
+// unique indexes of runs back the checks: one for the issue, one for the watch and one for the chat.
 export const activeRunStatuses: RunStatus[] = ["queued", "running", "waiting", "interrupted"];
 
 // The predicate of the indexes. The hand-written migrations give it as SQL with the statuses as literals, and the drift
@@ -367,9 +387,9 @@ export const runs = pgTable(
   {
     seq,
     id: text("id").primaryKey(),
-    watchId: text("watch_id")
-      .notNull()
-      .references(() => watches.id),
+    // Exactly one of watchId and chatId is set (ADR 0038).
+    watchId: text("watch_id").references(() => watches.id),
+    chatId: text("chat_id").references(() => chats.id),
     // The issue of the watch, copied. Null in a watch without an issue.
     issue: text("issue"),
     kind: text("kind").$type<RunKind>(),
@@ -424,10 +444,13 @@ export const runs = pgTable(
   (t) => [
     index("runs_status_idx").on(t.status),
     index("runs_watch_idx").on(t.watchId),
+    index("runs_chat_idx").on(t.chatId),
+    oneOwner("runs_one_owner", t),
     // At most one queued, running, waiting or interrupted run for an issue.
     uniqueIndex("runs_active_issue_unique").on(t.issue).where(isActive(t.status)),
-    // At most one queued, running, waiting or interrupted run in a watch.
+    // At most one queued, running, waiting or interrupted run in a watch, and in a chat.
     uniqueIndex("runs_active_watch_unique").on(t.watchId).where(isActive(t.status)),
+    uniqueIndex("runs_active_chat_unique").on(t.chatId).where(isActive(t.status)),
   ],
 );
 
@@ -473,9 +496,9 @@ export const messages = pgTable(
   {
     seq,
     id: text("id").primaryKey(),
-    watchId: text("watch_id")
-      .notNull()
-      .references(() => watches.id),
+    // Exactly one of watchId and chatId is set (ADR 0038).
+    watchId: text("watch_id").references(() => watches.id),
+    chatId: text("chat_id").references(() => chats.id),
     author: text("author").$type<MessageAuthor>().notNull(),
     // Null for a user message.
     runId: text("run_id").references(() => runs.id),
@@ -489,7 +512,7 @@ export const messages = pgTable(
     // message.
     withdrawnAt: timestamptz("withdrawn_at"),
   },
-  (t) => [index("messages_watch_idx").on(t.watchId)],
+  (t) => [index("messages_watch_idx").on(t.watchId), index("messages_chat_idx").on(t.chatId), oneOwner("messages_one_owner", t)],
 );
 
 // The activity of a run: each tool call, each end of a turn, and the start and end of each subagent.
@@ -564,9 +587,9 @@ export const extractions = pgTable(
   {
     seq,
     id: text("id").primaryKey(),
-    watchId: text("watch_id")
-      .notNull()
-      .references(() => watches.id),
+    // Exactly one of watchId and chatId is set (ADR 0038).
+    watchId: text("watch_id").references(() => watches.id),
+    chatId: text("chat_id").references(() => chats.id),
     runId: text("run_id")
       .notNull()
       .references(() => runs.id),
@@ -591,7 +614,12 @@ export const extractions = pgTable(
     // When the extraction got filed, dropped or fixed. Null while it is unfiled or fixing.
     decidedAt: timestamptz("decided_at"),
   },
-  (t) => [index("extractions_watch_idx").on(t.watchId), uniqueIndex("extractions_tool_call_idx").on(t.toolCallId)],
+  (t) => [
+    index("extractions_watch_idx").on(t.watchId),
+    index("extractions_chat_idx").on(t.chatId),
+    uniqueIndex("extractions_tool_call_idx").on(t.toolCallId),
+    oneOwner("extractions_one_owner", t),
+  ],
 );
 
 // An action that only the user can do, which the agent of a run recorded with record_ask.
@@ -600,9 +628,9 @@ export const asks = pgTable(
   {
     seq,
     id: text("id").primaryKey(),
-    watchId: text("watch_id")
-      .notNull()
-      .references(() => watches.id),
+    // Exactly one of watchId and chatId is set (ADR 0038).
+    watchId: text("watch_id").references(() => watches.id),
+    chatId: text("chat_id").references(() => chats.id),
     runId: text("run_id")
       .notNull()
       .references(() => runs.id),
@@ -618,7 +646,13 @@ export const asks = pgTable(
     // When the user marked the ask done or dismissed it.
     closedAt: timestamptz("closed_at"),
   },
-  (t) => [index("asks_watch_idx").on(t.watchId), index("asks_status_idx").on(t.status), uniqueIndex("asks_tool_call_idx").on(t.toolCallId)],
+  (t) => [
+    index("asks_watch_idx").on(t.watchId),
+    index("asks_chat_idx").on(t.chatId),
+    index("asks_status_idx").on(t.status),
+    uniqueIndex("asks_tool_call_idx").on(t.toolCallId),
+    oneOwner("asks_one_owner", t),
+  ],
 );
 
 // A release check that the agent of a run recorded with record_check (ADR 0024). It waits for the first done
@@ -661,9 +695,9 @@ export const searches = pgTable(
   {
     seq,
     id: text("id").primaryKey(),
-    watchId: text("watch_id")
-      .notNull()
-      .references(() => watches.id),
+    // Exactly one of watchId and chatId is set (ADR 0038).
+    watchId: text("watch_id").references(() => watches.id),
+    chatId: text("chat_id").references(() => chats.id),
     runId: text("run_id")
       .notNull()
       .references(() => runs.id),
@@ -680,18 +714,23 @@ export const searches = pgTable(
     toolCallId: text("tool_call_id"),
     createdAt: timestamptz("created_at").notNull(),
   },
-  (t) => [index("searches_watch_idx").on(t.watchId), uniqueIndex("searches_tool_call_idx").on(t.toolCallId)],
+  (t) => [
+    index("searches_watch_idx").on(t.watchId),
+    index("searches_chat_idx").on(t.chatId),
+    uniqueIndex("searches_tool_call_idx").on(t.toolCallId),
+    oneOwner("searches_one_owner", t),
+  ],
 );
 
-// An issue list that the agent of a watch without an issue sent with suggest_issues.
+// An issue list that the agent of a chat sent with suggest_issues (ADR 0038).
 export const suggestions = pgTable(
   "suggestions",
   {
     seq,
     id: text("id").primaryKey(),
-    watchId: text("watch_id")
-      .notNull()
-      .references(() => watches.id),
+    // Exactly one of watchId and chatId is set (ADR 0038).
+    watchId: text("watch_id").references(() => watches.id),
+    chatId: text("chat_id").references(() => chats.id),
     runId: text("run_id")
       .notNull()
       .references(() => runs.id),
@@ -701,7 +740,12 @@ export const suggestions = pgTable(
     toolCallId: text("tool_call_id"),
     createdAt: timestamptz("created_at").notNull(),
   },
-  (t) => [index("suggestions_watch_idx").on(t.watchId), uniqueIndex("suggestions_tool_call_idx").on(t.toolCallId)],
+  (t) => [
+    index("suggestions_watch_idx").on(t.watchId),
+    index("suggestions_chat_idx").on(t.chatId),
+    uniqueIndex("suggestions_tool_call_idx").on(t.toolCallId),
+    oneOwner("suggestions_one_owner", t),
+  ],
 );
 
 // One row for each team: when the first sync of the team started. Issues of the team that Linear creates after it
@@ -920,4 +964,20 @@ export const teamBundles = pgTable(
       .references(() => bundles.name),
   },
   (t) => [index("team_bundles_bundle_idx").on(t.bundle)],
+);
+
+// The runner settings of each team (ADR 0036). Each write makes a new version, and a version does not change: the
+// api has no update and no delete of a version. number: 1 for the first version of the team, then the highest
+// number + 1.
+export const teamSettingsVersions = pgTable(
+  "team_settings_versions",
+  {
+    id: text("id").primaryKey(),
+    team: text("team").$type<Team>().notNull(),
+    number: integer("number").notNull(),
+    note: text("note").notNull(),
+    settings: jsonb("settings").$type<TeamSettings>().notNull(),
+    createdAt: timestamptz("created_at").notNull(),
+  },
+  (t) => [uniqueIndex("team_settings_versions_team_number_unique").on(t.team, t.number)],
 );

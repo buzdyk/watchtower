@@ -10,7 +10,7 @@ import { type BundleFs, createBundles } from "./bundle.ts";
 import { createLease, LEASE_LAPSED, LEASE_RENEW_MS, LEASE_TIMEOUT_MS } from "./lease.ts";
 import type { CheckoutPort } from "./checkout.ts";
 import { createCheckoutJob } from "./checkout-job.ts";
-import { type AutoMerge, DEFAULT_CONFIG, type DevAfterScoping, type HandoffAfterDev, type MergeMain } from "./config.ts";
+import { fixedSettings, type RunnerSettings, SETTINGS_TOPIC } from "./config.ts";
 import { createClaim } from "./claim.ts";
 import type { DiskPort } from "./disk.ts";
 import { createDiskJob } from "./disk-job.ts";
@@ -70,8 +70,6 @@ export type RunnerDeps = {
   // The token stays in the runner process. An agent gets neither the token nor the remote server.
   linearToken?: string;
   linearMcp?: typeof createLinearMcp;
-  // The most agent turns at a time: the claimed runs and the resume turns of the poll.
-  maxRuns?: number;
   // The GitHub repo of WATCHTOWER_REPO. The runner report sends it, and the merged-PR poll of the WT runner drops the
   // waiting checks of a PR in another repo. Without it, the report has no repo and the poll drops no check of another
   // repo.
@@ -128,24 +126,14 @@ export type RunnerDeps = {
   // The most merge runs that are active at a time, so that a busy base does not fill maxRuns. The
   // runner queues no merge run while this many are active. 0: the runner queues no merge run.
   maxMergeRuns?: number;
-  // When the runner queues a merge run: merge_main of watchtower.yaml (MergeMain in config.ts).
-  mergeMain?: MergeMain;
-  // Whether the runner queues a handoff run when an implementation or merge run ends done with a PR: handoff_after_dev
-  // of watchtower.yaml (HandoffAfterDev in config.ts).
-  handoffAfterDev?: HandoffAfterDev;
-  // Whether the runner queues a dev run for each published issue in Todo when a publish ends a scoping run done:
-  // dev_after_scoping of watchtower.yaml (DevAfterScoping in config.ts).
-  devAfterScoping?: DevAfterScoping;
+  // The runner settings of the team (ADR 0036, config.ts): merge_main, handoff_after_dev, dev_after_scoping,
+  // auto_merge, merge_hold_paths, release_test_pr and max_runs. The next decision of each job reads the current
+  // value. serve reads them again on each ready of changes and on each change of SETTINGS_TOPIC. Without it, the
+  // defaults, with no read.
+  settings?: RunnerSettings;
   // The checkout that gh of the publish check runs in: the checkout of the runner cli, not WATCHTOWER_REPO (ADR 0026).
   // Without it, the runner publishes no release.
   publishCwd?: string;
-  // Whether the merge check merges a PR that the merge rule gives merge, and the hold paths of the rule:
-  // auto_merge and merge_hold_paths of watchtower.yaml (ADR 0021).
-  autoMerge?: AutoMerge;
-  mergeHoldPaths?: string[];
-  // The number of the test PR in WATCHTOWER_REPO: release_test_pr of watchtower.yaml. A check run then gets the test
-  // tools, which write only to this PR and its watch (ADR 0027). They need the target repo of repos.
-  releaseTestPr?: number | null;
   // The time in milliseconds, as Date.now gives it.
   now?: () => number;
   log?: (message: string) => void;
@@ -181,7 +169,6 @@ export function createRunner({
   env = process.env,
   linearToken,
   linearMcp = createLinearMcp,
-  maxRuns = DEFAULT_CONFIG.maxRuns,
   repos,
   toolset = createToolset,
   webSearch,
@@ -203,13 +190,8 @@ export function createRunner({
   claimRetryMs = 60_000,
   mergeMs = 60_000,
   maxMergeRuns = 2,
-  mergeMain = DEFAULT_CONFIG.mergeMain,
-  handoffAfterDev = DEFAULT_CONFIG.handoffAfterDev,
-  devAfterScoping = DEFAULT_CONFIG.devAfterScoping,
-  autoMerge = DEFAULT_CONFIG.autoMerge,
-  mergeHoldPaths = DEFAULT_CONFIG.mergeHoldPaths,
+  settings = fixedSettings(),
   publishCwd,
-  releaseTestPr = DEFAULT_CONFIG.releaseTestPr,
   now = Date.now,
   log = console.error,
   lease = { runner: randomUUID(), pid: process.pid },
@@ -228,12 +210,19 @@ export function createRunner({
     const poll = checks ? ", and the poll drops no check of another repo" : "";
     log(`repo: the runner cannot read the GitHub repo of the origin of WATCHTOWER_REPO${because}, so the runner report has no repo${poll}`);
   }
-  // The test PR of the check runs, in the target repo (ADR 0027). Without the target repo, the gate cannot tell the
-  // test PR from a PR of another repo, so a check run gets no test tools.
-  const testPr = checks && releaseTestPr !== null && repos?.target ? { pr: releaseTestPr, repo: repos.target } : null;
-  if (checks && releaseTestPr !== null && !testPr) {
-    log(`release_test_pr: the runner cannot read the GitHub repo of the origin of WATCHTOWER_REPO, so no check run gets the test tools of PR #${releaseTestPr}`);
-  }
+  // The test PR of the check runs, in the target repo (ADR 0027), from release_test_pr of the settings. Without the
+  // target repo, the gate cannot tell the test PR from a PR of another repo, so a check run gets no test tools.
+  const testPr = () => {
+    const pr = settings.current().releaseTestPr;
+    return checks && pr !== null && repos?.target ? { pr, repo: repos.target } : null;
+  };
+  const logTestPr = () => {
+    const pr = settings.current().releaseTestPr;
+    if (checks && pr !== null && !testPr()) {
+      log(`release_test_pr: the runner cannot read the GitHub repo of the origin of WATCHTOWER_REPO, so no check run gets the test tools of PR #${pr}`);
+    }
+  };
+  logTestPr();
   // True after stop(). A resume turn that begins later is aborted at once: stop() came during an await of its
   // resume. The background jobs stop on their own stop(). The work of the background jobs that is not a Job (the
   // ports, the loops in a job) reads it.
@@ -257,7 +246,13 @@ export function createRunner({
   // Starts a tick of serve at once. serve sets it.
   let wakeServe: () => void = () => {};
   // The slots of maxRuns: the claimed runs and the resume turns, with the stop of each run by the user.
-  const slots = createSlots({ maxRuns, wake: () => wakeServe() });
+  const slots = createSlots({ maxRuns: settings.current().maxRuns, wake: () => wakeServe() });
+  // A new max_runs applies to the next claim and resume: a lower one stops no turn. A new release_test_pr logs again
+  // when a check run cannot get its test tools.
+  settings.onChange((next, prev) => {
+    if (next.maxRuns !== prev.maxRuns) slots.setMaxRuns(next.maxRuns);
+    if (next.releaseTestPr !== prev.releaseTestPr) logTestPr();
+  });
   // One connection to the Linear MCP server for all the agents.
   const linearRemote = linearToken ? linearMcp(linearToken) : undefined;
   const hints = jev
@@ -286,10 +281,7 @@ export function createRunner({
     repos,
     mergeMs,
     maxMergeRuns,
-    mergeMain,
-    autoMerge,
-    mergeHoldPaths,
-    releaseTestPr,
+    settings: settings.current,
     // Only the WT runner publishes (ADR 0033).
     publishCwd: checks ? publishCwd : undefined,
     stopped: () => runnerStopped,
@@ -342,7 +334,7 @@ export function createRunner({
     github,
     root: worktrees.root,
     runner: lease.runner,
-    handoffAfterDev,
+    handoffAfterDev: () => settings.current().handoffAfterDev,
     heartbeatMs,
     slots,
     agentTurn,
@@ -371,8 +363,7 @@ export function createRunner({
     targets: worktrees.targets,
     watchPr: agentTurn.watchPr,
     mergeBaseError: agentTurn.mergeBaseError,
-    handoffShape: createHandoffShape({ jev, holdPaths: mergeHoldPaths, log }),
-    noteAtInit: notes.noteAtInit,
+    handoffShape: createHandoffShape({ jev, holdPaths: () => settings.current().mergeHoldPaths, log }),
     beat: turns.beat,
     startRun: turns.startRun,
     now,
@@ -387,7 +378,7 @@ export function createRunner({
     queuedGithub,
     env,
     fileGiveUpMs,
-    devAfterScoping,
+    devAfterScoping: () => settings.current().devAfterScoping,
     liveWorktree,
     syncIssues,
     stopped: () => runnerStopped,
@@ -402,7 +393,6 @@ export function createRunner({
     root: worktrees.root,
     runner: lease.runner,
     env,
-    maxRuns,
     pollMs,
     heartbeatMs,
     processes,
@@ -465,6 +455,8 @@ export function createRunner({
           }
           if (event.kind === "ready" || event.topic === "runs") runsSeen += 1;
           if (event.kind === "ready") streamed = true;
+          // A ready can follow a missed change of the settings too. A failed read keeps the last values.
+          if (event.kind === "ready" || event.topic === SETTINGS_TOPIC) void settings.refresh();
           if (event.kind === "ready" || WAKE_TOPICS.has(event.topic)) {
             changed = true;
             waker.wake();

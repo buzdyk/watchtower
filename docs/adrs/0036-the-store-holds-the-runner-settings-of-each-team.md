@@ -26,6 +26,7 @@ api. No file gives settings.
 | Settings | All seven keys: `merge_main`, `handoff_after_dev`, `dev_after_scoping`, `auto_merge`, `merge_hold_paths`, `max_runs`, `release_test_pr`. The runner has no settings file and no parser. The process profile is the bundle of the team ([ADR 0034](0034-the-store-holds-the-instructions-of-the-runs.md)). |
 | Team | Each team has its own settings. A team with no settings version gets `DEFAULT_TEAM_SETTINGS` in `packages/contract/src/settings.ts`. Its `merge_hold_paths` are the default hold paths. No other list gives them. |
 | Version | Each save makes version N+1 with a note, as with bundles. A version does not change. A write takes `base` and gives 409 on a stale base. |
+| Read | A read of a stored version takes each key of the settings as optional. A missing key gets the value of `DEFAULT_TEAM_SETTINGS`, and the read drops a key that the schema does not name. So a version from before a new key reads with the default for that key. A write takes each key, and gives 400 on a missing or an unknown key. |
 | Edit | A person edits the settings in the web app. A run cannot write them: no MCP tool and no runner client method writes. The runner builds the MCP servers of the runs and of the ops session in `packages/runner/src/mcp-servers.ts`. The files of this check are default hold paths (Hold paths row). |
 | Hold paths | The default hold paths keep a PR that changes the write check of the settings or of the bundles ([ADR 0034](0034-the-store-holds-the-instructions-of-the-runs.md), Edit) from an auto merge. The `merge_hold_paths` of `DEFAULT_TEAM_SETTINGS` hold these files: the tool lists of the runs and of the ops session, `packages/runner/src/tools.ts`, `packages/runner/src/handoff-tools.ts`, `packages/runner/src/answer-tools.ts`, `packages/runner/src/issue-tools.ts`, `packages/runner/src/scoping-tools.ts` and `packages/runner/src/ops-tools.ts`; the MCP server build of the runs and of the ops session, `packages/runner/src/mcp-servers.ts`; the env of a run, `packages/runner/src/run-env.ts`, which removes `WATCHTOWER_TOKEN` and `WATCHTOWER_API_URL`; the api client of the runner, `packages/contract/src/client.ts`; the settings schemas with `DEFAULT_TEAM_SETTINGS`, `packages/contract/src/settings.ts`; the settings routes, `packages/api/src/routes/settings.ts`; the bundle routes, `packages/api/src/routes/bundles.ts`; the bundle seed, `packages/api/src/bundle-seed.ts`, the only caller of `createBundleWriter`; the bundle load of the runner, `packages/runner/src/bundle.ts`; and the tests of the check, `packages/runner/test/bundles.test.ts` and `packages/runner/test/settings.test.ts`. It does not hold `watchtower.yaml`. |
 | Load | The runner reads the settings of its team at start, and again on each change. The next decision uses the new value. No restart. |
@@ -52,8 +53,8 @@ Rejected:
 - A run cannot change the settings of its team. A PR that changes a check file waits for a
   person, because the check files are hold paths.
 - `packages/runner/src/agent-turn.ts` and `packages/runner/src/supervisor.ts` are not hold paths.
-  Until the MCP server build is in `packages/runner/src/mcp-servers.ts`, a change to the build in
-  these two files is not held. `auto_merge` is `never` today, so no PR merges through this gap.
+  They take the MCP servers of the runs and of the ops session from
+  `packages/runner/src/mcp-servers.ts`, which is a hold path.
 
 ## Related
 

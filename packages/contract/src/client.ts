@@ -1,5 +1,6 @@
 import { z } from "zod";
 import * as s from "./schemas.ts";
+import * as settings from "./settings.ts";
 
 // Typed client for the Watch Tower API. The web app and the runner use it; the API implements
 // the same routes. Every response is parsed, so a drift between the API and the contract fails
@@ -184,6 +185,19 @@ export function createBundleWriter(options: ClientOptions) {
 
 export type BundleWriter = ReturnType<typeof createBundleWriter>;
 
+// The write of the runner settings of a team (ADR 0036). createClient has only the reads.
+export function createSettingsWriter(options: ClientOptions) {
+  const { call, id } = createTransport(options);
+  return {
+    // A new version with the given settings. 409 when base is not the number of the current version, and when the
+    // settings are equal to the settings of the current version.
+    write: (team: s.Team, input: settings.WriteSettingsVersion) =>
+      call("POST", `/teams/${id(team)}/settings/versions`, settings.SettingsVersion, input),
+  };
+}
+
+export type SettingsWriter = ReturnType<typeof createSettingsWriter>;
+
 export function createClient(options: ClientOptions) {
   const { request, call, query, id } = createTransport(options);
 
@@ -222,6 +236,35 @@ export function createClient(options: ClientOptions) {
       verdict: (findingId: string, input: s.CreateFindingVerdict) =>
         call("POST", `/findings/${id(findingId)}/verdicts`, s.Finding, input),
     },
+    // The chats (ADR 0038).
+    chats: {
+      // Starts the chat and its first run, a queued chat run. 400 for a team other than WT with no runner report.
+      start: (input: s.CreateChat, options?: RequestOptions) => call("POST", "/chats", s.StartedChat, input, options),
+      // The open chats, or the closed ones with closed true. Newest first.
+      list: (params: { closed?: boolean } = {}) =>
+        call("GET", `/chats${query({ closed: params.closed === undefined ? undefined : String(params.closed) })}`, z.array(s.ChatListItem)),
+      get: (chatId: string) => call("GET", `/chats/${id(chatId)}`, s.ChatWithRuns),
+      // The messages of the chat: the messages of the user and of all its runs. Oldest first.
+      messages: (chatId: string) => call("GET", `/chats/${id(chatId)}/messages`, z.array(s.Message)),
+      // A user message. It resumes the latest run, now or when its agent gets an Agent SDK session. 409 when the chat
+      // is closed.
+      send: (chatId: string, input: s.CreateMessage) => call("POST", `/chats/${id(chatId)}/messages`, s.Message, input),
+      // Oldest first.
+      extractions: (chatId: string) => call("GET", `/chats/${id(chatId)}/extractions`, z.array(s.Extraction)),
+      // The activity of all the runs of the chat. Newest first, at most limit rows.
+      activity: (chatId: string, params: { limit?: number } = {}) =>
+        call("GET", `/chats/${id(chatId)}/activity${query(params)}`, z.array(s.Activity)),
+      // An issue list of the agent of the run, in the messages of the chat.
+      suggest: (chatId: string, input: s.CreateSuggestion) =>
+        call("POST", `/chats/${id(chatId)}/suggestions`, s.Suggestion, input),
+      // A new chat run in the chat, for a message that no agent reads. 409 when the chat is closed or has an active
+      // run.
+      startRun: (chatId: string, input: s.StartChatRun) => call("POST", `/chats/${id(chatId)}/runs`, s.Run, input),
+      // Closes the chat. 409 while its run is queued, running or interrupted. A closed chat stays as it is.
+      close: (chatId: string) => call("POST", `/chats/${id(chatId)}/close`, s.Chat),
+      // Opens a closed chat again. An open chat stays as it is.
+      open: (chatId: string) => call("POST", `/chats/${id(chatId)}/open`, s.Chat),
+    },
     watches: {
       // Starts the watch and its first run. 409 when the issue has a watch that is not done or an active run,
       // and for an implementation run when the issue is not in Todo or In Progress.
@@ -240,10 +283,6 @@ export function createClient(options: ClientOptions) {
       // The user opens a done watch again. An open watch stays as it is. 409 when another watch on the issue
       // is not done.
       reopen: (watchId: string) => call("POST", `/watches/${id(watchId)}/reopen`, s.Watch),
-      // Links the Linear issue to a watch that started without one. Its runs take the issue. 404 when the
-      // issue store has no row for the key. 409 when the watch is done, has another issue or is an ops watch,
-      // or when the issue is closed or has a watch that is not done or an active run.
-      link: (watchId: string, input: s.LinkWatch) => call("POST", `/watches/${id(watchId)}/issue`, s.Watch, input),
       // Sets the pull request of the watch. A new URL replaces the PR and prOpenedAt: openedAt, else the time
       // of the call. A new PR also sets prMergedAt and mergeDoneAt back to null. A new URL of the same PR, and
       // the same URL again, keep them.
@@ -275,9 +314,6 @@ export function createClient(options: ClientOptions) {
       // The activity of all the runs of the watch. Newest first, at most limit rows.
       activity: (watchId: string, params: { limit?: number } = {}) =>
         call("GET", `/watches/${id(watchId)}/activity${query(params)}`, z.array(s.Activity)),
-      // An issue list of the agent of the run, in the timeline of the watch.
-      suggest: (watchId: string, input: s.CreateSuggestion) =>
-        call("POST", `/watches/${id(watchId)}/suggestions`, s.Suggestion, input),
       // Oldest first.
       extractions: (watchId: string) =>
         call("GET", `/watches/${id(watchId)}/extractions`, z.array(s.Extraction)),
@@ -589,6 +625,14 @@ export function createClient(options: ClientOptions) {
       // The current version of the bundle of the team. 404 when the team has no bundle, or its bundle has no version.
       bundle: (team: s.Team, options?: RequestOptions) =>
         call("GET", `/teams/${id(team)}/bundle`, s.BundleVersion, undefined, options),
+      // The reads of the runner settings of the team (ADR 0036). The write is in createSettingsWriter.
+      // The current version. 404 when the team has no settings version.
+      settings: (team: s.Team, options?: RequestOptions) =>
+        call("GET", `/teams/${id(team)}/settings`, settings.SettingsVersion, undefined, options),
+      // Newest first.
+      settingsVersions: (team: s.Team) => call("GET", `/teams/${id(team)}/settings/versions`, z.array(settings.SettingsVersion)),
+      settingsVersion: (team: s.Team, number: number) =>
+        call("GET", `/teams/${id(team)}/settings/versions/${number}`, settings.SettingsVersion),
     },
     supervisor: {
       // The API keeps only the last report of the supervisor of each team, and stamps the time.

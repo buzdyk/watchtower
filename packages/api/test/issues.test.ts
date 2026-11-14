@@ -128,7 +128,7 @@ describe("issues", () => {
     await client.issues.upsert([issueInput({ key: "WT-5" })]);
     const done = await startRun(client, "WT-5");
     await client.runs.update(done.id, { status: "done" });
-    const ended = await client.watches.done(done.watchId);
+    const ended = await client.watches.done(done.watchId!);
     const active = await startRun(client, "WT-5");
     await client.runs.update(active.id, { status: "running" });
     const question = await client.questions.create(questionInput(active.id));
@@ -137,8 +137,8 @@ describe("issues", () => {
       issueInput({ key: "NS-12", team: "NS", previousKeys: ["WT-5"], updatedAt: "2026-10-02T00:00:00.000Z" }),
     ]);
     // The open watch ends. The done watch keeps its doneAt.
-    expect(await client.watches.get(done.watchId)).toMatchObject({ issue: "WT-5", team: "WT", doneAt: ended.doneAt });
-    expect(await client.watches.get(active.watchId)).toMatchObject({ issue: "WT-5", team: "WT", doneAt: expect.any(String) });
+    expect(await client.watches.get(done.watchId!)).toMatchObject({ issue: "WT-5", team: "WT", doneAt: ended.doneAt });
+    expect(await client.watches.get(active.watchId!)).toMatchObject({ issue: "WT-5", team: "WT", doneAt: expect.any(String) });
     // The active run stops as in POST /runs/:id/stop: the runner of the team gets its run-stopped wakeup.
     const stopped = await client.runs.get(active.id);
     expect(stopped).toMatchObject({ issue: "WT-5", status: "failed", error: ISSUE_LEFT_TEAM, stoppedAt: expect.any(String) });
@@ -179,8 +179,8 @@ describe("issues", () => {
     expect(written.map((i) => i.key)).toEqual(["NS-12"]);
     expect(await client.runs.get(old.id)).toMatchObject({ status: "failed", error: ISSUE_LEFT_TEAM, stoppedAt: expect.any(String) });
     expect(await client.runs.get(current.id)).toMatchObject({ status: "queued", stoppedAt: null });
-    expect(await client.watches.get(old.watchId)).toMatchObject({ doneAt: expect.any(String) });
-    expect(await client.watches.get(current.watchId)).toMatchObject({ doneAt: null });
+    expect(await client.watches.get(old.watchId!)).toMatchObject({ doneAt: expect.any(String) });
+    expect(await client.watches.get(current.watchId!)).toMatchObject({ doneAt: null });
     expect((await client.runs.list({ issue: "NS-12" })).map((r) => r.id)).toEqual([current.id]);
     expect((await client.runs.list({ issue: "WT-5" })).map((r) => r.id)).toEqual([old.id]);
     expect((await client.watches.list({ issue: "NS-12" })).map((w) => w.id)).toEqual([current.watchId]);
@@ -194,13 +194,13 @@ describe("issues", () => {
     await client.issues.upsert([
       issueInput({ key: "NS-12", team: "NS", previousKeys: ["WT-5"], updatedAt: "2026-10-02T00:00:00.000Z" }),
     ]);
-    const ended = await client.watches.get(first.watchId);
+    const ended = await client.watches.get(first.watchId!);
     expect(ended.doneAt).not.toBeNull();
 
     await client.issues.upsert([
       issueInput({ key: "WT-5", previousKeys: ["WT-5", "NS-12"], updatedAt: "2026-10-03T00:00:00.000Z" }),
     ]);
-    expect(await client.watches.get(first.watchId)).toMatchObject({ issue: "WT-5", doneAt: ended.doneAt });
+    expect(await client.watches.get(first.watchId!)).toMatchObject({ issue: "WT-5", doneAt: ended.doneAt });
     // The user starts a new watch.
     const { watch } = await client.watches.create({ issue: "WT-5" });
     expect(watch).toMatchObject({ issue: "WT-5", team: "WT", doneAt: null });
@@ -214,14 +214,14 @@ describe("issues", () => {
     await client.issues.upsert([
       issueInput({ key: "NS-12", team: "NS", previousKeys: ["WT-5"], updatedAt: "2026-10-02T00:00:00.000Z" }),
     ]);
-    const ended = await client.watches.get(run.watchId);
+    const ended = await client.watches.get(run.watchId!);
 
-    expect(await errorOf(client.watches.reopen(run.watchId))).toMatchObject({
+    expect(await errorOf(client.watches.reopen(run.watchId!))).toMatchObject({
       status: 409,
       body: { error: "issue WT-5 left its team: it has another key now" },
     });
-    expect((await client.watches.get(run.watchId)).doneAt).toBe(ended.doneAt);
-    expect(await errorOf(client.runs.create({ watchId: run.watchId, kind: "scoping" }))).toMatchObject({ status: 409 });
+    expect((await client.watches.get(run.watchId!)).doneAt).toBe(ended.doneAt);
+    expect(await errorOf(client.runs.create({ watchId: run.watchId!, kind: "scoping" }))).toMatchObject({ status: 409 });
     expect(await client.runs.claim({ team: "WT" })).toBeNull();
   });
 
@@ -230,9 +230,9 @@ describe("issues", () => {
     await client.issues.upsert([issueInput({ key: "WT-5" })]);
     const run = await startRun(client, "WT-5");
     await client.issues.remove(["WT-5"]);
-    expect((await client.watches.get(run.watchId)).doneAt).not.toBeNull();
+    expect((await client.watches.get(run.watchId!)).doneAt).not.toBeNull();
 
-    expect((await client.watches.reopen(run.watchId)).doneAt).toBeNull();
+    expect((await client.watches.reopen(run.watchId!)).doneAt).toBeNull();
   });
 
   it("reopens the watch of an issue that moved back to its team", async () => {
@@ -246,7 +246,7 @@ describe("issues", () => {
       issueInput({ key: "WT-5", previousKeys: ["WT-5", "NS-12"], updatedAt: "2026-10-03T00:00:00.000Z" }),
     ]);
 
-    expect((await client.watches.reopen(run.watchId)).doneAt).toBeNull();
+    expect((await client.watches.reopen(run.watchId!)).doneAt).toBeNull();
   });
 
   it("keeps the watch of an issue that left its team done on a question of its run", async () => {
@@ -257,12 +257,12 @@ describe("issues", () => {
     await client.issues.upsert([
       issueInput({ key: "NS-12", team: "NS", previousKeys: ["WT-5"], updatedAt: "2026-10-02T00:00:00.000Z" }),
     ]);
-    const ended = await client.watches.get(run.watchId);
+    const ended = await client.watches.get(run.watchId!);
     expect(ended.doneAt).not.toBeNull();
 
     const question = await client.questions.create(questionInput(run.id));
     expect(question).toMatchObject({ status: "open", issue: "WT-5", watchId: run.watchId });
-    expect((await client.watches.get(run.watchId)).doneAt).toBe(ended.doneAt);
+    expect((await client.watches.get(run.watchId!)).doneAt).toBe(ended.doneAt);
   });
 
   it("ends the open watch of a removed key and stops its active run, also when the store has no row of the key", async () => {
@@ -275,10 +275,10 @@ describe("issues", () => {
 
     expect(await client.issues.remove(["WT-5", "WT-6"])).toEqual(["WT-5"]);
     for (const run of [synced, unsynced]) {
-      expect(await client.watches.get(run.watchId)).toMatchObject({ doneAt: expect.any(String) });
+      expect(await client.watches.get(run.watchId!)).toMatchObject({ doneAt: expect.any(String) });
       expect(await client.runs.get(run.id)).toMatchObject({ status: "failed", error: ISSUE_LEFT_TEAM, stoppedAt: expect.any(String) });
     }
-    expect(await client.watches.get(other.watchId)).toMatchObject({ doneAt: null });
+    expect(await client.watches.get(other.watchId!)).toMatchObject({ doneAt: null });
     expect(await client.runs.get(other.id)).toMatchObject({ status: "queued", stoppedAt: null });
     expect((await client.wakeups.pending({ team: "WT" })).map((w) => [w.reason, w.runId]).sort()).toEqual(
       [
@@ -294,7 +294,7 @@ describe("issues", () => {
     await client.runs.update(run.id, { status: "running" });
     const recorded = await client.checks.record({ runId: run.id, title: "The Asks page lists the asks", body: "GET /asks gives 200." });
     await client.issues.remove(["WT-4"]);
-    expect(await client.watches.checks(run.watchId)).toEqual([
+    expect(await client.watches.checks(run.watchId!)).toEqual([
       expect.objectContaining({
         id: recorded.id,
         status: "dropped",
@@ -308,10 +308,10 @@ describe("issues", () => {
     const { client } = await setup();
     const run = await startRun(client, "WT-4");
     await client.runs.update(run.id, { status: "done", sdkSessionId: "sdk-1" });
-    await client.watches.addMessage(run.watchId, { text: "One more thing." });
+    await client.watches.addMessage(run.watchId!, { text: "One more thing." });
     expect((await client.wakeups.pending({ team: "WT" })).map((w) => [w.reason, w.runId])).toEqual([["chat-reply", run.id]]);
     await client.issues.remove(["WT-4"]);
-    expect(await client.watches.get(run.watchId)).toMatchObject({ doneAt: expect.any(String) });
+    expect(await client.watches.get(run.watchId!)).toMatchObject({ doneAt: expect.any(String) });
     expect(await client.wakeups.pending({ team: "WT" })).toEqual([]);
   });
 

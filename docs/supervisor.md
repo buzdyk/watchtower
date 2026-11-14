@@ -144,7 +144,7 @@ The supervisor reports the release of a release run with `reportRelease` in `src
 | The pull changed | Follow-up |
 | -- | -- |
 | A `package.json` outside `packages/runner`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `packages/api/migrations/`, a `drizzle/` directory, `compose.yaml` or a Dockerfile | `up` |
-| `packages/runner`, `packages/contract` or `watchtower.yaml`, and no file of the `up` row. The runner reads `watchtower.yaml` only at its start. | `runner` |
+| `packages/runner` or `packages/contract`, and no file of the `up` row. The runner settings are in the store, not in a file: a change to them needs no follow-up ([runner.md](runner.md#the-settings-of-the-team)). | `runner` |
 | Other files: the api and the web app reload them | none |
 
 The supervisor sets the follow-up of a pull from these rules, not from the agent. A pull that fails before the merge names no follow-up.

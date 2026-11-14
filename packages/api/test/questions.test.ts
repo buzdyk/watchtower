@@ -3,12 +3,20 @@ import { eq } from "drizzle-orm";
 import { ApiRequestError, RUN_IS_RUNNING } from "@watchtower/contract";
 import { questions, watches } from "../src/db/schema.ts";
 import type { PGlite, Transaction } from "@electric-sql/pglite";
+import type { Client } from "@watchtower/contract";
 import { agentRun, decisionInput, issueInput, questionInput, setup } from "./helpers.ts";
 
 async function withRun() {
   const ctx = await setup();
   const run = await agentRun(ctx.client);
   return { ...ctx, run };
+}
+
+// A running ops run with a heartbeat: an ops watch is the watch that has no issue (ADR 0038).
+async function opsRun(client: Client) {
+  const { run } = await client.ops.start({ action: "pull", team: "WT" });
+  await client.runs.update(run.id, { status: "running" });
+  return client.runs.heartbeat(run.id);
 }
 
 describe("questions", () => {
@@ -40,17 +48,17 @@ describe("questions", () => {
     expect(body.issue).toBe("WT-1");
   });
 
-  it("stores an open question with a null issue in a watch without an issue, and the run stays running", async () => {
+  it("stores an open question with a null issue in an ops watch, and the run stays running", async () => {
     const { call, client } = await setup();
-    const run = await agentRun(client, null);
+    const run = await opsRun(client);
     const { status, body } = await call("POST", "/questions", { ...questionInput(run.id), issue: "WT-9" });
     expect(status).toBe(201);
     expect(body).toMatchObject({ runId: run.id, watchId: run.watchId, issue: null, status: "open", answer: null });
     expect((await client.runs.get(run.id)).status).toBe("running");
 
-    // The answer wakes the run, as in a watch with an issue.
+    // The answer wakes the run, as in a watch with an issue. The supervisor gets the wakeup of an ops run (ADR 0017).
     await client.questions.answer(body.id, { optionKey: "b" });
-    expect(await client.wakeups.pending({ team: "WT" })).toEqual([
+    expect(await client.wakeups.pending({ kind: "ops", team: "WT" })).toEqual([
       expect.objectContaining({ runId: run.id, reason: "question-answered", refId: body.id }),
     ]);
   });
@@ -72,7 +80,7 @@ describe("questions", () => {
   it("stores a question of an ended run and leaves the run as it is", async () => {
     const { client, run } = await withRun();
     await client.runs.update(run.id, { status: "done" });
-    await client.runs.create({ watchId: run.watchId, kind: "scoping" });
+    await client.runs.create({ watchId: run.watchId!, kind: "scoping" });
     const question = await client.questions.create(questionInput(run.id));
     expect(question).toMatchObject({ runId: run.id, status: "open" });
     expect((await client.runs.get(run.id)).status).toBe("done");
@@ -81,9 +89,9 @@ describe("questions", () => {
   it("reopens a done watch for a question of its running run", async () => {
     const { client, db, run } = await withRun();
     await client.issues.upsert([issueInput({ key: "WT-1" })]);
-    await db.update(watches).set({ doneAt: "2026-10-21T12:00:00.000Z" }).where(eq(watches.id, run.watchId));
+    await db.update(watches).set({ doneAt: "2026-10-21T12:00:00.000Z" }).where(eq(watches.id, run.watchId!));
     await client.questions.create(questionInput(run.id));
-    expect((await client.watches.get(run.watchId)).doneAt).toBeNull();
+    expect((await client.watches.get(run.watchId!)).doneAt).toBeNull();
     expect((await client.runs.get(run.id)).status).toBe("running");
   });
 
@@ -277,9 +285,9 @@ describe("recorded decisions", () => {
     expect(body.issue).toBe("WT-1");
   });
 
-  it("stores a decision with a null issue in a watch without an issue", async () => {
+  it("stores a decision with a null issue in an ops watch", async () => {
     const { client, call } = await setup();
-    const run = await agentRun(client, null);
+    const run = await opsRun(client);
     const { status, body } = await call("POST", "/questions/decisions", { ...decision(run.id), issue: "WT-9" });
     expect(status).toBe(201);
     expect(body).toMatchObject({ runId: run.id, issue: null, status: "answered", answer: { answeredBy: "agent" } });
@@ -311,7 +319,7 @@ describe("recorded decisions", () => {
   it("records a decision of an ended run and leaves the run as it is", async () => {
     const { client, run } = await withRun();
     await client.runs.update(run.id, { status: "done" });
-    await client.runs.create({ watchId: run.watchId, kind: "scoping" });
+    await client.runs.create({ watchId: run.watchId!, kind: "scoping" });
     const recorded = await client.questions.record(decision(run.id));
     expect(recorded).toMatchObject({ runId: run.id, status: "answered" });
     expect((await client.runs.get(run.id)).status).toBe("done");
@@ -414,30 +422,16 @@ describe("ADR link", () => {
   });
 });
 
-// A create of a question locks the watch row before it reads the issue. A link of an issue locks it before it
-// writes the runs and the questions.
-// PGlite has one connection and cannot run the race, so each test reads pg_locks in the transaction just before
-// the write to questions or runs. A `for update` holds a RowShareLock on watches; a plain select and the update
-// of the watch do not. An insert that refers to the watch (a run, a message) also takes a RowShareLock for the
-// foreign key: no tested transaction does one before the checked write.
-describe("watch row lock", () => {
-  // The lock modes on watches that the transaction holds just before each insert into or update of questions.
-  const watchLocksBeforeQuestionWrites = (client: PGlite) => watchLocksBefore(client, /^(insert into|update) "questions"/);
-
-  // The lock modes on watches that the transaction holds just before each query that matches the pattern.
-  function watchLocksBefore(client: PGlite, pattern: RegExp) {
-    const seen: string[][] = [];
+describe("question writes", () => {
+  // The queries of each transaction that match the pattern.
+  function queriesMatching(client: PGlite, pattern: RegExp) {
+    const seen: string[] = [];
     const transaction = client.transaction.bind(client);
     client.transaction = (<T>(fn: (tx: Transaction) => Promise<T>) =>
       transaction((tx) => {
         const query = tx.query.bind(tx);
         tx.query = (async (text: string, ...rest: unknown[]) => {
-          if (pattern.test(text)) {
-            const { rows } = await query<{ mode: string }>(
-              "SELECT mode FROM pg_locks WHERE relation = 'watches'::regclass AND pid = pg_backend_pid() AND granted ORDER BY mode",
-            );
-            seen.push(rows.map((r) => r.mode));
-          }
+          if (pattern.test(text)) seen.push(text);
           return query(text, ...(rest as []));
         }) as Transaction["query"];
         return fn(tx);
@@ -445,38 +439,12 @@ describe("watch row lock", () => {
     return seen;
   }
 
-  it("POST /questions/decisions locks the watch before it reads the issue", async () => {
-    const { client, db } = await setup();
-    const run = await agentRun(client, null);
-    const seen = watchLocksBeforeQuestionWrites(db.$client);
-    await client.questions.record(decisionInput(run.id));
-    expect(seen).toEqual([expect.arrayContaining(["RowShareLock"])]);
-  });
-
-  it("POST /questions locks the watch before it reads the issue", async () => {
-    const { client, db } = await setup();
-    const run = await agentRun(client, null);
-    const seen = watchLocksBeforeQuestionWrites(db.$client);
-    await client.questions.create(questionInput(run.id));
-    expect(seen).toEqual([expect.arrayContaining(["RowShareLock"])]);
-  });
-
   // The runner sets the run waiting after the turn, so a create writes no run.
   it("POST /questions does not write the run", async () => {
     const { client, db } = await setup();
-    const run = await agentRun(client, null);
-    const seen = watchLocksBefore(db.$client, /^update "runs"/);
+    const run = await opsRun(client);
+    const seen = queriesMatching(db.$client, /^update "runs"/);
     await client.questions.create(questionInput(run.id));
     expect(seen).toEqual([]);
-  });
-
-  it("POST /watches/:id/issue locks the watch before it gives the issue to its questions", async () => {
-    const { client, db } = await setup();
-    await client.issues.upsert([issueInput({ key: "WT-7" })]);
-    const run = await agentRun(client, null);
-    await client.questions.create(questionInput(run.id));
-    const seen = watchLocksBeforeQuestionWrites(db.$client);
-    await client.watches.link(run.watchId, { issue: "WT-7" });
-    expect(seen).toEqual([expect.arrayContaining(["RowShareLock"])]);
   });
 });

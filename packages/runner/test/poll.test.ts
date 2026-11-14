@@ -27,7 +27,6 @@ function pollOf(pending: Wakeup[]) {
     root: "/repo",
     runner: "runner-1",
     env: {},
-    maxRuns: 2,
     pollMs: 5_000,
     heartbeatMs: 30_000,
     processes,

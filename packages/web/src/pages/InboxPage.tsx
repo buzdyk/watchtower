@@ -6,7 +6,7 @@ import { useClient } from "../client.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { NewCount } from "../components/Announce.tsx";
 import { DiskHold } from "../components/DiskHold.tsx";
-import { MAIN_TEAM, teamOfIssue, useTeams } from "../runners.tsx";
+import { teamOfIssue, useTeams } from "../runners.tsx";
 import { NotifyButton } from "../questionAlerts.tsx";
 import { useOpenSightings } from "../openSightings.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
@@ -17,6 +17,7 @@ import { Time } from "../components/Time.tsx";
 import { topicsOf } from "../topics.ts";
 import { QuestionCard } from "./QuestionCard.tsx";
 import { type Focus, SightingCard } from "./SightingCard.tsx";
+import { ownerPath } from "../owner.ts";
 
 // Moves the focus when a row leaves a list page. The focus goes to the next row, or to the
 // previous row when the row was the last, or to the page title when no row is left. `focus`
@@ -227,22 +228,22 @@ export function QuestionsPage() {
 type WatchTeams = Map<string, string> | "failed";
 
 // The disk hold of each team that has an open question: an answer waits on the disks of the runner of the team of its
-// watch (ADR 0033). The key of a question gives its team. A question with no issue is in a chat, so the page loads the
-// watches for its team, only while such a question is open. The holds stay in one place, so the start or the end of the
-// watches load does not remove a line and show it again.
+// watch (ADR 0033). The key of a question gives its team. A question with no issue is of an ops or a check run, so the
+// page loads the watches for its team, only while such a question is open. The holds stay in one place, so the start or
+// the end of the watches load does not remove a line and show it again.
 function QuestionHolds({ shown }: { shown: OpenQuestion[] }) {
   const [watchTeams, setWatchTeams] = useState<WatchTeams | null>(null);
-  const chats = shown.some((q) => !q.question.issue);
+  const noIssue = shown.some((q) => !q.question.issue);
   return (
     <>
-      {chats && <ChatWatches onLoad={setWatchTeams} />}
+      {noIssue && <WatchTeamsLoad onLoad={setWatchTeams} />}
       <Holds shown={shown} watchTeams={watchTeams} />
     </>
   );
 }
 
-// The load ends with the last chat question, and its teams go: a new chat question waits for a new load.
-function ChatWatches({ onLoad }: { onLoad: (teams: WatchTeams | null) => void }) {
+// The load ends with the last question with no issue, and its teams go: a new such question waits for a new load.
+function WatchTeamsLoad({ onLoad }: { onLoad: (teams: WatchTeams | null) => void }) {
   const client = useClient();
   const { data, error } = useLive(() => client.watches.list(), topicsOf("watches"));
   useEffect(() => {
@@ -253,15 +254,17 @@ function ChatWatches({ onLoad }: { onLoad: (teams: WatchTeams | null) => void })
   return null;
 }
 
-// The teams in the order of the teams of the runners. Before the first load of the watches, a chat question has no team
-// yet. After a failed load, or for a watch that is not in the list, it counts as WT, the team of a chat with no team.
+// The teams in the order of the teams of the runners. Only the loaded watches give the team of a question with no issue:
+// an ops watch can be of each team (ADR 0033). Before the first load of the watches, after a failed load, and for a
+// watch that is not in the list, the question has no team and gets no line.
 function Holds({ shown, watchTeams }: { shown: OpenQuestion[]; watchTeams: WatchTeams | null }) {
   const teams = useTeams();
   const of = new Set(
     shown.flatMap(({ question }) => {
       if (question.issue) return [teamOfIssue(question.issue)];
-      if (watchTeams === null) return [];
-      return [(watchTeams !== "failed" && watchTeams.get(question.watchId)) || MAIN_TEAM];
+      if (watchTeams === null || watchTeams === "failed" || question.watchId === null) return [];
+      const team = watchTeams.get(question.watchId);
+      return team ? [team] : [];
     }),
   );
   return [...teams.filter((t) => of.has(t)), ...[...of].filter((t) => !teams.includes(t))].map((team) => (
@@ -398,7 +401,8 @@ function EventPage({ actor, cursor, earlier, empty, onSeen, onOlder, onNewer }: 
 }
 
 function EventCard({ event }: { event: FeedEvent }) {
-  const watchLink = event.watchId && `/watches/${encodeURIComponent(event.watchId)}`;
+  // The page of the watch or the chat of the event (ADR 0038).
+  const watchLink = ownerPath(event);
   return (
     <article className="row event" aria-label={event.watchTitle ? `${event.watchTitle}: ${event.text}` : event.text}>
       <p className="card-meta">
@@ -423,7 +427,7 @@ function EventCard({ event }: { event: FeedEvent }) {
       {/* An open question asks for an answer, so its link is text. */}
       {event.waiting && watchLink && (
         <p className="run-links">
-          <Link to={watchLink}>{event.issue ? "Answer in the watch" : "Answer in the chat"}</Link>
+          <Link to={watchLink}>{event.chatId ? "Answer in the chat" : "Answer in the watch"}</Link>
         </p>
       )}
     </article>

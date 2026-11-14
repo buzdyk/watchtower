@@ -1,8 +1,9 @@
-import type { InProgressWatch, Review } from "@watchtower/contract";
+import type { AutoMerge, InProgressWatch, Review } from "@watchtower/contract";
+import { fixedSettings } from "../src/config.ts";
 import { describe, expect, it } from "vitest";
 import { HeadMovedError } from "../src/github.ts";
 import { createRunner, type RunnerDeps } from "../src/runner.ts";
-import { fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, HEAD_SHA, review, run, type Script, watchWithRuns, memoryBundleFs } from "./fakes.ts";
+import { fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, HEAD_SHA, review, run, type Script, storeSettings, watchWithRuns, memoryBundleFs } from "./fakes.ts";
 
 const idle: Script = async function* () {};
 const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
@@ -23,7 +24,6 @@ const watchRow = (over: Partial<InProgressWatch> = {}): InProgressWatch => ({
   fullHandoff: false,
   issueTitle: "Store the runs",
   issueStatus: "In Review",
-  prompt: "",
   runCount: 1,
   doneRuns: 1,
   latestRun: run({ kind: "handoff", status: "done" }),
@@ -44,7 +44,8 @@ function setup(
     releaseTestPr,
     repos,
     team = "WT",
-  }: { autoMerge?: RunnerDeps["autoMerge"]; releaseTestPr?: number; repos?: RunnerDeps["repos"]; team?: string } = {},
+    settings,
+  }: { autoMerge?: AutoMerge; releaseTestPr?: number; repos?: RunnerDeps["repos"]; team?: string; settings?: RunnerDeps["settings"] } = {},
 ) {
   let now = 0;
   const lines: string[] = [];
@@ -60,9 +61,7 @@ function setup(
     linear: fakeLinear(),
     github,
     worktrees: fakeWorktrees(),
-    mergeMain: "never",
-    autoMerge,
-    ...(releaseTestPr !== undefined ? { releaseTestPr } : {}),
+    settings: settings ?? fixedSettings({ mergeMain: "never", autoMerge, ...(releaseTestPr !== undefined ? { releaseTestPr } : {}) }),
     ...(repos ? { repos } : {}),
     now: () => now,
     log: (line) => lines.push(line),
@@ -379,14 +378,14 @@ describe("the merge check", () => {
     await runner.checkMergeVerdicts();
     expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "wait", reasons: ["the PR has no review round"], headSha: HEAD_SHA });
     const input = await github.prMergeInput({ cwd: "/repo", url: prUrl });
-    github.prMergeInput.mockResolvedValue({ ...input, checks: [{ name: "test", conclusion: "failure" }], files: ["watchtower.yaml"] });
+    github.prMergeInput.mockResolvedValue({ ...input, checks: [{ name: "test", conclusion: "failure" }], files: [".github/workflows/ci.yml"] });
     fake.reviews.list.mockResolvedValue([closedRound()]);
     later();
     await runner.checkMergeVerdicts();
     expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", {
       prUrl,
       decision: "hold",
-      reasons: ["the PR touches hold paths: watchtower.yaml", "checks failed: test (failure)"],
+      reasons: ["the PR touches hold paths: .github/workflows/ci.yml", "checks failed: test (failure)"],
       headSha: HEAD_SHA,
     });
     expect(github.mergePr).not.toHaveBeenCalled();
@@ -480,6 +479,46 @@ describe("the merge check", () => {
     await runner.checkMergeVerdicts();
     expect(fake.watches.mergeVerdict).toHaveBeenCalledWith("w1", { prUrl, decision: "hold", reasons: ["auto_merge is never"], headSha: HEAD_SHA });
     expect(github.mergePr).not.toHaveBeenCalled();
+  });
+
+  // ADR 0036: a change of the settings of the team needs no restart. The next check reads the new values.
+  it("uses a new auto_merge and new merge_hold_paths of the store at the next check", async () => {
+    const store = await storeSettings({ mergeMain: "never", autoMerge: "never" });
+    const { fake, github, runner, later } = setup([watchRow()], { settings: store.settings });
+    await runner.checkMergeVerdicts();
+    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "hold", reasons: ["auto_merge is never"], headSha: HEAD_SHA });
+    await store.write({ autoMerge: "rules", mergeHoldPaths: ["packages/runner/**"] });
+    later();
+    await runner.checkMergeVerdicts();
+    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", {
+      prUrl,
+      decision: "hold",
+      reasons: ["the PR touches hold paths: packages/runner/src/runner.ts"],
+      headSha: HEAD_SHA,
+    });
+    expect(github.mergePr).not.toHaveBeenCalled();
+    await store.write({ mergeHoldPaths: ["docs/**"] });
+    later();
+    await runner.checkMergeVerdicts();
+    expect(github.mergePr).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl, headSha: HEAD_SHA });
+    expect(store.lines).toEqual([
+      "settings: auto_merge: rules (store v2)",
+      "settings: merge_hold_paths: packages/runner/** (store v2)",
+      "settings: merge_hold_paths: docs/** (store v3)",
+    ]);
+  });
+
+  it("holds the test PR of a new release_test_pr at the next check", async () => {
+    const store = await storeSettings({ mergeMain: "never", autoMerge: "rules" });
+    const { fake, github, runner, later } = setup([watchRow()], { settings: store.settings, repos: { target: "buzdyk/watchtower" } });
+    await store.write({ releaseTestPr: 9 });
+    await runner.checkMergeVerdicts();
+    expect(github.mergePr).not.toHaveBeenCalled();
+    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", expect.objectContaining({ decision: "hold" }));
+    await store.write({ releaseTestPr: null });
+    later();
+    await runner.checkMergeVerdicts();
+    expect(github.mergePr).toHaveBeenCalledTimes(1);
   });
 
   it("checks at most once each minute", async () => {

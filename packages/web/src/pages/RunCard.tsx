@@ -159,8 +159,8 @@ const stoppable = (run: Run) =>
 
 // The run fails with "Stopped by the user." and never resumes, so the user confirms first. The API error,
 // such as a 409, shows on the row. After a stop, the focus goes to the error line of the run. A run with no
-// error line gives the focus to its time line.
-function StopRun({
+// error line gives the focus to its time line. The chat page gives the IDs of its Close button and its title.
+export function StopRun({
   run,
   onStopped,
   errorLine,

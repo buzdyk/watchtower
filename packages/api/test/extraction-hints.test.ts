@@ -48,7 +48,7 @@ describe("extraction hints", () => {
     ]);
   });
 
-  it("gives no issue in a watch without an issue, and no worktree when the latest run has none", async () => {
+  it("gives no issue in a chat, and no worktree when the latest run has none", async () => {
     const { client } = await setup();
     const run = await agentRun(client, null);
     await client.extractions.record({ runId: run.id, ...extraction });
@@ -96,7 +96,7 @@ describe("extraction hints", () => {
     const t = await setup();
     const run = await agentRun(t.client, null);
     tick();
-    await t.client.watches.addMessage(run.watchId, { text: "Fix the sync." });
+    await t.client.chats.send(run.chatId!, { text: "Fix the sync." });
     tick();
     await t.client.runs.addMessage(run.id, { text: "I read the sync." });
     tick();
@@ -154,7 +154,7 @@ describe("extraction hints", () => {
     });
     expect((await client.extractions.get(e.id)).hint).toEqual(hint);
     expect((await client.extractions.list()).items[0]?.hint).toEqual(hint);
-    expect((await client.watches.extractions(run.watchId))[0]?.hint).toEqual(hint);
+    expect((await client.watches.extractions(run.watchId!))[0]?.hint).toEqual(hint);
     expect(await client.extractions.pendingHints(EXTRACTION_QUESTION, "WT")).toEqual([]);
   });
 
@@ -191,7 +191,7 @@ describe("extraction hints", () => {
   // The API does not mark a watch done while it has an unfiled extraction. The check covers a store that has one.
   it("lists no extraction on a watch that is done", async () => {
     const { client, db, run } = await recorded();
-    await db.update(watches).set({ doneAt: new Date(clock).toISOString() }).where(eq(watches.id, run.watchId));
+    await db.update(watches).set({ doneAt: new Date(clock).toISOString() }).where(eq(watches.id, run.watchId!));
     expect(await client.extractions.pendingHints(EXTRACTION_QUESTION, "WT")).toEqual([]);
   });
 

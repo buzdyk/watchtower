@@ -74,7 +74,7 @@ describe("reply rounds", () => {
     }
     const next = await client.runs.saveReplyRound(run.id, roundInput([reply("B2")]));
     expect(next.status).toBe("draft");
-    const list = await client.watches.replyRounds(run.watchId);
+    const list = await client.watches.replyRounds(run.watchId!);
     expect(list.map((r) => [r.id, r.status])).toEqual([
       [next.id, "draft"],
       [round.id, "superseded"],
@@ -86,7 +86,7 @@ describe("reply rounds", () => {
     await client.replyRounds.send(round.id);
     if (status === "sent") await finish(client, round.id, { status: "sent", posted: allOf(round) });
     await client.runs.saveReplyRound(run.id, roundInput());
-    expect((await client.watches.replyRounds(run.watchId))[1]!.status).toBe(status);
+    expect((await client.watches.replyRounds(run.watchId!))[1]!.status).toBe(status);
   });
 
   it("supersedes a round that fails behind a newer round, and keeps its error and postedAt", async () => {
@@ -97,7 +97,7 @@ describe("reply rounds", () => {
     const failed = await finish(client, round.id, { status: "failed", error: "GitHub said 502", posted: [b1!.id] });
     expect(failed).toMatchObject({ status: "superseded", error: "GitHub said 502" });
     expect(failed.replies[0]!.postedAt).not.toBeNull();
-    const list = await client.watches.replyRounds(run.watchId);
+    const list = await client.watches.replyRounds(run.watchId!);
     expect(list.map((r) => [r.id, r.status])).toEqual([
       [next.id, "draft"],
       [round.id, "superseded"],
@@ -109,10 +109,10 @@ describe("reply rounds", () => {
     const { call, client } = await setup();
     const first = await agentRun(client);
     await client.runs.update(first.id, { status: "done" });
-    const second = await client.watches.startRun(first.watchId, { kind: "scoping", prompt: "Scope more." });
+    const second = await client.watches.startRun(first.watchId!, { kind: "scoping", prompt: "Scope more." });
     const round = await client.runs.saveReplyRound(second.id, roundInput());
     expect((await call("POST", `/runs/${first.id}/reply-rounds`, roundInput())).status).toBe(409);
-    expect((await client.watches.replyRounds(first.watchId)).map((r) => [r.id, r.status])).toEqual([[round.id, "draft"]]);
+    expect((await client.watches.replyRounds(first.watchId!)).map((r) => [r.id, r.status])).toEqual([[round.id, "draft"]]);
   });
 
   it("returns 409 for a round of an ops run", async () => {
@@ -275,7 +275,7 @@ describe("reply rounds", () => {
     const wakeupId = (await sendWakeup(client, other.id)).id;
     const res = await call("PATCH", `/reply-rounds/${other.id}`, { status: "sent", wakeupId, posted: [round.replies[0]!.id] });
     expect(res.status).toBe(400);
-    expect((await client.watches.replyRounds(run.watchId))[0]!.status).toBe("sending");
+    expect((await client.watches.replyRounds(run.watchId!))[0]!.status).toBe("sending");
   });
 
   it("acks the send-replies wakeup at the end of a send, and returns 409 for a wakeup that is acked", async () => {
@@ -299,7 +299,7 @@ describe("reply rounds", () => {
     await client.replyRounds.send(other.id);
     const wakeupId = (await sendWakeup(client, other.id)).id;
     expect((await call("PATCH", `/reply-rounds/${round.id}`, { status: "sent", wakeupId, posted: allOf(round) })).status).toBe(409);
-    const rounds = await client.watches.replyRounds(run.watchId);
+    const rounds = await client.watches.replyRounds(run.watchId!);
     expect(rounds.find((r) => r.id === round.id)!.status).toBe("sending");
     expect((await sendWakeup(client, other.id)).id).toBe(wakeupId);
   });
@@ -399,10 +399,10 @@ describe("reply rounds", () => {
       else await finish(client, round.id, { status: "sent", posted: allOf(round) });
     }
     if (status === "superseded") await client.runs.saveReplyRound(run.id, roundInput());
-    const before = (await client.watches.replyRounds(run.watchId)).find((r) => r.id === round.id)!;
+    const before = (await client.watches.replyRounds(run.watchId!)).find((r) => r.id === round.id)!;
     const res = await call("POST", `/reply-rounds/${round.id}/posted`, { wakeupId, replyId: round.replies[0]!.id });
     expect(res.status).toBe(409);
-    const after = (await client.watches.replyRounds(run.watchId)).find((r) => r.id === round.id)!;
+    const after = (await client.watches.replyRounds(run.watchId!)).find((r) => r.id === round.id)!;
     expect(after.replies[0]!.postedAt).toBe(before.replies[0]!.postedAt);
   });
 
@@ -418,7 +418,7 @@ describe("reply rounds", () => {
     await client.replyRounds.send(other.id);
     const otherWakeup = (await sendWakeup(client, other.id)).id;
     expect((await call("POST", `/reply-rounds/${round.id}/posted`, { wakeupId: otherWakeup, replyId: b1!.id })).status).toBe(409);
-    const kept = (await client.watches.replyRounds(run.watchId)).find((r) => r.id === round.id)!;
+    const kept = (await client.watches.replyRounds(run.watchId!)).find((r) => r.id === round.id)!;
     expect(kept.replies[0]!.postedAt).toBeNull();
   });
 
@@ -432,7 +432,7 @@ describe("reply rounds", () => {
     const next = await client.runs.saveReplyRound(run.id, roundInput());
     const res = await call("POST", `/reply-rounds/${round.id}/posted`, { wakeupId, replyId: next.replies[0]!.id });
     expect(res).toEqual({ status: 400, body: { error: "the reply is not in the round" } });
-    const rounds = await client.watches.replyRounds(run.watchId);
+    const rounds = await client.watches.replyRounds(run.watchId!);
     expect(rounds.flatMap((r) => r.replies.map((reply) => reply.postedAt))).toEqual([null, null, null, null]);
   });
 

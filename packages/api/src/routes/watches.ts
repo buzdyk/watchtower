@@ -1,12 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, count, desc, eq, inArray, isNull, ne, notExists, notInArray, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNull, ne, notExists, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   ActivityListQuery,
   CreateMessage,
-  CreateSuggestion,
   CreateWatch,
-  LinkWatch,
   DEV_STATUSES,
   DONE_WAITS,
   DropChecks,
@@ -32,7 +30,6 @@ import {
   type RunDocument,
   type StartKind,
   type StartedWatch,
-  type Suggestion,
   type Team,
   type WatchWithRuns,
 } from "@watchtower/contract";
@@ -50,18 +47,19 @@ import {
   wakeups,
   watches,
 } from "../db/schema.ts";
-import { conflict, HttpError, issueHasActiveRun, notFound, now, readBody, teamOfKey, validate } from "../http.ts";
+import { conflict, notFound, now, readBody, teamOfKey, validate } from "../http.ts";
 import { ACTIVITY_RETENTION_DAYS, listWatchActivity } from "./activity.ts";
 import { listAsks } from "./asks.ts";
 import { dropChecks, dropChecksOfPr, listChecks } from "./checks.ts";
 import { listExtractions } from "./extractions.ts";
 import { addUserMessage, latestRunUnstarted, listMessages, messageWaits } from "./messages.ts";
+import { ofWatch } from "./owner.ts";
 import { listReplyRounds } from "./reply-rounds.ts";
 import { listWatchDocuments } from "./run-documents.ts";
-import { active, insertRun, requireChatFits, selectRuns, toRuns } from "./runs.ts";
+import { active, insertRun, requireRunFits, selectRuns, toRuns } from "./runs.ts";
 import { listSearches } from "./searches.ts";
 import { requireRunnerTeam } from "./runner.ts";
-import { addSuggestion, listSuggestions } from "./suggestions.ts";
+import { listSuggestions } from "./suggestions.ts";
 
 export async function requireWatch(store: Reader, id: string): Promise<Watch> {
   const row = await first(store.select(fields(watches)).from(watches).where(eq(watches.id, id)).limit(1));
@@ -69,19 +67,15 @@ export async function requireWatch(store: Reader, id: string): Promise<Watch> {
   return row;
 }
 
-// requireWatch with a row lock (`for update`) until the commit. A link of an issue and a create of a question
-// in the watch take it before they read the issue or write a run: a create does not keep a null issue during a
-// link, and the two do not deadlock. Each write runs in db.write, which first takes the global write lock
-// (ADR 0014), so the writes run one at a time on any pool or api process: the row lock is a second protection.
-export async function lockWatch(store: Store, id: string): Promise<Watch> {
-  const row = await first(store.select(fields(watches)).from(watches).where(eq(watches.id, id)).limit(1).for("update"));
-  if (!row) throw notFound("watch");
-  return row;
-}
-
 // Throws 409 when the watch is done. A done watch gets no new run, no new extraction and no new ask.
 export function requireNotDone(watch: Watch) {
   if (watch.doneAt) throw conflict("the watch is done");
+}
+
+// The issue of a watch that takes a run. Call it after requireRunFits, which gives 400 to a watch without an issue.
+export function issueOf(watch: Watch): string {
+  if (watch.issue === null) throw new Error(`watch ${watch.id} has no issue`);
+  return watch.issue;
 }
 
 // The watch on the issue that is not done, if there is one.
@@ -123,11 +117,6 @@ async function requireIssueInTeam(store: Reader, issue: string) {
   if (await leftTeam(store, issue)) throw conflict(`issue ${issue} left its team: it has another key now`);
 }
 
-// A watch with a chat run is a chat (ADR 0011).
-export async function isChat(store: Reader, watchId: string): Promise<boolean> {
-  return hasRunOfKind(store, watchId, "chat");
-}
-
 // An ops watch holds one ops run: it takes no other run, no issue and no message (ADR 0017).
 export async function isOps(store: Reader, watchId: string): Promise<boolean> {
   return hasRunOfKind(store, watchId, "ops");
@@ -138,7 +127,7 @@ export async function isCheck(store: Reader, watchId: string): Promise<boolean> 
   return hasRunOfKind(store, watchId, "check");
 }
 
-async function hasRunOfKind(store: Reader, watchId: string, kind: "chat" | "ops" | "check"): Promise<boolean> {
+async function hasRunOfKind(store: Reader, watchId: string, kind: "ops" | "check"): Promise<boolean> {
   const row = await first(
     store
       .select({ id: runs.id })
@@ -150,30 +139,28 @@ async function hasRunOfKind(store: Reader, watchId: string, kind: "chat" | "ops"
 }
 
 // Starts the watch and its first run. startedBy: who starts it. An open sighting of the issue becomes watched, with the
-// prompt as its message. More than one chat can be open (ADR 0019). A scoping run needs an issue that is
-// not closed in the store (requireOpenIssue). The team of a watch with an issue is the team of the issue (the refine
-// of CreateWatch gates it). A watch without an issue takes the team of the input, WT without it. Each watch of a team
-// other than WT gets 400 while the team has no runner report: no runner claims its runs (ADR 0033).
+// prompt as its message. A scoping run needs an issue that is not closed in the store (requireOpenIssue). The team of
+// a watch is the team of its issue (the refine of CreateWatch gates it). Each watch of a team other than WT gets 400
+// while the team has no runner report: no runner claims its runs (ADR 0033). A watch always has an issue: a chat
+// starts at POST /chats (ADR 0038).
 export async function startWatch(
   store: Store,
-  input: { issue: string | null; kind: StartKind; prompt: string; fromSighting: boolean; startedBy: Actor; team?: Team },
+  input: { issue: string; kind: StartKind; prompt: string; fromSighting: boolean; startedBy: Actor },
 ): Promise<StartedWatch> {
-  const team = input.issue ? teamOfKey(input.issue) : (input.team ?? "WT");
-  await requireRunnerTeam(store, team, input.issue ? "issue" : "team");
-  if (input.issue && input.kind === "scoping") await requireOpenIssue(store, input.issue);
-  if (input.issue) await requireNoOpenWatch(store, input.issue);
+  const team = teamOfKey(input.issue);
+  await requireRunnerTeam(store, team, "issue");
+  if (input.kind === "scoping") await requireOpenIssue(store, input.issue);
+  await requireNoOpenWatch(store, input.issue);
   const at = now();
   const [watch] = await store
     .insert(watches)
     .values({ id: randomUUID(), issue: input.issue, team, createdAt: at, startedBy: input.startedBy })
     .returning(fields(watches));
   const run = await insertRun(store, watch!, input.kind, input.prompt, { fromSighting: input.fromSighting });
-  if (input.issue) {
-    await store
-      .update(sightings)
-      .set({ status: "watched", message: input.prompt.trim() ? input.prompt : null, watchId: watch!.id, decidedAt: at })
-      .where(and(eq(sightings.issue, input.issue), eq(sightings.status, "open")));
-  }
+  await store
+    .update(sightings)
+    .set({ status: "watched", message: input.prompt.trim() ? input.prompt : null, watchId: watch!.id, decidedAt: at })
+    .where(and(eq(sightings.issue, input.issue), eq(sightings.status, "open")));
   return { watch: watch!, run };
 }
 
@@ -182,7 +169,8 @@ export async function startWatch(
 // stays done, because an issue has one watch that is not done at most. A watch on an issue that left its team
 // (leftTeam) stays done too. The question is still stored and shows on its watch and
 // its issue.
-export async function reopenForRun(store: Store, run: { watchId: string }) {
+export async function reopenForRun(store: Store, run: { watchId: string | null }) {
+  if (run.watchId === null) return;
   const watch = await requireWatch(store, run.watchId);
   if (!watch.doneAt) return;
   if (watch.issue && ((await leftTeam(store, watch.issue)) || (await openWatchOf(store, watch.issue)))) return;
@@ -210,15 +198,14 @@ export async function answerWaits(store: Reader, watchId: string): Promise<boole
 }
 
 // The check of Mark done that keeps the watch open, with the text of its 409. Null when all the checks pass.
-// A queued run would start after the end, so it blocks the same as a running, waiting or interrupted run. An
-// open question blocks, because its answer resumes the run. An open question of a stopped run does not block: its
-// answer is stored, and it resumes no run. An open finding in a review of a run of the watch
-// blocks: a finding with no answer, or a finding with a disputed answer. An open finding of a review whose reviewer
-// run is stopped does not block: no verdict comes from that run. A message that waits for the agent
-// blocks, because it resumes the run. An answer that waits for its run blocks, because the resume of a done watch
-// fails. A chat skips these two checks, because a person leads it (closeWaits). An extraction that the runner
-// files is still unfiled. The unfiled check is last, and the merged-PR check of the runner matches its text with
-// isUnfiledBlock: when it is the block, the runner files the leftover extractions (ADR 0016).
+// A queued run would start after the end, so it blocks the same as a running, waiting or interrupted run. An open
+// question blocks, because its answer resumes the run. An open question of a stopped run does not block: its answer is
+// stored, and it resumes no run. An open finding in a review of a run of the watch blocks: a finding with no answer, or
+// a finding with a disputed answer. An open finding of a review whose reviewer run is stopped does not block: no
+// verdict comes from that run. A message that waits for the agent blocks, because it resumes the run. An answer that
+// waits for its run blocks, because the resume of a done watch fails. An extraction that the runner files is still
+// unfiled. The unfiled check is last, and the merged-PR check of the runner matches its text with isUnfiledBlock: when
+// it is the block, the runner files the leftover extractions (ADR 0016).
 // skip: a run that does not block.
 export async function doneBlocker(store: Store, watch: Watch, skip?: string): Promise<string | null> {
   const run = await first(
@@ -248,9 +235,8 @@ export async function doneBlocker(store: Store, watch: Watch, skip?: string): Pr
       .limit(1),
   );
   if (finding) return "a review of the watch has an open finding";
-  const chat = await isChat(store, watch.id);
-  if (!chat && (await messageWaits(store, watch.id))) return DONE_WAITS.messageWaits;
-  if (!chat && (await answerWaits(store, watch.id))) return DONE_WAITS.answerWaits;
+  if (await messageWaits(store, ofWatch(watch.id))) return DONE_WAITS.messageWaits;
+  if (await answerWaits(store, watch.id)) return DONE_WAITS.answerWaits;
   const unfiled = await first(
     store
       .select({ count: count() })
@@ -316,7 +302,6 @@ async function markDone(store: Store, id: string): Promise<Watch> {
   const draftWait = await draftWaitRun(store, watch.id);
   const blocked = await doneBlocker(store, watch, draftWait ?? undefined);
   if (blocked) throw conflict(blocked);
-  if (await isChat(store, watch.id)) await closeWaits(store, watch.id);
   if (draftWait) {
     await store
       .update(runs)
@@ -344,7 +329,6 @@ async function markMerged(store: Store, id: string, prUrl: string, mergedAt: str
     const [row] = await store.update(watches).set({ prMergedAt }).where(eq(watches.id, watch.id)).returning(fields(watches));
     return { watch: row!, blocked };
   }
-  if (await isChat(store, watch.id)) await closeWaits(store, watch.id);
   const at = now();
   const [done] = await store
     .update(watches)
@@ -383,7 +367,7 @@ export async function requireDevStatus(store: Reader, issue: string): Promise<vo
   }
 }
 
-// True when the issue is closed in the store, the same check as linkIssue. An issue that is not in the store
+// True when the issue is closed in the store. An issue that is not in the store
 // is not closed: the runner reads the live status at the claim.
 export async function closedInStore(store: Reader, issue: string): Promise<boolean> {
   const row = await first(store.select().from(issues).where(eq(issues.key, issue)).limit(1));
@@ -400,54 +384,10 @@ export async function requireOpenIssue(store: Reader, issue: string): Promise<vo
 async function startRun(store: Store, id: string, input: { kind: StartKind; prompt: string }): Promise<Run> {
   const watch = await requireWatch(store, id);
   requireNotDone(watch);
-  await requireChatFits(store, watch, input.kind);
-  if (input.kind === "scoping" && watch.issue) await requireOpenIssue(store, watch.issue);
-  if (input.kind === "implementation") {
-    if (!watch.issue) throw conflict("a dev run needs a watch with an issue");
-    await requireDevStatus(store, watch.issue);
-  }
+  await requireRunFits(store, watch, input.kind);
+  if (input.kind === "scoping") await requireOpenIssue(store, issueOf(watch));
+  if (input.kind === "implementation") await requireDevStatus(store, issueOf(watch));
   return insertRun(store, watch, input.kind, input.prompt, { fromSighting: false });
-}
-
-// The runs of the watch and its questions without an issue take the issue. An open sighting of the
-// issue becomes watched, as in startWatch. The same issue again gives the watch as it is, also when
-// the issue closed after the link: the request writes nothing. The issue must be in the issue store
-// and not closed, and of the team of the watch (ADR 0033).
-// The lock comes first: a question that a create inserts in the watch during the link gets the issue. A create
-// of a question also locks the watch before it writes the run, so the two requests do not deadlock.
-async function linkIssue(store: Store, id: string, issue: string): Promise<Watch> {
-  const watch = await lockWatch(store, id);
-  if (watch.issue === issue) return watch;
-  if (watch.issue) throw conflict(`the watch already has issue ${watch.issue}`);
-  if (await isOps(store, watch.id)) throw conflict("an ops watch takes no issue");
-  if (await isCheck(store, watch.id)) throw conflict("a check watch takes no issue");
-  requireNotDone(watch);
-  if (teamOfKey(issue) !== watch.team) throw conflict(`issue ${issue} is not of the team of the watch, ${watch.team}`);
-  const row = await first(store.select().from(issues).where(eq(issues.key, issue)).limit(1));
-  if (!row) throw new HttpError(404, { error: `issue ${issue} is not synced or does not exist` });
-  if (isClosed(row)) throw conflict(`issue ${issue} is closed`);
-  await requireNoOpenWatch(store, issue);
-  // An issue has one active run at most, also when no watch holds the issue.
-  const run = await first(
-    store
-      .select({ id: runs.id })
-      .from(runs)
-      .where(and(eq(runs.issue, issue), inArray(runs.status, active)))
-      .limit(1),
-  );
-  if (run) throw issueHasActiveRun(issue);
-  const at = now();
-  // A finished run keeps its updatedAt: the run card shows it as the end of the run.
-  await store.update(runs).set({ issue, updatedAt: at }).where(and(eq(runs.watchId, watch.id), inArray(runs.status, active)));
-  await store.update(runs).set({ issue }).where(and(eq(runs.watchId, watch.id), notInArray(runs.status, active)));
-  const runIds = store.select({ id: runs.id }).from(runs).where(eq(runs.watchId, watch.id));
-  await store.update(questions).set({ issue }).where(and(inArray(questions.runId, runIds), isNull(questions.issue)));
-  await store
-    .update(sightings)
-    .set({ status: "watched", watchId: watch.id, decidedAt: at })
-    .where(and(eq(sightings.issue, issue), eq(sightings.status, "open")));
-  const [linked] = await store.update(watches).set({ issue }).where(eq(watches.id, watch.id)).returning(fields(watches));
-  return linked!;
 }
 
 // The PR of the watch. A new URL replaces the PR and its time. A new PR also clears prMergedAt, mergeDoneAt and mergeVerdict:
@@ -508,20 +448,20 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
       return c.json({
         ...watch,
         runs: await toRuns(db, list),
-        suggestions: await listSuggestions(db, watch.id),
-        messageWaits: await messageWaits(db, watch.id),
+        suggestions: await listSuggestions(db, ofWatch(watch.id)),
+        messageWaits: await messageWaits(db, ofWatch(watch.id)),
         answerWaits: await answerWaits(db, watch.id),
-        latestRunUnstarted: await latestRunUnstarted(db, watch.id),
+        latestRunUnstarted: await latestRunUnstarted(db, ofWatch(watch.id)),
         draftWaitRunId: await draftWaitRun(db, watch.id),
         issueStatus: await issueStatus(db, watch.issue),
-        searches: await listSearches(db, watch.id),
+        searches: await listSearches(db, ofWatch(watch.id)),
       } satisfies WatchWithRuns);
     })
     // The activity of all the runs of the watch, newest first.
     .get("/:id/activity", async (c) => {
       const { limit } = validate(ActivityListQuery, c.req.query());
       const watch = await requireWatch(db, c.req.param("id"));
-      return c.json((await listWatchActivity(db, watch.id, limit, activityRetentionDays)) satisfies Activity[]);
+      return c.json((await listWatchActivity(db, ofWatch(watch.id), limit, activityRetentionDays)) satisfies Activity[]);
     })
     .post("/:id/runs", async (c) => {
       const input = await readBody(c, StartWatchRun);
@@ -530,7 +470,7 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
     })
     .get("/:id/messages", async (c) => {
       const watch = await requireWatch(db, c.req.param("id"));
-      return c.json((await listMessages(db, watch.id)) satisfies Message[]);
+      return c.json((await listMessages(db, ofWatch(watch.id))) satisfies Message[]);
     })
     // A done watch gets no message: no run resumes in it. An ops watch gets no message: the ops agent reads
     // only the answers to its questions (ADR 0017).
@@ -540,21 +480,13 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
         const watch = await requireWatch(tx, c.req.param("id"));
         requireNotDone(watch);
         if (await isOps(tx, watch.id)) throw conflict("an ops watch takes no message");
-        return addUserMessage(tx, watch.id, input.text);
+        return addUserMessage(tx, ofWatch(watch.id), input.text);
       });
       return c.json(row satisfies Message, 201);
     })
-    // An issue list of the agent of a run of the watch. A done watch also takes it: it starts no run.
-    .post("/:id/suggestions", async (c) => {
-      const input = await readBody(c, CreateSuggestion);
-      const { row, repeat } = await db.write(async (tx) =>
-        addSuggestion(tx, (await requireWatch(tx, c.req.param("id"))).id, input),
-      );
-      return c.json(row satisfies Suggestion, repeat ? 200 : 201);
-    })
     .get("/:id/extractions", async (c) => {
       const watch = await requireWatch(db, c.req.param("id"));
-      return c.json((await listExtractions(db, watch.id)) satisfies Extraction[]);
+      return c.json((await listExtractions(db, ofWatch(watch.id))) satisfies Extraction[]);
     })
     .get("/:id/asks", async (c) => {
       const watch = await requireWatch(db, c.req.param("id"));
@@ -607,11 +539,6 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
     })
     .post("/:id/reopen", async (c) => {
       const watch = await db.write((tx) => reopen(tx, c.req.param("id")));
-      return c.json(watch satisfies Watch);
-    })
-    .post("/:id/issue", async (c) => {
-      const { issue } = await readBody(c, LinkWatch);
-      const watch = await db.write((tx) => linkIssue(tx, c.req.param("id"), issue));
       return c.json(watch satisfies Watch);
     })
     .post("/:id/pr", async (c) => {

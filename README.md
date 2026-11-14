@@ -9,7 +9,7 @@ The stack is TypeScript ([ADR 0005](docs/adrs/0005-watch-tower-is-full-typescrip
 |---|---|---|
 | `packages/contract` | zod schemas and the typed API client. The other packages use it. | |
 | `packages/api` | HTTP API (Hono) and the Postgres store (drizzle, `pg`) | 8100 |
-| `packages/web` | Web app (React, Vite): Dashboard, inbox (Routing, Questions, Extractions, Asks), Events, Process, watches (Scoping, Dev, Handoff, Chats, Done), issue page | 4800 |
+| `packages/web` | Web app (React, Vite): Needs you, inbox (Routing, Questions, Extractions, Asks), Events, Process, watches (Scoping, Dev, Handoff, Chats, Done), issue page | 4800 |
 | `packages/runner` | Claims runs and starts and resumes their agents with the `watchtower` tools and the read-only Linear tools | |
 | `specs/quint` | Quint models of the process, checked by the simulator: [specs/quint/README.md](specs/quint/README.md) | |
 
@@ -43,7 +43,7 @@ Open http://localhost:4800. For the details, see:
 
 - [docs/stack.md](docs/stack.md): the database, compose only, `pnpm dev:api` and `pnpm dev:web`, the API token.
 - [docs/worktrees.md](docs/worktrees.md): worktrees, their stacks, and a run of the runner.
-- [docs/runner.md](docs/runner.md): the runner, its team, its env and `watchtower.yaml`.
+- [docs/runner.md](docs/runner.md): the runner, its team, its env and the settings of its team (the settings page of the web app).
 - [docs/supervisor.md](docs/supervisor.md): the supervisor, the ops actions and the ops agent.
 - [docs/events.md](docs/events.md): the stream of changes at `GET /events`.
 - [docs/migrations.md](docs/migrations.md): a change to the schema.

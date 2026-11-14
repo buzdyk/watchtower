@@ -39,7 +39,8 @@ export function IssuePage({ issue }: { issue: string }) {
     ]);
     // A question, its run and its watch keep the key of the issue, also when the issue moves to a new key
     // (WT-796). So the runs of the issue have the run of each question, except in rows from before WT-796.
-    const watchOf = new Map(runs.map((r) => [r.id, r.watchId] as const));
+    // A run of an issue is a run of a watch: a chat has no issue.
+    const watchOf = new Map(runs.flatMap((r) => (r.watchId === null ? [] : [[r.id, r.watchId] as const])));
     return { open, answered: newestFirst(answered), runs, watches, watchOf };
   }, topicsOf("questions", "runs", "watches"));
   const { data, error, loading } = state;
@@ -207,7 +208,7 @@ function StartDevRun({ issue }: { issue: string }) {
       let watchId: string;
       try {
         watchId = watch
-          ? (await client.runs.create({ watchId: watch.id, kind: "implementation" })).watchId
+          ? (await client.runs.create({ watchId: watch.id, kind: "implementation" })).watchId!
           : await newWatch();
       } catch (err) {
         // Another tab marked the watch done after the list loaded.

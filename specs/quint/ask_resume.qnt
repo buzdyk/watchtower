@@ -3,7 +3,7 @@
 // Models: the agent asks in a turn, and the run waits after the turn. The user or the overseer
 // answers, and the answer makes a wakeup. The runner resumes the run with all the pending answers
 // of the run in one turn, and acks them at the start of the turn. Mark done, the drop of the
-// answers of a chat, the overseer's end of a waiting run, and the stop of a run by the user.
+// answers of a done watch, the overseer's end of a waiting run, and the stop of a run by the user.
 // Leaves out: the runner stop and crash, the heartbeat check and the usage limit (segment 2), chat
 // messages, the publish of a draft, record_decision (an answer with no wakeup).
 // Maps to the code:
@@ -15,7 +15,7 @@
 //                then the turn. The poll starts it only when the run has no open question.
 //   ackStart     onStart of resume(): the acks of the batch.
 //   dropAnswers  resume() after a 409 on a done watch: the runner acks each answer.
-//   markDone     markDone() and closeWaits() in packages/api/src/routes/watches.ts.
+//   markDone     markDone() in packages/api/src/routes/watches.ts.
 //   stop         POST /runs/:id/stop (packages/api/src/routes/runs.ts).
 //   overseer     a Claude session that a person starts over SSH. It answers through the same api
 //                as the user, so the store records "user" for both. It defers a question that
@@ -148,16 +148,12 @@ module ask_resume {
     w' = setRun(w, r, x => { ...x, status: Done }).tick(),
   }
 
-  // The user or the overseer marks the watch done. In a chat, each answer that waits gets an ack
-  // with delivered false.
+  // The user or the overseer marks the watch done. An answer that waits for its run blocks it (doneBlocked).
   def canMarkDone(watch: int): bool = not(w.watchDone.get(watch)) and not(doneBlocked(w, watch))
 
   action markDone(watch: int): bool = all {
     canMarkDone(watch),
-    val closed = if (isChat(watch)) w.wakeups.map(k =>
-      if (not(k.acked) and runWatch.get(k.runId) == watch and k.reason == QuestionAnswered) { ...k, acked: true, delivered: false } else k
-    ) else w.wakeups
-    w' = { ...w, watchDone: w.watchDone.set(watch, true), wakeups: closed }.tick(),
+    w' = { ...w, watchDone: w.watchDone.set(watch, true) }.tick(),
   }
 
   // The user stops a run. An open question of the run stays open, and does not block Mark done.
@@ -194,14 +190,14 @@ module ask_resume {
     question.status == Open implies (isActive(w.runs.get(question.runId).status) or w.runs.get(question.runId).stopped)
   })
 
-  // Each answer has one wakeup, except an answer to a question of a stopped run. An answer goes to no agent only in
-  // a chat that is done, or when the stop acks its wakeup.
+  // Each answer has one wakeup, except an answer to a question of a stopped run. An answer goes to no agent only
+  // when the stop acks its wakeup.
   val noLostAnswer = QUESTIONS.forall(q => {
     val question = w.questions.get(q)
     val stopped = w.runs.get(question.runId).stopped
     question.status == Answered implies and {
       answerWakeups(q).size() == 1 or (stopped and answerWakeups(q).size() == 0),
-      answerWakeups(q).forall(k => (k.acked and not(k.delivered)) implies (stopped or (isChat(runWatch.get(k.runId)) and w.watchDone.get(runWatch.get(k.runId))))),
+      answerWakeups(q).forall(k => (k.acked and not(k.delivered)) implies stopped),
     }
   })
 
@@ -269,14 +265,7 @@ module ask_resume {
       .then(resume(2))
       .expect(and { inv, w.runs.get(2).status == Running })
 
-  // In a chat, Mark done drops an answer whose run ended before its turn.
-  run chatDropTest =
-    init
-      .then(createRun(1)).then(claim(1)).then(ask(1, 1, false)).then(endTurn(1, Waiting))
-      .then(answer(ByUser, 1)).then(endWaiting(1)).then(markDone(1))
-      .expect(and { inv, w.wakeups.forall(k => k.acked and not(k.delivered) and k.given == 0) })
-
-  // Outside a chat, the same answer keeps the watch open until the run gets it.
+  // An answer whose run ended before its turn keeps the watch open until the run gets it.
   run answerBlocksDoneTest =
     init
       .then(createRun(2)).then(claim(2)).then(ask(2, 1, false)).then(endTurn(2, Waiting))

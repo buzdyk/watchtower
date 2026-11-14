@@ -1,9 +1,8 @@
 import { join } from "node:path";
-import { globRegex, HandoffProof, HandoffReview } from "@watchtower/contract";
+import { DEFAULT_TEAM_SETTINGS, globRegex, HandoffProof, HandoffReview } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
 import { heldCase, readCases, report, reportTable, type Result } from "../eval/handoff/cases.ts";
 import { askCases } from "../eval/handoff/run.ts";
-import { DEFAULT_MERGE_HOLD_PATHS } from "../src/config.ts";
 import handoff from "../src/jev-handoff.json" with { type: "json" };
 
 const cases = readCases(join(import.meta.dirname, "..", handoff.cases));
@@ -17,7 +16,7 @@ describe("the cases of the handoff question", () => {
   });
 
   it("labels full review on each PR that touches a merge hold path, as the runner picks", () => {
-    const globs = DEFAULT_MERGE_HOLD_PATHS.map(globRegex);
+    const globs = DEFAULT_TEAM_SETTINGS.mergeHoldPaths.map(globRegex);
     const held = cases.filter((c) => c.files.some((f) => globs.some((g) => g.test(f.path))));
     expect(held.length).toBeGreaterThan(0);
     for (const c of held) expect(c.label.review, c.id).toBe("full");

@@ -31,7 +31,7 @@ Only the runner of `WT` records release checks (`record_check`), gives a check r
 
 ### The runner rows of the web app
 
-The Dashboard and the Ops page show one runner row for each team of `GET /runners`, in its order. `WT` always has a row. A row has the team, the repo of the runner report, the lease, the version, then the checkout, disk and claim lines of the runner of that team. The lease part names the pid of the holder, or says that no runner holds the lease. For a lease that expired, it also gives the end of that lease. A released lease is null in the api and has no end time, so the row gives no time for it. After a failed refresh of `GET /runners`, it says that the lease did not refresh. After a failed first load, the row shows only the team, and the claim line says that it could not load the state of the claim. The version part compares the contract of the runner report with the `contract` of `GET /health`: current, older (with a link to Restart the runner of that team on the Ops page), or unknown. The sections below say "the row of the team" for this row. Scoping and Chats show the checkout part of each row.
+The Ops page shows one runner row for each team of `GET /runners`, in its order. `WT` always has a row. A row has the team, the repo of the runner report, the lease, the version, then the checkout, disk and claim lines of the runner of that team. The lease part names the pid of the holder, or says that no runner holds the lease. For a lease that expired, it also gives the end of that lease. A released lease is null in the api and has no end time, so the row gives no time for it. After a failed refresh of `GET /runners`, it says that the lease did not refresh. After a failed first load, the row shows only the team, and the claim line says that it could not load the state of the claim. The version part compares the contract of the runner report with the `contract` of `GET /health`: current, older (with a link to Restart the runner of that team on the Ops page), or unknown. The sections below say "the row of the team" for this row. Scoping and Chats show the checkout part of each row. Needs you shows a warning, with a link to the Ops page of the team, when the lease, the version, the checkout, the disks or the claim of the row warn. It also warns of a usage limit: a pause at a usage limit, or a reset time that passed while the runner did not resume.
 
 With two teams or more, the start form of a chat has a Team picker, `WT` first and picked. A watch on an issue takes the team of the key and has no picker.
 
@@ -54,10 +54,12 @@ A resume that ends at the block of its wakeup, with a live stream, gets no skip.
 The limit comes from, in this order:
 
 - `MAX_RUNS=N` on the command line of make or in the env of make, which passes `--max-runs N` to `serve`.
-- `max_runs: N` in `watchtower.yaml`. `make runner` with no `MAX_RUNS` passes no flag, so the file keeps the limit across restarts. The runner action of the Ops page runs `make runner` in the env of the supervisor: a `MAX_RUNS` in that env passes the flag at each restart.
-- The default, 5.
+- `max_runs` of the settings of the team: see [The settings of the team](#the-settings-of-the-team). `make runner` with no `MAX_RUNS` passes no flag, so the settings keep the limit across restarts. The runner action of the Ops page runs `make runner` in the env of the supervisor: a `MAX_RUNS` in that env passes the flag at each restart.
+- The default, 5, when the team has no settings version.
 
-A `max_runs` that is not a whole number of 1 or more stops the start: `watchtower.yaml: max_runs must be a whole number of 1 or more.` The start log has one line `max_runs: N (<source>)`.
+A `--max-runs` that is not a whole number of 1 or more stops the start: `--max-runs must be a whole number of 1 or more.` The start log has one line `max_runs: N (<source>)`.
+
+A new `max_runs` in the settings applies with no restart. With a higher limit, the runner claims and resumes up to the new limit at once. With a lower limit, no turn stops: the runner starts no new turn until the turns are under the limit. With `--max-runs`, a new `max_runs` of the settings does not apply.
 
 ## The stop
 
@@ -118,13 +120,13 @@ The runner fast-forwards its primary checkout to `origin/main` once each minute,
 - has a compose stack up
 - has a run in a turn.
 
-`.data/runner.log` says why, once for each reason. The runner also reports each update to the api, with its team. The row of the team on the Dashboard, the Ops page, Scoping and Chats shows the commit of the checkout, or how far it is behind `origin/main` and why the runner did not update it. With no report for 5 minutes, the row says so. The update moves only files: it restarts neither the runner nor a stack. A restart is `make runner`, or the runner action of the supervisor: see [supervisor.md](supervisor.md).
+`.data/runner.log` says why, once for each reason. The runner also reports each update to the api, with its team. The row of the team on the Ops page, Scoping and Chats shows the commit of the checkout, or how far it is behind `origin/main` and why the runner did not update it. With no report for 5 minutes, the row says so. The update moves only files: it restarts neither the runner nor a stack. A restart is `make runner`, or the runner action of the supervisor: see [supervisor.md](supervisor.md).
 
 ## The disk hold
 
 Before each claim, and before it resumes a run on a wakeup, the runner reads the free space of the disks of `/var/lib/docker` and `/`. When one disk has less than `WATCHTOWER_DISK_MIN_FREE_GIB` GiB free (default 5, 0 holds no run), the runner claims no run and resumes no run. The wakeups stay pending, and the runs that run go on. A publish and the filing of an extraction go on, because they write only to Linear.
 
-A disk that the runner cannot read does not hold the runs. When the statfs of a disk does not answer in 10 s, the runner stops the read and shows a disk error. `.data/runner.log` says when a hold starts and ends. The row of the team on the Dashboard and the Ops page shows the free space of each disk, why no run of that team starts, and an error of a disk. With no report for 5 minutes, the row says so. The page of a watch shows the hold of the team of the watch. The Questions inbox shows the hold of each team that has an open question, with the team in the line.
+A disk that the runner cannot read does not hold the runs. When the statfs of a disk does not answer in 10 s, the runner stops the read and shows a disk error. `.data/runner.log` says when a hold starts and ends. The row of the team on the Ops page shows the free space of each disk, why no run of that team starts, and an error of a disk. With no report for 5 minutes, the row says so. The page of a watch shows the hold of the team of the watch. The Questions inbox shows the hold of each team that has an open question, with the team in the line.
 
 When `/var/lib/docker` is low, the runner runs the prune script of the runner package, `packages/runner/bin/prune` (see `docs/stack.md`), in the background. The script is the recipe of `make prune`, so a runner from the package can prune also when `WATCHTOWER_REPO` has no `make prune`. It runs in the `bin/` directory of the package, with no `WATCHTOWER_RUN` and the default `PRUNE_AGE`. The poll does not wait for it. The prune touches no running container, named volume, image or bind mount. So it is safe while the agent stacks build and run. With `WATCHTOWER_DISK_MIN_FREE_GIB=0`, no prune runs.
 
@@ -185,7 +187,7 @@ The runner stops the claims and tries again after 1 minute when:
 - the claim response body cannot be read as JSON
 - the api has another contract version.
 
-Each stop in a row doubles the wait, up to 1 hour. A version stop and a stop for an unreadable claim each have their own series. The row of the team on the Dashboard and the Ops page shows the stop, its cause and the next try.
+Each stop in a row doubles the wait, up to 1 hour. A version stop and a stop for an unreadable claim each have their own series. The row of the team on the Ops page shows the stop, its cause and the next try.
 
 Before each claim, the runner reads `GET /health`. When its `contract` is not the `CONTRACT_VERSION` of the runner, the runner stops the claims, and the row of the team says that the runner has an older contract, with a link to Restart the runner of the team. In `WT`, the reason of the stop says to run `make runner` or the runner action of the Ops page. In a project devcontainer, it says that the supervisor installs the runner package of the api when no run of the team runs, or to run the runner action of the Ops page (`PROJECT_CONTRACT_STOP`). The api reloads the contract after a checkout update, and the runner does not. An api that does not answer in 5 s, that answers with an error, or that sends no version, does not stop the claims. At the next try, when the two versions are the same, the stop clears and the runner claims. When the runner cannot read the version at the next try, it claims, and the stop stays until the claim gives a readable run or no run. `.data/runner.log` says once that the runner cannot read the version, and says it again only after a read that succeeds. The version is a hash of the JSON Schema of each contract schema. The function of a refine or of a transform is not in the JSON Schema, so a change to it does not change the version. The version covers only the schemas: a shared constant such as `LEASE_TTL_MS` is not in the version, so a change to it does not change the version.
 
@@ -205,7 +207,7 @@ The claim reads the live issue in Linear only before the first turn. A scoping r
 
 ## The usage-limit pause
 
-When a turn stops at a Claude usage limit, the run is interrupted with a usage-limit wakeup. The wakeup is due at the reset: the `resetsAt` of the Agent SDK, or 15 minutes from now when the SDK gives none or one less than 1 minute ahead. Until then, the runner claims no run and resumes no run. A publish and the filing of an extraction go on. A restart of the runner keeps the pause, because the runner reads it from the pending wakeups. The row of the team on the Dashboard and the Ops page shows the reset time.
+When a turn stops at a Claude usage limit, the run is interrupted with a usage-limit wakeup. The wakeup is due at the reset: the `resetsAt` of the Agent SDK, or 15 minutes from now when the SDK gives none or one less than 1 minute ahead. Until then, the runner claims no run and resumes no run. A publish and the filing of an extraction go on. A restart of the runner keeps the pause, because the runner reads it from the pending wakeups. The row of the team on the Ops page shows the reset time.
 
 ## Merge runs and handoff runs
 
@@ -261,9 +263,15 @@ With either setting, a queued dev run is held while an open blocker in its team 
 
 A blocker in another team does not hold or stack a dev run: its code is in another repo, and the runner does no work over two repos (WT-424).
 
-## watchtower.yaml
+## The settings of the team
 
-`watchtower.yaml` is at the root of the checkout that runs the runner, not of `WATCHTOWER_REPO`. The runner reads the file only when it starts. A pull or a release that changes the file gives the follow-up `runner`, or `up` when a file of the `up` row changed too: see [supervisor.md](supervisor.md#the-follow-up-of-a-pull). A key or a value that the runner does not know stops its start. The start log names each value and its source.
+The store holds the runner settings of each team, with versions ([ADR 0036](adrs/0036-the-store-holds-the-runner-settings-of-each-team.md)). A person changes them on the settings page of the web app. A run cannot change them. No file of the checkout gives settings.
+
+The runner reads the settings of its team (`GET /teams/:team/settings`) when it starts, and again on each change of the topic `team_settings_versions` and on each `ready` of the stream of changes ([events.md](events.md)). A change needs no commit and no restart: the next merge check, merge queue, handoff queue, publish or check run uses the new value.
+
+- **The start.** The start log has one line for each setting: `<key>: <value> (<source>)`. The source is `store vN`, `default: no settings version` when the team has no version (the 404 `settings of the team not found`), or `flag --max-runs`. When the read fails with another error, also with another 404, the runner does not start: `make runner` shows the error, and the runner exits 1.
+- **A change.** The runner logs one line for each changed setting with the new version, for example `settings: auto_merge: rules (store v3)`.
+- **A failed read after the start.** The runner keeps the last values and logs the error. The next change or `ready` reads again. The api does not delete a version: after the runner read a version, a 404 of no settings version is a failed read.
 
 | Key | Values | Default |
 |---|---|---|
@@ -272,9 +280,10 @@ A blocker in another team does not hold or stack a dev run: its code is in anoth
 | `dev_after_scoping` | `auto`: the publish of a scoping run queues the dev runs ([ADR 0020](adrs/0020-the-publish-queues-the-dev-runs.md)), or `manual`: the user starts each dev run | `manual` |
 | `auto_merge` | `never`, or `rules`: the runner merges a PR when the merge rule gives `merge` ([ADR 0021](adrs/0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md)). With either value, the merge check stores the verdict on the watch. | `never` |
 | `max_runs` | the most agent turns of the runner at a time: the claimed runs and the resume turns. A whole number of 1 or more. The `--max-runs` flag of `serve` goes over it: see [The limit of the turns](#the-limit-of-the-turns). | `5` |
-| `merge_hold_paths` | the globs of the paths that hold a PR from a merge by the runner. A glob is a path from the root of `WATCHTOWER_REPO`, with `**`, `*` and `?` only. A list in the file replaces the default list. The defaults are paths of the watchtower repo: for another `WATCHTOWER_REPO`, set `merge_hold_paths`. | `docs/adrs/**`, `.github/**`, `.devcontainer/**`, `watchtower.yaml`, `packages/api/migrations/**`, `packages/contract/src/merge.ts`, `packages/runner/src/gate.ts`, `packages/runner/src/config.ts`, `packages/runner/src/merge-check.ts`, `packages/runner/src/publish-check.ts`, `packages/runner/src/test-tools.ts`, `packages/runner/src/pr-url.ts`, `packages/runner/src/search.ts` |
+| `release_test_pr` | the number of the test PR of the release checks in `WATCHTOWER_REPO` ([ADR 0027](adrs/0027-a-check-run-writes-to-one-test-pr-through-the-runner.md)). A check run then gets the test tools, which write only to this PR and its watch, and the merge check holds the PR. None: a check run only reads. | none |
+| `merge_hold_paths` | the globs of the paths that hold a PR from a merge by the runner. A glob is a path from the root of `WATCHTOWER_REPO`, with `**`, `*` and `?` only. The defaults are paths of the watchtower repo: for another `WATCHTOWER_REPO`, set `merge_hold_paths`. | the `mergeHoldPaths` of `DEFAULT_TEAM_SETTINGS` in `packages/contract/src/settings.ts` ([ADR 0036](adrs/0036-the-store-holds-the-runner-settings-of-each-team.md)) |
 
-With no file, each key has its default.
+With no settings version, each key has its default.
 
 ## The activity log
 

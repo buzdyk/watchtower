@@ -253,7 +253,7 @@ export function createOpsTools({
 
   // True when a turn of this run posted the note of the command, with or without local commits.
   const notes = [executeNote(action, 0, team), executeNote(action, 1, team)];
-  const ranBefore = async () => (await client.watches.messages(r.watchId)).some((m) => m.runId === r.id && notes.includes(m.text));
+  const ranBefore = async () => (await client.watches.messages(r.watchId!)).some((m) => m.runId === r.id && notes.includes(m.text));
 
   // The contract version of the api, as GET /health gives it. Null when the api gives none, and the error when the
   // read fails.
@@ -834,7 +834,7 @@ const PULL_FILES_UNKNOWN = "git cannot read the files of the merge, so the follo
 
 const FOLLOW_UP_WHY: Record<OpsFollowUp, string> = {
   up: "The pull changed the dependencies or the image of the stack. They take effect after up.",
-  runner: "The pull changed the runner or watchtower.yaml. The change and the new dependencies of the runner take effect after runner.",
+  runner: "The pull changed the runner. The change and the new dependencies of the runner take effect after runner.",
 };
 
 function block(title: string, text: string): string {

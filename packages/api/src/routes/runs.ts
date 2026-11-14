@@ -37,21 +37,23 @@ import {
   type Release,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
-import { activeRunStatuses, bundleVersions, checks, fields, releases, type Row, runStacks, runs, wakeups, watches } from "../db/schema.ts";
+import { activeRunStatuses, bundleVersions, chats, checks, fields, releases, type Row, runStacks, runs, wakeups, watches } from "../db/schema.ts";
 import { conflict, HttpError, issueHasActiveRun, notFound, now, readBody, validate, watchHasActiveRun } from "../http.ts";
 import { ACTIVITY_RETENTION_DAYS, insertActivity, listRunActivity } from "./activity.ts";
 import { findBundleVersion } from "./bundles.ts";
 import { endChecks } from "./checks.ts";
+import { requireChat, requireChatOpen } from "./chats.ts";
 import { giveBackMessage, insertMessage, wakeForWaitingMessages } from "./messages.ts";
+import { byOwner, ownerOf, requireWatchRun } from "./owner.ts";
 import { failRunningRelease, finishRelease } from "./releases.ts";
 import { addReplyRound } from "./reply-rounds.ts";
 import { listRunDocuments, putRunDocument } from "./run-documents.ts";
 import { addWakeup } from "./wakeups.ts";
 import {
   doneBlocker,
-  isChat,
   isCheck,
   isOps,
+  issueOf,
   requireDevStatus,
   requireNotDone,
   requireOpenIssue,
@@ -124,12 +126,14 @@ const turnEnds: ReadonlySet<RunRow["status"]> = new Set(["waiting", "done", "fai
 // message waits, the watch stays open, and the end of the next turn ends it.
 async function endOpsWatch(tx: Store, before: RunRow, row: RunRow) {
   if ((row.kind !== "ops" && row.kind !== "check") || isEnded(before.status) || !isEnded(row.status)) return;
-  if (row.kind === "check") await endChecks(tx, row);
+  // An ops run and a check run are runs of a watch.
+  if (row.kind === "check") await endChecks(tx, { ...row, watchId: row.watchId! });
   if (row.opsAction === "release") await failRunningRelease(tx, row.id, row.updatedAt);
   await closeOpsWatch(tx, row);
 }
 
 async function closeOpsWatch(tx: Store, row: RunRow) {
+  if (row.watchId === null) return;
   const watch = await requireWatch(tx, row.watchId);
   if (watch.doneAt || (await doneBlocker(tx, watch))) return;
   await tx.update(watches).set({ doneAt: row.updatedAt }).where(eq(watches.id, watch.id));
@@ -186,8 +190,9 @@ export async function activeCheckRun(store: Reader, exceptId?: string): Promise<
       .limit(1),
   );
   if (!row) return null;
-  const { releaseId, sha, ...run } = row;
-  return { ...run, release: releaseId === null ? null : { id: releaseId, sha } };
+  // A check run is a run of a check watch.
+  const { releaseId, sha, watchId, ...run } = row;
+  return { ...run, watchId: watchId!, release: releaseId === null ? null : { id: releaseId, sha } };
 }
 
 // The runs, each with its waitsForCheck. One read of the active check run, and only when a row is a queued check run.
@@ -225,20 +230,25 @@ const isPending = async (store: Reader, runId: string, wakeupId: string) =>
       .limit(1),
   ));
 
-// Throws 409 when another active run exists for the issue or in the watch. The store holds the rule: the
-// indexes runs_active_issue_unique and runs_active_watch_unique. A write that this check does not stop gets
-// the same 409 from onError in app.ts. The check stays for its clear error.
-async function requireNoActiveRun(store: Reader, run: { watchId: string; issue: string | null }, exceptId?: string) {
-  const taken = (column: typeof runs.issue | typeof runs.watchId, value: string) =>
+// Throws 409 when another active run exists for the issue, in the watch or in the chat. The store holds the rule:
+// the indexes runs_active_issue_unique, runs_active_watch_unique and runs_active_chat_unique. A write that this check
+// does not stop gets the same 409 from onError in app.ts. The check stays for its clear error.
+export async function requireNoActiveRun(
+  store: Reader,
+  run: { watchId: string | null; chatId: string | null; issue: string | null },
+  exceptId?: string,
+) {
+  const taken = (where: ReturnType<typeof eq>) =>
     first(
       store
         .select({ id: runs.id })
         .from(runs)
-        .where(and(eq(column, value), inArray(runs.status, active), exceptId ? ne(runs.id, exceptId) : undefined))
+        .where(and(where, inArray(runs.status, active), exceptId ? ne(runs.id, exceptId) : undefined))
         .limit(1),
     );
-  if (run.issue && (await taken(runs.issue, run.issue))) throw issueHasActiveRun(run.issue);
-  if (await taken(runs.watchId, run.watchId)) throw watchHasActiveRun();
+  if (run.issue && (await taken(eq(runs.issue, run.issue)))) throw issueHasActiveRun(run.issue);
+  const owner = ownerOf(run);
+  if (await taken(byOwner(runs, owner))) throw owner.chatId !== null ? conflict("the chat has an active run") : watchHasActiveRun();
 }
 
 // The runner-restarted wakeups of the run since its last other wakeup. A file-extraction, a scoping-complete
@@ -262,9 +272,9 @@ async function interruptsInARow(store: Reader, runId: string): Promise<number> {
 export const ofClaimer = (kind: "ops" | undefined) =>
   kind === "ops" ? eq(runs.kind, "ops") : sql`${runs.kind} is distinct from 'ops'`;
 
-// The runs of the watches of the team (ADR 0033).
+// The runs of the watches and of the chats of the team (ADR 0033, ADR 0038).
 export const ofTeam = (team: Team) =>
-  sql`exists (select 1 from ${watches} where ${watches.id} = ${runs.watchId} and ${watches.team} = ${team})`;
+  sql`(exists (select 1 from ${watches} where ${watches.id} = ${runs.watchId} and ${watches.team} = ${team}) or exists (select 1 from ${chats} where ${chats.id} = ${runs.chatId} and ${chats.team} = ${team}))`;
 
 // The active ops run of the team, other than exceptId, or undefined. At most one ops run of each team is active at a
 // time (ADR 0017, ADR 0033). Each ops run has its own watch and no issue, so requireNoActiveRun does not see the other
@@ -283,24 +293,16 @@ export async function activeOpsRun(store: Reader, team: Team, exceptId?: string)
 
 const badKind = (error: string) => new HttpError(400, { error, issues: [{ path: "kind", message: error }] });
 
-// The watch has a run.
-const hasRun = async (store: Store, watchId: string) =>
-  Boolean(await first(store.select({ id: runs.id }).from(runs).where(eq(runs.watchId, watchId)).limit(1)));
-
 // "an answer run", "a merge run": the kind with its article, for the messages of a 400.
 const aRun = (kind: StartKind) => `${/^[aeiou]/.test(kind) ? "an" : "a"} ${kind} run`;
 
-// Throws 400 on kind when the run does not fit the watch: a chat takes only chat runs, and a chat run goes
-// only in a chat, or as the first run of a watch without an issue (ADR 0011). An ops watch takes no other run
-// (ADR 0017). A check watch takes no other run (ADR 0024).
-export async function requireChatFits(store: Store, watch: Watch, kind: StartKind) {
+// Throws 400 on kind when the run does not fit the watch. An ops watch takes no other run (ADR 0017). A check watch
+// takes no other run (ADR 0024). Each other run needs a watch with an issue. StartKind has no chat: a chat run goes
+// only in a chat (ADR 0038).
+export async function requireRunFits(store: Store, watch: Watch, kind: StartKind) {
   if (await isOps(store, watch.id)) throw badKind(`an ops watch takes no other run, not ${aRun(kind)}`);
   if (await isCheck(store, watch.id)) throw badKind(`a check watch takes no other run, not ${aRun(kind)}`);
-  const chat = await isChat(store, watch.id);
-  if (chat && kind !== "chat") throw badKind(`a chat takes only chat runs, not ${aRun(kind)}`);
-  if (!chat && kind === "chat" && (watch.issue || (await hasRun(store, watch.id)))) {
-    throw badKind("a chat run needs a chat: start a new chat");
-  }
+  if (watch.issue === null) throw badKind(`${aRun(kind)} needs a watch with an issue`);
 }
 
 // Queues a run in the watch. The run takes the issue of the watch. A done watch gets no run.
@@ -312,20 +314,8 @@ export async function insertRun(
   { baseSha = null, fromSighting }: { baseSha?: string | null; fromSighting: boolean },
 ): Promise<Run> {
   requireNotDone(watch);
-  await requireChatFits(store, watch, kind);
-  // An implementation run builds an issue: it needs its spec, its branch and its worktree. A handoff, a merge
-  // and an answer run work on the PR of the branch of the issue.
-  if (kind !== "scoping" && kind !== "chat" && !watch.issue) {
-    throw badKind(`${aRun(kind)} needs a watch with an issue`);
-  }
-  // Without an issue, the prompt is the only message to the agent.
-  if (!watch.issue && !prompt.trim()) {
-    throw new HttpError(400, {
-      error: "a run in a watch without an issue needs a prompt",
-      issues: [{ path: "prompt", message: "a run in a watch without an issue needs a prompt" }],
-    });
-  }
-  const run = { watchId: watch.id, issue: watch.issue };
+  await requireRunFits(store, watch, kind);
+  const run = { watchId: watch.id, chatId: null, issue: watch.issue };
   await requireNoActiveRun(store, run);
   const at = now();
   const [row] = await store
@@ -366,15 +356,14 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
   return new Hono()
     .post("/", async (c) => {
       const input = await readBody(c, CreateRun);
-      // The checks of a done watch and of a chat come first, as in startRun. A dev run needs an issue in
-      // DEV_STATUSES, and a scoping run an issue that is not closed in the store. A dev run in a watch without an
-      // issue gets the 400 of insertRun.
+      // The checks of a done watch and of the kind come first, as in startRun. A dev run needs an issue in
+      // DEV_STATUSES, and a scoping run an issue that is not closed in the store.
       const row = await db.write(async (tx) => {
         const watch = await requireWatch(tx, input.watchId);
         requireNotDone(watch);
-        await requireChatFits(tx, watch, input.kind);
-        if (input.kind === "implementation" && watch.issue) await requireDevStatus(tx, watch.issue);
-        if (input.kind === "scoping" && watch.issue) await requireOpenIssue(tx, watch.issue);
+        await requireRunFits(tx, watch, input.kind);
+        if (input.kind === "implementation") await requireDevStatus(tx, issueOf(watch));
+        if (input.kind === "scoping") await requireOpenIssue(tx, issueOf(watch));
         return insertRun(tx, watch, input.kind, input.prompt, { baseSha: input.baseSha, fromSighting: false });
       });
       return c.json(row satisfies Run, 201);
@@ -489,13 +478,18 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         if (input.status === "waiting" && run.status !== "running") throw conflict(RUN_IS_NOT_RUNNING);
         if (input.status && active.includes(input.status)) {
           // A done or failed run that becomes active again, for example on a chat message or an answer,
-          // is work in the watch again.
-          const watch = await requireWatch(tx, run.watchId);
-          requireNotDone(watch);
-          await requireNoActiveRun(tx, run, run.id);
-          // An ops run also stays inactive while another ops run of its team is active: 409 that names that run.
-          const busy = run.kind === "ops" ? await activeOpsRun(tx, watch.team, run.id) : undefined;
-          if (busy) throw conflict(`another ops run is active: ${busy.id}`);
+          // is work in the watch or the chat again. A closed chat gets no turn, as a done watch.
+          if (run.watchId !== null) {
+            const watch = await requireWatch(tx, run.watchId);
+            requireNotDone(watch);
+            await requireNoActiveRun(tx, run, run.id);
+            // An ops run also stays inactive while another ops run of its team is active: 409 that names that run.
+            const busy = run.kind === "ops" ? await activeOpsRun(tx, watch.team, run.id) : undefined;
+            if (busy) throw conflict(`another ops run is active: ${busy.id}`);
+          } else {
+            requireChatOpen(await requireChat(tx, run.chatId!));
+            await requireNoActiveRun(tx, run, run.id);
+          }
         }
         // A check run does not start while another check run is active, as in the claim (ADR 0027): 409 that
         // names that run. A change to waiting or interrupted comes only from running, so only running needs it.
@@ -652,13 +646,13 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
       const run = await requireRun(db, c.req.param("id"));
       return c.json((await listRunDocuments(db, run.id)) satisfies RunDocument[]);
     })
-    // The text of the agent goes into the messages of the watch of the run.
+    // The text of the agent goes into the messages of the watch or the chat of the run.
     .post("/:id/messages", async (c) => {
       const input = await readBody(c, CreateAgentMessage);
       const row = await db.write(async (tx) => {
         const run = await requireRun(tx, c.req.param("id"));
         const { text, subagent } = input;
-        return insertMessage(tx, { watchId: run.watchId, author: "agent", runId: run.id, text, subagent });
+        return insertMessage(tx, { ...ownerOf(run), author: "agent", runId: run.id, text, subagent });
       });
       return c.json(row satisfies Message, 201);
     })
@@ -671,7 +665,9 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
     // The draft replies of an answer run.
     .post("/:id/reply-rounds", async (c) => {
       const input = await readBody(c, CreateReplyRound);
-      const round = await db.write(async (tx) => addReplyRound(tx, await requireRun(tx, c.req.param("id")), input));
+      const round = await db.write(async (tx) =>
+        addReplyRound(tx, requireWatchRun(await requireRun(tx, c.req.param("id")), "reply round"), input),
+      );
       return c.json(round satisfies ReplyRound, 201);
     })
     // The runner records what the agent of the run does. A run in each status takes it: the runner can

@@ -7,6 +7,7 @@ import { CreateActivity } from "./schemas.ts";
 const run = {
   id: "run1",
   watchId: "w1",
+  chatId: null,
   issue: "WT-12",
   kind: "scoping",
   prompt: "",
@@ -415,6 +416,7 @@ describe("feed", () => {
     actor: "agent",
     kind: "run-done",
     watchId: "w1",
+    chatId: null,
     watchTitle: "Sync the issues",
     issue: "WT-1",
     text: "Dev run done in 3 min.",

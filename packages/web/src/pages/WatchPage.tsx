@@ -6,7 +6,6 @@ import {
   CreateMessage,
   DEV_STATUSES,
   DONE_WAITS,
-  LinkWatch,
   SetWatchPr,
   StartKind,
   type Actor,
@@ -50,9 +49,10 @@ import { QuestionCard } from "./QuestionCard.tsx";
 import { RepliesPanel } from "./Replies.tsx";
 import { AgentWorking, RunCard } from "./RunCard.tsx";
 import { loadPickFacts, SuggestionList, type PickFacts } from "./Suggestions.tsx";
+import { ownerPath } from "../owner.ts";
 
 // The prompt of a run is the first user message of the run.
-type Entry =
+export type Entry =
   | { kind: "prompt"; run: Run }
   | { kind: "message"; message: Message }
   | { kind: "question"; question: Question }
@@ -88,7 +88,7 @@ export function RunRedirect() {
 function RunRedirectTo({ runId }: { runId: string }) {
   const client = useClient();
   const { data, error } = useLive(() => client.runs.get(runId));
-  if (data) return <Navigate to={`/watches/${encodeURIComponent(data.watchId)}`} replace />;
+  if (data) return <Navigate to={ownerPath(data) ?? "/watches"} replace />;
   // A run that is gone has no watch to go to: the watches list is the next best page.
   if (error instanceof ApiRequestError && error.status === 404) return <Navigate to="/watches" replace />;
   return (
@@ -97,6 +97,29 @@ function RunRedirectTo({ runId }: { runId: string }) {
       {error ? (
         <p className="state state-error" role="alert">
           Could not load: {error.message}. <Link to="/watches">Go to the watches</Link>
+        </p>
+      ) : (
+        <p className="state" role="status">
+          Loading…
+        </p>
+      )}
+    </section>
+  );
+}
+
+// Goes to the page of the chat with the id, or shows the 404 of the watch when no chat has it. Another error of the
+// chat read shows as it is: the watch can be a chat that did not load.
+function MovedChat({ id }: { id: string }) {
+  const client = useClient();
+  const { data, error } = useLive(() => client.chats.get(id));
+  if (data) return <Navigate to={`/chats/${encodeURIComponent(id)}`} replace />;
+  const notFound = error instanceof ApiRequestError && error.status === 404;
+  return (
+    <section className="page" aria-labelledby="page-title">
+      <h1 id="page-title">Watch</h1>
+      {error ? (
+        <p className="state state-error" role="alert">
+          Could not load: {notFound ? "watch not found" : error.message}. <Link to="/watches">Go to the watches</Link>
         </p>
       ) : (
         <p className="state" role="status">
@@ -303,23 +326,6 @@ function WatchChat({ watchId }: { watchId: string }) {
     watchWrites.current += 1;
     state.update((chat) => ({ ...chat, watch: { ...chat.watch, ...watch } }));
   };
-  // The linked issue shows at once: the header, the Draft tab and the suggestion rows of the issue. The watch then
-  // gives its runs with the issue. The form or the button of the link goes from the page, so the heading of
-  // the issue gets the focus. The header shows before the focus moves, because the heading is new.
-  const linkIssue = async (key: string) => {
-    const watch = await client.watches.link(watchId, { issue: key });
-    flushSync(() => {
-      changeWatch(watch);
-      started(watch);
-    });
-    document.getElementById("page-title")?.focus();
-    reloadWatch();
-  };
-  // An ops watch and a check watch take no issue (ADR 0017, ADR 0024).
-  const onLink =
-    state.data && !state.data.watch.issue && !state.data.watch.doneAt && !isOps(state.data.watch) && !isCheck(state.data.watch)
-      ? linkIssue
-      : null;
   // The new run shows at once. The watch then tells what waits, as after a sent message.
   const runStarted = (run: Run) => {
     watchWrites.current += 1;
@@ -361,7 +367,6 @@ function WatchChat({ watchId }: { watchId: string }) {
     const watch = await client.watches.setPr(watchId, { prUrl: url });
     flushSync(() => changeWatch(watch));
   };
-  const chat = state.data ? isChat(state.data.watch) : false;
   // Null: the header shows no start actor.
   const startedBy = state.data?.watch.startedBy ?? null;
   // The branch of the watch is the branch of its latest run that has one.
@@ -375,16 +380,13 @@ function WatchChat({ watchId }: { watchId: string }) {
   );
   // Only the runner of the team of the watch claims its runs (ADR 0033).
   const teamLine = state.data && <TeamLine team={state.data.watch.team} />;
+  // A chat moved from the watches to its own page (ADR 0038): the watch id of a moved chat is its chat id.
+  if (!state.data && state.error instanceof ApiRequestError && state.error.status === 404) return <MovedChat id={watchId} />;
   return (
     <section className="page" aria-labelledby="page-title">
       {/* A new header for each key, so the data of an old key does not show. */}
       {issue ? (
         <IssueHeader key={issue} issue={issue} titleLine prUrl={prUrl} prMerged={prMerged} underTitle={doneLine}>
-          {chat && (
-            <p className="card-meta">
-              <span>Chat</span>
-            </p>
-          )}
           {startedBy && (
             <p className="card-meta">
               <span>Started {STARTED_BY[startedBy]}</span>
@@ -396,7 +398,7 @@ function WatchChat({ watchId }: { watchId: string }) {
       ) : (
         <header className="watch-header">
           <div className="title-line">
-            <h1 id="page-title">{chat ? "Chat" : "Watch"}</h1>
+            <h1 id="page-title">Watch</h1>
             {prUrl && <PrIconLink url={prUrl} />}
             {prUrl && prMerged && <PrMergedBadge />}
           </div>
@@ -450,7 +452,7 @@ function WatchChat({ watchId }: { watchId: string }) {
             <p className="card-meta">The ops agent reads only the answers to its questions, not messages.</p>
           ) : (
             <MessageBox
-              watchId={watchId}
+              send={(text) => client.watches.addMessage(watchId, { text })}
               done={Boolean(state.data.watch.doneAt)}
               unstarted={state.data.watch.latestRunUnstarted}
               onSent={sent}
@@ -459,12 +461,10 @@ function WatchChat({ watchId }: { watchId: string }) {
         {state.data && <AgentWorking run={state.data.watch.runs.at(-1)} />}
         {state.data && (
           <ChatLog
-            watchId={watchId}
             entries={state.data.entries}
             facts={state.data.facts}
             box={boxes.box}
             onStarted={started}
-            onLink={onLink}
           />
         )}
       </div>
@@ -550,7 +550,6 @@ function WatchChat({ watchId }: { watchId: string }) {
           <div className="watch-controls">
             {/* A done watch has no PR control, so an open form and its text do not come back after Resume. */}
             {!state.data.watch.doneAt && <WatchPr prUrl={prUrl} onSet={setPr} />}
-            {onLink && <LinkIssueForm onLink={onLink} />}
             {/* The run buttons and Mark done share one row. The reasons and the errors go under it. */}
             <div className="watch-actions">
               {/* A new IssueRuns when the watch goes done or opens again, so the error of an old start
@@ -583,82 +582,6 @@ function WatchChat({ watchId }: { watchId: string }) {
         )}
       </div>
     </section>
-  );
-}
-
-// The user links a Linear issue to a watch that started without one. The form shows the error of the API as it is.
-function LinkIssueForm({ onLink }: { onLink: (issue: string) => Promise<void> }) {
-  const id = useId();
-  const [key, setKey] = useState("");
-  const [invalid, setInvalid] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [sending, setSending] = useState(false);
-  const input = useRef<HTMLInputElement>(null);
-  // The disabled form drops the focus while the link goes out. After a failed link, the focus goes back to
-  // the key when the form is enabled again, for a retry.
-  const refocus = useRef(false);
-  useEffect(() => {
-    if (!refocus.current || sending) return;
-    refocus.current = false;
-    input.current?.focus();
-  });
-
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    setError(null);
-    const parsed = LinkWatch.safeParse({ issue: key.trim().toUpperCase() });
-    if (!parsed.success) {
-      setInvalid(parsed.error.issues[0]?.message ?? "not an issue key");
-      input.current?.focus();
-      return;
-    }
-    setInvalid(null);
-    setSending(true);
-    try {
-      await onLink(parsed.data.issue);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-      refocus.current = true;
-    } finally {
-      setSending(false);
-    }
-  };
-
-  return (
-    <form className="link-issue" aria-label="Link an issue" onSubmit={submit} noValidate>
-      <fieldset className="watch-fields" disabled={sending}>
-        <legend className="visually-hidden">Link an issue</legend>
-        <div className="field">
-          <label htmlFor={`${id}-key`}>Issue key</label>
-          <input
-            ref={input}
-            id={`${id}-key`}
-            value={key}
-            onChange={(e) => setKey(e.target.value)}
-            placeholder="WT-12"
-            autoComplete="off"
-            spellCheck={false}
-            aria-invalid={invalid ? true : undefined}
-            aria-describedby={invalid ? `${id}-key-error` : undefined}
-          />
-          {invalid && (
-            <span id={`${id}-key-error`} className="field-error">
-              {invalid}
-            </span>
-          )}
-        </div>
-      </fieldset>
-      {error && (
-        <p className="state-error" role="alert">
-          Could not link the issue: {error}
-        </p>
-      )}
-      <div className="actions">
-        <button type="submit" className="secondary" disabled={sending}>
-          {sending ? "Linking…" : "Link issue"}
-        </button>
-      </div>
-    </form>
   );
 }
 
@@ -879,8 +802,8 @@ function IssueRuns({
     onFullHandoffSending(next === "full-handoff");
   };
   const [error, setError] = useState<{ noun: string; message: string } | null>(null);
-  // A chat takes only chat runs (ADR 0011), also after it got an issue.
-  if (!watch.issue || watch.doneAt || isChat(watch)) return null;
+  // An ops or a check watch has no issue, and takes no other run (ADR 0017, ADR 0024).
+  if (!watch.issue || watch.doneAt) return null;
   const running = watch.runs.some(isActive);
 
   const start = async (kind: StartKind, noun: string) => {
@@ -1080,7 +1003,7 @@ const list = (items: string[]) =>
   items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 
 // The user ends the watch after a confirm. The button is disabled while a run is active, a question is open, a
-// message or an answer waits for the agent (not in a chat) or an extraction is unfiled, and until the extractions
+// message or an answer waits for the agent or an extraction is unfiled, and until the extractions
 // load. One line next to the button tells why, with links to the open question and the Inbox tab. A done
 // watch shows Resume, which opens the watch again. The header tells when the watch was done.
 function MarkDone({
@@ -1123,10 +1046,7 @@ function MarkDone({
 
   // A run that waits only for the publish of its draft does not block: Mark done ends it.
   const running = watch.runs.some((r) => isActive(r) && r.id !== watch.draftWaitRunId);
-  // A person leads a chat (ADR 0011), so it can end with a message or an answer that no agent read.
-  const chat = isChat(watch);
-  const messageWaits = watch.messageWaits && !chat;
-  const answerWaits = watch.answerWaits && !chat;
+  const { messageWaits, answerWaits } = watch;
   // The latest run did not start, so a new run reads the message that waits. Null when the page cannot
   // start a run of that kind.
   const latest = watch.runs.at(-1);
@@ -1333,14 +1253,8 @@ function MarkDone({
   );
 }
 
-// A watch with a chat run is a chat (ADR 0011).
-const isChat = (watch: WatchWithRuns) => watch.runs.some((r) => r.kind === "chat");
-
 // A watch with an ops run is an ops watch: it takes no other run, no issue and no message (ADR 0017).
 const isOps = (watch: WatchWithRuns) => watch.runs.some((r) => r.kind === "ops");
-
-// A watch with a check run holds the release checks of a release: it takes no other run and no issue (ADR 0024).
-const isCheck = (watch: WatchWithRuns) => watch.runs.some((r) => r.kind === "check");
 
 // The kind of a new run that does the work of the run. A run from before the kind was stored is an
 // implementation run when it has a branch, as in the runner. Null for a kind that the page cannot start.
@@ -1350,10 +1264,9 @@ function startKind(run: Run | undefined): StartKind | null {
   return kind.success ? kind.data : null;
 }
 
-// The latest run ended before its agent started, so no agent reads the message that waits. A new run of
-// the same kind, with the same prompt, reads it when its agent gets a session. A watch with no issue has
-// no other page that starts a run. The button is disabled while a write of the Full handoff box is in flight, so
-// a handoff run does not start before the flag that it reads is set.
+// The latest run ended before its agent started, so no agent reads the message that waits. A new run of the same kind,
+// with the same prompt, reads it when its agent gets a session. The button is disabled while a write of the Full
+// handoff box is in flight, so a handoff run does not start before the flag that it reads is set.
 function RunAgain({
   watch,
   kind,
@@ -1396,7 +1309,7 @@ function RunAgain({
   );
 }
 
-function LoadState({ state: { data, error, loading } }: { state: Pick<Live<unknown>, "data" | "error" | "loading"> }) {
+export function LoadState({ state: { data, error, loading } }: { state: Pick<Live<unknown>, "data" | "error" | "loading"> }) {
   if (loading) return <p className="state" role="status">Loading…</p>;
   if (!error) return null;
   return (
@@ -1407,18 +1320,15 @@ function LoadState({ state: { data, error, loading } }: { state: Pick<Live<unkno
 }
 
 type ChatLogProps = {
-  // The watch of the messages.
-  watchId: string;
   entries: Entry[];
   facts: PickFacts | null;
   // The minimized or open state of a box, by its key.
   box: (key: string) => Box;
   onStarted: (watch: Watch) => void;
-  onLink: ((issue: string) => Promise<void>) | null;
 };
 
 // The questions are in the Inbox tab, not in the log.
-function ChatLog({ watchId, entries, facts, box, onStarted, onLink }: ChatLogProps) {
+export function ChatLog({ entries, facts, box, onStarted }: ChatLogProps) {
   const shown = entries.filter((e) => e.kind !== "question");
   return (
     // The log does not announce: a load re-renders its entries, and a subagent group moves to the top with each
@@ -1437,10 +1347,8 @@ function ChatLog({ watchId, entries, facts, box, onStarted, onLink }: ChatLogPro
               ) : e.kind === "suggestion" ? (
                 <SuggestionList
                   suggestion={e.suggestion}
-                  watchId={watchId}
                   facts={facts}
                   onStarted={onStarted}
-                  onLink={onLink}
                   box={box(boxKey("suggestion", e.suggestion.id))}
                 />
               ) : e.kind === "message" ? (
@@ -1491,7 +1399,7 @@ function QuestionList({ idPrefix, questions, focusId, box, onAnswered, onGone }:
 // The first load reads nothing. A load that changes nothing leaves the status as it is. A load that changes
 // the list and brings nothing new clears the status, for example when the user answers a question: the old
 // text names a question that is not open now.
-function ChatNews({ entries }: { entries: Entry[] | undefined }) {
+export function ChatNews({ entries }: { entries: Entry[] | undefined }) {
   const news = entries?.filter(
     (e) => (e.kind === "message" && e.message.author === "agent") || (e.kind === "question" && e.question.status === "open"),
   );
@@ -1541,7 +1449,7 @@ function groupSubagents(entries: Entry[]): (Entry | SubagentGroup)[] {
 // One note above the messages for all the lists, when the last load of the facts failed. Only a watch with a suggestion
 // loads them. With old facts, the rows may be out of date. Without facts, they show the key and the summary only.
 // A load that succeeds removes the note.
-function FactsNote({ chat }: { chat: Chat }) {
+export function FactsNote({ chat }: { chat: Pick<Chat, "facts" | "factsFailed"> }) {
   if (!chat.factsFailed) return null;
   return chat.facts ? (
     <p className="state" role="status">
@@ -1554,6 +1462,28 @@ function FactsNote({ chat }: { chat: Chat }) {
   );
 }
 
+// The entries and the facts of the suggestions of a watch or a chat: the prompts of its runs, the questions of each run
+// when questions is true, its messages and its suggestions. Newest first.
+export async function loadEntries(
+  client: WebClient,
+  { runs, suggestions, messages, questions }: { runs: Run[]; suggestions: Suggestion[]; messages: Message[]; questions: boolean },
+  last: () => PickFacts | null,
+): Promise<{ entries: Entry[]; facts: PickFacts | null; factsFailed: boolean }> {
+  const keys = suggestedKeys(suggestions);
+  const [perRun, loaded] = await Promise.all([
+    Promise.all(runs.map((run) => (questions ? runEntries(client, run) : promptEntry(run)))),
+    suggestions.length ? loadPickFacts(client, keys).catch(() => undefined) : null,
+  ]);
+  const facts = loaded === undefined ? kept(last(), keys) : loaded;
+  const entries: Entry[] = [
+    ...perRun.flat(),
+    ...messages.map((message) => ({ kind: "message" as const, message })),
+    ...suggestions.map((suggestion) => ({ kind: "suggestion" as const, suggestion })),
+  ];
+  // Newest first. The reverse of the oldest-first sort keeps entries with the same time in reverse order too.
+  return { entries: entries.toSorted((a, b) => at(a).localeCompare(at(b))).reverse(), facts, factsFailed: loaded === undefined };
+}
+
 // last: the facts of the page. A failed load of the facts keeps them only when they have each key of the rows. The
 // facts of a load have only the issues of its keys, so they do not tell about a key of a new list.
 async function loadChat(
@@ -1562,20 +1492,7 @@ async function loadChat(
   last: () => PickFacts | null,
 ): Promise<Omit<Chat, "watchLoad">> {
   const [watch, messages] = await Promise.all([client.watches.get(watchId), client.watches.messages(watchId)]);
-  const keys = suggestedKeys(watch.suggestions);
-  const [perRun, loaded] = await Promise.all([
-    Promise.all(watch.runs.map((run) => runEntries(client, run))),
-    watch.suggestions.length ? loadPickFacts(client, keys).catch(() => undefined) : null,
-  ]);
-  const facts = loaded === undefined ? kept(last(), keys) : loaded;
-  const factsFailed = loaded === undefined;
-  const entries: Entry[] = [
-    ...perRun.flat(),
-    ...messages.map((message) => ({ kind: "message" as const, message })),
-    ...watch.suggestions.map((suggestion) => ({ kind: "suggestion" as const, suggestion })),
-  ];
-  // Newest first. The reverse of the oldest-first sort keeps entries with the same time in reverse order too.
-  return { watch, entries: entries.toSorted((a, b) => at(a).localeCompare(at(b))).reverse(), facts, factsFailed };
+  return { watch, ...(await loadEntries(client, { runs: watch.runs, suggestions: watch.suggestions, messages, questions: true }, last)) };
 }
 
 function kept(last: PickFacts | null, keys: string[]): PickFacts | null {
@@ -1587,8 +1504,10 @@ function suggestedKeys(suggestions: Suggestion[]): string[] {
   return [...new Set(suggestions.flatMap((s) => s.items.map((item) => item.issue)))];
 }
 
+const promptEntry = (run: Run): Entry[] => (run.prompt.trim() ? [{ kind: "prompt", run }] : []);
+
 async function runEntries(client: WebClient, run: Run): Promise<Entry[]> {
-  const prompt: Entry[] = run.prompt.trim() ? [{ kind: "prompt", run }] : [];
+  const prompt = promptEntry(run);
   // The API takes a question for a run in any status, so a run that did not start also gets the read.
   const questions = await client.questions.list({ runId: run.id });
   return [...prompt, ...questions.map((question) => ({ kind: "question" as const, question }))];
@@ -1621,14 +1540,29 @@ function UserMessage({ text, createdAt, withdrawn = false }: { text: string; cre
   );
 }
 
-type MessageBoxProps = { watchId: string; done: boolean; unstarted: boolean; onSent: (message: Message) => void };
+// send: the write of the message to the watch or the chat. doneText: the line above a message that did not go out,
+// when done is true. unstartedText: the line under the field when unstarted is true.
+type MessageBoxProps = {
+  send: (text: string) => Promise<Message>;
+  done: boolean;
+  doneText?: string;
+  unstarted: boolean;
+  unstartedText?: string;
+  onSent: (message: Message) => void;
+};
 
 // The user writes to the agent of the latest run. The agent answers in the Messages tab after its turn.
-// A done watch has no box. The text that the user wrote and did not send stays on the page, so that
-// the user can copy it. When the latest run did not start, the box tells the user that no agent
+// A done watch and a closed chat have no box. The text that the user wrote and did not send stays on the page, so
+// that the user can copy it. When the latest run did not start, the box tells the user that no agent
 // reads the message now.
-function MessageBox({ watchId, done, unstarted, onSent }: MessageBoxProps) {
-  const client = useClient();
+export function MessageBox({
+  send,
+  done,
+  doneText = "The watch is done. This message did not go to the agent:",
+  unstarted,
+  unstartedText = "The latest run did not start, so no agent reads this message now. A new run reads it when it starts.",
+  onSent,
+}: MessageBoxProps) {
   const id = useId();
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
@@ -1657,7 +1591,7 @@ function MessageBox({ watchId, done, unstarted, onSent }: MessageBoxProps) {
     }
     setSending(true);
     try {
-      const message = await client.watches.addMessage(watchId, { text });
+      const message = await send(text);
       setText("");
       onSent(message);
     } catch (err) {
@@ -1673,7 +1607,7 @@ function MessageBox({ watchId, done, unstarted, onSent }: MessageBoxProps) {
     return (
       <section className="card message-unsent" aria-labelledby={`${id}-unsent`}>
         <p id={`${id}-unsent`} className="card-meta">
-          The watch is done. This message did not go to the agent:
+          {doneText}
         </p>
         <p className="message-text">{text.trim()}</p>
       </section>
@@ -1701,7 +1635,7 @@ function MessageBox({ watchId, done, unstarted, onSent }: MessageBoxProps) {
           />
           {unstarted && (
             <span id={`${id}-unstarted`} className="card-meta">
-              The latest run did not start, so no agent reads this message now. A new run reads it when it starts.
+              {unstartedText}
             </span>
           )}
           {fieldError && (
@@ -1846,7 +1780,7 @@ function AnsweredQuestion({ question, focus, box }: { question: Question; focus:
 }
 
 // The team of a watch and the repo of its runner. A team with no runner report has no runner.
-function TeamLine({ team }: { team: string }) {
+export function TeamLine({ team }: { team: string }) {
   return (
     <p className="card-meta">
       <span>Team {team}</span>

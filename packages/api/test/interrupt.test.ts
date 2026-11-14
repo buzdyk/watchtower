@@ -35,7 +35,7 @@ describe("interrupt", () => {
     const { client } = await setup();
     const run = await agentRun(client);
     await client.runs.interrupt(run.id, REASON);
-    const err = await errorOf(client.watches.done(run.watchId));
+    const err = await errorOf(client.watches.done(run.watchId!));
     expect(err).toBeInstanceOf(ApiRequestError);
     expect((err as ApiRequestError).status).toBe(409);
   });

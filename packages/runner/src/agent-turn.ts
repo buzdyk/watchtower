@@ -1,11 +1,5 @@
 import { randomUUID } from "node:crypto";
-import {
-  createSdkMcpServer,
-  type HookCallback,
-  type Options,
-  type SDKMessage,
-  type SDKRateLimitInfo,
-} from "@anthropic-ai/claude-agent-sdk";
+import type { HookCallback, Options, SDKMessage, SDKRateLimitInfo } from "@anthropic-ai/claude-agent-sdk";
 import { ApiRequestError, type ChatBefore, type Client, type Run, samePr, STOPPED_BY_USER, type Team } from "@watchtower/contract";
 import { type Bundles, NoBundleError, pluginSkill, type TurnBundle } from "./bundle.ts";
 import { message } from "./errors.ts";
@@ -16,6 +10,7 @@ import { HAND_BACK, SAVE_ISSUE_DOCUMENT } from "./issue-tools.ts";
 import { LEASE_LAPSED } from "./lease.ts";
 import type { LinearPort } from "./linear.ts";
 import { type createLinearMcp, linearProxy } from "./linear-mcp.ts";
+import { runServer, runToolNames, SERVER } from "./mcp-servers.ts";
 import type { Notes } from "./notes.ts";
 import type { createOrder } from "./order.ts";
 import { retryPost } from "./post.ts";
@@ -50,8 +45,6 @@ export type TurnOptions = {
   afterTurn?: () => Promise<void>;
   // Stops the beats of the run. The beats start before the turn, so a slow PR check does not stop them.
   stopBeats?: () => void;
-  // Runs at the init message of the SDK, when the agent starts. It logs its errors.
-  onInit?: () => Promise<void>;
   // The status and the error of the run before the lock of a resume turn. A stop before the turn starts puts
   // the run back to them. Undefined in the first turn of a claimed run.
   before?: { status: Run["status"]; error: string | null };
@@ -94,7 +87,6 @@ function failedTurn(replied: boolean): string {
   return replied ? "The turn of the agent failed" : "The agent could not reply";
 }
 
-const SERVER = "watchtower";
 // The wakeups that start no agent turn.
 export const NO_TURN = new Set<string>(["scoping-complete", "file-extraction", "send-replies", "run-stopped"]);
 const BASE_TOOLS = ["Read", "Glob", "Grep"];
@@ -180,8 +172,8 @@ export function createAgentTurn({
   toolset: typeof createToolset;
   // True when the runs get record_check (ADR 0024).
   checks: boolean;
-  // The test PR of the check runs (ADR 0027), or null.
-  testPr: { pr: number; repo: string } | null;
+  // The test PR of the check runs (ADR 0027), or null. Each turn reads it, from release_test_pr of the settings.
+  testPr: () => { pr: number; repo: string } | null;
   search: WebSearch;
   // The bundle of the team of the runner: each turn loads it (ADR 0034).
   bundles: Bundles;
@@ -220,7 +212,8 @@ export function createAgentTurn({
     if (r.kind !== "implementation" && r.kind !== "handoff" && r.kind !== "merge" && r.kind !== "answer") return undefined;
     if (!r.branch || !r.worktree) return undefined;
     return {
-      run: { id: r.id, watchId: r.watchId, branch: r.branch, worktree: r.worktree },
+      // A run with a branch is a run of a watch.
+      run: { id: r.id, watchId: r.watchId!, branch: r.branch, worktree: r.worktree },
       linear,
       github: queuedGithub,
       base: () => prBaseOf(r),
@@ -258,7 +251,6 @@ export function createAgentTurn({
       chatBefore,
       afterTurn,
       stopBeats = () => {},
-      onInit,
       before,
       message: userMessage,
     }: TurnOptions = {},
@@ -272,6 +264,8 @@ export function createAgentTurn({
     // A check run reads the checkout and the live api, as a chat reads the checkout, with the Linear read tools of
     // the proxy (ADR 0024).
     const checkRun = r.kind === "check";
+    // One value for the whole turn: the tools and the prompt name the same PR.
+    const test = checkRun ? testPr() : null;
     // A merge run works on its PR as a handoff run does, with only push_branch (ADR 0013). An answer run works on
     // its PR with save_replies, and pushes nothing (ADR 0025).
     const onPr = r.kind === "handoff" || r.kind === "merge" || r.kind === "answer";
@@ -306,8 +300,8 @@ export function createAgentTurn({
     const stopAfterHandBack: HookCallback = async () =>
       tools.handedBack() ? { continue: false, stopReason: "Handed back to Scoping." } : {};
 
-    // Before the toolset. Without the proxy, the agent runs without Linear: no server, no allow rule,
-    // no prompt lines and no suggest_issues.
+    // Before the toolset. Without the proxy, the agent runs without Linear: no server, no allow rule and no prompt
+    // lines.
     // A chat uses the linear server of .mcp.json, with LINEAR_TOKEN of the devcontainer, not the proxy.
     const linearServer = linearRemote && !chatRun
       ? await linearProxy(linearRemote, (text) => masked(text, env)).catch((err) => {
@@ -321,7 +315,7 @@ export function createAgentTurn({
     const tools = toolset({
       client,
       runId: r.id,
-      watchId: r.watchId,
+      chatId: r.chatId,
       issue: r.issue,
       readsLinear: withLinear || chatRun,
       linear,
@@ -333,11 +327,11 @@ export function createAgentTurn({
       checks,
       teams,
       // Only a check run gets the test tools (ADR 0027). The runner posts with its own token, in the primary checkout.
-      ...(checkRun && testPr ? { test: { ...testPr, github, cwd: root } } : {}),
+      ...(test ? { test: { ...test, github, cwd: root } } : {}),
       // Only a scoping run that holds the draft of its issue gets the draft tools. Each query call is a new turn.
       ...(drafting ? { scoping: { turn: randomUUID() } } : {}),
       // A scoping run and a chat search the web through a search session (ADR 0030).
-      ...(scoping || chatRun ? { search: (question: string, signal?: AbortSignal) => search.ask({ id: r.id, watchId: r.watchId }, question, signal) } : {}),
+      ...(scoping || chatRun ? { search: (question: string, signal?: AbortSignal) => search.ask({ id: r.id, watchId: r.watchId, chatId: r.chatId }, question, signal) } : {}),
     });
 
     // The hooks record the tool calls, the ends of the turns and the subagents of the run. They also run for
@@ -424,17 +418,17 @@ export function createAgentTurn({
             // the MCP servers of .mcp.json. The runner adds only its own server.
             settingSources: CHAT_SETTINGS,
             ...plugin,
-            mcpServers: { [SERVER]: createSdkMcpServer({ name: SERVER, tools: tools.tools }) },
+            mcpServers: { [SERVER]: runServer(tools.tools) },
             tools: CHAT_TOOLS,
             disallowedTools: CHAT_DISALLOWED,
-            allowedTools: tools.tools.map((t) => `mcp__${SERVER}__${t.name}`),
+            allowedTools: runToolNames(tools.tools),
             // No terminal is there to answer a permission prompt.
             permissionMode: "bypassPermissions",
             allowDangerouslySkipPermissions: true,
             systemPrompt: {
               type: "preset",
               preset: "claude_code",
-              append: systemAppend(true, r.issue !== null, undefined, true, r.issue, true, true, bundle.dir),
+              append: systemAppend(true, false, undefined, true, true, true, bundle.dir),
             },
             // The activity hooks, the skill gate and the stop after ask_question. No push gate. The hooks of the
             // settings run too.
@@ -453,7 +447,7 @@ export function createAgentTurn({
             abortController,
             env: sessionEnv(env, r.kind, r.id),
             mcpServers: {
-              [SERVER]: createSdkMcpServer({ name: SERVER, tools: tools.tools }),
+              [SERVER]: runServer(tools.tools),
               ...(linearServer ? { [LINEAR_SERVER]: linearServer } : {}),
             },
             // Only the servers above. A Linear server from a user or project config would skip the read-only rule.
@@ -461,7 +455,7 @@ export function createAgentTurn({
             // The proxy gives only the Linear read tools. The push gate also denies every Linear tool that does not read.
             allowedTools: [
               ...(implementing ? writeTools : BASE_TOOLS),
-              ...tools.tools.map((t) => `mcp__${SERVER}__${t.name}`),
+              ...runToolNames(tools.tools),
               ...(withLinear ? [`mcp__${LINEAR_SERVER}`] : []),
             ],
             ...(implementing
@@ -483,13 +477,12 @@ export function createAgentTurn({
               type: "preset",
               preset: "claude_code",
               append: checkRun
-                ? checkSystemAppend(withLinear, testPr ? testPr.pr : null, bundle.dir)
+                ? checkSystemAppend(withLinear, test ? test.pr : null, bundle.dir)
                 : systemAppend(
                     withLinear,
                     r.issue !== null,
                     handoff && { pr: handoff.pr, merge: handoff.merge, answer: handoff.answer, shape: r.handoffShape },
                     false,
-                    null,
                     checks,
                     scoping,
                     bundle.dir,
@@ -552,9 +545,8 @@ export function createAgentTurn({
             const linearStatus = message.mcp_servers.find((m) => m.name === LINEAR_SERVER)?.status ?? null;
             // A pending server gets no note: the runner reads the status only at the init.
             const note = linearNote(linearStatus);
-            if (note) await notes.noteOnce(r.id, r.watchId, note, LINEAR_NOTES);
+            if (note) await notes.noteOnce(r.id, r, note, LINEAR_NOTES);
           }
-          await onInit?.();
         } else if (message.type === "rate_limit_event") {
           const info = message.rate_limit_info;
           const hit = info.isUsingOverage !== true || info.overageStatus === "rejected";
@@ -807,7 +799,7 @@ export function createAgentTurn({
     if (r.checkedPr) return { url: r.checkedPr };
     if (!r.branch) return { error: `A ${r.kind} run has no branch.` };
     try {
-      const open = await watchPr(r.watchId, cwd, r.branch);
+      const open = await watchPr(r.watchId!, cwd, r.branch);
       const error = r.kind === "merge" ? mergeBaseError(open) : null;
       return error ? { error } : { url: open.url };
     } catch (err) {

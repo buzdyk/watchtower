@@ -1,14 +1,13 @@
 import type { InProgressWatch, RunKind } from "@watchtower/contract";
-import { isChatWatch } from "./pages/StartWatchForm.tsx";
 
 // The sections of the watches that are not done. A watch with an issue is in the section of the kind
-// of its newest run. A merge or an answer run works on the PR, so it is a handoff. A chat, with or without an issue,
-// and a watch without an issue are in Chats.
+// of its newest run. A merge or an answer run works on the PR, so it is a handoff. An ops or a check watch has no
+// issue, and is in Scoping: as a scoping run, its run works in the primary checkout. A chat is not a watch: the Chats
+// page shows it (ADR 0038).
 export const STAGES = {
   scoping: { title: "Scoping", empty: "No watches in scoping." },
   dev: { title: "Dev", empty: "No watches in dev." },
   handoff: { title: "Handoff", empty: "No watches in handoff." },
-  chats: { title: "Chats", empty: "No chats in progress." },
 } as const;
 
 export type Stage = keyof typeof STAGES;
@@ -22,7 +21,7 @@ export function latestKindOf(watch: InProgressWatch): RunKind | null {
 }
 
 export function stageOf(watch: InProgressWatch): Stage {
-  if (!watch.issue || isChatWatch(watch)) return "chats";
+  if (!watch.issue) return "scoping";
   const kind = latestKindOf(watch) ?? "scoping";
   if (kind === "implementation") return "dev";
   if (kind === "handoff" || kind === "merge" || kind === "answer") return "handoff";

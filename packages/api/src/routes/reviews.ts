@@ -6,6 +6,7 @@ import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { fields, findings, reviews, type Row as StoredRow } from "../db/schema.ts";
 import { conflict, forbidden, notFound, now, readBody, validate } from "../http.ts";
 import { loadFindings, reopenReview, toFinding } from "./findings.ts";
+import { requireWatchRun } from "./owner.ts";
 import { requireNotStopped, requireRun } from "./runs.ts";
 
 const ListQuery = Review.pick({ repo: true, pr: true }).partial();
@@ -31,7 +32,8 @@ export function reviewRoutes(db: Api) {
     .post("/", async (c) => {
       const input = await readBody(c, CreateReview);
       const row = await db.write(async (tx) => {
-        await requireRun(tx, input.reviewerRunId);
+        // A chat run has no review tools (ADR 0038).
+        requireWatchRun(await requireRun(tx, input.reviewerRunId), "review");
         const [row] = await tx
           .insert(reviews)
           .values({ id: randomUUID(), ...input, createdAt: now() })

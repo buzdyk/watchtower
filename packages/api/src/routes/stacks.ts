@@ -28,7 +28,8 @@ export function stackRoutes(db: Api) {
           .innerJoin(watches, eq(watches.id, runs.watchId))
           .where(inArray(runs.id, ids))
       : [];
-    const byId = new Map(found.map(({ doneAt, ...run }) => [run.id, { ...run, watchDone: doneAt !== null }]));
+    // The inner join keeps only the runs of a watch.
+    const byId = new Map(found.map(({ doneAt, watchId, ...run }) => [run.id, { ...run, watchId: watchId!, watchDone: doneAt !== null }]));
     return {
       reportedAt: row.reportedAt,
       error: row.error,

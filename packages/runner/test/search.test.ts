@@ -26,10 +26,10 @@ import {
   sharesRun,
   type WebSearchDeps,
 } from "../src/search.ts";
-import { fakeClient, result, watchWithRuns } from "./fakes.ts";
+import { chatWithRuns, fakeClient, result, watchWithRuns } from "./fakes.ts";
 
-const RUN1 = { id: "run1", watchId: "w1" };
-const RUN2 = { id: "run2", watchId: "w1" };
+const RUN1 = { id: "run1", watchId: "w1", chatId: null };
+const RUN2 = { id: "run2", watchId: "w1", chatId: null };
 const QUESTION = "What is the rate limit of the Linear API? See https://linear.app/developers/rate-limiting";
 const DOCS = "https://developers.linear.app/docs/graphql/working-with-the-graphql-api/rate-limiting";
 const BLOG = "https://example.com/blog/linear-limits";
@@ -185,7 +185,7 @@ describe("the search session", () => {
 
   it("counts the stored searches of the run after a restart of the runner, once per process", async () => {
     const { search, sessions, fake } = harness(goodAgent, {}, { [DOCS]: html(DOCS_HTML) });
-    const stored = (runId: string) => ({ id: `s-${runId}`, watchId: "w1", runId, question: QUESTION, status: "done" as const, summary: "S.", sources: [], queries: [], fetched: [], error: null, injection: null, createdAt: "2026-11-07T00:00:00.000Z" });
+    const stored = (runId: string) => ({ id: `s-${runId}`, watchId: "w1", chatId: null, runId, question: QUESTION, status: "done" as const, summary: "S.", sources: [], queries: [], fetched: [], error: null, injection: null, createdAt: "2026-11-07T00:00:00.000Z" });
     fake.watches.get.mockImplementation(async (id: string) => watchWithRuns({ id, searches: [stored("run1"), stored("run1"), stored("run1"), stored("other")] }));
     await search.ask(RUN1, QUESTION);
     await search.ask(RUN1, QUESTION);
@@ -193,6 +193,18 @@ describe("the search session", () => {
     expect(sessions).toHaveLength(2);
     expect(fake.watches.get).toHaveBeenCalledTimes(1);
     expect(fake.watches.get).toHaveBeenCalledWith("w1");
+  });
+
+  it("counts the stored searches of a chat run from the chat", async () => {
+    const { search, sessions, fake } = harness(goodAgent, {}, { [DOCS]: html(DOCS_HTML) });
+    const run = { id: "run3", watchId: null, chatId: "c1" };
+    const stored = (runId: string) => ({ id: `s-${runId}`, watchId: null, chatId: "c1", runId, question: QUESTION, status: "done" as const, summary: "S.", sources: [], queries: [], fetched: [], error: null, injection: null, createdAt: "2026-11-07T00:00:00.000Z" });
+    fake.chats.get.mockImplementation(async (id: string) => chatWithRuns({ id, searches: [stored("run3"), stored("run3"), stored("run3"), stored("run3"), stored("other")] }));
+    await search.ask(run, QUESTION);
+    await expect(search.ask(run, QUESTION)).rejects.toThrow("This run has used its 5 searches");
+    expect(sessions).toHaveLength(1);
+    expect(fake.chats.get).toHaveBeenCalledWith("c1");
+    expect(fake.watches.get).not.toHaveBeenCalled();
   });
 
   it("counts in memory when the GET of the stored searches fails, and reads them again at the next call", async () => {

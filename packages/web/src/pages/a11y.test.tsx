@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { ApiRequestError, type DoneRow, type OpsState, type Release } from "@watchtower/contract";
+import { ApiRequestError, DEFAULT_TEAM_SETTINGS, type DoneRow, type OpsState, type Release } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { axeViolations, headingFaults } from "../test/a11y.ts";
 import {
@@ -24,11 +24,14 @@ import {
   run,
   runDocument,
   search,
+  settingsVersion,
   sighting,
   stackRow,
   stackRun,
   stacks,
   watch,
+  chatListItem,
+  chatWithRuns,
 } from "../test/fixtures.ts";
 import { fakeClient, renderApp } from "../test/render.tsx";
 import { STACK_REPORT_LIMIT_MS } from "./RunCard.tsx";
@@ -59,7 +62,6 @@ const doneRows = (): DoneRow[] => {
   return [
     { kind: "issue", issue: { key, title, status, prs, closedAt, updatedAt } },
     { kind: "watch", watch: doneWatch({ id: "w2", issue: "WT-2", doneAt: "2026-10-20T12:00:00.000Z", issueTitle: null }) },
-    { kind: "watch", watch: doneWatch({ id: "w3", issue: null, firstRunKind: "chat", prompt: "Look at the logs" }) },
     { kind: "watch", watch: doneWatch({ id: "w4", issue: null, firstRunKind: "ops", ops: { action: "release", status: "done", tag: "release-12" } }) },
     { kind: "watch", watch: doneWatch({ id: "w5", issue: null, firstRunKind: "check" }) },
   ];
@@ -69,7 +71,6 @@ const inProgress = () => [
   inProgressWatch({ id: "w1", issue: "WT-12", latestRun: run({ kind: "scoping" }) }),
   inProgressWatch({ id: "w2", issue: "WT-13", latestRun: run({ id: "r3", watchId: "w2", issue: "WT-13", kind: "implementation" }) }),
   inProgressWatch({ id: "w3", issue: "WT-14", latestRun: run({ id: "r4", watchId: "w3", issue: "WT-14", kind: "handoff" }) }),
-  inProgressWatch({ id: "w4", issue: null, latestRun: run({ id: "r5", watchId: "w4", issue: null, kind: "chat" }) }),
 ];
 const opsState = (): OpsState => ({
   supervisor: { pid: 42, reportedAt: new Date().toISOString() },
@@ -99,9 +100,22 @@ const release = (): Release => ({
 const states: Record<State, Overrides> = {
   empty: {
     getWatch: async () => withRuns([]),
+    getChat: async () => chatWithRuns({ runs: [] }),
     getIssue: async () => issue({ key: "WT-12" }),
   },
   data: {
+    chats: async () => [chatListItem({ unfiled: 2 })],
+    // The latest run failed before a session and a message waits, so the chat shows Run again.
+    getChat: async () =>
+      chatWithRuns({
+        runs: [run({ id: "r9", watchId: null, chatId: "c1", issue: null, kind: "chat", status: "failed", prompt: "Look into the logs", sdkSessionId: null })],
+        searches: [search({ watchId: null, chatId: "c1" })],
+        messageWaits: true,
+        latestRunUnstarted: true,
+      }),
+    chatMessages: async () => [message({ watchId: null, chatId: "c1", author: "agent", runId: "r9", text: "## The logs\n\nThe runner restarted." })],
+    chatExtractions: async () => [extraction({ watchId: null, chatId: "c1" })],
+    chatActivity: async () => [activity()],
     sightings: async () => [sighting()],
     open: async () => [question()],
     answered: async () => [
@@ -168,6 +182,11 @@ const states: Record<State, Overrides> = {
               { path: "scripts/prose-lint", content: "#!/bin/sh\necho lint\n", executable: false },
             ],
           }),
+    settings: async () => settingsVersion(),
+    settingsVersions: async () => [settingsVersion(), settingsVersion({ id: "sv1", number: 1, note: "Seed", settings: DEFAULT_TEAM_SETTINGS })],
+    // Version 2 changed autoMerge. Version 1 has the defaults.
+    settingsVersion: async (_team, number) =>
+      number === 2 ? settingsVersion() : settingsVersion({ id: "sv1", number: 1, note: "Seed", settings: DEFAULT_TEAM_SETTINGS }),
     feed: async () => ({
       events: [
         feedEvent({ id: "question:q1-asked", kind: "question-asked", waiting: true, text: "Asked: Which store?" }),
@@ -178,6 +197,11 @@ const states: Record<State, Overrides> = {
     }),
   },
   error: {
+    chats: down,
+    getChat: down,
+    chatMessages: down,
+    chatExtractions: down,
+    chatActivity: down,
     sightings: down,
     open: down,
     answered: down,
@@ -212,6 +236,9 @@ const states: Record<State, Overrides> = {
     bundles: down,
     bundleVersions: down,
     bundleVersion: down,
+    settings: down,
+    settingsVersions: down,
+    settingsVersion: down,
   },
 };
 
@@ -224,7 +251,11 @@ const alert = () => within(main()).findAllByRole("alert");
 // loads, and the data state is not an empty page.
 type Shows = Record<State, () => Promise<unknown>>;
 const pages: Record<string, Shows> = {
-  "/": { empty: text("0 open"), data: text("1 open"), error: alert },
+  "/": {
+    empty: text("Issue sync of WT: no sync yet."),
+    data: () => within(main()).findAllByRole("list", { name: "Items" }),
+    error: text("Could not load the sightings."),
+  },
   "/inbox/routing": { empty: text("No open sightings."), data: article("WT-30 New issue"), error: alert },
   "/inbox/questions": { empty: text("No open questions."), data: article("Which store holds agent messages?"), error: alert },
   "/inbox/extractions": { empty: text(/^No /), data: article(/./), error: alert },
@@ -237,7 +268,8 @@ const pages: Record<string, Shows> = {
   "/watches/scoping": { empty: text("No watches in scoping."), data: article(/./), error: alert },
   "/watches/dev": { empty: text("No watches in dev."), data: article(/./), error: alert },
   "/watches/handoff": { empty: text("No watches in handoff."), data: article(/./), error: alert },
-  "/watches/chats": { empty: text("No chats in progress."), data: article(/./), error: alert },
+  "/chats": { empty: text("No open chats."), data: article(/./), error: alert },
+  "/chats/c1": { empty: text("No messages yet."), data: article("Agent message"), error: alert },
   "/watches/done": {
     empty: text("Nothing is done yet."),
     data: async () => {
@@ -272,6 +304,10 @@ const pages: Record<string, Shows> = {
   "/bundles/wt/edit": { empty: text("No file yet."), data: () => within(main()).findByRole("list", { name: "Files" }), error: alert },
   "/bundles/wt/diff": { empty: alert, data: alert, error: alert },
   "/bundles/wt/diff?from=1&to=2": { empty: alert, data: () => within(main()).findByRole("list", { name: "Changed files" }), error: alert },
+  "/settings/WT": { empty: text("No version yet."), data: () => within(main()).findByRole("list", { name: "Versions" }), error: alert },
+  "/settings/NS": { empty: text("No version yet."), data: () => within(main()).findByRole("list", { name: "Versions" }), error: alert },
+  "/settings/WT/versions/2": { empty: alert, data: () => within(main()).findByRole("list", { name: "Changed keys" }), error: alert },
+  "/settings/WT/versions/1": { empty: alert, data: () => within(main()).findByRole("list", { name: "Changed keys" }), error: alert },
   "/no-such-page": {
     empty: () => screen.findByRole("heading", { level: 1, name: "Page not found" }),
     data: () => screen.findByRole("heading", { level: 1, name: "Page not found" }),
@@ -402,6 +438,32 @@ it("the bundle editor with a file open, a path that is not valid and a 409 has n
   await within(main()).findByRole("link", { name: "See the diff from v2 to v3" });
   act(() => fireEvent.click(within(main()).getByRole("button", { name: "Add file" })));
   await within(main()).findByText("The path is empty.");
+  await checkA11y();
+});
+
+// The settings form with a hold glob that is not valid, an error of a 400 at its key, and a save that got 409.
+it("the settings form with a glob that is not valid, a 400 and a 409 has no axe violations, its headings have no gaps, each item of a stack is a row and no paragraph holds a block", async () => {
+  let current = settingsVersion();
+  let status = 400;
+  const writeSettings = async (): Promise<never> => {
+    if (status === 409) {
+      current = settingsVersion({ id: "sv3", number: 3 });
+      throw new ApiRequestError(409, { error: "the current version of the settings of team NS is 3" });
+    }
+    throw new ApiRequestError(400, { error: "validation failed", issues: [{ path: "settings.maxRuns", message: "Too big" }] });
+  };
+  renderApp(fakeClient({ ...states.data, writeSettings, settings: async () => current }), "/settings/NS");
+  const globs = await within(main()).findByRole("textbox", { name: "Merge hold paths" });
+  act(() => fireEvent.change(within(main()).getByRole("textbox", { name: "Max runs" }), { target: { value: "9" } }));
+  act(() => fireEvent.click(within(main()).getByRole("button", { name: "Save" })));
+  await waitFor(() => expect(within(main()).getByRole("textbox", { name: "Max runs" })).toHaveAttribute("aria-invalid", "true"));
+  await checkA11y();
+  status = 409;
+  act(() => fireEvent.change(within(main()).getByRole("textbox", { name: "Max runs" }), { target: { value: "8" } }));
+  act(() => fireEvent.click(within(main()).getByRole("button", { name: "Save" })));
+  await within(main()).findByRole("link", { name: "See v3" });
+  act(() => fireEvent.change(globs, { target: { value: "/docs/{a,b}" } }));
+  await waitFor(() => expect(globs).toHaveAttribute("aria-invalid", "true"));
   await checkA11y();
 });
 

@@ -1,23 +1,27 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createClient, OpsAction, RunKind } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
 import { OPS_TOOLS } from "../src/ops-tools.ts";
 import { searchTools, type SessionState } from "../src/search.ts";
-import { OPS_TOOL_NAMES } from "../src/supervisor.ts";
+import { OPS_TOOL_NAMES } from "../src/mcp-servers.ts";
 import { createToolset } from "../src/tools.ts";
 import { fakeClient, fakeGitHub, fakeLinear } from "./fakes.ts";
 import { opsSetup } from "./ops-fakes.ts";
 
-// A tool name that writes a bundle or sets the bundle of a team.
-const bundleTool = (name: string) => /bundle|instruction|skill/i.test(name);
+// A tool name that writes a bundle, sets the bundle of a team, or writes the settings of a team.
+const bundleTool = (name: string) => /bundle|instruction|skill|setting|config/i.test(name);
 
-// A run cannot write a bundle or set the bundle of a team (ADR 0034): the runner port has only the reads of the
-// bundles, and no MCP tool of a run writes one.
-describe("bundles in the runner", () => {
+// A run cannot write a bundle or set the bundle of a team (ADR 0034), and cannot write the settings of its team
+// (ADR 0036): the runner port has only the reads, and no MCP tool of a run writes one. settings.test.ts checks the
+// settings reads of the runner client.
+describe("bundles and team settings in the runner", () => {
   it("the runner client has only the reads of the bundles: each of them sends a GET", async () => {
     const fetch = vi.fn(async () => new Response(JSON.stringify({}), { status: 200, headers: { "content-type": "application/json" } }));
     const client = createClient({ baseUrl: "http://api.test", fetch: fetch as unknown as typeof globalThis.fetch });
     expect(Object.keys(client.bundles).sort()).toEqual(["list", "version", "versions"]);
-    expect(Object.keys(client.teams)).toEqual(["bundle"]);
+    expect(Object.keys(client.teams).filter((key) => key.startsWith("bundle"))).toEqual(["bundle"]);
     // @ts-expect-error The runner client has no bundle write.
     expect(client.bundles.write).toBeUndefined();
     // @ts-expect-error The runner client has no create of a bundle.
@@ -34,7 +38,7 @@ describe("bundles in the runner", () => {
     ]);
   });
 
-  it("no tool of a run session of any kind writes a bundle or sets the bundle of a team", () => {
+  it("no tool of a run session of any kind writes a bundle, sets the bundle of a team or writes the settings of a team", () => {
     const { client } = fakeClient();
     const linear = fakeLinear();
     const github = fakeGitHub();
@@ -47,7 +51,6 @@ describe("bundles in the runner", () => {
           const toolset = createToolset({
             client,
             runId: "run1",
-            watchId: "w1",
             issue,
             readsLinear: true,
             linear,
@@ -70,7 +73,7 @@ describe("bundles in the runner", () => {
     expect([...names].filter(bundleTool)).toEqual([]);
   });
 
-  it("no tool of an ops session writes a bundle or sets the bundle of a team", async () => {
+  it("no tool of an ops session writes a bundle, sets the bundle of a team or writes the settings of a team", async () => {
     expect(OPS_TOOLS.filter(bundleTool)).toEqual([]);
     expect(OPS_TOOL_NAMES.filter(bundleTool)).toEqual([]);
     for (const action of OpsAction.options) {
@@ -80,7 +83,7 @@ describe("bundles in the runner", () => {
     }
   });
 
-  it("no tool of a search session writes a bundle or sets the bundle of a team", () => {
+  it("no tool of a search session writes a bundle, sets the bundle of a team or writes the settings of a team", () => {
     const state: SessionState = {
       allowed: new Set(),
       queries: [],
@@ -103,5 +106,16 @@ describe("bundles in the runner", () => {
     const names = tools.map((t) => t.name);
     expect(names.sort()).toEqual(["fetch", "record_findings"]);
     expect(names.filter(bundleTool)).toEqual([]);
+  });
+
+  // The tests above check the names of the tools. A tool with another name could call a writer, so no source file
+  // of the runner refers to the bundle writer of the contract. settings.test.ts checks the settings writer.
+  it("no file under packages/runner/src refers to createBundleWriter", () => {
+    const src = fileURLToPath(new URL("../src", import.meta.url));
+    const files = readdirSync(src, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => join(entry.parentPath, entry.name));
+    expect(files.length).toBeGreaterThan(0);
+    expect(files.filter((file) => /createBundleWriter/.test(readFileSync(file, "utf8")))).toEqual([]);
   });
 });

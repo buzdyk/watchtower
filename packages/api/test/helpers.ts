@@ -1,13 +1,11 @@
-import { randomUUID } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import type { Logger } from "drizzle-orm";
 import { afterEach, beforeAll } from "vitest";
-import { createClient, type Client, type Run, type UpsertIssue, type Watch } from "@watchtower/contract";
+import { createClient, type Client, type Run, type UpsertIssue } from "@watchtower/contract";
 import { createApp } from "../src/app.ts";
 import { ChangeFeed, CHANGES_CHANNEL, type Listen } from "../src/changes.ts";
 import { migrationsFolder } from "../src/db/index.ts";
 import { migrate } from "../src/db/migrate.ts";
-import * as schema from "../src/db/schema.ts";
 import { pgliteDb } from "./pglite.ts";
 
 export const TOKEN = "test-token";
@@ -121,25 +119,11 @@ export async function setup({
 }
 
 // A run whose agent started: running, with a heartbeat. An issue has one active run at a time, so two
-// active runs need two issues. Null: a run in a watch without an issue.
+// active runs need two issues. Null: a chat run (ADR 0038).
 export async function agentRun(client: Client, issue: string | null = "WT-1"): Promise<Run> {
-  const { run } = await client.watches.create(issue ? { issue } : { prompt: "Look into the logs" });
+  const { run } = issue ? await client.watches.create({ issue }) : await client.chats.start({ prompt: "Look into the logs" });
   await client.runs.update(run.id, { status: "running" });
   return client.runs.heartbeat(run.id);
-}
-
-// An open watch without an issue from before chats (ADR 0011): its first run is a scoping run, so it is
-// not a chat. The store keeps such watches as they are.
-export async function scopingWatchWithoutIssue(client: Client, db: Awaited<ReturnType<typeof freshDb>>, prompt = "Look into the logs") {
-  const at = new Date().toISOString();
-  const watchId = randomUUID();
-  await db.insert(schema.watches).values({ id: watchId, issue: null, team: "WT", createdAt: at });
-  const runId = randomUUID();
-  await db
-    .insert(schema.runs)
-    .values({ id: runId, watchId, issue: null, kind: "scoping", prompt, status: "queued", createdAt: at, updatedAt: at });
-  const watch: Watch = { id: watchId, issue: null, team: "WT", createdAt: at, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, fullHandoff: false };
-  return { watch, run: await client.runs.get(runId) };
 }
 
 export const questionInput = (runId: string) => ({
