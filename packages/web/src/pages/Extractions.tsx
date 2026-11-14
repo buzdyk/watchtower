@@ -14,13 +14,13 @@ import { flushSync } from "react-dom";
 import {
   DEV_CUTOFF,
   EXTRACTION_PAGE_MAX,
-  ExtractionTeam,
   type Extraction,
   type ExtractionAction,
   type ExtractionHint,
   type ExtractionStatus,
   type FileThen,
   type Run,
+  type Team,
 } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { NewCount } from "../components/Announce.tsx";
@@ -31,6 +31,7 @@ import { Markdown } from "../components/Markdown.tsx";
 import { PageState } from "../components/PageBody.tsx";
 import { Time } from "../components/Time.tsx";
 import { floorPercent } from "../percent.ts";
+import { pickerTeams, useTeams, useTeamsFailed } from "../runners.tsx";
 import { topicsOf } from "../topics.ts";
 import { useUnfiledExtractions, withChange } from "../unfiledExtractions.tsx";
 import { useLive } from "../useLive.ts";
@@ -385,7 +386,7 @@ type CardProps = {
 // The button that opens the file form, and so the start after the filing.
 type FileAction = "file" | FileThen;
 // The open form of a row: its action and the fields as the user edited them.
-type DraftFields = { action: FileAction; title: string; body: string; team: ExtractionTeam };
+type DraftFields = { action: FileAction; title: string; body: string; team: Team };
 // openedOn: the status of the row when the form opened. sending: the send of the form while the api has not
 // answered. error: the error of the last send. A row that mounts again during the send shows the send, and its
 // result.
@@ -699,7 +700,7 @@ type FormProps = {
   onDraft: ((draft: DraftFields) => void) | undefined;
   sending: boolean;
   onCancel: () => void;
-  onSubmit: (input: { title: string; body: string; team: ExtractionTeam }) => void;
+  onSubmit: (input: { title: string; body: string; team: Team }) => void;
 };
 
 // The label of the submit button for each action.
@@ -715,6 +716,11 @@ function FileForm({ extraction, action, draft, autoFocus, onDraft, sending, onCa
     team: draft?.team ?? extraction.team,
   }));
   const { title, body, team } = fields;
+  // The teams of GET /runners, WT first (ADR 0033). The team of the extraction stays in the list after its runner
+  // report is gone, so the select still shows it.
+  const runners = pickerTeams(useTeams());
+  const teams = runners.includes(team) ? runners : [...runners, team];
+  const failed = useTeamsFailed();
   const edit = (change: Partial<typeof fields>) => {
     const next = { ...fields, ...change };
     setFields(next);
@@ -741,13 +747,18 @@ function FileForm({ extraction, action, draft, autoFocus, onDraft, sending, onCa
         </div>
         <div className="field">
           <label htmlFor={`${id}-team`}>Team</label>
-          <select id={`${id}-team`} value={team} onChange={(e) => edit({ team: ExtractionTeam.parse(e.target.value) })}>
-            {ExtractionTeam.options.map((t) => (
+          <select id={`${id}-team`} value={team} onChange={(e) => edit({ team: e.target.value })}>
+            {teams.map((t) => (
               <option key={t} value={t}>
                 {t}
               </option>
             ))}
           </select>
+          {failed && (
+            <p className="card-meta" role="status">
+              Could not load the teams: the list has only WT and the team of the extraction.
+            </p>
+          )}
         </div>
       </fieldset>
       <div className="actions">

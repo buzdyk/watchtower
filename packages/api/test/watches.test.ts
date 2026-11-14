@@ -323,7 +323,7 @@ describe("mark a watch done", () => {
     await client.questions.create(questionInput(otherRun.id));
     await client.questions.answer(question.id, { optionKey: "a", text: null });
     // The runner gives the answer to the agent and acks its wakeup.
-    const [wakeup] = (await client.wakeups.pending()).filter((w) => w.runId === run.id);
+    const [wakeup] = (await client.wakeups.pending({ team: "WT" })).filter((w) => w.runId === run.id);
     await client.wakeups.ack(wakeup!.id);
     expect((await client.watches.done(watch.id)).doneAt).not.toBeNull();
   });
@@ -349,7 +349,7 @@ describe("mark a watch done", () => {
     const { watch, run } = await client.watches.create({ issue: "WT-1" });
     await client.runs.update(run.id, { status: "failed", error: "no worktree" });
     await client.watches.addMessage(watch.id, { text: "Use SQLite." });
-    expect(await client.wakeups.pending()).toEqual([]);
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([]);
     expect((await client.watches.get(watch.id)).messageWaits).toBe(true);
     expect(await errorOf(client.watches.done(watch.id))).toMatchObject({
       status: 409,
@@ -361,7 +361,7 @@ describe("mark a watch done", () => {
     await client.runs.update(next.id, { status: "running" });
     await client.runs.heartbeat(next.id);
     await client.runs.update(next.id, { sdkSessionId: "sdk-1" });
-    const [wakeup] = await client.wakeups.pending();
+    const [wakeup] = await client.wakeups.pending({ team: "WT" });
     await client.wakeups.ack(wakeup!.id);
     await client.runs.update(next.id, { status: "done" });
     expect((await client.watches.done(watch.id)).doneAt).not.toBeNull();
@@ -381,7 +381,7 @@ describe("mark a watch done", () => {
     // A message that waits in another watch does not block.
     const other = await agentRun(client, "WT-2");
     await client.watches.addMessage(other.watchId, { text: "Wait." });
-    const [mine] = (await client.wakeups.pending()).filter((w) => w.runId === run.id);
+    const [mine] = (await client.wakeups.pending({ team: "WT" })).filter((w) => w.runId === run.id);
     await client.wakeups.ack(mine!.id);
     expect((await client.watches.get(watch.id)).messageWaits).toBe(false);
     expect((await client.watches.done(watch.id)).doneAt).not.toBeNull();
@@ -545,7 +545,7 @@ describe("mark a watch done on the merge of its PR", () => {
     await client.runs.update(run.id, { status: "done" });
     expect(await blocked()).toBe("an answer waits for its run");
     expect(await client.watches.get(watch.id)).toMatchObject({ prMergedAt: mergedAt, mergeDoneAt: null, doneAt: null });
-    for (const w of await client.wakeups.pending()) await client.wakeups.ack(w.id);
+    for (const w of await client.wakeups.pending({ team: "WT" })) await client.wakeups.ack(w.id);
 
     // No route starts a review run yet, so the test writes it to the store, in the watch.
     const at = new Date().toISOString();
@@ -558,11 +558,11 @@ describe("mark a watch done on the merge of its PR", () => {
     expect(await blocked()).toBe("a review of the watch has an open finding");
     await client.findings.answer(finding.id, { ...answerInput(run.id), triage: "answer" });
     expect(await blocked()).toBe("an answer waits for its run");
-    for (const w of await client.wakeups.pending()) await client.wakeups.ack(w.id);
+    for (const w of await client.wakeups.pending({ team: "WT" })) await client.wakeups.ack(w.id);
 
     await client.watches.addMessage(watch.id, { text: "One more thing." });
     expect(await blocked()).toBe("a message waits for the agent");
-    for (const w of await client.wakeups.pending()) await client.wakeups.ack(w.id);
+    for (const w of await client.wakeups.pending({ team: "WT" })) await client.wakeups.ack(w.id);
 
     await client.extractions.record({ runId: run.id, title: "Retry the sync", team: "WT" });
     expect(await blocked()).toBe("the watch has 1 unfiled extraction");

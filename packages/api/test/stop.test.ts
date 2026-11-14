@@ -20,7 +20,7 @@ async function expect409(promise: Promise<unknown>, message: string) {
 }
 
 // The pending wakeups of the run.
-const pendingOf = async (client: Client, runId: string) => (await client.wakeups.pending()).filter((w) => w.runId === runId);
+const pendingOf = async (client: Client, runId: string) => (await client.wakeups.pending({ team: "WT" })).filter((w) => w.runId === runId);
 
 // A run of WT-1 in the status, whose agent has a session. The turn of a running run is of RUNNER.
 async function runIn(client: Client, status: "running" | "waiting" | "interrupted"): Promise<Run> {
@@ -174,12 +174,12 @@ describe("POST /runs/:id/stop", () => {
     const source = await agentRun(client, "WT-1");
     await client.watches.setPr(source.watchId, { prUrl: "https://github.com/buzdyk/watchtower/pull/7" });
     const recorded = await client.checks.record({ runId: source.id, title: "The Asks page lists the asks", body: "GET /asks gives 200." });
-    const { run: ops } = await client.ops.start({ action: "release" });
-    await client.runs.claim({ kind: "ops" });
+    const { run: ops } = await client.ops.start({ action: "release", team: "WT" });
+    await client.runs.claim({ kind: "ops", team: "WT" });
     const pr = { number: 7, title: "PR 7", url: "https://github.com/buzdyk/watchtower/pull/7" };
     await client.releases.finish(ops.id, { status: "done", sha: "a".repeat(40), failedStep: null, prs: [pr] });
     await client.runs.update(ops.id, { status: "done" });
-    const checkRun = (await client.runs.claim())!;
+    const checkRun = (await client.runs.claim({ team: "WT" }))!;
     expect(checkRun).toMatchObject({ kind: "check", status: "running" });
     await client.runs.stop(checkRun.id);
     expect((await client.watches.get(checkRun.watchId)).doneAt).not.toBeNull();

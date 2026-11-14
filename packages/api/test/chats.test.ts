@@ -140,15 +140,15 @@ describe("chats", () => {
     const { watch, run } = await client.watches.create({ prompt: "Scope the asks" });
     await client.runs.update(run.id, { status: "done", sdkSessionId: "sdk-1" });
     const message = await client.watches.addMessage(watch.id, { text: "One more thing." });
-    expect(await client.wakeups.pending()).toMatchObject([{ reason: "chat-reply", runId: run.id, refId: message.id }]);
+    expect(await client.wakeups.pending({ team: "WT" })).toMatchObject([{ reason: "chat-reply", runId: run.id, refId: message.id }]);
     expect((await client.watches.done(watch.id)).doneAt).not.toBeNull();
-    expect(await client.wakeups.pending()).toEqual([]);
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([]);
 
     // After Resume, the next message gives both messages to the agent.
     await client.watches.reopen(watch.id);
     expect((await client.watches.get(watch.id)).messageWaits).toBe(true);
     const next = await client.watches.addMessage(watch.id, { text: "And this." });
-    expect((await client.wakeups.pending()).map((w) => w.refId)).toEqual([message.id, next.id]);
+    expect((await client.wakeups.pending({ team: "WT" })).map((w) => w.refId)).toEqual([message.id, next.id]);
   });
 
   it("marks a chat done while an answer waits, and closes the wakeup", async () => {
@@ -160,7 +160,7 @@ describe("chats", () => {
     await client.runs.update(run.id, { status: "done" });
     expect((await client.watches.get(watch.id)).answerWaits).toBe(true);
     expect((await client.watches.done(watch.id)).doneAt).not.toBeNull();
-    expect(await client.wakeups.pending()).toEqual([]);
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([]);
   });
 
   // The reviewer run is in another watch, so the open finding blocks only that watch.
@@ -173,7 +173,7 @@ describe("chats", () => {
     const finding = await client.reviews.addFinding(review.id, { ...findingInput("B1"), severity: "blocking" });
     await client.findings.answer(finding.id, { ...answerInput(run.id), triage: "answer" });
     await client.findings.verdict(finding.id, { verdict: "disputed", body: "Not fixed.", authorRunId: reviewer.id });
-    const ofChat = async () => (await client.wakeups.pending()).filter((w) => w.runId === run.id).map((w) => w.reason);
+    const ofChat = async () => (await client.wakeups.pending({ team: "WT" })).filter((w) => w.runId === run.id).map((w) => w.reason);
     expect(await ofChat()).toEqual(["review-disputed"]);
     expect((await client.watches.done(watch.id)).doneAt).not.toBeNull();
     expect(await ofChat()).toEqual([]);
@@ -192,7 +192,7 @@ describe("chats", () => {
       body: { error: "a run of the watch has an open question" },
     });
     // A refused Mark done closes no wakeup.
-    expect((await client.wakeups.pending()).map((w) => w.reason)).toEqual(["chat-reply"]);
+    expect((await client.wakeups.pending({ team: "WT" })).map((w) => w.reason)).toEqual(["chat-reply"]);
   });
 
   it("ends a chat on the merge of its PR while a message waits, and closes the wakeup", async () => {
@@ -204,6 +204,6 @@ describe("chats", () => {
     await client.watches.addMessage(watch.id, { text: "One more thing." });
     const merged = await client.watches.merged(watch.id, { prUrl: pr, mergedAt: "2026-10-28T09:00:00.000Z" });
     expect(merged).toMatchObject({ blocked: null, watch: { doneAt: expect.any(String) } });
-    expect(await client.wakeups.pending()).toEqual([]);
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([]);
   });
 });

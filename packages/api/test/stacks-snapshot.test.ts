@@ -25,7 +25,7 @@ async function worktreeRun(client: Client, issue = "WT-1") {
 describe("stacks snapshot", () => {
   it("gives no snapshot before the first PUT", async () => {
     const { client } = await setup();
-    expect(await client.stacks.get()).toEqual({ reportedAt: null, error: null, stacks: [] });
+    expect(await client.stacks.get({ team: "WT" })).toEqual({ reportedAt: null, error: null, stacks: [] });
   });
 
   it("stores a snapshot with the time of the API, in the order of project, and joins the run", async () => {
@@ -37,7 +37,7 @@ describe("stacks snapshot", () => {
     vi.setSystemTime(new Date("2026-11-10T10:00:00.000Z"));
     let put;
     try {
-      put = await client.stacks.put({ stacks: [a, b], error: null });
+      put = await client.stacks.put({ stacks: [a, b], error: null }, { team: "WT" });
     } finally {
       vi.useRealTimers();
     }
@@ -50,7 +50,7 @@ describe("stacks snapshot", () => {
         { ...a, run: runOf },
       ],
     });
-    expect(await client.stacks.get()).toEqual(put);
+    expect(await client.stacks.get({ team: "WT" })).toEqual(put);
   });
 
   it("replaces the last snapshot as a whole", async () => {
@@ -60,33 +60,33 @@ describe("stacks snapshot", () => {
     let second;
     try {
       vi.setSystemTime(new Date("2026-11-10T10:00:00.000Z"));
-      first = await client.stacks.put({ stacks: [stack({ project: "a" }), stack({ project: "b" })], error: null });
+      first = await client.stacks.put({ stacks: [stack({ project: "a" }), stack({ project: "b" })], error: null }, { team: "WT" });
       vi.setSystemTime(new Date("2026-11-10T10:05:00.000Z"));
-      second = await client.stacks.put({ stacks: [stack({ project: "c" })], error: null });
+      second = await client.stacks.put({ stacks: [stack({ project: "c" })], error: null }, { team: "WT" });
     } finally {
       vi.useRealTimers();
     }
     expect(first.reportedAt).toBe("2026-11-10T10:00:00.000Z");
     expect(second.reportedAt).toBe("2026-11-10T10:05:00.000Z");
     expect(second.stacks.map((s) => s.project)).toEqual(["c"]);
-    expect(await client.stacks.get()).toEqual(second);
+    expect(await client.stacks.get({ team: "WT" })).toEqual(second);
 
-    const empty = await client.stacks.put({ stacks: [], error: null });
+    const empty = await client.stacks.put({ stacks: [], error: null }, { team: "WT" });
     expect(empty).toEqual({ reportedAt: expect.any(String), error: null, stacks: [] });
   });
 
   it("stores the error of docker compose ls, with no stacks", async () => {
     const { client } = await setup();
-    await client.stacks.put({ stacks: [stack()], error: null });
+    await client.stacks.put({ stacks: [stack()], error: null }, { team: "WT" });
     const error = "docker compose ls failed: cannot connect to the Docker daemon";
-    const put = await client.stacks.put({ stacks: null, error });
+    const put = await client.stacks.put({ stacks: null, error }, { team: "WT" });
     expect(put).toEqual({ reportedAt: expect.any(String), error, stacks: [] });
-    expect(await client.stacks.get()).toEqual(put);
+    expect(await client.stacks.get({ team: "WT" })).toEqual(put);
   });
 
   it("rejects a snapshot that is not valid, and keeps the last one", async () => {
     const { call, client } = await setup();
-    const first = await client.stacks.put({ stacks: [stack()], error: null });
+    const first = await client.stacks.put({ stacks: [stack()], error: null }, { team: "WT" });
     for (const body of [
       { stacks: [stack()], error: "docker compose ls failed" },
       { stacks: null, error: null },
@@ -101,9 +101,9 @@ describe("stacks snapshot", () => {
       { stacks: [stack({ error: "x".repeat(501), services: null })], error: null },
       { stacks: null, error: "x".repeat(501) },
     ]) {
-      expect((await call("PUT", "/stacks", body)).status, JSON.stringify(body).slice(0, 200)).toBe(400);
+      expect((await call("PUT", "/stacks?team=WT", body)).status, JSON.stringify(body).slice(0, 200)).toBe(400);
     }
-    expect(await client.stacks.get()).toEqual(first);
+    expect(await client.stacks.get({ team: "WT" })).toEqual(first);
   });
 
   it("stores a run id that is not a run as null, and keeps the other stacks", async () => {
@@ -112,32 +112,32 @@ describe("stacks snapshot", () => {
     const put = await client.stacks.put({
       stacks: [stack({ project: "a", runId: "no-such-run" }), stack({ project: "b", runId: run.id })],
       error: null,
-    });
+    }, { team: "WT" });
     expect(put.stacks.map((s) => [s.project, s.runId, s.run?.id ?? null])).toEqual([
       ["a", null, null],
       ["b", run.id, run.id],
     ]);
-    expect(await client.stacks.get()).toEqual(put);
+    expect(await client.stacks.get({ team: "WT" })).toEqual(put);
   });
 
   it("gives watchDone for a run of a done watch, and the run as it is now", async () => {
     const { client } = await setup();
     const run = await worktreeRun(client);
-    await client.stacks.put({ stacks: [stack({ runId: run.id })], error: null });
+    await client.stacks.put({ stacks: [stack({ runId: run.id })], error: null }, { team: "WT" });
     await client.runs.update(run.id, { status: "done" });
     await client.watches.done(run.watchId);
-    const [got] = (await client.stacks.get()).stacks;
+    const [got] = (await client.stacks.get({ team: "WT" })).stacks;
     expect(got!.run).toMatchObject({ id: run.id, status: "done", watchDone: true });
   });
 
   it("keeps one snapshot for each team, and reads WT with no team", async () => {
     const { client } = await setup();
     const ns = await client.stacks.put({ stacks: [stack({ project: "novel-ns-1" })], error: null }, { team: "NS" });
-    const wt = await client.stacks.put({ stacks: null, error: "docker compose ls failed" });
+    const wt = await client.stacks.put({ stacks: null, error: "docker compose ls failed" }, { team: "WT" });
     expect(await client.stacks.get({ team: "NS" })).toEqual(ns);
     expect(ns.stacks.map((s) => s.project)).toEqual(["novel-ns-1"]);
     expect(await client.stacks.get({ team: "WT" })).toEqual(wt);
-    expect(await client.stacks.get()).toEqual(wt);
+    expect(await client.stacks.get({ team: "WT" })).toEqual(wt);
     expect(await client.stacks.get({ team: "OPS" })).toEqual({ reportedAt: null, error: null, stacks: [] });
   });
 
@@ -151,7 +151,7 @@ describe("stacks snapshot", () => {
 
   it("needs the token", async () => {
     const { call } = await setup();
-    expect((await call("GET", "/stacks", undefined, null)).status).toBe(401);
-    expect((await call("PUT", "/stacks", { stacks: [], error: null }, null)).status).toBe(401);
+    expect((await call("GET", "/stacks?team=WT", undefined, null)).status).toBe(401);
+    expect((await call("PUT", "/stacks?team=WT", { stacks: [], error: null }, null)).status).toBe(401);
   });
 });

@@ -13,10 +13,8 @@ export const Timestamp = z
 export const IssueKey = z.string().regex(/^[A-Z][A-Z0-9]*-\d+$/, "Linear issue key, for example WT-12");
 
 // The key of a Linear team. The teams of the api are the teams that have a runner report (ADR 0033), not a fixed
-// list. options lists the teams of ExtractionTeam. The file form of an extraction in the web app reads these teams
-// until ExtractionTeam takes more teams (WT-794). The other pages of the web app read the teams from GET /runners
-// (WT-431). It is not in the shape.
-export const Team = Object.assign(z.string().regex(/^[A-Z][A-Z0-9]*$/), { options: ["NS", "WT"] as const });
+// list: the web app reads them from GET /runners.
+export const Team = z.string().regex(/^[A-Z][A-Z0-9]*$/);
 // The key of a blocker. The blocker can be in a team that Watch Tower does not store.
 export const BlockerKey = IssueKey;
 // The largest value of an integer column of the store (a Postgres integer has 32 bits).
@@ -1131,13 +1129,9 @@ export const PUBLISH_ISSUE_LEFT_TEAM = "the issue left its team";
 
 // --- Issues ----------------------------------------------------------------
 
-// The teams that record_extraction and the file of an extraction take, until they take only the teams that have a
-// runner report (ADR 0033).
-export const ExtractionTeam = z.enum(Team.options);
-
-// The team of a route that keeps one state for each team. WT when the query has none. The blockers and the cursor
-// of the issues act on all teams when the query has none.
-export const TeamQuery = z.object({ team: Team.default("WT") });
+// The team of a route that keeps one state for each team (ADR 0033). The query must have it: a runner of a second
+// team must not act as WT.
+export const TeamQuery = z.object({ team: Team });
 
 export const IssuePr = z.object({ url: z.string().url(), title: z.string() });
 
@@ -1216,8 +1210,7 @@ export const UpsertIssues = z.array(UpsertIssue);
 
 // The query of PUT /issues. fetchStartedAt: when the sync started to get all the issues from Linear. Each team has
 // its own first sync. The first PUT /issues with an issue of a team sets the first sync of the team to the earlier of
-// fetchStartedAt and the time of the PUT. With no fetchStartedAt, it sets it to the earliest first sync of the other
-// teams, or to the time of the PUT when no team has a first sync.
+// fetchStartedAt and the time of the PUT. With no fetchStartedAt, it sets it to the time of the PUT.
 export const UpsertIssuesQuery = z.object({ fetchStartedAt: Timestamp.optional() });
 
 // The keys of the issues that Linear deleted or moved out of the teams. The API deletes their rows, and the open watch
@@ -1430,13 +1423,13 @@ export const RunnerState = z.object({ team: Team, report: RunnerReport.nullable(
 // supervisor. Without kind: no ops run and no wakeup of an ops run, for the runner. runner: the process that
 // claims, as in UpdateRun. The claimed run gets its turn. GET /wakeups does not read it. team: only the runs of the
 // watches of the team, and their wakeups (ADR 0033). A file-extraction wakeup goes by the team of its extraction,
-// not of its watch. WT when the query has none.
-export const ClaimQuery = z.object({ kind: z.literal("ops").optional(), runner: z.uuid().optional(), team: Team.default("WT") });
+// not of its watch. The query must have the team.
+export const ClaimQuery = z.object({ kind: z.literal("ops").optional(), runner: z.uuid().optional(), team: Team });
 
-// The body of POST /ops: the action and the team of the ops run (ADR 0033), WT when the body has none. The API gives
+// The body of POST /ops: the action and the team of the ops run (ADR 0033). The API gives
 // 400 for pull, up and release of a team other than WT. It also gives 400 for a team other than WT with no current
 // supervisor report: only a supervisor claims an ops run. Strict: any other field gives 400.
-export const StartOps = z.object({ action: OpsAction, team: Team.default("WT") }).strict();
+export const StartOps = z.object({ action: OpsAction, team: Team }).strict();
 
 // The body of PUT /supervisor.
 export const PutSupervisor = z.object({ pid: z.number().int().positive().max(INT4_MAX) }).strict();
@@ -1813,7 +1806,7 @@ export const Extraction = z.object({
   runId: Id,
   title: z.string(),
   body: z.string(),
-  team: ExtractionTeam,
+  team: Team,
   status: ExtractionStatus,
   // The Linear issue of a filed extraction.
   issue: IssueKey.nullable(),
@@ -1862,8 +1855,8 @@ export const RecordExtraction = z.object({
   runId: Id,
   title: z.string().trim().min(1),
   body: z.string().default(""),
-  // WT, or a team of ExtractionTeam with a runner report (ADR 0033).
-  team: ExtractionTeam,
+  // A team with a runner report (ADR 0033).
+  team: Team,
   // As in CreateQuestion.
   toolCallId: z.string().min(1).optional(),
 });
@@ -1874,7 +1867,7 @@ export const FileExtraction = z
   .object({
     title: z.string().trim().min(1),
     body: z.string(),
-    team: ExtractionTeam,
+    team: Team,
     then: FileThen,
     // Only the runner sends it, when it files a leftover extraction after the merge of the PR (ADR 0016). The
     // API then files only an unfiled extraction that is not filing, and records the action as "watchtower".
@@ -2454,7 +2447,6 @@ export type UpdateRun = z.input<typeof UpdateRun>;
 export type InterruptRun = z.input<typeof InterruptRun>;
 export type Team = z.infer<typeof Team>;
 export type TeamQuery = z.input<typeof TeamQuery>;
-export type ExtractionTeam = z.infer<typeof ExtractionTeam>;
 export type IssuePr = z.infer<typeof IssuePr>;
 export type IssueBlocker = z.infer<typeof IssueBlocker>;
 export type IssueBlocking = z.infer<typeof IssueBlocking>;

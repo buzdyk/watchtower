@@ -36,6 +36,7 @@ import { masked } from "./run-env.ts";
 import type { Outcome } from "./agent-turn.ts";
 import type { StartInput } from "./turns.ts";
 import type { Slots } from "./slots.ts";
+import type { TeamClient } from "./team.ts";
 
 // The longest wait before a claim after a stop.
 const CLAIM_RETRY_MAX_MS = 60 * 60_000;
@@ -85,7 +86,7 @@ export function createClaim({
   now,
   log,
 }: {
-  client: Client;
+  client: TeamClient;
   linear: LinearPort;
   github: GitHubPort;
   order: ReturnType<typeof createOrder>;

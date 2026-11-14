@@ -40,7 +40,7 @@ function stateOf(team: Team, row: typeof runnerReport.$inferSelect | undefined):
 }
 
 // The team has a runner report. A row that only the lease made is not a report.
-const hasRunnerReport = async (store: Reader, team: Team) =>
+export const hasRunnerReport = async (store: Reader, team: Team) =>
   Boolean(
     await first(
       store

@@ -34,7 +34,7 @@ describe("the action of the Jev hint (WATCHTOWER_EXTRACTION_AUTO)", () => {
     const { client, run, e } = await recorded({ auto: false });
     expect((await hint(client, e.id, "drop")).answer).toBe("drop");
     expect(await client.extractions.get(e.id)).toMatchObject({ status: "unfiled", filing: false, decidedBy: null });
-    expect(await client.wakeups.pending()).toEqual([]);
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([]);
     expect(await userMessages(client, run.watchId)).toEqual([]);
   });
 
@@ -42,7 +42,7 @@ describe("the action of the Jev hint (WATCHTOWER_EXTRACTION_AUTO)", () => {
     const { client, run, e } = await recorded();
     await hint(client, e.id, "file");
     expect(await client.extractions.get(e.id)).toMatchObject({ status: "unfiled", filing: true, ...extraction, decidedBy: "jev" });
-    expect(await client.wakeups.pending()).toEqual([
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([
       expect.objectContaining({ reason: "file-extraction", runId: run.id, refId: e.id, then: null }),
     ]);
   });
@@ -85,7 +85,7 @@ describe("the action of the Jev hint (WATCHTOWER_EXTRACTION_AUTO)", () => {
       expect((await hint(client, e.id, answer)).answer).toBe(answer);
       expect(await client.extractions.get(e.id)).toMatchObject({ status: "unfiled", filing: false, decidedBy: null });
     }
-    expect(await client.wakeups.pending()).toEqual([]);
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([]);
   });
 
   it("takes no action on a hint for another question", async () => {
@@ -108,7 +108,7 @@ describe("the action of the Jev hint (WATCHTOWER_EXTRACTION_AUTO)", () => {
     for (const answer of ["drop", "file", "fix"] as const) {
       const e = await client.extractions.record({ runId: run.id, ...extraction });
       await client.extractions.file(e.id);
-      const wakeup = (await client.wakeups.pending()).find((w) => w.refId === e.id)!;
+      const wakeup = (await client.wakeups.pending({ team: "WT" })).find((w) => w.refId === e.id)!;
       await client.extractions.fail(e.id, { wakeupId: wakeup.id, error: "Linear is down." });
       await hint(client, e.id, answer);
       expect(await client.extractions.get(e.id)).toMatchObject({
@@ -118,7 +118,7 @@ describe("the action of the Jev hint (WATCHTOWER_EXTRACTION_AUTO)", () => {
         decidedBy: null,
       });
     }
-    expect(await client.wakeups.pending()).toEqual([]);
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([]);
     expect(await userMessages(client, run.watchId)).toEqual([]);
   });
 });
@@ -139,7 +139,7 @@ describe("the decider of an extraction", () => {
     await hint(client, e.id, "drop");
     const filed = await client.extractions.file(e.id, { title: "Retry the sync", then: "scope" });
     expect(filed).toMatchObject({ status: "unfiled", filing: true, title: "Retry the sync", error: null, decidedBy: "user" });
-    expect(await client.wakeups.pending()).toEqual([
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([
       expect.objectContaining({ reason: "file-extraction", runId: run.id, refId: e.id, then: "scope" }),
     ]);
     expect(await client.extractions.link(e.id, { issue: "WT-200" })).toMatchObject({ status: "filed", decidedBy: "user" });
@@ -150,7 +150,7 @@ describe("the decider of an extraction", () => {
     await hint(client, e.id, "fix");
     expect(await client.extractions.unfix(e.id)).toMatchObject({ status: "unfiled", decidedBy: null });
     await client.extractions.file(e.id);
-    const wakeup = (await client.wakeups.pending()).find((w) => w.refId === e.id)!;
+    const wakeup = (await client.wakeups.pending({ team: "WT" })).find((w) => w.refId === e.id)!;
     expect(await client.extractions.fail(e.id, { wakeupId: wakeup.id, error: "Linear is down." })).toMatchObject({
       status: "unfiled",
       filing: false,
@@ -202,7 +202,7 @@ describe("the decider of an extraction", () => {
       });
       expect(await client.extractions.get(id)).toMatchObject({ status: "dropped", filing: false, body: extraction.body, decidedBy });
     }
-    expect(await client.wakeups.pending()).toEqual([]);
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([]);
   });
 
   it("is watchtower after the leftover filing of an unfiled extraction, also after the link", async () => {
@@ -214,7 +214,7 @@ describe("the decider of an extraction", () => {
       body,
       decidedBy: "watchtower",
     });
-    expect(await client.wakeups.pending()).toEqual([
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([
       expect.objectContaining({ reason: "file-extraction", runId: run.id, refId: e.id, then: null }),
     ]);
     expect(await call("POST", `/extractions/${e.id}/file`, { body, leftover: true })).toEqual({

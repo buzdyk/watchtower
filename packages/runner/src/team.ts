@@ -20,62 +20,98 @@ export function teamIfSet(env: NodeJS.ProcessEnv): Team | undefined {
   return team.data;
 }
 
+// The calls of the client that take a team: the routes that keep one state for each team, or that give the work of
+// one team. The api gives 400 for a call with no team (WT-794).
+type TeamCalls = {
+  runner: "report" | "get" | "lease" | "release";
+  supervisor: "report";
+  checkout: "report" | "get";
+  disk: "report" | "get";
+  stacks: "put" | "get";
+  runs: "claim" | "list" | "listReadable";
+  wakeups: "pending";
+  issues: "cursor" | "setBlockers" | "synced" | "syncStatus";
+  extractions: "pendingHints";
+};
+
+// The call with no team in its last argument: the client of the team sends it.
+type NoTeam<F> = F extends (...args: [...infer Head, infer Last]) => infer R
+  ? [Last] extends [Team]
+    ? (...args: [...Head, Team?]) => R
+    : Last extends { team?: Team }
+      ? (...args: [...Head, (Omit<Last, "team"> & { team?: Team })?]) => R
+      : F
+  : F;
+
+// The call M of the group G, with no team.
+type TeamCall<G extends keyof TeamCalls, M> = M extends keyof Client[G] ? NoTeam<Client[G][M]> : never;
+
+// A client whose calls of TeamCalls take no team. teamClient gives it.
+export type TeamClient = Omit<Client, keyof TeamCalls> & {
+  [G in keyof TeamCalls]: Omit<Client[G], TeamCalls[G]> & { [M in TeamCalls[G]]: TeamCall<G, M> };
+};
+
 // The client of the runner or the supervisor of the team: each call to a route that keeps one state for each team, or that gives the
 // work of one team, sends the team (ADR 0033). The team of the client replaces a team in the arguments.
-export function teamClient(client: Client, team: Team): Client {
-  const { runner, supervisor, checkout, disk, stacks, runs, wakeups, issues, extractions, sightings } = client;
-  return withCalls(client, {
-    runner: withCalls(runner, {
+export function teamClient(client: Client, team: Team): TeamClient {
+  const calls: { [G in keyof TeamCalls]: { [M in TeamCalls[G]]: TeamCall<G, M> } } = {
+    runner: {
       report: (input, options = {}) => client.runner.report(input, { ...options, team }),
       get: (options = {}) => client.runner.get({ ...options, team }),
       lease: (input, options = {}) => client.runner.lease(input, { ...options, team }),
       release: (input, options = {}) => client.runner.release(input, { ...options, team }),
-    }),
-    supervisor: withCalls(supervisor, {
+    },
+    supervisor: {
       report: (input, options = {}) => client.supervisor.report(input, { ...options, team }),
-    }),
-    checkout: withCalls(checkout, {
+    },
+    checkout: {
       report: (input, options = {}) => client.checkout.report(input, { ...options, team }),
       get: (options = {}) => client.checkout.get({ ...options, team }),
-    }),
-    disk: withCalls(disk, {
+    },
+    disk: {
       report: (input, options = {}) => client.disk.report(input, { ...options, team }),
       get: (options = {}) => client.disk.get({ ...options, team }),
-    }),
-    stacks: withCalls(stacks, {
+    },
+    stacks: {
       put: (input, options = {}) => client.stacks.put(input, { ...options, team }),
       get: (options = {}) => client.stacks.get({ ...options, team }),
-    }),
-    runs: withCalls(runs, {
+    },
+    runs: {
       claim: (params = {}) => client.runs.claim({ ...params, team }),
       list: (params = {}) => client.runs.list({ ...params, team }),
       listReadable: (params = {}) => client.runs.listReadable({ ...params, team }),
-    }),
-    wakeups: withCalls(wakeups, {
+    },
+    wakeups: {
       pending: (params = {}) => client.wakeups.pending({ ...params, team }),
-    }),
-    issues: withCalls(issues, {
+    },
+    issues: {
       cursor: (options = {}) => client.issues.cursor({ ...options, team }),
       setBlockers: (blockings, options = {}) => client.issues.setBlockers(blockings, { ...options, team }),
       synced: (options = {}) => client.issues.synced({ ...options, team }),
       syncStatus: (options = {}) => client.issues.syncStatus({ ...options, team }),
-    }),
-    extractions: withCalls(extractions, {
+    },
+    extractions: {
       pendingHints: (question) => client.extractions.pendingHints(question, team),
-    }),
+    },
+  };
+  const groups = Object.fromEntries(
+    Object.entries(calls).map(([group, own]) => [group, withCalls(client[group as keyof TeamCalls], own)]),
+  );
+  return withCalls(client, {
+    ...groups,
     // The route has no team: the runner keeps the sightings of the issues of its team.
-    sightings: withCalls(sightings, {
+    sightings: withCalls(client.sightings, {
       pendingHints: async () => (await client.sightings.pendingHints()).filter((p) => p.issue.startsWith(`${team}-`)),
     }),
-  });
+  }) as unknown as TeamClient;
 }
 
 // The object with the calls of calls in place of its own. The other members are read from the object at each
 // call. A client with no object for a group of routes gets an empty one.
-function withCalls<T extends object>(target: T | undefined, calls: Partial<T>): T {
+function withCalls<T extends object, C extends object>(target: T | undefined, calls: C): Omit<T, keyof C> & C {
   return new Proxy(target ?? ({} as T), {
-    get: (t, key, receiver) => (Object.hasOwn(calls, key) ? calls[key as keyof T] : Reflect.get(t, key, receiver)),
-  });
+    get: (t, key, receiver) => (Object.hasOwn(calls, key) ? calls[key as keyof C] : Reflect.get(t, key, receiver)),
+  }) as unknown as Omit<T, keyof C> & C;
 }
 
 // The team whose runner records release checks, starts check runs and runs the publish check (ADR 0033): only a

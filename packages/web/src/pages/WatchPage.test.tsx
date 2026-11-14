@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
 import { ClientProvider } from "../client.tsx";
-import { activity, ask, check, draft, draftDoc, extraction, issue, message, question, run, runDocument, search, watch } from "../test/fixtures.ts";
+import { activity, ask, check, draft, draftDoc, extraction, issue, message, question, run, runDocument, runnerState, search, watch } from "../test/fixtures.ts";
 import { mockClipboard } from "../test/clipboard.ts";
 import { headingFaults, mockOverflow, watchAdditions, watchChanges } from "../test/a11y.ts";
 import { changes, fakeClient, renderApp, reload, setupUser, type View, view } from "../test/render.tsx";
@@ -1247,6 +1247,7 @@ describe("watch extractions", () => {
     const user = setupUser(signal);
     const { client, v } = extractions(async () => [extraction()], {
       fileExtraction: async (_id, input) => extraction({ ...input, filing: true }),
+      runners: async () => [runnerState("NS")],
     });
     await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
     await user.click(v.getByRole("button", { name: "File" }));
@@ -1360,6 +1361,7 @@ describe("watch extractions", () => {
       const user = setupUser(signal);
       const { client, v } = extractions(async () => [extraction()], {
         fileExtraction: async (_id, input) => extraction({ ...input, filing: true }),
+        runners: async () => [runnerState("NS")],
       });
       await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
       await user.click(v.getByRole("button", { name: button }));

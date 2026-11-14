@@ -144,7 +144,7 @@ describe.skipIf(!serverUrl)("the api on one Postgres, from two api processes", (
         const [first, second] = pair();
         for (let i = 0; i < 10; i++) {
           const { body } = await call(first, "POST", "/watches", { issue: nextIssue(), prompt: `Look into the logs ${i}` });
-          const results = await Promise.all([first, second].map((app) => call(app, "POST", "/runs/claim")));
+          const results = await Promise.all([first, second].map((app) => call(app, "POST", "/runs/claim?team=WT")));
           expect(results.map((r) => r.status).sort()).toEqual([200, 204]);
           expect(results.find((r) => r.status === 200)!.body).toMatchObject({ id: body.run.id, status: "running" });
         }
@@ -159,7 +159,7 @@ describe.skipIf(!serverUrl)("the api on one Postgres, from two api processes", (
           { runner: "5d1f7c7e-8b0e-4f6e-b3a4-2d8f6a9c4b02", pid: 202 },
         ];
         for (let i = 0; i < 10; i++) {
-          const results = await Promise.all([first, second].map((app, j) => call(app, "PUT", "/runner/lease", runners[j])));
+          const results = await Promise.all([first, second].map((app, j) => call(app, "PUT", "/runner/lease?team=WT", runners[j])));
           expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
           const taken = results.find((r) => r.status === 200)!.body;
           // The lease of the 200 is the lease of the runner that got the 200.
@@ -167,7 +167,7 @@ describe.skipIf(!serverUrl)("the api on one Postgres, from two api processes", (
           expect(results.find((r) => r.status === 409)!.body).toEqual(taken);
           // The holder releases the lease, so the next round starts with no lease. DELETE gives 204 also when it
           // clears nothing, so the row shows that the release cleared the lease.
-          expect((await call(first, "DELETE", "/runner/lease", { runner: taken.runner })).status).toBe(204);
+          expect((await call(first, "DELETE", "/runner/lease?team=WT", { runner: taken.runner })).status).toBe(204);
           const { rows } = await one.$client.query("SELECT lease_runner, lease_pid, lease_expires_at FROM runner_report");
           expect(rows).toEqual([{ lease_runner: null, lease_pid: null, lease_expires_at: null }]);
         }
@@ -179,7 +179,7 @@ describe.skipIf(!serverUrl)("the api on one Postgres, from two api processes", (
         const [first, second] = pair();
         for (let i = 0; i < 10; i++) {
           const results = await Promise.all(
-            [first, second].map((app, j) => call(app, "POST", "/ops", { action: j ? "up" : "pull" })),
+            [first, second].map((app, j) => call(app, "POST", "/ops", { action: j ? "up" : "pull", team: "WT" })),
           );
           expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
           const started = results.find((r) => r.status === 201)!.body;

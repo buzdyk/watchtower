@@ -116,13 +116,9 @@ export async function readExactBody<T>(c: Context, schema: Schema<T>): Promise<T
 
 export const now = () => new Date().toISOString();
 
-// The team of the query of a route that keeps one state for each team (ADR 0033). WT when the query has none. 400
-// for a team that is not a team key.
+// The team of the query of a route that keeps one state for each team (ADR 0033). 400 for a query with no team, or
+// with a team that is not a team key: a runner of a second team must not act as WT.
 export const teamOf = (c: Context) => validate(TeamQuery, c.req.query()).team;
-
-// The team of the query, or undefined when the query has none: a route that acts on all teams with no team. 400
-// for a team that is not a team key.
-export const teamOrAll = (c: Context) => (c.req.query("team") === undefined ? undefined : teamOf(c));
 
 // The team of an issue key: the part before the "-".
 export const teamOfKey = (key: string): Team => key.slice(0, key.indexOf("-"));

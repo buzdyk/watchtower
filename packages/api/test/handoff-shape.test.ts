@@ -18,7 +18,7 @@ const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 // A new handoff run that the runner claimed: it is running.
 async function runningHandoff(client: Awaited<ReturnType<typeof setup>>["client"]) {
   const { run } = await client.watches.create({ issue: "WT-1", kind: "handoff" });
-  expect(await client.runs.claim()).toMatchObject({ id: run.id, status: "running" });
+  expect(await client.runs.claim({ team: "WT" })).toMatchObject({ id: run.id, status: "running" });
   return run;
 }
 
@@ -76,7 +76,7 @@ describe("Run.handoffShape", () => {
       expect(await errorOf(client.runs.update(run.id, body))).toMatchObject({ status: 409, body: { error: RUN_IS_NOT_RUNNING } });
     }
     expect(await client.runs.get(run.id)).toMatchObject({ status: "queued", handoffShape: null });
-    await client.runs.claim();
+    await client.runs.claim({ team: "WT" });
     await client.runs.update(run.id, { status: "done" });
     const err = await errorOf(client.runs.update(run.id, { handoffShape: safeShape }));
     expect(err).toMatchObject({ status: 409, body: { error: RUN_IS_NOT_RUNNING } });
@@ -98,7 +98,7 @@ describe("Run.handoffShape", () => {
   it("refuses a shape from the runner of an earlier turn with 409 RUN_TURN_OF_OTHER_RUNNER", async () => {
     const { client } = await setup();
     const { run } = await client.watches.create({ issue: "WT-1", kind: "handoff" });
-    expect(await client.runs.claim({ runner: RUNNER_A })).toMatchObject({ id: run.id, status: "running" });
+    expect(await client.runs.claim({ runner: RUNNER_A, team: "WT" })).toMatchObject({ id: run.id, status: "running" });
     await client.runs.interrupt(run.id, "No heartbeat.");
     await client.runs.update(run.id, { status: "running", runner: RUNNER_B });
     const err = await errorOf(client.runs.update(run.id, { handoffShape: jevShape, runner: RUNNER_A }));

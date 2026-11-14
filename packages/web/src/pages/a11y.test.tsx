@@ -378,7 +378,7 @@ describe.each(Object.keys(states) as State[])("each page, %s", (state) => {
 // An old report of the stacks shows each stack with its state unknown.
 it("the Stacks tab with an old report has no axe violations, its headings have no gaps, each item of a stack is a row and no paragraph holds a block", async () => {
   const old = new Date(Date.now() - STACK_REPORT_LIMIT_MS - 30_000).toISOString();
-  const snapshot = await states.data.stacks!();
+  const snapshot = await states.data.stacks!({ team: "WT" });
   renderApp(fakeClient({ ...states.data, stacks: async () => ({ ...snapshot, reportedAt: old }) }), "/ops?tab=stacks");
   await within(main()).findByText("The report is old: the state of each stack is unknown.");
   await within(main()).findByRole("list", { name: "Worktree stacks" });

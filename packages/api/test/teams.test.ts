@@ -10,6 +10,34 @@ import { agentRun, issueInput, setup } from "./helpers.ts";
 const report = (client: Client, team: string) => client.runner.report({ claimStop: null, usageLimit: null }, { team });
 const extraction = { title: "Retry the Linear sync", body: "It stops after one error." };
 
+// WT-794: a runner of a second team must not act as WT. Each route that takes a team gives 400 without one.
+describe("a route of one team with no team", () => {
+  it.each([
+    ["PUT", "/runner", { claimStop: null, usageLimit: null }],
+    ["GET", "/runner", undefined],
+    ["PUT", "/runner/lease", { runner: randomUUID(), pid: 1 }],
+    ["DELETE", "/runner/lease", { runner: randomUUID() }],
+    ["PUT", "/supervisor", { pid: 1 }],
+    ["GET", "/ops", undefined],
+    ["POST", "/ops", { action: "up" }],
+    ["PUT", "/checkout", { error: "x", branch: null, ahead: null, behind: null, dirty: null }],
+    ["GET", "/checkout", undefined],
+    ["GET", "/disk", undefined],
+    ["GET", "/stacks", undefined],
+    ["POST", "/runs/claim", undefined],
+    ["POST", "/runs/claim?kind=ops", undefined],
+    ["GET", "/wakeups", undefined],
+    ["GET", "/wakeups?kind=ops", undefined],
+    ["GET", "/issues/cursor", undefined],
+    ["PUT", "/issues/blockers", []],
+    ["GET", "/issues/sync", undefined],
+    ["POST", "/issues/sync", undefined],
+  ] as const)("gives 400 for %s %s", async (method, path, body) => {
+    const { call } = await setup();
+    expect((await call(method, path, body)).status).toBe(400);
+  });
+});
+
 describe("the team of a watch", () => {
   it("is the prefix of the key of the issue of the watch", async () => {
     const { client } = await setup();
@@ -65,7 +93,7 @@ describe("the team of a watch", () => {
 
   it("is the team of the ops run for an ops watch, WT with no team", async () => {
     const { client } = await setup();
-    const { run } = await client.ops.start({ action: "pull" });
+    const { run } = await client.ops.start({ action: "pull", team: "WT" });
     expect(await client.watches.get(run.watchId)).toMatchObject({ team: "WT" });
     await client.supervisor.report({ pid: 42 }, { team: "NS" });
     const { run: ns } = await client.ops.start({ action: "runner", team: "NS" });
@@ -90,8 +118,8 @@ describe("the claim and the wakeups by team", () => {
     await report(client, "NS");
     const ns = (await client.watches.create({ issue: "NS-4" })).run;
     const wt = (await client.watches.create({ issue: "WT-4" })).run;
-    expect(await client.runs.claim()).toMatchObject({ id: wt.id, status: "running" });
-    expect(await client.runs.claim()).toBeNull();
+    expect(await client.runs.claim({ team: "WT" })).toMatchObject({ id: wt.id, status: "running" });
+    expect(await client.runs.claim({ team: "WT" })).toBeNull();
     expect(await client.runs.claim({ team: "AB" })).toBeNull();
     expect(await client.runs.claim({ team: "NS" })).toMatchObject({ id: ns.id, status: "running" });
   });
@@ -99,7 +127,7 @@ describe("the claim and the wakeups by team", () => {
   it("keeps the filter of kind=ops", async () => {
     const { client } = await setup();
     await client.watches.create({ issue: "WT-4" });
-    const { run } = await client.ops.start({ action: "pull" });
+    const { run } = await client.ops.start({ action: "pull", team: "WT" });
     expect(await client.runs.claim({ kind: "ops", team: "NS" })).toBeNull();
     expect(await client.runs.claim({ kind: "ops", team: "WT" })).toMatchObject({ id: run.id, kind: "ops" });
   });
@@ -111,13 +139,13 @@ describe("the claim and the wakeups by team", () => {
     const wt = await agentRun(client, "WT-4");
     for (const run of [ns, wt]) await client.runs.stop(run.id);
     // The ops run is in a watch of WT. Its interrupt makes a wakeup for the supervisor.
-    const { run: ops } = await client.ops.start({ action: "pull" });
-    await client.runs.claim({ kind: "ops" });
+    const { run: ops } = await client.ops.start({ action: "pull", team: "WT" });
+    await client.runs.claim({ kind: "ops", team: "WT" });
     await client.runs.interrupt(ops.id, "The supervisor restarted.");
-    expect((await client.wakeups.pending()).map((w) => w.runId)).toEqual([wt.id]);
+    expect((await client.wakeups.pending({ team: "WT" })).map((w) => w.runId)).toEqual([wt.id]);
     expect((await client.wakeups.pending({ team: "NS" })).map((w) => w.runId)).toEqual([ns.id]);
     expect(await client.wakeups.pending({ team: "AB" })).toEqual([]);
-    expect((await client.wakeups.pending({ kind: "ops" })).map((w) => w.runId)).toEqual([ops.id]);
+    expect((await client.wakeups.pending({ kind: "ops", team: "WT" })).map((w) => w.runId)).toEqual([ops.id]);
     expect(await client.wakeups.pending({ kind: "ops", team: "NS" })).toEqual([]);
   });
 
@@ -129,15 +157,15 @@ describe("the claim and the wakeups by team", () => {
     const toWt = await client.extractions.record({ runId: run.id, ...extraction, team: "WT" });
     await client.extractions.file(toNs.id);
     await client.extractions.file(toWt.id);
-    const refs = async (team?: string) => (await client.wakeups.pending({ team })).map((w) => [w.reason, w.refId]);
+    const refs = async (team: string) => (await client.wakeups.pending({ team })).map((w) => [w.reason, w.refId]);
     expect(await refs("NS")).toEqual([["file-extraction", toNs.id]]);
-    expect(await refs()).toEqual([["file-extraction", toWt.id]]);
+    expect(await refs("WT")).toEqual([["file-extraction", toWt.id]]);
 
     // A File that moves the extraction to WT moves its wakeup to the runner of WT.
     const nsRun = await agentRun(client, "NS-4");
     const fromNs = await client.extractions.record({ runId: nsRun.id, ...extraction, team: "NS" });
     await client.extractions.file(fromNs.id, { team: "WT" });
-    expect(await refs()).toEqual([
+    expect(await refs("WT")).toEqual([
       ["file-extraction", toWt.id],
       ["file-extraction", fromNs.id],
     ]);
@@ -160,16 +188,16 @@ describe("the run list by team", () => {
 });
 
 describe("the extractions by team", () => {
-  it("lists only the pending hints of the extractions of the team, WT with no team", async () => {
-    const { client } = await setup();
+  it("lists only the pending hints of the extractions of the team, and gives 400 with no team (WT-794)", async () => {
+    const { call, client } = await setup();
+    expect((await call("GET", `/extractions/hints/pending?question=${encodeURIComponent(EXTRACTION_QUESTION)}`)).status).toBe(400);
     await report(client, "NS");
     // A watch on an issue that the store does not have waits for the issue (ISSUE_WAIT_MS).
     await client.issues.upsert([issueInput({ key: "NS-4", team: "NS" })]);
     const run = await agentRun(client, "NS-4");
     const ns = await client.extractions.record({ runId: run.id, ...extraction, team: "NS" });
     const wt = await client.extractions.record({ runId: run.id, ...extraction, team: "WT" });
-    const ids = async (team?: string) => (await client.extractions.pendingHints(EXTRACTION_QUESTION, team)).map((h) => h.extractionId);
-    expect(await ids()).toEqual([wt.id]);
+    const ids = async (team: string) => (await client.extractions.pendingHints(EXTRACTION_QUESTION, team)).map((h) => h.extractionId);
     expect(await ids("WT")).toEqual([wt.id]);
     expect(await ids("NS")).toEqual([ns.id]);
   });
@@ -187,13 +215,26 @@ describe("the extractions by team", () => {
     expect((await call("POST", "/extractions", { runId: run.id, ...extraction, team: "NS" })).status).toBe(201);
   });
 
+  // WT-794: no fixed list of teams. Any team of GET /runners takes an extraction and its File.
+  it("records and files an extraction to a team that is not NS or WT, once it has a runner report", async () => {
+    const { call, client } = await setup();
+    const run = await agentRun(client, "WT-4");
+    expect((await call("POST", "/extractions", { runId: run.id, ...extraction, team: "OPS" })).status).toBe(400);
+    await report(client, "OPS");
+    const e = await client.extractions.record({ runId: run.id, ...extraction, team: "OPS" });
+    expect(e.team).toBe("OPS");
+    expect(await client.extractions.file(e.id)).toMatchObject({ team: "OPS", filing: true });
+    expect((await client.wakeups.pending({ team: "OPS" })).map((w) => [w.reason, w.refId])).toEqual([["file-extraction", e.id]]);
+    expect(await client.extractions.pendingHints(EXTRACTION_QUESTION, "OPS")).toEqual([]);
+  });
+
   it("gives 400 for a File to a team other than WT with no runner report", async () => {
     const { call, client } = await setup();
     const run = await agentRun(client, "WT-4");
     const e = await client.extractions.record({ runId: run.id, ...extraction, team: "WT" });
     expect((await call("POST", `/extractions/${e.id}/file`, { team: "NS" })).status).toBe(400);
     expect(await client.extractions.get(e.id)).toMatchObject({ team: "WT", filing: false });
-    expect(await client.wakeups.pending()).toEqual([]);
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([]);
     expect(await client.extractions.file(e.id, { team: "WT" })).toMatchObject({ team: "WT", filing: true });
   });
 
@@ -284,7 +325,7 @@ describe("the ops runs by team", () => {
   it("gives 409 with the active ops run of the same team, and 201 while only an ops run of another team is active", async () => {
     const { call, client } = await setup();
     await client.supervisor.report({ pid: 42 }, { team: "NS" });
-    const wt = await call("POST", "/ops", { action: "pull" });
+    const wt = await call("POST", "/ops", { action: "pull", team: "WT" });
     expect(wt.status).toBe(201);
     const ns = await call("POST", "/ops", { action: "runner", team: "NS" });
     expect(ns.status).toBe(201);
@@ -298,7 +339,7 @@ describe("the ops runs by team", () => {
     const { run: a } = await client.ops.start({ action: "runner", team: "NS" });
     await client.runs.update(a.id, { status: "done" });
     await db.update(watches).set({ doneAt: null }).where(eq(watches.id, a.watchId));
-    await client.ops.start({ action: "pull" });
+    await client.ops.start({ action: "pull", team: "WT" });
     expect(await client.runs.update(a.id, { status: "queued" })).toMatchObject({ id: a.id, status: "queued" });
     await client.runs.update(a.id, { status: "done" });
     await db.update(watches).set({ doneAt: null }).where(eq(watches.id, a.watchId));
@@ -312,11 +353,11 @@ describe("the ops runs by team", () => {
   it("claims for the supervisor only the ops runs of its team", async () => {
     const { client } = await setup();
     await client.supervisor.report({ pid: 42 }, { team: "NS" });
-    const { run: wt } = await client.ops.start({ action: "pull" });
+    const { run: wt } = await client.ops.start({ action: "pull", team: "WT" });
     const { run: ns } = await client.ops.start({ action: "runner", team: "NS" });
     expect(await client.runs.claim({ kind: "ops", team: "NS" })).toMatchObject({ id: ns.id, status: "running" });
     expect(await client.runs.claim({ kind: "ops", team: "NS" })).toBeNull();
-    expect(await client.runs.claim({ kind: "ops" })).toMatchObject({ id: wt.id, status: "running" });
+    expect(await client.runs.claim({ kind: "ops", team: "WT" })).toMatchObject({ id: wt.id, status: "running" });
   });
 
   it("keeps one supervisor report for each team: a report replaces only the report of its team", async () => {
@@ -324,7 +365,7 @@ describe("the ops runs by team", () => {
     try {
       vi.setSystemTime(new Date("2026-11-13T09:00:00.000Z"));
       const { call, client } = await setup();
-      const wt = await client.supervisor.report({ pid: 42 });
+      const wt = await client.supervisor.report({ pid: 42 }, { team: "WT" });
       expect(await call("PUT", "/supervisor?team=NS", { pid: 43 })).toEqual({
         status: 200,
         body: { pid: 43, reportedAt: "2026-11-13T09:00:00.000Z" },
@@ -332,7 +373,7 @@ describe("the ops runs by team", () => {
       vi.setSystemTime(new Date("2026-11-13T09:01:00.000Z"));
       const ns = await client.supervisor.report({ pid: 44 }, { team: "NS" });
       expect(ns).toEqual({ pid: 44, reportedAt: "2026-11-13T09:01:00.000Z" });
-      expect((await client.ops.get()).supervisor).toEqual(wt);
+      expect((await client.ops.get({ team: "WT" })).supervisor).toEqual(wt);
       expect((await client.ops.get({ team: "WT" })).supervisor).toEqual(wt);
       expect((await client.ops.get({ team: "NS" })).supervisor).toEqual(ns);
       expect((await client.ops.get({ team: "AB" })).supervisor).toBeNull();
@@ -346,7 +387,7 @@ describe("the ops runs by team", () => {
   it("gives in GET /ops the newest ops run of the team for each action", async () => {
     const { client } = await setup();
     await client.supervisor.report({ pid: 42 }, { team: "NS" });
-    const { run: pull } = await client.ops.start({ action: "pull" });
+    const { run: pull } = await client.ops.start({ action: "pull", team: "WT" });
     await client.runs.update(pull.id, { status: "done" });
     const { run: ns1 } = await client.ops.start({ action: "runner", team: "NS" });
     await client.runs.update(ns1.id, { status: "done" });
@@ -357,7 +398,7 @@ describe("the ops runs by team", () => {
       up: null,
       release: null,
     });
-    expect((await client.ops.get()).last).toEqual({ runner: null, pull: await client.runs.get(pull.id), up: null, release: null });
+    expect((await client.ops.get({ team: "WT" })).last).toEqual({ runner: null, pull: await client.runs.get(pull.id), up: null, release: null });
     expect((await client.ops.get({ team: "AB" })).last).toEqual({ runner: null, pull: null, up: null, release: null });
   });
 });

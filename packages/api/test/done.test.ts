@@ -131,11 +131,11 @@ describe("done", () => {
 
   it("gives an ops watch row its action, its status and the tag of its release", async () => {
     const { client } = await setup();
-    const { run: restart } = await client.ops.start({ action: "runner" });
-    await client.runs.claim({ kind: "ops" });
+    const { run: restart } = await client.ops.start({ action: "runner", team: "WT" });
+    await client.runs.claim({ kind: "ops", team: "WT" });
     await client.runs.update(restart.id, { status: "failed", error: "exit 1" });
-    const { run } = await client.ops.start({ action: "release" });
-    await client.runs.claim({ kind: "ops" });
+    const { run } = await client.ops.start({ action: "release", team: "WT" });
+    await client.runs.claim({ kind: "ops", team: "WT" });
     const release = await client.releases.finish(run.id, { status: "done", sha: "a".repeat(40), failedStep: null, prs: [] });
     await client.runs.update(run.id, { status: "done" });
     const byIdOf = async () =>
@@ -247,7 +247,7 @@ describe("mark done with an answer that waits", () => {
     await client.questions.answer(question.id, { optionKey: "a", text: null });
     await client.runs.update(run.id, { status: "done" });
     expect((await client.watches.get(run.watchId)).answerWaits).toBe(true);
-    for (const w of await client.wakeups.pending()) await client.wakeups.ack(w.id);
+    for (const w of await client.wakeups.pending({ team: "WT" })) await client.wakeups.ack(w.id);
     expect((await client.watches.get(run.watchId)).answerWaits).toBe(false);
     expect((await client.watches.done(run.watchId)).doneAt).not.toBeNull();
   });
@@ -275,7 +275,7 @@ describe("mark done with an answer that waits", () => {
       const question = await client.questions.create(questionInput(r.id));
       await client.questions.answer(question.id, { optionKey: "a", text: null });
     }
-    const [mine] = (await client.wakeups.pending()).filter((w) => w.runId === run.id);
+    const [mine] = (await client.wakeups.pending({ team: "WT" })).filter((w) => w.runId === run.id);
     await client.wakeups.ack(mine!.id);
     await client.runs.update(run.id, { status: "done" });
     expect((await client.watches.done(run.watchId)).doneAt).not.toBeNull();
@@ -311,7 +311,7 @@ describe("mark done with an open finding", () => {
       body: { error: "a review of the watch has an open finding" },
     });
     await client.findings.answer(two.id, { ...answerInput(author.id), triage: "answer" });
-    const pending = (await client.wakeups.pending()).filter((w) => w.reason === "review-answered");
+    const pending = (await client.wakeups.pending({ team: "WT" })).filter((w) => w.reason === "review-answered");
     expect(pending).toHaveLength(1);
     await client.wakeups.ack(pending[0]!.id);
     expect((await client.watches.done(author.watchId)).doneAt).not.toBeNull();
@@ -324,7 +324,7 @@ describe("mark done with an open finding", () => {
     const review = await client.reviews.create(reviewInput(reviewer));
     const finding = await client.reviews.addFinding(review.id, { ...findingInput("B1"), severity: "blocking" });
     await client.findings.answer(finding.id, { ...answerInput(author.id), triage: "answer" });
-    const pending = (await client.wakeups.pending()).filter((w) => w.reason === "review-answered");
+    const pending = (await client.wakeups.pending({ team: "WT" })).filter((w) => w.reason === "review-answered");
     await client.wakeups.ack(pending[0]!.id);
     await client.findings.verdict(finding.id, { verdict: "disputed", body: "Not fixed.", authorRunId: reviewer });
     await client.runs.update(reviewer, { status: "done" });
@@ -344,7 +344,7 @@ describe("mark done with an open finding", () => {
     const review = await client.reviews.create(reviewInput(reviewer));
     const finding = await client.reviews.addFinding(review.id, { ...findingInput("B1"), severity: "blocking" });
     await client.findings.answer(finding.id, { ...answerInput(author.id), triage: "answer" });
-    const answered = (await client.wakeups.pending()).filter((w) => w.reason === "review-answered");
+    const answered = (await client.wakeups.pending({ team: "WT" })).filter((w) => w.reason === "review-answered");
     await client.wakeups.ack(answered[0]!.id);
     await client.findings.verdict(finding.id, { verdict: "disputed", body: "Not fixed.", authorRunId: reviewer });
     await client.findings.answer(finding.id, { ...answerInput(author.id), triage: "answer" });
@@ -354,7 +354,7 @@ describe("mark done with an open finding", () => {
       body: { error: "an answer waits for its run" },
     });
     expect((await client.watches.get(author.watchId)).answerWaits).toBe(true);
-    const disputed = (await client.wakeups.pending()).filter((w) => w.reason === "review-disputed");
+    const disputed = (await client.wakeups.pending({ team: "WT" })).filter((w) => w.reason === "review-disputed");
     expect(disputed).toHaveLength(1);
     await client.wakeups.ack(disputed[0]!.id);
     expect((await client.watches.done(author.watchId)).doneAt).not.toBeNull();

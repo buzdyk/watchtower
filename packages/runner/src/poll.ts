@@ -26,6 +26,7 @@ import { masked } from "./run-env.ts";
 import type { Slots } from "./slots.ts";
 import type { Turns } from "./turns.ts";
 import type { createWakeupActions } from "./wakeup-actions.ts";
+import type { TeamClient } from "./team.ts";
 
 const NO_HEARTBEAT = "No heartbeat. The runner stopped without a clean shutdown.";
 // The missed heartbeats after which a running run that no runner process runs is interrupted.
@@ -80,7 +81,7 @@ export function createPoll({
   now,
   log,
 }: {
-  client: Client;
+  client: TeamClient;
   linear: LinearPort;
   github: GitHubPort;
   // The primary checkout.

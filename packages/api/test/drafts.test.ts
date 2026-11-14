@@ -36,7 +36,7 @@ async function opened() {
   const publish = async (runId = run.id) => {
     if (!(await t.client.drafts.get("WT-1")).docs.some((d) => d.ref === "WT-1")) await rooted();
     await t.client.drafts.complete("WT-1");
-    const [wakeup] = await t.client.wakeups.pending();
+    const [wakeup] = await t.client.wakeups.pending({ team: "WT" });
     return t.client.drafts.published("WT-1", { runId, wakeupId: wakeup!.id });
   };
   return { ...t, run, draft, save, rooted, later, publish, waiting, ended };
@@ -113,12 +113,12 @@ describe("drafts", () => {
     expect((await call("POST", "/drafts/WT-1/docs/WT-2/publish", mark)).status).toBe(409);
     // A pending wakeup, so the 409 comes from the runId and not from a publish that already ended.
     expect((await call("POST", "/drafts/WT-1/complete")).status).toBe(202);
-    const [wakeup] = await client.wakeups.pending();
+    const [wakeup] = await client.wakeups.pending({ team: "WT" });
     const end = { runId: "other", wakeupId: wakeup!.id };
     expect((await call("POST", "/drafts/WT-1/publish/done", end)).status).toBe(409);
     const failure = { step: "check", ref: null, error: "x", changed: [] };
     expect((await call("POST", "/drafts/WT-1/publish/fail", { ...end, failure })).status).toBe(409);
-    expect((await client.wakeups.pending()).map((w) => w.id)).toEqual([wakeup!.id]);
+    expect((await client.wakeups.pending({ team: "WT" })).map((w) => w.id)).toEqual([wakeup!.id]);
     expect(await client.drafts.get("WT-1")).toMatchObject({ publishing: true, publishFailure: null, completedAt: null });
   });
 
@@ -261,7 +261,7 @@ describe("draft publish", () => {
     const res = await call("POST", "/drafts/WT-1/complete");
     expect(res.status).toBe(202);
     expect(res.body).toMatchObject({ root: "WT-1", publishing: true, completedAt: null, publishFailure: null });
-    expect(await client.wakeups.pending()).toMatchObject([{ reason: "scoping-complete", runId: run.id, refId: "WT-1" }]);
+    expect(await client.wakeups.pending({ team: "WT" })).toMatchObject([{ reason: "scoping-complete", runId: run.id, refId: "WT-1" }]);
     expect((await client.drafts.get("WT-1")).publishing).toBe(true);
   });
 
@@ -275,7 +275,7 @@ describe("draft publish", () => {
     expect(res.body.error).toBe("fix the problems of new-a");
     expect(res.body.issues.length).toBeGreaterThan(0);
     expect(res.body.issues.every((i: { path: string }) => i.path === "new-a")).toBe(true);
-    expect(await client.wakeups.pending()).toEqual([]);
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([]);
   });
 
   it("returns 409 while a question of the issue is open", async () => {
@@ -285,7 +285,7 @@ describe("draft publish", () => {
     await client.questions.create(questionInput(run.id));
     const res = await call("POST", "/drafts/WT-1/complete");
     expect(res).toEqual({ status: 409, body: { error: "answer the open questions of WT-1 first" } });
-    expect(await client.wakeups.pending()).toEqual([]);
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([]);
   });
 
   it("checks only the open questions of the root, not one of another issue", async () => {
@@ -302,7 +302,7 @@ describe("draft publish", () => {
     await save({ ref: "WT-2", action: "update" });
     const res = await call("POST", "/drafts/WT-1/complete");
     expect(res).toEqual({ status: 409, body: { error: "ask the agent for the spec of WT-1 first" } });
-    expect(await client.wakeups.pending()).toEqual([]);
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([]);
   });
 
   // A draft of the child WT-2 of WT-1, with the spec of WT-2, that is not published.
@@ -314,7 +314,7 @@ describe("draft publish", () => {
     // The publish of the child, then the runner ends it with step 5.
     const publish = async () => {
       expect((await t.call("POST", "/drafts/WT-2/complete")).status).toBe(202);
-      const wakeup = (await t.client.wakeups.pending()).find((w) => w.refId === "WT-2");
+      const wakeup = (await t.client.wakeups.pending({ team: "WT" })).find((w) => w.refId === "WT-2");
       await t.client.drafts.published("WT-2", { runId: run.id, wakeupId: wakeup!.id });
     };
     return { run, publish };
@@ -329,7 +329,7 @@ describe("draft publish", () => {
       status: 409,
       body: { error: "WT-2 has its own draft that is not published: publish it first" },
     });
-    expect((await t.client.wakeups.pending()).filter((w) => w.refId === "WT-1")).toEqual([]);
+    expect((await t.client.wakeups.pending({ team: "WT" })).filter((w) => w.refId === "WT-1")).toEqual([]);
   });
 
   it("returns 409 for the parent while the draft of a child belongs to a waiting run", async () => {
@@ -368,7 +368,7 @@ describe("draft publish", () => {
     await t.rooted();
     await t.client.runs.stop(t.run.id);
     expect(await t.call("POST", "/drafts/WT-1/complete")).toEqual({ status: 409, body: { error: RUN_IS_STOPPED } });
-    expect((await t.client.wakeups.pending()).map((w) => w.reason)).toEqual(["run-stopped"]);
+    expect((await t.client.wakeups.pending({ team: "WT" })).map((w) => w.reason)).toEqual(["run-stopped"]);
   });
 
   it("returns 409 for the parent again when a new run on the child opens its draft", async () => {
@@ -414,7 +414,7 @@ describe("draft publish", () => {
       expect((await client.drafts.get("WT-1")).outdated).toBe(outdated);
       const res = await call("POST", "/drafts/WT-1/complete");
       expect(res).toEqual({ status: 409, body: { error: `the draft is out of date: ${outdated}` } });
-      expect(await client.wakeups.pending()).toEqual([]);
+      expect(await client.wakeups.pending({ team: "WT" })).toEqual([]);
     }
   });
 
@@ -766,7 +766,7 @@ describe("draft publish", () => {
     const { call, client, run, rooted } = await opened();
     await rooted();
     await client.drafts.complete("WT-1");
-    const [wakeup] = await client.wakeups.pending();
+    const [wakeup] = await client.wakeups.pending({ team: "WT" });
     await client.issues.upsert([
       issueInput({ key: "NS-12", team: "NS", previousKeys: ["WT-1"], updatedAt: "2026-10-30T00:00:00.000Z" }),
     ]);
@@ -777,7 +777,7 @@ describe("draft publish", () => {
       publishFailure: { step: "check", ref: null, error: PUBLISH_ISSUE_LEFT_TEAM, changed: [] },
     });
     expect(await client.runs.get(run.id)).toMatchObject({ status: "failed", error: ISSUE_LEFT_TEAM });
-    expect((await client.wakeups.pending()).map((w) => w.reason)).toEqual(["run-stopped"]);
+    expect((await client.wakeups.pending({ team: "WT" })).map((w) => w.reason)).toEqual(["run-stopped"]);
     // The publish ended: the runner gets 409 for its next step.
     const end = await call("POST", "/drafts/WT-1/publish/fail", {
       runId: run.id,
@@ -792,7 +792,7 @@ describe("draft publish", () => {
     await rooted();
     await client.runs.update(run.id, { status: "done" });
     await client.drafts.complete("WT-1");
-    expect((await client.wakeups.pending()).map((w) => w.reason)).toEqual(["scoping-complete"]);
+    expect((await client.wakeups.pending({ team: "WT" })).map((w) => w.reason)).toEqual(["scoping-complete"]);
     await client.issues.upsert([
       issueInput({ key: "NS-12", team: "NS", previousKeys: ["WT-1"], updatedAt: "2026-10-30T00:00:00.000Z" }),
     ]);
@@ -801,7 +801,7 @@ describe("draft publish", () => {
       publishing: false,
       publishFailure: { step: "check", ref: null, error: PUBLISH_ISSUE_LEFT_TEAM, changed: [] },
     });
-    expect(await client.wakeups.pending()).toEqual([]);
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([]);
     expect(await client.runs.get(run.id)).toMatchObject({ status: "done" });
   });
 
@@ -810,7 +810,7 @@ describe("draft publish", () => {
     await rooted();
     await save({ ref: "WT-2", action: "update" });
     await client.drafts.complete("WT-1");
-    const [wakeup] = await client.wakeups.pending();
+    const [wakeup] = await client.wakeups.pending({ team: "WT" });
     const step = () => call("POST", "/drafts/WT-1/docs/WT-2/publish", { runId: run.id, step: "write" });
     expect((await step()).status).toBe(200);
 
@@ -839,16 +839,16 @@ describe("draft publish", () => {
     const { call, client, run, later, rooted } = await opened();
     await rooted();
     await client.drafts.complete("WT-1");
-    const [wakeup] = await client.wakeups.pending();
+    const [wakeup] = await client.wakeups.pending({ team: "WT" });
     const failure: PublishFailure = { step: "relate", ref: "WT-2", error: "Linear is down", changed: [] };
     const failed = await client.drafts.failPublish("WT-1", { runId: run.id, wakeupId: wakeup!.id, failure });
     expect(failed).toMatchObject({ publishing: false, publishFailure: failure, completedAt: null });
-    expect(await client.wakeups.pending()).toEqual([]);
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([]);
     // The wakeup is acked: a second report gets 409.
     const again = await call("POST", "/drafts/WT-1/publish/fail", { runId: run.id, wakeupId: wakeup!.id, failure });
     expect(again.status).toBe(409);
     expect((await client.drafts.complete("WT-1")).publishFailure).toBeNull();
-    const [next] = await client.wakeups.pending();
+    const [next] = await client.wakeups.pending({ team: "WT" });
     await client.drafts.failPublish("WT-1", { runId: run.id, wakeupId: next!.id, failure });
     const after = await later();
     expect((await client.drafts.open("WT-1", { runId: after.id, members })).publishFailure).toBeNull();
@@ -858,7 +858,7 @@ describe("draft publish", () => {
     const { call, client, run, rooted } = await opened();
     await rooted();
     await client.drafts.complete("WT-1");
-    const [wakeup] = await client.wakeups.pending();
+    const [wakeup] = await client.wakeups.pending({ team: "WT" });
     const failure: PublishFailure = { step: "check", ref: null, error: "WT-2 changed.", changed: ["WT-2"] };
     await client.drafts.failPublish("WT-1", { runId: run.id, wakeupId: wakeup!.id, failure });
     expect((await client.drafts.open("WT-1", { runId: run.id, members })).publishFailure).toEqual(failure);
@@ -872,6 +872,6 @@ describe("draft publish", () => {
     const done = await publish();
     expect(done).toMatchObject({ publishing: false, publishFailure: null });
     expect(done.completedAt).not.toBeNull();
-    expect(await client.wakeups.pending()).toEqual([]);
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([]);
   });
 });

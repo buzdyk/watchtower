@@ -98,9 +98,11 @@ describe("the team of a watch, a claim and a list", () => {
     expect(Watch.parse(watch).team).toBe("WT");
   });
 
-  it("is WT for a claim and a team query with no team, and no team for a run list with no team", () => {
-    expect(ClaimQuery.parse({}).team).toBe("WT");
-    expect(TeamQuery.parse({}).team).toBe("WT");
+  it("needs the team in a claim and a team query, and no team in a run list (WT-794)", () => {
+    expect(ClaimQuery.safeParse({}).success).toBe(false);
+    expect(TeamQuery.safeParse({}).success).toBe(false);
+    expect(ClaimQuery.parse({ team: "NS" }).team).toBe("NS");
+    expect(TeamQuery.parse({ team: "NS" }).team).toBe("NS");
     expect(RunListQuery.parse({}).team).toBeUndefined();
   });
 });
@@ -568,10 +570,10 @@ describe("unfiledBlock", () => {
 });
 
 describe("ops", () => {
-  it("takes only an action of the list and a team in StartOps, WT with no team", () => {
-    for (const action of ["runner", "pull", "up"]) expect(StartOps.parse({ action })).toEqual({ action, team: "WT" });
+  it("takes only an action of the list and a team in StartOps, and needs the team (WT-794)", () => {
+    for (const action of ["runner", "pull", "up"]) expect(StartOps.parse({ action, team: "WT" })).toEqual({ action, team: "WT" });
     expect(StartOps.parse({ action: "runner", team: "NS" })).toEqual({ action: "runner", team: "NS" });
-    for (const body of [{}, { action: "down" }, { action: "up", command: "make down" }, { action: "up", team: "ns" }]) {
+    for (const body of [{}, { action: "up" }, { action: "down", team: "WT" }, { action: "up", team: "WT", command: "make down" }, { action: "up", team: "ns" }]) {
       expect(StartOps.safeParse(body).success, JSON.stringify(body)).toBe(false);
     }
   });

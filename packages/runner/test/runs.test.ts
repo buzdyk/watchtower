@@ -8723,7 +8723,7 @@ describe("check runs", () => {
       expect(fake.runner.release).toHaveBeenCalledWith({ runner: TEST_LEASE.runner }, expect.objectContaining({ team: "NS" }));
     });
 
-    it("gives record_extraction the teams of GET /runners that are in ExtractionTeam, and only its own team when the list fails", async () => {
+    it("gives record_extraction the teams of GET /runners and its own team, and only its own team when the list fails", async () => {
       const descriptions: string[] = [];
       const script: Script = async function* ({ tools }) {
         descriptions.push(tools.tools.find((t) => t.name === "record_extraction")!.description);
@@ -8737,7 +8737,7 @@ describe("check runs", () => {
       ]);
       await listed.runner.claim();
       await listed.runner.idle();
-      expect(descriptions.at(-1)).toContain("the Linear team (NS, WT).");
+      expect(descriptions.at(-1)).toContain("the Linear team (AB, NS, WT).");
       const lines: string[] = [];
       const failed = setup({ env, team: "NS", script, log: (l) => lines.push(l) });
       failed.fake.runner.list.mockRejectedValue(new Error("HTTP 503"));

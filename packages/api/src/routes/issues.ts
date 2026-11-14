@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNotNull, isNull, max, min, notInArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, max, notInArray, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   Issue,
@@ -18,7 +18,7 @@ import {
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { fields, issueBlockers, issues, issueSync, issueSyncStatus, questions, runs, sightings, suggestions, watches } from "../db/schema.ts";
-import { notFound, now, readBody, teamOf, teamOfKey, teamOrAll, validate } from "../http.ts";
+import { notFound, now, readBody, teamOf, teamOfKey, validate } from "../http.ts";
 import { blockersOf, byKey } from "./blockers.ts";
 import { failPublishesOf } from "./drafts.ts";
 import { dropChecks } from "./checks.ts";
@@ -50,16 +50,11 @@ const issueColumns = { ...stored, blockers: blockersOf(issues.key) };
 const listOrder = [desc(issues.updatedAt), desc(issues.key)] as const;
 
 // When the first sync of the team started. The first call for the team sets it to the earlier of fetchStartedAt
-// and at. With no fetchStartedAt, the first call sets it to the earliest first sync of the other teams, when there
-// is one. The runner sends its team (ADR 0033), and sends fetchStartedAt when the cursor of its team is null. A team
-// with no row and a cursor that is not null has issues from a runner that synced all the teams with no team.
+// and at. The runner sends its team (ADR 0033), and sends fetchStartedAt when the cursor of its team is null.
 async function firstSync(store: Store, team: Team, at: string, fetchStartedAt: string | undefined): Promise<string> {
   const row = await first(store.select().from(issueSync).where(eq(issueSync.team, team)).limit(1));
   if (row) return row.firstSyncAt;
-  const earliest = fetchStartedAt
-    ? undefined
-    : (await first(store.select({ at: min(issueSync.firstSyncAt) }).from(issueSync)))?.at;
-  const start = earliest ?? (fetchStartedAt && iso(fetchStartedAt) < at ? iso(fetchStartedAt) : at);
+  const start = fetchStartedAt && iso(fetchStartedAt) < at ? iso(fetchStartedAt) : at;
   await store.insert(issueSync).values({ team, firstSyncAt: start });
   return start;
 }
@@ -204,12 +199,11 @@ export function issueRoutes(db: Api) {
       return c.json(written satisfies Issue[]);
     })
     // Replaces the stored "blocks" relations, so a relation that is not in the input goes. The runner sends its team
-    // (ADR 0033): the call replaces only the relations whose blocked issue is of the team. With no team, it replaces
-    // all the stored relations. A relation of the input to an issue of another team is written too. Only the
+    // (ADR 0033): the call replaces only the relations whose blocked issue is of the team. A relation of the input to an issue of another team is written too. Only the
     // difference with the stored rows is written: a set with no change writes no row, so GET /events sends no change
     // of issue_blockers.
     .put("/blockers", async (c) => {
-      const team = teamOrAll(c);
+      const team = teamOf(c);
       const input = await readBody(c, SetIssueBlockers);
       // A relation that comes twice is stored once, with its first value.
       const wanted = new Map<string, typeof issueBlockers.$inferInsert>();
@@ -225,7 +219,7 @@ export function issueRoutes(db: Api) {
         for (const row of await tx.select().from(issueBlockers)) {
           const key = relation(row.issue, row.blocker);
           const next = wanted.get(key);
-          if (!next && (team === undefined || teamOfKey(row.issue) === team)) gone.push(row);
+          if (!next && teamOfKey(row.issue) === team) gone.push(row);
           else if (next && (next.status !== row.status || (next.closedAt ?? null) !== row.closedAt)) changed.push(next);
           wanted.delete(key);
         }
@@ -278,11 +272,9 @@ export function issueRoutes(db: Api) {
       });
       return c.json(removed.sort() satisfies string[]);
     })
-    // The cursor of the issues of the team. The runner sends its team (ADR 0033). With no team, the cursor of all the
-    // issues.
+    // The cursor of the issues of the team. The runner sends its team (ADR 0033).
     .get("/cursor", async (c) => {
-      const team = teamOrAll(c);
-      const ofTeam = team === undefined ? undefined : eq(issues.team, team);
+      const ofTeam = eq(issues.team, teamOf(c));
       const at = (await first(db.select({ at: max(issues.updatedAt) }).from(issues).where(ofTeam)))?.at ?? null;
       const keys = at
         ? (

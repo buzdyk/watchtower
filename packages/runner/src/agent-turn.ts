@@ -26,6 +26,7 @@ import type { WebSearch } from "./search.ts";
 import type { Slots } from "./slots.ts";
 import { activityLog } from "./tool-activity.ts";
 import { ASK_QUESTION, type createToolset, type Toolset } from "./tools.ts";
+import type { TeamClient } from "./team.ts";
 
 // A run as the runner works on it. A handoff, merge or answer run that the runner just started has the PR that
 // the start checked. A resumed run has none: the turn checks the PR of the watch again.
@@ -161,7 +162,7 @@ export function createAgentTurn({
   now,
   log,
 }: {
-  client: Client;
+  client: TeamClient;
   // The team of the runner. record_extraction takes it also when GET /runners fails.
   team: Team;
   query: (params: { prompt: string; options: Options }) => AsyncIterable<SDKMessage>;
@@ -228,7 +229,7 @@ export function createAgentTurn({
   }
 
   // The teams of record_extraction: each team with a runner report (GET /runners, ADR 0033), and the team of this
-  // runner, also when the list fails. The toolset keeps the ones that are in ExtractionTeam.
+  // runner, also when the list fails.
   async function runnerTeams(runId: string): Promise<Team[]> {
     const listed = await client.runner.list().then(
       (runners) => runners.map((r) => r.team),

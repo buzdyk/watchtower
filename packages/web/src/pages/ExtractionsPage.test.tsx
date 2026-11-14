@@ -1,7 +1,7 @@
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { watchAdditions, watchChanges } from "../test/a11y.ts";
-import { extraction, extractionHint, run, watch } from "../test/fixtures.ts";
+import { extraction, extractionHint, run, runnerState, watch } from "../test/fixtures.ts";
 import { percentText } from "./Extractions.tsx";
 import { formatRelative } from "../time.ts";
 import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
@@ -612,10 +612,24 @@ describe("extractions page", () => {
       const client = fakeClient({
         listExtractions: async ({ status } = {}) => ({ items: rows().filter((e) => !status || status.includes(e.status)), next: null }),
         watches: async () => [watch()],
+        // The team picker lists the teams of GET /runners (WT-794).
+        runners: async () => [runnerState("NS")],
         ...more,
       });
       return { client, v: view(client, "/inbox/extractions") };
     };
+
+    // WT-794: no fixed list of teams. The picker has WT, the teams of GET /runners and the team of the extraction.
+    it("lists WT first, then the teams of GET /runners, and keeps the team of the extraction", async ({ signal }) => {
+      const user = setupUser(signal);
+      const { v } = open(() => [extraction({ team: "AB" })], { runners: async () => [runnerState("NS"), runnerState("OPS")] });
+      const c = await card(v, "Retry the Linear sync");
+      await user.click(within(c).getByRole("button", { name: "File" }));
+      const select = within(c).getByLabelText("Team") as HTMLSelectElement;
+      await within(select).findByRole("option", { name: "OPS" });
+      expect([...select.options].map((o) => o.value)).toEqual(["WT", "NS", "OPS", "AB"]);
+      expect(select.value).toBe("AB");
+    });
 
     it("opens the form again with its draft after a change of tab, and leaves the focus on the tab", async ({ signal }) => {
       const user = setupUser(signal);
@@ -636,6 +650,7 @@ describe("extractions page", () => {
             ? { items: [extraction({ id: "e1", title: "e1" })], next: "c1" }
             : { items: [extraction({ id: "e2", title: "e2" })], next: null },
         watches: async () => [watch()],
+        runners: async () => [runnerState("NS")],
       });
       const v = view(client, "/inbox/extractions");
       await edit(user, await card(v, "e1"), "Dev", "My draft");

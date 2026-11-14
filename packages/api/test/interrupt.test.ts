@@ -14,7 +14,7 @@ const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 async function interruptAndResume(client: Client, runId: string) {
   const run = await client.runs.interrupt(runId, REASON);
   expect(run.status).toBe("interrupted");
-  const pending = (await client.wakeups.pending()).filter((w) => w.runId === runId && w.reason !== "send-replies");
+  const pending = (await client.wakeups.pending({ team: "WT" })).filter((w) => w.runId === runId && w.reason !== "send-replies");
   for (const w of pending) await client.wakeups.ack(w.id);
   await client.runs.update(runId, { status: "running", error: null });
 }
@@ -26,7 +26,7 @@ describe("interrupt", () => {
     const { status, body } = await call("POST", `/runs/${run.id}/interrupt`, { reason: REASON });
     expect(status).toBe(200);
     expect(body).toMatchObject({ id: run.id, status: "interrupted", error: REASON });
-    expect(await client.wakeups.pending()).toEqual([
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([
       expect.objectContaining({ runId: run.id, reason: "runner-restarted", refId: run.id }),
     ]);
   });
@@ -46,7 +46,7 @@ describe("interrupt", () => {
     for (let i = 0; i < 3; i++) await interruptAndResume(client, run.id);
     const failed = await client.runs.interrupt(run.id, REASON);
     expect(failed).toMatchObject({ status: "failed", error: "Interrupted 3 times in a row." });
-    expect(await client.wakeups.pending()).toEqual([]);
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([]);
   });
 
   it("counts again from 0 after an answer wakes the run", async () => {
@@ -57,7 +57,7 @@ describe("interrupt", () => {
     const q = await client.questions.create(questionInput(run.id));
     await client.runs.update(run.id, { status: "waiting" });
     await client.questions.answer(q.id, { optionKey: "a" });
-    for (const w of await client.wakeups.pending()) await client.wakeups.ack(w.id);
+    for (const w of await client.wakeups.pending({ team: "WT" })) await client.wakeups.ack(w.id);
     await client.runs.update(run.id, { status: "running", error: null });
 
     for (let i = 0; i < 3; i++) await interruptAndResume(client, run.id);
@@ -85,7 +85,7 @@ describe("interrupt", () => {
       await interruptAndResume(client, run.id);
       // The user clicks Scoping complete, and the publish stops.
       await client.drafts.complete("WT-1");
-      for (const w of await client.wakeups.pending()) await client.wakeups.ack(w.id);
+      for (const w of await client.wakeups.pending({ team: "WT" })) await client.wakeups.ack(w.id);
     }
     expect((await client.runs.interrupt(run.id, REASON)).status).toBe("failed");
   });
@@ -115,7 +115,7 @@ describe("interrupt", () => {
     const { status, body } = await call("POST", `/runs/${run.id}/interrupt`, { reason: LIMIT, resumeAt: RESET });
     expect(status).toBe(200);
     expect(body).toMatchObject({ id: run.id, status: "interrupted", error: LIMIT });
-    expect(await client.wakeups.pending()).toEqual([
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([
       expect.objectContaining({ runId: run.id, reason: "usage-limit", refId: run.id, dueAt: RESET, then: null }),
     ]);
   });
@@ -124,7 +124,7 @@ describe("interrupt", () => {
     const { client } = await setup();
     const run = await agentRun(client);
     await client.runs.interrupt(run.id, REASON);
-    expect(await client.wakeups.pending()).toEqual([
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([
       expect.objectContaining({ reason: "runner-restarted", dueAt: null }),
     ]);
   });
@@ -135,7 +135,7 @@ describe("interrupt", () => {
     for (let i = 0; i < 3; i++) await interruptAndResume(client, run.id);
     const limited = await client.runs.interrupt(run.id, LIMIT, { resumeAt: RESET });
     expect(limited).toMatchObject({ status: "interrupted", error: LIMIT });
-    expect(await client.wakeups.pending()).toEqual([expect.objectContaining({ reason: "usage-limit", dueAt: RESET })]);
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([expect.objectContaining({ reason: "usage-limit", dueAt: RESET })]);
   });
 
   it("does not count a usage-limit wakeup, and does not reset the count with it", async () => {
@@ -144,7 +144,7 @@ describe("interrupt", () => {
     for (let i = 0; i < 3; i++) {
       await interruptAndResume(client, run.id);
       await client.runs.interrupt(run.id, LIMIT, { resumeAt: RESET });
-      for (const w of await client.wakeups.pending()) await client.wakeups.ack(w.id);
+      for (const w of await client.wakeups.pending({ team: "WT" })) await client.wakeups.ack(w.id);
       await client.runs.update(run.id, { status: "running", error: null });
     }
     expect((await client.runs.interrupt(run.id, REASON)).status).toBe("failed");
@@ -164,7 +164,7 @@ describe("interrupt", () => {
     const { call, client } = await setup();
     const run = await agentRun(client);
     expect((await call("POST", `/runs/${run.id}/interrupt`, { reason: LIMIT, resumeAt: "later" })).status).toBe(400);
-    expect(await client.wakeups.pending()).toEqual([]);
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([]);
   });
 
   it.each(["done", "failed", "waiting"] as const)("returns 409 for a %s run and changes nothing", async (status) => {
@@ -175,7 +175,7 @@ describe("interrupt", () => {
     const res = await call("POST", `/runs/${run.id}/interrupt`, { reason: REASON });
     expect(res.status).toBe(409);
     expect(await client.runs.get(run.id)).toEqual(before);
-    expect(await client.wakeups.pending()).toEqual([]);
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([]);
   });
 
   it("refuses PATCH with status interrupted and changes nothing, as only the interrupt adds the wakeup", async () => {
@@ -185,7 +185,7 @@ describe("interrupt", () => {
     const res = await call("PATCH", `/runs/${run.id}`, { status: "interrupted" });
     expect(res.status).toBe(400);
     expect(await client.runs.get(run.id)).toEqual(before);
-    expect(await client.wakeups.pending()).toEqual([]);
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([]);
   });
 
   it("returns 400 without a reason and 404 for an unknown run", async () => {

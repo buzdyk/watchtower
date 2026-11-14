@@ -1,3 +1,4 @@
+import type { TeamClient } from "../src/team.ts";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { ApiRequestError, type Client, type HandoffShape, RUN_IS_STOPPED, RUN_TURN_OF_OTHER_RUNNER, type Run, UnreadableRunError, type WatchWithRuns } from "@watchtower/contract";
@@ -49,7 +50,7 @@ function claimOf({ claims = [] as (Run | null | Error)[], maxRuns = 2, watch = w
   const lines: string[] = [];
   const clock = { now: T0 };
   const claim = createClaim({
-    client: client as unknown as Client,
+    client: client as unknown as TeamClient,
     linear: fakeLinear() as unknown as LinearPort,
     github: fakeGitHub() as unknown as GitHubPort,
     order: { check: () => async () => ({ heldBy: [] }) } as unknown as ReturnType<typeof createOrder>,

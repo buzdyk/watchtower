@@ -19,7 +19,7 @@ function reply(label: string, more: Partial<CreateReplyRound["replies"][number]>
 
 // The pending send-replies wakeup of the round.
 async function sendWakeup(client: Client, roundId: string) {
-  const wakeup = (await client.wakeups.pending()).find((w) => w.reason === "send-replies" && w.refId === roundId);
+  const wakeup = (await client.wakeups.pending({ team: "WT" })).find((w) => w.reason === "send-replies" && w.refId === roundId);
   if (!wakeup) throw new Error(`no pending send-replies wakeup for ${roundId}`);
   return wakeup;
 }
@@ -117,7 +117,7 @@ describe("reply rounds", () => {
 
   it("returns 409 for a round of an ops run", async () => {
     const { call } = await setup();
-    const ops = await call("POST", "/ops", { action: "pull" });
+    const ops = await call("POST", "/ops", { action: "pull", team: "WT" });
     expect((await call("POST", `/runs/${ops.body.id}/reply-rounds`, roundInput())).status).toBe(409);
   });
 
@@ -205,7 +205,7 @@ describe("reply rounds", () => {
     }
     const sent = await client.replyRounds.send(round.id);
     expect(sent).toMatchObject({ id: round.id, status: "sending", error: null });
-    const wakeups = (await client.wakeups.pending()).filter((w) => w.reason === "send-replies");
+    const wakeups = (await client.wakeups.pending({ team: "WT" })).filter((w) => w.reason === "send-replies");
     expect(wakeups).toEqual([expect.objectContaining({ runId: run.id, refId: round.id, then: null, dueAt: null })]);
   });
 
@@ -215,7 +215,7 @@ describe("reply rounds", () => {
     else await client.replyRounds.send(round.id);
     if (status === "sent") await finish(client, round.id, { status: "sent", posted: allOf(round) });
     expect((await call("POST", `/reply-rounds/${round.id}/send`)).status).toBe(409);
-    expect((await client.wakeups.pending()).filter((w) => w.reason === "send-replies")).toHaveLength(status === "sending" ? 1 : 0);
+    expect((await client.wakeups.pending({ team: "WT" })).filter((w) => w.reason === "send-replies")).toHaveLength(status === "sending" ? 1 : 0);
   });
 
   it("returns 400 for a send where each reply that is not posted is dropped", async () => {
@@ -237,7 +237,7 @@ describe("reply rounds", () => {
     const again = await client.replyRounds.send(round.id);
     expect(again).toMatchObject({ status: "sending", error: null });
     expect(again.replies[0]!.postedAt).not.toBeNull();
-    expect((await client.wakeups.pending()).filter((w) => w.reason === "send-replies")).toHaveLength(1);
+    expect((await client.wakeups.pending({ team: "WT" })).filter((w) => w.reason === "send-replies")).toHaveLength(1);
   });
 
   it("returns 400 for a send of a failed round whose only reply is posted and has no resolve", async () => {
@@ -284,7 +284,7 @@ describe("reply rounds", () => {
     const first = await sendWakeup(client, round.id);
     await client.replyRounds.finish(round.id, { status: "failed", error: "GitHub said 502", wakeupId: first.id });
     await client.replyRounds.send(round.id);
-    const pending = (await client.wakeups.pending()).filter((w) => w.reason === "send-replies");
+    const pending = (await client.wakeups.pending({ team: "WT" })).filter((w) => w.reason === "send-replies");
     expect(pending).toEqual([expect.objectContaining({ refId: round.id })]);
     expect(pending[0]!.id).not.toBe(first.id);
     const res = await call("PATCH", `/reply-rounds/${round.id}`, { status: "sent", wakeupId: first.id, posted: allOf(round) });

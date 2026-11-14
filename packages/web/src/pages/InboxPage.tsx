@@ -119,12 +119,12 @@ export function RoutingPage() {
   );
 }
 
-// The sightings come from the copy of the Linear issues. When every sync fails, this line stays old,
-// so the user can see that the copy is stale. A failed load keeps the last time on the line. The age
+// The sightings come from the copy of the Linear issues. The line shows the last sync of WT. When every sync fails,
+// this line stays old, so the user can see that the copy is stale. A failed load keeps the last time on the line. The age
 // grows with the clock of the page, also when a load does not end.
 function LastSync() {
   const client = useClient();
-  const { data, error } = useLive(() => client.issues.syncStatus(), topicsOf("syncStatus"));
+  const { data, error } = useLive(() => client.issues.syncStatus({ team: MAIN_TEAM }), topicsOf("syncStatus"));
   if (!data) {
     return error ? (
       <p className="last-sync" role="alert">

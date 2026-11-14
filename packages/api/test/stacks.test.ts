@@ -171,12 +171,12 @@ describe("run stacks", () => {
     expect(stack).not.toBeNull();
 
     await client.runs.update(run.id, { status: "queued" });
-    expect((await client.runs.claim())!.stack).toEqual(stack);
+    expect((await client.runs.claim({ team: "WT" }))!.stack).toEqual(stack);
     // The first interrupts give an interrupted run, and the interrupt after INTERRUPT_LIMIT of them a failed run.
     for (let i = 0; i < INTERRUPT_LIMIT; i++) {
       const interrupted = await client.runs.interrupt(run.id, "The runner stopped.");
       expect(interrupted).toMatchObject({ status: "interrupted", stack });
-      for (const w of await client.wakeups.pending()) await client.wakeups.ack(w.id);
+      for (const w of await client.wakeups.pending({ team: "WT" })) await client.wakeups.ack(w.id);
       await client.runs.update(run.id, { status: "running" });
     }
     expect(await client.runs.interrupt(run.id, "The runner stopped.")).toMatchObject({ status: "failed", stack });
