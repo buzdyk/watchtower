@@ -32,7 +32,7 @@ reads, edits and sends a round from the watch.
   `origin` before the agent starts, and fast-forwards the branch to `origin/<branch>`. A branch
   that is only ahead of `origin` keeps its commits. When the two diverged, the run fails and no
   agent starts. The first message is `/answer-pr <PR number>`.
-- An answer run gets the tools of an implementation run, and also `Agent` and `Skill`. The session
+- An answer run gets the tools of a dev run, and also `Agent` and `Skill`. The session
   lists only the skills `answer-pr` and `grill-pr`.
 - The session of an answer run gets `GH_TOKEN`, as the session of a handoff run.
 - An answer run has no `open_pr`, `hand_back`, `push_branch`, `update_pr`, `upload_proof` or

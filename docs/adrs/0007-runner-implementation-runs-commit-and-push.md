@@ -20,12 +20,12 @@ Date: 2026-10-23
 ## Context
 
 `AGENTS.md` says that an agent commits and pushes only when the user asks. The Watch Tower runner
-starts implementation runs that go from a spec to a draft PR. No user is there to ask for a
+starts dev runs that go from a spec to a draft PR. No user is there to ask for a
 commit. Each run works in its own worktree, on the branch of its Linear issue (WT-33).
 
 ## Decision
 
-- The agent of a runner implementation run commits on the branch of its worktree. It does not change the
+- The agent of a runner dev run commits on the branch of its worktree. It does not change the
   branch.
 - Only the `open_pr` tool of the runner pushes. It pushes only the branch of the worktree, and it
   opens a draft PR for that branch.
