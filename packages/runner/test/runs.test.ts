@@ -1857,14 +1857,16 @@ describe("implementation runs", () => {
       script: async function* ({ call }) {
         yield init("sdk-1");
         await call("hand_back", { gap: "No store chosen." });
+        await call("hand_back", { gap: "No store chosen." });
         yield result();
       },
     });
-    // A first call saved the comment, and its commentCreate timed out.
+    // The first call saved the comment, and its commentCreate timed out.
+    linear.comment.mockRejectedValueOnce(new Error("Linear timed out."));
     linear.comments.mockResolvedValue(["Handed back by Watch Tower: No store chosen."]);
     await runner.claim();
     await runner.idle();
-    expect(linear.comment).not.toHaveBeenCalled();
+    expect(linear.comment).toHaveBeenCalledTimes(1);
     expect(linear.setStatus).toHaveBeenLastCalledWith("WT-12", "Scoping");
   });
 

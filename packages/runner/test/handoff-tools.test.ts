@@ -25,9 +25,16 @@ function setup({
   answer = false,
   secrets = { GH_TOKEN: "gh-secret-123" },
   kind,
-}: { handoff?: boolean; merge?: boolean; answer?: boolean; secrets?: Record<string, string>; kind?: RunKind } = {}) {
+  linear = fakeLinear(),
+}: {
+  handoff?: boolean;
+  merge?: boolean;
+  answer?: boolean;
+  secrets?: Record<string, string>;
+  kind?: RunKind;
+  linear?: ReturnType<typeof fakeLinear>;
+} = {}) {
   const { fake, client } = fakeClient();
-  const linear = fakeLinear();
   const github = fakeGitHub();
   const toolset = createToolset({
     client,
@@ -389,6 +396,22 @@ describe("hand_back of a handoff run (WT-193)", () => {
     const second = await call("hand_back", { reason: "underscoped", gap });
     expect(second.isError).toBeUndefined();
     expect(linear.comment).toHaveBeenCalledTimes(1);
+  });
+
+  it("comments on the first call of a later run, also when an earlier run gave the same first line", async () => {
+    const linear = fakeLinear();
+    const stored: string[] = [];
+    linear.comment.mockImplementation(async (_key: string, body: string) => {
+      stored.push(body);
+    });
+    linear.comments.mockImplementation(async () => stored);
+    const earlier = setup({ linear });
+    expect((await earlier.call("hand_back", { reason: "underscoped", gap })).isError).toBeUndefined();
+    const later = setup({ linear });
+    const res = await later.call("hand_back", { reason: "underscoped", gap });
+    expect(res.isError).toBeUndefined();
+    expect(linear.comment).toHaveBeenCalledTimes(2);
+    expect(later.toolset.handedBack()).toBe(true);
   });
 
   it("says that the PR is a draft now and to call hand_back again when a step after the draft fails", async () => {

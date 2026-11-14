@@ -505,9 +505,8 @@ describe("link_adr", () => {
   });
 });
 
-function issueSetup() {
+function issueSetup(linear = fakeLinear()) {
   const { fake, client } = fakeClient();
-  const linear = fakeLinear();
   const github = fakeGitHub();
   const run = { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree: "/repo/.worktrees/wt-12" };
   const toolset = createToolset({
@@ -645,6 +644,22 @@ describe("issue tools", () => {
     );
     expect(linear.setStatus).toHaveBeenCalledWith("WT-12", "Scoping");
     expect(toolset.handedBack()).toBe(true);
+  });
+
+  it("hand_back comments on the first call of a later run, also when an earlier run gave the same first line", async () => {
+    const linear = fakeLinear();
+    const stored: string[] = [];
+    linear.comment.mockImplementation(async (_key: string, body: string) => {
+      stored.push(body);
+    });
+    linear.comments.mockImplementation(async () => stored);
+    const earlier = issueSetup(linear);
+    expect((await earlier.call("hand_back", { gap: "The spec does not say which store.\n\nAn older gap." })).isError).toBeUndefined();
+    const later = issueSetup(linear);
+    const res = await later.call("hand_back", { gap: "The spec does not say which store.\n\nA new gap." });
+    expect(res.isError).toBeUndefined();
+    expect(linear.comment).toHaveBeenCalledTimes(2);
+    expect(later.toolset.handedBack()).toBe(true);
   });
 
   it("hand_back does not end the run when Linear fails", async () => {

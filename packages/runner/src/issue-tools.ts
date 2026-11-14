@@ -188,8 +188,10 @@ export function createIssueTools(
   // the prefix and the start of the gap. After an error that is not lasting, a second call is safe, so the error tells
   // the agent to call again.
   const firstLine = (text: string) => text.split("\n", 1)[0];
+  let sent = false;
   const commentOnce = async (body: string) => {
-    if ((await linear.comments(issue)).some((c) => firstLine(c) === firstLine(body))) return;
+    if (sent && (await linear.comments(issue)).some((c) => firstLine(c) === firstLine(body))) return;
+    sent = true;
     await linear.comment(issue, body).catch((err: unknown) => {
       if (err instanceof LinearLastingError || !(err instanceof Error)) throw err;
       throw new Error(`${err.message} Call ${HAND_BACK} again: it adds no second comment.`);
