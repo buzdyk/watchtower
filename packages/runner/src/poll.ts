@@ -60,7 +60,6 @@ export function createPoll({
   root,
   runner,
   env,
-  maxRuns,
   pollMs,
   heartbeatMs,
   processes,
@@ -88,7 +87,6 @@ export function createPoll({
   // The ID of this runner process.
   runner: string;
   env: NodeJS.ProcessEnv;
-  maxRuns: number;
   pollMs: number;
   heartbeatMs: number;
   processes: ProcessPort;
@@ -633,7 +631,7 @@ export function createPoll({
         slots.wait();
         if (!slotWaits.has(wakeup.id)) {
           slotWaits.add(wakeup.id);
-          log(`${wakeup.reason} ${wakeup.refId}: run ${wakeup.runId} waits for a free slot: max_runs is ${maxRuns}.`);
+          log(`${wakeup.reason} ${wakeup.refId}: run ${wakeup.runId} waits for a free slot: max_runs is ${slots.maxRuns()}.`);
         }
         continue;
       }

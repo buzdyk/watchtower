@@ -24,7 +24,7 @@ function turnsOf({ heartbeat = async () => {} }: { heartbeat?: () => Promise<voi
     github: fakeGitHub() as unknown as GitHubPort,
     root: "/repo",
     runner: "runner-1",
-    handoffAfterDev: "manual",
+    handoffAfterDev: () => "manual",
     heartbeatMs: 1,
     slots: createSlots({ maxRuns: 2, wake: () => {} }),
     agentTurn: agentTurn as unknown as ReturnType<typeof createAgentTurn>,

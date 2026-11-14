@@ -54,8 +54,9 @@ import type {
   Suggestion,
   WatchWithRuns,
 } from "@watchtower/contract";
-import { ApiRequestError, CreateActivity, CreateReplyRound, FinishReplyRound, PostedReply, PutPublish, PutRelease, PutRunDocument as PutRunDocumentBody, type Release, SetWatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
+import { ApiRequestError, CreateActivity, DEFAULT_TEAM_SETTINGS, type SettingsVersion, type TeamSettings, CreateReplyRound, FinishReplyRound, PostedReply, PutPublish, PutRelease, PutRunDocument as PutRunDocumentBody, type Release, SetWatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
 import { vi } from "vitest";
+import { createTeamSettings } from "../src/config.ts";
 import type {
   CreateIssueInput,
   BlockingPage,
@@ -1074,4 +1075,48 @@ export function memoryBundleFs() {
     dirs: (root) => [...new Set(under(root).map((path) => path.slice(root.length + 1).split("/")[0]!))],
   };
   return fs;
+}
+
+// A settings version of WT, as GET /teams/WT/settings gives it (ADR 0036).
+export function settingsVersion(number: number, over: Partial<TeamSettings> = {}): SettingsVersion {
+  return {
+    id: `00000000-0000-4000-8000-${String(number).padStart(12, "0")}`,
+    team: "WT",
+    number,
+    note: "",
+    createdAt: "2026-11-14T00:00:00.000Z",
+    settings: { ...DEFAULT_TEAM_SETTINGS, ...over },
+  };
+}
+
+// The settings of the team over a fake api: each read gives the version of the last write, or throws the error of
+// fail. write sets a new version and reads it, as a change of the settings topic does. The start read is done, as serve
+// does it before the runner.
+export async function storeSettings(first: Partial<TeamSettings> = {}) {
+  let next: SettingsVersion = settingsVersion(1, first);
+  let error: Error | null = null;
+  const read = vi.fn(async () => {
+    if (error) throw error;
+    return next;
+  });
+  const lines: string[] = [];
+  const settings = createTeamSettings({ read, log: (line) => lines.push(line) });
+  await settings.start();
+  return {
+    settings,
+    read,
+    lines,
+    // Sets the next version. It does not read it: a change of the stream or a refresh does.
+    put(over: Partial<TeamSettings>) {
+      next = settingsVersion(next.number + 1, { ...next.settings, ...over });
+    },
+    // A new version that the runner reads at once.
+    async write(over: Partial<TeamSettings>) {
+      this.put(over);
+      await settings.refresh();
+    },
+    fail(err: Error | null) {
+      error = err;
+    },
+  };
 }

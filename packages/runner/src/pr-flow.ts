@@ -7,9 +7,9 @@ import {
   type ReplyRoundStatus,
   samePr,
   type Team,
+  type TeamSettings,
   type WaitingChecks,
 } from "@watchtower/contract";
-import type { AutoMerge, MergeMain } from "./config.ts";
 import type { FetchQueue } from "./fetch-queue.ts";
 import type { GitHubPort, PrState } from "./github.ts";
 import type { LinearPort } from "./linear.ts";
@@ -48,10 +48,7 @@ export function createPrFlow({
   repos,
   mergeMs,
   maxMergeRuns,
-  mergeMain,
-  autoMerge,
-  mergeHoldPaths,
-  releaseTestPr,
+  settings,
   publishCwd,
   stopped,
   leaseGone,
@@ -72,10 +69,8 @@ export function createPrFlow({
   repos: RunnerRepos | undefined;
   mergeMs: number;
   maxMergeRuns: number;
-  mergeMain: MergeMain;
-  autoMerge: AutoMerge;
-  mergeHoldPaths: string[];
-  releaseTestPr: number | null;
+  // The settings of the team: merge_main, auto_merge, merge_hold_paths and release_test_pr. Each check reads them.
+  settings: () => TeamSettings;
   // Without it, the runner publishes no release.
   publishCwd: string | undefined;
   // True after stop() of the runner.
@@ -134,10 +129,13 @@ export function createPrFlow({
     team,
     github,
     root,
-    autoMerge,
-    holdPaths: mergeHoldPaths,
+    autoMerge: () => settings().autoMerge,
+    holdPaths: () => settings().mergeHoldPaths,
     // Without the target repo, the check holds each PR with the number of the test PR: a hold is the safe side.
-    testPr: releaseTestPr === null ? null : { pr: releaseTestPr, repo: repos?.target ?? null },
+    testPr: () => {
+      const pr = settings().releaseTestPr;
+      return pr === null ? null : { pr, repo: repos?.target ?? null };
+    },
     targetRepo: repos?.target ?? null,
     fetchOrigin: queue.fetchOrigin,
     stopped,
@@ -158,7 +156,7 @@ export function createPrFlow({
 
   // Starts the merge check of queueing, unless mergeMain or maxMergeRuns turns it off.
   async function queueMerges(): Promise<void> {
-    if (mergeMain === "never" || maxMergeRuns < 1) return;
+    if (settings().mergeMain === "never" || maxMergeRuns < 1) return;
     await queueing.kick();
   }
 
@@ -208,7 +206,10 @@ export function createPrFlow({
     if ((await github.behind({ cwd: root, branch, base: prBase })) === 0) return false;
     // The fetch does not prune, so the branch of a merged or closed PR stays on origin.
     const commits = `${head} ${baseSha}`;
-    if (noOpenPr.get(issue)?.commits === commits || noConflicts.get(issue) === commits) return false;
+    // One value of merge_main for the whole check of the watch. The skip of noConflicts is only for conflicts.
+    const { mergeMain } = settings();
+    if (mergeMain === "never") return false;
+    if (noOpenPr.get(issue)?.commits === commits || (mergeMain === "conflicts" && noConflicts.get(issue) === commits)) return false;
     const { runs } = await client.watches.get(w.id);
     if (runs.some((r) => r.kind === "merge" && r.baseSha === baseSha)) return false;
     // The fix commits of an answer run stay local until the user sends its round (ADR 0025). A merge run pushes

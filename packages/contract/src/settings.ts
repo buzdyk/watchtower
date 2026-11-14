@@ -78,6 +78,10 @@ export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
   releaseTestPr: null,
 };
 
+// The error of the 404 of GET /teams/:team/settings for a team with no settings version. It tells this 404 from another
+// 404.
+export const NO_SETTINGS_VERSION_ERROR = "settings of the team not found";
+
 // The settings of a stored version (ADR 0036, Read). A version does not change, so a version from before a new key
 // has no value for it: the read gives the value of DEFAULT_TEAM_SETTINGS. The read drops a key that the schema does not
 // name. A write uses the strict TeamSettings.

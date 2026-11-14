@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Client } from "@watchtower/contract";
-import type { MergeMain } from "../src/config.ts";
+import { type Client, DEFAULT_TEAM_SETTINGS, type MergeMain } from "@watchtower/contract";
 import { createFetchQueue } from "../src/fetch-queue.ts";
 import type { GitHubPort } from "../src/github.ts";
 import type { LinearPort } from "../src/linear.ts";
@@ -31,10 +30,7 @@ function prFlowOf({
     repos: undefined,
     mergeMs: 60_000,
     maxMergeRuns: 2,
-    mergeMain,
-    autoMerge: "never",
-    mergeHoldPaths: [],
-    releaseTestPr: null,
+    settings: () => ({ ...DEFAULT_TEAM_SETTINGS, mergeMain, autoMerge: "never", mergeHoldPaths: [], releaseTestPr: null }),
     publishCwd,
     stopped: () => stopped,
     leaseGone,

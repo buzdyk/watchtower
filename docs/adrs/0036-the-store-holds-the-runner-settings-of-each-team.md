@@ -53,8 +53,8 @@ Rejected:
 - A run cannot change the settings of its team. A PR that changes a check file waits for a
   person, because the check files are hold paths.
 - `packages/runner/src/agent-turn.ts` and `packages/runner/src/supervisor.ts` are not hold paths.
-  Until the MCP server build is in `packages/runner/src/mcp-servers.ts`, a change to the build in
-  these two files is not held. `auto_merge` is `never` today, so no PR merges through this gap.
+  They take the MCP servers of the runs and of the ops session from
+  `packages/runner/src/mcp-servers.ts`, which is a hold path.
 
 ## Related
 

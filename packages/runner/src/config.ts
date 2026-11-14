@@ -1,170 +1,158 @@
-import { readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
-import { DEFAULT_TEAM_SETTINGS, isHoldGlob } from "@watchtower/contract";
-import { parse } from "yaml";
+import {
+  ApiRequestError,
+  type ChangeTopic,
+  DEFAULT_TEAM_SETTINGS,
+  NO_SETTINGS_VERSION_ERROR,
+  type SettingsVersion,
+  type TeamSettings,
+} from "@watchtower/contract";
 
-// When the runner queues a merge run on an open PR that is behind origin/<prBase> (ADR 0013).
-// never: no merge run. conflicts: only when a merge of origin/<prBase> has conflicts. always: on each new
-// commit of origin/<prBase>. A merge run that the user starts runs in each mode.
-export const MERGE_MAIN = ["never", "conflicts", "always"] as const;
-export type MergeMain = (typeof MERGE_MAIN)[number];
+// The runner settings of the team come from the store (ADR 0036): GET /teams/:team/settings at the start, and again
+// on each change of the topic SETTINGS_TOPIC and on each ready of the change stream. A person writes them on the
+// settings page of the web app. A change needs no commit and no restart: the next decision reads the new value.
 
-// Whether the runner queues a handoff run on the watch when an implementation run ends done with a PR, or when a
-// merge run ends done, the PR has none and its last dev run ended done with it.
-// auto: the runner queues it. manual: the user starts it from the watch page.
-export const HANDOFF_AFTER_DEV = ["auto", "manual"] as const;
-export type HandoffAfterDev = (typeof HANDOFF_AFTER_DEV)[number];
+// The topic of the change stream for a new settings version, of any team. The event does not name the team, so the
+// runner reads the settings of its own team again.
+export const SETTINGS_TOPIC: ChangeTopic = "team_settings_versions";
 
-// Whether the runner queues a dev run for each published issue in Todo when the publish of a scoping run ends it
-// done. auto: the runner queues them. manual: the user starts each dev run.
-export const DEV_AFTER_SCOPING = ["auto", "manual"] as const;
-export type DevAfterScoping = (typeof DEV_AFTER_SCOPING)[number];
+// The names of the settings in the log, as the settings page names them.
+const NAMES: Record<keyof TeamSettings, string> = {
+  mergeMain: "merge_main",
+  handoffAfterDev: "handoff_after_dev",
+  devAfterScoping: "dev_after_scoping",
+  autoMerge: "auto_merge",
+  mergeHoldPaths: "merge_hold_paths",
+  releaseTestPr: "release_test_pr",
+  maxRuns: "max_runs",
+};
+const KEYS = Object.keys(NAMES) as (keyof TeamSettings)[];
 
-// Whether the runner merges a PR that passes the merge rule (mergeVerdict in the contract, ADR 0021).
-// never: the runner merges no PR. rules: the merge check of the runner (merge-check.ts) merges a PR when the rule
-// gives merge. With either value, the check stores the verdict on the watch.
-export const AUTO_MERGE = ["never", "rules"] as const;
-export type AutoMerge = (typeof AUTO_MERGE)[number];
-
-export type Config = {
-  mergeMain: MergeMain;
-  handoffAfterDev: HandoffAfterDev;
-  devAfterScoping: DevAfterScoping;
-  autoMerge: AutoMerge;
-  mergeHoldPaths: string[];
-  // The number of the test PR in WATCHTOWER_REPO: a check run gets the test tools, which write only to this PR and
-  // its watch (ADR 0027). Null: a check run has no test tools.
-  releaseTestPr: number | null;
-  // The most agent turns of the runner at a time: claimed runs and resume turns. The --max-runs flag of serve
-  // goes over it (withMaxRunsFlag).
-  maxRuns: number;
+// The settings that the runner uses. current gives the values for the next decision. refresh reads the settings
+// again and never throws: a failed read keeps the last values and logs the error. onChange calls the listener after
+// a refresh that changed a value.
+export type RunnerSettings = {
+  current: () => TeamSettings;
+  refresh: () => Promise<void>;
+  onChange: (listener: (next: TeamSettings, prev: TeamSettings) => void) => void;
 };
 
-// The globs of the paths that hold a PR from a merge by the runner: a person merges it. They are the default hold
-// paths of DEFAULT_TEAM_SETTINGS (ADR 0036), the one source of the list, and watchtower.yaml: the runner reads
-// watchtower.yaml until it reads the settings of the store. They are paths of the watchtower repo: a runner with
-// another target repo sets merge_hold_paths.
-export const DEFAULT_MERGE_HOLD_PATHS: readonly string[] = [...DEFAULT_TEAM_SETTINGS.mergeHoldPaths, "watchtower.yaml"];
-
-export const DEFAULT_CONFIG: Config = {
-  mergeMain: "conflicts",
-  handoffAfterDev: "auto",
-  devAfterScoping: "manual",
-  autoMerge: "never",
-  mergeHoldPaths: [...DEFAULT_MERGE_HOLD_PATHS],
-  releaseTestPr: null,
-  maxRuns: 5,
-};
-
-// The values of each setting of watchtower.yaml that takes one of a list of values.
-const SETTINGS = {
-  merge_main: MERGE_MAIN,
-  handoff_after_dev: HANDOFF_AFTER_DEV,
-  dev_after_scoping: DEV_AFTER_SCOPING,
-  auto_merge: AUTO_MERGE,
-} as const;
-export type Setting = keyof typeof SETTINGS | "merge_hold_paths" | "release_test_pr" | "max_runs";
-
-// The config and the settings that the file sets. read is false when the file does not exist. flags: the
-// settings that a flag of serve sets, over the file.
-export type LoadedConfig = { config: Config; read: boolean; set: Setting[]; flags?: Setting[] };
-
-// watchtower.yaml at the root of this checkout, not of the target repo of the runner.
-export const CONFIG_PATH = fileURLToPath(new URL("../../../watchtower.yaml", import.meta.url));
-
-// The config of the runner, from the file at path. A file that does not exist gives DEFAULT_CONFIG, with read
-// false. Throws on a key or a value that the runner does not know.
-export async function loadConfig(path: string): Promise<LoadedConfig> {
-  let text: string;
-  try {
-    text = await readFile(path, "utf8");
-  } catch (err) {
-    if ((err as { code?: unknown }).code === "ENOENT") return { config: DEFAULT_CONFIG, read: false, set: [] };
-    throw err;
-  }
-  return { ...parseConfig(text, path), read: true };
+// Settings that do not change: the defaults with the given values over them. A key with undefined keeps the default.
+// For a runner with no api read, and for the tests.
+export function fixedSettings(over: { [K in keyof TeamSettings]?: TeamSettings[K] | undefined } = {}): RunnerSettings {
+  const given = Object.fromEntries(Object.entries(over).filter(([, value]) => value !== undefined));
+  const settings: TeamSettings = { ...DEFAULT_TEAM_SETTINGS, ...given };
+  return { current: () => settings, refresh: async () => {}, onChange: () => {} };
 }
 
-// The lines of the start log: each setting, its value and its source. A setting that the file does not set
-// has the default.
-export function configLog({ config, read, set, flags = [] }: LoadedConfig, path = CONFIG_PATH): string[] {
-  const source = (key: Setting) =>
-    flags.includes(key)
-      ? `flag --${key.replaceAll("_", "-")}`
-      : !read
-        ? `default: ${path} does not exist`
-        : set.includes(key)
-          ? path
-          : `default: not set in ${path}`;
-  return [
-    `merge_main: ${config.mergeMain} (${source("merge_main")})`,
-    `handoff_after_dev: ${config.handoffAfterDev} (${source("handoff_after_dev")})`,
-    `dev_after_scoping: ${config.devAfterScoping} (${source("dev_after_scoping")})`,
-    `auto_merge: ${config.autoMerge} (${source("auto_merge")})`,
-    `merge_hold_paths: ${config.mergeHoldPaths.length > 0 ? config.mergeHoldPaths.join(", ") : "none"} (${source("merge_hold_paths")})`,
-    `release_test_pr: ${config.releaseTestPr === null ? "none" : `#${config.releaseTestPr}`} (${source("release_test_pr")})`,
-    `max_runs: ${config.maxRuns} (${source("max_runs")})`,
-  ];
-}
-
-// The loaded config with the --max-runs flag of serve over max_runs of the file. No flag (undefined) leaves the
-// file or the default. Throws on a flag that is not a whole number of 1 or more.
-export function withMaxRunsFlag(loaded: LoadedConfig, flag: string | undefined): LoadedConfig {
-  if (flag === undefined) return loaded;
+// The --max-runs flag of serve as a number, or undefined with no flag. Throws on a flag that is not a whole number
+// of 1 or more.
+export function maxRunsFlag(flag: string | undefined): number | undefined {
+  if (flag === undefined) return undefined;
   const maxRuns = /^\d+$/.test(flag) ? Number(flag) : NaN;
   if (!Number.isSafeInteger(maxRuns) || maxRuns < 1) throw new Error("--max-runs must be a whole number of 1 or more.");
-  return { ...loaded, config: { ...loaded.config, maxRuns }, flags: [...(loaded.flags ?? []), "max_runs"] };
+  return maxRuns;
 }
 
-// The config from the text of the file, and the settings that the text sets.
-export function parseConfig(text: string, path = "watchtower.yaml"): { config: Config; set: Setting[] } {
-  let doc: unknown;
-  try {
-    doc = parse(text) ?? {};
-  } catch (err) {
-    throw new Error(`${path}: ${(err as Error).message}`);
+// The settings of the team of the runner, from the api. read: GET /teams/:team/settings of the team. maxRuns: the
+// --max-runs flag of serve, over max_runs of the store.
+export function createTeamSettings({
+  read,
+  maxRuns,
+  log,
+}: {
+  read: () => Promise<SettingsVersion>;
+  maxRuns?: number;
+  log: (message: string) => void;
+}): RunnerSettings & { start: () => Promise<string[]> } {
+  let settings: TeamSettings = withFlag(DEFAULT_TEAM_SETTINGS);
+  // The number of the version of settings, or null for DEFAULT_TEAM_SETTINGS.
+  let version: number | null = null;
+  const listeners: ((next: TeamSettings, prev: TeamSettings) => void)[] = [];
+  // The read in progress, and whether a change came during it: the read that ends last is the newest.
+  let reading: Promise<void> | null = null;
+  let again = false;
+
+  function withFlag(stored: TeamSettings): TeamSettings {
+    return maxRuns === undefined ? stored : { ...stored, maxRuns };
   }
-  if (typeof doc !== "object" || Array.isArray(doc)) throw new Error(`${path} must be a map of settings.`);
-  const config = { ...DEFAULT_CONFIG, mergeHoldPaths: [...DEFAULT_CONFIG.mergeHoldPaths] };
-  const set: Setting[] = [];
-  for (const [key, value] of Object.entries(doc as Record<string, unknown>)) {
-    if (key === "merge_hold_paths") {
-      if (!Array.isArray(value) || !value.every((glob) => typeof glob === "string" && glob.length > 0)) {
-        throw new Error(`${path}: merge_hold_paths must be a list of globs.`);
-      }
-      const bad = value.find((glob: string) => !isHoldGlob(glob));
-      if (bad !== undefined) {
-        throw new Error(`${path}: merge_hold_paths glob ${bad} is not supported. Use **, * and ? in a path from the repo root.`);
-      }
-      config.mergeHoldPaths = value;
-      set.push(key);
-      continue;
+
+  // The current version, or null when the team has no settings version: the 404 of the settings route. Throws on
+  // another error, also on a 404 with another body, for example from an api with no settings route.
+  async function fetchVersion(): Promise<SettingsVersion | null> {
+    try {
+      return await read();
+    } catch (err) {
+      if (err instanceof ApiRequestError && err.status === 404 && err.body?.error === NO_SETTINGS_VERSION_ERROR) return null;
+      throw err;
     }
-    if (key === "release_test_pr") {
-      // No value is the same as no setting: the check run has no test tools.
-      if (value !== null && !(Number.isSafeInteger(value) && (value as number) > 0)) {
-        throw new Error(`${path}: release_test_pr must be the number of a PR in WATCHTOWER_REPO.`);
-      }
-      config.releaseTestPr = value as number | null;
-      set.push(key);
-      continue;
-    }
-    if (key === "max_runs") {
-      if (!(Number.isSafeInteger(value) && (value as number) >= 1)) {
-        throw new Error(`${path}: max_runs must be a whole number of 1 or more.`);
-      }
-      config.maxRuns = value as number;
-      set.push(key);
-      continue;
-    }
-    if (!Object.hasOwn(SETTINGS, key)) throw new Error(`${path}: unknown setting ${key}.`);
-    const values: readonly string[] = SETTINGS[key as keyof typeof SETTINGS];
-    if (!values.includes(value as string)) throw new Error(`${path}: ${key} must be one of ${values.join(", ")}.`);
-    if (key === "merge_main") config.mergeMain = value as MergeMain;
-    else if (key === "handoff_after_dev") config.handoffAfterDev = value as HandoffAfterDev;
-    else if (key === "dev_after_scoping") config.devAfterScoping = value as DevAfterScoping;
-    else config.autoMerge = value as AutoMerge;
-    set.push(key as Setting);
   }
-  return { config, set };
+
+  function source(key: keyof TeamSettings): string {
+    if (key === "maxRuns" && maxRuns !== undefined) return "flag --max-runs";
+    return version === null ? "default: no settings version" : `store v${version}`;
+  }
+
+  function line(key: keyof TeamSettings): string {
+    return `${NAMES[key]}: ${show(key, settings)} (${source(key)})`;
+  }
+
+  // One read. It logs a line for each changed value, and calls the listeners.
+  async function readOnce(): Promise<void> {
+    let next: SettingsVersion | null;
+    try {
+      next = await fetchVersion();
+      // The api does not delete a version: after a version, the 404 of no settings version is a failed read.
+      if (next === null && version !== null) throw new Error("the api gives no settings version");
+    } catch (err) {
+      log(`settings: the read failed, so the runner keeps the values of ${version === null ? "the defaults" : `store v${version}`}: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+    const prev = settings;
+    version = next?.number ?? null;
+    settings = withFlag(next?.settings ?? DEFAULT_TEAM_SETTINGS);
+    const changed = KEYS.filter((key) => show(key, prev) !== show(key, settings));
+    for (const key of changed) log(`settings: ${line(key)}`);
+    if (changed.length > 0) for (const listener of listeners) listener(settings, prev);
+  }
+
+  return {
+    // The read at the start of serve. Returns the lines of the start log: each setting, its value and its source.
+    // Throws when the read fails with an error other than the 404 of no settings version: the runner does not start.
+    async start() {
+      const first = await fetchVersion();
+      version = first?.number ?? null;
+      settings = withFlag(first?.settings ?? DEFAULT_TEAM_SETTINGS);
+      return KEYS.map(line);
+    },
+    current: () => settings,
+    refresh() {
+      if (reading) {
+        again = true;
+        return reading;
+      }
+      // reading is cleared in the same tick as the end of the loop: a refresh after that starts a new read.
+      reading = (async () => {
+        try {
+          do {
+            again = false;
+            await readOnce();
+          } while (again);
+        } finally {
+          reading = null;
+        }
+      })();
+      return reading;
+    },
+    onChange(listener) {
+      listeners.push(listener);
+    },
+  };
+}
+
+// The value of the setting as the log gives it.
+function show(key: keyof TeamSettings, settings: TeamSettings): string {
+  const value = settings[key];
+  if (key === "mergeHoldPaths") return (value as string[]).length > 0 ? (value as string[]).join(", ") : "none";
+  if (key === "releaseTestPr") return value === null ? "none" : `#${value}`;
+  return String(value);
 }

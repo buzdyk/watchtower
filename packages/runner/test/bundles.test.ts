@@ -5,7 +5,7 @@ import { createClient, OpsAction, RunKind } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
 import { OPS_TOOLS } from "../src/ops-tools.ts";
 import { searchTools, type SessionState } from "../src/search.ts";
-import { OPS_TOOL_NAMES } from "../src/supervisor.ts";
+import { OPS_TOOL_NAMES } from "../src/mcp-servers.ts";
 import { createToolset } from "../src/tools.ts";
 import { fakeClient, fakeGitHub, fakeLinear } from "./fakes.ts";
 import { opsSetup } from "./ops-fakes.ts";
@@ -14,7 +14,8 @@ import { opsSetup } from "./ops-fakes.ts";
 const bundleTool = (name: string) => /bundle|instruction|skill|setting|config/i.test(name);
 
 // A run cannot write a bundle or set the bundle of a team (ADR 0034), and cannot write the settings of its team
-// (ADR 0036): the runner port has only the reads, and no MCP tool of a run writes one.
+// (ADR 0036): the runner port has only the reads, and no MCP tool of a run writes one. settings.test.ts checks the
+// settings reads of the runner client.
 describe("bundles and team settings in the runner", () => {
   it("the runner client has only the reads of the bundles: each of them sends a GET", async () => {
     const fetch = vi.fn(async () => new Response(JSON.stringify({}), { status: 200, headers: { "content-type": "application/json" } }));
@@ -34,24 +35,6 @@ describe("bundles and team settings in the runner", () => {
       "GET http://api.test/bundles/wt/versions",
       "GET http://api.test/bundles/wt/versions/1",
       "GET http://api.test/teams/WT/bundle",
-    ]);
-  });
-
-  it("the runner client has only the reads of the team settings: each of them sends a GET", async () => {
-    const fetch = vi.fn(async () => new Response(JSON.stringify({}), { status: 200, headers: { "content-type": "application/json" } }));
-    const client = createClient({ baseUrl: "http://api.test", fetch: fetch as unknown as typeof globalThis.fetch });
-    expect(Object.keys(client.teams).sort()).toEqual(["bundle", "settings", "settingsVersion", "settingsVersions"]);
-    // @ts-expect-error The runner client has no settings write.
-    expect(client.teams.writeSettings).toBeUndefined();
-    // No method of the runner client writes the settings: the write is only in createSettingsWriter.
-    const methods = Object.values(client).flatMap((group) => (typeof group === "object" ? Object.keys(group) : []));
-    expect(methods.filter((m) => /setting/i.test(m)).sort()).toEqual(["settings", "settingsVersion", "settingsVersions"]);
-    await Promise.allSettled([client.teams.settings("WT"), client.teams.settingsVersions("WT"), client.teams.settingsVersion("WT", 1)]);
-    const calls = fetch.mock.calls as unknown as [string, RequestInit][];
-    expect(calls.map(([url, init]) => `${init.method} ${url}`)).toEqual([
-      "GET http://api.test/teams/WT/settings",
-      "GET http://api.test/teams/WT/settings/versions",
-      "GET http://api.test/teams/WT/settings/versions/1",
     ]);
   });
 
@@ -127,13 +110,13 @@ describe("bundles and team settings in the runner", () => {
   });
 
   // The tests above check the names of the tools. A tool with another name could call a writer, so no source file
-  // of the runner refers to the writers of the contract.
-  it("no file under packages/runner/src refers to createSettingsWriter or createBundleWriter", () => {
+  // of the runner refers to the bundle writer of the contract. settings.test.ts checks the settings writer.
+  it("no file under packages/runner/src refers to createBundleWriter", () => {
     const src = fileURLToPath(new URL("../src", import.meta.url));
     const files = readdirSync(src, { recursive: true, withFileTypes: true })
       .filter((entry) => entry.isFile())
       .map((entry) => join(entry.parentPath, entry.name));
     expect(files.length).toBeGreaterThan(0);
-    expect(files.filter((file) => /create(Settings|Bundle)Writer/.test(readFileSync(file, "utf8")))).toEqual([]);
+    expect(files.filter((file) => /createBundleWriter/.test(readFileSync(file, "utf8")))).toEqual([]);
   });
 });

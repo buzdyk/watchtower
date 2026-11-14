@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
 import { Hono } from "hono";
-import { INT4_MAX, type SettingsVersion, StoredTeamSettings, Team, type TeamSettings, WriteSettingsVersion } from "@watchtower/contract";
+import { INT4_MAX, NO_SETTINGS_VERSION_ERROR, type SettingsVersion, StoredTeamSettings, Team, type TeamSettings, WriteSettingsVersion } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { teamSettingsVersions } from "../db/schema.ts";
-import { conflict, notFound, now, readBody, validate } from "../http.ts";
+import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
 
 // The runner settings of each team (ADR 0036). The runner client has only the reads.
 
@@ -89,7 +89,7 @@ export function settingsRoutes(db: Api) {
       // The current version. 404 when the team has no settings version.
       .get("/:team/settings", async (c) => {
         const current = await currentVersion(db, validate(Team, c.req.param("team")));
-        if (!current) throw notFound("settings of the team");
+        if (!current) throw new HttpError(404, { error: NO_SETTINGS_VERSION_ERROR });
         return c.json(current satisfies SettingsVersion);
       })
       // Newest first.
