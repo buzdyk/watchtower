@@ -174,7 +174,9 @@ describe("settings page", () => {
     const globs = f.getByRole("textbox", { name: "Merge hold paths" });
     await user.type(globs, "\n/docs/{{a,b}");
     expect(globs).toHaveAttribute("aria-invalid", "true");
-    expect(globs).toHaveAccessibleDescription(expect.stringContaining("Glob 13 (/docs/{a,b}): a glob with **, * and ? only, in a path from the repo root."));
+    // The new glob is the line after the default hold paths.
+    const n = DEFAULT_TEAM_SETTINGS.mergeHoldPaths.length + 1;
+    expect(globs).toHaveAccessibleDescription(expect.stringContaining(`Glob ${n} (/docs/{a,b}): a glob with **, * and ? only, in a path from the repo root.`));
     expect(save(v)).toBeDisabled();
   });
 
