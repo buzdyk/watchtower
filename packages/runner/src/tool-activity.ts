@@ -1,7 +1,16 @@
 import { createHash } from "node:crypto";
 import type { HookCallback, HookCallbackMatcher, HookInput } from "@anthropic-ai/claude-agent-sdk";
-import { ACTIVITY_NAME_MAX, ACTIVITY_SUMMARY_MAX, type ActivityAgent, type Client, type CreateActivity } from "@watchtower/contract";
+import {
+  ACTIVITY_NAME_MAX,
+  ACTIVITY_SUMMARY_MAX,
+  type ActivityAgent,
+  type Client,
+  type CreateActivity,
+  type CreateUsage,
+  type UsageSource,
+} from "@watchtower/contract";
 import { retryPost } from "./post.ts";
+import { type QueryUsage, usageBody } from "./usage.ts";
 
 // The activity of a run: each tool call, each end of a turn, and the start and end of each subagent. The
 // hooks of the Agent SDK give it. A turn that ends with no Stop or StopFailure hook (a hook that ends it, an abort,
@@ -337,14 +346,18 @@ export type ActivityLog = {
   // Posts the stop of a turn that ends with no Stop or StopFailure hook (a hook that ends it, an abort, or an
   // error). When the last activity of the run is already a stop of the agent, it posts nothing.
   stop: () => void;
+  // Posts the modelUsage of the result message of one query, with a new key and the SDK session of the query. An
+  // empty modelUsage posts nothing. The post is in the queue, so the flush before the status of the run waits for it.
+  usage: (source: UsageSource, modelUsage: QueryUsage, sessionId: string) => void;
   // Resolves when each post that started has ended.
   flush: () => Promise<void>;
   // The number of posts that have not ended.
   pending: () => number;
 };
 
-// Posts the activity of the run in the order of the events, one post at a time. A post that the api does not
-// answer is tried again (retryPost), and the next post waits. A failed post is logged, and the next post goes on.
+// Posts the activity of the run in the order of the events, and the usage of each query of the run, one post at a
+// time. A post that the api does not answer is tried again (retryPost), and the next post waits. A failed post is
+// logged, and the next post goes on.
 export function activityLog({
   client,
   runId,
@@ -363,20 +376,35 @@ export function activityLog({
   // True when the last activity of the run is a stop of the agent. Each post sets it again, so that the activity
   // of a subagent after a stop clears it.
   let stopped = false;
-  const post = (activity: CreateActivity) => {
-    stopped = !activity.agent && activity.kind === "stop";
+  const send = (call: Parameters<typeof retryPost>[0], what: string) => {
     pending += 1;
     queue = queue.then(() =>
-      retryPost((o) => client.runs.addActivity(runId, activity, o)).then(
+      retryPost(call).then(
         () => {
           pending -= 1;
         },
         (err) => {
           pending -= 1;
-          log(`activity ${runId}: ${err}`);
+          log(`${what} ${runId}: ${err}`);
         },
       ),
     );
+  };
+  const post = (activity: CreateActivity) => {
+    stopped = !activity.agent && activity.kind === "stop";
+    send((o) => client.runs.addActivity(runId, activity, o), "activity");
+  };
+  // The usage is not an activity: it does not change stopped. Each try of retryPost sends the same key. The post never
+  // changes what the run does: a modelUsage that it cannot read is logged.
+  const usage = (source: UsageSource, modelUsage: QueryUsage, sessionId: string) => {
+    let body: CreateUsage | null;
+    try {
+      body = usageBody(source, modelUsage, sessionId, now().toISOString());
+    } catch (err) {
+      log(`usage ${runId}: ${err}`);
+      return;
+    }
+    if (body) send((o) => client.runs.addUsage(runId, body, o), "usage");
   };
   // The record never changes what the agent does: an input that it cannot read is logged, and the hook
   // returns no output.
@@ -422,6 +450,7 @@ export function activityLog({
     },
     gate,
     stop,
+    usage,
     flush: () => queue,
     pending: () => pending,
   };

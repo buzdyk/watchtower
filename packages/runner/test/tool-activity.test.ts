@@ -4,7 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 import { ACTIVITY_NAME_MAX, ACTIVITY_SUMMARY_MAX, ApiRequestError, ApiTimeoutError, CreateActivity } from "@watchtower/contract";
 import { POST_TIMEOUT_MS } from "../src/post.ts";
 import { activityLog, maskedHash, toActivity, toolSummary } from "../src/tool-activity.ts";
-import { deferred, fakeClient, settled } from "./fakes.ts";
+import { deferred, fakeClient, modelUsage, settled } from "./fakes.ts";
+import { usageBody } from "../src/usage.ts";
 
 const mask = (text: string) => text.replaceAll("s3cret", "[redacted]");
 const at = "2026-10-26T09:00:00.000Z";
@@ -507,5 +508,141 @@ describe("activityLog", () => {
     await log.hooks.PostToolUse[0]!.hooks[0]!({ ...base, hook_event_name: "Notification", message: "m" } as HookInput, undefined, { signal });
     await log.flush();
     expect(fake.runs.addActivity).not.toHaveBeenCalled();
+  });
+});
+
+describe("usageBody", () => {
+  it("gives each model of modelUsage, with costUSD as costUsd and list for a model with no costBasis", () => {
+    const { costBasis: _, ...noBasis } = modelUsage({ costUSD: 0.2 });
+    expect(usageBody("turn", { "claude-opus-5-5": modelUsage(), "claude-haiku-5-5": noBasis }, "s1", at, "k1")).toEqual({
+      key: "k1",
+      sessionId: "s1",
+      source: "turn",
+      models: {
+        "claude-opus-5-5": { inputTokens: 100, outputTokens: 20, cacheReadInputTokens: 3000, cacheCreationInputTokens: 400, costUsd: 0.05, costBasis: "list" },
+        "claude-haiku-5-5": { inputTokens: 100, outputTokens: 20, cacheReadInputTokens: 3000, cacheCreationInputTokens: 400, costUsd: 0.2, costBasis: "list" },
+      },
+      at,
+    });
+    expect(usageBody("ops", { m: modelUsage({ costBasis: "managed" }) }, "s1", at, "k1")?.models.m?.costBasis).toBe("managed");
+  });
+
+  it("gives null for an empty or absent modelUsage", () => {
+    expect(usageBody("turn", {}, "s1", at)).toBeNull();
+    expect(usageBody("turn", undefined, "s1", at)).toBeNull();
+  });
+});
+
+describe("activityLog usage", () => {
+  const signal = new AbortController().signal;
+  const usage = { "claude-opus-5-5": modelUsage() };
+
+  it("posts the usage of each query with a new key, its session and the source, in the queue", async () => {
+    const { fake, client } = fakeClient();
+    const log = activityLog({ client, runId: "run1", mask, log: () => {}, now: () => new Date(at) });
+    log.usage("turn", usage, "s1");
+    log.usage("search", usage, "s2");
+    await log.flush();
+    const bodies = fake.runs.addUsage.mock.calls.map(([runId, body]) => ({ runId, ...body }));
+    expect(bodies).toEqual([
+      { runId: "run1", key: expect.any(String), sessionId: "s1", source: "turn", models: { "claude-opus-5-5": expect.objectContaining({ costUsd: 0.05 }) }, at },
+      { runId: "run1", key: expect.any(String), sessionId: "s2", source: "search", models: { "claude-opus-5-5": expect.objectContaining({ costUsd: 0.05 }) }, at },
+    ]);
+    expect(bodies[0]!.key).not.toBe(bodies[1]!.key);
+  });
+
+  it("posts nothing for an empty modelUsage", async () => {
+    const { fake, client } = fakeClient();
+    const log = activityLog({ client, runId: "run1", mask, log: () => {} });
+    log.usage("turn", {}, "s1");
+    log.usage("ops", undefined, "s1");
+    await log.flush();
+    expect(fake.runs.addUsage).not.toHaveBeenCalled();
+    expect(log.pending()).toBe(0);
+  });
+
+  it("leaves out a model with zeroed usage, and posts nothing when no model is left", async () => {
+    const { fake, client } = fakeClient();
+    const log = activityLog({ client, runId: "run1", mask, log: () => {} });
+    const zero = modelUsage({ inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: 0 });
+    log.usage("turn", { m: zero }, "s1");
+    log.usage("turn", { m: zero, "claude-opus-5-5": modelUsage() }, "s1");
+    await log.flush();
+    expect(fake.runs.addUsage.mock.calls.map(([, body]) => Object.keys(body.models))).toEqual([["claude-opus-5-5"]]);
+  });
+
+  it("tries again with the same key when the api does not answer, then logs a line", async () => {
+    const { fake, client } = fakeClient();
+    const down = new TypeError("fetch failed");
+    fake.runs.addUsage.mockRejectedValueOnce(down).mockRejectedValueOnce(down).mockRejectedValueOnce(new ApiTimeoutError(POST_TIMEOUT_MS));
+    const lines: string[] = [];
+    const log = activityLog({ client, runId: "run1", mask, log: (l) => lines.push(l) });
+    vi.useFakeTimers();
+    try {
+      log.usage("turn", usage, "s1");
+      await vi.advanceTimersByTimeAsync(3_000);
+      await log.flush();
+    } finally {
+      vi.useRealTimers();
+    }
+    const keys = fake.runs.addUsage.mock.calls.map(([, body]) => body.key);
+    expect(keys).toHaveLength(3);
+    expect(new Set(keys).size).toBe(1);
+    expect(fake.runs.addUsage.mock.calls[0]![2]).toEqual({ timeoutMs: POST_TIMEOUT_MS });
+    expect(lines).toEqual(["usage run1: ApiTimeoutError: the API did not answer in 5 s"]);
+  });
+
+  it("logs a failed post, and the next post goes on", async () => {
+    const { fake, client } = fakeClient();
+    fake.runs.addUsage.mockRejectedValueOnce(new ApiRequestError(400, null));
+    const lines: string[] = [];
+    const log = activityLog({ client, runId: "run1", mask, log: (l) => lines.push(l) });
+    log.usage("turn", usage, "s1");
+    log.stop();
+    await log.flush();
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/^usage run1: /);
+    expect(fake.runs.addActivity).toHaveBeenCalledTimes(1);
+  });
+
+  it("logs a modelUsage that it cannot read, and posts nothing", async () => {
+    const { fake, client } = fakeClient();
+    const lines: string[] = [];
+    const log = activityLog({ client, runId: "run1", mask, log: (l) => lines.push(l) });
+    log.usage("turn", { m: null } as never, "s1");
+    await log.flush();
+    expect(lines).toHaveLength(1);
+    expect(fake.runs.addUsage).not.toHaveBeenCalled();
+  });
+
+  it("flush waits for the usage post", async () => {
+    const { fake, client } = fakeClient();
+    const gate = deferred();
+    fake.runs.addUsage.mockImplementationOnce(async () => {
+      await gate.promise;
+      return { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, costUsd: 0, queries: 1 };
+    });
+    const log = activityLog({ client, runId: "run1", mask, log: () => {} });
+    log.usage("turn", usage, "s1");
+    let flushed = false;
+    void log.flush().then(() => (flushed = true));
+    await settled();
+    expect(flushed).toBe(false);
+    expect(log.pending()).toBe(1);
+    gate.resolve();
+    await settled();
+    expect(flushed).toBe(true);
+    expect(log.pending()).toBe(0);
+  });
+
+  it("is not an activity: after a Stop hook and a usage, stop() posts no second stop", async () => {
+    const { fake, client } = fakeClient();
+    const log = activityLog({ client, runId: "run1", mask, log: () => {} });
+    await log.hooks.Stop[0]!.hooks[0]!({ ...base, hook_event_name: "Stop", stop_hook_active: false } as HookInput, undefined, { signal });
+    log.usage("turn", usage, "s1");
+    log.stop();
+    await log.flush();
+    expect(fake.runs.addActivity.mock.calls.map(([, a]) => a.kind)).toEqual(["stop"]);
+    expect(fake.runs.addUsage).toHaveBeenCalledTimes(1);
   });
 });

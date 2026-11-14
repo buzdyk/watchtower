@@ -59,7 +59,7 @@ import {
   waitOpsIdle,
 } from "../src/supervisor.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
-import { assistant, deferred, fakeClient, init, question, release, result, run, serveRuns, settled, wakeup } from "./fakes.ts";
+import { assistant, deferred, fakeClient, init, modelUsage, question, release, result, run, serveRuns, settled, wakeup } from "./fakes.ts";
 import { callTool, DIFF, fakeExec, isRead, tempCheckout } from "./ops-fakes.ts";
 
 type Turn = (ctx: {
@@ -930,6 +930,79 @@ describe("the supervisor", () => {
     s.fake.runs.claim.mockResolvedValueOnce(opsRun());
     await tickAndWait(s.supervisor);
     expect(s.fake.runs.addActivity.mock.calls.map(([runId, a]) => [runId, a.kind, a.agent ?? null])).toEqual([["ops1", "stop", null]]);
+  });
+
+  it("posts the modelUsage of the result of an ops turn with the source ops, also for an error result", async () => {
+    const s = await setup([
+      async function* () {
+        yield init("sdk-ops");
+        yield result({ subtype: "error_max_turns", session_id: "sdk-ops-result", modelUsage: { "claude-opus-5-5": modelUsage({ costBasis: undefined }) } });
+      },
+    ]);
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun());
+    await tickAndWait(s.supervisor);
+    expect(s.fake.runs.addUsage.mock.calls).toEqual([
+      [
+        "ops1",
+        {
+          key: expect.any(String),
+          sessionId: "sdk-ops-result",
+          source: "ops",
+          models: { "claude-opus-5-5": { inputTokens: 100, outputTokens: 20, cacheReadInputTokens: 3000, cacheCreationInputTokens: 400, costUsd: 0.05, costBasis: "list" } },
+          at: expect.any(String),
+        },
+        { timeoutMs: POST_TIMEOUT_MS },
+      ],
+    ]);
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed" }));
+  });
+
+  it("gives the ops run its status after the usage post", async () => {
+    const posted = deferred();
+    const s = await setup([
+      async function* () {
+        yield init("sdk-ops");
+        yield result({ subtype: "error_max_turns", modelUsage: { m: modelUsage() } });
+      },
+    ]);
+    s.fake.runs.addUsage.mockImplementationOnce(async () => {
+      await posted.promise;
+      return { inputTokens: 100, outputTokens: 20, cacheReadTokens: 3000, cacheCreationTokens: 400, costUsd: 0.05, queries: 1 };
+    });
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun());
+    await s.supervisor.tick();
+    await vi.waitFor(() => expect(s.fake.runs.addUsage).toHaveBeenCalled());
+    await settled();
+    expect(s.fake.runs.update).not.toHaveBeenCalledWith("ops1", expect.objectContaining({ status: expect.anything() }));
+    posted.resolve();
+    await s.supervisor.idle();
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed" }));
+  });
+
+  it("posts no usage for an ops turn whose query ends with no result message", async () => {
+    const s = await setup([
+      async function* () {
+        yield init("sdk-ops");
+        throw new Error("the Claude Code process exited");
+      },
+    ]);
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun());
+    await tickAndWait(s.supervisor);
+    expect(s.fake.runs.addUsage).not.toHaveBeenCalled();
+  });
+
+  it("gives the ops run its status when the usage post fails", async () => {
+    const s = await setup([
+      async function* () {
+        yield init("sdk-ops");
+        yield result({ subtype: "error_max_turns", modelUsage: { m: modelUsage() } });
+      },
+    ]);
+    s.fake.runs.addUsage.mockRejectedValueOnce(new Error("down"));
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun());
+    await tickAndWait(s.supervisor);
+    expect(s.log).toHaveBeenCalledWith("usage ops1: Error: down");
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed" }));
   });
 
   it("records a stop activity for a turn whose query throws with no abort", async () => {
