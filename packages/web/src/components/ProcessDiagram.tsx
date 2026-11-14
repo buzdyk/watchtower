@@ -189,7 +189,8 @@ export function ProcessDiagram({
         </marker>
       </defs>
       {stubList.map((s) => {
-        // A stub runs left from the left edge of its node, or back to the left for a move to the initial state.
+        // A stub sits at the left of its node: a move from the initial state points into the node, and a move to the
+        // initial state points away from it.
         const box = boxOf(s.state);
         const { y, below } = stubAt(s);
         const [x0, x1] = s.out ? [box.x, box.x - stub + 4 * k] : [box.x - stub + 4 * k, box.x];
