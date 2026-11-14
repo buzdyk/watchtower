@@ -441,6 +441,8 @@ export const runs = pgTable(
     // The shape of a handoff run (Run.handoffShape). The runner sets it once. Null for the other kinds, and for a
     // run from before the column.
     handoffShape: jsonb("handoff_shape").$type<HandoffShape>(),
+    // True after the handoff run handed back (Run.handedBack). Only a handoff run sets it.
+    handedBack: boolean("handed_back").notNull().default(false),
   },
   (t) => [
     index("runs_status_idx").on(t.status),

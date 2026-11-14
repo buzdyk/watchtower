@@ -33,6 +33,7 @@ import {
   fakeWorktrees,
   init,
   issue,
+  linearComment,
   MAIN_SHA,
   PR_OPENED_AT,
   message,
@@ -1860,8 +1861,8 @@ describe("implementation runs", () => {
         yield result();
       },
     });
-    // A first call saved the comment, and its commentCreate timed out.
-    linear.comments.mockResolvedValue(["Handed back by Watch Tower: No store chosen."]);
+    // A call of an earlier turn of the run saved the comment, and its commentCreate timed out.
+    linear.comments.mockResolvedValue([linearComment("Handed back by Watch Tower: No store chosen.")]);
     await runner.claim();
     await runner.idle();
     expect(linear.comment).not.toHaveBeenCalled();
@@ -3200,6 +3201,34 @@ describe("handoff runs that the runner queues", () => {
     expect(lines).toContain(`run run9: queued a handoff of ${prUrl} after run run2`);
   });
 
+  it("queue no handoff run after a merge run that ends done when the handoff run handed back and no dev run ended done after it (WT-193)", async () => {
+    // The issue left Scoping with no new dev run.
+    const { fake, runner, runUpdates } = setup({ queue: [mergeRun({ id: "run3" })], found: issue({ status: "In Review" }) });
+    afterDev(fake, [
+      run({ id: "run2", kind: "handoff", status: "done", handedBack: true, createdAt: later, updatedAt: later }),
+      mergeEnded({ id: "run3" }),
+    ]);
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run3", { status: "done", runner: RUNNER_ID }]);
+    expect(queued(fake)).toEqual([]);
+  });
+
+  it("queue the handoff run after a merge run that ends done when a dev run ended done after the hand back (WT-193)", async () => {
+    // The queue after the second dev run got 409, as in WT-590.
+    const { fake, runner, runUpdates } = setup({ queue: [mergeRun({ id: "run4" })], found: issue({ status: "In Review" }) });
+    afterDev(fake, [
+      run({ id: "run2", kind: "handoff", status: "done", handedBack: true, createdAt: later, updatedAt: later }),
+      run({ id: "run3", kind: "implementation", status: "done", prUrl, createdAt: later, updatedAt: later }),
+      mergeEnded({ id: "run4" }),
+    ]);
+    fake.runs.create.mockResolvedValueOnce(run({ id: "run9", kind: "handoff", status: "queued" }));
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run4", { status: "done", runner: RUNNER_ID }]);
+    expect(queued(fake)).toEqual([[{ watchId: "w1", kind: "handoff" }]]);
+  });
+
   it("queue no handoff run after a merge run that ends done when the PR has a handoff run", async () => {
     const { fake, runner, runUpdates } = setup({ queue: [mergeRun({ id: "run3" })], found: issue({ status: "In Review" }) });
     afterDev(fake, [
@@ -3499,6 +3528,15 @@ describe("handoff runs that the runner queues", () => {
     await runner.idle();
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
     expect(fake.runs.create).not.toHaveBeenCalled();
+  });
+
+  it("queue a handoff run after a dev run ends done on a watch whose handoff run handed back (WT-193)", async () => {
+    const { fake, runner, runUpdates } = setup({ queue: [run({ kind: "implementation" })] });
+    afterDev(fake, [run({ id: "run2", kind: "handoff", status: "done", handedBack: true, createdAt: later, updatedAt: later })]);
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
+    expect(queued(fake)).toEqual([[{ watchId: "w1", kind: "handoff" }]]);
   });
 
   it("queue no second handoff run when a chat turn ends the dev run done again, in each status of the handoff run but failed", async () => {
@@ -3837,7 +3875,7 @@ describe("handoff runs", () => {
     expect(append).toContain("close_review, as the steps say.");
   });
 
-  it("get Agent, Skill, only the skills of the safe shape, the runner tools, no open_pr and no hand_back", async () => {
+  it("get Agent, Skill, only the skills of the safe shape, the runner tools, hand_back and no open_pr", async () => {
     const { runner, calls } = setup({ queue: [handoffRun()], found: inReview });
     await runner.claim();
     await runner.idle();
@@ -3867,17 +3905,18 @@ describe("handoff runs", () => {
       ]),
     );
     expect(options.allowedTools).not.toContain("mcp__watchtower__open_pr");
-    expect(options.allowedTools).not.toContain("mcp__watchtower__hand_back");
+    expect(options.allowedTools).toContain("mcp__watchtower__hand_back");
     const append = (options.systemPrompt as { append: string }).append;
     expect(append).toContain("handoff run on PR #9");
     expect(append).toContain("docs/agents/runner-tools.md");
     expect(append).toContain("QUESTIONS — PR #9 <step>");
     expect(append).toContain("call record_decision");
-    expect(append).toContain("This run has no hand_back");
+    expect(append).toContain("Call hand_back only when the spec does not cover the work of the PR");
+    expect(append).not.toContain("This run has no hand_back");
     expect(append).toContain("This run is the author and the reviewer of a review round of the PR.");
   });
 
-  it("get no hand_back hook, while an implementation run keeps it", async () => {
+  it("get the hand_back hook, as an implementation run, and a merge run gets none", async () => {
     const matchers = async (s: ReturnType<typeof setup>) => {
       await s.runner.claim();
       await s.runner.idle();
@@ -3885,8 +3924,70 @@ describe("handoff runs", () => {
     };
     const handoff = await matchers(setup({ queue: [handoffRun()], found: inReview }));
     expect(handoff).toContain("mcp__watchtower__ask_question");
-    expect(handoff).not.toContain("mcp__watchtower__hand_back");
+    expect(handoff).toContain("mcp__watchtower__hand_back");
     expect(await matchers(setup())).toContain("mcp__watchtower__hand_back");
+    expect(await matchers(setup({ queue: [handoffRun({ kind: "merge" })], found: inReview }))).not.toContain(
+      "mcp__watchtower__hand_back",
+    );
+  });
+
+  it("put the PR back to draft at hand_back, stop at the call and end done with handedBack (WT-193)", async () => {
+    let hookOutput: unknown;
+    let res: unknown;
+    const { runner, linear, github, runUpdates } = setup({
+      queue: [handoffRun()],
+      found: inReview,
+      script: async function* ({ options, call }) {
+        yield init("sdk-1");
+        res = await call("hand_back", { reason: "too-big", gap: "The fixes need a second PR." });
+        const matcher = options.hooks!.PostToolUse!.find((m) => m.matcher === "mcp__watchtower__hand_back")!;
+        hookOutput = await matcher.hooks[0]!({} as never, "t1", signal);
+        yield result({ subtype: "error_during_execution" });
+      },
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(res).not.toMatchObject({ isError: true });
+    expect(hookOutput).toMatchObject({ continue: false, stopReason: "Handed back to Scoping." });
+    expect(github.markPrDraft).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", url: prUrl });
+    expect(linear.comment).toHaveBeenCalledWith(
+      "WT-12",
+      "Handed back by Watch Tower (too-big): The fixes need a second PR.\n\nThis run opened no review round.",
+    );
+    expect(linear.setStatus).toHaveBeenLastCalledWith("WT-12", "Scoping");
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, handedBack: true }]);
+  });
+
+  it("the end write fails after hand_back and the run keeps handedBack (WT-193)", async () => {
+    const { fake, runner, runUpdates } = setup({
+      queue: [handoffRun()],
+      found: inReview,
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("hand_back", { reason: "underscoped", gap: "The spec does not say which store." });
+        yield result({ subtype: "error_during_execution" });
+      },
+    });
+    // The api as a store of the flag: the end of the turn fails.
+    let handedBack = false;
+    fake.runs.update.mockImplementation(async (id: string, input: unknown) => {
+      const body = input as { status?: string; handedBack?: boolean };
+      if (body.status === "done") throw new Error("HTTP 502");
+      if (body.handedBack !== undefined) handedBack = body.handedBack;
+      return run({ id, handedBack });
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates()).toContainEqual(["run1", { handedBack: true, runner: RUNNER_ID }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, handedBack: true }]);
+    expect(handedBack).toBe(true);
+  });
+
+  it("end a handoff run with no handedBack when it did not hand back", async () => {
+    const { runner, runUpdates } = setup({ queue: [handoffRun()], found: inReview });
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
   });
 
   it("give upload_proof the secrets of the runner env, so it sends no file with a secret", async () => {

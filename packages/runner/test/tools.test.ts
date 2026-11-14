@@ -2,7 +2,7 @@ import { ApiRequestError, Finding, Review } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { prTitle } from "../src/issue-tools.ts";
 import { createToolset } from "../src/tools.ts";
-import { draft, fakeClient, fakeGitHub, fakeLinear, question } from "./fakes.ts";
+import { BEFORE_RUN, draft, fakeClient, fakeGitHub, fakeLinear, linearComment, question, RUN_CREATED_AT, RUNNER_ID } from "./fakes.ts";
 
 function setup() {
   const { fake, client } = fakeClient();
@@ -509,11 +509,10 @@ describe("link_adr", () => {
   });
 });
 
-function issueSetup() {
+function issueSetup(linear = fakeLinear()) {
   const { fake, client } = fakeClient();
-  const linear = fakeLinear();
   const github = fakeGitHub();
-  const run = { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree: "/repo/.worktrees/wt-12" };
+  const run = { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree: "/repo/.worktrees/wt-12", createdAt: RUN_CREATED_AT, runner: RUNNER_ID };
   const toolset = createToolset({
     client,
     runId: "run1",
@@ -648,6 +647,33 @@ describe("issue tools", () => {
     );
     expect(linear.setStatus).toHaveBeenCalledWith("WT-12", "Scoping");
     expect(toolset.handedBack()).toBe(true);
+  });
+
+  it("hand_back comments when only a comment from before the run has the same first line", async () => {
+    const { linear, toolset, call } = issueSetup();
+    linear.comments.mockResolvedValue([linearComment("Handed back by Watch Tower: The spec does not say which store.\n\nAn older gap.", BEFORE_RUN)]);
+    const res = await call("hand_back", { gap: "The spec does not say which store.\n\nA new gap." });
+    expect(res.isError).toBeUndefined();
+    expect(linear.comment).toHaveBeenCalledTimes(1);
+    expect(toolset.handedBack()).toBe(true);
+  });
+
+  it("hand_back in a later turn of the run adds no second comment after a comment that Linear saved and that timed out", async () => {
+    const linear = fakeLinear();
+    const stored: ReturnType<typeof linearComment>[] = [];
+    linear.comment.mockImplementationOnce(async (_key: string, body: string) => {
+      stored.push(linearComment(body));
+      throw new Error("Linear timed out.");
+    });
+    linear.comments.mockImplementation(async () => stored);
+    // Each turn of the run gets a new toolset.
+    const turn1 = issueSetup(linear);
+    expect((await turn1.call("hand_back", { gap: "The spec does not say which store." })).isError).toBe(true);
+    const turn2 = issueSetup(linear);
+    const res = await turn2.call("hand_back", { gap: "The spec does not say which store." });
+    expect(res.isError).toBeUndefined();
+    expect(linear.comment).toHaveBeenCalledTimes(1);
+    expect(turn2.toolset.handedBack()).toBe(true);
   });
 
   it("hand_back does not end the run when Linear fails", async () => {
@@ -785,7 +811,7 @@ describe("secret masking", () => {
     const { fake, client } = fakeClient();
     const linear = fakeLinear();
     const github = fakeGitHub();
-    const run = { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree: "/repo/.worktrees/wt-12" };
+    const run = { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree: "/repo/.worktrees/wt-12", createdAt: RUN_CREATED_AT, runner: RUNNER_ID };
     const toolset = createToolset({
       client,
       runId: "run1",
