@@ -1980,7 +1980,8 @@ export const Ask = z.object({
   // The page where the user does the action, and its label. Null when the agent gave no page.
   url: z.string().nullable(),
   urlLabel: z.string().nullable(),
-  // The issue of the watch that asked. Null for a watch with no issue: a chat, an ops watch or a check watch.
+  // The issue of the watch that asked. Null for an ask of a chat, and for an ops or a check watch: they have no issue
+  // (ADR 0038).
   watchIssue: IssueKey.nullable(),
   // The title of that issue in the synced issues. Null when the store has no row for it.
   watchIssueTitle: z.string().nullable(),

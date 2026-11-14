@@ -722,7 +722,7 @@ export const searches = pgTable(
   ],
 );
 
-// An issue list that the agent of a watch without an issue sent with suggest_issues.
+// An issue list that the agent of a chat sent with suggest_issues (ADR 0038).
 export const suggestions = pgTable(
   "suggestions",
   {
