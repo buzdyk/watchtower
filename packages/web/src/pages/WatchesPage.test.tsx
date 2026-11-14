@@ -545,7 +545,7 @@ describe("watches in progress", () => {
     ["dev", "Dev", ["WT-2: Sync the issues", "WT-5: Sync the issues"]],
     ["handoff", "Handoff", ["WT-3: Sync the issues", "WT-4: Sync the issues", "WT-9: Sync the issues"]],
     // Two chats without an issue get different names: the title names each.
-    ["chats", "Chats", ["No issue: Look at the logs", "No issue: Write an ADR", "WT-8: Chat"]],
+    ["chats", "Chats", ["No issue: Look at the logs", "No issue: Write an ADR"]],
   ] as const)("shows on /watches/%s only the watches of that section", async (stage, title, labels) => {
     const rows = [
       inProgressWatch({ id: "w1", issue: "WT-1", latestRun: run({ kind: "scoping" }) }),
@@ -554,9 +554,8 @@ describe("watches in progress", () => {
       inProgressWatch({ id: "w4", issue: "WT-4", latestRun: run({ kind: "merge" }) }),
       inProgressWatch({ id: "w5", issue: "WT-5", latestRun: run({ kind: null, branch: "greg/wt-5" }) }),
       inProgressWatch({ id: "w6", issue: null, issueTitle: null, issueStatus: null, prompt: "Look at the logs\nThe runner stops." }),
-      // A chat, with or without an issue.
+      // A chat has no issue (ADR 0037).
       inProgressWatch({ id: "w7", issue: null, issueTitle: null, issueStatus: null, prompt: "Write an ADR", latestRun: run({ issue: null, kind: "chat" }) }),
-      inProgressWatch({ id: "w8", issue: "WT-8", latestRun: run({ issue: "WT-8", kind: "chat" }) }),
       inProgressWatch({ id: "w9", issue: "WT-9", latestRun: run({ kind: "answer" }) }),
     ];
     const v = view(fakeClient({ inProgress: async () => rows }), `/watches/${stage}`);

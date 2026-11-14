@@ -782,8 +782,8 @@ function IssueRuns({
     onFullHandoffSending(next === "full-handoff");
   };
   const [error, setError] = useState<{ noun: string; message: string } | null>(null);
-  // A chat takes only chat runs (ADR 0011), also after it got an issue.
-  if (!watch.issue || watch.doneAt || isChat(watch)) return null;
+  // A chat has no issue (ADR 0037), so it gets no button that starts another kind of run.
+  if (!watch.issue || watch.doneAt) return null;
   const running = watch.runs.some(isActive);
 
   const start = async (kind: StartKind, noun: string) => {

@@ -4820,19 +4820,19 @@ describe("the disk hold on the watch page", () => {
 
 // A chat: a watch with a chat run (ADR 0011).
 describe("the watch page of a chat", () => {
-  const chatWatch = (issue: string | null, ...runs: ReturnType<typeof run>[]) => ({
-    ...watch({ issue }),
+  const chatWatch = (...runs: ReturnType<typeof run>[]) => ({
+    ...watch({ issue: null }),
     messageWaits: false,
     answerWaits: false,
     latestRunUnstarted: false, draftWaitRunId: null,
-    issueStatus: issue ? "Todo" : null,
+    issueStatus: null,
     suggestions: [], searches: [],
     runs,
   });
 
   it("shows the kind Chat and Mark done", async ({ signal }) => {
     const user = setupUser(signal);
-    const client = fakeClient({ getWatch: async () => chatWatch(null, run({ issue: null, kind: "chat", status: "done" })) });
+    const client = fakeClient({ getWatch: async () => chatWatch(run({ issue: null, kind: "chat", status: "done" })) });
     const v = view(client, "/watches/w1");
     expect(await v.findByRole("heading", { level: 1, name: "Chat" })).toBeInTheDocument();
     await openActions(user, v);
@@ -4841,14 +4841,10 @@ describe("the watch page of a chat", () => {
     expect(client.watches.done).toHaveBeenCalledWith("w1");
   });
 
-  it("shows the kind Chat with an issue, and no button that starts another kind of run", async ({ signal }) => {
+  it("shows no button that starts another kind of run", async ({ signal }) => {
     const user = setupUser(signal);
-    const v = view(fakeClient({ getWatch: async () => chatWatch("WT-12", run({ kind: "chat", status: "done" })) }), "/watches/w1");
-    // In the issue header: the Chat tab also has the text.
-    await waitFor(() => {
-      const header = v.getByRole("heading", { level: 1 }).closest("header")!;
-      expect(within(header).getByText("Chat")).toBeInTheDocument();
-    });
+    const v = view(fakeClient({ getWatch: async () => chatWatch(run({ issue: null, kind: "chat", status: "done" })) }), "/watches/w1");
+    expect(await v.findByRole("heading", { level: 1, name: "Chat" })).toBeInTheDocument();
     await openActions(user, v);
     expect(actions(v).getByRole("button", { name: "Mark done" })).toBeInTheDocument();
     expect(v.queryByRole("button", { name: /^Hand off/ })).not.toBeInTheDocument();
@@ -4859,7 +4855,7 @@ describe("the watch page of a chat", () => {
     const user = setupUser(signal);
     const failed = run({ issue: null, kind: "chat", prompt: "/adr Chats", status: "failed" });
     const client = fakeClient({
-      getWatch: async () => ({ ...chatWatch(null, failed), messageWaits: true, answerWaits: false, latestRunUnstarted: true }),
+      getWatch: async () => ({ ...chatWatch(failed), messageWaits: true, answerWaits: false, latestRunUnstarted: true }),
       createRun: async () => run({ id: "r2", issue: null, kind: "chat" }),
     });
     const v = view(client, "/watches/w1");
@@ -4872,7 +4868,7 @@ describe("the watch page of a chat", () => {
     const user = setupUser(signal);
     const failed = run({ issue: null, kind: "chat", prompt: "Scope the asks", status: "failed" });
     const client = fakeClient({
-      getWatch: async () => ({ ...chatWatch(null, failed), messageWaits: true, answerWaits: true, latestRunUnstarted: true }),
+      getWatch: async () => ({ ...chatWatch(failed), messageWaits: true, answerWaits: true, latestRunUnstarted: true }),
     });
     const v = view(client, "/watches/w1");
     await openActions(user, v);
@@ -4886,7 +4882,7 @@ describe("the watch page of a chat", () => {
   });
 
   it("keeps the heading Watch for a watch without an issue and with no chat run", async () => {
-    const v = view(fakeClient({ getWatch: async () => chatWatch(null, run({ issue: null, kind: "scoping", status: "done" })) }), "/watches/w1");
+    const v = view(fakeClient({ getWatch: async () => chatWatch(run({ issue: null, kind: "scoping", status: "done" })) }), "/watches/w1");
     expect(await v.findByRole("heading", { level: 1, name: "Watch" })).toBeInTheDocument();
   });
 });
