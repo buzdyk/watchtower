@@ -43,7 +43,7 @@
 //
 // Columns of the pOutput table:
 //
-//   shots      the runs with a shots proof and an outcome that took a shot (shotOnlyDefects is not null).
+//   shots      the runs with a shots proof that took a shot, and an outcome (shotOnlyDefects is not null).
 //   shots-only  of them, the runs with a defect that only a shot showed (shotOnlyDefects > 0).
 //   output     the runs with an output proof and an outcome.
 //   output-defects  of them, the runs whose proof showed a defect (proofDefects > 0).
