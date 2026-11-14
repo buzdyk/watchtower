@@ -36,7 +36,7 @@ export const OPS_ACTIONS: Record<OpsAction, string> = {
 const COMMANDS: OpsAction[] = ["runner", "pull", "up"];
 
 // The list shows this number of the newest releases, and Load more shows this number more.
-export const RELEASES_PAGE = 5;
+export const RELEASES_PAGE = 10;
 
 // The rows of the Commands tab of a team other than WT: its supervisor has only the runner action (ADR 0033).
 const TEAM_COMMANDS: OpsAction[] = ["runner"];

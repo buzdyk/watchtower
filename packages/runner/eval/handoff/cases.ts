@@ -2,8 +2,8 @@ import { readFileSync } from "node:fs";
 import { DEFAULT_TEAM_SETTINGS, globRegex, HandoffProof, HandoffReview } from "@watchtower/contract";
 import { z } from "zod";
 
-// The review values that Jev answers and that the eval labels: skim comes from the size rule, not from Jev. A skim
-// label is WT-815.
+// The review values that Jev answers and that the eval labels. A skim label is out of the eval: the size rule picks
+// skim, not Jev.
 export const LabelReview = HandoffReview.exclude(["skim"]);
 export type LabelReview = z.infer<typeof LabelReview>;
 
@@ -21,66 +21,104 @@ export const Case = z.object({
 });
 export type Case = z.infer<typeof Case>;
 
-export const readCases = (path: string): Case[] =>
-  readFileSync(path, "utf8")
-    .split("\n")
-    .filter((line) => line.trim())
-    .map((line, i) => {
-      const parsed = Case.safeParse(JSON.parse(line));
-      if (!parsed.success) throw new Error(`${path}:${i + 1}: ${z.prettifyError(parsed.error)}`);
-      return parsed.data;
-    });
+// Parses each line of a JSON Lines text with the schema. A blank line is skipped, but it keeps its line number. An
+// error gives the path and the line number of the file, then the hint when there is one.
+function parseLines<T extends z.ZodType>(schema: T, text: string, path: string, hint = ""): z.infer<T>[] {
+  return text.split("\n").flatMap((line, i) => {
+    if (!line.trim()) return [];
+    const fail = (message: string) => new Error(`${path}:${i + 1}: ${message}${hint}`);
+    let json: unknown;
+    try {
+      json = JSON.parse(line);
+    } catch (error) {
+      throw fail(error instanceof Error ? error.message : String(error));
+    }
+    const parsed = schema.safeParse(json);
+    if (!parsed.success) throw fail(z.prettifyError(parsed.error));
+    return [parsed.data];
+  });
+}
+
+export const readCases = (path: string): Case[] => parseLines(Case, readFileSync(path, "utf8"), path);
 
 // The PR touches a full review path of the default settings: rule 4 gives it full review, whatever Jev answers.
 const HOLD = DEFAULT_TEAM_SETTINGS.fullReviewPaths.map(globRegex);
 export const heldCase = (c: Pick<Case, "files">) => c.files.some((f) => HOLD.some((glob) => glob.test(f.path)));
 
-// The answer of Jev for a case. pOutput and pLight are null when the call failed.
-export type Result = Pick<Case, "id" | "label"> & { held: boolean; pOutput: number | null; pLight: number | null };
+// The answer of Jev for a case: the model that answered, pOutput and pLight. All three are null when the call failed.
+export const Result = z.object({
+  id: z.string(),
+  label: Case.shape.label,
+  held: z.boolean(),
+  model: z.string().nullable(),
+  pOutput: z.number().nullable(),
+  pLight: z.number().nullable(),
+});
+export type Result = z.infer<typeof Result>;
 
-export const THRESHOLDS = [0.5, 0.6, 0.7, 0.8, 0.9];
+// The lines of out/results.jsonl. A line of an older shape stops the report: run the eval again.
+export const parseResults = (text: string, path: string): Result[] =>
+  parseLines(Result, text, path, "\nRun the eval again.");
 
-// For each threshold of each axis, over the cases with an answer: cheap, the count of cases that get the cheap
-// value (output, light), right, the count of them with the cheap value as the label, and misses, the cases that get
-// the cheap value with the safe value as the label (output on a shots case, light on a full case). held: the light
-// misses on a case that touches a full review path. Rule 4 gives them full review, so they are not in misses.
+export const THRESHOLDS = [0.4, 0.45, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9];
+
+// One row for each threshold of each axis (README.md). pick: the lowest threshold with no miss, or null. A held case
+// counts as a review miss, so the review pick does not depend on the full review paths of rule 4 (WT-845).
 export function report(results: Result[], thresholds = THRESHOLDS) {
-  const scored = results.filter((r): r is Result & { pOutput: number; pLight: number } => r.pOutput !== null && r.pLight !== null);
+  const scored = results.filter(
+    (r): r is Result & { pOutput: number; pLight: number } => r.model !== null && r.pOutput !== null && r.pLight !== null,
+  );
   const proof = thresholds.map((threshold) => {
     const cheap = scored.filter((r) => r.pOutput >= threshold);
     const misses = cheap.filter((r) => r.label.proof === "shots").map((r) => r.id);
-    return { threshold, cheap: cheap.length, right: cheap.length - misses.length, misses };
+    const waste = scored.filter((r) => r.pOutput < threshold && r.label.proof === "output").map((r) => r.id);
+    return { threshold, cheap: cheap.length, right: cheap.length - misses.length, misses, waste };
   });
   const review = thresholds.map((threshold) => {
     const cheap = scored.filter((r) => r.pLight >= threshold);
     const wrong = cheap.filter((r) => r.label.review === "full");
     const misses = wrong.filter((r) => !r.held).map((r) => r.id);
     const held = wrong.filter((r) => r.held).map((r) => r.id);
-    return { threshold, cheap: cheap.length, right: cheap.length - wrong.length, misses, held };
+    const waste = scored.filter((r) => r.pLight < threshold && r.label.review === "light").map((r) => r.id);
+    return { threshold, cheap: cheap.length, right: cheap.length - wrong.length, misses, held, waste };
   });
   return {
     cases: results.length,
     failed: results.length - scored.length,
     output: scored.filter((r) => r.label.proof === "output").length,
     light: scored.filter((r) => r.label.review === "light").length,
+    models: [...new Set(scored.map((r) => r.model))],
     proof,
     review,
+    pick:
+      scored.length === 0
+        ? { proof: null, review: null }
+        : {
+            proof: proof.find((x) => x.misses.length === 0)?.threshold ?? null,
+            review: review.find((x) => x.misses.length === 0 && x.held.length === 0)?.threshold ?? null,
+          },
   };
 }
 
 const ids = (list: string[]) => list.join(", ") || "none";
 
-// The report as two Markdown tables, for the PR.
+const pick = (x: number | null) => (x === null ? "none, each threshold has a miss" : String(x));
+
+// The report as two Markdown tables and the picks.
 export function reportTable(r: ReturnType<typeof report>): string {
   return [
-    `${r.cases} cases, ${r.failed} failed calls. Labels: ${r.output} output, ${r.light} light.`,
+    `${r.cases} cases, ${r.failed} failed calls. Labels: ${r.output} output, ${r.light} light. Jev: ${r.models.join(", ") || "none"}.`,
     "",
-    "| proof threshold | output | right | misses (output on a shots case) |",
-    "| -- | -- | -- | -- |",
-    ...r.proof.map((x) => `| ${x.threshold} | ${x.cheap} | ${x.right} | ${ids(x.misses)} |`),
-    "",
-    "| review threshold | light | right | misses (light on a full case) | held by rule 4 |",
+    "| proof threshold | output | right | misses (output on a shots case) | waste (shots on an output case) |",
     "| -- | -- | -- | -- | -- |",
-    ...r.review.map((x) => `| ${x.threshold} | ${x.cheap} | ${x.right} | ${ids(x.misses)} | ${ids(x.held)} |`),
+    ...r.proof.map((x) => `| ${x.threshold} | ${x.cheap} | ${x.right} | ${ids(x.misses)} | ${ids(x.waste)} |`),
+    "",
+    "| review threshold | light | right | misses (light on a full case) | held by rule 4 | waste (full on a light case) |",
+    "| -- | -- | -- | -- | -- | -- |",
+    ...r.review.map((x) => `| ${x.threshold} | ${x.cheap} | ${x.right} | ${ids(x.misses)} | ${ids(x.held)} | ${ids(x.waste)} |`),
+    "",
+    r.cases === r.failed
+      ? "Pick: none, no case has an answer."
+      : `Pick: outputProofThreshold ${pick(r.pick.proof)}. lightReviewThreshold ${pick(r.pick.review)} (a held case counts as a miss).`,
   ].join("\n");
 }
