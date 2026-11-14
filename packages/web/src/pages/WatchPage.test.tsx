@@ -4352,6 +4352,8 @@ describe("handoff shape", () => {
       model: null,
       pOutput: null,
       pLight: null,
+      outputThreshold: null,
+      lightThreshold: null,
     };
     const v = view(fakeClient({ getWatch: async () => withRuns(run({ kind: "handoff", status: "done", handoffShape })) }), "/watches/w1");
     await openRuns(user, v);
@@ -4370,6 +4372,8 @@ describe("handoff shape", () => {
       model: "jev-latest@1.14.0",
       pOutput: 0.9,
       pLight: 0.56,
+      outputThreshold: 0.8,
+      lightThreshold: 0.8,
     };
     const v = view(fakeClient({ getWatch: async () => withRuns(run({ kind: "handoff", status: "done", handoffShape })) }), "/watches/w1");
     await openRuns(user, v);

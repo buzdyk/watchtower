@@ -1,6 +1,6 @@
 import type { TeamClient } from "../src/team.ts";
 import { describe, expect, it, vi } from "vitest";
-import type { Client, Wakeup } from "@watchtower/contract";
+import type { Client, Run, Wakeup } from "@watchtower/contract";
 import { createAcks } from "../src/acks.ts";
 import type { GitHubPort } from "../src/github.ts";
 import type { LinearPort } from "../src/linear.ts";
@@ -8,11 +8,18 @@ import { createNotes } from "../src/notes.ts";
 import { createPoll, haltLine } from "../src/poll.ts";
 import { createSlots } from "../src/slots.ts";
 import type { Turns } from "../src/turns.ts";
-import { deferred, fakeGitHub, fakeLinear, fakeProcesses, wakeup } from "./fakes.ts";
+import { deferred, fakeGitHub, fakeLinear, fakeProcesses, run, wakeup } from "./fakes.ts";
 
-function pollOf(pending: Wakeup[], { drained = false } = {}) {
+function pollOf(pending: Wakeup[], { drained = false, maxRuns = 2, runs = [] as Run[] } = {}) {
   const client = {
-    runs: { listReadable: vi.fn(async () => ({ runs: [], unreadable: [] })) },
+    runs: {
+      listReadable: vi.fn(async () => ({ runs: [], unreadable: [] })),
+      get: vi.fn(async (id: string) => {
+        const found = runs.find((r) => r.id === id);
+        if (!found) throw new Error(`run ${id} not found`);
+        return found;
+      }),
+    },
     wakeups: { pending: vi.fn(async () => pending), ack: vi.fn(async () => {}) },
   };
   const processes = fakeProcesses();
@@ -22,6 +29,7 @@ function pollOf(pending: Wakeup[], { drained = false } = {}) {
   const log = (line: string) => lines.push(line);
   // The drain record of the store, and the drain that the last readDrain read.
   const drain = { record: drained, read: drained };
+  const slots = createSlots({ maxRuns, wake: () => {} });
   const polling = createPoll({
     client: client as unknown as TeamClient,
     linear: fakeLinear() as unknown as LinearPort,
@@ -32,7 +40,7 @@ function pollOf(pending: Wakeup[], { drained = false } = {}) {
     pollMs: 5_000,
     heartbeatMs: 30_000,
     processes,
-    slots: createSlots({ maxRuns: 2, wake: () => {} }),
+    slots,
     turns: turns as unknown as Turns,
     actions,
     acks: createAcks({ client: client as unknown as TeamClient, log }),
@@ -48,7 +56,7 @@ function pollOf(pending: Wakeup[], { drained = false } = {}) {
     now: Date.now,
     log,
   });
-  return { polling, client, processes, actions, turns, drain, lines };
+  return { polling, client, processes, actions, turns, drain, lines, slots };
 }
 
 describe("createPoll", () => {
@@ -105,5 +113,61 @@ describe("createPoll", () => {
     expect(haltLine("run1", { killed: [1], left: [2, 3] })).toBe(
       "stop run run1: processes of the run are left after the kills: 2, 3. The next poll tries again.",
     );
+  });
+
+  describe("the forced slot (WT-817)", () => {
+    const FORCED_AT = "2026-11-14T09:00:00.000Z";
+    // A resume turn that does not end in the test, so that it keeps its slot.
+    const holdTurns = (turns: { exclusive: ReturnType<typeof vi.fn> }) => turns.exclusive.mockImplementation(() => new Promise(() => {}));
+
+    it("gives a resume of a forced run a slot of maxRuns when one is free", async () => {
+      const w = wakeup({ id: "w1", reason: "question-answered", runId: "run1" });
+      const { polling, client, turns, slots } = pollOf([w], { maxRuns: 1, runs: [run({ id: "run1", forcedAt: FORCED_AT })] });
+      Object.assign(client, { questions: { list: vi.fn(async () => []) } });
+      holdTurns(turns);
+      await polling.poll();
+      expect(turns.exclusive).toHaveBeenCalledWith("run1", expect.any(Function));
+      expect(slots.counts()).toEqual({ maxRuns: 1, active: 1, forced: 0 });
+      // A slot of maxRuns was free, so the poll did not read the run.
+      expect(client.runs.get).not.toHaveBeenCalled();
+    });
+
+    it("gives a resume of a forced run the forced slot when each slot of maxRuns is taken", async () => {
+      const w = wakeup({ id: "w1", reason: "runner-restarted", runId: "run1" });
+      const { polling, turns, slots, lines } = pollOf([w], { maxRuns: 1, runs: [run({ id: "run1", forcedAt: FORCED_AT })] });
+      holdTurns(turns);
+      slots.resumeStarted("busy");
+      await polling.poll();
+      expect(turns.exclusive).toHaveBeenCalledWith("run1", expect.any(Function));
+      expect(slots.counts()).toEqual({ maxRuns: 1, active: 2, forced: 1 });
+      expect(slots.waiting()).toBe(false);
+      expect(lines).toContain(`runner-restarted ${w.refId}: run run1 is forced, and takes the forced slot: max_runs is 1.`);
+    });
+
+    it("leaves a resume of a forced run waiting when the forced slot is busy too, as a wakeup with no slot", async () => {
+      const w = wakeup({ id: "w1", reason: "runner-restarted", runId: "run1" });
+      const { polling, turns, slots, lines } = pollOf([w], { maxRuns: 1, runs: [run({ id: "run1", forcedAt: FORCED_AT })] });
+      slots.resumeStarted("busy");
+      slots.resumeStarted("other-forced", true);
+      await polling.poll();
+      expect(turns.exclusive).not.toHaveBeenCalled();
+      expect(slots.waiting()).toBe(true);
+      expect(lines).toContain(`runner-restarted ${w.refId}: run run1 waits for a free slot: max_runs is 1.`);
+    });
+
+    it("leaves a resume of a run that is not forced waiting, and the forced run after it takes the forced slot", async () => {
+      const plain = wakeup({ id: "w1", reason: "runner-restarted", runId: "run1" });
+      const forced = wakeup({ id: "w2", reason: "runner-restarted", runId: "run2" });
+      const runs = [run({ id: "run1" }), run({ id: "run2", forcedAt: FORCED_AT })];
+      const { polling, client, turns, slots } = pollOf([plain, forced], { maxRuns: 1, runs });
+      holdTurns(turns);
+      slots.resumeStarted("busy");
+      await polling.poll();
+      expect(turns.exclusive.mock.calls.map(([id]) => id)).toEqual(["run2"]);
+      expect(slots.waiting()).toBe(true);
+      // The next poll does not read the run of the plain wakeup again.
+      await polling.poll();
+      expect(client.runs.get.mock.calls.filter(([id]) => id === "run1")).toHaveLength(1);
+    });
   });
 });
