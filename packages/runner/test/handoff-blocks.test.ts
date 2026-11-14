@@ -1,10 +1,15 @@
-import { existsSync, readFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
+import { SEED_COMMIT } from "../../api/src/bundle-seed.ts";
 import { BLOCKS, handoffBlocks, handoffSkills, type Shape } from "../src/handoff/blocks.ts";
 import { handoffPrompt, mergePrompt } from "../src/prompts.ts";
 
-const SKILL = readFileSync(new URL("../../../docs/skills/handoff-pr/SKILL.md", import.meta.url), "utf8");
-const RUNNER_TOOLS = readFileSync(new URL("../../../docs/agents/runner-tools.md", import.meta.url), "utf8");
+// The instruction files are in the store (ADR 0034). The test reads them at the pinned commit of the seed: the
+// last commit of main with the files in git.
+const atSeed = (path: string) => execFileSync("git", ["show", `${SEED_COMMIT}:${path}`], { cwd: import.meta.dirname }).toString();
+const atSeedExists = (path: string) => spawnSync("git", ["cat-file", "-e", `${SEED_COMMIT}:${path}`], { cwd: import.meta.dirname }).status === 0;
+const SKILL = atSeed("docs/skills/handoff-pr/SKILL.md");
+const RUNNER_TOOLS = atSeed("docs/agents/runner-tools.md");
 // The step headings of a markdown text, for example "## 0. Merge the base".
 const steps = (text: string) => text.match(/^## \d+\. .+$/gm) ?? [];
 
@@ -67,12 +72,12 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
     });
   }
 
-  it("give the full shape the steps of /handoff-pr, with the same headings in the same order", () => {
+  it("give the full shape the steps of /handoff-pr at the seed commit, with the same headings in the same order", () => {
     expect(steps(SKILL)).toHaveLength(7);
     expect(steps(handoffPrompt(42, { proof: "shots", review: "full" }))).toEqual(steps(SKILL));
   });
 
-  it("give the full review the slice agents of step 1 of /handoff-pr", () => {
+  it("give the full review the slice agents of step 1 of /handoff-pr at the seed commit", () => {
     const table = (text: string) => text.match(/^\| (State|Geo and data|External edges|Tests and records) \|.*$/gm);
     expect(table(BLOCKS.fullReview)).toEqual(table(SKILL));
     expect(table(BLOCKS.fullReview)).toHaveLength(4);
@@ -123,13 +128,13 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
 
   // The session of a shaped run lists only handoffSkills(shape): a block names another skill by the path of its file.
   for (const { shape } of SHAPES) {
-    it(`let the ${shape.proof} ${shape.review} shape call only the skills of its session, and cite another skill by its file`, () => {
+    it(`let the ${shape.proof} ${shape.review} shape call only the skills of its session, and cite another skill by a file that the seed commit has`, () => {
       const prompt = handoffPrompt(42, shape);
       const called = [...prompt.matchAll(/`\/([a-z][a-z-]*)[ `]/g)].map((m) => m[1]!);
       expect(called.length).toBeGreaterThan(0);
       for (const skill of called) expect(handoffSkills(shape)).toContain(skill);
       for (const [, skill] of prompt.matchAll(/docs\/skills\/([a-z-]+)\/SKILL\.md/g)) {
-        expect(existsSync(new URL(`../../../docs/skills/${skill}/SKILL.md`, import.meta.url))).toBe(true);
+        expect(atSeedExists(`docs/skills/${skill}/SKILL.md`), skill).toBe(true);
       }
     });
   }
@@ -153,7 +158,7 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
     expect(prompt).toContain("`update_pr({ ready: true })`");
     expect(prompt).toContain("`push_branch()`");
   });
-  it("give each step that the review round table of runner-tools names to the blocks of its review", () => {
+  it("give each step that the review round table of runner-tools at the seed commit names to the blocks of its review", () => {
     const rows = RUNNER_TOOLS.split("\n").filter((line) => /^\| [^|]+ \| \d\. [^|]+ \| \d\. [^|]+ \|$/.test(line));
     expect(rows.map((row) => row.split("|")[1]!.trim())).toEqual([
       "Open the round",

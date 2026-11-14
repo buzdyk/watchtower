@@ -50,7 +50,8 @@
   // so token refreshes land on the host too). ~/.claude.json is not mounted: a single-file bind
   // mount goes stale (vanishes in the container) as soon as the host rewrites it atomically.
   // repos/ (the runner clone and its worktrees) is a Docker volume: the virtiofs bind mount of
-  // macOS drops file modes. See docs/agents/runner-tools.md.
+  // macOS drops file modes. See scripts/mode-repro, and "File modes in a worktree" of
+  // docs/agents/runner-tools.md in the WT bundle: make skills writes it (ADR 0034).
   "mounts": [
     "source=${localEnv:HOME}/.claude,target=/home/vscode/.claude,type=bind",
     "source=watchtower-repos-${devcontainerId},target=/workspace/repos,type=volume"

@@ -12,6 +12,8 @@ make worktree NAME=<name> [BRANCH=<branch>] [BASE=<ref>]
 
 The command makes `.worktrees/<name>` on its branch, with a copy of the `.env` files, its own compose project and its own API and web ports. The ports are `WATCHTOWER_API_PORT` and `WATCHTOWER_WEB_PORT` in the `.env` of the worktree.
 
+The bundle of `WT` of the worktree stack comes from the primary api. The command writes the current version of the primary api to `.bundles/wt.json` of the new worktree, and the seed of `make up` in the worktree reads it ([stack.md](stack.md)). When the primary api does not answer or has no bundle, or the worktree has no `pnpm install`, the command prints one line and goes on. Then the worktree stack seeds the bundle from the pinned commit.
+
 ## Branch rules
 
 - When the local branch is behind `origin/<branch>`, the command fast-forwards it.

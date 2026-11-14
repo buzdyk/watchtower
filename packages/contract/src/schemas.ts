@@ -1480,6 +1480,10 @@ export const BundlePath = BundleText.min(1)
     message: 'a relative path with "/" between its segments, with no "..", "." or empty segment',
   });
 
+// The directories of the files of a version that a run loads and make skills writes. Each other path of a version
+// stays in the store: the runner and make skills skip it.
+export const BUNDLE_LOADED_DIRS = ["docs/skills/", "docs/agents/", "scripts/"] as const;
+
 // executable: the file has the mode 755 when a run loads it, for example a script.
 export const BundleFile = z.object({ path: BundlePath, content: BundleText, executable: z.boolean() });
 
