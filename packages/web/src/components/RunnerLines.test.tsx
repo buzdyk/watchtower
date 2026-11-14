@@ -220,12 +220,14 @@ describe("the claim of the runner", () => {
     repo: null,
     contract: null,
     slots: null,
+    host: null,
+    code: null,
     reportedAt: at(-5 * 60_000),
   });
 
   it("warns with the cause, the time of the stop and the time of the next try", async () => {
     const report = stopped(3 * 60_000);
-    renderApp(fakeClient({ runners: async () => [{ team: "WT", lease: null, drain: null, report }] }));
+    renderApp(fakeClient({ runners: async () => [{ team: "WT", lease: null, drain: null, heartbeatAt: null, report }] }));
     const status = await screen.findByText(/stopped claiming runs/);
     expect(status).toHaveTextContent(`The runner stopped claiming runs: ${reason}. Queued runs wait.`);
     const p = status.closest("p")!;
@@ -235,7 +237,7 @@ describe("the claim of the runner", () => {
   });
 
   it("says that the next try was due when its time has passed", async () => {
-    renderApp(fakeClient({ runners: async () => [{ team: "WT", lease: null, drain: null, report: stopped(-2 * 60_000) }] }));
+    renderApp(fakeClient({ runners: async () => [{ team: "WT", lease: null, drain: null, heartbeatAt: null, report: stopped(-2 * 60_000) }] }));
     expect((await screen.findByText(/stopped claiming runs/)).closest("p")).toHaveTextContent(
       "Next try was due 2 minutes ago.",
     );
@@ -243,8 +245,8 @@ describe("the claim of the runner", () => {
 
   it("shows nothing while the runner claims runs, or before the first report", async () => {
     for (const runner of [
-      async () => ({ team: "WT", lease: null, drain: null, report: { claimStop: null, usageLimit: null, repo: null, contract: null, slots: null, reportedAt: at(0) } }),
-      async () => ({ team: "WT", lease: null, drain: null, report: null }),
+      async () => ({ team: "WT", lease: null, drain: null, heartbeatAt: null, report: { claimStop: null, usageLimit: null, repo: null, contract: null, slots: null, host: null, code: null, reportedAt: at(0) } }),
+      async () => ({ team: "WT", lease: null, drain: null, heartbeatAt: null, report: null }),
     ]) {
       const client = fakeClient({ runners: async () => [await runner()] });
       const { unmount } = renderApp(client);
@@ -259,7 +261,7 @@ describe("the claim of the runner", () => {
 
   it("says that the runner is paused at a usage limit until the reset time", async () => {
     const usageLimit = { since: at(-60 * 60_000), resetsAt: at(4 * 60 * 60_000), limit: "five_hour" };
-    renderApp(fakeClient({ runners: async () => [{ team: "WT", lease: null, drain: null, report: { claimStop: null, usageLimit, repo: null, contract: null, slots: null, reportedAt: at(0) } }] }));
+    renderApp(fakeClient({ runners: async () => [{ team: "WT", lease: null, drain: null, heartbeatAt: null, report: { claimStop: null, usageLimit, repo: null, contract: null, slots: null, host: null, code: null, reportedAt: at(0) } }] }));
     const status = await screen.findByText(/paused at a Claude usage limit/);
     expect(status).toHaveTextContent(/^The runner is paused at a Claude usage limit\. Queued runs and answers wait\.$/);
     // The time is outside the status, so the status does not change on each tick of the clock.
@@ -272,7 +274,7 @@ describe("the claim of the runner", () => {
 
   it("says that the limit was due to reset, and not that the runner is paused, when the reset time has passed", async () => {
     const usageLimit = { since: at(-60 * 60_000), resetsAt: at(-2 * 60_000), limit: "five_hour" };
-    renderApp(fakeClient({ runners: async () => [{ team: "WT", lease: null, drain: null, report: { claimStop: null, usageLimit, repo: null, contract: null, slots: null, reportedAt: at(-60 * 60_000) } }] }));
+    renderApp(fakeClient({ runners: async () => [{ team: "WT", lease: null, drain: null, heartbeatAt: null, report: { claimStop: null, usageLimit, repo: null, contract: null, slots: null, host: null, code: null, reportedAt: at(-60 * 60_000) } }] }));
     const status = await screen.findByText(/usage limit/);
     expect(status).toHaveTextContent(/^The Claude usage limit was due to reset\.$/);
     const line = status.parentElement!;
@@ -284,7 +286,7 @@ describe("the claim of the runner", () => {
   it("shows the pause and the stop together, and the refresh failure once", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const usageLimit = { since: at(-60 * 60_000), resetsAt: at(4 * 60 * 60_000), limit: null };
-    let load: () => Promise<{ team: string; report: RunnerReport; lease: null; drain: null }> = async () => ({ team: "WT", lease: null, drain: null, report: { ...stopped(3 * 60_000), usageLimit } });
+    let load: () => Promise<{ team: string; report: RunnerReport; lease: null; drain: null; heartbeatAt: null }> = async () => ({ team: "WT", lease: null, drain: null, heartbeatAt: null, report: { ...stopped(3 * 60_000), usageLimit } });
     renderApp(fakeClient({ runners: async () => [await load()] }));
     expect(await screen.findByText(/paused at a Claude usage limit/)).toBeInTheDocument();
     expect(screen.getByText(/stopped claiming runs/)).toBeInTheDocument();
@@ -310,7 +312,7 @@ describe("the claim of the runner", () => {
 
   it("keeps the stop and says that it could not refresh when a refresh fails", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    let load: () => Promise<{ team: string; report: RunnerReport; lease: null; drain: null }> = async () => ({ team: "WT", lease: null, drain: null, report: stopped(3 * 60_000) });
+    let load: () => Promise<{ team: string; report: RunnerReport; lease: null; drain: null; heartbeatAt: null }> = async () => ({ team: "WT", lease: null, drain: null, heartbeatAt: null, report: stopped(3 * 60_000) });
     renderApp(fakeClient({ runners: async () => [await load()] }));
     const before = (await screen.findByText(/stopped claiming runs/)).closest("p")!;
     expect(before).not.toHaveTextContent("Could not refresh.");
@@ -326,7 +328,7 @@ describe("the claim of the runner", () => {
 
   it("says that it could not refresh when a refresh fails after a report with no stop", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    let load: () => Promise<{ team: string; report: RunnerReport; lease: null; drain: null }> = async () => ({ team: "WT", lease: null, drain: null, report: { claimStop: null, usageLimit: null, repo: null, contract: null, slots: null, reportedAt: at(0) } });
+    let load: () => Promise<{ team: string; report: RunnerReport; lease: null; drain: null; heartbeatAt: null }> = async () => ({ team: "WT", lease: null, drain: null, heartbeatAt: null, report: { claimStop: null, usageLimit: null, repo: null, contract: null, slots: null, host: null, code: null, reportedAt: at(0) } });
     const client = fakeClient({ runners: async () => [await load()] });
     renderApp(client);
     await vi.waitFor(() => expect(client.runners.list).toHaveBeenCalled());
@@ -348,7 +350,7 @@ describe("the turns of the runner", () => {
   const withSlots = (slots: RunnerReport["slots"], lease: Lease = heldLease()) =>
     fakeClient({
       runners: async () => [
-        { team: "WT", lease, drain: null, report: { claimStop: null, usageLimit: null, repo: null, contract: null, slots, reportedAt: at(0) } },
+        { team: "WT", lease, drain: null, heartbeatAt: null, report: { claimStop: null, usageLimit: null, repo: null, contract: null, slots, host: null, code: null, reportedAt: at(0) } },
       ],
     });
   const head = async () => (await within(await screen.findByRole("list", { name: "Runners" })).findByText("WT")).closest("p")!;
@@ -387,11 +389,12 @@ describe("the turns of the runner", () => {
 
   it("shows no line of the turns after a failed refresh", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    let load: () => Promise<{ team: string; report: RunnerReport; lease: Lease; drain: null }> = async () => ({
+    let load: () => Promise<{ team: string; report: RunnerReport; lease: Lease; drain: null; heartbeatAt: null }> = async () => ({
       team: "WT",
       lease: heldLease(),
       drain: null,
-      report: { claimStop: null, usageLimit: null, repo: null, contract: null, slots: { maxRuns: 5, active: 6, forced: 1 }, reportedAt: at(0) },
+      heartbeatAt: null,
+      report: { claimStop: null, usageLimit: null, repo: null, contract: null, slots: { maxRuns: 5, active: 6, forced: 1 }, host: null, code: null, reportedAt: at(0) },
     });
     const client = fakeClient({ runners: async () => [await load()] });
     renderApp(client);

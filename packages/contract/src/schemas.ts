@@ -1646,6 +1646,13 @@ export const RunnerSlots = z.object({
   forced: z.number().int().min(0),
 });
 
+// The code version of the runner: the 40-hex commit of its git checkout, and the 64-hex DIGEST of its runner package.
+// Null when the runner has none.
+export const RunnerCode = z.object({
+  commit: z.string().regex(/^[0-9a-f]{40}$/).nullable(),
+  digest: z.string().regex(/^[0-9a-f]{64}$/).nullable(),
+});
+
 export const ReportRunner = z.object({
   // Null when the runner claims runs.
   claimStop: ClaimStop.nullable(),
@@ -1662,6 +1669,11 @@ export const ReportRunner = z.object({
   // The agent turns of the runner: max_runs, the active turns, and the active turns in the forced slot. Null from a
   // runner that does not send it.
   slots: RunnerSlots.nullable().default(null),
+  // The host of the runner: WATCHTOWER_HOST, else the hostname. Null from a runner that does not send it.
+  host: z.string().min(1).max(200).nullable().default(null),
+  // The code that runs: the commit of the checkout of the runner code (WT, make runner), or the DIGEST of the runner
+  // package (project devcontainer). One of them, or both null. Null from a runner that does not send it.
+  code: RunnerCode.nullable().default(null),
 });
 
 // The API sets reportedAt with its own clock.
@@ -1708,6 +1720,10 @@ export const RunnerState = z.object({
   report: RunnerReport.nullable(),
   lease: RunnerLease.nullable(),
   drain: RunnerDrain.nullable(),
+  // The last heartbeat of the runner of the team: the API sets it with its own clock at each take or renew of the lease
+  // that holds (PUT /runner/lease 200). The release keeps it. Null before the first take, and from an older api that
+  // does not send it.
+  heartbeatAt: Timestamp.nullable().default(null),
 });
 
 // The contract version of GET /health: 64 hex characters.
@@ -2802,6 +2818,7 @@ export type ClaimStop = z.infer<typeof ClaimStop>;
 export type UsageLimit = z.infer<typeof UsageLimit>;
 export type ReportRunner = z.input<typeof ReportRunner>;
 export type RunnerSlots = z.infer<typeof RunnerSlots>;
+export type RunnerCode = z.infer<typeof RunnerCode>;
 export type RunnerReport = z.infer<typeof RunnerReport>;
 export type RunnerState = z.infer<typeof RunnerState>;
 export type TakeLease = z.infer<typeof TakeLease>;
