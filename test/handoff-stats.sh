@@ -1,6 +1,7 @@
 #!/bin/bash
 # Checks scripts/handoff-stats against a fixture api: the window, the rows for each shape and the row with no shape,
 # the counts from the activity of each run, and the misses (answer runs after a handoff, extractions after the merge).
+# With --buckets: the pLight and the pOutput tables, from the outcome of each run and the review rounds.
 set -u
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
@@ -29,6 +30,9 @@ const shapes = {
   "output/full": { proof: "output", proofReason: "jev", review: "full", reviewReason: "hold-path", ...jev(0.9, 0.9) },
 };
 const shape = (proof, review) => shapes[`${proof}/${review}`];
+// The outcome of a run (ADR 0031): the slice counts only in a full review, a shot-only count only in a shots proof.
+const outcome = (sliceBlocking, sliceNonBlocking, regrillBlocking, proofDefects, shotOnlyDefects) =>
+  ({ sliceBlocking, sliceNonBlocking, regrillBlocking, proofDefects, shotOnlyDefects });
 const act = (kind, time, agent = null) => ({ kind, at: time, agent });
 
 // w1: two handoffs with shapes, an answer run after each, and a merged PR. Between h1 and its answer run, a failed
@@ -47,11 +51,11 @@ const act = (kind, time, agent = null) => ({ kind, at: time, agent });
 // wait of 5 h after a stop, and a gap of exactly 4 h.
 const { handoffShape: _, ...noField } = run("h3", "w2", "handoff", at(5, 10));
 const runs = [
-  run("h1", "w1", "handoff", at(3, 10), { handoffShape: shape("output", "light") }),
+  run("h1", "w1", "handoff", at(3, 10), { handoffShape: shape("output", "light"), handoffOutcome: outcome(null, null, 1, 0, null) }),
   run("h8", "w1", "handoff", at(3, 12), { status: "failed", claimedAt: null }),
   run("h14", "w1", "handoff", at(3, 13), { status: "failed", sdkSessionId: null }),
   run("a1", "w1", "answer", at(3, 14)),
-  run("h2", "w1", "handoff", at(4, 10), { handoffShape: shape("shots", "full") }),
+  run("h2", "w1", "handoff", at(4, 10), { handoffShape: shape("shots", "full"), handoffOutcome: outcome(1, 0, 1, 1, 1) }),
   run("a2", "w1", "answer", at(4, 14)),
   run("a5", "w1", "answer", at(4, 16), { status: "failed", sdkSessionId: null }),
   run("h5", "w2", "handoff", at(1, 10)),
@@ -61,12 +65,23 @@ const runs = [
   run("h6", "w3", "handoff", at(5, 10)),
   run("i1", "w3", "implementation", at(5, 9)),
   run("h11", "w4", "handoff", at(5, 10), { handoffShape: shape("output", "light") }),
-  run("h7", "w5", "handoff", at(5, 10), { handoffShape: shape("shots", "light") }),
+  run("h7", "w5", "handoff", at(5, 10), { handoffShape: shape("shots", "light"), handoffOutcome: outcome(null, null, 0, 2, 1) }),
   run("h10", "w7", "handoff", at(5, 10), { status: "running" }),
-  run("h9", "w6", "handoff", at(5, 10), { handoffShape: shape("output", "full") }),
+  run("h9", "w6", "handoff", at(5, 10), { handoffShape: shape("output", "full"), handoffOutcome: outcome(2, 1, 0, 1, null) }),
   run("a4", "w5", "answer", at(5, 18)),
   run("h12", "w8", "handoff", at(5, 19)),
   run("h13", "w9", "handoff", at(11, 0)),
+  // With the second argument buckets: a full run at the edge of a pOutput bucket, and a light run with probabilities of 1.
+  ...(process.argv[3] === "buckets" ? [
+    run("h15", "w10", "handoff", at(5, 10), {
+      handoffShape: { proof: "shots", proofReason: "jev-unsure", review: "full", reviewReason: "jev-unsure", ...jev(0.85, 0.6) },
+      handoffOutcome: outcome(0, 3, 2, 0, 0),
+    }),
+    run("h16", "w11", "handoff", at(5, 10), {
+      handoffShape: { ...shape("output", "light"), ...jev(1, 1) },
+      handoffOutcome: outcome(null, null, 0, 0, null),
+    }),
+  ] : []),
 ];
 const watches = {
   w1: { id: "w1", prOpenedAt: at(2, 0), prMergedAt: at(5, 0) },
@@ -78,7 +93,17 @@ const watches = {
   w7: { id: "w7", prOpenedAt: null, prMergedAt: null },
   w8: { id: "w8", prOpenedAt: null, prMergedAt: null },
   w9: { id: "w9", prOpenedAt: null, prMergedAt: null },
+  w10: { id: "w10", prOpenedAt: null, prMergedAt: null },
+  w11: { id: "w11", prOpenedAt: null, prMergedAt: null },
 };
+// The review rounds, by the run that opened them: the reviewer's seat. h9 and h2 have a blocker. h15 has only a
+// non-blocking finding. h2 has a null probability, so its blocker is in no bucket.
+const finding = (severity) => ({ severity });
+const reviews = [
+  { id: "rv1", reviewerRunId: "h9", findings: [finding("non-blocking"), finding("blocking")] },
+  { id: "rv2", reviewerRunId: "h2", findings: [finding("blocking")] },
+  { id: "rv3", reviewerRunId: "h15", findings: [finding("non-blocking")] },
+];
 // The activities of each run in the order that the api stored them, the seq order. The api does not send the seq.
 const activity = {
   // 1 h, then a stop and a wait of 4 h, then 30 min: 1.5 h. 1 subagent, 3 tools.
@@ -162,6 +187,7 @@ const releases = process.argv[3] === "no-release" ? [] : [
 const routes = [
   [/^\/runs$/, () => [...runs].reverse()],
   [/^\/releases$/, () => releases],
+  [/^\/reviews$/, () => reviews],
   // As the api: the newest 1000 first, by at, then by seq.
   [/^\/runs\/([^/]+)\/activity\?limit=1000$/, ([id]) => (activity[id] ?? [])
     .map((a, seq) => ({ a, seq }))
@@ -185,7 +211,7 @@ const server = createServer((req, res) => {
   res.end("{}");
 });
 // The shapes of the fixture go to the file of the first argument: a check parses them with the contract.
-writeFileSync(process.argv[2], JSON.stringify(runs.filter((r) => r.handoffShape).map((r) => [r.id, r.handoffShape])));
+writeFileSync(process.argv[2], JSON.stringify(runs.filter((r) => r.handoffShape).map((r) => [r.id, r.handoffShape, r.handoffOutcome ?? null])));
 server.listen(0, "127.0.0.1", () => console.log(server.address().port));
 EOF
 # serve [ARG] starts the fixture api with ARG, and points WATCHTOWER_API_URL at it.
@@ -200,13 +226,22 @@ serve() {
 serve
 unset WATCHTOWER_TOKEN
 
-# The contract is TypeScript: node strips the types. It runs in packages/contract to find zod.
-bad=$(cd packages/contract && node --experimental-strip-types --no-warnings --input-type=module -e '
-  const { HandoffShape } = await import(`${process.cwd()}/src/schemas.ts`);
-  const shapes = JSON.parse(await (await import("node:fs/promises")).readFile(process.argv[1], "utf8"));
-  console.log(shapes.filter(([, s]) => !HandoffShape.safeParse(s).success).map(([id]) => id).join(" ") || "none");
-' "$tmp/shapes.json" 2>&1)
-check "each shape of the fixture is a HandoffShape of the contract" '[ "$bad" = none ]'
+# contract_bad prints the ids of the runs of the fixture whose shape is not a HandoffShape of the contract, or whose
+# outcome is not a HandoffOutcome with the nulls of its shape, or "none". The contract is TypeScript: node strips the
+# types. It runs in packages/contract to find zod.
+contract_bad() {
+  (cd packages/contract && node --experimental-strip-types --no-warnings --input-type=module -e '
+    const { HandoffOutcome, HandoffShape } = await import(`${process.cwd()}/src/schemas.ts`);
+    const runs = JSON.parse(await (await import("node:fs/promises")).readFile(process.argv[1], "utf8"));
+    const fits = (s, o) => o === null || (HandoffOutcome.safeParse(o).success
+      && (s.review === "full") === (o.sliceBlocking !== null && o.sliceNonBlocking !== null)
+      && (s.review === "light") === (o.sliceBlocking === null && o.sliceNonBlocking === null)
+      && (s.proof === "shots" || o.shotOnlyDefects === null));
+    console.log(runs.filter(([, s, o]) => !HandoffShape.safeParse(s).success || !fits(s, o)).map(([id]) => id).join(" ") || "none");
+  ' "$tmp/shapes.json" 2>&1)
+}
+bad=$(contract_bad)
+check "each shape and outcome of the fixture is a HandoffShape and a HandoffOutcome of the contract" '[ "$bad" = none ]'
 
 out=$(scripts/handoff-stats --since 2026-11-03 2>&1)
 rc=$?
@@ -272,6 +307,34 @@ check "with no PR list, the first done release that started after the merge of P
   '[ "$(row none | cut -d" " -f3)" = 6.33 ]'
 check "with no PR list, the note names the end of the first done release that started after the merge of PR #386" \
   '[[ $out == *"A gap that starts before 2026-11-11T01:00:00.000Z, the end of the release of PR #386, counts as 30 min at most."* ]]'
+serve
+
+serve buckets
+bad=$(contract_bad)
+check "the runs of the buckets fixture have a HandoffShape and a HandoffOutcome of the contract" '[ "$bad" = none ]'
+out=$(scripts/handoff-stats --since 2026-11-03 --buckets 2>&1)
+rc=$?
+echo "$out"
+# table TITLE prints the lines of the bucket table under TITLE, with one space between the columns, up to the first
+# empty line after it.
+table() { echo "$out" | awk -v t="$1" 'index($0, t) == 1 { on = 1; skip = 1; next } on && skip { skip = 0; next } on { if (NF == 0) exit; $1 = $1; print }'; }
+check "--buckets exits 0" '[ $rc -eq 0 ]'
+check "--buckets keeps the table of the shapes" '[ "$(row shots/full)" = "shots/full 2 2.00 2.0 2.0 1 1 2" ]'
+check "the pLight table: a bucket of 0.05 for each pLight, full and light runs, the slice, re-grill and seat blockers, the answer runs and no outcome" \
+  '[ "$(table "pLight buckets")" = "pLight full full-slice full-regrill full-seat light light-regrill light-answers no-outcome
+0.60-0.65 1 0 1 0 0 0 0 0
+0.90-0.95 1 1 0 1 3 1 1 1
+0.95-1.00 0 0 0 0 1 0 0 0" ]'
+check "the pOutput table: shots runs with a shot, shot-only defects, output runs, output runs with a defect and no outcome" \
+  '[ "$(table "pOutput buckets")" = "pOutput shots shots-only output output-defects no-outcome
+0.50-0.55 1 1 0 0 0
+0.85-0.90 1 0 0 0 0
+0.90-0.95 0 0 3 1 1
+0.95-1.00 0 0 1 0 0" ]'
+check "a run with a null probability or no shape is in no bucket, and a note gives the count" \
+  '[[ $out == *"5 handoff run(s) with no shape or with a null probability: in no bucket."* ]]'
+out=$(scripts/handoff-stats --since 2026-11-03 2>&1)
+check "with no --buckets, no bucket table" '[[ $out != *"buckets"* ]]'
 serve
 
 out=$(scripts/handoff-stats --since 2026-12-01 2>&1)
