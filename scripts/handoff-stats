@@ -508,7 +508,8 @@ if (shapes) {
   };
   // The changed lines of a merged PR, from its merge commit, as the size rule of the runner counts them
   // (packages/runner/src/handoff-shape.ts): the added and removed lines of each file, a rename as a delete and an add.
-  // binary: the PR changes a binary file, which has no line count. Null when the PR is not in the log of origin/main.
+  // binary: the PR changes a binary file, which has no line count. Null when the PR is not in the log of origin/main, or
+  // when a count is not a number: then the band is unknown, not >500. With --no-renames, git gives only numbers and -.
   const changedLines = (number) => {
     const sha = number === null ? undefined : mergeCommits.get(number);
     if (!sha) return null;
@@ -520,7 +521,8 @@ if (shapes) {
     for (const record of numstat.split("\0").filter((r) => r !== "")) {
       const [added, removed] = record.split("\t");
       if (added === "-" || removed === "-") binary = true;
-      else lines += Number(added) + Number(removed);
+      else if (/^\d+$/.test(added) && /^\d+$/.test(removed)) lines += Number(added) + Number(removed);
+      else return null;
     }
     return { lines, binary };
   };

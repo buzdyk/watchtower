@@ -111,7 +111,7 @@ const baseRuns = [
 // With the second argument shapes (WT-877), only these runs. The PRs of the watches are in the git fixture of the test:
 // #10 has 30 changed lines, #11 150, #12 300, #13 600, #14 10 (a squash), and #15 is not in the log. A commit reverts #11
 // by its message, with the repo in an other letter case, and a merge of the branch revert-12-… reverts #12. #16 renames
-// the file of #13, #17 adds a binary file, #21, #22 and #23 are on the edges of the bands, and #18 has 100 lines, which
+// the file of #11, #17 adds a binary file, #21, #22 and #23 are on the edges of the bands, and #18 has 100 lines, which
 // the branch of #19 reverts with git revert -m 1. The branch of #24 has a commit "follow-up (#10)" of 400 lines.
 const usage = (costUsd) => ({ inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheCreationTokens: 0, costUsd, queries: 1 });
 const light50 = { ...shape("output", "light"), skimMaxLines: 50 };
@@ -142,7 +142,8 @@ const shapeRuns = [
   run("s12", "w31", "handoff", at(5, 10), { handoffShape: skim50, usage: usage(1) }),
   // s8: a light run that failed before the reviewer's seat, with usage and no review round, on a merged PR #10.
   run("s8", "w32", "handoff", at(5, 10), { status: "failed", handoffShape: light50, usage: usage(1) }),
-  // s9: PR #16 renames the file of 600 lines of #13: a delete and an add, 1200 lines, as the size rule counts them.
+  // s9: PR #16 renames the file of 150 lines of #11: a delete and an add, 300 lines, as the size rule counts them. As a
+  // rename, git counts 0 lines.
   // s10: PR #17 adds only a binary file: not ≤skim, as the size rule, but ≤200 by its 0 text lines.
   run("s9", "w33", "handoff", at(5, 10), { handoffShape: skim50, usage: usage(1) }),
   run("s10", "w34", "handoff", at(5, 10), { handoffShape: skim50, usage: usage(1) }),
@@ -490,7 +491,7 @@ git init -q -b main "$repo"
   seq 1 10 >f14 && git add f14 && git commit -q -m "a squash (#14)"
   git commit -q --allow-empty -m 'Revert "change 11"' -m "Reverts O/WatchTower#11"
   pr 20 1 revert-12-b12
-  git checkout -q -b b16 && git mv f13 g13 && git commit -q -m "change 16" && git checkout -q main
+  git checkout -q -b b16 && git mv f11 g11 && git commit -q -m "change 16" && git checkout -q main
   git merge -q --no-ff b16 -m "Merge pull request #16 from o/b16"
   git checkout -q -b b17 && printf '\0\1\2' >bin17 && git add bin17 && git commit -q -m "change 17" && git checkout -q main
   git merge -q --no-ff b17 -m "Merge pull request #17 from o/b17"
@@ -541,8 +542,8 @@ check "the size bands table: ≤skim by the limit of the shape, a shape with no 
 ≤200/light* 1 4.00 1.00 0.00 - 0.00 1 4.00 0 1 1
 ≤200/skim* 1 1.00 0.00 0.00 - - 0 - 0 0 0
 ≤500/full* 2 5.50 0.50 0.00 2.00 1.00 0 2.75 0 0 1
+≤500/skim* 1 1.00 0.00 0.00 - - 0 - 0 0 0
 >500/full* 1 - 1.00 0.00 - - 0 - 0 0 0
->500/skim* 1 1.00 0.00 0.00 - - 0 - 0 0 0
 unknown/light 10 1.22 0.00 0.00 - - 0 - 1 0 0
 unknown/skim* 1 1.00 0.00 0.00 - - 0 - 0 0 0" ]'
 check "a PR of an other repo with the number of a PR of origin is unknown, with no revert, and not in the band of that PR" \
@@ -568,8 +569,17 @@ check "a git revert -m 1 of the merge of a PR, merged from a branch, is a revert
 bandrun() { table "Size bands:" | awk -v k="$1" '$1 == k || $1 == k "*" { print $2 }'; }
 check "a PR on the edge of a band is in the band: 50 lines on a limit of 50 in ≤skim, 200 lines in ≤200, 500 lines in ≤500" \
   '[ "$(bandrun ≤skim/skim) $(bandrun ≤200/full) $(bandrun ≤500/full) $(bandrun ">500/full")" = "2 3 2 1" ]'
-check "a PR that renames a file of 600 lines is >500, as the size rule counts a rename: a delete and an add" \
-  '[ "$(table "Size bands:" | grep "^>500/skim" | cut -d" " -f2)" = 1 ]'
+check "a PR that renames a file of 150 lines is ≤500, as the size rule counts a rename: a delete and an add" \
+  '[ "$(bandrun ≤500/skim)" = 1 ] && [ -z "$(bandrun ">500/skim")" ]'
+# A git that finds renames: --no-renames in the args becomes -M. The numstat of #16 then has a record with no counts.
+mkdir "$tmp/renames"
+printf '#!/bin/sh\nfor a; do shift; [ "$a" = --no-renames ] && a=-M; set -- "$@" "$a"; done\nexec %s "$@"\n' "$(command -v git)" >"$tmp/renames/git"
+chmod +x "$tmp/renames/git"
+saved=$out
+out=$(cd "$repo" && PATH="$tmp/renames:$PATH" "$root/scripts/handoff-stats" --since 2026-11-03 --shapes 2>&1)
+check "a count that is not a number gives the band unknown, not >500" \
+  '[ "$(bandrun unknown/skim)" = 2 ] && [ -z "$(bandrun ">500/skim")$(bandrun ≤500/skim)" ]'
+out=$saved
 check "a PR with only a binary file is not ≤skim, as the size rule, but ≤200 by its text lines" \
   '[ "$(table "Size bands:" | grep "^≤200/skim" | cut -d" " -f2)" = 1 ] && [ "$(table "Size bands:" | grep "^≤skim/skim" | cut -d" " -f2)" = 2 ]'
 check "an earlier handoff on the merged PR of its watch gets the band of the PR, not unknown" \
