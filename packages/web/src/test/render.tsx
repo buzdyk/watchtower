@@ -124,7 +124,7 @@ export function fakeClient(overrides: {
   disk?: WebClient["disk"]["get"];
   // The runner of each team that has a runner report (GET /runners). Defaults to none.
   runners?: WebClient["runners"]["list"];
-  // DELETE /runner/drain, "Go on now" of the Ops page.
+  // DELETE /runner/drain. Defaults to a call that fails.
   endDrain?: WebClient["runners"]["endDrain"];
   // GET /health. Defaults to an api that sends no contract version.
   health?: WebClient["health"];

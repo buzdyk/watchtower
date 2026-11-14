@@ -176,7 +176,7 @@ function OpsTeam({ team }: { team: string }) {
   // The number of releases that the list shows. It is here, not in Releases, so that it stays when the tab changes.
   const [shown, setShown] = useState(RELEASES_PAGE);
   const { data } = state;
-  // The drain of the runner of the team (WT-818). The api gives null after until, and the clock of the page hides the
+  // The drain of the runner of the team. The api gives null after until, and the clock of the page hides the
   // line at until also when no load ends.
   const drain = useRunners().live.data?.find((r) => r.team === team)?.drain ?? null;
   const drainLine = drain !== null && Date.parse(drain.until) > now && (
@@ -334,9 +334,9 @@ function OpsTeam({ team }: { team: string }) {
   );
 }
 
-// The drain before a restart of the runner (WT-818): the ops run that drains, the runs of the team that are still
-// running, and the time left until until. The restart waits for these runs. "Go on now" removes the drain record, and
-// the restart runs at once. The ops runs of the team are not in the list: the drain does not wait for them.
+// The drain before a restart of the runner (WT-818): the ops run that drains, the running runs of the team, and the
+// time left. "Go on now" removes the drain record, and the restart runs at once. The ops runs of the team are not in
+// the list: the drain does not wait for them.
 function DrainLine({
   team,
   drain,
