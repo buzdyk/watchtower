@@ -39,14 +39,16 @@
 //                   here does not count its worktree (fixHereBlock).
 //   resumeFix       the runner resumes the latest run with the chat-reply wakeup of the Fix here message.
 //   agentFixed      POST /extractions/:id/fixed (fix_extraction in packages/runner/src/tools.ts): a run of the
-//                   watch, and the extraction is fixing.
+//                   watch, the extraction is fixing, and the api did not store the merge. fix_extraction first
+//                   reads the PR on GitHub, and calls the api only while it did not merge.
 //   unfix           POST /extractions/:id/unfix: fixing, on a watch that is not done. withdrawFixMessage withdraws
 //                   the message while no turn got it.
 //   markDone        doneBlocker in packages/api/src/routes/watches.ts: the checks of the base, a message that waits
 //                   (messageWaits), and last the unfiled extractions (unfiledBlock).
 //   checkMerged     endMergedWatch() and fileLeftovers() in packages/runner/src/pr-flow.ts, and markMerged in
-//                   watches.ts: when the unfiled block is the only block, the runner files each unfiled extraction
-//                   that is not filing and has no error, with leftover.
+//                   watches.ts: the first store of the merge sets each fixing extraction back to unfiled
+//                   (unfixMerged). When the unfiled block is the only block, the runner files each unfiled
+//                   extraction that is not filing and has no error, with leftover.
 module extractions {
   import base.* from "./base"
   import pr as S3 from "./pr"
@@ -83,15 +85,22 @@ module extractions {
     }
   def latest(watch: int): int = w.latestRun.get(watch)
 
-  def unfiledOf(watch: int): Set[int] = EXTRACTIONS.filter(e => ext(e).watch == watch and ext(e).status == Unfiled)
+  pure def unfiledIn(x: World, watch: int): Set[int] =
+    EXTRACTIONS.filter(e => x.extractions.get(e).watch == watch and x.extractions.get(e).status == Unfiled)
   // A chat-reply wakeup with no ack (messageWaits).
-  def messageWaits(watch: int): bool =
-    pending(w).exists(k => k.reason == ChatReply and runWatch.get(k.runId) == watch)
+  pure def messageWaitsIn(x: World, watch: int): bool =
+    pending(x).exists(k => k.reason == ChatReply and runWatch.get(k.runId) == watch)
   // The checks of doneBlocker before the unfiled check.
-  def otherBlock(watch: int): bool = doneBlocked(w, watch) or messageWaits(watch)
-  def blockedX(watch: int): bool = otherBlock(watch) or unfiledOf(watch).size() > 0
+  pure def otherBlockIn(x: World, watch: int): bool = doneBlocked(x, watch) or messageWaitsIn(x, watch)
+  pure def blockedIn(x: World, watch: int): bool = otherBlockIn(x, watch) or unfiledIn(x, watch).size() > 0
   // isUnfiledBlock (packages/contract/src/schemas.ts) in endMergedWatch(): the unfiled check is the block.
-  def onlyUnfiledBlock(watch: int): bool = not(otherBlock(watch)) and unfiledOf(watch).size() > 0
+  pure def onlyUnfiledBlockIn(x: World, watch: int): bool = not(otherBlockIn(x, watch)) and unfiledIn(x, watch).size() > 0
+
+  def unfiledOf(watch: int): Set[int] = unfiledIn(w, watch)
+  def messageWaits(watch: int): bool = messageWaitsIn(w, watch)
+  def otherBlock(watch: int): bool = otherBlockIn(w, watch)
+  def blockedX(watch: int): bool = blockedIn(w, watch)
+  def onlyUnfiledBlock(watch: int): bool = onlyUnfiledBlockIn(w, watch)
 
   // requireUnfiled: unfiled and not filing.
   def isOpen(e: int): bool = ext(e).status == Unfiled and not(ext(e).fileWakeup)
@@ -133,7 +142,15 @@ module extractions {
   def canDefer(e: int): bool = and { isOpen(e), ext(e).hinted, not(ext(e).deferred), overseerChoice(e) == NoAction }
   def canHint(e: int): bool = isOpen(e) and not(ext(e).hinted)
   def canUnfix(e: int): bool = ext(e).status == Fixing and not(w.watchDone.get(ext(e).watch))
-  def canFixed(e: int, r: int): bool = and { ext(e).status == Fixing, w.runs.get(r).inTurn, runWatch.get(r) == ext(e).watch }
+  // fix_extraction calls the api only while GitHub says that the PR did not merge, and the fixed route refuses
+  // after the api stored the merge.
+  def canFixed(e: int, r: int): bool = and {
+    ext(e).status == Fixing,
+    w.runs.get(r).inTurn,
+    runWatch.get(r) == ext(e).watch,
+    S3::pr(ext(e).watch).status != PrMerged,
+    not(S3::pr(ext(e).watch).mergedSeen),
+  }
   // canStartWatch: the issue has no watch yet.
   def canStartOn(e: int): bool = runsOf(ISSUE_WATCH.get(e)).forall(r => w.runs.get(r).status == NoRun)
   // A watch exists after the start of its first run.
@@ -188,6 +205,17 @@ module extractions {
     })
     if (start) queueLatest(y, ISSUE_RUN.get(e), if (x.fileThen == ThenScope) Scoping else Implementation) else y
   }
+
+  // unfixIt: unfiled again, and a chat-reply wakeup of its message with no ack is withdrawn (withdrawFixMessage).
+  pure def unfixIt(x: World, e: int): World = {
+    val y = setExt(x, e, z => { ...z, status: Unfiled, error: false, decidedBy: Undecided, decision: NoAction })
+    { ...y, wakeups: y.wakeups.map(k => if (k.reason == ChatReply and k.ref == e and not(k.acked)) { ...k, acked: true, delivered: false } else k) }
+  }
+  // unfixMerged in markMerged: each fixing extraction of the watch is unfiled again.
+  pure def unfixAll(x: World, watch: int): World = EXTRACTIONS.fold(x, (acc, e) => {
+    val y = acc.extractions.get(e)
+    if (y.watch == watch and y.status == Fixing) unfixIt(acc, e) else acc
+  })
 
   // fileLeftovers: each unfiled extraction of the watch that is not filing and has no error.
   pure def fileLeftovers(x: World, watch: int): World = EXTRACTIONS.fold(x, (acc, e) => {
@@ -277,11 +305,7 @@ module extractions {
 
   action unfix(e: int): bool = all {
     canUnfix(e),
-    val y = setExt(w, e, x => { ...x, status: Unfiled, error: false, decidedBy: Undecided, decision: NoAction })
-    S3::w' = {
-      ...y,
-      wakeups: y.wakeups.map(k => if (k.reason == ChatReply and k.ref == e and not(k.acked)) { ...k, acked: true, delivered: false } else k),
-    }.tick(),
+    S3::w' = unfixIt(w, e).tick(),
   }
 
   // --- The runner and Linear ---------------------------------------------------------------------
@@ -329,10 +353,12 @@ module extractions {
 
   action checkMerged: bool = all {
     S3::canCheckMerged(SOURCE),
-    val y = S3::setPr(w, SOURCE, p => { ...p, mergedSeen: true })
-    val z = if (onlyUnfiledBlock(SOURCE)) fileLeftovers(y, SOURCE) else y
+    // The first store of the merge sets each fixing extraction back to unfiled, before the checks of Mark done.
+    val merged = S3::setPr(w, SOURCE, p => { ...p, mergedSeen: true })
+    val y = if (S3::pr(SOURCE).mergedSeen) merged else unfixAll(merged, SOURCE)
+    val z = if (onlyUnfiledBlockIn(y, SOURCE)) fileLeftovers(y, SOURCE) else y
     S3::w' = (
-      if (blockedX(SOURCE)) z
+      if (blockedIn(y, SOURCE)) z
       else S3::setPr({ ...y, watchDone: y.watchDone.set(SOURCE, true) }, SOURCE, p => { ...p, mergeDone: true, mergeEnds: p.mergeEnds + 1 })
     ).tick(),
   }
@@ -389,6 +415,9 @@ module extractions {
   val jevOnlyWithAuto = EXTRACTIONS.forall(e => ext(e).decidedBy == DecidedByJev implies
     (w.extractionAuto and Set(FileAction, DropAction, FixAction).contains(ext(e).decision)))
 
+  // No fixed extraction whose fix came after the merge of the PR: that fix is not in the PR (WT-595).
+  val fixInPr = EXTRACTIONS.forall(e => ext(e).status == Fixed implies not(ext(e).fixedAfterMerge))
+
   // The runner files a leftover with File, and no watch starts. The watch can get a new PR later, so the rule
   // does not read the PR: leftoverTest and leftoverWaitsTest show when the filing comes.
   val leftoverNoWatch = EXTRACTIONS.forall(e => ext(e).decidedBy == DecidedByWatchtower implies and {
@@ -407,10 +436,8 @@ module extractions {
     overseerFollowsHint,
     jevOnlyWithAuto,
     leftoverNoWatch,
+    fixInPr,
   }
-
-  // A gap: a fixed extraction whose fix came after the merge of the PR. The fix is not in the PR.
-  val fixInPr = EXTRACTIONS.forall(e => ext(e).status == Fixed implies not(ext(e).fixedAfterMerge))
 
   // --- Witnesses ---------------------------------------------------------------------------------
 
@@ -455,15 +482,17 @@ module extractions {
       .then(checkMerged)
       .expect(and { inv, w.watchDone.get(2), S3::pr(2).mergeDone, EXTRACTIONS.forall(e => ext(e).status == Filed and ext(e).startedWatch == 0) })
 
-  // The merge files no leftover while another check of Mark done fails: here the Fix here message of extraction 1
-  // waits for its run. After the fix, a later check files extraction 2.
+  // The merge files no leftover while another check of Mark done fails: here the turn of the Fix here message of
+  // extraction 1 runs. The merge sets extraction 1 back to unfiled. After the turn, a later check files both.
   run leftoverWaitsTest =
     recorded(false).then(record(2, 2, false)).then(devDone(2)).then(decide(ByUser, 1, FixAction))
-      .then(mergePr).then(checkMerged)
-      .expect(and { inv, not(ext(2).fileWakeup), ext(2).status == Unfiled, S3::pr(2).mergedSeen })
-      .then(resumeFix(2)).then(agentFixed(1, 2)).then(endFixTurn(2, Done))
+      .then(resumeFix(2)).then(mergePr).then(checkMerged)
+      .expect(and { inv, not(ext(2).fileWakeup), ext(2).status == Unfiled, ext(1).status == Unfiled, S3::pr(2).mergedSeen })
+      .then(endFixTurn(2, Done))
       .then(checkMerged)
-      .expect(and { inv, ext(2).fileWakeup, ext(2).decidedBy == DecidedByWatchtower, not(w.watchDone.get(2)) })
+      .expect(and {
+        inv, EXTRACTIONS.forall(e => ext(e).fileWakeup and ext(e).decidedBy == DecidedByWatchtower), not(w.watchDone.get(2)),
+      })
 
   // The overseer defers an extraction with no clear winner, and cannot decide it. The user drops it, and files
   // it later: File undoes the drop.
@@ -571,24 +600,48 @@ module extractions {
         inv, overseerChoice(1) == FixAction, not(canDecide(ByOverseer, 1, FixAction)), canDecide(ByUser, 1, FixAction),
       })
 
-  // A watch ends with a fixing extraction when the turn of the message ends with no fix. The user sets it back
-  // to unfiled only after a reopen.
-  run fixingAtEndTest =
+  // The turn of the message ends with no fix. The merge sets the fixing extraction back to unfiled and files it
+  // as a leftover, so the watch does not end with it fixing.
+  run fixingAtMergeTest =
     recorded(false).then(devDone(2)).then(decide(ByUser, 1, FixAction))
       .then(resumeFix(2)).then(endFixTurn(2, Done))
       .then(mergePr).then(checkMerged)
+      .expect(and { inv, not(w.watchDone.get(2)), ext(1).status == Unfiled, ext(1).fileWakeup, ext(1).decidedBy == DecidedByWatchtower })
+      .then(createIssue(1)).then(link(1)).then(ackFile(1))
+      .then(checkMerged)
+      .expect(and { inv, w.watchDone.get(2), ext(1).status == Filed })
+
+  // A watch that the user marks done keeps its fixing extraction. The user sets it back to unfiled only after a
+  // reopen.
+  run fixingAtDoneTest =
+    recorded(false).then(devDone(2)).then(decide(ByUser, 1, FixAction))
+      .then(resumeFix(2)).then(endFixTurn(2, Done))
+      .then(markDone(2))
       .expect(and { inv, w.watchDone.get(2), ext(1).status == Fixing, not(canUnfix(1)) })
       .then(reopen)
       .expect(canUnfix(1))
       .then(unfix(1))
-      .expect(and { inv, not(canMarkDone(2)), not(S3::canCheckMerged(SOURCE)) })
+      .expect(and { inv, not(canMarkDone(2)) })
 
-  // Gap (WT-595): the user merges the PR on GitHub while the turn of the Fix here message runs. The agent pushes
-  // to the merged branch and calls fix_extraction, and the api marks the extraction fixed. The fix is not in the
-  // PR. The fixed route reads no merge, and fixHereBlock reads only the merge that the api stored.
+  // WT-595: the user merges the PR on GitHub while the turn of the Fix here message runs. fix_extraction reads the
+  // merge on GitHub and does not mark the extraction fixed. The merge sets it back to unfiled and files it as a
+  // leftover.
   run fixAfterMergeTest =
     recorded(false).then(devDone(2)).then(decide(ByUser, 1, FixAction))
-      .then(resumeFix(2)).then(mergePr).then(agentFixed(1, 2)).then(endFixTurn(2, Done))
+      .then(resumeFix(2)).then(mergePr)
+      .expect(not(canFixed(1, 2)))
+      .then(endFixTurn(2, Done))
       .then(checkMerged)
-      .expect(and { inv, not(fixInPr), w.watchDone.get(2) })
+      .expect(and { inv, ext(1).status == Unfiled, ext(1).fileWakeup, ext(1).decidedBy == DecidedByWatchtower })
+
+  // WT-595: the user picks Fix here after the merge on GitHub and before the runner stores it. The store of the
+  // merge sets the extraction back to unfiled and withdraws the message that no turn got. The fixed route refuses
+  // after the merge.
+  run fixHereAfterMergeTest =
+    recorded(false).then(devDone(2)).then(mergePr).then(decide(ByUser, 1, FixAction))
+      .then(checkMerged)
+      .expect(and {
+        inv, ext(1).status == Unfiled, ext(1).fileWakeup, ext(1).decidedBy == DecidedByWatchtower, not(messageWaits(2)),
+        not(canResumeFix(2)), not(canFixed(1, 2)),
+      })
 }

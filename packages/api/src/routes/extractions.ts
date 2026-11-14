@@ -258,7 +258,7 @@ async function fixHere(tx: Store, extraction: Extraction, decidedBy: ExtractionD
 // delivered: the runner acks it later in the turn, and the agent gets the message. The global write lock
 // (ADR 0014) makes the check exact. An interrupted run keeps its turnWakeupId, so the check also needs the
 // status running. A null messageId (a Fix here from before fixMessageId) changes no message.
-async function withdrawFixMessage(tx: Store, messageId: string | null) {
+export async function withdrawFixMessage(tx: Store, messageId: string | null) {
   if (!messageId) return;
   const ofMessage = and(eq(wakeups.reason, "chat-reply"), eq(wakeups.refId, messageId));
   const delivered = await first(
@@ -315,6 +315,19 @@ export async function withdrawWaitingFixes(tx: Store, run: { id: string; watchId
       ),
     );
   for (const { id, messageId } of waiting) {
+    await withdrawFixMessage(tx, messageId);
+    await tx.update(extractions).set({ status: "unfiled", error: null, decidedBy: null }).where(eq(extractions.id, id));
+  }
+}
+
+// The api stored the merge of the PR of the watch (markMerged), so a later fix is not in the PR. Each fixing
+// extraction of the watch is unfiled again, as /unfix does, and the merge files it as a leftover (ADR 0016).
+export async function unfixMerged(tx: Store, watchId: string) {
+  const fixing = await tx
+    .select({ id: extractions.id, messageId: extractions.fixMessageId })
+    .from(extractions)
+    .where(and(eq(extractions.watchId, watchId), eq(extractions.status, "fixing")));
+  for (const { id, messageId } of fixing) {
     await withdrawFixMessage(tx, messageId);
     await tx.update(extractions).set({ status: "unfiled", error: null, decidedBy: null }).where(eq(extractions.id, id));
   }
@@ -612,7 +625,8 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
       return c.json(row satisfies Extraction);
     })
     // The agent pushed the fix: fix_extraction of a run of the watch of the extraction. A repeat call with
-    // the same sha gets the extraction as it is.
+    // the same sha gets the extraction as it is. 409 after the api stored the merge of the PR of the watch: the
+    // fix is not in the PR (WT-595).
     .post("/:id/fixed", async (c) => {
       const { runId, sha } = await readBody(c, FixedExtraction);
       const row = await db.write(async (tx) => {
@@ -624,6 +638,9 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
         if (extraction.status === "fixed" && extraction.sha === sha) return extraction;
         if (extraction.status === "fixed") throw conflict(`extraction is already fixed in ${extraction.sha}`);
         if (extraction.status !== "fixing") throw conflict(`extraction is ${extraction.status}, not fixing`);
+        if (extraction.watchId !== null && (await requireWatch(tx, extraction.watchId)).prMergedAt) {
+          throw conflict("the PR of the watch merged");
+        }
         const [row] = await tx
           .update(extractions)
           .set({ status: "fixed", sha, decidedAt: now() })

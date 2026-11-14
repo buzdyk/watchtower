@@ -24,6 +24,7 @@ import {
 import { z } from "zod";
 import { decisionComment } from "./activity.ts";
 import { createAnswerTools, type SavedReplies } from "./answer-tools.ts";
+import type { GitHubPort } from "./github.ts";
 import { createHandoffTools, PUSH_BRANCH, uploadProofTool } from "./handoff-tools.ts";
 import { createIssueTools, type IssueToolContext } from "./issue-tools.ts";
 import type { LinearPort } from "./linear.ts";
@@ -72,6 +73,9 @@ export type ToolContext = {
   // search_web: the fence with the findings of a search session (ADR 0030). Only a scoping run and a chat get the
   // tool, also when the context of another run has `search`.
   search?: (question: string, signal?: AbortSignal) => Promise<string>;
+  // The watch of the run, and GitHub in the primary checkout (cwd). fix_extraction reads the state of the PR of the
+  // watch before it calls the api: a fix after the merge is not in the PR (WT-595). Without it, no check.
+  prCheck?: { watchId: string; github: Pick<GitHubPort, "prState">; cwd: string };
 };
 
 export type Toolset = {
@@ -158,6 +162,7 @@ export function createToolset({
   test,
   search,
   secrets,
+  prCheck,
 }: ToolContext): Toolset {
   let asked = false;
 
@@ -284,13 +289,25 @@ export function createToolset({
   }
   tools.push(
     // The user picked Fix here on an extraction. The api checks that the extraction is fixing and that the
-    // run is a run of its watch.
+    // run is a run of its watch. The api stores the merge of the PR only at the next poll of the runner, so the
+    // tool first asks GitHub: after the merge, the fix is not in the PR, and the tool does not call the api. A
+    // failed GitHub call is a tool error, and the agent can call again.
     tool(
       FIX_EXTRACTION,
       "Mark an extraction fixed after the user asked you to fix it here: the extraction ID and the full sha of the pushed commit of the fix.",
       { extractionId: Id, ...fixedShape },
       ({ extractionId, ...args }) =>
         call(FixedExtraction, { ...args, runId }, async (input) => {
+          if (prCheck) {
+            const { prUrl } = await client.watches.get(prCheck.watchId);
+            if (prUrl && (await prCheck.github.prState({ cwd: prCheck.cwd, url: prUrl })).state === "MERGED") {
+              return {
+                extractionId,
+                status: "not fixed",
+                reason: `The PR ${prUrl} merged, so the fix is not in it and not on main. The extraction is not marked fixed. The merge files it as a leftover.`,
+              };
+            }
+          }
           const extraction = await client.extractions.fixed(extractionId, input);
           return { extractionId: extraction.id, status: extraction.status, sha: extraction.sha };
         }),

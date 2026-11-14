@@ -1224,6 +1224,85 @@ describe("fix here", () => {
       });
     });
   });
+
+  // A fix after the merge of the PR is not in the PR and not on main (WT-595).
+  describe("after the merge of the PR", () => {
+    const pr = "https://github.com/buzdyk/watchtower/pull/9";
+    const mergedAt = "2026-10-28T09:00:00.000Z";
+    const chatReplies = async (client: Client) => (await client.wakeups.pending({ team: "WT" })).filter((w) => w.reason === "chat-reply");
+    const withdrawnAt = async (client: Client, watchId: string) => (await userMessages(client, watchId))[0]!.withdrawnAt;
+
+    // A watch with a PR, and an extraction of it that is fixing.
+    async function fixing() {
+      const t = await inWorktree();
+      await t.client.watches.setPr(t.run.watchId!, { prUrl: pr });
+      await t.client.extractions.fixHere(t.e.id);
+      return t;
+    }
+
+    it("refuses a fixed when the watch has prMergedAt, and the extraction stays fixing", async () => {
+      const { call, client, db, run, e } = await fixing();
+      // The merge of the api unfixes the extraction, so the test sets prMergedAt in the store: the state of a merge
+      // that a fix here comes after.
+      await db.update(watches).set({ prMergedAt: mergedAt }).where(eq(watches.id, run.watchId!));
+      expect(await call("POST", `/extractions/${e.id}/fixed`, { runId: run.id, sha })).toEqual({
+        status: 409,
+        body: { error: "the PR of the watch merged" },
+      });
+      expect(await client.extractions.get(e.id)).toMatchObject({ status: "fixing", sha: null, decidedBy: "user" });
+    });
+
+    it("gives a repeat fixed with the same sha the extraction as it is, also after the merge", async () => {
+      const { call, client, run, e } = await fixing();
+      const first = await call("POST", `/extractions/${e.id}/fixed`, { runId: run.id, sha });
+      expect(first.body).toMatchObject({ status: "fixed", sha });
+      await client.runs.update(run.id, { status: "done" });
+      await client.watches.merged(run.watchId!, { prUrl: pr, mergedAt });
+      expect(await call("POST", `/extractions/${e.id}/fixed`, { runId: run.id, sha })).toEqual(first);
+      expect(await client.extractions.get(e.id)).toEqual(first.body);
+    });
+
+    it("sets a fixing extraction back to unfiled when it stores the merge, and withdraws the message that no agent got", async () => {
+      const { client, db, run, e } = await fixing();
+      await client.runs.update(run.id, { status: "done" });
+      const [wakeup] = await chatReplies(client);
+      const { watch, blocked } = await client.watches.merged(run.watchId!, { prUrl: pr, mergedAt });
+      expect(watch).toMatchObject({ prMergedAt: mergedAt, doneAt: null });
+      // The unfiled check is the only block: the runner files the extraction as a leftover (ADR 0016).
+      expect(blocked).toBe("the watch has 1 unfiled extraction");
+      expect(await client.extractions.get(e.id)).toMatchObject({ status: "unfiled", decidedBy: null, error: null });
+      expect(await withdrawnAt(client, run.watchId!)).not.toBeNull();
+      expect(await chatReplies(client)).toEqual([]);
+      const [row] = await db.select().from(wakeups).where(eq(wakeups.id, wakeup!.id));
+      expect(row).toMatchObject({ delivered: false, ackedAt: expect.any(String) });
+    });
+
+    it("keeps the message that the agent got, and a late fixed gets 409", async () => {
+      const { call, client, run, e } = await fixing();
+      const [wakeup] = await chatReplies(client);
+      await client.wakeups.ack(wakeup!.id);
+      // The turn of the message runs: the active run is the block, so the runner files nothing yet.
+      const { blocked } = await client.watches.merged(run.watchId!, { prUrl: pr, mergedAt });
+      expect(blocked).toBe("the watch has a queued, running, waiting or interrupted run");
+      expect(await client.extractions.get(e.id)).toMatchObject({ status: "unfiled", decidedBy: null });
+      expect(await withdrawnAt(client, run.watchId!)).toBeNull();
+      expect(await call("POST", `/extractions/${e.id}/fixed`, { runId: run.id, sha })).toEqual({
+        status: 409,
+        body: { error: "extraction is unfiled, not fixing" },
+      });
+    });
+
+    it("changes no extraction when prMergedAt or mergeDoneAt is already set, or the user marked the watch done", async () => {
+      for (const set of [{ prMergedAt: mergedAt }, { mergeDoneAt: mergedAt, prMergedAt: mergedAt, doneAt: mergedAt }, { doneAt: mergedAt }]) {
+        const { client, db, run, e } = await fixing();
+        await client.runs.update(run.id, { status: "done" });
+        await db.update(watches).set(set).where(eq(watches.id, run.watchId!));
+        await client.watches.merged(run.watchId!, { prUrl: pr, mergedAt });
+        expect(await client.extractions.get(e.id)).toMatchObject({ status: "fixing", decidedBy: "user" });
+        expect(await withdrawnAt(client, run.watchId!)).toBeNull();
+      }
+    });
+  });
 });
 
 describe("the list of all the extractions", () => {

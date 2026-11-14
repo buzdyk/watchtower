@@ -1114,6 +1114,30 @@ describe("wakeups", () => {
     expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
   });
 
+  it("fix_extraction of a turn does not mark the extraction fixed when GitHub says that the PR of the watch merged (WT-595)", async () => {
+    const sha = "0123456789abcdef0123456789abcdef01234567";
+    const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
+    let fixed: unknown;
+    const { fake, runner, github } = setup(async function* ({ call }) {
+      yield init("sdk-1");
+      fixed = await call("fix_extraction", { extractionId: "e1", sha });
+      yield result();
+    });
+    fake.runs.get.mockResolvedValue(
+      stored({ kind: "dev", status: "done", branch: "greg/wt-12-store-the-runs", worktree: "/wt/WT-12" }),
+    );
+    fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
+    github.prState.mockResolvedValue({ state: "MERGED", mergedAt: "2026-10-28T09:00:00Z", base: "main" });
+    const text = 'Fix the extraction "Retry the Linear sync" here (extraction ID: e1).';
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", author: "user", runId: null, text })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(github.prState).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl });
+    expect(fake.extractions.fixed).not.toHaveBeenCalled();
+    expect(JSON.stringify(fixed)).toContain("not marked fixed");
+  });
+
   it("a chat-reply resume after the removal waits for the slot of the sweep, makes the worktree again at r.worktree, and continues the session", async () => {
     // A slot of the sweep runs: it removes the worktree of the done watch, and ends at endSlot.
     let endSlot!: () => void;

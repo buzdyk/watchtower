@@ -52,7 +52,7 @@ import { conflict, notFound, now, readBody, teamOfKey, validate } from "../http.
 import { ACTIVITY_RETENTION_DAYS, listWatchActivity } from "./activity.ts";
 import { listAsks } from "./asks.ts";
 import { dropChecks, dropChecksOfPr, listChecks } from "./checks.ts";
-import { listExtractions } from "./extractions.ts";
+import { listExtractions, unfixMerged } from "./extractions.ts";
 import { addUserMessage, latestRunUnstarted, listMessages, messageWaits } from "./messages.ts";
 import { ofWatch } from "./owner.ts";
 import { listReplyRounds } from "./reply-rounds.ts";
@@ -390,10 +390,12 @@ async function markDone(store: Store, id: string): Promise<Watch> {
 // the watch open, and a later call tries again. prMergedAt keeps its first value. A watch that the user
 // marked done keeps its doneAt and gets no mergeDoneAt. When prUrl is not the PR of the watch, the call
 // writes nothing: the watch got a new PR after the runner read its list. samePr compares the PRs as the
-// runner does, so a rename of the repo keeps the merge.
+// runner does, so a rename of the repo keeps the merge. The first store of prMergedAt on an open watch sets each
+// fixing extraction back to unfiled before the checks (unfixMerged), so the runner files it as a leftover.
 async function markMerged(store: Store, id: string, prUrl: string, mergedAt: string): Promise<MergedWatchResult> {
   const watch = await requireWatch(store, id);
   if (!watch.prUrl || !samePr(watch.prUrl, prUrl) || watch.mergeDoneAt) return { watch, blocked: null };
+  if (!watch.prMergedAt && !watch.doneAt) await unfixMerged(store, watch.id);
   const blocked = watch.doneAt ? null : await doneBlocker(store, watch);
   const prMergedAt = watch.prMergedAt ?? mergedAt;
   if (watch.doneAt || blocked) {
