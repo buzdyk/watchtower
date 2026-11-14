@@ -244,7 +244,7 @@ describe("chatAbout", () => {
         team: "WT",
         blocked: null,
         facts: [],
-      });
+      }, { actor: "user", via: null, marked: false });
     });
     expect(result).toMatchObject({ created: false, started: { chat: { id: "rival", extractionId: e.id }, run: null } });
     expect((await db.select().from(chats)).map((c) => c.id)).toEqual(["rival"]);

@@ -497,7 +497,7 @@ describe("close a chat from the list", () => {
     chatListItem({ id: "c2", title: "Second chat" }),
     chatListItem({ id: "c3", title: "Third chat" }),
   ];
-  const closedChat = (id: string) => ({ id, team: "WT", startedBy: "user" as const, createdAt: "2026-10-20T10:00:00.000Z", closedAt: "2026-10-20T12:00:00.000Z" });
+  const closedChat = (id: string) => ({ id, team: "WT", startedBy: "user" as const, startedVia: null, createdAt: "2026-10-20T10:00:00.000Z", closedAt: "2026-10-20T12:00:00.000Z", extractionId: null, askId: null });
 
   it("closes the chat, takes its row from the Open list and moves the focus to the next row", async ({ signal }) => {
     const user = setupUser(signal);
@@ -717,7 +717,7 @@ describe("open a chat from the list", () => {
     chatListItem({ id: "c2", title: "Second chat", closedAt }),
     chatListItem({ id: "c3", title: "Third chat", closedAt }),
   ];
-  const openedChat = (id: string) => ({ id, team: "WT", startedBy: "user" as const, createdAt: "2026-10-20T10:00:00.000Z", closedAt: null });
+  const openedChat = (id: string) => ({ id, team: "WT", startedBy: "user" as const, startedVia: null, createdAt: "2026-10-20T10:00:00.000Z", closedAt: null, extractionId: null, askId: null });
 
   // The page with the Closed filter on.
   async function closedList(user: ReturnType<typeof setupUser>, client: ReturnType<typeof fakeClient>) {

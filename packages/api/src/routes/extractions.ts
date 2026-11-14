@@ -615,6 +615,7 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
     // the chat that it has. Only an unfiled extraction gets a new chat, also while filing or after a failed filing.
     // The extraction stays as it is.
     .post("/:id/chat", async (c) => {
+      const writer = writerOf(c);
       const { started, created } = await db.write(async (tx) => {
         const e = await requireExtraction(tx, c.req.param("id"));
         return chatAbout(tx, {
@@ -627,7 +628,7 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
           team: e.team,
           blocked: e.status === "unfiled" ? null : `extraction is already ${e.status}`,
           facts: [`Team: ${e.team}`],
-        });
+        }, writer);
       });
       return c.json(started satisfies ChatOfItem, created ? 201 : 200);
     })

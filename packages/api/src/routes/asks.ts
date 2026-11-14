@@ -5,6 +5,7 @@ import { Ask, type ChatOfItem, RecordAsk } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { asks, chats, fields, issues, runs, watches } from "../db/schema.ts";
 import { conflict, notFound, now, readBody, validate } from "../http.ts";
+import { writerOf } from "../writer.ts";
 import { chatAbout, ownerTeam } from "./chats.ts";
 import { requireWatchRun } from "./owner.ts";
 import { requireRun } from "./runs.ts";
@@ -81,6 +82,7 @@ export function askRoutes(db: Api) {
     // A chat about the ask, in the team of its watch or its chat: 201 with the new chat and its first run, or 200 with
     // the chat that it has. Only an open ask gets a new chat. The ask stays as it is.
     .post("/:id/chat", async (c) => {
+      const writer = writerOf(c);
       const { started, created } = await db.write(async (tx) => {
         const ask = await requireAsk(tx, c.req.param("id"));
         return chatAbout(tx, {
@@ -93,7 +95,7 @@ export function askRoutes(db: Api) {
           team: await ownerTeam(tx, ask),
           blocked: ask.status === "open" ? null : `ask is already ${ask.status}`,
           facts: [`URL: ${ask.url ?? "none"}`, `Label: ${ask.urlLabel ?? "none"}`],
-        });
+        }, writer);
       });
       return c.json(started satisfies ChatOfItem, created ? 201 : 200);
     })

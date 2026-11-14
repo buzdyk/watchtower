@@ -17,7 +17,7 @@ function deferred<T>() {
 const started = (over: { extractionId?: string; askId?: string }) => {
   const chat = chatWithRuns({ id: "c7", extractionId: over.extractionId ?? null, askId: over.askId ?? null });
   const { runs: [run], ...rest } = chat;
-  return { chat: { id: rest.id, team: rest.team, startedBy: rest.startedBy, createdAt: rest.createdAt, closedAt: rest.closedAt, extractionId: rest.extractionId, askId: rest.askId }, run: run! };
+  return { chat: { id: rest.id, team: rest.team, startedBy: rest.startedBy, startedVia: rest.startedVia, createdAt: rest.createdAt, closedAt: rest.closedAt, extractionId: rest.extractionId, askId: rest.askId }, run: run! };
 };
 
 describe("Chat on an ask", () => {
