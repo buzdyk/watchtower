@@ -1,9 +1,19 @@
+import { createReadStream } from "node:fs";
 import { mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { setup, TOKEN } from "./helpers.ts";
+
+// createReadStream as it is, with a record of its calls: a HEAD request opens no file.
+vi.mock("node:fs", async (actual) => {
+  const fs = await actual<typeof import("node:fs")>();
+  return { ...fs, createReadStream: vi.fn(fs.createReadStream) };
+});
+
+// A time after the mtime of each package of a test: a decoy with it is the newest file of the directory.
+const FUTURE = new Date(Date.now() + 3_600_000);
 
 // The api serves the runner package of its own contract (ADR 0033, Runner package).
 describe("GET /runner-package", () => {
@@ -51,13 +61,29 @@ describe("GET /runner-package", () => {
     expect(head.body).toBeNull();
   });
 
+  it("opens the file of the package on GET, and not on HEAD", async () => {
+    const { dir, get } = await withPackage(Buffer.from("x"));
+    vi.mocked(createReadStream).mockClear();
+    await (await get(`?contract=${CONTRACT_VERSION}`, TOKEN, "HEAD")).arrayBuffer();
+    expect(createReadStream).not.toHaveBeenCalled();
+    await (await get(`?contract=${CONTRACT_VERSION}`)).arrayBuffer();
+    expect(createReadStream).toHaveBeenCalledWith(join(dir, `${CONTRACT_VERSION}.${DIGEST}.tgz`));
+  });
+
   it("serves the newest package of the contract when the directory has two, and no file of another name", async () => {
     const { dir, get } = await withPackage(Buffer.from("old"));
     const newer = "e".repeat(64);
     await writeFile(join(dir, `${CONTRACT_VERSION}.${newer}.tgz`), "new");
     await utimes(join(dir, `${CONTRACT_VERSION}.${DIGEST}.tgz`), new Date(1_000_000), new Date(1_000_000));
-    await writeFile(join(dir, `${CONTRACT_VERSION}.tgz`), "no digest");
-    await writeFile(join(dir, `${CONTRACT_VERSION}.${"f".repeat(64)}.tgz.tmp`), "not a package");
+    // The decoys are newer than each package, so only their names keep them out.
+    for (const [name, text] of [
+      [`${CONTRACT_VERSION}.tgz`, "no digest"],
+      [`${CONTRACT_VERSION}.${"f".repeat(64)}.tgz.tmp`, "not a package"],
+      [`x${CONTRACT_VERSION}.${"f".repeat(64)}.tgz`, "not a package"],
+    ]) {
+      await writeFile(join(dir, name!), text!);
+      await utimes(join(dir, name!), FUTURE, FUTURE);
+    }
     const res = await get(`?contract=${CONTRACT_VERSION}`);
     expect(res.headers.get("etag")).toBe(`"${newer}"`);
     expect(await res.text()).toBe("new");
@@ -93,6 +119,7 @@ describe("GET /runner-package", () => {
     const newer = "e".repeat(64);
     await writeFile(join(dir, `${CONTRACT_VERSION}.${newer}.tgz`), "new");
     await writeFile(join(dir, `${"0".repeat(64)}.${"f".repeat(64)}.tgz`), "of another contract");
+    await utimes(join(dir, `${"0".repeat(64)}.${"f".repeat(64)}.tgz`), FUTURE, FUTURE);
     expect(await call("GET", "/health", undefined, null)).toEqual({ status: 200, body: { ok: true, contract: CONTRACT_VERSION, digest: newer } });
   });
 
