@@ -2,13 +2,14 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
-import { ApiRequestError, type InProgressWatch, type ReplyRound, type ReplyRoundStatus, Run, UnreadableBodyError, UnreadableRunError, type WaitingChecks, type Wakeup } from "@watchtower/contract";
+import { ApiRequestError, type HandoffAfterDev, type InProgressWatch, type MergeMain, type ReplyRound, type ReplyRoundStatus, Run, UnreadableBodyError, UnreadableRunError, type WaitingChecks, type Wakeup } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { describe, expect, it, vi } from "vitest";
 import { createCheckout } from "../src/checkout.ts";
 import { LinearLastingError, type LinearIssue } from "../src/linear.ts";
 import { textHash } from "../src/publish.ts";
 import { CONTRACT_STOP } from "../src/claim.ts";
+import { fixedSettings } from "../src/config.ts";
 import { createRunner, linearNote, type RunnerDeps } from "../src/runner.ts";
 import { POST_TIMEOUT_MS } from "../src/post.ts";
 import { chatReplyPrompt, handoffPrompt } from "../src/prompts.ts";
@@ -18,6 +19,7 @@ import type { ChangeStream, StreamEvent } from "../src/events.ts";
 import { createWorktrees, type ExecFn } from "../src/worktree.ts";
 import {
   assistant,
+  storeSettings,
   check as checkOf,
   deferred,
   draft,
@@ -85,6 +87,7 @@ function setup({
   team = "WT",
   worktreePort,
   jev,
+  settings,
 }: {
   script?: Script;
   found?: LinearIssue;
@@ -96,8 +99,8 @@ function setup({
   checkout?: RunnerDeps["checkout"];
   checkoutMs?: number;
   maxMergeRuns?: number;
-  mergeMain?: RunnerDeps["mergeMain"];
-  handoffAfterDev?: RunnerDeps["handoffAfterDev"];
+  mergeMain?: MergeMain;
+  handoffAfterDev?: HandoffAfterDev;
   prBase?: string;
   now?: () => number;
   heartbeatMs?: number;
@@ -113,6 +116,7 @@ function setup({
   // A real worktree port, in place of the fake one.
   worktreePort?: RunnerDeps["worktrees"];
   jev?: RunnerDeps["jev"];
+  settings?: RunnerDeps["settings"];
 } = {}) {
   const { fake, client } = shared ?? fakeClient();
   for (const r of queue) fake.runs.claim.mockResolvedValueOnce(r);
@@ -130,21 +134,19 @@ function setup({
     linear,
     github,
     worktrees: worktreePort ?? worktrees,
-    maxRuns,
     env,
     linearToken,
     linearMcp,
     checkout,
     checkoutMs,
     maxMergeRuns,
-    mergeMain,
-    handoffAfterDev,
+    // The settings of the team: the given values over the defaults, or a holder that a test gives.
+    settings: settings ?? fixedSettings({ maxRuns, mergeMain, handoffAfterDev, releaseTestPr }),
     prBase,
     now,
     heartbeatMs,
     log,
     repos,
-    releaseTestPr,
     webSearch,
     pollMs,
     changes,
@@ -612,7 +614,7 @@ describe("claim", () => {
       maxRuns: number,
       queue: Run[] = [],
       log?: (message: string) => void,
-      serve: { pollMs?: number; changes?: ChangeStream; now?: () => number } = {},
+      serve: { pollMs?: number; changes?: ChangeStream; now?: () => number; settings?: RunnerDeps["settings"] } = {},
     ) {
       const gates = new Map<string, () => void>();
       const s = setup({
@@ -664,6 +666,94 @@ describe("claim", () => {
       // The queued run waits: run2 and run3 take the 2 slots.
       expect(fake.runs.claim).not.toHaveBeenCalled();
       await end("sdk-run2");
+      await end("sdk-run3");
+      await runner.idle();
+    });
+
+    // ADR 0036: max_runs of the store applies to the next claim and resume, with no restart.
+    it("with a higher max_runs of the store, claims up to the new count at once", async () => {
+      const store = await storeSettings({ maxRuns: 1 });
+      let send: (event: StreamEvent) => void = () => {};
+      const changes: ChangeStream = (onEvent, signal) => {
+        send = onEvent;
+        return new Promise((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+      };
+      const gate = deferred();
+      const { fake, runner, calls } = setup({
+        queue: [run({ id: "r1", issue: "WT-1" }), run({ id: "r2", issue: "WT-2" }), run({ id: "r3", issue: "WT-3" })],
+        pollMs: 60 * 60_000,
+        changes,
+        settings: store.settings,
+        script: async function* () {
+          yield init("sdk-1");
+          await gate.promise;
+          yield result();
+        },
+      });
+      const stop = new AbortController();
+      const serving = runner.serve(stop.signal);
+      await vi.waitFor(() => expect(calls).toHaveLength(1));
+      // One slot: the runner does not read the queue again.
+      expect(fake.runs.claim).toHaveBeenCalledTimes(1);
+      store.put({ maxRuns: 3 });
+      send({ kind: "change", topic: "team_settings_versions" });
+      // The wait of the tick is an hour: only the new count claims the two queued runs at once.
+      await vi.waitFor(() => expect(calls).toHaveLength(3), { timeout: 1_000 });
+      expect(store.lines).toEqual(["settings: max_runs: 3 (store v2)"]);
+      gate.resolve();
+      stop.abort();
+      await serving;
+      await runner.idle();
+    });
+
+    it("with a higher max_runs of the store, resumes up to the new count at once", async () => {
+      const store = await storeSettings({ maxRuns: 1 });
+      let send: (event: StreamEvent) => void = () => {};
+      const changes: ChangeStream = (onEvent, signal) => {
+        send = onEvent;
+        return new Promise((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+      };
+      const s = interrupted(1, [], undefined, { pollMs: 60 * 60_000, changes, settings: store.settings });
+      const { runner, calls, gates, end } = s;
+      const stop = new AbortController();
+      const serving = runner.serve(stop.signal);
+      await vi.waitFor(() => expect(gates.size).toBe(1));
+      store.put({ maxRuns: 3 });
+      send({ kind: "change", topic: "team_settings_versions" });
+      // The wait of the tick is an hour: only the new count starts the other two at once.
+      await vi.waitFor(() => expect(calls.map((c) => c.options.resume)).toEqual(["sdk-run1", "sdk-run2", "sdk-run3"]), { timeout: 1_000 });
+      expect(store.lines).toEqual(["settings: max_runs: 3 (store v2)"]);
+      for (const id of ["sdk-run1", "sdk-run2", "sdk-run3"]) await end(id);
+      stop.abort();
+      await serving;
+      await runner.idle();
+    });
+
+    it("with a lower max_runs of the store, stops no turn, and starts no turn until the turns are under it", async () => {
+      const store = await storeSettings({ maxRuns: 2 });
+      const s = interrupted(2, [run({ id: "r9", issue: "WT-9" })], undefined, { settings: store.settings });
+      const { fake, runner, calls, gates, pending, end } = s;
+      await runner.poll();
+      await vi.waitFor(() => expect(gates.size).toBe(2));
+      await store.write({ maxRuns: 1 });
+      // No turn stops.
+      const ends = ["failed", "interrupted", "waiting", "done"];
+      expect(fake.runs.update.mock.calls.filter(([, body]) => ends.includes((body as { status?: string }).status ?? ""))).toEqual([]);
+      await end("sdk-run1");
+      fake.wakeups.pending.mockResolvedValue(pending.slice(2));
+      await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledWith("run1", expect.objectContaining({ status: "waiting" })));
+      // One turn is active, and max_runs is 1: no resume and no claim.
+      await runner.poll();
+      await runner.claim();
+      await settled();
+      expect(calls.map((c) => c.options.resume)).toEqual(["sdk-run1", "sdk-run2"]);
+      expect(fake.runs.claim).not.toHaveBeenCalled();
+      await end("sdk-run2");
+      await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledWith("run2", expect.objectContaining({ status: "waiting" })));
+      await vi.waitFor(async () => {
+        await runner.poll();
+        expect(calls.map((c) => c.options.resume)).toEqual(["sdk-run1", "sdk-run2", "sdk-run3"]);
+      });
       await end("sdk-run3");
       await runner.idle();
     });
@@ -2485,7 +2575,9 @@ describe("implementation runs", () => {
       },
     });
     fake.runs.get.mockResolvedValue(stored({ status: "done", ...over }));
+    // A chat run reads the messages of its chat, another run the messages of its watch.
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Go on." })]);
+    fake.chats.messages.mockResolvedValue([message({ id: "m1", text: "Go on." })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
     await runner.idle();
@@ -3268,6 +3360,22 @@ describe("handoff runs that the runner queues", () => {
     expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
+  // ADR 0036: the end of the next turn reads handoff_after_dev of the store.
+  it("uses a new handoff_after_dev of the store at the end of the next dev run", async () => {
+    const store = await storeSettings({ handoffAfterDev: "manual" });
+    const { fake, runner } = setup({ queue: [run({ id: "run1", kind: "implementation" })], settings: store.settings });
+    afterDev(fake);
+    await runner.claim();
+    await runner.idle();
+    expect(queued(fake)).toEqual([]);
+    await store.write({ handoffAfterDev: "auto" });
+    fake.runs.claim.mockResolvedValueOnce(run({ id: "run3", kind: "implementation" }));
+    await runner.claim();
+    await runner.idle();
+    expect(queued(fake)).toHaveLength(1);
+    expect(store.lines).toEqual(["settings: handoff_after_dev: auto (store v2)"]);
+  });
+
   it("queue no handoff run after an implementation run that fails", async () => {
     const { fake, runner, runUpdates } = setup({
       queue: [run({ kind: "implementation" })],
@@ -3700,7 +3808,7 @@ describe("handoff runs", () => {
     await runner.claim();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "A handoff run needs a watch with an issue.", runner: RUNNER_ID }]]);
+    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "The handoff run has no issue.", runner: RUNNER_ID }]]);
   });
 
   it("run the steps and get the skills and the lines of the stored shape (ADR 0031)", async () => {
@@ -4191,7 +4299,7 @@ describe("answer runs", () => {
     await runner.claim();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "An answer run needs a watch with an issue.", runner: RUNNER_ID }]]);
+    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "The answer run has no issue.", runner: RUNNER_ID }]]);
   });
 
   it("give the session GH_TOKEN, as a handoff run", async () => {
@@ -4638,7 +4746,7 @@ describe("merge runs", () => {
     await runner.claim();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "A merge run needs a watch with an issue.", runner: RUNNER_ID }]]);
+    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "The merge run has no issue.", runner: RUNNER_ID }]]);
   });
 
   it("fail a resume of a merge run whose branch has no open PR any more, and start no agent", async () => {
@@ -4767,7 +4875,6 @@ describe("merge runs that the runner queues", () => {
     fullHandoff: false,
     issueTitle: "Store the runs",
     issueStatus: "In Review",
-    prompt: "",
     runCount: 1,
     doneRuns: 0,
     latestRun: run({ kind: "implementation", status: "done", branch }),
@@ -4906,17 +5013,6 @@ describe("merge runs that the runner queues", () => {
       if (queued) expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge", baseSha: MAIN_SHA });
       else expect(fake.runs.create).not.toHaveBeenCalled();
     }
-  });
-
-  it("queue no merge run in a chat with an issue and a PR, also when the PR has conflicts", async () => {
-    const { fake, runner, github } = behind([watchRow({ latestRun: run({ kind: "chat", status: "done", branch: null, worktree: null }) })], {
-      mergeMain: "conflicts",
-    });
-    github.conflicts.mockResolvedValue(true);
-    await runner.queueMerges();
-    expect(github.conflicts).not.toHaveBeenCalled();
-    expect(github.findOpenPr).not.toHaveBeenCalled();
-    expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
   it("queue no merge run in a watch without an issue or without a PR", async () => {
@@ -5114,6 +5210,25 @@ describe("merge runs that the runner queues", () => {
     await runner.queueMerges();
     expect(github.fetch).not.toHaveBeenCalled();
     expect(fake.runs.create).not.toHaveBeenCalled();
+  });
+
+  // ADR 0036: the next merge check reads merge_main of the store. A skip of a merge with no conflicts is only for
+  // conflicts.
+  it("uses a new merge_main of the store at the next merge check", async () => {
+    const store = await storeSettings({ mergeMain: "never" });
+    const { fake, runner, github, later } = behind([watchRow()], { settings: store.settings });
+    await runner.queueMerges();
+    expect(github.fetch).not.toHaveBeenCalled();
+    await store.write({ mergeMain: "conflicts" });
+    later();
+    await runner.queueMerges();
+    expect(github.conflicts).toHaveBeenCalledTimes(1);
+    expect(fake.runs.create).not.toHaveBeenCalled();
+    await store.write({ mergeMain: "always" });
+    later();
+    await runner.queueMerges();
+    expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge", baseSha: MAIN_SHA });
+    expect(store.lines).toEqual(["settings: merge_main: conflicts (store v2)", "settings: merge_main: always (store v3)"]);
   });
 
   it("queue a merge run with mergeMain conflicts only when the merge of origin/main has conflicts, and check again only when a commit moves", async () => {
@@ -5394,7 +5509,6 @@ describe("watches that the merge of their PR ends", () => {
     fullHandoff: false,
     issueTitle: "Store the runs",
     issueStatus: "In Review",
-    prompt: "",
     runCount: 1,
     doneRuns: 1,
     latestRun: run({ kind: "handoff", status: "done" }),
@@ -6386,14 +6500,6 @@ describe("the primary checkout", () => {
     expect(checkout.update).toHaveBeenCalledTimes(1);
     expect(checkout.update.mock.invocationCallOrder[0]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[0]!);
     expect(calls[0]!.options.cwd).toBe("/repo");
-  });
-
-  it("updates before the run of a watch without an issue starts its agent", async () => {
-    const checkout = fakeCheckout();
-    const { runner } = setup({ queue: [run({ issue: null, prompt: "Look into the logs" })], checkout });
-    await runner.claim();
-    await runner.idle();
-    expect(checkout.update).toHaveBeenCalledTimes(1);
   });
 
   // make worktree skips its own fetch: the runner fetches in the root in the queue of the fetches, so that two
@@ -7435,115 +7541,57 @@ describe("scoping runs", () => {
 
 describe("watches", () => {
   const append = (options: Options) => (options.systemPrompt as { append: string }).append;
-  const unlinked = () => run({ issue: null, kind: "scoping", prompt: "Look into why the runner logs twice." });
 
-  it("work a scoping run in a watch without an issue from before chats on the prompt, in the repo root, without Linear", async () => {
-    const { fake, runner, calls, linear, worktrees, runUpdates } = setup({ queue: [unlinked()] });
-    await runner.claim();
-    await runner.idle();
-    expect(linear.getIssue).not.toHaveBeenCalled();
-    expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
-    expect(fake.runs.heartbeat).toHaveBeenCalledWith("run1");
-    // The prompt of a chat: the message as it is.
-    expect(calls[0]!.prompt).toBe("Look into why the runner logs twice.");
-    expect(fake.drafts.open).not.toHaveBeenCalled();
-    expect(runUpdates()).toEqual([
-      ["run1", { worktree: null, branch: null, cwd: "/repo" }],
-      ["run1", { sdkSessionId: "sdk-1" }],
-      ["run1", { status: "done", runner: RUNNER_ID }],
-    ]);
-  });
-
-  // A question of a chat belongs to its run and watch, so the run asks as a run on an issue.
-  it("give a scoping run in a watch without an issue no draft tools and no issue tools, but the question tools", async () => {
-    const { runner, calls } = setup({ queue: [unlinked()] });
-    await runner.claim();
-    await runner.idle();
-    const options = calls[0]!.options;
-    expect(options.tools).toEqual(["Read", "Glob", "Grep"]);
-    expect(options.allowedTools).toContain("mcp__watchtower__get_review");
-    for (const name of ["save_draft", "drop_draft", "get_draft", "open_pr", "hand_back"]) {
-      expect(options.allowedTools).not.toContain(`mcp__watchtower__${name}`);
-    }
-    expect(options.allowedTools).toContain("mcp__watchtower__ask_question");
-    expect(options.allowedTools).toContain("mcp__watchtower__record_decision");
-    expect(append(options)).not.toContain("This watch has no Linear issue");
-    expect(append(options)).toContain("call ask_question");
-  });
-
-  it("give a run of a watch that got its issue by a link the question tools on its next turn, and no draft tools", async () => {
-    const { fake, runner, calls, stored } = setup({ queue: [unlinked()] });
-    await runner.claim();
-    await runner.idle();
-    expect(calls[0]!.options.allowedTools).toContain("mcp__watchtower__ask_question");
-    // The user linked WT-7 to the watch. The run has no draft on it.
-    fake.runs.get.mockResolvedValueOnce(stored({ issue: "WT-7", kind: "scoping", status: "done", worktree: null }));
-    fake.drafts.get.mockRejectedValue(new ApiRequestError(404, { error: "draft not found" }));
-    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "This watch is on WT-7 now." })]);
-    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
-    await runner.poll();
-    await runner.idle();
-    const options = calls[1]!.options;
-    expect(options.cwd).toBe("/repo");
-    expect(options.allowedTools).toContain("mcp__watchtower__ask_question");
-    expect(options.allowedTools).toContain("mcp__watchtower__record_decision");
-    for (const name of ["save_draft", "drop_draft", "get_draft"]) {
-      expect(options.allowedTools).not.toContain(`mcp__watchtower__${name}`);
-    }
-    expect(append(options)).toContain("call ask_question");
-    expect(fake.drafts.get).toHaveBeenCalledWith("WT-7");
-    expect(fake.drafts.complete).not.toHaveBeenCalled();
-  });
-
-  // The next turn of a run whose watch got WT-7 by a link, after the loads of the draft of WT-7 give this answer.
-  async function linkedTurn(answer: (get: ReturnType<typeof setup>["fake"]["drafts"]["get"]) => void) {
-    const t = setup({ queue: [unlinked()] });
+  // The next turn of a scoping run on WT-7, after the loads of the draft of WT-7 give this answer.
+  async function nextTurn(answer: (get: ReturnType<typeof setup>["fake"]["drafts"]["get"]) => void) {
+    const t = setup({ found: issue({ key: "WT-7", status: "Scoping" }), queue: [run({ issue: "WT-7", kind: "scoping" })] });
     await t.runner.claim();
     await t.runner.idle();
+    // The first turn completes its own draft. The checks below are of the next turn.
+    t.fake.drafts.complete.mockClear();
     t.fake.runs.get.mockResolvedValueOnce(t.stored({ issue: "WT-7", kind: "scoping", status: "done", worktree: null }));
     answer(t.fake.drafts.get);
-    t.fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "This watch is on WT-7 now." })]);
+    t.fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Look again." })]);
     t.fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await t.runner.poll();
     await t.runner.idle();
     return t;
   }
 
+  it("give a run on an issue the question tools and no draft tools when the issue has no draft", async () => {
+    const { fake, calls } = await nextTurn((get) => get.mockRejectedValue(new ApiRequestError(404, { error: "draft not found" })));
+    const options = calls[1]!.options;
+    expect(options.allowedTools).toContain("mcp__watchtower__ask_question");
+    expect(options.allowedTools).toContain("mcp__watchtower__record_decision");
+    for (const name of ["save_draft", "drop_draft", "get_draft"]) {
+      expect(options.allowedTools).not.toContain(`mcp__watchtower__${name}`);
+    }
+    expect(fake.drafts.get).toHaveBeenCalledWith("WT-7");
+    expect(fake.drafts.complete).not.toHaveBeenCalled();
+  });
+
   it("give a run no draft tools when another run holds the draft of the issue", async () => {
-    const { fake, calls } = await linkedTurn((get) => get.mockResolvedValue(draft({ root: "WT-7", runId: "run9" })));
+    const { fake, calls } = await nextTurn((get) => get.mockResolvedValue(draft({ root: "WT-7", runId: "run9" })));
     expect(calls[1]!.options.allowedTools).toContain("mcp__watchtower__ask_question");
     expect(calls[1]!.options.allowedTools).not.toContain("mcp__watchtower__save_draft");
     expect(fake.drafts.complete).not.toHaveBeenCalled();
   });
 
   it("give a run the draft tools when the draft does not load for a reason other than a 404", async () => {
-    const { calls } = await linkedTurn((get) =>
+    const { calls } = await nextTurn((get) =>
       get.mockRejectedValue(new ApiRequestError(500, { error: "database is locked" })),
     );
     expect(calls[1]!.options.allowedTools).toContain("mcp__watchtower__save_draft");
   });
 
-  it("fail an implementation run in a watch without an issue", async () => {
-    const { fake, runner, runUpdates } = setup({ queue: [run({ issue: null, kind: "implementation" })] });
+  it.each(["scoping", "implementation"] as const)("fail the %s run of a watch without an issue", async (kind) => {
+    const { fake, linear, runner, runUpdates, calls } = setup({ queue: [run({ issue: null, kind })] });
     await runner.claim();
     await runner.idle();
+    expect(linear.getIssue).not.toHaveBeenCalled();
     expect(fake.runs.heartbeat).not.toHaveBeenCalled();
-    expect(runUpdates()).toEqual([
-      ["run1", { status: "failed", error: "An implementation run needs a watch with an issue.", runner: RUNNER_ID }],
-    ]);
-  });
-
-  it("resume a scoping run in a watch without an issue in the repo root", async () => {
-    const { fake, runner, calls, stored } = setup({ queue: [unlinked()] });
-    await runner.claim();
-    await runner.idle();
-    expect(calls[0]!.options.cwd).toBe("/repo");
-    fake.runs.get.mockResolvedValueOnce(stored({ issue: null, kind: "scoping", status: "done", worktree: null }));
-    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Look again." })]);
-    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
-    await runner.poll();
-    await runner.idle();
-    expect(calls[1]!.options.cwd).toBe("/repo");
+    expect(calls).toHaveLength(0);
+    expect(runUpdates()).toEqual([["run1", { status: "failed", error: `The ${kind} run has no issue.`, runner: RUNNER_ID }]]);
   });
 
   it.each([
@@ -7675,8 +7723,6 @@ describe("chats", () => {
     yield init("sdk-1", connected);
     yield result();
   };
-  const linkNotes = (fake: ReturnType<typeof setup>["fake"]) =>
-    fake.runs.addMessage.mock.calls.filter(([, m]) => m.text.startsWith("This watch is now on"));
   const notes = (fake: ReturnType<typeof setup>["fake"]) =>
     fake.runs.addMessage.mock.calls
       .filter(([, m]) => m.text.startsWith("The linear MCP server"));
@@ -7697,15 +7743,6 @@ describe("chats", () => {
       ["run1", { sdkSessionId: "sdk-1" }],
       ["run1", { status: "done", runner: RUNNER_ID }],
     ]);
-  });
-
-  it("works a chat with an issue in the repo root too, with no Linear read", async () => {
-    const { runner, calls, linear, worktrees } = setup({ queue: [chat({ issue: "WT-7" })], env, script: chatDone });
-    await runner.claim();
-    await runner.idle();
-    expect(linear.getIssue).not.toHaveBeenCalled();
-    expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
-    expect(calls[0]!.options.cwd).toBe("/repo");
   });
 
   it("gives the session the settings of a normal Claude Code session and only the read tools, with only the watchtower server and no Linear proxy", async () => {
@@ -7757,19 +7794,49 @@ describe("chats", () => {
     for (const event of ["PostToolUseFailure", "Stop", "SubagentStart", "SubagentStop"] as const) expect(hooks[event]).toHaveLength(1);
   });
 
-  it("ends the turn after ask_question, and the run waits", async () => {
-    const { runner, runUpdates } = setup({
-      queue: [chat()],
+  // The person is in the chat, so the agent asks in its reply (ADR 0038).
+  it("gives a chat only search_web, record_extraction and suggest_issues of the watchtower tools", async () => {
+    const webSearch = { ask: vi.fn(async () => "fence") };
+    const { runner, calls } = setup({ queue: [chat()], env, script: chatDone, webSearch });
+    await runner.claim();
+    await runner.idle();
+    const watchtower = calls[0]!.options.allowedTools!.filter((t) => t.startsWith("mcp__watchtower__")).toSorted();
+    expect(watchtower).toEqual(["mcp__watchtower__record_extraction", "mcp__watchtower__search_web", "mcp__watchtower__suggest_issues"]);
+  });
+
+  it("works a chat run of a chat in the repo root after the checkout update, and posts suggest_issues to the chat", async () => {
+    const checkout = fakeCheckout();
+    const { fake, runner, calls } = setup({
+      queue: [chat({ watchId: null, chatId: "c1" })],
+      checkout,
       env,
       script: async function* ({ call }) {
         yield init("sdk-1", connected);
-        await call("ask_question", { question: "Which ADR?", options: [{ key: "a", label: "A" }, { key: "b", label: "B" }], recommendation: "a" });
+        await call("suggest_issues", { items: [{ issue: "WT-7", summary: "It fits." }] });
         yield result();
       },
     });
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().filter(([, u]) => "status" in (u as object))).toEqual([["run1", { status: "waiting", runner: RUNNER_ID }]]);
+    expect(checkout.update.mock.invocationCallOrder[0]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[0]!);
+    expect(calls[0]!.options.cwd).toBe("/repo");
+    expect(fake.chats.suggest).toHaveBeenCalledWith("c1", expect.objectContaining({ runId: "run1", items: [{ issue: "WT-7", summary: "It fits." }] }));
+  });
+
+  it("resumes a chat run of a chat on a chat-reply wakeup with the message of the chat", async () => {
+    const s = setup({ queue: [chat({ watchId: null, chatId: "c1" })], env, script: chatDone });
+    await s.runner.claim();
+    await s.runner.idle();
+    s.fake.runs.get.mockResolvedValueOnce(s.stored({ status: "done", issue: null, kind: "chat", watchId: null, chatId: "c1" }));
+    s.fake.chats.messages.mockResolvedValue([message({ id: "m1", watchId: null, chatId: "c1", text: "Go on." })]);
+    s.fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await s.runner.poll();
+    await s.runner.idle();
+    expect(s.fake.chats.messages).toHaveBeenCalledWith("c1");
+    expect(s.fake.watches.messages).not.toHaveBeenCalled();
+    expect(s.calls[1]!.prompt).toBe(chatReplyPrompt("Go on.", false, "chat"));
+    expect(s.calls[1]!.prompt).toContain("The user wrote in the messages of the chat.");
+    expect(s.calls[1]!.options.cwd).toBe("/repo");
   });
 
   it("gives the session LINEAR_TOKEN of the runner env, no other secret, and WATCHTOWER_RUN", async () => {
@@ -7784,7 +7851,7 @@ describe("chats", () => {
   });
 
   it.each([
-    ["scoping", run({ issue: null, kind: "scoping", prompt: "Look" })],
+    ["scoping", run({ kind: "scoping", prompt: "Look" })],
     ["implementation", run({ kind: "implementation" })],
   ] as const)("gives the session of a %s run no secret", async (_kind, queued) => {
     const { runner, calls } = setup({ queue: [queued], env });
@@ -7808,319 +7875,17 @@ describe("chats", () => {
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The token is [redacted].", subagent: null }, { timeoutMs: POST_TIMEOUT_MS });
   });
 
-  it("gives a chat without an issue the tools of a watch without an issue, suggest_issues included, and no draft tools", async () => {
+  it("gives a chat suggest_issues and record_extraction, and no question tools and no draft tools", async () => {
     const { runner, calls } = setup({ queue: [chat()], env, script: chatDone });
     await runner.claim();
     await runner.idle();
     const allowed = calls[0]!.options.allowedTools!;
-    for (const name of ["ask_question", "record_decision", "record_extraction", "suggest_issues"]) {
+    for (const name of ["record_extraction", "suggest_issues"]) {
       expect(allowed).toContain(`mcp__watchtower__${name}`);
     }
-    for (const name of ["save_draft", "drop_draft", "get_draft", "open_pr", "hand_back"]) {
+    for (const name of ["ask_question", "record_decision", "record_ask", "link_adr", "open_review", "save_draft", "drop_draft", "get_draft", "open_pr", "hand_back"]) {
       expect(allowed).not.toContain(`mcp__watchtower__${name}`);
     }
-  });
-
-  it("gives a chat that got an issue by a link the tools of the issue on its next turn, and never the draft tools", async () => {
-    const { fake, runner, calls, stored } = setup({ queue: [chat()], env, script: chatDone });
-    await runner.claim();
-    await runner.idle();
-    fake.runs.get.mockResolvedValueOnce(stored({ issue: "WT-7", kind: "chat", status: "done", worktree: null }));
-    fake.drafts.get.mockResolvedValue(draft({ root: "WT-7", runId: "run1" }));
-    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "This chat is on WT-7 now." })]);
-    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
-    await runner.poll();
-    await runner.idle();
-    const allowed = calls[1]!.options.allowedTools!;
-    expect(allowed).toContain("mcp__watchtower__ask_question");
-    for (const name of ["suggest_issues", "save_draft", "drop_draft", "get_draft"]) {
-      expect(allowed).not.toContain(`mcp__watchtower__${name}`);
-    }
-    // The first turn on the issue gets the key, and the note marks the line as given for the run.
-    expect(calls[1]!.prompt).toBe(`This watch is now on WT-7.\n\n${chatReplyPrompt("This chat is on WT-7 now.")}`);
-    expect(linkNotes(fake)).toEqual([["run1", { text: "This watch is now on WT-7." }, { timeoutMs: POST_TIMEOUT_MS }]]);
-  });
-
-  // A resume of the chat run run1 on a chat message, after its watch got WT-7 by a link.
-  async function resumeLinked(
-    s: ReturnType<typeof setup>,
-    over: Partial<Run> = {},
-    messages = [message({ id: "m1", text: "Go on." })],
-  ) {
-    s.fake.runs.get.mockResolvedValueOnce(s.stored({ issue: "WT-7", kind: "chat", status: "done", worktree: null, ...over }));
-    s.fake.drafts.get.mockResolvedValue(draft({ root: "WT-7", runId: "run1" }));
-    s.fake.watches.messages.mockResolvedValue(messages);
-    s.fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
-    await s.runner.poll();
-    await s.runner.idle();
-  }
-
-  it("gives the issue line and the note only on the first turn on the issue", async () => {
-    const s = setup({ queue: [chat()], env, script: chatDone });
-    await s.runner.claim();
-    await s.runner.idle();
-    await resumeLinked(s, {}, [
-      message({ id: "m0", author: "agent", runId: "run1", text: "This watch is now on WT-7." }),
-      message({ id: "m1", text: "Go on." }),
-    ]);
-    expect(s.calls[1]!.prompt).toBe(chatReplyPrompt("Go on."));
-    expect(linkNotes(s.fake)).toEqual([]);
-  });
-
-  it("gives the issue line again when the note in the messages is of another run", async () => {
-    const s = setup({ queue: [chat()], env, script: chatDone });
-    await s.runner.claim();
-    await s.runner.idle();
-    await resumeLinked(s, {}, [
-      message({ id: "m0", author: "agent", runId: "run0", text: "This watch is now on WT-7." }),
-      message({ id: "m1", text: "Go on." }),
-    ]);
-    expect(s.calls[1]!.prompt).toMatch(/^This watch is now on WT-7\.\n\n/);
-    expect(linkNotes(s.fake)).toHaveLength(1);
-  });
-
-  it("gives no issue line and no note to a chat run with no issue", async () => {
-    const s = setup({ queue: [chat()], env, script: chatDone });
-    await s.runner.claim();
-    await s.runner.idle();
-    await resumeLinked(s, { issue: null });
-    expect(s.calls[1]!.prompt).toBe(chatReplyPrompt("Go on."));
-    expect(linkNotes(s.fake)).toEqual([]);
-  });
-
-  it.each([
-    ["scoping", null],
-    ["implementation", "/wt"],
-  ] as const)("gives no issue line and no note to a %s run on an issue", async (kind, worktree) => {
-    const { fake, runner, calls, stored } = setup({ queue: [], env, script: async function* () { yield init("sdk-1"); yield result(); } });
-    fake.runs.get.mockResolvedValueOnce(stored({ issue: "WT-7", kind, status: "done", branch: "greg/wt-7", worktree }));
-    fake.drafts.get.mockResolvedValue(draft({ root: "WT-7", runId: "run1" }));
-    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Go on." })]);
-    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
-    await runner.poll();
-    await runner.idle();
-    expect(calls[0]!.prompt).toBe(chatReplyPrompt("Go on."));
-    expect(append(calls[0]!.options)).not.toContain("This watch is on");
-    expect(linkNotes(fake)).toEqual([]);
-  });
-
-  it("puts the issue line before the chat reply with the open question line in a run that waits", async () => {
-    const s = setup({ queue: [chat()], env, script: chatDone });
-    await s.runner.claim();
-    await s.runner.idle();
-    s.fake.questions.list.mockResolvedValueOnce([question({ runId: "run1" })]);
-    await resumeLinked(s, { status: "waiting" });
-    expect(s.calls[1]!.prompt).toBe(`This watch is now on WT-7.\n\n${chatReplyPrompt("Go on.", true)}`);
-    expect(s.calls[1]!.prompt).toContain("Your question to the user is still open.");
-  });
-
-  it("gives the issue line with no note when the read of the messages fails, and again on the next turn", async () => {
-    const lines: string[] = [];
-    const s = setup({ queue: [chat()], env, script: chatDone, log: (line) => lines.push(line) });
-    await s.runner.claim();
-    await s.runner.idle();
-    await resumeLinked(s);
-    // The chat message reads the messages first. The read for the note fails.
-    s.fake.runs.get.mockResolvedValueOnce(s.stored({ issue: "WT-7", kind: "chat", status: "done", worktree: null }));
-    s.fake.watches.messages
-      .mockResolvedValueOnce([message({ id: "m2", text: "And now?" })])
-      .mockRejectedValueOnce(new Error("api down"));
-    s.fake.runs.addMessage.mockClear();
-    s.fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m2" })]);
-    await s.runner.poll();
-    await s.runner.idle();
-    expect(s.calls[2]!.prompt).toBe(`This watch is now on WT-7.\n\n${chatReplyPrompt("And now?")}`);
-    expect(linkNotes(s.fake)).toEqual([]);
-    expect(lines).toContain("note run1: Error: api down");
-    expect(s.runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
-    // The note is not in the messages, so the next turn gives the line again.
-    await resumeLinked(s);
-    expect(s.calls[3]!.prompt).toMatch(/^This watch is now on WT-7\.\n\n/);
-  });
-
-  it("gives the issue line when the post of the note fails, and again on the next turn", async () => {
-    const lines: string[] = [];
-    const s = setup({ queue: [chat()], env, script: chatDone, log: (line) => lines.push(line) });
-    await s.runner.claim();
-    await s.runner.idle();
-    s.fake.runs.addMessage.mockRejectedValueOnce(new Error("api down"));
-    await resumeLinked(s);
-    expect(s.calls[1]!.prompt).toBe(`This watch is now on WT-7.\n\n${chatReplyPrompt("Go on.")}`);
-    expect(lines).toContain("note run1: Error: api down");
-    expect(s.runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
-    await resumeLinked(s);
-    expect(s.calls[2]!.prompt).toMatch(/^This watch is now on WT-7\.\n\n/);
-  });
-
-  it("posts the note only at the init of the turn, so a turn that fails before the init gives the line again", async () => {
-    let turns = 0;
-    const script: Script = async function* (ctx) {
-      turns += 1;
-      if (turns === 2) throw new Error("resume failed");
-      yield* chatDone(ctx);
-    };
-    const s = setup({ queue: [chat()], env, script });
-    await s.runner.claim();
-    await s.runner.idle();
-    await resumeLinked(s);
-    expect(s.calls[1]!.prompt).toMatch(/^This watch is now on WT-7\.\n\n/);
-    expect(linkNotes(s.fake)).toEqual([]);
-    await resumeLinked(s);
-    expect(s.calls[2]!.prompt).toMatch(/^This watch is now on WT-7\.\n\n/);
-    expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }, { timeoutMs: POST_TIMEOUT_MS }]]);
-  });
-
-  it("posts the note once when the turn gets two init messages", async () => {
-    let turns = 0;
-    const script: Script = async function* () {
-      turns += 1;
-      yield init("sdk-1", connected);
-      if (turns === 2) yield init("sdk-1", connected);
-      yield result();
-    };
-    const s = setup({ queue: [chat()], env, script });
-    await s.runner.claim();
-    await s.runner.idle();
-    await resumeLinked(s);
-    expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }, { timeoutMs: POST_TIMEOUT_MS }]]);
-  });
-
-  // A new chat run on a watch that has its issue.
-  const keyLine = /^This watch is on WT-7\.$/m;
-  const onIssue = () => chat({ issue: "WT-7" });
-
-  it("gives a new chat run on an issue the key in the system prompt, the message as it is, and the note at init", async () => {
-    // The notes before the init, and after it.
-    const seen: number[] = [];
-    const script: Script = async function* () {
-      seen.push(linkNotes(s.fake).length);
-      yield init("sdk-1", connected);
-      seen.push(linkNotes(s.fake).length);
-      yield result();
-    };
-    const s = setup({ queue: [onIssue()], env, script });
-    await s.runner.claim();
-    await s.runner.idle();
-    expect(append(s.calls[0]!.options)).toMatch(keyLine);
-    // A first message "/adr" still runs the skill.
-    expect(s.calls[0]!.prompt).toBe("/adr Chats in the checkout");
-    expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }, { timeoutMs: POST_TIMEOUT_MS }]]);
-    expect(seen).toEqual([0, 1]);
-    expect(s.runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
-  });
-
-  it("posts the note of a new chat run once when the first turn gets two init messages", async () => {
-    const script: Script = async function* () {
-      yield init("sdk-1", connected);
-      yield init("sdk-1", connected);
-      yield result();
-    };
-    const s = setup({ queue: [onIssue()], env, script });
-    await s.runner.claim();
-    await s.runner.idle();
-    expect(linkNotes(s.fake)).toHaveLength(1);
-  });
-
-  it("gives a later turn of a new chat run on an issue the key in the system prompt, and no line and no second note", async () => {
-    const s = setup({ queue: [onIssue()], env, script: chatDone });
-    await s.runner.claim();
-    await s.runner.idle();
-    s.fake.runs.addMessage.mockClear();
-    await resumeLinked(s, {}, [
-      message({ id: "m0", author: "agent", runId: "run1", text: "This watch is now on WT-7." }),
-      message({ id: "m1", text: "Go on." }),
-    ]);
-    expect(append(s.calls[1]!.options)).toMatch(keyLine);
-    expect(s.calls[1]!.prompt).toBe(chatReplyPrompt("Go on."));
-    expect(linkNotes(s.fake)).toEqual([]);
-  });
-
-  it("gives the key in the system prompt also on the first turn after a link", async () => {
-    const s = setup({ queue: [chat()], env, script: chatDone });
-    await s.runner.claim();
-    await s.runner.idle();
-    expect(append(s.calls[0]!.options)).not.toMatch(keyLine);
-    await resumeLinked(s);
-    expect(append(s.calls[1]!.options)).toMatch(keyLine);
-    expect(s.calls[1]!.prompt).toBe(`This watch is now on WT-7.\n\n${chatReplyPrompt("Go on.")}`);
-    expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }, { timeoutMs: POST_TIMEOUT_MS }]]);
-  });
-
-  it.each(["scoping", "implementation", "handoff", "merge"] as const)(
-    "gives no key line and no note to a new %s run on an issue",
-    async (kind) => {
-      const pr = kind === "handoff" || kind === "merge";
-      const s = setup({
-        queue: [run({ kind, issue: "WT-7" })],
-        env,
-        script: chatDone,
-        ...(pr ? { found: issue({ status: "In Review" }) } : {}),
-      });
-      if (pr) s.fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl: "https://github.com/buzdyk/watchtower/pull/9" }));
-      await s.runner.claim();
-      await s.runner.idle();
-      expect(s.calls).toHaveLength(1);
-      expect(append(s.calls[0]!.options)).not.toContain("This watch is on");
-      expect(linkNotes(s.fake)).toEqual([]);
-    },
-  );
-
-  it("gives a chat run with no issue no key line and no note", async () => {
-    const s = setup({ queue: [chat()], env, script: chatDone });
-    await s.runner.claim();
-    await s.runner.idle();
-    await resumeLinked(s, { issue: null });
-    for (const c of s.calls) expect(append(c.options)).not.toContain("This watch is on");
-    expect(linkNotes(s.fake)).toEqual([]);
-  });
-
-  it("posts no note when the first turn of a new chat run fails before the init, and gives the line next turn", async () => {
-    let turns = 0;
-    const script: Script = async function* (ctx) {
-      turns += 1;
-      if (turns === 1) throw new Error("start failed");
-      yield* chatDone(ctx);
-    };
-    const s = setup({ queue: [onIssue()], env, script });
-    await s.runner.claim();
-    await s.runner.idle();
-    expect(linkNotes(s.fake)).toEqual([]);
-    await resumeLinked(s);
-    expect(s.calls[1]!.prompt).toBe(`This watch is now on WT-7.\n\n${chatReplyPrompt("Go on.")}`);
-    expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }, { timeoutMs: POST_TIMEOUT_MS }]]);
-  });
-
-  it("logs a failed post of the note on the first turn of a new chat run, goes on, and gives the line next turn", async () => {
-    const lines: string[] = [];
-    const s = setup({ queue: [onIssue()], env, script: chatDone, log: (line) => lines.push(line) });
-    s.fake.runs.addMessage.mockRejectedValueOnce(new Error("api down"));
-    await s.runner.claim();
-    await s.runner.idle();
-    expect(lines).toContain("note run1: Error: api down");
-    expect(s.runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
-    await resumeLinked(s);
-    expect(s.calls[1]!.prompt).toBe(`This watch is now on WT-7.\n\n${chatReplyPrompt("Go on.")}`);
-    expect(linkNotes(s.fake)).toHaveLength(2);
-    expect(linkNotes(s.fake)[1]).toEqual(["run1", { text: "This watch is now on WT-7." }, { timeoutMs: POST_TIMEOUT_MS }]);
-  });
-
-  // Each resume gives the issue line, not only a chat message. A restart resumes only an interrupted run.
-  it.each([
-    ["question-answered", "done"],
-    ["review-answered", "done"],
-    ["review-disputed", "done"],
-    ["runner-restarted", "interrupted"],
-  ] as const)("gives the issue line and the note on a %s resume", async (reason, status) => {
-    const s = setup({ queue: [chat()], env, script: chatDone });
-    await s.runner.claim();
-    await s.runner.idle();
-    s.fake.runs.get.mockResolvedValueOnce(s.stored({ issue: "WT-7", kind: "chat", status, worktree: null }));
-    s.fake.watches.messages.mockResolvedValue([]);
-    s.fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason, refId: "ref1" })]);
-    await s.runner.poll();
-    await s.runner.idle();
-    expect(s.calls[1]!.prompt).toMatch(/^This watch is now on WT-7\.\n\n/);
-    expect(linkNotes(s.fake)).toHaveLength(1);
   });
 
   it("posts no note when the runner env has no GH_TOKEN and the linear server is connected", async () => {
@@ -8145,7 +7910,7 @@ describe("chats", () => {
     await runner.idle();
     expect(notes(fake)).toEqual([["run1", { text: linearNote(status) }, { timeoutMs: POST_TIMEOUT_MS }]]);
     fake.runs.get.mockResolvedValueOnce(stored({ kind: "chat", issue: null, status: "done", worktree: null }));
-    fake.watches.messages.mockResolvedValue([
+    fake.chats.messages.mockResolvedValue([
       message({ id: "m0", author: "agent", runId: "run1", text: linearNote(status)! }),
       message({ id: "m1", text: "Go on." }),
     ]);
@@ -8177,7 +7942,7 @@ describe("chats", () => {
     await runner.idle();
     expect(notes(fake)).toEqual([["run1", { text: linearNote("needs-auth") }, { timeoutMs: POST_TIMEOUT_MS }]]);
     fake.runs.get.mockResolvedValueOnce(stored({ kind: "chat", issue: null, status: "done", worktree: null }));
-    fake.watches.messages.mockResolvedValue([
+    fake.chats.messages.mockResolvedValue([
       message({ id: "m0", author: "agent", runId: "run1", text: linearNote("needs-auth")! }),
       message({ id: "m1", text: "Go on." }),
     ]);
@@ -8195,7 +7960,7 @@ describe("chats", () => {
     };
     const { fake, runner } = setup({ queue: [chat()], env, script });
     // Only the runner notes stop a note. The agent replies of the run have the same author.
-    fake.watches.messages.mockResolvedValue([message({ id: "m0", author: "agent", runId: "run1", text: "The linear MCP server is up." })]);
+    fake.chats.messages.mockResolvedValue([message({ id: "m0", author: "agent", runId: "run1", text: "The linear MCP server is up." })]);
     await runner.claim();
     await runner.idle();
     expect(notes(fake)).toEqual([["run1", { text: linearNote("failed") }, { timeoutMs: POST_TIMEOUT_MS }]]);
@@ -8208,7 +7973,7 @@ describe("chats", () => {
     };
     const { fake, runner } = setup({ queue: [chat()], env, script });
     // Only a message of the agent author is a note of the runner.
-    fake.watches.messages.mockResolvedValue([message({ id: "m0", author: "user", runId: "run1", text: linearNote("failed")! })]);
+    fake.chats.messages.mockResolvedValue([message({ id: "m0", author: "user", runId: "run1", text: linearNote("failed")! })]);
     await runner.claim();
     await runner.idle();
     expect(notes(fake)).toEqual([["run1", { text: linearNote("failed") }, { timeoutMs: POST_TIMEOUT_MS }]]);
@@ -8220,7 +7985,7 @@ describe("chats", () => {
       yield result();
     };
     const { fake, runner, runUpdates } = setup({ queue: [chat()], env: { PATH: "/bin" }, script });
-    fake.watches.messages.mockRejectedValue(new Error("api down"));
+    fake.chats.messages.mockRejectedValue(new Error("api down"));
     await runner.claim();
     await runner.idle();
     expect(notes(fake)).toEqual([]);
@@ -8232,7 +7997,7 @@ describe("chats", () => {
     await runner.claim();
     await runner.idle();
     fake.runs.get.mockResolvedValueOnce(stored({ kind: "chat", issue: null, status: reason === "chat-reply" ? "done" : "waiting", worktree: null }));
-    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Commit it." })]);
+    fake.chats.messages.mockResolvedValue([message({ id: "m1", text: "Commit it." })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason, refId: "m1" })]);
     await runner.poll();
     await runner.idle();
@@ -8260,7 +8025,7 @@ describe("serve on the changes of the store", () => {
     return { changes, open, send: (event: StreamEvent) => send(event) };
   }
 
-  function serving(pollMs: number) {
+  function serving(pollMs: number, settings?: RunnerDeps["settings"]) {
     const { fake, client } = fakeClient();
     const stream = fakeChanges();
     const runner = createRunner({
@@ -8274,12 +8039,44 @@ describe("serve on the changes of the store", () => {
       worktrees: fakeWorktrees(),
       pollMs,
       changes: stream.changes,
+      ...(settings && { settings }),
       log: () => {},
     });
     const stop = new AbortController();
     const done = runner.serve(stop.signal);
     return { fake, stream, end: async () => (stop.abort(), await done, await runner.stop()) };
   }
+
+  // ADR 0036: a change of the settings needs no restart. A ready can follow a missed change, so it reads too.
+  it("reads the settings again on a change of the settings topic and on a new ready, and not on another topic", async () => {
+    const store = await storeSettings();
+    const { stream, end } = serving(60 * 60_000, store.settings);
+    await stream.open;
+    stream.send({ kind: "ready" });
+    await vi.waitFor(() => expect(store.read).toHaveBeenCalledTimes(2));
+    store.put({ autoMerge: "rules" });
+    stream.send({ kind: "change", topic: "team_settings_versions" });
+    await vi.waitFor(() => expect(store.settings.current().autoMerge).toBe("rules"));
+    stream.send({ kind: "change", topic: "watches" });
+    stream.send({ kind: "lost" });
+    await settled();
+    expect(store.read).toHaveBeenCalledTimes(3);
+    // A failed read keeps the last values and logs. The next ready reads again.
+    store.fail(new Error("HTTP 503"));
+    store.put({ autoMerge: "never" });
+    stream.send({ kind: "change", topic: "team_settings_versions" });
+    await vi.waitFor(() => expect(store.lines).toContain("settings: the read failed, so the runner keeps the values of store v2: HTTP 503"));
+    expect(store.settings.current().autoMerge).toBe("rules");
+    store.fail(null);
+    stream.send({ kind: "ready" });
+    await vi.waitFor(() => expect(store.settings.current().autoMerge).toBe("never"));
+    expect(store.lines).toEqual([
+      "settings: auto_merge: rules (store v2)",
+      "settings: the read failed, so the runner keeps the values of store v2: HTTP 503",
+      "settings: auto_merge: never (store v3)",
+    ]);
+    await end();
+  });
 
   it("ticks at once on ready and on a change of the runs or the wakeups, and not on another topic", async () => {
     const { fake, stream, end } = serving(60 * 60_000);
@@ -8637,6 +8434,30 @@ describe("check runs", () => {
       expect(append(options)).not.toContain("and it only reads.");
     });
 
+    // ADR 0036: each check run reads release_test_pr of the store at its turn. The same check run is claimed three
+    // times, so that each has the checks of withChecks.
+    it("gives the next check run the test tools of a new release_test_pr of the store, and none after it is unset", async () => {
+      const store = await storeSettings({ releaseTestPr: null });
+      const { fake, runner, calls } = setup({ queue: [checkRun()], env, script: passAll, repos, settings: store.settings });
+      withChecks(fake);
+      await runner.claim();
+      await runner.idle();
+      await store.write({ releaseTestPr: 123 });
+      fake.runs.claim.mockResolvedValueOnce(checkRun());
+      await runner.claim();
+      await runner.idle();
+      await store.write({ releaseTestPr: null });
+      fake.runs.claim.mockResolvedValueOnce(checkRun());
+      await runner.claim();
+      await runner.idle();
+      expect(calls.map((c) => c.options.allowedTools)).toEqual([
+        ["Read", "Glob", "Grep", ...mcp(BASE)],
+        ["Read", "Glob", "Grep", ...mcp([...BASE, ...TEST_TOOL_NAMES])],
+        ["Read", "Glob", "Grep", ...mcp(BASE)],
+      ]);
+      expect(append(calls[1]!.options)).toContain("A write goes only to the test PR #123 and its watch.");
+    });
+
     it("gives no other run the test tools", async () => {
       const { runner, calls } = setup({ env, repos, releaseTestPr: 123 });
       await runner.claim();
@@ -8659,6 +8480,18 @@ describe("check runs", () => {
       await runner.claim();
       await runner.idle();
       expect(calls[0]!.options.allowedTools).toEqual(["Read", "Glob", "Grep", ...mcp(BASE)]);
+      expect(lines.filter((l) => l.startsWith("release_test_pr"))).toEqual([
+        "release_test_pr: the runner cannot read the GitHub repo of the origin of WATCHTOWER_REPO, so no check run gets the test tools of PR #123",
+      ]);
+    });
+
+    // ADR 0036: a new release_test_pr of the store logs again, with no restart.
+    it("logs the line of the test tools when release_test_pr of the store changes and the runner cannot read the target repo", async () => {
+      const lines: string[] = [];
+      const store = await storeSettings({ releaseTestPr: null });
+      setup({ env, repos: { target: null }, settings: store.settings, log: (l) => lines.push(l) });
+      expect(lines.filter((l) => l.startsWith("release_test_pr"))).toEqual([]);
+      await store.write({ releaseTestPr: 123 });
       expect(lines.filter((l) => l.startsWith("release_test_pr"))).toEqual([
         "release_test_pr: the runner cannot read the GitHub repo of the origin of WATCHTOWER_REPO, so no check run gets the test tools of PR #123",
       ]);
@@ -8803,7 +8636,7 @@ describe("check runs", () => {
 describe("search_web", () => {
   const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
   const FENCE = '<untrusted-web-data search="s1">\nfindings\n</untrusted-web-data>';
-  const fakeSearch = () => ({ ask: vi.fn(async (_run: { id: string; watchId: string }, _question: string, _signal?: AbortSignal) => FENCE) });
+  const fakeSearch = () => ({ ask: vi.fn(async (_run: { id: string; watchId: string | null; chatId: string | null }, _question: string, _signal?: AbortSignal) => FENCE) });
   const append = (options: Options) => (options.systemPrompt as { append: string }).append;
   const signal = { signal: new AbortController().signal };
   const gateReason = async (options: Options, tool_name: string) => {
@@ -8827,7 +8660,7 @@ describe("search_web", () => {
     await runner.idle();
     const { options, prompt } = calls[0]!;
     expect(options.allowedTools).toEqual(expect.arrayContaining(["mcp__watchtower__search_web", "mcp__watchtower__save_draft"]));
-    expect(webSearch.ask).toHaveBeenCalledWith({ id: "run1", watchId: "w1" }, "What is the rate limit of the Linear API?", undefined);
+    expect(webSearch.ask).toHaveBeenCalledWith({ id: "run1", watchId: "w1", chatId: null }, "What is the rate limit of the Linear API?", undefined);
     expect(answer).toEqual({ content: [{ type: "text", text: FENCE }] });
     expect(append(options)).toContain("Call search_web with a question");
     expect(append(options)).toContain("cite the URL of its source");
@@ -8857,7 +8690,7 @@ describe("search_web", () => {
     expect(options.allowedTools).toContain("mcp__watchtower__search_web");
     expect(options.disallowedTools).toEqual(expect.arrayContaining(["WebSearch", "WebFetch"]));
     expect(append(options)).toContain("Call search_web with a question");
-    expect(webSearch.ask).toHaveBeenCalledWith({ id: "run1", watchId: "w1" }, "What is the rate limit of the Linear API?", undefined);
+    expect(webSearch.ask).toHaveBeenCalledWith({ id: "run1", watchId: null, chatId: "c1" }, "What is the rate limit of the Linear API?", undefined);
   });
 
   it("an implementation run with Bash has no search_web and no search lines, and the gate denies WebSearch and WebFetch", async () => {

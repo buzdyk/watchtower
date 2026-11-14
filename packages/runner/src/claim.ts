@@ -25,7 +25,6 @@ import {
   chatPrompt,
   checkPrompt,
   handoffPrompt,
-  issueLinkNote,
   issuePrompt,
   mergePrompt,
   prNumber,
@@ -79,7 +78,6 @@ export function createClaim({
   watchPr,
   mergeBaseError,
   handoffShape,
-  noteAtInit,
   beat,
   startRun,
   now,
@@ -111,7 +109,6 @@ export function createClaim({
   mergeBaseError: (open: { url: string; base: string }) => string | null;
   // Picks the shape of a handoff run (ADR 0031).
   handoffShape: ReturnType<typeof createHandoffShape>;
-  noteAtInit: (runId: string, text: string) => () => Promise<void>;
   // Starts the beats of the run, and returns their stop.
   beat: (runId: string) => () => void;
   // Starts the agent of a claimed run.
@@ -150,17 +147,9 @@ export function createClaim({
     try {
       if (r.kind === "review") throw new Error("The runner does not start a review run.");
       if (r.kind === "chat") {
-        // A chat works in the primary checkout, on main, with or without an issue (ADR 0011).
+        // A chat works in the primary checkout, on main, and has no issue (ADR 0011, ADR 0037, ADR 0038).
         await step(updateCheckout(true));
-        // A chat on a watch that has its issue: the system prompt gives the key, and the note marks the
-        // line of issueLinkNote as given for the run. The note posts at the init, as in resume(), so a first turn that
-        // fails before the init gives the line on the next turn. The message stays first in the prompt.
-        const onInit = r.issue ? noteAtInit(r.id, issueLinkNote(r.issue)) : undefined;
-        await startRun(
-          r,
-          { kind: "chat", prompt: chatPrompt(r.prompt), cwd: root, branch: null, worktree: null, onInit },
-          stopBeats,
-        );
+        await startRun(r, { kind: "chat", prompt: chatPrompt(r.prompt), cwd: root, branch: null, worktree: null }, stopBeats);
         return;
       }
       if (r.kind === "check") {
@@ -170,27 +159,18 @@ export function createClaim({
         await startRun(r, { kind: "check", prompt, cwd: root, branch: null, worktree: null }, stopBeats);
         return;
       }
-      if (!r.issue) {
-        // A watch without an issue from before chats: a scoping run on the prompt of the user, in the repo root.
-        if (r.kind === "implementation") throw new Error("An implementation run needs a watch with an issue.");
-        if (r.kind === "handoff") throw new Error("A handoff run needs a watch with an issue.");
-        if (r.kind === "merge") throw new Error("A merge run needs a watch with an issue.");
-        if (r.kind === "answer") throw new Error("An answer run needs a watch with an issue.");
-        const prompt = chatPrompt(r.prompt);
-        await step(updateCheckout(true));
-        await startRun(r, { kind: "scoping", prompt, cwd: root, branch: null, worktree: null }, stopBeats);
-        return;
-      }
+      // Each watch has an issue apart from an ops or a check watch (ADR 0038), and the supervisor claims the ops runs.
+      if (!r.issue) throw new Error(`The ${r.kind} run has no issue.`);
       const issue = await step(linear.getIssue(r.issue));
       // Linear derives the branch name from the title, so a new title after the dev run gives another name. The
       // branch of the newest run of the watch that has one wins: the dev run made it, and its PR is on it.
-      const watch = await step(client.watches.get(r.watchId));
+      const watch = await step(client.watches.get(r.watchId!));
       const branch = watch.runs.findLast((run) => run.branch)?.branch ?? issue.branch;
       if (r.kind === "handoff") {
         // The run works on the PR of the watch, in the worktree of the issue. The issue stays in its status.
         // The runner fetches origin for it: step 0 of its steps compares origin/main with origin/<base>.
         const cwd = await step(ensureWorktree({ key: issue.key, branch: branch }));
-        const { url: prUrl, base } = await step(watchPr(r.watchId, cwd, branch));
+        const { url: prUrl, base } = await step(watchPr(r.watchId!, cwd, branch));
         await step(fetchOrigin(cwd));
         // The runner picks the shape once (ADR 0031). A run that has its shape keeps it, and Jev gets no second call.
         let shape = r.handoffShape;
@@ -219,7 +199,7 @@ export function createClaim({
         // /answer-pr pins the head of the PR. A branch that is only ahead keeps its commits: the fix commits of an
         // earlier round that the user did not send. The issue keeps its status.
         const cwd = await step(ensureWorktree({ key: issue.key, branch: branch }));
-        const { url: prUrl } = await step(watchPr(r.watchId, cwd, branch));
+        const { url: prUrl } = await step(watchPr(r.watchId!, cwd, branch));
         await step(fetchOrigin(cwd));
         const { ahead, behind } = await step(github.fastForward({ cwd, branch: branch }));
         if (ahead > 0 && behind > 0) {
@@ -236,7 +216,7 @@ export function createClaim({
         // The run merges the base into the PR of the watch, in the worktree of the issue (ADR 0013).
         // The agent has no token, so the runner fetches the base for it. The issue stays in its status.
         const cwd = await step(ensureWorktree({ key: issue.key, branch: branch }));
-        const open = await step(watchPr(r.watchId, cwd, branch));
+        const open = await step(watchPr(r.watchId!, cwd, branch));
         const baseError = mergeBaseError(open);
         if (baseError) throw new Error(baseError);
         const prUrl = open.url;
@@ -308,7 +288,7 @@ export function createClaim({
 
   // The first message of a check run: the sha of its release, and each check of the run with the PR of its watch.
   async function checkRunPrompt(r: Run): Promise<string> {
-    const checks = (await client.watches.checks(r.watchId)).filter((c) => c.checkRunId === r.id);
+    const checks = (await client.watches.checks(r.watchId!)).filter((c) => c.checkRunId === r.id);
     if (checks.length === 0) throw new Error("The check run has no checks.");
     const release = checks[0]!.releaseId ? await client.releases.get(checks[0]!.releaseId) : null;
     const withPr = await Promise.all(
@@ -359,7 +339,7 @@ export function createClaim({
         await reportClaim();
       }
       if (!r) return;
-      const key = r.issue ?? r.watchId;
+      const key = r.issue ?? r.watchId ?? r.chatId!;
       if (slots.working(key)) {
         // 409 RUN_IS_STOPPED: the user stopped the run after the claim, and the api failed it.
         await client.runs

@@ -67,6 +67,43 @@ check "one line per port" '[ "$(grep -c "^WATCHTOWER_API_PORT=" "$wt/.env")" -eq
 out=$(make -s -C "$wt" -f Makefile -f - print <<<'print: ; @echo $(PROJECT) $$WATCHTOWER_API_URL')
 check "make in the worktree uses its project and API port" '[ "$out" = "watchtower-feat http://localhost:$api" ]'
 
+# The bundle of WT for the stack of a new worktree: the current version of the primary api, in
+# .bundles/wt.json of the worktree. A fake primary api answers GET /teams/WT/bundle with version 7,
+# and writes the Authorization header that it gets to $tmp/bundle-auth. WORKTREE_BUNDLE_SRC runs the
+# bundle export of this checkout: the temp repo has no packages/api.
+node -e '
+const fs = require("fs");
+const dir = process.argv[1];
+require("http").createServer((req, res) => {
+  fs.writeFileSync(dir + "/bundle-auth", String(req.headers.authorization));
+  res.setHeader("content-type", "application/json");
+  if (req.url !== "/teams/WT/bundle") { res.statusCode = 404; return res.end(JSON.stringify({ error: "no route" })); }
+  res.end(JSON.stringify({ id: "v7", bundle: "wt", number: 7, note: "", createdAt: "2026-11-13T00:00:00.000Z",
+    files: [{ path: "docs/agents/prose.md", content: "Prose\\n", executable: false }] }));
+}).listen(0, function () {
+  fs.writeFileSync(dir + "/bundle-api.tmp", String(this.address().port));
+  fs.renameSync(dir + "/bundle-api.tmp", dir + "/bundle-api");
+});' "$tmp" &
+bundle_pid=$!
+trap 'kill "$bundle_pid" 2>/dev/null; chmod -R u+w "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
+for _ in $(seq 50); do [ -s "$tmp/bundle-api" ] && break; sleep 0.1; done
+bundle_port=$(cat "$tmp/bundle-api")
+sed -i "s/^WATCHTOWER_API_PORT=.*/WATCHTOWER_API_PORT=$bundle_port/" "$repo/.env"
+out=$(WORKTREE_BUNDLE_SRC="$src" mw NAME=bundled 2>&1); rc=$?
+wbf="$repo/.worktrees/bundled/.bundles/wt.json"
+check "a new worktree gets the current version of the primary api in .bundles/wt.json" \
+  '[ $rc -eq 0 ] && [ "$(node -p "require(process.argv[1]).number" "$wbf")" = 7 ] && [[ $out == *"bundle-export: version 7 of bundle wt to .bundles/wt.json from the primary api at http://localhost:$bundle_port"* ]]'
+check "the bundle export sends the token of the primary .env, and the output does not show it" \
+  '[ "$(cat "$tmp/bundle-auth")" = "Bearer secret" ] && [[ $out != *secret* ]]'
+kill "$bundle_pid" 2>/dev/null; wait "$bundle_pid" 2>/dev/null
+out=$(WORKTREE_BUNDLE_SRC="$src" mw NAME=bundle-down 2>&1); rc=$?
+check "the primary api does not answer: exit 0, one WARN line that names the pinned commit, no .bundles/wt.json" \
+  '[ $rc -eq 0 ] && [ "$(printf "%s\n" "$out" | grep -c "^WARN: no bundle of WT from the primary api at http://localhost:$bundle_port (bundle-export: the api at .*did not answer: .*); the stack of the worktree seeds the bundle of WT from the pinned commit\.$")" -eq 1 ] && [ ! -e "$repo/.worktrees/bundle-down/.bundles/wt.json" ] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$repo/.worktrees/bundle-down" ] && [[ $out != *secret* ]]'
+sed -i "s/^WATCHTOWER_API_PORT=.*/WATCHTOWER_API_PORT=8100/" "$repo/.env"
+out=$(mw NAME=bundle-none 2>&1); rc=$?
+check "a worktree with no pnpm install: exit 0, a line that names the pinned commit, no WARN" \
+  '[ $rc -eq 0 ] && [[ $out == *"no bundle export in $repo/.worktrees/bundle-none (no pnpm install, or no bundle-export.ts): the stack of the worktree seeds the bundle of WT from the pinned commit"* ]] && [[ $out != *WARN* ]] && [ ! -e "$repo/.worktrees/bundle-none/.bundles" ]'
+
 # An existing worktree is not changed.
 before=$(cat "$wt/.env")
 out=$(mw NAME=feat BASE=does-not-exist 2>&1); rc=$?

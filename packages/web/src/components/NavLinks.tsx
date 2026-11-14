@@ -10,7 +10,7 @@ import { Count } from "./Count.tsx";
 import { FailedMark } from "./FailedMark.tsx";
 import { StartWatchDialog } from "./StartWatchDialog.tsx";
 
-const WATCH_STAGES = (Object.keys(STAGES) as Stage[]).filter((stage) => stage !== "chats");
+const WATCH_STAGES = Object.keys(STAGES) as Stage[];
 
 export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
   const sightings = useOpenSightings();
@@ -97,10 +97,10 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
           ))}
         </ul>
       </li>
-      {/* A chat is not a watch on an issue, so it has its own item, with the start button (ADR 0019). */}
+      {/* A chat is not a watch, so it has its own item, with the start button (ADR 0038). */}
       <li className="nav-link-row">
-        <NavLink to="/watches/chats" onClick={onNavigate}>
-          {STAGES.chats.title}
+        <NavLink to="/chats" onClick={onNavigate}>
+          Chats
         </NavLink>
         <StartWatchDialog onNavigate={onNavigate} />
       </li>
@@ -125,6 +125,11 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
           <li>
             <NavLink to="/bundles" onClick={onNavigate}>
               Bundles
+            </NavLink>
+          </li>
+          <li>
+            <NavLink to="/settings" onClick={onNavigate}>
+              Settings
             </NavLink>
           </li>
           <li>

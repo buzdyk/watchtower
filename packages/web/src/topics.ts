@@ -10,6 +10,8 @@ export const READS = {
   sightings: ["sightings", "sighting_hints", "issues", "issue_blockers"],
   runs: ["runs", "run_stacks"],
   watches: ["watches"],
+  chats: ["chats", "runs", "extractions"],
+  chat: ["chats", "runs", "run_stacks", "suggestions", "searches", "messages", "wakeups", "issues", "issue_blockers"],
   watch: ["watches", "runs", "run_stacks", "suggestions", "searches", "messages", "wakeups", "issues", "issue_blockers"],
   messages: ["messages"],
   extractions: ["extractions", "extraction_hints", "wakeups"],
@@ -28,10 +30,12 @@ export const READS = {
   runner: ["runner_report"],
   ops: ["runs", "supervisor_report"],
   releases: ["releases"],
-  feed: ["runs", "watches", "issues", "questions", "extractions", "messages", "releases"],
+  feed: ["runs", "watches", "chats", "issues", "questions", "extractions", "messages", "releases"],
   bundles: ["bundles", "bundle_versions", "team_bundles"],
   // A version does not change, so the files of a version need no topic: only the list of the versions changes.
   bundleVersions: ["bundle_versions"],
+  // The runner settings of a team (ADR 0036). A version does not change, so one version needs no topic.
+  settings: ["team_settings_versions"],
 } as const satisfies Record<string, readonly ChangeTopic[]>;
 
 // The topics of a view with these reads.

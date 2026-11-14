@@ -1,6 +1,5 @@
-import { ApiRequestError, type Client, type Reply, type Run, SCOPED_STATUS, type ScopingDraft, type Wakeup } from "@watchtower/contract";
+import { ApiRequestError, type Client, type DevAfterScoping, type Reply, type Run, SCOPED_STATUS, type ScopingDraft, type Wakeup } from "@watchtower/contract";
 import type { Outcome } from "./agent-turn.ts";
-import type { DevAfterScoping } from "./config.ts";
 import { brief, message } from "./errors.ts";
 import type { GitHubPort } from "./github.ts";
 import { LinearLastingError, type LinearPort } from "./linear.ts";
@@ -38,7 +37,8 @@ export function createWakeupActions({
   queuedGithub: GitHubPort;
   env: NodeJS.ProcessEnv;
   fileGiveUpMs: number;
-  devAfterScoping: DevAfterScoping;
+  // dev_after_scoping of the settings of the team, at each publish.
+  devAfterScoping: () => DevAfterScoping;
   // The worktree of the run, made again when the sweep removed it.
   liveWorktree: (r: Run, worktree: string) => Promise<string>;
   // A sync of the Linear issues. False when it failed or the runner stopped during it.
@@ -127,7 +127,7 @@ export function createWakeupActions({
   // thread again. When each reply is posted and each resolve went, the round is sent.
   async function sendReplies(wakeup: Wakeup): Promise<Outcome> {
     const r = await client.runs.get(wakeup.runId);
-    const round = (await client.watches.replyRounds(r.watchId)).find((x) => x.id === wakeup.refId);
+    const round = (await client.watches.replyRounds(r.watchId!)).find((x) => x.id === wakeup.refId);
     if (!round) throw new Error(`the watch ${r.watchId} has no reply round ${wakeup.refId}`);
     const posted = sentReplies.get(wakeup.id) ?? new Set<string>();
     sentReplies.set(wakeup.id, posted);
@@ -250,7 +250,7 @@ export function createWakeupActions({
     // The store gets the moved issues at once, so the watch page shows Start dev run. A direct upsert of
     // the root would move the sync cursor past the issues that changed in Linear after the last sync.
     const synced = syncIssues(true);
-    if (devAfterScoping === "auto") await queueDevRuns(wakeup, draft, synced);
+    if (devAfterScoping() === "auto") await queueDevRuns(wakeup, draft, synced);
     return "done";
   }
 
@@ -293,7 +293,7 @@ export function createWakeupActions({
         let queued: Run;
         if (key === root) {
           const { watchId } = await client.runs.get(wakeup.runId);
-          queued = await client.runs.create({ watchId, kind: "implementation" });
+          queued = await client.runs.create({ watchId: watchId!, kind: "implementation" });
         } else {
           const open = (await client.watches.list({ issue: key })).find((w) => w.doneAt === null);
           queued = open

@@ -34,6 +34,7 @@ import { floorPercent } from "../percent.ts";
 import { topicsOf } from "../topics.ts";
 import { useUnfiledExtractions, withChange } from "../unfiledExtractions.tsx";
 import { useLive } from "../useLive.ts";
+import { ownerPath } from "../owner.ts";
 
 export const unfiledCount = (list: Extraction[]) => list.filter((e) => e.status === "unfiled").length;
 
@@ -170,7 +171,7 @@ function ExtractionPage({ status, cursor, empty, drafts, onDraft, onOlder, onNew
     const merged = new Set(watches.filter((w) => w.prMergedAt).map((w) => w.id));
     // The runs are newest first, so the first run of a watch is its latest run.
     const latest = new Map<string, boolean>();
-    for (const r of runs) if (!latest.has(r.watchId)) latest.set(r.watchId, fixesHere(r));
+    for (const r of runs) if (r.watchId !== null && !latest.has(r.watchId)) latest.set(r.watchId, fixesHere(r));
     // load: a new object for each load. A change of one row keeps it.
     return { list: toWatched(page.items, done, latest, merged), next: page.next, load: {} };
   }, topicsOf("allExtractions", "watches", "runs"));
@@ -304,7 +305,13 @@ function ExtractionPage({ status, cursor, empty, drafts, onDraft, onOlder, onNew
                   onEdit={onEdit}
                   draft={drafts.get(extraction.id)}
                   onDraft={onDraft}
-                  links={<WatchIconLink to={`/watches/${encodeURIComponent(extraction.watchId)}`} label="Open the watch" size={14} />}
+                  links={
+                    extraction.chatId ? (
+                      <WatchIconLink to={ownerPath(extraction)!} label="Open the chat" size={14} />
+                    ) : (
+                      <WatchIconLink to={ownerPath(extraction)!} label="Open the watch" size={14} />
+                    )
+                  }
                 />
               </li>
             ))}
@@ -339,7 +346,9 @@ export function toWatched(
   merged: Set<string>,
 ): WatchedExtraction[] {
   return extractions.map((extraction) => {
-    // A watch that is not in the list has not loaded: it gets no action that needs an open watch.
+    // A watch that is not in the list has not loaded: it gets no action that needs an open watch. A chat keeps its
+    // unfiled extractions also when it is closed, and has no Fix here (ADR 0038).
+    if (extraction.watchId === null) return { extraction, open: true, fixable: false };
     const open = done.get(extraction.watchId) === false;
     return { extraction, open, fixable: open && !merged.has(extraction.watchId) && latest.get(extraction.watchId) === true };
   });

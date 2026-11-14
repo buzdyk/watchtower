@@ -1,0 +1,115 @@
+import { randomUUID } from "node:crypto";
+import { and, desc, eq } from "drizzle-orm";
+import { Hono } from "hono";
+import { INT4_MAX, NO_SETTINGS_VERSION_ERROR, type SettingsVersion, StoredTeamSettings, Team, type TeamSettings, WriteSettingsVersion } from "@watchtower/contract";
+import { type Api, first, type Reader, type Store } from "../db/index.ts";
+import { teamSettingsVersions } from "../db/schema.ts";
+import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
+
+// The runner settings of each team (ADR 0036). The runner client has only the reads.
+
+const columns = {
+  id: teamSettingsVersions.id,
+  team: teamSettingsVersions.team,
+  number: teamSettingsVersions.number,
+  note: teamSettingsVersions.note,
+  createdAt: teamSettingsVersions.createdAt,
+  settings: teamSettingsVersions.settings,
+};
+
+type Row = Omit<SettingsVersion, "settings"> & { settings: unknown };
+
+// A stored version as the api gives it (ADR 0036, Read): a missing key has the value of DEFAULT_TEAM_SETTINGS, and
+// a key that the schema does not name is dropped.
+const readVersion = (row: Row): SettingsVersion => ({ ...row, settings: StoredTeamSettings.parse(row.settings) });
+
+// The newest version of the settings of the team, or undefined for a team with no version.
+async function currentVersion(store: Reader, team: Team): Promise<SettingsVersion | undefined> {
+  const row = await first(
+    store
+      .select(columns)
+      .from(teamSettingsVersions)
+      .where(eq(teamSettingsVersions.team, team))
+      .orderBy(desc(teamSettingsVersions.number))
+      .limit(1),
+  );
+  return row && readVersion(row);
+}
+
+// True when the two settings have the same value for each key. The order of the hold paths counts.
+function sameSettings(a: TeamSettings, b: TeamSettings): boolean {
+  return (Object.keys(a) as (keyof TeamSettings)[]).every((key) => JSON.stringify(a[key]) === JSON.stringify(b[key]));
+}
+
+// A new version with the given settings. 409 when base is not the number of the current version, or the settings
+// are equal to the settings of the current version. The write lock (ADR 0014) runs two writes one after the other,
+// so the second gets 409 on its base. The unique index on team and number is a second protection.
+export async function writeSettingsVersion(tx: Store, team: Team, input: WriteSettingsVersion): Promise<SettingsVersion> {
+  const current = await currentVersion(tx, team);
+  const base = input.base ?? null;
+  if (base !== (current?.number ?? null)) {
+    throw conflict(current ? `the current version of the settings of team ${team} is ${current.number}` : `team ${team} has no settings version`);
+  }
+  if (current && sameSettings(input.settings, current.settings)) {
+    throw conflict(`the settings are equal to the settings of version ${current.number} of team ${team}`);
+  }
+  const version: SettingsVersion = {
+    id: randomUUID(),
+    team,
+    number: (current?.number ?? 0) + 1,
+    note: input.note,
+    createdAt: now(),
+    settings: input.settings,
+  };
+  await tx.insert(teamSettingsVersions).values(version);
+  return version;
+}
+
+// The version of the settings of the team with this number. 404 when it does not exist, also for a number above
+// INT4_MAX: the column is an integer.
+async function requireVersion(store: Reader, team: Team, param: string): Promise<SettingsVersion> {
+  const number = /^[1-9]\d{0,9}$/.test(param) ? Number(param) : NaN;
+  const row =
+    Number.isSafeInteger(number) && number <= INT4_MAX
+      ? await first(
+          store
+            .select(columns)
+            .from(teamSettingsVersions)
+            .where(and(eq(teamSettingsVersions.team, team), eq(teamSettingsVersions.number, number)))
+            .limit(1),
+        )
+      : undefined;
+  if (!row) throw notFound("settings version");
+  return readVersion(row);
+}
+
+export function settingsRoutes(db: Api) {
+  return (
+    new Hono()
+      // The current version. 404 when the team has no settings version.
+      .get("/:team/settings", async (c) => {
+        const current = await currentVersion(db, validate(Team, c.req.param("team")));
+        if (!current) throw new HttpError(404, { error: NO_SETTINGS_VERSION_ERROR });
+        return c.json(current satisfies SettingsVersion);
+      })
+      // Newest first.
+      .get("/:team/settings/versions", async (c) => {
+        const team = validate(Team, c.req.param("team"));
+        const rows = await db
+          .select(columns)
+          .from(teamSettingsVersions)
+          .where(eq(teamSettingsVersions.team, team))
+          .orderBy(desc(teamSettingsVersions.number));
+        return c.json(rows.map(readVersion) satisfies SettingsVersion[]);
+      })
+      .get("/:team/settings/versions/:number", async (c) =>
+        c.json((await requireVersion(db, validate(Team, c.req.param("team")), c.req.param("number"))) satisfies SettingsVersion),
+      )
+      .post("/:team/settings/versions", async (c) => {
+        const team = validate(Team, c.req.param("team"));
+        const input = await readBody(c, WriteSettingsVersion);
+        const version = await db.write((tx) => writeSettingsVersion(tx, team, input));
+        return c.json(version satisfies SettingsVersion, 201);
+      })
+  );
+}

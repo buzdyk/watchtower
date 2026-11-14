@@ -6,6 +6,7 @@ export const CHANGE_TOPICS = [
   "bundle_files",
   "bundle_versions",
   "bundles",
+  "chats",
   "checkout_report",
   "checks",
   "disk_report",
@@ -37,6 +38,7 @@ export const CHANGE_TOPICS = [
   "suggestions",
   "supervisor_report",
   "team_bundles",
+  "team_settings_versions",
   "wakeups",
   "watches",
 ] as const;

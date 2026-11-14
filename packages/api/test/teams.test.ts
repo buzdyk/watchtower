@@ -40,47 +40,14 @@ describe("the team of a watch", () => {
     expect(await client.watches.list()).toEqual([]);
   });
 
-  it("is WT for a chat with no team", async () => {
-    const { client } = await setup();
-    expect((await client.watches.create({ prompt: "Look into the logs" })).watch).toMatchObject({ issue: null, team: "WT" });
-  });
-
-  it("is the team of a chat that has a runner report, and 400 for a team other than WT with no runner report", async () => {
-    const { call, client } = await setup();
-    const refused = await call("POST", "/watches", { prompt: "Look into the logs", team: "NS" });
-    expect(refused).toEqual({
-      status: 400,
-      body: { error: "team NS has no runner", issues: [{ path: "team", message: "team NS has no runner" }] },
-    });
-    expect(await client.watches.list()).toEqual([]);
-    // A team with only a lease has no runner report.
-    await client.runner.lease({ runner: randomUUID(), pid: 7 }, { team: "NS" });
-    expect((await call("POST", "/watches", { prompt: "Look into the logs", team: "NS" })).status).toBe(400);
-
-    await report(client, "NS");
-    expect((await client.watches.create({ prompt: "Look into the logs", team: "NS" })).watch).toMatchObject({ team: "NS" });
-    // WT needs no runner report.
-    expect((await client.watches.create({ prompt: "Look into the logs", team: "WT" })).watch).toMatchObject({ team: "WT" });
-  });
-
+  // The team of a chat is in chats.test.ts (ADR 0038).
   it("is the team of the ops run for an ops watch, WT with no team", async () => {
     const { client } = await setup();
     const { run } = await client.ops.start({ action: "pull" });
-    expect(await client.watches.get(run.watchId)).toMatchObject({ team: "WT" });
+    expect(await client.watches.get(run.watchId!)).toMatchObject({ team: "WT" });
     await client.supervisor.report({ pid: 42 }, { team: "NS" });
     const { run: ns } = await client.ops.start({ action: "runner", team: "NS" });
-    expect(await client.watches.get(ns.watchId)).toMatchObject({ team: "NS" });
-  });
-
-  it("takes no issue of another team: 409", async () => {
-    const { call, client } = await setup();
-    await client.issues.upsert([issueInput({ key: "NS-4", team: "NS" }), issueInput({ key: "WT-4" })]);
-    const { watch } = await client.watches.create({ prompt: "Look into the logs" });
-    expect(await call("POST", `/watches/${watch.id}/issue`, { issue: "NS-4" })).toEqual({
-      status: 409,
-      body: { error: "issue NS-4 is not of the team of the watch, WT" },
-    });
-    expect(await client.watches.link(watch.id, { issue: "WT-4" })).toMatchObject({ issue: "WT-4", team: "WT" });
+    expect(await client.watches.get(ns.watchId!)).toMatchObject({ team: "NS" });
   });
 });
 
@@ -182,7 +149,7 @@ describe("the extractions by team", () => {
       status: 400,
       body: { error: "team NS has no runner", issues: [{ path: "team", message: "team NS has no runner" }] },
     });
-    expect(await client.watches.extractions(run.watchId)).toEqual([]);
+    expect(await client.watches.extractions(run.watchId!)).toEqual([]);
     await report(client, "NS");
     expect((await call("POST", "/extractions", { runId: run.id, ...extraction, team: "NS" })).status).toBe(201);
   });
@@ -297,11 +264,11 @@ describe("the ops runs by team", () => {
     await client.supervisor.report({ pid: 42 }, { team: "NS" });
     const { run: a } = await client.ops.start({ action: "runner", team: "NS" });
     await client.runs.update(a.id, { status: "done" });
-    await db.update(watches).set({ doneAt: null }).where(eq(watches.id, a.watchId));
+    await db.update(watches).set({ doneAt: null }).where(eq(watches.id, a.watchId!));
     await client.ops.start({ action: "pull" });
     expect(await client.runs.update(a.id, { status: "queued" })).toMatchObject({ id: a.id, status: "queued" });
     await client.runs.update(a.id, { status: "done" });
-    await db.update(watches).set({ doneAt: null }).where(eq(watches.id, a.watchId));
+    await db.update(watches).set({ doneAt: null }).where(eq(watches.id, a.watchId!));
     const { run: b } = await client.ops.start({ action: "runner", team: "NS" });
     expect(await call("PATCH", `/runs/${a.id}`, { status: "queued" })).toMatchObject({
       status: 409,

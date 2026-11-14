@@ -79,11 +79,13 @@ where the gate is not a sandbox.
 - The gate is not a sandbox: a command that the gate does not know, such as `curl` with the
   token, can still write to GitHub (ADR 0012).
 - `/answer-pr` works in a run of the runner and in a session that a user starts. Only §6 differs:
-  in a run it ends at `save_replies`. `docs/agents/runner-tools.md` holds the binding.
+  in a run it ends at `save_replies`. The binding `runner-tools.md` of the bundle of the team
+  ([ADR 0034](0034-the-store-holds-the-instructions-of-the-runs.md)) holds it.
 - A change to what an answer run can push or post needs a new ADR.
 
 ## Related
 
 - ADRs: [0007](0007-runner-implementation-runs-commit-and-push.md),
-  [0009](0009-runner-handoff-runs.md), [0012](0012-handoff-runs-and-chats-get-the-github-token.md).
-- Skills: [`answer-pr`](../skills/answer-pr/SKILL.md).
+  [0009](0009-runner-handoff-runs.md), [0012](0012-handoff-runs-and-chats-get-the-github-token.md),
+  [0034](0034-the-store-holds-the-instructions-of-the-runs.md).
+- Skills: `answer-pr` of the `wt` bundle (`/bundles/wt` in the web app).

@@ -2,7 +2,7 @@ import { and, desc, eq, inArray, isNotNull, notInArray, or, sql } from "drizzle-
 import { Hono } from "hono";
 import { CLOSED_STATUSES, DoneQuery, type DoneRow } from "@watchtower/contract";
 import type { Api } from "../db/index.ts";
-import { fields, issues, messages, releases, runs, watches } from "../db/schema.ts";
+import { fields, issues, releases, runs, watches } from "../db/schema.ts";
 import { validate } from "../http.ts";
 
 // An issue in a closed status can have no closedAt. It then sorts by its updatedAt.
@@ -24,31 +24,26 @@ export function doneRoutes(db: Api) {
       .orderBy(desc(watches.doneAt), desc(watches.seq))
       .limit(limit)
       .as("picked");
-    // The first run of a watch gives its title facts, as on the In progress rows, and its kind. The release of an
-    // ops release run gives its tag.
+    // The first run of a watch gives its kind, and the action and the status of an ops run. The release of an ops
+    // release run gives its tag.
     const firstRun = db
-      .select({ id: runs.id, prompt: runs.prompt, kind: runs.kind, opsAction: runs.opsAction, status: runs.status })
+      .select({ id: runs.id, kind: runs.kind, opsAction: runs.opsAction, status: runs.status })
       .from(runs)
       .where(eq(runs.watchId, watches.id))
       .orderBy(runs.createdAt, runs.seq)
       .limit(1)
       .as("first_run");
     const runCount = sql<number>`(select count(*) from ${runs} where ${runs.watchId} = ${watches.id})`.mapWith(Number);
-    // A run prompt with a character that is not white space counts as a user message, as on the watch page.
-    const messageCount = sql<number>`((select count(*) from ${messages} where ${messages.watchId} = ${watches.id} and ${messages.withdrawnAt} is null and ${messages.subagentId} is null)
-      + (select count(*) from ${runs} where ${runs.watchId} = ${watches.id} and ${runs.prompt} ~ '[^[:space:]]'))`.mapWith(Number);
     const done = await db
       .select({
         watch: fields(watches),
         issueTitle: issues.title,
         issueStatus: issues.status,
-        prompt: firstRun.prompt,
         firstRunKind: firstRun.kind,
         opsAction: firstRun.opsAction,
         opsStatus: firstRun.status,
         tag: releases.tag,
         runCount,
-        messageCount,
       })
       .from(picked)
       .innerJoin(watches, eq(watches.id, picked.id))
@@ -72,12 +67,11 @@ export function doneRoutes(db: Api) {
       .orderBy(desc(issueClosedAt), desc(issues.key))
       .limit(limit);
     const rows: DoneRow[] = [
-      ...done.map(({ watch, prompt, opsAction, opsStatus, tag, ...facts }) => ({
+      ...done.map(({ watch, opsAction, opsStatus, tag, ...facts }) => ({
         kind: "watch" as const,
         watch: {
           ...watch,
           ...facts,
-          prompt: prompt ?? "",
           ops: opsAction && opsStatus ? { action: opsAction, status: opsStatus, tag } : null,
         },
       })),

@@ -1,6 +1,6 @@
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiRequestError, ApiTimeoutError, DONE_LIMIT, type DoneIssue, type DoneRow } from "@watchtower/contract";
+import { ApiRequestError, ApiTimeoutError, DONE_LIMIT, type DoneIssue, type DoneRow, StartedChat, UnreadableBodyError } from "@watchtower/contract";
 import { doneWatch, inProgressWatch, issue, run, stackRow, stackRun, stacks, watch } from "../test/fixtures.ts";
 import { STACK_REPORT_LIMIT_MS } from "./RunCard.tsx";
 import { formatDate, formatRelative } from "../time.ts";
@@ -20,6 +20,17 @@ const started = (issue: string | null, prompt = "") => ({
   watch: watch({ id: "w9", issue }),
   run: run({ id: "r9", watchId: "w9", issue, prompt }),
 });
+
+// A started chat (ADR 0038).
+const startedChat = (prompt = "") => ({
+  chat: { id: "c9", team: "WT", startedBy: "user" as const, createdAt: "2026-10-20T10:00:00.000Z", closedAt: null },
+  run: run({ id: "r9", watchId: null, chatId: "c9", issue: null, kind: "chat", prompt }),
+});
+
+// The page of the new chat.
+function onChatPage(client: ReturnType<typeof fakeClient>) {
+  client.chats.get.mockResolvedValue({ ...startedChat().chat, runs: [], suggestions: [], searches: [], messageWaits: false, latestRunUnstarted: false });
+}
 
 // The page of the new watch.
 function onWatchPage(client: ReturnType<typeof fakeClient>, issue: string | null) {
@@ -44,17 +55,17 @@ describe("start form", () => {
 
   it("starts a watch without an issue from a prompt and opens its page", async ({ signal }) => {
     const user = setupUser(signal);
-    const client = fakeClient({ createWatch: async () => started(null, "Look into the logs") });
-    onWatchPage(client, null);
+    const client = fakeClient({ startChat: async () => startedChat("Look into the logs") });
+    onChatPage(client);
     const v = view(client, "/watches");
     await openForm(user, v);
     await user.type(promptBox(v), "Look into the logs");
     await user.click(start(v));
 
-    expect(client.watches.create).toHaveBeenCalledWith({ prompt: "Look into the logs", issue: null }, { timeoutMs: 30_000 });
-    expect(await v.findByRole("heading", { name: "Watch" })).toBeInTheDocument();
+    expect(client.chats.start).toHaveBeenCalledWith({ prompt: "Look into the logs" }, { timeoutMs: 30_000 });
+    expect(await v.findByRole("heading", { name: "Chat" })).toBeInTheDocument();
     // The heading shows before the effect of the page loads the watch.
-    await waitFor(() => expect(client.watches.get).toHaveBeenCalledWith("w9"));
+    await waitFor(() => expect(client.chats.get).toHaveBeenCalledWith("c9"));
   });
 
   it("starts a watch on an issue without a prompt, with the key trimmed and upper-cased", async ({ signal }) => {
@@ -104,7 +115,7 @@ describe("start form", () => {
       error: "validation failed",
       issues: [{ path: "prompt", message: "write a prompt, or give an issue key" }],
     });
-    const v = view(fakeClient({ createWatch: () => Promise.reject(error) }), "/watches");
+    const v = view(fakeClient({ startChat: () => Promise.reject(error) }), "/watches");
     await openForm(user, v);
     await user.type(promptBox(v), "Look into it");
     await user.click(start(v));
@@ -130,8 +141,8 @@ describe("start form", () => {
 
   it("sends no issue key when the user closes Advanced", async ({ signal }) => {
     const user = setupUser(signal);
-    const client = fakeClient({ createWatch: async () => started(null, "Look into the logs") });
-    onWatchPage(client, null);
+    const client = fakeClient({ startChat: async () => startedChat("Look into the logs") });
+    onChatPage(client);
     const v = view(client, "/watches");
     await openForm(user, v);
     await user.click(advanced(v));
@@ -139,7 +150,7 @@ describe("start form", () => {
     await user.click(advanced(v));
     await user.type(promptBox(v), "Look into the logs");
     await user.click(start(v));
-    expect(client.watches.create).toHaveBeenCalledWith({ prompt: "Look into the logs", issue: null }, { timeoutMs: 30_000 });
+    expect(client.chats.start).toHaveBeenCalledWith({ prompt: "Look into the logs" }, { timeoutMs: 30_000 });
   });
 
   it("shows the API message on a 409 and keeps the key", async ({ signal }) => {
@@ -160,8 +171,8 @@ describe("start form", () => {
 describe("start a chat", () => {
   it("says Start chat without an issue key and Start watch with one, and starts a chat with no kind", async ({ signal }) => {
     const user = setupUser(signal);
-    const client = fakeClient({ createWatch: async () => started(null, "Write an ADR") });
-    onWatchPage(client, null);
+    const client = fakeClient({ startChat: async () => startedChat("Write an ADR") });
+    onChatPage(client);
     const v = view(client, "/watches");
     await openForm(user, v);
     expect(v.getByRole("button", { name: "Start chat" })).toBeInTheDocument();
@@ -172,7 +183,7 @@ describe("start a chat", () => {
     await user.clear(keyField(v));
     await user.type(promptBox(v), "Write an ADR");
     await user.click(v.getByRole("button", { name: "Start chat" }));
-    expect(client.watches.create).toHaveBeenCalledWith({ prompt: "Write an ADR", issue: null }, { timeoutMs: 30_000 });
+    expect(client.chats.start).toHaveBeenCalledWith({ prompt: "Write an ADR" }, { timeoutMs: 30_000 });
   });
 
 });
@@ -187,8 +198,8 @@ describe("start popup", () => {
 
   it("keeps a typed prompt after Close, Escape and a click outside, and empties it when the watch starts", async ({ signal }) => {
     const user = setupUser(signal);
-    const client = fakeClient({ createWatch: async () => started(null, "Look into the logs") });
-    onWatchPage(client, null);
+    const client = fakeClient({ startChat: async () => startedChat("Look into the logs") });
+    onChatPage(client);
     const v = view(client, "/watches/dev");
     await openForm(user, v);
     await user.type(promptBox(v), "Look into the logs");
@@ -207,16 +218,16 @@ describe("start popup", () => {
     await openForm(user, v);
     expect(promptBox(v)).toHaveValue("Look into the logs");
     await user.click(start(v));
-    expect(await v.findByRole("heading", { name: "Watch" })).toBeInTheDocument();
+    expect(await v.findByRole("heading", { name: "Chat" })).toBeInTheDocument();
     await openForm(user, v);
     expect(promptBox(v)).toHaveValue("");
   });
 
   it("shows Starting… in a popup that opens again while the watch starts, and sends the prompt once", async ({ signal }) => {
     const user = setupUser(signal);
-    let resolve: (value: ReturnType<typeof started>) => void = () => {};
-    const client = fakeClient({ createWatch: () => new Promise((r) => (resolve = r)) });
-    onWatchPage(client, null);
+    let resolve: (value: ReturnType<typeof startedChat>) => void = () => {};
+    const client = fakeClient({ startChat: () => new Promise((r) => (resolve = r)) });
+    onChatPage(client);
     const v = view(client, "/watches/dev");
     await openForm(user, v);
     await user.type(promptBox(v), "Look into the logs");
@@ -232,9 +243,9 @@ describe("start popup", () => {
     expect(v.queryByRole("dialog")).not.toBeInTheDocument();
     await openForm(user, v);
     await user.click(v.getByRole("button", { name: "Starting…" }));
-    expect(client.watches.create).toHaveBeenCalledTimes(1);
-    await act(async () => resolve(started(null, "Look into the logs")));
-    expect(await v.findByRole("heading", { name: "Watch" })).toBeInTheDocument();
+    expect(client.chats.start).toHaveBeenCalledTimes(1);
+    await act(async () => resolve(startedChat("Look into the logs")));
+    expect(await v.findByRole("heading", { name: "Chat" })).toBeInTheDocument();
     await openForm(user, v);
     expect(start(v)).toBeEnabled();
     expect(promptBox(v)).toHaveValue("");
@@ -245,7 +256,7 @@ describe("start popup", () => {
     const user = setupUser(signal, { advanceTimers: vi.advanceTimersByTime });
     // The API never answers. Like the real client, the create stops at its timeout.
     const client = fakeClient({
-      createWatch: (_input, options) =>
+      startChat: (_input, options) =>
         new Promise((_resolve, reject) => {
           if (options?.timeoutMs !== undefined) setTimeout(() => reject(new ApiTimeoutError(options.timeoutMs!)), options.timeoutMs);
         }),
@@ -254,7 +265,7 @@ describe("start popup", () => {
     await openForm(user, v);
     await user.type(promptBox(v), "Look into the logs");
     await user.click(start(v));
-    expect(client.watches.create).toHaveBeenCalledWith({ prompt: "Look into the logs", issue: null }, { timeoutMs: 30_000 });
+    expect(client.chats.start).toHaveBeenCalledWith({ prompt: "Look into the logs" }, { timeoutMs: 30_000 });
     await user.click(within(v.getByRole("dialog")).getByRole("button", { name: "Close" }));
     await openForm(user, v);
     expect(v.getByRole("button", { name: "Starting…" })).toBeDisabled();
@@ -262,9 +273,10 @@ describe("start popup", () => {
     await act(async () => vi.advanceTimersByTime(29_000));
     expect(v.getByRole("button", { name: "Starting…" })).toBeDisabled();
     await act(async () => vi.advanceTimersByTime(1_000));
-    const message = "Could not start the watch: the API did not answer in 30 s. The API can still have started the watch: look in Chats before you start it again.";
+    const message = "The API did not answer in 30 s, so the page does not know if it started the chat. Look in Chats before you start it again.";
     expect(start(v)).toBeEnabled();
     expect(within(v.getByRole("form", { name: "Start a watch" })).getByRole("alert")).toHaveTextContent(message);
+    expect(within(v.getByRole("form", { name: "Start a watch" })).getByRole("alert")).not.toHaveTextContent("Could not start");
     expect(promptBox(v)).toHaveValue("Look into the logs");
 
     await user.click(within(v.getByRole("dialog")).getByRole("button", { name: "Close" }));
@@ -282,8 +294,43 @@ describe("start popup", () => {
     await user.type(promptBox(v), "Look into the logs");
     await user.click(start(v));
     expect(await within(v.getByRole("form", { name: "Start a watch" })).findByRole("alert")).toHaveTextContent(
-      "The API can still have started the watch: look in Watches before you start it again.",
+      "so the page does not know if it started the watch. Look in Watches before you start it again.",
     );
+  });
+
+  it("a 201 whose body the client cannot read tells that the API started the chat, not that the start failed", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(fakeClient({ startChat: () => Promise.reject(new UnreadableBodyError(201, new SyntaxError("Unexpected end of JSON input"))) }), "/watches/dev");
+    await openForm(user, v);
+    await user.type(promptBox(v), "Look into the logs");
+    await user.click(start(v));
+    const alert = await within(v.getByRole("form", { name: "Start a watch" })).findByRole("alert");
+    expect(alert).toHaveTextContent("The API answered 201: it started the chat. The page cannot read the body of the answer: look in Chats for the chat.");
+    expect(alert).not.toHaveTextContent("Could not start");
+  });
+
+  it("a 201 whose body does not agree with the schema tells that the API started the chat, not that the start failed", async ({ signal }) => {
+    const user = setupUser(signal);
+    const zod = StartedChat.safeParse({ chat: 1 }).error;
+    const v = view(fakeClient({ startChat: () => Promise.reject(zod) }), "/watches/dev");
+    await openForm(user, v);
+    await user.type(promptBox(v), "Look into the logs");
+    await user.click(start(v));
+    const alert = await within(v.getByRole("form", { name: "Start a watch" })).findByRole("alert");
+    expect(alert).toHaveTextContent("The API started the chat. The page cannot read the body of the answer: look in Chats for the chat.");
+    expect(alert).not.toHaveTextContent("Could not start");
+  });
+
+  it("a 201 of a watch with an issue key whose body the client cannot read tells that the API started the watch", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(fakeClient({ createWatch: () => Promise.reject(new UnreadableBodyError(201, new SyntaxError("Unexpected end of JSON input"))) }), "/watches/dev");
+    await openForm(user, v);
+    await user.click(advanced(v));
+    await user.type(keyField(v), "WT-12");
+    await user.type(promptBox(v), "Look into the logs");
+    await user.click(start(v));
+    const alert = await within(v.getByRole("form", { name: "Start a watch" })).findByRole("alert");
+    expect(alert).toHaveTextContent("The API answered 201: it started the watch. The page cannot read the body of the answer: look in Watches for the watch.");
   });
 
   it("shares the prompt between the mobile menu and the side menu", async ({ signal }) => {
@@ -353,7 +400,7 @@ describe("start popup", () => {
 
   it("keeps the focus in the popup on Tab while the watch starts", async ({ signal }) => {
     const user = setupUser(signal);
-    const client = fakeClient({ createWatch: () => new Promise(() => {}) });
+    const client = fakeClient({ startChat: () => new Promise(() => {}) });
     const v = view(client, "/watches/dev");
     await openForm(user, v);
     await user.type(promptBox(v), "Look into the logs");
@@ -371,9 +418,9 @@ describe("start popup", () => {
 
   it("closes a popup from the other menu when the watch that starts opens its page", async ({ signal }) => {
     const user = setupUser(signal);
-    let resolve: (value: ReturnType<typeof started>) => void = () => {};
-    const client = fakeClient({ createWatch: () => new Promise((r) => (resolve = r)) });
-    onWatchPage(client, null);
+    let resolve: (value: ReturnType<typeof startedChat>) => void = () => {};
+    const client = fakeClient({ startChat: () => new Promise((r) => (resolve = r)) });
+    onChatPage(client);
     const v = view(client, "/watches/dev");
     await user.click(v.getByRole("button", { name: "Menu" }));
     await user.click(within(v.getByRole("navigation", { name: "Menu" })).getByRole("button", { name: "Start a watch" }));
@@ -384,14 +431,14 @@ describe("start popup", () => {
     expect(v.queryByRole("navigation", { name: "Menu" })).not.toBeInTheDocument();
     await openForm(user, v);
     expect(v.getByRole("button", { name: "Starting…" })).toBeDisabled();
-    await act(async () => resolve(started(null, "Look into the logs")));
-    expect(await v.findByRole("heading", { name: "Watch" })).toBeInTheDocument();
+    await act(async () => resolve(startedChat("Look into the logs")));
+    expect(await v.findByRole("heading", { name: "Chat" })).toBeInTheDocument();
     expect(v.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("moves the focus to Close when the watch starts, so that Escape closes the popup", async ({ signal }) => {
     const user = setupUser(signal);
-    const client = fakeClient({ createWatch: () => new Promise(() => {}) });
+    const client = fakeClient({ startChat: () => new Promise(() => {}) });
     const v = view(client, "/watches/dev");
     await openForm(user, v);
     await user.type(promptBox(v), "Look into the logs");
@@ -406,8 +453,8 @@ describe("start popup", () => {
   it("shows the error of a start that fails after the popup closed, and removes it when the user starts again", async ({ signal }) => {
     const user = setupUser(signal);
     let reject: (reason: Error) => void = () => {};
-    const create = vi.fn(() => new Promise<ReturnType<typeof started>>((_, r) => (reject = r)));
-    const client = fakeClient({ createWatch: create });
+    const create = vi.fn(() => new Promise<ReturnType<typeof startedChat>>((_, r) => (reject = r)));
+    const client = fakeClient({ startChat: create });
     const v = view(client, "/watches/dev");
     await openForm(user, v);
     await user.type(promptBox(v), "Look into the logs");
@@ -415,7 +462,7 @@ describe("start popup", () => {
     await user.click(within(v.getByRole("dialog")).getByRole("button", { name: "Close" }));
     await act(async () => reject(new Error("The runner is down")));
     await openForm(user, v);
-    expect(v.getByRole("alert")).toHaveTextContent("Could not start the watch: The runner is down");
+    expect(v.getByRole("alert")).toHaveTextContent("Could not start the chat: The runner is down");
     expect(start(v)).toBeEnabled();
     expect(promptBox(v)).toHaveValue("Look into the logs");
     await user.click(start(v));
@@ -425,9 +472,9 @@ describe("start popup", () => {
 
   it("opens the page of a watch that starts after the popup closed, also from another page, and empties the prompt", async ({ signal }) => {
     const user = setupUser(signal);
-    let resolve: (value: ReturnType<typeof started>) => void = () => {};
-    const client = fakeClient({ createWatch: () => new Promise((r) => (resolve = r)) });
-    onWatchPage(client, null);
+    let resolve: (value: ReturnType<typeof startedChat>) => void = () => {};
+    const client = fakeClient({ startChat: () => new Promise((r) => (resolve = r)) });
+    onChatPage(client);
     const v = view(client, "/watches/dev");
     await openForm(user, v);
     await user.type(promptBox(v), "Look into the logs");
@@ -435,15 +482,15 @@ describe("start popup", () => {
     await user.click(within(v.getByRole("dialog")).getByRole("button", { name: "Close" }));
     await user.click(v.getByRole("link", { name: "Chats" }));
     expect(await v.findByRole("heading", { level: 1, name: "Chats" })).toBeInTheDocument();
-    await act(async () => resolve(started(null, "Look into the logs")));
-    expect(await v.findByRole("heading", { name: "Watch" })).toBeInTheDocument();
+    await act(async () => resolve(startedChat("Look into the logs")));
+    expect(await v.findByRole("heading", { name: "Chat" })).toBeInTheDocument();
     await openForm(user, v);
     expect(promptBox(v)).toHaveValue("");
   });
 
   it("closes on Escape after a click on the title or on Starting…, and the mobile menu stays open", async ({ signal }) => {
     const user = setupUser(signal);
-    const client = fakeClient({ createWatch: () => new Promise(() => {}) });
+    const client = fakeClient({ startChat: () => new Promise(() => {}) });
     const v = view(client, "/watches/dev");
     // A click on a spot that cannot have the focus moves the focus to the popup, so the popup gets Escape.
     await openForm(user, v);
@@ -489,8 +536,8 @@ describe("start popup", () => {
 
   it("starts a watch from the mobile menu, and closes the popup and the menu", async ({ signal }) => {
     const user = setupUser(signal);
-    const client = fakeClient({ createWatch: async () => started(null, "Look into the logs") });
-    onWatchPage(client, null);
+    const client = fakeClient({ startChat: async () => startedChat("Look into the logs") });
+    onChatPage(client);
     const v = view(client, "/watches/dev");
     await user.click(v.getByRole("button", { name: "Menu" }));
     const menu = v.getByRole("navigation", { name: "Menu" });
@@ -502,15 +549,13 @@ describe("start popup", () => {
     await user.click(within(menu).getByRole("button", { name: "Start a watch" }));
     expect(promptBox(v)).toHaveValue("Look into the logs");
     await user.click(start(v));
-    expect(await v.findByRole("heading", { name: "Watch" })).toBeInTheDocument();
+    expect(await v.findByRole("heading", { name: "Chat" })).toBeInTheDocument();
     expect(v.queryByRole("dialog")).not.toBeInTheDocument();
     expect(v.queryByRole("navigation", { name: "Menu" })).not.toBeInTheDocument();
   });
 });
 
 const cardLabels = (cards: HTMLElement[]) => cards.map((c) => c.getAttribute("aria-label"));
-// The visible "No issue" of a row. The link of the watch has a hidden "No issue" too.
-const noIssueText = (card: HTMLElement) => within(card).getByText("No issue", { ignore: ".visually-hidden" });
 
 describe("watches in progress", () => {
   it("shows the rows of the API in its order, each with its title and a link to the watch", async ({ signal }) => {
@@ -539,13 +584,11 @@ describe("watches in progress", () => {
   });
 
   // The kind of the newest run picks the section. A merge or an answer run is a handoff, and a run from before the kind
-  // was stored is a dev run when it has a branch. A chat and a watch without an issue are in Chats.
+  // was stored is a dev run when it has a branch. A chat is not a watch (ADR 0038).
   it.each([
     ["scoping", "Scoping", ["WT-1: Sync the issues"]],
     ["dev", "Dev", ["WT-2: Sync the issues", "WT-5: Sync the issues"]],
     ["handoff", "Handoff", ["WT-3: Sync the issues", "WT-4: Sync the issues", "WT-9: Sync the issues"]],
-    // Two chats without an issue get different names: the title names each.
-    ["chats", "Chats", ["No issue: Look at the logs", "No issue: Write an ADR", "WT-8: Chat"]],
   ] as const)("shows on /watches/%s only the watches of that section", async (stage, title, labels) => {
     const rows = [
       inProgressWatch({ id: "w1", issue: "WT-1", latestRun: run({ kind: "scoping" }) }),
@@ -553,27 +596,11 @@ describe("watches in progress", () => {
       inProgressWatch({ id: "w3", issue: "WT-3", latestRun: run({ kind: "handoff" }) }),
       inProgressWatch({ id: "w4", issue: "WT-4", latestRun: run({ kind: "merge" }) }),
       inProgressWatch({ id: "w5", issue: "WT-5", latestRun: run({ kind: null, branch: "greg/wt-5" }) }),
-      inProgressWatch({ id: "w6", issue: null, issueTitle: null, issueStatus: null, prompt: "Look at the logs\nThe runner stops." }),
-      // A chat, with or without an issue.
-      inProgressWatch({ id: "w7", issue: null, issueTitle: null, issueStatus: null, prompt: "Write an ADR", latestRun: run({ issue: null, kind: "chat" }) }),
-      inProgressWatch({ id: "w8", issue: "WT-8", latestRun: run({ issue: "WT-8", kind: "chat" }) }),
       inProgressWatch({ id: "w9", issue: "WT-9", latestRun: run({ kind: "answer" }) }),
     ];
     const v = view(fakeClient({ inProgress: async () => rows }), `/watches/${stage}`);
     expect(await v.findByRole("heading", { level: 1, name: title })).toBeInTheDocument();
     expect(cardLabels(await v.findAllByRole("article"))).toEqual(labels);
-  });
-
-  it("titles a chat with the first line of its prompt", async () => {
-    const v = view(
-      fakeClient({
-        inProgress: async () => [inProgressWatch({ id: "w3", issue: null, issueTitle: null, issueStatus: null, prompt: "Look at the logs\nThe runner stops." })],
-      }),
-      "/watches/chats",
-    );
-    const card = await v.findByRole("article");
-    expect(noIssueText(card).closest("a")).toBeNull();
-    expect(within(card).getByRole("link", { name: "No issue: Look at the logs" })).toHaveAttribute("href", "/watches/w3");
   });
 
   it("titles an ops watch with the label of its action and a check watch with Release check", async () => {
@@ -584,7 +611,7 @@ describe("watches in progress", () => {
           inProgressWatch({ id: "w5", issue: null, issueTitle: null, issueStatus: null, latestRun: run({ watchId: "w5", issue: null, kind: "check", status: "running" }) }),
         ],
       }),
-      "/watches/chats",
+      "/watches/scoping",
     );
     const [ops, check] = (await v.findAllByRole("article")) as [HTMLElement, HTMLElement];
     expect(within(ops).getByRole("link", { name: "No issue: Restart the runner" })).toHaveAttribute("href", "/watches/w4");
@@ -602,7 +629,7 @@ describe("watches in progress", () => {
   it("shows the active check run that the queued check run of a watch waits for, with a link to its watch", async () => {
     const release = { id: "rel1", sha: "1a2b3c4".padEnd(40, "0") };
     const waits = run({ kind: "check", issue: null, waitsForCheck: { runId: "r0", watchId: "w0", release } });
-    const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ issue: null, latestRun: waits })] }), "/watches/chats");
+    const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ issue: null, latestRun: waits })] }), "/watches/scoping");
     const card = await v.findByRole("article");
     expect(card).toHaveTextContent("Waiting for the check run of release 1a2b3c4.");
     expect(within(card).getByRole("link", { name: "Open the watch of the check run" })).toHaveAttribute("href", "/watches/w0");
@@ -610,7 +637,7 @@ describe("watches in progress", () => {
 
   it("shows no check wait for a run whose waitsForCheck is null", async () => {
     const latestRun = run({ kind: "check", issue: null });
-    const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ issue: null, latestRun })] }), "/watches/chats");
+    const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ issue: null, latestRun })] }), "/watches/scoping");
     expect(await v.findByRole("article")).not.toHaveTextContent("check run");
   });
 
@@ -770,7 +797,7 @@ describe("watches in progress", () => {
     });
 
     it("shows the state of the checkout on the Chats page", async () => {
-      const v = view(fakeClient({ checkout }), "/watches/chats");
+      const v = view(fakeClient({ checkout }), "/chats");
       const page = v.getByRole("region", { name: "Chats" });
       expect(await within(page).findByText(/^Checkout behind/)).toHaveTextContent(behind);
     });
@@ -794,7 +821,7 @@ describe("done list", () => {
     const { key, title, status, prs, closedAt, updatedAt } = issue(over);
     return { kind: "issue", issue: { key, title, status, prs, closedAt, updatedAt } };
   };
-  const watchRow = (over: Parameters<typeof doneWatch>[0], title: { issueTitle?: string | null; prompt?: string } = {}): DoneRow => ({
+  const watchRow = (over: Parameters<typeof doneWatch>[0], title: { issueTitle?: string | null } = {}): DoneRow => ({
     kind: "watch",
     watch: doneWatch({ issueTitle: null, ...over, ...title }),
   });
@@ -804,24 +831,19 @@ describe("done list", () => {
       done: async () => [
         issueRow({ key: "WT-50", status: "Done", closedAt: "2026-10-20T14:00:00.000Z" }),
         watchRow({ id: "w2", issue: "WT-2", doneAt: "2026-10-20T12:00:00.000Z" }),
-        // A watch without an issue from before the kind of a run was stored, with no prompt.
-        watchRow({ id: "w1", issue: null, doneAt: "2026-10-20T10:00:00.000Z", firstRunKind: null }, { prompt: "" }),
         issueRow({ key: "WT-51", status: "Canceled", closedAt: "2026-10-20T09:00:00.000Z" }),
       ],
     });
     const v = view(client, "/watches/done");
     expect(v.getByRole("heading", { level: 1, name: "Done" })).toBeInTheDocument();
     const cards = await v.findAllByRole("article");
-    expect(cardLabels(cards)).toEqual(["WT-50", "WT-2: Not synced from Linear yet", "No issue: Chat", "WT-51"]);
+    expect(cardLabels(cards)).toEqual(["WT-50", "WT-2: Not synced from Linear yet", "WT-51"]);
     expect(client.done.list).toHaveBeenCalledWith({ limit: DONE_LIMIT });
     expect(client.watches.list).not.toHaveBeenCalled();
 
-    const [, doneWatch, noIssue] = cards as HTMLElement[];
+    const [, doneWatch] = cards as HTMLElement[];
     expect(within(doneWatch!).getByRole("link", { name: "WT-2" })).toHaveAttribute("href", "/issues/WT-2");
     expect(within(doneWatch!).getByRole("link", { name: "WT-2: Not synced from Linear yet" })).toHaveAttribute("href", "/watches/w2");
-    expect(noIssueText(noIssue!).closest("a")).toBeNull();
-    expect(within(noIssue!).getByRole("link", { name: "No issue: Chat" })).toHaveAttribute("href", "/watches/w1");
-    expect(within(noIssue!).getByText("Chat", { ignore: "a, a *" })).toBeInTheDocument();
     expect(v.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
   });
 
@@ -829,20 +851,18 @@ describe("done list", () => {
     const v = view(
       fakeClient({
         done: async () => [
-          watchRow({ id: "w2", issue: "WT-2", doneAt: "2026-10-20T12:00:00.000Z" }, { issueTitle: "Store the runs", prompt: "x" }),
-          watchRow({ id: "w1", issue: null, doneAt: "2026-10-20T10:00:00.000Z" }, { prompt: "Look at the logs\nThe runner stops." }),
+          watchRow({ id: "w2", issue: "WT-2", doneAt: "2026-10-20T12:00:00.000Z" }, { issueTitle: "Store the runs" }),
         ],
         issues: async () => [issue({ key: "WT-2", title: "Store the runs" })],
       }),
       "/watches/done",
     );
-    const [withIssue, chat] = (await v.findAllByRole("article")) as [HTMLElement, HTMLElement];
+    const [withIssue] = (await v.findAllByRole("article")) as [HTMLElement];
     const header = withIssue.querySelector(".card-meta") as HTMLElement;
     expect(header).toHaveTextContent(/^WT-2WT-2: Store the runsLinear status Done3 runsDone /);
     expect(header.querySelector("time")).toHaveAttribute("dateTime", "2026-10-20T12:00:00.000Z");
     expect(within(withIssue).getByRole("link", { name: "WT-2: Store the runs" })).toHaveAttribute("href", "/watches/w2");
     expect(within(withIssue).getAllByText("Store the runs")).toHaveLength(1);
-    expect(within(chat).getByRole("link", { name: "No issue: Look at the logs" })).toHaveAttribute("href", "/watches/w1");
   });
 
   it("shows Closed on merge after the done time only when the merge set doneAt", async () => {
@@ -893,7 +913,7 @@ describe("done list", () => {
               prOpenedAt: "2026-10-20T11:00:00.000Z",
             }),
           },
-          { kind: "watch", watch: doneWatch({ id: "w2", issue: "WT-2", issueTitle: null, issueStatus: null, prompt: "Keep it small", runCount: 1 }) },
+          { kind: "watch", watch: doneWatch({ id: "w2", issue: "WT-2", issueTitle: null, issueStatus: null, runCount: 1 }) },
         ],
       }),
       "/watches/done",
@@ -912,50 +932,6 @@ describe("done list", () => {
     expect(within(unsynced).getByRole("link", { name: "WT-2: Not synced from Linear yet" })).toBeInTheDocument();
     expect(unsynced).not.toHaveTextContent("Linear status");
     expect(unsynced).toHaveTextContent("1 run");
-    expect(unsynced).not.toHaveTextContent("Keep it small");
-  });
-
-  it("shows a chat row: the first line of the prompt, a Chat badge, the duration and the message count, and a PR only when it has one", async () => {
-    const pr = "https://github.com/buzdyk/watchtower/pull/13";
-    const v = view(
-      fakeClient({
-        done: async () => [
-          {
-            kind: "watch",
-            watch: doneWatch({
-              id: "w1",
-              issue: null,
-              issueTitle: null,
-              issueStatus: null,
-              firstRunKind: "chat",
-              prompt: "Look at the logs\nThe runner stops.",
-              createdAt: "2026-10-20T12:00:00.000Z",
-              doneAt: "2026-10-20T12:03:20.000Z",
-              messageCount: 4,
-            }),
-          },
-          // A chat on an issue that opened a PR.
-          {
-            kind: "watch",
-            watch: doneWatch({ id: "w2", issue: "WT-2", issueTitle: "Store the runs", firstRunKind: "chat", prompt: "Any blind spots?", messageCount: 1, prUrl: pr, prOpenedAt: "2026-10-20T11:00:00.000Z" }),
-          },
-        ],
-      }),
-      "/watches/done",
-    );
-    const chat = await v.findByRole("article", { name: "No issue: Look at the logs" });
-    const onIssue = v.getByRole("article", { name: "WT-2: Any blind spots?" });
-    expect(within(chat).getByRole("link", { name: "No issue: Look at the logs" })).toHaveAttribute("href", "/watches/w1");
-    expect(within(chat).getByText("Chat")).toBeInTheDocument();
-    expect(chat).toHaveTextContent("Took 3m 20s");
-    expect(chat).toHaveTextContent("4 messages");
-    expect(chat).not.toHaveTextContent(/runs?\b/);
-    expect(within(chat).queryByRole("link", { name: /Pull request/ })).not.toBeInTheDocument();
-    for (const text of ["Closed on merge", "Marked done"]) expect(chat).not.toHaveTextContent(text);
-
-    expect(within(onIssue).getByRole("link", { name: "WT-2: Any blind spots?" })).toBeInTheDocument();
-    expect(onIssue).toHaveTextContent("1 message");
-    expect(within(onIssue).getByRole("link", { name: "Pull request #13" })).toHaveAttribute("href", pr);
   });
 
   it("shows an ops row as one line: the action label, the status of the op, the done date and a link to the watch", async () => {
@@ -1009,12 +985,11 @@ describe("done list", () => {
     expect(card).not.toHaveTextContent(/No prompt|No issue|Took/);
   });
 
-  it("titles a done watch with no run kind from its issue, and a chat with an empty prompt as Chat", async () => {
+  it("titles a done watch with no run kind from its issue", async () => {
     const v = view(
       fakeClient({
         done: async () => [
-          // Watches from before the kind of a run was stored.
-          { kind: "watch", watch: doneWatch({ id: "w1", issue: null, firstRunKind: null, prompt: "" }) },
+          // A watch from before the kind of a run was stored.
           { kind: "watch", watch: doneWatch({ id: "w2", issue: "WT-2", issueTitle: "Store the runs", firstRunKind: null, runCount: 2 }) },
           // An ops watch whose run has no action.
           { kind: "watch", watch: doneWatch({ id: "w3", issue: null, firstRunKind: "ops", ops: null }) },
@@ -1022,17 +997,12 @@ describe("done list", () => {
       }),
       "/watches/done",
     );
-    const chat = await v.findByRole("article", { name: "No issue: Chat" });
-    expect(within(chat).getByRole("link", { name: "No issue: Chat" })).toHaveAttribute("href", "/watches/w1");
-    expect(within(chat).getByText("Chat", { ignore: "a, a *" })).toBeInTheDocument();
-    expect(chat).toHaveTextContent("5 messages");
-
-    const withIssue = v.getByRole("article", { name: "WT-2: Store the runs" });
+    const withIssue = await v.findByRole("article", { name: "WT-2: Store the runs" });
     expect(within(withIssue).getByRole("link", { name: "WT-2" })).toHaveAttribute("href", "/issues/WT-2");
     expect(withIssue).toHaveTextContent("Linear status Done");
     expect(withIssue).toHaveTextContent("Marked done");
     expect(withIssue).toHaveTextContent("2 runs");
-    for (const badge of ["Chat", "Ops", "Check"]) expect(within(withIssue).queryByText(badge)).not.toBeInTheDocument();
+    for (const badge of ["Ops", "Check"]) expect(within(withIssue).queryByText(badge)).not.toBeInTheDocument();
 
     const op = v.getByRole("article", { name: /^Op, done / });
     expect(within(op).getByText("Ops")).toBeInTheDocument();

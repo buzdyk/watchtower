@@ -58,12 +58,12 @@ describe("run documents", () => {
     const run = await agentRun(client);
     const a = await client.runs.putDocument(run.id, "doc-1", doc(1));
     await client.runs.update(run.id, { status: "done" });
-    const later = await client.watches.startRun(run.watchId, { kind: "scoping", prompt: "Scope more." });
+    const later = await client.watches.startRun(run.watchId!, { kind: "scoping", prompt: "Scope more." });
     await tick();
     const b = await client.runs.putDocument(later.id, "doc-1", { ...doc(1), action: "updated" });
     expect(b).toMatchObject({ runId: later.id, action: "updated" });
     expect(await client.runs.documents(run.id)).toEqual([a]);
-    expect(await client.watches.documents(run.watchId)).toEqual([b, a]);
+    expect(await client.watches.documents(run.watchId!)).toEqual([b, a]);
   });
 
   it("a PUT trims the spaces around the URL and the title", async () => {
@@ -118,7 +118,7 @@ describe("run documents", () => {
     // The second save of doc-1 makes it the newest.
     const one = await client.runs.putDocument(run.id, "doc-1", { ...doc(1), title: "Plan 1 b" });
     expect(await client.runs.documents(run.id)).toEqual([one, two]);
-    expect(await client.watches.documents(run.watchId)).toEqual([one, two]);
+    expect(await client.watches.documents(run.watchId!)).toEqual([one, two]);
   });
 
   it("GET lists the row of the later first save first when two rows have the same updatedAt", async () => {
@@ -132,6 +132,6 @@ describe("run documents", () => {
     const one = await client.runs.putDocument(run.id, "doc-1", { ...doc(1), title: "Plan 1 b" });
     expect(two.updatedAt).toBe(one.updatedAt);
     expect(await client.runs.documents(run.id)).toEqual([two, one]);
-    expect(await client.watches.documents(run.watchId)).toEqual([two, one]);
+    expect(await client.watches.documents(run.watchId!)).toEqual([two, one]);
   });
 });

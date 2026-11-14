@@ -80,5 +80,6 @@ Rejected: a patch of a part of the document body. A whole body in each call keep
 ## Related
 
 - ADRs: [0003](0003-workflow-statuses.md), [0007](0007-runner-implementation-runs-commit-and-push.md),
-  [0009](0009-runner-handoff-runs.md), [0025](0025-answer-runs-draft-the-replies-of-a-review-round.md).
-- Bindings: [`runner-tools.md`](../agents/runner-tools.md).
+  [0009](0009-runner-handoff-runs.md), [0025](0025-answer-runs-draft-the-replies-of-a-review-round.md),
+  [0034](0034-the-store-holds-the-instructions-of-the-runs.md).
+- Bindings: `runner-tools.md` of the `wt` bundle (`/bundles/wt` in the web app).

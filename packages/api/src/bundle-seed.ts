@@ -1,35 +1,57 @@
 import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { isAbsolute, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
-import { ApiRequestError, type BundleFile, type BundleWriter, type Client, createBundleWriter, createClient, type Team } from "@watchtower/contract";
+import {
+  ApiRequestError,
+  type BundleFile,
+  BundleVersion,
+  type BundleWriter,
+  type Client,
+  createBundleWriter,
+  createClient,
+  type Team,
+} from "@watchtower/contract";
 
-// The bundle:seed command (ADR 0034, Seed): writes the instruction files of origin/main as the first version of the bundle of WT, through the api with WATCHTOWER_TOKEN.
+// The bundle:seed command (ADR 0034, Seed): writes the instruction files as the first version of the bundle of WT,
+// through the api with WATCHTOWER_TOKEN. The files are from the export file of make bundle-export when it exists,
+// else from the pinned commit of git history.
 
 export const SEED_BUNDLE = "wt";
 export const SEED_TEAM: Team = "WT";
-export const SEED_REF = "origin/main";
+// The last commit of main with the instruction files in git (WT-793). After it, the files are only in the store.
+export const SEED_COMMIT = "90d09f1b0457d238217c08d3438bd2af141fdeb7";
+// The export file of make bundle-export, from the top of the checkout. BUNDLE_SEED_FILE sets another path.
+export const SEED_FILE = ".bundles/wt.json";
 // The skills, the bindings, the scripts that the skills run, and the files that the scripts read.
 export const SEED_PATHS = ["docs/skills", "docs/agents", "scripts/prose-lint", "scripts/prose-lint.d", "scripts/open-threads"];
+// The files under SEED_PATHS at the pinned commit that are not instructions: git has them at another path.
+export const SEED_EXCLUDED = ["docs/agents/host-services.md"];
 
 const git = (cwd: string, args: string[]) => execFileSync("git", args, { cwd, maxBuffer: 64 * 1024 * 1024 });
 
-// The files of a seed, and the commit that they are from.
-export type SeedSource = { ref: string; sha: string; files: BundleFile[] };
+// The files of a seed, and where they are from: the commit or the export file. The note of the version names it.
+export type SeedSource = { from: string; files: BundleFile[] };
 
-// The files under the paths at the ref of the git checkout at cwd, with the git file mode: 100755 is executable.
+// The top of the git checkout at cwd.
+export const checkoutTop = (cwd: string) => git(cwd, ["rev-parse", "--show-toplevel"]).toString().trim();
+
+// The files under the paths at the ref of the git checkout at cwd, with the git file mode: 100755 is executable. The
+// files of SEED_EXCLUDED are not in it.
 // An error when the checkout does not have the ref, for a file with another mode, for example a symlink, and for a
 // file that is not UTF-8 text. The paths are from the top of the checkout, also when cwd is a directory in it.
-export function readSeedFiles(cwd: string, ref = SEED_REF, paths = SEED_PATHS): SeedSource {
-  const top = git(cwd, ["rev-parse", "--show-toplevel"]).toString().trim();
+export function readSeedFiles(cwd: string, ref = SEED_COMMIT, paths = SEED_PATHS): SeedSource {
+  const top = checkoutTop(cwd);
   let sha: string;
   try {
     sha = git(top, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).toString().trim();
   } catch {
-    throw new Error(`the checkout at ${top} has no ${ref}: run git fetch origin, then run the seed again`);
+    throw new Error(`the checkout at ${top} has no ${ref}: run git fetch --unshallow origin in a shallow clone, else git fetch origin, then run the seed again`);
   }
   const entries = git(top, ["ls-tree", "-r", "-z", sha, "--", ...paths])
     .toString()
     .split("\0")
-    .filter(Boolean);
+    .filter((entry) => entry && !SEED_EXCLUDED.includes(entry.slice(entry.indexOf("\t") + 1)));
   if (entries.length === 0) throw new Error(`${ref} has no file in ${paths.join(", ")}`);
   const decoder = new TextDecoder("utf-8", { fatal: true });
   const files = entries.map((entry) => {
@@ -43,7 +65,40 @@ export function readSeedFiles(cwd: string, ref = SEED_REF, paths = SEED_PATHS): 
       throw new Error(`${path} at ${ref} is not UTF-8 text`);
     }
   });
-  return { ref, sha, files };
+  return { from: ref === sha ? `commit ${sha}` : `${ref} ${sha}`, files };
+}
+
+// The files of the export file of make bundle-export: the JSON of a BundleVersion. An error for a file that is not
+// JSON or not a BundleVersion.
+export function readSeedFile(file: string, cwd = process.cwd()): SeedSource {
+  const name = relative(cwd, file) || file;
+  let json: unknown;
+  try {
+    json = JSON.parse(readFileSync(file, "utf8"));
+  } catch (err) {
+    throw new Error(`${name} is not JSON: ${(err as Error).message}`);
+  }
+  const parsed = BundleVersion.safeParse(json);
+  if (!parsed.success) throw new Error(`${name} is not a bundle version: ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
+  const version = parsed.data;
+  return { from: `${name}, version ${version.number} of bundle ${version.bundle}`, files: version.files };
+}
+
+// The path of the export file: BUNDLE_SEED_FILE, from the top of the checkout when it is relative. SEED_FILE when
+// BUNDLE_SEED_FILE is not set or is empty.
+export const seedFilePath = (top: string, env: string | undefined) => {
+  const file = env || SEED_FILE;
+  return isAbsolute(file) ? file : join(top, file);
+};
+
+// The source of the seed. With no BUNDLE_SEED_FILE (file is undefined or empty): SEED_FILE when it exists, else the
+// pinned commit. With BUNDLE_SEED_FILE: that file, and an error when it does not exist. root is in the checkout.
+export function readSeedSource(root: string, file: string | undefined): SeedSource {
+  const top = checkoutTop(root);
+  const path = seedFilePath(top, file);
+  if (existsSync(path)) return readSeedFile(path, top);
+  if (file) throw new Error(`${path} does not exist`);
+  return readSeedFiles(top);
 }
 
 export type SeedResult = "seeded" | "exists";
@@ -86,7 +141,7 @@ export async function seedBundle({
   }
   const source = read();
   try {
-    await writer.write(bundle, { base: null, note: `Seed from ${source.ref} ${source.sha}`, files: source.files });
+    await writer.write(bundle, { base: null, note: `Seed from ${source.from}`, files: source.files });
   } catch (err) {
     // Another seed wrote version 1 after the list.
     if (err instanceof ApiRequestError && err.status === 409) return exists();
@@ -114,13 +169,15 @@ export async function waitForApi(client: Pick<Client, "health">, timeoutMs: numb
 async function main(): Promise<void> {
   const options = { baseUrl: process.env.WATCHTOWER_API_URL || "http://localhost:8100", token: process.env.WATCHTOWER_TOKEN || undefined };
   const client = createClient(options);
-  const cwd = process.cwd();
+  // make gives BUNDLE_ROOT. pnpm runs the command in packages/api.
+  const root = process.env.BUNDLE_ROOT || process.cwd();
   await waitForApi(client, Number(process.env.WATCHTOWER_SEED_WAIT_S || 120) * 1000);
   let source: SeedSource | undefined;
-  const result = await seedBundle({ client, writer: createBundleWriter(options), read: () => (source = readSeedFiles(cwd)) });
+  const read = () => (source = readSeedSource(root, process.env.BUNDLE_SEED_FILE));
+  const result = await seedBundle({ client, writer: createBundleWriter(options), read });
   console.log(
     result === "seeded" && source
-      ? `bundle: ${SEED_BUNDLE} version 1 from ${SEED_REF} ${source.sha.slice(0, 12)}`
+      ? `bundle: ${SEED_BUNDLE} version 1 from ${source.from}`
       : `bundle: ${SEED_BUNDLE} is in the store, no seed`,
   );
 }

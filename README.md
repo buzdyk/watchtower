@@ -35,17 +35,19 @@ make down     # stop the runner, then remove the containers, their anonymous vol
 make prune    # run packages/runner/bin/prune: remove the containers stopped more than PRUNE_AGE ago (default 72h), the older build cache and the unused anonymous volumes
 make host-check  # for each host model service (WHISPER_URL, LLM_URL): reachable, unreachable or not set
 make worktree NAME=<name>  # a worktree with its own branch and stack
+make skills   # write the skills and bindings of the WT bundle into this checkout: AGENTS.md
+make bundle-export  # write the current WT bundle to .bundles/wt.json, for the seed of a new stack: docs/stack.md
 ```
 
 Open http://localhost:4800. For the details, see:
 
 - [docs/stack.md](docs/stack.md): the database, compose only, `pnpm dev:api` and `pnpm dev:web`, the API token.
 - [docs/worktrees.md](docs/worktrees.md): worktrees, their stacks, and a run of the runner.
-- [docs/runner.md](docs/runner.md): the runner, its team, its env and `watchtower.yaml`.
+- [docs/runner.md](docs/runner.md): the runner, its team, its env and the settings of its team (the settings page of the web app).
 - [docs/supervisor.md](docs/supervisor.md): the supervisor, the ops actions and the ops agent.
 - [docs/events.md](docs/events.md): the stream of changes at `GET /events`.
 - [docs/migrations.md](docs/migrations.md): a change to the schema.
-- [docs/agents/host-services.md](docs/agents/host-services.md): the models (Whisper, the local LLM) on the host.
+- [docs/host-services.md](docs/host-services.md): the models (Whisper, the local LLM) on the host.
 
 ## Check
 

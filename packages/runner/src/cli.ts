@@ -1,10 +1,10 @@
 import { parseArgs } from "node:util";
 import { query } from "@anthropic-ai/claude-agent-sdk";
-import { createClient, CreateWatch, type Team } from "@watchtower/contract";
+import { CreateChat, createClient, CreateWatch, type Team } from "@watchtower/contract";
 import { bundleRootFor } from "./bundle.ts";
 import { createCheckout } from "./checkout.ts";
 import { cliCheckout } from "./cli-checkout.ts";
-import { CONFIG_PATH, type Config, configLog, loadConfig, withMaxRunsFlag } from "./config.ts";
+import { createTeamSettings, maxRunsFlag } from "./config.ts";
 import { createDisk, minFreeFromEnv, PRUNE_SCRIPT } from "./disk.ts";
 import { sseChanges } from "./events.ts";
 import { createGitHub } from "./github.ts";
@@ -26,7 +26,7 @@ const usage = `Usage:
   cli supervise
   cli wait-ops-idle
   cli run [WT-12] [--kind scoping|implementation|handoff|merge|answer|chat] [--prompt "text"]
-  A run without an issue starts a chat, in the team of WATCHTOWER_TEAM when it is set.
+  A run without an issue starts a chat (POST /chats), in the team of WATCHTOWER_TEAM when it is set.
   serve works for the team of WATCHTOWER_TEAM, for example WT.`;
 
 const api = {
@@ -73,7 +73,15 @@ switch (positionals[0]) {
     } catch (err) {
       fail((err as Error).message);
     }
-    const input = CreateWatch.safeParse({ issue, prompt: values.prompt, kind: values.kind, ...(team && { team }) });
+    // A run without an issue, with no --kind or with --kind chat, starts a chat (ADR 0038). A chat takes no issue.
+    if (issue === null && (values.kind === undefined || values.kind === "chat")) {
+      const chat = CreateChat.safeParse({ prompt: values.prompt, ...(team && { team }) });
+      if (!chat.success) fail(usage);
+      const started = await client.chats.start(chat.data);
+      console.log(`chat ${started.chat.id}, run ${started.run.id} ${started.run.status}`);
+      break;
+    }
+    const input = CreateWatch.safeParse({ issue, prompt: values.prompt, kind: values.kind });
     if (!input.success) fail(usage);
     const { watch, run } = await client.watches.create(input.data);
     console.log(`watch ${watch.id}, run ${run.id} ${run.status}`);
@@ -98,13 +106,23 @@ async function serve(): Promise<void> {
     fail((err as Error).message);
   }
 
-  let config: Config;
+  let maxRuns: number | undefined;
   try {
-    const loaded = withMaxRunsFlag(await loadConfig(CONFIG_PATH), values["max-runs"]);
-    config = loaded.config;
-    for (const line of configLog(loaded)) console.error(line);
+    maxRuns = maxRunsFlag(values["max-runs"]);
   } catch (err) {
     fail((err as Error).message);
+  }
+  // The runner settings of the team, from the store (ADR 0036). A team with no settings version gets the defaults.
+  // Another failed read stops the start, as no lease does. The runner reads them again on each change.
+  const settings = createTeamSettings({
+    read: () => client.teams.settings(team),
+    maxRuns,
+    log: (message) => console.error(message),
+  });
+  try {
+    for (const line of await settings.start()) console.error(line);
+  } catch (err) {
+    fail(`settings: the read of the settings of ${team} failed: ${(err as Error).message}`);
   }
   console.error(`team: ${team}. Each turn loads the instruction bundle of this team.`);
 
@@ -139,17 +157,11 @@ async function serve(): Promise<void> {
     // Only the primary runner sweeps, and WATCHTOWER_STACK_CLEANUP=0 turns the sweep off.
     ...(stacks && { stacks }),
     stacksReport,
-    maxRuns: config.maxRuns,
     // The runner report sends the repo of WATCHTOWER_REPO (ADR 0033).
     repos: await runnerRepos({ repo }),
-    mergeMain: config.mergeMain,
-    handoffAfterDev: config.handoffAfterDev,
-    devAfterScoping: config.devAfterScoping,
-    autoMerge: config.autoMerge,
-    mergeHoldPaths: config.mergeHoldPaths,
+    settings,
     // Only the primary runner of WT publishes (ADR 0033).
     publishCwd: publishCwdFromCheckout(cliCheckout(), team),
-    releaseTestPr: config.releaseTestPr,
     jev: jevFromEnv(process.env),
     changes: sseChanges(api),
     pollMs: FALLBACK_POLL_MS,

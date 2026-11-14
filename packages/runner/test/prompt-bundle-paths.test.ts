@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import type { RunKind } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { ANSWER_SKILLS, HANDOFF_PR_SKILLS } from "../src/agent-turn.ts";
@@ -33,19 +33,22 @@ const STEP_SKILL = /`\/([a-z][\w-]*)[`\s]/g;
 // A skill with no backticks, as /proof-pr in a block or in the description of a tool. isRepoSkill drops a path or a
 // regex of a source, such as /tmp or /g.
 const BARE_SKILL = /(?<![\w/.:$<>{])\/([a-z][\w-]*)\b/g;
+// The skills of the WT bundle, as the seed commit of the bundle has them (ADR 0034). make skills writes the files of the
+// current bundle into the checkout, so the test does not read them: its result does not depend on the bundle version.
+const REPO_SKILLS = ["adr", "answer-pr", "commit", "grill-pr", "grill-pr-review", "handoff-pr", "proof-pr"];
 // A name of a skill of the repo. A bare match such as /tmp is a path, not a skill.
-const isRepoSkill = (name: string) => existsSync(new URL(`../../../docs/skills/${name}/SKILL.md`, import.meta.url));
+const isRepoSkill = (name: string) => REPO_SKILLS.includes(name);
 
 // The text of each prompt, with and without a plugin directory.
 function promptTexts(): string[] {
   return [
     ...[null, BUNDLE].flatMap((bundle) => [
-      systemAppend(true, true, undefined, false, null, true, false, bundle),
-      systemAppend(true, false, undefined, true, "WT-1", true, true, bundle),
-      systemAppend(true, true, { pr: 12 }, false, null, true, false, bundle),
-      systemAppend(true, true, { pr: 12, merge: true }, false, null, true, false, bundle),
-      systemAppend(true, true, { pr: 12, answer: true }, false, null, true, false, bundle),
-      ...SHAPES.map((shape) => systemAppend(true, true, { pr: 12, shape }, false, null, true, false, bundle)),
+      systemAppend(true, true, undefined, false, true, false, bundle),
+      systemAppend(true, false, undefined, true, true, true, bundle),
+      systemAppend(true, true, { pr: 12 }, false, true, false, bundle),
+      systemAppend(true, true, { pr: 12, merge: true }, false, true, false, bundle),
+      systemAppend(true, true, { pr: 12, answer: true }, false, true, false, bundle),
+      ...SHAPES.map((shape) => systemAppend(true, true, { pr: 12, shape }, false, true, false, bundle)),
       checkSystemAppend(true, null, bundle),
       checkSystemAppend(true, 12, bundle),
     ]),

@@ -26,6 +26,6 @@ The web app shows the state of the stream as a dot and a word in a status region
 
 ## The stream in the runner
 
-The runner also reads `/events`, with the token. Its loop claims runs and resumes the pending wakeups at once on `ready`, and on a change of `runs` or `wakeups`. A change during a pass starts the next pass at once. With no change, it passes again after 30 s: the poll is the fallback for a change that the stream loses.
+The runner also reads `/events`, with the token. Its loop claims runs and resumes the pending wakeups at once on `ready`, and on a change of `runs` or `wakeups`. A change during a pass starts the next pass at once. With no change, it passes again after 30 s: the poll is the fallback for a change that the stream loses. On a change of `team_settings_versions` and on each `ready`, the runner reads the settings of its team again ([runner.md](runner.md#the-settings-of-the-team)).
 
 When the stream ends or fails, the runner connects again after 1 s, doubled after each failure in a row, up to 30 s. The runner skips a `ping` event, but a ping is data. A connection with no data for 45 s, which is three pings, is dead, and the runner connects again.

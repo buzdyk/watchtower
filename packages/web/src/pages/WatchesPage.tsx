@@ -29,7 +29,7 @@ import { HeldBy, RunHeartbeat, WaitsForCheck } from "./RunCard.tsx";
 import { STAGES, type Stage, stageOf } from "../stages.ts";
 
 // The watches of one section that are not done, newest first. The API picks the rows and their order.
-// Scoping runs and chats read the primary checkout of the runner of their team, so their pages show the state of each.
+// Scoping runs read the primary checkout of the runner of their team, so their pages show the state of each.
 export function StagePage({ stage }: { stage: Stage }) {
   const client = useClient();
   const state = useLive(
@@ -47,7 +47,7 @@ export function StagePage({ stage }: { stage: Stage }) {
       empty={empty}
       intro={
         <>
-          {(stage === "scoping" || stage === "chats") && <TeamCheckouts />}
+          {stage === "scoping" && <TeamCheckouts />}
           {result && <BulkMessage result={result} />}
         </>
       }
@@ -315,18 +315,17 @@ function StacksLine({ team, children }: { team: string; children: ReactNode }) {
 
 const plural = (count: number, one: string, more: string) => `${count} ${count === 1 ? one : more}`;
 
-// The kinds of watches. An ops or a check watch has the kind of its run. A watch whose first run is a chat, or a watch
-// without an issue, is a chat. Each other watch is an issue watch.
-type WatchKind = "issue" | "chat" | "ops" | "check";
+// The kinds of watches. An ops or a check watch has the kind of its run. Each other watch is an issue watch.
+type WatchKind = "issue" | "ops" | "check";
 
 // The facts that give a watch its title and its kind. A row of the In progress list and a done watch both have them.
 // runKind: the kind of the first run. ops: the action of an ops watch, and the tag of its release.
-type TitleFacts = Pick<InProgressWatch, "id" | "issue" | "issueTitle" | "prompt"> & {
+type TitleFacts = Pick<InProgressWatch, "id" | "issue" | "issueTitle"> & {
   runKind: RunKind | null;
   ops: { action: OpsAction; tag: string | null } | null;
 };
 
-// A chat takes only chat runs, and an ops or a check watch has one run, so the newest run has the kind of the first.
+// An ops or a check watch has one run, so the newest run has the kind of the first.
 const inProgressFacts = (watch: InProgressWatch): TitleFacts => ({
   ...watch,
   runKind: watch.latestRun?.kind ?? null,
@@ -338,7 +337,6 @@ const doneFacts = (watch: DoneWatch): TitleFacts => ({ ...watch, runKind: watch.
 function kindOf(watch: TitleFacts): WatchKind {
   if (watch.runKind === "ops") return "ops";
   if (watch.runKind === "check") return "check";
-  if (watch.runKind === "chat" || !watch.issue) return "chat";
   return "issue";
 }
 
@@ -348,22 +346,19 @@ function opsLabel(ops: TitleFacts["ops"]): string {
   return ops.action === "release" && ops.tag ? `Release ${ops.tag}` : OPS_ACTIONS[ops.action];
 }
 
-// The title of a watch, from its kind: the issue title, the first line of the prompt of a chat, or the label of an op.
+// The title of a watch, from its kind: the issue title, or the label of an op or a check.
 function titleOf(watch: TitleFacts): string {
   switch (kindOf(watch)) {
     case "ops":
       return opsLabel(watch.ops);
     case "check":
       return "Release check";
-    case "chat":
-      return watch.prompt.trim().split("\n")[0] || "Chat";
     case "issue":
       return watch.issueTitle || "Not synced from Linear yet";
   }
 }
 
 // The name of a watch row with a title line: the issue key and the title, as the link of the title line reads.
-// The title tells apart two chats without an issue.
 const cardName = (watch: TitleFacts) => `${watch.issue ?? "No issue"}: ${titleOf(watch)}`;
 
 // The title of a watch row, on its header line after the issue key. It links to the watch.
@@ -434,9 +429,9 @@ function InProgressCard({ watch }: { watch: InProgressWatch }) {
   );
 }
 
-const DONE_BADGES: Record<Exclude<WatchKind, "issue">, string> = { chat: "Chat", ops: "Ops", check: "Check" };
+const DONE_BADGES: Record<Exclude<WatchKind, "issue">, string> = { ops: "Ops", check: "Check" };
 
-// A done watch: an issue watch or a chat has a full row, an ops or a check watch has one line.
+// A done watch: an issue watch has a full row, an ops or a check watch has one line.
 function DoneWatchCard({ watch }: { watch: DoneWatch }) {
   const facts = doneFacts(watch);
   const kind = kindOf(facts);
@@ -446,25 +441,21 @@ function DoneWatchCard({ watch }: { watch: DoneWatch }) {
       <div className="card-meta">
         <IssueLink issue={watch.issue} />
         <RowTitle watch={facts} />
-        {kind === "issue" && watch.issueStatus && (
+        {watch.issueStatus && (
           <span className="badge">
             <span className="visually-hidden">Linear status </span>
             {watch.issueStatus}
           </span>
         )}
-        <span>{kind === "issue" ? plural(watch.runCount, "run", "runs") : plural(watch.messageCount, "message", "messages")}</span>
+        <span>{plural(watch.runCount, "run", "runs")}</span>
         {watch.doneAt && <DoneAt at={watch.doneAt} />}
         {watch.doneAt && <span>Took {formatDuration(watch.createdAt, watch.doneAt)}</span>}
         {watch.prUrl && <PrLink url={watch.prUrl} />}
-        {kind === "issue" ? (
-          // A reopen and a later Mark done give a new doneAt, so the merge did not close the watch.
-          watch.doneAt && watch.mergeDoneAt === watch.doneAt ? (
-            <span className="badge badge-merged">Closed on merge</span>
-          ) : (
-            <span className="badge badge-watch-done">Marked done</span>
-          )
+        {/* A reopen and a later Mark done give a new doneAt, so the merge did not close the watch. */}
+        {watch.doneAt && watch.mergeDoneAt === watch.doneAt ? (
+          <span className="badge badge-merged">Closed on merge</span>
         ) : (
-          <span className="badge">{DONE_BADGES.chat}</span>
+          <span className="badge badge-watch-done">Marked done</span>
         )}
       </div>
     </article>

@@ -1,0 +1,122 @@
+import { z } from "zod";
+import { Id, INT4_MAX, Team, Timestamp } from "./schemas.ts";
+
+// The runner settings of each team (ADR 0036). Each write makes a new version, and a version does not change.
+
+// When the runner queues a merge run on an open PR that is behind its base (ADR 0013). never: no merge run.
+// conflicts: only when a merge of the base has conflicts. always: on each new commit of the base.
+export const MergeMain = z.enum(["never", "conflicts", "always"]);
+// Whether the runner queues a handoff run when an implementation run ends done with a PR.
+export const HandoffAfterDev = z.enum(["auto", "manual"]);
+// Whether the runner queues the dev runs when the publish of a scoping run ends it done (ADR 0020).
+export const DevAfterScoping = z.enum(["auto", "manual"]);
+// Whether the runner merges a PR that passes the merge rule (ADR 0021).
+export const AutoMerge = z.enum(["never", "rules"]);
+
+// The message of a glob that the merge check does not support.
+export const HOLD_GLOB_MESSAGE = "a glob with **, * and ? only, in a path from the repo root";
+
+// True for a glob that the merge check supports: globRegex knows only **, * and ?, over a path from the repo root.
+// So no leading "/" or "./", no trailing "/", no space at an end, and none of {}[]!\.
+export const isHoldGlob = (glob: string) => glob.length > 0 && !/^\.?\/|\/$|^\s|\s$|[{}[\]!\\]/.test(glob);
+
+// A glob of the paths that hold a PR from a merge by the runner.
+export const HoldGlob = z.string().refine(isHoldGlob, { message: HOLD_GLOB_MESSAGE });
+
+// Each key is required. A key that the schema does not name fails the parse.
+export const TeamSettings = z.strictObject({
+  mergeMain: MergeMain,
+  handoffAfterDev: HandoffAfterDev,
+  devAfterScoping: DevAfterScoping,
+  autoMerge: AutoMerge,
+  // The globs of the paths that hold a PR from a merge by the runner: a person merges it.
+  mergeHoldPaths: z.array(HoldGlob),
+  // The most agent turns of the runner at a time. The --max-runs flag of serve goes over it.
+  maxRuns: z.number().int().min(1).max(INT4_MAX),
+  // The number of the test PR of the release checks (ADR 0027). Null: a check run has no test tools.
+  releaseTestPr: z.number().int().positive().max(INT4_MAX).nullable(),
+});
+
+// The settings of a team with no settings version. The hold paths are the default hold paths of ADR 0036: paths of
+// the watchtower repo.
+export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
+  mergeMain: "conflicts",
+  handoffAfterDev: "auto",
+  devAfterScoping: "manual",
+  autoMerge: "never",
+  mergeHoldPaths: [
+    "docs/adrs/**",
+    ".github/**",
+    ".devcontainer/**",
+    "packages/api/migrations/**",
+    "packages/contract/src/merge.ts",
+    "packages/runner/src/gate.ts",
+    "packages/runner/src/config.ts",
+    "packages/runner/src/merge-check.ts",
+    "packages/runner/src/publish-check.ts",
+    "packages/runner/src/test-tools.ts",
+    "packages/runner/src/pr-url.ts",
+    "packages/runner/src/search.ts",
+    "packages/runner/src/tools.ts",
+    "packages/runner/src/handoff-tools.ts",
+    "packages/runner/src/answer-tools.ts",
+    "packages/runner/src/issue-tools.ts",
+    "packages/runner/src/scoping-tools.ts",
+    "packages/runner/src/ops-tools.ts",
+    "packages/runner/src/mcp-servers.ts",
+    "packages/runner/src/run-env.ts",
+    "packages/contract/src/client.ts",
+    "packages/contract/src/settings.ts",
+    "packages/api/src/routes/settings.ts",
+    "packages/api/src/routes/bundles.ts",
+    "packages/api/src/bundle-seed.ts",
+    "packages/runner/src/bundle.ts",
+    "packages/runner/test/bundles.test.ts",
+    "packages/runner/test/settings.test.ts",
+  ],
+  maxRuns: 5,
+  releaseTestPr: null,
+};
+
+// The error of the 404 of GET /teams/:team/settings for a team with no settings version. It tells this 404 from another
+// 404.
+export const NO_SETTINGS_VERSION_ERROR = "settings of the team not found";
+
+// The settings of a stored version (ADR 0036, Read). A version does not change, so a version from before a new key
+// has no value for it: the read gives the value of DEFAULT_TEAM_SETTINGS. The read drops a key that the schema does not
+// name. A write uses the strict TeamSettings.
+export const StoredTeamSettings = z.object({
+  mergeMain: MergeMain.default(DEFAULT_TEAM_SETTINGS.mergeMain),
+  handoffAfterDev: HandoffAfterDev.default(DEFAULT_TEAM_SETTINGS.handoffAfterDev),
+  devAfterScoping: DevAfterScoping.default(DEFAULT_TEAM_SETTINGS.devAfterScoping),
+  autoMerge: AutoMerge.default(DEFAULT_TEAM_SETTINGS.autoMerge),
+  mergeHoldPaths: TeamSettings.shape.mergeHoldPaths.default(() => [...DEFAULT_TEAM_SETTINGS.mergeHoldPaths]),
+  maxRuns: TeamSettings.shape.maxRuns.default(DEFAULT_TEAM_SETTINGS.maxRuns),
+  releaseTestPr: TeamSettings.shape.releaseTestPr.default(DEFAULT_TEAM_SETTINGS.releaseTestPr),
+});
+
+// number: 1 for the first version of the settings of the team, then 2, 3...
+export const SettingsVersion = z.object({
+  id: Id,
+  team: Team,
+  number: z.number().int().min(1),
+  note: z.string(),
+  createdAt: Timestamp,
+  settings: StoredTeamSettings,
+});
+
+// base: the number of the current version, null for the first version. A write with another base gets 409, so a
+// write does not overwrite a version that the writer did not read.
+export const WriteSettingsVersion = z.strictObject({
+  base: z.number().int().min(1).nullable(),
+  note: z.string(),
+  settings: TeamSettings,
+});
+
+export type MergeMain = z.infer<typeof MergeMain>;
+export type HandoffAfterDev = z.infer<typeof HandoffAfterDev>;
+export type DevAfterScoping = z.infer<typeof DevAfterScoping>;
+export type AutoMerge = z.infer<typeof AutoMerge>;
+export type TeamSettings = z.infer<typeof TeamSettings>;
+export type SettingsVersion = z.infer<typeof SettingsVersion>;
+export type WriteSettingsVersion = z.input<typeof WriteSettingsVersion>;

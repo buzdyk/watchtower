@@ -7,6 +7,7 @@ import { Markdown } from "../components/Markdown.tsx";
 import { PageBody } from "../components/PageBody.tsx";
 import { useOpenAsks, withAskChange } from "../openAsks.tsx";
 import { Time } from "../components/Time.tsx";
+import { ownerPath } from "../owner.ts";
 
 // The open asks of all the watches, newest first: the actions that only the user can do. Done and Dismiss take
 // a row out of the list. Then the page title gets the focus, and the status element tells the new state.
@@ -72,7 +73,7 @@ function AskedBy({ ask }: { ask: Ask }) {
     // One span, so the flex gap of card-meta does not split the line.
     <p className="card-meta">
       <span>
-        Asked by <Link to={`/watches/${encodeURIComponent(ask.watchId)}`}>{watch}</Link>
+        Asked by <Link to={ownerPath(ask) ?? "/watches"}>{watch}</Link>
         {ask.runKind && ` · ${ask.runKind}`}
       </span>
     </p>

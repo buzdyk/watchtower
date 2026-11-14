@@ -373,7 +373,7 @@ pkill -KILL -s "$q"; rm -f "$tmp/runner.pid"
 
 # The fake compose records whether the runner still runs when compose starts.
 printf '#!/bin/sh\nif [ -e "%s/runner.pid" ]; then echo "compose with runner"; else echo "compose without runner"; fi >> "%s/calls"\n' "$tmp" "$tmp" > "$tmp/compose"
-# The command of make runner: --max-runs only with MAX_RUNS. Without it, watchtower.yaml or the default decides.
+# The command of make runner: --max-runs only with MAX_RUNS. Without it, max_runs of the settings of the team decides.
 out=$(make -s -f Makefile -f - ENV_FILE="$tmp/env" print <<<'print: ; @echo "[$(RUNNER)]"')
 check "runner with no MAX_RUNS passes no --max-runs" '[ "$out" = "[pnpm --filter @watchtower/runner start serve]" ]'
 out=$(make -s -f Makefile -f - ENV_FILE="$tmp/env" MAX_RUNS=3 print <<<'print: ; @echo "[$(RUNNER)]"')
@@ -386,7 +386,8 @@ old=$(cat "$tmp/runner.pid")
 m COMPOSE="sh $tmp/compose" up >/dev/null
 check "up stops the runner before compose starts" '[ "$(cat "$tmp/calls")" = "compose without runner" ]'
 check "up starts one new runner after compose" '! alive "$old" && alive "$(cat "$tmp/runner.pid")" && [ "$(stubs)" -eq 1 ]'
-check "up seeds the bundle on the api of the checkout" '[ "$(cat "$tmp/seed/calls")" = "seed api http://localhost:$port" ]'
+check "up seeds the bundle on the api of the checkout, with no BUNDLE_SEED_FILE: the default export file, else the pinned commit" \
+  '[ "$(cat "$tmp/seed/calls")" = "seed api http://localhost:$port root $PWD file " ]'
 m runner >/dev/null
 old=$(cat "$tmp/runner.pid")
 : > "$tmp/calls"
