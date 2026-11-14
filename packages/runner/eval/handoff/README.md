@@ -50,8 +50,8 @@ at the threshold or over it.
 
 A miss costs more than a waste. The line after the tables gives the pick of each axis: the lowest
 threshold with no misses, or none when each threshold has a miss. When no case has an answer, the line
-gives no pick. For the review pick, a held case counts as a miss. The hold-path rule can change
-(WT-845), and the value must not depend on it.
+gives no pick. For the review pick, a held case counts as a miss. The full review paths of rule 4
+can change, and the value must not depend on them.
 
 Set the pick of the proof axis as the `outputProofThreshold` and the pick of the review axis as the
 `lightReviewThreshold` of the settings of the team, on the settings page of the web app
