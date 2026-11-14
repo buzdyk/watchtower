@@ -793,8 +793,8 @@ describe("link an issue to a watch", () => {
     expect(await client.runs.create({ watchId: watch.id, kind: "implementation" })).toMatchObject({ issue: "WT-7" });
   });
 
-  // Only an ops or a check watch has no issue now. A watch without an issue from before chats takes no new run: each
-  // kind gets 400 on kind, on both routes, not a 500 and not a run with no issue.
+  // A watch without an issue that is not an ops or a check watch takes no run: each kind gets 400 on kind, on both
+  // routes, not a 500 and not a run with no issue.
   it("returns 400 for each kind of run in a watch without an issue, on POST /runs and on POST /watches/:id/runs", async () => {
     const { client, db, call } = await setup();
     const { watch, run } = await scopingWatchWithoutIssue(client, db);
