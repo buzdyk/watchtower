@@ -10,6 +10,10 @@
 # (make exports them, else 1000:1000), so the files of .data/pg belong to that user. Make .data/pg
 # before compose up, else Docker makes it as root and Postgres cannot write to it.
 #
+# watchtower-api and watchtower-web mount the checkout and run as WATCHTOWER_UID:WATCHTOWER_GID too,
+# so git can unlink each file that they write there. The image gets the same uid and gid as build
+# args. See docs/stack.md.
+#
 # watchtower-browser is a Playwright browser server for screenshots and e2e specs. It opens the
 # web app at http://watchtower-web:4800. Chromium treats that origin as a secure context, so
 # Notification and the other secure-context APIs work there. The server serves only Chromium:
@@ -41,11 +45,16 @@ services:
       retries: 30
 
   watchtower-api:
-    build: .
+    build: &build
+      context: .
+      args:
+        WATCHTOWER_UID: ${WATCHTOWER_UID:-1000}
+        WATCHTOWER_GID: ${WATCHTOWER_GID:-1000}
     # The api and the web app run one image. With the same name on both services, compose builds it
     # once and sends the build context once. The project name keeps the image of each worktree apart.
     image: ${COMPOSE_PROJECT_NAME}-dev
     restart: unless-stopped
+    user: "${WATCHTOWER_UID:-1000}:${WATCHTOWER_GID:-1000}"
     command: pnpm --filter @watchtower/api dev
     environment:
       WATCHTOWER_TOKEN: ${WATCHTOWER_TOKEN:-}
@@ -70,9 +79,10 @@ services:
         condition: service_healthy
 
   watchtower-web:
-    build: .
+    build: *build
     image: ${COMPOSE_PROJECT_NAME}-dev
     restart: unless-stopped
+    user: "${WATCHTOWER_UID:-1000}:${WATCHTOWER_GID:-1000}"
     command: pnpm --filter @watchtower/web dev
     environment:
       WATCHTOWER_API_URL: http://watchtower-api:8100
