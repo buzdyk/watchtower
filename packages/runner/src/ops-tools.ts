@@ -758,6 +758,7 @@ export function createOpsTools({
       }
       if (action === "release" && executed) out.push(releaseFilesLine(executed));
       if (action === "release" && executed?.followUp) out.push(`The release ran ${executed.followUp}, the follow-up of these files.`);
+      if (executed?.stillPaused) out.push(stillPausedLine(executed.stillPaused));
       if (followUp) out.push(followUpLine(followUp));
       out.push(...drainLines());
       out.push(...supervisorLines());
@@ -851,9 +852,11 @@ export function createOpsTools({
       } else if (pulls) {
         out.push("Nothing was reset, stashed or forced.");
         // Each failure of the merge step that reaches this branch did not move HEAD, and was not aborted.
-        if (executed.failedStep === mergeStep) out.push(leftChanges);
+        if (executed.failedStep === mergeStep) out.push(restoredLine(executed, action) ?? leftChanges);
       }
+      if (pulls && isMerge(executed.failedStep) && UNLINK_FAILED.test(executed.outputTail)) out.push(unlinkLine(action));
       if (pulls && (executed.removedFiles || executed.keptFiles)) out.push(removedLine(executed));
+      if (executed.stillPaused) out.push(stillPausedLine(executed.stillPaused));
       out.push(...drainLines());
       if (action === "release") out.push(NEW_RELEASE_LINE);
       out.push(block("The end of the output", executed.outputTail));
@@ -863,6 +866,7 @@ export function createOpsTools({
       out.push(lastHealth.problem!);
       if (lastHealth.runnerLogTail) out.push(block("The end of .data/runner.log", lastHealth.runnerLogTail));
     }
+    if (executed.stillPaused) out.push(stillPausedLine(executed.stillPaused));
     if (followUp) out.push(followUpLine(followUp));
     out.push(...drainLines());
     out.push(...supervisorLines());
@@ -1040,6 +1044,34 @@ function removedLine({ removedFiles: removed, keptFiles: kept = [] }: ExecuteRes
   if (!kept.length) return `${wrote} The supervisor removed ${them(written)}: ${removed.join(", ")}.`;
   const stay = `${kept.length === 1 ? "This file stays" : "These files stay"}: ${kept.join(", ")}. The next pull or release fails on ${them(kept.length)} until a person removes ${them(kept.length)}.`;
   return `${wrote} The supervisor removed ${removed.length} of ${written}${removed.length ? `: ${removed.join(", ")}` : ""}. ${stay}`;
+}
+
+// The output of a merge that git stopped on a file that it cannot unlink or write: "error: unable to unlink old
+// '<path>': Permission denied" (WT-850).
+const UNLINK_FAILED = /unable to unlink|Permission denied/;
+
+// Why a merge fails with Permission denied on the virtiofs mount of a Mac host (WT-850): the owner and the mode of the
+// file are correct, and the same unlink passes a moment later.
+function unlinkLine(action: OpsAction): string {
+  return `git got Permission denied on a file of the checkout. The owner and the mode of the file are not the cause, so do not change the file permissions. On the virtiofs mount of the Mac host, git cannot unlink a file while a process has it open. Most likely a process read the file at that moment: a watcher of the stack, an editor or a test run. The supervisor pauses the api and the web app of the stack for the merge. A new ${action} runs the merge again.`;
+}
+
+// The line of the restore of tracked files after a failed merge that did not move HEAD. Null when no restore ran, or
+// when git cannot read the changed files after the merge: then the caller says that changes can stay.
+function restoredLine({ restoredFiles: restored = [], changesLeft: left }: ExecuteResult, action: OpsAction): string | null {
+  if (!left) return null;
+  const them = (n: number) => (n === 1 ? "it" : "them");
+  const changed = restored.length + left.length;
+  if (!changed) return "The failed merge left no changes to tracked files.";
+  const wrote = `The failed merge changed ${count(changed, "tracked file")}.`;
+  if (!left.length) return `${wrote} The supervisor put ${them(changed)} back to HEAD: ${restored.join(", ")}.`;
+  const back = restored.length ? ` The supervisor put ${restored.length} of ${changed} back to HEAD: ${restored.join(", ")}.` : "";
+  return `${wrote}${back} git cannot restore ${left.length === 1 ? "this file" : "these files"}: ${left.join(", ")}. The new ${action} refuses until a person runs \`git restore --source=HEAD --staged --worktree -- ${left.join(" ")}\` in the checkout.`;
+}
+
+// The line of the watchers that docker compose unpause did not start again after the merge step.
+function stillPausedLine(services: string[]): string {
+  return `docker compose unpause failed, so ${services.join(" and ")} ${services.length === 1 ? "stays" : "stay"} paused. A person runs \`docker compose unpause ${services.join(" ")}\` in the checkout.`;
 }
 
 // The items as a list in a sentence: "a", "a and b", or "a, b and c".

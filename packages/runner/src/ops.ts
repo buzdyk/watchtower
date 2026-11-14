@@ -82,6 +82,14 @@ export function commandsText(action: OpsAction): string {
 
 // The services of the stack, as SERVICES of the Makefile.
 export const SERVICES = ["watchtower-db", "watchtower-api", "watchtower-web", "watchtower-browser"] as const;
+// The services that watch the files of the checkout: the api runs tsx watch, and the web app runs the dev server of
+// Vite. Each reads a file of the checkout when it changes. On the virtiofs mount of a Mac host, git cannot unlink a
+// file while a process has it open, and the merge fails with "unable to unlink ...: Permission denied" (WT-850). The
+// supervisor pauses these services for the merge step and the cleanup after it, then unpauses them.
+export const WATCHERS: readonly string[] = ["watchtower-api", "watchtower-web"];
+// The most tries of each command of the cleanup after a failed merge: the remove of an untracked file, the restore of
+// the tracked files, and the unpause of the watchers. retryMs of createOps is the wait between two tries.
+export const CLEANUP_TRIES = 3;
 
 // The most characters of output that a result keeps: the end of the output.
 export const OUTPUT_TAIL = 4000;
@@ -122,6 +130,12 @@ export const CONFLICTS_READ = [...FILES_READ, "--diff-filter=U"];
 // The read of the paths that origin/main adds to HEAD, before the merge step: a failed merge can write them as
 // untracked files. With --no-renames, the new path of a renamed file is an added path too.
 export const ADDED_READ = [...FILES_READ, "--no-renames", "--diff-filter=A", "HEAD", "origin/main"];
+// The read of each path that the merge changes, before the merge step: the tracked files that a failed merge can leave
+// changed.
+export const CHANGED_READ = [...FILES_READ, "--no-renames", "HEAD", "origin/main"];
+// The restore of the paths that follow it to HEAD, in the index and in the work tree. A path that is in the index and
+// not in HEAD goes from both.
+export const RESTORE = ["restore", "--source=HEAD", "--staged", "--worktree", "--"];
 // The read of the untracked files among the paths that follow it. The paths are literal, not patterns. Without
 // --exclude-standard, an ignored file is untracked too.
 export const UNTRACKED_READ = ["--literal-pathspecs", ...NO_QUOTES, "ls-files", "-z", "--others", "--"];
@@ -178,6 +192,15 @@ export type ExecuteResult = {
   // untracked files that the supervisor cannot remove. When git cannot read which paths are untracked, each path
   // that origin/main adds and that did not exist before the merge step. None when no cleanup ran.
   keptFiles?: string[];
+  // pull and release: the tracked files that the failed merge changed and that the supervisor put back to HEAD. None
+  // when no restore ran: the merge moved HEAD, a merge stays in progress, or git cannot read the paths of the merge.
+  restoredFiles?: string[];
+  // pull and release: the tracked files that keep changes of the failed merge after the restore. Null when git cannot
+  // read the changed files after the merge. None when no restore ran, as for restoredFiles.
+  changesLeft?: string[] | null;
+  // pull and release: the watchers that the supervisor paused for the merge step, and that docker compose unpause
+  // did not start again. None when each one runs again.
+  stillPaused?: string[];
   // release: the previous SHA, the SHA of the newest done release. Null for the first release.
   prevSha?: string | null;
   // release: the follow-up of the files since the previous SHA, up when the files are not known, null for none. It
@@ -190,6 +213,9 @@ export type OpsPort = ReturnType<typeof createOps>;
 // The paths that origin/main adds to HEAD, read before the merge step. existed: the paths and the directories of the
 // paths that existed in the work tree then.
 type Added = { paths: string[]; existed: Set<string> };
+// The paths that the merge changes, and the changed tracked files of the checkout, both read before the merge step.
+// The restore after a failed merge puts back only a path of paths that was not changed before.
+type Touched = { paths: Set<string>; changed: Set<string> };
 
 // The directories of a path of git, the deepest first: "a/b/c.txt" gives "a/b" and "a".
 function parents(path: string): string[] {
@@ -224,9 +250,11 @@ export function opsEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 
 // The reads and the fixed commands of the supervisor, in the checkout at cwd. Each call runs exec with a
 // fixed file and fixed arguments.
-export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: string; env?: NodeJS.ProcessEnv }) {
+// retryMs: the wait between two tries of a command of the cleanup after a failed merge (CLEANUP_TRIES).
+export function createOps({ exec, cwd, env = process.env, retryMs = 1_000 }: { exec: Exec; cwd: string; env?: NodeJS.ProcessEnv; retryMs?: number }) {
   const options = { cwd, env: opsEnv(env) };
   const run = (file: string, ...args: string[]) => exec(file, args, options);
+  const wait = () => new Promise<void>((resolve) => setTimeout(resolve, retryMs));
 
   // The output of a git read, trimmed. Throws with the output when git fails.
   async function git(...args: string[]): Promise<string> {
@@ -271,11 +299,15 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
     return values.at(-1) || null;
   }
 
+  // The arguments of docker compose for the project of the checkout.
+  async function compose(...args: string[]): Promise<string[]> {
+    const name = await project();
+    return ["compose", ...(name ? ["-p", name] : []), ...args];
+  }
+
   // The services of the stack, with a missing service as state "missing".
   async function services(): Promise<RunStackService[]> {
-    const name = await project();
-    const args = ["compose", ...(name ? ["-p", name] : []), "ps", "--all", "--format", "json", ...SERVICES];
-    const { exitCode, output } = await run("docker", ...args);
+    const { exitCode, output } = await run("docker", ...(await compose("ps", "--all", "--format", "json", ...SERVICES)));
     if (exitCode !== 0) throw new Error(`docker compose ps exited with ${exitCode}: ${tail(output, 500)}`);
     const found = parseComposePs(output);
     return SERVICES.map((s) => found.find((f) => f.name === s) ?? { name: s, state: "missing", health: null });
@@ -324,6 +356,12 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
     let added: Added | null = null;
     // The cleanup after a failed merge that did not move HEAD. None when no cleanup ran.
     let cleaned: Pick<ExecuteResult, "removedFiles" | "keptFiles"> = {};
+    // The paths of the merge, read before the merge step. Null when git cannot read them: then no restore runs.
+    let touched: Touched | null = null;
+    // The restore of the tracked files after a failed merge that did not move HEAD. None when no restore ran.
+    let restored: Pick<ExecuteResult, "restoredFiles" | "changesLeft"> = {};
+    // The watchers that stay paused after the merge step.
+    let stillPaused: string[] = [];
     const steps = async (list: readonly Step[]): Promise<ExecResult & { step: string | null }> => {
       for (const [file, ...args] of list) {
         const step = [file, ...args].join(" ");
@@ -340,24 +378,40 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
           }
           mergeOfRun = read.exitCode === 1;
         }
-        if (pulls && (step === FF_MERGE_STEP || step === MERGE_STEP)) added = await addedPaths();
-        const result = await exec(file, args, { ...options, env, timeout: STEP_TIMEOUTS[step] });
-        output += `$ ${step}\n${result.output}`;
-        if (pulls && (step === FF_MERGE_STEP || step === MERGE_STEP)) {
-          merged = result.exitCode === 0;
-          // A merge of origin/main into local commits that fails or times out can leave a merge in progress. The
-          // supervisor aborts it: HEAD and the work tree go back to where they were (ADR 0035).
-          if (step === MERGE_STEP && !merged && mergeOfRun) stopped = await abortMerge();
-          // An error of git does not hide the exit code of the merge, and does not stop the steps: it goes in the
-          // output. Then the facts of the pull are not known (ADR 0017).
-          after = await git("rev-parse", "HEAD").catch((err: Error) => {
-            output += `${err.message}\n`;
-            headUnknown = true;
-            return null;
-          });
-          // A merge that failed and did not move HEAD can leave the new files of origin/main as untracked files.
-          // When HEAD moved, or git cannot read it, the files can be in HEAD: they stay.
-          if (!merged && added && after !== null && after === before) cleaned = await removeAdded(added);
+        const merging = pulls && (step === FF_MERGE_STEP || step === MERGE_STEP);
+        if (merging) {
+          added = await addedPaths();
+          touched = await touchedPaths();
+        }
+        // The watchers of the checkout pause for the merge step and the cleanup after it, so that no process of the
+        // stack has a file open while git unlinks it (WT-850).
+        const paused = merging ? await pause() : [];
+        let result: ExecResult;
+        try {
+          result = await exec(file, args, { ...options, env, timeout: STEP_TIMEOUTS[step] });
+          output += `$ ${step}\n${result.output}`;
+          if (merging) {
+            merged = result.exitCode === 0;
+            // A merge of origin/main into local commits that fails or times out can leave a merge in progress. The
+            // supervisor aborts it: HEAD and the work tree go back to where they were (ADR 0035).
+            if (step === MERGE_STEP && !merged && mergeOfRun) stopped = await abortMerge();
+            // An error of git does not hide the exit code of the merge, and does not stop the steps: it goes in the
+            // output. Then the facts of the pull are not known (ADR 0017).
+            after = await git("rev-parse", "HEAD").catch((err: Error) => {
+              output += `${err.message}\n`;
+              headUnknown = true;
+              return null;
+            });
+            // A merge that failed and did not move HEAD can leave the new files of origin/main as untracked files,
+            // and changes to the tracked files that it changes. When HEAD moved, or git cannot read it, the files
+            // can be in HEAD: they stay.
+            if (!merged && after !== null && after === before) {
+              if (added) cleaned = await removeAdded(added);
+              if (touched && (await noMergeInProgress())) restored = await restoreTouched(touched);
+            }
+          }
+        } finally {
+          if (paused.length) stillPaused = await unpause(paused);
         }
         if (result.exitCode !== 0) return { ...result, step };
       }
@@ -366,7 +420,8 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
     let end = await steps(pulls ? actionSteps(action, ahead) : OPS_COMMANDS[action]);
     const { changedFiles: mergeFiles, ...facts } = {
       ...(await pulled()),
-      ...(pulls ? { localCommits: ahead, ...stopped, ...cleaned } : {}),
+      ...(pulls ? { localCommits: ahead, ...stopped, ...cleaned, ...restored } : {}),
+      ...(stillPaused.length ? { stillPaused } : {}),
       ...(mergeNotRun ? { mergeNotRun } : {}),
     };
     const release = action === "release" ? await sinceRelease() : {};
@@ -433,7 +488,7 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
       for (const path of written) {
         if (!untracked.has(path)) continue;
         try {
-          await rm(join(cwd, path));
+          await retried(() => rm(join(cwd, path)));
           removedFiles.push(path);
           output += `removed ${path}: an untracked file of origin/main that the failed merge wrote.\n`;
         } catch (err) {
@@ -446,6 +501,90 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
       dirs.sort((a, b) => b.length - a.length);
       for (const dir of dirs) await rmdir(join(cwd, dir)).catch(() => {});
       return { removedFiles, keptFiles };
+    }
+
+    // Pauses each watcher that runs, one at a time, and gives the ones that paused. A failed read or pause goes in the
+    // output, and the merge runs all the same.
+    async function pause(): Promise<string[]> {
+      const running = await services().then(
+        (list) => list.filter((s) => WATCHERS.includes(s.name) && s.state === "running").map((s) => s.name),
+        (err: Error) => {
+          output += `${err.message}\nSo the supervisor paused no service for the merge.\n`;
+          return [];
+        },
+      );
+      const paused: string[] = [];
+      for (const service of running) {
+        const args = await compose("pause", service);
+        const result = await run("docker", ...args);
+        output += `$ docker ${args.join(" ")}\n${result.output}`;
+        if (result.exitCode === 0) paused.push(service);
+        else output += `docker compose pause exited with ${result.exitCode}, so ${service} runs during the merge.\n`;
+      }
+      return paused;
+    }
+
+    // Unpauses the watchers that pause paused, with a new try after retryMs, up to CLEANUP_TRIES tries. Gives the ones
+    // that stay paused.
+    async function unpause(paused: string[]): Promise<string[]> {
+      let left = paused;
+      for (let tries = 1; left.length && tries <= CLEANUP_TRIES; tries++) {
+        if (tries > 1) await wait();
+        const next: string[] = [];
+        for (const service of left) {
+          const args = await compose("unpause", service);
+          const result = await run("docker", ...args);
+          output += `$ docker ${args.join(" ")}\n${result.output}`;
+          if (result.exitCode !== 0) {
+            output += `docker compose unpause exited with ${result.exitCode}.\n`;
+            next.push(service);
+          }
+        }
+        left = next;
+      }
+      return left;
+    }
+
+    // The paths that the merge changes, and the changed tracked files of the checkout now. Null when git cannot read
+    // them: the read goes in the output, and the merge runs all the same.
+    async function touchedPaths(): Promise<Touched | null> {
+      const reads: string[] = [];
+      for (const args of [CHANGED_READ, STATUS_READ]) {
+        const read = await exec("git", args, { ...options, whole: true });
+        if (read.exitCode !== 0) {
+          output += `$ git ${args.join(" ")}\n${read.output}git exited with ${read.exitCode}, so no restore of tracked files runs after a failed merge.\n`;
+          return null;
+        }
+        reads.push(read.output);
+      }
+      return { paths: new Set(nulList(reads[0]!)), changed: new Set(parseStatus(reads[1]!)) };
+    }
+
+    // True when no merge is in progress. A merge in progress that stays, of a person or after a failed abort, keeps
+    // its changes: the restore does not run.
+    async function noMergeInProgress(): Promise<boolean> {
+      return (await run("git", ...MERGE_HEAD_READ)).exitCode === 1;
+    }
+
+    // Puts back to HEAD each tracked file that the failed merge changed: a path of the merge that is changed now and
+    // was not changed before the merge step. A file that git cannot restore gets a new try after retryMs, up to
+    // CLEANUP_TRIES restores. Each command goes in the output.
+    async function restoreTouched({ paths, changed }: Touched): Promise<Pick<ExecuteResult, "restoredFiles" | "changesLeft">> {
+      let first: string[] | null = null;
+      for (let tries = 1; ; tries++) {
+        if (tries > 1) await wait();
+        const read = await exec("git", STATUS_READ, { ...options, whole: true });
+        if (read.exitCode !== 0) {
+          output += `$ git ${STATUS_READ.join(" ")}\n${read.output}git exited with ${read.exitCode}, so the changes to tracked files after the failed merge are not known.\n`;
+          return { restoredFiles: [], changesLeft: null };
+        }
+        const left = parseStatus(read.output).filter((path) => paths.has(path) && !changed.has(path));
+        first ??= left;
+        const restoredFiles = first.filter((path) => !left.includes(path));
+        if (!left.length || tries > CLEANUP_TRIES) return { restoredFiles, changesLeft: left };
+        const restore = await exec("git", [...RESTORE, ...left], options);
+        output += `$ git ${RESTORE.join(" ")} <${left.length} paths>\n${restore.output}${restore.exitCode !== 0 ? `git restore exited with ${restore.exitCode}.\n` : ""}`;
+      }
     }
 
     async function pulled(): Promise<Pick<ExecuteResult, "changedFiles" | "headMoved">> {
@@ -472,6 +611,18 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
       if (result.exitCode === 0) return { changedFiles: nulList(result.output) };
       output += `$ git ${args.join(" ")}\n${result.output}git exited with ${result.exitCode}, so the follow-up is up.\n`;
       return {};
+    }
+  }
+
+  // Runs fn, and runs it again after retryMs when it throws, up to CLEANUP_TRIES runs. Throws the last error.
+  async function retried(fn: () => Promise<void>): Promise<void> {
+    for (let tries = 1; ; tries++) {
+      try {
+        return await fn();
+      } catch (err) {
+        if (tries >= CLEANUP_TRIES) throw err;
+        await wait();
+      }
     }
   }
 

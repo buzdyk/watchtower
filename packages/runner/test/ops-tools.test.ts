@@ -12,7 +12,7 @@ import { changesSupervisor, commandEnv, composeJson, createOps, type Exec, FETCH
 import { ASK_QUESTION } from "../src/tools.ts";
 import { drainRunner } from "../src/drain.ts";
 import { deferred, message, question, release, run, serveRuns, settled } from "./fakes.ts";
-import { ADDED, callTool, DIFF, type ExecState, fakeExec, HEALTHY, isRead, MERGE_BASE, opsSetup } from "./ops-fakes.ts";
+import { ADDED, callTool, CHANGED, DIFF, type ExecState, fakeExec, HEALTHY, isRead, MERGE_BASE, opsSetup } from "./ops-fakes.ts";
 
 // drainRunner is the real function, unless a test makes it throw: so a test pins the catch of op_execute alone.
 vi.mock("../src/drain.ts", async (importOriginal) => {
@@ -787,7 +787,7 @@ describe("the timeouts of the pull steps", () => {
         const res = await call(OP_EXECUTE);
         // The fake merge that times out does not move HEAD. After a timeout of make install, the fast-forward stays.
         expect(res.json).toMatchObject({ exitCode: 124, failedStep: step, headMoved: step === "make install" });
-        expect(res.json.outputTail.endsWith(`${step} timed out after ${seconds} s\n`)).toBe(true);
+        expect(res.json.outputTail).toContain(`$ ${step}\n${step} timed out after ${seconds} s\n`);
         const lines = exec.lines().filter((l) => !isRead(l));
         expect(lines.at(-1)).toBe(step);
         for (const later of after) expect(lines).not.toContain(later);
@@ -795,8 +795,8 @@ describe("the timeouts of the pull steps", () => {
         const fastForward = "The fast-forward to origin/main happened, and make install failed. Nothing was reset.";
         if (action === "pull") expect(tools.finished()!.summary.includes(fastForward)).toBe(step === "make install");
         // The merge updates the work tree before it moves HEAD, so a timeout can leave changes with HEAD at its place.
-        const leftChanges = `When the stopped merge left changes to tracked files, the new ${action} refuses until a person cleans them.`;
-        expect(tools.finished()!.summary.includes(leftChanges)).toBe(step === MERGE);
+        // The supervisor restores them (WT-850): the fake merge left none.
+        expect(tools.finished()!.summary.includes("The failed merge left no changes to tracked files.")).toBe(step === MERGE);
       });
     }
   }
@@ -907,7 +907,7 @@ describe("the timeouts of the pull steps", () => {
     expect(exec.lines()).not.toContain(`${DIFF} ${prev} HEAD`);
     // A release reads no diff of the fast-forward: its files come from the previous SHA. It reads only the paths that
     // origin/main adds, before the merge step.
-    expect(exec.lines().filter((l) => l.startsWith(`${DIFF} `))).toEqual([ADDED]);
+    expect(exec.lines().filter((l) => l.startsWith(`${DIFF} `))).toEqual([ADDED, CHANGED]);
     await call(OP_FINISH, { status: "failed", summary: "The merge timed out." });
     const { summary } = tools.finished()!;
     expect(summary).toContain(

@@ -64,11 +64,11 @@ for (const action of ACTIONS) {
       expect(tools.finished()!.summary).toContain(`The failed merge wrote 2 new files of origin/main. The supervisor removed them: ${NEW.join(", ")}.`);
     });
 
-    it("a failed fast-forward that exits 128 and did not move HEAD: the summary says that changes to tracked files block the next run", async () => {
+    it("a failed fast-forward that exits 128 and did not move HEAD: the summary says that it left no changes to tracked files", async () => {
       const { call, tools } = await failing(action);
-      expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 128, headMoved: false });
+      expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 128, headMoved: false, restoredFiles: [], changesLeft: [] });
       await finish(call, action);
-      expect(tools.finished()!.summary).toContain(`When the stopped merge left changes to tracked files, the new ${action} refuses until a person cleans them.`);
+      expect(tools.finished()!.summary).toContain("The failed merge left no changes to tracked files.");
     });
 
     it("keeps an added path that existed before the merge step, and a tracked one", async () => {
