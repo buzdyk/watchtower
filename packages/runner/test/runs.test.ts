@@ -8683,7 +8683,7 @@ describe("check runs", () => {
       expect(fake.runs.claim).toHaveBeenCalledWith(expect.objectContaining({ team: "NS" }));
       expect(fake.wakeups.pending).toHaveBeenCalledWith({ team: "NS" });
       expect(fake.runner.report).toHaveBeenCalledWith(
-        { claimStop: null, usageLimit: null, repo: "buzdyk/hapsland", contract: CONTRACT_VERSION },
+        { claimStop: null, usageLimit: null, repo: "buzdyk/hapsland", contract: CONTRACT_VERSION, slots: { maxRuns: 5, active: 0, forced: 0 } },
         { team: "NS" },
       );
       expect(fake.runner.release).toHaveBeenCalledWith({ runner: TEST_LEASE.runner }, expect.objectContaining({ team: "NS" }));

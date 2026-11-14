@@ -33,7 +33,7 @@ const COPIED_MS = 1500;
 
 type RunCardProps = {
   run: Run;
-  // Gets the failed run after a stop, so the page shows it before the next load.
+  // Gets the failed run after a stop, and the forced run after Start now, so the page shows it before the next load.
   onStopped?: (run: Run) => void;
   // False on an older run of a worktree: the runner reports the stack only to the newest run of the worktree
   // (ADR 0010), so the last report of an older run gets old and does not change.
@@ -66,6 +66,7 @@ export function RunCard({ run, onStopped, showStack = true }: RunCardProps) {
         </p>
       )}
       <StopRun run={run} onStopped={onStopped} errorLine={errorLine} timeLine={timeLine} />
+      <StartNow run={run} onStarted={onStopped} />
       <ResumeCommand run={run} />
     </article>
   );
@@ -259,6 +260,51 @@ export function StopRun({
       {error && (
         <p className="state-error" role="alert">
           Could not stop the run: {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+// Start now on a queued run that is not an ops run (WT-817): the run gets forcedAt, and the runner gives it a free slot
+// of max_runs, else the one forced slot of the team. A blocker, a check run, a usage limit, a full disk and a drain still
+// hold it. A forced run shows the note with no button: a second press changes nothing. The API error, such as a 409,
+// shows below the button.
+export function StartNow({ run, onStarted }: { run: Run; onStarted?: (run: Run) => void }) {
+  const client = useClient();
+  const id = useId();
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (run.status !== "queued" || run.kind === "ops") return null;
+  if (run.forcedAt) {
+    return (
+      <p className="run-held">
+        Started now <Time at={run.forcedAt} />: the run takes the one extra slot of the team when max_runs is full.
+      </p>
+    );
+  }
+  const start = async () => {
+    setSending(true);
+    setError(null);
+    try {
+      onStarted?.(await client.runs.startNow(run.id));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSending(false);
+    }
+  };
+  return (
+    <div className="run-stop">
+      <button type="button" className="secondary" aria-describedby={`${id}-note`} disabled={sending} onClick={start}>
+        {sending ? "Starting…" : "Start now"}
+      </button>
+      <p id={`${id}-note`} className="run-held">
+        Goes past max_runs: the run takes the one extra slot of the team.
+      </p>
+      {error && (
+        <p className="state-error" role="alert">
+          Could not start the run now: {error}
         </p>
       )}
     </div>

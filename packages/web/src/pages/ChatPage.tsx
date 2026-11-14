@@ -11,7 +11,7 @@ import { useUnfiledExtractions, withChange } from "../unfiledExtractions.tsx";
 import { useLive } from "../useLive.ts";
 import { ActivityList } from "./Activity.tsx";
 import { ExtractionList, unfiledCount } from "./Extractions.tsx";
-import { AgentWorking, StopRun } from "./RunCard.tsx";
+import { AgentWorking, StartNow, StopRun } from "./RunCard.tsx";
 import { SearchList } from "./Searches.tsx";
 import type { PickFacts } from "./Suggestions.tsx";
 import { ChatLog, ChatNews, type Entry, FactsNote, LoadState, loadEntries, MessageBox, TeamLine } from "./WatchPage.tsx";
@@ -210,6 +210,7 @@ function ChatView({ chatId }: { chatId: string }) {
         {state.data && <AgentWorking run={state.data.chat.runs.at(-1)} />}
         {/* Stop of the latest chat run, below the agent status. After a stop, Close gets the focus. */}
         {latest && <StopRun key={latest.id} run={latest} onStopped={runStopped} errorLine={`${id}-close`} timeLine="page-title" />}
+        {latest && <StartNow key={`${latest.id}-start`} run={latest} onStarted={runStopped} />}
         {state.data && (
           <ChatLog entries={state.data.entries} facts={state.data.facts} box={boxes.box} onStarted={started} />
         )}

@@ -1,5 +1,9 @@
-// The slots of maxRuns: the claimed runs and the resume turns, with the controller of each run for its stop by
-// the user.
+// The count of the forced slots of the runner: a forced run (Run.forcedAt) takes one when each slot of maxRuns is
+// taken. One, fixed.
+export const FORCED_SLOTS = 1;
+
+// The slots of maxRuns and the forced slot: the claimed runs and the resume turns, with the controller of each run for
+// its stop by the user.
 export function createSlots({
   maxRuns: initialMaxRuns,
   wake,
@@ -23,6 +27,9 @@ export function createSlots({
   // maxRuns, as a claimed run in working does. A publish, a send of replies and a filing start no agent turn and
   // take no slot.
   const resuming = new Set<string>();
+  // Run IDs of the claimed runs and the resume turns in the forced slot. Each one is also in working or in resuming,
+  // and takes no slot of maxRuns.
+  const forced = new Set<string>();
   // True when the last poll left a wakeup of an agent turn for lack of a slot. The claim then claims no run, so
   // that a slot that frees goes to that wakeup at the next poll. Each poll sets it again.
   let slotWaiting = false;
@@ -47,10 +54,18 @@ export function createSlots({
     if (runStops.get(runId) === controller) runStops.delete(runId);
   }
 
+  // The agent turns: the claimed runs and the resume turns, also those in the forced slot.
+  const active = () => working.size + resuming.size;
+
   return {
-    // True when a slot of maxRuns is free: the claimed runs and the resume turns use less than maxRuns.
-    free: () => working.size + resuming.size < maxRuns,
+    // True when a slot of maxRuns is free: the claimed runs and the resume turns out of the forced slot use less than
+    // maxRuns.
+    free: () => active() - forced.size < maxRuns,
+    // True when the forced slot is free. A forced run takes it when no slot of maxRuns is free.
+    forcedFree: () => forced.size < FORCED_SLOTS,
     maxRuns: () => maxRuns,
+    // The turns for the runner report: maxRuns, the active turns, and the turns in the forced slot.
+    counts: () => ({ maxRuns, active: active(), forced: forced.size }),
     // A higher count starts a tick at once, so that the runner claims up to the new count.
     setMaxRuns(n: number): void {
       const higher = n > maxRuns;
@@ -72,13 +87,15 @@ export function createSlots({
     // True when the claimed run has its work in progress in this runner.
     claimed: (runId: string) => claimedIds.has(runId),
     // Takes a slot for a claimed run, and runs its work with the signal of its stop by the user. At the end of the
-    // work, it calls end, then frees the slot.
-    claim(key: string, runId: string, work: (signal: AbortSignal) => Promise<void>, end: () => void): void {
+    // work, it calls end, then frees the slot. inForced: the run takes the forced slot, not a slot of maxRuns.
+    claim(key: string, runId: string, work: (signal: AbortSignal) => Promise<void>, end: () => void, inForced = false): void {
       claimedIds.add(runId);
+      if (inForced) forced.add(runId);
       const controller = runStop(runId);
       const task = work(controller.signal).finally(() => {
         end();
         working.delete(key);
+        forced.delete(runId);
         claimedIds.delete(runId);
         claimTasks.delete(runId);
         dropRunStop(runId, controller);
@@ -87,12 +104,14 @@ export function createSlots({
       working.set(key, task);
       claimTasks.set(runId, task);
     },
-    // The resume turn of the run takes a slot until resumeEnded.
-    resumeStarted: (runId: string) => {
+    // The resume turn of the run takes a slot until resumeEnded. inForced: the forced slot, not a slot of maxRuns.
+    resumeStarted: (runId: string, inForced = false) => {
       resuming.add(runId);
+      if (inForced) forced.add(runId);
     },
     resumeEnded: (runId: string) => {
       resuming.delete(runId);
+      forced.delete(runId);
     },
     runStop,
     dropRunStop,

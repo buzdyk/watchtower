@@ -341,42 +341,57 @@ export function createClaim({
       claimStop = null;
       await reportClaim();
     }
-    // The awaits above can free a slot. A wakeup that waits for a slot gets it before a queued run.
+    // The awaits above can free a slot. A wakeup that waits for a slot gets it before a queued run. The api gives the
+    // forced runs first.
     while (slots.free() && !slots.waiting() && !leaseGone()) {
-      let r: Run | null;
-      try {
-        r = await client.runs.claim({ runner: runner });
-      } catch (err) {
-        if (err instanceof UnreadableBodyError) {
-          await stopClaim(`The claim response body cannot be read as JSON: ${message(err.cause)}`);
-          return;
-        }
-        if (!(err instanceof UnreadableRunError)) throw err;
-        await unreadable(err);
-        return;
-      }
-      if (claimStop) {
-        log("claim: the claim gave a readable run or no run. The runner claims runs again.");
-        claimStop = null;
-        await reportClaim();
-      }
-      if (!r) return;
-      const key = r.issue ?? r.watchId ?? r.chatId!;
-      if (slots.working(key)) {
-        // 409 RUN_IS_STOPPED: the user stopped the run after the claim, and the api failed it.
-        await client.runs
-          .update(r.id, { status: "failed", error: `${r.issue ?? "The watch"} already has a run in progress in this runner.` })
-          .catch((err) => {
-            if (!isStopped(err)) throw err;
-          });
-        continue;
-      }
-      // The claim set the run running. The beats start now, not at the turn: the Linear read can last up to its
-      // timeout, the worktree and the checkout update have no time limit, and the heartbeat check of another runner
-      // must not find the run stale. The turn of startRun takes these beats and stops them at its end, before the flush.
-      const stopBeats = beat(r.id);
-      slots.claim(key, r.id, (signal) => work(r, stopBeats, signal).catch((err) => log(`run ${r.id}: ${err}`)), stopBeats);
+      if (!(await claimOne(false))) return;
     }
+    // Each slot of maxRuns is taken, or a wakeup waits for one: a forced run takes the forced slot. The wakeup keeps
+    // its wait for a slot of maxRuns.
+    while (slots.forcedFree() && (!slots.free() || slots.waiting()) && !leaseGone()) {
+      if (!(await claimOne(true))) return;
+    }
+  }
+
+  // Claims one run, and starts its work in a slot. inForced: only a forced run, in the forced slot. False when the
+  // claim gave no run or stopped: the runner claims no more runs in this tick.
+  async function claimOne(inForced: boolean): Promise<boolean> {
+    let r: Run | null;
+    try {
+      r = await client.runs.claim(inForced ? { runner: runner, forced: true } : { runner: runner });
+    } catch (err) {
+      if (err instanceof UnreadableBodyError) {
+        await stopClaim(`The claim response body cannot be read as JSON: ${message(err.cause)}`);
+        return false;
+      }
+      if (!(err instanceof UnreadableRunError)) throw err;
+      await unreadable(err);
+      return false;
+    }
+    if (claimStop) {
+      log("claim: the claim gave a readable run or no run. The runner claims runs again.");
+      claimStop = null;
+      await reportClaim();
+    }
+    if (!r) return false;
+    const key = r.issue ?? r.watchId ?? r.chatId!;
+    if (slots.working(key)) {
+      // 409 RUN_IS_STOPPED: the user stopped the run after the claim, and the api failed it.
+      await client.runs
+        .update(r.id, { status: "failed", error: `${r.issue ?? "The watch"} already has a run in progress in this runner.` })
+        .catch((err) => {
+          if (!isStopped(err)) throw err;
+        });
+      return true;
+    }
+    if (inForced) log(`run ${r.id}: the run is forced, and takes the forced slot: max_runs is ${slots.maxRuns()}.`);
+    // The claim set the run running. The beats start now, not at the turn: the Linear read can last up to its
+    // timeout, the worktree and the checkout update have no time limit, and the heartbeat check of another runner
+    // must not find the run stale. The turn of startRun takes these beats and stops them at its end, before the flush.
+    const stopBeats = beat(r.id);
+    const claimed = r;
+    slots.claim(key, r.id, (signal) => work(claimed, stopBeats, signal).catch((err) => log(`run ${claimed.id}: ${err}`)), stopBeats, inForced);
+    return true;
   }
 
   // Holds each queued dev run with an open blocker that has an active dev run and no branch on origin, or with two
@@ -450,8 +465,8 @@ export function createClaim({
     await reportClaim();
   }
 
-  // Tells the API the state of the claim and the pause at a usage limit, with the repo and the contract version of the
-  // runner, when the API does not have it yet.
+  // Tells the API the state of the claim, the pause at a usage limit and the turns of the slots, with the repo and the
+  // contract version of the runner, when the API does not have it yet. Each claim sends the turns of its start.
   // A failed report logs, and the next claim tries again.
   async function reportClaim(): Promise<void> {
     const claimStopReport = claimStop && {
@@ -465,10 +480,11 @@ export function createClaim({
       resetsAt: new Date(pause.until).toISOString(),
       limit: pause.limit,
     };
-    const json = JSON.stringify([claimStopReport, usageLimit]);
+    const turns = slots.counts();
+    const json = JSON.stringify([claimStopReport, usageLimit, turns]);
     if (json === reportedClaim) return;
     try {
-      await client.runner.report({ claimStop: claimStopReport, usageLimit, repo, contract: CONTRACT_VERSION });
+      await client.runner.report({ claimStop: claimStopReport, usageLimit, repo, contract: CONTRACT_VERSION, slots: turns });
       reportedClaim = json;
     } catch (err) {
       log(`claim: the runner cannot report the state of its claim. The next claim tries again: ${err}`);

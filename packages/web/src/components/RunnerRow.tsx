@@ -21,6 +21,19 @@ export function RepoOf({ team }: { team: string }) {
   return report.repo ? <code>{report.repo}</code> : <span>repo unknown</span>;
 }
 
+// The agent turns of the runner of the team from its last report (WT-817): the active turns of max_runs, and the turns
+// in the forced slot, which can take the count over max_runs. Nothing for a report with no slots, from an older runner.
+function TurnsOf({ team }: { team: string }) {
+  const { data } = useRunners().live;
+  const slots = data?.find((r) => r.team === team)?.report?.slots;
+  if (!slots) return null;
+  return (
+    <span>
+      {slots.active} of {slots.maxRuns} turns{slots.forced > 0 && ` (${slots.forced} forced)`}
+    </span>
+  );
+}
+
 // One row for each team (ADR 0033), in the order of GET /runners. WT is always one of them.
 export function RunnerRows() {
   const teams = useTeams();
@@ -86,6 +99,7 @@ function RunnerHead({ id, team }: { id: string; team: string }) {
               </>
             )}
           </span>
+          <TurnsOf team={team} />
           <span role="status">
             {older ? (
               <>

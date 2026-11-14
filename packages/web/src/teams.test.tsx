@@ -28,6 +28,7 @@ const runner = (team: string, over: Partial<RunnerState["report"] & { lease: Run
       usageLimit: null,
       repo: team === "WT" ? "acme/watchtower" : `acme/${team.toLowerCase()}`,
       contract: CONTRACT,
+      slots: null,
       reportedAt: ago(60_000),
       ...report,
     },

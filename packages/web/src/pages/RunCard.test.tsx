@@ -905,3 +905,62 @@ describe("run card stack", () => {
     expect(line(c)!.closest("[aria-live], [role=status], [role=alert]")).toBeNull();
   });
 });
+
+describe("run card start now (WT-817)", () => {
+  afterEach(cleanup);
+
+  // The card as the watch page shows it: Start now puts the forced run in place of the run.
+  function StatefulCard({ initial }: { initial: Run }) {
+    const [r, setR] = useState(initial);
+    return <RunCard run={r} onStopped={setR} />;
+  }
+
+  function startCard(r: Run, startNow?: WebClient["runs"]["startNow"]) {
+    const client = fakeClient({ startNow });
+    render(
+      <ClientProvider client={client}>
+        <IssueTitlesProvider>
+          <MemoryRouter>
+            <StatefulCard initial={r} />
+          </MemoryRouter>
+        </IssueTitlesProvider>
+      </ClientProvider>,
+    );
+    return { client, article: screen.getByRole("article") };
+  }
+
+  it("calls the route on Start now, and shows the run as forced", async ({ signal }) => {
+    const user = setupUser(signal);
+    const r = run({ id: "r1", kind: "chat", status: "queued" });
+    const { client, article } = startCard(r, async () => ({ ...r, forcedAt: r.updatedAt }));
+    const button = within(article).getByRole("button", { name: "Start now" });
+    expect(button).toHaveAccessibleDescription("Goes past max_runs: the run takes the one extra slot of the team.");
+    await user.click(button);
+    await waitFor(() => expect(within(article).queryByRole("button", { name: "Start now" })).not.toBeInTheDocument());
+    expect(client.runs.startNow).toHaveBeenCalledOnce();
+    expect(client.runs.startNow).toHaveBeenCalledWith("r1");
+    expect(within(article).getByText(/the run takes the one extra slot of the team when max_runs is full/)).toBeInTheDocument();
+  });
+
+  it.each(["running", "waiting", "done", "failed", "interrupted"] as const)("shows no Start now on a %s run", (status) => {
+    const { article } = startCard(run({ kind: "implementation", status }));
+    expect(within(article).queryByRole("button", { name: "Start now" })).not.toBeInTheDocument();
+  });
+
+  it("shows no Start now on an ops run", () => {
+    const { article } = startCard(run({ kind: "ops", status: "queued" }));
+    expect(within(article).queryByRole("button", { name: "Start now" })).not.toBeInTheDocument();
+  });
+
+  it("shows the error of a 409 and keeps the button", async ({ signal }) => {
+    const user = setupUser(signal);
+    const { article } = startCard(run({ kind: "implementation", status: "queued" }), () =>
+      Promise.reject(new ApiRequestError(409, { error: "only a queued run can start now; the run is running" })),
+    );
+    await user.click(within(article).getByRole("button", { name: "Start now" }));
+    expect(await within(article).findByRole("alert")).toHaveTextContent(
+      "Could not start the run now: only a queued run can start now; the run is running",
+    );
+    expect(within(article).getByRole("button", { name: "Start now" })).toBeEnabled();
+  });
+});

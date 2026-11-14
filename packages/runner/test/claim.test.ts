@@ -45,6 +45,7 @@ function claimOf({
   watch = watchWithRuns() as WatchWithRuns,
   pick = (async () => SHAPE) as PickShape,
   drain = null as RunnerDrain | null,
+  diskFull = false,
 } = {}) {
   const client = {
     watches: { get: vi.fn(async () => watch) },
@@ -82,7 +83,7 @@ function claimOf({
     runner: RUNNER,
     claimRetryMs: 60_000,
     leaseGone: () => false,
-    diskHeld: async () => false,
+    diskHeld: async () => diskFull,
     updateCheckout: async () => {},
     fetchOrigin: async () => {},
     ensureWorktree: async () => "/repo/.worktrees/wt-12",
@@ -111,11 +112,105 @@ describe("createClaim", () => {
     expect(slots.claimed(claimed.id)).toBe(false);
   });
 
-  it("claims no run while a wakeup waits for a slot", async () => {
-    const { claim, client, slots } = claimOf({ claims: [run()] });
+  // The wakeup keeps its wait for a slot of maxRuns: only a forced run claims, in the forced slot (WT-817).
+  it("claims only a forced run while a wakeup waits for a slot", async () => {
+    const { claim, client, slots } = claimOf({ claims: [null] });
     slots.wait();
     await claim.claim();
-    expect(client.runs.claim).not.toHaveBeenCalled();
+    expect(client.runs.claim.mock.calls).toEqual([[{ runner: RUNNER, forced: true }]]);
+    expect(slots.waiting()).toBe(true);
+  });
+
+  describe("the forced slot (WT-817)", () => {
+    // Each slot of maxRuns is taken by a run of another issue.
+    const fill = (slots: ReturnType<typeof createSlots>, n: number) => {
+      const ends: (() => void)[] = [];
+      for (let i = 0; i < n; i++) {
+        slots.claim(`WT-${100 + i}`, `busy-${i}`, () => new Promise<void>((resolve) => ends.push(resolve)), () => {});
+      }
+      return ends;
+    };
+
+    it("claims a forced run in the forced slot when each slot of maxRuns is taken", async () => {
+      const forced = run({ kind: "chat", issue: null, forcedAt: iso(T0) });
+      const { claim, client, slots, startRun, lines } = claimOf({ claims: [forced], maxRuns: 2 });
+      const ends = fill(slots, 2);
+      expect(slots.free()).toBe(false);
+      await claim.claim();
+      expect(client.runs.claim.mock.calls).toEqual([[{ runner: RUNNER, forced: true }]]);
+      expect(slots.claimed(forced.id)).toBe(true);
+      expect(slots.counts()).toEqual({ maxRuns: 2, active: 3, forced: 1 });
+      expect(lines).toContain(`run ${forced.id}: the run is forced, and takes the forced slot: max_runs is 2.`);
+      await Promise.all([slots.claimTask(forced.id)]);
+      expect(startRun).toHaveBeenCalledWith(forced, expect.anything(), expect.any(Function));
+      expect(slots.counts()).toEqual({ maxRuns: 2, active: 2, forced: 0 });
+      for (const end of ends) end();
+      await settled();
+    });
+
+    it("claims no second forced run while the forced slot is busy: it waits in the queue", async () => {
+      const first = run({ kind: "chat", issue: null, forcedAt: iso(T0) });
+      const { claim, client, slots, startRun } = claimOf({ claims: [first], maxRuns: 1 });
+      let endFirst = () => {};
+      startRun.mockImplementationOnce(() => new Promise((resolve) => (endFirst = () => resolve("done"))));
+      const ends = fill(slots, 1);
+      await claim.claim();
+      expect(slots.forcedFree()).toBe(false);
+      client.runs.claim.mockClear();
+      await claim.claim();
+      expect(client.runs.claim).not.toHaveBeenCalled();
+      endFirst();
+      for (const end of ends) end();
+      await Promise.all(slots.claimTasks());
+      await settled();
+    });
+
+    it("claims as usual, forced runs first by the api, while a slot of maxRuns is free", async () => {
+      const forced = run({ kind: "chat", issue: null, forcedAt: iso(T0) });
+      const { claim, client, slots } = claimOf({ claims: [forced, null], maxRuns: 2 });
+      await claim.claim();
+      expect(client.runs.claim.mock.calls[0]).toEqual([{ runner: RUNNER }]);
+      expect(slots.counts()).toMatchObject({ active: 1, forced: 0 });
+      await Promise.all(slots.claimTasks());
+      await settled();
+    });
+
+    it("claims no forced run during a usage-limit pause, a drain or a disk hold", async () => {
+      const { claim, client, slots } = claimOf({ claims: [run({ forcedAt: iso(T0) })], maxRuns: 1, drain: drainOf() });
+      const ends = fill(slots, 1);
+      await claim.claim();
+      expect(client.runs.claim).not.toHaveBeenCalled();
+      const paused = claimOf({ claims: [run({ forcedAt: iso(T0) })], maxRuns: 1 });
+      const pausedEnds = fill(paused.slots, 1);
+      paused.claim.readPause([wakeup({ reason: "usage-limit", createdAt: iso(T0 - 60_000), dueAt: iso(T0 + 60 * 60_000) })]);
+      await paused.claim.claim();
+      expect(paused.client.runs.claim).not.toHaveBeenCalled();
+      const disk = claimOf({ claims: [run({ forcedAt: iso(T0) })], maxRuns: 1, diskFull: true });
+      const diskEnds = fill(disk.slots, 1);
+      await disk.claim.claim();
+      expect(disk.client.runs.claim).not.toHaveBeenCalled();
+      for (const end of [...ends, ...pausedEnds, ...diskEnds]) end();
+      await settled();
+    });
+
+    it("reports the turns of the slots when they change", async () => {
+      const forced = run({ kind: "chat", issue: null, forcedAt: iso(T0) });
+      const { claim, client, slots, startRun } = claimOf({ claims: [forced], maxRuns: 1 });
+      let endForced = () => {};
+      startRun.mockImplementationOnce(() => new Promise((resolve) => (endForced = () => resolve("done"))));
+      const ends = fill(slots, 1);
+      await claim.claim();
+      expect(client.runner.report).toHaveBeenLastCalledWith(expect.objectContaining({ slots: { maxRuns: 1, active: 1, forced: 0 } }));
+      await claim.claim();
+      expect(client.runner.report).toHaveBeenLastCalledWith(expect.objectContaining({ slots: { maxRuns: 1, active: 2, forced: 1 } }));
+      const reports = client.runner.report.mock.calls.length;
+      await claim.claim();
+      expect(client.runner.report).toHaveBeenCalledTimes(reports);
+      endForced();
+      for (const end of ends) end();
+      await Promise.all(slots.claimTasks());
+      await settled();
+    });
   });
 
   it("claims no run during the pause of a pending usage-limit wakeup, and reports the pause", async () => {
@@ -198,12 +293,13 @@ describe("createClaim", () => {
 
     it("claims as usual when the record cannot be read, and logs the failure once", async () => {
       const claimed = run({ kind: "chat", issue: null });
-      const { claim, client, slots, lines } = claimOf({ claims: [claimed] });
+      const { claim, client, slots, startRun, lines } = claimOf({ claims: [claimed] });
       client.runner.get.mockRejectedValue(new Error("HTTP 503"));
       await claim.readDrain();
       await claim.claim();
       await claim.readDrain();
-      expect(slots.claimed(claimed.id)).toBe(true);
+      await Promise.all(slots.claimTasks());
+      expect(startRun).toHaveBeenCalledWith(claimed, expect.anything(), expect.any(Function));
       expect(lines.filter((l) => l.startsWith("drain:"))).toEqual([
         "drain: the runner cannot read the drain record, so it claims and resumes runs as usual: Error: HTTP 503",
       ]);
