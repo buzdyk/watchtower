@@ -1277,10 +1277,13 @@ describe("migrations", { timeout: 60_000 }, () => {
     );
     await watch("later", "WT-6");
     await run("later-run", "later", "scoping", "done", "WT-6");
-    // An old watch with no issue and a waiting scoping run, with a check, and an extraction of another watch that
-    // started it.
+    // An old watch with no issue and a waiting scoping run, with a check, a watched sighting, and an extraction of
+    // another watch that started it. The chat_no_issue migration does not change its sighting: it has no chat run.
     await watch("old", null);
     await run("old-run", "old", "scoping", "waiting");
+    await db.execute(
+      sql`INSERT INTO sightings (id, issue, status, message, watch_id, created_at, decided_at) VALUES ('si3', 'WT-10', 'watched', 'Go', 'old', ${at}, ${at})`,
+    );
     await db.execute(
       sql`INSERT INTO checks (id, watch_id, run_id, title, body, status, created_at) VALUES ('k-old', 'old', 'old-run', 'Check it', 'Open the page.', 'open', ${at})`,
     );
@@ -1343,6 +1346,7 @@ describe("migrations", { timeout: 60_000 }, () => {
     expect(await rows(db, sql`SELECT id, status, watch_id, decided_at = ${at}::timestamptz AS decided FROM sightings ORDER BY id`)).toEqual([
       { id: "si1", ...decided },
       { id: "si2", ...decided },
+      { id: "si3", ...decided },
     ]);
     // Exactly one of watch_id and chat_id.
     await expect(db.execute(sql`INSERT INTO messages (id, author, text, created_at) VALUES ('m2', 'user', 'Hi', ${at})`)).rejects.toThrow();
