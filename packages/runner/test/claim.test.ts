@@ -209,6 +209,46 @@ describe("createClaim", () => {
       await Promise.all(slots.claimTasks());
       await settled();
     });
+
+    it("logs no end of a drain after a read that failed, and logs the drain again when a read gives it again", async () => {
+      const drain = drainOf();
+      const claimed = run({ kind: "chat", issue: null });
+      const { claim, client, slots, lines } = claimOf({ claims: [claimed], drain });
+      await claim.claim();
+      client.runner.get.mockRejectedValueOnce(new Error("HTTP 503"));
+      await claim.readDrain();
+      await claim.claim();
+      expect(slots.claimed(claimed.id)).toBe(true);
+      await claim.readDrain();
+      await claim.claim();
+      client.runner.get.mockResolvedValue({ drain: null });
+      await claim.readDrain();
+      await claim.claim();
+      const start = `drain: the runner claims no run and resumes no run until ${drain.until}. The runs in progress go on.`;
+      expect(lines.filter((l) => l.startsWith("drain:"))).toEqual([
+        start,
+        "drain: the runner cannot read the drain record, so it claims and resumes runs as usual: Error: HTTP 503",
+        start,
+        "drain: the drain ended. The runner claims and resumes runs again.",
+      ]);
+      await Promise.all(slots.claimTasks());
+      await settled();
+    });
+
+    it("logs no end of a drain when a read gives no record after a read that failed", async () => {
+      const { claim, client, lines } = claimOf({ drain: drainOf() });
+      await claim.claim();
+      client.runner.get.mockRejectedValueOnce(new Error("HTTP 503"));
+      await claim.readDrain();
+      await claim.claim();
+      client.runner.get.mockResolvedValue({ drain: null });
+      await claim.readDrain();
+      await claim.claim();
+      expect(lines.filter((l) => l.startsWith("drain:"))).toEqual([
+        `drain: the runner claims no run and resumes no run until ${drainOf().until}. The runs in progress go on.`,
+        "drain: the runner cannot read the drain record, so it claims and resumes runs as usual: Error: HTTP 503",
+      ]);
+    });
   });
 
   it("fails an unreadable run, and tries again at the next claim when the fail fails", async () => {

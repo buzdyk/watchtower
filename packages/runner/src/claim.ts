@@ -517,12 +517,12 @@ export function createClaim({
   // True while the drain record names this runner and its until has not passed: the runner claims no run and
   // resumes no run, as during a usage-limit pause. The turns in progress, a publish and a filing go on. A record
   // of another runner holds nothing: a new runner has a new ID. Logs the start, a new end, and the end of the
-  // drain once.
+  // drain once. After a read that failed, the runner logs no end: readDrain logged that it claims as usual.
   function drained(): boolean {
     const until = drain && drain.runner === runner && Date.parse(drain.until) > now() ? drain.until : null;
     if (until && until !== loggedDrain) {
       log(`drain: the runner claims no run and resumes no run until ${until}. The runs in progress go on.`);
-    } else if (!until && loggedDrain !== null) {
+    } else if (!until && loggedDrain !== null && !drainUnread) {
       log("drain: the drain ended. The runner claims and resumes runs again.");
     }
     loggedDrain = until;
