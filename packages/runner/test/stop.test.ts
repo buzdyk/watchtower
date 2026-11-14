@@ -263,14 +263,18 @@ describe("stop of a run", () => {
     await runner.idle();
   });
 
-  it("in a resume of a run with no session: the 409 RUN_IS_STOPPED on the change to failed gives no error line", async () => {
+  // A cut run with no session goes back to the queue (WT-869). Another wakeup of a run with no session fails it.
+  it.each([
+    ["the change to queued", "interrupted", "runner-restarted", { status: "queued", error: null }],
+    ["the change to failed", "waiting", "question-answered", { status: "failed", error: "No Agent SDK session to resume." }],
+  ] as const)("in a resume of a run with no session: the 409 RUN_IS_STOPPED on %s gives no error line", async (_, status, reason, change) => {
     const { fake, runner, calls, lines } = setup();
-    fake.runs.get.mockResolvedValue(run({ status: "interrupted", sdkSessionId: null }));
+    fake.runs.get.mockResolvedValue(run({ status, sdkSessionId: null }));
     fake.runs.update.mockRejectedValueOnce(isStopped());
-    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "w1", reason: "runner-restarted", refId: "run1" })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "w1", reason, refId: reason === "runner-restarted" ? "run1" : "q1" })]);
     await runner.poll();
     await runner.idle();
-    expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "failed", error: "No Agent SDK session to resume." });
+    expect(fake.runs.update).toHaveBeenCalledWith("run1", change);
     expect(calls).toEqual([]);
     expect(lines.filter((line) => line.includes(RUN_IS_STOPPED))).toEqual([]);
   });
