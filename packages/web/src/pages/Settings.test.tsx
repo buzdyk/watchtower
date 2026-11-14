@@ -329,7 +329,6 @@ describe("settings page", () => {
     expect(save(v)).toBeDisabled();
   });
 
-  // WT-845: rule 4 of ADR 0031 reads the full review paths.
   it("Edit and Save of the full review paths sends the globs as a list; its hint tells what it does", async ({ signal }) => {
     const user = setupUser(signal);
     const settings = { ...v2.settings, fullReviewPaths: ["packages/runner/src/gate.ts", "packages/runner/src/*-tools.ts"] };

@@ -39,7 +39,6 @@ describe("settings.ts", () => {
     }
   });
 
-  // WT-845: rule 4 of ADR 0031 reads fullReviewPaths, not mergeHoldPaths.
   it("reads a version with no fullReviewPaths key with the default list, and a write needs a list of hold globs", () => {
     const { fullReviewPaths: _f, ...old } = DEFAULT_TEAM_SETTINGS;
     expect(DEFAULT_TEAM_SETTINGS.fullReviewPaths).toEqual([

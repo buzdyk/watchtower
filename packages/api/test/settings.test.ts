@@ -253,7 +253,6 @@ describe("team settings", () => {
     expect(res.status).toBe(409);
   });
 
-  // WT-845: a version from before fullReviewPaths reads with the default list. A write keeps the list as it is.
   it("a stored version with no fullReviewPaths key reads with the default list, and a write and a read keep the given list", async () => {
     const { db, call } = await setup();
     const { fullReviewPaths: _f, ...old } = settings;
