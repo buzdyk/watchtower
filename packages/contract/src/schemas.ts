@@ -2367,6 +2367,8 @@ export const FeedEventKind = z.enum([
   "watch-started",
   "pr-opened",
   "watch-done",
+  "chat-started",
+  "chat-closed",
   "question-asked",
   "question-decided",
   "question-answered",
@@ -2384,7 +2386,8 @@ export const FeedEvent = z.object({
   // keys unique when a watch and a run have the same ID.
   id: z.string().min(1),
   at: Timestamp,
-  // Null only for the start of a watch from before Watch.startedBy, and for an extraction from before its decidedBy.
+  // Null only for the start of a watch from before Watch.startedBy, the start of a chat that moved from such a watch,
+  // and an extraction from before its decidedBy.
   actor: Actor.nullable(),
   kind: FeedEventKind,
   watchId: Id.nullable(),

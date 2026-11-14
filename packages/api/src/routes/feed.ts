@@ -76,6 +76,14 @@ UNION ALL
 SELECT 'watch:' || w.id || '-pr', 1, w.pr_opened_at, 'agent', 'pr-opened', w.id, NULL, NULL, NULL, NULL, w.pr_url
 FROM watches w WHERE w.pr_url IS NOT NULL AND w.pr_opened_at IS NOT NULL
 UNION ALL
+-- A chat started, and a chat closed (ADR 0038). Only the user closes a chat. Open sets closed_at to null, so an open
+-- chat has no closed event.
+SELECT 'chat:' || c.id || '-started', 1, c.created_at, c.started_by, 'chat-started', NULL, c.id, NULL, NULL, NULL, NULL
+FROM chats c
+UNION ALL
+SELECT 'chat:' || c.id || '-closed', 1, c.closed_at, 'user', 'chat-closed', NULL, c.id, NULL, NULL, NULL, NULL
+FROM chats c WHERE c.closed_at IS NOT NULL
+UNION ALL
 -- How a watch became done: by a merge (merge_done_at = done_at), by the end of its ops or check run (the run ended
 -- at done_at), or else by Mark done of the user.
 SELECT 'watch:' || d.id || '-done', 1, d.done_at, CASE WHEN d.how = 'user' THEN 'user' ELSE 'watchtower' END, 'watch-done', d.id, NULL, NULL,
@@ -264,6 +272,10 @@ function textOf(row: FeedRow, first: { kind: RunKind | null; opsAction: OpsActio
       return "Opened a pull request.";
     case "watch-done":
       return row.extra === "merge" ? "Closed on merge." : row.extra === "run" ? "Closed at the end of the run." : "Mark done.";
+    case "chat-started":
+      return "Started the chat.";
+    case "chat-closed":
+      return "Closed the chat.";
     case "question-asked":
       return `Asked: ${row.subject}`;
     case "question-decided":
