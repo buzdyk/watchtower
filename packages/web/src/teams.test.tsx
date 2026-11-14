@@ -338,7 +338,7 @@ describe.each(["/", "/ops"])("the heartbeat, the host, the code and the runs of 
     const list = await within(await row(v, "WT")).findByRole("list", { name: "Running runs of WT" });
     expect([...list.children].map((li) => li.textContent)).toEqual(["WT-553 dev", "Chat chat"]);
     expect(within(list).getByRole("link", { name: "WT-553" })).toHaveAttribute("href", "/watches/w1");
-    expect(within(list).getByRole("link", { name: "Chat" })).toHaveAttribute("href", "/chats/c1");
+    expect(within(list).getByRole("link", { name: "Chat c1" })).toHaveAttribute("href", "/chats/c1");
     expect(runs).toHaveBeenCalledWith({ team: "WT", status: "running" });
     // NS is online with no running run.
     expect(await within(await row(v, "NS")).findByText("No run running.")).toBeInTheDocument();
@@ -385,6 +385,19 @@ describe.each(["/", "/ops"])("the heartbeat, the host, the code and the runs of 
     expect(link).not.toHaveTextContent("Chat");
     expect(link).toHaveTextContent("Watch");
     expect(link).toHaveAttribute("href", "/watches/w9");
+  });
+
+  it("gives the links of two running chats different names", async () => {
+    const runs = async () => [
+      run({ id: "r1", watchId: null, chatId: "c1", issue: null, kind: "chat", status: "running" }),
+      run({ id: "r2", watchId: null, chatId: "c2", issue: null, kind: "chat", status: "running" }),
+    ];
+    const v = view(fakeClient(twoTeams({ runs })), path);
+    const list = await within(await row(v, "WT")).findByRole("list", { name: "Running runs of WT" });
+    const links = within(list).getAllByRole("link");
+    expect(links.map((l) => l.textContent)).toEqual(["Chat", "Chat"]);
+    expect(links.map((l) => l.getAttribute("aria-label"))).toEqual(["Chat c1", "Chat c2"]);
+    expect(within(list).getByRole("link", { name: "Chat c2" })).toHaveAttribute("href", "/chats/c2");
   });
 
   it("says run for a running run with no kind", async () => {
