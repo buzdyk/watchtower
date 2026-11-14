@@ -135,7 +135,7 @@ describe("drainRunner", () => {
 
   it("ends at once when a new record replaced it, and does not remove it", async () => {
     const { fake, state, client } = fakeApi();
-    const { say } = lines();
+    const { said, say } = lines();
     const drained = drainRunner({ client, team: "WT", opsRunId: null, say, pollMs: 5 });
     await vi.waitFor(() => expect(state.drain).not.toBeNull());
     const next = { ...state.drain!, since: iso(Date.parse(state.drain!.since) + 1) };
@@ -143,6 +143,8 @@ describe("drainRunner", () => {
     expect(await drained).toEqual({ end: "removed" });
     expect(fake.runner.endDrain).not.toHaveBeenCalled();
     expect(state.drain).toBe(next);
+    expect(said.at(-1)).toBe("Another drain replaced the drain record.");
+    expect(said).not.toContain("A person ended the drain.");
   });
 
   it("goes on through a read that fails, and says it once", async () => {
@@ -183,24 +185,72 @@ describe("drainRunner", () => {
     expect(said.at(-1)).toBe("The drain stopped before its end. The drain record is removed.");
   });
 
-  it("removes the record when the abort comes during the write", async () => {
-    const { fake, state, client } = fakeApi();
+  // A write that the abort does not stop: it waits on a gate, then stores the record.
+  function gatedWrite(fake: ReturnType<typeof fakeApi>["fake"], state: ReturnType<typeof fakeApi>["state"], fail?: Error) {
     let release!: () => void;
-    const written = new Promise<void>((resolve) => (release = resolve));
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let stored = 0;
     fake.runner.drain.mockImplementationOnce(async (input) => {
-      await written;
+      await gate;
+      if (fail) throw fail;
       state.drain = { ...input, since: iso(Date.now()), until: iso(Date.now() + DRAIN_MS) };
+      stored = performance.now();
       return state.drain;
+    });
+    return { release, stored: () => stored };
+  }
+
+  it("removes the record when the abort comes during the write, after the write stores it", async () => {
+    const { fake, state, client } = fakeApi();
+    const write = gatedWrite(fake, state);
+    let removed = 0;
+    fake.runner.endDrain.mockImplementationOnce(async () => {
+      removed = performance.now();
+      state.drain = null;
     });
     const { said, say } = lines();
     const abort = new AbortController();
     const drained = drainRunner({ client, team: "WT", opsRunId: null, say, pollMs: 60_000, signal: abort.signal });
     await vi.waitFor(() => expect(fake.runner.drain).toHaveBeenCalled());
     abort.abort();
+    // The write lands after the abort.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    write.release();
     expect(await drained).toEqual({ end: "aborted" });
-    release();
     expect(fake.runner.endDrain).toHaveBeenCalledTimes(1);
-    expect(said.at(-1)).toBe("The drain stopped before its end. The drain record is removed.");
+    expect(removed).toBeGreaterThanOrEqual(write.stored());
+    expect(state.drain).toBeNull();
+    expect(said).toEqual([
+      "The drain stopped. It waits for the answer to the write of the drain record, then removes the record.",
+      "The drain stopped before its end. The drain record is removed.",
+    ]);
+  });
+
+  it("does not remove a record when the abort comes during a write that the api then refuses", async () => {
+    const { fake, state, client } = fakeApi();
+    const write = gatedWrite(fake, state, new ApiRequestError(400, { error: "run x is not the active ops run of team WT" }));
+    const { said, say } = lines();
+    const abort = new AbortController();
+    const drained = drainRunner({ client, team: "WT", opsRunId: "x", say, pollMs: 60_000, signal: abort.signal });
+    await vi.waitFor(() => expect(fake.runner.drain).toHaveBeenCalled());
+    abort.abort();
+    write.release();
+    expect(await drained).toEqual({ end: "aborted" });
+    expect(fake.runner.endDrain).not.toHaveBeenCalled();
+    expect(said.at(-1)).toBe("The drain stopped before its start.");
+  });
+
+  it("does not say that the record is removed when the removal after an abort fails", async () => {
+    const { fake, state, client } = fakeApi();
+    fake.runner.endDrain.mockRejectedValueOnce(new Error("fetch failed"));
+    const { said, say } = lines();
+    const abort = new AbortController();
+    const drained = drainRunner({ client, team: "WT", opsRunId: null, say, pollMs: 60_000, signal: abort.signal });
+    await vi.waitFor(() => expect(state.drain).not.toBeNull());
+    abort.abort();
+    expect(await drained).toEqual({ end: "aborted" });
+    expect(said.at(-2)).toMatch(/^The removal of the drain record failed \(Error: fetch failed\)\./);
+    expect(said.at(-1)).toBe("The drain stopped before its end.");
   });
 
   it("writes no record after an abort before the write", async () => {
@@ -216,14 +266,13 @@ describe("drainRunner", () => {
     expect(said).toEqual(["The drain stopped before its start."]);
   });
 
-  it("goes on with the restart when the write of the record fails", async () => {
+  it("removes the record and goes on with the restart when the write of the record gets no answer", async () => {
     const { fake, client } = fakeApi();
-    fake.runner.drain.mockRejectedValueOnce(new Error("400 opsRunId is not the active ops run"));
+    fake.runner.drain.mockRejectedValueOnce(new Error("fetch failed"));
     const { said, say } = lines();
     expect(await drainRunner({ client, team: "WT", opsRunId: OPS_RUN, say, pollMs: 1 })).toEqual({ end: "skipped" });
-    expect(said).toEqual([
-      "No drain: the write of the drain record failed (Error: 400 opsRunId is not the active ops run). The restart runs at once.",
-    ]);
+    expect(fake.runner.endDrain).toHaveBeenCalledExactlyOnceWith({ team: "WT" });
+    expect(said).toEqual(["No drain: the write of the drain record failed (Error: fetch failed). The restart runs at once."]);
   });
 
   it("removes the record when the write fails after the api stored it", async () => {
