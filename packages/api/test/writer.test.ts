@@ -186,6 +186,16 @@ describe("the headers of the overseer", () => {
     expect(watch).toMatchObject({ startedBy: "watchtower", startedVia: null });
   });
 
+  it("startedBy overseer in the body of POST /watches and POST /chats, with no header: 400, and no watch and no chat", async () => {
+    const { app, client } = await setup();
+    const watch = await callWith(app, "POST", "/watches", {}, { issue: "WT-1", startedBy: "overseer" });
+    const chat = await callWith(app, "POST", "/chats", {}, { prompt: "Look into the logs", startedBy: "overseer" });
+    expect(watch.status).toBe(400);
+    expect(chat.status).toBe(400);
+    expect(await client.watches.list()).toEqual([]);
+    expect(await client.chats.list()).toEqual([]);
+  });
+
   it("X-Watchtower-Actor with another value: 400", async () => {
     const { app } = await setup();
     for (const value of ["user", "agent", "Overseer", ""]) {

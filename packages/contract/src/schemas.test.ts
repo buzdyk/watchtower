@@ -1129,3 +1129,14 @@ describe("the writer of the overseer (ADR 0040)", () => {
     expect(Via.safeParse("user").success).toBe(false);
   });
 });
+
+describe("the starter in the body of POST /watches and POST /chats", () => {
+  it("takes the user, the agent and Watch Tower, and not the overseer: the headers name the overseer (ADR 0040)", () => {
+    for (const startedBy of ["user", "agent", "watchtower"] as const) {
+      expect(CreateWatch.parse({ issue: "WT-12", startedBy }).startedBy).toBe(startedBy);
+      expect(CreateChat.parse({ prompt: "Look", startedBy }).startedBy).toBe(startedBy);
+    }
+    expect(CreateWatch.safeParse({ issue: "WT-12", startedBy: "overseer" }).success).toBe(false);
+    expect(CreateChat.safeParse({ prompt: "Look", startedBy: "overseer" }).success).toBe(false);
+  });
+});

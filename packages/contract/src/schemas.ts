@@ -1112,8 +1112,8 @@ export const CreateWatch = z
     prompt: z.string().default(""),
     issue: IssueKey.nullable().default(null),
     kind: StartKind.optional(),
-    // Who starts the watch. Without it: the user.
-    startedBy: Actor.default("user"),
+    // Who starts the watch. Without it: the user. The overseer is not a value: the headers name it (ADR 0040).
+    startedBy: Actor.exclude(["overseer"]).default("user"),
     // The team of the watch. With an issue: the prefix of its key, and another team gives 400. Without it: the team
     // of the issue, else WT. A team other than WT with no runner report gives 400, also for a watch with an issue.
     team: Team.optional(),
@@ -1250,8 +1250,8 @@ export const ChatWithRuns = Chat.extend({
 export const CreateChat = z.object({
   prompt: z.string().trim().min(1),
   team: Team.optional(),
-  // Who starts the chat. Without it: the user.
-  startedBy: Actor.default("user"),
+  // Who starts the chat. Without it: the user. The overseer is not a value: the headers name it (ADR 0040).
+  startedBy: Actor.exclude(["overseer"]).default("user"),
 });
 
 export const StartedChat = z.object({ chat: Chat, run: Run });
