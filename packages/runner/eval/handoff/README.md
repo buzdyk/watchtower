@@ -14,7 +14,7 @@ The labels follow these rules:
 
 - `shots` when a person must see the web app to tell that the change works. Else `output`.
 - `light` when the change is small, in one part of the system, with a clear spec. `full` when it is large,
-  crosses parts, moves much code, or touches the store, the merge, the infrastructure or a merge hold path.
+  crosses parts, moves much code, or touches the store, the merge or the infrastructure.
 
 A PR that touches a full review path (`fullReviewPaths` of the settings) always gets `full` review from
 the runner, so its label is `full` too.

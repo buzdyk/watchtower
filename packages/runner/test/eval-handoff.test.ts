@@ -22,6 +22,13 @@ describe("the cases of the handoff question", () => {
     for (const c of held) expect(c.label.review, c.id).toBe("full");
   });
 
+  it("gives a full review label that rule 4 does not force a reason with no hold path and no ADR", () => {
+    const own = cases.filter((c) => c.label.review === "full" && !heldCase(c));
+    expect(own.length).toBeGreaterThan(0);
+    for (const c of own) expect(c.why, c.id).not.toMatch(/hold path|docs\/adrs/i);
+    for (const c of cases) expect(c.why, c.id).not.toMatch(/merge hold path/i);
+  });
+
   it("asks two choice questions, and gives shots and full as the safe answers", () => {
     expect(Object.keys(handoff.questions)).toEqual(["proof", "review"]);
     expect(Object.keys(handoff.questions.proof.criteria)).toEqual(HandoffProof.options);
