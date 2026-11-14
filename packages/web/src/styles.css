@@ -1441,6 +1441,16 @@ button.primary:disabled {
   text-overflow: ellipsis;
 }
 
+/* The overseer words of an answer (ADR 0040) get 1 part of the free width, so that on a narrow line they do not
+   take the space of the question and the answer. The cut text stays in the DOM for a screen reader. */
+.box-line > .via {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: max-content;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 button.box-toggle {
   flex-shrink: 0;
   padding: var(--space-1);
