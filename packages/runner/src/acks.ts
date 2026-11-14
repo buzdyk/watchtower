@@ -13,6 +13,8 @@ export function createAcks({ client, log }: { client: Client; log: (message: str
   // The wakeups whose turn started, and whose ack failed, by ID. The prompt of the turn has them, so a poll before a stop
   // acks them and starts no turn. stop() acks them before the exit, so that the next runner gives no turn to them.
   const delivered = new Map<string, Wakeup>();
+  // The IDs of the wakeups in delivered whose agent did not start: their ack has delivered false.
+  const unreached = new Set<string>();
   // The ack in flight of each delivered wakeup, by ID. Only ackDelivered reads it.
   const acking = new Map<string, Promise<void>>();
 
@@ -32,8 +34,9 @@ export function createAcks({ client, log }: { client: Client; log: (message: str
 
   async function sendAck(wakeup: Wakeup): Promise<void> {
     try {
-      await client.wakeups.ack(wakeup.id, undefined, { timeoutMs: STOP_ACK_TIMEOUT_MS });
+      await client.wakeups.ack(wakeup.id, unreached.has(wakeup.id) ? { delivered: false } : undefined, { timeoutMs: STOP_ACK_TIMEOUT_MS });
       delivered.delete(wakeup.id);
+      unreached.delete(wakeup.id);
     } catch (err) {
       log(`ack ${wakeup.reason} ${wakeup.refId}: ${err}`);
     }
@@ -55,10 +58,19 @@ export function createAcks({ client, log }: { client: Client; log: (message: str
   return {
     // True when the turn of the wakeup started, and its ack failed.
     has: (wakeupId: string) => delivered.has(wakeupId),
-    add: (wakeup: Wakeup) => void delivered.set(wakeup.id, wakeup),
+    // reached: false when the agent of the turn did not start, so the ack has delivered false.
+    add(wakeup: Wakeup, reached = true): void {
+      delivered.set(wakeup.id, wakeup);
+      if (reached) unreached.delete(wakeup.id);
+      else unreached.add(wakeup.id);
+    },
     // Forgets each delivered wakeup that is not in ids, the IDs of the pending wakeups.
     prune(ids: Set<string>): void {
-      for (const id of delivered.keys()) if (!ids.has(id)) delivered.delete(id);
+      for (const id of delivered.keys()) {
+        if (ids.has(id)) continue;
+        delivered.delete(id);
+        unreached.delete(id);
+      }
     },
     ackDelivered,
     ackAtStop,
