@@ -975,7 +975,7 @@ button.icon-button:disabled {
   opacity: 0.5;
 }
 
-/* The title of a watch row, on its header line after the issue key. A long title wraps on a narrow screen. */
+/* The title of a watch row or a chat row, on its header line. A long title wraps on a narrow screen. */
 .row-title {
   min-width: 0;
   margin: 0;

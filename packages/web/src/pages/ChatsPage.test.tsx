@@ -541,6 +541,24 @@ describe("close a chat from the list", () => {
     expect(closedFilter).toHaveFocus();
   });
 
+  it("keeps the focus on no element when the user goes to the Closed filter and the focus is on no element when the close returns", async ({ signal }) => {
+    const user = setupUser(signal);
+    let resolve: (chat: ReturnType<typeof closedChat>) => void = () => {};
+    const client = fakeClient({ chats: async (params) => (params?.closed ? [] : open), closeChat: () => new Promise((r) => (resolve = r)) });
+    const v = view(client, "/chats");
+    await v.findByRole("article", { name: "Second chat" });
+    await user.click(closeButton(v, "Second chat"));
+    await user.click(v.getByRole("button", { name: "Closed" }));
+    await v.findByText("No closed chats.");
+    // The list of the Open filter is not on the page now. The focus is on no element.
+    act(() => (document.activeElement as HTMLElement | null)?.blur());
+    expect(document.body).toHaveFocus();
+    await act(async () => resolve(closedChat("c2")));
+
+    expect(v.getByRole("heading", { level: 1, name: "Chats" })).not.toHaveFocus();
+    expect(document.body).toHaveFocus();
+  });
+
   it("moves the focus to the next row of the list of the page when a load added a chat during the close", async ({ signal }) => {
     const user = setupUser(signal);
     let rows = open;
