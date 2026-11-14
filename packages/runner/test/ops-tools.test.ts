@@ -367,7 +367,23 @@ describe("the drain of op_execute", () => {
     expect(log).toEqual(["drain", "make runner"]);
     expect(drainTexts(fake)).toContain("A person ended the drain.");
     await call(OP_FINISH, { status: "failed", summary: "Test." });
-    expect(tools.finished()!.summary).toContain("A person ended the drain. Then the restart ran.");
+    expect(tools.finished()!.summary).toContain("The drain record was removed or replaced. Then the restart ran.");
+  });
+
+  it("another drain replaces the drain record: the restart runs, and the summary names no single cause", async () => {
+    const { call, fake, drain, log, tools } = await drainSetup("runner", DRAIN, { lists: 100 });
+    fake.runner.get.mockImplementation(async ({ team = "WT" } = {}) => {
+      const lease = { runner: RUNNER, pid: 4242, expiresAt: "2026-10-28T11:00:00.000Z" };
+      // The read after the write of the record: another drain wrote a record with another since.
+      const record = drain.record ? { ...drain.record, since: "2026-10-28T10:05:00.000Z" } : null;
+      return { team, report: null, lease, drain: record };
+    });
+    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, drain: { end: "removed" } });
+    expect(log).toEqual(["drain", "make runner"]);
+    expect(drainTexts(fake)).toContain("Another drain replaced the drain record.");
+    await call(OP_FINISH, { status: "failed", summary: "Test." });
+    expect(tools.finished()!.summary).toContain("The drain record was removed or replaced. Then the restart ran.");
+    expect(tools.finished()!.summary).not.toContain("A person ended the drain");
   });
 
   // up and release stop the runs of each team, and the drain waits only for the runs of the team of the supervisor.
@@ -488,6 +504,10 @@ describe("the drain of op_execute", () => {
 
   it("drainEndLine of a skipped drain names no cause", () => {
     expect(drainEndLine({ end: "skipped" })).toBe("No drain ran. The restart ran at once. The timeline of the run says why.");
+  });
+
+  it("drainEndLine of a removed drain names no single cause: a person, or another drain", () => {
+    expect(drainEndLine({ end: "removed" })).toBe("The drain record was removed or replaced. Then the restart ran.");
   });
 
   it("drainEndLine names the runs that the restart interrupts at until", () => {

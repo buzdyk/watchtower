@@ -183,7 +183,9 @@ export function drainEndLine(d: OpsDrainEnd): string {
     case "until":
       return `The drain ended at its until. The restart interrupted these runs: ${d.interrupted.join("; ")}.`;
     case "removed":
-      return "A person ended the drain. Then the restart ran.";
+      // drainRunner ends so when a person removes the drain record, and when another drain replaces it. The timeline
+      // has the cause.
+      return "The drain record was removed or replaced. Then the restart ran.";
     case "aborted":
       return "The drain stopped before its end.";
     case "failed":
