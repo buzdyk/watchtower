@@ -156,6 +156,23 @@ describe("Chat on an extraction", () => {
     expect(v.queryByRole("heading", { level: 1, name: "Chat" })).not.toBeInTheDocument();
   });
 
+  it("removes the error of Chat when the user files the extraction after it", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = fakeClient({
+      allExtractions: async () => [extraction()],
+      chatExtraction: () => Promise.reject(new Error("team NS has no runner")),
+      fileExtraction: async () => extraction({ filing: true, decidedBy: "user" }),
+    });
+    const v = view(client, "/inbox/extractions");
+    const card = await v.findByRole("article", { name: "Retry the Linear sync" });
+    await user.click(within(card).getByRole("button", { name: "Chat" }));
+    expect(await within(card).findByRole("alert")).toHaveTextContent(/^Could not start the chat: /);
+    await user.click(within(card).getByRole("button", { name: "File" }));
+    await user.click(within(card).getByRole("button", { name: "File to Linear" }));
+    expect(await within(card).findByText("filing")).toBeInTheDocument();
+    expect(within(card).queryByRole("alert")).toBeNull();
+  });
+
   it("starts a chat with Chat and goes to its page, which links back to the watch of the extraction", async ({ signal }) => {
     const user = setupUser(signal);
     const client = fakeClient({

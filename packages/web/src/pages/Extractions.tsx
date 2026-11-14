@@ -508,6 +508,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
   const sent = (changed: Extraction) => {
     onChange(changed);
     setEditing(null);
+    setChatError(null);
     setAnnouncement(`The extraction is ${changed.filing ? "filing" : changed.status}.`);
     focusHeading();
   };
@@ -527,6 +528,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
   // draft, a failure keeps it with the error. This runs also when a change of tab or page unmounted the row.
   const sendDraft = (request: Promise<Extraction>, was: FileDraft, set: NonNullable<CardProps["onDraft"]>) => {
     setError(null);
+    setChatError(null);
     set(e.id, { ...was, sending: request, error: null });
     request.then(
       () => set(e.id, null),
