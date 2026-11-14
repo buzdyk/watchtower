@@ -142,12 +142,11 @@ describe.each(["/", "/ops"])("the runner rows on %s", (path) => {
     let list = [runner("NS"), runner("WT")];
     const v = view(fakeClient(twoTeams({ runners: async () => list })), path);
     const statuses = async () => within(head(await row(v, "WT")) as HTMLElement).getAllByRole("status").map((s) => s.textContent);
-    await waitFor(async () => expect(await statuses()).toEqual(["Online", "Runner pid 40 holds the lease.", "Version current."]));
+    await waitFor(async () => expect(await statuses()).toEqual(["Runner pid 40 holds the lease.", "Version current."]));
     list = [runner("NS"), runner("WT", { contract: "6", lease: { runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: ago(60_000) } })];
     await reload();
     await waitFor(async () =>
       expect(await statuses()).toEqual([
-        "Offline",
         "No runner holds the lease.",
         "The runner has an older contract and claims no run until Restart the runner.",
       ]),
@@ -269,7 +268,8 @@ describe.each(["/", "/ops"])("the heartbeat, the host, the code and the runs of 
     const wt = head(await row(v, "WT"));
     await waitFor(() => expect(wt).toHaveTextContent("Online, last heartbeat 2 minutes ago"));
     expect(within(wt as HTMLElement).getByText("2 minutes ago")).toHaveAttribute("dateTime", heartbeatAt);
-    expect(within(wt as HTMLElement).getAllByRole("status").map((s) => s.textContent)).toContain("Online");
+    // The status of the lease tells the change, so Online is not a second status.
+    expect(within(wt as HTMLElement).getAllByRole("status").map((s) => s.textContent)).toEqual(["Runner pid 40 holds the lease.", "Version current."]);
   });
 
   it.each([
