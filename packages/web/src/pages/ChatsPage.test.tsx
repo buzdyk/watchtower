@@ -1,7 +1,7 @@
 import { act, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, ApiTimeoutError, StartedChat, UnreadableBodyError } from "@watchtower/contract";
-import { run, watch } from "../test/fixtures.ts";
+import { chatListItem, run, watch } from "../test/fixtures.ts";
 import { fakeClient, setupUser, type View, view } from "../test/render.tsx";
 
 afterEach(() => {
@@ -12,7 +12,8 @@ const promptBox = (v: View) => v.getByRole("textbox", { name: "Prompt" });
 const keyField = (v: View) => v.getByRole("textbox", { name: "Issue key" });
 const advanced = (v: View) => v.getByRole("button", { name: "Advanced ›" });
 const start = (v: View) => v.getByRole("button", { name: /^Start (watch|chat)$/ });
-const plus = (v: View) => v.getByRole("button", { name: "Start a watch" });
+const plus = (v: View) => v.getByRole("button", { name: "New chat" });
+const closeButton = (v: View, title: string) => v.getByRole("button", { name: `Close the chat ${title}` });
 const openForm = (user: ReturnType<typeof setupUser>, v: View) => user.click(plus(v));
 const started = (issue: string | null, prompt = "") => ({
   watch: watch({ id: "w9", issue }),
@@ -187,10 +188,13 @@ describe("start a chat", () => {
 });
 
 describe("start popup", () => {
-  it("shows the + on the title line of /chats and no form", async () => {
+  it("shows New chat on the title line of /chats and no form", async () => {
     const v = view(fakeClient(), "/chats");
     const title = await v.findByRole("heading", { level: 1, name: "Chats" });
     expect(plus(v)).toBeVisible();
+    // The caption is the name of the button.
+    expect(plus(v)).toHaveTextContent(/^New chat$/);
+    expect(plus(v)).not.toHaveAttribute("aria-label");
     expect(title.nextElementSibling).toBe(plus(v));
     expect(v.queryByRole("form", { name: "Start a watch" })).not.toBeInTheDocument();
   });
@@ -472,12 +476,103 @@ describe("start popup", () => {
     expect(v.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
-  it("has no + in the nav or in the mobile menu", async ({ signal }) => {
+  it("has no New chat in the nav or in the mobile menu", async ({ signal }) => {
     const user = setupUser(signal);
     const v = view(fakeClient(), "/watches/dev");
     expect(await v.findByRole("heading", { level: 1, name: "Dev" })).toBeInTheDocument();
-    expect(v.queryByRole("button", { name: "Start a watch" })).not.toBeInTheDocument();
+    expect(v.queryByRole("button", { name: "New chat" })).not.toBeInTheDocument();
     await user.click(v.getByRole("button", { name: "Menu" }));
-    expect(within(v.getByRole("navigation", { name: "Menu" })).queryByRole("button", { name: "Start a watch" })).not.toBeInTheDocument();
+    expect(within(v.getByRole("navigation", { name: "Menu" })).queryByRole("button", { name: "New chat" })).not.toBeInTheDocument();
+  });
+});
+
+describe("close a chat from the list", () => {
+  const open = [
+    chatListItem({ id: "c1", title: "First chat" }),
+    chatListItem({ id: "c2", title: "Second chat" }),
+    chatListItem({ id: "c3", title: "Third chat" }),
+  ];
+  const closedChat = (id: string) => ({ id, team: "WT", startedBy: "user" as const, createdAt: "2026-10-20T10:00:00.000Z", closedAt: "2026-10-20T12:00:00.000Z" });
+
+  it("closes the chat, takes its row from the Open list and moves the focus to the next row", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = fakeClient({ chats: async (params) => (params?.closed ? [] : open), closeChat: async (id) => closedChat(id) });
+    const v = view(client, "/chats");
+    await v.findByRole("article", { name: "Second chat" });
+    await user.click(closeButton(v, "Second chat"));
+
+    expect(client.chats.close).toHaveBeenCalledWith("c2");
+    await waitFor(() => expect(v.queryByRole("article", { name: "Second chat" })).not.toBeInTheDocument());
+    expect(within(v.getByRole("article", { name: "Third chat" })).getByRole("link", { name: "Third chat" })).toHaveFocus();
+  });
+
+  it("moves the focus to the row before after a close of the last row, and to the title after the close of the only row", async ({ signal }) => {
+    const user = setupUser(signal);
+    let rows = open.slice(0, 2);
+    const client = fakeClient({
+      chats: async (params) => (params?.closed ? [] : rows),
+      closeChat: async (id) => {
+        rows = rows.filter((c) => c.id !== id);
+        return closedChat(id);
+      },
+    });
+    const v = view(client, "/chats");
+    await v.findByRole("article", { name: "Second chat" });
+    await user.click(closeButton(v, "Second chat"));
+    await waitFor(() => expect(within(v.getByRole("article", { name: "First chat" })).getByRole("link", { name: "First chat" })).toHaveFocus());
+
+    await user.click(closeButton(v, "First chat"));
+    expect(await v.findByText("No open chats.")).toBeInTheDocument();
+    expect(v.getByRole("heading", { level: 1, name: "Chats" })).toHaveFocus();
+  });
+
+  it("disables the button while the chat run is queued, running or interrupted, and says why", async () => {
+    const client = fakeClient({
+      chats: async (params) =>
+        params?.closed
+          ? []
+          : [
+              chatListItem({ id: "c1", title: "Queued chat", latestRun: { status: "queued" } }),
+              chatListItem({ id: "c2", title: "Running chat", latestRun: { status: "running" } }),
+              chatListItem({ id: "c3", title: "Interrupted chat", latestRun: { status: "interrupted" } }),
+              chatListItem({ id: "c4", title: "Waiting chat", latestRun: { status: "waiting" } }),
+            ],
+    });
+    const v = view(client, "/chats");
+    await v.findByRole("article", { name: "Queued chat" });
+    for (const title of ["Queued chat", "Running chat"]) {
+      expect(closeButton(v, title)).toBeDisabled();
+      expect(closeButton(v, title)).toHaveAccessibleDescription("The agent is working. Close the chat after its turn.");
+      expect(closeButton(v, title)).toHaveAttribute("title", "The agent is working. Close the chat after its turn.");
+    }
+    expect(closeButton(v, "Interrupted chat")).toBeDisabled();
+    expect(closeButton(v, "Interrupted chat")).toHaveAccessibleDescription("The runner resumes the run. Close the chat after its turn.");
+    expect(closeButton(v, "Waiting chat")).toBeEnabled();
+    expect(closeButton(v, "Waiting chat")).toHaveAttribute("title", "Close the chat Waiting chat");
+  });
+
+  it("shows an error line when the close fails, and keeps the row", async ({ signal }) => {
+    const user = setupUser(signal);
+    const error = new ApiRequestError(409, { error: "the chat run is running" });
+    const client = fakeClient({ chats: async (params) => (params?.closed ? [] : open.slice(0, 1)), closeChat: () => Promise.reject(error) });
+    const v = view(client, "/chats");
+    const row = await v.findByRole("article", { name: "First chat" });
+    await user.click(closeButton(v, "First chat"));
+
+    expect(await within(row).findByRole("alert")).toHaveTextContent(/^Could not close the chat: /);
+    expect(v.getByRole("article", { name: "First chat" })).toBeInTheDocument();
+    expect(closeButton(v, "First chat")).toBeEnabled();
+  });
+
+  it("gives no Close button to a closed chat", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = fakeClient({
+      chats: async (params) => (params?.closed ? [chatListItem({ id: "c9", title: "Old chat", closedAt: "2026-10-20T11:00:00.000Z" })] : []),
+    });
+    const v = view(client, "/chats");
+    await v.findByText("No open chats.");
+    await user.click(v.getByRole("button", { name: "Closed" }));
+    const row = await v.findByRole("article", { name: "Old chat" });
+    expect(within(row).queryByRole("button")).not.toBeInTheDocument();
   });
 });

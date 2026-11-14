@@ -281,7 +281,7 @@ describe("the Chats page", () => {
     const started = { chat: { id: "c1", team: "WT", startedBy: "user" as const, createdAt: "2026-10-20T10:00:00.000Z", closedAt: null }, run: chatWithRuns().runs[0]! };
     const client = fakeClient({ startChat: async () => started, getChat: async () => chatWithRuns() });
     const v = view(client, "/chats");
-    await user.click(v.getByRole("button", { name: "Start a watch" }));
+    await user.click(v.getByRole("button", { name: "New chat" }));
     await user.type(v.getByRole("textbox", { name: "Prompt" }), "Look into the logs");
     await user.click(v.getByRole("button", { name: "Start chat" }));
     expect(client.chats.start).toHaveBeenCalledWith({ prompt: "Look into the logs" }, { timeoutMs: 30_000 });

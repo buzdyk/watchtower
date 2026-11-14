@@ -46,9 +46,11 @@ describe("layout", () => {
     expect(css).toMatch(/\.sidebar\s*\{[^}]*height:\s*100vh;[^}]*overflow-y:\s*auto;/);
     // The nav has no start button, so it has no rules for one.
     expect(css).not.toMatch(/\.nav-add|\.nav-link-row/);
-    // The start button of the Chats page is a target of 2rem, more than the 24px minimum of WCAG 2.5.8.
-    expect(rule(".start-add")).toMatch(/width:\s*2rem;/);
-    expect(rule(".start-add")).toMatch(/height:\s*2rem;/);
+    // The start button of the Chats page is a target of 2rem high, more than the 24px minimum of WCAG 2.5.8. Its caption
+    // gives its width.
+    expect(rule(".start-add")).toMatch(/min-height:\s*2rem;/);
+    // The icon buttons of the rows are a target of 24px.
+    expect(rule("button.icon-button")).toMatch(/min-width:\s*24px;[^}]*min-height:\s*24px;/);
   });
 
   it("puts the title of a page and its start button on one line, with the space of a plain title under them", () => {
@@ -151,7 +153,7 @@ describe("layout", () => {
     expect(chats.closest("ul")).not.toBe(watches);
     expect(chats.closest("ul")).toBe(watches.closest("li")!.closest("ul"));
     expect(chats.closest("li")!.previousElementSibling).toBe(watches.closest("li"));
-    expect(within(side).queryByRole("button", { name: "Start a watch" })).not.toBeInTheDocument();
+    expect(within(side).queryByRole("button", { name: "New chat" })).not.toBeInTheDocument();
     // Ops and Settings sit apart, in the minor group, with no icon.
     const ops = within(side).getByRole("link", { name: "Ops" });
     expect(ops.closest(".nav-minor")).toBe(within(side).getByRole("link", { name: "Settings" }).closest(".nav-minor"));
