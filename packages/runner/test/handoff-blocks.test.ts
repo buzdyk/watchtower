@@ -34,6 +34,11 @@ const SHAPES: { shape: Shape; blocks: string[]; skills: string[] }[] = [
     blocks: [BLOCKS.mergeBase, BLOCKS.lightReview, BLOCKS.outstanding, BLOCKS.outputProof, BLOCKS.close],
     skills: ["grill-pr-review", "proof-pr"],
   },
+  {
+    shape: { proof: "output", review: "skim" },
+    blocks: [BLOCKS.mergeBase, BLOCKS.skimReview, BLOCKS.outstanding, BLOCKS.outputProof, BLOCKS.close],
+    skills: ["proof-pr"],
+  },
 ];
 
 describe("the blocks of a handoff run (ADR 0031)", () => {
@@ -136,6 +141,33 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
     expect(BLOCKS.lightReview).toContain("One reviewer agent runs `/grill-pr-review`");
     expect(BLOCKS.lightReview).toContain("You, the main agent, hold the seat of the author.");
     expect(BLOCKS.lightReview).toContain("A new reviewer agent, not the agent of step 1,");
+  });
+
+  it("give both seats of a skim review to the main agent, with no subagent", () => {
+    const skim = BLOCKS.skimReview.replace(/\n\s*/g, " ");
+    expect(skim).toContain("You, the main agent, hold both seats in this review");
+    expect(skim).toContain("Start no subagent in this run.");
+    // The shared blocks give work to an agent: the main agent does it.
+    expect(skim).toContain('Where a later step gives work to "an agent" or to "a new agent"');
+    expect(skim).toContain("the re-grill and the verdicts of step 4, and the proof of step 5");
+    expect(skim).not.toMatch(/reviewer agent|fixer agent/);
+  });
+
+  it("let a skim review apply the review lens itself, and re-grill with the revert check of each pinning test", () => {
+    const prompt = handoffPrompt(42, { proof: "output", review: "skim" });
+    expect(prompt).not.toMatch(/`\/grill-pr[ `]|`\/grill-pr-review[ `]/);
+    expect(prompt).not.toContain("answer-pr/SKILL.md` §4");
+    const skim = BLOCKS.skimReview.replace(/\n\s*/g, " ");
+    expect(skim).toContain("Apply `docs/agents/review-lens.md` §3 to the diff.");
+    expect(skim).toContain("`docs/agents/review-lens.md` §3, to `git diff <recorded sha>..HEAD`");
+    expect(skim).toContain("run the test, which must fail; then restore the fix");
+    expect(prompt).toMatch(/^Get PR #42 ready for review: proof output, review skim\./);
+  });
+
+  it("tell step 6 that a skim review records null slice counts", () => {
+    expect(BLOCKS.close.replace(/\n\s*/g, " ")).toContain(
+      "A light or a skim review has no slice grill: `sliceBlocking` and `sliceNonBlocking` are null.",
+    );
   });
 
   it("let a light review re-grill with the review lens, not with /grill-pr or /answer-pr", () => {

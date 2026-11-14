@@ -1,6 +1,12 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { globRegex, HANDOFF_LIGHT_THRESHOLD, HANDOFF_OUTPUT_THRESHOLD, type HandoffShape } from "@watchtower/contract";
+import {
+  globRegex,
+  HANDOFF_LIGHT_THRESHOLD,
+  HANDOFF_OUTPUT_THRESHOLD,
+  HANDOFF_SKIM_MAX_LINES,
+  type HandoffShape,
+} from "@watchtower/contract";
 import type { BranchFile, HandoffAnswer, JevPort } from "./jev.ts";
 import { message } from "./errors.ts";
 import type { ExecFn } from "./worktree.ts";
@@ -50,17 +56,46 @@ function parseNumstat(out: string): BranchFile[] {
     });
 }
 
+// The size rule of ADR 0031: each file of the branch has line counts (no binary file), and the added and removed
+// lines are at most HANDOFF_SKIM_MAX_LINES.
+export function smallBranch(files: BranchFile[]): boolean {
+  let lines = 0;
+  for (const { added, removed } of files) {
+    if (added === null || removed === null) return false;
+    lines += added + removed;
+  }
+  return lines <= HANDOFF_SKIM_MAX_LINES;
+}
+
 // The shape of the rules of ADR 0031 in their order. answer: the answer of Jev, or null when there is no token or
-// the call failed. held: the PR touches a merge hold path. Rule 4 applies only after rule 3: with no answer, the
-// pick ends at rule 2 and held does not change the shape.
-export function pickShape({ fullHandoff, answer, held }: { fullHandoff: boolean; answer: HandoffAnswer | null; held: boolean }): HandoffShape {
+// the call failed. small: the branch passes the size rule. held: the PR touches a merge hold path. The size rule
+// applies after rule 3, and only with output proof. Rule 4 applies last: with no answer, the pick ends at rule 2 and
+// small and held do not change the shape.
+export function pickShape({
+  fullHandoff,
+  answer,
+  small = false,
+  held,
+}: {
+  fullHandoff: boolean;
+  answer: HandoffAnswer | null;
+  small?: boolean;
+  held: boolean;
+}): HandoffShape {
   if (fullHandoff) return { proof: "shots", proofReason: "user", review: "full", reviewReason: "user", model: null, pOutput: null, pLight: null };
   if (!answer) return { proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev", model: null, pOutput: null, pLight: null };
-  const review = held ? ({ review: "full", reviewReason: "hold-path" } as const) : null;
   const { model, pOutput, pLight } = answer;
+  const output = pOutput >= HANDOFF_OUTPUT_THRESHOLD;
+  const review = held
+    ? ({ review: "full", reviewReason: "hold-path" } as const)
+    : output && small
+      ? ({ review: "skim", reviewReason: "size" } as const)
+      : pLight >= HANDOFF_LIGHT_THRESHOLD
+        ? ({ review: "light", reviewReason: "jev" } as const)
+        : ({ review: "full", reviewReason: "jev-unsure" } as const);
   return {
-    ...(pOutput >= HANDOFF_OUTPUT_THRESHOLD ? { proof: "output", proofReason: "jev" } : { proof: "shots", proofReason: "jev-unsure" }),
-    ...(review ?? (pLight >= HANDOFF_LIGHT_THRESHOLD ? { review: "light", reviewReason: "jev" } : { review: "full", reviewReason: "jev-unsure" })),
+    ...(output ? { proof: "output", proofReason: "jev" } : { proof: "shots", proofReason: "jev-unsure" }),
+    ...review,
     model,
     pOutput,
     pLight,
@@ -116,6 +151,6 @@ export function createHandoffShape({
     // Rule 4 reads each path of the branch, also the paths that do not go to Jev.
     const globs = holdPaths().map(globRegex);
     const held = [...files.map((f) => f.path), ...paths].some((path) => globs.some((glob) => glob.test(path)));
-    return pickShape({ fullHandoff, answer, held });
+    return pickShape({ fullHandoff, answer, small: smallBranch(files), held });
   };
 }
