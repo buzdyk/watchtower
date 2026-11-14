@@ -108,17 +108,19 @@ function RunRedirectTo({ runId }: { runId: string }) {
   );
 }
 
-// Goes to the page of the chat with the id, or shows the 404 of the watch when no chat has it.
+// Goes to the page of the chat with the id, or shows the 404 of the watch when no chat has it. Another error of the
+// chat read shows as it is: the watch can be a chat that did not load.
 function MovedChat({ id }: { id: string }) {
   const client = useClient();
   const { data, error } = useLive(() => client.chats.get(id));
   if (data) return <Navigate to={`/chats/${encodeURIComponent(id)}`} replace />;
+  const notFound = error instanceof ApiRequestError && error.status === 404;
   return (
     <section className="page" aria-labelledby="page-title">
       <h1 id="page-title">Watch</h1>
       {error ? (
         <p className="state state-error" role="alert">
-          Could not load: watch not found. <Link to="/watches">Go to the watches</Link>
+          Could not load: {notFound ? "watch not found" : error.message}. <Link to="/watches">Go to the watches</Link>
         </p>
       ) : (
         <p className="state" role="status">

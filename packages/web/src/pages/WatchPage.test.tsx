@@ -351,6 +351,16 @@ describe("watch messages", () => {
     expect(await v.findByRole("alert")).toHaveTextContent("Could not load: watch not found");
   });
 
+  it("shows the error of the chat read when the watch is not found and the chat read fails", async () => {
+    const client = fakeClient({
+      getWatch: () => Promise.reject(new ApiRequestError(404, { error: "watch not found" })),
+      getChat: () => Promise.reject(new ApiRequestError(500, { error: "the database is down" })),
+    });
+    const v = view(client, "/watches/w1");
+    expect(await v.findByRole("alert")).toHaveTextContent("Could not load: the database is down.");
+    expect(v.queryByText(/watch not found/)).not.toBeInTheDocument();
+  });
+
   it("shows the prompt of each run as a user message, and the runs newest first in the Runs tab", async ({ signal }) => {
     const user = setupUser(signal);
     const scoping = run({
