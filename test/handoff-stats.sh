@@ -479,6 +479,10 @@ git init -q -b main "$repo"
     git merge -q --no-ff "${3:-b$1}" -m "Merge pull request #$1 from o/${3:-b$1}"
   }
   pr 10 30
+  # A commit on main after the merge of #10, of 400 lines, whose subject ends "(#10)", and a revert of it. The merge
+  # commit of #10 wins over it: the band of #10 comes from the merge commit, and the revert is not a revert of #10.
+  seq 1 400 >fix10 && git add fix10 && git commit -q -m "fix (#10)"
+  git revert --no-edit HEAD >/dev/null
   pr 11 150
   pr 12 300
   pr 13 600
@@ -572,6 +576,8 @@ check "an earlier handoff on the merged PR of its watch gets the band of the PR,
   '[ "$(table "Size bands:" | grep "^≤skim/full")" = "≤skim/full* 1 2.00 0.00 0.00 - - 0 - 0 0 0" ] && [ -z "$(table "Size bands:" | grep "^unknown/full")" ]'
 check "a commit of a merged branch whose subject ends with the number of a PR is no squash of it: the runs on #10 stay ≤skim, with no revert" \
   '[ "$(table "Size bands:" | grep "^≤skim/" | cut -d" " -f1,2,12 | tr "\n" " ")" = "≤skim/full* 1 0 ≤skim/light* 1 0 ≤skim/skim* 2 0 " ]'
+check "a squash of a PR that loses to its merge commit is not the PR: a revert of it does not revert the PR, and the runs on #10 stay ≤skim" \
+  '[ "$(table "Size bands:" | grep "^≤skim/" | cut -d" " -f1,2,12 | tr "\n" " ")" = "≤skim/full* 1 0 ≤skim/light* 1 0 ≤skim/skim* 2 0 " ] && [ "$(git -C "$repo" log --format=%s origin/main | grep -c "^Revert \"fix (#10)\"")" = 1 ]'
 check "seat-B/run and seat-N/run divide by the runs that opened a review round: a failed run with no round does not lower them" \
   '[ "$(table "Shapes:" | grep "^output/light" | cut -d" " -f4,5)" = "0.09 0.00" ] && [ "$(table "Size bands:" | grep "^≤skim/light" | cut -d" " -f4,5)" = "- -" ]'
 check "the runs that opened no review round get a note" \

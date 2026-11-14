@@ -476,17 +476,17 @@ if (shapes) {
   // the log comes first, so the first match is the last merge.
   const mergeCommits = new Map();
   const squashCommits = new Map();
-  // The PR number of each merge commit and each squash, by its sha.
-  const prOfSha = new Map();
   for (const { sha, message } of commits) {
     const subject = message.split("\n")[0];
     const merge = subject.match(/^Merge pull request #(\d+) from /)?.[1];
     const squash = firstParent.has(sha) ? subject.match(/\(#(\d+)\)\s*$/)?.[1] : undefined;
     if (merge && !mergeCommits.has(Number(merge))) mergeCommits.set(Number(merge), sha);
     if (squash && !squashCommits.has(Number(squash))) squashCommits.set(Number(squash), sha);
-    if (merge ?? squash) prOfSha.set(sha, Number(merge ?? squash));
   }
   for (const [number, sha] of squashCommits) if (!mergeCommits.has(number)) mergeCommits.set(number, sha);
+  // The PR number of each merge commit, by its sha. Only the commit that wins in mergeCommits is in it: a revert of a
+  // squash that lost to the merge commit of its PR is not a revert of the PR.
+  const prOfSha = new Map([...mergeCommits].map(([number, sha]) => [sha, number]));
   // The PR numbers with a revert: a commit that says "Reverts <owner>/<repo>#N", a commit that says "This reverts commit
   // <sha>" of a merge commit (git revert -m 1), or a merge of a branch revert-N-…. A revert of a commit that is no merge
   // commit is not a revert of a PR.
