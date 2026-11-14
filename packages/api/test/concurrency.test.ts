@@ -191,8 +191,7 @@ describe.skipIf(!serverUrl)("the api on one Postgres, from two api processes", (
       });
 
       // The read of the chat of the item and the insert run in one write. The write lock runs the two requests one at a
-      // time, so the second reads the chat of the first: 201 to one, 200 to the other. The test of a rival chat after
-      // the read, which breaks the unique index, is in item-chats.test.ts.
+      // time, so the second reads the chat of the first: 201 to one, 200 to the other.
       it("gives one chat to two Chat requests of an extraction at the same time", async () => {
         const [first, second] = pair();
         for (let i = 0; i < 10; i++) {
