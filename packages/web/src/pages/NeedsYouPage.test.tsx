@@ -146,6 +146,12 @@ describe("the items of Needs you", () => {
     );
   });
 
+  it("names a question with no issue Watch when its watch is not in the list of watches in progress", async () => {
+    renderApp(fakeClient(quiet({ open: async () => [question({ issue: null, runId: "r2", watchId: "w2" })], inProgress: down })));
+    await waitFor(async () => expect(within((await itemRows())[0]!).getByRole("link")).toHaveTextContent(/^Watch: Which store holds agent messages\?$/));
+    expect(within((await itemRows())[0]!).getByRole("link")).not.toHaveTextContent("No issue");
+  });
+
   it("shows an open ask with its issue key and title, with a link to its watch and one to its page", async () => {
     renderApp(
       fakeClient(quiet({ allAsks: async () => [ask(), ask({ id: "k2", url: "https://github.com/acme/watchtower/pull/12", urlLabel: "PR #12", createdAt: "2026-10-20T10:05:00.000Z" })] })),

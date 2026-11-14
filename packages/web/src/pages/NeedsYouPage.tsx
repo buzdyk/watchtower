@@ -58,14 +58,14 @@ export function NeedsYouPage() {
     [],
   );
 
-  // The name of a watch: its issue key, or its title. A watch that is not in progress has no title here. A row of a
-  // chat has no watch (ADR 0038): its name is Chat.
+  // The name of a watch: its issue key, or its title. A watch that is not in progress has no title here, so its name
+  // is Watch: the page does not know if it has an issue. A row of a chat has no watch (ADR 0038): its name is Chat.
   const watchById = new Map(watches.data?.map((w) => [w.id, w] as const));
   const nameOf = (watchId: string | null, issue: string | null) => {
     if (issue) return issue;
     if (watchId === null) return "Chat";
     const watch = watchById.get(watchId);
-    return watch ? (watch.issue ?? inProgressTitle(watch)) : "No issue";
+    return watch ? (watch.issue ?? inProgressTitle(watch)) : "Watch";
   };
 
   const items: Item[] = [
