@@ -265,6 +265,37 @@ for (const action of ACTIONS) {
       expect(pausedFor).toBeLessThan(DEFAULT_TIMEOUT_MS);
     });
 
+    it("an unpause of the api that hangs to its timeout at each try: the web app runs again within one try, as the unpauses run at the same time", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      const { call, exec } = await opsSetup(action, {}, {}, RETRY_MS);
+      const inner = exec.exec.getMockImplementation()!;
+      let unpauseAt: number | null = null;
+      let webRunningAt: number | null = null;
+      exec.exec.mockImplementation(async (file, args, options) => {
+        const line = [file, ...args].join(" ");
+        if (line.startsWith("docker compose unpause ")) unpauseAt ??= Date.now();
+        if (line === "docker compose unpause watchtower-api") {
+          // A timeout: SIGTERM at DOCKER_TIMEOUT_MS, then SIGKILL after KILL_GRACE_MS.
+          await new Promise((resolve) => setTimeout(resolve, DOCKER_MAX_MS));
+          return { exitCode: 124, output: `${line} timed out after ${DOCKER_TIMEOUT_MS / 1000} s\n` };
+        }
+        const result = await inner(file, args, options);
+        if (line === "docker compose unpause watchtower-web") webRunningAt = Date.now();
+        return result;
+      });
+      let done = false;
+      const pending = call(OP_EXECUTE).finally(() => (done = true));
+      // The steps read files of the checkout: real I/O, not a timer. So the fake clock moves in small steps.
+      while (!done) {
+        await vi.advanceTimersByTimeAsync(10);
+        for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve));
+      }
+      const res = await pending;
+      expect(res.json.stillPaused).toEqual(["watchtower-api"]);
+      expect(exec.state.services.find((s) => s.name === "watchtower-web")!.state).toBe("running");
+      expect(webRunningAt! - unpauseAt!).toBeLessThan(DOCKER_MAX_MS);
+    });
+
     it("unpauses the watchers also when the merge step throws", async () => {
       const { call, exec } = await opsSetup(action);
       const inner = exec.exec.getMockImplementation()!;
