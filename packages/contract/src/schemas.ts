@@ -527,8 +527,8 @@ export const Suggestion = z.object({
   createdAt: Timestamp,
 });
 
-// The body of POST /watches/:id/suggestions and POST /chats/:id/suggestions. The run must be a run of the watch or
-// the chat.
+// The body of POST /chats/:id/suggestions. The run must be a run of the chat. Only a chat run stores a list: no
+// route stores a list on a watch.
 export const CreateSuggestion = SuggestIssues.extend({
   runId: Id,
   // As in CreateQuestion.
@@ -995,7 +995,8 @@ export const DONE_WAITS = {
 export const WatchWithRuns = Watch.extend({
   // Oldest first.
   runs: z.array(Run),
-  // The issue lists of the agent. Oldest first.
+  // The issue lists of the agent. Oldest first. No route adds a list to a watch now: the lists are old lists, for
+  // example of a chat that got an issue before the chats got their own table (ADR 0038).
   suggestions: z.array(Suggestion),
   // True while a user message waits for the agent: no agent read it yet. Mark done waits for the reply,
   // except in a chat.

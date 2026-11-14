@@ -314,9 +314,6 @@ export function createClient(options: ClientOptions) {
       // The activity of all the runs of the watch. Newest first, at most limit rows.
       activity: (watchId: string, params: { limit?: number } = {}) =>
         call("GET", `/watches/${id(watchId)}/activity${query(params)}`, z.array(s.Activity)),
-      // An issue list of the agent of the run, in the timeline of the watch.
-      suggest: (watchId: string, input: s.CreateSuggestion) =>
-        call("POST", `/watches/${id(watchId)}/suggestions`, s.Suggestion, input),
       // Oldest first.
       extractions: (watchId: string) =>
         call("GET", `/watches/${id(watchId)}/extractions`, z.array(s.Extraction)),

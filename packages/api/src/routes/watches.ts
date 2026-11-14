@@ -4,7 +4,6 @@ import { Hono } from "hono";
 import {
   ActivityListQuery,
   CreateMessage,
-  CreateSuggestion,
   CreateWatch,
   DEV_STATUSES,
   DONE_WAITS,
@@ -31,7 +30,6 @@ import {
   type RunDocument,
   type StartKind,
   type StartedWatch,
-  type Suggestion,
   type Team,
   type WatchWithRuns,
 } from "@watchtower/contract";
@@ -61,7 +59,7 @@ import { listWatchDocuments } from "./run-documents.ts";
 import { active, insertRun, requireRunFits, selectRuns, toRuns } from "./runs.ts";
 import { listSearches } from "./searches.ts";
 import { requireRunnerTeam } from "./runner.ts";
-import { addSuggestion, listSuggestions } from "./suggestions.ts";
+import { listSuggestions } from "./suggestions.ts";
 
 export async function requireWatch(store: Reader, id: string): Promise<Watch> {
   const row = await first(store.select(fields(watches)).from(watches).where(eq(watches.id, id)).limit(1));
@@ -485,14 +483,6 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
         return addUserMessage(tx, ofWatch(watch.id), input.text);
       });
       return c.json(row satisfies Message, 201);
-    })
-    // An issue list of the agent of a run of the watch. A done watch also takes it: it starts no run.
-    .post("/:id/suggestions", async (c) => {
-      const input = await readBody(c, CreateSuggestion);
-      const { row, repeat } = await db.write(async (tx) =>
-        addSuggestion(tx, ofWatch((await requireWatch(tx, c.req.param("id"))).id), input),
-      );
-      return c.json(row satisfies Suggestion, repeat ? 200 : 201);
     })
     .get("/:id/extractions", async (c) => {
       const watch = await requireWatch(db, c.req.param("id"));

@@ -751,16 +751,6 @@ export function fakeClient() {
       dropChecks: vi.fn(async (_watchId: string, _input: { prUrl: string; reason: "closed" | "other-repo" }): Promise<Check[]> => []),
       // Newest first.
       replyRounds: vi.fn(async (_watchId: string): Promise<ReplyRound[]> => []),
-      suggest: vi.fn(
-        async (watchId: string, input: { runId: string; items: Suggestion["items"] }): Promise<Suggestion> => ({
-          id: "s1",
-          watchId,
-          chatId: null,
-          runId: input.runId,
-          items: input.items,
-          createdAt: now,
-        }),
-      ),
     },
     // The chats (ADR 0038).
     chats: {

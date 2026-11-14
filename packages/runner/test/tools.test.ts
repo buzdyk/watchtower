@@ -226,7 +226,6 @@ describe("watchtower tools", () => {
     const res = await suggest.handler({ items, runId: "evil" }, { _meta: { "claudecode/toolUseId": "toolu_9" } });
     expect(res.isError).toBeUndefined();
     expect(fake.chats.suggest).toHaveBeenCalledWith("c1", { runId: "run1", items, toolCallId: "toolu_9" });
-    expect(fake.watches.suggest).not.toHaveBeenCalled();
     expect(JSON.parse((res.content[0] as { text: string }).text)).toEqual({
       suggestionId: "s1",
       status: "shown to the user",

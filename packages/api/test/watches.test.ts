@@ -823,6 +823,20 @@ describe("no link of an issue to a watch", () => {
   });
 });
 
+// Only a chat run stores an issue list, on its chat (ADR 0038).
+describe("no issue list on a watch", () => {
+  it("POST /watches/:id/suggestions is 404 on a watch with a run, and the watch gets no list", async () => {
+    const { call, client } = await setup();
+    const run = await agentRun(client);
+    const items = [{ issue: "WT-7", summary: "It is the next step." }];
+    expect(await call("POST", `/watches/${run.watchId}/suggestions`, { runId: run.id, items })).toEqual({
+      status: 404,
+      body: { error: "not found" },
+    });
+    expect((await client.watches.get(run.watchId!)).suggestions).toEqual([]);
+  });
+});
+
 describe("set the PR of a watch", () => {
   const pr = "https://github.com/buzdyk/watchtower/pull/9";
 

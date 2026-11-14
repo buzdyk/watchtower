@@ -7821,7 +7821,6 @@ describe("chats", () => {
     expect(checkout.update.mock.invocationCallOrder[0]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[0]!);
     expect(calls[0]!.options.cwd).toBe("/repo");
     expect(fake.chats.suggest).toHaveBeenCalledWith("c1", expect.objectContaining({ runId: "run1", items: [{ issue: "WT-7", summary: "It fits." }] }));
-    expect(fake.watches.suggest).not.toHaveBeenCalled();
   });
 
   it("resumes a chat run of a chat on a chat-reply wakeup with the message of the chat", async () => {
