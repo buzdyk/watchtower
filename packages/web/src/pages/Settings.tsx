@@ -163,7 +163,7 @@ const HINTS: Record<SettingKey, string> = {
   devAfterScoping: "Whether the runner queues the dev runs when a scoping run ends done.",
   autoMerge: "Whether the runner merges a PR that passes the merge rule.",
   mergeHoldPaths: "One glob on each line, from the repo root. The runner does not merge a PR that changes a path of a glob: a person merges it.",
-  maxRuns: "The most agent turns of the runner at a time. The --max-runs flag of serve goes over it.",
+  maxRuns: "The most agent turns of the runner at a time, besides the forced slot. The --max-runs flag of serve goes over it.",
   releaseTestPr: "The number of the test PR of the release checks. Empty: a check run has no test tools.",
   outputProofThreshold:
     `From 0 to 1. A handoff run gets output proof, with no screenshots, when Jev gives output proof a probability at or above it. With output proof, a branch of at most ${HANDOFF_SKIM_MAX_LINES} changed lines gets skim review.`,

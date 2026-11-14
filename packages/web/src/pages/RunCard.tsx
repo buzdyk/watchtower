@@ -1,5 +1,5 @@
 import { Heart, HeartCrack, HeartPulse } from "lucide-react";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { HANDOFF_SKIM_MAX_LINES, type HandoffShape, type Run, type ShapeReason } from "@watchtower/contract";
 import { versionPath } from "../bundles.ts";
@@ -27,7 +27,7 @@ const COPIED_MS = 1500;
 
 type RunCardProps = {
   run: Run;
-  // Gets the failed run after a stop, so the page shows it before the next load.
+  // Gets the failed run after a stop, and the forced run after Start now, so the page shows it before the next load.
   onStopped?: (run: Run) => void;
   // False on an older run of a worktree: the runner reports the stack only to the newest run of the worktree
   // (ADR 0010), so the last report of an older run gets old and does not change.
@@ -60,6 +60,7 @@ export function RunCard({ run, onStopped, showStack = true }: RunCardProps) {
         </p>
       )}
       <StopRun run={run} onStopped={onStopped} errorLine={errorLine} timeLine={timeLine} />
+      <StartNow run={run} onStarted={onStopped} />
       <ResumeCommand run={run} />
     </article>
   );
@@ -263,6 +264,76 @@ export function StopRun({
   );
 }
 
+// Start now on a queued run that is not an ops run: the run gets forcedAt, and the runner gives it a free slot of
+// max_runs, else the forced slot. A forced run shows the note with no button. The API error shows below the button.
+export function StartNow({ run, onStarted }: { run: Run; onStarted?: (run: Run) => void }) {
+  const client = useClient();
+  const id = useId();
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // The element that gets the focus after the next render: the note after a start, the button after an error.
+  const focusNext = useRef<"note" | "button" | null>(null);
+  const startButton = useRef<HTMLButtonElement>(null);
+  const startArea = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const target = focusNext.current;
+    if (!target) return;
+    if (target === "button") {
+      focusNext.current = null;
+      startButton.current?.focus();
+    } else if (run.forcedAt) {
+      // The note shows when the page has the forced run.
+      focusNext.current = null;
+      document.getElementById(`${id}-forced`)?.focus();
+    }
+  });
+
+  if (run.status !== "queued" || run.kind === "ops") return null;
+  if (run.forcedAt) {
+    return (
+      <p id={`${id}-forced`} tabIndex={-1} className="run-held">
+        Forced <Time at={run.forcedAt} />: the run takes a free slot or the one extra slot of the team. It waits while that slot is busy.
+      </p>
+    );
+  }
+  // True when the button can move the focus after the start. A browser moves the focus from the disabled button to the
+  // body. When the user moved the focus to another element while the start was sent, the focus stays there.
+  const canMoveFocus = () => {
+    const focused = document.activeElement;
+    return !focused || focused === document.body || !!startArea.current?.contains(focused);
+  };
+  const start = async () => {
+    setSending(true);
+    setError(null);
+    try {
+      const started = await client.runs.startNow(run.id);
+      if (canMoveFocus()) focusNext.current = "note";
+      onStarted?.(started);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      if (canMoveFocus()) focusNext.current = "button";
+    } finally {
+      setSending(false);
+    }
+  };
+  return (
+    <div ref={startArea} className="run-stop">
+      <button ref={startButton} type="button" className="secondary" aria-describedby={`${id}-note`} disabled={sending} onClick={start}>
+        {sending ? "Starting…" : "Start now"}
+      </button>
+      <p id={`${id}-note`} className="run-held">
+        Goes past max_runs: the run takes the one extra slot of the team.
+      </p>
+      {error && (
+        <p className="state-error" role="alert">
+          Could not start the run now: {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 // The blockers that hold a queued dev run. The runner claims the run when no open blocker has an active dev run
 // and no branch on origin, and fewer than two open blockers have a branch. Null for a run that is not held.
 export function HeldBy({ run }: { run: Run }) {
@@ -444,7 +515,8 @@ function Heartbeat({ at, waiting }: { at: string; waiting: boolean }) {
 }
 
 // The row is outside the message log, so a screen reader does not announce each new heartbeat age.
-export function AgentWorking({ run }: { run: Run | undefined }) {
+// children: the controls of the run, for example Start now, below the status text in the same row.
+export function AgentWorking({ run, children }: { run: Run | undefined; children?: ReactNode }) {
   const now = useNow();
   if (!run || (run.status !== "queued" && run.status !== "running" && run.status !== "interrupted")) return null;
   const agent = run.sdkSessionId ? (
@@ -475,6 +547,7 @@ export function AgentWorking({ run }: { run: Run | undefined }) {
           workingText(run, now)
         )}
       </p>
+      {children}
     </aside>
   );
 }

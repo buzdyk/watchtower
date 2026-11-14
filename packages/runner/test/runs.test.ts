@@ -1483,7 +1483,8 @@ describe("claim", () => {
       expect(fake.health).toHaveBeenCalledTimes(1);
       expect(fake.health).toHaveBeenCalledWith({ timeoutMs: 5_000 });
       expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done", runner: RUNNER_ID });
-      expect(claimCalls(fake.runner.report)).toEqual([[{ claimStop: null, usageLimit: null }]]);
+      // The claim reports at its start, and at its end with the turn of the claimed run.
+      expect(claimCalls(fake.runner.report)).toEqual([[{ claimStop: null, usageLimit: null }], [{ claimStop: null, usageLimit: null }]]);
     });
 
     it("stops claiming with the restart reason when the api has another contract, and reports the stop", async () => {
@@ -1562,7 +1563,8 @@ describe("claim", () => {
       await runner.claim();
       await runner.idle();
       expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done", runner: RUNNER_ID });
-      expect(claimCalls(fake.runner.report)).toEqual([[{ claimStop: null, usageLimit: null }]]);
+      // The claim reports at its start, and at its end with the turn of the claimed run.
+      expect(claimCalls(fake.runner.report)).toEqual([[{ claimStop: null, usageLimit: null }], [{ claimStop: null, usageLimit: null }]]);
       expect(log).toHaveBeenCalledWith(expect.stringContaining("the runner cannot read the contract version of the api"));
     });
 
@@ -1591,7 +1593,8 @@ describe("claim", () => {
       await runner.claim();
       await runner.idle();
       expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done", runner: RUNNER_ID });
-      expect(claimCalls(fake.runner.report)).toEqual([[{ claimStop: null, usageLimit: null }]]);
+      // The claim reports at its start, and at its end with the turn of the claimed run.
+      expect(claimCalls(fake.runner.report)).toEqual([[{ claimStop: null, usageLimit: null }], [{ claimStop: null, usageLimit: null }]]);
     });
 
     it("lets the claim handle its error when GET /health fails", async () => {
@@ -1684,7 +1687,8 @@ describe("claim", () => {
       expect(fake.health).toHaveBeenCalledTimes(1);
       expect(fake.runs.claim).toHaveBeenCalled();
       expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done", runner: RUNNER_ID });
-      expect(claimCalls(fake.runner.report)).toEqual([[{ claimStop: null, usageLimit: null }]]);
+      // The claim reports at its start, and at its end with the turn of the claimed run.
+      expect(claimCalls(fake.runner.report)).toEqual([[{ claimStop: null, usageLimit: null }], [{ claimStop: null, usageLimit: null }]]);
     });
   });
 
@@ -8696,7 +8700,7 @@ describe("check runs", () => {
       expect(fake.runs.claim).toHaveBeenCalledWith(expect.objectContaining({ team: "NS" }));
       expect(fake.wakeups.pending).toHaveBeenCalledWith({ team: "NS" });
       expect(fake.runner.report).toHaveBeenCalledWith(
-        { claimStop: null, usageLimit: null, repo: "buzdyk/hapsland", contract: CONTRACT_VERSION },
+        { claimStop: null, usageLimit: null, repo: "buzdyk/hapsland", contract: CONTRACT_VERSION, slots: { maxRuns: 5, active: 0, forced: 0 } },
         { team: "NS" },
       );
       expect(fake.runner.release).toHaveBeenCalledWith({ runner: TEST_LEASE.runner }, expect.objectContaining({ team: "NS" }));

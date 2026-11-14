@@ -970,6 +970,10 @@ export const Run = z.object({
   handoffOutcome: HandoffOutcome.nullable(),
   // True after the handoff run handed its issue back to Scoping (ADR 0039). False for each other run.
   handedBack: z.boolean(),
+  // When the user pressed Start now on the queued run (POST /runs/:id/start-now). A forced run takes a free slot of
+  // max_runs, else the one forced slot of the runner. The force holds for each turn of the run, and the end of the run
+  // (done or failed) clears it. Null: the run is not forced.
+  forcedAt: Timestamp.nullable(),
 });
 
 // The query of GET /runs. team: only the runs of the watches of the team. Without it: the runs of all the teams.
@@ -1513,6 +1517,13 @@ export const UsageLimit = z.object({
   limit: z.string().min(1).nullable(),
 });
 
+// The agent turns of the runner. active counts the turns in the forced slot too, so it can be over maxRuns.
+export const RunnerSlots = z.object({
+  maxRuns: z.number().int().min(0),
+  active: z.number().int().min(0),
+  forced: z.number().int().min(0),
+});
+
 export const ReportRunner = z.object({
   // Null when the runner claims runs.
   claimStop: ClaimStop.nullable(),
@@ -1526,6 +1537,9 @@ export const ReportRunner = z.object({
     .default(null),
   // The CONTRACT_VERSION of the runner. Null when the runner does not send it.
   contract: z.string().min(1).nullable().default(null),
+  // The agent turns of the runner: max_runs, the active turns, and the active turns in the forced slot. Null from a
+  // runner that does not send it.
+  slots: RunnerSlots.nullable().default(null),
 });
 
 // The API sets reportedAt with its own clock.
@@ -1586,8 +1600,18 @@ export const RunnerPackageQuery = z.object({ contract: ContractVersion });
 // supervisor. Without kind: no ops run and no wakeup of an ops run, for the runner. runner: the process that
 // claims, as in UpdateRun. The claimed run gets its turn. GET /wakeups does not read it. team: only the runs of the
 // watches of the team, and their wakeups (ADR 0033). A file-extraction wakeup goes by the team of its extraction,
-// not of its watch. The query must have the team.
-export const ClaimQuery = z.object({ kind: z.literal("ops").optional(), runner: z.uuid().optional(), team: Team });
+// not of its watch. The query must have the team. forced: only a forced run (Run.forcedAt), for the forced slot of
+// the runner. Without it, the claim gives the forced runs first. GET /wakeups does not read it. The query string
+// carries it as forced=true.
+export const ClaimQuery = z.object({
+  kind: z.literal("ops").optional(),
+  runner: z.uuid().optional(),
+  team: Team,
+  forced: z
+    .union([z.literal(true), z.literal("true")])
+    .transform(() => true as const)
+    .optional(),
+});
 
 // The body of POST /ops: the action and the team of the ops run (ADR 0033). The API gives
 // 400 for pull, up and release of a team other than WT. It also gives 400 for a team other than WT with no current
@@ -2648,6 +2672,7 @@ export type Stacks = z.infer<typeof Stacks>;
 export type ClaimStop = z.infer<typeof ClaimStop>;
 export type UsageLimit = z.infer<typeof UsageLimit>;
 export type ReportRunner = z.input<typeof ReportRunner>;
+export type RunnerSlots = z.infer<typeof RunnerSlots>;
 export type RunnerReport = z.infer<typeof RunnerReport>;
 export type RunnerState = z.infer<typeof RunnerState>;
 export type TakeLease = z.infer<typeof TakeLease>;

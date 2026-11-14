@@ -50,7 +50,9 @@ function stateOf(team: Team, row: typeof runnerReport.$inferSelect | undefined):
   const claimStop = reason !== null && since !== null && retryAt !== null ? { reason, since, retryAt } : null;
   const { usageLimitSince, usageLimitResetsAt: resetsAt, usageLimitType: limit } = row;
   const usageLimit = usageLimitSince !== null && resetsAt !== null ? { since: usageLimitSince, resetsAt, limit } : null;
-  return { team, report: { claimStop, usageLimit, repo, contract, reportedAt } satisfies RunnerReport, lease, drain };
+  const { slotsMaxRuns: maxRuns, slotsActive: active, slotsForced: forced } = row;
+  const slots = maxRuns !== null && active !== null && forced !== null ? { maxRuns, active, forced } : null;
+  return { team, report: { claimStop, usageLimit, repo, contract, slots, reportedAt } satisfies RunnerReport, lease, drain };
 }
 
 // The team has a runner report. A row that only the lease made is not a report.
@@ -100,7 +102,7 @@ export function runnerRoutes(db: Api) {
       // The API stamps the time with its own clock, as it does for the report of the checkout.
       .put("/", async (c) => {
         const team = teamOf(c);
-        const { claimStop, usageLimit, repo, contract } = await readBody(c, ReportRunner);
+        const { claimStop, usageLimit, repo, contract, slots } = await readBody(c, ReportRunner);
         const row = {
           claimStopReason: claimStop?.reason ?? null,
           claimStopSince: claimStop?.since ?? null,
@@ -110,6 +112,9 @@ export function runnerRoutes(db: Api) {
           usageLimitType: usageLimit?.limit ?? null,
           repo,
           contract,
+          slotsMaxRuns: slots?.maxRuns ?? null,
+          slotsActive: slots?.active ?? null,
+          slotsForced: slots?.forced ?? null,
           reportedAt: now(),
         };
         await db.write((tx) =>

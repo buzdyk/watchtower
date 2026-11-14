@@ -912,3 +912,120 @@ describe("run card stack", () => {
     expect(line(c)!.closest("[aria-live], [role=status], [role=alert]")).toBeNull();
   });
 });
+
+describe("run card start now", () => {
+  afterEach(cleanup);
+
+  // The card as the watch page shows it: Start now puts the forced run in place of the run.
+  function StatefulCard({ initial }: { initial: Run }) {
+    const [r, setR] = useState(initial);
+    return <RunCard run={r} onStopped={setR} />;
+  }
+
+  function startCard(r: Run, startNow?: WebClient["runs"]["startNow"]) {
+    const client = fakeClient({ startNow });
+    render(
+      <ClientProvider client={client}>
+        <IssueTitlesProvider>
+          <MemoryRouter>
+            <StatefulCard initial={r} />
+          </MemoryRouter>
+        </IssueTitlesProvider>
+      </ClientProvider>,
+    );
+    return { client, article: screen.getByRole("article") };
+  }
+
+  it("calls the route on Start now, and shows the run as forced", async ({ signal }) => {
+    const user = setupUser(signal);
+    const r = run({ id: "r1", kind: "chat", status: "queued" });
+    const { client, article } = startCard(r, async () => ({ ...r, forcedAt: r.updatedAt }));
+    const button = within(article).getByRole("button", { name: "Start now" });
+    expect(button).toHaveAccessibleDescription("Goes past max_runs: the run takes the one extra slot of the team.");
+    await user.click(button);
+    await waitFor(() => expect(within(article).queryByRole("button", { name: "Start now" })).not.toBeInTheDocument());
+    expect(client.runs.startNow).toHaveBeenCalledOnce();
+    expect(client.runs.startNow).toHaveBeenCalledWith("r1");
+    expect(within(article).getByText(/^Forced .*: the run takes a free slot or the one extra slot of the team\. It waits while that slot is busy\.$/)).toBeInTheDocument();
+  });
+
+  // A blocker, a busy forced slot or a pause of the runner holds a forced run. The note says what the press did.
+  it("says that a forced run held by a blocker is forced, not started", () => {
+    const r = run({ kind: "implementation", status: "queued", heldBy: ["WT-7"], forcedAt: "2026-10-20T10:06:00.000Z" });
+    const { article } = startCard(r);
+    expect(within(article).queryByText(/Started now/)).not.toBeInTheDocument();
+    expect(
+      within(article).getByText(/^Forced .*: the run takes a free slot or the one extra slot of the team\. It waits while that slot is busy\.$/),
+    ).toBeInTheDocument();
+    expect(within(article).queryByRole("button", { name: "Start now" })).not.toBeInTheDocument();
+  });
+
+  it.each(["running", "waiting", "done", "failed", "interrupted"] as const)("shows no Start now on a %s run", (status) => {
+    const { article } = startCard(run({ kind: "implementation", status }));
+    expect(within(article).queryByRole("button", { name: "Start now" })).not.toBeInTheDocument();
+  });
+
+  it("shows no Start now on an ops run", () => {
+    const { article } = startCard(run({ kind: "ops", status: "queued" }));
+    expect(within(article).queryByRole("button", { name: "Start now" })).not.toBeInTheDocument();
+  });
+
+  it("shows the error of a 409 and keeps the button", async ({ signal }) => {
+    const user = setupUser(signal);
+    const { article } = startCard(run({ kind: "implementation", status: "queued" }), () =>
+      Promise.reject(new ApiRequestError(409, { error: "only a queued run can start now; the run is running" })),
+    );
+    await user.click(within(article).getByRole("button", { name: "Start now" }));
+    expect(await within(article).findByRole("alert")).toHaveTextContent(
+      "Could not start the run now: only a queued run can start now; the run is running",
+    );
+    expect(within(article).getByRole("button", { name: "Start now" })).toBeEnabled();
+  });
+
+  // A browser moves the focus from the disabled button to the body, and jsdom keeps it on the button. The test moves
+  // the focus to the issue link and then off it, so the body has the focus as in a browser.
+  const focusToBody = (article: HTMLElement) => {
+    const link = within(article).getByRole("link", { name: /^WT-12/ });
+    link.focus();
+    link.blur();
+    expect(document.body).toHaveFocus();
+  };
+
+  it("moves the focus to the Forced note after a start by keyboard", async ({ signal }) => {
+    const user = setupUser(signal);
+    const r = run({ id: "r1", kind: "implementation", status: "queued" });
+    let resolve: (started: Run) => void = () => {};
+    const { article } = startCard(r, () => new Promise<Run>((yes) => (resolve = yes)));
+    within(article).getByRole("button", { name: "Start now" }).focus();
+    await user.keyboard("{Enter}");
+    expect(within(article).getByRole("button", { name: "Starting…" })).toBeDisabled();
+    focusToBody(article);
+    resolve({ ...r, forcedAt: r.updatedAt });
+    await waitFor(() => expect(within(article).getByText(/^Forced/)).toHaveFocus());
+  });
+
+  it("moves the focus back to Start now after a failed start", async ({ signal }) => {
+    const user = setupUser(signal);
+    let reject: (err: Error) => void = () => {};
+    const { article } = startCard(run({ kind: "implementation", status: "queued" }), () => new Promise<Run>((_, no) => (reject = no)));
+    within(article).getByRole("button", { name: "Start now" }).focus();
+    await user.keyboard("{Enter}");
+    focusToBody(article);
+    reject(new ApiRequestError(409, { error: "the run is running" }));
+    expect(await within(article).findByRole("alert")).toHaveTextContent("Could not start the run now: the run is running");
+    expect(within(article).getByRole("button", { name: "Start now" })).toHaveFocus();
+  });
+
+  it("keeps the focus on the element that the user moved it to while the start was sent", async ({ signal }) => {
+    const user = setupUser(signal);
+    const r = run({ id: "r1", kind: "implementation", status: "queued" });
+    let resolve: (started: Run) => void = () => {};
+    const { article } = startCard(r, () => new Promise<Run>((yes) => (resolve = yes)));
+    await user.click(within(article).getByRole("button", { name: "Start now" }));
+    const link = within(article).getByRole("link", { name: /^WT-12/ });
+    link.focus();
+    resolve({ ...r, forcedAt: r.updatedAt });
+    await waitFor(() => expect(within(article).getByText(/^Forced/)).toBeInTheDocument());
+    expect(link).toHaveFocus();
+  });
+});

@@ -21,6 +21,7 @@ const runnerReport = (over: Partial<RunnerReport> = {}): RunnerReport => ({
   usageLimit: null,
   repo: "acme/watchtower",
   contract: CONTRACT,
+  slots: null,
   reportedAt: ago(60_000),
   ...over,
 });

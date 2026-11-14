@@ -109,6 +109,13 @@ describe("the team of a watch, a claim and a list", () => {
     expect(TeamQuery.parse({ team: "NS" }).team).toBe("NS");
     expect(RunListQuery.parse({}).team).toBeUndefined();
   });
+
+  it("reads forced in a claim from the query string, and takes no other value (WT-817)", () => {
+    expect(ClaimQuery.parse({ team: "WT", forced: "true" }).forced).toBe(true);
+    expect(ClaimQuery.parse({ team: "WT", forced: true }).forced).toBe(true);
+    expect(ClaimQuery.parse({ team: "WT" }).forced).toBeUndefined();
+    expect(ClaimQuery.safeParse({ team: "WT", forced: "false" }).success).toBe(false);
+  });
 });
 
 describe("CreateQuestion", () => {
