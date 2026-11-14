@@ -47,6 +47,8 @@ Rejected:
   questions of the moved chats stay as records. A sighting that points at a moved chat keeps its
   status `watched`, as [ADR 0037](0037-a-chat-takes-no-issue.md) decides, and the migration sets its
   `watch_id` to null.
+- The migration sets the kind of each run of the moved chats to `chat`. Some of these runs have the
+  kind `scoping` or no kind, from before ADR 0011.
 - A new `watchtower` tool for the run of a chat needs a change to this ADR.
 
 ## Related
