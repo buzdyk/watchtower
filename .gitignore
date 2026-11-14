@@ -21,7 +21,9 @@
 /docs/skills/
 /docs/agents/
 /scripts/open-threads
-/.claude/skills/
+/.claude/skills/*
+# The overseer skill of the user stays in git: it is not in the bundle yet.
+!/.claude/skills/oversee/
 /.bundles/
 # The temp files of make skills, next to each written file. A stopped run can leave one.
 *.tmp-skills
