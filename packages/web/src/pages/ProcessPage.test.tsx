@@ -1,6 +1,7 @@
 import { act, cleanup, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CLOCK_MS } from "../useLive.ts";
+import { CLOCK_MS, FALLBACK_LOAD_MS } from "../useLive.ts";
+import { HEARTBEAT_LIMIT_MS } from "../stuck.ts";
 import { inProgressWatch, issue, run, sighting } from "../test/fixtures.ts";
 import { fakeClient, setupUser, view, type View } from "../test/render.tsx";
 
@@ -293,6 +294,9 @@ describe("process page", () => {
     const MIN = 60_000;
 
     it("shows a row for each watch that is not done, with its stage, states, PR and marks, and the open sightings", async () => {
+      // A fixed clock, so that the times in the rows do not move while the page loads.
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-10-25T12:00:00Z"));
       const v = view(
         fakeClient({
           inProgress: async () => [
@@ -352,14 +356,20 @@ describe("process page", () => {
 
     it("grows the time in the status on the clock of the page", async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
-      // The times are fixed before the load: a refresh gets the same run.
-      const watches = [inProgressWatch({ latestRun: run({ status: "running", lastHeartbeatAt: ago(0), statusAt: ago(MIN) }) })];
-      const v = view(fakeClient({ inProgress: async () => watches }), "/process");
+      // The times are fixed before the load. The heartbeat is near the limit.
+      const watches = [inProgressWatch({ latestRun: run({ status: "running", lastHeartbeatAt: ago(HEARTBEAT_LIMIT_MS - 10_000), statusAt: ago(MIN) }) })];
+      const inProgress = vi.fn(async () => watches);
+      const v = view(fakeClient({ inProgress }), "/process");
       const table = await within(page(v)).findByRole("table");
       expect(within(table).getByText(/^1m \ds$/)).toBeInTheDocument();
-      await act(async () => vi.advanceTimersByTime(2 * MIN + CLOCK_MS));
-      expect(within(table).getByText(/^3m \ds$/)).toBeInTheDocument();
-      // Two minutes with no heartbeat: the row gets its mark on the clock too.
+      expect(within(table).queryByText("Stale heartbeat")).toBeNull();
+      const loads = inProgress.mock.calls.length;
+      // Less than the time of the fallback load: only the clock of the page renders the row again.
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      expect(FALLBACK_LOAD_MS).toBeGreaterThan(30_000 + CLOCK_MS);
+      expect(inProgress.mock.calls.length).toBe(loads);
+      expect(within(table).getByText(/^1m 3\ds$/)).toBeInTheDocument();
+      // The heartbeat is now older than the limit: the row gets its mark on the clock too.
       expect(within(table).getByText("Stale heartbeat")).toBeInTheDocument();
     });
 
