@@ -206,6 +206,7 @@ export function run(over: Partial<Run> = {}): Run {
     bundleVersionId: null,
     bundleVersion: null,
     handoffShape: null,
+    handedBack: false,
     ...over,
   };
 }
@@ -328,6 +329,7 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
     pushHead: vi.fn(async (_input: { cwd: string; branch: string; sha?: string }) => {}),
     setPrBody: vi.fn(async (_input: { cwd: string; url: string; body: string }) => {}),
     markPrReady: vi.fn(async (_input: { cwd: string; url: string }) => {}),
+    markPrDraft: vi.fn(async (_input: { cwd: string; url: string }) => {}),
     prState: vi.fn(
       async (_input: { cwd: string; url: string }): Promise<PrState & { base: string }> => ({ state: "OPEN", mergedAt: null, base: "main" }),
     ),

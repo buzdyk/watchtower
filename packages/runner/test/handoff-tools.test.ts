@@ -5,7 +5,7 @@ import type { RunKind } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { contentType } from "../src/handoff-tools.ts";
 import { createToolset } from "../src/tools.ts";
-import { fakeClient, fakeGitHub, fakeLinear } from "./fakes.ts";
+import { fakeClient, fakeGitHub, fakeLinear, review } from "./fakes.ts";
 
 const root = mkdtempSync(join(tmpdir(), "handoff-"));
 const worktree = join(root, "wt");
@@ -47,13 +47,15 @@ function setup({
 }
 
 describe("handoff tools", () => {
-  it("are only in a handoff toolset, which has no open_pr and no hand_back", () => {
+  it("are only in a handoff toolset, which has no open_pr and its own hand_back", () => {
     const tools = ["push_branch", "update_pr", "upload_proof"];
     expect(setup().names).toEqual(
       expect.arrayContaining([...tools, "comment", "save_issue_document", "ask_question", "record_extraction", "link_adr"]),
     );
     expect(setup().names).not.toContain("open_pr");
-    expect(setup().names).not.toContain("hand_back");
+    expect(setup().names.filter((n) => n === "hand_back")).toHaveLength(1);
+    expect(setup().toolset.tools.find((t) => t.name === "hand_back")!.inputSchema).toHaveProperty("reason");
+    expect(setup({ merge: true }).names).not.toContain("hand_back");
     expect(setup({ handoff: false }).names).toContain("hand_back");
     expect(setup({ handoff: false }).names).not.toContain("push_branch");
     expect(setup({ handoff: false }).names).not.toContain("update_pr");
@@ -303,5 +305,90 @@ describe("contentType", () => {
     ["blob", "application/octet-stream"],
   ])("%s is %s", (path, type) => {
     expect(contentType(path)).toBe(type);
+  });
+});
+
+describe("hand_back of a handoff run (WT-193)", () => {
+  const gap = "The spec does not say which store.";
+  // The newest round has an open blocking finding, an answered one and an open non-blocking one.
+  const round = () => {
+    const r = review();
+    const answered = { ...r.findings[0]!, label: "B2" };
+    const open = { ...answered, status: "open" as const };
+    return {
+      ...r,
+      findings: [
+        { ...open, id: "f0", label: "B1", scenario: "The PR has no store." },
+        answered,
+        { ...open, id: "f2", label: "N1", severity: "non-blocking" as const, scenario: "A name is long." },
+      ],
+    };
+  };
+
+  it("puts the PR back to draft, comments the reason, the gap and the open findings, and moves the issue to Scoping", async () => {
+    const { toolset, client, linear, github, call } = setup();
+    client.reviews.list.mockResolvedValueOnce([round(), { ...review(), id: "old" }]);
+    const res = await call("hand_back", { reason: "too-big", gap });
+    expect(res.isError).toBeUndefined();
+    expect(github.markPrDraft).toHaveBeenCalledWith({ cwd: worktree, url: prUrl });
+    expect(client.reviews.list).toHaveBeenCalledWith({ repo: "buzdyk/watchtower", pr: 9 });
+    expect(linear.comment).toHaveBeenCalledTimes(1);
+    expect(linear.comment).toHaveBeenCalledWith(
+      "WT-12",
+      [
+        `Handed back by Watch Tower (too-big): ${gap}`,
+        "",
+        "Open findings of the newest review round:",
+        "- B1 (blocking): The PR has no store.",
+        "- N1 (non-blocking): A name is long.",
+      ].join("\n"),
+    );
+    expect(linear.setStatus).toHaveBeenCalledWith("WT-12", "Scoping");
+    expect(github.markPrDraft.mock.invocationCallOrder[0]!).toBeLessThan(linear.comment.mock.invocationCallOrder[0]!);
+    expect(toolset.handedBack()).toBe(true);
+  });
+
+  it("says No open findings when the PR has no round, or the newest round has no open finding", async () => {
+    const none = setup();
+    await none.call("hand_back", { reason: "underscoped", gap });
+    expect(none.linear.comment).toHaveBeenCalledWith("WT-12", `Handed back by Watch Tower (underscoped): ${gap}\n\nNo open findings.`);
+    const closed = setup();
+    closed.client.reviews.list.mockResolvedValueOnce([review(), round()]);
+    await closed.call("hand_back", { reason: "underscoped", gap });
+    expect(closed.linear.comment).toHaveBeenCalledWith("WT-12", `Handed back by Watch Tower (underscoped): ${gap}\n\nNo open findings.`);
+  });
+
+  it("adds no second comment on a second call after a failed step, and sets the draft and the status again", async () => {
+    const { toolset, linear, github, call } = setup();
+    linear.setStatus.mockRejectedValueOnce(new Error("Linear timed out."));
+    const first = await call("hand_back", { reason: "underscoped", gap });
+    expect(first.isError).toBe(true);
+    expect(toolset.handedBack()).toBe(false);
+    linear.comments.mockResolvedValueOnce([`Handed back by Watch Tower (underscoped): ${gap}\n\nNo open findings.`]);
+    const second = await call("hand_back", { reason: "underscoped", gap });
+    expect(second.isError).toBeUndefined();
+    expect(linear.comment).toHaveBeenCalledTimes(1);
+    expect(github.markPrDraft).toHaveBeenCalledTimes(2);
+    expect(linear.setStatus).toHaveBeenCalledTimes(2);
+    expect(toolset.handedBack()).toBe(true);
+  });
+
+  it("gives a tool error when the undo of ready fails: no comment and no change of status", async () => {
+    const { toolset, linear, github, call, text } = setup();
+    github.markPrDraft.mockRejectedValueOnce(new Error("gh pr ready --undo failed"));
+    const res = await call("hand_back", { reason: "too-big", gap });
+    expect(res.isError).toBe(true);
+    expect(text(res)).toContain("gh pr ready --undo failed");
+    expect(linear.comment).not.toHaveBeenCalled();
+    expect(linear.setStatus).not.toHaveBeenCalled();
+    expect(toolset.handedBack()).toBe(false);
+  });
+
+  it("refuses a reason that is not underscoped or too-big", async () => {
+    const { toolset } = setup();
+    const schema = toolset.tools.find((t) => t.name === "hand_back")!.inputSchema as Record<string, { safeParse: (v: unknown) => { success: boolean } }>;
+    expect(schema.reason!.safeParse("underscoped").success).toBe(true);
+    expect(schema.reason!.safeParse("too-big").success).toBe(true);
+    expect(schema.reason!.safeParse("blocked").success).toBe(false);
   });
 });

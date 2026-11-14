@@ -466,6 +466,8 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
             throw conflict(HANDOFF_SHAPE_IS_SET);
           }
         }
+        // Only a handoff run hands back with its PR (ADR 0039).
+        if (input.handedBack !== undefined && run.kind !== "handoff") throw conflict(NOT_A_HANDOFF_RUN);
         const { wakeupId, runner = null } = input;
         // The change to running with a wakeup is the lock of the turn of that wakeup: a runner that read the
         // wakeup before another runner ended its turn gets 409. The global write lock (ADR 0014) keeps the

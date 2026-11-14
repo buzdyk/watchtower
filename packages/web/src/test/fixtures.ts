@@ -86,6 +86,7 @@ export function run(overrides: Partial<Run> = {}): Run {
     bundleVersionId: null,
     bundleVersion: null,
     handoffShape: null,
+    handedBack: false,
     ...overrides,
   });
 }

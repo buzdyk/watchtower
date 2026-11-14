@@ -191,6 +191,17 @@ describe("handoff prompts", () => {
     expect(systemAppend(true, true)).not.toContain("push_branch");
   });
 
+  it("tell a handoff run when to call hand_back, and that the round stays open (WT-193)", () => {
+    const append = systemAppend(true, true, { pr: 42 });
+    expect(append).toContain(
+      "Call hand_back only when the spec does not cover the work of the PR (reason underscoped), or when the fixes of the grill are too much for one PR (reason too-big).",
+    );
+    expect(append).toContain("Do not close the round: it stays open.");
+    expect(append).not.toContain("This run has no hand_back");
+    expect(systemAppend(true, true, { pr: 42, merge: true })).toContain("This run has no hand_back");
+    expect(systemAppend(true, true, { pr: 42, merge: true })).not.toContain("Call hand_back only");
+  });
+
   it("tell only a handoff run that it writes a review round, with the review and verdict tools", () => {
     const line =
       /^This run is the author and the reviewer of a review round of the PR\. You and each subagent write the round with open_review, post_finding, answer_finding, resolve_finding and close_review, as the steps say\. Different agents hold the two seats\.$/m;

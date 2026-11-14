@@ -158,8 +158,11 @@ export function createTurns({
       });
       return stoppedNow || stored?.status === "failed" ? "failed" : outcome;
     }
-    // The end carries this runner: 409 when another runner resumed the run.
-    const update = outcome === "failed" ? { status: outcome, error, runner: runner } : { status: outcome, runner: runner };
+    // The end carries this runner: 409 when another runner resumed the run. A handoff run that handed back says so, so
+    // the queue of a later handoff does not count it (ADR 0039).
+    const handBack = r.kind === "handoff" && handedBack ? { handedBack: true as const } : {};
+    const update =
+      outcome === "failed" ? { status: outcome, error, runner: runner } : { status: outcome, runner: runner, ...handBack };
     let stoppedNow = false;
     const stored = await client.runs.update(r.id, update).then(
       () => true,
@@ -192,8 +195,10 @@ export function createTurns({
       // prOpenedAt is the open time on GitHub, so a handoff run that failed before the watch took the PR can be
       // later than it: after a dev run, a failed handoff run does not count. After a merge run, it counts, so a
       // failed handoff gets no second queue: the user or the overseer starts it. An update of an earlier handoff
-      // run moves updatedAt: the user then starts the handoff run.
-      const counts = (x: Run) => x.kind === "handoff" && (afterMerge || x.status !== "failed") && Date.parse(x.updatedAt) >= opened;
+      // run moves updatedAt: the user then starts the handoff run. A handoff run that handed back does not count: the
+      // PR waits for a new handoff after the next dev run (ADR 0039).
+      const counts = (x: Run) =>
+        x.kind === "handoff" && !x.handedBack && (afterMerge || x.status !== "failed") && Date.parse(x.updatedAt) >= opened;
       if (watch.runs.some(counts)) return;
       // After a merge run, only when the last dev run ended done with the PR. The run data stores no hand back: only the
       // Scoping check below finds a dev run that handed back.
