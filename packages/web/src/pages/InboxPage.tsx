@@ -119,16 +119,29 @@ export function RoutingPage() {
   );
 }
 
-// The sightings come from the copy of the Linear issues. The line shows the last sync of WT. When every sync fails,
-// this line stays old, so the user can see that the copy is stale. A failed load keeps the last time on the line. The age
-// grows with the clock of the page, also when a load does not end.
+// The sightings come from the copy of the Linear issues. The runner of each team syncs the issues of its team, and the
+// page lists the sightings of each team: so each team of GET /runners has its line, with the name of the team. When
+// every sync of a team fails, its line stays old, so the user can see that the copy of that team is stale.
 function LastSync() {
+  const teams = useTeams();
+  return (
+    <div className="last-syncs">
+      {teams.map((team) => (
+        <TeamSync key={team} team={team} />
+      ))}
+    </div>
+  );
+}
+
+// The last sync of one team. A failed load keeps the last time on the line. The age grows with the clock of the page,
+// also when a load does not end.
+function TeamSync({ team }: { team: string }) {
   const client = useClient();
-  const { data, error } = useLive(() => client.issues.syncStatus({ team: MAIN_TEAM }), topicsOf("syncStatus"));
+  const { data, error } = useLive(() => client.issues.syncStatus({ team }), topicsOf("syncStatus"));
   if (!data) {
     return error ? (
       <p className="last-sync" role="alert">
-        Could not load the time of the last issue sync.
+        Could not load the time of the last issue sync of {team}.
       </p>
     ) : null;
   }
@@ -137,10 +150,10 @@ function LastSync() {
     <p className="last-sync">
       {at ? (
         <>
-          Last issue sync: <Time at={at} />.
+          Last issue sync of {team}: <Time at={at} />.
         </>
       ) : (
-        "No successful issue sync recorded yet."
+        `No successful issue sync of ${team} recorded yet.`
       )}
     </p>
   );
