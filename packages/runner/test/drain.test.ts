@@ -122,10 +122,11 @@ describe("drainRunner", () => {
     expect(result).toEqual({ end: "until", interrupted: ["r1 WT-1 dev", "r2 no issue chat"], listed: true });
     expect(fake.runner.endDrain).toHaveBeenCalledTimes(1);
     expect(state.drain).toBeNull();
-    expect(said.slice(-3)).toEqual([
-      expect.stringMatching(/^The drain ended at .*\. These runs are still in a turn: the restart cuts them\. Each one resumes after the restart, unless it reached the limit of interrupts in a row \(INTERRUPT_LIMIT\) and fails:$/),
+    expect(said.slice(-4)).toEqual([
+      expect.stringMatching(/^The drain ended at .*\. These runs are still in a turn, and the restart cuts them:$/),
       "  r1 WT-1 dev",
       "  r2 no issue chat",
+      "A cut run resumes after the restart, unless it reached the limit of interrupts in a row (INTERRUPT_LIMIT): then it fails.",
     ]);
   });
 
@@ -172,10 +173,11 @@ describe("drainRunner", () => {
     const { said, say } = lines();
     const result = await drainRunner({ client, team: "WT", opsRunId: null, say, pollMs: 100 });
     expect(result).toEqual({ end: "until", interrupted: ["r2 WT-2 dev"], listed: true });
-    expect(said.slice(-3)).toEqual([
+    expect(said.slice(-4)).toEqual([
       "Stopped at a safe point: r1 WT-1 handoff. Note: Step 2: the grill.",
-      expect.stringMatching(/^The drain ended at .*\. These runs are still in a turn: the restart cuts them\. Each one resumes after the restart, unless it reached the limit of interrupts in a row \(INTERRUPT_LIMIT\) and fails:$/),
+      expect.stringMatching(/^The drain ended at .*\. These runs are still in a turn, and the restart cuts them:$/),
       "  r2 WT-2 dev",
+      "A cut run resumes after the restart, unless it reached the limit of interrupts in a row (INTERRUPT_LIMIT): then it fails.",
     ]);
   });
 
@@ -204,7 +206,7 @@ describe("drainRunner", () => {
     expect(result).toEqual({ end: "until", interrupted: ["r1 WT-1 handoff"], listed: true });
     expect(removedAt - writtenAt).toBeGreaterThanOrEqual(DRAIN_MS);
     expect(removedAt - writtenAt).toBeLessThanOrEqual(DRAIN_MS + 60_000);
-    expect(said.at(-1)).toBe("  r1 WT-1 handoff");
+    expect(said.slice(-2)).toEqual(["  r1 WT-1 handoff", "A cut run resumes after the restart, unless it reached the limit of interrupts in a row (INTERRUPT_LIMIT): then it fails."]);
   });
 
   it("ends at once when the record is gone, and does not remove it", async () => {
@@ -489,13 +491,12 @@ describe("drainRunner", () => {
     expect(result).toEqual({ end: "until", interrupted: ["r2 WT-2 dev"], listed: false });
     expect(fake.runner.endDrain).toHaveBeenCalledTimes(1);
     expect(state.drain).toBeNull();
-    expect(said.slice(-4)).toEqual([
+    expect(said.slice(-5)).toEqual([
       "No list of the running runs at the end of the drain (Error: down). The last list follows.",
       "Stopped at a safe point: r1 WT-1 handoff. Note: Step 2: the grill.",
-      expect.stringMatching(
-        /^The drain ended at .*\. These runs were in a turn at the last read: the restart cuts each one that is still in a turn\. Each one resumes after the restart, unless it reached the limit of interrupts in a row \(INTERRUPT_LIMIT\) and fails:$/,
-      ),
+      expect.stringMatching(/^The drain ended at .*\. These runs were in a turn at the last read, and the restart cuts each one that is still in a turn:$/),
       "  r2 WT-2 dev",
+      "A cut run resumes after the restart, unless it reached the limit of interrupts in a row (INTERRUPT_LIMIT): then it fails.",
     ]);
   });
 
@@ -511,7 +512,7 @@ describe("drainRunner", () => {
     const { said, say } = lines();
     const result = await drainRunner({ client, team: "WT", opsRunId: null, say, pollMs: 1_000 });
     expect(result).toEqual({ end: "until", interrupted: ["r4 WT-4 dev", "r5 WT-5 dev"], listed: false });
-    expect(said.slice(-2)).toEqual(["  r4 WT-4 dev", "  r5 WT-5 dev"]);
+    expect(said.slice(-3)).toEqual(["  r4 WT-4 dev", "  r5 WT-5 dev", "A cut run resumes after the restart, unless it reached the limit of interrupts in a row (INTERRUPT_LIMIT): then it fails."]);
   });
 
   it("ends at until with no cut run when no run of the last list still runs and the list fails at until", async () => {
