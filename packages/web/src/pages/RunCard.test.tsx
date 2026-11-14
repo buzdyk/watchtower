@@ -140,9 +140,19 @@ describe("handoff shape", () => {
     expect(row).toHaveTextContent("Review full, Jev was not sure, 84% that light review is enough");
   });
 
-  it("shows the percent of a jev-unsure axis at 0.8 or more under a higher threshold, and does not limit it to 79%", () => {
-    const row = handoff(shape({ ...jev, proofReason: "jev-unsure", pOutput: 0.85, outputThreshold: 0.9, reviewReason: "jev-unsure" }));
+  it("shows the percent of a jev-unsure axis at or above the threshold of its shape, and does not limit it", () => {
+    const row = handoff(shape({ ...jev, proofReason: "jev-unsure", pOutput: 0.85, outputThreshold: 0.75, reviewReason: "jev-unsure" }));
     expect(row).toHaveTextContent("Proof shots, Jev was not sure, 85% that output proof is enough");
+  });
+
+  it("limits a jev-unsure axis under a threshold that is not a whole percent to the largest whole percent under it", () => {
+    const row = handoff(shape({ ...jev, proofReason: "jev-unsure", pOutput: 0.7505, outputThreshold: 0.751, reviewReason: "jev-unsure" }));
+    expect(row).toHaveTextContent("Proof shots, Jev was not sure, 75% that output proof is enough");
+  });
+
+  it("limits a jev-unsure axis under a threshold of less than 1% to 0%, not less", () => {
+    const row = handoff(shape({ ...jev, proofReason: "jev-unsure", pOutput: 0.002, outputThreshold: 0.004, reviewReason: "jev-unsure" }));
+    expect(row).toHaveTextContent("Proof shots, Jev was not sure, 0% that output proof is enough");
   });
 
   it("shows no shape for a run with handoffShape null", () => {

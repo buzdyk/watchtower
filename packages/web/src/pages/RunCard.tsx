@@ -134,11 +134,13 @@ function ShapeAxis({
   // no Jev answer.
   sureAt: number | null;
 }) {
-  // floorPercent can round a value just under sureAt up to it: a jev-unsure axis under sureAt shows at most sureAt - 1.
+  // floorPercent can round a value just under sureAt up to it: a jev-unsure axis under sureAt shows at most the largest
+  // whole percent under sureAt, and not less than 0. The round to six decimals removes the float error, as in
+  // floorPercent.
   const shown = p === null ? null : floorPercent(p);
   const percent =
     shown !== null && reason === "jev-unsure" && p !== null && sureAt !== null && p < sureAt
-      ? Math.min(shown, Math.round(sureAt * 100) - 1)
+      ? Math.min(shown, Math.max(0, Math.ceil(Math.round(sureAt * 1e6) / 1e4) - 1))
       : shown;
   return (
     <span>
