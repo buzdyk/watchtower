@@ -1,2 +1,2 @@
--- The run kind implementation is now dev (WT-117).
+-- Change the run kind implementation to dev in each stored run (WT-117).
 UPDATE "runs" SET "kind" = 'dev' WHERE "kind" = 'implementation';

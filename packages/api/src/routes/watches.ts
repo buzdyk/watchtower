@@ -281,7 +281,7 @@ export async function closeIfNoBlocker(tx: Store, watchId: string, at: string): 
 
 // True when a scoping run of the watch ended done and its draft is published with at least one child: a doc with a
 // ref other than the root, and not a cancel. The children get their own watches and the root gets no dev run (ADR
-// 0020), so the watch has no more work. A watch with a PR or with an implementation run is not a parent watch: it
+// 0020), so the watch has no more work. A watch with a PR or with a dev run is not a parent watch: it
 // waits for the merge of its PR or for Mark done.
 export async function isPublishedParent(store: Reader, watchId: string): Promise<boolean> {
   const row = await first(
@@ -298,7 +298,7 @@ export async function isPublishedParent(store: Reader, watchId: string): Promise
             store
               .select({ id: runs.id })
               .from(runs)
-              .where(and(eq(runs.watchId, watchId), eq(runs.kind, "implementation"))),
+              .where(and(eq(runs.watchId, watchId), eq(runs.kind, "dev"))),
           ),
           eq(runs.kind, "scoping"),
           eq(runs.status, "done"),

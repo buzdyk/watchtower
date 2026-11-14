@@ -56,7 +56,7 @@ async function withPr(client: Client): Promise<string> {
 // ends done.
 async function devRun(client: Client, watchId: string, prUrl: string, extract = false): Promise<string | null> {
   await syncTodo(client);
-  const dev = await client.runs.create({ watchId, kind: "implementation" });
+  const dev = await client.runs.create({ watchId, kind: "dev" });
   await client.runs.update(dev.id, { status: "running" });
   await client.watches.setPr(watchId, { prUrl });
   const recorded = extract ? await client.extractions.record({ runId: dev.id, ...extraction }) : null;
@@ -184,7 +184,7 @@ describe("close of a parent watch", () => {
     await publish();
     expect(await doneAt()).toBeNull();
     await syncTodo(client);
-    const dev = await client.runs.create({ watchId: run.watchId!, kind: "implementation" });
+    const dev = await client.runs.create({ watchId: run.watchId!, kind: "dev" });
     await client.runs.update(dev.id, { status: "running" });
     await client.runs.update(dev.id, { status: "failed" });
     expect((await client.watches.get(run.watchId!)).prUrl).toBeNull();
