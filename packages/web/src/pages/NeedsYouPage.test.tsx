@@ -500,6 +500,38 @@ describe("the new count on Needs you", () => {
     expect(await within(status).findByText("1 open item, 1 new.")).toBeInTheDocument();
   });
 
+  it("announces a failed watch again when a new run of it fails between two loads", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let latestRun = run({ status: "failed" });
+    const client = fakeClient(quiet({ inProgress: async () => [inProgressWatch({ latestRun })] }));
+    renderApp(client);
+    expect(await itemRows()).toHaveLength(1);
+    const status = within(page()).getByRole("status", { name: "New items" });
+    await waitFor(() => expect(client.disk.get).toHaveBeenCalled());
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(status).toBeEmptyDOMElement();
+    latestRun = run({ id: "r2", status: "failed" });
+    await reload();
+    expect(await within(status).findByText("1 open item, 1 new.")).toBeInTheDocument();
+  });
+
+  it("announces a claim stop again when a new stop starts between two loads", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let since = ago(60_000);
+    const client = fakeClient(
+      quiet({ runners: async () => [runner("WT", { claimStop: { reason: "The disk is full", since, retryAt: ago(-60_000) } })] }),
+    );
+    renderApp(client);
+    await warningTexts(["WT: The runner stopped claiming runs: The disk is full."]);
+    const status = within(page()).getByRole("status", { name: "New items" });
+    await waitFor(() => expect(client.disk.get).toHaveBeenCalled());
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(status).toBeEmptyDOMElement();
+    since = ago(1_000);
+    await reload();
+    expect(await within(status).findByText("1 open item, 1 new.")).toBeInTheDocument();
+  });
+
   it("announces the warning of the lease again when the lease ends again", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let lease: RunnerState["lease"] = null;
