@@ -34,6 +34,7 @@ const jevShape: HandoffShape = {
   pLight: 0.85,
   outputThreshold: 0.75,
   lightThreshold: 0.85,
+  skimMaxLines: 120,
 };
 
 const safeShape: HandoffShape = {
@@ -46,15 +47,16 @@ const safeShape: HandoffShape = {
   pLight: null,
   outputThreshold: null,
   lightThreshold: null,
+  skimMaxLines: null,
 };
 
 describe("Run.handoffShape", () => {
   // A shape from before the thresholds has no key for them. No migration: the column is jsonb.
   it("reads a stored shape from before the thresholds with 0.8 for a Jev answer, and null with none", async () => {
-    const { outputThreshold: _o, lightThreshold: _l, ...oldJev } = { ...jevShape, pOutput: 0.92, pLight: 0.81 };
-    const { outputThreshold: _so, lightThreshold: _sl, ...oldSafe } = safeShape;
+    const { outputThreshold: _o, lightThreshold: _l, skimMaxLines: _m, ...oldJev } = { ...jevShape, pOutput: 0.92, pLight: 0.81 };
+    const { outputThreshold: _so, lightThreshold: _sl, skimMaxLines: _sm, ...oldSafe } = safeShape;
     for (const [old, read] of [
-      [oldJev, { ...oldJev, outputThreshold: 0.8, lightThreshold: 0.8 }],
+      [oldJev, { ...oldJev, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50 }],
       [oldSafe, safeShape],
     ] as const) {
       const { client, db } = await setup();
@@ -67,19 +69,36 @@ describe("Run.handoffShape", () => {
 
   // The api fills the keys, so a reader that does not parse with the contract gets them.
   it("gives the threshold keys of a stored shape from before the thresholds in the raw JSON of the run reads", async () => {
-    const { outputThreshold: _o, lightThreshold: _l, ...oldJev } = jevShape;
-    const { outputThreshold: _so, lightThreshold: _sl, ...oldSafe } = safeShape;
-    for (const [old, threshold] of [
-      [oldJev, 0.8],
+    const { outputThreshold: _o, lightThreshold: _l, skimMaxLines: _m, ...oldJev } = jevShape;
+    const { outputThreshold: _so, lightThreshold: _sl, skimMaxLines: _sm, ...oldSafe } = safeShape;
+    for (const [old, threshold, skimMaxLines] of [
+      [oldJev, 0.8, 50],
+      [oldSafe, null, null],
+    ] as const) {
+      const { call, client, db } = await setup();
+      const run = await runningHandoff(client);
+      await db.update(runs).set({ handoffShape: old as HandoffShape }).where(eq(runs.id, run.id));
+      const read = { ...old, outputThreshold: threshold, lightThreshold: threshold, skimMaxLines };
+      expect((await call("GET", `/runs/${run.id}`)).body.handoffShape).toStrictEqual(read);
+      expect((await call("GET", "/runs")).body.map((r: { handoffShape: unknown }) => r.handoffShape)).toStrictEqual([read]);
+      expect((await call("GET", `/watches/${run.watchId}`)).body.runs.map((r: { handoffShape: unknown }) => r.handoffShape)).toStrictEqual([read]);
+    }
+  });
+
+  it("reads a stored shape with no skimMaxLines key with 50 for a Jev answer, skim or not, and null with none", async () => {
+    const { skimMaxLines: _m, ...oldJev } = jevShape;
+    const { skimMaxLines: _sm, ...oldSafe } = safeShape;
+    const oldSkim = { ...oldJev, review: "skim", reviewReason: "size" };
+    for (const [old, skimMaxLines] of [
+      [oldJev, 50],
+      [oldSkim, 50],
       [oldSafe, null],
     ] as const) {
       const { call, client, db } = await setup();
       const run = await runningHandoff(client);
       await db.update(runs).set({ handoffShape: old as HandoffShape }).where(eq(runs.id, run.id));
-      const read = { ...old, outputThreshold: threshold, lightThreshold: threshold };
-      expect((await call("GET", `/runs/${run.id}`)).body.handoffShape).toStrictEqual(read);
-      expect((await call("GET", "/runs")).body.map((r: { handoffShape: unknown }) => r.handoffShape)).toStrictEqual([read]);
-      expect((await call("GET", `/watches/${run.watchId}`)).body.runs.map((r: { handoffShape: unknown }) => r.handoffShape)).toStrictEqual([read]);
+      expect((await client.runs.get(run.id)).handoffShape).toEqual({ ...old, skimMaxLines });
+      expect((await call("GET", `/runs/${run.id}`)).body.handoffShape).toStrictEqual({ ...old, skimMaxLines });
     }
   });
 
@@ -196,6 +215,10 @@ describe("Run.handoffShape", () => {
       { ...jevShape, proof: "shots", proofReason: "hold-path" },
       { ...jevShape, reviewReason: "hold-path" },
       { ...jevShape, model: "" },
+      // A Jev answer has the size limit, and no Jev answer has none.
+      { ...jevShape, skimMaxLines: null },
+      { ...safeShape, skimMaxLines: 50 },
+      { ...jevShape, skimMaxLines: -1 },
     ]) {
       expect((await call("PATCH", `/runs/${run.id}`, { handoffShape })).status).toBe(400);
     }

@@ -80,7 +80,7 @@ const runs = [
     run("h15", "w10", "handoff", at(5, 10), {
       handoffShape: {
         proof: "shots", proofReason: "jev-unsure", review: "full", reviewReason: "jev-unsure", ...jev(0.85, 0.6),
-        outputThreshold: 0.9, lightThreshold: 0.8,
+        outputThreshold: 0.9, lightThreshold: 0.8, skimMaxLines: 50,
       },
       handoffOutcome: outcome(0, 3, 2, 0, 0),
     }),

@@ -759,9 +759,9 @@ const pickEnds: ReadonlySet<string> = new Set(["user", "no-jev"]);
 // The threshold that the read gives each axis of a stored shape with a Jev answer and no threshold keys: the fixed
 // threshold of the pick before WT-814.
 const OLD_SHAPE_THRESHOLD = 0.8;
-// The size rule (ADR 0031): a branch with output proof, a line count for each file and at most this many added and
-// removed lines gets the skim review. A change goes to ADR 0031 too.
-export const HANDOFF_SKIM_MAX_LINES = 50;
+// The limit of the size rule that the read gives a stored shape with a Jev answer and no skimMaxLines key: the fixed
+// limit of the pick before WT-834.
+const OLD_SHAPE_SKIM_MAX_LINES = 50;
 // The shape of a handoff run (ADR 0031). The safe side is shots and full. The refine accepts only a shape that the
 // rules of the pick can give. It does not check the probabilities against the thresholds: HandoffShape does.
 const ShapeFields = z
@@ -780,6 +780,8 @@ const ShapeFields = z
     // Null when no Jev answer.
     outputThreshold: z.number().min(0).max(1).nullable(),
     lightThreshold: z.number().min(0).max(1).nullable(),
+    // The skimMaxLines of the settings of the team at the pick: the limit of the size rule. Null when no Jev answer.
+    skimMaxLines: z.number().int().min(0).nullable(),
   })
   .superRefine((shape, ctx) => {
     const fail = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
@@ -787,19 +789,19 @@ const ShapeFields = z
       { key: "proof", value: shape.proof, reason: shape.proofReason, safe: "shots", cheap: "output" },
       { key: "review", value: shape.review, reason: shape.reviewReason, safe: "full", cheap: "light" },
     ] as const;
-    const jevKeys = ["model", "pOutput", "pLight", "outputThreshold", "lightThreshold"] as const;
+    const jevKeys = ["model", "pOutput", "pLight", "outputThreshold", "lightThreshold", "skimMaxLines"] as const;
     if (pickEnds.has(shape.proofReason) || pickEnds.has(shape.reviewReason)) {
       // Rules 1 and 2: the pick ends with the safe value of each axis, the same reason on both, and no Jev answer.
       if (shape.proofReason !== shape.reviewReason) fail("reviewReason", "user and no-jev apply to both axes");
       for (const axis of axes) if (axis.value !== axis.safe) fail(axis.key, "user and no-jev give the safe value");
       for (const key of jevKeys) {
-        if (shape[key] !== null) fail(key, "a shape with no Jev answer has no Jev model, no probabilities and no thresholds");
+        if (shape[key] !== null) fail(key, "a shape with no Jev answer has no Jev model, no probabilities, no thresholds and no size limit");
       }
       return;
     }
     // Rules 3 and 4: Jev answered.
     for (const key of jevKeys) {
-      if (shape[key] === null) fail(key, "a shape with a Jev answer has the Jev model, the probabilities and the thresholds");
+      if (shape[key] === null) fail(key, "a shape with a Jev answer has the Jev model, the probabilities, the thresholds and the size limit");
     }
     for (const axis of axes) {
       if (axis.reason === "jev" && axis.value !== axis.cheap) fail(axis.key, "jev gives the cheap value");
@@ -826,14 +828,15 @@ export const HandoffShape = ShapeFields.superRefine((shape, ctx) => {
     if (reason === "jev-unsure" && p >= threshold) ctx.addIssue({ code: "custom", path: [key], message: "jev-unsure needs a probability below the threshold" });
   }
 });
-// The shape of a stored run. A shape from before the thresholds has no key for them: the read gives
-// OLD_SHAPE_THRESHOLD with a Jev answer, and null with none. The read does not check rule 3, so that a stored shape
-// does not make its run unreadable. A write uses HandoffShape.
+// The shape of a stored run. A shape from before the thresholds or the size limit has no key for them: the read gives
+// OLD_SHAPE_THRESHOLD and OLD_SHAPE_SKIM_MAX_LINES with a Jev answer, and null with none. The read does not check
+// rule 3, so that a stored shape does not make its run unreadable. A write uses HandoffShape.
 export const StoredHandoffShape = z.preprocess((value) => {
   if (typeof value !== "object" || value === null) return value;
   const shape = value as Record<string, unknown>;
-  const old = pickEnds.has(String(shape.proofReason)) || pickEnds.has(String(shape.reviewReason)) ? null : OLD_SHAPE_THRESHOLD;
-  return { outputThreshold: old, lightThreshold: old, ...shape };
+  const noJev = pickEnds.has(String(shape.proofReason)) || pickEnds.has(String(shape.reviewReason));
+  const old = noJev ? null : OLD_SHAPE_THRESHOLD;
+  return { outputThreshold: old, lightThreshold: old, skimMaxLines: noJev ? null : OLD_SHAPE_SKIM_MAX_LINES, ...shape };
 }, ShapeFields);
 
 // What the review and the proof of a handoff run found (ADR 0031), for the calibration of the thresholds. The round of

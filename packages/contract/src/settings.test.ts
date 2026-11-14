@@ -38,4 +38,18 @@ describe("settings.ts", () => {
       expect(write({ ...DEFAULT_TEAM_SETTINGS, lightReviewThreshold: bad })).toBe(false);
     }
   });
+
+  it("reads a version with no skimMaxLines key with 50, and a write needs a whole number of 0 or more", () => {
+    const { skimMaxLines: _m, ...old } = DEFAULT_TEAM_SETTINGS;
+    expect(DEFAULT_TEAM_SETTINGS.skimMaxLines).toBe(50);
+    expect(StoredTeamSettings.parse(old).skimMaxLines).toBe(50);
+    expect(StoredTeamSettings.parse({ ...old, skimMaxLines: 120 }).skimMaxLines).toBe(120);
+    const write = (settings: unknown) => WriteSettingsVersion.safeParse({ base: null, note: "", settings }).success;
+    expect(write({ ...DEFAULT_TEAM_SETTINGS, skimMaxLines: 0 })).toBe(true);
+    expect(write({ ...DEFAULT_TEAM_SETTINGS, skimMaxLines: 2_147_483_647 })).toBe(true);
+    expect(write(old)).toBe(false);
+    for (const bad of [-1, 12.5, 2_147_483_648, "50", null]) {
+      expect(write({ ...DEFAULT_TEAM_SETTINGS, skimMaxLines: bad }), String(bad)).toBe(false);
+    }
+  });
 });
