@@ -11,10 +11,10 @@
 //                  extraction-dropped                                     rejected
 //                  run-failed (the user stopped the run)                  overrode
 //                  watch-done (Mark done)                                 overrode
+//                  any other message                                      overrode
 //                A run-failed is a stop of the user only when its detail is "Stopped by the user.": the api also stops
 //                the runs of a watch whose issue left its team, and the feed gives that stop the actor user. The
 //                watch-done of that end is the same as a Mark done in the feed, so it gives an overrode row.
-//                  any other message                                      overrode
 //                The other events of the user, an event of a chat and an event with no issue give no row.
 //   reply-round  GET /watches/:id/reply-rounds of each watch of the team: a reply with dropped: true is rejected.
 //                The store has no time of the drop, so the row has the time of the round.
@@ -109,8 +109,10 @@ async function get(path) {
   return res.json();
 }
 
-// Linear answers an issue that it does not have with an error "Entity not found", not with issue: null.
-const notFound = (e) => /^Entity not found/.test(e.message ?? "");
+// Linear answers an issue that it does not have with an error "Entity not found", not with issue: null. Its
+// userPresentableMessage is "Could not find referenced Issue.".
+const notFound = (e) =>
+  /^Entity not found/.test(e.message ?? "") || /^Could not find referenced/.test(e.extensions?.userPresentableMessage ?? "");
 
 // The data of the answer, or null when each error is a not found error.
 async function linear(query, variables) {

@@ -104,7 +104,13 @@ const server = createServer((req, res) => {
       const { variables } = JSON.parse(raw);
       const issue = issues[variables.id];
       // Linear answers an issue that it does not have with an error.
-      if (!issue) return send(res, { errors: [{ message: "Entity not found: Issue" }], data: null });
+      if (!issue) {
+        res.statusCode = 400;
+        return send(res, { data: null, errors: [{ message: "Entity not found: Issue", path: ["issue"], extensions: {
+          type: "invalid input", code: "INPUT_ERROR", statusCode: 400, userError: true,
+          userPresentableMessage: "Could not find referenced Issue.",
+        } }] });
+      }
       // Two comments in each page.
       const from = variables.after ? Number(variables.after) : 0;
       const more = from + 2 < issue.comments.length;
@@ -195,7 +201,7 @@ check "another event of the user, or an event of an agent, gives no row" '[[ $ou
 check "an event before --since gives no row" '[[ $out != *"too old"* ]] && [[ $out != *"q0"* ]]'
 # times prints the first column of the rows.
 times() { echo "$out" | awk 'NR >= 4 { if (NF == 0) exit; print $1 }'; }
-check "an issue that Linear does not have gives a warning on stderr, and the other rows" '[[ $err == *"Linear has no issue WT-6"* ]]'
+check "an issue that Linear does not have gives a warning on stderr" '[[ $err == *"Linear has no issue WT-6"* ]]'
 check "a what of two lines goes on one line" '[[ $out == *"Answered: which? the second line"* ]]'
 check "the rows are oldest first" '[ "$(times)" = "$(times | sort)" ]'
 check "13 rows" '[ "$(rows | wc -l)" = 13 ]'
