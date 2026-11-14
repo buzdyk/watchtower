@@ -11,6 +11,9 @@
 //                  extraction-dropped                                     rejected
 //                  run-failed (the user stopped the run)                  overrode
 //                  watch-done (Mark done)                                 overrode
+//                A run-failed is a stop of the user only when its detail is "Stopped by the user.": the api also stops
+//                the runs of a watch whose issue left its team, and the feed gives that stop the actor user. The
+//                watch-done of that end is the same as a Mark done in the feed, so it gives an overrode row.
 //                  any other message                                      overrode
 //                The other events of the user, an event of a chat and an event with no issue give no row.
 //   reply-round  GET /watches/:id/reply-rounds of each watch of the team: a reply with dropped: true is rejected.
@@ -106,6 +109,10 @@ async function get(path) {
   return res.json();
 }
 
+// Linear answers an issue that it does not have with an error "Entity not found", not with issue: null.
+const notFound = (e) => /^Entity not found/.test(e.message ?? "");
+
+// The data of the answer, or null when each error is a not found error.
 async function linear(query, variables) {
   let res;
   try {
@@ -119,6 +126,7 @@ async function linear(query, variables) {
     fail(`Linear at ${linearUrl} does not answer: ${err.message}`);
   }
   const body = await res.json().catch(() => null);
+  if (body?.errors?.length > 0 && body.errors.every(notFound)) return null;
   if (!res.ok || !body || body.errors) {
     fail(`Linear answered ${res.status}: ${body?.errors?.map((e) => e.message).join("; ") ?? "no JSON"}`);
   }
@@ -149,6 +157,8 @@ const FEED_KINDS = {
   "watch-done": "overrode",
   message: "overrode",
 };
+// The error of a run that the user stopped (STOPPED_BY_USER of the contract).
+const STOPPED_BY_USER = "Stopped by the user.";
 // The first line of the Fix here message of the api (fixHereMessage). The title can hold quotes.
 const FIX_HERE = /^Fix the extraction "[^\n]*" here \(extraction ID: ([^)\s]+)\)\./;
 
@@ -171,6 +181,7 @@ for (const e of events.values()) {
   if (e.actor !== "user" || e.chatId !== null || !ofTeam(e.issue) || !inWindow(e.at)) continue;
   const kind = FEED_KINDS[e.kind];
   if (!kind) continue;
+  if (e.kind === "run-failed" && e.detail !== STOPPED_BY_USER) continue;
   const link = e.prUrl ?? watchOf.get(e.watchId)?.prUrl ?? null;
   const row = { at: e.at, kind, source: `feed:${e.kind}`, issue: e.issue, what: e.text, link };
   let extractionId = null;
@@ -227,7 +238,7 @@ async function commentsOf(key) {
   let after = null;
   for (;;) {
     const data = await linear(COMMENTS, { id: key, after });
-    if (!data.issue) return null;
+    if (!data?.issue) return null;
     parent = data.issue.parent?.identifier ?? null;
     comments.push(...data.issue.comments.nodes);
     if (!data.issue.comments.pageInfo.hasNextPage) break;
@@ -279,7 +290,8 @@ if (json) {
   process.exit(0);
 }
 
-// The columns: at, kind, issue, source and link padded to their widths, then what, which has no limit.
+// The columns: at, kind, issue, source and link padded to their widths, then what, which has no limit. A what of
+// more than one line goes on one line, so that each row is one line.
 function printTable(lines) {
   const widths = lines[0].map((_, i) => Math.max(...lines.map((line) => line[i].length)));
   for (const line of lines) {
@@ -289,7 +301,7 @@ function printTable(lines) {
 process.stdout.write(`interventions of ${team} since ${since.toISOString()}\n\n`);
 printTable([
   ["at", "kind", "issue", "source", "link", "what"],
-  ...rows.map((r) => [r.at, r.kind, r.issue, r.source, r.link ?? "-", r.what]),
+  ...rows.map((r) => [r.at, r.kind, r.issue, r.source, r.link ?? "-", r.what.replace(/\s*\n\s*/g, " ")]),
 ]);
 process.stdout.write("\n");
 printTable([["kind", "count"], ...KINDS.map((k) => [k, String(totals[k])]), ["total", String(rows.length)]]);

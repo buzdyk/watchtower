@@ -23,13 +23,14 @@ const at = (day, hour) => new Date(Date.UTC(2026, 10, day, hour)).toISOString();
 const watch = (id, issue, more = {}) =>
   ({ id, issue, team: issue.split("-")[0], createdAt: at(1, 0), doneAt: null, prUrl: `https://github.com/o/r/pull/${id.slice(1)}`, ...more });
 // w1, w2: watches of WT with the same parent. w3: a watch of XX. w4: a watch of WT done before the window. w5: a
-// watch with no PR.
+// watch with no PR. w6: a watch whose issue Linear does not have.
 const watches = [
   watch("w1", "WT-1"),
   watch("w2", "WT-2", { doneAt: at(9, 0) }),
   watch("w3", "XX-3"),
   watch("w4", "WT-4", { doneAt: at(2, 0) }),
   watch("w5", "WT-5", { prUrl: null }),
+  watch("w6", "WT-6"),
 ];
 const event = (id, kind, time, more = {}) => ({
   id, at: time, actor: "user", kind, watchId: "w1", chatId: null, watchTitle: "t", issue: "WT-1", text: `${kind} text`,
@@ -44,10 +45,12 @@ const events = [
   event("extraction:e2-fixed", "extraction-fixed", at(7, 30), { text: "Fixed here: two" }),
   event("extraction:e1-fixed", "extraction-fixed", at(7, 0), { text: "Fixed here: one" }),
   event("message:m2-message", "message", at(6, 20), { text: `Wrote: ${fix('one "quoted"', "e1")}` }),
-  event("run:r1-failed", "run-failed", at(6, 0), { text: "Dev run failed." }),
+  event("run:r1-failed", "run-failed", at(6, 0), { text: "Dev run failed.", detail: "Stopped by the user." }),
+  // The api stopped the run when the issue left its team: no row.
+  event("run:r3-failed", "run-failed", at(5, 45), { text: "Dev run failed.", detail: "The issue left the team of the watch." }),
   event("extraction:e3-dropped", "extraction-dropped", at(5, 30), { text: "Dropped: three" }),
   event("extraction:e4-filed", "extraction-filed", at(5, 0), { text: "Filed WT-9: four" }),
-  event("question:q1-answered", "question-answered", at(4, 0), { text: "Answered: which?", prUrl: "https://github.com/o/r/pull/77" }),
+  event("question:q1-answered", "question-answered", at(4, 0), { text: "Answered: which?\nthe second line", prUrl: "https://github.com/o/r/pull/77" }),
   // No row: a chat, no issue, another team, an event of the user that is not an intervention, an agent event.
   event("chat:c1-closed", "chat-closed", at(4, 0), { watchId: null, chatId: "c1", issue: null }),
   event("message:m4-message", "message", at(3, 30), { watchId: null, chatId: "c1", issue: null, text: "Wrote: in a chat" }),
@@ -100,7 +103,8 @@ const server = createServer((req, res) => {
     req.on("end", () => {
       const { variables } = JSON.parse(raw);
       const issue = issues[variables.id];
-      if (!issue) return send(res, { data: { issue: null } });
+      // Linear answers an issue that it does not have with an error.
+      if (!issue) return send(res, { errors: [{ message: "Entity not found: Issue" }], data: null });
       // Two comments in each page.
       const from = variables.after ? Number(variables.after) : 0;
       const more = from + 2 < issue.comments.length;
@@ -166,7 +170,8 @@ check "a Fix here message and the extraction-fixed of the same extraction give o
 check "an extraction-fixed with no Fix here message gives a fixed row" \
   '[ "$(count "^fixed feed:extraction-fixed WT-1 ")" = 1 ] && [[ $out == *"Fixed here: two"* ]]'
 check "extraction-dropped is rejected" '[ "$(count "^rejected feed:extraction-dropped WT-1 $pr1$")" = 1 ]'
-check "run-failed of the user (a stopped run) is overrode" '[ "$(count "^overrode feed:run-failed WT-1 $pr1$")" = 1 ]'
+check "run-failed of the user (a stopped run) is overrode, not a run that the api stopped when its issue left the team" \
+  '[ "$(count "^overrode feed:run-failed WT-1 $pr1$")" = 1 ]'
 check "watch-done of the user (Mark done) is overrode" '[ "$(count "^overrode feed:watch-done WT-2 https://github.com/o/r/pull/2$")" = 1 ]'
 check "a message that is not a Fix here message is overrode" \
   '[ "$(count "^overrode feed:message WT-1 $pr1$")" = 1 ] && [[ $out == *"Stop, do it the other way."* ]]'
@@ -190,6 +195,8 @@ check "another event of the user, or an event of an agent, gives no row" '[[ $ou
 check "an event before --since gives no row" '[[ $out != *"too old"* ]] && [[ $out != *"q0"* ]]'
 # times prints the first column of the rows.
 times() { echo "$out" | awk 'NR >= 4 { if (NF == 0) exit; print $1 }'; }
+check "an issue that Linear does not have gives a warning on stderr, and the other rows" '[[ $err == *"Linear has no issue WT-6"* ]]'
+check "a what of two lines goes on one line" '[[ $out == *"Answered: which? the second line"* ]]'
 check "the rows are oldest first" '[ "$(times)" = "$(times | sort)" ]'
 check "13 rows" '[ "$(rows | wc -l)" = 13 ]'
 check "a total for each kind, and the sum" \
