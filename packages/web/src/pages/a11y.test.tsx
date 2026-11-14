@@ -61,7 +61,6 @@ const doneRows = (): DoneRow[] => {
   return [
     { kind: "issue", issue: { key, title, status, prs, closedAt, updatedAt } },
     { kind: "watch", watch: doneWatch({ id: "w2", issue: "WT-2", doneAt: "2026-10-20T12:00:00.000Z", issueTitle: null }) },
-    { kind: "watch", watch: doneWatch({ id: "w3", issue: null, firstRunKind: "chat", prompt: "Look at the logs" }) },
     { kind: "watch", watch: doneWatch({ id: "w4", issue: null, firstRunKind: "ops", ops: { action: "release", status: "done", tag: "release-12" } }) },
     { kind: "watch", watch: doneWatch({ id: "w5", issue: null, firstRunKind: "check" }) },
   ];

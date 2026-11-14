@@ -786,7 +786,7 @@ describe("done list", () => {
     const { key, title, status, prs, closedAt, updatedAt } = issue(over);
     return { kind: "issue", issue: { key, title, status, prs, closedAt, updatedAt } };
   };
-  const watchRow = (over: Parameters<typeof doneWatch>[0], title: { issueTitle?: string | null; prompt?: string } = {}): DoneRow => ({
+  const watchRow = (over: Parameters<typeof doneWatch>[0], title: { issueTitle?: string | null } = {}): DoneRow => ({
     kind: "watch",
     watch: doneWatch({ issueTitle: null, ...over, ...title }),
   });
@@ -816,7 +816,7 @@ describe("done list", () => {
     const v = view(
       fakeClient({
         done: async () => [
-          watchRow({ id: "w2", issue: "WT-2", doneAt: "2026-10-20T12:00:00.000Z" }, { issueTitle: "Store the runs", prompt: "x" }),
+          watchRow({ id: "w2", issue: "WT-2", doneAt: "2026-10-20T12:00:00.000Z" }, { issueTitle: "Store the runs" }),
         ],
         issues: async () => [issue({ key: "WT-2", title: "Store the runs" })],
       }),
@@ -878,7 +878,7 @@ describe("done list", () => {
               prOpenedAt: "2026-10-20T11:00:00.000Z",
             }),
           },
-          { kind: "watch", watch: doneWatch({ id: "w2", issue: "WT-2", issueTitle: null, issueStatus: null, prompt: "Keep it small", runCount: 1 }) },
+          { kind: "watch", watch: doneWatch({ id: "w2", issue: "WT-2", issueTitle: null, issueStatus: null, runCount: 1 }) },
         ],
       }),
       "/watches/done",
@@ -897,7 +897,6 @@ describe("done list", () => {
     expect(within(unsynced).getByRole("link", { name: "WT-2: Not synced from Linear yet" })).toBeInTheDocument();
     expect(unsynced).not.toHaveTextContent("Linear status");
     expect(unsynced).toHaveTextContent("1 run");
-    expect(unsynced).not.toHaveTextContent("Keep it small");
   });
 
   it("shows an ops row as one line: the action label, the status of the op, the done date and a link to the watch", async () => {
