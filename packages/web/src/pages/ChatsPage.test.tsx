@@ -627,6 +627,58 @@ describe("close a chat from the list", () => {
     expect(closeButton(v, "First chat")).toBeEnabled();
   });
 
+  it("moves the focus back to the Close button when the close fails and the focus is on no element", async ({ signal }) => {
+    const user = setupUser(signal);
+    let reject: (err: Error) => void = () => {};
+    const client = fakeClient({ chats: async (params) => (params?.closed ? [] : open), closeChat: () => new Promise((_, r) => (reject = r)) });
+    const v = view(client, "/chats");
+    await v.findByRole("article", { name: "Second chat" });
+    closeButton(v, "Second chat").focus();
+    await user.keyboard("{Enter}");
+    const button = closeButton(v, "Second chat") as HTMLButtonElement;
+    expect(button).toBeDisabled();
+    // A browser moves the focus from a disabled button to the page. jsdom does not, and it does not blur a disabled
+    // button, so the test enables the button for the blur.
+    button.disabled = false;
+    button.blur();
+    button.disabled = true;
+    expect(document.body).toHaveFocus();
+    await act(async () => reject(new ApiRequestError(409, { error: "the chat run is queued, running or interrupted" })));
+
+    expect(closeButton(v, "Second chat")).toBeEnabled();
+    expect(closeButton(v, "Second chat")).toHaveFocus();
+  });
+
+  it("keeps the focus on the element of the user when the close fails", async ({ signal }) => {
+    const user = setupUser(signal);
+    let reject: (err: Error) => void = () => {};
+    const client = fakeClient({ chats: async (params) => (params?.closed ? [] : open), closeChat: () => new Promise((_, r) => (reject = r)) });
+    const v = view(client, "/chats");
+    await v.findByRole("article", { name: "Second chat" });
+    await user.click(closeButton(v, "Second chat"));
+    const first = within(v.getByRole("article", { name: "First chat" })).getByRole("link", { name: "First chat" });
+    first.focus();
+    await act(async () => reject(new ApiRequestError(409, { error: "the chat run is queued, running or interrupted" })));
+
+    expect(closeButton(v, "Second chat")).toBeEnabled();
+    expect(first).toHaveFocus();
+  });
+
+  it("keeps the focus on the link of another row when the user moves it there before the close returns", async ({ signal }) => {
+    const user = setupUser(signal);
+    let resolve: (chat: ReturnType<typeof closedChat>) => void = () => {};
+    const client = fakeClient({ chats: async (params) => (params?.closed ? [] : open), closeChat: () => new Promise((r) => (resolve = r)) });
+    const v = view(client, "/chats");
+    await v.findByRole("article", { name: "Second chat" });
+    await user.click(closeButton(v, "Second chat"));
+    const first = within(v.getByRole("article", { name: "First chat" })).getByRole("link", { name: "First chat" });
+    first.focus();
+    await act(async () => resolve(closedChat("c2")));
+
+    expect(v.queryByRole("article", { name: "Second chat" })).not.toBeInTheDocument();
+    expect(first).toHaveFocus();
+  });
+
   it("gives no Close button to a closed chat", async ({ signal }) => {
     const user = setupUser(signal);
     const client = fakeClient({

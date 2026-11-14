@@ -40,11 +40,10 @@ export function ChatsPage() {
   );
 }
 
-// After a close, the chat leaves the list. The focus goes to the link of the next row, of the row before when the
-// chat was the last one, or to the title of the page when the list is empty or a load removed the row. The rows come
-// from the page when the close returns, because a load can change the list during the close. The focus moves only
-// when the list is still on the page, and the focus is still on the Close button or on no element: a disabled or
-// removed button loses the focus. Thus a slow close does not take the focus from the next step of the user.
+// After a close, the focus goes to the link of the next row, of the row before, or to the title of the page. The rows
+// come from the page when the close returns, because a load can change the list during the close. The focus moves
+// only while the list is on the page and the focus is on the Close button or on no element (a disabled button loses
+// the focus), so a slow close does not take the focus from the user.
 function ChatList({ closed }: { closed: boolean }) {
   const client = useClient();
   const state = useLive(() => client.chats.list({ closed }), topicsOf("chats"));
@@ -129,8 +128,13 @@ function CloseChat({ chat, onClosed }: { chat: ChatListItem; onClosed: (button: 
       await client.chats.close(chat.id);
       onClosed(button);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-      setSending(false);
+      flushSync(() => {
+        setError(err instanceof Error ? err.message : String(err));
+        setSending(false);
+      });
+      // The disabled button lost the focus to no element. The focus goes back to it, but not from an element of the user.
+      const active = document.activeElement;
+      if (active === null || active === document.body) buttonRef.current?.focus();
     }
   };
   return (
