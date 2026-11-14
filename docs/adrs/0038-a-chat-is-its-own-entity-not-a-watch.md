@@ -15,9 +15,10 @@ a chat", and the chat branches of claim and resume.
 
 - A chat is a row of its own table `chats`: `id`, `team`, `startedBy`, `createdAt` and `closedAt`. Its
   routes are under `/chats`.
-- A chat has runs of kind `chat`, messages, extractions, searches and suggestions. These rows have a
-  `chat_id` next to `watch_id`, and exactly one of the two is set. The runner claims chat runs from the
-  one run queue. The chat runs and the watch runs use the same wakeup path.
+- A chat has runs of kind `chat`, messages, extractions, searches and suggestions. These rows and
+  the asks have a `chat_id` next to `watch_id`, and exactly one of the two is set. A chat run has
+  no `record_ask`, so only the asks of a moved chat have a `chat_id`. The runner claims chat runs
+  from the one run queue. The chat runs and the watch runs use the same wakeup path.
 - The run of a chat has the `watchtower` tools `search_web`, `record_extraction` and `suggest_issues`
   only. The person is in the chat, so the agent asks in its reply. The run of a chat has no
   `ask_question`, `record_decision`, `link_adr`, `record_ask`, `record_check` or review tools.
@@ -42,7 +43,10 @@ Rejected:
 ## Consequences
 
 - A migration moves each chat, and each watch with no issue that is not an ops watch or a check watch,
-  to `chats`, with the same id. The asks and the questions of the moved chats stay as records.
+  to `chats`, with the same id. It sets `chat_id` on the rows of the moved chats, the asks too. The
+  questions of the moved chats stay as records. A sighting that points at a moved chat keeps its
+  status `watched`, as [ADR 0037](0037-a-chat-takes-no-issue.md) decides, and the migration sets its
+  `watch_id` to null.
 - A new `watchtower` tool for the run of a chat needs a change to this ADR.
 
 ## Related
