@@ -165,6 +165,31 @@ describe("Stop", () => {
   });
 });
 
+describe("Start now", () => {
+  it("the chat page shows Start now for a queued latest run; a click calls runs.startNow and shows the forced note", async ({ signal }) => {
+    const user = setupUser(signal);
+    const queued = run({ id: "r9", watchId: null, chatId: "c1", issue: null, kind: "chat", status: "queued" });
+    const forced = { ...queued, forcedAt: "2026-10-20T10:06:00.000Z" };
+    const getChat = vi.fn(async () => chatWithRuns({ runs: [queued] }));
+    const client = fakeClient({ getChat, startNow: async () => forced });
+    const v = view(client, "/chats/c1");
+    const button = await v.findByRole("button", { name: "Start now" });
+    // The reload after the start gets the forced run.
+    getChat.mockImplementation(async () => chatWithRuns({ runs: [forced] }));
+    await user.click(button);
+    expect(client.runs.startNow).toHaveBeenCalledWith("r9");
+    expect(await v.findByText(/the run takes the one extra slot of the team when max_runs is full/)).toBeInTheDocument();
+    expect(v.queryByRole("button", { name: "Start now" })).not.toBeInTheDocument();
+  });
+
+  it.each(["running", "done"] as const)("is not there for a %s chat run", async (status) => {
+    const latest = run({ id: "r9", watchId: null, chatId: "c1", issue: null, kind: "chat", status });
+    const v = view(fakeClient({ getChat: async () => chatWithRuns({ runs: [latest] }) }), "/chats/c1");
+    expect(await v.findByRole("button", { name: /^(Close|Open)$/ })).toBeInTheDocument();
+    expect(v.queryByRole("button", { name: "Start now" })).not.toBeInTheDocument();
+  });
+});
+
 describe("Run again", () => {
   const failed = run({ id: "r9", watchId: null, chatId: "c1", issue: null, kind: "chat", status: "failed", prompt: "Look into the logs", sdkSessionId: null });
   const stuck = { runs: [failed], messageWaits: true, latestRunUnstarted: true };

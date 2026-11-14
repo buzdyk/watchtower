@@ -266,37 +266,62 @@ export function StopRun({
   );
 }
 
-// Start now on a queued run that is not an ops run (WT-817): the run gets forcedAt, and the runner gives it a free slot
-// of max_runs, else the one forced slot of the team. A blocker, a check run, a usage limit, a full disk and a drain still
-// hold it. A forced run shows the note with no button: a second press changes nothing. The API error, such as a 409,
-// shows below the button.
+// Start now on a queued run that is not an ops run: the run gets forcedAt, and the runner gives it a free slot of
+// max_runs, else the forced slot. A forced run shows the note with no button. The API error shows below the button.
 export function StartNow({ run, onStarted }: { run: Run; onStarted?: (run: Run) => void }) {
   const client = useClient();
   const id = useId();
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The element that gets the focus after the next render: the note after a start, the button after an error.
+  const focusNext = useRef<"note" | "button" | null>(null);
+  const startButton = useRef<HTMLButtonElement>(null);
+  const startArea = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const target = focusNext.current;
+    if (!target) return;
+    if (target === "button") {
+      focusNext.current = null;
+      startButton.current?.focus();
+    } else if (run.forcedAt) {
+      // The note shows when the page has the forced run.
+      focusNext.current = null;
+      document.getElementById(`${id}-started`)?.focus();
+    }
+  });
+
   if (run.status !== "queued" || run.kind === "ops") return null;
   if (run.forcedAt) {
     return (
-      <p className="run-held">
+      <p id={`${id}-started`} tabIndex={-1} className="run-held">
         Started now <Time at={run.forcedAt} />: the run takes the one extra slot of the team when max_runs is full.
       </p>
     );
   }
+  // True when the button can move the focus after the start. A browser moves the focus from the disabled button to the
+  // body. When the user moved the focus to another element while the start was sent, the focus stays there.
+  const canMoveFocus = () => {
+    const focused = document.activeElement;
+    return !focused || focused === document.body || !!startArea.current?.contains(focused);
+  };
   const start = async () => {
     setSending(true);
     setError(null);
     try {
-      onStarted?.(await client.runs.startNow(run.id));
+      const started = await client.runs.startNow(run.id);
+      if (canMoveFocus()) focusNext.current = "note";
+      onStarted?.(started);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+      if (canMoveFocus()) focusNext.current = "button";
     } finally {
       setSending(false);
     }
   };
   return (
-    <div className="run-stop">
-      <button type="button" className="secondary" aria-describedby={`${id}-note`} disabled={sending} onClick={start}>
+    <div ref={startArea} className="run-stop">
+      <button ref={startButton} type="button" className="secondary" aria-describedby={`${id}-note`} disabled={sending} onClick={start}>
         {sending ? "Starting…" : "Start now"}
       </button>
       <p id={`${id}-note`} className="run-held">

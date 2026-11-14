@@ -906,7 +906,7 @@ describe("run card stack", () => {
   });
 });
 
-describe("run card start now (WT-817)", () => {
+describe("run card start now", () => {
   afterEach(cleanup);
 
   // The card as the watch page shows it: Start now puts the forced run in place of the run.
@@ -962,5 +962,52 @@ describe("run card start now (WT-817)", () => {
       "Could not start the run now: only a queued run can start now; the run is running",
     );
     expect(within(article).getByRole("button", { name: "Start now" })).toBeEnabled();
+  });
+
+  // A browser moves the focus from the disabled button to the body, and jsdom keeps it on the button. The test moves
+  // the focus to the issue link and then off it, so the body has the focus as in a browser.
+  const focusToBody = (article: HTMLElement) => {
+    const link = within(article).getByRole("link", { name: /^WT-12/ });
+    link.focus();
+    link.blur();
+    expect(document.body).toHaveFocus();
+  };
+
+  it("moves the focus to the Started now note after a start by keyboard", async ({ signal }) => {
+    const user = setupUser(signal);
+    const r = run({ id: "r1", kind: "implementation", status: "queued" });
+    let resolve: (started: Run) => void = () => {};
+    const { article } = startCard(r, () => new Promise<Run>((yes) => (resolve = yes)));
+    within(article).getByRole("button", { name: "Start now" }).focus();
+    await user.keyboard("{Enter}");
+    expect(within(article).getByRole("button", { name: "Starting…" })).toBeDisabled();
+    focusToBody(article);
+    resolve({ ...r, forcedAt: r.updatedAt });
+    await waitFor(() => expect(within(article).getByText(/^Started now/)).toHaveFocus());
+  });
+
+  it("moves the focus back to Start now after a failed start", async ({ signal }) => {
+    const user = setupUser(signal);
+    let reject: (err: Error) => void = () => {};
+    const { article } = startCard(run({ kind: "implementation", status: "queued" }), () => new Promise<Run>((_, no) => (reject = no)));
+    within(article).getByRole("button", { name: "Start now" }).focus();
+    await user.keyboard("{Enter}");
+    focusToBody(article);
+    reject(new ApiRequestError(409, { error: "the run is running" }));
+    expect(await within(article).findByRole("alert")).toHaveTextContent("Could not start the run now: the run is running");
+    expect(within(article).getByRole("button", { name: "Start now" })).toHaveFocus();
+  });
+
+  it("keeps the focus on the element that the user moved it to while the start was sent", async ({ signal }) => {
+    const user = setupUser(signal);
+    const r = run({ id: "r1", kind: "implementation", status: "queued" });
+    let resolve: (started: Run) => void = () => {};
+    const { article } = startCard(r, () => new Promise<Run>((yes) => (resolve = yes)));
+    await user.click(within(article).getByRole("button", { name: "Start now" }));
+    const link = within(article).getByRole("link", { name: /^WT-12/ });
+    link.focus();
+    resolve({ ...r, forcedAt: r.updatedAt });
+    await waitFor(() => expect(within(article).getByText(/^Started now/)).toBeInTheDocument());
+    expect(link).toHaveFocus();
   });
 });
