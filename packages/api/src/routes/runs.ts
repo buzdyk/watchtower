@@ -311,14 +311,15 @@ export async function requireNoActiveRun(
 
 // The runner-restarted wakeups of the run since its last other wakeup. A file-extraction, a scoping-complete
 // and a send-replies wakeup start no agent turn, so they do not count. A usage-limit wakeup is not a stop of the
-// runner: it does not count, and it does not start the count again. A waiting run runs again only on an
-// answer or a chat message, and each of them makes a wakeup, so a wait also starts the count again.
+// runner: it does not count, and it does not start the count again. A drained wakeup is a stop at a safe point of the
+// agent (WT-847): the same. A waiting run runs again only on an answer or a chat message, and each of them makes a
+// wakeup, so a wait also starts the count again.
 async function interruptsInARow(store: Reader, runId: string): Promise<number> {
   const reasons = await store
     .select({ reason: wakeups.reason })
     .from(wakeups)
     .where(
-      and(eq(wakeups.runId, runId), notInArray(wakeups.reason, ["file-extraction", "scoping-complete", "send-replies", "usage-limit"])),
+      and(eq(wakeups.runId, runId), notInArray(wakeups.reason, ["file-extraction", "scoping-complete", "send-replies", "usage-limit", "drained"])),
     )
     .orderBy(desc(wakeups.createdAt), desc(wakeups.seq));
   const other = reasons.findIndex((w) => w.reason !== "runner-restarted");
@@ -653,14 +654,16 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
     // poll resumes it, or it fails after INTERRUPT_LIMIT interrupts in a row, so that a run that stops the
     // runner each time does not loop.
     // With resumeAt, the turn ended at a Claude usage limit: the wakeup is usage-limit, due at resumeAt, and the
-    // limit does not count it. With a runner, 409 RUN_TURN_OF_OTHER_RUNNER when the turn is of another runner.
+    // limit does not count it. With drained, the agent stopped the turn at a safe point for a drain (drain_stop): the
+    // wakeup is drained, and the limit does not count it. With a runner, 409 RUN_TURN_OF_OTHER_RUNNER when the turn is
+    // of another runner.
     .post("/:id/interrupt", async (c) => {
-      const { reason, resumeAt, runner } = await readBody(c, InterruptRun);
+      const { reason, resumeAt, runner, drained } = await readBody(c, InterruptRun);
       const row = await db.write(async (tx) => {
         const run = await requireRun(tx, c.req.param("id"));
         if (run.status !== "running") throw conflict(`only a running run can be interrupted; the run is ${run.status}`);
         requireTurnRunner(run, runner);
-        if (!resumeAt && (await interruptsInARow(tx, run.id)) >= INTERRUPT_LIMIT) {
+        if (!resumeAt && !drained && (await interruptsInARow(tx, run.id)) >= INTERRUPT_LIMIT) {
           const error = `Interrupted ${INTERRUPT_LIMIT} times in a row.`;
           const [row] = await tx
             .update(runs)
@@ -673,7 +676,9 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         }
         const wakeup = resumeAt
           ? { reason: "usage-limit" as const, dueAt: resumeAt }
-          : { reason: "runner-restarted" as const };
+          : drained
+            ? { reason: "drained" as const }
+            : { reason: "runner-restarted" as const };
         await addWakeup(tx, { ...wakeup, runId: run.id, refId: run.id });
         const [row] = await tx
           .update(runs)

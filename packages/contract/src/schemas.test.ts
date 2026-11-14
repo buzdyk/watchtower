@@ -31,6 +31,11 @@ import {
   InProgressWatch,
   DecideSighting,
   DIALOG_CHARS,
+  DrainStop,
+  drainedError,
+  drainedNote,
+  InterruptRun,
+  WakeupReason,
   extractionDialog,
   extractionHintAnswer,
   hintAnswer,
@@ -1002,5 +1007,29 @@ describe("handoff shapes", () => {
     expect(Watch.shape.fullHandoff.safeParse(null).success).toBe(false);
     expect(SetFullHandoff.parse({ fullHandoff: true })).toEqual({ fullHandoff: true });
     expect(SetFullHandoff.safeParse({}).success).toBe(false);
+  });
+});
+
+describe("drain stop", () => {
+  it("DrainStop takes a note that is not blank, and trims it", () => {
+    expect(DrainStop.parse({ note: "  Step 3: the fixes are committed.  " })).toEqual({ note: "Step 3: the fixes are committed." });
+    expect(DrainStop.safeParse({ note: "  " }).success).toBe(false);
+    expect(DrainStop.safeParse({}).success).toBe(false);
+  });
+
+  it("WakeupReason has drained", () => {
+    expect(WakeupReason.parse("drained")).toBe("drained");
+  });
+
+  it("InterruptRun takes drained, and not with resumeAt", () => {
+    expect(InterruptRun.parse({ reason: "r", drained: true })).toEqual({ reason: "r", drained: true });
+    expect(InterruptRun.safeParse({ reason: "r", drained: false }).success).toBe(false);
+    expect(InterruptRun.safeParse({ reason: "r", drained: true, resumeAt: "2026-10-28T15:00:00.000Z" }).success).toBe(false);
+  });
+
+  it("drainedNote gives back the note of drainedError, and an error with no prefix as it is", () => {
+    expect(drainedNote(drainedError(" Next: re-grill. "))).toBe("Next: re-grill.");
+    expect(drainedNote("Other error.")).toBe("Other error.");
+    expect(drainedNote(null)).toBe("");
   });
 });

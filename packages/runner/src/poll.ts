@@ -32,8 +32,9 @@ const NO_HEARTBEAT = "No heartbeat. The runner stopped without a clean shutdown.
 // The missed heartbeats after which a running run that no runner process runs is interrupted.
 const STALE_BEATS = 3;
 
-// The wakeups whose turn completes a turn that was cut: a stop of the runner, or a usage limit.
-const CUT = new Set<string>(["runner-restarted", "usage-limit"]);
+// The wakeups whose turn completes a turn that was cut: a stop of the runner, a usage limit, or a stop of the agent at
+// a safe point for a drain (WT-847).
+const CUT = new Set<string>(["runner-restarted", "usage-limit", "drained"]);
 // The wakeups of an answer of the user. A review-disputed wakeup is not in the set: it is a verdict of the reviewer
 // run, so its block gets no "Your answer waits" note.
 const ANSWERED = new Set<string>(["question-answered", "review-answered"]);
@@ -328,7 +329,7 @@ export function createPoll({
     } else if (wakeup.reason === "question-answered") {
       prompt = answersPrompt(await batchQuestions(r.id, wakeups));
     } else {
-      prompt = await resumePrompt(client, wakeup, questionOpen);
+      prompt = await resumePrompt(client, wakeup, questionOpen, r.error);
       // A run with another open question waits for that answer too: its answer turn gets all the answers. A
       // restart turn that leaves the run waiting, for example of a chat turn on a waiting run, keeps the answers
       // pending too: the answer turn after it gets them.
@@ -557,7 +558,7 @@ export function createPoll({
     for (const id of forcedRuns.keys()) if (!ids.has(id)) forcedRuns.delete(id);
     for (const id of resumeSkips.keys()) if (!ids.has(id)) resumeSkips.delete(id);
     for (const id of issueUnread) if (!ids.has(id)) issueUnread.delete(id);
-    // A runner-restarted or usage-limit wakeup goes before the other wakeups of its run. Its turn completes the
+    // A runner-restarted, usage-limit or drained wakeup goes before the other wakeups of its run. Its turn completes the
     // turn that the stop or the limit cut, and a later wakeup then resumes the run. Else a chat turn ends the
     // run, and the restart turn then resumes a run that has no work to continue.
     const restarted = (w: Wakeup) => CUT.has(w.reason);

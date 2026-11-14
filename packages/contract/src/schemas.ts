@@ -460,6 +460,8 @@ export const PostedReply = z.object({ wakeupId: Id, replyId: Id });
 // the reply round, and its runId is the run of the round.
 // run-stopped: the user stopped the run (POST /runs/:id/stop). Its runId and its refId are the run. The runner
 // stops the turn of the run, and starts no turn of it.
+// drained: the agent stopped its turn at a safe point for a drain of its runner (drain_stop, WT-847). Its refId is
+// the run ID. The runner resumes the session with the note of the stop, as it does a runner-restarted wakeup.
 export const WakeupReason = z.enum([
   "question-answered",
   "review-answered",
@@ -471,6 +473,7 @@ export const WakeupReason = z.enum([
   "usage-limit",
   "send-replies",
   "run-stopped",
+  "drained",
 ]);
 
 // What starts after the filing of an extraction. scope: the new issue is in Scoping, and the link starts
@@ -1293,10 +1296,29 @@ export const UpdateRun = z
 // counted in the INTERRUPT_LIMIT count, and it does not reset that count. runner: the process of the turn
 // that ends, as in UpdateRun. 409 RUN_TURN_OF_OTHER_RUNNER when the turn of the run is of another process.
 // The heartbeat check sends none: it interrupts a turn of another process.
-export const InterruptRun = z.object({ reason: z.string().trim().min(1), resumeAt: Timestamp.optional(), runner: z.uuid().optional() });
+// drained: the agent stopped the turn at a safe point with drain_stop (WT-847). The wakeup is drained, and reason is
+// the drainedError of the note. It is not counted in the INTERRUPT_LIMIT count, and it does not reset that count.
+export const InterruptRun = z
+  .object({
+    reason: z.string().trim().min(1),
+    resumeAt: Timestamp.optional(),
+    runner: z.uuid().optional(),
+    drained: z.literal(true).optional(),
+  })
+  .refine((input) => !(input.drained && input.resumeAt), { message: "a drained interrupt has no resumeAt", path: ["drained"] });
 
-// The most runner-restarted wakeups in a row for one run. The next interrupt without resumeAt fails the run.
-// A usage-limit wakeup is not counted.
+// The input of the watchtower tool drain_stop (WT-847). note: where the work stopped and the next step.
+export const DrainStop = z.object({ note: z.string().trim().min(1) });
+
+// The error of a run that the agent stopped for a drain: the note of drain_stop after this prefix. The drained resume
+// prompt gives the note back to the agent.
+export const DRAINED = "Stopped at a safe point for a drain of the runner. Note: ";
+export const drainedError = (note: string) => `${DRAINED}${note.trim()}`;
+// The note of a drainedError. An error without the prefix is the note as it is.
+export const drainedNote = (error: string | null) => (error?.startsWith(DRAINED) ? error.slice(DRAINED.length) : (error ?? ""));
+
+// The most runner-restarted wakeups in a row for one run. The next interrupt without resumeAt or drained fails the
+// run. A usage-limit or a drained wakeup is not counted.
 export const INTERRUPT_LIMIT = 3;
 
 // The error of the 409 of a change to running on a run that is running.

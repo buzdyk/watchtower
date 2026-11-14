@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { HookCallback, Options, SDKMessage, SDKRateLimitInfo } from "@anthropic-ai/claude-agent-sdk";
-import { ApiRequestError, type ChatBefore, type Client, type Run, samePr, STOPPED_BY_USER, type Team } from "@watchtower/contract";
+import { ApiRequestError, type ChatBefore, type Client, type Run, type RunKind, samePr, STOPPED_BY_USER, type Team } from "@watchtower/contract";
 import { type Bundles, NoBundleError, pluginSkill, type TurnBundle } from "./bundle.ts";
 import { message } from "./errors.ts";
 import { LINEAR_SERVER, pushGate } from "./gate.ts";
@@ -14,13 +14,13 @@ import { runServer, runToolNames, SERVER } from "./mcp-servers.ts";
 import type { Notes } from "./notes.ts";
 import type { createOrder } from "./order.ts";
 import { retryPost } from "./post.ts";
-import { checkSystemAppend, prNumber, skillPrompt, systemAppend } from "./prompts.ts";
+import { checkSystemAppend, drainRequest, prNumber, skillPrompt, systemAppend } from "./prompts.ts";
 import { masked, secretValues, sessionEnv } from "./run-env.ts";
 import { addSubagents, assistantText, LINEAR_NOTES, linearNote, resultError, subagentOf } from "./turn-messages.ts";
 import type { WebSearch } from "./search.ts";
 import type { Slots } from "./slots.ts";
 import { activityLog } from "./tool-activity.ts";
-import { ASK_QUESTION, type createToolset, type Toolset } from "./tools.ts";
+import { ASK_QUESTION, DRAIN_STOP, type createToolset, type Toolset } from "./tools.ts";
 import type { TeamClient } from "./team.ts";
 
 // A run as the runner works on it. A handoff, merge or answer run that the runner just started has the PR that
@@ -71,6 +71,9 @@ export type TurnEnd = {
   stoppedBeforeStart?: boolean;
   // True when the user stopped the run (STOPPED_BY_USER). The api failed the run and locked it.
   stoppedByUser?: boolean;
+  // The note of drain_stop: the agent stopped the turn at a safe point for a drain (WT-847). The outcome is interrupted,
+  // and the interrupt makes a drained wakeup.
+  drained?: string;
 };
 
 export const STOPPED = "The runner stopped before the turn ended.";
@@ -127,6 +130,20 @@ export function skillGate(skills: readonly string[]): HookCallback {
   };
 }
 
+// The drain request (WT-847): while a drain record names the runner, the next tool result of the main agent gets the
+// request of the kind of the run in additionalContext, once per turn. A tool call of a subagent gets none: only the
+// main agent calls drain_stop. A new hook for each turn.
+export function drainHook(draining: () => boolean, kind: RunKind | null): HookCallback {
+  let sent = false;
+  return async (input) => {
+    if (input.hook_event_name !== "PostToolUse" && input.hook_event_name !== "PostToolUseFailure") return {};
+    // The SDK sets agent_id only for the tool calls of a subagent.
+    if (sent || input.agent_id !== undefined || !draining()) return {};
+    sent = true;
+    return { hookSpecificOutput: { hookEventName: input.hook_event_name, additionalContext: drainRequest(kind) } };
+  };
+}
+
 // The agent turn of a run: the toolset and the options of the SDK, the query, and the end of the turn as a TurnEnd.
 // It owns the controllers of the turns, and the documents that each run created.
 export function createAgentTurn({
@@ -153,6 +170,7 @@ export function createAgentTurn({
   delivered,
   leaseLapsed,
   runnerStopped,
+  draining = () => false,
   now,
   log,
 }: {
@@ -191,6 +209,9 @@ export function createAgentTurn({
   leaseLapsed: () => boolean;
   // True after stop().
   runnerStopped: () => boolean;
+  // True while a drain record names this runner (claim.ts drained, WT-847). The turns get the drain request and
+  // drain_stop.
+  draining?: () => boolean;
   now: () => number;
   log: (message: string) => void;
 }) {
@@ -301,6 +322,10 @@ export function createAgentTurn({
       tools.asked() ? { continue: false, stopReason: "Waiting for an answer in Watch Tower." } : {};
     const stopAfterHandBack: HookCallback = async () =>
       tools.handedBack() ? { continue: false, stopReason: "Handed back to Scoping." } : {};
+    const stopAfterDrain: HookCallback = async () =>
+      tools.drained() !== null ? { continue: false, stopReason: "Stopped for a drain of the runner." } : {};
+    // The kind of a run from before the kinds: a dev run has a branch.
+    const drainRequest = { hooks: [drainHook(draining, r.kind ?? (r.branch ? "dev" : "scoping"))] };
 
     // Before the toolset. Without the proxy, the agent runs without Linear: no server, no allow rule and no prompt
     // lines.
@@ -320,6 +345,7 @@ export function createAgentTurn({
     const tools = toolset({
       client,
       runId: r.id,
+      draining,
       chatId: r.chatId,
       issue: r.issue,
       readsLinear: withLinear || chatRun,
@@ -432,15 +458,18 @@ export function createAgentTurn({
               preset: "claude_code",
               append: systemAppend(true, false, undefined, true, true, true, bundle.dir),
             },
-            // The activity hooks, the skill gate and the stop after ask_question. No push gate. The hooks of the
-            // settings run too.
+            // The activity hooks, the skill gate, the drain request and the stop after ask_question and drain_stop. No
+            // push gate. The hooks of the settings run too.
             hooks: {
               ...activity.hooks,
               PreToolUse: [gateSkills],
               PostToolUse: [
                 { matcher: `mcp__${SERVER}__${ASK_QUESTION}`, hooks: [stopAfterQuestion] },
+                { matcher: `mcp__${SERVER}__${DRAIN_STOP}`, hooks: [stopAfterDrain] },
+                drainRequest,
                 ...activity.hooks.PostToolUse,
               ],
+              PostToolUseFailure: [...activity.hooks.PostToolUseFailure, drainRequest],
             },
             ...(resumeId ? { resume: resumeId } : {}),
           }
@@ -514,8 +543,11 @@ export function createAgentTurn({
                 ...(tools.tools.some((t) => t.name === HAND_BACK)
                   ? [{ matcher: `mcp__${SERVER}__${HAND_BACK}`, hooks: [stopAfterHandBack] }]
                   : []),
+                { matcher: `mcp__${SERVER}__${DRAIN_STOP}`, hooks: [stopAfterDrain] },
+                drainRequest,
                 ...activity.hooks.PostToolUse,
               ],
+              PostToolUseFailure: [...activity.hooks.PostToolUseFailure, drainRequest],
             },
             // The SDK sends the text of a subagent only with this option. The messages of the watch show the
             // text of each subagent in its group.
@@ -590,9 +622,9 @@ export function createAgentTurn({
       await bundle?.remove();
     }
     // The SDK fires no Stop or StopFailure hook for a turn that a PostToolUse hook ends with continue: false
-    // (stopAfterQuestion, stopAfterHandBack), for an aborted query, or for a query that throws, so the runner posts
-    // the stop of a turn whose query started. stop() posts nothing when the last activity of the run is a stop of
-    // the agent.
+    // (stopAfterQuestion, stopAfterHandBack, stopAfterDrain), for an aborted query, or for a query that throws, so the
+    // runner posts the stop of a turn whose query started. stop() posts nothing when the last activity of the run is a
+    // stop of the agent.
     if (queried) activity.stop();
     // The last activity of the turn is in the store before the run gets its status, or the wait ends after
     // ACTIVITY_FLUSH_MS.
@@ -614,6 +646,13 @@ export function createAgentTurn({
 
     // A stop after the question is a normal pause: run() sets the run waiting.
     if (tools.asked()) return { outcome: "waiting", error: null };
+    // The agent stopped at a safe point for a drain (WT-847), also when the stop of the runner came after the call. The
+    // note goes to the messages, and the interrupt makes a drained wakeup: the run resumes with the note.
+    const drainNote = tools.drained();
+    if (drainNote !== null) {
+      await endMessage(masked(`The agent stopped at a safe point for a drain of the runner. Note: ${drainNote}`, env));
+      return { outcome: "interrupted", error: null, drained: drainNote };
+    }
     // A hand back ends the run, also when the stop comes before the turn ends.
     if (stopped && !tools.handedBack()) return { outcome: "interrupted", error };
     // A Claude usage limit stopped the turn. The run is interrupted, also in a chat turn on a waiting run, and
