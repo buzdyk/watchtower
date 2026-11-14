@@ -265,7 +265,7 @@ function AboutLine({ chat }: { chat: Chat }) {
     <p className="card-meta">
       {/* The failed read is a new alert element, as in LoadState. */}
       {error ? (
-        <span key="error" role="alert">
+        <span key="error" className="state-error" role="alert">
           About the {kind}: could not load it: {error}
         </span>
       ) : (
