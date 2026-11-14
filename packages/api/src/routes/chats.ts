@@ -141,8 +141,8 @@ async function itemPrompt(store: Reader, item: ChatItem): Promise<string> {
 }
 
 // Chat of an extraction or an ask: a new chat about the item and its first run, or the chat that the item has, also a
-// closed one. The item stays as it is. 409 with blocked when the item has no chat and cannot get one. A second Chat at
-// the same time breaks the unique index of its column, in a savepoint, and gets the chat of the first.
+// closed one. The item stays as it is. 409 with blocked when the item has no chat and cannot get one. A rival chat
+// after the read breaks the unique index of its column in a savepoint, and Chat gives the rival chat.
 export async function chatAbout(store: Store, item: ChatItem): Promise<{ started: ChatOfItem; created: boolean }> {
   const before = await chatOfItem(store, item);
   if (before) return { started: { chat: before, run: null }, created: false };

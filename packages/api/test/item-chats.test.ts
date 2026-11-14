@@ -1,7 +1,9 @@
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import type { Client } from "@watchtower/contract";
+import type { Store } from "../src/db/index.ts";
 import { asks, chats, extractions, watches } from "../src/db/schema.ts";
+import { chatAbout } from "../src/routes/chats.ts";
 import { agentRun, issueInput, setup } from "./helpers.ts";
 
 // Chat on an extraction or an ask starts a chat about the item (WT-875). The item stays as it is, and has one chat
@@ -198,5 +200,41 @@ describe("the store", () => {
       cause: { constraint: "chats_ask_unique" },
     });
     expect((await db.select().from(chats)).map((c) => c.id).sort()).toEqual([chat.id, "c3"].sort());
+  });
+});
+
+describe("chatAbout", () => {
+  // The write lock runs the writes one at a time, so a request reads the chat of the first. The unique index also
+  // rejects a second chat: here a rival chat comes after the read, and the insert of Chat in its savepoint breaks it.
+  it("gives the rival chat when a rival chat of the item comes after the read", async () => {
+    const { client, db, run } = await running();
+    const e = await client.extractions.record({ runId: run.id, ...extraction });
+    const result = await db.transaction(async (tx) => {
+      const store = new Proxy(tx, {
+        get(target, prop) {
+          if (prop === "transaction") {
+            return async (fn: Parameters<Store["transaction"]>[0]) => {
+              await target.insert(chats).values({ id: "rival", team: "WT", createdAt: new Date().toISOString(), extractionId: e.id });
+              return target.transaction(fn);
+            };
+          }
+          const value = Reflect.get(target, prop, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      return chatAbout(store, {
+        kind: "extraction",
+        id: e.id,
+        title: e.title,
+        body: e.body,
+        watchId: e.watchId,
+        chatId: e.chatId,
+        team: "WT",
+        blocked: null,
+        facts: [],
+      });
+    });
+    expect(result).toMatchObject({ created: false, started: { chat: { id: "rival", extractionId: e.id }, run: null } });
+    expect((await db.select().from(chats)).map((c) => c.id)).toEqual(["rival"]);
   });
 });
