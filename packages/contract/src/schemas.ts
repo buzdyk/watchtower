@@ -1973,8 +1973,8 @@ export const AskStatus = z.enum(["open", "done", "dismissed"]);
 
 export const Ask = z.object({
   id: Id,
-  // A chat run records no ask: an ask of a chat is a record from before ADR 0038.
-  // The watch or the chat of the row: exactly one of the two is set (ADR 0038).
+  // The watch or the chat of the row: exactly one of the two is set (ADR 0038). A chat run records no ask, so only an
+  // ask from before ADR 0038 has a chatId.
   watchId: Id.nullable(),
   chatId: Id.nullable(),
   runId: Id,
