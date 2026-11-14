@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Link, useSearchParams } from "react-router";
 import {
   type OpsAction,
@@ -181,7 +181,7 @@ function OpsTeam({ team }: { team: string }) {
   const drain = useRunners().live.data?.find((r) => r.team === team)?.drain ?? null;
   const drainLine = drain !== null && Date.parse(drain.until) > now && (
     // A new line for each drain, so that the error of a press is of that drain.
-    <DrainLine key={drain.since} team={team} drain={drain} ops={data} />
+    <DrainLine key={drain.since} team={team} drain={drain} ops={data} announce={setAnnouncement} />
   );
 
   const start = async (action: OpsAction) => {
@@ -285,6 +285,8 @@ function OpsTeam({ team }: { team: string }) {
           role="tabpanel"
           aria-labelledby={`${id}-${t.key}-tab`}
           hidden={tab !== t.key}
+          // The panel gets the focus when the drain line goes with the focus in it.
+          tabIndex={-1}
         >
           {tab === t.key && t.key === "releases" && (
             <>
@@ -335,8 +337,30 @@ function OpsTeam({ team }: { team: string }) {
 // The drain before a restart of the runner (WT-818): the ops run that drains, the runs of the team that are still
 // running, and the time left until until. The restart waits for these runs. "Go on now" removes the drain record, and
 // the restart runs at once. The ops runs of the team are not in the list: the drain does not wait for them.
-function DrainLine({ team, drain, ops }: { team: string; drain: RunnerDrain; ops: OpsState | undefined }) {
+function DrainLine({
+  team,
+  drain,
+  ops,
+  announce,
+}: {
+  team: string;
+  drain: RunnerDrain;
+  ops: OpsState | undefined;
+  announce: (text: string) => void;
+}) {
   const id = useId();
+  const section = useRef<HTMLElement>(null);
+  const mounted = useRef(false);
+  // The line goes after "Go on now", or at a load or at until. When the focus is in the line, the tab panel of the
+  // line gets the focus. The line is still in the page when this cleanup runs.
+  useLayoutEffect(() => {
+    mounted.current = true;
+    const el = section.current;
+    return () => {
+      mounted.current = false;
+      if (el?.contains(document.activeElement)) el.closest<HTMLElement>("[role=tabpanel]")?.focus();
+    };
+  }, []);
   const client = useClient();
   const { live } = useRunners();
   const now = useNow();
@@ -350,8 +374,15 @@ function DrainLine({ team, drain, ops }: { team: string; drain: RunnerDrain; ops
   const end = async () => {
     setEnding(true);
     setError(null);
+    // A screen reader reads the status only when its text changes. The same text again must first go away.
+    announce("");
     try {
       await client.runners.endDrain({ team });
+      if (mounted.current) {
+        // A browser moves the focus from the disabled button to the body. Then the tab panel gets the focus.
+        if (document.activeElement === document.body) section.current?.closest<HTMLElement>("[role=tabpanel]")?.focus();
+        announce("The drain ended. The restart runs now.");
+      }
       // The change event of runner_report loads the runners again. The line goes now, not at that load. A load can
       // show a new drain before the response arrives: that drain stays.
       live.update((list) => list.map((r) => (r.team === team && r.drain?.since === drain.since ? { ...r, drain: null } : r)));
@@ -362,7 +393,7 @@ function DrainLine({ team, drain, ops }: { team: string; drain: RunnerDrain; ops
   };
 
   return (
-    <section className="checkout-state checkout-warn ops-drain" aria-labelledby={`${id}-title`}>
+    <section ref={section} className="checkout-state checkout-warn ops-drain" aria-labelledby={`${id}-title`}>
       <p className="card-meta">
         <span id={`${id}-title`}>Drain before a restart of the runner</span>
         <span>

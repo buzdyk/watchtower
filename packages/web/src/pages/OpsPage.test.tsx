@@ -996,6 +996,33 @@ describe("ops page", () => {
       await vi.waitFor(() => expect(within(page(v)).queryByText("Drain before a restart of the runner")).not.toBeInTheDocument());
     });
 
+    it("says that the drain ended and keeps the focus in the page when the line goes after Go on now", async ({ signal }) => {
+      const user = setupUser(signal);
+      let state: RunnerDrain | null = drain();
+      const c = client(() => state, {
+        endDrain: async () => {
+          state = null;
+        },
+      });
+      const v = view(c, COMMANDS);
+      within(await line(v)).getByRole("button", { name: "Go on now" }).focus();
+      await user.keyboard("{Enter}");
+      await vi.waitFor(() => expect(within(page(v)).queryByText("Drain before a restart of the runner")).not.toBeInTheDocument());
+      expect(document.activeElement).not.toBe(document.body);
+      expect(page(v)).toContainElement(document.activeElement as HTMLElement);
+      expect(announcement(v)).toHaveTextContent("The drain ended. The restart runs now.");
+    });
+
+    it("gives the focus to the tab panel when the line goes at a load with the focus in it", async () => {
+      let state: RunnerDrain | null = drain();
+      const v = view(client(() => state), COMMANDS);
+      within(await line(v)).getByRole("button", { name: "Go on now" }).focus();
+      state = null;
+      await act(async () => changes.change("runner_report"));
+      await vi.waitFor(() => expect(within(page(v)).queryByText("Drain before a restart of the runner")).not.toBeInTheDocument());
+      expect(document.activeElement).toBe(within(page(v)).getByRole("tabpanel", { name: "Commands" }));
+    });
+
     it("keeps the line of a new drain when the end of the old drain arrives after it", async ({ signal }) => {
       const user = setupUser(signal);
       let state: RunnerDrain | null = drain();
