@@ -170,7 +170,8 @@ function RunnerHead({ id, team }: { id: string; team: string }) {
           )}
           {/* The lease is the heartbeat of the runner: each renew sets heartbeatAt. After a failed refresh, the list is
               old, so the head says neither Online nor Offline. The time is outside the status, so the status does not
-              change on each tick of the clock. */}
+              change on each tick of the clock. A runner with a report and no heartbeatAt is from before the column:
+              its last heartbeat is unknown. */}
           {!stale && (
             <span>
               <span role="status">{held ? "Online" : "Offline"}</span>
@@ -178,6 +179,8 @@ function RunnerHead({ id, team }: { id: string; team: string }) {
                 <>
                   , last heartbeat <Time at={runner.heartbeatAt} />
                 </>
+              ) : runner?.report ? (
+                ", last heartbeat unknown"
               ) : (
                 ", no heartbeat yet"
               )}

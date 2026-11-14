@@ -97,7 +97,7 @@ describe.each(["/", "/ops"])("the runner rows on %s", (path) => {
         "acme/watchtower",
         "host unknown",
         "code unknown",
-        "Online, no heartbeat yet",
+        "Online, last heartbeat unknown",
         "Runner pid 40 holds the lease.",
         "Version current.",
       ]),
@@ -275,11 +275,12 @@ describe.each(["/", "/ops"])("the heartbeat, the host, the code and the runs of 
   it.each([
     ["no lease", null],
     ["a lease that is over", over],
-  ])("says Offline with the last heartbeat for %s, and no heartbeat yet when it has none", async (_, lease) => {
+  ])("says Offline with the last heartbeat for %s, and last heartbeat unknown for a report with no heartbeat", async (_, lease) => {
     const heartbeatAt = ago(3 * 60_000 + 50_000);
     const v = view(fakeClient(twoTeams({ runners: async () => [runner("NS", { lease }), runner("WT", { lease, heartbeatAt })] })), path);
     await waitFor(async () => expect(head(await row(v, "WT"))).toHaveTextContent("Offline, last heartbeat 4 minutes ago"));
-    expect(head(await row(v, "NS"))).toHaveTextContent("Offline, no heartbeat yet");
+    expect(head(await row(v, "NS"))).toHaveTextContent("Offline, last heartbeat unknown");
+    expect(head(await row(v, "NS"))).not.toHaveTextContent("no heartbeat yet");
     expect(head(await row(v, "NS"))).not.toHaveTextContent("Online");
   });
 
