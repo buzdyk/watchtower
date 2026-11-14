@@ -6,7 +6,7 @@ import { useClient } from "../client.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { NewCount } from "../components/Announce.tsx";
 import { DiskHold } from "../components/DiskHold.tsx";
-import { MAIN_TEAM, teamOfIssue, useTeams } from "../runners.tsx";
+import { teamOfIssue, useTeams } from "../runners.tsx";
 import { NotifyButton } from "../questionAlerts.tsx";
 import { useOpenSightings } from "../openSightings.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
@@ -241,15 +241,17 @@ function WatchTeamsLoad({ onLoad }: { onLoad: (teams: WatchTeams | null) => void
   return null;
 }
 
-// The teams in the order of the teams of the runners. Before the first load of the watches, a question with no issue has
-// no team yet. After a failed load, or for a watch that is not in the list, it counts as WT.
+// The teams in the order of the teams of the runners. Only the loaded watches give the team of a question with no issue:
+// an ops watch can be of each team (ADR 0033). Before the first load of the watches, after a failed load, and for a
+// watch that is not in the list, the question has no team and gets no line.
 function Holds({ shown, watchTeams }: { shown: OpenQuestion[]; watchTeams: WatchTeams | null }) {
   const teams = useTeams();
   const of = new Set(
     shown.flatMap(({ question }) => {
       if (question.issue) return [teamOfIssue(question.issue)];
-      if (watchTeams === null) return [];
-      return [(watchTeams !== "failed" && question.watchId !== null && watchTeams.get(question.watchId)) || MAIN_TEAM];
+      if (watchTeams === null || watchTeams === "failed" || question.watchId === null) return [];
+      const team = watchTeams.get(question.watchId);
+      return team ? [team] : [];
     }),
   );
   return [...teams.filter((t) => of.has(t)), ...[...of].filter((t) => !teams.includes(t))].map((team) => (

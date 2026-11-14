@@ -1280,14 +1280,17 @@ describe("the disk hold on the questions page", () => {
     expect(disk).not.toHaveBeenCalledWith({ team: "WT" });
   });
 
-  it("takes WT for an ops question when the watches do not load", async () => {
+  // An ops watch can be of each team (ADR 0033): WT is not a team for the question.
+  it("shows no line for an ops question when the watches do not load", async () => {
     const disk = vi.fn(async () => held());
     const watches = vi.fn(async (): Promise<never> => {
       throw new Error("down");
     });
     const v = await page({ runs: async () => [run(), opsRun("r2", "w2")], open: async () => [question({ issue: null, watchId: "w2", runId: "r2" })], watches, disk });
-    expect(await v.findByText(/^Disk space of WT is low/)).toBeInTheDocument();
-    expect(disk).toHaveBeenCalledWith({ team: "WT" });
+    await waitFor(() => expect(watches).toHaveBeenCalled());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 100)));
+    expect(disk).not.toHaveBeenCalledWith({ team: "WT" });
+    expect(hold(v)).toBeNull();
   });
 
   it("keeps the line of a team when an ops question opens and the next disk load fails", async () => {
