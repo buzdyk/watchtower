@@ -4,13 +4,20 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { ApiRequestError, OpsAction } from "@watchtower/contract";
+import { ApiRequestError, OpsAction, RunnerDrain } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { DRAIN, drainEndLine, executeNote, GO_ON, NOT_IN_LOOP, NOT_INSTALLED, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP, SUPERVISOR_RESTART } from "../src/ops-tools.ts";
 import { changesSupervisor, commandEnv, composeJson, createOps, type Exec, FETCH_TIMEOUT_MS, githubRepo, INSTALL_TIMEOUT_MS, EXEC_OUTPUT_MAX, KILL_GRACE_MS, MERGE_TIMEOUT_MS, OPS_COMMANDS, MAIN_LINE_FORMAT, OUTPUT_TAIL, parseComposePs, parseMainLine, parseStatus, pullFollowUp, spawnExec, spawnStreams, STEP_TIMEOUTS } from "../src/ops.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
+import { drainRunner } from "../src/drain.ts";
 import { deferred, message, question, release, run, serveRuns } from "./fakes.ts";
 import { callTool, DIFF, type ExecState, fakeExec, HEALTHY, isRead, MERGE_BASE, opsSetup } from "./ops-fakes.ts";
+
+// drainRunner is the real function, unless a test makes it throw: so a test pins the catch of op_execute alone.
+vi.mock("../src/drain.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/drain.ts")>();
+  return { ...actual, drainRunner: vi.fn(actual.drainRunner) };
+});
 
 const running = [run({ id: "dev1", kind: "implementation", issue: "WT-7", status: "running" })];
 const answered = (optionKey: string, runId = "ops1") =>
@@ -356,13 +363,22 @@ describe("the drain of op_execute", () => {
 
   it("a drain that throws does not stop the restart", async () => {
     const { call, fake, log, tools } = await drainSetup("up", DRAIN);
-    // A record with no until: the drain function throws after the write.
-    fake.runner.drain.mockResolvedValue(undefined as never);
-    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, drain: { end: "failed" } });
+    vi.mocked(drainRunner).mockRejectedValueOnce(new Error("the drain broke"));
+    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, drain: { end: "failed", error: "the drain broke" } });
     expect(log).toEqual(["make up"]);
-    expect(drainTexts(fake).at(-1)).toMatch(/^The drain failed: .+ The restart runs at once\.$/);
+    expect(drainTexts(fake)).toEqual(["The drain failed: the drain broke. The restart runs at once."]);
     await call(OP_FINISH, { status: "failed", summary: "Test." });
-    expect(tools.finished()!.summary).toMatch(/The drain failed: .+ The restart ran at once\./);
+    expect(tools.finished()!.summary).toContain("The drain failed: the drain broke. The restart ran at once.");
+  });
+
+  // The real client parses the body of the write with RunnerDrain, and throws on a body that it cannot read.
+  it("a write of the drain record that gives a body the contract cannot read: no drain, and the restart runs", async () => {
+    const { call, fake, log } = await drainSetup("up", DRAIN);
+    // A body with no since and no until: the parse of the real client throws.
+    fake.runner.drain.mockImplementation(async (input) => RunnerDrain.parse(input));
+    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, drain: { end: "skipped" } });
+    expect(log).toEqual(["make up"]);
+    expect(drainTexts(fake).at(-1)).toMatch(/^No drain: the write of the drain record failed \(.+\)\. The restart runs at once\.$/s);
   });
 
   it(`takes the newest answer ${GO_ON} or ${DRAIN} of this run`, async () => {
