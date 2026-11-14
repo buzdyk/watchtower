@@ -8904,9 +8904,20 @@ describe("search_web", () => {
       usage?.({ "claude-haiku-5-5": modelUsage() });
       return FENCE;
     });
+    const posted = deferred();
     const { fake, runner } = setup({ found: issue({ status: "Scoping" }), queue: [run()], webSearch, script: searchOnce });
+    fake.runs.addUsage.mockImplementationOnce(async () => {
+      await posted.promise;
+      return { inputTokens: 100, outputTokens: 20, cacheReadTokens: 3000, cacheCreationTokens: 400, costUsd: 0.5, queries: 1 };
+    });
     await runner.claim();
+    await vi.waitFor(() => expect(fake.runs.addUsage).toHaveBeenCalled());
+    await settled();
+    // The flush before the status of the run waits for the search usage post. A scoping run ends as waiting.
+    expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: expect.any(String) }));
+    posted.resolve();
     await runner.idle();
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", expect.objectContaining({ status: "waiting" }));
     expect(fake.runs.addUsage.mock.calls.map(([runId, body]) => [runId, body.source, Object.keys(body.models)])).toEqual([["run1", "search", ["claude-haiku-5-5"]]]);
   });
 

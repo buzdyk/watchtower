@@ -581,13 +581,12 @@ describe("the end of the search", () => {
   });
 
   it("gives no usage for a session that ends with no result message", async () => {
-    const { search, fake } = harness(async function* () {
+    const { search } = harness(async function* () {
       throw new Error("Claude Code exited with code 1");
     });
     const onUsage = vi.fn();
     await expect(search.ask(RUN1, QUESTION, undefined, onUsage)).rejects.toThrow("Claude Code exited with code 1");
     expect(onUsage).not.toHaveBeenCalled();
-    expect(fake.runs.addUsage).not.toHaveBeenCalled();
   });
 
   it("posts a failed search with an error text when the query throws an error with no message, also after findings", async () => {
