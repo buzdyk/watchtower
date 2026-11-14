@@ -183,6 +183,27 @@ describe("layout", () => {
       expect(link.querySelector(".count")).toBeNull();
     }
     expect(client.chats.list).toHaveBeenCalledWith({ closed: false });
+    // Vitest gives an empty string for a CSS import, so the test reads the file.
+    const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
+    const plain = /(^|\})\s*(\/\*[^*]*\*\/\s*)?\.count-plain\s*\{([^}]*)\}/.exec(css)?.[3];
+    expect(plain).toMatch(/(^|[^-])color:\s*var\(--gray-11\);/);
+    expect(plain).toMatch(/font-size:\s*var\(--text-sm\);/);
+    expect(plain).toMatch(/font-variant-numeric:\s*tabular-nums;/);
+    // The plain count stays at the right edge of the nav link, as the bubble does.
+    const right = [...css.matchAll(/([^{}]*)\{([^}]*)\}/g)]
+      .filter((m) => /margin-left:\s*auto;/.test(m[2]!))
+      .flatMap((m) => m[1]!.replace(/\/\*[\s\S]*?\*\//g, "").split(",").map((sel) => sel.trim()));
+    expect(right).toContain(".nav-links .count-plain");
+  });
+
+  it("updates the Chats count on a change of the chats", async () => {
+    let list = [chatListItem()];
+    const v = view(fakeClient({ chats: async () => list }));
+    const side = v.getByRole("navigation", { name: "Main" });
+    expect(await within(side).findByRole("link", { name: /^Chats\s*1\s*open$/ })).toBeInTheDocument();
+    list = [chatListItem(), chatListItem({ id: "c2" })];
+    await act(async () => changes.change("chats"));
+    expect(await within(side).findByRole("link", { name: /^Chats\s*2\s*open$/ })).toBeInTheDocument();
   });
 
   it("shows no count on a stage with no open watches", async () => {
