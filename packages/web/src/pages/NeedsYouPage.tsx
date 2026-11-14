@@ -26,8 +26,8 @@ import { useUnfiledExtractions } from "../unfiledExtractions.tsx";
 import { useLive, useNow } from "../useLive.ts";
 import { inProgressTitle } from "./WatchesPage.tsx";
 
-// The issue sync of a team runs each few minutes. A last sync older than this says that the copy of the issues is
-// stale.
+// The runner syncs the issues of its team each minute while it holds the lease. A last sync older than this says that
+// the copy of the issues is stale.
 export const SYNC_MAX_AGE_MS = 10 * 60_000;
 
 type Loaded<T> = { data: T | undefined; error: Error | undefined };

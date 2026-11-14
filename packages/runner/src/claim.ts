@@ -40,7 +40,7 @@ import type { Slots } from "./slots.ts";
 const CLAIM_RETRY_MAX_MS = 60 * 60_000;
 
 // The reason of the claim stop when the contract of the runner is not the contract of the api. It has no
-// period at its end, as the other reasons: the log and the runner row of the Ops page add one.
+// period at its end, as the other reasons: the log and the web app add one.
 export const CONTRACT_STOP =
   "The contract of this runner is not the contract of the api. Restart the runner: make runner, or the runner action of the Ops page";
 
