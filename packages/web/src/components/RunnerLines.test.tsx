@@ -341,12 +341,14 @@ describe("the claim of the runner", () => {
   });
 });
 
-describe("the turns of the runner (WT-817)", () => {
+describe("the turns of the runner", () => {
   const at = (ms: number) => new Date(Date.now() + ms).toISOString();
-  const withSlots = (slots: RunnerReport["slots"]) =>
+  const heldLease = () => ({ runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: at(30_000) });
+  type Lease = ReturnType<typeof heldLease> | null;
+  const withSlots = (slots: RunnerReport["slots"], lease: Lease = heldLease()) =>
     fakeClient({
       runners: async () => [
-        { team: "WT", lease: null, drain: null, report: { claimStop: null, usageLimit: null, repo: null, contract: null, slots, reportedAt: at(0) } },
+        { team: "WT", lease, drain: null, report: { claimStop: null, usageLimit: null, repo: null, contract: null, slots, reportedAt: at(0) } },
       ],
     });
   const head = async () => (await within(await screen.findByRole("list", { name: "Runners" })).findByText("WT")).closest("p")!;
@@ -364,7 +366,40 @@ describe("the turns of the runner (WT-817)", () => {
   it("shows no line of the turns for a report with no slots", async () => {
     renderApp(withSlots(null));
     const p = await head();
+    await waitFor(() => expect(p).toHaveTextContent("Runner pid 40 holds the lease."));
+    expect(p).not.toHaveTextContent(/turns/);
+  });
+
+  // DELETE /runner/lease keeps the last report, so its turns are old.
+  it("shows no line of the turns after the lease is released", async () => {
+    renderApp(withSlots({ maxRuns: 5, active: 6, forced: 1 }, null));
+    const p = await head();
     await waitFor(() => expect(p).toHaveTextContent("No runner holds the lease."));
+    expect(p).not.toHaveTextContent(/turns/);
+  });
+
+  it("shows no line of the turns when the lease is over", async () => {
+    renderApp(withSlots({ maxRuns: 5, active: 6, forced: 1 }, { ...heldLease(), expiresAt: at(-60_000) }));
+    const p = await head();
+    await waitFor(() => expect(p).toHaveTextContent("No runner holds the lease."));
+    expect(p).not.toHaveTextContent(/turns/);
+  });
+
+  it("shows no line of the turns after a failed refresh", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let load: () => Promise<{ team: string; report: RunnerReport; lease: Lease; drain: null }> = async () => ({
+      team: "WT",
+      lease: heldLease(),
+      drain: null,
+      report: { claimStop: null, usageLimit: null, repo: null, contract: null, slots: { maxRuns: 5, active: 6, forced: 1 }, reportedAt: at(0) },
+    });
+    const client = fakeClient({ runners: async () => [await load()] });
+    renderApp(client);
+    const p = await head();
+    await waitFor(() => expect(p).toHaveTextContent("6 of 5 turns (1 forced)"));
+    load = down;
+    await reload();
+    await waitFor(() => expect(p).toHaveTextContent("Could not refresh the lease."));
     expect(p).not.toHaveTextContent(/turns/);
   });
 });

@@ -1,3 +1,4 @@
+import type { RunnerReport } from "@watchtower/contract";
 import { useId } from "react";
 import { Link } from "react-router";
 import { MAIN_TEAM, useRunners, useTeams, useTeamsFailed } from "../runners.tsx";
@@ -21,11 +22,9 @@ export function RepoOf({ team }: { team: string }) {
   return report.repo ? <code>{report.repo}</code> : <span>repo unknown</span>;
 }
 
-// The agent turns of the runner of the team from its last report (WT-817): the active turns of max_runs, and the turns
-// in the forced slot, which can take the count over max_runs. Nothing for a report with no slots, from an older runner.
-function TurnsOf({ team }: { team: string }) {
-  const { data } = useRunners().live;
-  const slots = data?.find((r) => r.team === team)?.report?.slots;
+// The agent turns of the runner of the team from its last report: the active turns of max_runs, and the turns in the
+// forced slot, which can take the count over max_runs. Nothing for a report with no slots, from an older runner.
+function TurnsOf({ slots }: { slots: RunnerReport["slots"] | undefined }) {
   if (!slots) return null;
   return (
     <span>
@@ -99,7 +98,9 @@ function RunnerHead({ id, team }: { id: string; team: string }) {
               </>
             )}
           </span>
-          <TurnsOf team={team} />
+          {/* A released lease keeps the last report, and a failed refresh keeps an old list: the turns are current only
+              while a runner holds the lease. */}
+          {held && !stale && <TurnsOf slots={runner?.report?.slots} />}
           <span role="status">
             {older ? (
               <>
