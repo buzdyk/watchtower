@@ -29,7 +29,7 @@ api. No file gives settings.
 | Edit | A person edits the settings in the web app. A run cannot write them: no MCP tool and no runner client method writes. |
 | Load | The runner reads the settings of its team at start, and again on each change. The next decision uses the new value. No restart. |
 | `--max-runs` | The flag of `serve` still goes over `max_runs` of the store. |
-| Seed | A migration writes `WT` version 1 with the values of `watchtower.yaml` on `main`. |
+| Seed | A migration writes `WT` version 1 with the values of `watchtower.yaml` on `main`, without the `watchtower.yaml` hold path. |
 
 Rejected:
 
@@ -42,7 +42,7 @@ Rejected:
 
 - No PR review applies to a change of `auto_merge` or `merge_hold_paths`. The versions and their
   notes are the record.
-- `watchtower.yaml` leaves the default hold paths.
+- `watchtower.yaml` is not a default hold path.
 - A change to a setting applies to the next decision of the runner, with no PR and no restart.
 - A run cannot change the settings of its team.
 

@@ -6,7 +6,7 @@
 
 [ADR 0030](0030-a-search-session-reads-the-web-for-scoping-runs-and-chats.md) adds the file of the search session, `packages/runner/src/search.ts`, to the default hold paths and to `merge_hold_paths` of `watchtower.yaml`: it holds the limits of the search session.
 
-[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves `auto_merge` and `merge_hold_paths` from `watchtower.yaml` to the runner settings of the team in the store. `watchtower.yaml` leaves the default hold paths.
+[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves `auto_merge` and `merge_hold_paths` from `watchtower.yaml` to the runner settings of the team in the store. `watchtower.yaml` is not a default hold path.
 
 Status: accepted
 Date: 2026-10-31
