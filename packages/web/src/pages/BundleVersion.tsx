@@ -1,6 +1,6 @@
 import { Link, useParams, useSearchParams } from "react-router";
 import type { BundleFile, BundleVersionSummary } from "@watchtower/contract";
-import { diffPath, versionPath } from "../bundles.ts";
+import { bundlePath, diffPath, versionPath } from "../bundles.ts";
 import { useClient } from "../client.tsx";
 import { PageState } from "../components/PageBody.tsx";
 import { useScrollBox } from "../components/scrollBox.ts";
@@ -20,7 +20,7 @@ function BundleVersionPage({ name, number }: { name: string; number: number }) {
   const version = useLive(() => client.bundles.version(name, number).then((v) => [v]));
   const versions = useLive(() => client.bundles.versions(name), topicsOf("bundleVersions"));
   const current = versions.data?.[0]?.number;
-  const edit = `/bundles/${encodeURIComponent(name)}/edit`;
+  const edit = `${bundlePath(name)}/edit`;
   return (
     <section className="page" aria-labelledby="page-title">
       <h1 id="page-title" tabIndex={-1}>

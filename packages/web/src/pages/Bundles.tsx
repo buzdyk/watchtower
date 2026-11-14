@@ -1,10 +1,11 @@
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router";
 import { ApiRequestError, type Bundle, BundleName, type Team } from "@watchtower/contract";
-import { versionPath } from "../bundles.ts";
+import { bundlePath, versionPath } from "../bundles.ts";
 import { useTeams, useTeamsFailed } from "../runners.tsx";
 import { useClient } from "../client.tsx";
 import { PageState } from "../components/PageBody.tsx";
+import { SettingsTabs } from "../components/SettingsTabs.tsx";
 import { Time } from "../components/Time.tsx";
 import { topicsOf } from "../topics.ts";
 import { useLive } from "../useLive.ts";
@@ -24,8 +25,9 @@ export function BundlesPage() {
   return (
     <section className="page" aria-labelledby="page-title">
       <h1 id="page-title" tabIndex={-1}>
-        Bundles
+        Settings
       </h1>
+      <SettingsTabs current="bundles" />
       <PageState state={state} empty="No bundles yet.">
         {(list) => (
           <ol className="stack" aria-label="Bundles">
@@ -52,7 +54,7 @@ function BundleRow({ bundle }: { bundle: Bundle }) {
   return (
     <article className="row" aria-label={name}>
       <p className="card-meta">
-        <Link to={`/bundles/${encodeURIComponent(name)}`}>{name}</Link>
+        <Link to={bundlePath(name)}>{name}</Link>
         {current ? (
           <>
             <span>v{current.number}</span>
@@ -260,7 +262,7 @@ async function hasNoVersion(client: ReturnType<typeof useClient>, name: string):
   }
 }
 
-// /bundles/:name goes to the current version. A bundle with no version shows that, with a link to the editor.
+// /settings/bundles/:name goes to the current version. A bundle with no version shows that, with a link to the editor.
 export function BundleRedirect() {
   const { name = "" } = useParams();
   return <BundleCurrent key={name} name={name} />;
@@ -281,7 +283,7 @@ function BundleCurrent({ name }: { name: string }) {
       </PageState>
       {state.data && (
         <p className="state">
-          <Link to={`/bundles/${encodeURIComponent(name)}/edit`}>Write version 1</Link>
+          <Link to={`${bundlePath(name)}/edit`}>Write version 1</Link>
         </p>
       )}
     </section>

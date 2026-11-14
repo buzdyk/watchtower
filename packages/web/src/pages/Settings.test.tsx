@@ -30,7 +30,14 @@ afterEach(() => vi.restoreAllMocks());
 describe("settings page", () => {
   it("/settings goes to the settings of WT", async () => {
     const v = view(wt(), "/settings");
-    expect(await main(v).findByRole("heading", { level: 1, name: "Settings of WT" })).toBeInTheDocument();
+    expect(await main(v).findByRole("heading", { level: 1, name: "Settings" })).toBeInTheDocument();
+    expect(within(main(v).getByRole("navigation", { name: "Teams" })).getByRole("link", { name: "WT" })).toHaveAttribute("aria-current", "page");
+    // The runner settings are the first tab of the settings, the bundles the second.
+    const tabs = within(main(v).getByRole("navigation", { name: "Settings" })).getAllByRole("link");
+    expect(tabs.map((t) => [t.textContent, t.getAttribute("href"), t.getAttribute("aria-current")])).toEqual([
+      ["Runner", "/settings", "page"],
+      ["Bundles", "/settings/bundles", null],
+    ]);
   });
 
   it("the nav has a Settings item in the minor group", () => {

@@ -292,17 +292,17 @@ const pages: Record<string, Shows> = {
     },
     error: alert,
   },
-  "/bundles": { empty: text("No bundles yet."), data: () => within(main()).findByRole("form", { name: "New bundle" }), error: alert },
-  "/bundles/wt": { empty: text("No version yet."), data: () => within(main()).findByRole("list", { name: "Files" }), error: alert },
-  "/bundles/wt/versions/2": { empty: text("No version yet."), data: () => within(main()).findByRole("list", { name: "Files" }), error: alert },
-  "/bundles/wt/versions/1?file=scripts%2Fprose-lint": {
+  "/settings/bundles": { empty: text("No bundles yet."), data: () => within(main()).findByRole("form", { name: "New bundle" }), error: alert },
+  "/settings/bundles/wt": { empty: text("No version yet."), data: () => within(main()).findByRole("list", { name: "Files" }), error: alert },
+  "/settings/bundles/wt/versions/2": { empty: text("No version yet."), data: () => within(main()).findByRole("list", { name: "Files" }), error: alert },
+  "/settings/bundles/wt/versions/1?file=scripts%2Fprose-lint": {
     empty: alert,
     data: () => within(main()).findByRole("region", { name: /^scripts\/prose-lint/ }),
     error: alert,
   },
-  "/bundles/wt/edit": { empty: text("No file yet."), data: () => within(main()).findByRole("list", { name: "Files" }), error: alert },
-  "/bundles/wt/diff": { empty: alert, data: alert, error: alert },
-  "/bundles/wt/diff?from=1&to=2": { empty: alert, data: () => within(main()).findByRole("list", { name: "Changed files" }), error: alert },
+  "/settings/bundles/wt/edit": { empty: text("No file yet."), data: () => within(main()).findByRole("list", { name: "Files" }), error: alert },
+  "/settings/bundles/wt/diff": { empty: alert, data: alert, error: alert },
+  "/settings/bundles/wt/diff?from=1&to=2": { empty: alert, data: () => within(main()).findByRole("list", { name: "Changed files" }), error: alert },
   "/settings/WT": { empty: text("No version yet."), data: () => within(main()).findByRole("list", { name: "Versions" }), error: alert },
   "/settings/NS": { empty: text("No version yet."), data: () => within(main()).findByRole("list", { name: "Versions" }), error: alert },
   "/settings/WT/versions/2": { empty: alert, data: () => within(main()).findByRole("list", { name: "Changed keys" }), error: alert },
@@ -427,7 +427,7 @@ it("the bundle editor with a file open, a path that is not valid and a 409 has n
     throw new ApiRequestError(409, { error: "the current version of bundle wt is 3" });
   };
   let versions = await states.data.bundleVersions!("wt");
-  renderApp(fakeClient({ ...states.data, writeBundle, bundleVersions: async () => versions }), "/bundles/wt/edit");
+  renderApp(fakeClient({ ...states.data, writeBundle, bundleVersions: async () => versions }), "/settings/bundles/wt/edit");
   const script = await within(main()).findByRole("button", { name: "scripts/prose-lint" });
   act(() => fireEvent.click(script));
   await checkA11y();
@@ -467,8 +467,9 @@ it("the settings form with a glob that is not valid, a 400 and a 409 has no axe 
 });
 
 // The page list of the tests above has a page for each route of the app. A route that only redirects needs no
-// check. The route "*" needs a path that no other route has.
+// check: its element is Navigate, or a component that only gives a Navigate. The route "*" needs a path that no other route has.
 type AppRoute = { path: string; element: string };
+const REDIRECTS = ["Navigate", "UnderSettings"];
 const pattern = (route: string) => new RegExp(`^${route === "/*" ? "/no-such-page" : route.replace(/:[^/]+/g, "[^/]+")}$`);
 const dynamic = (route: string) => route.includes(":");
 
@@ -479,7 +480,7 @@ function unchecked(routes: AppRoute[], paths: string[]): string[] {
   const checks = (route: string, path: string) =>
     pattern(route).test(path) && (!dynamic(route) || !statics.some((r) => pattern(r.path).test(path)));
   return routes
-    .filter((r) => r.element !== "Navigate")
+    .filter((r) => !REDIRECTS.includes(r.element))
     .filter((r) => !paths.some((path) => checks(r.path, path)))
     .map((r) => r.path);
 }
