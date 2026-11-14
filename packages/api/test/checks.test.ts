@@ -440,6 +440,18 @@ describe("release checks", () => {
     expect(await client.runs.claim({ team: "WT" })).toMatchObject({ id: second!.id, status: "running" });
   });
 
+  it("skips a forced queued check run while another check run is active", async () => {
+    const { client } = await setup();
+    const { first, second } = await twoCheckRuns(client);
+    expect(await client.runs.claim({ team: "WT" })).toMatchObject({ id: first.id, status: "running" });
+    expect((await client.runs.startNow(second.id)).forcedAt).not.toBeNull();
+    expect(await client.runs.claim({ team: "WT", forced: true })).toBeNull();
+    expect(await client.runs.claim({ team: "WT" })).toBeNull();
+    expect((await client.runs.get(second.id)).status).toBe("queued");
+    await client.runs.update(first.id, { status: "done" });
+    expect(await client.runs.claim({ team: "WT", forced: true })).toMatchObject({ id: second.id, status: "running" });
+  });
+
   // Two queued check runs of two releases, oldest first.
   async function twoCheckRuns(client: Client) {
     const ended = [];

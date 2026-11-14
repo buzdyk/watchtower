@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { ApiRequestError, type Run } from "@watchtower/contract";
+import { ApiRequestError, INTERRUPT_LIMIT, type Run } from "@watchtower/contract";
 import { runs, watches } from "../src/db/schema.ts";
 import { setup, startRun } from "./helpers.ts";
 
@@ -82,6 +82,48 @@ describe("POST /runs/:id/start-now", () => {
     await client.runs.startNow(run.id);
     await client.runs.claim({ team: "WT" });
     expect((await client.runs.stop(run.id)).forcedAt).toBeNull();
+  });
+
+  it("clears forcedAt when the run fails", async () => {
+    const { client } = await setup();
+    const run = await startRun(client, "WT-1");
+    await client.runs.startNow(run.id);
+    await client.runs.claim({ team: "WT" });
+    expect((await client.runs.update(run.id, { status: "failed", error: "The agent failed." })).forcedAt).toBeNull();
+  });
+
+  it("clears forcedAt when the close of the chat ends its waiting run", async () => {
+    const { client } = await setup();
+    const { chat, run } = await client.chats.start({ prompt: "Look into the logs" });
+    await client.runs.startNow(run.id);
+    await client.runs.claim({ team: "WT" });
+    expect((await client.runs.update(run.id, { status: "waiting" })).forcedAt).not.toBeNull();
+    await client.chats.close(chat.id);
+    expect(await client.runs.get(run.id)).toMatchObject({ status: "done", forcedAt: null });
+  });
+
+  it("clears forcedAt when Mark done ends the run that waits for the publish of its draft", async () => {
+    const { client } = await setup();
+    const run = await startRun(client, "WT-1");
+    await client.runs.startNow(run.id);
+    await client.runs.claim({ team: "WT" });
+    await client.drafts.open("WT-1", { runId: run.id, members: [{ key: "WT-1", updatedAt: "2026-10-20T10:00:00.000Z" }] });
+    expect((await client.runs.update(run.id, { status: "waiting" })).forcedAt).not.toBeNull();
+    await client.watches.done(run.watchId!);
+    expect(await client.runs.get(run.id)).toMatchObject({ status: "done", forcedAt: null });
+  });
+
+  it("clears forcedAt when the run fails at the limit of the interrupts in a row", async () => {
+    const { client } = await setup();
+    const run = await startRun(client, "WT-1");
+    await client.runs.startNow(run.id);
+    await client.runs.claim({ team: "WT" });
+    for (let i = 0; i < INTERRUPT_LIMIT; i++) {
+      expect((await client.runs.interrupt(run.id, "The runner stopped.")).forcedAt).not.toBeNull();
+      for (const w of (await client.wakeups.pending({ team: "WT" })).filter((w) => w.runId === run.id)) await client.wakeups.ack(w.id);
+      await client.runs.update(run.id, { status: "running", error: null });
+    }
+    expect(await client.runs.interrupt(run.id, "The runner stopped.")).toMatchObject({ status: "failed", forcedAt: null });
   });
 });
 
