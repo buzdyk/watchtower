@@ -66,10 +66,10 @@
 // A run at the limit gets a note under the table. A run with no activity, for example a run older than the retention,
 // is not in hours/h, subagents/h and tools/h, and gets a note under the table.
 //
-// With --shapes, two more tables set the thresholds of ADR 0031 by cost (WT-877): the cost of each shape against the
-// faults that it found and the faults that it missed. The rows of the first table are the shapes, as in the main table.
-// The rows of the second table are the size band of the PR and the review value, for example ≤200/full. A run with no
-// shape is not in the second table: a note gives the count. Only the counted handoff runs go in. Columns:
+// With --shapes, two more tables give the data for the thresholds of ADR 0031 (WT-877): the cost of each shape against
+// the faults that it found and the faults that it missed. The rows of the first table are the shapes, as in the main
+// table. The rows of the second table are the size band of the PR and the review value, for example ≤200/full. A run
+// with no shape is not in the second table: a note gives the count. Only the counted handoff runs go in. Columns:
 //
 //   runs       the counted handoff runs of the row.
 //   cost/run   the sum of usage.costUsd (GET /runs) for each run with usage. A note gives the count of the runs with
