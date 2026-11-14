@@ -377,6 +377,16 @@ describe.each(["/", "/ops"])("the heartbeat, the host, the code and the runs of 
     expect(within(wt).queryByRole("list", { name: "Running runs of WT" })).toBeNull();
   });
 
+  it("says Watch, not Chat, for a running run of a watch with no issue", async () => {
+    const runs = async () => [run({ id: "r9", watchId: "w9", issue: null, kind: "check", status: "running" })];
+    const v = view(fakeClient(twoTeams({ runs })), path);
+    const list = await within(await row(v, "WT")).findByRole("list", { name: "Running runs of WT" });
+    const link = within(list).getByRole("link");
+    expect(link).not.toHaveTextContent("Chat");
+    expect(link).toHaveTextContent("Watch");
+    expect(link).toHaveAttribute("href", "/watches/w9");
+  });
+
   it("says run for a running run with no kind", async () => {
     const runs = async () => [run({ id: "r1", watchId: "w1", issue: "WT-553", kind: null, status: "running" })];
     const v = view(fakeClient(twoTeams({ runs })), path);

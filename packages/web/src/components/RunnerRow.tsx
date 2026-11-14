@@ -58,6 +58,10 @@ function CodeOf({ code }: { code: RunnerReport["code"] }) {
 const pageOf = (run: Run) =>
   run.watchId !== null ? `/watches/${encodeURIComponent(run.watchId)}` : `/chats/${encodeURIComponent(run.chatId!)}`;
 
+// The text of the link to the page of a run: Chat for a run of a chat, else the issue of the watch, else Watch. A
+// check run of a watch can have no issue.
+const labelOf = (run: Run) => (run.chatId !== null ? "Chat" : (run.issue ?? "Watch"));
+
 // The running runs of the team, each with a link to the page of its watch or chat. An ops run is not a run of the
 // runner: the supervisor runs it (ADR 0017). Nothing before the first load. After a failed refresh, the list of the
 // last load is old, so the line does not show it.
@@ -82,7 +86,7 @@ function RunningRuns({ team }: { team: string }) {
     <ul className="card-meta runner-runs" aria-label={`Running runs of ${team}`}>
       {running.map((run) => (
         <li key={run.id}>
-          <Link to={pageOf(run)}>{run.issue ?? "Chat"}</Link> {run.kind ?? "run"}
+          <Link to={pageOf(run)}>{labelOf(run)}</Link> {run.kind ?? "run"}
         </li>
       ))}
     </ul>
