@@ -1,5 +1,7 @@
 # 0036. The store holds the runner settings of each team
 
+> [ADR 0040](0040-the-overseer-marks-its-writes.md) changes the Edit row: a request with the headers of the overseer cannot write the settings (403).
+
 Status: accepted
 Date: 2026-11-14
 
