@@ -1182,7 +1182,7 @@ describe("migrations", { timeout: 60_000 }, () => {
     await db.execute(
       sql`INSERT INTO sightings (id, issue, status, watch_id, created_at, decided_at) VALUES ('s7', 'WT-7', 'watched', 'open', ${at}, ${at}), ('s9', 'WT-9', 'watched', 'scope', ${at}, ${at})`,
     );
-    await migrate(db, migrationsFolder, silent);
+    await migrate(db, migrationsUpTo("20261114013326_chat_no_issue"), silent);
     expect(await rows(db, sql`SELECT id, issue FROM watches ORDER BY id`)).toEqual([
       { id: "done", issue: null },
       { id: "open", issue: null },
@@ -1202,18 +1202,21 @@ describe("migrations", { timeout: 60_000 }, () => {
       { id: "s7", status: "watched", watch_id: null },
       { id: "s9", status: "watched", watch_id: "scope" },
     ]);
-    const routes = watchRoutes(api(db));
-    const post = (path: string, body: unknown) =>
+    // The chats migration moves both chats to chats (ADR 0038).
+    await migrate(db, migrationsFolder, silent);
+    expect(await rows(db, sql`SELECT id FROM watches ORDER BY id`)).toEqual([{ id: "scope" }]);
+    const post = (routes: { request: (path: string, init: RequestInit) => Response | Promise<Response> }, path: string, body: unknown) =>
       routes.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-    // The done chat reopens as a chat with no issue.
-    const reopened = await post("/done/reopen", {});
-    expect(reopened.status).toBe(200);
-    expect(await reopened.json()).toMatchObject({ id: "done", issue: null, doneAt: null });
+    // The done chat opens again as a chat with no issue.
+    const opened = await post(chatRoutes(api(db)), "/done/open", {});
+    expect(opened.status).toBe(200);
+    expect(await opened.json()).toMatchObject({ id: "done", closedAt: null });
     // A scoping watch on the issue of the open chat, and a dev watch on the issue of the done chat, start.
-    const scoping = await post("/", { issue: "WT-7", kind: "scoping" });
+    const routes = watchRoutes(api(db));
+    const scoping = await post(routes, "/", { issue: "WT-7", kind: "scoping" });
     expect(scoping.status).toBe(201);
     expect((await scoping.json()).watch.issue).toBe("WT-7");
-    const dev = await post("/", { issue: "WT-8", kind: "implementation" });
+    const dev = await post(routes, "/", { issue: "WT-8", kind: "implementation" });
     expect(dev.status).toBe(201);
     expect((await dev.json()).run).toMatchObject({ kind: "implementation", issue: "WT-8" });
   });
