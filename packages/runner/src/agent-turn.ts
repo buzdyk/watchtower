@@ -359,6 +359,8 @@ export function createAgentTurn({
       teams,
       // Only a check run gets the test tools (ADR 0027). The runner posts with its own token, in the primary checkout.
       ...(test ? { test: { ...test, github, cwd: root } } : {}),
+      // fix_extraction reads the PR of the watch on GitHub before it marks an extraction fixed (WT-595).
+      ...(r.watchId ? { prCheck: { watchId: r.watchId, github, cwd: root } } : {}),
       // Only a scoping run that holds the draft of its issue gets the draft tools. Each query call is a new turn.
       ...(drafting ? { scoping: { turn: randomUUID() } } : {}),
       // A scoping run and a chat search the web through a search session (ADR 0030).

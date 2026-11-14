@@ -320,6 +320,19 @@ export async function withdrawWaitingFixes(tx: Store, run: { id: string; watchId
   }
 }
 
+// Each fixing extraction of the watch goes back to unfiled, as /unfix does, so the merge files it as a leftover
+// (ADR 0016). A fix after the merge is not in the PR.
+export async function unfixMerged(tx: Store, watchId: string) {
+  const fixing = await tx
+    .select({ id: extractions.id, messageId: extractions.fixMessageId })
+    .from(extractions)
+    .where(and(eq(extractions.watchId, watchId), eq(extractions.status, "fixing")));
+  for (const { id, messageId } of fixing) {
+    await withdrawFixMessage(tx, messageId);
+    await tx.update(extractions).set({ status: "unfiled", error: null, decidedBy: null }).where(eq(extractions.id, id));
+  }
+}
+
 // With auto, the action of the answer of the hint: File with no changes, Drop, or Fix here when it is available.
 // Scope, Dev and no answer leave the extraction unfiled for the user. After a failed filing (error), the user
 // decides (ADR 0016), so no action.
@@ -612,7 +625,8 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
       return c.json(row satisfies Extraction);
     })
     // The agent pushed the fix: fix_extraction of a run of the watch of the extraction. A repeat call with
-    // the same sha gets the extraction as it is.
+    // the same sha gets the extraction as it is. 409 after the api stored the merge of the PR of the watch: the
+    // fix is not in the PR (WT-595).
     .post("/:id/fixed", async (c) => {
       const { runId, sha } = await readBody(c, FixedExtraction);
       const row = await db.write(async (tx) => {
@@ -624,6 +638,9 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
         if (extraction.status === "fixed" && extraction.sha === sha) return extraction;
         if (extraction.status === "fixed") throw conflict(`extraction is already fixed in ${extraction.sha}`);
         if (extraction.status !== "fixing") throw conflict(`extraction is ${extraction.status}, not fixing`);
+        if (extraction.watchId !== null && (await requireWatch(tx, extraction.watchId)).prMergedAt) {
+          throw conflict("the PR of the watch merged");
+        }
         const [row] = await tx
           .update(extractions)
           .set({ status: "fixed", sha, decidedAt: now() })
