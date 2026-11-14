@@ -125,6 +125,7 @@ pkill -KILL -f "$tmp/bin/pnpm" 2>/dev/null
 check "a killed install keeps the old package current" '[ $rc -ne 0 ] && [ "$(current)" = "$a1" ] && [ -x "$a1/packages/runner/node_modules/.bin/tsx" ]'
 out=$(tw runner); rc=$?
 check "the old package stays runnable after a killed install" '[ $rc -ne 124 ] && [ $rc -eq 0 ] && alive "$(pid_of runner)"'
+kill -TERM "-$(pid_of runner)"; until_ "! alive $(pid_of runner)"
 
 out=$(w install "$B" 2>&1); rc=$?
 check "the next install makes its package current, keeps the one before it and removes the directory of the killed install" \
@@ -151,6 +152,22 @@ PATH="$tmp/mvbin:$PATH" w install "$B" >/dev/null 2>&1; rc=$?
 check "a SIGTERM after the rename keeps the new package that is current" \
   '[ $rc -eq 143 ] && [[ $(current) == "$tmp/home/packages/$B".* ]] && [ "$(cat "$tmp/home/current/CONTRACT")" = "$B" ]'
 w install "$A" >/dev/null 2>&1
+a2=$(current)
+
+# Two installs with no watchtower runner between them: the runner and the supervisor still run in their package.
+: >"$tmp/supervise-codes"
+w runner >/dev/null 2>&1
+w supervisor >/dev/null 2>&1
+until_ "grep -q \"^tsx src/cli.ts supervise cwd $a2/\" \"$tmp/calls\""
+w install "$B" >/dev/null 2>&1
+w install "$A" >/dev/null 2>&1
+w install "$B" >/dev/null 2>&1
+check "an install keeps the package of the runner and of the supervisor that run, also when it is not the one before" \
+  '[ -d "$a2" ] && [ -x "$a2/packages/runner/node_modules/.bin/tsx" ] && [ "$(packages)" -eq 3 ]'
+kill -TERM "-$(pid_of runner)" "$(pid_of supervisor)"
+until_ "! alive $(pid_of runner) && ! alive $(pid_of supervisor)"
+w install "$A" >/dev/null 2>&1
+check "an install removes the package when no runner and no supervisor run in it" '[ ! -e "$a2" ] && [ "$(packages)" -eq 2 ]'
 a2=$(current)
 
 # --- runner --------------------------------------------------------------------------------------------------------

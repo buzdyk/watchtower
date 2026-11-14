@@ -23,7 +23,7 @@
 # Install: the package goes to a new directory of $WATCHTOWER_HOME/packages, and pnpm installs its dependencies
 # there. Only after each step exits 0 does a rename put the new current link in place. A rename is atomic, so a failed,
 # killed or timed-out install keeps the old package current and runnable. Each install removes the packages that are
-# not the current one or the one before it.
+# not the current one, not the one before it and not the package of a process that runs, as the runner or the supervisor.
 #
 # Each command but install runs the bin of the current package when there is one: a new package also brings a new
 # bin. install always runs this bin, so a package with a broken bin can still be replaced.
@@ -112,11 +112,26 @@ install_package() {
     { rm -f "$current.new.$$"; fail "install: cannot make $dir current."; }
   trap - EXIT
   echo "watchtower: install: $dir is current"
-  # The packages that are not current and not the one before it, also the directories of a killed install.
+  # The packages that are not current, not the one before it and not live, also the directories of a killed install.
+  live=$(live_packages)
   for old in "$home"/packages/*; do
     [ -e "$old" ] || continue
-    [ "$old" = "$dir" ] || [ "$old" = "$previous" ] || rm -rf "$old"
+    [ "$old" = "$dir" ] || [ "$old" = "$previous" ] && continue
+    printf '%s\n' "$live" | grep -qxF "$(readlink -f "$old")" || rm -rf "$old"
   done
+}
+
+# The packages that a process runs in: the runner, the supervisor and their children have the directory
+# packages/runner of their package as cwd. A runner that started before two installs, with no watchtower runner
+# between them, still runs in its package, and tsx loads some modules of it later. One line for each package.
+live_packages() {
+  packages=$(readlink -f "$home/packages") || return 0
+  for cwd in /proc/[0-9]*/cwd; do
+    path=$(readlink "$cwd" 2>/dev/null) || continue
+    case "$path" in
+      "$packages"/*) rest=${path#"$packages"/} && echo "$packages/${rest%%/*}" ;;
+    esac
+  done | sort -u
 }
 
 require_package() {
