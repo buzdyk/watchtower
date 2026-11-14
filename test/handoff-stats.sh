@@ -112,7 +112,7 @@ const baseRuns = [
 // #10 has 30 changed lines, #11 150, #12 300, #13 600, #14 10 (a squash), and #15 is not in the log. A commit reverts #11
 // by its message, with the repo in an other letter case, and a merge of the branch revert-12-… reverts #12. #16 renames
 // the file of #13, #17 adds a binary file, #21, #22 and #23 are on the edges of the bands, and #18 has 100 lines, which
-// the branch of #19 reverts with git revert -m 1.
+// the branch of #19 reverts with git revert -m 1. The branch of #24 has a commit "follow-up (#10)" of 400 lines.
 const usage = (costUsd) => ({ inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheCreationTokens: 0, costUsd, queries: 1 });
 const light50 = { ...shape("output", "light"), skimMaxLines: 50 };
 const skim50 = { ...skim, skimMaxLines: 50 };
@@ -499,6 +499,11 @@ git init -q -b main "$repo"
   git revert --no-edit "$(git log -1 --format=%H --grep='^change 10$')" >/dev/null
   git checkout -q main
   git merge -q --no-ff wt-9-revert -m "Merge pull request #19 from o/wt-9-revert"
+  # The branch of PR #24 has a commit of 400 lines whose subject ends "(#10)", and a revert of it. It is no squash of
+  # #10: the band and the revert of #10 come from its merge commit.
+  git checkout -q -b b24 && seq 1 400 >f24 && git add f24 && git commit -q -m "follow-up (#10)"
+  git revert --no-edit HEAD >/dev/null && git checkout -q main
+  git merge -q --no-ff b24 -m "Merge pull request #24 from o/b24"
   git remote add origin https://github.com/o/watchtower.git
   git update-ref refs/remotes/origin/main HEAD
 )
@@ -563,6 +568,8 @@ check "a PR with only a binary file is not ≤skim, as the size rule, but ≤200
   '[ "$(table "Size bands:" | grep "^≤200/skim" | cut -d" " -f2)" = 1 ] && [ "$(table "Size bands:" | grep "^≤skim/skim" | cut -d" " -f2)" = 2 ]'
 check "an earlier handoff on the merged PR of its watch gets the band of the PR, not unknown" \
   '[ "$(table "Size bands:" | grep "^≤skim/full")" = "≤skim/full* 1 2.00 0.00 0.00 - - 0 - 0 0 0" ] && [ -z "$(table "Size bands:" | grep "^unknown/full")" ]'
+check "a commit of a merged branch whose subject ends with the number of a PR is no squash of it: the runs on #10 stay ≤skim, with no revert" \
+  '[ "$(table "Size bands:" | grep "^≤skim/" | cut -d" " -f1,2,12 | tr "\n" " ")" = "≤skim/full* 1 0 ≤skim/light* 1 0 ≤skim/skim* 2 0 " ]'
 check "seat-B/run and seat-N/run divide by the runs that opened a review round: a failed run with no round does not lower them" \
   '[ "$(table "Shapes:" | grep "^output/light" | cut -d" " -f4,5)" = "0.09 0.00" ] && [ "$(table "Size bands:" | grep "^≤skim/light" | cut -d" " -f4,5)" = "- -" ]'
 check "the runs that opened no review round get a note" \

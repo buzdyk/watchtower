@@ -99,8 +99,9 @@
 // revert is not known. The changed lines are the added and the removed lines of git diff -z --numstat --no-renames
 // <merge>^1 <merge>, in the checkout of the current directory, as the size rule of the runner counts them: a rename
 // is a delete and an add. A PR with a binary file is not in ≤skim, as the size rule, and its text lines give its
-// band. The merge commit is "Merge pull request #N from …", or a squash whose subject ends "(#N)". The script reads
-// no GitHub api. A row with fewer than 10 runs gets a * and a note: too few runs for a change of a threshold.
+// band. The merge commit is "Merge pull request #N from …", or else a squash on the first-parent history of
+// origin/main whose subject ends "(#N)". The script reads no GitHub api. A row with fewer than 10 runs gets a * and a
+// note: too few runs for a change of a threshold.
 //
 // Usage:
 //   scripts/handoff-stats [--since <date>] [--buckets] [--shapes]
@@ -466,18 +467,26 @@ if (shapes) {
     const fields = log.split("\0");
     for (let i = 0; i + 1 < fields.length; i += 2) commits.push({ sha: fields[i].trim(), message: fields[i + 1] });
   }
-  // The merge commit of each PR number: a merge "Merge pull request #N from …", or a squash whose subject ends "(#N)".
-  // The newest commit of the log comes first, so the first match is the last merge.
+  // The commits of the first-parent history of origin/main: the commits that GitHub put on main, not the commits of
+  // the merged branches.
+  const firstParent = new Set((git("log", "--first-parent", "origin/main", "--format=%H") ?? "").split("\n").filter(Boolean));
+  // The merge commit of each PR number: a merge "Merge pull request #N from …", or else a squash whose subject ends
+  // "(#N)". A commit of a merged branch can also have a subject that ends "(#N)", for example "follow-up (#10)": thus
+  // a squash comes only from the first-parent history, and a merge commit of the PR wins over it. The newest commit of
+  // the log comes first, so the first match is the last merge.
   const mergeCommits = new Map();
-  // The PR number of each merge commit, by its sha.
+  const squashCommits = new Map();
+  // The PR number of each merge commit and each squash, by its sha.
   const prOfSha = new Map();
   for (const { sha, message } of commits) {
     const subject = message.split("\n")[0];
-    const number = subject.match(/^Merge pull request #(\d+) from /)?.[1] ?? subject.match(/\(#(\d+)\)\s*$/)?.[1];
-    if (!number) continue;
-    if (!mergeCommits.has(Number(number))) mergeCommits.set(Number(number), sha);
-    prOfSha.set(sha, Number(number));
+    const merge = subject.match(/^Merge pull request #(\d+) from /)?.[1];
+    const squash = firstParent.has(sha) ? subject.match(/\(#(\d+)\)\s*$/)?.[1] : undefined;
+    if (merge && !mergeCommits.has(Number(merge))) mergeCommits.set(Number(merge), sha);
+    if (squash && !squashCommits.has(Number(squash))) squashCommits.set(Number(squash), sha);
+    if (merge ?? squash) prOfSha.set(sha, Number(merge ?? squash));
   }
+  for (const [number, sha] of squashCommits) if (!mergeCommits.has(number)) mergeCommits.set(number, sha);
   // The PR numbers with a revert: a commit that says "Reverts <owner>/<repo>#N", a commit that says "This reverts commit
   // <sha>" of a merge commit (git revert -m 1), or a merge of a branch revert-N-…. A revert of a commit that is no merge
   // commit is not a revert of a PR.
