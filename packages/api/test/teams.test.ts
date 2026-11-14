@@ -10,7 +10,8 @@ import { agentRun, issueInput, setup } from "./helpers.ts";
 const report = (client: Client, team: string) => client.runner.report({ claimStop: null, usageLimit: null }, { team });
 const extraction = { title: "Retry the Linear sync", body: "It stops after one error." };
 
-// WT-794: a runner of a second team must not act as WT. Each route that takes a team gives 400 without one.
+// A runner of a second team must not act as WT: each route that takes a team gives 400 without one (WT-794). Each body
+// is valid, so the 400 is about the team.
 describe("a route of one team with no team", () => {
   it.each([
     ["PUT", "/runner", { claimStop: null, usageLimit: null }],
@@ -20,7 +21,7 @@ describe("a route of one team with no team", () => {
     ["PUT", "/supervisor", { pid: 1 }],
     ["GET", "/ops", undefined],
     ["POST", "/ops", { action: "up" }],
-    ["PUT", "/checkout", { error: "x", branch: null, ahead: null, behind: null, dirty: null }],
+    ["PUT", "/checkout", { status: "current", base: "main", commit: null, behind: null, reason: null }],
     ["GET", "/checkout", undefined],
     ["GET", "/disk", undefined],
     ["GET", "/stacks", undefined],
@@ -34,7 +35,9 @@ describe("a route of one team with no team", () => {
     ["POST", "/issues/sync", undefined],
   ] as const)("gives 400 for %s %s", async (method, path, body) => {
     const { call } = await setup();
-    expect((await call(method, path, body)).status).toBe(400);
+    const res = await call(method, path, body);
+    expect(res.status).toBe(400);
+    expect((res.body as { issues: { path: string }[] }).issues[0]?.path).toBe("team");
   });
 });
 
@@ -215,7 +218,7 @@ describe("the extractions by team", () => {
     expect((await call("POST", "/extractions", { runId: run.id, ...extraction, team: "NS" })).status).toBe(201);
   });
 
-  // WT-794: no fixed list of teams. Any team of GET /runners takes an extraction and its File.
+  // No fixed list of teams: any team of GET /runners takes an extraction and its File.
   it("records and files an extraction to a team that is not NS or WT, once it has a runner report", async () => {
     const { call, client } = await setup();
     const run = await agentRun(client, "WT-4");
