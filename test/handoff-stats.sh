@@ -131,11 +131,13 @@ const shapeRuns = [
   run("s4", "w23", "handoff", at(5, 10), { handoffShape: full50, usage: null }),
   // s5: a shape with no size limit, on a PR of 10 lines: ≤200, not ≤skim.
   run("s5", "w24", "handoff", at(5, 10), { handoffShape: userFull, usage: usage(5), handoffOutcome: outcome(0, 0, 0, 0, null) }),
+  // s17: an earlier handoff on PR #15 of w25, before the merged handoff s6. #15 is not in the log: the note counts both.
+  run("s17", "w25", "handoff", at(5, 8), { handoffShape: light50, usage: usage(1) }),
   run("s6", "w25", "handoff", at(5, 10), { handoffShape: light50, usage: usage(3) }),
   run("s7", "w26", "handoff", at(5, 10), { handoffShape: light50, usage: null }),
   run("sa", "w26", "answer", at(5, 14)),
-  // 8 more light runs on open PRs: output/light has 11 runs, and unknown/light exactly 10.
-  ...Array.from({ length: 8 }, (_, i) => run(`x${i}`, `wx${i}`, "handoff", at(5, 10), { handoffShape: light50, usage: usage(1) })),
+  // 7 more light runs on open PRs: output/light has 12 runs, and unknown/light exactly 10.
+  ...Array.from({ length: 7 }, (_, i) => run(`x${i}`, `wx${i}`, "handoff", at(5, 10), { handoffShape: light50, usage: usage(1) })),
   // s12: a merged PR #11 of an other repo, not the #11 of origin: unknown, and no revert.
   run("s12", "w31", "handoff", at(5, 10), { handoffShape: skim50, usage: usage(1) }),
   // s8: a light run that failed before the reviewer's seat, with usage and no review round, on a merged PR #10.
@@ -181,7 +183,7 @@ Object.assign(watches, {
   w32: merged("w32", 10), w33: merged("w33", 16), w34: merged("w34", 17), w35: merged("w35", 18),
   w36: merged("w36", 21), w37: merged("w37", 22), w38: merged("w38", 23),
   w31: { ...merged("w31", 11), prUrl: "https://github.com/other/watchtower/pull/11" },
-  ...Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`wx${i}`, open(`wx${i}`)])),
+  ...Object.fromEntries(Array.from({ length: 7 }, (_, i) => [`wx${i}`, open(`wx${i}`)])),
 });
 // The review rounds, by the run that opened them: the reviewer's seat. h9, h2 and h17 have a blocker. h15 has only a
 // non-blocking finding. h2 has a null probability, so its blocker is in no bucket. h17 has no outcome, so its blocker
@@ -543,8 +545,8 @@ check "a PR of an other repo with the number of a PR of origin is unknown, with 
   '[ "$(table "Size bands:" | grep "^unknown/skim")" = "unknown/skim* 1 1.00 0.00 0.00 - - 0 - 0 0 0" ] && [ "$(table "Size bands:" | grep "^≤200/skim" | cut -d" " -f2,12)" = "1 0" ]'
 # nomerge prints the line of the note on the handoffs on a merged PR with no merge commit in origin/main.
 nomerge() { echo "$out" | grep "handoff run(s) on a merged PR that is not of the repo of origin"; }
-check "the handoffs on a merged PR of an other repo or with no merge commit in origin/main get a note: band unknown, revert not known, fetch" \
-  '[[ $(nomerge) == "2 handoff run(s) on a merged PR that is not of the repo of origin (o/watchtower), or with no merge commit in origin/main: their size band is unknown, and reverts counts the merged handoff of the PR as 0, but its revert is not known. The last commit of origin/main is of 20"*": run git fetch origin main to read newer merges. s12, s6" ]]'
+check "each handoff on a merged PR of an other repo or with no merge commit in origin/main gets a note, an earlier handoff on the PR too: band unknown, revert not known, fetch" \
+  '[[ $(nomerge) == "3 handoff run(s) on a merged PR that is not of the repo of origin (o/watchtower), or with no merge commit in origin/main: their size band is unknown, and reverts counts the merged handoff of the PR as 0, but its revert is not known. The last commit of origin/main is of 20"*": run git fetch origin main to read newer merges. s12, s17, s6" ]]'
 lower=$(table "Shapes:"; table "Size bands:")
 git -C "$repo" remote set-url origin https://github.com/O/Watchtower.git
 out=$(cd "$repo" && "$root/scripts/handoff-stats" --since 2026-11-03 --shapes 2>&1)
@@ -553,7 +555,7 @@ git -C "$repo" remote set-url origin https://github.com/o/watchtower.git
 git -C "$repo" update-ref refs/remotes/origin/main "$before13"
 out=$(cd "$repo" && "$root/scripts/handoff-stats" --since 2026-11-03 --shapes 2>&1)
 check "an origin/main from before some merges gives a note with the count of the handoffs on a merged PR with no merge commit in it" \
-  '[[ $(nomerge) == "10 handoff run(s) "*"run git fetch origin main to read newer merges. s10, s11, s12, s13, s14, s15, s4, s5, s6, s9" ]]'
+  '[[ $(nomerge) == "11 handoff run(s) "*"run git fetch origin main to read newer merges. s10, s11, s12, s13, s14, s15, s17, s4, s5, s6, s9" ]]'
 git -C "$repo" update-ref refs/remotes/origin/main "$(git -C "$repo" rev-parse main)"
 out=$(cd "$repo" && "$root/scripts/handoff-stats" --since 2026-11-03 --shapes 2>&1)
 check "a git revert -m 1 of the merge of a PR, merged from a branch, is a revert of the PR; a revert of a commit that is no merge commit is not" \
