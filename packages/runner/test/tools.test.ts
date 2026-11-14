@@ -2,7 +2,7 @@ import { ApiRequestError, Finding, Review } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { prTitle } from "../src/issue-tools.ts";
 import { createToolset } from "../src/tools.ts";
-import { BEFORE_RUN, draft, fakeClient, fakeGitHub, fakeLinear, linearComment, question, RUN_CREATED_AT } from "./fakes.ts";
+import { BEFORE_RUN, draft, fakeClient, fakeGitHub, fakeLinear, linearComment, question, RUN_CREATED_AT, RUNNER_ID } from "./fakes.ts";
 
 function setup() {
   const { fake, client } = fakeClient();
@@ -508,7 +508,7 @@ describe("link_adr", () => {
 function issueSetup(linear = fakeLinear()) {
   const { fake, client } = fakeClient();
   const github = fakeGitHub();
-  const run = { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree: "/repo/.worktrees/wt-12", createdAt: RUN_CREATED_AT };
+  const run = { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree: "/repo/.worktrees/wt-12", createdAt: RUN_CREATED_AT, runner: RUNNER_ID };
   const toolset = createToolset({
     client,
     runId: "run1",
@@ -809,7 +809,7 @@ describe("secret masking", () => {
     const { fake, client } = fakeClient();
     const linear = fakeLinear();
     const github = fakeGitHub();
-    const run = { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree: "/repo/.worktrees/wt-12", createdAt: RUN_CREATED_AT };
+    const run = { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree: "/repo/.worktrees/wt-12", createdAt: RUN_CREATED_AT, runner: RUNNER_ID };
     const toolset = createToolset({
       client,
       runId: "run1",

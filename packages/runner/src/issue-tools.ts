@@ -15,6 +15,8 @@ export type RunContext = {
   worktree: string;
   // When the api created the run (ISO time). Each turn and each restart of the run gets the same time.
   createdAt: string;
+  // The ID of this runner process: a write of the run in the turn carries it, as the end of the turn does.
+  runner: string;
 };
 
 export type IssueToolContext = {
@@ -220,7 +222,14 @@ export function createIssueTools(
               throw new Error(`${describeError(err)} The PR is a draft now, but the issue can still be In Review. ${next}`);
             }
             handedBack = true;
-            return { status: "handed back to Scoping", pr: "draft" };
+            // The run stores the hand back now, so that a failed end of the turn, a stop of the runner or a question
+            // after the call does not lose it. The end of the turn sends it again. A failed write does not fail the
+            // call: the issue is in Scoping, and the call stops the turn.
+            const stored = await client.runs.update(r.id, { handedBack: true, runner: r.runner }).then(
+              () => true,
+              () => false,
+            );
+            return { status: "handed back to Scoping", pr: "draft", ...(stored ? {} : { run: "the end of the run records the hand back" }) };
           }),
       ),
     );

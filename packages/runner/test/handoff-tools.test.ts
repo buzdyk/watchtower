@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { contentType } from "../src/handoff-tools.ts";
 import { LinearLastingError } from "../src/linear.ts";
 import { createToolset } from "../src/tools.ts";
-import { BEFORE_RUN, fakeClient, fakeGitHub, fakeLinear, linearComment, review, RUN_CREATED_AT } from "./fakes.ts";
+import { BEFORE_RUN, fakeClient, fakeGitHub, fakeLinear, linearComment, review, RUN_CREATED_AT, RUNNER_ID } from "./fakes.ts";
 
 const root = mkdtempSync(join(tmpdir(), "handoff-"));
 const worktree = join(root, "wt");
@@ -43,7 +43,7 @@ function setup({
     watchId: "w1",
     issue: "WT-12",
     linear,
-    work: { run: { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree, createdAt: RUN_CREATED_AT }, linear, github, base: async () => "main" },
+    work: { run: { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree, createdAt: RUN_CREATED_AT, runner: RUNNER_ID }, linear, github, base: async () => "main" },
     ...(handoff || merge || answer ? { handoff: { prUrl, merge, answer } } : {}),
     secrets,
     kind: kind ?? (merge ? "merge" : answer ? "answer" : handoff ? "handoff" : "implementation"),
@@ -180,7 +180,7 @@ describe("handoff tools", () => {
       watchId: "w1",
       issue: "WT-12",
       linear,
-      work: { run: { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree, createdAt: RUN_CREATED_AT }, linear, github: fakeGitHub(), base: async () => "main" },
+      work: { run: { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree, createdAt: RUN_CREATED_AT, runner: RUNNER_ID }, linear, github: fakeGitHub(), base: async () => "main" },
       ...(handoff ? { handoff: { prUrl } } : {}),
       kind,
     });
@@ -354,6 +354,31 @@ describe("hand_back of a handoff run (WT-193)", () => {
     expect(linear.setStatus).toHaveBeenCalledWith("WT-12", "Scoping");
     expect(github.markPrDraft.mock.invocationCallOrder[0]!).toBeLessThan(linear.comment.mock.invocationCallOrder[0]!);
     expect(toolset.handedBack()).toBe(true);
+  });
+
+  it("hand_back stores handedBack on the run before it returns", async () => {
+    const { toolset, client, linear, call } = setup();
+    const res = await call("hand_back", { reason: "too-big", gap });
+    expect(res.isError).toBeUndefined();
+    expect(client.runs.update).toHaveBeenCalledWith("run1", { handedBack: true, runner: RUNNER_ID });
+    expect(linear.setStatus.mock.invocationCallOrder[0]!).toBeLessThan(client.runs.update.mock.invocationCallOrder[0]!);
+    expect(toolset.handedBack()).toBe(true);
+  });
+
+  it("hand_back ends without an error when the write of handedBack fails, and the end of the run sends it again", async () => {
+    const { toolset, client, call, text } = setup();
+    client.runs.update.mockRejectedValueOnce(new Error("HTTP 502"));
+    const res = await call("hand_back", { reason: "too-big", gap });
+    expect(res.isError).toBeUndefined();
+    expect(text(res)).toContain("the end of the run records the hand back");
+    expect(toolset.handedBack()).toBe(true);
+  });
+
+  it("hand_back does not store handedBack when a step before it fails", async () => {
+    const { client, linear, call } = setup();
+    linear.setStatus.mockRejectedValueOnce(new Error("Linear timed out."));
+    expect((await call("hand_back", { reason: "too-big", gap })).isError).toBe(true);
+    expect(client.runs.update).not.toHaveBeenCalled();
   });
 
   it("says No open findings when the PR has no round, or the newest round has no open finding", async () => {

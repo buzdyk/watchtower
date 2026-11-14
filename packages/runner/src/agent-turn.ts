@@ -212,7 +212,7 @@ export function createAgentTurn({
     if (!r.branch || !r.worktree) return undefined;
     return {
       // A run with a branch is a run of a watch.
-      run: { id: r.id, watchId: r.watchId!, branch: r.branch, worktree: r.worktree, createdAt: r.createdAt },
+      run: { id: r.id, watchId: r.watchId!, branch: r.branch, worktree: r.worktree, createdAt: r.createdAt, runner },
       linear,
       github: queuedGithub,
       base: () => prBaseOf(r),

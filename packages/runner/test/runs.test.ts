@@ -3956,6 +3956,31 @@ describe("handoff runs", () => {
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, handedBack: true }]);
   });
 
+  it("the end write fails after hand_back and the run keeps handedBack (WT-193)", async () => {
+    const { fake, runner, runUpdates } = setup({
+      queue: [handoffRun()],
+      found: inReview,
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("hand_back", { reason: "underscoped", gap: "The spec does not say which store." });
+        yield result({ subtype: "error_during_execution" });
+      },
+    });
+    // The api as a store of the flag: the end of the turn fails.
+    let handedBack = false;
+    fake.runs.update.mockImplementation(async (id: string, input: unknown) => {
+      const body = input as { status?: string; handedBack?: boolean };
+      if (body.status === "done") throw new Error("HTTP 502");
+      if (body.handedBack !== undefined) handedBack = body.handedBack;
+      return run({ id, handedBack });
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates()).toContainEqual(["run1", { handedBack: true, runner: RUNNER_ID }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, handedBack: true }]);
+    expect(handedBack).toBe(true);
+  });
+
   it("end a handoff run with no handedBack when it did not hand back", async () => {
     const { runner, runUpdates } = setup({ queue: [handoffRun()], found: inReview });
     await runner.claim();

@@ -29,7 +29,8 @@ after it gets the same PR from `open_pr`, because `openDraftPr` gives the open P
 - The review round stays open. The merge rule
   ([ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md)) holds the PR: it is a
   draft, and the round is not closed.
-- The run records the hand back in `Run.handedBack`. The runner sets it with the end of the run.
+- The run records the hand back in `Run.handedBack`. `hand_back` sets it after the move to
+  Scoping, before it returns, with the runner of the turn. The end of the turn sends it again.
   Only a handoff run takes it.
 - A handoff run with `handedBack` does not count as the handoff of its PR. After the next dev run
   ends done with the PR, the runner queues a new handoff run.

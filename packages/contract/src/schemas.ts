@@ -1126,7 +1126,8 @@ export const UpdateRun = z
     // Only on a running handoff run, and only once: the runner sets it with runner at the start of the run
     // (ADR 0031). runs.update in client.ts gives the 409 answers.
     handoffShape: HandoffShape,
-    // Only on a handoff run: the runner sets it with the end of the run that handed back (ADR 0039).
+    // Only on a handoff run, with runner (ADR 0039). hand_back sets it alone on the running run, and the end of the
+    // turn sends it again with the status.
     handedBack: z.literal(true),
     // The pending wakeup that starts the turn. Only with the change to running. The API refuses a wakeup
     // that is not pending. A retry with the wakeup and the runner of the turn of the run gets the run as it is.
