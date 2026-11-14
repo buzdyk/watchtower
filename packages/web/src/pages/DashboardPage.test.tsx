@@ -53,10 +53,10 @@ describe("dashboard", () => {
   it("shows could not load, and no count, when a list fails to load", async () => {
     renderApp(fakeClient({ sightings: down, open: down, allExtractions: down, allAsks: down }));
     const lines = screen.getAllByRole("listitem").filter((l) => l.closest("main"));
-    expect(await within(lines[0]!).findByRole("status")).toHaveTextContent("Could not load.");
-    expect(await within(lines[1]!).findByRole("status")).toHaveTextContent("Could not load.");
-    expect(await within(lines[2]!).findByRole("status")).toHaveTextContent("Could not load.");
-    expect(await within(lines[3]!).findByRole("status")).toHaveTextContent("Could not load.");
+    expect(await within(lines[0]!).findByRole("alert")).toHaveTextContent("Could not load.");
+    expect(await within(lines[1]!).findByRole("alert")).toHaveTextContent("Could not load.");
+    expect(await within(lines[2]!).findByRole("alert")).toHaveTextContent("Could not load.");
+    expect(await within(lines[3]!).findByRole("alert")).toHaveTextContent("Could not load.");
     expect(lines[0]).not.toHaveTextContent("open");
     expect(lines[1]).not.toHaveTextContent("open");
     expect(lines[2]).not.toHaveTextContent("open");
@@ -69,12 +69,15 @@ describe("dashboard", () => {
     renderApp(fakeClient({ sightings: () => sightings() }));
     const line = screen.getAllByRole("listitem").filter((l) => l.closest("main"))[0]!;
     expect(await within(line).findByText("1 open")).toBeInTheDocument();
-    expect(within(line).queryByRole("status")).not.toBeInTheDocument();
+    // A screen reader reads a change in a status that is already on the page.
+    const status = within(line).getByRole("status");
+    expect(status).toBeEmptyDOMElement();
 
     sightings = down;
     await reload();
     expect(line).toHaveTextContent("1 open");
-    expect(within(line).getByRole("status")).toHaveTextContent("Could not refresh. Showing the last data.");
+    expect(within(line).getByRole("status")).toBe(status);
+    expect(status).toHaveTextContent("Could not refresh. Showing the last data.");
   });
 });
 

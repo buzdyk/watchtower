@@ -50,23 +50,24 @@ export function DashboardPage() {
   );
 }
 
-// The number of open items, or why it is not shown. The error text is the one of PageBody, with no error message.
+// The number of open items, or why it is not shown. The error texts are the ones of PageBody, with no error message:
+// a failed first load alerts. The status is on the page before a refresh fails, so that a screen reader reads the
+// change.
 function OpenCount({ state: { data, error } }: { state: Pick<Live<unknown[]>, "data" | "error"> }) {
   if (data) {
     return (
       <>
         <span className="dashboard-count"> {data.length} open</span>
-        {error && (
-          <span className="state-error" role="status">
-            {" "}Could not refresh. Showing the last data.
-          </span>
-        )}
+        {error && " "}
+        <span className="state-error" role="status">
+          {error && "Could not refresh. Showing the last data."}
+        </span>
       </>
     );
   }
   if (error) {
     return (
-      <span className="dashboard-count state-error" role="status">
+      <span className="dashboard-count state-error" role="alert">
         {" "}Could not load.
       </span>
     );
