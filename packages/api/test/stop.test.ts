@@ -38,7 +38,7 @@ async function storedRun({ db }: Setup, kind: "ops" | "dev", status: Run["status
   const watchId = randomUUID();
   await db.insert(watches).values({ id: watchId, issue: null, team: "WT", createdAt: at });
   const id = randomUUID();
-  await db.insert(runs).values({ id, watchId, issue: null, kind, prompt: "Pull", status, createdAt: at, updatedAt: at });
+  await db.insert(runs).values({ id, watchId, issue: null, kind, prompt: "Pull", status, createdAt: at, updatedAt: at, statusAt: at });
   return id;
 }
 
@@ -176,6 +176,7 @@ describe("POST /runs/:id/stop", () => {
       sdkSessionId: "sdk-2",
       createdAt: at,
       updatedAt: at,
+      statusAt: at,
     });
     await client.runs.stop(run.id);
     expect(await pendingOf(client, later)).toEqual([expect.objectContaining({ reason: "chat-reply", refId: message.id })]);
@@ -336,7 +337,7 @@ describe("a stopped run", () => {
     const reviewer = randomUUID();
     await t.db
       .insert(runs)
-      .values({ id: reviewer, watchId: author.watchId, issue: "WT-1", kind: "review", status: "running", createdAt: at, updatedAt: at });
+      .values({ id: reviewer, watchId: author.watchId, issue: "WT-1", kind: "review", status: "running", createdAt: at, updatedAt: at, statusAt: at });
     const review = (await t.call("POST", "/reviews", reviewInput(reviewer))).body;
     const b1 = (await t.call("POST", `/reviews/${review.id}/findings`, findingInput("B1"))).body;
     const n1 = (await t.call("POST", `/reviews/${review.id}/findings`, findingInput("N1"))).body;

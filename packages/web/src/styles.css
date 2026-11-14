@@ -652,6 +652,13 @@ a {
   color: var(--attention-fg);
 }
 
+/* The running runs of an online runner, under the head of its row. */
+.runner-runs {
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
 /* The team picker of the Ops page, between the runner rows and the tabs. */
 .ops-team {
   max-width: 12rem;

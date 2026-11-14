@@ -17,7 +17,7 @@ async function withReview() {
   const at = new Date().toISOString();
   const [reviewer] = await ctx.db
     .insert(runs)
-    .values({ id: randomUUID(), watchId: author.watchId, issue: author.issue, kind: "review", status: "running", createdAt: at, updatedAt: at })
+    .values({ id: randomUUID(), watchId: author.watchId, issue: author.issue, kind: "review", status: "running", createdAt: at, updatedAt: at, statusAt: at })
     .returning({ id: runs.id });
   if (!reviewer) throw new Error("no reviewer run");
   const review = (await ctx.call("POST", "/reviews", reviewInput(reviewer.id))).body;
@@ -137,6 +137,7 @@ describe("findings", () => {
         fixedIn: "abc1234",
         pinningTest: "test/app.test.ts",
         linkedIssue: null,
+        extractionId: null,
         authorRunId: author.id,
         createdAt: expect.any(String),
       },
@@ -156,6 +157,50 @@ describe("findings", () => {
     expect((await call("POST", `/findings/${finding.id}/answers`, answerInput("missing"))).status).toBe(404);
     expect((await call("GET", "/findings/missing")).status).toBe(404);
     expect((await call("GET", `/findings/${finding.id}`)).body.status).toBe("open");
+  });
+
+  it("files a finding as an extraction, then gives its Linear issue", async () => {
+    const { client, call, review, reviewer, author } = await withReview();
+    const finding = (await call("POST", `/reviews/${review.id}/findings`, findingInput("N1"))).body;
+    const extraction = await client.extractions.record({ runId: reviewer.id, title: "Retry the sync", body: "It stops.", team: "WT" });
+    const input = { triage: "file", body: "Filed as an extraction.", extractionId: extraction.id, authorRunId: author.id };
+
+    const answered = await call("POST", `/findings/${finding.id}/answers`, input);
+    expect(answered.status).toBe(201);
+    expect(answered.body.answers).toEqual([expect.objectContaining({ triage: "file", extractionId: extraction.id, linkedIssue: null })]);
+
+    await client.extractions.file(extraction.id);
+    expect((await call("GET", `/findings/${finding.id}`)).body.answers[0].linkedIssue).toBeNull();
+    await client.extractions.link(extraction.id, { issue: "WT-200" });
+    expect((await call("GET", `/findings/${finding.id}`)).body.answers).toEqual([
+      expect.objectContaining({ extractionId: extraction.id, linkedIssue: "WT-200" }),
+    ]);
+    expect((await call("GET", `/reviews/${review.id}`)).body.findings[0].answers[0].linkedIssue).toBe("WT-200");
+  });
+
+  it("rejects a filed answer with an unknown extraction, or with no link", async () => {
+    const { call, review, author } = await withReview();
+    const finding = (await call("POST", `/reviews/${review.id}/findings`, findingInput("N1"))).body;
+    const base = { triage: "file", body: "Filed.", authorRunId: author.id };
+    const unknown = await call("POST", `/findings/${finding.id}/answers`, { ...base, extractionId: "missing" });
+    expect(unknown.status).toBe(404);
+    expect(unknown.body.error).toContain("extraction");
+    expect((await call("POST", `/findings/${finding.id}/answers`, base)).status).toBe(400);
+    expect((await call("POST", `/findings/${finding.id}/answers`, { ...base, linkedIssue: "WT-30", extractionId: "x" })).status).toBe(400);
+    expect((await call("GET", `/findings/${finding.id}`)).body).toMatchObject({ status: "open", answers: [] });
+  });
+
+  it("rejects a filed answer with an extraction of another watch or of a chat", async () => {
+    const { client, call, review, author } = await withReview();
+    const finding = (await call("POST", `/reviews/${review.id}/findings`, findingInput("N1"))).body;
+    for (const other of [await agentRun(client, "WT-999"), await agentRun(client, null)]) {
+      const extraction = await client.extractions.record({ runId: other.id, title: "Retry the sync", body: "It stops.", team: "WT" });
+      const input = { triage: "file", body: "Filed.", extractionId: extraction.id, authorRunId: author.id };
+      const rejected = await call("POST", `/findings/${finding.id}/answers`, input);
+      expect(rejected.status).toBe(400);
+      expect(rejected.body.issues[0].path).toBe("extractionId");
+    }
+    expect((await call("GET", `/findings/${finding.id}`)).body).toMatchObject({ status: "open", answers: [] });
   });
 
   it("wakes the reviewer only when the last finding is answered", async () => {
@@ -330,7 +375,7 @@ describe("verdicts and close", () => {
     const at = new Date().toISOString();
     const [second] = await db
       .insert(runs)
-      .values({ id: randomUUID(), watchId: author.watchId, issue: author.issue, kind: "dev", status: "done", createdAt: at, updatedAt: at })
+      .values({ id: randomUUID(), watchId: author.watchId, issue: author.issue, kind: "dev", status: "done", createdAt: at, updatedAt: at, statusAt: at })
       .returning({ id: runs.id });
     if (!second) throw new Error("no second author run");
     const disputes = async () => (await call("GET", "/wakeups?team=WT")).body.filter((w: { reason: string }) => w.reason === "review-disputed");

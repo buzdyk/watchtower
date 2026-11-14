@@ -387,7 +387,7 @@ export function createToolset({
     ),
     tool(
       "answer_finding",
-      "Answer a review finding as fix, answer or file.",
+      "Answer a review finding as fix, answer or file. fix: give fixedIn and pinningTest. file: give linkedIssue, the Linear issue key, or extractionId, the ID that record_extraction returns, not both.",
       { findingId: Id, ...answerShape },
       ({ findingId, ...args }) =>
         call(CreateFindingAnswer, { ...args, authorRunId: runId }, async (input) => {

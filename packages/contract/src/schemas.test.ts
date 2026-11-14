@@ -21,6 +21,8 @@ import {
   PutPublish,
   PutRelease,
   RecordAsk,
+  ReportRunner,
+  RunnerState,
   RecordCheckResult,
   Release,
   RELEASE_IS,
@@ -254,6 +256,16 @@ describe("CreateFindingAnswer", () => {
     expect(
       CreateFindingAnswer.safeParse({ ...base, triage: "file", linkedIssue: "WT-30" }).success,
     ).toBe(true);
+  });
+
+  // A finding that the run filed as an extraction has no Linear issue yet (WT-141).
+  it("takes an extraction ID instead of linkedIssue for a filed finding", () => {
+    expect(CreateFindingAnswer.safeParse({ ...base, triage: "file", extractionId: "ex1" }).success).toBe(true);
+    expect(
+      CreateFindingAnswer.safeParse({ ...base, triage: "file", linkedIssue: "WT-30", extractionId: "ex1" }).success,
+    ).toBe(false);
+    expect(CreateFindingAnswer.safeParse({ ...base, triage: "file", extractionId: "" }).success).toBe(false);
+    expect(CreateFindingAnswer.safeParse({ ...base, triage: "answer", extractionId: "ex1" }).success).toBe(false);
   });
 
   it("accepts a plain answer", () => {
@@ -1049,6 +1061,39 @@ describe("handoff shapes", () => {
     expect(Watch.shape.fullHandoff.safeParse(null).success).toBe(false);
     expect(SetFullHandoff.parse({ fullHandoff: true })).toEqual({ fullHandoff: true });
     expect(SetFullHandoff.safeParse({}).success).toBe(false);
+  });
+});
+
+describe("runner report", () => {
+  const base = { claimStop: null, usageLimit: null };
+  const commit = "c".repeat(40);
+  const digest = "d".repeat(64);
+
+  it("takes a host and a code, and gives null for an older runner that sends neither", () => {
+    expect(ReportRunner.parse(base)).toMatchObject({ host: null, code: null });
+    for (const code of [{ commit, digest }, { commit, digest: null }, { commit: null, digest }, { commit: null, digest: null }, null]) {
+      expect(ReportRunner.parse({ ...base, host: "devbox", code })).toMatchObject({ host: "devbox", code });
+    }
+  });
+
+  it("rejects an empty or long host, and a code that is not hex of its length", () => {
+    for (const over of [
+      { host: "" },
+      { host: "h".repeat(201) },
+      { code: { commit: commit.slice(1), digest: null } },
+      { code: { commit: "C".repeat(40), digest: null } },
+      { code: { commit: null, digest: digest.slice(1) } },
+      { code: { commit } },
+    ]) {
+      expect(ReportRunner.safeParse({ ...base, ...over }).success, JSON.stringify(over)).toBe(false);
+    }
+  });
+
+  it("reads a runner state with no heartbeatAt, from an older api, as heartbeatAt null, and takes null or a time", () => {
+    const state = { team: "WT", report: null, lease: null, drain: null };
+    expect(RunnerState.parse(state).heartbeatAt).toBeNull();
+    expect(RunnerState.parse({ ...state, heartbeatAt: null }).heartbeatAt).toBeNull();
+    expect(RunnerState.parse({ ...state, heartbeatAt: "2026-11-14T10:00:00.000Z" }).heartbeatAt).toBe("2026-11-14T10:00:00.000Z");
   });
 });
 

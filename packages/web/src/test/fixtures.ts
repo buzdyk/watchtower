@@ -92,6 +92,7 @@ export function run(overrides: Partial<Run> = {}): Run {
     lastHeartbeatAt: null,
     createdAt: "2026-10-20T10:00:00.000Z",
     updatedAt: "2026-10-20T10:00:00.000Z",
+    statusAt: "2026-10-20T10:00:00.000Z",
     claimedAt: null,
     stack: null,
     opsAction: null,
@@ -514,7 +515,7 @@ export function settingsVersion(overrides: Partial<SettingsVersion> = {}): Setti
 
 // A runner of the team with no report and no lease: the team is one of the teams of GET /runners.
 export function runnerState(team: string, overrides: Partial<RunnerState> = {}): RunnerState {
-  return RunnerState.parse({ team, report: null, lease: null, drain: null, ...overrides });
+  return RunnerState.parse({ team, report: null, lease: null, drain: null, heartbeatAt: null, ...overrides });
 }
 
 // A chat (ADR 0038) with its runs, open by default.

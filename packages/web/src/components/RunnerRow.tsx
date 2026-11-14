@@ -1,11 +1,14 @@
-import type { RunnerReport } from "@watchtower/contract";
+import type { Run, RunnerReport } from "@watchtower/contract";
 import { useId } from "react";
 import { Link } from "react-router";
+import { useClient } from "../client.tsx";
 import { MAIN_TEAM, useRunners, useTeams, useTeamsFailed } from "../runners.tsx";
 import { leaseOver, olderContract } from "../runnerWarnings.ts";
-import { useNow } from "../useLive.ts";
+import { topicsOf } from "../topics.ts";
+import { useLive, useNow } from "../useLive.ts";
 import { CheckoutLine } from "./CheckoutLine.tsx";
 import { ClaimLine } from "./ClaimLine.tsx";
+import { CopySha } from "./CopyButton.tsx";
 import { DiskLine } from "./DiskLine.tsx";
 import { Time } from "./Time.tsx";
 
@@ -33,6 +36,69 @@ function TurnsOf({ slots }: { slots: RunnerReport["slots"] | undefined }) {
   );
 }
 
+// The host of the runner from its last report.
+function HostOf({ host }: { host: string | null }) {
+  return host ? <code>{host}</code> : <span>host unknown</span>;
+}
+
+// The code that the runner runs, from its last report: the short commit of its checkout with a copy button, else the
+// first 12 characters of the DIGEST of its runner package.
+function CodeOf({ code }: { code: RunnerReport["code"] }) {
+  if (code?.commit) return <CopySha sha={code.commit} label="Copy the commit of the runner" size={14} />;
+  if (code?.digest)
+    return (
+      <span>
+        package <code title={code.digest}>{code.digest.slice(0, 12)}</code>
+      </span>
+    );
+  return <span>code unknown</span>;
+}
+
+// The page of the watch or the chat of a run.
+const pageOf = (run: Run) =>
+  run.watchId !== null ? `/watches/${encodeURIComponent(run.watchId)}` : `/chats/${encodeURIComponent(run.chatId!)}`;
+
+// The text of the link to the page of a run: Chat for a run of a chat, else the issue of the watch, else Watch. A
+// check run of a watch can have no issue. The kind follows the link, but not the kind chat: the link says Chat.
+const labelOf = (run: Run) => (run.chatId !== null ? "Chat" : (run.issue ?? "Watch"));
+
+// The name of the link for a screen reader. Two chats have the same text, so the name of a chat link has the chat id.
+const nameOf = (run: Run) => (run.chatId !== null ? `Chat ${run.chatId}` : undefined);
+
+// The running runs of the team, each with a link to the page of its watch or chat. An ops run is not a run of the
+// runner: the supervisor runs it (ADR 0017). Nothing before the first load. After a failed refresh, the list of the
+// last load is old, so the line does not show it.
+function RunningRuns({ team }: { team: string }) {
+  const client = useClient();
+  const runs = useLive(() => client.runs.list({ team, status: "running" }), topicsOf("runs"));
+  const running = runs.data?.filter((run) => run.kind !== "ops");
+  if (!running)
+    return runs.error ? (
+      <p className="card-meta" role="alert">
+        Could not load the running runs.
+      </p>
+    ) : null;
+  if (runs.error)
+    return (
+      <p className="card-meta" role="status">
+        Could not refresh the running runs.
+      </p>
+    );
+  if (running.length === 0) return <p className="card-meta">No run running.</p>;
+  return (
+    <ul className="card-meta runner-runs" aria-label={`Running runs of ${team}`}>
+      {running.map((run) => (
+        <li key={run.id}>
+          <Link to={pageOf(run)} aria-label={nameOf(run)}>
+            {labelOf(run)}
+          </Link>
+          {run.kind === "chat" ? null : ` ${run.kind ?? "run"}`}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 // One row for each team (ADR 0033), in the order of GET /runners. WT is always one of them. After a failed first
 // load of the teams, only WT shows, and a line after the list says why. The claim line of the WT row already alerts
 // the failed load, so this line is a status.
@@ -57,13 +123,18 @@ export function RunnerRows() {
   );
 }
 
-// The runner of one team: the team, the repo, the lease and the contract version, then the lines of the checkout,
-// the disks and the claim. Each line has its own load, so a failed load names its part only.
+// The runner of one team: the team, the repo, the host, the code, Online or Offline, the lease and the contract
+// version, then the running runs of an online runner and the lines of the checkout, the disks and the claim. Each line
+// has its own load, so a failed load names its part only.
 function RunnerRow({ team }: { team: string }) {
   const id = useId();
+  const { live } = useRunners();
+  const now = useNow();
+  const online = live.data !== undefined && live.error === undefined && !leaseOver(live.data.find((r) => r.team === team), now);
   return (
     <article className="runner-row" aria-labelledby={`${id}-team`}>
       <RunnerHead id={`${id}-team`} team={team} />
+      {online && <RunningRuns team={team} />}
       <CheckoutLine team={team} />
       <DiskLine team={team} />
       <ClaimLine team={team} />
@@ -92,7 +163,29 @@ function RunnerHead({ id, team }: { id: string; team: string }) {
       {live.data && (
         <>
           <RepoOf team={team} />
-          {/* The time is outside the status, so the status does not change on each tick of the clock. */}
+          {runner?.report && (
+            <>
+              <HostOf host={runner.report.host} />
+              <CodeOf code={runner.report.code} />
+            </>
+          )}
+          {/* The lease is the heartbeat of the runner: each renew sets heartbeatAt. After a failed refresh, the list is
+              old, so the head says neither Online nor Offline. Online or Offline is not a status: the status of the
+              lease already tells each change. A report with no heartbeatAt: the last heartbeat is unknown. */}
+          {!stale && (
+            <span>
+              {held ? "Online" : "Offline"}
+              {runner?.heartbeatAt ? (
+                <>
+                  , last heartbeat <Time at={runner.heartbeatAt} />
+                </>
+              ) : runner?.report ? (
+                ", last heartbeat unknown"
+              ) : (
+                ", no heartbeat yet"
+              )}
+            </span>
+          )}
           <span>
             <span role="status">
               {stale

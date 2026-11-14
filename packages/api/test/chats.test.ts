@@ -391,7 +391,7 @@ describe("the runner of a team and the chats of the team", () => {
     const { runs } = await import("../src/db/schema.ts");
     const at = new Date().toISOString();
     await expect(
-      db.insert(runs).values({ id: "second", chatId: chat.id, kind: "chat", status: "queued", createdAt: at, updatedAt: at }),
+      db.insert(runs).values({ id: "second", chatId: chat.id, kind: "chat", status: "queued", createdAt: at, updatedAt: at, statusAt: at }),
     ).rejects.toThrow();
   });
 });

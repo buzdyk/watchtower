@@ -677,7 +677,7 @@ describe("migrations", { timeout: 60_000 }, () => {
     await db.execute(sql`INSERT INTO watches (id, issue, team, created_at, done_at) VALUES ('w1', 'WT-1', 'WT', ${at}, ${at}), ('w2', 'WT-1', 'WT', ${at}, null)`);
     const addRun = (id: string, watchId: string, status: string) =>
       db.execute(
-        sql`INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at) VALUES (${id}, ${watchId}, 'WT-1', 'implementation', '', ${status}, ${at}, ${at})`,
+        sql`INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at, status_at) VALUES (${id}, ${watchId}, 'WT-1', 'implementation', '', ${status}, ${at}, ${at}, ${at})`,
       );
     await addRun("run1", "w1", "interrupted");
     await expect(addRun("run2", "w2", "running")).rejects.toMatchObject({
@@ -698,7 +698,7 @@ describe("migrations", { timeout: 60_000 }, () => {
     });
     const addRun = (id: string, status: string) =>
       db.execute(
-        sql`INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at) VALUES (${id}, 'w2', null, 'scoping', 'p', ${status}, ${at}, ${at})`,
+        sql`INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at, status_at) VALUES (${id}, 'w2', null, 'scoping', 'p', ${status}, ${at}, ${at}, ${at})`,
       );
     await addRun("run1", "done");
     await addRun("run2", "waiting");
@@ -714,7 +714,7 @@ describe("migrations", { timeout: 60_000 }, () => {
     await db.execute(sql`INSERT INTO watches (id, issue, team, created_at) VALUES ('w1', NULL, 'WT', ${at})`);
     const addRun = (id: string, status: string) =>
       db.execute(
-        sql`INSERT INTO runs (id, watch_id, kind, prompt, status, created_at, updated_at) VALUES (${id}, 'w1', 'scoping', '', ${status}, ${at}, ${at})`,
+        sql`INSERT INTO runs (id, watch_id, kind, prompt, status, created_at, updated_at, status_at) VALUES (${id}, 'w1', 'scoping', '', ${status}, ${at}, ${at}, ${at})`,
       );
     await addRun("run1", "done");
     await addRun("run2", "interrupted");
@@ -1397,5 +1397,33 @@ describe("migrations", { timeout: 60_000 }, () => {
       ["none-1", null],
       ["scoping-1", "scoping"],
     ]);
+  });
+
+  it("give each old run a status_at equal to its updated_at, NOT NULL, and the reads show it", async () => {
+    const db = emptyDb();
+    const before = migrationsUpTo("20261114122648_run_kind_dev");
+    await migrate(db, before, silent);
+    const created = "2026-01-01T00:00:00.000Z";
+    // One watch for each run: a watch has one active run at most. Each run has its own updated_at.
+    const statuses = ["done", "failed", "interrupted", "queued", "running", "waiting"];
+    for (const [i, status] of statuses.entries()) {
+      await db.execute(sql`INSERT INTO watches (id, issue, team, created_at) VALUES (${status}, ${`WT-${i + 1}`}, 'WT', ${created})`);
+      await db.execute(
+        sql`INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at) VALUES (${status}, ${status}, ${`WT-${i + 1}`}, 'dev', '', ${status}, ${created}, ${`2026-01-0${i + 2}T00:00:00.000Z`})`,
+      );
+    }
+    await migrate(db, migrationsFolder, silent);
+    const after = await rows<{ id: string; same: boolean }>(db, sql`SELECT id, status_at = updated_at AS same FROM runs ORDER BY id`);
+    expect(after).toEqual(statuses.map((id) => ({ id, same: true })));
+    const [column] = await rows<{ is_nullable: string; column_default: string | null }>(
+      db,
+      sql`SELECT is_nullable, column_default FROM information_schema.columns WHERE table_name = 'runs' AND column_name = 'status_at'`,
+    );
+    expect(column).toEqual({ is_nullable: "NO", column_default: null });
+    const read = await (await runRoutes(api(db)).request("/")).json();
+    expect(read.map((r: { id: string; statusAt: string; updatedAt: string }) => [r.id, r.statusAt === r.updatedAt]).sort()).toEqual(
+      statuses.map((id) => [id, true]),
+    );
+    expect(read.find((r: { id: string }) => r.id === "done").statusAt).toBe("2026-01-02T00:00:00.000Z");
   });
 });

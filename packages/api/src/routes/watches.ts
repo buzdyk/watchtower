@@ -375,9 +375,10 @@ async function markDone(store: Store, id: string): Promise<Watch> {
   const blocked = await doneBlocker(store, watch, draftWait ?? undefined);
   if (blocked) throw conflict(blocked);
   if (draftWait) {
+    const at = now();
     await store
       .update(runs)
-      .set({ status: "done", turnWakeupId: null, heldBy: [], forcedAt: null, updatedAt: now() })
+      .set({ status: "done", turnWakeupId: null, heldBy: [], forcedAt: null, updatedAt: at, statusAt: at })
       .where(eq(runs.id, draftWait));
   }
   await dropChecks(store, watch);
