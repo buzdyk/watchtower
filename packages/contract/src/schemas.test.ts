@@ -927,6 +927,17 @@ describe("handoff shapes", () => {
     expect(UpdateRun.safeParse({ handoffShape: old }).success).toBe(false);
   });
 
+  // A skim shape of the size rule (WT-825), stored before the thresholds (WT-814): the read gives 0.8 on each axis, and
+  // the shape is then a shape that the pick can give, also with pLight below the light threshold.
+  it("reads a stored skim shape with no threshold keys with 0.8 on each axis", () => {
+    const skim = { proof: "output", proofReason: "jev", review: "skim", reviewReason: "size", model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.56 };
+    const read = { ...skim, outputThreshold: 0.8, lightThreshold: 0.8 };
+    expect(StoredHandoffShape.parse(skim)).toEqual(read);
+    expect(Run.shape.handoffShape.parse(skim)).toEqual(read);
+    expect(HandoffShape.safeParse(read).success).toBe(true);
+    expect(HandoffShape.safeParse(skim).success).toBe(false);
+  });
+
   it("UpdateRun takes a shape but not null, and Run takes null", () => {
     expect(UpdateRun.parse({ handoffShape: shape })).toEqual({ handoffShape: shape });
     expect(UpdateRun.safeParse({ handoffShape: null }).success).toBe(false);

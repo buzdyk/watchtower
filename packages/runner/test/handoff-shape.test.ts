@@ -296,6 +296,29 @@ describe("the size rule of the pick of the shape", () => {
     });
   });
 
+  // The size rule reads the proof that rule 3 gives with the output threshold of the settings of the team (WT-814).
+  it("a small branch gets skim only when pOutput is at or above the output threshold of the settings", async () => {
+    const thresholds = () => ({ output: 0.6, light: 0.9 });
+    expect(await setup({ files: sized(10), answer: jevAnswer(0.6, 0.3), thresholds }).pick("run1", input)).toEqual({
+      ...skim,
+      model: "jev-latest@1.14.0",
+      pOutput: 0.6,
+      pLight: 0.3,
+      outputThreshold: 0.6,
+      lightThreshold: 0.9,
+    });
+    expect(await setup({ files: sized(10), answer: jevAnswer(0.59, 0.3), thresholds }).pick("run1", input)).toMatchObject({
+      proof: "shots",
+      proofReason: "jev-unsure",
+      review: "full",
+      reviewReason: "jev-unsure",
+      outputThreshold: 0.6,
+    });
+    // 0.7 is below the default 0.8: with the default, the same answer gives no skim.
+    expect(await setup({ files: sized(10), answer: jevAnswer(0.7, 0.3), thresholds }).pick("run1", input)).toMatchObject(skim);
+    expect(await setup({ files: sized(10), answer: jevAnswer(0.7, 0.3) }).pick("run1", input)).toMatchObject({ proof: "shots", review: "full" });
+  });
+
   it("the size rule reads the limit from the contract", async () => {
     expect(HANDOFF_SKIM_MAX_LINES).toBe(50);
     skimLimit.lines = 20;
