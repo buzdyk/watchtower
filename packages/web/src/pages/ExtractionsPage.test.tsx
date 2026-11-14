@@ -985,6 +985,7 @@ describe("extractions page", () => {
       const { v } = open(() => [extraction()]);
       await edit(user, await card(v, "Retry the Linear sync"), "File", "My draft");
       const side = v.getByRole("navigation", { name: "Main" });
+      await user.click(within(side).getByRole("button", { name: "More" }));
       await user.click(within(side).getByRole("link", { name: "Events" }));
       await waitFor(() => expect(v.queryByRole("region", { name: "Extractions" })).toBeNull());
       await user.click(within(side).getByRole("link", { name: /^Extractions/ }));
