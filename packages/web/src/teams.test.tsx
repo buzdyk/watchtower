@@ -80,7 +80,7 @@ const row = async (v: View, team: string) => {
   const list = await v.findByRole("list", { name: "Runners" });
   return within(list).findByRole("article", { name: team });
 };
-// The head line of a row: the team, the repo, the lease and the version.
+// The head line of a row: the team, the repo, the host, the code, Online or Offline, the lease and the version.
 const head = (r: HTMLElement) => r.querySelector(".runner-head")!;
 // The items of a card-meta line. The flex gap spaces them, so their text has no space between them.
 const parts = (line: Element | null) => [...line!.children].map((c) => c.textContent);

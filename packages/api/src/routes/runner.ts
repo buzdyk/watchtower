@@ -53,7 +53,7 @@ function stateOf(team: Team, row: typeof runnerReport.$inferSelect | undefined):
   const usageLimit = usageLimitSince !== null && resetsAt !== null ? { since: usageLimitSince, resetsAt, limit } : null;
   const { slotsMaxRuns: maxRuns, slotsActive: active, slotsForced: forced } = row;
   const slots = maxRuns !== null && active !== null && forced !== null ? { maxRuns, active, forced } : null;
-  // The row keeps no code apart from its two columns, so a code with both null reads as null: the code is unknown.
+  // A code with both columns null reads as null: the code is unknown.
   const code = row.codeCommit !== null || row.codeDigest !== null ? { commit: row.codeCommit, digest: row.codeDigest } : null;
   const report = { claimStop, usageLimit, repo, contract, slots, host, code, reportedAt } satisfies RunnerReport;
   return { team, report, lease, drain, heartbeatAt };

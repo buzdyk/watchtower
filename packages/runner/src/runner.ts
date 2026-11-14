@@ -75,7 +75,7 @@ export type RunnerDeps = {
   // waiting checks of a PR in another repo. Without it, the report has no repo and the poll drops no check of another
   // repo.
   repos?: RunnerRepos;
-  // The host and the code version of the runner, for the runner report (WT-553). Without it, the report has neither.
+  // The host and the code version of the runner, for the runner report. Without it, the report has neither.
   identity?: RunnerIdentity;
   toolset?: typeof createToolset;
   // The search sessions of search_web in a scoping run or a chat (ADR 0030). Without it, the runner makes one with

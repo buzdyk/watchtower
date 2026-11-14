@@ -478,8 +478,8 @@ export function createClaim({
   }
 
   // Tells the API the state of the claim, the pause at a usage limit and the turns of the slots, with the repo, the
-  // contract version, the host and the code version of the runner, when the API does not have it yet. Each claim sends the turns at its start and
-  // at its end, when they changed.
+  // contract version, the host and the code version of the runner, when the API does not have it yet. Each claim
+  // sends the turns at its start and at its end, when they changed.
   // A failed report logs, and the next claim tries again.
   async function reportClaim(): Promise<void> {
     const claimStopReport = claimStop && {

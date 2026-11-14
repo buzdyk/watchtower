@@ -165,7 +165,7 @@ async function serve(): Promise<void> {
     stacksReport,
     // The runner report sends the repo of WATCHTOWER_REPO (ADR 0033).
     repos: await runnerRepos({ repo }),
-    // The runner report sends the host and the code version of the runner (WT-553).
+    // The runner report sends the host and the code version of the runner.
     identity: await readRunnerIdentity(),
     settings,
     // Only the primary runner of WT publishes (ADR 0033).
