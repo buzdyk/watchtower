@@ -83,7 +83,7 @@ export function StartWatchDialog() {
             onKeyDown={onKeyDown}
           >
             <div className="modal-header">
-              <h2 id={`${id}-title`}>Start a watch</h2>
+              <h2 id={`${id}-title`}>New chat</h2>
               <button ref={closeRef} type="button" className="link-button" onClick={close}>
                 Close
               </button>

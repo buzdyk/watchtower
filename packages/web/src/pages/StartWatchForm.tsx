@@ -88,9 +88,9 @@ export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChang
   };
 
   return (
-    <form className="card run-form" aria-label="Start a watch" onSubmit={submit} noValidate>
+    <form className="card run-form" aria-label="New chat" onSubmit={submit} noValidate>
       <fieldset className="watch-fields" disabled={sending}>
-        <legend className="visually-hidden">Start a watch</legend>
+        <legend className="visually-hidden">New chat</legend>
         <div className="field">
           <label htmlFor={`${id}-prompt`}>Prompt</label>
           <textarea

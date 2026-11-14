@@ -162,7 +162,7 @@ describe("start form", () => {
     await user.type(keyField(v), "WT-12");
     await user.click(start(v));
 
-    const form = v.getByRole("form", { name: "Start a watch" });
+    const form = v.getByRole("form", { name: "New chat" });
     expect(await within(form).findByRole("alert")).toHaveTextContent(message);
     expect(keyField(v)).toHaveValue("WT-12");
   });
@@ -197,7 +197,7 @@ describe("start popup", () => {
     expect(plus(v)).toHaveTextContent(/^New chat$/);
     expect(plus(v)).not.toHaveAttribute("aria-label");
     expect(title.nextElementSibling).toBe(plus(v));
-    expect(v.queryByRole("form", { name: "Start a watch" })).not.toBeInTheDocument();
+    expect(v.queryByRole("form", { name: "New chat" })).not.toBeInTheDocument();
   });
 
   it("keeps a typed prompt after Close, Escape and a click outside, and empties it when the watch starts", async ({ signal }) => {
@@ -282,14 +282,14 @@ describe("start popup", () => {
     await act(async () => vi.advanceTimersByTime(1_000));
     const message = "The API did not answer in 30 s, so the page does not know if it started the chat. Look in Chats before you start it again.";
     expect(start(v)).toBeEnabled();
-    expect(within(v.getByRole("form", { name: "Start a watch" })).getByRole("alert")).toHaveTextContent(message);
-    expect(within(v.getByRole("form", { name: "Start a watch" })).getByRole("alert")).not.toHaveTextContent("Could not start");
+    expect(within(v.getByRole("form", { name: "New chat" })).getByRole("alert")).toHaveTextContent(message);
+    expect(within(v.getByRole("form", { name: "New chat" })).getByRole("alert")).not.toHaveTextContent("Could not start");
     expect(promptBox(v)).toHaveValue("Look into the logs");
 
     await user.click(within(v.getByRole("dialog")).getByRole("button", { name: "Close" }));
     await openForm(user, v);
     expect(start(v)).toBeEnabled();
-    expect(within(v.getByRole("form", { name: "Start a watch" })).getByRole("alert")).toHaveTextContent(message);
+    expect(within(v.getByRole("form", { name: "New chat" })).getByRole("alert")).toHaveTextContent(message);
   });
 
   it("points to Watches, not Chats, when the start of a watch with an issue key gets no answer", async ({ signal }) => {
@@ -300,7 +300,7 @@ describe("start popup", () => {
     await user.type(keyField(v), "WT-12");
     await user.type(promptBox(v), "Look into the logs");
     await user.click(start(v));
-    expect(await within(v.getByRole("form", { name: "Start a watch" })).findByRole("alert")).toHaveTextContent(
+    expect(await within(v.getByRole("form", { name: "New chat" })).findByRole("alert")).toHaveTextContent(
       "so the page does not know if it started the watch. Look in Watches before you start it again.",
     );
   });
@@ -311,7 +311,7 @@ describe("start popup", () => {
     await openForm(user, v);
     await user.type(promptBox(v), "Look into the logs");
     await user.click(start(v));
-    const alert = await within(v.getByRole("form", { name: "Start a watch" })).findByRole("alert");
+    const alert = await within(v.getByRole("form", { name: "New chat" })).findByRole("alert");
     expect(alert).toHaveTextContent("The API answered 201: it started the chat. The page cannot read the body of the answer: look in Chats for the chat.");
     expect(alert).not.toHaveTextContent("Could not start");
   });
@@ -323,7 +323,7 @@ describe("start popup", () => {
     await openForm(user, v);
     await user.type(promptBox(v), "Look into the logs");
     await user.click(start(v));
-    const alert = await within(v.getByRole("form", { name: "Start a watch" })).findByRole("alert");
+    const alert = await within(v.getByRole("form", { name: "New chat" })).findByRole("alert");
     expect(alert).toHaveTextContent("The API started the chat. The page cannot read the body of the answer: look in Chats for the chat.");
     expect(alert).not.toHaveTextContent("Could not start");
   });
@@ -336,18 +336,22 @@ describe("start popup", () => {
     await user.type(keyField(v), "WT-12");
     await user.type(promptBox(v), "Look into the logs");
     await user.click(start(v));
-    const alert = await within(v.getByRole("form", { name: "Start a watch" })).findByRole("alert");
+    const alert = await within(v.getByRole("form", { name: "New chat" })).findByRole("alert");
     expect(alert).toHaveTextContent("The API answered 201: it started the watch. The page cannot read the body of the answer: look in Watches for the watch.");
   });
 
-  it("opens from the + of the Chats page with the focus on the prompt, and closes on Escape with the focus back on the +", async ({ signal }) => {
+  it("opens from New chat of the Chats page as the popup New chat with the focus on the prompt, and closes on Escape with the focus back on New chat", async ({ signal }) => {
     const user = setupUser(signal);
     const v = view(fakeClient(), "/chats");
     expect(plus(v)).toHaveAttribute("aria-expanded", "false");
     expect(v.queryByRole("dialog")).not.toBeInTheDocument();
     await openForm(user, v);
-    const dialog = v.getByRole("dialog", { name: "Start a watch" });
-    expect(within(dialog).getByRole("form", { name: "Start a watch" })).toBeInTheDocument();
+    // The popup, its heading and its form have the name of the button that opens the popup.
+    expect(plus(v)).toHaveTextContent(/^New chat$/);
+    const dialog = v.getByRole("dialog", { name: "New chat" });
+    expect(within(dialog).getByRole("heading", { level: 2, name: "New chat" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("form", { name: "New chat" })).toBeInTheDocument();
+    expect(within(dialog).queryByText("Start a watch")).not.toBeInTheDocument();
     expect(promptBox(v)).toHaveFocus();
     await user.keyboard("{Escape}");
     expect(v.queryByRole("dialog")).not.toBeInTheDocument();
@@ -378,7 +382,7 @@ describe("start popup", () => {
     await user.tab({ shift: true });
     expect(start(v)).toHaveFocus();
     // After a click on the title, the popup has the focus. Tab goes to the first item, Shift+Tab to the last item.
-    const title = within(v.getByRole("dialog")).getByRole("heading", { name: "Start a watch" });
+    const title = within(v.getByRole("dialog")).getByRole("heading", { name: "New chat" });
     await user.click(title);
     await user.tab();
     expect(close).toHaveFocus();
@@ -464,7 +468,7 @@ describe("start popup", () => {
     const v = view(client, "/chats");
     // A click on a spot that cannot have the focus moves the focus to the popup, so the popup gets Escape.
     await openForm(user, v);
-    await user.click(within(v.getByRole("dialog")).getByRole("heading", { name: "Start a watch" }));
+    await user.click(within(v.getByRole("dialog")).getByRole("heading", { name: "New chat" }));
     expect(v.getByRole("dialog")).toHaveFocus();
     await user.keyboard("{Escape}");
     expect(v.queryByRole("dialog")).not.toBeInTheDocument();
