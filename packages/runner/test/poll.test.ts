@@ -19,6 +19,8 @@ function pollOf(pending: Wakeup[], { drained = false } = {}) {
   const actions = { sendReplies: vi.fn(), publish: vi.fn(), file: vi.fn(), prune: vi.fn(), withChangedIssues: vi.fn() };
   const lines: string[] = [];
   const log = (line: string) => lines.push(line);
+  // The drain record of the store, and the drain that the last readDrain read.
+  const drain = { record: drained, read: drained };
   const polling = createPoll({
     client: client as unknown as Client,
     linear: fakeLinear() as unknown as LinearPort,
@@ -34,7 +36,7 @@ function pollOf(pending: Wakeup[], { drained = false } = {}) {
     actions,
     acks: createAcks({ client: client as unknown as Client, log }),
     notes: createNotes({ client: client as unknown as Client, log }),
-    claiming: { readPause: () => {}, usagePaused: () => false, readDrain: async () => {}, drained: () => drained, skipUnreadable: () => {}, unfailed: () => false },
+    claiming: { readPause: () => {}, usagePaused: () => false, readDrain: async () => { drain.read = drain.record; }, drained: () => drain.read, skipUnreadable: () => {}, unfailed: () => false },
     liveWorktree: async (_r, worktree) => worktree,
     inFetchQueue: (task) => task(),
     diskHeld: async () => false,
@@ -45,7 +47,7 @@ function pollOf(pending: Wakeup[], { drained = false } = {}) {
     now: Date.now,
     log,
   });
-  return { polling, client, processes, actions, turns, lines };
+  return { polling, client, processes, actions, turns, drain, lines };
 }
 
 describe("createPoll", () => {
@@ -64,6 +66,15 @@ describe("createPoll", () => {
     await polling.poll();
     expect(turns.exclusive).not.toHaveBeenCalled();
     expect(actions.file).toHaveBeenCalledWith(filing);
+  });
+
+  it("reads the drain record at each poll, and resumes no run when a drain starts after the first poll (WT-818)", async () => {
+    const { polling, client, drain, turns } = pollOf([]);
+    await polling.poll();
+    drain.record = true;
+    client.wakeups.pending.mockResolvedValue([wakeup({ id: "w1", reason: "runner-restarted", runId: "run1" })]);
+    await polling.poll();
+    expect(turns.exclusive).not.toHaveBeenCalled();
   });
 
   it("stops the run of a run-stopped wakeup, and acks the wakeup when no process is left", async () => {
