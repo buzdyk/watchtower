@@ -327,9 +327,20 @@ describe("the drain of op_execute", () => {
 
   it(`takes the newest answer ${GO_ON} or ${DRAIN} of this run`, async () => {
     const { call, fake, log } = await drainSetup("up", DRAIN);
-    fake.questions.list.mockResolvedValue([answeredAt(DRAIN, "2026-10-28T10:00:00.000Z"), answeredAt(GO_ON, "2026-10-28T10:01:00.000Z"), answered(DRAIN, "other")]);
+    // The answer of another run is the newest: only the answers of this run count.
+    const other = question({ id: "q-other", runId: "other", status: "answered", answer: { optionKey: DRAIN, text: null, answeredBy: "greg", answeredAt: "2026-10-28T10:02:00.000Z" } });
+    fake.questions.list.mockResolvedValue([answeredAt(DRAIN, "2026-10-28T10:00:00.000Z"), answeredAt(GO_ON, "2026-10-28T10:01:00.000Z"), other]);
     await call(OP_EXECUTE);
     expect(log).toEqual(["make up"]);
+  });
+
+  it(`a newer answer ${STOP} overrides an older ${DRAIN}`, async () => {
+    const { call, fake, log } = await drainSetup("up", DRAIN);
+    fake.questions.list.mockResolvedValue([answeredAt(DRAIN, "2026-10-28T10:00:00.000Z"), answeredAt(STOP, "2026-10-28T10:01:00.000Z")]);
+    const res = await call(OP_EXECUTE);
+    expect(res.error).toBe(true);
+    expect(res.text).toContain("Nothing ran.");
+    expect(log).toEqual([]);
   });
 
   it("a write of the drain record that fails: the summary names no cause, and the timeline gives it", async () => {

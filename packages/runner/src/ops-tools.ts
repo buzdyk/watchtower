@@ -281,12 +281,13 @@ export function createOpsTools({
     ...(c.mergeInProgress ? ["The checkout has a merge in progress."] : []),
   ];
 
-  // The newest answer GO_ON or DRAIN to a question of this run, or null when there is none.
+  // The newest answer to a question of this run when it is GO_ON or DRAIN, else null. A newer answer STOP thus
+  // overrides an older GO_ON or DRAIN.
   const approval = async (): Promise<typeof GO_ON | typeof DRAIN | null> => {
-    const answers = (await client.questions.list({ runId: r.id, status: "answered" }))
-      .flatMap((q) => (q.runId === r.id && (q.answer?.optionKey === GO_ON || q.answer?.optionKey === DRAIN) ? [q.answer] : []))
+    const [newest] = (await client.questions.list({ runId: r.id, status: "answered" }))
+      .flatMap((q) => (q.runId === r.id && q.answer ? [q.answer] : []))
       .sort((a, b) => Date.parse(b.answeredAt) - Date.parse(a.answeredAt));
-    return (answers[0]?.optionKey as typeof GO_ON | typeof DRAIN | undefined) ?? null;
+    return newest?.optionKey === GO_ON || newest?.optionKey === DRAIN ? newest.optionKey : null;
   };
 
   // The drain of the runner of the team, just before the step that restarts it (WT-818). The messages of the drain go
