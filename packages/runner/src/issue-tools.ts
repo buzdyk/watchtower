@@ -183,10 +183,8 @@ export function createIssueTools(
     ),
   ];
 
-  // A comment can time out after Linear saved it. A second call then adds no second comment. Linear can store Markdown
-  // that is not the same as the Markdown it got (a "* " item becomes "- "), so the check compares only the first line:
-  // the prefix and the start of the gap. After an error that is not lasting, a second call is safe, so the error tells
-  // the agent to call again.
+  // A second call of this toolset adds no second comment. The check compares the first line, which Linear does not
+  // rewrite. The first call always comments: an earlier run can have the same first line.
   const firstLine = (text: string) => text.split("\n", 1)[0];
   let sent = false;
   const commentOnce = async (body: string) => {

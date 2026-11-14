@@ -192,12 +192,9 @@ export function createTurns({
       const prUrl = afterMerge ? watch.prUrl : (turnPrUrl ?? watch.runs.find((x) => x.id === r.id)?.prUrl);
       if (!prUrl || !watch.prUrl || !watch.prOpenedAt || watch.prMergedAt || !samePr(prUrl, watch.prUrl)) return;
       const opened = Date.parse(watch.prOpenedAt);
-      // prOpenedAt is the open time on GitHub, so a handoff run that failed before the watch took the PR can be
-      // later than it: after a dev run, a failed handoff run does not count. After a merge run, it counts, so a
-      // failed handoff gets no second queue: the user or the overseer starts it. An update of an earlier handoff
-      // run moves updatedAt: the user then starts the handoff run. A handoff run that handed back does not count after
-      // a dev run: the PR waits for a new handoff after the next dev run (ADR 0039). After a merge run, it counts until
-      // a later dev run ends done. The runs of the watch come in the order of their creation.
+      // A handoff run counts when its last update is not before the open of the PR. After a dev run, a failed handoff
+      // run does not count. A handoff run that handed back counts only after a merge run, until a later dev run ends
+      // done (ADR 0039). The runs of the watch come in the order of their creation.
       const devDoneAfter = (i: number) => watch.runs.some((d, j) => j > i && d.kind === "implementation" && d.status === "done");
       const counts = (x: Run, i: number) =>
         x.kind === "handoff" &&
