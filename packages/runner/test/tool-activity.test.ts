@@ -635,7 +635,7 @@ describe("activityLog usage", () => {
     expect(log.pending()).toBe(0);
   });
 
-  it("is not an activity: a stop after a Stop hook and a usage posts nothing", async () => {
+  it("is not an activity: after a Stop hook and a usage, stop() posts no second stop", async () => {
     const { fake, client } = fakeClient();
     const log = activityLog({ client, runId: "run1", mask, log: () => {} });
     await log.hooks.Stop[0]!.hooks[0]!({ ...base, hook_event_name: "Stop", stop_hook_active: false } as HookInput, undefined, { signal });
