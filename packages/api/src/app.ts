@@ -33,6 +33,7 @@ import { sightingRoutes } from "./routes/sightings.ts";
 import { usageRoutes } from "./routes/usage.ts";
 import { wakeupRoutes } from "./routes/wakeups.ts";
 import { watchRoutes } from "./routes/watches.ts";
+import { writerHeaders } from "./writer.ts";
 
 // Without a token, the API accepts every request. Access is then limited by who can reach it.
 // activityRetentionDays: the API lists an activity row for this many days. The next activity that comes
@@ -72,6 +73,8 @@ export function createApp({ db: store, changes, token, activityRetentionDays, ev
     if (url.pathname.includes("%00") || nul) throw new HttpError(400, { error: "U+0000 in the path or the query" });
     await next();
   });
+  // The writer of the request, from the headers of the overseer (ADR 0040). 400 for a header with another value.
+  app.use("*", writerHeaders);
 
   app.route("/events", eventRoutes(changes, { pingMs: eventPingMs }));
   app.route("/feed", feedRoutes(db));

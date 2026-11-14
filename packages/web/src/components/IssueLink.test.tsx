@@ -51,7 +51,7 @@ async function openAfterTitles(signal: AbortSignal, client: ReturnType<typeof fa
 
 const answered = question({
   status: "answered",
-  answer: { optionKey: "sqlite", text: null, answeredBy: "user", answeredAt: "2026-10-20T11:00:00.000Z" },
+  answer: { optionKey: "sqlite", text: null, answeredBy: "user", answeredAt: "2026-10-20T11:00:00.000Z", via: null },
 });
 
 describe("issue title next to the key", () => {

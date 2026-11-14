@@ -550,7 +550,7 @@ describe("answer prompts", () => {
         { key: "r", label: "REST", description: null },
         { key: "p", label: "RPC", description: null },
       ],
-      answer: { optionKey: "p", text: "", answeredBy: "greg", answeredAt: "2026-10-23T10:00:00.000Z" },
+      answer: { optionKey: "p", text: "", answeredBy: "greg", answeredAt: "2026-10-23T10:00:00.000Z", via: null },
       createdAt: "2026-10-23T10:00:01.000Z",
     });
     expect(answersPrompt([later, question()])).toBe(

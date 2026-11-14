@@ -127,7 +127,7 @@ const states: Record<State, Overrides> = {
         id: "q2",
         question: "Which port?",
         status: "answered",
-        answer: { optionKey: null, text: "Use 8100.", answeredBy: "user", answeredAt: "2026-10-21T10:00:00.000Z" },
+        answer: { optionKey: null, text: "Use 8100.", answeredBy: "user", answeredAt: "2026-10-21T10:00:00.000Z", via: null },
       }),
     ],
     ofRun: async () => [question()],

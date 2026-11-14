@@ -1,4 +1,4 @@
-import { type Client, DRAINED, drainedNote, type Run, type RunnerDrain, type Team, type UnreadableRunError } from "@watchtower/contract";
+import { type Client, drainedNote, type Run, type RunnerDrain, type Team, type UnreadableRunError } from "@watchtower/contract";
 import { abortable, sleep } from "./abort.ts";
 import { rawKind } from "./errors.ts";
 
@@ -251,7 +251,7 @@ async function runningRuns(client: Client, team: Team): Promise<RunningRun[]> {
 async function readRun(client: Client, runId: string): Promise<{ status: Run["status"]; note: string | null } | null> {
   try {
     const run = await client.runs.get(runId);
-    return { status: run.status, note: run.status === "interrupted" && run.error?.startsWith(DRAINED) ? drainedNote(run.error)?.trim() ?? null : null };
+    return { status: run.status, note: run.status === "interrupted" ? (drainedNote(run.error)?.trim() ?? null) : null };
   } catch {
     return null;
   }

@@ -2,7 +2,7 @@ import { and, asc, count, desc, eq, isNull } from "drizzle-orm";
 import { Hono } from "hono";
 import type { InProgressWatch } from "@watchtower/contract";
 import { type Api, first } from "../db/index.ts";
-import { extractions, fields, issues, questions, runs, watches } from "../db/schema.ts";
+import { extractions, fields, issues, questions, runs, watchFields, watches } from "../db/schema.ts";
 import { messageWaits } from "./messages.ts";
 import { ofWatch } from "./owner.ts";
 import { withStack } from "./runs.ts";
@@ -12,7 +12,7 @@ export function inProgressRoutes(db: Api) {
   // issue, or the prompt of its first run. It also tells what the watch waits for.
   return new Hono().get("/", async (c) => {
     const open = await db
-      .select({ watch: fields(watches), issueTitle: issues.title, issueStatus: issues.status })
+      .select({ watch: watchFields, issueTitle: issues.title, issueStatus: issues.status })
       .from(watches)
       .leftJoin(issues, eq(issues.key, watches.issue))
       .where(isNull(watches.doneAt))
