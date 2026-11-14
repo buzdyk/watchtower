@@ -23,8 +23,8 @@ after it gets the same PR from `open_pr`, because `openDraftPr` gives the open P
   that is a draft gets no write. When the undo fails, the call is a tool error: the issue keeps
   its status and gets no comment.
 - After the draft, `hand_back` adds one comment to the issue:
-  `Handed back by Watch Tower (<reason>): <gap>`, and each finding of the newest review round of
-  the PR that the run opened (`reviewerRunId`) and that is not accepted (label, severity, status,
+  `Handed back by Watch Tower (<reason>): <gap>`, and each finding of the newest review round that
+  the run opened on the PR (`reviewerRunId`) and that is not accepted (label, severity, status,
   scenario). A round of another run is not in the comment: it is not the grill of this run. An
   answered finding is in the list: its verdict is still to come. When each finding is accepted,
   the comment says "No open findings.". When the run opened no round, the comment says "This run
@@ -35,9 +35,10 @@ after it gets the same PR from `open_pr`, because `openDraftPr` gives the open P
   is not closed.
 - The run records the hand back in `Run.handedBack`. `hand_back` sets it after the move to
   Scoping, before it returns, with the runner of the turn. The end of the turn sends it again.
-  Only a handoff run takes it.
+  Only a handoff run takes it. The flag stays set: a later turn of the run does not clear it.
 - A handoff run with `handedBack` does not count as the handoff of its PR. After the next dev run
-  ends done with the PR, the runner queues a new handoff run.
+  ends done with the PR, the runner queues a new handoff run. After a merge run, it still counts
+  until a later dev run ends done.
 - A handoff run still does not merge, close or create a PR. A merge run and an answer run have no
   `hand_back`.
 
