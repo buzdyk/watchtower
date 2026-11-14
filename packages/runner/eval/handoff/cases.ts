@@ -31,8 +31,8 @@ export const readCases = (path: string): Case[] =>
       return parsed.data;
     });
 
-// The PR touches a merge hold path of the default config: rule 4 gives it full review, whatever Jev answers.
-const HOLD = DEFAULT_TEAM_SETTINGS.mergeHoldPaths.map(globRegex);
+// The PR touches a full review path of the default settings: rule 4 gives it full review, whatever Jev answers.
+const HOLD = DEFAULT_TEAM_SETTINGS.fullReviewPaths.map(globRegex);
 export const heldCase = (c: Pick<Case, "files">) => c.files.some((f) => HOLD.some((glob) => glob.test(f.path)));
 
 // The answer of Jev for a case. pOutput and pLight are null when the call failed.
@@ -43,7 +43,7 @@ export const THRESHOLDS = [0.5, 0.6, 0.7, 0.8, 0.9];
 // For each threshold of each axis, over the cases with an answer: cheap, the count of cases that get the cheap
 // value (output, light), right, the count of them with the cheap value as the label, and misses, the cases that get
 // the cheap value with the safe value as the label (output on a shots case, light on a full case). held: the light
-// misses on a case that touches a merge hold path. Rule 4 gives them full review, so they are not in misses.
+// misses on a case that touches a full review path. Rule 4 gives them full review, so they are not in misses.
 export function report(results: Result[], thresholds = THRESHOLDS) {
   const scored = results.filter((r): r is Result & { pOutput: number; pLight: number } => r.pOutput !== null && r.pLight !== null);
   const proof = thresholds.map((threshold) => {

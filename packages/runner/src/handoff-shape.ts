@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { globRegex, type HandoffShape, type TeamSettings } from "@watchtower/contract";
+import { globRegex, type HandoffShape, REVIEW_PATHS_MAX, type TeamSettings } from "@watchtower/contract";
 import type { BranchFile, HandoffAnswer, JevPort } from "./jev.ts";
 import { message } from "./errors.ts";
 import type { ExecFn } from "./worktree.ts";
@@ -67,6 +67,7 @@ const SAFE = {
   outputThreshold: null,
   lightThreshold: null,
   skimMaxLines: null,
+  reviewPaths: null,
 } as const;
 
 // The size rule of ADR 0031: each file of the branch has line counts (no binary file), and the added and removed
@@ -81,33 +82,35 @@ export function smallBranch(files: BranchFile[], maxLines: number): boolean {
 }
 
 // The shape of the rules of ADR 0031 in their order. answer: the answer of Jev, or null when there is no token or
-// the call failed. small: the branch passes the size rule. held: the PR touches a merge hold path. The size rule
-// applies after rule 3, and only with output proof. Rule 4 applies last: with no answer, the pick ends at rule 2 and
-// small and held do not change the shape. thresholds: only with an answer, and the shape records them and the limit.
+// the call failed. small: the branch passes the size rule. reviewPaths: the paths of the branch that match a full
+// review path, sorted (reviewPathMatches). The size rule applies after rule 3, and only with output proof. Rule 4
+// applies last: with no answer, the pick ends at rule 2 and small and reviewPaths do not change the shape.
+// thresholds: only with an answer, and the shape records them, the limit and the review paths.
 export function pickShape({
   fullHandoff,
   answer,
   small = false,
-  held,
+  reviewPaths = [],
   thresholds,
 }: {
   fullHandoff: boolean;
   answer: HandoffAnswer | null;
   small?: boolean;
-  held: boolean;
+  reviewPaths?: string[];
   thresholds?: ShapeThresholds;
 }): HandoffShape {
   if (fullHandoff) return { ...SAFE, proofReason: "user", reviewReason: "user" };
   if (!answer || !thresholds) return { ...SAFE, proofReason: "no-jev", reviewReason: "no-jev" };
   const { model, pOutput, pLight } = answer;
   const output = pOutput >= thresholds.output;
-  const review = held
-    ? ({ review: "full", reviewReason: "hold-path" } as const)
-    : output && small
-      ? ({ review: "skim", reviewReason: "size" } as const)
-      : pLight >= thresholds.light
-        ? ({ review: "light", reviewReason: "jev" } as const)
-        : ({ review: "full", reviewReason: "jev-unsure" } as const);
+  const review =
+    reviewPaths.length > 0
+      ? ({ review: "full", reviewReason: "review-path" } as const)
+      : output && small
+        ? ({ review: "skim", reviewReason: "size" } as const)
+        : pLight >= thresholds.light
+          ? ({ review: "light", reviewReason: "jev" } as const)
+          : ({ review: "full", reviewReason: "jev-unsure" } as const);
   return {
     ...(output ? { proof: "output", proofReason: "jev" } : { proof: "shots", proofReason: "jev-unsure" }),
     ...review,
@@ -117,7 +120,14 @@ export function pickShape({
     outputThreshold: thresholds.output,
     lightThreshold: thresholds.light,
     skimMaxLines: thresholds.skimMaxLines,
+    reviewPaths: reviewPaths.slice(0, REVIEW_PATHS_MAX),
   };
+}
+
+// The paths that match one of the globs, sorted, with no repeats (rule 4).
+export function reviewPathMatches(paths: string[], globs: string[]): string[] {
+  const regexes = globs.map(globRegex);
+  return [...new Set(paths)].filter((path) => regexes.some((glob) => glob.test(path))).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
 export type HandoffShapeInput = {
@@ -132,17 +142,17 @@ export type HandoffShapeInput = {
 // The pick of the shape at the start of a handoff run (ADR 0031). jev: undefined when the runner has no
 // JEV_API_TOKEN, and then the runner reads no branch files. A failed read of the branch files or a failed
 // Jev call logs one line, and the run gets the safe shape: the runner cannot ask Jev without the files,
-// and does not know the hold paths without them.
+// and does not know the full review paths without them.
 export function createHandoffShape({
   jev,
-  holdPaths,
+  reviewPaths,
   thresholds,
   lineCounts = branchLineCounts,
   log,
 }: {
   jev: JevPort | undefined;
-  // merge_hold_paths of the settings of the team: each pick reads them.
-  holdPaths: () => string[];
+  // full_review_paths of the settings of the team: each pick reads them.
+  reviewPaths: () => string[];
   // outputProofThreshold, lightReviewThreshold and skimMaxLines of the settings of the team: each pick reads them.
   thresholds: () => ShapeThresholds;
   lineCounts?: (worktree: string, at: string) => Promise<BranchRead>;
@@ -150,16 +160,16 @@ export function createHandoffShape({
 }) {
   return async (runId: string, { fullHandoff, worktree, base, title, description }: HandoffShapeInput, signal?: AbortSignal): Promise<HandoffShape> => {
     // The user override: no git read and no Jev call.
-    if (fullHandoff) return pickShape({ fullHandoff, answer: null, held: false });
+    if (fullHandoff) return pickShape({ fullHandoff, answer: null });
     // No token: the pick ends at rule 2, so the runner reads no branch files.
-    if (!jev) return pickShape({ fullHandoff, answer: null, held: false });
+    if (!jev) return pickShape({ fullHandoff, answer: null });
     let files: BranchFile[];
     let paths: string[];
     try {
       ({ files, paths } = await lineCounts(worktree, base));
     } catch (err) {
       log(`run ${runId}: the branch files against ${base}: ${message(err)}. The handoff gets the safe shape.`);
-      return pickShape({ fullHandoff, answer: null, held: false });
+      return pickShape({ fullHandoff, answer: null });
     }
     let answer: HandoffAnswer;
     try {
@@ -167,12 +177,11 @@ export function createHandoffShape({
     } catch (err) {
       if (signal?.aborted) throw err;
       log(`run ${runId}: jev handoff: ${message(err)}. The handoff gets the safe shape.`);
-      return pickShape({ fullHandoff, answer: null, held: false });
+      return pickShape({ fullHandoff, answer: null });
     }
     // Rule 4 reads each path of the branch, also the paths that do not go to Jev.
-    const globs = holdPaths().map(globRegex);
-    const held = [...files.map((f) => f.path), ...paths].some((path) => globs.some((glob) => glob.test(path)));
+    const matched = reviewPathMatches([...files.map((f) => f.path), ...paths], reviewPaths());
     const at = thresholds();
-    return pickShape({ fullHandoff, answer, small: smallBranch(files, at.skimMaxLines), held, thresholds: at });
+    return pickShape({ fullHandoff, answer, small: smallBranch(files, at.skimMaxLines), reviewPaths: matched, thresholds: at });
   };
 }

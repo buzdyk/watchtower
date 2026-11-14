@@ -62,6 +62,7 @@ describe("settings page", () => {
     expect(f.getByRole("combobox", { name: "Auto merge" })).toHaveValue("rules");
     expect(f.getByRole("combobox", { name: "Merge main" })).toHaveValue("conflicts");
     expect(f.getByRole("textbox", { name: "Merge hold paths" })).toHaveValue(DEFAULT_TEAM_SETTINGS.mergeHoldPaths.join("\n"));
+    expect(f.getByRole("textbox", { name: "Full review paths" })).toHaveValue(DEFAULT_TEAM_SETTINGS.fullReviewPaths.join("\n"));
     expect(f.getByRole("textbox", { name: "Max runs" })).toHaveValue("5");
     expect(f.getByRole("textbox", { name: "Release test PR" })).toHaveValue("");
     expect(main(v).queryByText("default")).not.toBeInTheDocument();
@@ -105,7 +106,7 @@ describe("settings page", () => {
     expect(save(v)).toBeDisabled();
   });
 
-  it("Edit and Save sends one POST with base the current number, the note and all ten keys; on 201 the page shows the new version as current", async ({ signal }) => {
+  it("Edit and Save sends one POST with base the current number, the note and all eleven keys; on 201 the page shows the new version as current", async ({ signal }) => {
     const user = setupUser(signal);
     const v3 = settingsVersion({ id: "sv3", number: 3, note: "Fewer runs", settings: { ...v2.settings, maxRuns: 3, releaseTestPr: 12 } });
     const writeSettings = vi.fn(async () => v3);
@@ -119,7 +120,7 @@ describe("settings page", () => {
     expect(writeSettings).toHaveBeenCalledTimes(1);
     expect(writeSettings).toHaveBeenCalledWith("WT", { base: 2, note: "Fewer runs", settings: { ...v2.settings, maxRuns: 3, releaseTestPr: 12 } });
     expect(Object.keys((writeSettings.mock.calls[0] as unknown[])[1] as object)).toEqual(["base", "note", "settings"]);
-    expect(Object.keys(((writeSettings.mock.calls[0] as unknown[])[1] as { settings: object }).settings)).toHaveLength(10);
+    expect(Object.keys(((writeSettings.mock.calls[0] as unknown[])[1] as { settings: object }).settings)).toHaveLength(11);
     expect(await f.findByRole("status")).toHaveTextContent("Saved version 3.");
     const current = main(v).getByRole("region", { name: "Current settings" });
     expect(within(current).getByText("current")).toHaveClass("badge");
@@ -328,6 +329,39 @@ describe("settings page", () => {
     expect(save(v)).toBeDisabled();
   });
 
+  // WT-845: rule 4 of ADR 0031 reads the full review paths.
+  it("Edit and Save of the full review paths sends the globs as a list; its hint tells what it does", async ({ signal }) => {
+    const user = setupUser(signal);
+    const settings = { ...v2.settings, fullReviewPaths: ["packages/runner/src/gate.ts", "packages/runner/src/*-tools.ts"] };
+    const writeSettings = vi.fn(async () => settingsVersion({ id: "sv3", number: 3, note: "", settings }));
+    const v = view(wt({ writeSettings }), "/settings/WT");
+    const f = within(await form(v));
+    const field = f.getByRole("textbox", { name: "Full review paths" });
+    expect(field).toHaveAccessibleDescription(expect.stringContaining("gets full review when its branch changes a path of a glob"));
+    await user.clear(field);
+    await user.type(field, "packages/runner/src/gate.ts\n\npackages/runner/src/*-tools.ts\n");
+    await user.click(save(v));
+    expect(writeSettings).toHaveBeenCalledWith("WT", { base: 2, note: "", settings });
+    const rows = within(main(v).getByRole("list", { name: "Versions" })).getAllByRole("listitem");
+    expect(rows[0]).toHaveTextContent("Changed: Full review paths");
+  });
+
+  it("an empty list of full review paths is valid; a glob that is not valid is marked, and Save is disabled", async ({ signal }) => {
+    const user = setupUser(signal);
+    const writeSettings = vi.fn(async () => settingsVersion({ id: "sv3", number: 3, note: "", settings: { ...v2.settings, fullReviewPaths: [] } }));
+    const v = view(wt({ writeSettings }), "/settings/WT");
+    const field = within(await form(v)).getByRole("textbox", { name: "Full review paths" });
+    await user.clear(field);
+    await user.type(field, "a.ts\n./b.ts");
+    expect(field).toHaveAttribute("aria-invalid", "true");
+    expect(field).toHaveAccessibleDescription(expect.stringContaining("Glob 2 (./b.ts): a glob with **, * and ? only, in a path from the repo root."));
+    expect(save(v)).toBeDisabled();
+    await user.clear(field);
+    expect(field).not.toHaveAttribute("aria-invalid");
+    await user.click(save(v));
+    expect(writeSettings).toHaveBeenCalledWith("WT", { base: 2, note: "", settings: { ...v2.settings, fullReviewPaths: [] } });
+  });
+
   it("Edit and Save of the thresholds sends them as numbers; the hint of each tells what it does", async ({ signal }) => {
     const user = setupUser(signal);
     const settings = { ...v2.settings, outputProofThreshold: 0.65, lightReviewThreshold: 0.9 };
@@ -339,7 +373,7 @@ describe("settings page", () => {
     expect(output).toHaveValue("0.8");
     expect(light).toHaveValue("0.8");
     expect(output).toHaveAccessibleDescription(expect.stringContaining("gets output proof"));
-    expect(output).toHaveAccessibleDescription(expect.stringContaining("no more changed lines than the skim size limit, when the PR touches no merge hold path"));
+    expect(output).toHaveAccessibleDescription(expect.stringContaining("no more changed lines than the skim size limit, when the PR touches no full review path"));
     expect(output).not.toHaveAccessibleDescription(expect.stringMatching(/\d+ changed lines/));
     expect(light).toHaveAccessibleDescription(expect.stringContaining("gets light review"));
     await user.clear(output);
@@ -475,6 +509,7 @@ describe("settings version page", () => {
       "Dev after scoping",
       "Auto merge",
       "Merge hold paths",
+      "Full review paths",
       "Max runs",
       "Release test PR",
       "Output proof threshold",

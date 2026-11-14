@@ -127,9 +127,9 @@ export type RunnerDeps = {
   // runner queues no merge run while this many are active. 0: the runner queues no merge run.
   maxMergeRuns?: number;
   // The runner settings of the team (ADR 0036, config.ts): merge_main, handoff_after_dev, dev_after_scoping,
-  // auto_merge, merge_hold_paths, release_test_pr and max_runs. The next decision of each job reads the current
-  // value. serve reads them again on each ready of changes and on each change of SETTINGS_TOPIC. Without it, the
-  // defaults, with no read.
+  // auto_merge, merge_hold_paths, full_review_paths, release_test_pr and max_runs. The next decision of each job
+  // reads the current value. serve reads them again on each ready of changes and on each change of SETTINGS_TOPIC.
+  // Without it, the defaults, with no read.
   settings?: RunnerSettings;
   // The checkout that gh of the publish check runs in: the checkout of the runner cli, not WATCHTOWER_REPO (ADR 0026).
   // Without it, the runner publishes no release.
@@ -365,7 +365,7 @@ export function createRunner({
     mergeBaseError: agentTurn.mergeBaseError,
     handoffShape: createHandoffShape({
       jev,
-      holdPaths: () => settings.current().mergeHoldPaths,
+      reviewPaths: () => settings.current().fullReviewPaths,
       thresholds: shapeThresholds(settings.current),
       log,
     }),

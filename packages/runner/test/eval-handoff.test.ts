@@ -15,8 +15,8 @@ describe("the cases of the handoff question", () => {
     for (const review of LabelReview.options) expect(cases.filter((c) => c.label.review === review).length, review).toBeGreaterThan(0);
   });
 
-  it("labels full review on each PR that touches a merge hold path, as the runner picks", () => {
-    const globs = DEFAULT_TEAM_SETTINGS.mergeHoldPaths.map(globRegex);
+  it("labels full review on each PR that touches a full review path, as the runner picks", () => {
+    const globs = DEFAULT_TEAM_SETTINGS.fullReviewPaths.map(globRegex);
     const held = cases.filter((c) => c.files.some((f) => globs.some((g) => g.test(f.path))));
     expect(held.length).toBeGreaterThan(0);
     for (const c of held) expect(c.label.review, c.id).toBe("full");

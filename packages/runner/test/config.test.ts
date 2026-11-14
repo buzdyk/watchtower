@@ -27,13 +27,14 @@ function holder(api: ReturnType<typeof fakeApi>, maxRuns?: number) {
 
 describe("the settings of the team", () => {
   it("at the start, uses the version of the team and gives each setting with store vN as its source", async () => {
-    const { settings } = holder(fakeApi(version(3, { mergeMain: "always", autoMerge: "rules", mergeHoldPaths: ["docs/**", "Makefile"], outputProofThreshold: 0.7, skimMaxLines: 120, releaseTestPr: 123, maxRuns: 3 })));
+    const { settings } = holder(fakeApi(version(3, { mergeMain: "always", autoMerge: "rules", mergeHoldPaths: ["docs/**", "Makefile"], fullReviewPaths: ["src/gate.ts"], outputProofThreshold: 0.7, skimMaxLines: 120, releaseTestPr: 123, maxRuns: 3 })));
     expect(await settings.start()).toEqual([
       "merge_main: always (store v3)",
       "handoff_after_dev: auto (store v3)",
       "dev_after_scoping: manual (store v3)",
       "auto_merge: rules (store v3)",
       "merge_hold_paths: docs/**, Makefile (store v3)",
+      "full_review_paths: src/gate.ts (store v3)",
       "output_proof_threshold: 0.7 (store v3)",
       "light_review_threshold: 0.8 (store v3)",
       "skim_max_lines: 120 (store v3)",
@@ -51,6 +52,7 @@ describe("the settings of the team", () => {
       "dev_after_scoping: manual (default: no settings version)",
       "auto_merge: never (default: no settings version)",
       `merge_hold_paths: ${DEFAULT_TEAM_SETTINGS.mergeHoldPaths.join(", ")} (default: no settings version)`,
+      `full_review_paths: ${DEFAULT_TEAM_SETTINGS.fullReviewPaths.join(", ")} (default: no settings version)`,
       "output_proof_threshold: 0.8 (default: no settings version)",
       "light_review_threshold: 0.8 (default: no settings version)",
       "skim_max_lines: 50 (default: no settings version)",
@@ -94,9 +96,25 @@ describe("the settings of the team", () => {
     expect(lines).toEqual(["settings: the read failed, so the runner keeps the values of store v2: not found"]);
   });
 
-  it("says none for an empty merge_hold_paths", async () => {
-    const { settings } = holder(fakeApi(version(1, { mergeHoldPaths: [] })));
-    expect(await settings.start()).toContain("merge_hold_paths: none (store v1)");
+  it("says none for an empty merge_hold_paths and an empty full_review_paths", async () => {
+    const { settings } = holder(fakeApi(version(1, { mergeHoldPaths: [], fullReviewPaths: [] })));
+    const lines = await settings.start();
+    expect(lines).toContain("merge_hold_paths: none (store v1)");
+    expect(lines).toContain("full_review_paths: none (store v1)");
+  });
+
+  it("gives the full_review_paths of a new version to the next pick of a handoff shape, and logs it", async () => {
+    const api = fakeApi(version(1, { fullReviewPaths: [] }), version(2, { fullReviewPaths: ["src/*.ts"] }));
+    const { settings, lines } = holder(api);
+    await settings.start();
+    const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev@1", pOutput: 0.9, pLight: 0.9 })) };
+    const lineCounts = async () => ({ files: [{ path: "src/a.ts", added: 60, removed: 0 }], paths: ["src/a.ts"] });
+    const pick = createHandoffShape({ jev, reviewPaths: () => settings.current().fullReviewPaths, thresholds: shapeThresholds(settings.current), lineCounts, log: () => {} });
+    const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", title: "t", description: "d" };
+    expect(await pick("run1", input)).toMatchObject({ review: "light", reviewReason: "jev", reviewPaths: [] });
+    await settings.refresh();
+    expect(lines).toEqual(["settings: full_review_paths: src/*.ts (store v2)"]);
+    expect(await pick("run2", input)).toMatchObject({ review: "full", reviewReason: "review-path", reviewPaths: ["src/a.ts"] });
   });
 
   it("puts the --max-runs flag over max_runs of the store, and gives the flag as the source", async () => {
@@ -128,7 +146,7 @@ describe("the settings of the team", () => {
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev@1", pOutput: 0.7, pLight: 0.7 })) };
     // Over the skimMaxLines of the settings, so the size rule does not apply.
     const lineCounts = async () => ({ files: [{ path: "a.ts", added: 60, removed: 0 }], paths: ["a.ts"] });
-    const pick = createHandoffShape({ jev, holdPaths: () => [], thresholds: shapeThresholds(settings.current), lineCounts, log: () => {} });
+    const pick = createHandoffShape({ jev, reviewPaths: () => [], thresholds: shapeThresholds(settings.current), lineCounts, log: () => {} });
     const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", title: "t", description: "d" };
     expect(await pick("run1", input)).toMatchObject({ proof: "shots", review: "full", outputThreshold: 0.8, lightThreshold: 0.8 });
     await settings.refresh();
@@ -143,9 +161,9 @@ describe("the settings of the team", () => {
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev@1", pOutput: 0.9, pLight: 0.5 })) };
     // Over 50 and at most 80.
     const lineCounts = async () => ({ files: [{ path: "a.ts", added: 70, removed: 10 }], paths: ["a.ts"] });
-    const pick = createHandoffShape({ jev, holdPaths: () => [], thresholds: shapeThresholds(settings.current), lineCounts, log: () => {} });
+    const pick = createHandoffShape({ jev, reviewPaths: () => [], thresholds: shapeThresholds(settings.current), lineCounts, log: () => {} });
     const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", title: "t", description: "d" };
-    expect(await pick("run1", input)).toMatchObject({ review: "full", reviewReason: "jev-unsure", skimMaxLines: 50 });
+    expect(await pick("run1", input)).toMatchObject({ review: "full", reviewReason: "jev-unsure", skimMaxLines: 50, reviewPaths: [] });
     await settings.refresh();
     expect(lines).toEqual(["settings: skim_max_lines: 80 (store v2)"]);
     expect(await pick("run2", input)).toMatchObject({ review: "skim", reviewReason: "size", skimMaxLines: 80 });

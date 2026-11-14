@@ -35,6 +35,7 @@ const jevShape: HandoffShape = {
   outputThreshold: 0.75,
   lightThreshold: 0.85,
   skimMaxLines: 120,
+  reviewPaths: [],
 };
 
 const safeShape: HandoffShape = {
@@ -48,6 +49,7 @@ const safeShape: HandoffShape = {
   outputThreshold: null,
   lightThreshold: null,
   skimMaxLines: null,
+  reviewPaths: null,
 };
 
 describe("Run.handoffShape", () => {
@@ -100,6 +102,27 @@ describe("Run.handoffShape", () => {
       expect((await client.runs.get(run.id)).handoffShape).toEqual({ ...old, skimMaxLines });
       expect((await call("GET", `/runs/${run.id}`)).body.handoffShape).toStrictEqual({ ...old, skimMaxLines });
     }
+  });
+
+  // A shape from before WT-845 has no reviewPaths key, and can have the reason hold-path.
+  it("reads a stored shape with no reviewPaths key with null, and a stored shape with hold-path as it is", async () => {
+    const { reviewPaths: _p, ...oldJev } = { ...jevShape, review: "full", reviewReason: "hold-path" };
+    const { reviewPaths: _sp, ...oldSafe } = safeShape;
+    for (const old of [oldJev, oldSafe]) {
+      const { call, client, db } = await setup();
+      const run = await runningHandoff(client);
+      await db.update(runs).set({ handoffShape: old as HandoffShape }).where(eq(runs.id, run.id));
+      expect((await client.runs.get(run.id)).handoffShape).toEqual({ ...old, reviewPaths: null });
+      expect((await call("GET", `/runs/${run.id}`)).body.handoffShape).toStrictEqual({ ...old, reviewPaths: null });
+    }
+  });
+
+  it("a PATCH sets a shape with the reason review-path and its review paths", async () => {
+    const { client } = await setup();
+    const run = await runningHandoff(client);
+    const shape: HandoffShape = { ...jevShape, review: "full", reviewReason: "review-path", reviewPaths: ["packages/runner/src/gate.ts", "packages/runner/src/tools.ts"] };
+    expect((await client.runs.update(run.id, { handoffShape: shape })).handoffShape).toEqual(shape);
+    expect((await client.runs.get(run.id)).handoffShape).toEqual(shape);
   });
 
   it("is null on a new handoff run, and a PATCH sets it, and the run and watch reads give it", async () => {
@@ -214,6 +237,15 @@ describe("Run.handoffShape", () => {
       { ...jevShape, proofReason: "user" },
       { ...jevShape, proof: "shots", proofReason: "hold-path" },
       { ...jevShape, reviewReason: "hold-path" },
+      // hold-path is only for a stored shape: a new shape with it is a 400, also with the full review.
+      { ...jevShape, review: "full", reviewReason: "hold-path" },
+      { ...jevShape, review: "full", reviewReason: "hold-path", reviewPaths: ["docs/adrs/0031.md"] },
+      // review-path gives the full review with the matched paths, and a Jev answer has the review paths.
+      { ...jevShape, reviewReason: "review-path", reviewPaths: ["a.ts"] },
+      { ...jevShape, review: "full", reviewReason: "review-path" },
+      { ...jevShape, reviewPaths: null },
+      { ...jevShape, reviewPaths: ["a.ts"] },
+      { ...safeShape, reviewPaths: [] },
       { ...jevShape, model: "" },
       // A Jev answer has the size limit, and no Jev answer has none.
       { ...jevShape, skimMaxLines: null },
