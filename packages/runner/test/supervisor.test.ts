@@ -103,8 +103,9 @@ async function setup(
     inLoop?: boolean;
     packageDigest?: string | null;
     pollMs?: number;
-    // The DIGEST of the package of the runner that runs, as ops.runnerPackageDigest gives it.
-    runnerDigest?: string | null;
+    // The DIGEST of the package of the runner that runs, as ops.runnerPackageDigest gives it, or a function that gives
+    // it at each read.
+    runnerDigest?: string | null | (() => string | null);
   } = {},
 ) {
   const { fake, client, lease } = fakeClient();
@@ -117,7 +118,9 @@ async function setup(
     query: q.query,
     ops: {
       ...createOps({ exec: exec.exec, cwd, env: { PATH: "/usr/bin" } }),
-      ...(over.runnerDigest !== undefined ? { runnerPackageDigest: async () => over.runnerDigest ?? null } : {}),
+      ...(over.runnerDigest !== undefined
+        ? { runnerPackageDigest: async () => (typeof over.runnerDigest === "function" ? over.runnerDigest() : (over.runnerDigest ?? null)) }
+        : {}),
     },
     cwd,
     team: over.team ?? "WT",
@@ -2861,8 +2864,8 @@ describe("the install of the package of the api in a project", () => {
   const steps = (contract: string) => [`watchtower install ${contract}`, "watchtower runner"];
   const binLines = (s: Awaited<ReturnType<typeof setup>>) => s.exec.lines().filter((l) => l.startsWith("watchtower "));
 
-  async function project(over: Parameters<typeof setup>[1] = {}) {
-    const s = await setup([], { team: "NS", packageDigest: OWN, ...over });
+  async function project(over: Parameters<typeof setup>[1] = {}, turns: Turn[] = []) {
+    const s = await setup(turns, { team: "NS", packageDigest: OWN, ...over });
     s.fake.health.mockResolvedValue({ ok: true, contract: CONTRACT_VERSION, digest: NEW });
     return s;
   }
@@ -3007,8 +3010,132 @@ describe("the install of the package of the api in a project", () => {
     expect(s.log.mock.calls.filter(([l]) => l === runnerWaits(["ops7"]))).toHaveLength(1);
   });
 
-  it("exits with 0 and runs no watchtower runner when the user stops the supervisor while watchtower runner waits", async () => {
-    const s = await project({ pollMs: 1 });
+  it("claims during the wait for watchtower runner, and a queued runner run starts, gets the answer go-on, and starts the runner once", async () => {
+    const s = await project({}, [
+      askTurn,
+      async function* ({ call }) {
+        expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, failedStep: null });
+        await call(OP_HEALTH);
+        await call(OP_FINISH, { status: "done", summary: "The runner runs on the new package." });
+        yield result();
+      },
+    ]);
+    const real = s.exec.exec.getMockImplementation()!;
+    s.exec.exec.mockImplementationOnce(async (file, args, options) => {
+      // The runner claims a run during the install.
+      s.fake.runs.list.mockResolvedValue(running);
+      return real(file, args, options);
+    });
+    await tickAndWait(s.supervisor);
+    expect(binLines(s)).toEqual([`watchtower install ${CONTRACT_VERSION}`]);
+    expect(s.log).toHaveBeenCalledWith(runnerWaits(["dev1"]));
+    expect(s.supervisor.restarting()).toBe(false);
+    // The user presses the runner action. The next tick claims it, and its agent asks.
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "runner" }));
+    await tickAndWait(s.supervisor);
+    expect(s.fake.runs.claim).toHaveBeenCalledTimes(1);
+    expect(s.calls).toHaveLength(1);
+    expect(s.fake.questions.create).toHaveBeenCalledWith(expect.objectContaining({ runId: "ops1" }));
+    // The user answers go-on. The answer resumes the run, and op_execute installs and starts the runner. The run of the
+    // team ends during op_execute.
+    s.fake.runner.get.mockResolvedValue({ report: { claimStop: null, usageLimit: null, repo: null, contract: CONTRACT_VERSION, reportedAt: new Date().toISOString() }, lease: { runner: "runner-new", pid: 5151, expiresAt: new Date(Date.now() + 600_000).toISOString() } });
+    s.fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", runId: "ops1", refId: "q1" })]);
+    s.fake.questions.list.mockImplementation(async (params) => (params?.status === "open" ? [] : [answeredWith(GO_ON)]));
+    s.fake.questions.get.mockResolvedValue(answeredWith(GO_ON));
+    s.fake.runs.get.mockResolvedValue(opsRun({ opsAction: "runner", status: "waiting", sdkSessionId: "sdk-ops" }));
+    expect(await s.supervisor.serve(new AbortController().signal)).toBe("restart");
+    expect(s.calls).toHaveLength(2);
+    expect(binLines(s)).toEqual([`watchtower install ${CONTRACT_VERSION}`, ...steps(CONTRACT_VERSION)]);
+    expect(s.log).toHaveBeenCalledWith(SUPERVISOR_RESTARTS);
+    expect(s.log).not.toHaveBeenCalledWith(SUPERVISOR_UPDATED);
+  });
+
+  it("after a runner run that installed the package, a stop logs no line of a pending start", async () => {
+    const s = await project({}, [
+      askTurn,
+      async function* ({ call }) {
+        expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, failedStep: null });
+        await call(OP_HEALTH);
+        await call(OP_FINISH, { status: "done", summary: "The runner runs on the new package." });
+        yield result();
+      },
+    ]);
+    const real = s.exec.exec.getMockImplementation()!;
+    s.exec.exec.mockImplementationOnce(async (file, args, options) => {
+      s.fake.runs.list.mockResolvedValue(running);
+      return real(file, args, options);
+    });
+    await tickAndWait(s.supervisor);
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "runner" }));
+    await tickAndWait(s.supervisor);
+    s.fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", runId: "ops1", refId: "q1" })]);
+    s.fake.questions.list.mockImplementation(async (params) => (params?.status === "open" ? [] : [answeredWith(GO_ON)]));
+    s.fake.questions.get.mockResolvedValue(answeredWith(GO_ON));
+    s.fake.runs.get.mockResolvedValue(opsRun({ opsAction: "runner", status: "waiting", sdkSessionId: "sdk-ops" }));
+    s.fake.runs.list.mockResolvedValue([]);
+    // The stop comes during the turn of the answer, after op_execute.
+    const stopped = deferred();
+    s.fake.runs.addMessage.mockImplementation(async (_id, body) => {
+      if ((body as { text: string }).text === executeNote("runner", 0, "NS")) void s.supervisor.stop().then(() => stopped.resolve());
+      return undefined as never;
+    });
+    await s.supervisor.tick();
+    await stopped.promise;
+    expect(binLines(s)).toEqual([`watchtower install ${CONTRACT_VERSION}`, ...steps(CONTRACT_VERSION)]);
+    expect(s.supervisor.restarting()).toBe(false);
+    expect(s.log).not.toHaveBeenCalledWith(RUNNER_NOT_RESTARTED);
+  });
+
+  it("runs watchtower runner of a pending start once no run of the team runs, and claims until then", async () => {
+    const s = await project();
+    const real = s.exec.exec.getMockImplementation()!;
+    s.exec.exec.mockImplementationOnce(async (file, args, options) => {
+      s.fake.runs.list.mockResolvedValue(running);
+      return real(file, args, options);
+    });
+    await tickAndWait(s.supervisor);
+    await tickAndWait(s.supervisor);
+    await tickAndWait(s.supervisor);
+    expect(binLines(s)).toEqual([`watchtower install ${CONTRACT_VERSION}`]);
+    expect(s.fake.runs.claim).toHaveBeenCalledTimes(2);
+    expect(s.log.mock.calls.filter(([l]) => l === runnerWaits(["dev1"]))).toHaveLength(1);
+    s.fake.runs.list.mockResolvedValue([]);
+    await tickAndWait(s.supervisor);
+    expect(binLines(s)).toEqual(steps(CONTRACT_VERSION));
+    expect(s.fake.runs.claim).toHaveBeenCalledTimes(2);
+    expect(s.log).toHaveBeenCalledWith(SUPERVISOR_UPDATED);
+    expect(s.supervisor.restarting()).toBe(true);
+  });
+
+  it("logs once when it cannot read the running runs after the install, and runs watchtower runner after a read that succeeds", async () => {
+    const s = await project();
+    const real = s.exec.exec.getMockImplementation()!;
+    const read = s.fake.runs.listReadable.getMockImplementation()!;
+    let fails = 0;
+    s.exec.exec.mockImplementationOnce(async (file, args, options) => {
+      // The next read of the running runs, after the install, fails.
+      fails = 1;
+      return real(file, args, options);
+    });
+    s.fake.runs.listReadable.mockImplementation(async (params) => {
+      if (fails > 0) {
+        fails--;
+        throw new ApiRequestError(500, { error: "db down" });
+      }
+      return read(params);
+    });
+    await tickAndWait(s.supervisor);
+    expect(binLines(s)).toEqual([`watchtower install ${CONTRACT_VERSION}`]);
+    expect(s.supervisor.restarting()).toBe(false);
+    await tickAndWait(s.supervisor);
+    expect(binLines(s)).toEqual(steps(CONTRACT_VERSION));
+    expect(s.supervisor.restarting()).toBe(true);
+    expect(s.log.mock.calls.filter(([l]) => (l as string).startsWith(runsNotRead("").trimEnd()))).toHaveLength(1);
+  });
+
+  // A poll of 60 s: the stop does not wait for the next poll.
+  it("exits with 0 and runs no watchtower runner when the user stops the supervisor while watchtower runner waits, and the stop ends at once", async () => {
+    const s = await project({ pollMs: 60_000 });
     const real = s.exec.exec.getMockImplementation()!;
     s.exec.exec.mockImplementationOnce(async (file, args, options) => {
       s.fake.runs.list.mockResolvedValue([opsRun({ id: "ops7", opsAction: "up", lastHeartbeatAt: new Date().toISOString() })]);
@@ -3018,7 +3145,10 @@ describe("the install of the package of the api in a project", () => {
     const exit = vi.fn();
     const serving = superviseThenExit(s.supervisor, ctl.signal, exit);
     await vi.waitFor(() => expect(s.log).toHaveBeenCalledWith(runnerWaits(["ops7"])));
-    await s.supervisor.stop();
+    const started = performance.now();
+    const stopping = s.supervisor.stop().then(() => "stopped");
+    expect(await Promise.race([stopping, new Promise((resolve) => setTimeout(() => resolve("waits"), 1_000))])).toBe("stopped");
+    expect(performance.now() - started).toBeLessThan(1_000);
     ctl.abort();
     await serving;
     expect(exit.mock.calls).toEqual([[0]]);
@@ -3042,6 +3172,22 @@ describe("the install of the package of the api in a project", () => {
     // One try for each package of the runner.
     await tickAndWait(s.supervisor);
     expect(binLines(s)).toEqual(["watchtower runner"]);
+    expect(s.fake.runs.claim).toHaveBeenCalledTimes(2);
+  });
+
+  // A watchtower install by hand made another package current, so watchtower runner starts the runner on it.
+  it("runs no second watchtower runner when the runner runs another package after the first one", async () => {
+    const HAND = "d".repeat(64);
+    let started = false;
+    const s = await project({ packageDigest: NEW, runnerDigest: () => (started ? HAND : OWN) });
+    const real = s.exec.exec.getMockImplementation()!;
+    s.exec.exec.mockImplementation(async (file, args, options) => {
+      if (file === "watchtower" && args[0] === "runner") started = true;
+      return real(file, args, options);
+    });
+    for (let i = 0; i < 3; i++) await tickAndWait(s.supervisor);
+    expect(binLines(s)).toEqual(["watchtower runner"]);
+    expect(s.log).not.toHaveBeenCalledWith(runnerRestarts(HAND));
     expect(s.fake.runs.claim).toHaveBeenCalledTimes(2);
   });
 
