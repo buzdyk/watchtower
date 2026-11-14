@@ -856,10 +856,17 @@ export const runnerReport = pgTable("runner_report", {
   slotsMaxRuns: integer("slots_max_runs"),
   slotsActive: integer("slots_active"),
   slotsForced: integer("slots_forced"),
+  // The host and the code version of the runner (ReportRunner.host, ReportRunner.code). Null when the runner did not
+  // send them.
+  host: text("host"),
+  codeCommit: text("code_commit"),
+  codeDigest: text("code_digest"),
   reportedAt: timestamptz("reported_at"),
   leaseRunner: text("lease_runner"),
   leasePid: integer("lease_pid"),
   leaseExpiresAt: timestamptz("lease_expires_at"),
+  // The last take or renew of the lease that held, by the clock of the API. The release keeps it.
+  heartbeatAt: timestamptz("heartbeat_at"),
   // The drain record of the team (WT-818). Null when the team has none. drainOpsRunId is null also for a drain of
   // make runner or make up in a console. The write that ends the ops run of the record clears it.
   drainOpsRunId: text("drain_ops_run_id"),

@@ -39,20 +39,24 @@ function drainOf(row: typeof runnerReport.$inferSelect | undefined): RunnerDrain
 
 const noDrain = { drainOpsRunId: null, drainRunner: null, drainSince: null, drainUntil: null };
 
-// The state of the runner of the team from its row. No row: no report, no lease and no drain.
+// The state of the runner of the team from its row. No row: no report, no lease, no drain and no heartbeat.
 function stateOf(team: Team, row: typeof runnerReport.$inferSelect | undefined): RunnerState {
   // A lease with no expiry is not a lease that a runner holds: the next take gets it.
   const lease = row?.leaseRunner && row.leasePid !== null && row.leaseExpiresAt ? leaseOf(row) : null;
   const drain = drainOf(row);
+  const heartbeatAt = row?.heartbeatAt ?? null;
   // A row that only the lease or the drain made has no report.
-  if (!row?.reportedAt) return { team, report: null, lease, drain };
-  const { claimStopReason: reason, claimStopSince: since, claimRetryAt: retryAt, reportedAt, repo, contract } = row;
+  if (!row?.reportedAt) return { team, report: null, lease, drain, heartbeatAt };
+  const { claimStopReason: reason, claimStopSince: since, claimRetryAt: retryAt, reportedAt, repo, contract, host } = row;
   const claimStop = reason !== null && since !== null && retryAt !== null ? { reason, since, retryAt } : null;
   const { usageLimitSince, usageLimitResetsAt: resetsAt, usageLimitType: limit } = row;
   const usageLimit = usageLimitSince !== null && resetsAt !== null ? { since: usageLimitSince, resetsAt, limit } : null;
   const { slotsMaxRuns: maxRuns, slotsActive: active, slotsForced: forced } = row;
   const slots = maxRuns !== null && active !== null && forced !== null ? { maxRuns, active, forced } : null;
-  return { team, report: { claimStop, usageLimit, repo, contract, slots, reportedAt } satisfies RunnerReport, lease, drain };
+  // The row keeps no code apart from its two columns, so a code with both null reads as null: the code is unknown.
+  const code = row.codeCommit !== null || row.codeDigest !== null ? { commit: row.codeCommit, digest: row.codeDigest } : null;
+  const report = { claimStop, usageLimit, repo, contract, slots, host, code, reportedAt } satisfies RunnerReport;
+  return { team, report, lease, drain, heartbeatAt };
 }
 
 // The team has a runner report. A row that only the lease made is not a report.
@@ -102,7 +106,7 @@ export function runnerRoutes(db: Api) {
       // The API stamps the time with its own clock, as it does for the report of the checkout.
       .put("/", async (c) => {
         const team = teamOf(c);
-        const { claimStop, usageLimit, repo, contract, slots } = await readBody(c, ReportRunner);
+        const { claimStop, usageLimit, repo, contract, slots, host, code } = await readBody(c, ReportRunner);
         const row = {
           claimStopReason: claimStop?.reason ?? null,
           claimStopSince: claimStop?.since ?? null,
@@ -115,6 +119,9 @@ export function runnerRoutes(db: Api) {
           slotsMaxRuns: slots?.maxRuns ?? null,
           slotsActive: slots?.active ?? null,
           slotsForced: slots?.forced ?? null,
+          host,
+          codeCommit: code?.commit ?? null,
+          codeDigest: code?.digest ?? null,
           reportedAt: now(),
         };
         await db.write((tx) =>
@@ -134,13 +141,20 @@ export function runnerRoutes(db: Api) {
       // Each take writes the runner_report row, so the trigger notifies runner_report at each renew (each
       // LEASE_RENEW_MS of the runner). Each web client then reads GET /runner again, and that read is small.
       // A runner that waits for the lease wakes on the same notify, so it takes a released lease at once.
+      // A take that holds sets heartbeatAt to the time of the take: the renew of the lease is the heartbeat of the
+      // runner. A 409 changes no column.
       .put("/lease", async (c) => {
         const team = teamOf(c);
         const { runner, pid } = await readBody(c, TakeLease);
         // The lease can expire between the upsert and the check of the holder. Then the take runs again.
         for (;;) {
           const at = new Date();
-          const set = { leaseRunner: runner, leasePid: pid, leaseExpiresAt: new Date(at.getTime() + LEASE_TTL_MS).toISOString() };
+          const set = {
+            leaseRunner: runner,
+            leasePid: pid,
+            leaseExpiresAt: new Date(at.getTime() + LEASE_TTL_MS).toISOString(),
+            heartbeatAt: at.toISOString(),
+          };
           const { taken, holder } = await db.write(async (tx) => {
             const taken = await first(
               tx

@@ -19,6 +19,7 @@ import { brief, isStopped, message, unparsed } from "./errors.ts";
 import { failUnfailed as failUnreadable, unreadableSkipper } from "./unreadable.ts";
 import type { GitHubPort, OpenPr } from "./github.ts";
 import type { createHandoffShape } from "./handoff-shape.ts";
+import type { RunnerIdentity } from "./identity.ts";
 import type { LinearPort } from "./linear.ts";
 import type { MakeTargets } from "./makefile.ts";
 import type { createOrder } from "./order.ts";
@@ -79,6 +80,7 @@ export function createClaim({
   runner,
   team = "WT",
   repo = null,
+  identity,
   claimRetryMs,
   leaseGone,
   diskHeld,
@@ -109,6 +111,8 @@ export function createClaim({
   team?: Team;
   // The GitHub repo of WATCHTOWER_REPO for the runner report. Null when the runner cannot read it.
   repo?: string | null;
+  // The host and the code version of the runner for the runner report. Without it, the report has neither.
+  identity?: RunnerIdentity;
   claimRetryMs: number;
   // True after the abort deadline of the lease, or after a lost lease: the runner claims no run.
   leaseGone: () => boolean;
@@ -473,8 +477,8 @@ export function createClaim({
     await reportClaim();
   }
 
-  // Tells the API the state of the claim, the pause at a usage limit and the turns of the slots, with the repo and the
-  // contract version of the runner, when the API does not have it yet. Each claim sends the turns at its start and
+  // Tells the API the state of the claim, the pause at a usage limit and the turns of the slots, with the repo, the
+  // contract version, the host and the code version of the runner, when the API does not have it yet. Each claim sends the turns at its start and
   // at its end, when they changed.
   // A failed report logs, and the next claim tries again.
   async function reportClaim(): Promise<void> {
@@ -493,7 +497,15 @@ export function createClaim({
     const json = JSON.stringify([claimStopReport, usageLimit, turns]);
     if (json === reportedClaim) return;
     try {
-      await client.runner.report({ claimStop: claimStopReport, usageLimit, repo, contract: CONTRACT_VERSION, slots: turns });
+      await client.runner.report({
+        claimStop: claimStopReport,
+        usageLimit,
+        repo,
+        contract: CONTRACT_VERSION,
+        slots: turns,
+        host: identity?.host ?? null,
+        code: identity?.code ?? null,
+      });
       reportedClaim = json;
     } catch (err) {
       log(`claim: the runner cannot report the state of its claim. The next claim tries again: ${err}`);

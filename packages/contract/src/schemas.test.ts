@@ -21,6 +21,8 @@ import {
   PutPublish,
   PutRelease,
   RecordAsk,
+  ReportRunner,
+  RunnerState,
   RecordCheckResult,
   Release,
   RELEASE_IS,
@@ -1002,5 +1004,38 @@ describe("handoff shapes", () => {
     expect(Watch.shape.fullHandoff.safeParse(null).success).toBe(false);
     expect(SetFullHandoff.parse({ fullHandoff: true })).toEqual({ fullHandoff: true });
     expect(SetFullHandoff.safeParse({}).success).toBe(false);
+  });
+});
+
+describe("runner report", () => {
+  const base = { claimStop: null, usageLimit: null };
+  const commit = "c".repeat(40);
+  const digest = "d".repeat(64);
+
+  it("takes a host and a code, and gives null for an older runner that sends neither", () => {
+    expect(ReportRunner.parse(base)).toMatchObject({ host: null, code: null });
+    for (const code of [{ commit, digest }, { commit, digest: null }, { commit: null, digest }, { commit: null, digest: null }, null]) {
+      expect(ReportRunner.parse({ ...base, host: "devbox", code })).toMatchObject({ host: "devbox", code });
+    }
+  });
+
+  it("rejects an empty or long host, and a code that is not hex of its length", () => {
+    for (const over of [
+      { host: "" },
+      { host: "h".repeat(201) },
+      { code: { commit: commit.slice(1), digest: null } },
+      { code: { commit: "C".repeat(40), digest: null } },
+      { code: { commit: null, digest: digest.slice(1) } },
+      { code: { commit } },
+    ]) {
+      expect(ReportRunner.safeParse({ ...base, ...over }).success, JSON.stringify(over)).toBe(false);
+    }
+  });
+
+  it("needs heartbeatAt in the runner state, null before the first take", () => {
+    const state = { team: "WT", report: null, lease: null, drain: null };
+    expect(RunnerState.safeParse(state).success).toBe(false);
+    expect(RunnerState.parse({ ...state, heartbeatAt: null }).heartbeatAt).toBeNull();
+    expect(RunnerState.parse({ ...state, heartbeatAt: "2026-11-14T10:00:00.000Z" }).heartbeatAt).toBe("2026-11-14T10:00:00.000Z");
   });
 });

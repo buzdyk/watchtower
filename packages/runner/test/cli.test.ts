@@ -552,7 +552,7 @@ describe("cli drain", () => {
         const path = req.url!.split("?")[0];
         if (req.method === "GET" && path === "/runner") {
           const lease = { runner: RUNNER, pid: 4242, expiresAt: new Date(Date.now() + 60_000).toISOString() };
-          return json({ team: "NS", report: null, lease, drain });
+          return json({ team: "NS", report: null, lease, drain, heartbeatAt: null });
         }
         if (req.method === "PUT" && path === "/runner/drain") {
           bodies.push(JSON.parse(data));

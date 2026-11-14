@@ -619,7 +619,7 @@ describe("wakeups.pending", () => {
 });
 
 describe("the team of a route", () => {
-  const state = { team: "NS", report: null, lease: null, drain: null };
+  const state = { team: "NS", report: null, lease: null, drain: null, heartbeatAt: null };
   const lease = { runner: "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01", pid: 101 };
 
   it("sends the team in the query of each route that keeps one state for each team", async () => {

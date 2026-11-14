@@ -31,7 +31,7 @@ describe("fakeClient", () => {
 
 describe("claimReport", () => {
   it("needs the turns of the slots: a report with no slots does not match", () => {
-    const report = { claimStop: null, usageLimit: null, repo: null, contract: CONTRACT_VERSION };
+    const report = { claimStop: null, usageLimit: null, repo: null, contract: CONTRACT_VERSION, host: null, code: null };
     expect({ ...report, slots: null }).not.toEqual(claimReport({ claimStop: null, usageLimit: null }));
     expect({ ...report, slots: { maxRuns: 2, active: 0, forced: 0 } }).toEqual(claimReport({ claimStop: null, usageLimit: null }));
   });

@@ -379,7 +379,7 @@ describe("the drain of op_execute", () => {
   it("a person ends the drain: the restart runs, and the summary says so", async () => {
     const { call, fake, drain, log, tools } = await drainSetup("runner", DRAIN, { lists: 100 });
     fake.runner.get.mockImplementation(async ({ team } = { team: "WT" }) => {
-      const state = { team, report: null, lease: { runner: RUNNER, pid: 4242, expiresAt: "2026-10-28T11:00:00.000Z" }, drain: drain.record };
+      const state = { team, report: null, lease: { runner: RUNNER, pid: 4242, expiresAt: "2026-10-28T11:00:00.000Z" }, drain: drain.record, heartbeatAt: null };
       // The read after the write of the record: "Go on now" removed it.
       if (drain.record) drain.record = null;
       return state;
@@ -397,7 +397,7 @@ describe("the drain of op_execute", () => {
       const lease = { runner: RUNNER, pid: 4242, expiresAt: "2026-10-28T11:00:00.000Z" };
       // The read after the write of the record: another drain wrote a record with another since.
       const record = drain.record ? { ...drain.record, since: "2026-10-28T10:05:00.000Z" } : null;
-      return { team, report: null, lease, drain: record };
+      return { team, report: null, lease, drain: record, heartbeatAt: null };
     });
     expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, drain: { end: "removed" } });
     expect(log).toEqual(["drain", "make runner"]);

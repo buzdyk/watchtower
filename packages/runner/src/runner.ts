@@ -28,6 +28,7 @@ import { createPoll } from "./poll.ts";
 import { createPrFlow } from "./pr-flow.ts";
 import { createProcessPort, type ProcessPort } from "./processes.ts";
 import { branchFilesOf, createOrder } from "./order.ts";
+import type { RunnerIdentity } from "./identity.ts";
 import type { RunnerRepos } from "./repos.ts";
 import { createRunWorktree } from "./run-worktree.ts";
 import { createSyncJob } from "./sync-job.ts";
@@ -74,6 +75,8 @@ export type RunnerDeps = {
   // waiting checks of a PR in another repo. Without it, the report has no repo and the poll drops no check of another
   // repo.
   repos?: RunnerRepos;
+  // The host and the code version of the runner, for the runner report (WT-553). Without it, the report has neither.
+  identity?: RunnerIdentity;
   toolset?: typeof createToolset;
   // The search sessions of search_web in a scoping run or a chat (ADR 0030). Without it, the runner makes one with
   // query, client and env.
@@ -170,6 +173,7 @@ export function createRunner({
   linearToken,
   linearMcp = createLinearMcp,
   repos,
+  identity,
   toolset = createToolset,
   webSearch,
   heartbeatMs = 30_000,
@@ -354,6 +358,7 @@ export function createRunner({
     runner: lease.runner,
     team,
     repo: repos?.target ?? null,
+    identity,
     claimRetryMs,
     leaseGone: () => leasing.lapsed() || leasing.lost(),
     diskHeld,

@@ -9,6 +9,7 @@ import { createDisk, minFreeFromEnv, PRUNE_SCRIPT } from "./disk.ts";
 import { DRAIN_POLL_MS, drainRunner } from "./drain.ts";
 import { sseChanges } from "./events.ts";
 import { createGitHub } from "./github.ts";
+import { readRunnerIdentity } from "./identity.ts";
 import { jevFromEnv } from "./jev.ts";
 import { publishCwdFromCheckout } from "./publish-check.ts";
 import { createLinear } from "./linear.ts";
@@ -164,6 +165,8 @@ async function serve(): Promise<void> {
     stacksReport,
     // The runner report sends the repo of WATCHTOWER_REPO (ADR 0033).
     repos: await runnerRepos({ repo }),
+    // The runner report sends the host and the code version of the runner (WT-553).
+    identity: await readRunnerIdentity(),
     settings,
     // Only the primary runner of WT publishes (ADR 0033).
     publishCwd: publishCwdFromCheckout(cliCheckout(), team),
