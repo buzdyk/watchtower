@@ -2,7 +2,7 @@
 //
 // Models: the Linear status of each issue (ADR 0003) and its copy in the issue store of the api. The sighting
 // of a new issue, Jev's hint, and the decision of the user or the overseer: scope, dev or dismiss. A watch
-// that starts with an issue, a chat that takes no issue (ADR 0011, ADR 0019, ADR 0036), and the runs that the user
+// that starts with an issue, a chat that takes no issue (ADR 0011, ADR 0019, ADR 0037), and the runs that the user
 // starts in a watch. The draft of a scoping run (ADR 0008), Scoping complete, and the publish that moves the
 // issue to Todo. The questions and answers of segment 1. A user message to a watch, and Mark done of a chat
 // that gives the message back. The user moves an issue in Linear at any time, also while a run runs.
@@ -670,7 +670,7 @@ module issue {
       .then(decide(ByUser, 1, Dev, 2, 2)).then(claim(2))
       .expect(and { inv, w.runs.get(2).status == Failed, w.startsOnClosed == Set() })
 
-  // A chat takes no issue (ADR 0036) and only chat runs. The dev run of an issue starts in a new watch while the
+  // A chat takes no issue (ADR 0037) and only chat runs. The dev run of an issue starts in a new watch while the
   // chat is open.
   run chatNoIssueDevTest =
     init

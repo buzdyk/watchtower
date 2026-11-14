@@ -743,7 +743,7 @@ describe("suggestion cards", () => {
     expect(client.watches.list).not.toHaveBeenCalled();
   });
 
-  // A chat takes no issue (ADR 0036): a card starts a new watch, and has no Link this watch.
+  // A chat takes no issue (ADR 0037): a card starts a new watch, and has no Link this watch.
   it("shows only Start dev for an open issue with no watch, and no Link this watch", async () => {
     const { v } = page([suggestion()], { issues: async () => [issue({ key: "WT-20", status: "Todo", closedAt: null })] });
     const c = await card(v, "WT-20");

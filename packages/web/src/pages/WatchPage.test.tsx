@@ -4400,7 +4400,7 @@ describe("hand off", () => {
   });
 });
 
-// A chat takes no issue (ADR 0036): no watch page has a form that links an issue.
+// A chat takes no issue (ADR 0037): no watch page has a form that links an issue.
 describe("no link of an issue", () => {
   it("shows no link form in a chat, in a watch without an issue, in a watch with an issue or in a done watch", async ({ signal }) => {
     const user = setupUser(signal);

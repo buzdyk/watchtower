@@ -1,4 +1,4 @@
-# 0036. A chat takes no issue
+# 0037. A chat takes no issue
 
 Status: accepted
 Date: 2026-11-14

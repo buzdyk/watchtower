@@ -771,7 +771,7 @@ describe("store the merge verdict of a watch", () => {
   });
 });
 
-// A chat takes no issue, and no watch takes an issue after its start (ADR 0036).
+// A chat takes no issue, and no watch takes an issue after its start (ADR 0037).
 describe("no link of an issue to a watch", () => {
   it("POST /watches/:id/issue is 404 on a chat, a watch on an issue, a watch without an issue and an unknown watch", async () => {
     const { call, client, db } = await setup();

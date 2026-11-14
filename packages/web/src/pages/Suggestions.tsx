@@ -115,7 +115,7 @@ type CardProps = {
 };
 
 // A watch of the issue that is not done gets a link, not a button. onStarted shows a started watch on each row of
-// the issue at once, so a second click starts nothing. A chat takes no issue (ADR 0036): the row starts a new watch.
+// the issue at once, so a second click starts nothing. A chat takes no issue (ADR 0037): the row starts a new watch.
 // A 409 on Start dev (or a start of scoping) means that another watch of the issue is not done. The next load that
 // finds that watch gives its link the focus when no other element has the focus. A watch that the row showed at the
 // 409 starts no wait. The next start, or a load without a watch of the issue, ends it. A 409 on Start dev can also

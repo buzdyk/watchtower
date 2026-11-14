@@ -1,4 +1,4 @@
--- WT-597: a chat takes no issue (ADR 0036). A chat is a watch with a run of the kind chat. The migration clears the
+-- WT-597: a chat takes no issue (ADR 0037). A chat is a watch with a run of the kind chat. The migration clears the
 -- issue of each chat that has one, open or done: of the watch, of its runs and of its questions. The sightings keep
 -- their status.
 UPDATE "questions" SET "issue" = NULL

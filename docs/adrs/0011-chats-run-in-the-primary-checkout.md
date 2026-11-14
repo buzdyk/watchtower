@@ -1,6 +1,6 @@
 # 0011. Chats run in the primary checkout of the runner
 
-[ADR 0036](0036-a-chat-takes-no-issue.md) removes the link of an issue to a watch without an issue (`POST /watches/:id/issue`): a chat takes no issue.
+[ADR 0037](0037-a-chat-takes-no-issue.md) removes the link of an issue to a watch without an issue (`POST /watches/:id/issue`): a chat takes no issue.
 
 [ADR 0019](0019-chats-are-read-only.md) makes a chat read-only: no write tools, no `Bash`, no commit and no push. It also lets more than one chat be open.
 
