@@ -2,7 +2,7 @@ import { ApiRequestError, Finding, Review } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { prTitle } from "../src/issue-tools.ts";
 import { createToolset } from "../src/tools.ts";
-import { BEFORE_RUN, draft, fakeClient, fakeGitHub, fakeLinear, linearComment, question, RUN_CREATED_AT, RUNNER_ID, watchWithRuns } from "./fakes.ts";
+import { BEFORE_RUN, draft, extraction, fakeClient, fakeGitHub, fakeLinear, linearComment, question, RUN_CREATED_AT, RUNNER_ID, watchWithRuns } from "./fakes.ts";
 
 function setup() {
   const { fake, client } = fakeClient();
@@ -213,6 +213,30 @@ describe("watchtower tools", () => {
       expect(out).toMatchObject({ extractionId: "e1", status: "not fixed" });
       expect(out.reason).toContain(`The PR ${prUrl} merged`);
       expect(out.reason).toContain("not marked fixed");
+    });
+
+    it("gives a repeat call after the merge the extraction that an earlier call marked fixed with the same sha", async () => {
+      const { fake, github, call } = withPr(prUrl);
+      github.prState.mockResolvedValueOnce({ state: "MERGED", mergedAt: "2026-10-28T09:00:00Z", base: "main" });
+      fake.extractions.get.mockResolvedValueOnce(extraction({ id: "e1", status: "fixed", sha }));
+      const res = await call({ extractionId: "e1", sha });
+      expect(res.isError).toBeFalsy();
+      expect(fake.extractions.get).toHaveBeenCalledWith("e1");
+      expect(fake.extractions.fixed).not.toHaveBeenCalled();
+      expect(JSON.parse((res.content[0] as { text: string }).text)).toEqual({ extractionId: "e1", status: "fixed", sha });
+    });
+
+    it("gives the status that the api holds when the PR merged into another branch, and promises no filing", async () => {
+      const { fake, github, call } = withPr(prUrl);
+      github.prState.mockResolvedValueOnce({ state: "MERGED", mergedAt: "2026-10-28T09:00:00Z", base: "wt-500-base" });
+      fake.extractions.get.mockResolvedValueOnce(extraction({ id: "e1", status: "fixing" }));
+      const res = await call({ extractionId: "e1", sha });
+      expect(fake.extractions.fixed).not.toHaveBeenCalled();
+      const out = JSON.parse((res.content[0] as { text: string }).text);
+      expect(out).toMatchObject({ extractionId: "e1", status: "not fixed" });
+      expect(out.reason).toBe(
+        `The PR ${prUrl} merged, so the fix is not in it. The extraction is not marked fixed: its status is fixing. A fixing extraction stays fixing until the runner stores the merge of the watch, which files it as a leftover.`,
+      );
     });
 
     it("calls the api when the PR is open, or closed with no merge", async () => {
