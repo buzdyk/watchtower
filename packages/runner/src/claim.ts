@@ -3,6 +3,7 @@ import {
   DEV_STATUSES,
   isClosed,
   type Run,
+  type RunnerDrain,
   RunKind,
   SCOPED_STATUS,
   SIGHTING_DEV_STATUSES,
@@ -133,6 +134,13 @@ export function createClaim({
   let storedPause: Pause | null | undefined;
   // The end of the pause that the runner logged last, or null when it logged no pause or the end of one.
   let loggedPause: number | null = null;
+  // The drain record of the team from the last read (WT-818), or null when it has none or the read failed.
+  // Undefined before the first read.
+  let drain: RunnerDrain | null | undefined;
+  // The end of the drain that the runner logged last, or null when it logged no drain or the end of one.
+  let loggedDrain: string | null = null;
+  // True after a read of the drain record that failed. The runner logs the failure once, until a read succeeds.
+  let drainUnread = false;
   // Run ID to the error of each claimed run that this runner cannot read and did not fail yet: the PATCH
   // failed. Nothing else ends such a run. The API does not claim a running run again. interruptStale skips an
   // unreadable run, so the run stays running until failUnfailed fails it. Each claim tries the PATCH again.
@@ -301,13 +309,15 @@ export function createClaim({
     await failUnfailed();
     // A new runner can claim before its first poll. A poll reads the wakeups before each claim of serve.
     if (storedPause === undefined) storedPause = pauseOf(await client.wakeups.pending());
+    if (drain === undefined) await readDrain();
     const paused = usagePaused();
+    const draining = drained();
     await reportClaim();
     // The check of the queue reads only the API and origin, so it runs also when the runner claims no run.
     await holdQueued();
     // The disk check also reports the disks, so it runs also during a pause.
     const diskFull = await diskHeld();
-    if (paused || diskFull) return;
+    if (paused || draining || diskFull) return;
     if (claimStop && now() < claimStop.retryAt) return;
     const contract = await apiContract();
     if (contract !== null && contract !== CONTRACT_VERSION) {
@@ -492,6 +502,33 @@ export function createClaim({
     return pause !== null;
   }
 
+  // Reads the drain record of the team. A read that fails gives no drain: the runner logs it and claims as usual.
+  async function readDrain(): Promise<void> {
+    try {
+      drain = (await client.runner.get()).drain ?? null;
+      drainUnread = false;
+    } catch (err) {
+      drain = null;
+      if (!drainUnread) log(`drain: the runner cannot read the drain record, so it claims and resumes runs as usual: ${err}`);
+      drainUnread = true;
+    }
+  }
+
+  // True while the drain record names this runner and its until has not passed: the runner claims no run and
+  // resumes no run, as during a usage-limit pause. The turns in progress, a publish and a filing go on. A record
+  // of another runner holds nothing: a new runner has a new ID. Logs the start, a new end, and the end of the
+  // drain once.
+  function drained(): boolean {
+    const until = drain && drain.runner === runner && Date.parse(drain.until) > now() ? drain.until : null;
+    if (until && until !== loggedDrain) {
+      log(`drain: the runner claims no run and resumes no run until ${until}. The runs in progress go on.`);
+    } else if (!until && loggedDrain !== null) {
+      log("drain: the drain ended. The runner claims and resumes runs again.");
+    }
+    loggedDrain = until;
+    return until !== null;
+  }
+
   // A turn hit a usage limit. A pause that holds keeps its start, and ends at the later end.
   function holdUsage(until: number, limit: string | null): void {
     const at = now();
@@ -506,6 +543,9 @@ export function createClaim({
       storedPause = pauseOf(pending);
     },
     usagePaused,
+    // Reads the drain record of the team.
+    readDrain,
+    drained,
     holdUsage,
     skipUnreadable,
     // True when the claim failed to fail the unreadable run, and tries again.

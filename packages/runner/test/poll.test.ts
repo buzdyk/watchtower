@@ -9,7 +9,7 @@ import { createSlots } from "../src/slots.ts";
 import type { Turns } from "../src/turns.ts";
 import { deferred, fakeGitHub, fakeLinear, fakeProcesses, wakeup } from "./fakes.ts";
 
-function pollOf(pending: Wakeup[]) {
+function pollOf(pending: Wakeup[], { drained = false } = {}) {
   const client = {
     runs: { listReadable: vi.fn(async () => ({ runs: [], unreadable: [] })) },
     wakeups: { pending: vi.fn(async () => pending), ack: vi.fn(async () => {}) },
@@ -34,7 +34,7 @@ function pollOf(pending: Wakeup[]) {
     actions,
     acks: createAcks({ client: client as unknown as Client, log }),
     notes: createNotes({ client: client as unknown as Client, log }),
-    claiming: { readPause: () => {}, usagePaused: () => false, skipUnreadable: () => {}, unfailed: () => false },
+    claiming: { readPause: () => {}, usagePaused: () => false, readDrain: async () => {}, drained: () => drained, skipUnreadable: () => {}, unfailed: () => false },
     liveWorktree: async (_r, worktree) => worktree,
     inFetchQueue: (task) => task(),
     diskHeld: async () => false,
@@ -45,7 +45,7 @@ function pollOf(pending: Wakeup[]) {
     now: Date.now,
     log,
   });
-  return { polling, client, processes, actions, lines };
+  return { polling, client, processes, actions, turns, lines };
 }
 
 describe("createPoll", () => {
@@ -55,6 +55,15 @@ describe("createPoll", () => {
     await polling.poll();
     expect(actions.prune).toHaveBeenCalledWith(new Set(["w1"]));
     expect(actions.file).toHaveBeenCalledWith(w);
+  });
+
+  it("resumes no run during a drain of this runner, and a filing goes on (WT-818)", async () => {
+    const restart = wakeup({ id: "w1", reason: "runner-restarted", runId: "run1" });
+    const filing = wakeup({ id: "w2", reason: "file-extraction", refId: "x1" });
+    const { polling, actions, turns } = pollOf([restart, filing], { drained: true });
+    await polling.poll();
+    expect(turns.exclusive).not.toHaveBeenCalled();
+    expect(actions.file).toHaveBeenCalledWith(filing);
   });
 
   it("stops the run of a run-stopped wakeup, and acks the wakeup when no process is left", async () => {
