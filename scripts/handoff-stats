@@ -261,8 +261,9 @@ const answersOf = new Map();
 // The merged handoff runs, by their id: the prUrl of the watch and the extraction misses. Only the last handoff before
 // the merge is in it: the extractions and the reverts count on it.
 const mergedOf = new Map();
-// The prUrl of each counted handoff run on a merged PR, by its id: each handoff of the watch on its last PR before the
-// merge, not only the last. The size band reads it.
+// The prUrl of each counted handoff run with a shape on a merged PR, by its id: each handoff of the watch on its last PR
+// before the merge, not only the last. The size band and the note on a PR with no merge commit read it. A run with no
+// shape is in no size band, so it is not in the note.
 const prOf = new Map();
 
 // The misses, one watch at a time.
@@ -290,7 +291,9 @@ for (const [watchId, ofWatch] of byWatch) {
   // prMergedAt is the merge of the last PR.
   if (watch.prMergedAt) {
     const mergedAt = time(watch.prMergedAt);
-    for (const run of ofWatch) if (onLastPr(run) && time(run.createdAt) < mergedAt) prOf.set(run.id, watch.prUrl);
+    for (const run of ofWatch) {
+      if (run.handoffShape && onLastPr(run) && time(run.createdAt) < mergedAt) prOf.set(run.id, watch.prUrl);
+    }
     const handoff = handoffBefore(mergedAt);
     if (handoff && counted.has(handoff.id) && onLastPr(handoff)) {
       rows.get(shapeOf(handoff)).merged++;

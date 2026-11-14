@@ -133,6 +133,8 @@ const shapeRuns = [
   run("s5", "w24", "handoff", at(5, 10), { handoffShape: userFull, usage: usage(5), handoffOutcome: outcome(0, 0, 0, 0, null) }),
   // s17: an earlier handoff on PR #15 of w25, before the merged handoff s6. #15 is not in the log: the note counts both.
   run("s17", "w25", "handoff", at(5, 8), { handoffShape: light50, usage: usage(1) }),
+  // s18: a handoff with no shape on PR #15: in no size band, and so not in the note.
+  run("s18", "w25", "handoff", at(5, 9), { usage: usage(1) }),
   run("s6", "w25", "handoff", at(5, 10), { handoffShape: light50, usage: usage(3) }),
   run("s7", "w26", "handoff", at(5, 10), { handoffShape: light50, usage: null }),
   run("sa", "w26", "answer", at(5, 14)),
@@ -526,7 +528,7 @@ check "--shapes exits 0" '[ $rc -eq 0 ]'
 check "--shapes keeps the table of the shapes" '[ "$(row output/light | head -1 | cut -d" " -f2)" = 12 ]'
 check "the shapes table: cost/run of the runs with usage, the seat faults by the triage of the last answer, the slice and re-grill blockers of the runs with a count, not-fault, \$/blocker, the misses and the reverts" \
   '[ "$(table "Shapes:")" = "shape runs cost/run seat-B/run seat-N/run slice-B/run regrill-B/run not-fault \$/blocker answers extractions reverts
-none* 1 - 0.00 0.00 - - 0 - 0 0 0
+none* 2 1.00 0.00 0.00 - - 0 - 0 0 0
 output/full* 3 1.00 0.00 0.00 - - 0 - 0 0 1
 output/light 12 1.45 0.09 0.00 - 0.00 1 16.00 1 1 1
 output/skim* 5 1.20 0.20 0.20 - 1.00 1 3.00 0 0 0
@@ -552,6 +554,8 @@ check "a PR of an other repo with the number of a PR of origin is unknown, with 
 nomerge() { echo "$out" | grep "handoff run(s) on a merged PR that is not of the repo of origin"; }
 check "each handoff on a merged PR of an other repo or with no merge commit in origin/main gets a note, an earlier handoff on the PR too: band unknown, revert not known, fetch" \
   '[[ $(nomerge) == "3 handoff run(s) on a merged PR that is not of the repo of origin (o/watchtower), or with no merge commit in origin/main: their size band is unknown, and reverts counts the merged handoff of the PR as 0, but its revert is not known. The last commit of origin/main is of 20"*": run git fetch origin main to read newer merges. s12, s17, s6" ]]'
+check "a handoff with no shape on a merged PR with no merge commit in origin/main is in no size band, and so not in the note" \
+  '[[ $(nomerge) == "3 "* ]] && [[ $(nomerge) != *s18* ]]'
 lower=$(table "Shapes:"; table "Size bands:")
 git -C "$repo" remote set-url origin https://github.com/O/Watchtower.git
 out=$(cd "$repo" && "$root/scripts/handoff-stats" --since 2026-11-03 --shapes 2>&1)
@@ -595,7 +599,7 @@ check "the runs that opened no review round get a note" \
 check "a row under 10 runs gets a note" '[[ $out == *"* fewer than 10 runs: too few runs for a change of a threshold."* ]]'
 check "the runs with no usage get a note" '[[ $out == *"3 handoff run(s) with no usage: not in cost/run and \$/blocker."* ]]'
 check "a finding with no answer gets a note" '[[ $out == *"1 finding(s) with no answer: not in seat-B/run, seat-N/run and not-fault."* ]]'
-check "a run with no shape gets a note" '[[ $out == *"1 handoff run(s) with no shape: not in the size bands."* ]]'
+check "a run with no shape gets a note" '[[ $out == *"2 handoff run(s) with no shape: not in the size bands."* ]]'
 out=$(cd "$tmp" && "$root/scripts/handoff-stats" --since 2026-11-03 --shapes 2>&1)
 check "outside a checkout, each size band is unknown and a note says so" \
   '[ "$(table "Size bands:" | cut -d" " -f1 | tail -n +2 | tr "\n" " ")" = "unknown/full* unknown/light unknown/skim* " ] && [[ $out == *"git log origin/main failed"* ]]'
