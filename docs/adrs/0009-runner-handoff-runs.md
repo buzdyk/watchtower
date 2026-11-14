@@ -12,6 +12,8 @@
 
 [ADR 0031](0031-the-runner-picks-the-shape-of-a-handoff-run.md) changes the first message of a handoff run: it is the instructions of the shape of the run, from the runner package, not `/handoff-pr <PR number>`. The session of a run with a shape lists only the skills of the blocks of that shape. A run whose first message is `/handoff-pr <PR number>` has no shape, and its session keeps the skill list below.
 
+[ADR 0039](0039-a-handoff-run-hands-back-its-pr.md) gives a handoff run `hand_back`: it puts its PR back to draft and moves the issue to Scoping.
+
 Status: accepted
 Date: 2026-10-25
 
@@ -43,7 +45,7 @@ applies in a subagent.
   `grill-pr-review` and `proof-pr`. The SDK will enforce this limit for the main agent. The limit
   is meant for each subagent too. The first live run will check it.
 - A handoff run will have no `open_pr` and no `hand_back`. The issue will stay In Review. The
-  agent will put a gap in the spec in a question or an extraction. WT-193 tracks a hand-back for a handoff run.
+  agent will put a gap in the spec in a question or an extraction. ADR 0039 gives it `hand_back`.
 - Only the main agent will ask the user, with `ask_question`. A subagent that needs a decision
   will stop with `QUESTIONS — PR #<n> <step>` and its questions. The push gate will deny
   `ask_question` and `hand_back` to a subagent.
