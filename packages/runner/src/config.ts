@@ -101,7 +101,7 @@ export function createTeamSettings({
     let next: SettingsVersion | null;
     try {
       next = await fetchVersion();
-      // The api does not delete a version. A team with a version that gives no version is a failed read.
+      // The api does not delete a version: after a version, the 404 of no settings version is a failed read.
       if (next === null && version !== null) throw new Error("the api gives no settings version");
     } catch (err) {
       log(`settings: the read failed, so the runner keeps the values of ${version === null ? "the defaults" : `store v${version}`}: ${err instanceof Error ? err.message : String(err)}`);
