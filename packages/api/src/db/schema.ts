@@ -110,6 +110,11 @@ export function fields<T extends Table>(table: T): Omit<T["_"]["columns"], "seq"
   return columns as Omit<T["_"]["columns"], "seq">;
 }
 
+// ChatBefore as the api stores it. Only the api sets and reads the two times. A Run and the input of a change to
+// running have only status and error. statusAt: the statusAt of the run before the chat turn. turnAt: the time of
+// the change to running of the turn. A row from before the two times has neither.
+export type StoredChatBefore = ChatBefore & { statusAt?: string; turnAt?: string };
+
 // A row of the table without seq, as fields selects it.
 export type Row<T extends Table> = Omit<T["$inferSelect"], "seq">;
 
@@ -410,8 +415,9 @@ export const runs = pgTable(
     // In a dev run: the branch on origin that its worktree started from, and that its PR goes into.
     base: text("base"),
     error: text("error"),
-    // The status and the error of the run before a chat turn on it. Only a change to running sets it.
-    chatBefore: jsonb("chat_before").$type<ChatBefore>(),
+    // The status and the error of the run before a chat turn on it, and the times of StoredChatBefore. Only a change
+    // to running sets it.
+    chatBefore: jsonb("chat_before").$type<StoredChatBefore>(),
     // The report of an ops run (ADR 0017). Only an ops run sets it.
     summary: text("summary"),
     // The follow-up action of an ops run. Null for no follow-up and for the other kinds.
@@ -423,6 +429,8 @@ export const runs = pgTable(
     lastHeartbeatAt: timestamptz("last_heartbeat_at"),
     createdAt: timestamptz("created_at").notNull(),
     updatedAt: timestamptz("updated_at").notNull(),
+    // The time of the last change of status (Run.statusAt). Each write that changes the status sets it.
+    statusAt: timestamptz("status_at").notNull(),
     claimedAt: timestamptz("claimed_at"),
     // The open blockers that hold a queued dev run. Empty when the run is not held.
     heldBy: jsonb("held_by").$type<string[]>().notNull().default([]),

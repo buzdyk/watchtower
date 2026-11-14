@@ -191,8 +191,8 @@ describe("run stacks", () => {
     const stack = (await client.runs.putStack(first.id, report())).stack;
     await client.runs.update(first.id, { status: "done" });
     await db.$client.query(
-      `insert into runs (id, watch_id, issue, prompt, status, created_at, updated_at)
-       select gen_random_uuid()::text, $1, 'WT-1', '', 'done', $2, $2 from generate_series(1, 65535)`,
+      `insert into runs (id, watch_id, issue, prompt, status, created_at, updated_at, status_at)
+       select gen_random_uuid()::text, $1, 'WT-1', '', 'done', $2, $2, $2 from generate_series(1, 65535)`,
       [first.watchId, "2026-10-01T00:00:00.000Z"],
     );
 

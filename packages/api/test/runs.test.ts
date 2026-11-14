@@ -948,8 +948,8 @@ describe("the active run indexes", () => {
     const watchId = rivalWatch === "same" ? "NEW.watch_id" : `'${rivalWatch}'`;
     await ctx.db.execute(
       sql.raw(`CREATE FUNCTION rival() RETURNS trigger AS $$ BEGIN
-        INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at)
-          VALUES (${rivalId}, ${watchId}, ${rivalIssue}, NEW.kind, 'rival', 'queued', NEW.created_at, NEW.updated_at);
+        INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at, status_at)
+          VALUES (${rivalId}, ${watchId}, ${rivalIssue}, NEW.kind, 'rival', 'queued', NEW.created_at, NEW.updated_at, NEW.status_at);
         RETURN NEW;
       END $$ LANGUAGE plpgsql`),
     );

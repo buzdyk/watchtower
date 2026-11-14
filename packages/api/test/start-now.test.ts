@@ -20,7 +20,7 @@ async function queuedOps({ db }: Setup) {
   const watchId = randomUUID();
   await db.insert(watches).values({ id: watchId, issue: null, team: "WT", createdAt: at });
   const id = randomUUID();
-  await db.insert(runs).values({ id, watchId, issue: null, kind: "ops", opsAction: "pull", prompt: "", status: "queued", createdAt: at, updatedAt: at });
+  await db.insert(runs).values({ id, watchId, issue: null, kind: "ops", opsAction: "pull", prompt: "", status: "queued", createdAt: at, updatedAt: at, statusAt: at });
   return id;
 }
 

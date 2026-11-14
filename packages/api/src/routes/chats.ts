@@ -51,7 +51,7 @@ async function insertChatRun(store: Store, chat: Chat, prompt: string): Promise<
   const at = now();
   const [row] = await store
     .insert(runs)
-    .values({ id: randomUUID(), ...run, kind: "chat", prompt, status: "queued", createdAt: at, updatedAt: at })
+    .values({ id: randomUUID(), ...run, kind: "chat", prompt, status: "queued", createdAt: at, updatedAt: at, statusAt: at })
     .returning(fields(runs));
   // A new run has no stack report and no bundle version.
   return toRun({ run: row!, stack: null, version: null, usage: null }, null);
@@ -88,7 +88,7 @@ async function closeChat(store: Store, id: string): Promise<Chat> {
   const at = now();
   await store
     .update(runs)
-    .set({ status: "done", turnWakeupId: null, forcedAt: null, updatedAt: at })
+    .set({ status: "done", turnWakeupId: null, forcedAt: null, updatedAt: at, statusAt: at })
     .where(and(eq(runs.chatId, chat.id), eq(runs.status, "waiting")));
   const ofChatRuns = store.select({ id: runs.id }).from(runs).where(eq(runs.chatId, chat.id));
   await store
