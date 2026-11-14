@@ -276,6 +276,10 @@ function SettingsForm({
         // A 2xx is a save: only the body of the answer is not readable.
         else if (err instanceof UnreadableBodyError)
           setError(`The API answered ${err.status}: it saved the settings. The page cannot read the body of the answer: look in the Versions list for the new version.`);
+        // The client parses only the body of a 2xx, so a ZodError is a save whose body does not agree with the schema.
+        // The web package has no zod import: the name identifies the error.
+        else if (err instanceof Error && err.name === "ZodError")
+          setError("The API saved the settings. The page cannot read the body of the answer: look in the Versions list for the new version.");
         else setError(`Could not save: ${errorText(err)}`);
       }
     } finally {
