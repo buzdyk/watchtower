@@ -14,7 +14,9 @@
 // main that moves. A run whose start fails before it gets its worktree: the model gives a worktree, and an Agent SDK
 // session, to each implementation, handoff or merge run after its claim. The message that waits for a run with no
 // session. The window in which a turn has the lock of a Fix here wakeup and has no ack yet (withdrawFixMessage). The
-// retry of a link or a fix with the same issue or sha, and a second hint question.
+// retry of a link or a fix with the same issue or sha, and a second hint question. The window between the GitHub
+// read of fix_extraction and its api call: agentFixed is one step, so the model has no fix where GitHub says OPEN,
+// the PR then merges, and the fixed route accepts before the runner stores the merge.
 // Maps to the code (packages/api/src/routes/extractions.ts unless named):
 //   record          POST /extractions (record_extraction of the agent): unfiled, only on a watch that is not done.
 //   hint            createHints() in packages/runner/src/hints.ts, then POST /extractions/:id/hints: one hint for
@@ -144,8 +146,9 @@ module extractions {
   def canDefer(e: int): bool = and { isOpen(e), ext(e).hinted, not(ext(e).deferred), overseerChoice(e) == NoAction }
   def canHint(e: int): bool = isOpen(e) and not(ext(e).hinted)
   def canUnfix(e: int): bool = ext(e).status == Fixing and not(w.watchDone.get(ext(e).watch))
-  // fix_extraction calls the api only while GitHub says that the PR did not merge, and the fixed route refuses
-  // after the api stored the merge.
+  // fix_extraction calls the api only while GitHub says that the PR did not merge. The model makes the GitHub read
+  // and the api call one step, so the mergedSeen check only mirrors the 409 of the fixed route after the api stored
+  // the merge.
   def canFixed(e: int, r: int): bool = and {
     ext(e).status == Fixing,
     w.runs.get(r).inTurn,
