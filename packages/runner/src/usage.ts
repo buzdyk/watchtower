@@ -6,9 +6,9 @@ import type { CreateUsage, UsageSource } from "@watchtower/contract";
 export type QueryUsage = Record<string, SdkModelUsage> | undefined;
 
 // The body of POST /runs/:id/usage for the result of one query: a new key, the SDK session of the query, the source
-// and each model of modelUsage. A model with no costBasis gets list, as the SDK says. A model with 0 in each field is
-// left out: the SDK can give a zeroed usage for a crash or a startup error, and the api reads a zeroed body as a reset,
-// so the next body would count the whole session again. Null when no model is left.
+// and each model of modelUsage. A model with no costBasis gets list, as the SDK says. A model with 0 in each token
+// count and in costUSD is left out: the SDK can give a zeroed usage for a crash or a startup error, and the api reads
+// such a model as a reset of the session, so the next body counts the whole session again. Null when no model is left.
 export function usageBody(source: UsageSource, modelUsage: QueryUsage, sessionId: string, at: string, key: string = randomUUID()): CreateUsage | null {
   const models: CreateUsage["models"] = {};
   for (const [model, u] of Object.entries(modelUsage ?? {})) {

@@ -323,7 +323,7 @@ When the push gate denies a tool call, the record keeps the call with the result
 
 When the API does not answer the post of a record or of a chat message, the runner tries the post again after 1 s and after 2 s. Each try stops after 5 s. After the 3rd try, the runner logs the error and drops the post. An answer with an error drops the post at once. A post that the API wrote but did not answer can show twice.
 
-The runner also posts the usage of each query: a turn, each search of the turn, and each ops turn. It posts the `modelUsage` of the result message to `POST /runs/:id/usage`, with a new key and the `session_id` of the result. A query with no result message posts no usage. The body leaves out a model with 0 in each field: the API reads a zeroed body as a reset, so the next body would count the whole session again. The usage post is in the queue of the activity log. Each try of the post sends the same key, and the flush before the status of the run waits for the post.
+The runner also posts the usage of each query: a turn, each search of the turn, and each ops turn. It posts the `modelUsage` of the result message to `POST /runs/:id/usage`, with a new key and the `session_id` of the result. A query with no result message posts no usage. The body leaves out a model with 0 in each token count and in the cost. For the API, such a model is a reset of the session, so the next body counts the whole session again. The usage post is in the queue of the activity log. Each try of the post sends the same key, and the flush before the status of the run waits for the post.
 
 ## Questions
 
