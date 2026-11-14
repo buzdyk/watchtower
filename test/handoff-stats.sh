@@ -72,6 +72,8 @@ const runs = [
   run("h12", "w8", "handoff", at(5, 19)),
   run("h13", "w9", "handoff", at(11, 0)),
   // With the second argument buckets: a full run at the edge of a pOutput bucket, and a light run with probabilities of 1.
+  // Then a full run with no outcome and a blocking review round, and a light run with no outcome and an answer run after
+  // it: each counts only in no-outcome.
   ...(process.argv[3] === "buckets" ? [
     run("h15", "w10", "handoff", at(5, 10), {
       handoffShape: { proof: "shots", proofReason: "jev-unsure", review: "full", reviewReason: "jev-unsure", ...jev(0.85, 0.6) },
@@ -81,6 +83,9 @@ const runs = [
       handoffShape: { ...shape("output", "light"), ...jev(1, 1) },
       handoffOutcome: outcome(null, null, 0, 0, null),
     }),
+    run("h17", "w12", "handoff", at(5, 10), { handoffShape: shape("output", "full") }),
+    run("h18", "w13", "handoff", at(5, 10), { handoffShape: shape("output", "light") }),
+    run("a6", "w13", "answer", at(5, 14)),
   ] : []),
 ];
 const watches = {
@@ -95,14 +100,18 @@ const watches = {
   w9: { id: "w9", prOpenedAt: null, prMergedAt: null },
   w10: { id: "w10", prOpenedAt: null, prMergedAt: null },
   w11: { id: "w11", prOpenedAt: null, prMergedAt: null },
+  w12: { id: "w12", prOpenedAt: null, prMergedAt: null },
+  w13: { id: "w13", prOpenedAt: null, prMergedAt: null },
 };
-// The review rounds, by the run that opened them: the reviewer's seat. h9 and h2 have a blocker. h15 has only a
-// non-blocking finding. h2 has a null probability, so its blocker is in no bucket.
+// The review rounds, by the run that opened them: the reviewer's seat. h9, h2 and h17 have a blocker. h15 has only a
+// non-blocking finding. h2 has a null probability, so its blocker is in no bucket. h17 has no outcome, so its blocker
+// is not in full-seat.
 const finding = (severity) => ({ severity });
 const reviews = [
   { id: "rv1", reviewerRunId: "h9", findings: [finding("non-blocking"), finding("blocking")] },
   { id: "rv2", reviewerRunId: "h2", findings: [finding("blocking")] },
   { id: "rv3", reviewerRunId: "h15", findings: [finding("non-blocking")] },
+  { id: "rv4", reviewerRunId: "h17", findings: [finding("blocking")] },
 ];
 // The activities of each run in the order that the api stored them, the seq order. The api does not send the seq.
 const activity = {
@@ -323,13 +332,13 @@ check "--buckets keeps the table of the shapes" '[ "$(row shots/full)" = "shots/
 check "the pLight table: a bucket of 0.05 for each pLight, full and light runs, the slice, re-grill and seat blockers, the answer runs and no outcome; a run with no outcome only in no-outcome" \
   '[ "$(table "pLight buckets")" = "pLight full full-slice full-regrill full-seat light light-regrill light-answers no-outcome
 0.60-0.65 1 0 1 0 0 0 0 0
-0.90-0.95 1 1 0 1 2 1 1 1
+0.90-0.95 1 1 0 1 2 1 1 3
 0.95-1.00 0 0 0 0 1 0 0 0" ]'
 check "the pOutput table: shots runs with a shot, shot-only defects, output runs, output runs with a defect and no outcome; a run with no outcome only in no-outcome" \
   '[ "$(table "pOutput buckets")" = "pOutput shots shots-only output output-defects no-outcome
 0.50-0.55 1 1 0 0 0
 0.85-0.90 1 0 0 0 0
-0.90-0.95 0 0 2 1 1
+0.90-0.95 0 0 2 1 3
 0.95-1.00 0 0 1 0 0" ]'
 check "a run with a null probability or no shape is in no bucket, and a note gives the count" \
   '[[ $out == *"5 handoff run(s) with no shape or with a null probability: in no bucket."* ]]'
