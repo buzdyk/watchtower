@@ -587,6 +587,34 @@ describe("mark a watch done on the merge of its PR", () => {
     expect(await client.watches.get(watch.id)).toMatchObject({ prMergedAt: mergedAt, mergeDoneAt: null, doneAt: null });
   });
 
+  // WT-706, WT-827: a message to the handoff run reached the runner after the PR merged. The run could not resume
+  // with no open PR, so the runner gave the message back, and no run reads it.
+  it("does not wait for a message that the runner gave back after the PR merged; a wakeup with no ack still blocks", async () => {
+    const { client, watch, run } = await withPr();
+    await client.runs.update(run.id, { status: "done", sdkSessionId: "sdk-1" });
+    await client.watches.addMessage(watch.id, { text: "One more thing." });
+    const blocked = async () => (await client.watches.merged(watch.id, { prUrl: pr, mergedAt })).blocked;
+    // The wakeup has no ack: the runner can still give the message to the agent.
+    expect(await blocked()).toBe("a message waits for the agent");
+    expect((await client.watches.get(watch.id)).messageWaits).toBe(true);
+
+    const [wakeup] = await client.wakeups.pending({ team: "WT" });
+    await client.wakeups.ack(wakeup!.id, { delivered: false });
+    expect((await client.watches.get(watch.id)).messageWaits).toBe(false);
+    expect(await blocked()).toBeNull();
+    expect((await client.watches.get(watch.id)).doneAt).not.toBeNull();
+  });
+
+  it("still waits for a message that the runner gave back while the PR is not merged", async () => {
+    const { client, watch, run } = await withPr();
+    await client.runs.update(run.id, { status: "done", sdkSessionId: "sdk-1" });
+    await client.watches.addMessage(watch.id, { text: "One more thing." });
+    const [wakeup] = await client.wakeups.pending({ team: "WT" });
+    await client.wakeups.ack(wakeup!.id, { delivered: false });
+    expect((await client.watches.get(watch.id)).messageWaits).toBe(true);
+    expect(await errorOf(client.watches.done(watch.id))).toMatchObject({ status: 409, body: { error: "a message waits for the agent" } });
+  });
+
   // The unfiled check is last: the runner files the leftover extractions only when the other checks passed.
   it("returns the block of another check before the unfiled extractions", async () => {
     const { client, watch, run } = await withPr();

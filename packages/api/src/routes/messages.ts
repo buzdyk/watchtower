@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, isNull, notExists, or } from "drizzle-orm";
 import type { Message, MessageSubagent } from "@watchtower/contract";
 import { first, type Reader, type Store } from "../db/index.ts";
-import { fields, messages, type Row, runs, wakeups } from "../db/schema.ts";
+import { fields, messages, type Row, runs, wakeups, watches } from "../db/schema.ts";
 import { now } from "../http.ts";
 import { byOwner, type Owner, ownerOf } from "./owner.ts";
 import { addWakeup } from "./wakeups.ts";
@@ -138,10 +138,12 @@ export async function latestRunUnstarted(store: Reader, owner: Owner): Promise<b
 
 // True while a user message waits for the agent: a chat-reply wakeup has no ack, or a message has no
 // wakeup that waits or that the agent read. In an ops watch, only a chat-reply wakeup with no ack counts: the
-// watch takes no new run to read the other messages (ADR 0017).
+// watch takes no new run to read the other messages (ADR 0017). In a watch whose PR merged, also only a
+// chat-reply wakeup with no ack counts: a handoff run cannot resume with no open PR, so a message that the runner
+// gave back goes to no run, and it must not keep the watch from Mark done. Resume makes it wait again.
 export async function messageWaits(store: Reader, owner: Owner): Promise<boolean> {
-  const ops = owner.watchId !== null && (await isOps(store, owner.watchId));
-  if (!ops && (await first(unwokenMessages(store, owner).limit(1)))) return true;
+  const pendingOnly = owner.watchId !== null && ((await isOps(store, owner.watchId)) || (await prMerged(store, owner.watchId)));
+  if (!pendingOnly && (await first(unwokenMessages(store, owner).limit(1)))) return true;
   const waiting = await first(
     store
       .select({ id: wakeups.id })
@@ -151,4 +153,9 @@ export async function messageWaits(store: Reader, owner: Owner): Promise<boolean
       .limit(1),
   );
   return waiting !== undefined;
+}
+
+async function prMerged(store: Reader, watchId: string): Promise<boolean> {
+  const row = await first(store.select({ at: watches.prMergedAt }).from(watches).where(eq(watches.id, watchId)).limit(1));
+  return Boolean(row?.at);
 }

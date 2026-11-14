@@ -1,4 +1,4 @@
-import { Navigate, Route, Routes } from "react-router";
+import { Navigate, Route, Routes, useLocation } from "react-router";
 import { Layout } from "./components/Layout.tsx";
 import { IssueTitlesProvider } from "./issueTitles.tsx";
 import { OpenAsksProvider } from "./openAsks.tsx";
@@ -47,12 +47,15 @@ export function App() {
                         <Route path="inbox/events" element={<Navigate to="/events" replace />} />
                         <Route path="process" element={<ProcessPage />} />
                         <Route path="ops" element={<OpsPage />} />
-                        <Route path="bundles" element={<BundlesPage />} />
-                        <Route path="bundles/:name" element={<BundleRedirect />} />
-                        <Route path="bundles/:name/versions/:number" element={<BundleVersionRoute />} />
-                        <Route path="bundles/:name/edit" element={<BundleEditRoute />} />
-                        <Route path="bundles/:name/diff" element={<BundleDiffRoute />} />
                         <Route path="settings" element={<Navigate to="/settings/WT" replace />} />
+                        {/* The bundles are a tab of the settings. A static segment wins over :team. */}
+                        <Route path="settings/bundles" element={<BundlesPage />} />
+                        <Route path="settings/bundles/:name" element={<BundleRedirect />} />
+                        <Route path="settings/bundles/:name/versions/:number" element={<BundleVersionRoute />} />
+                        <Route path="settings/bundles/:name/edit" element={<BundleEditRoute />} />
+                        <Route path="settings/bundles/:name/diff" element={<BundleDiffRoute />} />
+                        {/* Old links, as in the ADRs (/bundles/wt), go to the same page under the settings. */}
+                        <Route path="bundles/*" element={<UnderSettings />} />
                         <Route path="settings/:team" element={<SettingsRoute />} />
                         <Route path="settings/:team/versions/:number" element={<SettingsVersionRoute />} />
                         <Route path="watches" element={<Navigate to="/watches/scoping" replace />} />
@@ -82,4 +85,9 @@ export function App() {
       </OpenQuestionsProvider>
     </RunnersProvider>
   );
+}
+
+function UnderSettings() {
+  const { pathname, search } = useLocation();
+  return <Navigate to={`/settings${pathname}${search}`} replace />;
 }

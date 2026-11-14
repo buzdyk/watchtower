@@ -9,7 +9,8 @@ type Draft = {
   setError: (error: string | null) => void;
 };
 
-// The prompt of the Start watch popup. It stays when the popup or the mobile menu closes, until the page closes.
+// The prompt of the Start watch popup. It stays when the popup closes or the user goes to another page, until the
+// browser page closes.
 // "sending" is true while the API starts the watch, so that a popup that opens again cannot send the prompt again.
 // "error" is the error of the API when a start fails. A popup that opens again shows it, also when the start failed after a close.
 const StartDraftContext = createContext<Draft | null>(null);

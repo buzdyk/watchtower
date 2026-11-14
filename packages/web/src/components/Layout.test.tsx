@@ -12,6 +12,13 @@ afterEach(() => {
 const menuButton = (v: View) => v.getByRole("button", { name: "Menu" });
 const popup = (v: View) => v.queryByRole("navigation", { name: "Menu" });
 
+// The rules of styles.css with no comments, and the body of the rule of one selector.
+function stylesheet() {
+  const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const rule = (selector: string) => new RegExp(`(^|\\})\\s*${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`, "m").exec(css)?.[2];
+  return { css, rule };
+}
+
 describe("layout", () => {
   it("shows the minor nav links in gray 11, with no opacity that takes the contrast below what axe asks for", () => {
     // Vitest gives an empty string for a CSS import, so the test reads the file. jsdom has no layout, so it
@@ -23,9 +30,55 @@ describe("layout", () => {
     expect(minor.join("")).not.toMatch(/opacity|(^|[^-])color:/m);
     const v = view(fakeClient());
     const side = v.getByRole("navigation", { name: "Main" });
-    for (const name of ["Done", "Events", "Process", "Ops"]) {
+    for (const name of ["Ops", "Settings"]) {
       expect(within(side).getByRole("link", { name }).closest(".nav-minor")).not.toBeNull();
     }
+  });
+
+  it("has small group titles with space above them, no indent on the links of a group, and a side menu that scrolls", () => {
+    // jsdom has no layout, so the test checks the rules.
+    const { css, rule } = stylesheet();
+    expect(rule(".nav-title")).toMatch(/font-size:\s*var\(--text-xs\);/);
+    expect(rule(".nav-title")).toMatch(/letter-spacing:\s*0\.06em;/);
+    expect(rule(".nav-title")).toMatch(/padding:\s*var\(--space-4\) var\(--space-3\) var\(--space-1\);/);
+    expect(css).not.toMatch(/\.nav-sub\s*>\s*li\s*>\s*a/);
+    // From 768px the side menu has the height of the screen. It scrolls, so the minor links stay in reach.
+    expect(css).toMatch(/\.sidebar\s*\{[^}]*height:\s*100vh;[^}]*overflow-y:\s*auto;/);
+    // The nav has no start button, so it has no rules for one.
+    expect(css).not.toMatch(/\.nav-add|\.nav-link-row/);
+    // The start button of the Chats page is a target of 2rem, more than the 24px minimum of WCAG 2.5.8.
+    expect(rule(".start-add")).toMatch(/width:\s*2rem;/);
+    expect(rule(".start-add")).toMatch(/height:\s*2rem;/);
+  });
+
+  it("puts the title of a page and its start button on one line, with the space of a plain title under them", () => {
+    // jsdom has no layout, so the test checks the rules.
+    const { css, rule } = stylesheet();
+    expect(rule(".page-head")).toMatch(/display:\s*flex;/);
+    // The start button stays on the title line on a narrow screen.
+    expect(rule(".page-head")).not.toMatch(/flex-wrap:\s*wrap/);
+    expect(rule(".page .page-head h1")).toMatch(/margin:\s*0;/);
+    // The runner rows have the same space under a title line as under a plain title.
+    expect(css).toMatch(/\.page h1 \+ \.runner-rows,\s*\.page-head \+ \.runner-rows\s*\{/);
+  });
+
+  it("opens and closes More with a click, and keeps it open on a page of More", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(fakeClient());
+    const side = v.getByRole("navigation", { name: "Main" });
+    const more = within(side).getByRole("button", { name: "More" });
+    await user.click(more);
+    expect(more).toHaveAttribute("aria-expanded", "true");
+    const list = within(side).getByRole("list", { name: "More" });
+    expect(more).toHaveAttribute("aria-controls", list.id);
+    expect(within(list).getAllByRole("link").map((l) => l.textContent)).toEqual(["Done", "Events", "Process"]);
+    await user.click(more);
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    expect(within(side).queryByRole("list", { name: "More" })).toBeNull();
+    const done = view(fakeClient(), "/watches/done");
+    const doneSide = done.getByRole("navigation", { name: "Main" });
+    expect(within(doneSide).getByRole("button", { name: "More" })).toHaveAttribute("aria-expanded", "true");
+    expect(within(doneSide).getByRole("link", { name: "Done" })).toHaveAttribute("aria-current", "page");
   });
 
   it("has a skip link first, which moves the focus to main", async ({ signal }) => {
@@ -84,12 +137,8 @@ describe("layout", () => {
       "Dev",
       "Handoff",
       "Chats",
-      "Done",
-      "Events",
-      "Process",
-      "Bundles",
-      "Settings",
       "Ops",
+      "Settings",
     ]);
     expect(within(side).getByText("Inbox").closest("a")).toBeNull();
     const inbox = within(side).getByRole("list", { name: "Inbox" });
@@ -97,15 +146,20 @@ describe("layout", () => {
     expect(within(side).getByText("Watches").closest("a")).toBeNull();
     const watches = within(side).getByRole("list", { name: "Watches" });
     expect(within(watches).getAllByRole("link").map((l) => l.textContent)).toEqual(["Scoping", "Dev", "Handoff"]);
-    // The start button is next to Chats, not in the Watches title.
+    // Chats is a link of its own after the stages, with no title and no start button: the start button is on its page.
     const chats = within(side).getByRole("link", { name: "Chats" });
     expect(chats.closest("ul")).not.toBe(watches);
-    expect(chats.parentElement).toContainElement(within(side).getByRole("button", { name: "Start a watch" }));
-    // Done and Events are for a look back: they go last, apart from the titles.
-    const done = within(side).getByRole("link", { name: "Done" });
-    expect(done.closest(".nav-minor")).toBe(within(side).getByRole("link", { name: "Events" }).closest(".nav-minor"));
-    expect(done.closest(".nav-minor")).not.toBeNull();
-    expect(within(side).getByRole("button", { name: "Start a watch" })).toBeInTheDocument();
+    expect(chats.closest("ul")).toBe(watches.closest("li")!.closest("ul"));
+    expect(chats.closest("li")!.previousElementSibling).toBe(watches.closest("li"));
+    expect(within(side).queryByRole("button", { name: "Start a watch" })).not.toBeInTheDocument();
+    // Ops and Settings sit apart, in the minor group, with no icon.
+    const ops = within(side).getByRole("link", { name: "Ops" });
+    expect(ops.closest(".nav-minor")).toBe(within(side).getByRole("link", { name: "Settings" }).closest(".nav-minor"));
+    expect(ops.querySelector("svg")).toBeNull();
+    // Done, Events and Process are for a look back: they go last, under More, which is closed at the start.
+    const more = within(side).getByRole("button", { name: "More" });
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    expect(within(side).queryByRole("list", { name: "More" })).toBeNull();
   });
 
   for (const [path, name] of [
@@ -147,7 +201,7 @@ describe("layout", () => {
     const side = v.getByRole("navigation", { name: "Main" });
     expect(await within(side).findByRole("link", { name: /^Routing\s*3\s*open$/ })).toBeInTheDocument();
     expect(await within(side).findByRole("link", { name: /^Questions\s*2\s*open$/ })).toBeInTheDocument();
-    expect(within(side).getByRole("link", { name: "Events" })).toBeInTheDocument();
+    expect(within(side).getByRole("link", { name: "Ops" })).toBeInTheDocument();
   });
 
   it("shows the unfiled extraction count on Extractions", async () => {
@@ -385,7 +439,7 @@ describe("layout", () => {
       const v = view(fakeClient({ sightings: async () => open }), "/inbox/questions");
       const side = v.getByRole("navigation", { name: "Main" });
       await within(side).findByRole("link", { name: /^Routing\s*1\s*open$/ });
-      const events = within(side).getByRole("link", { name: "Events" });
+      const events = within(side).getByRole("link", { name: "Ops" });
       act(() => events.focus());
       open = [];
       await act(async () => changes.change("sightings"));
@@ -402,7 +456,7 @@ describe("layout", () => {
       open = [sighting()];
       await act(async () => changes.change("sightings"));
       await within(side).findByRole("link", { name: /^Routing\s*1\s*open$/ });
-      const events = within(side).getByRole("link", { name: "Events" });
+      const events = within(side).getByRole("link", { name: "Ops" });
       act(() => events.focus());
       open = [];
       await act(async () => changes.change("sightings"));
@@ -582,6 +636,7 @@ describe("mobile menu", () => {
     const user = setupUser(signal);
     const v = view(fakeClient());
     await user.click(menuButton(v));
+    await user.click(within(popup(v)!).getByRole("button", { name: "More" }));
     await user.click(within(popup(v)!).getByRole("link", { name: "Done" }));
 
     expect(popup(v)).not.toBeInTheDocument();
@@ -597,5 +652,17 @@ describe("mobile menu", () => {
     await user.click(menuButton(v));
     await user.click(v.getByRole("heading", { level: 1 }));
     expect(popup(v)).not.toBeInTheDocument();
+  });
+
+  it("has More closed each time it opens, unless the page is one of its pages", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(fakeClient());
+    await user.click(menuButton(v));
+    await user.click(within(popup(v)!).getByRole("button", { name: "More" }));
+    expect(within(popup(v)!).getByRole("list", { name: "More" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await user.click(menuButton(v));
+    expect(within(popup(v)!).getByRole("button", { name: "More" })).toHaveAttribute("aria-expanded", "false");
+    expect(within(popup(v)!).queryByRole("list", { name: "More" })).toBeNull();
   });
 });

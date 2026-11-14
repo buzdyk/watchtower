@@ -392,13 +392,13 @@ describe("the team of a chat", () => {
   };
   const open = async (user: ReturnType<typeof setupUser>, v: View) => {
     await user.click(v.getByRole("button", { name: "Start a watch" }));
-    await v.findByText(/No watches in scoping|No chats/);
+    await v.findByText("No open chats.");
   };
 
   it("has a picker with WT first and picked, and sends the picked team", async ({ signal }) => {
     const user = setupUser(signal);
     const client = fakeClient(twoTeams({ startChat: async () => started }));
-    const v = view(client, "/watches");
+    const v = view(client, "/chats");
     await open(user, v);
     await waitFor(() => expect(picker(v)).not.toBeNull());
     expect(within(picker(v)!).getAllByRole("option").map((o) => o.textContent)).toEqual(["WT", "NS"]);
@@ -411,7 +411,7 @@ describe("the team of a chat", () => {
   it("sends NS when the user picks NS", async ({ signal }) => {
     const user = setupUser(signal);
     const client = fakeClient(twoTeams({ startChat: async () => started }));
-    const v = view(client, "/watches");
+    const v = view(client, "/chats");
     await open(user, v);
     await waitFor(() => expect(picker(v)).not.toBeNull());
     await user.selectOptions(picker(v)!, "NS");
@@ -423,7 +423,7 @@ describe("the team of a chat", () => {
   it("has no picker with one team, and sends no team", async ({ signal }) => {
     const user = setupUser(signal);
     const client = fakeClient({ runners: async () => [runner("WT")], startChat: async () => started });
-    const v = view(client, "/watches");
+    const v = view(client, "/chats");
     await open(user, v);
     await act(async () => {});
     expect(picker(v)).toBeNull();
@@ -434,7 +434,7 @@ describe("the team of a chat", () => {
 
   it("says that the chat starts in WT when the runners do not load", async ({ signal }) => {
     const user = setupUser(signal);
-    const v = view(fakeClient(twoTeams({ runners: down })), "/watches");
+    const v = view(fakeClient(twoTeams({ runners: down })), "/chats");
     await open(user, v);
     expect(await v.findByText("Could not load the teams: the chat starts in WT.")).toHaveAttribute("role", "status");
     expect(picker(v)).toBeNull();
@@ -444,7 +444,7 @@ describe("the team of a chat", () => {
     const user = setupUser(signal);
     let list = [runner("NS"), runner("AB"), runner("WT")];
     const client = fakeClient(twoTeams({ runners: async () => list, startChat: async () => started }));
-    const v = view(client, "/watches");
+    const v = view(client, "/chats");
     await open(user, v);
     await waitFor(() => expect(picker(v)).not.toBeNull());
     expect(within(picker(v)!).getAllByRole("option")).toHaveLength(3);
@@ -461,7 +461,7 @@ describe("the team of a chat", () => {
   it("has no picker for a watch with an issue key, and sends no team", async ({ signal }) => {
     const user = setupUser(signal);
     const client = fakeClient(twoTeams({ createWatch: async () => ({ watch: watch({ id: "w9", issue: "NS-4" }), run: run({ id: "r9", watchId: "w9", issue: "NS-4" }) }) }));
-    const v = view(client, "/watches");
+    const v = view(client, "/chats");
     await open(user, v);
     await waitFor(() => expect(picker(v)).not.toBeNull());
     await user.click(v.getByRole("button", { name: "Advanced ›" }));
@@ -574,8 +574,11 @@ describe("a failed load of the teams on Scoping, Chats and Done", () => {
     expect(v.getByText(/^Could not load the teams/)).toHaveAttribute("role", "status");
     const list = v.getByRole("list", { name: "Checkouts" });
     expect(within(list).getAllByRole("listitem")).toHaveLength(1);
-    // The list stays right after the title, as the spacing rule of the page (.page h1 + .runner-rows) needs.
-    expect(v.getByRole("heading", { level: 1 }).nextElementSibling).toBe(list);
+    // The list stays right after the title, or after the title line of Chats, as the spacing rule of the page
+    // (.page h1 + .runner-rows, .page-head + .runner-rows) needs.
+    const title = v.getByRole("heading", { level: 1 });
+    const head = title.parentElement!.classList.contains("page-head") ? title.parentElement! : title;
+    expect(head.nextElementSibling).toBe(list);
   });
 
   it("says on the Done page that only the stacks of WT show", async () => {

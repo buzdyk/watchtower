@@ -1128,7 +1128,8 @@ export const WatchWithRuns = Watch.extend({
   runs: z.array(Run),
   // The issue lists of the agent. Oldest first. No route adds a list to a watch: each list is from before ADR 0038.
   suggestions: z.array(Suggestion),
-  // True while a user message waits for the agent: no agent read it yet. Mark done waits for the reply.
+  // True while a user message waits for the agent: no agent read it yet. Mark done waits for the reply. After the
+  // PR merged, only a message that a wakeup still gives to the agent counts: no run reads a message given back.
   messageWaits: z.boolean(),
   // True while an answer to a question or to the findings of a review waits for its run: the runner did not
   // give it to the agent yet. A disputed verdict on an answer of the run also counts as an answer. Mark done waits

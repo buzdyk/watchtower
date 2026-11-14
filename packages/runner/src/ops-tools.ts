@@ -775,8 +775,9 @@ export function createOpsTools({
       const mergeStep = local ? MERGE_STEP : FF_MERGE_STEP;
       // The merge, as the summary names it.
       const merge = local ? "merge of origin/main into the local commits" : "fast-forward to origin/main";
-      // git merge updates the index and the work tree before it moves HEAD. So a merge that timed out can leave
-      // changes to tracked files, also when HEAD did not move (ADR 0017).
+      // git merge updates the index and the work tree before it moves HEAD. So a merge that failed or timed out can
+      // leave changes to tracked files, also when HEAD did not move (ADR 0017), for example a deleted file before
+      // "unable to unlink".
       const leftChanges = `When the stopped merge left changes to tracked files, the new ${action} refuses until a person cleans them.`;
       // The steps of a new pull or release after a merge that moved HEAD: with local commits, main is not pushed yet.
       const again = local ? `A new ${action} pushes main and runs make install.` : `A new ${action} runs make install.`;
@@ -849,8 +850,10 @@ export function createOpsTools({
         out.push(...supervisorLines());
       } else if (pulls) {
         out.push("Nothing was reset, stashed or forced.");
-        if (executed.failedStep === mergeStep && executed.exitCode === 124) out.push(leftChanges);
+        // Each failure of the merge step that reaches this branch did not move HEAD, and was not aborted.
+        if (executed.failedStep === mergeStep) out.push(leftChanges);
       }
+      if (pulls && (executed.removedFiles || executed.keptFiles)) out.push(removedLine(executed));
       out.push(...drainLines());
       if (action === "release") out.push(NEW_RELEASE_LINE);
       out.push(block("The end of the output", executed.outputTail));
@@ -1018,6 +1021,25 @@ function stoppedMergeLine(e: ExecuteResult): string {
   }
   const resolve = !e.conflicts || e.conflicts.length ? " A person merges origin/main into main, resolves the conflict and pushes main. Then the next pull or release runs as usual." : "";
   return `The merge of origin/main into the local commits stopped with a merge in progress.${files} The supervisor ran \`git merge --abort\`, so HEAD and the work tree did not move. Nothing was pushed.${resolve}`;
+}
+
+// The line of the cleanup after a failed merge that did not move HEAD: the untracked files of origin/main that the
+// merge wrote, the ones that the supervisor removed, and the ones that stay. No removedFiles: git cannot read which
+// files are untracked, so nothing was removed, and keptFiles has each new path.
+function removedLine({ removedFiles: removed, keptFiles: kept = [] }: ExecuteResult): string {
+  const them = (n: number) => (n === 1 ? "it" : "them");
+  if (!removed) {
+    const stay = kept.length === 1
+      ? `This new path stays: ${kept[0]}. The next pull or release fails on it until a person removes it.`
+      : `These new paths stay: ${kept.join(", ")}. The next pull or release fails on each untracked one of them until a person removes it.`;
+    return `git cannot read which new paths of origin/main are untracked, so the supervisor removed no file. ${stay}`;
+  }
+  const written = removed.length + kept.length;
+  if (!written) return "After the failed merge, the supervisor removed no untracked file of origin/main.";
+  const wrote = `The failed merge wrote ${count(written, "new file")} of origin/main.`;
+  if (!kept.length) return `${wrote} The supervisor removed ${them(written)}: ${removed.join(", ")}.`;
+  const stay = `${kept.length === 1 ? "This file stays" : "These files stay"}: ${kept.join(", ")}. The next pull or release fails on ${them(kept.length)} until a person removes ${them(kept.length)}.`;
+  return `${wrote} The supervisor removed ${removed.length} of ${written}${removed.length ? `: ${removed.join(", ")}` : ""}. ${stay}`;
 }
 
 // The items as a list in a sentence: "a", "a and b", or "a, b and c".

@@ -204,7 +204,8 @@ export async function answerWaits(store: Reader, watchId: string): Promise<boole
 // question blocks, because its answer resumes the run. An open question of a stopped run does not block: its answer is
 // stored, and it resumes no run. An open finding in a review of a run of the watch blocks: a finding with no answer, or
 // a finding with a disputed answer. An open finding of a review whose reviewer run is stopped does not block: no
-// verdict comes from that run. A message that waits for the agent blocks, because it resumes the run. An answer that
+// verdict comes from that run. A message that waits for the agent blocks, because it resumes the run (messageWaits:
+// after a merge, only a message with a wakeup that waits). An answer that
 // waits for its run blocks, because the resume of a done watch fails. An extraction that the runner files is still
 // unfiled. The unfiled check is last, and the merged-PR check of the runner matches its text with isUnfiledBlock: when
 // it is the block, the runner files the leftover extractions (ADR 0016).

@@ -43,6 +43,8 @@ async function openAfterTitles(signal: AbortSignal, client: ReturnType<typeof fa
   const v = view(client, "/inbox/questions");
   await titlesLanded(v);
   const menu = v.getAllByRole("navigation", { name: "Main" })[0]!;
+  // The pages for a look back are under More, which is closed at the start.
+  if (within(menu).queryByRole("link", { name: new RegExp(`^${link}`) }) === null) await user.click(within(menu).getByRole("button", { name: "More" }));
   await user.click(within(menu).getByRole("link", { name: new RegExp(`^${link}`) }));
   return v;
 }
