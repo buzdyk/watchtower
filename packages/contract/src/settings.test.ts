@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as index from "./index.ts";
-import { DEFAULT_TEAM_SETTINGS, TeamSettings } from "./settings.ts";
+import { DEFAULT_TEAM_SETTINGS, SettingsVersion, StoredTeamSettings, TeamSettings, WriteSettingsVersion } from "./settings.ts";
 
 describe("settings.ts", () => {
   // ADR 0036 names this file as the source of DEFAULT_TEAM_SETTINGS.
@@ -8,5 +8,20 @@ describe("settings.ts", () => {
     expect(TeamSettings.parse(DEFAULT_TEAM_SETTINGS)).toEqual(DEFAULT_TEAM_SETTINGS);
     expect(index.DEFAULT_TEAM_SETTINGS).toBe(DEFAULT_TEAM_SETTINGS);
     expect(index.TeamSettings).toBe(TeamSettings);
+  });
+
+  // ADR 0036, Read: a stored version with no value for a key reads with the value of DEFAULT_TEAM_SETTINGS, and the
+  // read drops a key that the schema does not name. A write stays strict.
+  it("reads a stored version with a missing key with the default, and drops an unknown key", () => {
+    const { maxRuns: _, ...missing } = { ...DEFAULT_TEAM_SETTINGS, autoMerge: "rules" as const };
+    const version = { id: "v", team: "WT", number: 1, note: "", createdAt: "2026-11-14T00:00:00.000Z" };
+    expect(SettingsVersion.parse({ ...version, settings: { ...missing, extra: 1 } }).settings).toEqual({
+      ...DEFAULT_TEAM_SETTINGS,
+      autoMerge: "rules",
+    });
+    expect(StoredTeamSettings.parse({}).mergeHoldPaths).not.toBe(DEFAULT_TEAM_SETTINGS.mergeHoldPaths);
+    expect(Object.keys(StoredTeamSettings.shape)).toEqual(Object.keys(TeamSettings.shape));
+    expect(WriteSettingsVersion.safeParse({ base: null, note: "", settings: missing }).success).toBe(false);
+    expect(WriteSettingsVersion.safeParse({ base: null, note: "", settings: { ...DEFAULT_TEAM_SETTINGS, extra: 1 } }).success).toBe(false);
   });
 });

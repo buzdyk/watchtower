@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createSettingsWriter, DEFAULT_TEAM_SETTINGS, NO_SETTINGS_VERSION_ERROR, type TeamSettings } from "@watchtower/contract";
+import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { setup, TOKEN } from "./helpers.ts";
 
@@ -193,6 +194,27 @@ describe("team settings", () => {
       expect(issues(res.body).some((i) => i.startsWith(`${path}: `) && i.includes(name)), issues(res.body).join("; ")).toBe(true);
     }
     expect((await call("GET", "/teams/NS/settings")).status).toBe(404);
+  });
+
+  // ADR 0036, Read: a stored version from before a new key reads with the value of DEFAULT_TEAM_SETTINGS for it, and
+  // the read drops a key that the schema does not name.
+  it("a stored version with a missing key reads with the default, and an unknown key is dropped", async () => {
+    const { db, call, client } = await setup();
+    const { maxRuns: _, ...missing } = { ...settings, autoMerge: "rules" as const };
+    const stored = JSON.stringify({ ...missing, extra: 1 });
+    await db.execute(
+      sql`INSERT INTO team_settings_versions (id, team, number, note, settings, created_at) VALUES (gen_random_uuid(), 'NS', 1, 'old', ${stored}::jsonb, now())`,
+    );
+    const read: TeamSettings = { ...settings, autoMerge: "rules", maxRuns: DEFAULT_TEAM_SETTINGS.maxRuns };
+    const current = await call("GET", "/teams/NS/settings");
+    expect(current.status).toBe(200);
+    expect(current.body.settings).toEqual(read);
+    expect((await call("GET", "/teams/NS/settings/versions")).body[0].settings).toEqual(read);
+    expect((await call("GET", "/teams/NS/settings/versions/1")).body.settings).toEqual(read);
+    expect((await client.teams.settings("NS")).settings).toEqual(read);
+    // The settings with the default are equal to the stored version.
+    const res = await call("POST", "/teams/NS/settings/versions", { base: 1, note: "", settings: read });
+    expect(res.status).toBe(409);
   });
 
   it("a write or a read for a bad team gives 400", async () => {
