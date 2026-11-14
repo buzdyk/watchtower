@@ -2625,7 +2625,6 @@ describe("watch draft", () => {
 describe("watch header", () => {
   // The Linear status line by its visible text. The hidden label splits the text into more than one element.
   const status = (v: View) => v.queryByText((_, el) => el?.tagName === "P" && /^Linear status /.test(el.textContent ?? ""));
-  // The usage line of the header by its visible text.
   const usageLine = (v: View) => v.queryByText(/^Tokens of all runs:/)?.closest("p") ?? null;
 
   it("shows the tokens and the estimated cost of all the runs of the watch", async () => {
