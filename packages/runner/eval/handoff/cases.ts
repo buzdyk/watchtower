@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
-import { globRegex, HandoffProof, HandoffReview } from "@watchtower/contract";
+import { DEFAULT_TEAM_SETTINGS, globRegex, HandoffProof, HandoffReview } from "@watchtower/contract";
 import { z } from "zod";
-import { DEFAULT_MERGE_HOLD_PATHS } from "../../src/config.ts";
 
 // A merged PR of the handoff eval (README.md): the state that a run sends to Jev, and the shape that the PR needed.
 export const Case = z.object({
@@ -28,7 +27,7 @@ export const readCases = (path: string): Case[] =>
     });
 
 // The PR touches a merge hold path of the default config: rule 4 gives it full review, whatever Jev answers.
-const HOLD = DEFAULT_MERGE_HOLD_PATHS.map(globRegex);
+const HOLD = DEFAULT_TEAM_SETTINGS.mergeHoldPaths.map(globRegex);
 export const heldCase = (c: Pick<Case, "files">) => c.files.some((f) => HOLD.some((glob) => glob.test(f.path)));
 
 // The answer of Jev for a case. pOutput and pLight are null when the call failed.

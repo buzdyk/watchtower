@@ -9,7 +9,7 @@ const HOLD_PATHS = [
   "docs/adrs/**",
   ".github/**",
   ".devcontainer/**",
-  "watchtower.yaml",
+  "Makefile",
   "packages/api/migrations/**",
   "packages/contract/src/merge.ts",
   "packages/runner/src/gate.ts",
@@ -69,12 +69,12 @@ describe("mergeVerdict", () => {
   });
 
   it("holds a PR that touches a hold path, and names the files", () => {
-    const files = ["docs/adrs/0020-x.md", "src/a.ts", ".github/workflows/ci.yml", "watchtower.yaml", "packages/api/migrations/0001.sql"];
+    const files = ["docs/adrs/0020-x.md", "src/a.ts", ".github/workflows/ci.yml", "Makefile", "packages/api/migrations/0001.sql"];
     expect(mergeVerdict(input({ files }))).toEqual({
       decision: "hold",
-      reasons: ["the PR touches hold paths: docs/adrs/0020-x.md, .github/workflows/ci.yml, watchtower.yaml, packages/api/migrations/0001.sql"],
+      reasons: ["the PR touches hold paths: docs/adrs/0020-x.md, .github/workflows/ci.yml, Makefile, packages/api/migrations/0001.sql"],
     });
-    expect(mergeVerdict(input({ files: ["docs/watchtower.yaml", "docs/adrs.md"] })).decision).toBe("merge");
+    expect(mergeVerdict(input({ files: ["docs/Makefile", "docs/adrs.md"] })).decision).toBe("merge");
   });
 
   it("holds a PR that touches no files, and a PR whose files are not known", () => {
@@ -209,7 +209,7 @@ describe("globRegex", () => {
     expect(globRegex("a/**/b").test("a/x/y/b")).toBe(true);
     expect(globRegex("src/*.ts").test("src/a/b.ts")).toBe(false);
     expect(globRegex("src/?.ts").test("src/a.ts")).toBe(true);
-    expect(globRegex("watchtower.yaml").test("watchtowerxyaml")).toBe(false);
-    expect(globRegex("watchtower.yaml").test("watchtower.yaml.orig")).toBe(false);
+    expect(globRegex("compose.yaml").test("composexyaml")).toBe(false);
+    expect(globRegex("compose.yaml").test("compose.yaml.orig")).toBe(false);
   });
 });

@@ -2,13 +2,14 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
-import { ApiRequestError, type InProgressWatch, type ReplyRound, type ReplyRoundStatus, Run, UnreadableBodyError, UnreadableRunError, type WaitingChecks, type Wakeup } from "@watchtower/contract";
+import { ApiRequestError, type HandoffAfterDev, type InProgressWatch, type MergeMain, type ReplyRound, type ReplyRoundStatus, Run, UnreadableBodyError, UnreadableRunError, type WaitingChecks, type Wakeup } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { describe, expect, it, vi } from "vitest";
 import { createCheckout } from "../src/checkout.ts";
 import { LinearLastingError, type LinearIssue } from "../src/linear.ts";
 import { textHash } from "../src/publish.ts";
 import { CONTRACT_STOP } from "../src/claim.ts";
+import { fixedSettings } from "../src/config.ts";
 import { createRunner, linearNote, type RunnerDeps } from "../src/runner.ts";
 import { POST_TIMEOUT_MS } from "../src/post.ts";
 import { chatReplyPrompt, handoffPrompt } from "../src/prompts.ts";
@@ -18,6 +19,7 @@ import type { ChangeStream, StreamEvent } from "../src/events.ts";
 import { createWorktrees, type ExecFn } from "../src/worktree.ts";
 import {
   assistant,
+  storeSettings,
   check as checkOf,
   deferred,
   draft,
@@ -85,6 +87,7 @@ function setup({
   team = "WT",
   worktreePort,
   jev,
+  settings,
 }: {
   script?: Script;
   found?: LinearIssue;
@@ -96,8 +99,8 @@ function setup({
   checkout?: RunnerDeps["checkout"];
   checkoutMs?: number;
   maxMergeRuns?: number;
-  mergeMain?: RunnerDeps["mergeMain"];
-  handoffAfterDev?: RunnerDeps["handoffAfterDev"];
+  mergeMain?: MergeMain;
+  handoffAfterDev?: HandoffAfterDev;
   prBase?: string;
   now?: () => number;
   heartbeatMs?: number;
@@ -113,6 +116,7 @@ function setup({
   // A real worktree port, in place of the fake one.
   worktreePort?: RunnerDeps["worktrees"];
   jev?: RunnerDeps["jev"];
+  settings?: RunnerDeps["settings"];
 } = {}) {
   const { fake, client } = shared ?? fakeClient();
   for (const r of queue) fake.runs.claim.mockResolvedValueOnce(r);
@@ -130,21 +134,19 @@ function setup({
     linear,
     github,
     worktrees: worktreePort ?? worktrees,
-    maxRuns,
     env,
     linearToken,
     linearMcp,
     checkout,
     checkoutMs,
     maxMergeRuns,
-    mergeMain,
-    handoffAfterDev,
+    // The settings of the team: the given values over the defaults, or a holder that a test gives.
+    settings: settings ?? fixedSettings({ maxRuns, mergeMain, handoffAfterDev, releaseTestPr }),
     prBase,
     now,
     heartbeatMs,
     log,
     repos,
-    releaseTestPr,
     webSearch,
     pollMs,
     changes,
@@ -612,7 +614,7 @@ describe("claim", () => {
       maxRuns: number,
       queue: Run[] = [],
       log?: (message: string) => void,
-      serve: { pollMs?: number; changes?: ChangeStream; now?: () => number } = {},
+      serve: { pollMs?: number; changes?: ChangeStream; now?: () => number; settings?: RunnerDeps["settings"] } = {},
     ) {
       const gates = new Map<string, () => void>();
       const s = setup({
@@ -664,6 +666,94 @@ describe("claim", () => {
       // The queued run waits: run2 and run3 take the 2 slots.
       expect(fake.runs.claim).not.toHaveBeenCalled();
       await end("sdk-run2");
+      await end("sdk-run3");
+      await runner.idle();
+    });
+
+    // ADR 0036: max_runs of the store applies to the next claim and resume, with no restart.
+    it("with a higher max_runs of the store, claims up to the new count at once", async () => {
+      const store = await storeSettings({ maxRuns: 1 });
+      let send: (event: StreamEvent) => void = () => {};
+      const changes: ChangeStream = (onEvent, signal) => {
+        send = onEvent;
+        return new Promise((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+      };
+      const gate = deferred();
+      const { fake, runner, calls } = setup({
+        queue: [run({ id: "r1", issue: "WT-1" }), run({ id: "r2", issue: "WT-2" }), run({ id: "r3", issue: "WT-3" })],
+        pollMs: 60 * 60_000,
+        changes,
+        settings: store.settings,
+        script: async function* () {
+          yield init("sdk-1");
+          await gate.promise;
+          yield result();
+        },
+      });
+      const stop = new AbortController();
+      const serving = runner.serve(stop.signal);
+      await vi.waitFor(() => expect(calls).toHaveLength(1));
+      // One slot: the runner does not read the queue again.
+      expect(fake.runs.claim).toHaveBeenCalledTimes(1);
+      store.put({ maxRuns: 3 });
+      send({ kind: "change", topic: "team_settings_versions" });
+      // The wait of the tick is an hour: only the new count claims the two queued runs at once.
+      await vi.waitFor(() => expect(calls).toHaveLength(3), { timeout: 1_000 });
+      expect(store.lines).toEqual(["settings: max_runs: 3 (store v2)"]);
+      gate.resolve();
+      stop.abort();
+      await serving;
+      await runner.idle();
+    });
+
+    it("with a higher max_runs of the store, resumes up to the new count at once", async () => {
+      const store = await storeSettings({ maxRuns: 1 });
+      let send: (event: StreamEvent) => void = () => {};
+      const changes: ChangeStream = (onEvent, signal) => {
+        send = onEvent;
+        return new Promise((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+      };
+      const s = interrupted(1, [], undefined, { pollMs: 60 * 60_000, changes, settings: store.settings });
+      const { runner, calls, gates, end } = s;
+      const stop = new AbortController();
+      const serving = runner.serve(stop.signal);
+      await vi.waitFor(() => expect(gates.size).toBe(1));
+      store.put({ maxRuns: 3 });
+      send({ kind: "change", topic: "team_settings_versions" });
+      // The wait of the tick is an hour: only the new count starts the other two at once.
+      await vi.waitFor(() => expect(calls.map((c) => c.options.resume)).toEqual(["sdk-run1", "sdk-run2", "sdk-run3"]), { timeout: 1_000 });
+      expect(store.lines).toEqual(["settings: max_runs: 3 (store v2)"]);
+      for (const id of ["sdk-run1", "sdk-run2", "sdk-run3"]) await end(id);
+      stop.abort();
+      await serving;
+      await runner.idle();
+    });
+
+    it("with a lower max_runs of the store, stops no turn, and starts no turn until the turns are under it", async () => {
+      const store = await storeSettings({ maxRuns: 2 });
+      const s = interrupted(2, [run({ id: "r9", issue: "WT-9" })], undefined, { settings: store.settings });
+      const { fake, runner, calls, gates, pending, end } = s;
+      await runner.poll();
+      await vi.waitFor(() => expect(gates.size).toBe(2));
+      await store.write({ maxRuns: 1 });
+      // No turn stops.
+      const ends = ["failed", "interrupted", "waiting", "done"];
+      expect(fake.runs.update.mock.calls.filter(([, body]) => ends.includes((body as { status?: string }).status ?? ""))).toEqual([]);
+      await end("sdk-run1");
+      fake.wakeups.pending.mockResolvedValue(pending.slice(2));
+      await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledWith("run1", expect.objectContaining({ status: "waiting" })));
+      // One turn is active, and max_runs is 1: no resume and no claim.
+      await runner.poll();
+      await runner.claim();
+      await settled();
+      expect(calls.map((c) => c.options.resume)).toEqual(["sdk-run1", "sdk-run2"]);
+      expect(fake.runs.claim).not.toHaveBeenCalled();
+      await end("sdk-run2");
+      await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledWith("run2", expect.objectContaining({ status: "waiting" })));
+      await vi.waitFor(async () => {
+        await runner.poll();
+        expect(calls.map((c) => c.options.resume)).toEqual(["sdk-run1", "sdk-run2", "sdk-run3"]);
+      });
       await end("sdk-run3");
       await runner.idle();
     });
@@ -3268,6 +3358,22 @@ describe("handoff runs that the runner queues", () => {
     expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
+  // ADR 0036: the end of the next turn reads handoff_after_dev of the store.
+  it("uses a new handoff_after_dev of the store at the end of the next dev run", async () => {
+    const store = await storeSettings({ handoffAfterDev: "manual" });
+    const { fake, runner } = setup({ queue: [run({ id: "run1", kind: "implementation" })], settings: store.settings });
+    afterDev(fake);
+    await runner.claim();
+    await runner.idle();
+    expect(queued(fake)).toEqual([]);
+    await store.write({ handoffAfterDev: "auto" });
+    fake.runs.claim.mockResolvedValueOnce(run({ id: "run3", kind: "implementation" }));
+    await runner.claim();
+    await runner.idle();
+    expect(queued(fake)).toHaveLength(1);
+    expect(store.lines).toEqual(["settings: handoff_after_dev: auto (store v2)"]);
+  });
+
   it("queue no handoff run after an implementation run that fails", async () => {
     const { fake, runner, runUpdates } = setup({
       queue: [run({ kind: "implementation" })],
@@ -5103,6 +5209,25 @@ describe("merge runs that the runner queues", () => {
     await runner.queueMerges();
     expect(github.fetch).not.toHaveBeenCalled();
     expect(fake.runs.create).not.toHaveBeenCalled();
+  });
+
+  // ADR 0036: the next merge check reads merge_main of the store. A skip of a merge with no conflicts is only for
+  // conflicts.
+  it("uses a new merge_main of the store at the next merge check", async () => {
+    const store = await storeSettings({ mergeMain: "never" });
+    const { fake, runner, github, later } = behind([watchRow()], { settings: store.settings });
+    await runner.queueMerges();
+    expect(github.fetch).not.toHaveBeenCalled();
+    await store.write({ mergeMain: "conflicts" });
+    later();
+    await runner.queueMerges();
+    expect(github.conflicts).toHaveBeenCalledTimes(1);
+    expect(fake.runs.create).not.toHaveBeenCalled();
+    await store.write({ mergeMain: "always" });
+    later();
+    await runner.queueMerges();
+    expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge", baseSha: MAIN_SHA });
+    expect(store.lines).toEqual(["settings: merge_main: conflicts (store v2)", "settings: merge_main: always (store v3)"]);
   });
 
   it("queue a merge run with mergeMain conflicts only when the merge of origin/main has conflicts, and check again only when a commit moves", async () => {
@@ -7991,7 +8116,7 @@ describe("serve on the changes of the store", () => {
     return { changes, open, send: (event: StreamEvent) => send(event) };
   }
 
-  function serving(pollMs: number) {
+  function serving(pollMs: number, settings?: RunnerDeps["settings"]) {
     const { fake, client } = fakeClient();
     const stream = fakeChanges();
     const runner = createRunner({
@@ -8005,12 +8130,44 @@ describe("serve on the changes of the store", () => {
       worktrees: fakeWorktrees(),
       pollMs,
       changes: stream.changes,
+      ...(settings && { settings }),
       log: () => {},
     });
     const stop = new AbortController();
     const done = runner.serve(stop.signal);
     return { fake, stream, end: async () => (stop.abort(), await done, await runner.stop()) };
   }
+
+  // ADR 0036: a change of the settings needs no restart. A ready can follow a missed change, so it reads too.
+  it("reads the settings again on a change of the settings topic and on a new ready, and not on another topic", async () => {
+    const store = await storeSettings();
+    const { stream, end } = serving(60 * 60_000, store.settings);
+    await stream.open;
+    stream.send({ kind: "ready" });
+    await vi.waitFor(() => expect(store.read).toHaveBeenCalledTimes(2));
+    store.put({ autoMerge: "rules" });
+    stream.send({ kind: "change", topic: "team_settings_versions" });
+    await vi.waitFor(() => expect(store.settings.current().autoMerge).toBe("rules"));
+    stream.send({ kind: "change", topic: "watches" });
+    stream.send({ kind: "lost" });
+    await settled();
+    expect(store.read).toHaveBeenCalledTimes(3);
+    // A failed read keeps the last values and logs. The next ready reads again.
+    store.fail(new Error("HTTP 503"));
+    store.put({ autoMerge: "never" });
+    stream.send({ kind: "change", topic: "team_settings_versions" });
+    await vi.waitFor(() => expect(store.lines).toContain("settings: the read failed, so the runner keeps the values of store v2: HTTP 503"));
+    expect(store.settings.current().autoMerge).toBe("rules");
+    store.fail(null);
+    stream.send({ kind: "ready" });
+    await vi.waitFor(() => expect(store.settings.current().autoMerge).toBe("never"));
+    expect(store.lines).toEqual([
+      "settings: auto_merge: rules (store v2)",
+      "settings: the read failed, so the runner keeps the values of store v2: HTTP 503",
+      "settings: auto_merge: never (store v3)",
+    ]);
+    await end();
+  });
 
   it("ticks at once on ready and on a change of the runs or the wakeups, and not on another topic", async () => {
     const { fake, stream, end } = serving(60 * 60_000);
@@ -8368,6 +8525,30 @@ describe("check runs", () => {
       expect(append(options)).not.toContain("and it only reads.");
     });
 
+    // ADR 0036: each check run reads release_test_pr of the store at its turn. The same check run is claimed three
+    // times, so that each has the checks of withChecks.
+    it("gives the next check run the test tools of a new release_test_pr of the store, and none after it is unset", async () => {
+      const store = await storeSettings({ releaseTestPr: null });
+      const { fake, runner, calls } = setup({ queue: [checkRun()], env, script: passAll, repos, settings: store.settings });
+      withChecks(fake);
+      await runner.claim();
+      await runner.idle();
+      await store.write({ releaseTestPr: 123 });
+      fake.runs.claim.mockResolvedValueOnce(checkRun());
+      await runner.claim();
+      await runner.idle();
+      await store.write({ releaseTestPr: null });
+      fake.runs.claim.mockResolvedValueOnce(checkRun());
+      await runner.claim();
+      await runner.idle();
+      expect(calls.map((c) => c.options.allowedTools)).toEqual([
+        ["Read", "Glob", "Grep", ...mcp(BASE)],
+        ["Read", "Glob", "Grep", ...mcp([...BASE, ...TEST_TOOL_NAMES])],
+        ["Read", "Glob", "Grep", ...mcp(BASE)],
+      ]);
+      expect(append(calls[1]!.options)).toContain("A write goes only to the test PR #123 and its watch.");
+    });
+
     it("gives no other run the test tools", async () => {
       const { runner, calls } = setup({ env, repos, releaseTestPr: 123 });
       await runner.claim();
@@ -8390,6 +8571,18 @@ describe("check runs", () => {
       await runner.claim();
       await runner.idle();
       expect(calls[0]!.options.allowedTools).toEqual(["Read", "Glob", "Grep", ...mcp(BASE)]);
+      expect(lines.filter((l) => l.startsWith("release_test_pr"))).toEqual([
+        "release_test_pr: the runner cannot read the GitHub repo of the origin of WATCHTOWER_REPO, so no check run gets the test tools of PR #123",
+      ]);
+    });
+
+    // ADR 0036: a new release_test_pr of the store logs again, with no restart.
+    it("logs the line of the test tools when release_test_pr of the store changes and the runner cannot read the target repo", async () => {
+      const lines: string[] = [];
+      const store = await storeSettings({ releaseTestPr: null });
+      setup({ env, repos: { target: null }, settings: store.settings, log: (l) => lines.push(l) });
+      expect(lines.filter((l) => l.startsWith("release_test_pr"))).toEqual([]);
+      await store.write({ releaseTestPr: 123 });
       expect(lines.filter((l) => l.startsWith("release_test_pr"))).toEqual([
         "release_test_pr: the runner cannot read the GitHub repo of the origin of WATCHTOWER_REPO, so no check run gets the test tools of PR #123",
       ]);

@@ -36,6 +36,10 @@ const uniqueConflicts: Record<string, (detail: unknown) => HttpError> = {
     const [bundle, number] = (keyOf(detail, "bundle, number") ?? "").split(", ");
     return conflict(bundle && number ? `another write made version ${number} of bundle ${bundle}` : "another write made a version of the bundle");
   },
+  team_settings_versions_team_number_unique: (detail) => {
+    const [team, number] = (keyOf(detail, "team, number") ?? "").split(", ");
+    return conflict(team && number ? `another write made version ${number} of the settings of team ${team}` : "another write made a version of the settings");
+  },
 };
 
 // The value of the key in the detail of a unique violation, for example wt in "Key (name)=(wt) already exists.".

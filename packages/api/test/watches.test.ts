@@ -709,7 +709,7 @@ describe("store the merge verdict of a watch", () => {
     const { client } = await setup();
     const { watch } = await client.watches.create({ issue: "WT-1" });
     await client.watches.setPr(watch.id, { prUrl: pr });
-    const reasons = ["checks failed: test (failure)", "the PR touches hold paths: watchtower.yaml"];
+    const reasons = ["checks failed: test (failure)", "the PR touches hold paths: Makefile"];
     const held = await client.watches.mergeVerdict(watch.id, { prUrl: pr, decision: "hold", reasons, headSha });
     expect(held.mergeVerdict).toEqual({ decision: "hold", reasons, headSha, at: "2026-10-31T10:00:00.000Z" });
     expect((await client.watches.get(watch.id)).mergeVerdict).toEqual(held.mergeVerdict);

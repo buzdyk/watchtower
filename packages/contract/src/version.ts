@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import * as schemas from "./schemas.ts";
+import * as settings from "./settings.ts";
 
 // The version of the shapes of the contract: a sha256 of the JSON Schema (input and output) of each exported
 // schema, sorted by name. It changes only when a shape changes. The function of a refine or a transform is not
@@ -20,4 +21,4 @@ export function contractVersion(exports: Record<string, unknown>): string {
   return hash.digest("hex");
 }
 
-export const CONTRACT_VERSION: string = contractVersion(schemas);
+export const CONTRACT_VERSION: string = contractVersion({ ...schemas, ...settings });

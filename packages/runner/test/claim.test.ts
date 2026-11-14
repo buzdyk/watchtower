@@ -176,7 +176,7 @@ describe("createClaim", () => {
     it("starts a run of a watch with fullHandoff with the shape shots and full of the user, and calls no Jev", async () => {
       const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev-latest@1.14.0", pOutput: 0.95, pLight: 0.95 })) } satisfies JevPort;
       const lineCounts = async () => ({ files: [{ path: "packages/web/src/App.tsx", added: 3, removed: 1 }], paths: ["packages/web/src/App.tsx"] });
-      const pick = createHandoffShape({ jev, holdPaths: [], lineCounts, log: () => {} });
+      const pick = createHandoffShape({ jev, holdPaths: () => [], lineCounts, log: () => {} });
       const claimed = run({ kind: "handoff", handoffShape: null });
       const out = await claimRun(claimed, watchWithRuns({ fullHandoff: true }), pick);
       const stored = out.client.runs.update.mock.calls.find(([, patch]) => "handoffShape" in patch)![1].handoffShape as HandoffShape;
@@ -193,7 +193,7 @@ describe("createClaim", () => {
     it("starts a first start with the blocks of the shape that Jev picked, the shape that it stores", async () => {
       const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.9 })) } satisfies JevPort;
       const lineCounts = async () => ({ files: [{ path: "packages/runner/src/claim.ts", added: 3, removed: 1 }], paths: ["packages/runner/src/claim.ts"] });
-      const pick = createHandoffShape({ jev, holdPaths: ["docs/adrs/**"], lineCounts, log: () => {} });
+      const pick = createHandoffShape({ jev, holdPaths: () => ["docs/adrs/**"], lineCounts, log: () => {} });
       const claimed = run({ kind: "handoff", handoffShape: null });
       const out = claimOf({ claims: [claimed], pick });
       await out.claim.claim();

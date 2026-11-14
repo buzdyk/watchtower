@@ -1,5 +1,6 @@
 import { z } from "zod";
 import * as s from "./schemas.ts";
+import * as settings from "./settings.ts";
 
 // Typed client for the Watch Tower API. The web app and the runner use it; the API implements
 // the same routes. Every response is parsed, so a drift between the API and the contract fails
@@ -184,6 +185,19 @@ export function createBundleWriter(options: ClientOptions) {
 }
 
 export type BundleWriter = ReturnType<typeof createBundleWriter>;
+
+// The write of the runner settings of a team (ADR 0036). createClient has only the reads.
+export function createSettingsWriter(options: ClientOptions) {
+  const { call, id } = createTransport(options);
+  return {
+    // A new version with the given settings. 409 when base is not the number of the current version, and when the
+    // settings are equal to the settings of the current version.
+    write: (team: s.Team, input: settings.WriteSettingsVersion) =>
+      call("POST", `/teams/${id(team)}/settings/versions`, settings.SettingsVersion, input),
+  };
+}
+
+export type SettingsWriter = ReturnType<typeof createSettingsWriter>;
 
 export function createClient(options: ClientOptions) {
   const { request, call, query, id } = createTransport(options);
@@ -586,6 +600,14 @@ export function createClient(options: ClientOptions) {
       // The current version of the bundle of the team. 404 when the team has no bundle, or its bundle has no version.
       bundle: (team: s.Team, options?: RequestOptions) =>
         call("GET", `/teams/${id(team)}/bundle`, s.BundleVersion, undefined, options),
+      // The reads of the runner settings of the team (ADR 0036). The write is in createSettingsWriter.
+      // The current version. 404 when the team has no settings version.
+      settings: (team: s.Team, options?: RequestOptions) =>
+        call("GET", `/teams/${id(team)}/settings`, settings.SettingsVersion, undefined, options),
+      // Newest first.
+      settingsVersions: (team: s.Team) => call("GET", `/teams/${id(team)}/settings/versions`, z.array(settings.SettingsVersion)),
+      settingsVersion: (team: s.Team, number: number) =>
+        call("GET", `/teams/${id(team)}/settings/versions/${number}`, settings.SettingsVersion),
     },
     supervisor: {
       // The API keeps only the last report of the supervisor of each team, and stamps the time.
