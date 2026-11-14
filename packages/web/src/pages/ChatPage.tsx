@@ -163,7 +163,7 @@ function ChatView({ chatId }: { chatId: string }) {
               )}
             </p>
             <TeamLine team={chat.team} />
-            <CloseOpen chat={chat} onChange={changeChat} />
+            <CloseOpen chat={chat} closedLine={`${id}-closed`} onChange={changeChat} />
             <RunAgain chat={chat} onStarted={runStarted} />
           </>
         )}
@@ -223,7 +223,8 @@ function ChatView({ chatId }: { chatId: string }) {
 
 // Close while the chat run is queued, running or interrupted gives 409: the button is disabled then. Open opens a closed chat. The
 // closed line gets the focus after Close, and the title after Open.
-function CloseOpen({ chat, onChange }: { chat: ChatWithRuns; onChange: (chat: Chat) => void }) {
+// closedLine: the ID of the closed line in the header.
+function CloseOpen({ chat, closedLine, onChange }: { chat: ChatWithRuns; closedLine: string; onChange: (chat: Chat) => void }) {
   const client = useClient();
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -236,7 +237,7 @@ function CloseOpen({ chat, onChange }: { chat: ChatWithRuns; onChange: (chat: Ch
     try {
       const next = chat.closedAt ? await client.chats.open(chat.id) : await client.chats.close(chat.id);
       flushSync(() => onChange(next));
-      document.getElementById("page-title")?.focus();
+      document.getElementById(next.closedAt ? closedLine : "page-title")?.focus();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {

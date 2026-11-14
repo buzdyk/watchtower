@@ -83,11 +83,14 @@ describe("the chat page", () => {
     await user.click(await v.findByRole("button", { name: "Close" }));
     expect(client.chats.close).toHaveBeenCalledWith("c1");
     expect(await v.findByRole("button", { name: "Open" })).toBeInTheDocument();
+    // The closed line gets the focus after Close, and the title after Open.
+    expect(document.activeElement).toHaveTextContent(/^Chat closed/);
     expect(v.getByText("The chat is closed. Open it to send a message.")).toBeInTheDocument();
     expect(v.queryByRole("form", { name: "Send a message" })).not.toBeInTheDocument();
     await user.click(v.getByRole("button", { name: "Open" }));
     expect(client.chats.open).toHaveBeenCalledWith("c1");
     expect(await v.findByRole("form", { name: "Send a message" })).toBeInTheDocument();
+    expect(v.getByRole("heading", { level: 1, name: "Chat" })).toHaveFocus();
   });
 
   it.each([
