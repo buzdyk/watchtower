@@ -29,7 +29,7 @@ const answered = question({
   runId: "r1",
   question: "Which port?",
   status: "answered",
-  answer: { optionKey: null, text: "Use 8100.", answeredBy: "user", answeredAt: "2026-10-21T10:00:00.000Z" },
+  answer: { optionKey: null, text: "Use 8100.", answeredBy: "user", answeredAt: "2026-10-21T10:00:00.000Z", via: null },
 });
 
 // The run r1 of the questions, in the runs of the issue.
@@ -294,7 +294,7 @@ describe("issue page tabs", () => {
       ...answered,
       id: "q3",
       question: "Which host?",
-      answer: { optionKey: "sqlite", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:00:00.000Z" },
+      answer: { optionKey: "sqlite", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:00:00.000Z", via: null },
     });
     const client = fakeClient({ answered: async () => [older, answered], runs: issueClient().runs.list });
     const v = view(client, "/issues/WT-86");
@@ -312,11 +312,11 @@ describe("issue page tabs", () => {
       ...answered,
       id: "q4",
       question: "Which store?",
-      answer: { optionKey: "sqlite", text: "The store is small.", answeredBy: "agent", answeredAt: "2026-10-21T11:00:00.000Z" },
+      answer: { optionKey: "sqlite", text: "The store is small.", answeredBy: "agent", answeredAt: "2026-10-21T11:00:00.000Z", via: null },
     });
     const byUser = question({
       ...answered,
-      answer: { optionKey: "sqlite", text: "Keep it local.", answeredBy: "user", answeredAt: "2026-10-21T10:00:00.000Z" },
+      answer: { optionKey: "sqlite", text: "Keep it local.", answeredBy: "user", answeredAt: "2026-10-21T10:00:00.000Z", via: null },
     });
     const v = view(fakeClient({ answered: async () => [auto, byUser], runs }), "/issues/WT-86");
     await openTab(user, v, "Answers");
@@ -330,6 +330,22 @@ describe("issue page tabs", () => {
     expect(within(userCard).getByText("Keep it local.")).toBeVisible();
     expect(within(userCard).queryByText("auto-resolved")).not.toBeInTheDocument();
     expect(within(userCard).queryByText("Reason", { selector: "dt" })).not.toBeInTheDocument();
+  });
+
+  // The three writers of an answer (ADR 0040): the card meta line has the overseer words, as on the watch page.
+  it.for([
+    { name: "the user", answeredBy: "user" as const, via: null, words: null },
+    { name: "the overseer", answeredBy: "overseer" as const, via: "overseer" as const, words: "by the overseer" },
+    { name: "the user via the overseer", answeredBy: "user" as const, via: "overseer" as const, words: "by the user, via the overseer" },
+  ])("shows the answer of $name with its overseer words in the card meta line", async ({ answeredBy, via, words }, { signal }) => {
+    const user = setupUser(signal);
+    const q = question({ ...answered, answer: { ...answered.answer!, answeredBy, via } });
+    const v = view(fakeClient({ answered: async () => [q], runs }), "/issues/WT-86");
+    await openTab(user, v, "Answers");
+    const card = await v.findByRole("article", { name: "Which port?" });
+    const meta = card.querySelector(".card-meta") as HTMLElement;
+    if (words) expect(within(meta).getByText(words)).toBeVisible();
+    else expect(meta).not.toHaveTextContent(/overseer/);
   });
 
   it("shows the empty state of each tab", async ({ signal }) => {

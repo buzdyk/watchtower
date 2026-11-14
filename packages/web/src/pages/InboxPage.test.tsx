@@ -23,6 +23,7 @@ const answer = (answeredBy: string) => ({
   text: null,
   answeredBy,
   answeredAt: "2026-10-20T11:00:00.000Z",
+  via: null,
 });
 
 describe("events", () => {
@@ -134,6 +135,7 @@ describe("events", () => {
     ["User", "user"],
     ["Agent", "agent"],
     ["Watchtower", "watchtower"],
+    ["Overseer", "overseer"],
   ] as const)("filters the feed by the actor %s, from the first page", async ([label, actor], { signal }) => {
     const user = setupUser(signal);
     const feed = pagedFeed({
@@ -171,6 +173,21 @@ describe("events", () => {
       expect(within(cards[at]!).getByText(actor).parentElement).toHaveTextContent(`Actor ${actor}`);
     }
     expect(cards[3]!).not.toHaveTextContent(/Actor|User|Agent|Watchtower/);
+  });
+
+  it("shows the badge Overseer for a write of the overseer, and via the overseer for a write on behalf of the user (ADR 0040)", async () => {
+    const events = [
+      feedEvent({ id: "question:q1-answered", actor: "overseer", via: "overseer", kind: "question-answered", text: "Answered: Which store?" }),
+      feedEvent({ id: "question:q2-answered", actor: "user", via: "overseer", kind: "question-answered", text: "Answered: Which port?" }),
+      feedEvent({ id: "question:q3-answered", actor: "user", via: null, kind: "question-answered", text: "Answered: Which shell?" }),
+    ];
+    const v = view(fakeClient({ feed: async () => ({ events, next: null }) }), "/events");
+    const [overseer, onBehalf, own] = await v.findAllByRole("article");
+    expect(within(overseer!).getByText("Overseer").parentElement).toHaveTextContent("Actor Overseer");
+    expect(overseer!).not.toHaveTextContent(/via the overseer/);
+    expect(within(onBehalf!).getByText("User").parentElement).toHaveTextContent("Actor User");
+    expect(within(onBehalf!).getByText("via the overseer")).toBeInTheDocument();
+    expect(own!).not.toHaveTextContent(/overseer/i);
   });
 
   it("shows the detail under the text, cut to a few lines", async () => {

@@ -2,7 +2,7 @@ import { and, desc, eq, inArray, isNotNull, notInArray, or, sql } from "drizzle-
 import { Hono } from "hono";
 import { CLOSED_STATUSES, DoneQuery, type DoneRow } from "@watchtower/contract";
 import type { Api } from "../db/index.ts";
-import { fields, issues, releases, runs, watches } from "../db/schema.ts";
+import { fields, issues, releases, runs, watchFields, watches } from "../db/schema.ts";
 import { validate } from "../http.ts";
 
 // An issue in a closed status can have no closedAt. It then sorts by its updatedAt.
@@ -36,7 +36,7 @@ export function doneRoutes(db: Api) {
     const runCount = sql<number>`(select count(*) from ${runs} where ${runs.watchId} = ${watches.id})`.mapWith(Number);
     const done = await db
       .select({
-        watch: fields(watches),
+        watch: watchFields,
         issueTitle: issues.title,
         issueStatus: issues.status,
         firstRunKind: firstRun.kind,

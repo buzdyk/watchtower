@@ -24,6 +24,7 @@ import {
   WORKTREE_RUN_KINDS,
 } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
+import { overseerWords } from "../writer.ts";
 import { NewCount } from "../components/Announce.tsx";
 import { CopySha } from "../components/CopyButton.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
@@ -454,6 +455,18 @@ function DecidedByWatchTower() {
   );
 }
 
+// A decision that the overseer sent (ADR 0040): "by the overseer", or "by the user, via the overseer".
+function DecidedByOverseer({ extraction }: { extraction: Extraction }) {
+  const words = overseerWords(extraction.decidedBy, extraction.decidedVia);
+  if (!words) return null;
+  return (
+    <span className="decided-by">
+      <span className="visually-hidden">Decided </span>
+      {words}
+    </span>
+  );
+}
+
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit, draft, onDraft }: CardProps) {
@@ -563,6 +576,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
   // focus only from the row or from no control. While this tab sends, the effect waits: sent closes the form
   // when the api answers.
   const decidedBy = e.decidedBy;
+  const decidedVia = e.decidedVia;
   useEffect(() => {
     if (!editing || sending || (canFile && status === openedOn.current)) return;
     setEditing(null);
@@ -570,11 +584,11 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
       // The status did not change: the watch is done, and the api files no dropped extraction in a done watch.
       setAnnouncement("The watch is done.");
     } else {
-      const by = decidedBy === "jev" ? "by Jev" : decidedBy === "watchtower" ? "by Watch Tower" : "in another tab";
+      const by = decidedBy === "jev" ? "by Jev" : decidedBy === "watchtower" ? "by Watch Tower" : (overseerWords(decidedBy, decidedVia) ?? "in another tab");
       setAnnouncement(`The extraction is ${status} ${by}.`);
     }
     focusHeading();
-  }, [editing, canFile, sending, status, decidedBy]);
+  }, [editing, canFile, sending, status, decidedBy, decidedVia]);
   const formOpen = editing !== null;
   useEffect(() => {
     if (!formOpen) return;
@@ -594,6 +608,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
         <span>{e.team}</span>
         {e.decidedBy === "jev" && <DecidedByJev hint={e.hint} />}
         {e.decidedBy === "watchtower" && <DecidedByWatchTower />}
+        <DecidedByOverseer extraction={e} />
         {e.issue && <IssueLink issue={e.issue} withTitle cardTitle={e.title} />}
         {e.status === "filed" && e.startedWatchId && (
           <WatchIconLink

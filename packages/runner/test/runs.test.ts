@@ -5323,6 +5323,7 @@ describe("merge runs that the runner queues", () => {
     mergeDoneAt: null,
     mergeVerdict: null,
     startedBy: null,
+    startedVia: null,
     fullHandoff: false,
     issueTitle: "Store the runs",
     issueStatus: "In Review",
@@ -5957,6 +5958,7 @@ describe("watches that the merge of their PR ends", () => {
     mergeDoneAt: null,
     mergeVerdict: null,
     startedBy: null,
+    startedVia: null,
     fullHandoff: false,
     issueTitle: "Store the runs",
     issueStatus: "In Review",
@@ -6835,7 +6837,7 @@ describe("watches that the merge of their PR ends", () => {
       const { fake, runner, github, lines } = poll([waiting()]);
       github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "main" });
       fake.watches.merged.mockImplementation(async (id, input) => ({
-        watch: { id, issue: "WT-12", team: "WT", createdAt: doneAt, doneAt, prUrl, prOpenedAt: doneAt, prMergedAt: input.mergedAt, mergeDoneAt: null, mergeVerdict: null, startedBy: null, fullHandoff: false },
+        watch: { id, issue: "WT-12", team: "WT", createdAt: doneAt, doneAt, prUrl, prOpenedAt: doneAt, prMergedAt: input.mergedAt, mergeDoneAt: null, mergeVerdict: null, startedBy: null, startedVia: null, fullHandoff: false },
         blocked: null,
       }));
       await runner.checkMergedPrs();

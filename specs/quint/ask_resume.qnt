@@ -18,7 +18,8 @@
 //   markDone     markDone() in packages/api/src/routes/watches.ts.
 //   stop         POST /runs/:id/stop (packages/api/src/routes/runs.ts).
 //   overseer     a Claude session that a person starts over SSH. It answers through the same api
-//                as the user, so the store records "user" for both. It defers a question that
+//                as the user and marks its answers (ADR 0040): the store records the actor overseer,
+//                or the actor user via the overseer for a pick of the user. It defers a question that
 //                needs a person (packages/runner/src has no such flag: the overseer reads the text).
 //   endWaiting   the overseer ends a waiting run with PATCH /runs/:id {"status":"done"}, for
 //                example a scoping run that closed its issue with no spec.

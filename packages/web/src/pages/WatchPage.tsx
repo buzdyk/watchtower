@@ -9,6 +9,7 @@ import {
   SetWatchPr,
   StartKind,
   type Actor,
+  type Via,
   type Ask,
   type Extraction,
   type Message,
@@ -51,6 +52,7 @@ import { RepliesPanel } from "./Replies.tsx";
 import { AgentWorking, RunCard } from "./RunCard.tsx";
 import { loadPickFacts, SuggestionList, type PickFacts } from "./Suggestions.tsx";
 import { ownerPath } from "../owner.ts";
+import { overseerWords } from "../writer.ts";
 
 // The prompt of a run is the first user message of the run.
 export type Entry =
@@ -370,6 +372,7 @@ function WatchChat({ watchId }: { watchId: string }) {
   };
   // Null: the header shows no start actor.
   const startedBy = state.data?.watch.startedBy ?? null;
+  const startedVia = state.data?.watch.startedVia ?? null;
   // The branch of the watch is the branch of its latest run that has one.
   const branch = state.data?.watch.runs.findLast((r) => r.branch)?.branch ?? null;
   const branchLine = branch && (
@@ -392,7 +395,7 @@ function WatchChat({ watchId }: { watchId: string }) {
         <IssueHeader key={issue} issue={issue} titleLine prUrl={prUrl} prMerged={prMerged} underTitle={doneLine}>
           {startedBy && (
             <p className="card-meta">
-              <span>Started {STARTED_BY[startedBy]}</span>
+              <span>Started {startedWords(startedBy, startedVia)}</span>
             </p>
           )}
           {teamLine}
@@ -410,7 +413,7 @@ function WatchChat({ watchId }: { watchId: string }) {
           {state.data && (
             <p className="card-meta">
               <span>
-                Started {startedBy && <>{STARTED_BY[startedBy]} </>}
+                Started {startedBy && <>{startedWords(startedBy, startedVia)} </>}
                 <Time at={state.data.watch.createdAt} />
               </span>
             </p>
@@ -999,7 +1002,15 @@ const waitOf = (error: string) =>
   (Object.keys(DONE_WAITS) as (keyof typeof DONE_WAITS)[]).find((wait) => DONE_WAITS[wait] === error) ?? null;
 
 // The words of the start actor of a watch in the header, after "Started".
-const STARTED_BY: Record<Actor, string> = { user: "by the user", agent: "by an agent", watchtower: "by Watchtower" };
+const STARTED_BY: Record<Actor, string> = {
+  user: "by the user",
+  agent: "by an agent",
+  watchtower: "by Watchtower",
+  overseer: "by the overseer",
+};
+
+// The words after "Started": a start that the overseer sent has its words (overseerWords).
+export const startedWords = (startedBy: Actor, via: Via) => overseerWords(startedBy, via) ?? STARTED_BY[startedBy];
 
 const plural = (count: number, one: string, more: string) => `${count} ${count === 1 ? one : more}`;
 
@@ -1733,10 +1744,15 @@ function AnsweredQuestion({ question, focus, box }: { question: Question; focus:
   const answerText = option?.label ?? answer?.text ?? "No answer recorded";
   // A decision of the agent (record_decision) did not wait for the user. Its badge and its reason show it apart.
   const auto = answer?.answeredBy === "agent";
+  // An answer that the overseer sent (ADR 0040).
+  const by = answer && overseerWords(answer.answeredBy, answer.via);
   const badge = auto ? (
     <span className="badge badge-auto-resolved">auto-resolved</span>
   ) : (
-    <span className="badge badge-done">answered</span>
+    <>
+      <span className="badge badge-done">answered</span>
+      {by && <span className="via">{by}</span>}
+    </>
   );
   const ref = useRef<HTMLElement>(null);
   const bodyId = useId();

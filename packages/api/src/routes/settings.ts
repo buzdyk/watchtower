@@ -4,7 +4,8 @@ import { Hono } from "hono";
 import { INT4_MAX, NO_SETTINGS_VERSION_ERROR, type SettingsVersion, StoredTeamSettings, Team, type TeamSettings, WriteSettingsVersion } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { teamSettingsVersions } from "../db/schema.ts";
-import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
+import { conflict, forbidden, HttpError, notFound, now, readBody, validate } from "../http.ts";
+import { writerOf } from "../writer.ts";
 
 // The runner settings of each team (ADR 0036). The runner client has only the reads.
 
@@ -105,7 +106,10 @@ export function settingsRoutes(db: Api) {
       .get("/:team/settings/versions/:number", async (c) =>
         c.json((await requireVersion(db, validate(Team, c.req.param("team")), c.req.param("number"))) satisfies SettingsVersion),
       )
+      // Only a person writes the settings (ADR 0036, Edit): a request with the headers of the overseer gets 403, also
+      // on behalf of the user (ADR 0040).
       .post("/:team/settings/versions", async (c) => {
+        if (writerOf(c).marked) throw forbidden("only a person writes the settings");
         const team = validate(Team, c.req.param("team"));
         const input = await readBody(c, WriteSettingsVersion);
         const version = await db.write((tx) => writeSettingsVersion(tx, team, input));

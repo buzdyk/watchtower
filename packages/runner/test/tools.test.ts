@@ -677,7 +677,7 @@ describe("issue tools", () => {
         id,
         runId,
         question: q,
-        answer: { optionKey, text: `Reason ${id}.`, answeredBy: "agent", answeredAt: "2026-10-23T10:00:00.000Z" },
+        answer: { optionKey, text: `Reason ${id}.`, answeredBy: "agent", answeredAt: "2026-10-23T10:00:00.000Z", via: null },
       });
     fake.questions.list.mockResolvedValueOnce([
       agent("d2", "Which port?", "b"),

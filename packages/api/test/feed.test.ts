@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { type Client, drainedError, EXTRACTION_QUESTION, type FeedEvent, FEED_PAGE_MAX, STOPPED_BY_USER } from "@watchtower/contract";
-import { chats, extractions, questions, releases, runs, watches } from "../src/db/schema.ts";
-import { agentRun, decisionInput, issueInput, questionInput, setup } from "./helpers.ts";
+import { type Client, createClient, drainedError, EXTRACTION_QUESTION, type FeedEvent, FEED_PAGE_MAX, STOPPED_BY_USER, WRITER_HEADERS } from "@watchtower/contract";
+import { chats, extractions, messages, questions, releases, runs, watches } from "../src/db/schema.ts";
+import { agentRun, decisionInput, issueInput, questionInput, setup, TOKEN } from "./helpers.ts";
 
 // The ID of the event of GET /feed that asks a question that the agent did not decide.
 const questionAskedEventId = (questionId: string) => `question:${questionId}-asked`;
@@ -131,6 +131,7 @@ describe("GET /feed", () => {
         id: `run:${run.id}-done`,
         at: "2026-11-01T10:03:00.000Z",
         actor: "agent",
+        via: null,
         kind: "run-done",
         watchId: run.watchId,
         chatId: null,
@@ -496,6 +497,51 @@ describe("GET /feed", () => {
     expect(byId(events, `message:${jev!.id}-message`)).toMatchObject({ actor: "watchtower", kind: "message" });
     expect(byId(events, `message:${mine!.id}-message`)).toBeUndefined();
     expect(events.filter((e) => e.kind === "message" && e.actor === "user")).toEqual([]);
+  });
+
+  // A row from before the columns of ADR 0040: stopped_by, done_by, closed_by and messages.actor are null.
+  it("a stop, a Mark done, a close and a message with null writer columns: the actor user, with no via", async () => {
+    const { app, client, db } = await setup();
+    const overseer = createClient({
+      baseUrl: "http://watchtower.test",
+      token: TOKEN,
+      fetch: (input, init) => {
+        const headers = new Headers(init?.headers);
+        headers.set(WRITER_HEADERS.actor, "overseer");
+        return Promise.resolve(app.request(input instanceof Request ? input : String(input), { ...init, headers }));
+      },
+    });
+    const run = await agentRun(client, "WT-1");
+    const chatRun = await agentRun(client, null);
+    await overseer.runs.stop(run.id);
+    await overseer.watches.done(run.watchId!);
+    await client.runs.update(chatRun.id, { status: "waiting" });
+    const message = await overseer.chats.send(chatRun.chatId!, { text: "One more thing" });
+    await overseer.chats.close(chatRun.chatId!);
+    const ids = [`run:${run.id}-failed`, `watch:${run.watchId}-done`, `chat:${chatRun.chatId}-closed`, `message:${message.id}-message`];
+    for (const e of ids) expect(byId(await all(client), e)).toMatchObject({ actor: "overseer", via: "overseer" });
+    await db.update(runs).set({ stoppedBy: null, stoppedVia: null }).where(eq(runs.id, run.id));
+    await db.update(watches).set({ doneBy: null, doneVia: null }).where(eq(watches.id, run.watchId!));
+    await db.update(chats).set({ closedBy: null, closedVia: null }).where(eq(chats.id, chatRun.chatId!));
+    await db.update(messages).set({ actor: null, via: null }).where(eq(messages.id, message.id));
+    const events = await all(client);
+    for (const e of ids) expect(byId(events, e)).toMatchObject({ actor: "user", via: null });
+  });
+
+  it("a Fix here message with a null actor: watchtower for the message of Jev, else the user", async () => {
+    const { client, db } = await setup({ extractionAuto: true });
+    const run = await agentRun(client, "WT-1");
+    await client.runs.update(run.id, { worktree: "/wt/WT-1" });
+    const byJev = await client.extractions.record({ runId: run.id, ...extraction, title: "Fixed by Jev" });
+    const probabilities = { file: 0.02, drop: 0.02, fix: 0.92, scope: 0.02, dev: 0.02 };
+    await client.extractions.addHint(byJev.id, { question: EXTRACTION_QUESTION, model: "jev-latest@1.14.0", probabilities });
+    const byUser = await client.extractions.record({ runId: run.id, ...extraction, title: "Fixed by the user" });
+    await client.extractions.fixHere(byUser.id);
+    const [jev, mine] = (await client.watches.messages(run.watchId!)).filter((m) => m.author === "user");
+    await db.update(messages).set({ actor: null, via: null }).where(eq(messages.watchId, run.watchId!));
+    const events = await all(client);
+    expect(byId(events, `message:${jev!.id}-message`)).toMatchObject({ actor: "watchtower", via: null });
+    expect(byId(events, `message:${mine!.id}-message`)).toMatchObject({ actor: "user", via: null });
   });
 
   it("release done and failed: watchtower, with the tag and the number of PRs", async () => {

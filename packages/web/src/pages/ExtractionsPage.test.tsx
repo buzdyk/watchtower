@@ -613,6 +613,26 @@ describe("extractions page", () => {
     expect(within(card!).getByText(/^Decided by/).parentElement?.textContent).toBe("Decided by Watch Tower");
   });
 
+  it("shows the overseer on an extraction that the overseer decided, and the user via the overseer (ADR 0040)", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(
+      fakeClient({
+        allExtractions: async () => [
+          extraction({ id: "e1", status: "dropped", decidedBy: "overseer", decidedVia: "overseer" }),
+          extraction({ id: "e2", status: "dropped", decidedBy: "user", decidedVia: "overseer" }),
+          extraction({ id: "e3", status: "dropped", decidedBy: "user", decidedVia: null }),
+        ],
+        watches: async () => [watch()],
+      }),
+      "/inbox/extractions",
+    );
+    await user.click(await within(page(v)).findByRole("tab", { name: "Processed" }));
+    const [overseer, onBehalf, own] = await within(page(v)).findAllByRole("article");
+    expect(within(overseer!).getByText(/^Decided/).parentElement?.textContent).toBe("Decided by the overseer");
+    expect(within(onBehalf!).getByText(/^Decided/).parentElement?.textContent).toBe("Decided by the user, via the overseer");
+    expect(within(own!).queryByText(/^Decided/)).toBeNull();
+  });
+
   it("shows the empty state of each tab", async ({ signal }) => {
     const user = setupUser(signal);
     const v = view(fakeClient(), "/inbox/extractions");
@@ -916,6 +936,23 @@ describe("extractions page", () => {
       await waitFor(() => expect(within(c).queryByLabelText("Title")).toBeNull());
       expect(within(c).getByRole("status")).toHaveTextContent("The extraction is dropped by Jev.");
       expect(tab(v, "Open")).toHaveFocus();
+    });
+
+    it.for([
+      { decidedBy: "overseer", decidedVia: "overseer", words: "The extraction is dropped by the overseer." },
+      { decidedBy: "user", decidedVia: "overseer", words: "The extraction is dropped by the user, via the overseer." },
+    ] as const)("announces a drop with decidedBy $decidedBy and decidedVia $decidedVia after a load: $words", async ({ decidedBy, decidedVia, words }, { signal }) => {
+      const user = setupUser(signal);
+      let dropped = false;
+      const row = () => (dropped ? extraction({ status: "dropped", decidedBy, decidedVia, decidedAt: "2026-10-21T10:00:00.000Z" }) : extraction());
+      const { v } = open(() => [row()], { getExtraction: async () => row() });
+      await edit(user, await card(v, "Retry the Linear sync"), "File", "My draft");
+      await roundTrip(v, user);
+      const c = await card(v, "Retry the Linear sync");
+      dropped = true;
+      await act(async () => changes.change("extractions"));
+      await waitFor(() => expect(within(c).queryByLabelText("Title")).toBeNull());
+      expect(within(c).getByRole("status")).toHaveTextContent(words);
     });
 
     it("leaves the focus in the form of another card when a load closes the form of a card", async ({ signal }) => {

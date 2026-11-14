@@ -20,6 +20,16 @@ export const BlockerKey = IssueKey;
 // The largest value of an integer column of the store (a Postgres integer has 32 bits).
 export const INT4_MAX = 2_147_483_647;
 
+// --- Writers -----------------------------------------------------------------
+
+// The request headers of the overseer session (/oversee, ADR 0040). It uses the token of the user, so it marks each
+// write. actor: the write is of the overseer. onBehalf: the user picked in chat and the overseer only sent the pick,
+// so the write stays of the user. The marker records who acted: it is not a lock.
+export const WRITER_HEADERS = { actor: "X-Watchtower-Actor", onBehalf: "X-Watchtower-On-Behalf" } as const;
+
+// How a write came: overseer when the overseer sent it, with WRITER_HEADERS. Null for each other write.
+export const Via = z.enum(["overseer"]).nullable();
+
 // --- Messages ----------------------------------------------------------------
 
 // The messages of a watch: the text of the user and the text of the agent in each run of the watch.
@@ -147,6 +157,8 @@ export const Answer = z.object({
   text: z.string().nullable(),
   answeredBy: z.string(),
   answeredAt: Timestamp,
+  // The overseer sent the answer on behalf of the user: answeredBy stays user. Null for each other answer.
+  via: Via.default(null),
 });
 
 export const QuestionStatus = z.enum(["open", "answered"]);
@@ -646,8 +658,9 @@ export const START_A_CHAT = "a watch needs an issue: start a chat at /chats";
 // The decision of the merge rule (mergeVerdict in merge.ts).
 export const MergeDecision = z.enum(["merge", "wait", "hold"]);
 
-// Who did an action: the user, an agent of a run, or Watch Tower itself (the api, the runner, a sighting or Jev).
-export const Actor = z.enum(["user", "agent", "watchtower"]);
+// Who did an action: the user, an agent of a run, Watch Tower itself (the api, the runner, a sighting or Jev), or the
+// overseer session (/oversee) with the token of the user (ADR 0040).
+export const Actor = z.enum(["user", "agent", "watchtower", "overseer"]);
 
 // A watch holds all the work on one topic or ticket: its messages, its runs and its extractions.
 // It can link to one Linear issue, or to none.
@@ -681,6 +694,8 @@ export const Watch = z.object({
     .nullable(),
   // Who started the watch. Null for a watch from before the store recorded it.
   startedBy: Actor.nullable(),
+  // overseer when the overseer sent the start (WRITER_HEADERS). Null for each other start.
+  startedVia: Via.default(null),
   // True: each handoff run of the watch gets the shape shots and full, each with the reason user, and the runner
   // does not call Jev (ADR 0031). POST /watches/:id/full-handoff sets it. False for a watch from before the flag.
   fullHandoff: z.boolean(),
@@ -1056,8 +1071,8 @@ export const Run = z.object({
   // True only for the dev run that Dev on a sighting starts (POST /sightings/:id/decision, action dev).
   // The runner then accepts the live status in SIGHTING_DEV_STATUSES also. False for each other run.
   fromSighting: z.boolean(),
-  // When the user stopped the run (POST /runs/:id/stop). A stopped run is failed, and no later write makes it
-  // active again. Null: the user did not stop the run.
+  // When the user or the overseer stopped the run (POST /runs/:id/stop), or the api stopped it (the issue left its
+  // team). A stopped run is failed, and no later write makes it active again. Null: no one stopped the run.
   stoppedAt: Timestamp.nullable(),
   // The bundle version that the turn of the run loaded (ADR 0034). The claim sets it null. The runner sets it
   // with the change to running of a turn, or alone on the running run of its turn after a claim. Null: the turn
@@ -1104,8 +1119,8 @@ export const CreateWatch = z
     prompt: z.string().default(""),
     issue: IssueKey.nullable().default(null),
     kind: StartKind.optional(),
-    // Who starts the watch. Without it: the user.
-    startedBy: Actor.default("user"),
+    // Who starts the watch. Without it: the user. The overseer is not a value: the headers name it (ADR 0040).
+    startedBy: Actor.exclude(["overseer"]).default("user"),
     // The team of the watch. With an issue: the prefix of its key, and another team gives 400. Without it: the team
     // of the issue, else WT. A team other than WT with no runner report gives 400, also for a watch with an issue.
     team: Team.optional(),
@@ -1202,8 +1217,10 @@ export const Chat = z.object({
   team: Team,
   // Who started the chat. Null for a chat that moved from a watch with no startedBy.
   startedBy: Actor.nullable(),
+  // overseer when the overseer sent the start (WRITER_HEADERS). Null for each other start.
+  startedVia: Via.default(null),
   createdAt: Timestamp,
-  // When the user closed the chat. Null while it is open.
+  // When the user or the overseer closed the chat. Null while it is open.
   closedAt: Timestamp.nullable(),
 });
 
@@ -1240,8 +1257,8 @@ export const ChatWithRuns = Chat.extend({
 export const CreateChat = z.object({
   prompt: z.string().trim().min(1),
   team: Team.optional(),
-  // Who starts the chat. Without it: the user.
-  startedBy: Actor.default("user"),
+  // Who starts the chat. Without it: the user. The overseer is not a value: the headers name it (ADR 0040).
+  startedBy: Actor.exclude(["overseer"]).default("user"),
 });
 
 export const StartedChat = z.object({ chat: Chat, run: Run });
@@ -1386,8 +1403,10 @@ export const HANDOFF_SHAPE_IS_SET = "the run has a handoff shape";
 // The error of the 409 of a PATCH with handoffOutcome on a handoff run with no shape: the shape gives the counts
 // that the outcome has.
 export const HANDOFF_SHAPE_NOT_SET = "the run has no handoff shape";
-// The error of a run that the user stopped.
+// The error of a run that the user stopped, also through the overseer on behalf of the user (ADR 0040).
 export const STOPPED_BY_USER = "Stopped by the user.";
+// The error of a run that the overseer stopped for itself (ADR 0040).
+export const STOPPED_BY_OVERSEER = "Stopped by the overseer.";
 // The error of the active run of a watch whose issue left its team (ADR 0033): the issue moved to another team, or
 // Linear deleted it. The run stops as in a stop of the user, and the watch ends.
 export const ISSUE_LEFT_TEAM = "The issue left the team of the watch.";
@@ -2053,10 +2072,10 @@ export const DoneQuery = z.object({ limit: z.coerce.number().int().min(1).max(DO
 // When the fix does not come, the user sets a fixing extraction back to unfiled.
 export const ExtractionStatus = z.enum(["unfiled", "filed", "dropped", "fixing", "fixed"]);
 
-// Who took the last action of an extraction: the user, the API on the answer of the Jev hint
-// (WATCHTOWER_EXTRACTION_AUTO), or the runner when the PR of the watch merged (ADR 0016). Only the actions of
+// Who took the last action of an extraction: the user, the overseer (ADR 0040), the API on the answer of the Jev
+// hint (WATCHTOWER_EXTRACTION_AUTO), or the runner when the PR of the watch merged (ADR 0016). Only the actions of
 // the user are labels of the extraction question.
-export const ExtractionDecider = z.enum(["user", "jev", "watchtower"]);
+export const ExtractionDecider = z.enum(["user", "jev", "watchtower", "overseer"]);
 
 // --- Extraction hints --------------------------------------------------------
 
@@ -2162,6 +2181,8 @@ export const Extraction = z.object({
   hint: ExtractionHint.nullable(),
   // Who took the last action: File, Drop or Fix here. Null while unfiled and not filing.
   decidedBy: ExtractionDecider.nullable(),
+  // overseer when the overseer sent File, Drop or Fix here (WRITER_HEADERS). Null for each other decision.
+  decidedVia: Via.default(null),
   // When Drop, the link or fix_extraction decided the extraction. Null while it is unfiled or fixing.
   decidedAt: Timestamp.nullable(),
 });
@@ -2649,6 +2670,9 @@ export const FeedEvent = z.object({
   // Null only for the start of a watch from before Watch.startedBy, the start of a chat that moved from such a watch,
   // and an extraction from before its decidedBy.
   actor: Actor.nullable(),
+  // overseer when the overseer sent the write: with the actor overseer, or with the actor user on behalf of the user
+  // (WRITER_HEADERS). Null for each other event, and for an event of a row from before the via columns.
+  via: Via.default(null),
   kind: FeedEventKind,
   watchId: Id.nullable(),
   // The chat of the event (ADR 0038). At most one of watchId and chatId is set.
@@ -2848,6 +2872,7 @@ export type Extraction = z.infer<typeof Extraction>;
 export type ExtractionStatus = z.infer<typeof ExtractionStatus>;
 export type ExtractionPage = z.infer<typeof ExtractionPage>;
 export type ExtractionDecider = z.infer<typeof ExtractionDecider>;
+export type Via = z.infer<typeof Via>;
 export type RecordExtraction = z.input<typeof RecordExtraction>;
 export type FileExtraction = z.input<typeof FileExtraction>;
 export type FileThen = z.infer<typeof FileThen>;
