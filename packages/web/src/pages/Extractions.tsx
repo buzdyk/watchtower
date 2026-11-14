@@ -644,19 +644,21 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
                 <HintPercent hint={e.hint} action="drop" />
               </button>
               {/* Fix here shows also when the latest run of the watch cannot take the fix, disabled, so the Jev
-                  percent of fix stays in view. The note says why. */}
-              <button
-                type="button"
-                className={kind("fix")}
-                disabled={sending || !fixable}
-                aria-describedby={fixable === "next" ? `${id}-fix-next` : fixable ? undefined : `${id}-fix`}
-                title={fixable ? undefined : NOT_FIXABLE}
-                onClick={() => send(() => client.extractions.fixHere(e.id))}
-              >
-                Fix here
-                <HintPercent hint={e.hint} action="fix" />
-              </button>
-              {!fixable && (
+                  percent of fix stays in view. The note says why. A chat has no Fix here (ADR 0038). */}
+              {!e.chatId && (
+                <button
+                  type="button"
+                  className={kind("fix")}
+                  disabled={sending || !fixable}
+                  aria-describedby={fixable === "next" ? `${id}-fix-next` : fixable ? undefined : `${id}-fix`}
+                  title={fixable ? undefined : NOT_FIXABLE}
+                  onClick={() => send(() => client.extractions.fixHere(e.id))}
+                >
+                  Fix here
+                  <HintPercent hint={e.hint} action="fix" />
+                </button>
+              )}
+              {!fixable && !e.chatId && (
                 <span id={`${id}-fix`} className="visually-hidden">
                   {NOT_FIXABLE}
                 </span>
