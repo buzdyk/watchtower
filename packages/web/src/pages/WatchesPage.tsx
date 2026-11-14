@@ -315,8 +315,8 @@ function StacksLine({ team, children }: { team: string; children: ReactNode }) {
 
 const plural = (count: number, one: string, more: string) => `${count} ${count === 1 ? one : more}`;
 
-// The kinds of watches. An ops or a check watch has the kind of its run. Each other watch without an issue is a chat
-// (ADR 0037). Each other watch is an issue watch.
+// The kinds of watches. An ops or a check watch has the kind of its run. Each other watch is an issue watch. A chat is
+// not a watch (ADR 0038): the "chat" value is for a watch with no issue, and goes with WT-812.
 type WatchKind = "issue" | "chat" | "ops" | "check";
 
 // The facts that give a watch its title and its kind. A row of the In progress list and a done watch both have them.
