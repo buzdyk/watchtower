@@ -98,7 +98,8 @@ export const PAUSE_MAX_MS = 25_000;
 // The most time that each docker compose pause and unpause of the pause of the watchers runs, before its SIGTERM.
 export const DOCKER_TIMEOUT_MS = 3_000;
 // The most time of the docker compose ps before the pause of the watchers. It runs before the first pause, so it is not
-// in PAUSE_MAX_MS. A cold Docker Desktop can take more than DOCKER_TIMEOUT_MS: then no watcher pauses.
+// in PAUSE_MAX_MS. A cold Docker Desktop can take more than DOCKER_TIMEOUT_MS, and a ps that times out pauses no
+// watcher.
 export const DOCKER_PS_TIMEOUT_MS = 10_000;
 // The output of docker compose unpause on a container that is not paused: "Container <id> is not paused".
 export const NOT_PAUSED = /is not paused/;
