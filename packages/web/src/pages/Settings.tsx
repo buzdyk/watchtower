@@ -10,6 +10,7 @@ import {
   MergeMain,
   type SettingsVersion,
   type TeamSettings,
+  UnreadableBodyError,
 } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { PageState } from "../components/PageBody.tsx";
@@ -273,6 +274,9 @@ function SettingsForm({
           setConflict({ number: now.number, keys: mine.filter((key) => theirs.includes(key) && different.includes(key)) });
         } else if (err instanceof ApiTimeoutError)
           setError(`Could not save: ${err.message}. The API can still have saved the settings: look in the Versions list before you save again.`);
+        // A 2xx is a save: only the body of the answer is not readable.
+        else if (err instanceof UnreadableBodyError)
+          setError(`The API answered ${err.status}: it saved the settings. The page cannot read the body of the answer: look in the Versions list for the new version.`);
         else setError(`Could not save: ${errorText(err)}`);
       }
     } finally {

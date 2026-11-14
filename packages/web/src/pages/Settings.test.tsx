@@ -1,6 +1,6 @@
 import { act, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiRequestError, ApiTimeoutError, DEFAULT_TEAM_SETTINGS, type SettingsVersion } from "@watchtower/contract";
+import { ApiRequestError, ApiTimeoutError, DEFAULT_TEAM_SETTINGS, type SettingsVersion, UnreadableBodyError } from "@watchtower/contract";
 import { runnerState, settingsVersion } from "../test/fixtures.ts";
 import { changes, fakeClient, setupUser, view, type View } from "../test/render.tsx";
 
@@ -230,6 +230,23 @@ describe("settings page", () => {
     expect(within(current3).getByRole("link", { name: "v3" })).toHaveAttribute("href", "/settings/WT/versions/3");
     expect(f.getByRole("textbox", { name: "Max runs" })).toHaveValue("8");
     expect(save(v)).toBeDisabled();
+  });
+
+  it("a 201 whose body the client cannot read tells that the API saved the settings, not that the save failed", async ({ signal }) => {
+    const user = setupUser(signal);
+    const writeSettings = vi.fn(async (): Promise<SettingsVersion> => {
+      throw new UnreadableBodyError(201, new SyntaxError("Unexpected end of JSON input"));
+    });
+    const v = view(wt({ writeSettings }), "/settings/WT");
+    const f = within(await form(v));
+    await user.clear(f.getByRole("textbox", { name: "Max runs" }));
+    await user.type(f.getByRole("textbox", { name: "Max runs" }), "8");
+    await user.click(save(v));
+    const alert = await main(v).findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "The API answered 201: it saved the settings. The page cannot read the body of the answer: look in the Versions list for the new version.",
+    );
+    expect(alert).not.toHaveTextContent("Could not save");
   });
 
   it("a 400 shows the error at its key, gives focus to its field and keeps the edits", async ({ signal }) => {
