@@ -451,7 +451,8 @@ export function createClient(options: ClientOptions) {
       // a run that has another shape, on a run that is stopped or is not running, also a waiting run, and, with
       // a runner, on a run whose turn is of another runner. The same shape again is a retry: 200, and the shape
       // does not change. A body with handedBack gets 409 on a run that is not a handoff run, without a status on a run
-      // that is not running, and, with a runner, on a run whose turn is of another runner.
+      // that is not running, and, with a runner, on a run whose turn is of another runner. handedBack false clears the
+      // flag.
       update: (runId: string, input: s.UpdateRun) =>
         call("PATCH", `/runs/${id(runId)}`, s.Run, input),
       // The bundle version that the running turn of the runner loaded (ADR 0034), before its query starts. 409

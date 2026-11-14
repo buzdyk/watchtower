@@ -160,9 +160,8 @@ export function createTurns({
     }
     // The end carries this runner: 409 when another runner resumed the run. A handoff run that handed back says so, so
     // the queue of a later handoff does not count it (ADR 0039).
-    const handBack = r.kind === "handoff" && handedBack ? { handedBack: true as const } : {};
-    const update =
-      outcome === "failed" ? { status: outcome, error, runner: runner } : { status: outcome, runner: runner, ...handBack };
+    const handBack = r.kind === "handoff" && outcome !== "failed" ? await handBackOf(r, handedBack === true, outcome) : {};
+    const update = outcome === "failed" ? { status: outcome, error, runner: runner } : { status: outcome, runner: runner, ...handBack };
     let stoppedNow = false;
     const stored = await client.runs.update(r.id, update).then(
       () => true,
@@ -180,6 +179,22 @@ export function createTurns({
       await queueHandoff(r, prUrl);
     }
     return outcome;
+  }
+
+  // The handedBack of the end of a turn of a handoff run (ADR 0039). A turn that handed back sends true again: hand_back
+  // stored it. A turn that ends done with no hand back sends false when the run handed back in an earlier turn and the
+  // issue left Scoping: the user scoped the issue again, and this turn did the handoff of the PR. While the issue is
+  // in Scoping, the run keeps the flag. When Linear does not answer, the run keeps the flag, and a later turn checks
+  // again. The run that the turn read gives the flag: the turn that handed back stored it before the end.
+  async function handBackOf(r: Working, handedBack: boolean, outcome: Outcome): Promise<{ handedBack?: boolean }> {
+    if (handedBack) return { handedBack: true };
+    if (outcome !== "done" || !r.handedBack || !r.issue) return {};
+    try {
+      return (await linear.getIssue(r.issue)).status === "Scoping" ? {} : { handedBack: false };
+    } catch (err) {
+      log(`end run ${r.id}: the status of ${r.issue}: ${message(err)}. The run keeps handedBack.`);
+      return {};
+    }
   }
 
   // Queues one handoff run for each PR of the watch. A handoff run with an updatedAt at or after prOpenedAt is for

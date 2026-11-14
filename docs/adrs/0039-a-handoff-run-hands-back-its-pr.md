@@ -34,6 +34,10 @@ after it gets the same PR from `open_pr`, because `openDraftPr` gives the open P
   Only a handoff run takes it.
 - A handoff run with `handedBack` does not count as the handoff of its PR. After the next dev run
   ends done with the PR, the runner queues a new handoff run.
+- A later turn of the run that ends done with no `hand_back` sets `handedBack` to false when the
+  issue is not in Scoping: the user scoped the issue again, and the turn did the handoff of the
+  PR. The run then counts as the handoff of its PR again. While the issue is in Scoping, the run
+  keeps the flag.
 - A handoff run still does not merge, close or create a PR. A merge run and an answer run have no
   `hand_back`.
 
