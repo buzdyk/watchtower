@@ -24,8 +24,8 @@ const CHECK_FILES = [
   "packages/runner/test/settings.test.ts",
 ];
 
-// The check files that later work adds: the MCP server build of the runs and the settings test of the runner.
-const LATER_CHECK_FILES = ["packages/runner/src/mcp-servers.ts", "packages/runner/test/settings.test.ts"];
+// The check file that later work adds: the MCP server build of the runs.
+const LATER_CHECK_FILES = ["packages/runner/src/mcp-servers.ts"];
 
 const REPO_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 
@@ -101,7 +101,7 @@ describe("team settings", () => {
       expect(DEFAULT_TEAM_SETTINGS.mergeHoldPaths).toContain(file);
     }
     expect(DEFAULT_TEAM_SETTINGS.mergeHoldPaths).not.toContain("watchtower.yaml");
-    // Each check file is a file of the repo, so a hold path does not miss it. Later work adds the files of
+    // Each check file is a file of the repo, so a hold path does not miss it. Later work adds the file of
     // LATER_CHECK_FILES.
     for (const file of CHECK_FILES.filter((f) => !LATER_CHECK_FILES.includes(f))) expect(existsSync(`${REPO_ROOT}${file}`), file).toBe(true);
   });
