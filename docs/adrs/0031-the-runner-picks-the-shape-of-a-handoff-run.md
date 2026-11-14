@@ -173,6 +173,10 @@ by its `pOutput`, and counts the outcomes of each bucket. The `pLight` table has
 in no bucket. A run with no outcome counts only in the `no-outcome` column of its bucket. Two more
 tables give the count of the runs for each review reason, `review-path` and `hold-path`
 included, and the count of the runs for each path of `reviewPaths`.
+`scripts/handoff-stats --shapes` gives the cost of each shape, and of each size band and review,
+against the faults that it found (the findings with a last answer of `fix` or `file`, and the
+slice and re-grill blockers) and the faults that it missed (the answer runs, the extractions and
+the reverts).
 
 A `full` run with a slice-grill blocker is the proxy for a blocker that a `light` review misses.
 The fix of that blocker comes before the reviewer's seat, so the proxy can only raise a
