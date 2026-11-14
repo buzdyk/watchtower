@@ -39,8 +39,9 @@ writes a temp file, then renames it, and removes the other packages. A failed pa
 
 `GET /runner-package?contract=<contract>` of the api serves the file as `application/gzip`, with the digest as its
 `ETag`. `GET /health` gives the same digest as `digest`, with no token, when the api has a package of its contract. An
-older runner or bin reads only `contract` of `GET /health`, so the new key changes nothing for it. `HEAD` gives the same headers with no body. When the directory has two packages of the contract, between the
-rename and the removal of a pack, the api serves the newer one. The api serves only the package of its own contract:
+older runner or bin reads only `contract` of `GET /health`, so the new key changes nothing for it. `HEAD` gives the
+same headers with no body. When the directory has two packages of the contract, between the rename and the removal of
+a pack, the api serves the newer one. The api serves only the package of its own contract:
 
 | Case | Answer |
 | -- | -- |
@@ -86,16 +87,17 @@ install.
 | -- | -- | -- |
 | `watchtower start` | The contract, then the digest | It is the `postStartCommand`: each start of the container gets the package of the api, also after a release with no change of the contract. |
 | The `runner` ops action of a project | Nothing: `watchtower install <contract>` always installs | The action asks for the package of the api, so it gets the newest one. |
-| The supervisor of the devcontainer, before each claim | The `contract` and the `digest` of `GET /health`, against its `CONTRACT_VERSION` and the `DIGEST` of its package | A devcontainer that keeps running also gets each new package, with no ops action. It installs only when no run of the team runs, and tries a failed package again only after 30 minutes. See [docs/supervisor.md](supervisor.md#the-install-of-the-package-of-the-api-with-no-ops-run). |
+| The supervisor of the devcontainer, before each claim | The `digest` of `GET /health` against the `DIGEST` of its package. With no digest, the `contract` against its `CONTRACT_VERSION` | A devcontainer that keeps running also gets each new package, with no ops action. It installs only when no run of the team runs, and tries a failed package again only after 30 minutes. It runs `watchtower runner` only when no run of the team runs, also when a run starts during the install. See [docs/supervisor.md](supervisor.md#the-install-of-the-package-of-the-api-with-no-ops-run). |
 
 ### The restart of the supervisor
 
 The loop paths go through the `current` link. After a `runner` ops run of a project, and after its own install of the
-package of the api, the supervisor exits with 75 (`SUPERVISOR_RESTART_EXIT`, [docs/supervisor.md](supervisor.md)). `scripts/supervisor-loop` then starts the
-supervisor again, on the new package when the install changed the link. Another exit code ends the loop.
+package of the api and the `watchtower runner` after it, the supervisor exits with 75 (`SUPERVISOR_RESTART_EXIT`,
+[docs/supervisor.md](supervisor.md)). `scripts/supervisor-loop` then starts the supervisor again, on the new package
+when the install changed the link. Another exit code ends the loop.
 
 ## Tests
 
 `packages/runner/test/watchtower.sh` checks the bin with stubs of curl, pnpm and tsx. `test/runner-package.sh` checks
-the pack and its digest. `packages/api/test/runner-package.test.ts` checks the route, its `ETag` and the `digest` of `GET /health`.
-`packages/runner/test/supervisor.test.ts` checks the install of the supervisor.
+the pack and its digest. `packages/api/test/runner-package.test.ts` checks the route, its `ETag` and the `digest` of
+`GET /health`. `packages/runner/test/supervisor.test.ts` checks the install of the supervisor.
