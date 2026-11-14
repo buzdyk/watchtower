@@ -135,6 +135,10 @@ const shapeRuns = [
   run("s12", "w31", "handoff", at(5, 10), { handoffShape: skim50, usage: usage(1) }),
   // s8: a light run that failed before the reviewer's seat, with usage and no review round, on a merged PR #10.
   run("s8", "w32", "handoff", at(5, 10), { status: "failed", handoffShape: light50, usage: usage(1) }),
+  // s9: PR #16 renames the file of 600 lines of #13: a delete and an add, 1200 lines, as the size rule counts them.
+  // s10: PR #17 adds only a binary file: not ≤skim, as the size rule, but ≤200 by its 0 text lines.
+  run("s9", "w33", "handoff", at(5, 10), { handoffShape: skim50, usage: usage(1) }),
+  run("s10", "w34", "handoff", at(5, 10), { handoffShape: skim50, usage: usage(1) }),
 ];
 const runs = process.argv[3] === "shapes" ? shapeRuns : baseRuns;
 const watches = {
@@ -162,7 +166,7 @@ const open = (id) => ({ id, prUrl: null, prOpenedAt: null, prMergedAt: null });
 Object.assign(watches, {
   w20: merged("w20", 10), w21: merged("w21", 11), w22: merged("w22", 12), w23: merged("w23", 13), w24: merged("w24", 14),
   w25: merged("w25", 15), w26: open("w26"), w27: open("w27"),
-  w32: merged("w32", 10),
+  w32: merged("w32", 10), w33: merged("w33", 16), w34: merged("w34", 17),
   w31: { ...merged("w31", 11), prUrl: "https://github.com/other/watchtower/pull/11" },
   ...Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`wx${i}`, open(`wx${i}`)])),
 });
@@ -467,6 +471,10 @@ git init -q -b main "$repo"
   seq 1 10 >f14 && git add f14 && git commit -q -m "a squash (#14)"
   git commit -q --allow-empty -m 'Revert "change 11"' -m "Reverts O/WatchTower#11"
   pr 20 1 revert-12-b12
+  git checkout -q -b b16 && git mv f13 g13 && git commit -q -m "change 16" && git checkout -q main
+  git merge -q --no-ff b16 -m "Merge pull request #16 from o/b16"
+  git checkout -q -b b17 && printf '\0\1\2' >bin17 && git add bin17 && git commit -q -m "change 17" && git checkout -q main
+  git merge -q --no-ff b17 -m "Merge pull request #17 from o/b17"
   git remote add origin https://github.com/o/watchtower.git
   git update-ref refs/remotes/origin/main HEAD
 )
@@ -484,7 +492,7 @@ check "the shapes table: cost/run of the runs with usage, the seat faults by the
   '[ "$(table "Shapes:")" = "shape runs cost/run seat-B/run seat-N/run slice-B/run regrill-B/run not-fault \$/blocker answers extractions reverts
 none* 1 - 0.00 0.00 - - 0 - 0 0 0
 output/light 12 1.45 0.09 0.00 - 0.00 1 16.00 1 1 1
-output/skim* 2 1.50 0.50 0.50 - 1.00 1 1.50 0 0 0
+output/skim* 4 1.25 0.25 0.25 - 1.00 1 2.50 0 0 0
 shots/full* 3 7.50 0.67 0.00 1.00 0.50 0 3.75 0 0 1" ]'
 check "\$/blocker divides the cost by the blockers of the runs with usage only, not by the blocker of a run with no usage" \
   '[ "$(table "Shapes:" | grep "^shots/full" | cut -d" " -f4,9)" = "0.67 3.75" ]'
@@ -494,12 +502,14 @@ check "the size bands table: ≤skim by the limit of the shape, a shape with no 
 ≤skim/skim* 1 2.00 1.00 1.00 - 1.00 1 1.00 0 0 0
 ≤200/full* 1 5.00 0.00 0.00 0.00 0.00 0 - 0 0 0
 ≤200/light* 1 4.00 1.00 0.00 - 0.00 1 4.00 0 1 1
+≤200/skim* 1 1.00 0.00 0.00 - - 0 - 0 0 0
 ≤500/full* 1 10.00 1.00 0.00 2.00 1.00 0 2.50 0 0 1
 >500/full* 1 - 1.00 0.00 - - 0 - 0 0 0
+>500/skim* 1 1.00 0.00 0.00 - - 0 - 0 0 0
 unknown/light 10 1.22 0.00 0.00 - - 0 - 1 0 0
 unknown/skim* 1 1.00 0.00 0.00 - - 0 - 0 0 0" ]'
 check "a PR of an other repo with the number of a PR of origin is unknown, with no revert, and not in the band of that PR" \
-  '[ "$(table "Size bands:" | grep "^unknown/skim")" = "unknown/skim* 1 1.00 0.00 0.00 - - 0 - 0 0 0" ] && [[ $(table "Size bands:") != *"≤200/skim"* ]]'
+  '[ "$(table "Size bands:" | grep "^unknown/skim")" = "unknown/skim* 1 1.00 0.00 0.00 - - 0 - 0 0 0" ] && [ "$(table "Size bands:" | grep "^≤200/skim" | cut -d" " -f2,12)" = "1 0" ]'
 # nomerge prints the line of the note on the merged handoffs with no merge commit in origin/main.
 nomerge() { echo "$out" | grep "merged handoff run(s) with a PR that is not of the repo of origin"; }
 check "the merged handoffs with a PR of an other repo or no merge commit in origin/main get a note: band unknown, revert not known, fetch" \
@@ -512,9 +522,13 @@ git -C "$repo" remote set-url origin https://github.com/o/watchtower.git
 git -C "$repo" update-ref refs/remotes/origin/main "$before13"
 out=$(cd "$repo" && "$root/scripts/handoff-stats" --since 2026-11-03 --shapes 2>&1)
 check "an origin/main from before some merges gives a note with the count of the merged handoffs with no merge commit in it" \
-  '[[ $(nomerge) == "4 merged handoff run(s) "*"run git fetch origin main to read newer merges. s12, s4, s5, s6" ]]'
+  '[[ $(nomerge) == "6 merged handoff run(s) "*"run git fetch origin main to read newer merges. s10, s12, s4, s5, s6, s9" ]]'
 git -C "$repo" update-ref refs/remotes/origin/main "$(git -C "$repo" rev-parse main)"
 out=$(cd "$repo" && "$root/scripts/handoff-stats" --since 2026-11-03 --shapes 2>&1)
+check "a PR that renames a file of 600 lines is >500, as the size rule counts a rename: a delete and an add" \
+  '[ "$(table "Size bands:" | grep "^>500/skim" | cut -d" " -f2)" = 1 ]'
+check "a PR with only a binary file is not ≤skim, as the size rule, but ≤200 by its text lines" \
+  '[ "$(table "Size bands:" | grep "^≤200/skim" | cut -d" " -f2)" = 1 ] && [ "$(table "Size bands:" | grep "^≤skim/skim" | cut -d" " -f2)" = 1 ]'
 check "seat-B/run and seat-N/run divide by the runs that opened a review round: a failed run with no round does not lower them" \
   '[ "$(table "Shapes:" | grep "^output/light" | cut -d" " -f4,5)" = "0.09 0.00" ] && [ "$(table "Size bands:" | grep "^≤skim/light" | cut -d" " -f4,5)" = "- -" ]'
 check "the runs that opened no review round get a note" \

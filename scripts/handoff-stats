@@ -93,9 +93,11 @@
 // its merge commit is not in git log origin/main. The names of the repo compare in lower case, as in GitHub. The script
 // does no fetch: run git fetch origin main first. A note gives the count of the merged handoffs with an unknown band,
 // and the date of the last commit of origin/main. reverts counts them as 0, but their revert is not known. The changed
-// lines are the insertions and the deletions of git diff --shortstat <merge>^1 <merge>, in the checkout of the current
-// directory. The merge commit is "Merge pull request #N from …", or a squash whose subject ends "(#N)". The script
-// reads no GitHub api. A row with fewer than 10 runs gets a * and a note: too few runs for a change of a threshold.
+// lines are the added and the removed lines of git diff -z --numstat --no-renames <merge>^1 <merge>, in the checkout
+// of the current directory, as the size rule of the runner counts them: a rename is a delete and an add. A PR with a
+// binary file is not in ≤skim, as the size rule, and its text lines give its band. The merge commit is "Merge pull
+// request #N from …", or a squash whose subject ends "(#N)". The script reads no GitHub api. A row with fewer than 10
+// runs gets a * and a note: too few runs for a change of a threshold.
 //
 // Usage:
 //   scripts/handoff-stats [--since <date>] [--buckets] [--shapes]
@@ -475,23 +477,33 @@ if (shapes) {
     const m = prUrl?.match(/^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)$/);
     return m && m[1].toLowerCase() === originRepo ? Number(m[2]) : null;
   };
-  // The changed lines of a merged PR, from its merge commit: insertions and deletions. Null when the PR is not in the
-  // log of origin/main.
+  // The changed lines of a merged PR, from its merge commit, as the size rule of the runner counts them
+  // (packages/runner/src/handoff-shape.ts): the added and removed lines of each file, a rename as a delete and an add.
+  // binary: the PR changes a binary file, which has no line count. Null when the PR is not in the log of origin/main.
   const changedLines = (number) => {
     const sha = number === null ? undefined : mergeCommits.get(number);
     if (!sha) return null;
-    const stat = git("diff", "--shortstat", `${sha}^1`, sha);
-    if (stat === null) return null;
-    const count = (word) => Number(stat.match(new RegExp(`(\\d+) ${word}`))?.[1] ?? 0);
-    return count("insertion") + count("deletion");
+    const numstat = git("diff", "-z", "--numstat", "--no-renames", `${sha}^1`, sha);
+    if (numstat === null) return null;
+    let lines = 0;
+    let binary = false;
+    // Each record is "added\tremoved\tpath" and ends with a NUL. A binary file has - for each count.
+    for (const record of numstat.split("\0").filter((r) => r !== "")) {
+      const [added, removed] = record.split("\t");
+      if (added === "-" || removed === "-") binary = true;
+      else lines += Number(added) + Number(removed);
+    }
+    return { lines, binary };
   };
   // The size band of a run: the PR of a merged handoff, by its changed lines. The skim band applies only to a shape
   // with a size limit.
   const bandOf = (run) => {
-    const lines = changedLines(prNumber(mergedOf.get(run.id)?.prUrl));
-    if (lines === null) return "unknown";
+    const changed = changedLines(prNumber(mergedOf.get(run.id)?.prUrl));
+    if (changed === null) return "unknown";
+    const { lines, binary } = changed;
+    // As the size rule: a PR with a binary file is not small. Its other bands count only its text lines.
     const skimMax = run.handoffShape?.skimMaxLines;
-    if (skimMax !== null && skimMax !== undefined && lines <= skimMax) return "≤skim";
+    if (skimMax !== null && skimMax !== undefined && !binary && lines <= skimMax) return "≤skim";
     if (lines <= 200) return "≤200";
     if (lines <= 500) return "≤500";
     return ">500";
