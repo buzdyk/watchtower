@@ -120,8 +120,8 @@ export const MERGE_BASE_READ = ["merge-base", "HEAD", "origin/main"];
 // The read of the files with a conflict of a merge in progress.
 export const CONFLICTS_READ = [...FILES_READ, "--diff-filter=U"];
 // The read of the paths that origin/main adds to HEAD, before the merge step: a failed merge can write them as
-// untracked files.
-export const ADDED_READ = [...FILES_READ, "--diff-filter=A", "HEAD", "origin/main"];
+// untracked files. With --no-renames, the new path of a renamed file is an added path too.
+export const ADDED_READ = [...FILES_READ, "--no-renames", "--diff-filter=A", "HEAD", "origin/main"];
 // The read of the untracked files among the paths that follow it. The paths are literal, not patterns. Without
 // --exclude-standard, an ignored file is untracked too.
 export const UNTRACKED_READ = ["--literal-pathspecs", ...NO_QUOTES, "ls-files", "-z", "--others", "--"];

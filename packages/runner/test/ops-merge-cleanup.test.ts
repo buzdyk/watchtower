@@ -154,7 +154,8 @@ for (const action of ACTIONS) {
 
 // A clone on main of a bare origin, and a second clone whose commits go to origin. a.txt is in a directory that the
 // clone cannot write to after the fetch, as a file of root on the mount of the Mac host: git cannot unlink it.
-async function gitOrigin() {
+// base: more files of the first commit, by path.
+async function gitOrigin(base: Record<string, string> = {}) {
   const root = await mkdtemp(join(tmpdir(), "ops-cleanup-"));
   const origin = join(root, "origin.git");
   const checkout = join(root, "checkout");
@@ -175,6 +176,7 @@ async function gitOrigin() {
   await writeFile(join(other, "Makefile"), "install:\n\t@echo installed\n");
   await mkdir(join(other, "ro"));
   await writeFile(join(other, "ro/a.txt"), "one\n");
+  for (const [path, text] of Object.entries(base)) await writeFile(join(other, path), text);
   git(other, "add", ".");
   git(other, "commit", "-q", "-m", "base");
   git(other, "push", "-q", "origin", "main");
@@ -206,5 +208,20 @@ describe("a pull whose fast-forward fails with unable to unlink, in a git repo",
     expect(git(checkout, "rev-parse", "HEAD")).toBe(head);
     expect(git(checkout, "status", "--porcelain", "--untracked-files=all")).toBe("?? notes.txt");
     expect((await readdir(checkout)).sort()).toEqual([".git", "Makefile", "notes.txt", "ro"]);
+  });
+
+  it("removes the new path of a renamed file: git diff --no-renames gives it as added", async () => {
+    const { git, checkout, other, ops } = await gitOrigin({ "old.ts": "export const a = 1;\n" });
+    git(other, "mv", "old.ts", "renamed.ts");
+    await writeFile(join(other, "ro/a.txt"), "two\n");
+    git(other, "add", ".");
+    git(other, "commit", "-q", "-m", "rename");
+    git(other, "push", "-q", "origin", "main");
+    await ops.fetch();
+    await chmod(join(checkout, "ro"), 0o555);
+    const res = await ops.execute("pull", null, 0);
+    expect(res).toMatchObject({ failedStep: FF_MERGE_STEP, headMoved: false });
+    expect(res.removedFiles).toContain("renamed.ts");
+    expect(git(checkout, "status", "--porcelain", "--untracked-files=all").split("\n")).not.toContain("?? renamed.ts");
   });
 });

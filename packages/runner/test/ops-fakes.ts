@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import type { OpsAction, RunStackService } from "@watchtower/contract";
 import { vi } from "vitest";
 import { createOpsTools, type OpsToolContext, type OpsToolset } from "../src/ops-tools.ts";
-import { ADDED_READ, CONFLICTS_READ, createOps, type Exec, type ExecResult, FILES_READ, MERGE_BASE_READ, SERVICES, STATUS_READ, UNTRACKED_READ } from "../src/ops.ts";
+import { CONFLICTS_READ, createOps, type Exec, type ExecResult, FILES_READ, MERGE_BASE_READ, SERVICES, STATUS_READ, UNTRACKED_READ } from "../src/ops.ts";
 import { fakeClient, run } from "./fakes.ts";
 
 // The command lines of the file lists of git: the changed tracked files, the files with a conflict, and the start of
@@ -16,8 +16,9 @@ export const DIFF = `git ${FILES_READ.join(" ")}`;
 // release.
 export const MERGE_BASE = `git ${MERGE_BASE_READ.join(" ")}`;
 // The read of the paths that origin/main adds, before the merge step, and the start of the read of the untracked
-// files among the paths that follow it.
-export const ADDED = `git ${ADDED_READ.join(" ")}`;
+// files among the paths that follow it. ADDED is the literal command: the fake answers only a read with
+// --no-renames, so a read with rename detection gets no added paths.
+export const ADDED = "git -c core.quotePath=false diff --name-only -z --no-renames --diff-filter=A HEAD origin/main";
 export const UNTRACKED = `git ${UNTRACKED_READ.join(" ")}`;
 
 export const HEALTHY: RunStackService[] = SERVICES.map((name) => ({
