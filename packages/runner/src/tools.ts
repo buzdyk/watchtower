@@ -289,10 +289,8 @@ export function createToolset({
   }
   tools.push(
     // The user picked Fix here on an extraction. The api checks that the extraction is fixing and that the
-    // run is a run of its watch. The api stores the merge of the PR only at the next poll of the runner, so the
-    // tool first asks GitHub: after the merge, the fix is not in the PR, and the tool does not call the api. An
-    // extraction that an earlier call marked fixed with the same sha stays fixed, so a repeat call gives it. A
-    // failed GitHub or api call is a tool error, and the agent can call again.
+    // run is a run of its watch. The api stores the merge only at the next poll of the runner, so the tool
+    // first asks GitHub: a fix after the merge is not in the PR, and the reason says what the api holds.
     tool(
       FIX_EXTRACTION,
       "Mark an extraction fixed after the user asked you to fix it here: the extraction ID and the full sha of the pushed commit of the fix.",
