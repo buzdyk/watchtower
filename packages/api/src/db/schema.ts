@@ -796,8 +796,7 @@ export const stacksReport = pgTable("stacks_report", {
 // One row for each team (ADR 0033): the last report of the state of the claim of the runner of the team, and its
 // runner lease. No row before the first report, lease or drain record of the team. The three claim columns are all
 // null when the runner claims runs. reportedAt is null when a lease or a drain record made the row and no report came
-// yet. The three lease columns
-// are all null when no runner holds the lease.
+// yet. The three lease columns are all null when no runner holds the lease.
 export const runnerReport = pgTable("runner_report", {
   team: text("team").primaryKey(),
   claimStopReason: text("claim_stop_reason"),
