@@ -47,6 +47,7 @@ function claimOf({
   drain = null as RunnerDrain | null,
   diskFull = false,
   heldBy = [] as string[],
+  lease = { gone: false },
 } = {}) {
   const client = {
     watches: { get: vi.fn(async () => watch) },
@@ -90,7 +91,7 @@ function claimOf({
     env: {},
     runner: RUNNER,
     claimRetryMs: 60_000,
-    leaseGone: () => false,
+    leaseGone: () => lease.gone,
     diskHeld: async () => diskFull,
     updateCheckout: async () => {},
     fetchOrigin: async () => {},
@@ -104,7 +105,7 @@ function claimOf({
     now: () => clock.now,
     log: (line) => lines.push(line),
   });
-  return { claim, client, slots, claimedIds, startRun, handoffShape, lines, clock };
+  return { claim, client, slots, claimedIds, startRun, handoffShape, lines, clock, lease };
 }
 
 describe("createClaim", () => {
@@ -241,6 +242,23 @@ describe("createClaim", () => {
       await claim.claim();
       expect(client.runner.report).toHaveBeenLastCalledWith(expect.objectContaining({ slots: { maxRuns: 1, active: 1, forced: 0 } }));
       for (const end of ends) end();
+      await Promise.all(slots.claimTasks());
+      await settled();
+    });
+
+    // The api does not check the lease: a report after the loss of the lease writes over the report of the holder.
+    it("sends no report at the end of a claim after the loss of the lease", async () => {
+      const claimed = run({ kind: "chat", issue: null });
+      const { claim, client, slots, claimedIds, lease } = claimOf({ claims: [claimed] });
+      client.runs.claim.mockImplementationOnce(async () => {
+        lease.gone = true;
+        return claimed;
+      });
+      await claim.claim();
+      expect(claimedIds).toEqual([claimed.id]);
+      // Only the report of the start of the claim, before the loss of the lease.
+      expect(client.runner.report).toHaveBeenCalledTimes(1);
+      expect(client.runner.report).toHaveBeenCalledWith(expect.objectContaining({ slots: { maxRuns: 2, active: 0, forced: 0 } }));
       await Promise.all(slots.claimTasks());
       await settled();
     });

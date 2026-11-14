@@ -342,8 +342,9 @@ export function createClaim({
       await reportClaim();
     }
     await claimRuns();
-    // The claims above can change the turns of the slots. The report shows them now, not at the next claim.
-    await reportClaim();
+    // The claims above can change the turns of the slots. The report shows them now, not at the next claim. A runner
+    // that lost the lease sends no report: the api does not check the lease, and the report of the holder stays.
+    if (!leaseGone()) await reportClaim();
   }
 
   // Claims runs into the free slots of maxRuns, then a forced run into the forced slot.
