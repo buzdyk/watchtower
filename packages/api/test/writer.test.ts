@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { eq } from "drizzle-orm";
 import { type Actor, createClient, FEED_PAGE_MAX, type FeedEvent, type Via, WRITER_HEADERS } from "@watchtower/contract";
-import { agentRun, questionInput, setup, TOKEN } from "./helpers.ts";
+import { watches } from "../src/db/schema.ts";
+import { agentRun, issueInput, questionInput, setup, syncTodo, TOKEN } from "./helpers.ts";
 
 // The writer of a request from the headers of the overseer (ADR 0040, WT-865).
 
@@ -205,5 +207,83 @@ describe("the headers of the overseer", () => {
     const overseers = await feed(client, "overseer");
     expect(overseers.map((e) => e.id)).toEqual([`question:${byOverseer.id}-answered`]);
     expect(overseers[0]).toMatchObject({ actor: "overseer", via: "overseer" });
+  });
+});
+
+// Only Mark done writes doneBy and doneVia. A reopen clears them, and each other end of a watch writes null, so the
+// feed gives that end the actor user (WT-865).
+describe("doneBy and doneVia after a reopen and after an end that is not Mark done", () => {
+  async function doneOf(db: Setup["db"], id: string) {
+    const [row] = await db.select({ doneBy: watches.doneBy, doneVia: watches.doneVia }).from(watches).where(eq(watches.id, id));
+    return row;
+  }
+
+  it("Mark done of the overseer, a reopen of the user, then the issue leaves the team: watch-done has the actor user", async () => {
+    const { app, client, db } = await setup();
+    const overseer = clientWith(app, OVERSEER);
+    const run = await agentRun(client, "WT-1");
+    await syncTodo(client);
+    await client.runs.update(run.id, { status: "done" });
+    await overseer.watches.done(run.watchId!);
+    expect(await doneOf(db, run.watchId!)).toEqual({ doneBy: "overseer", doneVia: "overseer" });
+    await client.watches.reopen(run.watchId!);
+    expect(await doneOf(db, run.watchId!)).toEqual({ doneBy: null, doneVia: null });
+    await client.issues.remove(["WT-1"]);
+    const event = (await feed(client)).find((e) => e.id === `watch:${run.watchId}-done`);
+    expect(event).toMatchObject({ actor: "user", via: null, kind: "watch-done" });
+  });
+
+  it("Mark done of the overseer, a question of the run opens the watch again (reopenForRun), then closeIfNoBlocker: watch-done has the actor user", async () => {
+    const { app, client, db } = await setup();
+    const overseer = clientWith(app, OVERSEER);
+    const { run } = await client.ops.start({ action: "pull", team: "WT" });
+    await client.runs.claim({ kind: "ops", team: "WT" });
+    await client.runs.update(run.id, { status: "done" });
+    await client.watches.reopen(run.watchId!);
+    await overseer.watches.done(run.watchId!);
+    expect(await doneOf(db, run.watchId!)).toEqual({ doneBy: "overseer", doneVia: "overseer" });
+    const question = await client.questions.create(questionInput(run.id));
+    expect((await client.watches.get(run.watchId!)).doneAt).toBeNull();
+    expect(await doneOf(db, run.watchId!)).toEqual({ doneBy: null, doneVia: null });
+    await client.questions.answer(question.id, { optionKey: "a", text: null });
+    for (const w of await client.wakeups.pending({ team: "WT", kind: "ops" })) await client.wakeups.ack(w.id);
+    const recorded = await client.extractions.record({ runId: run.id, ...extraction });
+    // The drop of the last unfiled extraction closes the ops watch (closeAfterExtraction, closeIfNoBlocker).
+    await client.extractions.drop(recorded.id);
+    expect((await client.watches.get(run.watchId!)).doneAt).not.toBeNull();
+    const event = (await feed(client)).find((e) => e.id === `watch:${run.watchId}-done`);
+    expect(event).toMatchObject({ actor: "user", via: null, kind: "watch-done" });
+  });
+
+  it("closeIfNoBlocker, the end of an issue that leaves the team and the merge write null over a value in the row", async () => {
+    const { client, db } = await setup();
+    const stale = { doneBy: "overseer", doneVia: "overseer" } as const;
+    // closeIfNoBlocker: the drop of the last unfiled extraction of an ops watch.
+    const { run: ops } = await client.ops.start({ action: "pull", team: "WT" });
+    await client.runs.claim({ kind: "ops", team: "WT" });
+    const recorded = await client.extractions.record({ runId: ops.id, ...extraction });
+    await client.runs.update(ops.id, { status: "done" });
+    await db.update(watches).set(stale).where(eq(watches.id, ops.watchId!));
+    await client.extractions.drop(recorded.id);
+    expect((await client.watches.get(ops.watchId!)).doneAt).not.toBeNull();
+    expect(await doneOf(db, ops.watchId!)).toEqual({ doneBy: null, doneVia: null });
+    // endWatchesOf: the issue leaves the team.
+    const left = await agentRun(client, "WT-1");
+    await db.update(watches).set(stale).where(eq(watches.id, left.watchId!));
+    await client.issues.remove(["WT-1"]);
+    expect(await doneOf(db, left.watchId!)).toEqual({ doneBy: null, doneVia: null });
+    // markMerged: the merge of the PR of the watch.
+    await client.issues.upsert([issueInput({ key: "WT-2" })]);
+    const merged = await agentRun(client, "WT-2");
+    const prUrl = "https://github.com/buzdyk/watchtower/pull/1";
+    await client.watches.setPr(merged.watchId!, { prUrl });
+    await client.runs.update(merged.id, { status: "done" });
+    await db.update(watches).set(stale).where(eq(watches.id, merged.watchId!));
+    await client.watches.merged(merged.watchId!, { prUrl, mergedAt: "2026-11-14T00:00:00.000Z" });
+    expect((await client.watches.get(merged.watchId!)).doneAt).not.toBeNull();
+    expect(await doneOf(db, merged.watchId!)).toEqual({ doneBy: null, doneVia: null });
+    const events = await feed(client);
+    expect(events.find((e) => e.id === `watch:${ops.watchId}-done`)).toMatchObject({ actor: "user", via: null });
+    expect(events.find((e) => e.id === `watch:${left.watchId}-done`)).toMatchObject({ actor: "user", via: null });
   });
 });

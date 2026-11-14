@@ -179,7 +179,7 @@ export async function reopenForRun(store: Store, run: { watchId: string | null }
   const watch = await requireWatch(store, run.watchId);
   if (!watch.doneAt) return;
   if (watch.issue && ((await leftTeam(store, watch.issue)) || (await openWatchOf(store, watch.issue)))) return;
-  await store.update(watches).set({ doneAt: null }).where(eq(watches.id, watch.id));
+  await store.update(watches).set({ doneAt: null, doneBy: null, doneVia: null }).where(eq(watches.id, watch.id));
 }
 
 // True while an answer to a question or to the findings of a review waits for its run: the runner did not give it
@@ -279,7 +279,7 @@ export async function closeIfNoBlocker(tx: Store, watchId: string, at: string): 
   if (watch.doneAt || (await doneBlocker(tx, watch))) return false;
   await closeWaits(tx, watch.id);
   await dropChecks(tx, watch);
-  await tx.update(watches).set({ doneAt: at }).where(eq(watches.id, watch.id));
+  await tx.update(watches).set({ doneAt: at, doneBy: null, doneVia: null }).where(eq(watches.id, watch.id));
   return true;
 }
 
@@ -412,7 +412,7 @@ async function markMerged(store: Store, id: string, prUrl: string, mergedAt: str
   const at = now();
   const [done] = await store
     .update(watches)
-    .set({ prMergedAt, mergeDoneAt: at, doneAt: at })
+    .set({ prMergedAt, mergeDoneAt: at, doneAt: at, doneBy: null, doneVia: null })
     .where(eq(watches.id, watch.id))
     .returning(watchFields);
   return { watch: done!, blocked: null };
@@ -428,7 +428,10 @@ async function reopen(store: Store, id: string): Promise<Watch> {
     await requireIssueInTeam(store, watch.issue);
     await requireNoOpenWatch(store, watch.issue);
   }
-  const [row] = await store.update(watches).set({ doneAt: null }).where(eq(watches.id, watch.id)).returning(watchFields);
+  const [row] = await store
+    .update(watches)
+    .set({ doneAt: null, doneBy: null, doneVia: null })
+    .where(eq(watches.id, watch.id)).returning(watchFields);
   return row!;
 }
 
