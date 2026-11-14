@@ -174,7 +174,7 @@ export function drainEndLine(d: OpsDrainEnd): string {
       // drainRunner skips for more than one reason, and gives none of them: the timeline has the reason.
       return "No drain ran. The restart ran at once. The timeline of the run says why.";
     case "idle":
-      return "The drain ended: no run was running. Then the restart ran.";
+      return "The drain ended: no run of the team was running. Then the restart ran.";
     case "until":
       return `The drain ended at its until. The restart interrupted these runs: ${d.interrupted.join("; ")}.`;
     case "removed":
@@ -248,6 +248,9 @@ export function createOpsTools({
   let drainAnswer = false;
   // How the drain of op_execute ended. Null when no drain ran: the answer is not DRAIN, or no step restarted the runner.
   let drained: OpsDrainEnd | null = null;
+  // up and release: the running runs of other teams at the start of the drain. The drain waits only for the runs of
+  // the team of the supervisor, so the restart stops the turns of these runs.
+  let notDrained: string[] = [];
 
   const ok = (value: unknown): CallToolResult => ({ content: [{ type: "text", text: JSON.stringify(maskStrings(value, mask)) }] });
   const refuse = (text: string): CallToolResult => ({ content: [{ type: "text", text: mask(text) }], isError: true });
@@ -272,6 +275,9 @@ export function createOpsTools({
     return [...readable, ...others.map(rawRunning)];
   };
 
+  // A running run as the refusal of op_execute and the drain lines name it.
+  const runLabel = (x: RunningRun) => `${x.id ?? "a run without an ID"} (${x.kind ?? "no kind"}, ${x.issue ?? "no issue"}${x.unreadable ? ", unreadable" : ""})`;
+
   // Why the pull must not run: another branch, changed tracked files, or a merge in progress. Commits that
   // origin/main does not have are no blocker: the pull merges origin/main into them and pushes main (ADR 0035).
   const pulls = action === "pull" || action === "release";
@@ -290,9 +296,20 @@ export function createOpsTools({
     return newest?.optionKey === GO_ON || newest?.optionKey === DRAIN ? newest.optionKey : null;
   };
 
+  // The running runs of other teams: the runs of each team, less the runs of the team of the supervisor. A run with no
+  // ID is in neither list as an ID, so it is not named.
+  const otherTeamRuns = async (): Promise<string[]> => {
+    const all = await runningRuns();
+    const { runs, unreadable } = await client.runs.listReadable({ status: "running" });
+    const mine = new Set([...runs.map((x) => x.id), ...unreadable.map((err) => err.runId)]);
+    return all.filter((x) => x.id !== null && !mine.has(x.id)).map(runLabel);
+  };
+
   // The drain of the runner of the team, just before the step that restarts it (WT-818). The messages of the drain go
   // to the timeline of this run, in their order. A drain that throws does not stop the restart: the restart then runs
-  // at once, as after a drain that did not start.
+  // at once, as after a drain that did not start. up and release stop the runs of each team, and the drain waits only
+  // for the runs of the team: the timeline names the runs of other teams, and drainRunner says "no run of team <team>
+  // is running", not "no run is running".
   const drain = async () => {
     let said: Promise<void> = Promise.resolve();
     const say = (text: string) => {
@@ -303,8 +320,17 @@ export function createOpsTools({
           (err: Error) => log(`ops run ${r.id}: the message of the drain was not posted: ${err.message}`),
         );
     };
+    if (everyTeam) {
+      try {
+        notDrained = await otherTeamRuns();
+      } catch (err) {
+        log(`ops run ${r.id}: the drain cannot list the running runs of other teams: ${(err as Error).message}`);
+      }
+      if (notDrained.length) say(`The drain waits only for the runs of team ${team}. It does not wait for these running runs of other teams, and the restart stops their turns: ${notDrained.join(", ")}.`);
+    }
+    const teamSay = everyTeam ? (text: string) => say(text.replace("no run is running", `no run of team ${team} is running`)) : say;
     try {
-      drained = await drainRunner({ client, team, opsRunId: r.id, say, pollMs: drainPollMs, now });
+      drained = await drainRunner({ client, team, opsRunId: r.id, say: teamSay, pollMs: drainPollMs, now });
     } catch (err) {
       drained = { end: "failed", error: (err as Error).message };
       say(`The drain failed: ${sentence((err as Error).message)} The restart runs at once.`);
@@ -435,7 +461,7 @@ export function createOpsTools({
           // the drain field of the result and the drain line of the summary follow the answer, whatever the count.
           const answer = await approval();
           if (running.length && !answer) {
-            const list = running.map((x) => `${x.id ?? "a run without an ID"} (${x.kind ?? "no kind"}, ${x.issue ?? "no issue"}${x.unreadable ? ", unreadable" : ""})`).join(", ");
+            const list = running.map(runLabel).join(", ");
             return refuse(
               `${opsCommandText(action, ahead, team)} does not run: these runs are running: ${list}. Ask the user with the options ${GO_ON}, ${DRAIN} and ${STOP} first. Nothing ran.`,
             );
@@ -803,7 +829,9 @@ export function createOpsTools({
   // How the drain of op_execute ended, for the summary. None when the answer is not DRAIN.
   function drainLines(): string[] {
     if (!drainAnswer || !executed) return [];
-    return [drained ? drainEndLine(drained) : NO_DRAIN_LINE];
+    if (!drained) return [NO_DRAIN_LINE];
+    const others = notDrained.length ? [`The drain did not wait for these running runs of other teams, and the restart stopped their turns: ${notDrained.join(", ")}.`] : [];
+    return [drainEndLine(drained), ...others];
   }
 
   // Why the steps of this turn changed the code that the supervisor loads, or null. pull: the merge changed it,

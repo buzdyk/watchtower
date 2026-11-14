@@ -678,4 +678,15 @@ describe("ops prompts", () => {
     }
     expect(opsPrompt("pull")).not.toContain('"drain"');
   });
+
+  // up and release stop the runs of each team, and the drain waits only for the runs of the team (WT-818).
+  it("up and release: the context of the question says that the drain does not wait for the runs of other teams", () => {
+    for (const prompt of [opsPrompt("up"), opsPrompt("release")]) {
+      expect(prompt).toContain('"drain" lets the running runs of this team end their turns first, at most 10 minutes, before the restart. The drain does not wait for the runs of other teams: the restart stops their turns.');
+      expect(prompt).not.toContain('"drain" lets the running runs end their turns first');
+    }
+    for (const prompt of [opsPrompt("runner"), opsPrompt("runner", "NS")]) {
+      expect(prompt).toContain('"drain" lets the running runs end their turns first, at most 10 minutes, before the restart.');
+    }
+  });
 });
