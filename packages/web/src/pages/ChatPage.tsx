@@ -217,7 +217,7 @@ function ChatView({ chatId }: { chatId: string }) {
       <div id={`${id}-extractions`} role="tabpanel" aria-labelledby={`${id}-extractions-tab`} hidden={tab !== "extractions"}>
         <LoadState state={extractions} />
         {/* A chat is read-only, so no extraction has Fix here (ADR 0019). A closed chat keeps its unfiled extractions. */}
-        {extractions.data && <ExtractionList extractions={extractions.data} fixable={false} open onChange={changed} />}
+        {extractions.data && <ExtractionList extractions={extractions.data} fixable={null} open onChange={changed} />}
       </div>
       <div id={`${id}-searches`} role="tabpanel" aria-labelledby={`${id}-searches-tab`} hidden={tab !== "searches"}>
         {chat && <SearchList searches={chat.searches} />}

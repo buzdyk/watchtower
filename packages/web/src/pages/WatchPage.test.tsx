@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useNavigate } from "react-router";
-import { ACTIVITY_LIST_LIMIT, ApiRequestError, type Run, type ScopingDraft } from "@watchtower/contract";
+import { ACTIVITY_LIST_LIMIT, ApiRequestError, type Run, RunKind, type ScopingDraft } from "@watchtower/contract";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -1434,7 +1434,8 @@ describe("watch extractions", () => {
   describe("fix here", () => {
     const sha = "0123456789abcdef0123456789abcdef01234567";
     // The latest run of the watch has a worktree.
-    const inWorktree = run({ kind: "implementation", status: "done", branch: "wt-12", worktree: "/wt/WT-12" });
+    // A done dev run whose agent had a session.
+    const inWorktree = run({ kind: "implementation", status: "done", branch: "wt-12", worktree: "/wt/WT-12", sdkSessionId: "sdk-1" });
 
     function fixable(list: () => Promise<ReturnType<typeof extraction>[]>, more: Parameters<typeof fakeClient>[0] = {}) {
       return extractions(list, { getWatch: async () => withRuns(started, run({ ...inWorktree, id: "r2" })), ...more });
@@ -1496,6 +1497,95 @@ describe("watch extractions", () => {
       await v.findByRole("log", { name: "Messages", hidden: true });
       expect(buttons(card)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File"]);
       expect(within(card).getByRole("button", { name: "Fix here" })).toBeDisabled();
+    });
+
+    const note = "The latest run of the watch has no worktree yet. Fix here goes to the next run.";
+
+    it("shows no note when the latest run has a worktree", async ({ signal }) => {
+      const user = setupUser(signal);
+      const { v } = fixable(async () => [extraction()]);
+      await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
+      const card = v.getByRole("article", { name: "Retry the Linear sync" });
+      expect(await within(card).findByRole("button", { name: "Fix here" })).not.toHaveAccessibleDescription();
+      expect(within(card).queryByText(note)).toBeNull();
+    });
+
+    describe("when the latest run gets its worktree later", () => {
+      // The dev run is done, and the runner queued the handoff at once.
+      const handoff = run({ id: "r2", kind: "handoff" });
+
+      it("shows Fix here with a note that the fix goes to the next run", async ({ signal }) => {
+        const user = setupUser(signal);
+        const { client, v } = extractions(async () => [extraction({ id: "e1" })], {
+          getWatch: async () => withRuns(inWorktree, handoff),
+          fixHere: async (id) => extraction({ id, status: "fixing" }),
+        });
+        await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
+        const card = v.getByRole("article", { name: "Retry the Linear sync" });
+        const fix = await within(card).findByRole("button", { name: "Fix here" });
+        expect(fix).toHaveAccessibleDescription(note);
+        expect(buttons(card)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File"]);
+        await user.click(fix);
+        expect(client.extractions.fixHere).toHaveBeenCalledWith("e1");
+        expect(await within(card).findByText("fixing")).toBeInTheDocument();
+        expect(within(card).queryByText(note)).toBeNull();
+      });
+
+      // Each kind of run, queued with no worktree: only a kind that the runner starts in the worktree of the issue
+      // enables Fix here. A null kind gets its kind at the claim, so it disables Fix here.
+      const shows: [RunKind | null, boolean][] = [
+        ["implementation", true],
+        ["handoff", true],
+        ["merge", true],
+        ["answer", false],
+        ["scoping", false],
+        ["review", false],
+        ["chat", false],
+        ["ops", false],
+        ["check", false],
+        [null, false],
+      ];
+      it("has a row for each kind of run", () => {
+        expect(new Set(shows.map(([kind]) => kind))).toEqual(new Set([...RunKind.options, null]));
+      });
+
+      const latestRuns: [string, Partial<Run>, boolean][] = [
+        ...shows.map(([kind, show]): [string, Partial<Run>, boolean] => [`the latest run is a queued run of kind ${kind}`, { kind }, show]),
+        // The runner claimed the handoff and does its setup steps: it writes the worktree after them.
+        ["the runner sets up the claimed handoff", { kind: "handoff", status: "running" }, true],
+        // The agent did not start, so no agent reads the message.
+        ["the latest run ended before its agent started", { kind: "handoff", status: "failed", worktree: "/wt/WT-12" }, false],
+      ];
+      for (const [name, latest, show] of latestRuns) {
+        it(`${show ? "shows Fix here with the note" : "shows Fix here disabled"} when ${name}`, async ({ signal }) => {
+          const user = setupUser(signal);
+          const { v } = extractions(async () => [extraction()], { getWatch: async () => withRuns(inWorktree, run({ id: "r2", ...latest })) });
+          await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
+          const card = v.getByRole("article", { name: "Retry the Linear sync" });
+          // The watch with its runs has loaded.
+          await v.findByRole("log", { name: "Messages", hidden: true });
+          if (show) {
+            expect(await within(card).findByRole("button", { name: "Fix here" })).toHaveAccessibleDescription(note);
+          } else {
+            expect(buttons(card)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File"]);
+            expect(within(card).getByRole("button", { name: "Fix here" })).toBeDisabled();
+            expect(within(card).queryByText(note)).toBeNull();
+          }
+        });
+      }
+
+      it("shows Fix here disabled when the PR of the watch merged", async ({ signal }) => {
+        const user = setupUser(signal);
+        const watch = { ...withRuns(inWorktree, handoff), prMergedAt: "2026-10-20T11:00:00.000Z" };
+        const { v } = extractions(async () => [extraction()], { getWatch: async () => watch });
+        await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
+        const card = v.getByRole("article", { name: "Retry the Linear sync" });
+        // The watch with its runs has loaded.
+        await v.findByRole("log", { name: "Messages", hidden: true });
+        expect(buttons(card)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File"]);
+        expect(within(card).getByRole("button", { name: "Fix here" })).toBeDisabled();
+        expect(within(card).queryByText(note)).toBeNull();
+      });
     });
 
     it("fixes here: the card shows fixing with Back to unfiled only, and the status element announces it", async ({ signal }) => {

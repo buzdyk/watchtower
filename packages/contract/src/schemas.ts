@@ -760,6 +760,9 @@ export const RunKind = z.enum(["scoping", "implementation", "review", "handoff",
 // The kinds that the web app, the CLI and the runner start in a watch. Not ops and not check: only the api makes
 // them. Not chat: a chat starts at POST /chats (ADR 0038).
 export const StartKind = z.enum(["scoping", "implementation", "handoff", "merge", "answer"]);
+// The kinds of run that the runner starts in the worktree of the issue, other than an answer run. A queued or
+// claimed run of these kinds gets the worktree before its agent starts.
+export const WORKTREE_RUN_KINDS: readonly (RunKind | null)[] = ["implementation", "handoff", "merge"];
 
 // waiting: the agent asked a question and waits for the answer.
 // interrupted: the runner stopped before the turn ended, or a Claude usage limit stopped it. A runner-restarted

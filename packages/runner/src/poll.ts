@@ -266,7 +266,7 @@ export function createPoll({
           // After the writes: when a write fails, the next poll still has the read of the first try.
           readBefore.delete(wakeups[0]!.id);
           for (const w of wakeups) blocked.delete(w.id);
-          await client.wakeups.ack(wakeup.id);
+          await client.wakeups.ack(wakeup.id, { delivered: false });
           await notes.postNote(r.id, `Your message did not reach the agent: ${issue.key} is ${status} in Linear.`);
           return "failed";
         }
@@ -451,12 +451,15 @@ export function createPoll({
       // The prompt has each wakeup, so a failed ack does not fail the turn: a later poll acks the wakeup and
       // starts no turn. The acks come before the answer logs, so that a resume that runs again does not log
       // an answer again.
-      const onStart = async () => {
-        const sent = await Promise.allSettled(wakeups.map((w) => client.wakeups.ack(w.id)));
+      // delivered: false when the agent did not start. A chat-reply wakeup then gets an ack with delivered false, so
+      // its message waits for a run again, and a Fix here message of it can be withdrawn.
+      const onStart = async (delivered: boolean) => {
+        const reached = (w: Wakeup) => delivered || w.reason !== "chat-reply";
+        const sent = await Promise.allSettled(wakeups.map((w) => (reached(w) ? client.wakeups.ack(w.id) : client.wakeups.ack(w.id, { delivered: false }))));
         sent.forEach((ack, i) => {
           if (ack.status === "fulfilled") return;
           const w = wakeups[i]!;
-          acks.add(w);
+          acks.add(w, reached(w));
           log(`ack ${w.reason} ${w.refId}: ${ack.reason}. A later poll or the stop acks it.`);
         });
         for (const w of wakeups) if (w.reason === "question-answered") await logAnswer(w.refId);
