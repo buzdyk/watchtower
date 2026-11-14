@@ -258,7 +258,7 @@ async function fixHere(tx: Store, extraction: Extraction, decidedBy: ExtractionD
 // delivered: the runner acks it later in the turn, and the agent gets the message. The global write lock
 // (ADR 0014) makes the check exact. An interrupted run keeps its turnWakeupId, so the check also needs the
 // status running. A null messageId (a Fix here from before fixMessageId) changes no message.
-export async function withdrawFixMessage(tx: Store, messageId: string | null) {
+async function withdrawFixMessage(tx: Store, messageId: string | null) {
   if (!messageId) return;
   const ofMessage = and(eq(wakeups.reason, "chat-reply"), eq(wakeups.refId, messageId));
   const delivered = await first(
@@ -320,8 +320,8 @@ export async function withdrawWaitingFixes(tx: Store, run: { id: string; watchId
   }
 }
 
-// The api stored the merge of the PR of the watch (markMerged), so a later fix is not in the PR. Each fixing
-// extraction of the watch is unfiled again, as /unfix does, and the merge files it as a leftover (ADR 0016).
+// Each fixing extraction of the watch goes back to unfiled, as /unfix does, so the merge files it as a leftover
+// (ADR 0016). A fix after the merge is not in the PR.
 export async function unfixMerged(tx: Store, watchId: string) {
   const fixing = await tx
     .select({ id: extractions.id, messageId: extractions.fixMessageId })
