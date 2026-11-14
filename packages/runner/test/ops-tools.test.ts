@@ -1,6 +1,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -2399,10 +2400,23 @@ describe("spawnExec", () => {
       return false;
     }
   };
-  // Waits up to ms for the process to stop. True when it stopped.
-  const gone = async (pid: number, ms: number) => {
-    for (let i = 0; i < ms / 50 && alive(pid); i++) await new Promise((resolve) => setTimeout(resolve, 50));
-    return !alive(pid);
+  // Waits for a condition on the clock of the host. The fake timers of a test do not move that clock, and the timeout of
+  // the test is the only bound.
+  const until = async (condition: () => boolean) => {
+    while (!condition()) await sleep(20);
+  };
+  // The tests of the timeout move the clock of spawnExec themselves, after the command is ready: so the speed of the
+  // host does not change the order of the start, the SIGTERM and the SIGKILL.
+  const fakeClock = () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+  };
+  // True when the promise has settled.
+  const isSettled = async (promise: Promise<unknown>) => {
+    let done = false;
+    void promise.then(() => (done = true));
+    await settled();
+    return done;
   };
   // A temp dir for the test. Each command of the test writes its pid to the pids file with the code of save. After
   // the test, also after a failed assert or a timeout of the test, each process of the file gets SIGKILL and the
@@ -2436,60 +2450,82 @@ describe("spawnExec", () => {
   });
 
   it("kills a command that runs longer than its timeout, and gives exit 124 with a timed out line", async () => {
-    const { save } = await scratch();
-    const started = Date.now();
-    const res = await spawnExec(process.execPath, ["-e", `${save} console.log("started"); setInterval(() => {}, 1000)`], opts(300));
-    expect(Date.now() - started).toBeLessThan(5_000);
-    expect(res.exitCode).toBe(124);
-    expect(res.output).toMatch(/timed out after 0\.3 s\n$/);
+    fakeClock();
+    const { pids, save } = await scratch();
+    const res = spawnExec(process.execPath, ["-e", `${save} console.log("started"); setInterval(() => {}, 1000)`], opts(300));
+    await until(() => pids().length === 1);
+    vi.advanceTimersByTime(300);
+    expect((await res).exitCode).toBe(124);
+    expect((await res).output).toMatch(/timed out after 0\.3 s\n$/);
   });
 
   it("sends SIGTERM first at the timeout, so that git can remove its lock files before it exits", async () => {
+    fakeClock();
     const { dir, pids, save } = await scratch();
     const cleaned = join(dir, "cleaned");
-    // The command sets its SIGTERM handler before it writes its pid. The timeout of 1 s gives a slow start of node the
-    // time to set the handler: a SIGTERM before the handler exits the command before it writes its pid, and the pids
-    // file is then empty.
+    // The command sets its SIGTERM handler before it writes its pid.
     const script = `process.on("SIGTERM", () => { require("node:fs").writeFileSync(${JSON.stringify(cleaned)}, ""); process.exit(143); }); ${save} setInterval(() => {}, 1000)`;
-    const res = await spawnExec(process.execPath, ["-e", script], opts(1_000));
-    expect(res.exitCode).toBe(124);
-    expect(pids()).toHaveLength(1);
+    const res = spawnExec(process.execPath, ["-e", script], opts(1_000));
+    await until(() => pids().length === 1);
+    vi.advanceTimersByTime(999);
+    expect(await isSettled(res)).toBe(false);
+    // The clock does not move past the timeout: the result comes from the exit on SIGTERM, not from a SIGKILL.
+    vi.advanceTimersByTime(1);
+    expect((await res).exitCode).toBe(124);
     expect(existsSync(cleaned)).toBe(true);
   });
 
   it("sends SIGKILL to a command that does not exit on SIGTERM", async () => {
-    const { pids, save } = await scratch();
-    const started = Date.now();
-    // The command sets its SIGTERM handler before it writes its pid: a SIGTERM that comes before the handler exits it,
-    // and then the pids file is empty.
-    const script = `process.on("SIGTERM", () => {}); ${save} setInterval(() => {}, 1000)`;
-    const res = await spawnExec(process.execPath, ["-e", script], opts(1_000));
-    expect(res.exitCode).toBe(124);
-    expect(pids()).toHaveLength(1);
-    expect(Date.now() - started).toBeGreaterThanOrEqual(1_000 + KILL_GRACE_MS);
-    expect(Date.now() - started).toBeLessThan(1_000 + KILL_GRACE_MS + 3_000);
+    fakeClock();
+    const { dir, pids, save } = await scratch();
+    const termed = join(dir, "termed");
+    // The command sets its SIGTERM handler before it writes its pid. The handler only writes a file.
+    const script = `process.on("SIGTERM", () => require("node:fs").writeFileSync(${JSON.stringify(termed)}, "")); ${save} setInterval(() => {}, 1000)`;
+    const res = spawnExec(process.execPath, ["-e", script], opts(1_000));
+    await until(() => pids().length === 1);
+    vi.advanceTimersByTime(1_000);
+    await until(() => existsSync(termed));
+    vi.advanceTimersByTime(KILL_GRACE_MS - 1);
+    expect(await isSettled(res)).toBe(false);
+    expect(alive(pids()[0]!)).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect((await res).exitCode).toBe(124);
     // The process is gone, not only the result: a git that ignores SIGTERM must not keep its lock files.
-    expect(await gone(pids()[0]!, 1_000)).toBe(true);
-  }, 10_000);
+    await until(() => !alive(pids()[0]!));
+  });
 
   // A helper of git, as git-remote-https or ssh, is a child process of git.
   it("sends the SIGTERM of the timeout to the child processes of the command too", async () => {
+    fakeClock();
     const { pids, save } = await scratch();
     const script = `${save} ${withChild(`${save} setInterval(() => {}, 1000)`)} setInterval(() => {}, 1000)`;
-    const res = await spawnExec(process.execPath, ["-e", script], opts(1_000));
-    expect(res.exitCode).toBe(124);
-    expect(pids()).toHaveLength(2);
-    for (const pid of pids()) expect(await gone(pid, 1_000), `pid ${pid}`).toBe(true);
-  }, 10_000);
+    const res = spawnExec(process.execPath, ["-e", script], opts(1_000));
+    await until(() => pids().length === 2);
+    vi.advanceTimersByTime(1_000);
+    expect((await res).exitCode).toBe(124);
+    // The clock does not move past the timeout: no SIGKILL comes.
+    await until(() => pids().every((pid) => !alive(pid)));
+  });
 
   it("sends SIGKILL after the grace to a child process that does not exit on SIGTERM, also when the command exited", async () => {
-    const { pids, save } = await scratch();
-    const script = `${save} ${withChild(`process.on("SIGTERM", () => {}); ${save} setInterval(() => {}, 1000)`)} setInterval(() => {}, 1000)`;
-    const res = await spawnExec(process.execPath, ["-e", script], opts(1_000));
-    expect(res.exitCode).toBe(124);
-    expect(pids()).toHaveLength(2);
-    for (const pid of pids()) expect(await gone(pid, KILL_GRACE_MS + 1_000), `pid ${pid}`).toBe(true);
-  }, 10_000);
+    fakeClock();
+    const { dir, pids, save } = await scratch();
+    const termed = join(dir, "termed");
+    // The child sets its SIGTERM handler before it writes its pid. The handler only writes a file.
+    const child = `process.on("SIGTERM", () => require("node:fs").writeFileSync(${JSON.stringify(termed)}, "")); ${save} setInterval(() => {}, 1000)`;
+    const script = `${save} ${withChild(child)} setInterval(() => {}, 1000)`;
+    const res = spawnExec(process.execPath, ["-e", script], opts(1_000));
+    await until(() => pids().length === 2);
+    const [command, grandchild] = pids() as [number, number];
+    vi.advanceTimersByTime(1_000);
+    expect((await res).exitCode).toBe(124);
+    await until(() => existsSync(termed) && !alive(command));
+    vi.advanceTimersByTime(KILL_GRACE_MS - 1);
+    await settled();
+    expect(alive(grandchild)).toBe(true);
+    vi.advanceTimersByTime(1);
+    await until(() => !alive(grandchild));
+  });
 
   // The stop of make supervisor waits for the session of the supervisor, and its SIGKILL goes to that session. A
   // command with a timeout must not leave it.
