@@ -110,8 +110,8 @@ export function fields<T extends Table>(table: T): Omit<T["_"]["columns"], "seq"
   return columns as Omit<T["_"]["columns"], "seq">;
 }
 
-// ChatBefore as the api stores it. Only the api sets the two times: the parse of the input drops them, and the parse
-// of a client drops them from a run. statusAt: the statusAt of the run before the chat turn. turnAt: the time of the
+// ChatBefore as the api stores it. Only the api sets and reads the two times: the parse of the input drops them, and
+// toRun drops them from a run. statusAt: the statusAt of the run before the chat turn. turnAt: the time of the
 // change to running of the turn. A row from before the two times has neither.
 export type StoredChatBefore = ChatBefore & { statusAt?: string; turnAt?: string };
 

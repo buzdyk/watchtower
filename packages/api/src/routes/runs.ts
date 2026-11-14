@@ -608,8 +608,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         const at = now();
         // A chat turn that ends in the status of chatBefore does not change the status for the user: the end of the
         // turn sets statusAt back to the time before the turn. The change to running keeps that time in chatBefore. A
-        // restart turn of an interrupted chat turn keeps the time of the chat turn. The api sets the two times: the
-        // parse of the input drops them.
+        // restart turn of an interrupted chat turn keeps the time of the chat turn.
         const kept =
           chatBefore === null
             ? undefined

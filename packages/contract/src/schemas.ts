@@ -995,7 +995,8 @@ export const Run = z.object({
   createdAt: Timestamp,
   updatedAt: Timestamp,
   // The time of the last change of status. A new run has its createdAt, and a run from before the field its
-  // updatedAt. A write that keeps the status, for example a heartbeat or a stack report, does not change it.
+  // updatedAt. A write that keeps the status does not change it. A chat turn that ends in the status of chatBefore
+  // sets it back to the time before the turn.
   statusAt: Timestamp,
   // When the runner claimed the run.
   claimedAt: Timestamp.nullable(),
