@@ -15,7 +15,8 @@ function fakeApi(...answers: (SettingsVersion | Error)[]) {
   return { read, reads: () => reads };
 }
 
-const notFound = () => new ApiRequestError(404, { error: "no settings version" });
+// The 404 of GET /teams/:team/settings for a team with no settings version.
+const notFound = () => new ApiRequestError(404, { error: "settings of the team not found" });
 
 function holder(api: ReturnType<typeof fakeApi>, maxRuns?: number) {
   const lines: string[] = [];
@@ -56,6 +57,34 @@ describe("the settings of the team", () => {
     for (const err of [new ApiRequestError(500, { error: "db down" }), new ApiRequestError(401, null), new Error("fetch failed")]) {
       await expect(holder(fakeApi(err)).settings.start()).rejects.toBe(err);
     }
+  });
+
+  it("at the start, throws on a 404 that is not the 404 of no settings version, for example of an api with no settings route", async () => {
+    const err = new ApiRequestError(404, { error: "not found" });
+    await expect(holder(fakeApi(err)).settings.start()).rejects.toBe(err);
+  });
+
+  it("on a read again, keeps the values of the version and logs a failed read for the 404 of no settings version", async () => {
+    const api = fakeApi(version(1), version(2, { autoMerge: "rules" }), notFound());
+    const { settings, lines } = holder(api);
+    await settings.start();
+    await settings.refresh();
+    const changes: TeamSettings[] = [];
+    settings.onChange((next) => changes.push(next));
+    lines.length = 0;
+    await settings.refresh();
+    expect(settings.current().autoMerge).toBe("rules");
+    expect(lines).toEqual(["settings: the read failed, so the runner keeps the values of store v2: the api gives no settings version"]);
+    expect(changes).toEqual([]);
+  });
+
+  it("on a read again, keeps the values and logs a failed read for a 404 that is not the 404 of no settings version", async () => {
+    const api = fakeApi(version(2, { autoMerge: "rules" }), new ApiRequestError(404, { error: "not found" }));
+    const { settings, lines } = holder(api);
+    await settings.start();
+    await settings.refresh();
+    expect(settings.current().autoMerge).toBe("rules");
+    expect(lines).toEqual(["settings: the read failed, so the runner keeps the values of store v2: not found"]);
   });
 
   it("says none for an empty merge_hold_paths", async () => {

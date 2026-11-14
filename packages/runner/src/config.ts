@@ -12,6 +12,9 @@ export const SETTINGS_TOPIC: ChangeTopic = "team_settings_versions";
 // watchtower repo: a runner with another target repo sets merge_hold_paths on the settings page.
 export const DEFAULT_MERGE_HOLD_PATHS: readonly string[] = DEFAULT_TEAM_SETTINGS.mergeHoldPaths;
 
+// The error of the 404 of GET /teams/:team/settings for a team with no settings version (packages/api/src/routes/settings.ts).
+const NO_VERSION_ERROR = "settings of the team not found";
+
 // The names of the settings in the log, as the settings page names them.
 const NAMES: Record<keyof TeamSettings, string> = {
   mergeMain: "merge_main",
@@ -73,12 +76,14 @@ export function createTeamSettings({
     return maxRuns === undefined ? stored : { ...stored, maxRuns };
   }
 
-  // The current version, or null when the team has no settings version (404). Throws on another error.
+  // The current version, or null when the team has no settings version: the 404 of the settings route. Throws on
+  // another error, also on a 404 with another body, for example from an api with no settings route. Readers: start,
+  // which uses the defaults for null, and readOnce, which uses null only before the first version.
   async function fetchVersion(): Promise<SettingsVersion | null> {
     try {
       return await read();
     } catch (err) {
-      if (err instanceof ApiRequestError && err.status === 404) return null;
+      if (err instanceof ApiRequestError && err.status === 404 && err.body?.error === NO_VERSION_ERROR) return null;
       throw err;
     }
   }
@@ -97,6 +102,8 @@ export function createTeamSettings({
     let next: SettingsVersion | null;
     try {
       next = await fetchVersion();
+      // The api does not delete a version. A team with a version that gives no version is a failed read.
+      if (next === null && version !== null) throw new Error("the api gives no settings version");
     } catch (err) {
       log(`settings: the read failed, so the runner keeps the values of ${version === null ? "the defaults" : `store v${version}`}: ${err instanceof Error ? err.message : String(err)}`);
       return;
@@ -111,7 +118,7 @@ export function createTeamSettings({
 
   return {
     // The read at the start of serve. Returns the lines of the start log: each setting, its value and its source.
-    // Throws when the read fails with an error other than 404: the runner does not start.
+    // Throws when the read fails with an error other than the 404 of no settings version: the runner does not start.
     async start() {
       const first = await fetchVersion();
       version = first?.number ?? null;
