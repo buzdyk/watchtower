@@ -1740,8 +1740,6 @@ export const InProgressWatch = Watch.extend({
   // issue, or when the store has no row for the issue.
   issueTitle: z.string().nullable(),
   issueStatus: z.string().nullable(),
-  // The prompt of the first run. A watch without an issue has no other title.
-  prompt: z.string(),
   runCount: z.number().int().nonnegative(),
   // The runs of the watch with status "done".
   doneRuns: z.number().int().nonnegative(),

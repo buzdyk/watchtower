@@ -143,7 +143,6 @@ export type ProcessData = { watches: InProgressWatch[]; issues: Issue[]; sightin
 
 const plural = (count: number, one: string, more: string) => `${count} ${count === 1 ? one : more}`;
 const byLabel = (a: ProcessItem, b: ProcessItem) => a.label.localeCompare(b.label, undefined, { numeric: true }) || a.id.localeCompare(b.id);
-const firstLine = (text: string) => text.trim().split("\n")[0] ?? "";
 
 // The live entities of each machine.
 // Runs: the newest run of each watch that is not done. The other runs of a watch ended before it.
@@ -159,11 +158,10 @@ export function liveItems(machines: Machine[], { watches, issues, sightings }: P
   // A watch with no issue is an ops or a check watch (ADR 0038).
   const LABELS: Partial<Record<RunKind, string>> = { ops: "Ops", check: "Check" };
   const labelOf = (watch: InProgressWatch) => watch.issue ?? ((watch.latestRun?.kind && LABELS[watch.latestRun.kind]) || "No issue");
-  // A watch with an issue and no title of the issue shows the text of the Watches page. Only a watch with no issue
-  // shows its prompt or the kind of its run.
+  // A watch with an issue and no title of the issue shows the text of the Watches page. A watch with no issue shows
+  // the kind of its run: an ops or a check watch has an empty prompt (ADR 0038).
   const titleOf = (watch: InProgressWatch) =>
-    watch.issueTitle ??
-    (watch.issue ? "Not synced from Linear yet" : firstLine(watch.prompt) || `${watch.latestRun ? kindName(watch.latestRun) : "no"} run`);
+    watch.issueTitle ?? (watch.issue ? "Not synced from Linear yet" : `${watch.latestRun ? kindName(watch.latestRun) : "no"} run`);
 
   const runs = watches.flatMap((watch): ProcessItem[] => {
     const run = watch.latestRun;

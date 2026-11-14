@@ -4,8 +4,8 @@ import { issueInput, questionInput, setup, syncTodo } from "./helpers.ts";
 const extraction = { title: "Retry the Linear sync", body: "It stops after one error.", team: "WT" } as const;
 
 describe("in progress", () => {
-  it("lists the watches that are not done, newest first, with the title of the issue or the prompt", async () => {
-    const { client, db } = await setup();
+  it("lists the watches that are not done, newest first, with the title of the issue and no prompt", async () => {
+    const { client, call, db } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-1", title: "Sync the issues", status: "In Progress" })]);
     const first = await client.watches.create({ issue: "WT-1" });
     const done = await client.watches.create({ prompt: "Explore", issue: "WT-2" });
@@ -17,9 +17,15 @@ describe("in progress", () => {
 
     const rows = await client.inProgress.list();
     expect(rows.map((r) => r.id)).toEqual([unsynced.watch.id, free.watch.id, first.watch.id]);
-    expect(rows[2]).toMatchObject({ issueTitle: "Sync the issues", issueStatus: "In Progress", prompt: "" });
-    expect(rows[1]).toMatchObject({ issue: "WT-4", issueTitle: null, issueStatus: null, prompt: "Look at the logs" });
+    expect(rows[2]).toMatchObject({ issueTitle: "Sync the issues", issueStatus: "In Progress" });
+    expect(rows[1]).toMatchObject({ issue: "WT-4", issueTitle: null, issueStatus: null });
     expect(rows[0]).toMatchObject({ issue: "WT-3", issueTitle: null, issueStatus: null });
+    // No page reads the prompt of the first run: a watch without an issue is an ops or a check watch, with an empty
+    // prompt (ADR 0038). The body of the api, not the client: the parse of the client drops a key that the contract
+    // does not have.
+    const { body } = await call("GET", "/in-progress");
+    expect(body).toHaveLength(3);
+    for (const row of body as object[]) expect(row).not.toHaveProperty("prompt");
   });
 
   it("counts the runs, and gives the newest run with its heartbeat, and the pull request of the watch", async () => {

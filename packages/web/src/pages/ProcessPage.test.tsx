@@ -26,7 +26,7 @@ const client = () =>
         prMergedAt: "2026-10-21T00:00:00.000Z",
         latestRun: run({ id: "r4", status: "queued", kind: "merge" }),
       }),
-      inProgressWatch({ id: "w5", issue: null, prompt: "", latestRun: run({ id: "r5", status: "done", kind: "check", issue: null }) }),
+      inProgressWatch({ id: "w5", issue: null, latestRun: run({ id: "r5", status: "done", kind: "check", issue: null }) }),
     ],
     issues: async () => [
       issue({ key: "WT-12", status: "Scoping", closedAt: null }),

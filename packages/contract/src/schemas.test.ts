@@ -530,7 +530,6 @@ describe("the watch rows", () => {
     doneAt: null,
     issueTitle: null,
     issueStatus: null,
-    prompt: "Look at the logs",
     runCount: 0,
     doneRuns: 0,
     latestRun: null,

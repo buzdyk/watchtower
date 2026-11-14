@@ -155,7 +155,7 @@ describe("the live items", () => {
     const items = liveItems(MACHINES, {
       watches: [
         inProgressWatch({ id: "w1", issue: "WT-12", openQuestions: 1, latestRun: run({ id: "r1", status: "waiting" }) }),
-        inProgressWatch({ id: "w2", issue: "WT-14", issueTitle: null, prompt: "Look at the logs\nmore", latestRun: run({ id: "r2", issue: "WT-14", status: "done" }) }),
+        inProgressWatch({ id: "w2", issue: "WT-14", issueTitle: null, latestRun: run({ id: "r2", issue: "WT-14", status: "done" }) }),
         inProgressWatch({ id: "w3", issue: "WT-13", latestRun: null }),
       ],
       issues: [],
@@ -167,18 +167,19 @@ describe("the live items", () => {
     ]);
   });
 
-  it("gives a watch with no issue the first line of its prompt as the title, and the kind of its run when the prompt is empty", () => {
+  // Only an ops or a check watch has no issue, and its prompt is empty (ADR 0038).
+  it("gives an ops and a check watch the kind of its run as the title", () => {
     const items = liveItems(MACHINES, {
       watches: [
-        inProgressWatch({ id: "w1", issue: null, issueTitle: null, prompt: "Look at the logs\nmore", latestRun: run({ id: "r1", kind: "ops", issue: null }) }),
-        inProgressWatch({ id: "w2", issue: null, issueTitle: null, prompt: "", latestRun: run({ id: "r2", kind: "check", issue: null }) }),
+        inProgressWatch({ id: "w1", issue: null, issueTitle: null, latestRun: run({ id: "r1", kind: "ops", issue: null }) }),
+        inProgressWatch({ id: "w2", issue: null, issueTitle: null, latestRun: run({ id: "r2", kind: "check", issue: null }) }),
       ],
       issues: [],
       sightings: [],
     });
     expect(items.run.map((i) => [i.id, i.title])).toEqual([
       ["r2", "check run"],
-      ["r1", "Look at the logs"],
+      ["r1", "ops run"],
     ]);
   });
 

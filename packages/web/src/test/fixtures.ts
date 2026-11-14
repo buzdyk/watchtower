@@ -318,7 +318,6 @@ export function inProgressWatch(overrides: Partial<InProgressWatch> = {}): InPro
     ...watch(),
     issueTitle: "Sync the issues",
     issueStatus: "In Progress",
-    prompt: "",
     runCount: 1,
     doneRuns: 0,
     latestRun: run(),
