@@ -8810,6 +8810,18 @@ describe("check runs", () => {
       ]);
     });
 
+    // ADR 0036: a new release_test_pr of the store logs again, with no restart.
+    it("logs the line of the test tools when release_test_pr of the store changes and the runner cannot read the target repo", async () => {
+      const lines: string[] = [];
+      const store = await storeSettings({ releaseTestPr: null });
+      setup({ env, repos: { target: null }, settings: store.settings, log: (l) => lines.push(l) });
+      expect(lines.filter((l) => l.startsWith("release_test_pr"))).toEqual([]);
+      await store.write({ releaseTestPr: 123 });
+      expect(lines.filter((l) => l.startsWith("release_test_pr"))).toEqual([
+        "release_test_pr: the runner cannot read the GitHub repo of the origin of WATCHTOWER_REPO, so no check run gets the test tools of PR #123",
+      ]);
+    });
+
     it("posts a review thread with the github of the runner, starts an answer run, and ends done while that run goes on", async () => {
       const script: Script = async function* ({ call }) {
         yield init("sdk-1");
