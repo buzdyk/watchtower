@@ -44,7 +44,7 @@ export async function insertMessage(
 }
 
 // A row without a subagent ID, for example from before the subagent columns, has no subagent.
-// The actor and the via are for the feed only.
+// Message does not show the actor and the via.
 function toMessage(row: Row<typeof messages>): Message {
   const { subagentId, subagentLabel, actor: _actor, via: _via, ...rest } = row;
   return { ...rest, subagent: subagentId ? { id: subagentId, label: subagentLabel || "Subagent" } : null };

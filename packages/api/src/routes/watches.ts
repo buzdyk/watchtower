@@ -377,9 +377,10 @@ export async function draftWaitRun(store: Reader, watchId: string): Promise<stri
   return row?.id ?? null;
 }
 
-// The user or the overseer (by) ends the watch, after the checks of doneBlocker. A done watch stays as it is. A run that waits only for
-// the publish of its draft (draftWaitRun) ends done with the watch, and the draft stays unpublished. A watch with no
-// PR drops its waiting checks (ADR 0024). A watch with a PR keeps them for the merged-PR poll of the runner.
+// The user or the overseer (by) ends the watch, after the checks of doneBlocker. A done watch stays as it is. A run
+// that waits only for the publish of its draft (draftWaitRun) ends done with the watch, and the draft stays
+// unpublished. A watch with no PR drops its waiting checks (ADR 0024). A watch with a PR keeps them for the merged-PR
+// poll of the runner.
 async function markDone(store: Store, id: string, by: DoneBy): Promise<Watch> {
   const watch = await requireWatch(store, id);
   if (watch.doneAt) return watch;

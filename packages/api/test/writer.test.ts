@@ -94,7 +94,7 @@ describe.each(WRITERS)("the writes of table 2 with $name", ({ headers, actor, vi
     expect(events.find((e) => e.id === `extraction:${filed.id}-filed`)).toMatchObject({ actor, via });
     expect(events.find((e) => e.id === `extraction:${dropped.id}-dropped`)).toMatchObject({ actor, via });
     expect(events.find((e) => e.id === `extraction:${fixed.id}-fixed`)).toMatchObject({ actor, via });
-    // Message does not show the actor and the via: only the feed reads them.
+    // Message does not show the actor and the via.
     const [message] = (await call("GET", `/watches/${run.watchId}/messages`)).body.filter((m: { author: string }) => m.author === "user");
     expect(message).toMatchObject({ author: "user" });
     expect(Object.keys(message)).not.toContain("actor");
@@ -155,7 +155,7 @@ describe.each(WRITERS)("the writes of table 2 with $name", ({ headers, actor, vi
     await writer.runs.stop(chatRun.id);
     await writer.watches.done(watch.id);
     await writer.chats.close(chat.chat.id);
-    // Watch, Chat and Run do not show who marked done, closed or stopped: only the feed reads it.
+    // Watch, Chat and Run do not show who marked done, closed or stopped.
     const keys = async (path: string) => Object.keys((await call("GET", path)).body);
     expect(await keys(`/watches/${watch.id}`)).not.toContain("doneBy");
     expect(await keys(`/watches/${watch.id}`)).not.toContain("doneVia");
