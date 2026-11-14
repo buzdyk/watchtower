@@ -68,15 +68,6 @@ export async function requireWatch(store: Reader, id: string): Promise<Watch> {
   return row;
 }
 
-// requireWatch with a row lock (`for update`) until the commit. A create of a question in the watch takes it
-// before it reads the issue or writes a run. Each write runs in db.write, which first takes the global write lock
-// (ADR 0014), so the writes run one at a time on any pool or api process: the row lock is a second protection.
-export async function lockWatch(store: Store, id: string): Promise<Watch> {
-  const row = await first(store.select(fields(watches)).from(watches).where(eq(watches.id, id)).limit(1).for("update"));
-  if (!row) throw notFound("watch");
-  return row;
-}
-
 // Throws 409 when the watch is done. A done watch gets no new run, no new extraction and no new ask.
 export function requireNotDone(watch: Watch) {
   if (watch.doneAt) throw conflict("the watch is done");

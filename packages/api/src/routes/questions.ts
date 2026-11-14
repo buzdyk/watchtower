@@ -2,12 +2,12 @@ import { randomUUID } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { AnswerQuestion, CreateQuestion, Question, RecordDecision, UpdateQuestion } from "@watchtower/contract";
-import { type Api, first, type Reader, type Store } from "../db/index.ts";
+import { type Api, first, type Reader } from "../db/index.ts";
 import { fields, questions, type Row as StoredRow, runs } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
 import { requireNotStopped, requireRun } from "./runs.ts";
 import { addWakeup } from "./wakeups.ts";
-import { lockWatch, reopenForRun } from "./watches.ts";
+import { reopenForRun, requireWatch } from "./watches.ts";
 
 const ListQuery = Question.pick({ status: true, issue: true, runId: true }).partial();
 
@@ -30,8 +30,8 @@ function toQuestion({ answerOptionKey, answerText, answeredBy, answeredAt, toolC
 
 // The issue of the watch of the run, or null for a watch without an issue. The input has no issue: the
 // contract drops an issue that an old client sends.
-async function watchIssue(store: Store, run: { watchId: string }): Promise<string | null> {
-  return (await lockWatch(store, run.watchId)).issue;
+async function watchIssue(store: Reader, run: { watchId: string }): Promise<string | null> {
+  return (await requireWatch(store, run.watchId)).issue;
 }
 
 async function requireQuestion(store: Reader, id: string): Promise<Row> {
