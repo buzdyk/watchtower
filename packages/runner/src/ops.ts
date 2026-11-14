@@ -93,7 +93,9 @@ export const CLEANUP_TRIES = 3;
 export const RETRY_MS = 1_000;
 // The most time that a watcher stays paused, from the first pause to the end of the unpause. The paused api answers
 // no call, so this time stays below the timeout of the calls of the api client (DEFAULT_TIMEOUT_MS) and the lease of
-// the runner (LEASE_TTL_MS).
+// the runner (LEASE_TTL_MS). It is the sum of the timers and the timeouts of the pause, not a bound of the wall clock:
+// a timer that fires late and the read of .env before the unpause add their time, some milliseconds. The timeout of
+// the calls and the lease are 5 s and more above PAUSE_MAX_MS, so this time does not change them.
 export const PAUSE_MAX_MS = 25_000;
 // The most time that each docker compose pause and unpause of the pause of the watchers runs, before its SIGTERM.
 export const DOCKER_TIMEOUT_MS = 3_000;
