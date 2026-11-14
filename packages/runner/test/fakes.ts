@@ -572,7 +572,8 @@ export function release(over: Partial<Release> = {}): Release {
 export function fakeClient() {
   // The runner lease, as the API keeps it, on the clock of the test process. Two runners on one fake share it.
   const lease = { holder: null as RunnerLease | null };
-  // The drain record of the runner, as the API keeps it: drain sets it, endDrain removes it.
+  // The drain record of the runner, as the API keeps it: drain sets it, endDrain removes it, or with since only the
+  // record with that since.
   const drain = { record: null as RunnerDrain | null };
   // The postedAt of each reply, by reply ID, as the API stores it from replyRounds.posted and finish. stored(round)
   // gives the round with each stored postedAt.
@@ -835,8 +836,9 @@ export function fakeClient() {
         drain.record = { ...input, since: now, until: new Date(Date.parse(now) + DRAIN_MS).toISOString() };
         return drain.record;
       }),
-      endDrain: vi.fn(async (_options?: unknown) => {
-        drain.record = null;
+      // As the API: with since, only the record with that since goes.
+      endDrain: vi.fn(async ({ since }: { since?: string; team?: string } = {}) => {
+        if (since === undefined || drain.record?.since === since) drain.record = null;
       }),
     },
     asks: {

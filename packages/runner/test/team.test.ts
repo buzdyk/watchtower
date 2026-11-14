@@ -48,6 +48,7 @@ describe("teamClient", () => {
     // The team of the client replaces a team in the arguments.
     await api.runner.drain({ opsRunId: null, runner: lease.runner }, { team: "WT" });
     await api.runner.endDrain({ team: "WT" });
+    await api.runner.endDrain({ team: "WT", since: "2026-10-26T10:00:00.000Z" });
     await api.runner.report(runnerReport);
     await api.runner.get();
     const checkout = { status: "current", base: "main", commit: "abc", behind: 0, reason: null } as const;
@@ -59,6 +60,7 @@ describe("teamClient", () => {
     expect(fake.runner.release).toHaveBeenCalledWith({ runner: lease.runner }, { timeoutMs: 1_000, team: "NS" });
     expect(fake.runner.drain).toHaveBeenCalledWith({ opsRunId: null, runner: lease.runner }, NS);
     expect(fake.runner.endDrain).toHaveBeenCalledWith(NS);
+    expect(fake.runner.endDrain).toHaveBeenCalledWith({ since: "2026-10-26T10:00:00.000Z", team: "NS" });
     expect(fake.runner.report).toHaveBeenCalledWith(runnerReport, NS);
     expect(fake.runner.get).toHaveBeenCalledWith(NS);
     expect(fake.checkout.report).toHaveBeenCalledWith(checkout, NS);
