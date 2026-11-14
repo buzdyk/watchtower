@@ -741,7 +741,7 @@ check "a process that pnpm leaves running: the next install does not wait" \
 deps() { (cd "$1" && PATH="$tmp/pnpmbin:$PATH" "$repo/scripts/install-deps" "${@:2}"); }
 rm -f "$repo/.git/worktree-install.lock" "$tmp/install-gate"
 : >"$tmp/install-log"
-out=$(touch "$tmp/install-gate"; cd "$repo/.worktrees/lock1" && PATH="$tmp/pnpmbin:$PATH" make --no-print-directory install 2>&1); rc=$?
+out=$(touch "$tmp/install-gate"; cd "$repo/.worktrees/lock1" && PATH="$tmp/pnpmbin:$PATH" make --no-print-directory install RUNNER_PACKAGE=true 2>&1); rc=$?
 check "make install: exit 0, pnpm install in the checkout of the Makefile, no wait" \
   '[ $rc -eq 0 ] && [ "$(cat "$tmp/install-log" | tr "\n" " ")" = "start lock1 end lock1 " ] && [[ $out != *waiting* ]]'
 : >"$tmp/install-log"

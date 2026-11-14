@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mergeVerdict } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
-import { AUTO_MERGE, CONFIG_PATH, configLog, DEFAULT_CONFIG, DEV_AFTER_SCOPING, HANDOFF_AFTER_DEV, loadConfig, MERGE_MAIN, parseConfig, withMaxRunsFlag } from "../src/config.ts";
+import { AUTO_MERGE, CONFIG_PATH, configLog, configPath, DEFAULT_CONFIG, DEV_AFTER_SCOPING, HANDOFF_AFTER_DEV, loadConfig, MERGE_MAIN, parseConfig, withMaxRunsFlag } from "../src/config.ts";
+import { cliCheckout } from "../src/cli-checkout.ts";
 
 const HOLD_PATHS = [
   "docs/adrs/**",
@@ -188,6 +189,14 @@ describe("config", () => {
 
   it("names the file in a YAML syntax error", () => {
     expect(() => parseConfig("merge_main: never\nmerge_main: always\n", "x.yaml")).toThrow(/^x\.yaml: /);
+  });
+
+  // WT-794: the bin of the runner package points the runner at the watchtower.yaml of /workspace.
+  it("reads the watchtower.yaml of WATCHTOWER_WORKSPACE, else of the checkout of the cli", () => {
+    expect(configPath({ WATCHTOWER_WORKSPACE: "/workspace" })).toBe("/workspace/watchtower.yaml");
+    expect(configPath({ WATCHTOWER_WORKSPACE: "/workspace/" })).toBe("/workspace/watchtower.yaml");
+    expect(configPath({ WATCHTOWER_WORKSPACE: "" })).toBe(configPath({}));
+    expect(configPath({})).toBe(join(cliCheckout({}), "watchtower.yaml"));
   });
 
   // readFile, not loadConfig: a CONFIG_PATH that does not point at the file throws.

@@ -25,6 +25,7 @@ import { replyRoundRoutes, replyRoutes } from "./routes/reply-rounds.ts";
 import { reviewRoutes } from "./routes/reviews.ts";
 import { runRoutes } from "./routes/runs.ts";
 import { runnerRoutes, runnersRoutes } from "./routes/runner.ts";
+import { runnerPackageRoutes } from "./routes/runner-package.ts";
 import { searchRoutes } from "./routes/searches.ts";
 import { sightingRoutes } from "./routes/sightings.ts";
 import { wakeupRoutes } from "./routes/wakeups.ts";
@@ -35,6 +36,7 @@ import { watchRoutes } from "./routes/watches.ts";
 // in after that deletes the row.
 // changes: the feed of GET /events. eventPingMs: the interval of its ping event.
 // extractionAuto: the API does the action of the answer of each hint for EXTRACTION_QUESTION (WATCHTOWER_EXTRACTION_AUTO).
+// runnerPackageDir: the directory of the runner package of GET /runner-package. Default RUNNER_PACKAGE_DIR.
 export type AppOptions = {
   db: Db;
   changes: ChangeFeed;
@@ -42,9 +44,10 @@ export type AppOptions = {
   activityRetentionDays?: number;
   eventPingMs?: number;
   extractionAuto?: boolean;
+  runnerPackageDir?: string;
 };
 
-export function createApp({ db: store, changes, token, activityRetentionDays, eventPingMs, extractionAuto }: AppOptions) {
+export function createApp({ db: store, changes, token, activityRetentionDays, eventPingMs, extractionAuto, runnerPackageDir }: AppOptions) {
   const app = new Hono();
   // The routes write only through db.write.
   const db = api(store);
@@ -84,6 +87,7 @@ export function createApp({ db: store, changes, token, activityRetentionDays, ev
   app.route("/stacks", stackRoutes(db));
   app.route("/runner", runnerRoutes(db));
   app.route("/runners", runnersRoutes(db));
+  app.route("/runner-package", runnerPackageRoutes({ contract: CONTRACT_VERSION, dir: runnerPackageDir }));
   app.route("/ops", opsRoutes(db));
   app.route("/releases", releaseRoutes(db));
   app.route("/supervisor", supervisorRoutes(db));

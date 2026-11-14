@@ -1417,6 +1417,13 @@ export const RunnerLease = TakeLease.extend({ expiresAt: Timestamp });
 // expired. Null when no runner holds it.
 export const RunnerState = z.object({ team: Team, report: RunnerReport.nullable(), lease: RunnerLease.nullable() });
 
+// The contract version of GET /health: 64 hex characters.
+export const ContractVersion = z.string().regex(/^[0-9a-f]{64}$/, "a contract version: 64 hex characters");
+
+// The query of GET /runner-package (ADR 0033, Runner package): the contract version of the package. The api serves
+// only the package of its own contract, as gzip tar. watchtower install of the runner package reads it.
+export const RunnerPackageQuery = z.object({ contract: ContractVersion });
+
 // --- Ops ---------------------------------------------------------------------
 
 // The query of POST /runs/claim and GET /wakeups. kind=ops: only ops runs and their wakeups, for the

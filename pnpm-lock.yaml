@@ -75,16 +75,15 @@ importers:
       '@watchtower/contract':
         specifier: workspace:*
         version: link:../contract
+      tsx:
+        specifier: ^4.23.15
+        version: 4.23.15
       yaml:
         specifier: ^2.9.1
         version: 2.9.1
       zod:
         specifier: ^4.6.7
         version: 4.6.7
-    devDependencies:
-      tsx:
-        specifier: ^4.23.15
-        version: 4.23.15
 
   packages/web:
     dependencies:

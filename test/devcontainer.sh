@@ -114,6 +114,45 @@ check "repos.sh with no GH_TOKEN and no clone stops with exit 1, before git clon
   '[ $rc -eq 1 ] && [[ $log != *"git clone"* ]]'
 check "post-create.sh runs repos.sh" 'grep -qxF "bash .devcontainer/repos.sh" .devcontainer/post-create.sh'
 
+# WT-794: the watchtower devcontainer and the template of a project devcontainer make and join the shared network
+# (ADR 0033). The api of the watchtower devcontainer is at http://watchtower:8100 on it.
+net='docker network inspect watchtower-shared >/dev/null 2>&1 || docker network create watchtower-shared >/dev/null'
+wt_init=$(jsonc_of .devcontainer/devcontainer.json 'j.initializeCommand')
+wt_args=$(jsonc_of .devcontainer/devcontainer.json 'j.runArgs.join(" ")')
+check "the watchtower devcontainer makes the shared network" '[[ $wt_init == *"$net"* ]]'
+check "the watchtower devcontainer joins the shared network with the alias watchtower" \
+  '[[ " $wt_args " == *" --network watchtower-shared --network-alias watchtower "* ]]'
+tpl=devcontainer/project/.devcontainer
+tpl_init=$(jsonc_of $tpl/devcontainer.json 'j.initializeCommand')
+tpl_args=$(jsonc_of $tpl/devcontainer.json 'j.runArgs.join(" ")')
+check "the project template makes the shared network" '[[ $tpl_init == *"$net"* ]]'
+check "the project template joins the shared network" '[[ " $tpl_args " == *" --network watchtower-shared "* ]]'
+check "the project template reads the api of the watchtower devcontainer" \
+  '[ "$(jsonc_of $tpl/devcontainer.json "j.containerEnv.WATCHTOWER_API_URL")" = http://watchtower:8100 ]'
+check "the project template has the feature watchtower-runner" \
+  '[ "$(jsonc_of $tpl/devcontainer.json "JSON.stringify(j.features[\"./watchtower-runner\"])")" = "{}" ]'
+check "the project template mounts ~/.claude for the Claude login" \
+  '[ "$(jsonc_of $tpl/devcontainer.json "j.mounts.filter((m) => m.includes(\"target=/home/vscode/.claude,\")).length")" = 1 ]'
+check "the feature starts the runner and the supervisor on each start" \
+  '[ "$(jsonc_of $tpl/watchtower-runner/devcontainer-feature.json "j.postStartCommand")" = "watchtower start" ]'
+keys=$(sed -n 's/^\([A-Z_]*\)=.*/\1/p' $tpl/.env.example | tr '\n' ' ')
+check "the .env.example of the template has the keys of a project" \
+  '[ "$keys" = "GH_TOKEN LINEAR_TOKEN WATCHTOWER_TOKEN WATCHTOWER_TEAM WATCHTOWER_REPO " ]'
+
+# scripts/project-devcontainer copies the template, keeps a file that the project has, and copies the bin of the
+# runner package into the feature.
+proj=$(mktemp -d)
+mkdir -p "$proj/.devcontainer"
+echo '{ "name": "mine" }' >"$proj/.devcontainer/devcontainer.json"
+out=$(scripts/project-devcontainer "$proj")
+check "project-devcontainer keeps the devcontainer.json of the project" \
+  '[ "$(cat "$proj/.devcontainer/devcontainer.json")" = "{ \"name\": \"mine\" }" ] && [[ $out == *"kept    $proj/.devcontainer/devcontainer.json"* ]]'
+check "project-devcontainer makes the other files of the template" \
+  'cmp -s $tpl/post-create.sh "$proj/.devcontainer/post-create.sh" && cmp -s $tpl/repos.sh "$proj/.devcontainer/repos.sh" && cmp -s $tpl/.env.example "$proj/.devcontainer/.env.example"'
+check "project-devcontainer copies the feature with the bin of the runner package" \
+  'cmp -s packages/runner/bin/watchtower "$proj/.devcontainer/watchtower-runner/watchtower" && [ -x "$proj/.devcontainer/watchtower-runner/watchtower" ] && [ -x "$proj/.devcontainer/watchtower-runner/install.sh" ]'
+rm -rf "$proj"
+
 # Version 2.17.0 of the docker-in-docker feature has the dockerDefaultAddressPool option. The lock
 # must not go below it.
 version=$(node -e '

@@ -363,6 +363,13 @@ describe("cliCheckout", () => {
     expect(readFileSync(join(cliCheckout(), "Makefile"), "utf8")).toMatch(/^prune:\n\t.* packages\/runner\/bin\/prune$/m);
     expect(join(cliCheckout(), "packages/runner/bin/prune")).toBe(PRUNE_SCRIPT);
   });
+
+  // WT-794: a cli of the runner package keeps .data/ and reads watchtower.yaml in the /workspace of the devcontainer.
+  it("is WATCHTOWER_WORKSPACE when the env has it", () => {
+    expect(cliCheckout({ WATCHTOWER_WORKSPACE: "/workspace" })).toBe("/workspace");
+    expect(cliCheckout({ WATCHTOWER_WORKSPACE: "/workspace/" })).toBe("/workspace");
+    expect(cliCheckout({ WATCHTOWER_WORKSPACE: "" })).toBe(cliCheckout({}));
+  });
 });
 
 describe("cli supervise", () => {

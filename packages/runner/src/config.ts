@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { parse } from "yaml";
+import { cliCheckout } from "./cli-checkout.ts";
 
 // When the runner queues a merge run on an open PR that is behind origin/<prBase> (ADR 0013).
 // never: no merge run. conflicts: only when a merge of origin/<prBase> has conflicts. always: on each new
@@ -82,8 +83,14 @@ export type Setting = keyof typeof SETTINGS | "merge_hold_paths" | "release_test
 // settings that a flag of serve sets, over the file.
 export type LoadedConfig = { config: Config; read: boolean; set: Setting[]; flags?: Setting[] };
 
-// watchtower.yaml at the root of this checkout, not of the target repo of the runner.
-export const CONFIG_PATH = fileURLToPath(new URL("../../../watchtower.yaml", import.meta.url));
+// watchtower.yaml at the root of the checkout of the cli (cliCheckout), not of the target repo of the runner. From the
+// runner package, that is the /workspace of the devcontainer, not the install path of the package (ADR 0033, Runner
+// package).
+export function configPath(env: NodeJS.ProcessEnv = process.env): string {
+  return join(cliCheckout(env), "watchtower.yaml");
+}
+
+export const CONFIG_PATH = configPath();
 
 // The config of the runner, from the file at path. A file that does not exist gives DEFAULT_CONFIG, with read
 // false. Throws on a key or a value that the runner does not know.

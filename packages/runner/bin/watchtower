@@ -1,0 +1,215 @@
+#!/bin/sh
+# watchtower: the bin of the runner package (ADR 0033, Runner package). A project devcontainer gets it from the
+# devcontainer feature watchtower-runner, at /usr/local/bin/watchtower. The watchtower devcontainer does not use it:
+# it runs the runner and the supervisor from its /workspace checkout (make runner, make supervisor).
+#
+#   watchtower install <contract>  Install the package of the contract version from the api, then make it current.
+#   watchtower runner              Stop the runner of the devcontainer, then start it on the current package.
+#   watchtower supervisor          Start the loop of the supervisor, when it does not run.
+#   watchtower start               The postStartCommand of the feature: install the package of the api when the
+#                                  current package has another contract, then start the runner and the supervisor.
+#   watchtower supervise           The supervisor itself, in the foreground. scripts/supervisor-loop runs it.
+#   watchtower prune               The docker prune of the package (bin/prune).
+#
+# Settings, from the env:
+#   WATCHTOWER_API_URL    The api. Default http://watchtower:8100: the watchtower devcontainer on the shared network.
+#   WATCHTOWER_TOKEN      The token of the api.
+#   WATCHTOWER_HOME       The packages and the current link. Default $HOME/.watchtower.
+#   WATCHTOWER_WORKSPACE  The checkout of the devcontainer: .data/ and watchtower.yaml. Default /workspace. The runner and
+#                         the supervisor get it, and use it as their checkout (cliCheckout).
+#   WATCHTOWER_STOP_WAIT  Seconds that the stop of the runner waits after SIGTERM, then SIGKILL. Default 30.
+#   WATCHTOWER_API_WAIT   Seconds that start waits for GET /health of the api. Default 60.
+#
+# Install: the package goes to a new directory of $WATCHTOWER_HOME/packages, and pnpm installs its dependencies
+# there. Only after each step exits 0 does a rename put the new current link in place. A rename is atomic, so a failed,
+# killed or timed-out install keeps the old package current and runnable. Each install removes the packages that are
+# not the current one or the one before it.
+#
+# Each command but install runs the bin of the current package when there is one: a new package also brings a new
+# bin. install always runs this bin, so a package with a broken bin can still be replaced.
+set -u
+
+home=${WATCHTOWER_HOME:-$HOME/.watchtower}
+ws=${WATCHTOWER_WORKSPACE:-/workspace}
+api=${WATCHTOWER_API_URL:-http://watchtower:8100}
+data=$ws/.data
+current=$home/current
+runner_pid=$data/runner.pid
+runner_log=$data/runner.log
+supervisor_pid=$data/supervisor.pid
+supervisor_log=$data/supervisor.log
+
+fail() {
+  echo "watchtower: $*" >&2
+  exit 1
+}
+
+cmd=${1:-}
+[ $# -gt 0 ] && shift
+
+own=$(readlink -f "$0" 2>/dev/null || echo "$0")
+pkg_bin=$current/bin/watchtower
+if [ "$cmd" != install ] && [ -z "${WATCHTOWER_BIN_PACKAGE:-}" ] && [ -x "$pkg_bin" ] &&
+  [ "$(readlink -f "$pkg_bin")" != "$own" ]; then
+  WATCHTOWER_BIN_PACKAGE=1 exec "$pkg_bin" "$cmd" "$@"
+fi
+
+# The api answers with the body of the path on stdout.
+api_get() {
+  curl -fsS --max-time "${2:-30}" ${WATCHTOWER_TOKEN:+-H "Authorization: Bearer $WATCHTOWER_TOKEN"} "$api$1"
+}
+
+valid_contract() {
+  printf '%s' "$1" | grep -Eqx '[0-9a-f]{64}'
+}
+
+# The contract of GET /health, or nothing when the api does not answer.
+api_contract() {
+  api_get /health 10 2>/dev/null | sed -n 's/.*"contract":"\([0-9a-f]*\)".*/\1/p'
+}
+
+current_contract() {
+  cat "$current/CONTRACT" 2>/dev/null
+}
+
+# True when the pid of the file is alive and its command line has each of the words.
+alive() {
+  pid=$(cat "$1" 2>/dev/null) || return 1
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || return 1
+  line=$(tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null) || return 1
+  shift
+  for word in "$@"; do
+    case "$line" in *"$word"*) ;; *) return 1 ;; esac
+  done
+}
+
+install_package() {
+  contract=${1:-}
+  valid_contract "$contract" || fail "install: the contract must be 64 hex characters, not '$contract'."
+  command -v pnpm >/dev/null || fail "install: pnpm is not on PATH."
+  mkdir -p "$home/packages" || fail "install: cannot make $home/packages."
+  dir=$(mktemp -d "$home/packages/$contract.XXXXXX") || fail "install: cannot make a directory in $home/packages."
+  # A failed step removes the new directory. The current link does not change.
+  trap 'rm -rf "$dir"' EXIT
+  trap 'exit 143' TERM INT
+  echo "watchtower: install: the package of contract $contract from $api"
+  api_get "/runner-package?contract=$contract" 300 >"$dir.tgz" ||
+    { rm -f "$dir.tgz"; fail "install: the api did not give the package of contract $contract."; }
+  tar -xzf "$dir.tgz" -C "$dir" || { rm -f "$dir.tgz"; fail "install: the package does not extract."; }
+  rm -f "$dir.tgz"
+  [ "$(cat "$dir/CONTRACT" 2>/dev/null)" = "$contract" ] || fail "install: the package is not of contract $contract."
+  (cd "$dir" && CI=1 pnpm install --frozen-lockfile --prod --filter "@watchtower/runner...") ||
+    fail "install: pnpm install of the package failed."
+  [ -x "$dir/packages/runner/node_modules/.bin/tsx" ] || fail "install: the package has no tsx after pnpm install."
+  chmod 755 "$dir"
+  previous=$(readlink "$current" 2>/dev/null || true)
+  ln -s "$dir" "$current.new.$$" && mv -T "$current.new.$$" "$current" ||
+    { rm -f "$current.new.$$"; fail "install: cannot make $dir current."; }
+  trap - EXIT
+  echo "watchtower: install: $dir is current"
+  # The packages that are not current and not the one before it, also the directories of a killed install.
+  for old in "$home"/packages/*; do
+    [ -e "$old" ] || continue
+    [ "$old" = "$dir" ] || [ "$old" = "$previous" ] || rm -rf "$old"
+  done
+}
+
+require_package() {
+  [ -x "$current/packages/runner/node_modules/.bin/tsx" ] ||
+    fail "no package is installed in $home. Run watchtower install <contract>."
+}
+
+stop_runner() {
+  alive "$runner_pid" cli.ts serve || { rm -f "$runner_pid"; return 0; }
+  pid=$(cat "$runner_pid")
+  echo "watchtower: runner: stopping $pid"
+  # The runner leads its own session and process group: the signal reaches each of its processes.
+  kill -TERM "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null
+  wait=${WATCHTOWER_STOP_WAIT:-30}
+  while [ "$wait" -gt 0 ] && kill -0 "$pid" 2>/dev/null; do
+    sleep 1
+    wait=$((wait - 1))
+  done
+  if kill -0 "$pid" 2>/dev/null; then
+    echo "watchtower: runner: $pid did not stop, SIGKILL"
+    kill -KILL "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null
+  fi
+  rm -f "$runner_pid"
+}
+
+# The process of $2... detached from the stdio of the caller, in a session of its own, with its pid in the file $1.
+# Waits up to 1 s for the pid file.
+detach() {
+  file=$1
+  log=$2
+  shift 2
+  rm -f "$file"
+  setsid sh -c 'echo $$ >"$0"; exec "$@"' "$file" "$@" </dev/null >>"$log" 2>&1 &
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    [ -s "$file" ] && break
+    sleep 0.1
+  done
+}
+
+start_runner() {
+  [ -z "${WATCHTOWER_RUN:-}" ] || fail "runner: WATCHTOWER_RUN is set: a run of the runner never starts a runner."
+  require_package
+  stop_runner
+  mkdir -p "$data"
+  pkg=$(readlink -f "$current")
+  detach "$runner_pid" "$runner_log" env -C "$pkg/packages/runner" WATCHTOWER_WORKSPACE="$ws" \
+    node_modules/.bin/tsx src/cli.ts serve
+  [ -s "$runner_pid" ] || fail "runner: no pid in $runner_pid. See $runner_log."
+  echo "watchtower: runner: $(cat "$runner_pid"), package $pkg, log in $runner_log"
+}
+
+start_supervisor() {
+  [ -z "${WATCHTOWER_RUN:-}" ] || fail "supervisor: WATCHTOWER_RUN is set: a run of the runner never starts a supervisor."
+  require_package
+  if alive "$supervisor_pid" supervisor-loop; then
+    echo "watchtower: supervisor: runs, $(cat "$supervisor_pid")"
+    return 0
+  fi
+  mkdir -p "$data"
+  # The paths go through the current link: when the supervisor exits with 75 after an install, the loop starts the
+  # supervisor of the new package (scripts/supervisor-loop).
+  detach "$supervisor_pid" "$supervisor_log" sh "$current/scripts/supervisor-loop" "$current/bin/watchtower" supervise
+  [ -s "$supervisor_pid" ] || fail "supervisor: no pid in $supervisor_pid. See $supervisor_log."
+  echo "watchtower: supervisor: $(cat "$supervisor_pid"), log in $supervisor_log"
+}
+
+start() {
+  contract=
+  for _ in $(seq 1 "${WATCHTOWER_API_WAIT:-60}"); do
+    contract=$(api_contract)
+    [ -n "$contract" ] && break
+    sleep 1
+  done
+  if [ -z "$contract" ]; then
+    echo "watchtower: start: the api at $api does not answer, so the package stays as it is." >&2
+  elif [ "$(current_contract)" != "$contract" ]; then
+    # A subshell: a failed install ends only the subshell, and the old package stays current.
+    (install_package "$contract") || echo "watchtower: start: the install failed, so the package stays as it is." >&2
+  fi
+  # No process survives a restart of the container: a pid of the files is of an earlier start.
+  rm -f "$runner_pid" "$supervisor_pid"
+  "$current/bin/watchtower" runner || exit 1
+  "$current/bin/watchtower" supervisor || exit 1
+}
+
+case "$cmd" in
+  install) install_package "$@" ;;
+  runner) start_runner ;;
+  supervisor) start_supervisor ;;
+  start) start ;;
+  supervise)
+    require_package
+    pkg=$(readlink -f "$current")
+    exec env -C "$pkg/packages/runner" WATCHTOWER_WORKSPACE="$ws" node_modules/.bin/tsx src/cli.ts supervise
+    ;;
+  prune) exec "$current/packages/runner/bin/prune" "$@" ;;
+  *)
+    sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' >&2
+    exit 2
+    ;;
+esac
