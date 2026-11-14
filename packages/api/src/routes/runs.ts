@@ -169,7 +169,7 @@ async function endParentWatch(tx: Store, before: RunRow, row: RunRow) {
 // not get keeps the watch open until the end of its own turn. The ack ends the watch of an ended ops run or check
 // run, and the watch of a scoping run that ended done when its draft is published with a child
 // (closePublishedParent).
-export async function endOpsWatchAfterAck(tx: Store, wakeup: { runId: string; createdAt: string }) {
+export async function closeWatchAfterAck(tx: Store, wakeup: { runId: string; createdAt: string }) {
   const row = await first(tx.select(fields(runs)).from(runs).where(eq(runs.id, wakeup.runId)).limit(1));
   if (!row || !isEnded(row.status) || !row.lastHeartbeatAt) return;
   if (Date.parse(row.lastHeartbeatAt) < Date.parse(wakeup.createdAt)) return;

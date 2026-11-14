@@ -43,8 +43,8 @@ async function epic(prior?: (client: Client) => Promise<string>) {
   return t;
 }
 
-// A dev run of a new watch of WT-1 that sets the PR and ends done. Gives the ID of the watch.
-async function devWithPr(client: Client): Promise<string> {
+// A scoping run of a new watch of WT-1 that sets the PR and ends done. Gives the ID of the watch.
+async function withPr(client: Client): Promise<string> {
   const { run } = await client.watches.create({ issue: "WT-1" });
   await client.runs.update(run.id, { status: "running" });
   await client.watches.setPr(run.watchId!, { prUrl: PR(7) });
@@ -146,7 +146,7 @@ describe("close of a parent watch", () => {
   });
 
   it("keeps a watch with a PR open after the publish of its scoping run", async () => {
-    const { client, run, publish, doneAt } = await epic(devWithPr);
+    const { client, run, publish, doneAt } = await epic(withPr);
     await client.runs.update(run.id, { status: "done" });
     await publish();
     expect(await doneAt()).toBeNull();
@@ -174,6 +174,22 @@ describe("close of a parent watch", () => {
     const extractionId = await devRun(other.client, other.run.watchId!, PR(9), true);
     await other.client.extractions.drop(extractionId!);
     expect(await other.doneAt()).toBeNull();
+  });
+
+  it("keeps a parent watch with a dev run and no PR open after the last extraction", async () => {
+    // The extraction of the scoping run keeps the watch open. A dev run of the watch fails and sets no PR.
+    const { client, run, publish, doneAt } = await epic();
+    const recorded = await client.extractions.record({ runId: run.id, ...extraction });
+    await client.runs.update(run.id, { status: "done" });
+    await publish();
+    expect(await doneAt()).toBeNull();
+    await syncTodo(client);
+    const dev = await client.runs.create({ watchId: run.watchId!, kind: "implementation" });
+    await client.runs.update(dev.id, { status: "running" });
+    await client.runs.update(dev.id, { status: "failed" });
+    expect((await client.watches.get(run.watchId!)).prUrl).toBeNull();
+    await client.extractions.drop(recorded.id);
+    expect(await doneAt()).toBeNull();
   });
 
   it("a parent watch that closes drops its waiting checks with the no-pr reason", async () => {
@@ -205,7 +221,7 @@ describe("close of a parent watch", () => {
   });
 
   // A failed ack is sent again on a later poll, also after the end of the turn. The delivered ack then closes the
-  // watch (endOpsWatchAfterAck).
+  // watch (closeWatchAfterAck).
   it("closes at the ack of a chat-reply wakeup that comes after the end of the resumed run", async () => {
     const { client, run, publish, doneAt } = await epic();
     await client.runs.update(run.id, { sdkSessionId: "sdk-1" });
