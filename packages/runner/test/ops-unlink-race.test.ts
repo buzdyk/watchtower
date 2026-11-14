@@ -634,6 +634,11 @@ describe("a pull whose fast-forward git refuses, in a git repo", () => {
       await call(OP_FINISH, { status: "failed", summary: "The merge failed." });
       expect(tools.finished()!.summary).not.toMatch(/put .* back to HEAD/);
       expect(tools.finished()!.summary).not.toContain("The supervisor removed");
+      expect(res.mergeRefused).toBe(true);
+      expect(tools.finished()!.summary).toContain(
+        "git refused the merge, so it changed no file. A local change or an untracked file of a person blocks the merge. A person commits, stashes or removes it, then starts a new pull.",
+      );
+      expect(tools.finished()!.summary).not.toContain("When the stopped merge left changes to tracked files");
     });
   }
 });

@@ -67,7 +67,8 @@ A release then runs its follow-up, as in ADR 0023. No input of the agent goes in
   move, and no change from before the merge step goes.
 - When git refuses the merge because a local change or an untracked file is in the way ("would be
   overwritten by merge"), git changed no file. Then no removal and no restore runs: each change is
-  of a person.
+  of a person. `op_execute` gives `mergeRefused: true`. The summary says that git changed no file,
+  and that a person commits, stashes or removes the change or the file before a new run.
 - The supervisor pauses `watchtower-api` and `watchtower-web` (`docker compose pause`) for the merge
   step and the cleanup after it, then unpauses them. The reads of the paths come after the pause,
   just before the merge. A service that does not run gets no pause. A service that is paused

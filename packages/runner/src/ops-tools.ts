@@ -853,7 +853,13 @@ export function createOpsTools({
       } else if (pulls) {
         out.push("Nothing was reset, stashed or forced.");
         // Each failure of the merge step that reaches this branch did not move HEAD, and was not aborted.
-        if (executed.failedStep === mergeStep) out.push(restoredLine(executed, action) ?? leftChanges);
+        if (executed.failedStep === mergeStep) {
+          out.push(
+            executed.mergeRefused
+              ? `git refused the merge, so it changed no file. A local change or an untracked file of a person blocks the merge. A person commits, stashes or removes it, then starts a new ${action}.`
+              : (restoredLine(executed, action) ?? leftChanges),
+          );
+        }
       }
       if (pulls && isMerge(executed.failedStep) && UNLINK_FAILED.test(executed.outputTail)) out.push(unlinkLine(action));
       if (pulls && (executed.removedFiles || executed.keptFiles)) out.push(removedLine(executed));

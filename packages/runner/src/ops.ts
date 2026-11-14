@@ -208,6 +208,9 @@ export type ExecuteResult = {
   // pull and release: true when git cannot read MERGE_HEAD before the merge step. Then the merge did not run, the
   // merge step failed with the exit code of the read, and the output has the read.
   mergeNotRun?: true;
+  // pull and release: true when git refused the merge because a local change or an untracked file of a person is in
+  // the way (MERGE_REFUSED). Then git changed no file, and no cleanup ran.
+  mergeRefused?: true;
   // pull and release: the paths that the supervisor removed after a failed merge. They are untracked files
   // that origin/main adds, and that did not exist before the merge step. None when no cleanup ran, or when git cannot
   // read which of these paths are untracked: then nothing is removed, and keptFiles has each of them.
@@ -395,6 +398,8 @@ export function createOps({
     let mergeOfRun = false;
     // True when git cannot read MERGE_HEAD before the merge step: then the merge did not run.
     let mergeNotRun = false;
+    // True when git refused the merge: it changed no file.
+    let mergeRefused = false;
     // The paths that origin/main adds, read before the merge step, with the ones that existed in the work tree then.
     // Null when git cannot read them: then no cleanup runs after a failed merge.
     let added: Added | null = null;
@@ -451,7 +456,8 @@ export function createOps({
             // A merge that failed and did not move HEAD can leave the new files of origin/main as untracked files,
             // and changes to the tracked files that it changes. When HEAD moved, or git cannot read it, the files
             // can be in HEAD: they stay. A merge that git refused changed no file: each change is of a person.
-            if (!merged && after !== null && after === before && !MERGE_REFUSED.test(result.output)) {
+            mergeRefused = !merged && MERGE_REFUSED.test(result.output);
+            if (!merged && after !== null && after === before && !mergeRefused) {
               if (added) cleaned = await removeAdded(added);
               if (touched && (await noMergeInProgress())) restored = await restoreTouched(touched);
             }
@@ -470,6 +476,7 @@ export function createOps({
       ...(stillPaused.length ? { stillPaused, unpauseCommand: `docker ${(await compose("unpause", ...stillPaused)).join(" ")}` } : {}),
       ...(unpausedEarly ? { unpausedEarly: true as const } : {}),
       ...(mergeNotRun ? { mergeNotRun } : {}),
+      ...(mergeRefused ? { mergeRefused: true as const } : {}),
     };
     const release = action === "release" ? await sinceRelease() : {};
     if (action === "release" && end.exitCode === 0) {
