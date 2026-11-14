@@ -4397,6 +4397,7 @@ describe("handoff shape", () => {
       outputThreshold: null,
       lightThreshold: null,
       skimMaxLines: null,
+      reviewPaths: null,
     };
     const v = view(fakeClient({ getWatch: async () => withRuns(run({ kind: "handoff", status: "done", handoffShape })) }), "/watches/w1");
     await openRuns(user, v);
@@ -4418,6 +4419,7 @@ describe("handoff shape", () => {
       outputThreshold: 0.8,
       lightThreshold: 0.8,
       skimMaxLines: 50,
+      reviewPaths: [],
     };
     const v = view(fakeClient({ getWatch: async () => withRuns(run({ kind: "handoff", status: "done", handoffShape })) }), "/watches/w1");
     await openRuns(user, v);

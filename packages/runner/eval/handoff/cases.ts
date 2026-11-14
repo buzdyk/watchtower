@@ -41,8 +41,8 @@ function parseLines<T extends z.ZodType>(schema: T, text: string, path: string, 
 
 export const readCases = (path: string): Case[] => parseLines(Case, readFileSync(path, "utf8"), path);
 
-// The PR touches a merge hold path of the default config: rule 4 gives it full review, whatever Jev answers.
-const HOLD = DEFAULT_TEAM_SETTINGS.mergeHoldPaths.map(globRegex);
+// The PR touches a full review path of the default settings: rule 4 gives it full review, whatever Jev answers.
+const HOLD = DEFAULT_TEAM_SETTINGS.fullReviewPaths.map(globRegex);
 export const heldCase = (c: Pick<Case, "files">) => c.files.some((f) => HOLD.some((glob) => glob.test(f.path)));
 
 // The answer of Jev for a case: the model that answered, pOutput and pLight. All three are null when the call failed.
@@ -63,7 +63,7 @@ export const parseResults = (text: string, path: string): Result[] =>
 export const THRESHOLDS = [0.4, 0.45, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9];
 
 // One row for each threshold of each axis (README.md). pick: the lowest threshold with no miss, or null. A held case
-// counts as a review miss, so the review pick does not depend on the hold-path rule (WT-845).
+// counts as a review miss, so the review pick does not depend on the full review paths of rule 4 (WT-845).
 export function report(results: Result[], thresholds = THRESHOLDS) {
   const scored = results.filter(
     (r): r is Result & { pOutput: number; pLight: number } => r.model !== null && r.pOutput !== null && r.pLight !== null,

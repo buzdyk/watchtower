@@ -751,9 +751,12 @@ export const HandoffProof = z.enum(["shots", "output"]);
 // reviewer subagent, the fixes of the main agent and the verdicts of a new reviewer subagent. full: steps 1 to 3 of
 // /handoff-pr.
 export const HandoffReview = z.enum(["skim", "light", "full"]);
-// Why an axis of the shape took its value: Jev was sure, Jev was not sure, no Jev answer, a merge hold path, the
-// fullHandoff flag of the watch, or a small branch (the size rule, only for the review).
-export const ShapeReason = z.enum(["jev", "jev-unsure", "no-jev", "hold-path", "user", "size"]);
+// Why an axis of the shape took its value: Jev was sure, Jev was not sure, no Jev answer, a full review path (rule 4,
+// only for the review), the fullHandoff flag of the watch, or a small branch (the size rule, only for the review).
+// hold-path: a merge hold path, the rule 4 of before WT-845. Only a stored shape has it.
+export const ShapeReason = z.enum(["jev", "jev-unsure", "no-jev", "review-path", "hold-path", "user", "size"]);
+// The most paths that a shape records in reviewPaths.
+export const REVIEW_PATHS_MAX = 20;
 // The reasons that end the pick (ADR 0031, rules 1 and 2): both axes have the same one, and no Jev answer.
 const pickEnds: ReadonlySet<string> = new Set(["user", "no-jev"]);
 // The threshold that the read gives each axis of a stored shape with a Jev answer and no threshold keys: the fixed
@@ -782,6 +785,9 @@ const ShapeFields = z
     lightThreshold: z.number().min(0).max(1).nullable(),
     // The skimMaxLines of the settings of the team at the pick: the limit of the size rule. Null when no Jev answer.
     skimMaxLines: z.number().int().min(0).nullable(),
+    // The paths of the branch that matched the fullReviewPaths of the settings of the team at the pick (rule 4),
+    // sorted, at most REVIEW_PATHS_MAX. [] when none matched. Null when no Jev answer.
+    reviewPaths: z.array(z.string().min(1)).max(REVIEW_PATHS_MAX).nullable(),
   })
   .superRefine((shape, ctx) => {
     const fail = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
@@ -797,6 +803,7 @@ const ShapeFields = z
       for (const key of jevKeys) {
         if (shape[key] !== null) fail(key, "a shape with no Jev answer has no Jev model, no probabilities, no thresholds and no size limit");
       }
+      if (shape.reviewPaths !== null) fail("reviewPaths", "a shape with no Jev answer has no review paths");
       return;
     }
     // Rules 3 and 4: Jev answered.
@@ -809,6 +816,8 @@ const ShapeFields = z
     }
     if (shape.proofReason === "hold-path") fail("proofReason", "hold-path applies only to the review");
     if (shape.reviewReason === "hold-path" && shape.review !== "full") fail("review", "hold-path gives the full review");
+    if (shape.proofReason === "review-path") fail("proofReason", "review-path applies only to the review");
+    if (shape.reviewReason === "review-path" && shape.review !== "full") fail("review", "review-path gives the full review");
     // The size rule: only it gives skim, and only with output proof.
     if (shape.proofReason === "size") fail("proofReason", "size applies only to the review");
     if (shape.reviewReason === "size" && shape.review !== "skim") fail("review", "size gives the skim review");
@@ -816,8 +825,23 @@ const ShapeFields = z
     if (shape.review === "skim" && shape.proof !== "output") fail("proof", "the skim review has output proof");
   });
 // The shape that the runner writes. Rule 3 also: jev needs a probability at or above the threshold of its axis, and
-// jev-unsure a probability below it.
+// jev-unsure a probability below it. Rule 4: with a Jev answer, reviewPaths is a sorted list with no repeats, and
+// review-path is the review reason exactly when the list is not empty. hold-path is only for a stored shape.
 export const HandoffShape = ShapeFields.superRefine((shape, ctx) => {
+  const fail = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
+  for (const key of ["proofReason", "reviewReason"] as const) {
+    if (shape[key] === "hold-path") fail(key, "hold-path is only for a stored shape: rule 4 gives review-path");
+  }
+  if (shape.model !== null) {
+    const paths = shape.reviewPaths;
+    if (paths === null) fail("reviewPaths", "a shape with a Jev answer has the review paths");
+    else {
+      if (paths.some((path, i) => i > 0 && paths[i - 1]! >= path)) fail("reviewPaths", "the review paths are sorted, with no repeats");
+      if ((shape.reviewReason === "review-path") !== (paths.length > 0)) {
+        fail("reviewReason", "review-path is the review reason exactly when a path matched");
+      }
+    }
+  }
   const axes = [
     { key: "proof", reason: shape.proofReason, p: shape.pOutput, threshold: shape.outputThreshold },
     { key: "review", reason: shape.reviewReason, p: shape.pLight, threshold: shape.lightThreshold },
@@ -829,14 +853,15 @@ export const HandoffShape = ShapeFields.superRefine((shape, ctx) => {
   }
 });
 // The shape of a stored run. A shape from before the thresholds or the size limit has no key for them: the read gives
-// OLD_SHAPE_THRESHOLD and OLD_SHAPE_SKIM_MAX_LINES with a Jev answer, and null with none. The read does not check
-// rule 3, so that a stored shape does not make its run unreadable. A write uses HandoffShape.
+// OLD_SHAPE_THRESHOLD and OLD_SHAPE_SKIM_MAX_LINES with a Jev answer, and null with none. A shape from before WT-845
+// has no reviewPaths key: the read gives null. The read does not check rules 3 and 4, so that a stored shape does not
+// make its run unreadable. A write uses HandoffShape.
 export const StoredHandoffShape = z.preprocess((value) => {
   if (typeof value !== "object" || value === null) return value;
   const shape = value as Record<string, unknown>;
   const noJev = pickEnds.has(String(shape.proofReason)) || pickEnds.has(String(shape.reviewReason));
   const old = noJev ? null : OLD_SHAPE_THRESHOLD;
-  return { outputThreshold: old, lightThreshold: old, skimMaxLines: noJev ? null : OLD_SHAPE_SKIM_MAX_LINES, ...shape };
+  return { outputThreshold: old, lightThreshold: old, skimMaxLines: noJev ? null : OLD_SHAPE_SKIM_MAX_LINES, reviewPaths: null, ...shape };
 }, ShapeFields);
 
 // What the review and the proof of a handoff run found (ADR 0031), for the calibration of the thresholds. The round of
