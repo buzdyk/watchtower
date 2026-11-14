@@ -218,14 +218,13 @@ describe("drainRunner", () => {
     expect(said).toEqual(["The drain stopped before its start."]);
   });
 
-  it("goes on with the restart when the write of the record fails", async () => {
+  it("removes the record and goes on with the restart when the write of the record gets no answer", async () => {
     const { fake, client } = fakeApi();
-    fake.runner.drain.mockRejectedValueOnce(new Error("400 opsRunId is not the active ops run"));
+    fake.runner.drain.mockRejectedValueOnce(new Error("fetch failed"));
     const { said, say } = lines();
     expect(await drainRunner({ client, team: "WT", opsRunId: OPS_RUN, say, pollMs: 1 })).toEqual({ end: "skipped" });
-    expect(said).toEqual([
-      "No drain: the write of the drain record failed (Error: 400 opsRunId is not the active ops run). The restart runs at once.",
-    ]);
+    expect(fake.runner.endDrain).toHaveBeenCalledExactlyOnceWith({ team: "WT" });
+    expect(said).toEqual(["No drain: the write of the drain record failed (Error: fetch failed). The restart runs at once."]);
   });
 
   it("removes the record when the write fails after the api stored it", async () => {
