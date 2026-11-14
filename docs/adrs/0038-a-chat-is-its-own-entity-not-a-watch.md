@@ -26,7 +26,8 @@ a chat", and the chat branches of claim and resume.
 - Close and Open replace Mark done and Reopen for a chat. Close refuses only while the chat run is
   queued or running.
 - [ADR 0011](0011-chats-run-in-the-primary-checkout.md) (the primary checkout and the setup of the
-  session), [ADR 0019](0019-chats-are-read-only.md) (read-only, more than one open chat) and
+  session, apart from the `watchtower` tools), [ADR 0019](0019-chats-are-read-only.md) (read-only,
+  more than one open chat) and
   [ADR 0030](0030-a-search-session-reads-the-web-for-scoping-runs-and-chats.md) (`search_web`) stay as
   they are.
 

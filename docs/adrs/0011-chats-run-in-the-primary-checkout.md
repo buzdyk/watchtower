@@ -1,6 +1,6 @@
 # 0011. Chats run in the primary checkout of the runner
 
-[ADR 0038](0038-a-chat-is-its-own-entity-not-a-watch.md) makes a chat a row of its own table `chats`, not a watch. It replaces the parts of this ADR that make a chat a watch, and the rejected option "a chat next to the watch without an issue, as a separate thing". The primary checkout and the setup of the session stay as they are.
+[ADR 0038](0038-a-chat-is-its-own-entity-not-a-watch.md) makes a chat a row of its own table `chats`, not a watch. It replaces these parts of this ADR: a chat is a watch that starts without an issue, the person marks it done, a chat keeps the features of a watch, a watch without an issue takes a Linear issue through `POST /watches/:id/issue`, the run of a chat has the `watchtower` tools, and the rejected option "a chat next to the watch without an issue, as a separate thing". The primary checkout and the setup of the session stay as they are, apart from the `watchtower` tools.
 
 [ADR 0019](0019-chats-are-read-only.md) makes a chat read-only: no write tools, no `Bash`, no commit and no push. It also lets more than one chat be open.
 
