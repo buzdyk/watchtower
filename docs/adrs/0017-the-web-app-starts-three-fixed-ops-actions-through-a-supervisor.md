@@ -6,6 +6,8 @@
 
 [ADR 0035](0035-pull-and-release-merge-origin-main-into-local-commits-and-push-main.md) changes the pull for a checkout with commits that `origin/main` does not have: the pull merges `origin/main` into them with `git merge --no-edit`, pushes `main`, then runs `make install`. `op_execute` does not refuse such a checkout. A merge in progress after a failed merge gets `git merge --abort`.
 
+[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves the runner settings from `watchtower.yaml` to the store. The runner reads a change of the settings with no `runner` action.
+
 Status: accepted
 Date: 2026-10-28
 

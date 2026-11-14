@@ -2,6 +2,8 @@
 
 [ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md) adds a process profile for each project: the `profile` key, `full` or `light`, in the `watchtower.yaml` at the `/workspace` of the devcontainer of the runner. The profile is a setting of the project. This ADR picks the shape of each handoff run. The `light` profile is not the `light` review of this ADR. WT-430 picks the steps of `light`, and how the profile changes the pick of the shape.
 
+[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) removes `watchtower.yaml`. The process profile of a team is its bundle ([ADR 0034](0034-the-store-holds-the-instructions-of-the-runs.md)).
+
 Status: accepted
 Date: 2026-11-10
 
