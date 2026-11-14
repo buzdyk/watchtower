@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { Check, type Client } from "@watchtower/contract";
 import { runs } from "../src/db/schema.ts";
@@ -282,7 +282,6 @@ describe("release checks", () => {
     expect(extraction).toMatchObject({ team: "NS", title: `Release check failed: ${check.title}` });
   });
 
-  // WT-794: any team of GET /runners, not only NS and WT.
   it("the extraction of a failed check has the team of the issue of any team with a runner report", async () => {
     const { client } = await setup();
     await client.runner.report({ claimStop: null, usageLimit: null }, { team: "OPS" });
@@ -293,6 +292,18 @@ describe("release checks", () => {
     await client.checks.result(recorded.id, { runId: checkRun.id, result: "failed", body: "GET /asks gave 500." });
     const [extraction] = await client.watches.extractions(checkRun.watchId);
     expect(extraction).toMatchObject({ team: "OPS", title: `Release check failed: ${check.title}` });
+  });
+
+  it("the extraction of a failed check has the team WT when the team of the issue has no runner report", async () => {
+    const { client, db } = await setup();
+    const source = await runWithPr(client, "WT-4", 7);
+    await db.execute(sql`UPDATE watches SET issue = 'ZZ-4' WHERE id = ${source.watchId}`);
+    const recorded = await client.checks.record({ runId: source.id, ...check });
+    await release(client, "done", [7]);
+    const checkRun = await claimCheckRun(client);
+    await client.checks.result(recorded.id, { runId: checkRun.id, result: "failed", body: "GET /asks gave 500." });
+    const [extraction] = await client.watches.extractions(checkRun.watchId);
+    expect(extraction).toMatchObject({ team: "WT", title: `Release check failed: ${check.title}` });
   });
 
   it("a needs-user result makes the check needs-user, with an ask on the check watch with the steps", async () => {
