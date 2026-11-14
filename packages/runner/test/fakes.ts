@@ -1019,7 +1019,7 @@ export function fakeClient() {
       ack: vi.fn(async (_id: string, _input?: { delivered?: boolean }) => ({ ...wakeup() })),
     },
   };
-  return { fake, client: fake as unknown as Client & TeamClient, lease, stored };
+  return { fake, client: fake as unknown as Client & TeamClient, lease, drain, stored };
 }
 
 // The runs of a fake api as raw JSON, read by the real client: list parses the whole list strictly, and

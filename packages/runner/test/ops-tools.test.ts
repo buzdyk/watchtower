@@ -4,13 +4,20 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { ApiRequestError, OpsAction } from "@watchtower/contract";
+import { ApiRequestError, OpsAction, RunnerDrain } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
-import { executeNote, GO_ON, NOT_IN_LOOP, NOT_INSTALLED, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP, SUPERVISOR_RESTART } from "../src/ops-tools.ts";
+import { DRAIN, drainEndLine, executeNote, GO_ON, NOT_IN_LOOP, NOT_INSTALLED, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP, SUPERVISOR_RESTART } from "../src/ops-tools.ts";
 import { changesSupervisor, commandEnv, composeJson, createOps, type Exec, FETCH_TIMEOUT_MS, githubRepo, INSTALL_TIMEOUT_MS, EXEC_OUTPUT_MAX, KILL_GRACE_MS, MERGE_TIMEOUT_MS, OPS_COMMANDS, MAIN_LINE_FORMAT, OUTPUT_TAIL, parseComposePs, parseMainLine, parseStatus, pullFollowUp, spawnExec, spawnStreams, STEP_TIMEOUTS } from "../src/ops.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
-import { deferred, message, question, release, run, serveRuns } from "./fakes.ts";
+import { drainRunner } from "../src/drain.ts";
+import { deferred, message, question, release, run, serveRuns, settled } from "./fakes.ts";
 import { callTool, DIFF, type ExecState, fakeExec, HEALTHY, isRead, MERGE_BASE, opsSetup } from "./ops-fakes.ts";
+
+// drainRunner is the real function, unless a test makes it throw: so a test pins the catch of op_execute alone.
+vi.mock("../src/drain.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/drain.ts")>();
+  return { ...actual, drainRunner: vi.fn(actual.drainRunner) };
+});
 
 const running = [run({ id: "dev1", kind: "implementation", issue: "WT-7", status: "running" })];
 const answered = (optionKey: string, runId = "ops1") =>
@@ -102,7 +109,7 @@ describe("op_check", () => {
     expect(json).toEqual({
       action: "up",
       command: "make up",
-      runningRuns: [{ id: "dev1", kind: "implementation", issue: "WT-7", watchId: "w1" }],
+      runningRuns: [{ id: "dev1", kind: "implementation", issue: "WT-7", watchId: "w1", drainWaits: true }],
       checkout: { branch: "main", changedFiles: [], ahead: 0, behind: 3, mergeInProgress: false },
       services: HEALTHY,
       runnerPid: null,
@@ -114,12 +121,12 @@ describe("op_check", () => {
     const { call, fake, exec } = await opsSetup("up", {}, { log: (line) => logs.push(line) });
     serveRuns(fake, [{ ...run({ id: "newer", issue: "WT-8", status: "running" }), kind: "deploy" }, ...running]);
     expect((await call(OP_CHECK)).json.runningRuns).toEqual([
-      { id: "dev1", kind: "implementation", issue: "WT-7", watchId: "w1" },
-      { id: "newer", kind: "deploy", issue: "WT-8", watchId: "w1", unreadable: true },
+      { id: "dev1", kind: "implementation", issue: "WT-7", watchId: "w1", drainWaits: true },
+      { id: "newer", kind: "deploy", issue: "WT-8", watchId: "w1", unreadable: true, drainWaits: true },
     ]);
     const res = await call(OP_EXECUTE);
     expect(res.error).toBe(true);
-    expect(res.text).toContain("these runs are running: dev1 (implementation, WT-7), newer (deploy, WT-8, unreadable)");
+    expect(res.text).toContain("these runs are running: dev1 (implementation, WT-7, of team WT, the drain waits for it), newer (deploy, WT-8, unreadable, of team WT, the drain waits for it)");
     expect(exec.lines().filter((l) => !isRead(l))).toEqual([]);
     expect(logs).toHaveLength(1);
     expect(logs[0]).toMatch(/^ops run ops1: The run newer does not parse: kind: .+\. The check counts it as a running run\.$/);
@@ -128,10 +135,10 @@ describe("op_check", () => {
   it("counts an unreadable running run without an ID", async () => {
     const { call, fake } = await opsSetup("up", {}, { log: () => {} });
     serveRuns(fake, [{ kind: "deploy", status: "running" }]);
-    expect((await call(OP_CHECK)).json.runningRuns).toEqual([{ id: null, kind: "deploy", issue: null, watchId: null, unreadable: true }]);
+    expect((await call(OP_CHECK)).json.runningRuns).toEqual([{ id: null, kind: "deploy", issue: null, watchId: null, unreadable: true, drainWaits: null }]);
     const res = await call(OP_EXECUTE);
     expect(res.error).toBe(true);
-    expect(res.text).toContain("these runs are running: a run without an ID (deploy, no issue, unreadable)");
+    expect(res.text).toContain("these runs are running: a run without an ID (deploy, no issue, unreadable, team not known, the drain can wait for it or not)");
   });
 
   // Commits that origin/main does not have are no blocker: the pull merges origin/main into them (ADR 0035).
@@ -154,7 +161,8 @@ describe("op_execute of runner and up", () => {
         fake.questions.list.mockResolvedValue(answers);
         const res = await call(OP_EXECUTE);
         expect(res.error).toBe(true);
-        expect(res.text).toContain("these runs are running: dev1 (implementation, WT-7)");
+        // up lists the runs of each team, and says for each run whether the drain waits for it.
+        expect(res.text).toContain(`these runs are running: dev1 (implementation, WT-7${action === "up" ? ", of team WT, the drain waits for it" : ""})`);
         expect(res.text).toContain("Nothing ran.");
       }
       expect(exec.lines().filter((l) => !isRead(l))).toEqual([]);
@@ -175,10 +183,380 @@ describe("op_execute of runner and up", () => {
     it(`${action}: runs with no question when no run is running`, async () => {
       const { call, fake, exec } = await opsSetup(action);
       expect((await call(OP_EXECUTE)).error).toBe(false);
-      expect(fake.questions.list).not.toHaveBeenCalled();
+      // op_execute reads the answers also with no running run (a run can start before the restart), and with none it runs with no drain.
+      expect(fake.runner.drain).not.toHaveBeenCalled();
       expect(exec.lines()).toContain(`make ${action}`);
     });
   }
+});
+
+// The third option of the go-on question (WT-818): op_execute drains the runner just before the command that restarts
+// it. The long run dev1 stays running for the first lists of the running runs, then waits at a question.
+describe("the drain of op_execute", () => {
+  const RUNNER = "6f1c2a52-0d5e-4a43-9b8e-3c1d7f0a2b11";
+  const answeredAt = (optionKey: string, at: string) =>
+    question({ id: `q-${optionKey}`, runId: "ops1", status: "answered", answer: { optionKey, text: null, answeredBy: "greg", answeredAt: at } });
+
+  // The ops tools with a live lease of RUNNER, the answer, and dev1 running for the first `lists` lists of the team. A
+  // list of each team (the check of up and release, and their list of the runs of other teams) gives the same state,
+  // and does not count. log has the commands of the action, the write and the removal of the drain record, and the end
+  // of dev1, in their order.
+  async function drainSetup(action: OpsAction, answer: string, { lists = 3, over = {} as Partial<ExecState>, team = "WT" as const as "WT" | "NS" } = {}) {
+    const s = await opsSetup(action, over, { team, drainPollMs: 1 });
+    s.lease.holder = { runner: RUNNER, pid: 4242, expiresAt: "2026-10-28T11:00:00.000Z" };
+    s.fake.questions.list.mockResolvedValue([answered(answer)]);
+    const log: string[] = [];
+    let count = 0;
+    s.fake.runs.list.mockImplementation(async (params) => {
+      if (params?.team === undefined) return count <= lists ? running : [{ ...running[0]!, status: "waiting" }];
+      if (++count <= lists) return running;
+      if (count === lists + 1) log.push("dev1 waiting");
+      return [{ ...running[0]!, status: "waiting" }];
+    });
+    const exec = s.exec.exec.getMockImplementation()!;
+    s.exec.exec.mockImplementation(async (file, args, options) => {
+      const line = [file, ...args].join(" ");
+      if (!isRead(line) && line !== FETCH) log.push(line);
+      return exec(file, args, options);
+    });
+    s.fake.runner.drain.mockImplementation(async (input, options) => {
+      log.push("drain");
+      return s.drain.record = { ...input, since: "2026-10-28T10:00:00.000Z", until: "2026-10-28T10:10:00.000Z" };
+    });
+    s.fake.runner.endDrain.mockImplementation(async () => {
+      log.push("end drain");
+      s.drain.record = null;
+    });
+    return { ...s, log };
+  }
+  const drainTexts = (fake: Awaited<ReturnType<typeof opsSetup>>["fake"]) =>
+    fake.runs.addMessage.mock.calls.filter(([runId]) => runId === "ops1").map(([, input]) => input.text).filter((t) => !t.startsWith("The supervisor runs"));
+
+  it(`the refusal while runs are running asks with the options ${GO_ON}, ${DRAIN} and ${STOP}`, async () => {
+    const { call, fake } = await opsSetup("up");
+    fake.runs.list.mockResolvedValue(running);
+    expect((await call(OP_EXECUTE)).text).toContain(`Ask the user with the options ${GO_ON}, ${DRAIN} and ${STOP} first. Nothing ran.`);
+  });
+
+  for (const action of ["runner", "up"] as const) {
+    it(`${action}: on ${DRAIN}, the drain comes before make ${action}, which starts after the run leaves running`, async () => {
+      const { call, fake, log } = await drainSetup(action, DRAIN);
+      const res = await call(OP_EXECUTE);
+      expect(res).toMatchObject({ error: false, json: { exitCode: 0, failedStep: null, drain: { end: "idle" } } });
+      expect(log).toEqual(["drain", "dev1 waiting", "end drain", `make ${action}`]);
+      expect(fake.runner.drain).toHaveBeenCalledWith({ opsRunId: "ops1", runner: RUNNER }, { team: "WT" });
+    });
+
+    it(`${action}: on ${GO_ON}, the command runs at once with no drain`, async () => {
+      const { call, fake, log } = await drainSetup(action, GO_ON);
+      expect((await call(OP_EXECUTE)).json).not.toHaveProperty("drain");
+      expect(log).toEqual([`make ${action}`]);
+      expect(fake.runner.drain).not.toHaveBeenCalled();
+    });
+  }
+
+  it("runner of a project: on drain, the drain comes after watchtower install and before watchtower runner", async () => {
+    const { call, fake, log } = await drainSetup("runner", DRAIN, { team: "NS" });
+    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, drain: { end: "idle" } });
+    expect(log).toEqual([`watchtower install ${CONTRACT_VERSION}`, "drain", "dev1 waiting", "end drain", "watchtower runner"]);
+    expect(fake.runner.drain).toHaveBeenCalledWith({ opsRunId: "ops1", runner: RUNNER }, { team: "NS" });
+  });
+
+  it("release with a follow-up: on drain, the drain comes after the pull and make install, and before the follow-up", async () => {
+    const { call, log } = await drainSetup("release", DRAIN);
+    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, followUp: "up", drain: { end: "idle" } });
+    expect(log).toEqual(["git merge --ff-only origin/main", "make install", "drain", "dev1 waiting", "end drain", "make up"]);
+  });
+
+  it("release with no follow-up: on drain, no drain, and the summary says so", async () => {
+    const PREV = "c".repeat(40);
+    const { call, fake, log, tools } = await drainSetup("release", DRAIN, { over: { files: ["docs/x.md"], diffs: { [`${PREV}..${"b".repeat(40)}`]: ["packages/api/src/app.ts"] } } });
+    fake.releases.list.mockResolvedValue([release({ id: "rel0", runId: "old", status: "done", sha: PREV }), release({ prevSha: PREV })]);
+    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, followUp: null, drain: null });
+    expect(log).toEqual(["git merge --ff-only origin/main", "make install"]);
+    expect(fake.runner.drain).not.toHaveBeenCalled();
+    await call(OP_HEALTH);
+    expect((await call(OP_FINISH, { status: "done", summary: "Released." })).error).toBe(false);
+    expect(tools.finished()!.summary).toContain("The answer was drain, and no step restarted the runner, so no drain ran.");
+  });
+
+  it("release: on drain, a run that starts after the check and before the follow-up gets the drain", async () => {
+    const { call, fake, exec, log } = await drainSetup("release", DRAIN);
+    const dev2 = run({ id: "dev2", kind: "implementation", issue: "WT-8", status: "running" });
+    // No run is running at the check of op_execute. dev2 starts during make install, and leaves running at the next
+    // read of the drain.
+    let reads = 0;
+    fake.runs.list.mockImplementation(async () => {
+      if (!exec.lines().includes("make install")) return [];
+      if (++reads > 4) return [{ ...dev2, status: "waiting" }];
+      return [dev2];
+    });
+    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, followUp: "up", drain: { end: "idle" } });
+    expect(log).toEqual(["git merge --ff-only origin/main", "make install", "drain", "end drain", "make up"]);
+  });
+
+  it("release: no drain when make install fails", async () => {
+    const { call, fake, log } = await drainSetup("release", DRAIN, { over: { fail: { "make install": { exitCode: 1, output: "ERR\n" } } } });
+    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 1, failedStep: "make install", drain: null });
+    expect(log).toEqual(["git merge --ff-only origin/main", "make install"]);
+    expect(fake.runner.drain).not.toHaveBeenCalled();
+  });
+
+  it("pull: no drain, also with an answer drain", async () => {
+    const { call, fake, log } = await drainSetup("pull", DRAIN);
+    expect((await call(OP_EXECUTE)).json).not.toHaveProperty("drain");
+    expect(log).toEqual(["git merge --ff-only origin/main", "make install"]);
+    expect(fake.runner.drain).not.toHaveBeenCalled();
+  });
+
+  it("runs make runner, make up and watchtower runner with DRAIN=0, on each answer", async () => {
+    for (const [action, team, line] of [["runner", "WT", "make runner"], ["up", "WT", "make up"], ["release", "WT", "make up"], ["runner", "NS", "watchtower runner"]] as const) {
+      for (const answer of [GO_ON, DRAIN]) {
+        const { call, exec } = await drainSetup(action, answer, { team });
+        await call(OP_EXECUTE);
+        expect(exec.calls.find((c) => c.line === line)!.env, `${action} ${team} ${answer}`).toMatchObject({ DRAIN: "0", PATH: "/usr/bin" });
+      }
+    }
+    // With no running run, no question: the command still runs with DRAIN=0.
+    const { call, exec } = await opsSetup("up");
+    await call(OP_EXECUTE);
+    expect(exec.calls.find((c) => c.line === "make up")!.env).toMatchObject({ DRAIN: "0" });
+    expect(exec.calls.find((c) => c.line === "make up")!.env).not.toHaveProperty("WATCHTOWER_RUN");
+  });
+
+  it("the messages of the drain go to the timeline of the ops run, and the summary names how the drain ended", async () => {
+    const { call, fake, tools } = await drainSetup("up", DRAIN);
+    await call(OP_EXECUTE);
+    expect(drainTexts(fake)).toEqual([
+      `The runner ${RUNNER} claims no run and resumes no run until 2026-10-28T10:10:00.000Z. The drain waits for these running runs:`,
+      "  dev1 WT-7 implementation",
+      "The drain ended: no run of team WT is running.",
+    ]);
+    await call(OP_FINISH, { status: "failed", summary: "Test." });
+    expect(tools.finished()!.summary).toContain("The drain ended: no run of the team was running. Then the restart ran.");
+  });
+
+  it("up: a drain that ends at its until names the runs that the restart interrupts", async () => {
+    const { call, clock, fake, log, tools } = await drainSetup("up", DRAIN);
+    // Each list of the running runs takes 1 minute, and dev1 stays running.
+    fake.runs.list.mockImplementation(async () => {
+      clock.at += 60_000;
+      return running;
+    });
+    const res = await call(OP_EXECUTE);
+    expect(res.json.drain).toEqual({ end: "until", interrupted: ["dev1 WT-7 implementation"] });
+    expect(log).toEqual(["drain", "end drain", "make up"]);
+    await call(OP_FINISH, { status: "failed", summary: "Test." });
+    expect(tools.finished()!.summary).toContain("The drain ended at its until. The restart interrupted these runs: dev1 WT-7 implementation.");
+  });
+
+  it("the drain posts its messages one after another, and the restart waits for them", async () => {
+    const { call, fake, log } = await drainSetup("up", DRAIN);
+    const first = deferred();
+    const addMessage = fake.runs.addMessage.getMockImplementation()!;
+    let held = false;
+    fake.runs.addMessage.mockImplementation(async (runId, input) => {
+      if (!held && !input.text.startsWith("The supervisor runs")) {
+        held = true;
+        await first.promise;
+      }
+      return addMessage(runId, input);
+    });
+    const res = call(OP_EXECUTE);
+    await vi.waitFor(() => expect(drainTexts(fake)).toHaveLength(1));
+    // drainRunner ends while the first message waits: the drain record is gone.
+    await vi.waitFor(() => expect(log).toContain("end drain"));
+    await settled();
+    expect(drainTexts(fake)).toHaveLength(1);
+    expect(log).not.toContain("make up");
+    first.resolve();
+    expect((await res).error).toBe(false);
+    expect(drainTexts(fake)).toHaveLength(3);
+    expect(log.at(-1)).toBe("make up");
+  });
+
+  it("a person ends the drain: the restart runs, and the summary says so", async () => {
+    const { call, fake, drain, log, tools } = await drainSetup("runner", DRAIN, { lists: 100 });
+    fake.runner.get.mockImplementation(async ({ team } = { team: "WT" }) => {
+      const state = { team, report: null, lease: { runner: RUNNER, pid: 4242, expiresAt: "2026-10-28T11:00:00.000Z" }, drain: drain.record };
+      // The read after the write of the record: "Go on now" removed it.
+      if (drain.record) drain.record = null;
+      return state;
+    });
+    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, drain: { end: "removed" } });
+    expect(log).toEqual(["drain", "make runner"]);
+    expect(drainTexts(fake)).toContain("A person ended the drain.");
+    await call(OP_FINISH, { status: "failed", summary: "Test." });
+    expect(tools.finished()!.summary).toContain("The drain record was removed or replaced. Then the restart ran.");
+  });
+
+  it("another drain replaces the drain record: the restart runs, and the summary names no single cause", async () => {
+    const { call, fake, drain, log, tools } = await drainSetup("runner", DRAIN, { lists: 100 });
+    fake.runner.get.mockImplementation(async ({ team } = { team: "WT" }) => {
+      const lease = { runner: RUNNER, pid: 4242, expiresAt: "2026-10-28T11:00:00.000Z" };
+      // The read after the write of the record: another drain wrote a record with another since.
+      const record = drain.record ? { ...drain.record, since: "2026-10-28T10:05:00.000Z" } : null;
+      return { team, report: null, lease, drain: record };
+    });
+    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, drain: { end: "removed" } });
+    expect(log).toEqual(["drain", "make runner"]);
+    expect(drainTexts(fake)).toContain("Another drain replaced the drain record.");
+    await call(OP_FINISH, { status: "failed", summary: "Test." });
+    expect(tools.finished()!.summary).toContain("The drain record was removed or replaced. Then the restart ran.");
+    expect(tools.finished()!.summary).not.toContain("A person ended the drain");
+  });
+
+  // make up stops the runs of each team, and the drain waits only for the runs of the team of the supervisor. The release
+  // of the fake is the first release, so its follow-up is make up.
+  for (const action of ["up", "release"] as const) {
+    it(`${action}: on drain with only a run of another team running, the timeline and the summary name it as not drained`, async () => {
+      const { call, fake, log, tools } = await drainSetup(action, DRAIN);
+      const ns1 = run({ id: "ns1", kind: "implementation", issue: "NS-3", status: "running" });
+      fake.runs.list.mockImplementation(async (params) => (params?.team === "WT" ? [] : [ns1]));
+      expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, drain: { end: "skipped" } });
+      expect(log.at(-1)).toBe("make up");
+      expect(fake.runner.drain).not.toHaveBeenCalled();
+      expect(drainTexts(fake)).toEqual([
+        "The drain waits only for the runs of team WT. It does not wait for these running runs of other teams: ns1 (implementation, NS-3).",
+        "No drain: no run of team WT is running. The restart runs at once.",
+        "The restart stops the turns of these running runs of other teams: ns1 (implementation, NS-3).",
+      ]);
+      await call(OP_HEALTH);
+      expect((await call(OP_FINISH, { status: "done", summary: "Test." })).error).toBe(false);
+      const summary = tools.finished()!.summary;
+      expect(summary).toContain("The drain did not wait for these running runs of other teams, and the restart stopped their turns: ns1 (implementation, NS-3).");
+      expect(summary).not.toMatch(/no run (is|was) running/);
+    });
+  }
+
+  // make runner restarts only the runner of the team: the api does not restart, and the runner of another team goes on.
+  it("release with the follow-up make runner: on drain, the timeline and the summary name no run of another team", async () => {
+    const PREV = "c".repeat(40);
+    const { call, fake, log, tools } = await drainSetup("release", DRAIN, { over: { diffs: { [`${PREV}..${"b".repeat(40)}`]: ["packages/runner/src/ops.ts"] } } });
+    fake.releases.list.mockResolvedValue([release({ id: "rel0", runId: "old", status: "done", sha: PREV }), release({ prevSha: PREV })]);
+    const ns1 = run({ id: "ns1", kind: "implementation", issue: "NS-3", status: "running" });
+    fake.runs.list.mockImplementation(async (params) => (params?.team === "WT" ? [] : [ns1]));
+    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, followUp: "runner", drain: { end: "skipped" } });
+    expect(log.at(-1)).toBe("make runner");
+    const timeline = drainTexts(fake).join("\n");
+    expect(timeline).toContain("No drain: no run of team WT is running. The restart runs at once.");
+    expect(timeline).not.toContain("ns1");
+    expect(timeline).not.toContain("The restart stop");
+    await call(OP_HEALTH);
+    expect((await call(OP_FINISH, { status: "failed", summary: "Test." })).error).toBe(false);
+    const summary = tools.finished()!.summary;
+    expect(summary).toContain("No drain ran.");
+    expect(summary).not.toContain("ns1");
+    expect(summary).not.toContain("the restart stop");
+  });
+
+  it("up: a run of another team that ends during the drain is not in the summary as stopped by the restart", async () => {
+    const { call, fake, tools } = await drainSetup("up", DRAIN);
+    const ns1 = run({ id: "ns1", kind: "implementation", issue: "NS-3", status: "running" });
+    // dev1 runs for 3 lists of the team. ns1 is only in the first 2 lists of each team, the check of op_execute and the
+    // list at the start of the drain: it ends during the drain.
+    const list = fake.runs.list.getMockImplementation()!;
+    let everyTeam = 0;
+    fake.runs.list.mockImplementation(async (params) => {
+      const runs = await list(params);
+      return params?.team === undefined && ++everyTeam <= 2 ? [...runs, ns1] : runs;
+    });
+    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, drain: { end: "idle" } });
+    expect(drainTexts(fake)[0]).toBe("The drain waits only for the runs of team WT. It does not wait for these running runs of other teams: ns1 (implementation, NS-3).");
+    expect(drainTexts(fake).join("\n")).not.toContain("The restart stops the turns");
+    await call(OP_FINISH, { status: "failed", summary: "Test." });
+    expect(tools.finished()!.summary).not.toContain("ns1");
+    expect(tools.finished()!.summary).not.toContain("the restart stopped their turns");
+  });
+
+  it("up: when the list of each team after the drain fails, the timeline and the summary say so", async () => {
+    const { call, fake, log, tools } = await drainSetup("up", DRAIN);
+    const list = fake.runs.list.getMockImplementation()!;
+    fake.runs.list.mockImplementation(async (params) => {
+      if (params?.team === undefined && log.includes("end drain")) throw new Error("the api did not answer");
+      return list(params);
+    });
+    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, drain: { end: "idle" } });
+    expect(log.at(-1)).toBe("make up");
+    expect(drainTexts(fake).at(-1)).toBe("The supervisor cannot list the running runs of other teams, so the restart can stop runs that the drain does not name.");
+    await call(OP_FINISH, { status: "failed", summary: "Test." });
+    expect(tools.finished()!.summary).toContain("The supervisor could not list the running runs of other teams after the drain, so the restart can have stopped runs that the summary does not name.");
+  });
+
+  it("no live lease: no drain record, and the restart runs at once", async () => {
+    const { call, fake, lease, log } = await drainSetup("up", DRAIN);
+    lease.holder = null;
+    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, drain: { end: "skipped" } });
+    expect(log).toEqual(["make up"]);
+    expect(fake.runner.drain).not.toHaveBeenCalled();
+    expect(drainTexts(fake)).toEqual(["No drain: no runner holds a lease that has not expired. The restart runs at once."]);
+  });
+
+  it("a drain that throws does not stop the restart", async () => {
+    const { call, fake, log, tools } = await drainSetup("up", DRAIN);
+    vi.mocked(drainRunner).mockRejectedValueOnce(new Error("the drain broke"));
+    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, drain: { end: "failed", error: "the drain broke" } });
+    expect(log).toEqual(["make up"]);
+    expect(drainTexts(fake)).toEqual(["The drain failed: the drain broke. The restart runs at once."]);
+    await call(OP_FINISH, { status: "failed", summary: "Test." });
+    expect(tools.finished()!.summary).toContain("The drain failed: the drain broke. The restart ran at once.");
+  });
+
+  // The real client parses the body of the write with RunnerDrain, and throws on a body that it cannot read.
+  it("a write of the drain record that gives a body the contract cannot read: no drain, no removal, and the restart runs", async () => {
+    // dev1 runs for each list of the team: no drain list runs, and the lists of the team of up must not log its end.
+    const { call, fake, log } = await drainSetup("up", DRAIN, { lists: 9 });
+    // A body with no since and no until: the parse of the real client throws. The drain knows no since, so it sends no
+    // removal: a record that the api stored ends at its until.
+    fake.runner.drain.mockImplementation(async (input) => RunnerDrain.parse(input));
+    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, drain: { end: "skipped" } });
+    expect(log).toEqual(["make up"]);
+    expect(fake.runner.endDrain).not.toHaveBeenCalled();
+    expect(drainTexts(fake).at(-1)).toMatch(/^No drain: the write of the drain record failed \(.+\)\. The restart runs at once\. A record that the api stored ends at its until\.$/s);
+  });
+
+  it(`takes the newest answer ${GO_ON} or ${DRAIN} of this run`, async () => {
+    const { call, fake, log } = await drainSetup("up", DRAIN);
+    // The answer of another run is the newest: only the answers of this run count.
+    const other = question({ id: "q-other", runId: "other", status: "answered", answer: { optionKey: DRAIN, text: null, answeredBy: "greg", answeredAt: "2026-10-28T10:02:00.000Z" } });
+    fake.questions.list.mockResolvedValue([answeredAt(DRAIN, "2026-10-28T10:00:00.000Z"), answeredAt(GO_ON, "2026-10-28T10:01:00.000Z"), other]);
+    await call(OP_EXECUTE);
+    expect(log).toEqual(["make up"]);
+  });
+
+  it(`a newer answer ${STOP} overrides an older ${DRAIN}`, async () => {
+    const { call, fake, log } = await drainSetup("up", DRAIN);
+    fake.questions.list.mockResolvedValue([answeredAt(DRAIN, "2026-10-28T10:00:00.000Z"), answeredAt(STOP, "2026-10-28T10:01:00.000Z")]);
+    const res = await call(OP_EXECUTE);
+    expect(res.error).toBe(true);
+    expect(res.text).toContain("Nothing ran.");
+    expect(log).toEqual([]);
+  });
+
+  it("a write of the drain record that fails: the summary names no cause, and the timeline gives it", async () => {
+    // dev1 runs for each list of the team: no drain list runs, and the lists of the team of up must not log its end.
+    const { call, fake, log, tools } = await drainSetup("up", DRAIN, { lists: 9 });
+    fake.runner.drain.mockRejectedValue(new ApiRequestError(400, { error: "the runner holds no lease" }));
+    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, drain: { end: "skipped" } });
+    expect(log).toEqual(["make up"]);
+    expect(fake.runner.endDrain).not.toHaveBeenCalled();
+    expect(drainTexts(fake).at(-1)).toMatch(/^No drain: the write of the drain record failed \(.+\)\. The restart runs at once\. A record that the api stored ends at its until\.$/);
+    await call(OP_FINISH, { status: "failed", summary: "Test." });
+    expect(tools.finished()!.summary).toContain("No drain ran. The restart ran at once. The timeline of the run says why.");
+    expect(tools.finished()!.summary).not.toContain("the api did not answer");
+  });
+
+  it("drainEndLine of a skipped drain names no cause", () => {
+    expect(drainEndLine({ end: "skipped" })).toBe("No drain ran. The restart ran at once. The timeline of the run says why.");
+  });
+
+  it("drainEndLine of a removed drain names no single cause: a person, or another drain", () => {
+    expect(drainEndLine({ end: "removed" })).toBe("The drain record was removed or replaced. Then the restart ran.");
+  });
+
+  it("drainEndLine names the runs that the restart interrupts at until", () => {
+    expect(drainEndLine({ end: "until", interrupted: ["dev1 WT-7 implementation"] })).toBe("The drain ended at its until. The restart interrupted these runs: dev1 WT-7 implementation.");
+  });
 });
 
 // The supervisor of a team other than WT (ADR 0033, Ops): its checks read only the runs and the lease of its team.
@@ -200,17 +578,25 @@ describe("the team of the supervisor", () => {
     expect(fake.runner.get.mock.calls.length).toBeGreaterThan(1);
   });
 
-  // up and release restart the api that the runner of each team uses.
+  // up and release restart the api that the runner of each team uses. The drain waits only for the runs of the team
+  // of the supervisor, so each run says whether the drain waits for it. The list of the team gives it.
   for (const action of ["up", "release"] as const) {
-    it(`op_check and the go-on check of op_execute of ${action} list the running runs of each team`, async () => {
+    it(`op_check and the go-on check of op_execute of ${action} list the running runs of each team, and mark the runs that the drain waits for`, async () => {
       const { call, fake, exec } = await opsSetup(action);
-      fake.runs.list.mockResolvedValue([run({ id: "ns1", kind: "implementation", issue: "NS-3", status: "running" })]);
-      expect((await call(OP_CHECK)).json.runningRuns).toEqual([{ id: "ns1", kind: "implementation", issue: "NS-3", watchId: "w1" }]);
+      const ns1 = run({ id: "ns1", kind: "implementation", issue: "NS-3", status: "running" });
+      fake.runs.list.mockImplementation(async (params) => (params?.team === "WT" ? running : [...running, ns1]));
+      expect((await call(OP_CHECK)).json.runningRuns).toEqual([
+        { id: "dev1", kind: "implementation", issue: "WT-7", watchId: "w1", drainWaits: true },
+        { id: "ns1", kind: "implementation", issue: "NS-3", watchId: "w1", drainWaits: false },
+      ]);
       const res = await call(OP_EXECUTE);
       expect(res.error).toBe(true);
-      expect(res.text).toContain("these runs are running: ns1 (implementation, NS-3)");
+      expect(res.text).toContain(
+        "these runs are running: dev1 (implementation, WT-7, of team WT, the drain waits for it), ns1 (implementation, NS-3, of another team, the drain does not wait for it)",
+      );
       expect(exec.lines().filter((l) => !isRead(l))).toEqual(fetches(action).concat(fetches(action)));
-      expect(fake.runs.list.mock.calls).toEqual([[{ status: "running" }], [{ status: "running" }]]);
+      const lists = [[{ status: "running" }], [{ status: "running", team: "WT" }]];
+      expect(fake.runs.list.mock.calls).toEqual([...lists, ...lists]);
     });
   }
 
@@ -1117,7 +1503,7 @@ describe("a release", () => {
       fake.questions.list.mockResolvedValue(answers);
       const res = await call(OP_EXECUTE);
       expect(res.error).toBe(true);
-      expect(res.text).toContain("these runs are running: dev1 (implementation, WT-7)");
+      expect(res.text).toContain("these runs are running: dev1 (implementation, WT-7, of team WT, the drain waits for it)");
       expect(res.text).toContain("Nothing ran.");
     }
     expect(exec.lines().filter((l) => !isRead(l) && l !== FETCH)).toEqual([]);

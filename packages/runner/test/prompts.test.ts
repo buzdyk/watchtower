@@ -680,4 +680,34 @@ describe("ops prompts", () => {
       );
     }
   });
+
+  // The go-on question of runner, up and release has a third option, drain (WT-818). pull asks no question.
+  it("runner, up and release: the go-on question has the options go-on, drain and stop", () => {
+    for (const prompt of [opsPrompt("runner"), opsPrompt("up"), opsPrompt("release"), opsPrompt("runner", "NS")]) {
+      expect(prompt).toContain('Give three options: key "go-on" with the label "Go on", key "drain" with the label "Drain first", and key "stop" with the label "Stop". Recommend "drain".');
+      expect(prompt).toContain('On the answer "go-on" or "drain", or with no running runs, call op_execute.');
+    }
+    expect(opsPrompt("pull")).not.toContain('"drain"');
+  });
+
+  // up and release list the runs of each team, and the drain waits only for the runs of the team (WT-818).
+  // op_check gives drainWaits for each run, so the context splits the list.
+  it("up and release: the context of the question splits the runs that the drain waits for from the runs of other teams", () => {
+    for (const prompt of [opsPrompt("up"), opsPrompt("release")]) {
+      expect(prompt).toContain("op_check gives drainWaits for each run. In the context, put the runs in separate lists. First the runs that the drain waits for, drainWaits true: the runs of team WT.");
+      expect(prompt).toContain("Then the runs of other teams, drainWaits false: the drain does not wait for them.");
+      expect(prompt).toContain("When a run has drainWaits null, its team is not known: put it in a third list, and say that the drain can wait for it or not.");
+      expect(prompt).toContain('"drain" lets the running runs of team WT end their turns first, at most 10 minutes, before the restart.');
+      expect(prompt).not.toContain('"drain" lets the running runs end their turns first');
+    }
+    expect(opsPrompt("up", "NS")).toContain("drainWaits true: the runs of team NS.");
+    // Only make up restarts the api: a release asks before its follow-up is known.
+    expect(opsPrompt("up")).toContain("the drain does not wait for them. make up stops their turns.");
+    expect(opsPrompt("release")).toContain("the drain does not wait for them. A follow-up `make up` stops their turns. A follow-up `make runner` does not.");
+    expect(opsPrompt("release")).not.toContain("the restart stops their turns");
+    for (const prompt of [opsPrompt("runner"), opsPrompt("runner", "NS"), opsPrompt("pull")]) expect(prompt).not.toContain("drainWaits");
+    for (const prompt of [opsPrompt("runner"), opsPrompt("runner", "NS")]) {
+      expect(prompt).toContain('"drain" lets the running runs end their turns first, at most 10 minutes, before the restart.');
+    }
+  });
 });
