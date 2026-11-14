@@ -67,10 +67,12 @@ DRAIN_RUNNER ?= env -C $(CURDIR)/packages/runner node_modules/.bin/tsx src/cli.t
 SUPERVISOR_LOOP_SCRIPT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))/scripts/supervisor-loop
 # The $$0 of the shell of the handover: supervisor_handover finds the handover by it in /proc/<pid>/cmdline.
 HANDOVER_MARK := watchtower-supervisor-handover
-# Seconds that make supervisor waits after SIGTERM, then SIGKILL. The supervisor waits for its ops command, and
-# op_execute can drain before its restart step: DRAIN_MS of the contract (1200 s) plus 300 s for the restart step
-# is 1500 s. The test makefile-timeouts.test.ts of the runner package keeps this value above DRAIN_MS.
-SUPERVISOR_STOP_TIMEOUT ?= 1500
+# Seconds that make supervisor waits after SIGTERM, then SIGKILL. The supervisor waits for its ops command. Before
+# its restart step, op_execute of a release can run the fetch of the check (60 s) and the steps of the pull with
+# local commits (STEP_TIMEOUTS of packages/runner/src/ops.ts: fetch 60 s, merge 60 s, push 120 s, install 600 s), then
+# drain (DRAIN_MS of the contract, 1200 s). With 300 s for the restart step, the sum is 2400 s. The test
+# makefile-timeouts.test.ts of the runner package keeps this value at that sum or more.
+SUPERVISOR_STOP_TIMEOUT ?= 2400
 # Seconds that the start of the supervisor waits for its pid file. The wait ends when the file is there.
 SUPERVISOR_START_TIMEOUT ?= 10
 # Seconds that the stop of the runner waits after SIGTERM, then SIGKILL.
