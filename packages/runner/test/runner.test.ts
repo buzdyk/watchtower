@@ -3095,20 +3095,24 @@ describe("restarts", () => {
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", runner: RUNNER_ID });
   });
 
-  it("fails an interrupted run that has no SDK session ID to resume", async () => {
-    const { fake, runner, calls } = setup(async function* () {
-      yield result();
-    });
-    fake.runs.get.mockResolvedValue(stored({ status: "interrupted", sdkSessionId: null }));
-    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "runner-restarted", refId: "run1" })]);
-    await runner.poll();
-    await runner.idle();
-    expect(calls).toHaveLength(0);
-    expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
-    expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "failed", error: "No Agent SDK session to resume." });
-  });
+  // A restart, a drain or a usage limit cut the run before its agent started (WT-869).
+  it.each(["runner-restarted", "drained", "usage-limit"] as const)(
+    "puts an interrupted run with no SDK session ID back in the queue on a %s wakeup, and does not fail it",
+    async (reason) => {
+      const { fake, runner, calls } = setup(async function* () {
+        yield result();
+      });
+      fake.runs.get.mockResolvedValue(stored({ status: "interrupted", sdkSessionId: null }));
+      fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason, refId: "run1" })]);
+      await runner.poll();
+      await runner.idle();
+      expect(calls).toHaveLength(0);
+      expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
+      expect(fake.runs.update.mock.calls).toEqual([["run1", { status: "queued", error: null }]]);
+    },
+  );
 
-  it("keeps the wakeup of a run with no SDK session ID when the update fails, so the poll after the skip fails the run", async () => {
+  it("keeps the wakeup of a cut run with no SDK session ID when the update fails, so the poll after the skip queues the run", async () => {
     const { fake, runner, logs, clock } = setup(async function* () {
       yield result();
     });
@@ -3122,7 +3126,7 @@ describe("restarts", () => {
     await skipPoll(runner, () => (clock.now += POLL_MS));
     await runner.poll();
     await runner.idle();
-    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "failed", error: "No Agent SDK session to resume." });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "queued", error: null });
     expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
   });
 
@@ -4361,7 +4365,7 @@ describe("restarts", () => {
 
     // A runner that crashed after the claim and before the first heartbeat of startRun left the run running
     // with no heartbeat and no Agent SDK session.
-    it("interrupts a run that crashed before its first heartbeat, and its resume fails it", async () => {
+    it("interrupts a run that crashed before its first heartbeat, and its resume puts it back in the queue", async () => {
       const at = new Date(0).toISOString();
       const { client, pending, run: current } = store(
         stored({ status: "running", sdkSessionId: null, lastHeartbeatAt: null, claimedAt: at }),
@@ -4381,7 +4385,45 @@ describe("restarts", () => {
       await r.idle();
       expect(calls).toHaveLength(0);
       expect(pending).toEqual([]);
-      expect(current()).toMatchObject({ status: "failed", error: "No Agent SDK session to resume." });
+      expect(current()).toMatchObject({ status: "queued", error: null });
+    });
+
+    // A restart cuts the run after the claim and before its agent started. After the restart, the run keeps its ID,
+    // and its claim starts the first turn with the prompt of the claim.
+    it("gives a run that a restart cut before its Agent SDK session its first turn again after the restart", async () => {
+      const { fake, client, pending, run: current } = store(
+        stored({ status: "running", sdkSessionId: null, worktree: null, lastHeartbeatAt: new Date().toISOString() }),
+        [],
+      );
+      fake.runs.claim.mockImplementation(async () => {
+        if (current().status !== "queued") return null;
+        await fake.runs.update("run1", { status: "running" });
+        return current();
+      });
+      const script: Script = async function* () {
+        yield init("sdk-1");
+        yield result();
+      };
+      const before = runner(client, script);
+      // The restart: the stop of the runner interrupts the run before its turn.
+      await client.runs.interrupt("run1", "The runner restarted.");
+      expect(pending.map((w) => w.reason)).toEqual(["runner-restarted"]);
+
+      const after = runner(client, script);
+      await after.runner.poll();
+      await after.runner.idle();
+      expect(current()).toMatchObject({ id: "run1", status: "queued", error: null });
+      expect(pending).toEqual([]);
+      await after.runner.claim();
+      await after.runner.idle();
+
+      expect(before.calls).toHaveLength(0);
+      expect(after.calls).toHaveLength(1);
+      expect(after.calls[0]!.options.resume).toBeUndefined();
+      expect(after.calls[0]!.prompt).toContain("WT-12");
+      expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: "failed" }));
+      expect(current()).toMatchObject({ id: "run1", sdkSessionId: "sdk-1" });
+      expect(current().status).not.toBe("failed");
     });
 
     // work() has no time limit before startRun sends the first heartbeat. Runner A beats from the claim, so
