@@ -251,7 +251,7 @@ describe("layout", () => {
     expect(plain).toMatch(/(^|[^-])color:\s*var\(--gray-10\);/);
     expect(plain).toMatch(/font-size:\s*var\(--text-sm\);/);
     expect(plain).toMatch(/font-variant-numeric:\s*tabular-nums;/);
-    // The plain count stays at the right edge of the nav link, as the bubble does.
+    // The plain count stays at the right edge of the nav link.
     const right = [...css.matchAll(/([^{}]*)\{([^}]*)\}/g)]
       .filter((m) => /margin-left:\s*auto;/.test(m[2]!))
       .flatMap((m) => m[1]!.replace(/\/\*[\s\S]*?\*\//g, "").split(",").map((sel) => sel.trim()));
