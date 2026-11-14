@@ -17,15 +17,26 @@ const dir = fileURLToPath(new URL("..", import.meta.url));
 // host makes that slow. The limit of each test is above it, so that the limit of the child fires first.
 const childMs = 45_000;
 
+// The paths of the requests of the last cli call.
+let paths: string[] = [];
+
 // Runs the cli against a fake API and returns the bodies of the requests to it. WATCHTOWER_TEAM of the shell is not
 // set unless env sets it.
 async function cli(args: string[], env: Record<string, string> = {}): Promise<unknown[]> {
   const bodies: unknown[] = [];
+  paths = [];
   const server = createServer((req, res) => {
     let data = "";
     req.on("data", (chunk) => (data += chunk));
     req.on("end", () => {
       bodies.push(JSON.parse(data || "null"));
+      paths.push(`${req.method} ${req.url}`);
+      if (req.url === "/chats") {
+        const chat = { id: "c1", team: "WT", startedBy: "user", createdAt: "2026-01-01T00:00:00.000Z", closedAt: null };
+        res.writeHead(201, { "content-type": "application/json" });
+        res.end(JSON.stringify({ chat, run: run({ watchId: null, chatId: "c1", issue: null, kind: "chat", status: "queued" }) }));
+        return;
+      }
       const watch = { id: "w1", issue: "WT-1", createdAt: "2026-01-01T00:00:00.000Z", doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, fullHandoff: false };
       res.writeHead(201, { "content-type": "application/json" });
       res.end(JSON.stringify({ watch, run: run({ watchId: "w1", issue: "WT-1", kind: "scoping", status: "queued" }) }));
@@ -68,16 +79,19 @@ describe("cli run", () => {
     expect(await cli(["run", "WT-1", "--kind", "answer"])).toEqual([{ issue: "WT-1", prompt: "", kind: "answer", startedBy: "user" }]);
   }, 60_000);
 
-  it("starts a chat without an issue, with or without --kind chat", async () => {
-    const chat = { issue: null, prompt: "Write an ADR", kind: "chat", startedBy: "user" };
+  // A chat is its own entity (ADR 0038).
+  it("starts a chat without an issue at POST /chats, with or without --kind chat", async () => {
+    const chat = { prompt: "Write an ADR", startedBy: "user" };
     expect(await cli(["run", "--prompt", "Write an ADR"])).toEqual([chat]);
+    expect(paths).toEqual(["POST /chats"]);
     expect(await cli(["run", "--kind", "chat", "--prompt", "Write an ADR"])).toEqual([chat]);
+    expect(paths).toEqual(["POST /chats"]);
   }, 120_000);
 
   // ADR 0033: a chat goes to the team of the runner of the devcontainer. A run on an issue takes the team of the issue.
   it("starts a chat in the team of WATCHTOWER_TEAM, and a run on an issue with no team", async () => {
     expect(await cli(["run", "--prompt", "Write an ADR"], { WATCHTOWER_TEAM: "NS" })).toEqual([
-      { issue: null, prompt: "Write an ADR", kind: "chat", startedBy: "user", team: "NS" },
+      { prompt: "Write an ADR", startedBy: "user", team: "NS" },
     ]);
     expect(await cli(["run", "WT-1"], { WATCHTOWER_TEAM: "NS" })).toEqual([{ issue: "WT-1", prompt: "", kind: "scoping", startedBy: "user" }]);
   }, 120_000);

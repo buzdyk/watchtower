@@ -289,7 +289,7 @@ export function createStackSweep({
       r.worktree === null && r.issue !== null && (worktreeName(r.issue) === name || (r.status === "running" && !NO_WORKTREE.has(r.kind)));
     const active = runs.some((r) => ACTIVE.has(r.status) && (of(r) || unplaced(r)));
     const newest = runs.find(of);
-    if (active || !newest || !doneAt.get(newest.watchId)) return undefined;
+    if (active || !newest || !doneAt.get(newest.watchId!)) return undefined;
     return newest;
   }
 

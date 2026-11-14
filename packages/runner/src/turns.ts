@@ -186,7 +186,7 @@ export function createTurns({
   // open_pr gave in the turn, also when the write to the run failed. After a merge run, the PR is the PR of the watch.
   async function queueHandoff(r: Working, turnPrUrl: string | undefined): Promise<void> {
     try {
-      const watch = await client.watches.get(r.watchId);
+      const watch = await client.watches.get(r.watchId!);
       const afterMerge = r.kind === "merge";
       const prUrl = afterMerge ? watch.prUrl : (turnPrUrl ?? watch.runs.find((x) => x.id === r.id)?.prUrl);
       if (!prUrl || !watch.prUrl || !watch.prOpenedAt || watch.prMergedAt || !samePr(prUrl, watch.prUrl)) return;
@@ -212,7 +212,7 @@ export function createTurns({
         });
         if (pr?.state !== "OPEN") return;
       }
-      const queued = await client.runs.create({ watchId: r.watchId, kind: "handoff" });
+      const queued = await client.runs.create({ watchId: r.watchId!, kind: "handoff" });
       log(`run ${queued.id}: queued a handoff of ${watch.prUrl} after run ${r.id}`);
     } catch (err) {
       log(`queue a handoff after run ${r.id}: ${message(err)}`);

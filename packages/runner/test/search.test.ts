@@ -28,8 +28,8 @@ import {
 } from "../src/search.ts";
 import { fakeClient, result, watchWithRuns } from "./fakes.ts";
 
-const RUN1 = { id: "run1", watchId: "w1" };
-const RUN2 = { id: "run2", watchId: "w1" };
+const RUN1 = { id: "run1", watchId: "w1", chatId: null };
+const RUN2 = { id: "run2", watchId: "w1", chatId: null };
 const QUESTION = "What is the rate limit of the Linear API? See https://linear.app/developers/rate-limiting";
 const DOCS = "https://developers.linear.app/docs/graphql/working-with-the-graphql-api/rate-limiting";
 const BLOG = "https://example.com/blog/linear-limits";
@@ -185,7 +185,7 @@ describe("the search session", () => {
 
   it("counts the stored searches of the run after a restart of the runner, once per process", async () => {
     const { search, sessions, fake } = harness(goodAgent, {}, { [DOCS]: html(DOCS_HTML) });
-    const stored = (runId: string) => ({ id: `s-${runId}`, watchId: "w1", runId, question: QUESTION, status: "done" as const, summary: "S.", sources: [], queries: [], fetched: [], error: null, injection: null, createdAt: "2026-11-07T00:00:00.000Z" });
+    const stored = (runId: string) => ({ id: `s-${runId}`, watchId: "w1", chatId: null, runId, question: QUESTION, status: "done" as const, summary: "S.", sources: [], queries: [], fetched: [], error: null, injection: null, createdAt: "2026-11-07T00:00:00.000Z" });
     fake.watches.get.mockImplementation(async (id: string) => watchWithRuns({ id, searches: [stored("run1"), stored("run1"), stored("run1"), stored("other")] }));
     await search.ask(RUN1, QUESTION);
     await search.ask(RUN1, QUESTION);
