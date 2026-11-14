@@ -123,6 +123,12 @@ export const CONFLICTS_READ = [...FILES_READ, "--diff-filter=U"];
 export const STATUS_READ = [...NO_QUOTES, "status", "--porcelain", "-z", "--untracked-files=no"];
 // The read of MERGE_HEAD: exit 0 when a merge is in progress, 1 when it is not.
 const MERGE_HEAD_READ = ["rev-parse", "-q", "--verify", "MERGE_HEAD"];
+// The steps that restart the runner. Their env has DRAIN=0: the supervisor drains in op_execute, so make does not drain
+// a second time, or after the answer go-on (WT-818). The drain hook of execute and executeProjectRunner runs just
+// before the first of these steps.
+const RESTART_STEPS = ["make runner", "make up", "watchtower runner"];
+export const RESTART_ENV = { DRAIN: "0" };
+
 // The env of the push: git asks for no user name or password. The push uses the git credentials of the checkout.
 const PUSH_ENV = { GIT_TERMINAL_PROMPT: "0" };
 
@@ -262,7 +268,9 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
   // release runs the steps of the follow-up after the steps of the pull. prevSha: the previous SHA of a release.
   // ahead: the commits of main that origin/main does not have, after the fetch. With more than 0, the steps merge
   // origin/main into them and push main (ADR 0035).
-  async function execute(action: OpsAction, prevSha: string | null = null, ahead = 0): Promise<ExecuteResult> {
+  // beforeRestart: the drain of op_execute, just before the step that restarts the runner. A release calls it only
+  // before its follow-up, after the pull and make install.
+  async function execute(action: OpsAction, prevSha: string | null = null, ahead = 0, beforeRestart?: () => Promise<void>): Promise<ExecuteResult> {
     const pulls = action === "pull" || action === "release";
     const before = pulls ? await git("rev-parse", "HEAD") : null;
     let output = "";
@@ -282,7 +290,8 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
     const steps = async (list: readonly Step[]): Promise<ExecResult & { step: string | null }> => {
       for (const [file, ...args] of list) {
         const step = [file, ...args].join(" ");
-        const env = step === PUSH_STEP ? { ...options.env, ...PUSH_ENV } : options.env;
+        const env = step === PUSH_STEP ? { ...options.env, ...PUSH_ENV } : RESTART_STEPS.includes(step) ? { ...options.env, ...RESTART_ENV } : options.env;
+        if (beforeRestart && RESTART_STEPS.includes(step)) await beforeRestart();
         if (pulls && step === MERGE_STEP) {
           // git rev-parse -q --verify exits 1 when MERGE_HEAD does not exist. Each other exit code that is not 0: git
           // cannot read the checkout. Then the merge does not run, and the merge step fails with the output of the read.
@@ -376,7 +385,8 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
 
   // Runs the steps of runner in a project, step by step, as execute does. Throws, and runs nothing, for a contract
   // that does not match CONTRACT_PATTERN.
-  async function executeProjectRunner(contract: string): Promise<ExecuteResult> {
+  // beforeRestart: the drain of op_execute, after the install and before watchtower runner.
+  async function executeProjectRunner(contract: string, beforeRestart?: () => Promise<void>): Promise<ExecuteResult> {
     if (!CONTRACT_PATTERN.test(contract)) throw new Error(`the contract version ${JSON.stringify(contract)} is not 64 lowercase hex characters`);
     let output = "";
     for (const [file, ...args] of projectRunnerSteps(contract)) {
@@ -384,7 +394,8 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
       // The line of the install has the contract, so STEP_TIMEOUTS has no key for it. watchtower runner has no
       // timeout, as make runner.
       const install = file === "watchtower" && args[0] === "install";
-      const result = await exec(file, args, install ? { ...options, timeout: INSTALL_TIMEOUT_MS } : options);
+      if (beforeRestart && RESTART_STEPS.includes(step)) await beforeRestart();
+      const result = await exec(file, args, install ? { ...options, timeout: INSTALL_TIMEOUT_MS } : { ...options, env: { ...options.env, ...RESTART_ENV } });
       output += `$ ${step}\n${result.output}`;
       if (result.exitCode !== 0) return { exitCode: result.exitCode, outputTail: tail(output), failedStep: step };
     }

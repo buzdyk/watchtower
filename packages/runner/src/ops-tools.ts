@@ -19,6 +19,7 @@ import {
   pullFollowUp,
   serviceProblem,
 } from "./ops.ts";
+import { DRAIN_POLL_MS, type DrainEnd, drainRunner } from "./drain.ts";
 import { unreadableLine } from "./errors.ts";
 import { maskStrings } from "./run-env.ts";
 import { teamClient } from "./team.ts";
@@ -32,9 +33,10 @@ export const OP_FINISH = "op_finish";
 // The only tools of the ops agent (ADR 0017).
 export const OPS_TOOLS = [OP_CHECK, OP_EXECUTE, OP_HEALTH, ASK_QUESTION, OP_FINISH] as const;
 
-// The option keys of the question before runner or up while runs are running. Only an answer with GO_ON lets
-// op_execute run.
+// The option keys of the question before runner, up or release while runs are running. Only an answer with GO_ON or
+// DRAIN lets op_execute run. DRAIN: op_execute drains the runner just before the command that restarts it (WT-818).
 export const GO_ON = "go-on";
+export const DRAIN = "drain";
 export const STOP = "stop";
 
 // The longest wait of op_health for a healthy stack after up, and for a new runner lease after runner. A release
@@ -113,6 +115,8 @@ export type OpsToolContext = {
   // True when the supervisor runs in the loop of scripts/supervisor-loop. Only the loop starts the supervisor again
   // after its exit with SUPERVISOR_RESTART_EXIT. Out of the loop, the summary says to run make supervisor.
   inLoop?: boolean;
+  // The time between two reads of the drain of op_execute. For the tests.
+  drainPollMs?: number;
 };
 
 // installed: the code that the supervisor loads changed, and a make install succeeded after the change, so a new start
@@ -157,6 +161,30 @@ const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
 const fetchReason = (error: string) => sentence(`git cannot fetch origin main: ${error}`);
 const checkoutReason = (error: string) => sentence(`git cannot read the checkout: ${error}`);
 
+// How a drain of op_execute ended. failed: the drain threw, and the restart ran at once.
+type OpsDrainEnd = DrainEnd | { end: "failed"; error: string };
+
+// The answer was DRAIN, and no step restarted the runner: a release with no follow-up, or a step before the restart
+// failed.
+const NO_DRAIN_LINE = "The answer was drain, and no step restarted the runner, so no drain ran.";
+
+export function drainEndLine(d: OpsDrainEnd): string {
+  switch (d.end) {
+    case "skipped":
+      return "No drain ran: no runner held a live lease, the api did not answer, or no run was running. The restart ran at once. The timeline of the run says why.";
+    case "idle":
+      return "The drain ended: no run was running. Then the restart ran.";
+    case "until":
+      return `The drain ended at its until. The restart interrupted these runs: ${d.interrupted.join("; ")}.`;
+    case "removed":
+      return "A person ended the drain. Then the restart ran.";
+    case "aborted":
+      return "The drain stopped before its end.";
+    case "failed":
+      return `The drain failed: ${sentence(d.error)} The restart ran at once.`;
+  }
+}
+
 const ONCE = "op_execute already ran in this run. It runs once. Nothing ran.";
 // A call while another call runs: the first call can still refuse, so this call does not say that it ran.
 const IN_PROGRESS = "Another op_execute call is in progress. Nothing ran.";
@@ -186,6 +214,7 @@ export function createOpsTools({
   supervisorNotInstalled = false,
   restartPending = false,
   inLoop = false,
+  drainPollMs = DRAIN_POLL_MS,
 }: OpsToolContext): OpsToolset {
   const client = teamClient(apiClient, team);
   const probe = teamClient(apiProbe, team);
@@ -214,6 +243,10 @@ export function createOpsTools({
   // runner in a project: the contract that op_execute installs in this turn. Null until op_execute runs the steps. A
   // restart of the supervisor loses it, as executed.
   let installedContract: string | null = null;
+  // True when op_execute read the answer DRAIN to the go-on question of this run.
+  let drainAnswer = false;
+  // How the drain of op_execute ended. Null when no drain ran: the answer is not DRAIN, or no step restarted the runner.
+  let drained: OpsDrainEnd | null = null;
 
   const ok = (value: unknown): CallToolResult => ({ content: [{ type: "text", text: JSON.stringify(maskStrings(value, mask)) }] });
   const refuse = (text: string): CallToolResult => ({ content: [{ type: "text", text: mask(text) }], isError: true });
@@ -247,9 +280,35 @@ export function createOpsTools({
     ...(c.mergeInProgress ? ["The checkout has a merge in progress."] : []),
   ];
 
-  // True when the user answered GO_ON to a question of this run.
-  const approved = async () =>
-    (await client.questions.list({ runId: r.id, status: "answered" })).some((q) => q.runId === r.id && q.answer?.optionKey === GO_ON);
+  // The newest answer GO_ON or DRAIN to a question of this run, or null when there is none.
+  const approval = async (): Promise<typeof GO_ON | typeof DRAIN | null> => {
+    const answers = (await client.questions.list({ runId: r.id, status: "answered" }))
+      .flatMap((q) => (q.runId === r.id && (q.answer?.optionKey === GO_ON || q.answer?.optionKey === DRAIN) ? [q.answer] : []))
+      .sort((a, b) => Date.parse(b.answeredAt) - Date.parse(a.answeredAt));
+    return (answers[0]?.optionKey as typeof GO_ON | typeof DRAIN | undefined) ?? null;
+  };
+
+  // The drain of the runner of the team, just before the step that restarts it (WT-818). The messages of the drain go
+  // to the timeline of this run, in their order. A drain that throws does not stop the restart: the restart then runs
+  // at once, as after a drain that did not start.
+  const drain = async () => {
+    let said: Promise<void> = Promise.resolve();
+    const say = (text: string) => {
+      said = said
+        .then(() => client.runs.addMessage(r.id, { text: mask(text) }))
+        .then(
+          () => undefined,
+          (err: Error) => log(`ops run ${r.id}: the message of the drain was not posted: ${err.message}`),
+        );
+    };
+    try {
+      drained = await drainRunner({ client, team, opsRunId: r.id, say, pollMs: drainPollMs, now });
+    } catch (err) {
+      drained = { end: "failed", error: (err as Error).message };
+      say(`The drain failed: ${sentence((err as Error).message)} The restart runs at once.`);
+    }
+    await said;
+  };
 
   // True when a turn of this run posted the note of the command, with or without local commits.
   const notes = [executeNote(action, 0, team), executeNote(action, 1, team)];
@@ -369,12 +428,14 @@ export function createOpsTools({
         }
         if (action !== "pull") {
           const running = await runningRuns();
-          if (running.length && !(await approved())) {
+          const answer = running.length ? await approval() : null;
+          if (running.length && !answer) {
             const list = running.map((x) => `${x.id ?? "a run without an ID"} (${x.kind ?? "no kind"}, ${x.issue ?? "no issue"}${x.unreadable ? ", unreadable" : ""})`).join(", ");
             return refuse(
-              `${opsCommandText(action, ahead, team)} does not run: these runs are running: ${list}. Ask the user with the options ${GO_ON} and ${STOP} first. Nothing ran.`,
+              `${opsCommandText(action, ahead, team)} does not run: these runs are running: ${list}. Ask the user with the options ${GO_ON}, ${DRAIN} and ${STOP} first. Nothing ran.`,
             );
           }
+          drainAnswer = answer === DRAIN;
           if (action === "runner" || action === "release") leaseBefore = (await client.runner.get()).lease;
         }
         // The follow-up of a release comes from the files since the previous SHA of its row (ADR 0023). A row that
@@ -392,13 +453,14 @@ export function createOpsTools({
         }
         await client.runs.addMessage(r.id, { text: executeNote(action, ahead, team) });
         installedContract = contract;
-        executed = contract !== null ? await ops.executeProjectRunner(contract) : await ops.execute(action, releaseRow?.prevSha ?? null, ahead);
+        const beforeRestart = drainAnswer ? drain : undefined;
+        executed = contract !== null ? await ops.executeProjectRunner(contract, beforeRestart) : await ops.execute(action, releaseRow?.prevSha ?? null, ahead, beforeRestart);
       } finally {
         executing = null;
         done();
       }
       const followUp = action === "pull" ? finishFollowUp() : undefined;
-      return ok({ ...executed, ...(followUp !== undefined ? { followUp } : {}) });
+      return ok({ ...executed, ...(followUp !== undefined ? { followUp } : {}), ...(drainAnswer ? { drain: drained } : {}) });
     },
   );
 
@@ -625,6 +687,7 @@ export function createOpsTools({
       if (action === "release" && executed) out.push(releaseFilesLine(executed));
       if (action === "release" && executed?.followUp) out.push(`The release ran ${executed.followUp}, the follow-up of these files.`);
       if (followUp) out.push(followUpLine(followUp));
+      out.push(...drainLines());
       out.push(...supervisorLines());
       return out;
     }
@@ -716,6 +779,7 @@ export function createOpsTools({
         out.push("Nothing was reset, stashed or forced.");
         if (executed.failedStep === mergeStep && executed.exitCode === 124) out.push(leftChanges);
       }
+      out.push(...drainLines());
       if (action === "release") out.push(NEW_RELEASE_LINE);
       out.push(block("The end of the output", executed.outputTail));
       return out;
@@ -725,9 +789,16 @@ export function createOpsTools({
       if (lastHealth.runnerLogTail) out.push(block("The end of .data/runner.log", lastHealth.runnerLogTail));
     }
     if (followUp) out.push(followUpLine(followUp));
+    out.push(...drainLines());
     out.push(...supervisorLines());
     if (action === "release") out.push(NEW_RELEASE_LINE);
     return out;
+  }
+
+  // How the drain of op_execute ended, for the summary. None when the answer is not DRAIN.
+  function drainLines(): string[] {
+    if (!drainAnswer || !executed) return [];
+    return [drained ? drainEndLine(drained) : NO_DRAIN_LINE];
   }
 
   // Why the steps of this turn changed the code that the supervisor loads, or null. pull: the merge changed it,

@@ -33,6 +33,7 @@ import type {
   ReportCheckout,
   ReportDisk,
   ReportRunner,
+  RunnerDrain,
   RunnerLease,
   RunnerReport,
   RunnerState,
@@ -56,7 +57,7 @@ import type {
   WatchWithRuns,
   ChatWithRuns,
 } from "@watchtower/contract";
-import { ApiRequestError, CreateActivity, DEFAULT_TEAM_SETTINGS, type SettingsVersion, type TeamSettings, CreateReplyRound, FinishReplyRound, PostedReply, PutPublish, PutRelease, PutRunDocument as PutRunDocumentBody, type Release, SetWatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
+import { ApiRequestError, CreateActivity, DEFAULT_TEAM_SETTINGS, DRAIN_MS, type SettingsVersion, type TeamSettings, CreateReplyRound, FinishReplyRound, PostedReply, PutPublish, PutRelease, PutRunDocument as PutRunDocumentBody, type Release, SetWatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
 import { vi } from "vitest";
 import { createTeamSettings } from "../src/config.ts";
 import type {
@@ -570,6 +571,8 @@ export function release(over: Partial<Release> = {}): Release {
 export function fakeClient() {
   // The runner lease, as the API keeps it, on the clock of the test process. Two runners on one fake share it.
   const lease = { holder: null as RunnerLease | null };
+  // The drain record of the runner, as the API keeps it (WT-818). drain writes it for DRAIN_MS, endDrain removes it.
+  const drain = { record: null as RunnerDrain | null };
   // The postedAt of each reply, by reply ID, as the API stores it from replyRounds.posted and finish. stored(round)
   // gives the round with each stored postedAt.
   const postedAt = new Map<string, string>();
@@ -805,7 +808,15 @@ export function fakeClient() {
     },
     runner: {
       report: vi.fn(async (input: ReportRunner) => ({ report: { ...input, reportedAt: now }, lease: lease.holder })),
-      get: vi.fn(async ({ team = "WT" }: { team?: string } = {}): Promise<RunnerState> => ({ team, report: null, lease: lease.holder, drain: null })),
+      get: vi.fn(async ({ team = "WT" }: { team?: string } = {}): Promise<RunnerState> => ({ team, report: null, lease: lease.holder, drain: drain.record })),
+      drain: vi.fn(async (input: { opsRunId: string | null; runner: string }, _options?: { team?: string }): Promise<RunnerDrain> => {
+        const since = Date.now();
+        drain.record = { ...input, since: new Date(since).toISOString(), until: new Date(since + DRAIN_MS).toISOString() };
+        return drain.record;
+      }),
+      endDrain: vi.fn(async (_options?: { team?: string }) => {
+        drain.record = null;
+      }),
       // The teams with a runner report: record_extraction takes them.
       list: vi.fn(async (): Promise<RunnerState[]> => [
         { team: "NS", report: null, lease: null, drain: null },
@@ -987,7 +998,7 @@ export function fakeClient() {
       ack: vi.fn(async (_id: string, _input?: { delivered?: boolean }) => ({ ...wakeup() })),
     },
   };
-  return { fake, client: fake as unknown as Client, lease, stored };
+  return { fake, client: fake as unknown as Client, lease, drain, stored };
 }
 
 // The runs of a fake api as raw JSON, read by the real client: list parses the whole list strictly, and

@@ -167,7 +167,7 @@ export async function tempCheckout(): Promise<string> {
 
 // The ops tools of an ops run of the action of the supervisor of WT, on a fake client and a fake exec, with a clock that sleep moves.
 export async function opsSetup(action: OpsAction, over: Partial<ExecState> = {}, context: Partial<OpsToolContext> = {}) {
-  const { fake, client, lease } = fakeClient();
+  const { fake, client, lease, drain } = fakeClient();
   const exec = fakeExec(over);
   const cwd = await tempCheckout();
   const ops = createOps({ exec: exec.exec, cwd, env: { PATH: "/usr/bin", WATCHTOWER_RUN: "1", HOME: "/home/x" } });
@@ -189,7 +189,7 @@ export async function opsSetup(action: OpsAction, over: Partial<ExecState> = {},
       ...context,
     });
   const tools = make();
-  return { fake, client, lease, exec, cwd, clock, run: r, tools, make, call: (name: string, args = {}) => callTool(tools, name, args) };
+  return { fake, client, lease, drain, exec, cwd, clock, run: r, tools, make, call: (name: string, args = {}) => callTool(tools, name, args) };
 }
 
 export type ToolAnswer = { error: boolean; text: string; json: any };
