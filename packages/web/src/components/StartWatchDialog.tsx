@@ -5,7 +5,7 @@ import { useStartDraft } from "../startDraft.tsx";
 
 const FOCUSABLE = "a[href], button:not(:disabled), textarea:not(:disabled), input:not(:disabled)";
 
-// The + next to Chats in the nav. It opens a popup with the start form. A started watch opens its page.
+// The + next to Chats in the nav. It opens a popup with the start form. A started chat or watch opens its page.
 // A typed prompt stays after the popup closes.
 // The popup is not in a portal: in the mobile menu, a click in a portal is outside the menu and closes it.
 export function StartWatchDialog({ onNavigate }: { onNavigate?: () => void }) {
@@ -103,10 +103,10 @@ export function StartWatchDialog({ onNavigate }: { onNavigate?: () => void }) {
               onSendingChange={setSending}
               error={error}
               onErrorChange={setError}
-              onStarted={(s) => {
+              onStarted={(path) => {
                 setOpen(false);
                 onNavigate?.();
-                navigate(`/watches/${encodeURIComponent(s.watch.id)}`);
+                navigate(path);
               }}
             />
           </div>

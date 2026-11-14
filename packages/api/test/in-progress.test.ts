@@ -1,17 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { issueInput, questionInput, setup, syncTodo } from "./helpers.ts";
+import { issueInput, questionInput, setup, syncTodo, scopingWatchWithoutIssue } from "./helpers.ts";
 
 const extraction = { title: "Retry the Linear sync", body: "It stops after one error.", team: "WT" } as const;
 
 describe("in progress", () => {
   it("lists the watches that are not done, newest first, with the title of the issue or the prompt", async () => {
-    const { client } = await setup();
+    const { client, db } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-1", title: "Sync the issues", status: "In Progress" })]);
     const first = await client.watches.create({ issue: "WT-1" });
     const done = await client.watches.create({ prompt: "Explore", issue: "WT-2" });
     await client.runs.update(done.run.id, { status: "done" });
     await client.watches.done(done.watch.id);
-    const free = await client.watches.create({ prompt: "Look at the logs" });
+    const free = await scopingWatchWithoutIssue(client, db, "Look at the logs");
     // No synced row for WT-3.
     const unsynced = await client.watches.create({ issue: "WT-3" });
 

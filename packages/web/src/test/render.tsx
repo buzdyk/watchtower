@@ -51,6 +51,17 @@ export function fakeClient(overrides: {
   stopRun?: WebClient["runs"]["stop"];
   watches?: WebClient["watches"]["list"];
   getWatch?: WebClient["watches"]["get"];
+  // The chats (ADR 0038). getChat defaults to a 404: the store has no chat with the ID.
+  chats?: WebClient["chats"]["list"];
+  getChat?: WebClient["chats"]["get"];
+  startChat?: WebClient["chats"]["start"];
+  chatMessages?: WebClient["chats"]["messages"];
+  sendChat?: WebClient["chats"]["send"];
+  chatExtractions?: WebClient["chats"]["extractions"];
+  chatActivity?: WebClient["chats"]["activity"];
+  closeChat?: WebClient["chats"]["close"];
+  openChat?: WebClient["chats"]["open"];
+  startChatRun?: WebClient["chats"]["startRun"];
   createWatch?: WebClient["watches"]["create"];
   doneWatch?: WebClient["watches"]["done"];
   reopenWatch?: WebClient["watches"]["reopen"];
@@ -172,6 +183,20 @@ export function fakeClient(overrides: {
         overrides.createRun ?? (() => Promise.reject(new Error("not stubbed"))),
       ),
       stop: vi.fn<WebClient["runs"]["stop"]>(overrides.stopRun ?? (() => Promise.reject(new Error("not stubbed")))),
+    },
+    chats: {
+      list: vi.fn<WebClient["chats"]["list"]>(overrides.chats ?? (() => Promise.resolve([]))),
+      get: vi.fn<WebClient["chats"]["get"]>(
+        overrides.getChat ?? (() => Promise.reject(new ApiRequestError(404, { error: "chat not found" }))),
+      ),
+      start: vi.fn<WebClient["chats"]["start"]>(overrides.startChat ?? (() => Promise.reject(new Error("not stubbed")))),
+      messages: vi.fn<WebClient["chats"]["messages"]>(overrides.chatMessages ?? (() => Promise.resolve([]))),
+      send: vi.fn<WebClient["chats"]["send"]>(overrides.sendChat ?? (() => Promise.reject(new Error("not stubbed")))),
+      extractions: vi.fn<WebClient["chats"]["extractions"]>(overrides.chatExtractions ?? (() => Promise.resolve([]))),
+      activity: vi.fn<WebClient["chats"]["activity"]>(overrides.chatActivity ?? (() => Promise.resolve([]))),
+      close: vi.fn<WebClient["chats"]["close"]>(overrides.closeChat ?? (() => Promise.reject(new Error("not stubbed")))),
+      open: vi.fn<WebClient["chats"]["open"]>(overrides.openChat ?? (() => Promise.reject(new Error("not stubbed")))),
+      startRun: vi.fn<WebClient["chats"]["startRun"]>(overrides.startChatRun ?? (() => Promise.reject(new Error("not stubbed")))),
     },
     watches: {
       list: vi.fn<WebClient["watches"]["list"]>(overrides.watches ?? (() => Promise.resolve([]))),

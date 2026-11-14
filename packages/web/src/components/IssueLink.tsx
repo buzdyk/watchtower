@@ -1,6 +1,7 @@
 import { Link, NavLink } from "react-router";
 import type { Question } from "@watchtower/contract";
 import { useIssueTitle } from "../issueTitles.tsx";
+import { ownerPath } from "../owner.ts";
 
 export function issueUrl(issue: string): string {
   return `https://linear.app/vibegarage/issue/${issue}`;
@@ -42,8 +43,8 @@ function IssueTitle({ issue, cardTitle }: { issue: string; cardTitle?: string })
 export function QuestionLink({ question, withTitle = false }: { question: Question; withTitle?: boolean }) {
   if (question.issue) return <IssueLink issue={question.issue} withTitle={withTitle} />;
   return (
-    <Link className="issue" to={`/watches/${encodeURIComponent(question.watchId)}`}>
-      Watch
+    <Link className="issue" to={ownerPath(question) ?? "/watches"}>
+      {question.chatId ? "Chat" : "Watch"}
     </Link>
   );
 }

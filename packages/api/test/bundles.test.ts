@@ -389,8 +389,8 @@ describe("the bundle version of a run", () => {
     const list = await client.runs.list();
     expect(list.find((r) => r.id === loaded.id)!.bundleVersion).toEqual(version);
     expect(list.find((r) => r.id === none.id)!.bundleVersion).toBeNull();
-    expect((await client.watches.get(loaded.watchId)).runs.map((r) => r.bundleVersion)).toEqual([version]);
-    expect((await client.watches.get(none.watchId)).runs.map((r) => r.bundleVersion)).toEqual([null]);
+    expect((await client.watches.get(loaded.watchId!)).runs.map((r) => r.bundleVersion)).toEqual([version]);
+    expect((await client.watches.get(none.watchId!)).runs.map((r) => r.bundleVersion)).toEqual([null]);
     const inProgress = await client.inProgress.list();
     expect(inProgress.find((w) => w.id === loaded.watchId)!.latestRun!.bundleVersion).toEqual(version);
     expect(inProgress.find((w) => w.id === none.watchId)!.latestRun!.bundleVersion).toBeNull();

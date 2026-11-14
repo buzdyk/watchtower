@@ -43,11 +43,11 @@ describe("record_check", () => {
     expect(toolset.asked()).toBe(false);
   });
 
-  it("is not a tool of a chat", () => {
+  it("is not a tool of a chat, which has no record_ask either (ADR 0038)", () => {
     const { find } = setup("chat", null);
     expect(find("record_check")).toBeUndefined();
     expect(find("record_check_result")).toBeUndefined();
-    expect(find("record_ask")).toBeDefined();
+    expect(find("record_ask")).toBeUndefined();
   });
 
   it("is not a tool of a run whose target repo is not the repo of Watch Tower (WT-656)", () => {

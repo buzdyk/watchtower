@@ -91,7 +91,6 @@ describe("record_ask in the prompts", () => {
     systemAppend(false, false),
     systemAppend(true, true),
     systemAppend(true, false),
-    systemAppend(true, false, undefined, true),
     systemAppend(true, true, { pr: 12 }),
     systemAppend(true, true, { pr: 12, merge: true }),
   ];
@@ -306,11 +305,15 @@ describe("ENOSPC in the prompts", () => {
     handoff: systemAppend(true, true, { pr: 42 }),
     merge: systemAppend(true, true, { pr: 42, merge: true }),
     answer: systemAppend(true, true, { pr: 42, answer: true }),
-    chat: systemAppend(true, false, undefined, true),
   };
 
   it.each(Object.entries(runs))("gives the ENOSPC line to a %s run", (_kind, append) => {
     expect(append).toMatch(line);
+  });
+
+  // A chat has no ask_question (ADR 0038), and it only reads.
+  it("gives no ENOSPC line to a chat run", () => {
+    expect(systemAppend(true, false, undefined, true)).not.toMatch(line);
   });
 
   it("gives the subagent form only to a handoff and an answer run", () => {
@@ -446,7 +449,9 @@ describe("chats in the prompts", () => {
     expect(append).toContain("This is a chat in the primary checkout of the runner, on main.");
     expect(append).toContain("The chat is read-only");
     expect(append).not.toMatch(/Commit on main|push main|gh and git/);
-    expect(append).toContain("call ask_question");
+    // The person is in the chat: the agent asks in its reply (ADR 0038).
+    expect(append).toContain("ask in your reply. You have no ask_question, record_decision or record_ask.");
+    expect(append).not.toMatch(/call ask_question|call record_ask|call record_decision|record_check/);
     expect(append).toContain("suggest_issues");
     expect(append).not.toContain("Linear is read-only for you.");
     expect(systemAppend(true, true, undefined, true)).not.toContain("suggest_issues");

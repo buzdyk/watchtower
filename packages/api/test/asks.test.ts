@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { agentRun, issueInput, setup } from "./helpers.ts";
+import { asks } from "../src/db/schema.ts";
 
 const ask = { title: "Merge PR #12", body: "The checks pass. Only you can merge it." } as const;
 
@@ -18,6 +19,7 @@ describe("asks", () => {
     expect(body).toEqual({
       id: expect.any(String),
       watchId: run.watchId,
+      chatId: null,
       runId: run.id,
       ...ask,
       status: "open",
@@ -31,7 +33,7 @@ describe("asks", () => {
     });
     expect((await client.runs.get(run.id)).status).toBe("running");
     const second = await client.asks.record({ runId: run.id, title: "Set LINEAR_TOKEN", body: "Put the token in .env." });
-    expect((await client.watches.asks(run.watchId)).map((a) => a.id)).toEqual([body.id, second.id]);
+    expect((await client.watches.asks(run.watchId!)).map((a) => a.id)).toEqual([body.id, second.id]);
   });
 
   it("lists the asks of all the watches, newest first, and filters them by status", async () => {
@@ -58,7 +60,7 @@ describe("asks", () => {
     expect(first.body).not.toHaveProperty("toolCallId");
     const again = await call("POST", "/asks", { ...input, title: "Other" });
     expect(again).toEqual({ status: 200, body: first.body });
-    expect(await client.watches.asks(run.watchId)).toHaveLength(1);
+    expect(await client.watches.asks(run.watchId!)).toHaveLength(1);
   });
 
   it("returns the stored ask for a tool call ID it has, also when the watch is done now", async () => {
@@ -66,17 +68,17 @@ describe("asks", () => {
     const input = { runId: run.id, ...ask, toolCallId: "toolu_1" };
     const first = await call("POST", "/asks", input);
     await client.runs.update(run.id, { status: "failed" });
-    await client.watches.done(run.watchId);
+    await client.watches.done(run.watchId!);
     expect(await call("POST", "/asks", input)).toEqual({ status: 200, body: first.body });
   });
 
   it("returns 409 for an ask from a run whose watch is done, as for an extraction", async () => {
     const { client, call, run } = await running();
     await client.runs.update(run.id, { status: "failed" });
-    await client.watches.done(run.watchId);
+    await client.watches.done(run.watchId!);
     const res = await call("POST", "/asks", { runId: run.id, ...ask });
     expect(res).toEqual({ status: 409, body: { error: "the watch is done" } });
-    expect(await client.watches.asks(run.watchId)).toEqual([]);
+    expect(await client.watches.asks(run.watchId!)).toEqual([]);
   });
 
   it("returns 404 for an unknown run, ask or watch, and 400 for an empty title or no steps", async () => {
@@ -97,7 +99,7 @@ describe("asks", () => {
     expect(done).toMatchObject({ id: recorded.id, status: "done", closedAt: expect.any(String) });
     expect(Date.parse(done.closedAt!)).toBeGreaterThanOrEqual(Date.parse(recorded.createdAt));
     expect(await client.asks.list({ status: "open" })).toEqual([]);
-    expect(await client.watches.asks(run.watchId)).toEqual([done]);
+    expect(await client.watches.asks(run.watchId!)).toEqual([done]);
   });
 
   it("dismisses an ask with closedAt, and it leaves the open list", async () => {
@@ -120,14 +122,14 @@ describe("asks", () => {
         expect(await call("POST", `/asks/${a.id}/${action}`)).toEqual({ status: 409, body: { error: `ask is already ${status}` } });
       }
     }
-    expect(await client.watches.asks(run.watchId)).toEqual([done, dismissed]);
+    expect(await client.watches.asks(run.watchId!)).toEqual([done, dismissed]);
   });
 
   it("does not block Mark done: the open asks stay open, and the user can still close them", async () => {
     const { client, run } = await running();
     const recorded = await client.asks.record({ runId: run.id, ...ask });
     await client.runs.update(run.id, { status: "done" });
-    expect((await client.watches.done(run.watchId)).doneAt).not.toBeNull();
+    expect((await client.watches.done(run.watchId!)).doneAt).not.toBeNull();
     expect(await client.asks.list({ status: "open" })).toEqual([recorded]);
     expect((await client.asks.done(recorded.id)).status).toBe("done");
   });
@@ -139,7 +141,7 @@ describe("asks", () => {
     expect(body).toMatchObject({ url: "https://github.com/buzdyk/watchtower/pull/12", urlLabel: "PR #12" });
     const only = await client.asks.record({ runId: run.id, ...ask, url: "http://localhost:5173/watches/1" });
     expect(only).toMatchObject({ url: "http://localhost:5173/watches/1", urlLabel: null });
-    expect((await client.watches.asks(run.watchId)).map((a) => [a.url, a.urlLabel])).toEqual([
+    expect((await client.watches.asks(run.watchId!)).map((a) => [a.url, a.urlLabel])).toEqual([
       ["https://github.com/buzdyk/watchtower/pull/12", "PR #12"],
       ["http://localhost:5173/watches/1", null],
     ]);
@@ -151,7 +153,7 @@ describe("asks", () => {
   it("stores the normalized url, so a url with no slashes after the scheme is not a relative link", async () => {
     const { client, run } = await running();
     expect(await client.asks.record({ runId: run.id, ...ask, url: "http:github.com/x" })).toMatchObject({ url: "http://github.com/x" });
-    expect((await client.watches.asks(run.watchId)).map((a) => a.url)).toEqual(["http://github.com/x"]);
+    expect((await client.watches.asks(run.watchId!)).map((a) => a.url)).toEqual(["http://github.com/x"]);
   });
 
   it("returns 400 and stores no ask for a url that is not http or https or has a password, a label without a url, or a label too long", async () => {
@@ -170,7 +172,7 @@ describe("asks", () => {
     for (const urlLabel of ["  ", "a".repeat(41)]) {
       expect((await call("POST", "/asks", { runId: run.id, ...ask, url: "https://a.io", urlLabel })).status).toBe(400);
     }
-    expect(await client.watches.asks(run.watchId)).toEqual([]);
+    expect(await client.watches.asks(run.watchId!)).toEqual([]);
   });
 
   it("names the watch that asked: the issue, its synced title and the kind of the run, on each read", async () => {
@@ -181,14 +183,18 @@ describe("asks", () => {
     expect(run.kind).not.toBeNull();
     expect(recorded).toMatchObject(named);
     expect((await client.asks.list())[0]).toMatchObject(named);
-    expect((await client.watches.asks(run.watchId))[0]).toMatchObject(named);
+    expect((await client.watches.asks(run.watchId!))[0]).toMatchObject(named);
     expect(await client.asks.done(recorded.id)).toMatchObject(named);
   });
 
-  it("gives a null issue and title for an ask of a chat, and the kind chat", async () => {
-    const { client } = await setup();
-    const chat = await agentRun(client, null);
-    const recorded = await client.asks.record({ runId: chat.id, ...ask });
-    expect(recorded).toMatchObject({ watchIssue: null, watchIssueTitle: null, runKind: "chat" });
+  // A chat run records no ask (ADR 0038): an ask of a chat is a record from before the chats moved.
+  it("gives the chat, a null issue and title for an ask of a chat, and the kind chat", async () => {
+    const { client, db } = await setup();
+    const run = await agentRun(client, null);
+    await db.insert(asks).values({ id: "a1", chatId: run.chatId, runId: run.id, ...ask, status: "open", createdAt: new Date().toISOString() });
+    expect(await client.asks.list()).toEqual([
+      expect.objectContaining({ id: "a1", watchId: null, chatId: run.chatId, watchIssue: null, watchIssueTitle: null, runKind: "chat" }),
+    ]);
+    expect(await client.asks.done("a1")).toMatchObject({ status: "done" });
   });
 });

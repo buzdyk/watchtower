@@ -6,6 +6,7 @@ import { api, type Db } from "./db/index.ts";
 import { HttpError, uniqueConflict } from "./http.ts";
 import { askRoutes } from "./routes/asks.ts";
 import { bundleRoutes, teamRoutes } from "./routes/bundles.ts";
+import { chatRoutes } from "./routes/chats.ts";
 import { settingsRoutes } from "./routes/settings.ts";
 import { checkRoutes } from "./routes/checks.ts";
 import { checkoutRoutes } from "./routes/checkout.ts";
@@ -70,6 +71,7 @@ export function createApp({ db: store, changes, token, activityRetentionDays, ev
   app.route("/replies", replyRoutes(db));
   app.route("/wakeups", wakeupRoutes(db));
   app.route("/watches", watchRoutes(db, { activityRetentionDays }));
+  app.route("/chats", chatRoutes(db, { activityRetentionDays }));
   app.route("/runs", runRoutes(db, { activityRetentionDays }));
   app.route("/issues", issueRoutes(db));
   app.route("/extractions", extractionRoutes(db, { auto: extractionAuto }));
