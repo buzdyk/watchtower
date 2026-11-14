@@ -53,10 +53,6 @@ function parseNumstat(out: string): BranchFile[] {
 // The thresholds of rule 3 and the limit of the size rule: the outputProofThreshold, the lightReviewThreshold and the
 // skimMaxLines of the settings of the team.
 export type ShapeThresholds = { output: number; light: number; skimMaxLines: number };
-export const shapeThresholds = (settings: () => TeamSettings) => (): ShapeThresholds => {
-  const { outputProofThreshold, lightReviewThreshold, skimMaxLines } = settings();
-  return { output: outputProofThreshold, light: lightReviewThreshold, skimMaxLines };
-};
 
 const SAFE = {
   proof: "shots",
@@ -184,4 +180,29 @@ export function createHandoffShape({
     const at = thresholds();
     return pickShape({ fullHandoff, answer, small: smallBranch(files, at.skimMaxLines), reviewPaths: matched, thresholds: at });
   };
+}
+
+// The pick of the shape with the settings of the team: rule 4 reads fullReviewPaths, and rule 3 and the size rule
+// read outputProofThreshold, lightReviewThreshold and skimMaxLines. Each pick reads the current settings.
+export function teamHandoffShape({
+  jev,
+  settings,
+  lineCounts,
+  log,
+}: {
+  jev: JevPort | undefined;
+  settings: () => TeamSettings;
+  lineCounts?: (worktree: string, at: string) => Promise<BranchRead>;
+  log: (message: string) => void;
+}) {
+  return createHandoffShape({
+    jev,
+    reviewPaths: () => settings().fullReviewPaths,
+    thresholds: () => {
+      const { outputProofThreshold, lightReviewThreshold, skimMaxLines } = settings();
+      return { output: outputProofThreshold, light: lightReviewThreshold, skimMaxLines };
+    },
+    lineCounts,
+    log,
+  });
 }

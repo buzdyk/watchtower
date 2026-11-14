@@ -18,7 +18,7 @@ import { createFetchQueue } from "./fetch-queue.ts";
 import type { ChangeStream } from "./events.ts";
 import type { GitHubPort } from "./github.ts";
 import { createBranchFiles } from "./branch-files.ts";
-import { createHandoffShape, shapeThresholds } from "./handoff-shape.ts";
+import { teamHandoffShape } from "./handoff-shape.ts";
 import { createHints } from "./hints.ts";
 import type { JevPort } from "./jev.ts";
 import type { LinearPort } from "./linear.ts";
@@ -363,12 +363,7 @@ export function createRunner({
     targets: worktrees.targets,
     watchPr: agentTurn.watchPr,
     mergeBaseError: agentTurn.mergeBaseError,
-    handoffShape: createHandoffShape({
-      jev,
-      reviewPaths: () => settings.current().fullReviewPaths,
-      thresholds: shapeThresholds(settings.current),
-      log,
-    }),
+    handoffShape: teamHandoffShape({ jev, settings: settings.current, log }),
     beat: turns.beat,
     startRun: turns.startRun,
     now,

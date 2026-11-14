@@ -1,7 +1,7 @@
 import { ApiRequestError, DEFAULT_TEAM_SETTINGS, mergeVerdict, NO_SETTINGS_VERSION_ERROR, type SettingsVersion, type TeamSettings } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
 import { createTeamSettings, fixedSettings, maxRunsFlag } from "../src/config.ts";
-import { createHandoffShape, shapeThresholds } from "../src/handoff-shape.ts";
+import { teamHandoffShape } from "../src/handoff-shape.ts";
 import { deferred, settingsVersion as version } from "./fakes.ts";
 
 // The fake api of the settings: each read gives the next answer, and the last answer after that.
@@ -109,12 +109,23 @@ describe("the settings of the team", () => {
     await settings.start();
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev@1", pOutput: 0.9, pLight: 0.9 })) };
     const lineCounts = async () => ({ files: [{ path: "src/a.ts", added: 60, removed: 0 }], paths: ["src/a.ts"] });
-    const pick = createHandoffShape({ jev, reviewPaths: () => settings.current().fullReviewPaths, thresholds: shapeThresholds(settings.current), lineCounts, log: () => {} });
+    const pick = teamHandoffShape({ jev, settings: settings.current, lineCounts, log: () => {} });
     const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", title: "t", description: "d" };
     expect(await pick("run1", input)).toMatchObject({ review: "light", reviewReason: "jev", reviewPaths: [] });
     await settings.refresh();
     expect(lines).toEqual(["settings: full_review_paths: src/*.ts (store v2)"]);
     expect(await pick("run2", input)).toMatchObject({ review: "full", reviewReason: "review-path", reviewPaths: ["src/a.ts"] });
+  });
+
+  it("gives rule 4 of a handoff shape the full_review_paths, not the merge_hold_paths", async () => {
+    const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev@1", pOutput: 0.9, pLight: 0.9 })) };
+    // Over the skimMaxLines of the settings, so the size rule does not apply.
+    const lineCounts = async () => ({ files: [{ path: "docs/a.md", added: 60, removed: 0 }], paths: ["docs/a.md"] });
+    const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", title: "t", description: "d" };
+    const hold = fixedSettings({ mergeHoldPaths: ["docs/**"], fullReviewPaths: [] });
+    expect(await teamHandoffShape({ jev, settings: hold.current, lineCounts, log: () => {} })("run1", input)).toMatchObject({ review: "light", reviewReason: "jev", reviewPaths: [] });
+    const review = fixedSettings({ mergeHoldPaths: [], fullReviewPaths: ["docs/**"] });
+    expect(await teamHandoffShape({ jev, settings: review.current, lineCounts, log: () => {} })("run2", input)).toMatchObject({ review: "full", reviewReason: "review-path", reviewPaths: ["docs/a.md"] });
   });
 
   it("puts the --max-runs flag over max_runs of the store, and gives the flag as the source", async () => {
@@ -146,7 +157,7 @@ describe("the settings of the team", () => {
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev@1", pOutput: 0.7, pLight: 0.7 })) };
     // Over the skimMaxLines of the settings, so the size rule does not apply.
     const lineCounts = async () => ({ files: [{ path: "a.ts", added: 60, removed: 0 }], paths: ["a.ts"] });
-    const pick = createHandoffShape({ jev, reviewPaths: () => [], thresholds: shapeThresholds(settings.current), lineCounts, log: () => {} });
+    const pick = teamHandoffShape({ jev, settings: settings.current, lineCounts, log: () => {} });
     const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", title: "t", description: "d" };
     expect(await pick("run1", input)).toMatchObject({ proof: "shots", review: "full", outputThreshold: 0.8, lightThreshold: 0.8 });
     await settings.refresh();
@@ -161,7 +172,7 @@ describe("the settings of the team", () => {
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev@1", pOutput: 0.9, pLight: 0.5 })) };
     // Over 50 and at most 80.
     const lineCounts = async () => ({ files: [{ path: "a.ts", added: 70, removed: 10 }], paths: ["a.ts"] });
-    const pick = createHandoffShape({ jev, reviewPaths: () => [], thresholds: shapeThresholds(settings.current), lineCounts, log: () => {} });
+    const pick = teamHandoffShape({ jev, settings: settings.current, lineCounts, log: () => {} });
     const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", title: "t", description: "d" };
     expect(await pick("run1", input)).toMatchObject({ review: "full", reviewReason: "jev-unsure", skimMaxLines: 50, reviewPaths: [] });
     await settings.refresh();
