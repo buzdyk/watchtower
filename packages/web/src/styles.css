@@ -2163,6 +2163,48 @@ button.link-button.mono {
   margin-top: var(--space-5);
 }
 
+/* Settings: the team picker, and the values of a version. */
+.settings-teams {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  padding: 0;
+  margin: 0 0 var(--space-3);
+  list-style: none;
+}
+
+.settings-teams a[aria-current="page"] {
+  font-weight: 600;
+  color: var(--gray-12);
+}
+
+.settings-values {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.settings-values > div {
+  display: contents;
+}
+
+.settings-values dt {
+  color: var(--gray-11);
+}
+
+.settings-values dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.settings-list {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
 .bundle-file-row,
 .bundle-team {
   display: flex;

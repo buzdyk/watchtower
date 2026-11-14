@@ -88,6 +88,7 @@ describe("layout", () => {
       "Events",
       "Process",
       "Bundles",
+      "Settings",
       "Ops",
     ]);
     expect(within(side).getByText("Inbox").closest("a")).toBeNull();
