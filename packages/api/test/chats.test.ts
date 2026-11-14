@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { eq } from "drizzle-orm";
 import type { Client } from "@watchtower/contract";
+import { questions, wakeups } from "../src/db/schema.ts";
 import { decisionInput, findingInput, questionInput, reviewInput, setup } from "./helpers.ts";
 
 // A chat is its own entity, not a watch (ADR 0038). More than one chat can be open (ADR 0019).
@@ -181,41 +183,102 @@ describe("POST /chats/:id/messages", () => {
   });
 });
 
-describe("Close and Open", () => {
-  it("Close gives 409 while the chat run is queued or running", async () => {
+describe("POST /chats/:id/runs", () => {
+  it("starts a new run in a chat whose run failed before a session, and the waiting message reaches the new run", async () => {
+    const { call, client } = await setup();
+    const { chat, run } = await client.chats.start({ prompt: "Look into the logs" });
+    await client.runs.update(run.id, { status: "running" });
+    await client.runs.update(run.id, { status: "failed", error: "The checkout failed." });
+    const message = await client.chats.send(chat.id, { text: "Go on" });
+    // No agent has a session, so no wakeup goes to the failed run.
+    expect(await client.wakeups.pending()).toEqual([]);
+    expect(await client.chats.get(chat.id)).toMatchObject({ messageWaits: true, latestRunUnstarted: true });
+    const started = await call("POST", `/chats/${chat.id}/runs`, { prompt: "Look into the logs" });
+    expect(started.status).toBe(201);
+    expect(started.body).toMatchObject({ chatId: chat.id, watchId: null, issue: null, kind: "chat", prompt: "Look into the logs", status: "queued" });
+    expect((await client.chats.get(chat.id)).latestRunUnstarted).toBe(false);
+    await client.runs.update(started.body.id, { status: "running", sdkSessionId: "s-2" });
+    expect(await client.wakeups.pending()).toEqual([expect.objectContaining({ runId: started.body.id, reason: "chat-reply", refId: message.id })]);
+  });
+
+  it("gives 409 when the chat has an active run or is closed, 400 for an empty prompt and 404 for a watch", async () => {
     const { call, client } = await setup();
     const { chat, run } = await client.chats.start({ prompt: "Look" });
-    expect(await call("POST", `/chats/${chat.id}/close`)).toEqual({ status: 409, body: { error: "the chat run is queued or running" } });
-    await client.runs.update(run.id, { status: "running" });
-    expect((await call("POST", `/chats/${chat.id}/close`)).status).toBe(409);
+    for (const status of ["queued", "running", "waiting", "interrupted"] as const) {
+      if (status === "running") await client.runs.update(run.id, { status, sdkSessionId: "s-1" });
+      if (status === "waiting") await client.runs.update(run.id, { status });
+      if (status === "interrupted") {
+        await client.runs.update(run.id, { status: "running" });
+        await client.runs.interrupt(run.id, "The runner stopped.");
+      }
+      expect(await call("POST", `/chats/${chat.id}/runs`, { prompt: "Look" }), status).toEqual({ status: 409, body: { error: "the chat has an active run" } });
+    }
+    await client.runs.update(run.id, { status: "done" });
+    expect((await call("POST", `/chats/${chat.id}/runs`, { prompt: " " })).status).toBe(400);
+    await client.chats.close(chat.id);
+    expect(await call("POST", `/chats/${chat.id}/runs`, { prompt: "Look" })).toEqual({ status: 409, body: { error: "the chat is closed" } });
+    const { watch } = await client.watches.create({ issue: "WT-1" });
+    expect((await call("POST", `/chats/${watch.id}/runs`, { prompt: "Look" })).status).toBe(404);
+    expect((await client.chats.get(chat.id)).runs).toHaveLength(1);
+  });
+});
+
+describe("Close and Open", () => {
+  it("Close gives 409 while the chat run is queued, running or interrupted", async () => {
+    const { call, client } = await setup();
+    const { chat, run } = await client.chats.start({ prompt: "Look" });
+    const refused = { status: 409, body: { error: "the chat run is queued, running or interrupted" } };
+    expect(await call("POST", `/chats/${chat.id}/close`)).toEqual(refused);
+    await client.runs.update(run.id, { status: "running", sdkSessionId: "s-1" });
+    expect(await call("POST", `/chats/${chat.id}/close`)).toEqual(refused);
+    // The runner resumes an interrupted run, and its turn would end in a closed chat.
+    await client.runs.interrupt(run.id, "The runner stopped.");
+    expect(await call("POST", `/chats/${chat.id}/close`)).toEqual(refused);
+    expect(await client.runs.get(run.id)).toMatchObject({ status: "interrupted" });
+    expect(await client.wakeups.pending()).toEqual([expect.objectContaining({ runId: run.id, reason: "runner-restarted" })]);
     expect((await client.chats.get(chat.id)).closedAt).toBeNull();
   });
 
   it("Close sets closedAt, ends a waiting run done, acks each wakeup with delivered false and keeps the unfiled extractions", async () => {
-    const { client } = await setup();
+    const { client, db } = await setup();
     const { chat, run } = await chatWithAgent(client, "waiting");
     await client.runs.update(run.id, { status: "running" });
     const recorded = await client.extractions.record({ runId: run.id, ...extraction });
+    const filed = await client.extractions.record({ runId: run.id, ...extraction, title: "File it" });
     await client.runs.update(run.id, { status: "waiting" });
-    await client.chats.send(chat.id, { text: "Go on" });
-    expect(await client.wakeups.pending()).toHaveLength(1);
+    await client.extractions.file(filed.id);
+    const message = await client.chats.send(chat.id, { text: "Go on" });
+    expect((await client.wakeups.pending()).map((w) => w.reason).sort()).toEqual(["chat-reply", "file-extraction"]);
     const closed = await client.chats.close(chat.id);
     expect(closed.closedAt).not.toBeNull();
     expect(await client.runs.get(run.id)).toMatchObject({ status: "done" });
-    expect(await client.wakeups.pending()).toEqual([]);
-    expect((await client.chats.extractions(chat.id))[0]).toMatchObject({ id: recorded.id, status: "unfiled" });
+    // The runner still files the filed extraction.
+    expect(await client.wakeups.pending()).toEqual([expect.objectContaining({ reason: "file-extraction", refId: filed.id })]);
+    const rows = await db.select().from(wakeups).where(eq(wakeups.runId, run.id));
+    expect(rows.find((w) => w.reason === "chat-reply")).toMatchObject({ refId: message.id, ackedAt: expect.any(String), delivered: false });
+    expect((await client.chats.extractions(chat.id)).find((e) => e.id === recorded.id)).toMatchObject({ status: "unfiled" });
     // The message waits again: Open and a new message send it with the new one.
     expect((await client.chats.get(chat.id)).messageWaits).toBe(true);
     // A closed chat stays as it is.
     expect(await client.chats.close(chat.id)).toEqual(closed);
   });
 
-  it("Close ends an interrupted run done and acks its runner-restarted wakeup", async () => {
-    const { client } = await setup();
-    const { chat, run } = await chatWithAgent(client);
-    await client.runs.interrupt(run.id, "The runner stopped.");
+  it("Close dismisses an open question of the chat: watchtower answers it", async () => {
+    const { client, db } = await setup();
+    const { chat, run } = await chatWithAgent(client, "waiting");
+    // A chat run asks no question, but a chat moved from a watch can have one (ADR 0038).
+    const at = new Date().toISOString();
+    const { question, recommendation } = questionInput(run.id);
+    const options = [{ key: "a", label: "SQLite", description: null }];
+    await db.insert(questions).values({ id: "q-1", runId: run.id, question, options, recommendation, context: "", status: "open", createdAt: at });
+    // GET /questions gives the question with its chat, so the inbox links it to the chat.
+    expect(await client.questions.list({ status: "open" })).toEqual([expect.objectContaining({ id: "q-1", runId: run.id, watchId: null, chatId: chat.id })]);
     await client.chats.close(chat.id);
-    expect(await client.runs.get(run.id)).toMatchObject({ status: "done" });
+    expect(await client.questions.get("q-1")).toMatchObject({
+      status: "answered",
+      chatId: chat.id,
+      answer: { optionKey: null, text: "The chat is closed. No run reads this answer.", answeredBy: "watchtower" },
+    });
     expect(await client.wakeups.pending()).toEqual([]);
   });
 
@@ -282,16 +345,13 @@ describe("a chat starts watches", () => {
     expect(watch.runs).toEqual([expect.objectContaining({ kind: "scoping", status: "queued" })]);
   });
 
-  it("Dev of a chat extraction starts a dev run on the issue, and Start of a suggestion starts a watch", async () => {
+  it("Dev of a chat extraction starts a dev run on the issue", async () => {
     const { client } = await setup();
-    const { chat, run } = await chatWithAgent(client);
+    const { run } = await chatWithAgent(client);
     const recorded = await client.extractions.record({ runId: run.id, ...extraction });
     await client.extractions.file(recorded.id, { then: "dev" });
     const linked = await client.extractions.link(recorded.id, { issue: "WT-9" });
     expect((await client.watches.get(linked.startedWatchId!)).runs[0]).toMatchObject({ kind: "implementation" });
-    await client.chats.suggest(chat.id, { runId: run.id, items });
-    // The Start button of a card is POST /watches on the issue of the card.
-    expect((await client.watches.create({ issue: "WT-7" })).watch).toMatchObject({ issue: "WT-7" });
   });
 
   it("Fix here is not available on a chat extraction: 409", async () => {

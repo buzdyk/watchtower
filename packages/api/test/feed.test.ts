@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { type Client, EXTRACTION_QUESTION, type FeedEvent, FEED_PAGE_MAX, STOPPED_BY_USER } from "@watchtower/contract";
-import { extractions, questions, releases, runs, watches } from "../src/db/schema.ts";
+import { chats, extractions, questions, releases, runs, watches } from "../src/db/schema.ts";
 import { agentRun, decisionInput, issueInput, questionInput, setup } from "./helpers.ts";
 
 // The ID of the event of GET /feed that asks a question that the agent did not decide.
@@ -233,6 +233,37 @@ describe("GET /feed", () => {
     // An issue that is not in the store has no title: the watch takes the first line of the prompt.
     expect(byId(events, `watch:${scoping.watch.id}-started`)).toMatchObject({ actor: "user", text: "Started a scoping run.", watchTitle: "Look into the logs" });
     expect(byId(events, `watch:${ops.run.watchId}-started`)).toMatchObject({ actor: "user", text: "Started the ops action release.", watchTitle: "Ops: release" });
+  });
+
+  it("chat started and closed: the actor of startedBy, then the user. Open removes the closed event", async () => {
+    const { client, db } = await setup();
+    const { chat, run } = await client.chats.start({ prompt: "\nLook into the logs\nThey are big." });
+    const started = { kind: "chat-started", actor: "user", text: "Started the chat.", watchId: null, chatId: chat.id, issue: null };
+    expect(byId(await all(client), `chat:${chat.id}-started`)).toMatchObject({ ...started, watchTitle: "Look into the logs", at: chat.createdAt });
+    expect(byId(await all(client), `chat:${chat.id}-closed`)).toBeUndefined();
+
+    // Close refuses while the chat run is queued: the runner claims it and ends the turn first.
+    await client.runs.claim({ runner: RUNNER });
+    await client.runs.update(run.id, { status: "done", sdkSessionId: "sdk-1", runner: RUNNER });
+    const closed = await client.chats.close(chat.id);
+    const events = await all(client);
+    expect(byId(events, `chat:${chat.id}-closed`)).toMatchObject({
+      kind: "chat-closed",
+      actor: "user",
+      text: "Closed the chat.",
+      watchId: null,
+      chatId: chat.id,
+      watchTitle: "Look into the logs",
+      at: closed.closedAt,
+    });
+    expect(byId(events, `chat:${chat.id}-started`)).toMatchObject(started);
+    expect(byId(await all(client, "user"), `chat:${chat.id}-closed`)).toBeDefined();
+
+    await client.chats.open(chat.id);
+    expect(byId(await all(client), `chat:${chat.id}-closed`)).toBeUndefined();
+    // A chat that moved from a watch with no startedBy has no actor.
+    await db.update(chats).set({ startedBy: null }).where(eq(chats.id, chat.id));
+    expect(byId(await all(client), `chat:${chat.id}-started`)).toMatchObject({ actor: null });
   });
 
   it("PR opened: the agent, with the PR link", async () => {

@@ -1077,6 +1077,9 @@ export const CreateChat = z.object({
 
 export const StartedChat = z.object({ chat: Chat, run: Run });
 
+// The body of POST /chats/:id/runs: a new chat run in the chat. The prompt is the first message to the agent.
+export const StartChatRun = z.object({ prompt: z.string().trim().min(1) });
+
 // The body of POST /watches/:id/merged: the runner saw the merge of the PR at prUrl, the PR of the watch in
 // the list that the runner read.
 export const MergedWatch = z.object({ prUrl: SetWatchPr.shape.prUrl, mergedAt: Timestamp });
@@ -2367,6 +2370,8 @@ export const FeedEventKind = z.enum([
   "watch-started",
   "pr-opened",
   "watch-done",
+  "chat-started",
+  "chat-closed",
   "question-asked",
   "question-decided",
   "question-answered",
@@ -2384,7 +2389,8 @@ export const FeedEvent = z.object({
   // keys unique when a watch and a run have the same ID.
   id: z.string().min(1),
   at: Timestamp,
-  // Null only for the start of a watch from before Watch.startedBy, and for an extraction from before its decidedBy.
+  // Null only for the start of a watch from before Watch.startedBy, the start of a chat that moved from such a watch,
+  // and an extraction from before its decidedBy.
   actor: Actor.nullable(),
   kind: FeedEventKind,
   watchId: Id.nullable(),
@@ -2492,6 +2498,7 @@ export type ChatListQuery = z.input<typeof ChatListQuery>;
 export type ChatWithRuns = z.infer<typeof ChatWithRuns>;
 export type CreateChat = z.input<typeof CreateChat>;
 export type StartedChat = z.infer<typeof StartedChat>;
+export type StartChatRun = z.input<typeof StartChatRun>;
 export type MergeDecision = z.infer<typeof MergeDecision>;
 export type PutMergeVerdict = z.input<typeof PutMergeVerdict>;
 export type MergedWatch = z.input<typeof MergedWatch>;

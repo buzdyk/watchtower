@@ -1,7 +1,7 @@
 import { act, waitFor, within } from "@testing-library/react";
 import { ApiRequestError } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
-import { activity, ask, chatListItem, chatWithRuns, extraction, feedEvent, message, run, search, suggestion } from "../test/fixtures.ts";
+import { activity, ask, chatListItem, chatWithRuns, extraction, feedEvent, message, question, run, search, suggestion } from "../test/fixtures.ts";
 import { fakeClient, setupUser, view, type View } from "../test/render.tsx";
 
 // A chat is its own entity, not a watch (ADR 0038).
@@ -83,18 +83,55 @@ describe("the chat page", () => {
     await user.click(await v.findByRole("button", { name: "Close" }));
     expect(client.chats.close).toHaveBeenCalledWith("c1");
     expect(await v.findByRole("button", { name: "Open" })).toBeInTheDocument();
+    // The closed line gets the focus after Close, and the title after Open.
+    expect(document.activeElement).toHaveTextContent(/^Chat closed/);
     expect(v.getByText("The chat is closed. Open it to send a message.")).toBeInTheDocument();
     expect(v.queryByRole("form", { name: "Send a message" })).not.toBeInTheDocument();
     await user.click(v.getByRole("button", { name: "Open" }));
     expect(client.chats.open).toHaveBeenCalledWith("c1");
     expect(await v.findByRole("form", { name: "Send a message" })).toBeInTheDocument();
+    expect(v.getByRole("heading", { level: 1, name: "Chat" })).toHaveFocus();
   });
 
-  it("disables Close while the chat run is queued or running", async () => {
-    const running = run({ id: "r9", watchId: null, chatId: "c1", issue: null, kind: "chat", status: "running" });
-    const v = view(fakeClient({ getChat: async () => chatWithRuns({ runs: [running] }) }), "/chats/c1");
+  it.each([
+    ["queued", "The agent is working."],
+    ["running", "The agent is working."],
+    ["interrupted", "The runner resumes the run."],
+  ] as const)("disables Close while the chat run is %s", async (status, line) => {
+    const busy = run({ id: "r9", watchId: null, chatId: "c1", issue: null, kind: "chat", status });
+    const v = view(fakeClient({ getChat: async () => chatWithRuns({ runs: [busy] }) }), "/chats/c1");
     expect(await v.findByRole("button", { name: "Close" })).toBeDisabled();
-    expect(v.getByText("The agent is working: close the chat after its turn.")).toBeInTheDocument();
+    expect(v.getByText(`${line} Close the chat after its turn.`)).toBeInTheDocument();
+  });
+});
+
+describe("Run again", () => {
+  const failed = run({ id: "r9", watchId: null, chatId: "c1", issue: null, kind: "chat", status: "failed", prompt: "Look into the logs", sdkSessionId: null });
+  const stuck = { runs: [failed], messageWaits: true, latestRunUnstarted: true };
+
+  it("starts a new chat run with the prompt of the latest run when a message waits and the latest run did not start", async ({ signal }) => {
+    const user = setupUser(signal);
+    const queued = run({ id: "r10", watchId: null, chatId: "c1", issue: null, kind: "chat", status: "queued", prompt: "Look into the logs" });
+    const client = fakeClient({ getChat: async () => chatWithRuns(stuck), startChatRun: async () => queued });
+    const v = view(client, "/chats/c1");
+    expect(
+      await v.findByText("The latest run did not start, so no agent reads this message now. Run again starts a run that reads it."),
+    ).toBeInTheDocument();
+    await user.click(await v.findByRole("button", { name: "Run again" }));
+    expect(client.chats.startRun).toHaveBeenCalledWith("c1", { prompt: "Look into the logs" });
+    await waitFor(() => expect(v.queryByRole("button", { name: "Run again" })).not.toBeInTheDocument());
+    expect(v.getByRole("heading", { level: 1, name: "Chat" })).toHaveFocus();
+  });
+
+  it.each([
+    ["no message waits", { messageWaits: false }],
+    ["the latest run started", { latestRunUnstarted: false }],
+    ["the chat is closed", { closedAt: "2026-10-20T11:00:00.000Z" }],
+    ["a run is active", { runs: [failed, run({ id: "r10", watchId: null, chatId: "c1", issue: null, kind: "chat", status: "queued" })] }],
+  ])("is not there when %s", async (_, overrides) => {
+    const v = view(fakeClient({ getChat: async () => chatWithRuns({ ...stuck, ...overrides }) }), "/chats/c1");
+    expect(await v.findByRole("button", { name: /^(Close|Open)$/ })).toBeInTheDocument();
+    expect(v.queryByRole("button", { name: "Run again" })).not.toBeInTheDocument();
   });
 });
 
@@ -136,6 +173,9 @@ describe("Chats in the nav", () => {
     await user.click(v.getByRole("button", { name: "Closed" }));
     expect(await v.findByRole("article", { name: "Old chat" })).toBeInTheDocument();
     expect(client.chats.list).toHaveBeenCalledWith({ closed: true });
+    // The filter button keeps the focus when the list changes.
+    expect(v.getByRole("button", { name: "Closed" })).toHaveFocus();
+    expect(v.getByRole("button", { name: "Closed" })).toHaveAttribute("aria-pressed", "true");
   });
 
   it("goes from /watches/chats to /chats", async () => {
@@ -163,6 +203,20 @@ describe("links to a chat", () => {
     const client = fakeClient({ allAsks: async () => [ask({ watchId: null, chatId: "c1", watchIssue: null, runKind: "chat" })] });
     const v = view(client, "/inbox/asks");
     expect(await v.findByRole("link", { name: "Chat" })).toHaveAttribute("href", "/chats/c1");
+  });
+
+  it("links a question of a chat to its chat in the Questions inbox", async () => {
+    const client = fakeClient({ open: async () => [question({ watchId: null, chatId: "c1", issue: null })] });
+    const v = view(client, "/inbox/questions");
+    expect(await v.findByRole("link", { name: "Chat" })).toHaveAttribute("href", "/chats/c1");
+  });
+
+  it("links an extraction of a chat to its chat in the Extractions inbox", async () => {
+    const client = fakeClient({ allExtractions: async () => [extraction({ watchId: null, chatId: "c1", title: "Retry the sync" })] });
+    const v = view(client, "/inbox/extractions");
+    const card = await v.findByRole("article", { name: /Retry the sync/ });
+    expect(within(card).getByRole("link", { name: "Open the chat" })).toHaveAttribute("href", "/chats/c1");
+    expect(within(card).queryByRole("link", { name: "Open the watch" })).not.toBeInTheDocument();
   });
 
   it("links an event of a chat to its chat in the events", async () => {

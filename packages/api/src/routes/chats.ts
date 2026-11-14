@@ -15,13 +15,14 @@ import {
   type Extraction,
   type Message,
   type Run,
+  StartChatRun,
   type StartedChat,
   type Suggestion,
   type Team,
   type WakeupReason,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
-import { chats, extractions, fields, runs, wakeups } from "../db/schema.ts";
+import { chats, extractions, fields, questions, runs, wakeups } from "../db/schema.ts";
 import { conflict, notFound, now, readBody, validate } from "../http.ts";
 import { ACTIVITY_RETENTION_DAYS, listWatchActivity } from "./activity.ts";
 import { listExtractions } from "./extractions.ts";
@@ -71,10 +72,8 @@ export async function startChat(store: Store, input: { prompt: string; team?: Te
 // The wakeups that Close keeps pending: the runner files the extraction, and a filed extraction is not lost.
 const keptOnClose: WakeupReason[] = ["file-extraction"];
 
-// Close refuses while the chat run is queued or running: the turn would end in a closed chat. A waiting or interrupted
-// run becomes done: no answer or restart resumes it. Each other wakeup of the chat with no ack gets an ack with
-// delivered false, so the runner resumes no run. A message then waits again, and Open and a new message send it. The
-// unfiled extractions stay unfiled. A closed chat stays as it is.
+// A queued, running or interrupted run has a turn to end, and the turn would end in a closed chat. A waiting run
+// waits for the user, who is in the chat. A message of an acked wakeup waits again: Open and a new message send it.
 async function closeChat(store: Store, id: string): Promise<Chat> {
   const chat = await requireChat(store, id);
   if (chat.closedAt) return chat;
@@ -82,16 +81,20 @@ async function closeChat(store: Store, id: string): Promise<Chat> {
     store
       .select({ id: runs.id })
       .from(runs)
-      .where(and(eq(runs.chatId, chat.id), inArray(runs.status, ["queued", "running"])))
+      .where(and(eq(runs.chatId, chat.id), inArray(runs.status, ["queued", "running", "interrupted"])))
       .limit(1),
   );
-  if (busy) throw conflict("the chat run is queued or running");
+  if (busy) throw conflict("the chat run is queued, running or interrupted");
   const at = now();
   await store
     .update(runs)
     .set({ status: "done", turnWakeupId: null, updatedAt: at })
-    .where(and(eq(runs.chatId, chat.id), inArray(runs.status, ["waiting", "interrupted"])));
+    .where(and(eq(runs.chatId, chat.id), eq(runs.status, "waiting")));
   const ofChatRuns = store.select({ id: runs.id }).from(runs).where(eq(runs.chatId, chat.id));
+  await store
+    .update(questions)
+    .set({ status: "answered", answerText: "The chat is closed. No run reads this answer.", answeredBy: "watchtower", answeredAt: at })
+    .where(and(inArray(questions.runId, ofChatRuns), eq(questions.status, "open")));
   await store
     .update(wakeups)
     .set({ ackedAt: at, delivered: false })
@@ -100,7 +103,6 @@ async function closeChat(store: Store, id: string): Promise<Chat> {
   return row!;
 }
 
-// Opens a closed chat again. An open chat stays as it is.
 async function openChat(store: Store, id: string): Promise<Chat> {
   const chat = await requireChat(store, id);
   if (!chat.closedAt) return chat;
@@ -172,6 +174,17 @@ export function chatRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION
         messageWaits: await messageWaits(db, owner),
         latestRunUnstarted: await latestRunUnstarted(db, owner),
       } satisfies ChatWithRuns);
+    })
+    // A new run for a message that no agent reads: the run gets the message when its agent gets a session. A
+    // closed chat gets no run.
+    .post("/:id/runs", async (c) => {
+      const input = await readBody(c, StartChatRun);
+      const run = await db.write(async (tx) => {
+        const chat = await requireChat(tx, c.req.param("id"));
+        requireChatOpen(chat);
+        return insertChatRun(tx, chat, input.prompt);
+      });
+      return c.json(run satisfies Run, 201);
     })
     .get("/:id/messages", async (c) => {
       const chat = await requireChat(db, c.req.param("id"));

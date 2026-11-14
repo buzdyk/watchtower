@@ -108,17 +108,19 @@ function RunRedirectTo({ runId }: { runId: string }) {
   );
 }
 
-// Goes to the page of the chat with the id, or shows the 404 of the watch when no chat has it.
+// Goes to the page of the chat with the id, or shows the 404 of the watch when no chat has it. Another error of the
+// chat read shows as it is: the watch can be a chat that did not load.
 function MovedChat({ id }: { id: string }) {
   const client = useClient();
   const { data, error } = useLive(() => client.chats.get(id));
   if (data) return <Navigate to={`/chats/${encodeURIComponent(id)}`} replace />;
+  const notFound = error instanceof ApiRequestError && error.status === 404;
   return (
     <section className="page" aria-labelledby="page-title">
       <h1 id="page-title">Watch</h1>
       {error ? (
         <p className="state state-error" role="alert">
-          Could not load: watch not found. <Link to="/watches">Go to the watches</Link>
+          Could not load: {notFound ? "watch not found" : error.message}. <Link to="/watches">Go to the watches</Link>
         </p>
       ) : (
         <p className="state" role="status">
@@ -1644,12 +1646,13 @@ function UserMessage({ text, createdAt, withdrawn = false }: { text: string; cre
 }
 
 // send: the write of the message to the watch or the chat. doneText: the line above a message that did not go out,
-// when done is true.
+// when done is true. unstartedText: the line under the field when unstarted is true.
 type MessageBoxProps = {
   send: (text: string) => Promise<Message>;
   done: boolean;
   doneText?: string;
   unstarted: boolean;
+  unstartedText?: string;
   onSent: (message: Message) => void;
 };
 
@@ -1657,7 +1660,14 @@ type MessageBoxProps = {
 // A done watch and a closed chat have no box. The text that the user wrote and did not send stays on the page, so
 // that the user can copy it. When the latest run did not start, the box tells the user that no agent
 // reads the message now.
-export function MessageBox({ send, done, doneText = "The watch is done. This message did not go to the agent:", unstarted, onSent }: MessageBoxProps) {
+export function MessageBox({
+  send,
+  done,
+  doneText = "The watch is done. This message did not go to the agent:",
+  unstarted,
+  unstartedText = "The latest run did not start, so no agent reads this message now. A new run reads it when it starts.",
+  onSent,
+}: MessageBoxProps) {
   const id = useId();
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
@@ -1730,7 +1740,7 @@ export function MessageBox({ send, done, doneText = "The watch is done. This mes
           />
           {unstarted && (
             <span id={`${id}-unstarted`} className="card-meta">
-              The latest run did not start, so no agent reads this message now. A new run reads it when it starts.
+              {unstartedText}
             </span>
           )}
           {fieldError && (

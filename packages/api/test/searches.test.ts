@@ -40,6 +40,16 @@ describe("searches", () => {
     expect((await client.watches.get(run.watchId!)).searches).toEqual([body, second]);
   });
 
+  it("records a search of a chat run on the chat, and the chat read gives it", async () => {
+    const { client, call } = await setup();
+    const { chat, run } = await client.chats.start({ prompt: "Look into the logs" });
+    await client.runs.update(run.id, { status: "running" });
+    const { status, body } = await call("POST", "/searches", { runId: run.id, ...done });
+    expect(status).toBe(201);
+    expect(body).toMatchObject({ watchId: null, chatId: chat.id, runId: run.id });
+    expect((await client.chats.get(chat.id)).searches).toEqual([body]);
+  });
+
   it("stores a search with no injection key as null", async () => {
     const { client, run } = await running();
     const { injection: _, ...noInjection } = done;

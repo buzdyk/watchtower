@@ -1,8 +1,9 @@
 -- WT-811: a chat is its own entity, not a watch (ADR 0038). The migration moves each watch with a chat run, and each
 -- watch with no issue and no ops or check run, to "chats" with the same id. Its runs, messages, extractions, searches,
 -- suggestions and asks get chat_id and lose watch_id, and its runs get the kind chat. An open question of a moved run
--- gets an answer by watchtower, and a waiting moved run becomes done. A sighting of a moved watch is open again. A
--- check of a moved watch is dropped: no release runs it, as the watch has no PR. The watch row is gone.
+-- gets an answer by watchtower, and a waiting moved run becomes done. A sighting of a moved watch stays watched, with
+-- no watch (ADR 0037). A check of a moved watch is dropped: no release runs it, as the watch has no PR. The watch row
+-- is gone.
 CREATE TABLE "chats" (
 	"seq" bigint GENERATED ALWAYS AS IDENTITY (sequence name "chats_seq_seq" INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START WITH 1 CACHE 1),
 	"id" text PRIMARY KEY NOT NULL,
@@ -88,7 +89,7 @@ UPDATE "suggestions" SET "chat_id" = "watch_id", "watch_id" = NULL WHERE "watch_
 --> statement-breakpoint
 UPDATE "asks" SET "chat_id" = "watch_id", "watch_id" = NULL WHERE "watch_id" IN (SELECT "id" FROM "__chat_moves");
 --> statement-breakpoint
-UPDATE "sightings" SET "status" = 'open', "watch_id" = NULL, "decided_at" = NULL WHERE "watch_id" IN (SELECT "id" FROM "__chat_moves");
+UPDATE "sightings" SET "watch_id" = NULL WHERE "watch_id" IN (SELECT "id" FROM "__chat_moves");
 --> statement-breakpoint
 WITH "dropped" AS (
 	DELETE FROM "checks" WHERE "watch_id" IN (SELECT "id" FROM "__chat_moves") RETURNING "id", "seq"
