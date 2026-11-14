@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, useId, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
 import { Link, NavLink, useParams } from "react-router";
 import {
   ApiRequestError,
@@ -17,6 +17,7 @@ import { MAIN_TEAM, useTeams, useTeamsFailed } from "../runners.tsx";
 import {
   changedKeys,
   holdGlobErrors,
+  SETTING_KEYS,
   holdGlobs,
   SETTING_LABELS,
   type SettingKey,
@@ -180,6 +181,9 @@ function SettingsForm({ team, start, onSaved }: { team: string; start: SettingsV
   const [error, setError] = useState<string | null>(null);
   // The errors of a 400, at their key. An edit of the key clears its error.
   const [apiErrors, setApiErrors] = useState<Partial<Record<SettingKey, string>>>({});
+  // The first key in the form with an error of a 400. It gets focus when the save ends, so that a screen reader reads
+  // its error.
+  const [focusKey, setFocusKey] = useState<SettingKey | null>(null);
   // The current version after a save got 409 for its base, and the keys that it and the form changed to different
   // values.
   const [conflict, setConflict] = useState<{ number: number; keys: SettingKey[] } | null>(null);
@@ -190,6 +194,13 @@ function SettingsForm({ team, start, onSaved }: { team: string; start: SettingsV
   const draft = valid ? settingsOf(fields) : null;
   // A team with no version saves the defaults as version 1, so only a team with a version can have no change.
   const unchanged = draft !== null && base.number !== null && changedKeys(base.settings, draft).length === 0;
+
+  // A disabled control cannot get focus, so the focus waits for the end of the save.
+  useEffect(() => {
+    if (focusKey === null || sending) return;
+    document.getElementById(`${id}-${focusKey}`)?.focus();
+    setFocusKey(null);
+  }, [focusKey, sending, id]);
 
   const edit = <K extends keyof Fields>(key: K, value: Fields[K]) => {
     setFields((f) => ({ ...f, [key]: value }));
@@ -223,6 +234,7 @@ function SettingsForm({ team, start, onSaved }: { team: string; start: SettingsV
           else other.push(issue.path ? `${issue.path}: ${issue.message}` : issue.message);
         }
         setApiErrors(byKey);
+        setFocusKey(SETTING_KEYS.find((key) => byKey[key]) ?? null);
         if (other.length > 0 || Object.keys(byKey).length === 0) setError(`Could not save: ${other.join("; ") || errorText(err)}`);
       } else {
         // A 409 for the base: the form moves its base to the current version key by key. A key that the user did not

@@ -173,7 +173,7 @@ describe("settings page", () => {
     expect(f.getByRole("combobox", { name: "Merge main" })).toHaveValue("always");
   });
 
-  it("a 400 shows the error at its key and keeps the edits", async ({ signal }) => {
+  it("a 400 shows the error at its key, gives focus to its field and keeps the edits", async ({ signal }) => {
     const user = setupUser(signal);
     const writeSettings = vi.fn(async (): Promise<SettingsVersion> => {
       throw new ApiRequestError(400, {
@@ -189,8 +189,27 @@ describe("settings page", () => {
     await waitFor(() => expect(field).toHaveAttribute("aria-invalid", "true"));
     expect(field).toHaveAccessibleDescription(expect.stringContaining("Too big: expected number to be <=2147483647"));
     expect(field).toHaveValue("42");
+    await waitFor(() => expect(field).toHaveFocus());
     expect(f.getByRole("textbox", { name: "Max runs" })).not.toHaveAttribute("aria-invalid");
     expect(main(v).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("a 400 with only field errors gives focus to the first field with an error in the form", async ({ signal }) => {
+    const user = setupUser(signal);
+    const writeSettings = vi.fn(async (): Promise<SettingsVersion> => {
+      throw new ApiRequestError(400, {
+        error: "validation failed",
+        issues: [
+          { path: "settings.releaseTestPr", message: "Too big" },
+          { path: "settings.maxRuns", message: "Too big" },
+        ],
+      });
+    });
+    const v = view(wt({ writeSettings }), "/settings/WT");
+    const f = within(await form(v));
+    await user.type(f.getByRole("textbox", { name: "Release test PR" }), "42");
+    await user.click(save(v));
+    await waitFor(() => expect(f.getByRole("textbox", { name: "Max runs" })).toHaveFocus());
   });
 
   it("a hold glob that is not valid is marked, and Save is disabled", async ({ signal }) => {
