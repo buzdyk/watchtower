@@ -10,8 +10,7 @@ const pr = (n: number) => ({ number: n, title: `PR ${n}`, url: PR(n) });
 const commit = (c: string) => ({ sha: c.repeat(40), subject: `Commit ${c}`, url: `https://github.com/buzdyk/watchtower/commit/${c.repeat(40)}` });
 const TAG_URL = (n: number) => `https://github.com/buzdyk/watchtower/releases/tag/release-${n}`;
 
-// A release run that the supervisor claimed, with its release. The release leaves out the summary of the list, as
-// the other routes give it.
+// A release run that the supervisor claimed, with its release as GET /releases/:id gives it: no summary.
 async function startRelease(client: Client) {
   const { started, run } = await client.ops.start({ action: "release", team: "WT" });
   expect(started).toBe(true);

@@ -68,9 +68,9 @@ const releaseList = (v: View) => within(page(v)).findByRole("list", { name: "Rel
 const releaseButton = async (v: View) =>
   within(await within(page(v)).findByRole("article", { name: "Release" })).getByRole("button", { name: "Release" });
 const tab = (v: View, name: string) => within(page(v)).getByRole("tab", { name });
-// A release with nothing to show is one line, not a full row. A line is named by its status, SHA and date. A full row
-// has no title line, so it has a label of its own.
-const isLine = (row: HTMLElement) => row.hasAttribute("aria-labelledby");
+// A release with nothing to show is one line, named by its status, SHA and date. A full row is named
+// "Release <sha>, <status>".
+const isLine = (row: HTMLElement) => within(row.parentElement!).queryByRole("article", { name: /^Release / }) === null;
 
 afterEach(() => {
   vi.useRealTimers();
@@ -427,11 +427,10 @@ describe("ops page", () => {
     expect(row.queryByText("Last op")).not.toBeInTheDocument();
     expect(row.queryByText(/Released a1b2c3d/)).not.toBeInTheDocument();
     expect(row.queryByText("op_health: unhealthy")).not.toBeInTheDocument();
-    expect(row.queryByText("No op yet.")).not.toBeInTheDocument();
     expect(row.queryByRole("link", { name: "Open the watch" })).not.toBeInTheDocument();
   });
 
-  it("shows no op yet in the Release card when the release has no op", async () => {
+  it('shows no "No op yet." line in the Release card when the release has no op', async () => {
     const v = view(fakeClient({ ops: async () => ops() }), "/ops");
     const row = (await releaseButton(v)).closest("article")!;
     expect(within(row).queryByText("No op yet.")).not.toBeInTheDocument();
@@ -471,8 +470,8 @@ describe("ops page", () => {
     const v = view(client, "/ops");
     const rows = within(await releaseList(v)).getAllByRole("article");
     const [running, failed, done] = rows as [HTMLElement, HTMLElement, HTMLElement];
-    // A full card has no title line: its name gives the short SHA and the status. A failed release with no PRs is one
-    // line, which keeps its status and its SHA.
+    // The name of a full card gives the short SHA and the status. A failed release with no PRs is one line, which keeps
+    // its status and its SHA.
     expect(running).toHaveAccessibleName("Release no SHA yet, running");
     expect(isLine(failed)).toBe(true);
     expect(done).toHaveAccessibleName("Release a1b2c3d, done");
@@ -590,7 +589,6 @@ describe("ops page", () => {
     expect(writeText).toHaveBeenCalledWith(SHA);
   });
 
-  // A full row has no title line: it shows no status badge, SHA or times, and keeps the copy button and the watch link.
   // Its label gives the short SHA and the status, so a copy does not change the name of the row.
   it("shows no title line in a release card, and names the card by its short SHA and its status", async ({ signal }) => {
     const user = setupUser(signal);
@@ -619,6 +617,14 @@ describe("ops page", () => {
     expect(text).toHaveClass("run-summary");
     await user.click(toggle);
     expect(text).toBeVisible();
+  });
+
+  // A full card has a fixed label. A line is named by its status, SHA and date, and not by its summary.
+  it("keeps the summary of the run out of the name of a release line", async () => {
+    const r = release({ prevSha: "f".repeat(40), summary: "Released a1b2c3d.\nThe health is good." });
+    const v = view(fakeClient({ ops: async () => ops(), releases: async () => [r] }), "/ops");
+    const row = within(await releaseList(v)).getByRole("article");
+    expect(isLine(row)).toBe(true);
     expect(row).not.toHaveAccessibleName(/Summary|Released/);
   });
 
@@ -741,6 +747,13 @@ describe("ops page", () => {
       const row = await one(release({ prevSha: SHA, prs: [{ number: 281, title: "Add the release", url: "https://github.com/o/r/pull/281", issue: null }] }));
       expect(isLine(row)).toBe(false);
       expect(within(row).getByRole("list", { name: "PRs" })).toBeInTheDocument();
+    });
+
+    // A done release with no SHA keeps its full row. Its name says "no SHA": only a running release has "no SHA yet".
+    it("a done release with no SHA is a full card named Release no SHA, done", async () => {
+      const row = await one(release({ sha: null }));
+      expect(isLine(row)).toBe(false);
+      expect(row).toHaveAccessibleName("Release no SHA, done");
     });
 
     it("a done release with no PRs, not a first release and no error, is one line: status, short SHA, tag, date, No PRs and the link to the watch", async () => {

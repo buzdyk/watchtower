@@ -59,7 +59,7 @@ import {
   waitOpsIdle,
 } from "../src/supervisor.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
-import { assistant, deferred, fakeClient, init, modelUsage, question, release, result, run, serveRuns, settled, wakeup } from "./fakes.ts";
+import { assistant, deferred, fakeClient, init, modelUsage, question, release, releaseItem, result, run, serveRuns, settled, wakeup } from "./fakes.ts";
 import { callTool, DIFF, fakeExec, isRead, tempCheckout } from "./ops-fakes.ts";
 
 type Turn = (ctx: {
@@ -324,7 +324,7 @@ describe("the supervisor", () => {
 
     it("runs the pull and the follow-up, reports the release done with its PRs, then ends the run done", async () => {
       const s = await setup([releaseTurn("done", "Released.")], { exec: { diffs: { [`${PREV}..${HEAD}`]: ["pnpm-lock.yaml"] }, log: LOG } });
-      s.fake.releases.list.mockResolvedValue([release({ prevSha: PREV })]);
+      s.fake.releases.list.mockResolvedValue([releaseItem({ prevSha: PREV })]);
       s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
       await tickAndWait(s.supervisor);
       expect(s.calls[0]!.prompt).toBe(opsPrompt("release"));
@@ -393,7 +393,7 @@ describe("the supervisor", () => {
 
     it("a failed step ends the run failed, and the release failed with the step and the sha of HEAD, with no rollback", async () => {
       const s = await setup([releaseTurn("failed", "make up failed.")], { exec: { diffs: { [`${PREV}..${HEAD}`]: ["compose.yaml"] }, fail: { "make up": { exitCode: 2, output: "boom\n" } } } });
-      s.fake.releases.list.mockResolvedValue([release({ prevSha: PREV })]);
+      s.fake.releases.list.mockResolvedValue([releaseItem({ prevSha: PREV })]);
       s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
       await tickAndWait(s.supervisor);
       expect(s.fake.releases.finish).toHaveBeenCalledWith("ops1", { status: "failed", sha: HEAD, failedStep: "make up", prs: [], commits: [], prsError: null }, { timeoutMs: POST_TIMEOUT_MS });
@@ -412,7 +412,7 @@ describe("the supervisor", () => {
     it("says in the summary that the supervisor starts again when the files since the previous release change the contract, and restarts after the report", async () => {
       // The fast-forward is a no-op: the files come from the previous SHA, not from this pull.
       const s = await setup([releaseTurn("done", "Released.")], { exec: { behind: 0, diffs: { [`${PREV}..${"a".repeat(40)}`]: ["packages/contract/src/schemas.ts", "compose.yaml"] } } });
-      s.fake.releases.list.mockResolvedValue([release({ prevSha: PREV })]);
+      s.fake.releases.list.mockResolvedValue([releaseItem({ prevSha: PREV })]);
       s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
       await tickAndWait(s.supervisor);
       expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "done", summary: expect.stringContaining("The supervisor starts again on the new code after this run.") }));
@@ -2035,7 +2035,7 @@ describe("the restart of the supervisor after a run that changed it", () => {
         if ([file, ...args].join(" ") !== "make install") return real(file, args, o);
         return new Promise((resolve) => (finish = resolve));
       });
-      if (action === "release") s.fake.releases.list.mockResolvedValue([release({ prevSha: PREV })]);
+      if (action === "release") s.fake.releases.list.mockResolvedValue([releaseItem({ prevSha: PREV })]);
       s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: action }));
       await s.supervisor.tick();
       await vi.waitFor(() => expect(finish).toBeDefined());
@@ -2059,7 +2059,7 @@ describe("the restart of the supervisor after a run that changed it", () => {
       ],
       { exec: { diffs: { [`${PREV}..${"b".repeat(40)}`]: ["pnpm-lock.yaml"] } } },
     );
-    s.fake.releases.list.mockResolvedValue([release({ prevSha: PREV })]);
+    s.fake.releases.list.mockResolvedValue([releaseItem({ prevSha: PREV })]);
     s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
     await tickAndWait(s.supervisor);
     expect(s.fake.releases.finish).toHaveBeenCalledWith("ops1", expect.objectContaining({ status: "failed", failedStep: "op_finish" }), { timeoutMs: POST_TIMEOUT_MS });
