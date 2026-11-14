@@ -329,7 +329,7 @@ describe("the drain of op_execute", () => {
     const { call, fake, tools } = await drainSetup("up", DRAIN);
     await call(OP_EXECUTE);
     expect(drainTexts(fake)).toEqual([
-      `The runner ${RUNNER} claims no run and resumes no run until 2026-10-28T10:10:00.000Z. The drain waits for these running runs:`,
+      `The runner ${RUNNER} claims no run and resumes no run until 2026-10-28T10:10:00.000Z. It asks each running run to stop at a safe point. The drain waits for these running runs:`,
       "  dev1 WT-7 dev",
       "The drain ended: no run of team WT is running.",
     ]);
@@ -348,7 +348,7 @@ describe("the drain of op_execute", () => {
     expect(res.json.drain).toEqual({ end: "until", interrupted: ["dev1 WT-7 dev"] });
     expect(log).toEqual(["drain", "end drain", "make up"]);
     await call(OP_FINISH, { status: "failed", summary: "Test." });
-    expect(tools.finished()!.summary).toContain("The drain ended at its until. The restart interrupted these runs: dev1 WT-7 dev.");
+    expect(tools.finished()!.summary).toContain("The drain ended at its until. The restart cut these runs in a turn: dev1 WT-7 dev.");
   });
 
   it("the drain posts its messages one after another, and the restart waits for them", async () => {
@@ -556,7 +556,7 @@ describe("the drain of op_execute", () => {
   });
 
   it("drainEndLine names the runs that the restart interrupts at until", () => {
-    expect(drainEndLine({ end: "until", interrupted: ["dev1 WT-7 dev"] })).toBe("The drain ended at its until. The restart interrupted these runs: dev1 WT-7 dev.");
+    expect(drainEndLine({ end: "until", interrupted: ["dev1 WT-7 dev"] })).toBe("The drain ended at its until. The restart cut these runs in a turn: dev1 WT-7 dev.");
   });
 });
 

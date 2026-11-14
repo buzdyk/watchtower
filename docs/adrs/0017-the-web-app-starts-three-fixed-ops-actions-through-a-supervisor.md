@@ -10,9 +10,13 @@
 
 WT-818 adds a drain before a restart of the runner. The go-on question of `runner`, `up` and `release` has three options: `go-on`, `drain` and `stop`. For `drain`, `op_execute` writes a drain record to the api before the command. The record is data in the api, not a signal to the runner process. It names the lease of the current runner. That runner claims no run and resumes no run until the record goes.
 
-When no non-ops run of the team is `running` at the start of the drain, `op_execute` writes no record and runs the command at once. If not, `op_execute` waits until no non-ops run of the team is `running`, until `DRAIN_MS` (10 min) passes, or until a person presses "Go on now". Then it removes the record and runs the command. When `op_execute` stops with no cleanup, the record stays. The runner ignores the record after its `until` time. The api removes the record when its ops run ends.
+WT-847 adds the request and the stop. While a drain record names the runner, the runner asks each running non-ops run to stop at a safe point. A PostToolUse hook adds the drain request to the result of the next tool call of the main agent, once per turn. The request gives the safe point of the kind of the run, for example no merge in progress and the changes committed with no push. The agent saves its state and calls the tool `drain_stop` with a note: where the work stopped and the next step. The turn ends, and the run is `interrupted` with a `drained` wakeup. The `INTERRUPT_LIMIT` count skips a `drained` wakeup. `drain_stop` refuses when no drain names the runner. An agent whose work ends first ends its turn as usual.
 
-The drain waits only for `running` runs. A run at a question is `waiting`, so the drain does not wait for it. `make runner` and `make up` in a console drain through `watchtower-runner drain` before they stop the runner, unless `DRAIN=0`. The supervisor runs them with `DRAIN=0`, so its drain is only the drain of `op_execute`. The ops agent gets no new tool, and `op_execute` runs no new command.
+After the restart, or after the record goes with no restart, the runner resumes the same session first, with the note of `drain_stop`. While the record names the runner, it resumes no `drained` wakeup.
+
+When no non-ops run of the team is `running` at the start of the drain, `op_execute` writes no record and runs the command at once. If not, `op_execute` waits until no non-ops run of the team is `running`, until `DRAIN_MS` (20 min) passes, or until a person presses "Go on now". Then it removes the record and runs the command. The timeline names each run that stopped at a safe point, with its note. At `DRAIN_MS`, it names the runs that are still in a turn: the restart cuts them, and each gets a `runner-restarted` wakeup, as with no drain. When `op_execute` stops with no cleanup, the record stays. The runner ignores the record after its `until` time. The api removes the record when its ops run ends.
+
+The drain waits only for `running` runs. A run at a question is `waiting`, so the drain does not wait for it. `make runner` and `make up` in a console drain through `watchtower-runner drain` before they stop the runner, unless `DRAIN=0`. The supervisor runs them with `DRAIN=0`, so its drain is only the drain of `op_execute`. The ops agent gets no new tool, and `op_execute` runs no new command. An ops run gets no drain request and no `drain_stop`.
 
 Status: accepted
 Date: 2026-10-28
@@ -126,8 +130,9 @@ Rejected:
   tries its api calls again until the api answers. A post of a chat message or of an activity
   record that gets no answer in 5 s is the exception: it gets at most 3 tries, as in the runner,
   and then the supervisor drops it.
-- `make runner` and `make up` stop the runs in a turn. With a drain, they stop only the runs that
-  are still in a turn at the end of the drain. Ctrl-C during the drain of `make runner` or
+- `make runner` and `make up` stop the runs in a turn. With a drain, the runs stop at a safe point
+  and resume on the same session with their note. The restart cuts only the runs that are still in
+  a turn at the end of the drain. Ctrl-C during the drain of `make runner` or
   `make up` stops `make`, and the runner does not restart. The runs resume as WT-32 says. When
   `op_check` finds running runs, the agent asks the user before it executes. When the user
   answers `stop` or does not answer, `op_execute` refuses.

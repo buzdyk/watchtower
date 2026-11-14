@@ -734,7 +734,7 @@ describe("ops prompts", () => {
       expect(prompt).toContain("op_check gives drainWaits for each run. In the context, put the runs in separate lists. First the runs that the drain waits for, drainWaits true: the runs of team WT.");
       expect(prompt).toContain("Then the runs of other teams, drainWaits false: the drain does not wait for them.");
       expect(prompt).toContain("When a run has drainWaits null, its team is not known: put it in a third list, and say that the drain can wait for it or not.");
-      expect(prompt).toContain('"drain" lets the running runs of team WT end their turns first, at most 10 minutes, before the restart.');
+      expect(prompt).toContain('"drain" asks the running runs of team WT to stop at a safe point, and waits for them at most 20 minutes before the restart.');
       expect(prompt).not.toContain('"drain" lets the running runs end their turns first');
     }
     expect(opsPrompt("up", "NS")).toContain("drainWaits true: the runs of team NS.");
@@ -744,7 +744,11 @@ describe("ops prompts", () => {
     expect(opsPrompt("release")).not.toContain("the restart stops their turns");
     for (const prompt of [opsPrompt("runner"), opsPrompt("runner", "NS"), opsPrompt("pull")]) expect(prompt).not.toContain("drainWaits");
     for (const prompt of [opsPrompt("runner"), opsPrompt("runner", "NS")]) {
-      expect(prompt).toContain('"drain" lets the running runs end their turns first, at most 10 minutes, before the restart.');
+      expect(prompt).toContain('"drain" asks the running runs to stop at a safe point, and waits for them at most 20 minutes before the restart.');
+    }
+    for (const prompt of [opsPrompt("runner"), opsPrompt("up"), opsPrompt("release")]) {
+      expect(prompt).toContain('A run that is still in a turn then is cut, as on "go-on". Each run resumes after the restart.');
+      expect(prompt).not.toContain("10 minutes");
     }
   });
 });
