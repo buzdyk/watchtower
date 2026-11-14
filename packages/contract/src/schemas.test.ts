@@ -1,5 +1,7 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 import {
+  ChatListQuery,
+  CreateChat,
   ACTIVITY_NAME_MAX,
   ACTIVITY_SUMMARY_MAX,
   AnswerQuestion,
@@ -152,6 +154,7 @@ describe("Question", () => {
     ...question,
     issue: "WT-12",
     watchId: "w1",
+    chatId: null,
     id: "q1",
     options: question.options.map((o) => ({ ...o, description: null })),
     context: "",
@@ -243,38 +246,25 @@ describe("CreateFindingAnswer", () => {
 });
 
 describe("CreateWatch", () => {
-  it("starts a chat without an issue and a scoping run with one by default", () => {
-    expect(CreateWatch.parse({ prompt: "Look into the runner logs" })).toEqual({
-      prompt: "Look into the runner logs",
-      issue: null,
-      kind: "chat",
-      startedBy: "user",
-    });
+  // A chat starts at POST /chats (ADR 0038).
+  it("starts a scoping run on an issue by default, and refuses a watch without an issue on issue", () => {
     expect(CreateWatch.parse({ issue: "WT-12" })).toEqual({ prompt: "", issue: "WT-12", kind: "scoping", startedBy: "user" });
-  });
-
-  it("starts a chat without an issue when the kind is chat", () => {
-    expect(CreateWatch.parse({ prompt: "Write an ADR", kind: "chat" })).toEqual({ prompt: "Write an ADR", issue: null, kind: "chat", startedBy: "user" });
-  });
-
-  it("refuses another kind without an issue, on kind", () => {
-    for (const kind of ["scoping", "implementation", "handoff", "merge", "answer"]) {
+    for (const kind of [undefined, "scoping", "implementation", "handoff", "merge", "answer"]) {
       const result = CreateWatch.safeParse({ prompt: "Look", kind });
       expect(result.success).toBe(false);
-      expect(result.error?.issues.map((i) => i.path)).toEqual([["kind"]]);
+      expect(result.error?.issues).toEqual([expect.objectContaining({ path: ["issue"], message: "a watch needs an issue: start a chat at /chats" })]);
     }
+  });
+
+  it("refuses the kind chat", () => {
+    expect(CreateWatch.safeParse({ prompt: "Write an ADR", kind: "chat" }).success).toBe(false);
+    expect(StartWatchRun.safeParse({ kind: "chat", prompt: "Go on" }).success).toBe(false);
   });
 
   it("refuses a chat with an issue, on kind", () => {
     const result = CreateWatch.safeParse({ issue: "WT-12", kind: "chat", startedBy: "user" });
     expect(result.success).toBe(false);
     expect(result.error?.issues.map((i) => i.path)).toEqual([["kind"]]);
-  });
-
-  it("needs a prompt or an issue key, and puts the error on the prompt", () => {
-    const result = CreateWatch.safeParse({ prompt: "  ", issue: null });
-    expect(result.success).toBe(false);
-    expect(result.error?.issues.map((i) => i.path)).toEqual([["prompt"]]);
   });
 
   it("does not start a review run", () => {
@@ -304,7 +294,24 @@ describe("CreateWatch", () => {
       expect.objectContaining({ path: ["team"], message: "the team of a watch with an issue is the team of the issue" }),
     ]);
     expect(CreateWatch.parse({ issue: "NS-4", team: "NS" }).team).toBe("NS");
-    expect(CreateWatch.parse({ prompt: "Look into the logs", team: "NS" }).team).toBe("NS");
+  });
+});
+
+describe("CreateChat", () => {
+  it("needs a prompt, takes a team, and gives the start to the user without startedBy", () => {
+    expect(CreateChat.parse({ prompt: " Look into the logs " })).toEqual({ prompt: "Look into the logs", startedBy: "user" });
+    expect(CreateChat.parse({ prompt: "Look", team: "NS", startedBy: "agent" })).toEqual({ prompt: "Look", team: "NS", startedBy: "agent" });
+    expect(CreateChat.safeParse({ prompt: "  " }).success).toBe(false);
+    expect(CreateChat.safeParse({}).success).toBe(false);
+  });
+});
+
+describe("ChatListQuery", () => {
+  it("gives the open chats by default, and the closed ones with closed=true", () => {
+    expect(ChatListQuery.parse({})).toEqual({ closed: false });
+    expect(ChatListQuery.parse({ closed: "false" })).toEqual({ closed: false });
+    expect(ChatListQuery.parse({ closed: "true" })).toEqual({ closed: true });
+    expect(ChatListQuery.safeParse({ closed: "yes" }).success).toBe(false);
   });
 });
 

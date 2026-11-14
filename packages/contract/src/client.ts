@@ -222,6 +222,32 @@ export function createClient(options: ClientOptions) {
       verdict: (findingId: string, input: s.CreateFindingVerdict) =>
         call("POST", `/findings/${id(findingId)}/verdicts`, s.Finding, input),
     },
+    // The chats (ADR 0038).
+    chats: {
+      // Starts the chat and its first run, a queued chat run. 400 for a team other than WT with no runner report.
+      start: (input: s.CreateChat, options?: RequestOptions) => call("POST", "/chats", s.StartedChat, input, options),
+      // The open chats, or the closed ones with closed true. Newest first.
+      list: (params: { closed?: boolean } = {}) =>
+        call("GET", `/chats${query({ closed: params.closed === undefined ? undefined : String(params.closed) })}`, z.array(s.ChatListItem)),
+      get: (chatId: string) => call("GET", `/chats/${id(chatId)}`, s.ChatWithRuns),
+      // The messages of the chat: the messages of the user and of all its runs. Oldest first.
+      messages: (chatId: string) => call("GET", `/chats/${id(chatId)}/messages`, z.array(s.Message)),
+      // A user message. It resumes the latest run, now or when its agent gets an Agent SDK session. 409 when the chat
+      // is closed.
+      send: (chatId: string, input: s.CreateMessage) => call("POST", `/chats/${id(chatId)}/messages`, s.Message, input),
+      // Oldest first.
+      extractions: (chatId: string) => call("GET", `/chats/${id(chatId)}/extractions`, z.array(s.Extraction)),
+      // The activity of all the runs of the chat. Newest first, at most limit rows.
+      activity: (chatId: string, params: { limit?: number } = {}) =>
+        call("GET", `/chats/${id(chatId)}/activity${query(params)}`, z.array(s.Activity)),
+      // An issue list of the agent of the run, in the messages of the chat.
+      suggest: (chatId: string, input: s.CreateSuggestion) =>
+        call("POST", `/chats/${id(chatId)}/suggestions`, s.Suggestion, input),
+      // Closes the chat. 409 while its run is queued or running. A closed chat stays as it is.
+      close: (chatId: string) => call("POST", `/chats/${id(chatId)}/close`, s.Chat),
+      // Opens a closed chat again. An open chat stays as it is.
+      open: (chatId: string) => call("POST", `/chats/${id(chatId)}/open`, s.Chat),
+    },
     watches: {
       // Starts the watch and its first run. 409 when the issue has a watch that is not done or an active run,
       // and for an implementation run when the issue is not in Todo or In Progress.
