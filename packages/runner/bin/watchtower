@@ -16,8 +16,8 @@
 #   WATCHTOWER_API_URL    The api. Default http://watchtower:8100: the watchtower devcontainer on the shared network.
 #   WATCHTOWER_TOKEN      The token of the api.
 #   WATCHTOWER_HOME       The packages and the current link. Default $HOME/.watchtower.
-#   WATCHTOWER_WORKSPACE  The checkout of the devcontainer: .data/ and watchtower.yaml. Default /workspace. The runner and
-#                         the supervisor get it, and use it as their checkout (cliCheckout).
+#   WATCHTOWER_WORKSPACE  The checkout of the devcontainer, with .data/. Default /workspace. The runner and the
+#                         supervisor get it, and use it as their checkout (cliCheckout).
 #   WATCHTOWER_STOP_WAIT  Seconds that the stop of the runner waits after SIGTERM, then SIGKILL. Default 30.
 #   WATCHTOWER_API_WAIT   Seconds that start waits for GET /health of the api. Default 60.
 #   WATCHTOWER_INSTALL_WAIT  Seconds that an install waits for an install that runs. Default 600.

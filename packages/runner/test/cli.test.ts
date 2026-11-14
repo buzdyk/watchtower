@@ -399,7 +399,7 @@ describe("cliCheckout", () => {
     expect(join(cliCheckout(), "packages/runner/bin/prune")).toBe(PRUNE_SCRIPT);
   });
 
-  // A cli of the runner package keeps .data/ and reads watchtower.yaml in the /workspace of the devcontainer.
+  // A cli of the runner package keeps .data/ in the /workspace of the devcontainer.
   it("is WATCHTOWER_WORKSPACE when the env has it", () => {
     expect(cliCheckout({ WATCHTOWER_WORKSPACE: "/workspace" })).toBe("/workspace");
     expect(cliCheckout({ WATCHTOWER_WORKSPACE: "/workspace/" })).toBe("/workspace");

@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 export const WORKSPACE_ENV = "WATCHTOWER_WORKSPACE";
 
 // The root of the checkout of this cli: WATCHTOWER_WORKSPACE, else the checkout that holds this file. The runner and
-// the supervisor keep .data/ and read watchtower.yaml there. WATCHTOWER_REPO can be a different repo.
+// the supervisor keep .data/ there. WATCHTOWER_REPO can be a different repo.
 export function cliCheckout(env: NodeJS.ProcessEnv = process.env): string {
   return (env[WORKSPACE_ENV] || fileURLToPath(new URL("../../../", import.meta.url))).replace(/\/$/, "");
 }
