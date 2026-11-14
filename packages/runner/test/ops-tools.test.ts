@@ -2456,11 +2456,13 @@ describe("spawnExec", () => {
   it("sends SIGKILL to a command that does not exit on SIGTERM", async () => {
     const { pids, save } = await scratch();
     const started = Date.now();
-    const script = `${save} process.on("SIGTERM", () => {}); setInterval(() => {}, 1000)`;
-    const res = await spawnExec(process.execPath, ["-e", script], opts(300));
+    // The command sets its SIGTERM handler before it writes its pid: a SIGTERM that comes before the handler exits it,
+    // and then the pids file is empty.
+    const script = `process.on("SIGTERM", () => {}); ${save} setInterval(() => {}, 1000)`;
+    const res = await spawnExec(process.execPath, ["-e", script], opts(1_000));
     expect(res.exitCode).toBe(124);
-    expect(Date.now() - started).toBeGreaterThanOrEqual(300 + KILL_GRACE_MS);
-    expect(Date.now() - started).toBeLessThan(300 + KILL_GRACE_MS + 3_000);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(1_000 + KILL_GRACE_MS);
+    expect(Date.now() - started).toBeLessThan(1_000 + KILL_GRACE_MS + 3_000);
     // The process is gone, not only the result: a git that ignores SIGTERM must not keep its lock files.
     expect(pids()).toHaveLength(1);
     expect(await gone(pids()[0]!, 1_000)).toBe(true);
