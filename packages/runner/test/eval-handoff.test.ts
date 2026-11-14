@@ -25,7 +25,7 @@ describe("the cases of the handoff question", () => {
   it("gives a full review label that rule 4 does not force a reason with no hold path and no ADR", () => {
     const own = cases.filter((c) => c.label.review === "full" && !heldCase(c));
     expect(own.length).toBeGreaterThan(0);
-    for (const c of own) expect(c.why, c.id).not.toMatch(/hold path|docs\/adrs/i);
+    for (const c of own) expect(c.why, c.id).not.toMatch(/hold path|docs\/adrs|\bADRs?\b/i);
     for (const c of cases) expect(c.why, c.id).not.toMatch(/merge hold path/i);
   });
 

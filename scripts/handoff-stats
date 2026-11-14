@@ -71,7 +71,7 @@
 //
 //   --since DATE  the start of the window: a date, for example 2026-11-01, which is 00:00 UTC, or a time with Z or
 //                 an offset, for example 2026-11-01T09:00+08:00. Default: 7 days before now.
-//   --buckets     also print the pLight and the pOutput tables.
+//   --buckets     also print the pLight, the pOutput, the review reasons and the review paths tables.
 //
 // WATCHTOWER_API_URL is the api, default http://localhost:8100. WATCHTOWER_TOKEN, when set, goes in each request.
 
