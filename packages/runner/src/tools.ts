@@ -36,9 +36,7 @@ import { maskStrings } from "./run-env.ts";
 export type ToolContext = {
   client: Client;
   runId: string;
-  // The watch or the chat of the run: exactly one of the two is set (ADR 0038). A run without chatId is a run of a
-  // watch.
-  watchId: string | null;
+  // The chat of a chat run (ADR 0038). A run without chatId is a run of a watch.
   chatId?: string | null;
   // Null in a chat, and in an ops or a check watch (ADR 0038). Only a run with an issue comments in Linear.
   issue: string | null;

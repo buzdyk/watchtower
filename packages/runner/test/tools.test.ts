@@ -6,7 +6,7 @@ import { draft, fakeClient, fakeGitHub, fakeLinear, question } from "./fakes.ts"
 
 function setup() {
   const { fake, client } = fakeClient();
-  const toolset = createToolset({ client, runId: "run1", watchId: "w1", issue: "WT-12" });
+  const toolset = createToolset({ client, runId: "run1", issue: "WT-12" });
   const call = (name: string, args: Record<string, unknown>) =>
     toolset.tools.find((t) => t.name === name)!.handler(args, {});
   return { fake, toolset, call };
@@ -135,7 +135,7 @@ describe("watchtower tools", () => {
   // ADR 0033: the teams of record_extraction are the teams of GET /runners that are in ExtractionTeam, as the API takes.
   it("record_extraction takes only the teams of the runners that are in ExtractionTeam, and lists them in its description", async () => {
     const { fake, client } = fakeClient();
-    const toolset = createToolset({ client, runId: "run1", watchId: "w1", issue: "WT-12", teams: ["AB", "WT"] });
+    const toolset = createToolset({ client, runId: "run1", issue: "WT-12", teams: ["AB", "WT"] });
     const tool = toolset.tools.find((t) => t.name === "record_extraction")!;
     expect(tool.description).toContain("the Linear team (WT).");
     for (const team of ["NS", "AB"]) {
@@ -149,7 +149,7 @@ describe("watchtower tools", () => {
 
   it("record_extraction takes each team of ExtractionTeam when no runner team is in it", async () => {
     const { fake, client } = fakeClient();
-    const toolset = createToolset({ client, runId: "run1", watchId: "w1", issue: "WT-12", teams: ["AB"] });
+    const toolset = createToolset({ client, runId: "run1", issue: "WT-12", teams: ["AB"] });
     const tool = toolset.tools.find((t) => t.name === "record_extraction")!;
     expect((await tool.handler({ title: "X", body: "", team: "AB" }, {})).isError).toBe(true);
     await tool.handler({ title: "X", body: "", team: "NS" }, {});
@@ -193,7 +193,7 @@ describe("watchtower tools", () => {
 
   it("gives record_extraction and fix_extraction to a run in a watch without an issue", () => {
     const { client } = fakeClient();
-    const toolset = createToolset({ client, runId: "run1", watchId: "w1", issue: null });
+    const toolset = createToolset({ client, runId: "run1", issue: null });
     expect(toolset.tools.map((t) => t.name)).toContain("record_extraction");
     expect(toolset.tools.map((t) => t.name)).toContain("fix_extraction");
     expect(toolset.tools.map((t) => t.name)).toContain("record_ask");
@@ -201,12 +201,12 @@ describe("watchtower tools", () => {
 
   // A chat run, with no watch and no issue (ADR 0038).
   const chatRun = (client: ReturnType<typeof fakeClient>["client"], readsLinear?: boolean) =>
-    createToolset({ client, runId: "run1", watchId: null, chatId: "c1", issue: null, kind: "chat", readsLinear });
+    createToolset({ client, runId: "run1", chatId: "c1", issue: null, kind: "chat", readsLinear });
 
   it("gives suggest_issues only to a chat run that has the Linear tools", () => {
     const { client } = fakeClient();
     const names = (issue: string | null, readsLinear?: boolean) =>
-      createToolset({ client, runId: "run1", watchId: "w1", issue, readsLinear }).tools.map((t) => t.name);
+      createToolset({ client, runId: "run1", issue, readsLinear }).tools.map((t) => t.name);
     expect(chatRun(client, true).tools.map((t) => t.name)).toContain("suggest_issues");
     expect(chatRun(client, false).tools.map((t) => t.name)).not.toContain("suggest_issues");
     expect(chatRun(client).tools.map((t) => t.name)).not.toContain("suggest_issues");
@@ -276,7 +276,7 @@ describe("watchtower tools", () => {
 
   it("gives ask_question to a run in a watch without an issue, and the turn ends after the call", async () => {
     const { fake, client } = fakeClient();
-    const toolset = createToolset({ client, runId: "run1", watchId: "w1", issue: null });
+    const toolset = createToolset({ client, runId: "run1", issue: null });
     const res = await toolset.tools.find((t) => t.name === "ask_question")!.handler(ask, {});
     expect(res.isError).toBeUndefined();
     expect(JSON.parse(text(res))).toEqual({ questionId: "q1", status: "waiting for an answer" });
@@ -401,7 +401,7 @@ describe("record_decision", () => {
     expect(names).toEqual(expect.arrayContaining(["ask_question", "record_decision"]));
     expect(issueSetup().names).toEqual(expect.arrayContaining(["ask_question", "record_decision"]));
     const { client } = fakeClient();
-    const noIssue = createToolset({ client, runId: "run1", watchId: "w1", issue: null }).tools.map((t) => t.name);
+    const noIssue = createToolset({ client, runId: "run1", issue: null }).tools.map((t) => t.name);
     expect(noIssue).toEqual(expect.arrayContaining(["ask_question", "record_decision"]));
   });
 
@@ -429,7 +429,7 @@ describe("record_decision", () => {
   it("logs the decision as a Linear comment on the issue", async () => {
     const { client } = fakeClient();
     const linear = fakeLinear();
-    const toolset = createToolset({ client, runId: "run1", watchId: "w1", issue: "WT-12", linear });
+    const toolset = createToolset({ client, runId: "run1", issue: "WT-12", linear });
     const res = await toolset.tools.find((t) => t.name === "record_decision")!.handler(decision, {});
     expect(text(res)).toContain('"recorded"');
     expect(linear.comment).toHaveBeenCalledWith(
@@ -443,7 +443,7 @@ describe("record_decision", () => {
     const { fake, client } = fakeClient();
     fake.questions.record.mockResolvedValueOnce(question({ id: "d1", issue: null }));
     const linear = fakeLinear();
-    const toolset = createToolset({ client, runId: "run1", watchId: "w1", issue: null, linear });
+    const toolset = createToolset({ client, runId: "run1", issue: null, linear });
     const res = await toolset.tools.find((t) => t.name === "record_decision")!.handler(decision, {});
     expect(res.isError).toBeUndefined();
     expect(JSON.parse(text(res))).toEqual({ questionId: "d1", status: "recorded" });
@@ -454,7 +454,7 @@ describe("record_decision", () => {
     const { fake, client } = fakeClient();
     const linear = fakeLinear();
     linear.comment.mockRejectedValueOnce(new Error("Linear is down"));
-    const toolset = createToolset({ client, runId: "run1", watchId: "w1", issue: "WT-12", linear });
+    const toolset = createToolset({ client, runId: "run1", issue: "WT-12", linear });
     const res = await toolset.tools.find((t) => t.name === "record_decision")!.handler(decision, {});
     expect(res.isError).toBeUndefined();
     expect(text(res)).toContain("recorded, the Linear comment failed");
@@ -467,7 +467,7 @@ describe("link_adr", () => {
 
   it("is in every toolset: with and without an issue, scoping and implementation", () => {
     const { client } = fakeClient();
-    const noIssue = createToolset({ client, runId: "run1", watchId: "w1", issue: null }).tools.map((t) => t.name);
+    const noIssue = createToolset({ client, runId: "run1", issue: null }).tools.map((t) => t.name);
     for (const names of [setup().toolset.tools.map((t) => t.name), noIssue, issueSetup().names, scopingSetup().names]) {
       expect(names).toContain("link_adr");
     }
@@ -517,7 +517,6 @@ function issueSetup() {
   const toolset = createToolset({
     client,
     runId: "run1",
-    watchId: "w1",
     issue: "WT-12",
     work: { run, linear, github, base: async () => "main" },
   });
@@ -673,7 +672,7 @@ const spec = [
 
 function scopingSetup() {
   const { fake, client } = fakeClient();
-  const toolset = createToolset({ client, runId: "run1", watchId: "w1", issue: "WT-12", scoping: { turn: "t1" } });
+  const toolset = createToolset({ client, runId: "run1", issue: "WT-12", scoping: { turn: "t1" } });
   const call = (name: string, args: Record<string, unknown>) =>
     toolset.tools.find((t) => t.name === name)!.handler(args, {});
   return { fake, toolset, call, names: toolset.tools.map((t) => t.name) };
@@ -686,7 +685,6 @@ describe("scoping tools", () => {
     const toolset = createToolset({
       client,
       runId: "run1",
-      watchId: "w1",
       issue: null,
       readsLinear: true,
       linear,
@@ -791,7 +789,6 @@ describe("secret masking", () => {
     const toolset = createToolset({
       client,
       runId: "run1",
-      watchId: "w1",
       issue: "WT-12",
       linear,
       work: { run, linear, github, base: async () => "main" },
@@ -846,7 +843,7 @@ describe("search_web", () => {
 
   it("names the chat, not a watch, in the descriptions of the tools of a chat", () => {
     const { client } = fakeClient();
-    const chat = createToolset({ client, runId: "run1", watchId: null, chatId: "c1", issue: null, kind: "chat", readsLinear: true, search: async () => FENCE });
+    const chat = createToolset({ client, runId: "run1", chatId: "c1", issue: null, kind: "chat", readsLinear: true, search: async () => FENCE });
     expect(chat.tools.map((t) => t.name)).toEqual(expect.arrayContaining(["record_extraction", "suggest_issues"]));
     for (const t of chat.tools) expect(t.description).not.toMatch(/watch page|this watch/);
     expect(chat.tools.find((t) => t.name === "record_extraction")!.description).toContain("an extraction on this chat");

@@ -314,7 +314,6 @@ export function createAgentTurn({
     const tools = toolset({
       client,
       runId: r.id,
-      watchId: r.watchId,
       chatId: r.chatId,
       issue: r.issue,
       readsLinear: withLinear || chatRun,
