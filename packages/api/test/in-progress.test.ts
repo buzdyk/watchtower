@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { issueInput, questionInput, setup, syncTodo, scopingWatchWithoutIssue } from "./helpers.ts";
+import { issueInput, questionInput, setup, syncTodo } from "./helpers.ts";
 
 const extraction = { title: "Retry the Linear sync", body: "It stops after one error.", team: "WT" } as const;
 
@@ -11,14 +11,14 @@ describe("in progress", () => {
     const done = await client.watches.create({ prompt: "Explore", issue: "WT-2" });
     await client.runs.update(done.run.id, { status: "done" });
     await client.watches.done(done.watch.id);
-    const free = await scopingWatchWithoutIssue(client, db, "Look at the logs");
-    // No synced row for WT-3.
+    const free = await client.watches.create({ issue: "WT-4", prompt: "Look at the logs" });
+    // No synced row for WT-3 and WT-4.
     const unsynced = await client.watches.create({ issue: "WT-3" });
 
     const rows = await client.inProgress.list();
     expect(rows.map((r) => r.id)).toEqual([unsynced.watch.id, free.watch.id, first.watch.id]);
     expect(rows[2]).toMatchObject({ issueTitle: "Sync the issues", issueStatus: "In Progress", prompt: "" });
-    expect(rows[1]).toMatchObject({ issue: null, issueTitle: null, issueStatus: null, prompt: "Look at the logs" });
+    expect(rows[1]).toMatchObject({ issue: "WT-4", issueTitle: null, issueStatus: null, prompt: "Look at the logs" });
     expect(rows[0]).toMatchObject({ issue: "WT-3", issueTitle: null, issueStatus: null });
   });
 

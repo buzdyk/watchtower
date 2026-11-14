@@ -200,7 +200,7 @@ function titleOf(issue: string | null, issueTitle: string | null, first: { kind:
   return firstLine(first?.prompt ?? "") || issue || "No prompt";
 }
 
-// The facts of each chat of the page, by chat ID: no issue, and the title of its first run, as for a watch with no issue.
+// The facts of each chat of the page, by chat ID: no issue, and the title of its first run (titleOf).
 async function chatFacts(store: Reader, ids: string[]): Promise<Map<string, WatchFacts & { first?: { kind: RunKind | null; opsAction: OpsAction | null } }>> {
   if (ids.length === 0) return new Map();
   const firsts = await store

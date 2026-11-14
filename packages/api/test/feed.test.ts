@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { type Client, EXTRACTION_QUESTION, type FeedEvent, FEED_PAGE_MAX, STOPPED_BY_USER } from "@watchtower/contract";
 import { extractions, questions, releases, runs, watches } from "../src/db/schema.ts";
-import { agentRun, decisionInput, issueInput, questionInput, setup, scopingWatchWithoutIssue } from "./helpers.ts";
+import { agentRun, decisionInput, issueInput, questionInput, setup } from "./helpers.ts";
 
 // The ID of the event of GET /feed that asks a question that the agent did not decide.
 const questionAskedEventId = (questionId: string) => `question:${questionId}-asked`;
@@ -219,7 +219,7 @@ describe("GET /feed", () => {
     const { client, db } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-2", title: "Add the feed", status: "Todo" })]);
     const dev = await client.watches.create({ issue: "WT-2", kind: "implementation", startedBy: "watchtower" });
-    const old = await scopingWatchWithoutIssue(client, db, "\nLook into the logs\nThey are big.");
+    const scoping = await client.watches.create({ issue: "WT-3", prompt: "\nLook into the logs\nThey are big." });
     const ops = await client.ops.start({ action: "release" });
     const events = await all(client);
     expect(byId(events, `watch:${dev.watch.id}-started`)).toMatchObject({
@@ -230,8 +230,8 @@ describe("GET /feed", () => {
       watchTitle: "Add the feed",
       at: dev.watch.createdAt,
     });
-    // A watch with no issue from before chats has no startedBy.
-    expect(byId(events, `watch:${old.watch.id}-started`)).toMatchObject({ actor: null, text: "Started a scoping run.", watchTitle: "Look into the logs" });
+    // An issue that is not in the store has no title: the watch takes the first line of the prompt.
+    expect(byId(events, `watch:${scoping.watch.id}-started`)).toMatchObject({ actor: "user", text: "Started a scoping run.", watchTitle: "Look into the logs" });
     expect(byId(events, `watch:${ops.run.watchId}-started`)).toMatchObject({ actor: "user", text: "Started the ops action release.", watchTitle: "Ops: release" });
   });
 
@@ -314,7 +314,7 @@ describe("GET /feed", () => {
     expect((await all(client))[0]!.id).not.toBe(questionAskedEventId(q.id));
     await client.watches.done(run.watchId!);
     expect((await client.questions.get(q.id)).status).toBe("open");
-    await scopingWatchWithoutIssue(client, db, "A newer event");
+    await client.watches.create({ issue: "WT-107", prompt: "A newer event" });
     const events = await all(client);
     expect(events[0]!.id).not.toBe(questionAskedEventId(q.id));
     expect(events.at(-1)).toMatchObject({ id: questionAskedEventId(q.id), at: "2020-01-01T00:00:00.000Z" });
@@ -570,7 +570,7 @@ describe("GET /feed", () => {
       const run = await agentRun(client, issue);
       await client.questions.create(questionInput(run.id));
     }
-    await scopingWatchWithoutIssue(client, db, "Chat");
+    await client.watches.create({ issue: "WT-108", prompt: "Chat" });
     const whole = await all(client);
     expect(whole.slice(0, 3).map((e) => e.kind)).toEqual(["question-asked", "question-asked", "question-asked"]);
     expect(whole.length).toBeGreaterThan(3);
@@ -579,8 +579,8 @@ describe("GET /feed", () => {
 
   it("two events in the same millisecond with other microseconds: pages of 1 give the events of one page", async () => {
     const { client, db } = await setup();
-    const one = await scopingWatchWithoutIssue(client, db, "One");
-    const two = await scopingWatchWithoutIssue(client, db, "Two");
+    const one = await client.watches.create({ issue: "WT-109", prompt: "One" });
+    const two = await client.watches.create({ issue: "WT-110", prompt: "Two" });
     await db.update(watches).set({ createdAt: "2026-11-01T10:00:00.123400Z" }).where(eq(watches.id, one.watch.id));
     await db.update(watches).set({ createdAt: "2026-11-01T10:00:00.123700Z" }).where(eq(watches.id, two.watch.id));
     const whole = await all(client);

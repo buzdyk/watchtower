@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { messages, runs, watches } from "../src/db/schema.ts";
-import { agentRun, answerInput, findingInput, issueInput, questionInput, reviewInput, scopingWatchWithoutIssue, setup } from "./helpers.ts";
+import { agentRun, answerInput, findingInput, issueInput, questionInput, reviewInput, setup } from "./helpers.ts";
 
 // No route starts a review run yet, so the test writes it to the store, in the watch of the author run.
 async function reviewRun(db: Awaited<ReturnType<typeof setup>>["db"], author: { watchId: string | null; issue: string | null }) {
@@ -59,13 +59,13 @@ describe("done", () => {
     ]);
   });
 
-  // A watch without an issue is from before chats (ADR 0038): the test writes it to the store.
-  it("gives a done watch row the title of its issue and the prompt of its first run, also without an issue", async () => {
-    const { client, db } = await setup();
+  // WT-2 is not in the issue store, so its row has no title of the issue.
+  it("gives a done watch row the title of its issue and the prompt of its first run", async () => {
+    const { client } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-1", status: "Todo", title: "Store the runs" })]);
     const withIssue = await client.watches.create({ issue: "WT-1" });
-    const chat = await scopingWatchWithoutIssue(client, db, "Look at the logs");
-    for (const { watch, run } of [withIssue, chat]) {
+    const other = await client.watches.create({ issue: "WT-2", prompt: "Look at the logs" });
+    for (const { watch, run } of [withIssue, other]) {
       await client.runs.update(run.id, { status: "done" });
       // A later run has another prompt: the row keeps the prompt of the first run.
       const later = await client.runs.create({ watchId: watch.id, kind: "scoping", prompt: "Again" });
@@ -76,58 +76,55 @@ describe("done", () => {
     const rows = await client.done.list();
     const byId = new Map(rows.flatMap((r) => (r.kind === "watch" ? [[r.watch.id, r.watch] as const] : [])));
     expect(byId.get(withIssue.watch.id)).toMatchObject({ issue: "WT-1", issueTitle: "Store the runs", prompt: "" });
-    expect(byId.get(chat.watch.id)).toMatchObject({ issue: null, issueTitle: null, prompt: "Look at the logs" });
+    expect(byId.get(other.watch.id)).toMatchObject({ issue: "WT-2", issueTitle: null, prompt: "Look at the logs" });
   });
 
   it("gives a done watch row the kind of its first run, its run count and its message count", async () => {
-    const { client, db } = await setup();
+    const { client } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-1", status: "In Progress", title: "Store the runs" })]);
     const withIssue = await client.watches.create({ issue: "WT-1" });
     await client.runs.update(withIssue.run.id, { status: "done" });
     const dev = await client.runs.create({ watchId: withIssue.watch.id, kind: "implementation" });
     await client.runs.update(dev.id, { status: "done" });
     await client.watches.done(withIssue.watch.id);
-    const chat = await scopingWatchWithoutIssue(client, db, "Look at the logs");
-    await client.runs.addMessage(chat.run.id, { text: "The runner stops." });
+    const other = await client.watches.create({ issue: "WT-2", prompt: "Look at the logs" });
+    await client.runs.addMessage(other.run.id, { text: "The runner stops." });
     // A subagent message does not count.
-    await client.runs.addMessage(chat.run.id, { text: "Read the log.", subagent: { id: "toolu_1", label: "Explore" } });
-    await client.runs.update(chat.run.id, { status: "done" });
-    await client.watches.done(chat.watch.id);
+    await client.runs.addMessage(other.run.id, { text: "Read the log.", subagent: { id: "toolu_1", label: "Explore" } });
+    await client.runs.update(other.run.id, { status: "done" });
+    await client.watches.done(other.watch.id);
 
     const rows = await client.done.list();
     const byId = new Map(rows.flatMap((r) => (r.kind === "watch" ? [[r.watch.id, r.watch] as const] : [])));
     expect(byId.get(withIssue.watch.id)).toMatchObject({ issueStatus: "In Progress", firstRunKind: "scoping", ops: null, runCount: 2 });
     // The prompt of the run and the message of the main agent, as the watch page shows them.
-    expect(byId.get(chat.watch.id)).toMatchObject({ issueStatus: null, firstRunKind: "scoping", ops: null, runCount: 1, messageCount: 2 });
+    expect(byId.get(other.watch.id)).toMatchObject({ issueStatus: null, firstRunKind: "scoping", ops: null, runCount: 1, messageCount: 2 });
   });
 
-  it("counts the prompt of each run in the message count of a done watch without an issue, and not an empty prompt", async () => {
-    const { client, db } = await setup();
-    const chat = await scopingWatchWithoutIssue(client, db, "Look at the logs");
-    await client.runs.update(chat.run.id, { status: "done" });
-    // A run with a prompt of only white space: the watch page does not show it. The api takes no such run for a
-    // watch without an issue, so the test writes it to the store.
-    const at = new Date().toISOString();
-    await db
-      .insert(runs)
-      .values({ id: randomUUID(), watchId: chat.watch.id, issue: null, kind: "scoping", status: "done", prompt: " \n\t ", createdAt: at, updatedAt: at });
-    await client.watches.done(chat.watch.id);
+  it("counts the prompt of each run in the message count of a done watch, and not an empty prompt", async () => {
+    const { client } = await setup();
+    const other = await client.watches.create({ issue: "WT-1", prompt: "Look at the logs" });
+    await client.runs.update(other.run.id, { status: "done" });
+    // A run with a prompt of only white space: the watch page does not show it.
+    const blank = await client.runs.create({ watchId: other.watch.id, kind: "scoping", prompt: " \n\t " });
+    await client.runs.update(blank.id, { status: "done" });
+    await client.watches.done(other.watch.id);
 
     const [row] = await client.done.list();
-    expect(row).toMatchObject({ kind: "watch", watch: { id: chat.watch.id, runCount: 2, messageCount: 1 } });
+    expect(row).toMatchObject({ kind: "watch", watch: { id: other.watch.id, runCount: 2, messageCount: 1 } });
   });
 
-  it("does not count a withdrawn message in the message count of a done watch without an issue", async () => {
+  it("does not count a withdrawn message in the message count of a done watch", async () => {
     const { client, db } = await setup();
-    const chat = await scopingWatchWithoutIssue(client, db, "Look at the logs");
-    await client.runs.addMessage(chat.run.id, { text: "The runner stops." });
-    await client.runs.update(chat.run.id, { status: "done" });
-    const withdrawn = await client.watches.addMessage(chat.watch.id, { text: "Fix it here." });
+    const other = await client.watches.create({ issue: "WT-1", prompt: "Look at the logs" });
+    await client.runs.addMessage(other.run.id, { text: "The runner stops." });
+    await client.runs.update(other.run.id, { status: "done" });
+    const withdrawn = await client.watches.addMessage(other.watch.id, { text: "Fix it here." });
     await db.update(messages).set({ withdrawnAt: new Date().toISOString() }).where(eq(messages.id, withdrawn.id));
-    await client.watches.done(chat.watch.id);
+    await client.watches.done(other.watch.id);
 
     const [row] = await client.done.list();
-    expect(row).toMatchObject({ kind: "watch", watch: { id: chat.watch.id, messageCount: 2 } });
+    expect(row).toMatchObject({ kind: "watch", watch: { id: other.watch.id, messageCount: 2 } });
   });
 
   it("gives an ops watch row its action, its status and the tag of its release", async () => {
@@ -193,11 +190,11 @@ describe("done", () => {
     const { client, db } = await setup({ logger: { logQuery: (query, params) => sent.push({ query, params }) } });
     const ids: string[] = [];
     for (const n of [1, 2, 3, 4, 5]) {
-      const chat = await scopingWatchWithoutIssue(client, db, `Look at log ${n}`);
-      await client.runs.addMessage(chat.run.id, { text: "The runner stops." });
-      await client.runs.update(chat.run.id, { status: "done" });
-      await client.watches.done(chat.watch.id);
-      ids.push(chat.watch.id);
+      const other = await client.watches.create({ issue: `WT-${n}`, prompt: `Look at log ${n}` });
+      await client.runs.addMessage(other.run.id, { text: "The runner stops." });
+      await client.runs.update(other.run.id, { status: "done" });
+      await client.watches.done(other.watch.id);
+      ids.push(other.watch.id);
     }
 
     sent.length = 0;

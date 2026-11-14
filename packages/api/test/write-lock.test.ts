@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { type Api, api, type Db, type Store } from "../src/db/index.ts";
 import { uniqueConflict } from "../src/http.ts";
-import { agentRun, freshDb, questionInput, setup, scopingWatchWithoutIssue } from "./helpers.ts";
+import { agentRun, freshDb, questionInput, setup } from "./helpers.ts";
 
 // A route gets an Api: it reads, and writes only through write. The expect-error lines fail the typecheck
 // when Api gets a write method.
@@ -64,7 +64,7 @@ describe("uniqueConflict", () => {
 
   it("gives 409 for a second active run in a watch, from runs_active_watch_unique", async () => {
     const { db, client } = await setup();
-    const { run } = await scopingWatchWithoutIssue(client, db);
+    const { run } = await client.watches.create({ issue: "WT-2" });
     expect(uniqueConflict(await insertQueuedRun(db, run.watchId!, null))).toMatchObject({
       status: 409,
       body: { error: "the watch already has a queued, running, waiting or interrupted run" },
@@ -74,8 +74,8 @@ describe("uniqueConflict", () => {
   it("gives 409 for a second active run of an issue, from runs_active_issue_unique", async () => {
     const { db, client } = await setup();
     await agentRun(client, "WT-1");
-    // A watch without an issue and without an active run: only the index of the issue breaks.
-    const { run: idle } = await scopingWatchWithoutIssue(client, db);
+    // A watch on another issue with no active run: only the index of the issue breaks.
+    const { run: idle } = await client.watches.create({ issue: "WT-2" });
     await client.runs.update(idle.id, { status: "done" });
     expect(uniqueConflict(await insertQueuedRun(db, idle.watchId!, "WT-1"))).toMatchObject({
       status: 409,

@@ -54,7 +54,7 @@ describe("watches", () => {
     const open = await client.watches.create({ prompt: "", issue: "WT-1" });
     const other = await client.watches.create({ prompt: "", issue: "WT-2" });
     const outside = await client.watches.create({ prompt: "", issue: "WT-3" });
-    const chat = await scopingWatchWithoutIssue(client, db, "Look into the logs");
+    const fourth = await client.watches.create({ prompt: "Look into the logs", issue: "WT-4" });
     const ids = (rows: { id: string }[]) => rows.map((w) => w.id);
 
     expect(ids(await client.watches.list({ issues: ["WT-1", "WT-2", "WT-9"] }))).toEqual([
@@ -66,7 +66,7 @@ describe("watches", () => {
     // Both filters hold: WT-3 is not in issues, so no watch is in the result.
     expect(ids(await client.watches.list({ issues: ["WT-2"], issue: "WT-3" }))).toEqual([]);
     expect(ids(await client.watches.list())).toEqual([
-      chat.watch.id,
+      fourth.watch.id,
       outside.watch.id,
       other.watch.id,
       open.watch.id,
@@ -120,7 +120,7 @@ describe("watches", () => {
     await client.runs.update(first.run.id, { status: "done" });
     await syncTodo(client);
     const dev = await client.runs.create({ watchId: first.watch.id, kind: "implementation" });
-    const other = await scopingWatchWithoutIssue(client, db, "Explore");
+    const other = await client.watches.create({ issue: "WT-2", prompt: "Explore" });
     await client.runs.update(dev.id, { status: "done" });
     await client.watches.done(first.watch.id);
     const second = await client.watches.create({ issue: "WT-1" });
@@ -148,12 +148,12 @@ describe("watches", () => {
     });
   });
 
-  it("allows one queued, running, waiting or interrupted run per watch, with or without an issue", async () => {
-    const { client, db } = await setup();
-    const { watch, run } = await scopingWatchWithoutIssue(client, db, "Explore");
+  it("allows one queued, running, waiting or interrupted run per watch", async () => {
+    const { client } = await setup();
+    const { watch, run } = await client.watches.create({ issue: "WT-2", prompt: "Explore" });
     expect(await errorOf(client.runs.create({ watchId: watch.id, kind: "scoping", prompt: "Go on" }))).toMatchObject({
       status: 409,
-      body: { error: "the watch already has a queued, running, waiting or interrupted run" },
+      body: { error: "issue WT-2 already has a queued, running, waiting or interrupted run" },
     });
     for (const status of ["running", "waiting"] as const) {
       await client.runs.update(run.id, { status });
@@ -165,7 +165,7 @@ describe("watches", () => {
     expect((await client.runs.interrupt(run.id, "The runner stopped.")).status).toBe("interrupted");
     expect(await errorOf(client.runs.create({ watchId: watch.id, kind: "scoping", prompt: "Go on" }))).toMatchObject({
       status: 409,
-      body: { error: "the watch already has a queued, running, waiting or interrupted run" },
+      body: { error: "issue WT-2 already has a queued, running, waiting or interrupted run" },
     });
     await client.runs.update(run.id, { status: "done" });
     expect((await client.runs.create({ watchId: watch.id, kind: "scoping", prompt: "Go on" })).status).toBe("queued");
@@ -186,8 +186,8 @@ describe("mark a watch done", () => {
   }
 
   it("starts a watch with no doneAt", async () => {
-    const { client, db } = await setup();
-    const { watch } = await scopingWatchWithoutIssue(client, db, "Explore");
+    const { client } = await setup();
+    const { watch } = await client.watches.create({ issue: "WT-1", prompt: "Explore" });
     expect(watch.doneAt).toBeNull();
     expect((await client.watches.get(watch.id)).doneAt).toBeNull();
   });
@@ -786,8 +786,11 @@ describe("link an issue to a watch", () => {
     const done = (await scopingWatchWithoutIssue(client, db)).run;
     vi.setSystemTime(new Date("2026-10-20T09:02:00.000Z"));
     const ended = await client.runs.update(done.id, { status: "done" });
-    const run = await client.runs.create({ watchId: done.watchId!, kind: "scoping", prompt: "Go on" });
-    await client.runs.update(run.id, { status: "running" });
+    // The api queues no other run in a watch without an issue (issueOf): the test writes it to the store.
+    const at = new Date().toISOString();
+    const runId = randomUUID();
+    await db.insert(runs).values({ id: runId, watchId: done.watchId!, issue: null, kind: "scoping", prompt: "Go on", status: "queued", createdAt: at, updatedAt: at });
+    const run = await client.runs.update(runId, { status: "running" });
     vi.setSystemTime(new Date("2026-10-20T09:05:00.000Z"));
     const stopped = await client.runs.stop(run.id);
     expect(stopped).toMatchObject({ status: "failed", stoppedAt: "2026-10-20T09:05:00.000Z", updatedAt: "2026-10-20T09:05:00.000Z" });
@@ -1118,17 +1121,6 @@ describe("start a run in a watch", () => {
     });
   });
 
-  it("returns 409 for an implementation run in a watch without an issue from before chats", async () => {
-    const { client, db } = await setup();
-    const { watch, run } = await scopingWatchWithoutIssue(client, db);
-    await client.runs.update(run.id, { status: "done" });
-    expect(await errorOf(client.watches.startRun(watch.id, { kind: "implementation", prompt: "Build it" }))).toMatchObject({
-      status: 409,
-      body: { error: "a dev run needs a watch with an issue" },
-    });
-    expect((await client.watches.get(watch.id)).issueStatus).toBeNull();
-  });
-
   it("returns 409 while a run of the watch is queued or running", async () => {
     const { client, watch } = await scoped();
     const run = await client.watches.startRun(watch.id, { kind: "implementation", prompt: "" });
@@ -1313,7 +1305,7 @@ describe("the closed gate of a scoping run", () => {
     }
   }
 
-  // The checks of a done watch and of a chat come before the closed check, on both routes.
+  // The check of a done watch comes before the closed check, on both routes.
   it("POST /runs and POST /watches/:id/runs return 409 'the watch is done' for a scoping run on a done watch whose issue is Done", async () => {
     const { call, client, watch } = await scopedWatch({ status: "Done", closedAt: "2026-10-02T00:00:00.000Z" });
     await client.watches.done(watch.id);

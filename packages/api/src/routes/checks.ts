@@ -22,9 +22,9 @@ type CheckRow = Row<typeof checks>;
 
 const toCheck = ({ toolCallId: _t, ...row }: CheckRow): Check => row;
 
-// The kinds of run that record no check (ADR 0024): a chat leads no PR, an ops run has its own tools, and a check
-// run gives results.
-const NO_CHECK: ReadonlySet<string> = new Set(["chat", "ops", "check"]);
+// The kinds of run of a watch that record no check (ADR 0024): an ops run has its own tools, and a check run gives
+// results.
+const NO_CHECK: ReadonlySet<string> = new Set(["ops", "check"]);
 
 async function requireCheck(store: Reader, id: string): Promise<CheckRow> {
   const row = await first(store.select(fields(checks)).from(checks).where(eq(checks.id, id)).limit(1));
@@ -259,7 +259,7 @@ export function checkRoutes(db: Api) {
           const before = await first(tx.select(fields(checks)).from(checks).where(eq(checks.toolCallId, input.toolCallId)).limit(1));
           if (before) return { row: toCheck(before), repeat: true };
         }
-        // A chat leads no PR (ADR 0038).
+        // A chat run leads no PR (ADR 0038).
         const run = requireWatchRun(await requireRun(tx, runId), "check");
         if (run.kind && NO_CHECK.has(run.kind)) throw conflict(`${run.kind === "ops" ? "an" : "a"} ${run.kind} run records no check`);
         requireNotDone(await requireWatch(tx, run.watchId));
