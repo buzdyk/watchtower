@@ -739,7 +739,7 @@ export const HandoffShape = z
 // answer: /answer-pr on the PR of the watch, as a handoff run. It saves the draft replies as a reply round, and
 // pushes and posts nothing (ADR 0025).
 // chat: a session that a person leads in the primary checkout of the runner (ADR 0011). A watch with a chat
-// run is a chat: it takes only chat runs, also after it gets an issue.
+// run is a chat: it takes only chat runs, and has no issue (ADR 0037).
 // ops: one of the fixed ops actions, in a new watch without an issue (ADR 0017). Only POST /ops makes it, and
 // only the supervisor claims it and its wakeups.
 // check: does the release checks of a live release, in a new watch without an issue (ADR 0024). Only the api makes

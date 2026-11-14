@@ -914,8 +914,7 @@ describe("done list", () => {
     expect(unsynced).not.toHaveTextContent("Keep it small");
   });
 
-  it("shows a chat row: the first line of the prompt, a Chat badge, the duration and the message count, and a PR only when it has one", async () => {
-    const pr = "https://github.com/buzdyk/watchtower/pull/13";
+  it("shows a chat row: the first line of the prompt, a Chat badge, the duration and the message count, and no PR", async () => {
     const v = view(
       fakeClient({
         done: async () => [
@@ -933,17 +932,11 @@ describe("done list", () => {
               messageCount: 4,
             }),
           },
-          // A chat on an issue that opened a PR.
-          {
-            kind: "watch",
-            watch: doneWatch({ id: "w2", issue: "WT-2", issueTitle: "Store the runs", firstRunKind: "chat", prompt: "Any blind spots?", messageCount: 1, prUrl: pr, prOpenedAt: "2026-10-20T11:00:00.000Z" }),
-          },
         ],
       }),
       "/watches/done",
     );
     const chat = await v.findByRole("article", { name: "No issue: Look at the logs" });
-    const onIssue = v.getByRole("article", { name: "WT-2: Any blind spots?" });
     expect(within(chat).getByRole("link", { name: "No issue: Look at the logs" })).toHaveAttribute("href", "/watches/w1");
     expect(within(chat).getByText("Chat")).toBeInTheDocument();
     expect(chat).toHaveTextContent("Took 3m 20s");
@@ -951,10 +944,6 @@ describe("done list", () => {
     expect(chat).not.toHaveTextContent(/runs?\b/);
     expect(within(chat).queryByRole("link", { name: /Pull request/ })).not.toBeInTheDocument();
     for (const text of ["Closed on merge", "Marked done"]) expect(chat).not.toHaveTextContent(text);
-
-    expect(within(onIssue).getByRole("link", { name: "WT-2: Any blind spots?" })).toBeInTheDocument();
-    expect(onIssue).toHaveTextContent("1 message");
-    expect(within(onIssue).getByRole("link", { name: "Pull request #13" })).toHaveAttribute("href", pr);
   });
 
   it("shows an ops row as one line: the action label, the status of the op, the done date and a link to the watch", async () => {

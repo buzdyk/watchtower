@@ -4908,17 +4908,6 @@ describe("merge runs that the runner queues", () => {
     }
   });
 
-  it("queue no merge run in a chat with an issue and a PR, also when the PR has conflicts", async () => {
-    const { fake, runner, github } = behind([watchRow({ latestRun: run({ kind: "chat", status: "done", branch: null, worktree: null }) })], {
-      mergeMain: "conflicts",
-    });
-    github.conflicts.mockResolvedValue(true);
-    await runner.queueMerges();
-    expect(github.conflicts).not.toHaveBeenCalled();
-    expect(github.findOpenPr).not.toHaveBeenCalled();
-    expect(fake.runs.create).not.toHaveBeenCalled();
-  });
-
   it("queue no merge run in a watch without an issue or without a PR", async () => {
     const { fake, runner, github } = behind([watchRow({ id: "w2", issue: null }), watchRow({ id: "w3", prUrl: null })]);
     await runner.queueMerges();
