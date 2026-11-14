@@ -76,7 +76,10 @@ const runs = [
   // it: each counts only in no-outcome.
   ...(process.argv[3] === "buckets" ? [
     run("h15", "w10", "handoff", at(5, 10), {
-      handoffShape: { proof: "shots", proofReason: "jev-unsure", review: "full", reviewReason: "jev-unsure", ...jev(0.85, 0.6) },
+      handoffShape: {
+        proof: "shots", proofReason: "jev-unsure", review: "full", reviewReason: "jev-unsure", ...jev(0.85, 0.6),
+        outputThreshold: 0.9, lightThreshold: 0.8,
+      },
       handoffOutcome: outcome(0, 3, 2, 0, 0),
     }),
     run("h16", "w11", "handoff", at(5, 10), {
@@ -235,18 +238,20 @@ serve() {
 serve
 unset WATCHTOWER_TOKEN
 
-# contract_bad prints the ids of the runs of the fixture whose shape is not a StoredHandoffShape of the contract, or whose
-# outcome is not a HandoffOutcome with the nulls of its shape, or "none". The contract is TypeScript: node strips the
+# contract_bad prints the ids of the runs of the fixture whose shape is not a shape of the contract, or whose outcome is
+# not a HandoffOutcome with the nulls of its shape, or "none". A shape with the threshold keys must be a HandoffShape,
+# the shape that the pick writes. A shape with no threshold keys is from before them: it must be a StoredHandoffShape. The contract is TypeScript: node strips the
 # types. It runs in packages/contract to find zod.
 contract_bad() {
   (cd packages/contract && node --experimental-strip-types --no-warnings --input-type=module -e '
-    const { HandoffOutcome, StoredHandoffShape } = await import(`${process.cwd()}/src/schemas.ts`);
+    const { HandoffOutcome, HandoffShape, StoredHandoffShape } = await import(`${process.cwd()}/src/schemas.ts`);
     const runs = JSON.parse(await (await import("node:fs/promises")).readFile(process.argv[1], "utf8"));
     const fits = (s, o) => o === null || (HandoffOutcome.safeParse(o).success
       && (s.review === "full") === (o.sliceBlocking !== null && o.sliceNonBlocking !== null)
       && (s.review === "light") === (o.sliceBlocking === null && o.sliceNonBlocking === null)
       && (s.proof === "shots" || o.shotOnlyDefects === null));
-    console.log(runs.filter(([, s, o]) => !StoredHandoffShape.safeParse(s).success || !fits(s, o)).map(([id]) => id).join(" ") || "none");
+    const schema = (s) => ("outputThreshold" in s || "lightThreshold" in s ? HandoffShape : StoredHandoffShape);
+    console.log(runs.filter(([, s, o]) => !schema(s).safeParse(s).success || !fits(s, o)).map(([id]) => id).join(" ") || "none");
   ' "$tmp/shapes.json" 2>&1)
 }
 bad=$(contract_bad)
@@ -320,7 +325,7 @@ serve
 
 serve buckets
 bad=$(contract_bad)
-check "the runs of the buckets fixture have a HandoffShape and a HandoffOutcome of the contract" '[ "$bad" = none ]'
+check "the runs of the buckets fixture have a HandoffShape with their thresholds or a StoredHandoffShape with none, and a HandoffOutcome of the contract" '[ "$bad" = none ]'
 out=$(scripts/handoff-stats --since 2026-11-03 --buckets 2>&1)
 rc=$?
 echo "$out"
