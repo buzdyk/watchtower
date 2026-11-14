@@ -36,6 +36,18 @@ A release then runs its follow-up, as in ADR 0023. No input of the agent goes in
   merge step.
 - When git cannot read `MERGE_HEAD` before the merge step, the merge does not run, and no abort
   runs. The run fails at the merge step, and the output has the read.
+- Before the merge step, the supervisor reads the paths that `origin/main` adds
+  (`git diff --name-only -z --diff-filter=A HEAD origin/main`), and the ones of them that exist in
+  the work tree. When the merge step fails, with `--ff-only` or `--no-edit`, and HEAD did not move,
+  the supervisor removes each added path that is untracked and did not exist before the merge step.
+  It also removes each directory of such a path that did not exist before and is empty after the
+  removal. The removal runs after `git merge --abort`. A failed merge can write the new files of
+  `origin/main` and then stop, for example on "unable to unlink". The summary and `removedFiles`
+  of the result name the removed paths. When HEAD moved, or git cannot read HEAD, nothing is
+  removed: the files can be in HEAD. When git cannot read the added paths, the merge runs, and
+  nothing is removed. A path that cannot be removed stays, and the output has the error. Tracked
+  files that the merge changed stay: the next `pull` or `release` refuses until a person cleans
+  them. The merge does not run again.
 - The ops agent resolves no conflict. A person merges, resolves the conflict and pushes `main`.
 - When the push is rejected, the run fails at the push step. The merge commit stays, and nothing
   resets it. The next `pull` or `release` merges `origin/main` again, and pushes again.

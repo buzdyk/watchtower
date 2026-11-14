@@ -1,10 +1,10 @@
-import { mkdtemp } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { OpsAction, RunStackService } from "@watchtower/contract";
 import { vi } from "vitest";
 import { createOpsTools, type OpsToolContext, type OpsToolset } from "../src/ops-tools.ts";
-import { CONFLICTS_READ, createOps, type Exec, type ExecResult, FILES_READ, MERGE_BASE_READ, SERVICES, STATUS_READ } from "../src/ops.ts";
+import { ADDED_READ, CONFLICTS_READ, createOps, type Exec, type ExecResult, FILES_READ, MERGE_BASE_READ, SERVICES, STATUS_READ, UNTRACKED_READ } from "../src/ops.ts";
 import { fakeClient, run } from "./fakes.ts";
 
 // The command lines of the file lists of git: the changed tracked files, the files with a conflict, and the start of
@@ -15,6 +15,10 @@ export const DIFF = `git ${FILES_READ.join(" ")}`;
 // The read of the newest commit that both HEAD and origin/main have: the end of the range of the main line of a
 // release.
 export const MERGE_BASE = `git ${MERGE_BASE_READ.join(" ")}`;
+// The read of the paths that origin/main adds, before the merge step, and the start of the read of the untracked
+// files among the paths that follow it.
+export const ADDED = `git ${ADDED_READ.join(" ")}`;
+export const UNTRACKED = `git ${UNTRACKED_READ.join(" ")}`;
 
 export const HEALTHY: RunStackService[] = SERVICES.map((name) => ({
   name,
@@ -52,6 +56,13 @@ export type ExecState = {
   pushEnv: NodeJS.ProcessEnv[];
   // The sha that git merge-base HEAD origin/main gives. Null gives head: origin/main has HEAD.
   mergeBase: string | null;
+  // The paths that origin/main adds to HEAD, as ADDED gives them.
+  added: string[];
+  // The tracked paths: UNTRACKED gives each path that follows it and is not in this list.
+  tracked: string[];
+  // The files that a merge step of fail writes into the cwd before it fails, and the head after it. Null: head stays.
+  failWrites: string[];
+  failHead: string | null;
 };
 
 // A stand-in for the commands. It records each command line with its cwd and env.
@@ -73,6 +84,10 @@ export function fakeExec(over: Partial<ExecState> = {}) {
     mergeInProgress: false,
     pushEnv: [],
     mergeBase: null,
+    added: [],
+    tracked: [],
+    failWrites: [],
+    failHead: null,
     ...over,
   };
   const calls: { line: string; cwd: string; env: NodeJS.ProcessEnv }[] = [];
@@ -86,6 +101,13 @@ export function fakeExec(over: Partial<ExecState> = {}) {
     calls.push({ line, cwd, env });
     if (line === "git push origin main") state.pushEnv.push(env);
     const failed = state.fail[line];
+    if (failed && (line === "git merge --ff-only origin/main" || line === "git merge --no-edit origin/main")) {
+      for (const f of state.failWrites) {
+        await mkdir(dirname(join(cwd, f)), { recursive: true });
+        await writeFile(join(cwd, f), "from origin/main\n");
+      }
+      if (state.failHead) state.head = state.failHead;
+    }
     if (failed) return failed;
     if (line === "git rev-parse --abbrev-ref HEAD") return out(`${state.branch}\n`);
     if (line === STATUS) return out(state.changed.map((f) => ` M ${f}\0`).join(""));
@@ -130,6 +152,10 @@ export function fakeExec(over: Partial<ExecState> = {}) {
     if (line === "git remote get-url origin") return out(`${state.origin}\n`);
     if (line === MERGE_BASE) return out(`${state.mergeBase ?? state.head}\n`);
     if (line.startsWith("git log --date-order ")) return out(state.log);
+    if (line === ADDED) return out(state.added.map((f) => `${f}\0`).join(""));
+    if (line.startsWith(`${UNTRACKED} `)) {
+      return out(args.slice(UNTRACKED_READ.length).filter((f) => !state.tracked.includes(f)).map((f) => `${f}\0`).join(""));
+    }
     if (line.startsWith(`${DIFF} `)) {
       const [from, to] = args.slice(FILES_READ.length);
       const range = `${from}..${to === "HEAD" ? state.head : to}`;
@@ -159,7 +185,7 @@ export const READS = [
   MERGE_BASE,
 ];
 export const isRead = (line: string) =>
-  READS.includes(line) || line.startsWith(`${DIFF} `) || line.startsWith("git log --date-order ") || line.startsWith("docker compose ps ");
+  READS.includes(line) || line.startsWith(`${DIFF} `) || line.startsWith(`${UNTRACKED} `) || line.startsWith("git log --date-order ") || line.startsWith("docker compose ps ");
 
 export async function tempCheckout(): Promise<string> {
   return mkdtemp(join(tmpdir(), "ops-"));

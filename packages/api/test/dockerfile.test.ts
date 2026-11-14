@@ -21,7 +21,7 @@ function copiedBeforeInstall(dockerfile: string): string[] {
   return lines
     .slice(0, install === -1 ? lines.length : install)
     .filter((line) => /^COPY\s/.test(line))
-    .flatMap((line) => line.trim().split(/\s+/).slice(1, -1));
+    .flatMap((line) => line.trim().split(/\s+/).slice(1, -1).filter((word) => !word.startsWith("--")));
 }
 
 const brings = (sources: string[], path: string) =>
@@ -34,5 +34,21 @@ describe("Dockerfile", () => {
     expect(patches).not.toEqual([]);
     const sources = copiedBeforeInstall(read("Dockerfile"));
     expect(patches.filter((path) => !brings(sources, path))).toEqual([]);
+  });
+
+  // The api and the web app run as the user of the checkout (WT-842): pnpm, the vite cache and tsx write to /app,
+  // its node_modules and HOME.
+  it("installs the packages as the user of the build args, with a HOME of that user", () => {
+    const dockerfile = read("Dockerfile");
+    const lines = dockerfile.split("\n");
+    const install = lines.findIndex((line) => /^RUN\s+pnpm\s+install\b/.test(line));
+    const user = lines.findIndex((line) => line === "USER $WATCHTOWER_UID:$WATCHTOWER_GID");
+    expect(dockerfile).toMatch(/^ARG WATCHTOWER_UID=1000$/m);
+    expect(dockerfile).toMatch(/^ARG WATCHTOWER_GID=1000$/m);
+    expect(dockerfile).toMatch(/^ENV HOME=\/home\/watchtower$/m);
+    expect(user).toBeGreaterThan(-1);
+    expect(user).toBeLessThan(install);
+    const copies = lines.filter((line) => /^COPY\s/.test(line));
+    expect(copies.filter((line) => !line.includes("--chown=$WATCHTOWER_UID:$WATCHTOWER_GID"))).toEqual([]);
   });
 });

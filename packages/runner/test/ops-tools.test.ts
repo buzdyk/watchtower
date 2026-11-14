@@ -12,7 +12,7 @@ import { changesSupervisor, commandEnv, composeJson, createOps, type Exec, FETCH
 import { ASK_QUESTION } from "../src/tools.ts";
 import { drainRunner } from "../src/drain.ts";
 import { deferred, message, question, release, run, serveRuns, settled } from "./fakes.ts";
-import { callTool, DIFF, type ExecState, fakeExec, HEALTHY, isRead, MERGE_BASE, opsSetup } from "./ops-fakes.ts";
+import { ADDED, callTool, DIFF, type ExecState, fakeExec, HEALTHY, isRead, MERGE_BASE, opsSetup } from "./ops-fakes.ts";
 
 // drainRunner is the real function, unless a test makes it throw: so a test pins the catch of op_execute alone.
 vi.mock("../src/drain.ts", async (importOriginal) => {
@@ -905,8 +905,9 @@ describe("the timeouts of the pull steps", () => {
     expect(res.json).toMatchObject({ exitCode: 124, failedStep: MERGE, headMoved: true, prevSha: prev });
     expect(res.json.changedFiles).toBeUndefined();
     expect(exec.lines()).not.toContain(`${DIFF} ${prev} HEAD`);
-    // A release reads no diff of the fast-forward: its files come from the previous SHA.
-    expect(exec.lines().filter((l) => l.startsWith(`${DIFF} `))).toEqual([]);
+    // A release reads no diff of the fast-forward: its files come from the previous SHA. It reads only the paths that
+    // origin/main adds, before the merge step.
+    expect(exec.lines().filter((l) => l.startsWith(`${DIFF} `))).toEqual([ADDED]);
     await call(OP_FINISH, { status: "failed", summary: "The merge timed out." });
     const { summary } = tools.finished()!;
     expect(summary).toContain(

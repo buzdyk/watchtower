@@ -851,6 +851,7 @@ export function createOpsTools({
         out.push("Nothing was reset, stashed or forced.");
         if (executed.failedStep === mergeStep && executed.exitCode === 124) out.push(leftChanges);
       }
+      if (pulls && executed.removedFiles) out.push(removedLine(executed.removedFiles));
       out.push(...drainLines());
       if (action === "release") out.push(NEW_RELEASE_LINE);
       out.push(block("The end of the output", executed.outputTail));
@@ -1018,6 +1019,14 @@ function stoppedMergeLine(e: ExecuteResult): string {
   }
   const resolve = !e.conflicts || e.conflicts.length ? " A person merges origin/main into main, resolves the conflict and pushes main. Then the next pull or release runs as usual." : "";
   return `The merge of origin/main into the local commits stopped with a merge in progress.${files} The supervisor ran \`git merge --abort\`, so HEAD and the work tree did not move. Nothing was pushed.${resolve}`;
+}
+
+// The line of the cleanup after a failed merge that did not move HEAD: the untracked files of origin/main that the
+// merge wrote, and that the supervisor removed.
+function removedLine(files: string[]): string {
+  return files.length
+    ? `The failed merge wrote ${count(files.length, "new file")} of origin/main. The supervisor removed ${files.length === 1 ? "it" : "them"}: ${files.join(", ")}.`
+    : "After the failed merge, the supervisor removed no untracked file of origin/main.";
 }
 
 // The items as a list in a sentence: "a", "a and b", or "a, b and c".
