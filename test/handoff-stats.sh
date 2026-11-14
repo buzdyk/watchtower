@@ -139,6 +139,8 @@ const shapeRuns = [
   // s10: PR #17 adds only a binary file: not ≤skim, as the size rule, but ≤200 by its 0 text lines.
   run("s9", "w33", "handoff", at(5, 10), { handoffShape: skim50, usage: usage(1) }),
   run("s10", "w34", "handoff", at(5, 10), { handoffShape: skim50, usage: usage(1) }),
+  // s11: PR #18 of 100 lines, which a git revert -m 1 of its merge on the branch of PR #19 reverts.
+  run("s11", "w35", "handoff", at(5, 10), { handoffShape: shape("output", "full"), usage: usage(1) }),
 ];
 const runs = process.argv[3] === "shapes" ? shapeRuns : baseRuns;
 const watches = {
@@ -166,7 +168,7 @@ const open = (id) => ({ id, prUrl: null, prOpenedAt: null, prMergedAt: null });
 Object.assign(watches, {
   w20: merged("w20", 10), w21: merged("w21", 11), w22: merged("w22", 12), w23: merged("w23", 13), w24: merged("w24", 14),
   w25: merged("w25", 15), w26: open("w26"), w27: open("w27"),
-  w32: merged("w32", 10), w33: merged("w33", 16), w34: merged("w34", 17),
+  w32: merged("w32", 10), w33: merged("w33", 16), w34: merged("w34", 17), w35: merged("w35", 18),
   w31: { ...merged("w31", 11), prUrl: "https://github.com/other/watchtower/pull/11" },
   ...Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`wx${i}`, open(`wx${i}`)])),
 });
@@ -475,6 +477,14 @@ git init -q -b main "$repo"
   git merge -q --no-ff b16 -m "Merge pull request #16 from o/b16"
   git checkout -q -b b17 && printf '\0\1\2' >bin17 && git add bin17 && git commit -q -m "change 17" && git checkout -q main
   git merge -q --no-ff b17 -m "Merge pull request #17 from o/b17"
+  pr 18 100
+  # The branch of PR #19 reverts the merge of #18 with git revert -m 1, and the commit "change 10", which is no merge
+  # commit: #10 gets no revert.
+  git checkout -q -b wt-9-revert
+  git revert --no-edit -m 1 HEAD >/dev/null
+  git revert --no-edit "$(git log -1 --format=%H --grep='^change 10$')" >/dev/null
+  git checkout -q main
+  git merge -q --no-ff wt-9-revert -m "Merge pull request #19 from o/wt-9-revert"
   git remote add origin https://github.com/o/watchtower.git
   git update-ref refs/remotes/origin/main HEAD
 )
@@ -491,6 +501,7 @@ check "--shapes keeps the table of the shapes" '[ "$(row output/light | head -1 
 check "the shapes table: cost/run of the runs with usage, the seat faults by the triage of the last answer, the slice and re-grill blockers of the runs with a count, not-fault, \$/blocker, the misses and the reverts" \
   '[ "$(table "Shapes:")" = "shape runs cost/run seat-B/run seat-N/run slice-B/run regrill-B/run not-fault \$/blocker answers extractions reverts
 none* 1 - 0.00 0.00 - - 0 - 0 0 0
+output/full* 1 1.00 0.00 0.00 - - 0 - 0 0 1
 output/light 12 1.45 0.09 0.00 - 0.00 1 16.00 1 1 1
 output/skim* 4 1.25 0.25 0.25 - 1.00 1 2.50 0 0 0
 shots/full* 3 7.50 0.67 0.00 1.00 0.50 0 3.75 0 0 1" ]'
@@ -500,7 +511,7 @@ check "the size bands table: ≤skim by the limit of the shape, a shape with no 
   '[ "$(table "Size bands:")" = "size/review runs cost/run seat-B/run seat-N/run slice-B/run regrill-B/run not-fault \$/blocker answers extractions reverts
 ≤skim/light* 1 1.00 - - - - 0 - 0 0 0
 ≤skim/skim* 1 2.00 1.00 1.00 - 1.00 1 1.00 0 0 0
-≤200/full* 1 5.00 0.00 0.00 0.00 0.00 0 - 0 0 0
+≤200/full* 2 3.00 0.00 0.00 0.00 0.00 0 - 0 0 1
 ≤200/light* 1 4.00 1.00 0.00 - 0.00 1 4.00 0 1 1
 ≤200/skim* 1 1.00 0.00 0.00 - - 0 - 0 0 0
 ≤500/full* 1 10.00 1.00 0.00 2.00 1.00 0 2.50 0 0 1
@@ -522,9 +533,11 @@ git -C "$repo" remote set-url origin https://github.com/o/watchtower.git
 git -C "$repo" update-ref refs/remotes/origin/main "$before13"
 out=$(cd "$repo" && "$root/scripts/handoff-stats" --since 2026-11-03 --shapes 2>&1)
 check "an origin/main from before some merges gives a note with the count of the merged handoffs with no merge commit in it" \
-  '[[ $(nomerge) == "6 merged handoff run(s) "*"run git fetch origin main to read newer merges. s10, s12, s4, s5, s6, s9" ]]'
+  '[[ $(nomerge) == "7 merged handoff run(s) "*"run git fetch origin main to read newer merges. s10, s11, s12, s4, s5, s6, s9" ]]'
 git -C "$repo" update-ref refs/remotes/origin/main "$(git -C "$repo" rev-parse main)"
 out=$(cd "$repo" && "$root/scripts/handoff-stats" --since 2026-11-03 --shapes 2>&1)
+check "a git revert -m 1 of the merge of a PR, merged from a branch, is a revert of the PR; a revert of a commit that is no merge commit is not" \
+  '[ "$(table "Size bands:" | grep "^≤200/full" | cut -d" " -f12)" = 1 ] && [ "$(table "Size bands:" | grep "^≤skim/" | cut -d" " -f12 | tr "\n" " ")" = "0 0 " ] && [ "$(git -C "$repo" log --format=%s origin/main | grep -c "^Revert \"change 10\"")" = 1 ]'
 check "a PR that renames a file of 600 lines is >500, as the size rule counts a rename: a delete and an add" \
   '[ "$(table "Size bands:" | grep "^>500/skim" | cut -d" " -f2)" = 1 ]'
 check "a PR with only a binary file is not ≤skim, as the size rule, but ≤200 by its text lines" \

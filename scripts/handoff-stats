@@ -86,7 +86,8 @@
 //              that sum is 0.
 //   answers, extractions  the misses, by the rules of the main table.
 //   reverts    the merged handoffs whose PR has a revert on origin/main: a commit whose message says
-//              "Reverts <owner>/<repo>#N" in any letter case, or a merge of a branch revert-N-….
+//              "Reverts <owner>/<repo>#N" in any letter case, a commit whose message says "This reverts commit <sha>"
+//              of the merge commit of the PR (git revert -m 1), or a merge of a branch revert-N-….
 //
 // The size bands: ≤skim, at most the skimMaxLines of the shape (only a shape with a size limit), ≤200, ≤500 and >500
 // changed lines, and unknown: the run is not the merged handoff of its watch, the PR is not of the repo of origin, or
@@ -461,13 +462,25 @@ if (shapes) {
   // The merge commit of each PR number: a merge "Merge pull request #N from …", or a squash whose subject ends "(#N)".
   // The newest commit of the log comes first, so the first match is the last merge.
   const mergeCommits = new Map();
-  // The PR numbers with a revert: a commit that says "Reverts <owner>/<repo>#N", or a merge of a branch revert-N-….
-  const reverted = new Set();
-  const escaped = (originRepo ?? "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // The PR number of each merge commit, by its sha.
+  const prOfSha = new Map();
   for (const { sha, message } of commits) {
     const subject = message.split("\n")[0];
     const number = subject.match(/^Merge pull request #(\d+) from /)?.[1] ?? subject.match(/\(#(\d+)\)\s*$/)?.[1];
-    if (number && !mergeCommits.has(Number(number))) mergeCommits.set(Number(number), sha);
+    if (!number) continue;
+    if (!mergeCommits.has(Number(number))) mergeCommits.set(Number(number), sha);
+    prOfSha.set(sha, Number(number));
+  }
+  // The PR numbers with a revert: a commit that says "Reverts <owner>/<repo>#N", a commit that says "This reverts commit
+  // <sha>" of a merge commit (git revert -m 1), or a merge of a branch revert-N-…. A revert of a commit that is no merge
+  // commit is not a revert of a PR.
+  const reverted = new Set();
+  const escaped = (originRepo ?? "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  for (const { message } of commits) {
+    const subject = message.split("\n")[0];
+    for (const m of message.matchAll(/This reverts commit ([0-9a-f]{40})/g)) {
+      if (prOfSha.has(m[1])) reverted.add(prOfSha.get(m[1]));
+    }
     if (originRepo) for (const m of message.matchAll(new RegExp(`Reverts ${escaped}#(\\d+)\\b`, "gi"))) reverted.add(Number(m[1]));
     const branch = subject.match(/^Merge pull request #\d+ from [^/\s]+\/revert-(\d+)-/)?.[1];
     if (branch) reverted.add(Number(branch));
