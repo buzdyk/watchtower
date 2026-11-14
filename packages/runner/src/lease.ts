@@ -1,5 +1,6 @@
 import { type Client, LEASE_TTL_MS } from "@watchtower/contract";
 import { sleep } from "./abort.ts";
+import type { TeamClient } from "./team.ts";
 
 // The longest wait for an answer to a take of the lease. A take that times out skips the tick.
 export const LEASE_TIMEOUT_MS = 10_000;
@@ -23,7 +24,7 @@ export function createLease({
   log,
   onLapse,
 }: {
-  client: Client;
+  client: TeamClient;
   // The ID and the pid of this runner process.
   lease: { runner: string; pid: number };
   log: (message: string) => void;

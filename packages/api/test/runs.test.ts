@@ -110,7 +110,7 @@ describe("runs", () => {
     const second = () => errorOf(client.runs.create({ watchId: watch.id, kind: "answer" }));
     const viaWatch = () => errorOf(client.watches.startRun(watch.id, { kind: "answer" }));
     expect(await second()).toMatchObject({ status: 409 });
-    await client.runs.claim();
+    await client.runs.claim({ team: "WT" });
     expect(await second()).toMatchObject({ status: 409 });
     expect(await viaWatch()).toMatchObject({ status: 409 });
     await client.questions.create(questionInput(run.id));
@@ -127,7 +127,7 @@ describe("runs", () => {
     const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
     const second = () => errorOf(client.runs.create({ watchId: watch.id, kind: "handoff" }));
     expect(await second()).toMatchObject({ status: 409 });
-    await client.runs.claim();
+    await client.runs.claim({ team: "WT" });
     expect(await second()).toMatchObject({ status: 409 });
     await client.questions.create(questionInput(run.id));
     await client.runs.update(run.id, { status: "waiting" });
@@ -219,7 +219,7 @@ describe("runs", () => {
       body: { error: `issue WT-1 already has a watch that is not done: ${run.watchId}` },
     });
 
-    await client.runs.claim();
+    await client.runs.claim({ team: "WT" });
     expect(await second()).toMatchObject(taken);
     // A run that waits for an answer is still active.
     await client.questions.create(questionInput(run.id));
@@ -245,12 +245,12 @@ describe("runs", () => {
 
   it("claims the oldest queued run and returns 204 when none is queued", async () => {
     const { call, client } = await setup();
-    expect(await call("POST", "/runs/claim")).toEqual({ status: 204, body: null });
-    expect(await client.runs.claim()).toBeNull();
+    expect(await call("POST", "/runs/claim?team=WT")).toEqual({ status: 204, body: null });
+    expect(await client.runs.claim({ team: "WT" })).toBeNull();
 
     const first = await startRun(client, "WT-1");
     await startRun(client, "WT-2");
-    const claimed = await client.runs.claim();
+    const claimed = await client.runs.claim({ team: "WT" });
     expect(claimed).toMatchObject({ id: first.id, status: "running" });
     expect(claimed?.claimedAt).toBe(claimed?.updatedAt);
   });
@@ -263,21 +263,21 @@ describe("runs", () => {
     expect(held.heldBy).toEqual([]);
     expect((await client.runs.update(held.id, { heldBy: ["WT-7", "WT-8"] })).heldBy).toEqual(["WT-7", "WT-8"]);
 
-    expect(await client.runs.claim()).toMatchObject({ id: next.id, status: "running" });
-    expect(await client.runs.claim()).toBeNull();
+    expect(await client.runs.claim({ team: "WT" })).toMatchObject({ id: next.id, status: "running" });
+    expect(await client.runs.claim({ team: "WT" })).toBeNull();
 
     await client.runs.update(held.id, { heldBy: [] });
-    expect(await client.runs.claim()).toMatchObject({ id: held.id, status: "running", heldBy: [] });
+    expect(await client.runs.claim({ team: "WT" })).toMatchObject({ id: held.id, status: "running", heldBy: [] });
   });
 
   it("puts a claimed run back in the queue with heldBy and no claim time, and clears heldBy on another status", async () => {
     const { client } = await setup();
     const run = await startRun(client, "WT-1");
-    await client.runs.claim();
+    await client.runs.claim({ team: "WT" });
 
     const back = await client.runs.update(run.id, { status: "queued", heldBy: ["WT-7", "WT-8"] });
     expect(back).toMatchObject({ status: "queued", heldBy: ["WT-7", "WT-8"], claimedAt: null });
-    expect(await client.runs.claim()).toBeNull();
+    expect(await client.runs.claim({ team: "WT" })).toBeNull();
 
     expect(await client.runs.update(run.id, { status: "failed", error: "Stopped." })).toMatchObject({ heldBy: [] });
   });
@@ -287,7 +287,7 @@ describe("runs", () => {
   it("does not hold a run that left the queue", async () => {
     const { client } = await setup();
     const run = await startRun(client, "WT-1");
-    await client.runs.claim();
+    await client.runs.claim({ team: "WT" });
 
     expect(await client.runs.update(run.id, { heldBy: ["WT-7", "WT-8"] })).toMatchObject({ status: "running", heldBy: [] });
     expect((await client.runs.get(run.id)).heldBy).toEqual([]);
@@ -315,7 +315,7 @@ describe("runs", () => {
     const a = await startRun(client, "WT-1");
     const b = await startRun(client, "WT-2");
 
-    const claims = await Promise.all([client.runs.claim(), client.runs.claim(), client.runs.claim()]);
+    const claims = await Promise.all([client.runs.claim({ team: "WT" }), client.runs.claim({ team: "WT" }), client.runs.claim({ team: "WT" })]);
     const ids = claims.map((r) => r?.id ?? null);
     expect(ids.filter((id) => id !== null).sort()).toEqual([a.id, b.id].sort());
     expect(ids.filter((id) => id === null)).toHaveLength(1);
@@ -344,19 +344,19 @@ describe("runs", () => {
 
   it("keeps the summary and the follow-up of an ops run", async () => {
     const { client } = await setup();
-    const { run } = await client.ops.start({ action: "pull" });
+    const { run } = await client.ops.start({ action: "pull", team: "WT" });
     expect(run).toMatchObject({ summary: null, opsFollowUp: null });
-    await client.runs.claim({ kind: "ops" });
+    await client.runs.claim({ kind: "ops", team: "WT" });
     const done = await client.runs.update(run.id, { status: "done", summary: "Pulled 3 commits.", opsFollowUp: "up" });
     expect(done).toMatchObject({ status: "done", summary: "Pulled 3 commits.", opsFollowUp: "up" });
     expect(await client.runs.get(run.id)).toEqual(done);
-    expect((await client.ops.get()).last.pull).toEqual(done);
+    expect((await client.ops.get({ team: "WT" })).last.pull).toEqual(done);
   });
 
   it("gives 400 for a follow-up that is not up or runner", async () => {
     const { call, client } = await setup();
-    const { run } = await client.ops.start({ action: "pull" });
-    await client.runs.claim({ kind: "ops" });
+    const { run } = await client.ops.start({ action: "pull", team: "WT" });
+    await client.runs.claim({ kind: "ops", team: "WT" });
     for (const opsFollowUp of ["release", "pull"]) {
       expect((await call("PATCH", `/runs/${run.id}`, { opsFollowUp })).status, opsFollowUp).toBe(400);
     }
@@ -366,7 +366,7 @@ describe("runs", () => {
   it("updates the worktree, branch, SDK session ID, PR URL and status", async () => {
     const { client } = await setup();
     const run = await startRun(client, "WT-1");
-    await client.runs.claim();
+    await client.runs.claim({ team: "WT" });
 
     const updated = await client.runs.update(run.id, {
       worktree: ".worktrees/wt-1",
@@ -401,7 +401,7 @@ describe("runs", () => {
   it("sets cwd on an update, and refuses an empty cwd", async () => {
     const { call, client } = await setup();
     const run = await startRun(client, "WT-1");
-    await client.runs.claim();
+    await client.runs.claim({ team: "WT" });
     expect(await client.runs.update(run.id, { cwd: "/repo/.worktrees/wt-1" })).toMatchObject({ status: "running", cwd: "/repo/.worktrees/wt-1" });
     expect((await client.runs.get(run.id)).cwd).toBe("/repo/.worktrees/wt-1");
     expect((await call("PATCH", `/runs/${run.id}`, { cwd: "" })).status).toBe(400);
@@ -412,7 +412,7 @@ describe("runs", () => {
   it("sets lastHeartbeatAt on a heartbeat, not on a claim or an update without a change to running", async () => {
     const { call, client } = await setup();
     const run = await startRun(client, "WT-1");
-    const claimed = (await client.runs.claim())!;
+    const claimed = (await client.runs.claim({ team: "WT" }))!;
     expect(claimed).toMatchObject({ id: run.id, status: "running", lastHeartbeatAt: null });
     const beat = await client.runs.heartbeat(run.id);
     expect(beat.lastHeartbeatAt).not.toBeNull();
@@ -427,7 +427,7 @@ describe("runs", () => {
   it("sets a done or failed run running again, and makes no new run", async () => {
     const { client } = await setup();
     const run = await startRun(client, "WT-1");
-    await client.runs.claim();
+    await client.runs.claim({ team: "WT" });
     await client.runs.update(run.id, { status: "failed", error: "Linear is down" });
     const again = await client.runs.update(run.id, { status: "running", error: null });
     expect(again).toMatchObject({ id: run.id, status: "running", error: null });
@@ -516,7 +516,7 @@ describe("runs", () => {
       async function interruptedRun(client: Client, issue = "WT-1") {
         const run = await agentRun(client, issue);
         await client.runs.interrupt(run.id, "The runner stopped.");
-        const wakeup = (await client.wakeups.pending()).find((w) => w.runId === run.id)!;
+        const wakeup = (await client.wakeups.pending({ team: "WT" })).find((w) => w.runId === run.id)!;
         return { run, wakeupId: wakeup.id };
       }
       const turnWakeupOf = async (db: Awaited<ReturnType<typeof setup>>["db"], runId: string) =>
@@ -543,7 +543,7 @@ describe("runs", () => {
         }
         expect(await client.runs.get(acked.run.id)).toMatchObject({ status: "interrupted", worktree: null });
         expect(await turnWakeupOf(db, acked.run.id)).toBeNull();
-        expect((await client.wakeups.pending()).map((w) => w.id)).toEqual([other.wakeupId]);
+        expect((await client.wakeups.pending({ team: "WT" })).map((w) => w.id)).toEqual([other.wakeupId]);
       });
 
       // Runner B reads the wakeup. Runner A ends the turn of the wakeup: it acks it, and the run waits again.
@@ -551,7 +551,7 @@ describe("runs", () => {
       it("gives 409 for a wakeup that was acked between the read and the change", async () => {
         const { call, client } = await setup();
         const { run, wakeupId } = await interruptedRun(client);
-        const read = (await client.wakeups.pending()).find((w) => w.id === wakeupId)!;
+        const read = (await client.wakeups.pending({ team: "WT" })).find((w) => w.id === wakeupId)!;
         await client.runs.update(run.id, { status: "running", error: null, wakeupId });
         await client.wakeups.ack(wakeupId);
         // The question leaves the run running: the end of the turn of A sets it waiting.
@@ -599,7 +599,7 @@ describe("runs", () => {
         const { run, wakeupId: firstId } = await interruptedRun(client, "WT-1");
         await client.runs.update(run.id, { status: "running", error: null, wakeupId: firstId, runner: RUNNER });
         await client.runs.interrupt(run.id, "The runner stopped.");
-        const secondId = (await client.wakeups.pending()).find((w) => w.runId === run.id && w.id !== firstId)!.id;
+        const secondId = (await client.wakeups.pending({ team: "WT" })).find((w) => w.runId === run.id && w.id !== firstId)!.id;
         await client.runs.update(run.id, { status: "running", error: null, wakeupId: secondId, runner: RUNNER });
         // Running for no wakeup.
         const bare = await interruptedRun(client, "WT-2");
@@ -684,7 +684,7 @@ describe("runs", () => {
       const { call, client } = await setup();
       const run = await startRun(client, "WT-1");
 
-      const results = await Promise.all([call("POST", "/runs/claim"), call("POST", "/runs/claim")]);
+      const results = await Promise.all([call("POST", "/runs/claim?team=WT"), call("POST", "/runs/claim?team=WT")]);
       expect(results.map((r) => r.status).toSorted()).toEqual([200, 204]);
       expect(results.find((r) => r.status === 200)!.body).toMatchObject({ id: run.id, status: "running" });
     });
@@ -701,7 +701,7 @@ describe("runs", () => {
     // A run that the claim of RUNNER set running.
     async function claimedRun(client: Client, issue = "WT-1") {
       const run = await startRun(client, issue);
-      expect(await client.runs.claim({ runner: RUNNER })).toMatchObject({ id: run.id, status: "running" });
+      expect(await client.runs.claim({ runner: RUNNER, team: "WT" })).toMatchObject({ id: run.id, status: "running" });
       return run;
     }
 
@@ -710,7 +710,7 @@ describe("runs", () => {
       const run = await claimedRun(client);
       expect(await turnRunnerOf(db, run.id)).toBe(RUNNER);
       const other = await startRun(client, "WT-2");
-      await client.runs.claim();
+      await client.runs.claim({ team: "WT" });
       expect(await turnRunnerOf(db, other.id)).toBeNull();
     });
 
@@ -726,7 +726,7 @@ describe("runs", () => {
       const { client } = await setup();
       const run = await claimedRun(client);
       expect(await client.runs.interrupt(run.id, "The runner stopped.", { runner: RUNNER })).toMatchObject({ status: "interrupted" });
-      expect((await client.wakeups.pending()).filter((w) => w.runId === run.id)).toHaveLength(1);
+      expect((await client.wakeups.pending({ team: "WT" })).filter((w) => w.runId === run.id)).toHaveLength(1);
     });
 
     it("gives 409 RUN_TURN_OF_OTHER_RUNNER on an interrupt with another runner, and changes nothing", async () => {
@@ -737,7 +737,7 @@ describe("runs", () => {
         expect(await call("POST", `/runs/${run.id}/interrupt`, body)).toEqual({ status: 409, body: { error: RUN_TURN_OF_OTHER_RUNNER } });
       }
       expect(await client.runs.get(run.id)).toEqual(before);
-      expect((await client.wakeups.pending()).filter((w) => w.runId === run.id)).toEqual([]);
+      expect((await client.wakeups.pending({ team: "WT" })).filter((w) => w.runId === run.id)).toEqual([]);
     });
 
     // The heartbeat check interrupts a stale turn of another runner, so it sends no runner.
@@ -790,7 +790,7 @@ describe("runs", () => {
         const res = await call("PATCH", `/runs/${run.id}`, { ...update, worktree: "/w", runner: RUNNER });
         expect(res).toEqual({ status: 409, body: { error: RUN_TURN_OF_OTHER_RUNNER } });
         expect(await client.runs.get(run.id)).toEqual(before);
-        expect((await client.wakeups.pending()).filter((w) => w.runId === run.id)).toMatchObject([{ reason: "runner-restarted" }]);
+        expect((await client.wakeups.pending({ team: "WT" })).filter((w) => w.runId === run.id)).toMatchObject([{ reason: "runner-restarted" }]);
         expect(await turnRunnerOf(db, run.id)).toBe(RUNNER);
       }
     });

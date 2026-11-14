@@ -13,10 +13,8 @@ export const Timestamp = z
 export const IssueKey = z.string().regex(/^[A-Z][A-Z0-9]*-\d+$/, "Linear issue key, for example WT-12");
 
 // The key of a Linear team. The teams of the api are the teams that have a runner report (ADR 0033), not a fixed
-// list. options lists the teams of ExtractionTeam. The file form of an extraction in the web app reads these teams
-// until ExtractionTeam takes more teams (WT-794). The other pages of the web app read the teams from GET /runners
-// (WT-431). It is not in the shape.
-export const Team = Object.assign(z.string().regex(/^[A-Z][A-Z0-9]*$/), { options: ["NS", "WT"] as const });
+// list: the web app reads them from GET /runners.
+export const Team = z.string().regex(/^[A-Z][A-Z0-9]*$/);
 // The key of a blocker. The blocker can be in a team that Watch Tower does not store.
 export const BlockerKey = IssueKey;
 // The largest value of an integer column of the store (a Postgres integer has 32 bits).
@@ -742,6 +740,27 @@ export const HandoffShape = z
     if (shape.reviewReason === "hold-path" && shape.review !== "full") fail("review", "hold-path gives the full review");
   });
 
+// What the review and the proof of a handoff run found (ADR 0031), for the calibration of the thresholds. The round of
+// the run holds the findings of the reviewer's seat; this record holds only the counts that the round does not have.
+// The refine checks only the counts. The PATCH checks the nulls against the shape of the run.
+export const HandoffOutcome = z
+  .object({
+    // A full review: the blockers of step 1 after the merge of the reports. Null in a light review.
+    sliceBlocking: z.number().int().min(0).nullable(),
+    // A full review: the other findings of step 1 after the merge of the reports. Null in a light review.
+    sliceNonBlocking: z.number().int().min(0).nullable(),
+    // The new blockers that the re-grills of steps 3 to 6 found in the fixes, the sum of each pass.
+    regrillBlocking: z.number().int().min(0),
+    // The defects that the proof of step 5 showed.
+    proofDefects: z.number().int().min(0),
+    // Of proofDefects, the ones that only a screenshot or a video showed. Null when the proof took no shot.
+    shotOnlyDefects: z.number().int().min(0).nullable(),
+  })
+  .refine((o) => o.shotOnlyDefects === null || o.shotOnlyDefects <= o.proofDefects, {
+    message: "shotOnlyDefects is a part of proofDefects",
+    path: ["shotOnlyDefects"],
+  });
+
 // A run is one agent conversation inside a watch, from the claim to its end, and each resume after it.
 // The web app creates it. The runner claims it, starts the agent and reports back on the run.
 // handoff: the steps of the shape that the runner picks, on the PR of the watch, which must be the open PR of the
@@ -760,6 +779,9 @@ export const RunKind = z.enum(["scoping", "implementation", "review", "handoff",
 // The kinds that the web app, the CLI and the runner start in a watch. Not ops and not check: only the api makes
 // them. Not chat: a chat starts at POST /chats (ADR 0038).
 export const StartKind = z.enum(["scoping", "implementation", "handoff", "merge", "answer"]);
+// The kinds of run that the runner starts in the worktree of the issue, other than an answer run. A queued or
+// claimed run of these kinds gets the worktree before its agent starts.
+export const WORKTREE_RUN_KINDS: readonly (RunKind | null)[] = ["implementation", "handoff", "merge"];
 
 // waiting: the agent asked a question and waits for the answer.
 // interrupted: the runner stopped before the turn ended, or a Claude usage limit stopped it. A runner-restarted
@@ -908,6 +930,11 @@ export const Run = z.object({
   // The shape of a handoff run (ADR 0031). Null for a run that is not a handoff run, and null until the runner
   // picks the shape.
   handoffShape: HandoffShape.nullable(),
+  // What the review and the proof of a handoff run found (ADR 0031). Null for a run that is not a handoff run, and
+  // null until the main agent records it in step 6.
+  handoffOutcome: HandoffOutcome.nullable(),
+  // True after the handoff run handed its issue back to Scoping (ADR 0039). False for each other run.
+  handedBack: z.boolean(),
 });
 
 // The query of GET /runs. team: only the runs of the watches of the team. Without it: the runs of all the teams.
@@ -1122,6 +1149,12 @@ export const UpdateRun = z
     // Only on a running handoff run, and only once: the runner sets it with runner at the start of the run
     // (ADR 0031). runs.update in client.ts gives the 409 answers.
     handoffShape: HandoffShape,
+    // Only on a running handoff run with a shape, from the runner of the turn (ADR 0031). A second write replaces
+    // it. runs.update in client.ts gives the 400 and 409 answers.
+    handoffOutcome: HandoffOutcome,
+    // Only on a handoff run, with runner (ADR 0039). hand_back sets it alone on the running run, and the end of the
+    // turn sends it again with the status.
+    handedBack: z.literal(true),
     // The pending wakeup that starts the turn. Only with the change to running. The API refuses a wakeup
     // that is not pending. A retry with the wakeup and the runner of the turn of the run gets the run as it is.
     wakeupId: Id,
@@ -1178,10 +1211,13 @@ export const RUN_TURN_OF_OTHER_RUNNER = "the turn of the run is of another runne
 // status or an error, a heartbeat, a publish of the draft of the run, a question of the run, or a finding of a
 // review of the run.
 export const RUN_IS_STOPPED = "the run is stopped";
-// The error of the 409 of a PATCH with handoffShape on a run that is not a handoff run.
+// The error of the 409 of a PATCH with handoffShape or handedBack on a run that is not a handoff run.
 export const NOT_A_HANDOFF_RUN = "the run is not a handoff run";
 // The error of the 409 of a PATCH with handoffShape on a run that has another shape: the runner sets it once.
 export const HANDOFF_SHAPE_IS_SET = "the run has a handoff shape";
+// The error of the 409 of a PATCH with handoffOutcome on a handoff run with no shape: the shape gives the counts
+// that the outcome has.
+export const HANDOFF_SHAPE_NOT_SET = "the run has no handoff shape";
 // The error of a run that the user stopped.
 export const STOPPED_BY_USER = "Stopped by the user.";
 // The error of the active run of a watch whose issue left its team (ADR 0033): the issue moved to another team, or
@@ -1193,13 +1229,9 @@ export const PUBLISH_ISSUE_LEFT_TEAM = "the issue left its team";
 
 // --- Issues ----------------------------------------------------------------
 
-// The teams that record_extraction and the file of an extraction take, until they take only the teams that have a
-// runner report (ADR 0033).
-export const ExtractionTeam = z.enum(Team.options);
-
-// The team of a route that keeps one state for each team. WT when the query has none. The blockers and the cursor
-// of the issues act on all teams when the query has none.
-export const TeamQuery = z.object({ team: Team.default("WT") });
+// The team of a route that keeps one state for each team (ADR 0033). The query must have it: a runner of a second
+// team must not act as WT.
+export const TeamQuery = z.object({ team: Team });
 
 export const IssuePr = z.object({ url: z.string().url(), title: z.string() });
 
@@ -1278,8 +1310,7 @@ export const UpsertIssues = z.array(UpsertIssue);
 
 // The query of PUT /issues. fetchStartedAt: when the sync started to get all the issues from Linear. Each team has
 // its own first sync. The first PUT /issues with an issue of a team sets the first sync of the team to the earlier of
-// fetchStartedAt and the time of the PUT. With no fetchStartedAt, it sets it to the earliest first sync of the other
-// teams, or to the time of the PUT when no team has a first sync.
+// fetchStartedAt and the time of the PUT. With no fetchStartedAt, it sets it to the time of the PUT.
 export const UpsertIssuesQuery = z.object({ fetchStartedAt: Timestamp.optional() });
 
 // The keys of the issues that Linear deleted or moved out of the teams. The API deletes their rows, and the open watch
@@ -1482,7 +1513,8 @@ export const ReleaseLease = TakeLease.pick({ runner: true });
 export const RunnerLease = TakeLease.extend({ expiresAt: Timestamp });
 
 // The drain before a restart of the runner (WT-818): the runner that the record names claims no run and resumes no
-// run until the caller removes the record, until the end of its ops run, or until until.
+// run while the record exists and its until has not passed. The caller removes the record, and the write that ends
+// the ops run of the record removes it.
 export const DRAIN_MS = 10 * 60_000;
 
 // The body of PUT /runner/drain. opsRunId: the active ops run of the team that drains, or null for make runner or make
@@ -1491,6 +1523,10 @@ export const StartDrain = z.object({ opsRunId: z.uuid().nullable(), runner: z.uu
 
 // The API sets since with its own clock, and until to since plus DRAIN_MS.
 export const RunnerDrain = StartDrain.extend({ since: Timestamp, until: Timestamp });
+
+// The query of DELETE /runner/drain. since: RunnerDrain.since of the record that the caller wrote. With since, only
+// that record goes: a late end of an older drain does not remove a newer record. With no since, any record goes.
+export const EndDrainQuery = z.object({ since: Timestamp.optional(), team: Team });
 
 // The runner of one team (ADR 0033). report: null before the first report of the team. The runner reports when it
 // starts and when its claim stops or starts again. lease: the holder of the runner lease of the team, also when it
@@ -1502,19 +1538,26 @@ export const RunnerState = z.object({
   drain: RunnerDrain.nullable(),
 });
 
+// The contract version of GET /health: 64 hex characters.
+export const ContractVersion = z.string().regex(/^[0-9a-f]{64}$/, "a contract version: 64 hex characters");
+
+// The query of GET /runner-package (ADR 0033, Runner package): the contract version of the package. The api serves
+// only the package of its own contract, as gzip tar. watchtower install of the runner package reads it.
+export const RunnerPackageQuery = z.object({ contract: ContractVersion });
+
 // --- Ops ---------------------------------------------------------------------
 
 // The query of POST /runs/claim and GET /wakeups. kind=ops: only ops runs and their wakeups, for the
 // supervisor. Without kind: no ops run and no wakeup of an ops run, for the runner. runner: the process that
 // claims, as in UpdateRun. The claimed run gets its turn. GET /wakeups does not read it. team: only the runs of the
 // watches of the team, and their wakeups (ADR 0033). A file-extraction wakeup goes by the team of its extraction,
-// not of its watch. WT when the query has none.
-export const ClaimQuery = z.object({ kind: z.literal("ops").optional(), runner: z.uuid().optional(), team: Team.default("WT") });
+// not of its watch. The query must have the team.
+export const ClaimQuery = z.object({ kind: z.literal("ops").optional(), runner: z.uuid().optional(), team: Team });
 
-// The body of POST /ops: the action and the team of the ops run (ADR 0033), WT when the body has none. The API gives
+// The body of POST /ops: the action and the team of the ops run (ADR 0033). The API gives
 // 400 for pull, up and release of a team other than WT. It also gives 400 for a team other than WT with no current
 // supervisor report: only a supervisor claims an ops run. Strict: any other field gives 400.
-export const StartOps = z.object({ action: OpsAction, team: Team.default("WT") }).strict();
+export const StartOps = z.object({ action: OpsAction, team: Team }).strict();
 
 // The body of PUT /supervisor.
 export const PutSupervisor = z.object({ pid: z.number().int().positive().max(INT4_MAX) }).strict();
@@ -1890,7 +1933,7 @@ export const Extraction = z.object({
   runId: Id,
   title: z.string(),
   body: z.string(),
-  team: ExtractionTeam,
+  team: Team,
   status: ExtractionStatus,
   // The Linear issue of a filed extraction.
   issue: IssueKey.nullable(),
@@ -1939,8 +1982,8 @@ export const RecordExtraction = z.object({
   runId: Id,
   title: z.string().trim().min(1),
   body: z.string().default(""),
-  // WT, or a team of ExtractionTeam with a runner report (ADR 0033).
-  team: ExtractionTeam,
+  // A team with a runner report (ADR 0033).
+  team: Team,
   // As in CreateQuestion.
   toolCallId: z.string().min(1).optional(),
 });
@@ -1951,7 +1994,7 @@ export const FileExtraction = z
   .object({
     title: z.string().trim().min(1),
     body: z.string(),
-    team: ExtractionTeam,
+    team: Team,
     then: FileThen,
     // Only the runner sends it, when it files a leftover extraction after the merge of the PR (ADR 0016). The
     // API then files only an unfiled extraction that is not filing, and records the action as "watchtower".
@@ -2513,6 +2556,7 @@ export type HandoffProof = z.infer<typeof HandoffProof>;
 export type HandoffReview = z.infer<typeof HandoffReview>;
 export type ShapeReason = z.infer<typeof ShapeReason>;
 export type HandoffShape = z.infer<typeof HandoffShape>;
+export type HandoffOutcome = z.infer<typeof HandoffOutcome>;
 export type RunStackService = z.infer<typeof RunStackService>;
 export type RunStack = z.infer<typeof RunStack>;
 export type PutRunStack = z.input<typeof PutRunStack>;
@@ -2546,7 +2590,6 @@ export type UpdateRun = z.input<typeof UpdateRun>;
 export type InterruptRun = z.input<typeof InterruptRun>;
 export type Team = z.infer<typeof Team>;
 export type TeamQuery = z.input<typeof TeamQuery>;
-export type ExtractionTeam = z.infer<typeof ExtractionTeam>;
 export type IssuePr = z.infer<typeof IssuePr>;
 export type IssueBlocker = z.infer<typeof IssueBlocker>;
 export type IssueBlocking = z.infer<typeof IssueBlocking>;
@@ -2576,6 +2619,7 @@ export type TakeLease = z.infer<typeof TakeLease>;
 export type ReleaseLease = z.infer<typeof ReleaseLease>;
 export type RunnerLease = z.infer<typeof RunnerLease>;
 export type StartDrain = z.infer<typeof StartDrain>;
+export type EndDrainQuery = z.input<typeof EndDrainQuery>;
 export type RunnerDrain = z.infer<typeof RunnerDrain>;
 // The result of a take. held: false when another runner holds the lease and it did not expire: lease is
 // that holder.

@@ -12,9 +12,9 @@ const TAG_URL = (n: number) => `https://github.com/buzdyk/watchtower/releases/ta
 
 // A release run that the supervisor claimed, with its release.
 async function startRelease(client: Client) {
-  const { started, run } = await client.ops.start({ action: "release" });
+  const { started, run } = await client.ops.start({ action: "release", team: "WT" });
   expect(started).toBe(true);
-  await client.runs.claim({ kind: "ops" });
+  await client.runs.claim({ kind: "ops", team: "WT" });
   const release = (await client.releases.list()).find((r) => r.runId === run.id)!;
   return { run, release };
 }
@@ -33,7 +33,7 @@ afterEach(() => {
 describe("releases", () => {
   it("POST /ops with release makes the run and its running release", async () => {
     const { call, client } = await setup();
-    const res = await call("POST", "/ops", { action: "release" });
+    const res = await call("POST", "/ops", { action: "release", team: "WT" });
     expect(res.status).toBe(201);
     const run = Run.parse(res.body);
     expect(run).toMatchObject({ kind: "ops", opsAction: "release", status: "queued", issue: null });
@@ -66,7 +66,7 @@ describe("releases", () => {
 
   it("makes no release for another ops action", async () => {
     const { client } = await setup();
-    await client.ops.start({ action: "pull" });
+    await client.ops.start({ action: "pull", team: "WT" });
     expect(await client.releases.list()).toEqual([]);
   });
 
@@ -88,8 +88,8 @@ describe("releases", () => {
 
   it("gives 409 with the active ops run and makes no release", async () => {
     const { call, client } = await setup();
-    const { run: active } = await client.ops.start({ action: "up" });
-    const res = await call("POST", "/ops", { action: "release" });
+    const { run: active } = await client.ops.start({ action: "up", team: "WT" });
+    const res = await call("POST", "/ops", { action: "release", team: "WT" });
     expect(res.status).toBe(409);
     expect(Run.parse(res.body).id).toBe(active.id);
     expect(await client.releases.list()).toEqual([]);
@@ -201,7 +201,7 @@ describe("releases", () => {
   it("gives 404 on a run that is not a release ops run", async () => {
     const { call, client } = await setup();
     const body = { status: "done", sha: SHA1, failedStep: null, prs: [] };
-    const { run: pull } = await client.ops.start({ action: "pull" });
+    const { run: pull } = await client.ops.start({ action: "pull", team: "WT" });
     await client.runs.update(pull.id, { status: "done" });
     const { run: dev } = await client.watches.create({ issue: "WT-1" });
     for (const id of [pull.id, dev.id, "no-such-run"]) {
@@ -291,7 +291,7 @@ describe("releases", () => {
     const { run, release } = await startRelease(client);
     for (let i = 0; i < INTERRUPT_LIMIT; i++) {
       await client.runs.interrupt(run.id, "The supervisor restarted.");
-      for (const w of await client.wakeups.pending({ kind: "ops" })) await client.wakeups.ack(w.id);
+      for (const w of await client.wakeups.pending({ kind: "ops", team: "WT" })) await client.wakeups.ack(w.id);
       await client.runs.update(run.id, { status: "running", error: null });
     }
     expect(await client.releases.get(release.id)).toEqual(release);

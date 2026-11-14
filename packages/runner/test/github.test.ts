@@ -290,6 +290,29 @@ describe("createGitHub", () => {
     expect(exec).toHaveBeenCalledWith("gh", ["pr", "ready", url], { cwd: "/wt", env });
   });
 
+  it("puts a ready PR back to draft with gh pr ready --undo", async () => {
+    const url = "https://github.com/o/r/pull/4";
+    const { exec, github } = setup({ stdout: '{"isDraft":false}' });
+    await github.markPrDraft({ cwd: "/wt", url });
+    expect(exec).toHaveBeenCalledWith("gh", ["pr", "view", url, "--json", "isDraft"], { cwd: "/wt", env });
+    expect(exec).toHaveBeenCalledWith("gh", ["pr", "ready", url, "--undo"], { cwd: "/wt", env });
+  });
+
+  it("makes no GitHub write when the PR is a draft already", async () => {
+    const url = "https://github.com/o/r/pull/4";
+    const { exec, github } = setup({ stdout: '{"isDraft":true}' });
+    await github.markPrDraft({ cwd: "/wt", url });
+    expect(exec).toHaveBeenCalledTimes(1);
+    expect(exec).not.toHaveBeenCalledWith("gh", ["pr", "ready", url, "--undo"], expect.anything());
+  });
+
+  it("makes no GitHub write when gh gives no draft flag", async () => {
+    const url = "https://github.com/o/r/pull/4";
+    const { exec, github } = setup({ stdout: "{}" });
+    await expect(github.markPrDraft({ cwd: "/wt", url })).rejects.toThrow(`gh pr view gave the draft flag undefined for ${url}`);
+    expect(exec).toHaveBeenCalledTimes(1);
+  });
+
   it("reads the state of a PR, when it merged, and its base, with gh", async () => {
     const url = "https://github.com/o/r/pull/4";
     const merged = setup({ stdout: '{"state":"MERGED","mergedAt":"2026-10-28T09:00:00Z","baseRefName":"main"}' });

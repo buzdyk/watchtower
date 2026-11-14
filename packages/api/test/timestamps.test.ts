@@ -22,19 +22,19 @@ describe("timestamps", () => {
     expect((await client.runs.get(run.id)).createdAt).toMatch(ISO);
 
     await client.issues.upsert([issueInput({ key: "WT-1", updatedAt: "2026-10-01T05:43:33.430Z" })]);
-    await client.issues.setBlockers([{ issue: "WT-1", blocker: { key: "NS-9", status: "Done", closedAt: "2026-10-02T00:00:00.000Z" } }]);
+    await client.issues.setBlockers([{ issue: "WT-1", blocker: { key: "NS-9", status: "Done", closedAt: "2026-10-02T00:00:00.000Z" } }], { team: "WT" });
     const issue = await client.issues.get("WT-1");
     expect(issue.updatedAt).toBe("2026-10-01T05:43:33.430Z");
     // The blockers come from a jsonb select.
     expect(issue.blockers).toEqual([{ key: "NS-9", title: null, status: "Done", closedAt: "2026-10-02T00:00:00.000Z" }]);
     // The cursor comes from a max().
-    expect(await client.issues.cursor()).toEqual({ at: "2026-10-01T05:43:33.430Z", keys: ["WT-1"] });
+    expect(await client.issues.cursor({ team: "WT" })).toEqual({ at: "2026-10-01T05:43:33.430Z", keys: ["WT-1"] });
   });
 
   it("come back as the same ISO string for a year before 100, in a session that is not in UTC", async () => {
     const { client } = await store();
     await client.issues.upsert([issueInput({ key: "WT-1", updatedAt: "0050-06-01T00:00:00.000Z" })]);
-    await client.issues.setBlockers([{ issue: "WT-1", blocker: { key: "NS-9", status: "Done", closedAt: "0050-06-02T00:00:00.000Z" } }]);
+    await client.issues.setBlockers([{ issue: "WT-1", blocker: { key: "NS-9", status: "Done", closedAt: "0050-06-02T00:00:00.000Z" } }], { team: "WT" });
     const issue = await client.issues.get("WT-1");
     expect(issue.updatedAt).toBe("0050-06-01T00:00:00.000Z");
     expect(issue.blockers[0]!.closedAt).toBe("0050-06-02T00:00:00.000Z");

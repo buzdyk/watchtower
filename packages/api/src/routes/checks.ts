@@ -4,16 +4,17 @@ import { Hono } from "hono";
 import {
   type Check,
   type DropReason,
-  ExtractionTeam,
   RecordCheck,
   RecordCheckResult,
   type Release,
+  type Team,
   type WaitingChecks,
   type Watch,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { asks, checks, extractions, fields, releases, type Row, runs, watches } from "../db/schema.ts";
-import { conflict, notFound, now, readBody } from "../http.ts";
+import { conflict, notFound, now, readBody, teamOfKey } from "../http.ts";
+import { hasRunnerReport } from "./runner.ts";
 import { requireRun } from "./runs.ts";
 import { requireNotDone, requireWatch } from "./watches.ts";
 import { requireWatchRun } from "./owner.ts";
@@ -152,11 +153,12 @@ async function facts(tx: Reader, check: CheckRow): Promise<string> {
   ].join("\n");
 }
 
-// The team of the issue of the watch of the check when an extraction takes it (ExtractionTeam), else WT.
-async function teamOf(tx: Reader, check: CheckRow): Promise<ExtractionTeam> {
+// The team of the issue of the watch of the check when it has a runner report (ADR 0033), else WT: only the runner of
+// the team of an extraction files it.
+async function teamOf(tx: Reader, check: CheckRow): Promise<Team> {
   const { issue } = await requireWatch(tx, check.watchId);
-  const parsed = ExtractionTeam.safeParse(issue?.split("-")[0]);
-  return parsed.success ? parsed.data : "WT";
+  const team = issue === null ? undefined : teamOfKey(issue);
+  return team !== undefined && (await hasRunnerReport(tx, team)) ? team : "WT";
 }
 
 // An ask on the watch of the check run, for a check that needs the user. page: the url and the label of the page of

@@ -18,7 +18,7 @@ import { runnerRepos } from "./repos.ts";
 import { createRunner, serveThenExit } from "./runner.ts";
 import { stackReportFromEnv } from "./stack-report.ts";
 import { stackSweepFromEnv } from "./stacks.ts";
-import { patientClient, superviseFromEnv, WAIT_OPS_IDLE_MS, waitOpsIdle } from "./supervisor.ts";
+import { patientClient, readPackageDigest, superviseFromEnv, WAIT_OPS_IDLE_MS, waitOpsIdle } from "./supervisor.ts";
 import { teamClient, teamFromEnv, teamIfSet } from "./team.ts";
 import { createWorktrees, repoRoot } from "./worktree.ts";
 
@@ -200,9 +200,13 @@ async function supervise(): Promise<void> {
   }
   const checkout = cliCheckout();
   const shutdown = new AbortController();
-  console.error(`supervisor: team ${team}, pid ${process.pid}, checkout ${checkout}, api ${api.baseUrl}`);
-  // Exits with SUPERVISOR_RESTART_EXIT after a runner run of a project, or after a run that changed the supervisor in
-  // the loop, else with 0.
+  // The DIGEST of the runner package. The checkout of WT has none.
+  const packageDigest = readPackageDigest();
+  console.error(
+    `supervisor: team ${team}, pid ${process.pid}, checkout ${checkout}, api ${api.baseUrl}, runner package ${packageDigest ?? "none"}`,
+  );
+  // Exits with SUPERVISOR_RESTART_EXIT after a runner run of a project, after an install of the package of the api in a
+  // project, or after a run that changed the supervisor in the loop, else with 0.
   await superviseFromEnv(
     {
       client: patientClient(client, { signal: shutdown.signal }),
@@ -211,16 +215,16 @@ async function supervise(): Promise<void> {
       ops: createOps({ exec: spawnExec, cwd: checkout }),
       cwd: checkout,
       team,
+      packageDigest,
     },
     shutdown,
   );
 }
 
-// make runner and make up drain the runner of the team before they stop it (WT-818). Exit 0: the restart goes on, also
-// after a drain that did not start. Ctrl-C removes the record and exits 130, so make stops and the runner does not
-// restart. SIGTERM does the same and exits 143, and SIGHUP (the terminal closed) exits 129. The exit code is the one
-// of the first signal. A later signal does not stop the removal: tsx relays the SIGINT of a terminal to the cli, so
-// a Ctrl-C can come two times.
+// make runner and make up drain the runner of the team before they stop it (WT-818). Exit 0: the restart goes on.
+// A signal removes the record and exits with its code (SIGINT 130, SIGTERM 143, SIGHUP 129), also during the
+// removal at the end of the drain: make stops, and the runner does not restart. The first signal sets the code. A
+// later signal does not stop the removal: tsx relays the SIGINT of a terminal, so a Ctrl-C can come two times.
 async function drain(): Promise<void> {
   let team: Team;
   try {
@@ -250,7 +254,7 @@ async function drain(): Promise<void> {
     signal: abort.signal,
     say: (line) => console.log(`drain: ${line}`),
   });
-  if (result.end === "aborted") {
+  if (result.end === "aborted" || code !== null) {
     console.log("drain: no restart.");
     process.exit(code ?? 130);
   }

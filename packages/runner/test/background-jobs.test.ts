@@ -1,3 +1,4 @@
+import type { TeamClient } from "../src/team.ts";
 import { describe, expect, it, vi } from "vitest";
 import type { Client, DiskSpace } from "@watchtower/contract";
 import type { CheckoutPort, CheckoutUpdate } from "../src/checkout.ts";
@@ -31,7 +32,7 @@ function checkoutPort(overrides: Partial<CheckoutPort> = {}): CheckoutPort {
 
 function checkoutJobOf(port: CheckoutPort, report = vi.fn(async () => {})) {
   const github = { fetch: vi.fn(async () => {}) } as unknown as GitHubPort;
-  const client = { checkout: { report } } as unknown as Client;
+  const client = { checkout: { report } } as unknown as TeamClient;
   const queue = createFetchQueue(github);
   const job = createCheckoutJob({ client, port, root: "/repo", checkoutMs: 60_000, queue, env: {}, now: Date.now, log: () => {} });
   return { job, report, queue };
@@ -188,7 +189,7 @@ describe("createDiskJob", () => {
   it("holds the runs while a disk is low, and holds them after stop()", async () => {
     let free = 1;
     const port = { minFree: 10, check: vi.fn(async () => disks(free)), stop: vi.fn() };
-    const client = { disk: { report: vi.fn(async () => {}) } } as unknown as Client;
+    const client = { disk: { report: vi.fn(async () => {}) } } as unknown as TeamClient;
     const job = createDiskJob({ client, port, diskReportMs: 60_000, now: Date.now, log: () => {} });
     expect(await job.held()).toBe(true);
     free = 50;
@@ -201,7 +202,7 @@ describe("createDiskJob", () => {
   it("stop() waits for the report in flight", async () => {
     const report = deferred();
     const port = { minFree: 10, check: vi.fn(async () => disks(50)) };
-    const client = { disk: { report: vi.fn(() => report.promise) } } as unknown as Client;
+    const client = { disk: { report: vi.fn(() => report.promise) } } as unknown as TeamClient;
     const job = createDiskJob({ client, port, diskReportMs: 60_000, now: Date.now, log: () => {} });
     await job.held();
     let stopped = false;
@@ -216,7 +217,7 @@ describe("createDiskJob", () => {
 describe("createSyncJob", () => {
   // A sync that reads the cursor through cursor(), and finds no issue and no relation in Linear.
   function syncJobOf(cursor: () => Promise<{ at: string | null; keys: string[] }>) {
-    const client = { issues: { cursor: vi.fn(cursor), setBlockers: vi.fn(async () => {}), synced: vi.fn(async () => {}) } } as unknown as Client;
+    const client = { issues: { cursor: vi.fn(cursor), setBlockers: vi.fn(async () => {}), synced: vi.fn(async () => {}) } } as unknown as TeamClient;
     const linear = {
       listIssues: vi.fn(async () => ({ issues: [], gone: [], next: null })),
       listBlockings: vi.fn(async () => ({ blockings: [], next: null })),

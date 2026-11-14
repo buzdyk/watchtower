@@ -1,6 +1,15 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { flushSync } from "react-dom";
 import { Link, useSearchParams } from "react-router";
-import { type OpsAction, type OpsState, type Release, type Run, type Stacks, SUPERVISOR_STALE_MS } from "@watchtower/contract";
+import {
+  type OpsAction,
+  type OpsState,
+  type Release,
+  type Run,
+  type RunnerDrain,
+  type Stacks,
+  SUPERVISOR_STALE_MS,
+} from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { CopyButton } from "../components/CopyButton.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
@@ -12,6 +21,7 @@ import { Time } from "../components/Time.tsx";
 import { useLive, useNow } from "../useLive.ts";
 import { STACK_REPORT_LIMIT_MS } from "./RunCard.tsx";
 import { ownerPath } from "../owner.ts";
+import { formatDuration } from "../time.ts";
 
 
 // The label of the button of each action.
@@ -167,8 +177,16 @@ function OpsTeam({ team }: { team: string }) {
   // The number of releases that the list shows. It is here, not in Releases, so that it stays when the tab changes.
   const [shown, setShown] = useState(RELEASES_PAGE);
   const { data } = state;
+  // The drain of the runner of the team. The api gives null after until, and the clock of the page hides the
+  // line at until also when no load ends.
+  const drain = useRunners().live.data?.find((r) => r.team === team)?.drain ?? null;
+  const drainLine = drain !== null && Date.parse(drain.until) > now && (
+    // A new line for each drain, so that the error of a press is of that drain.
+    <DrainLine key={drain.since} team={team} drain={drain} ops={data} announce={setAnnouncement} />
+  );
 
-  const start = async (action: OpsAction) => {
+  // The button is the button that the user pressed.
+  const start = async (action: OpsAction, button: HTMLButtonElement) => {
     const base = data?.last[action]?.createdAt ?? null;
     setSending(true);
     setFailure(null);
@@ -181,7 +199,13 @@ function OpsTeam({ team }: { team: string }) {
       const label = result.run.opsAction ? OPS_ACTIONS[result.run.opsAction] : "An op";
       setAnnouncement(result.started ? `${label} started.` : `${label} is active. Wait until it ends.`);
     } catch (err) {
-      setFailure({ action, base, message: err instanceof Error ? err.message : String(err) });
+      // The button must be enabled before it can get the focus.
+      flushSync(() => {
+        setFailure({ action, base, message: err instanceof Error ? err.message : String(err) });
+        setSending(false);
+      });
+      // A browser moves the focus from the disabled button to the body. Then the button gets the focus again.
+      if (document.activeElement === null || document.activeElement === document.body) button.focus();
     } finally {
       setSending(false);
     }
@@ -269,9 +293,12 @@ function OpsTeam({ team }: { team: string }) {
           role="tabpanel"
           aria-labelledby={`${id}-${t.key}-tab`}
           hidden={tab !== t.key}
+          // The panel gets the focus when the drain line goes with the focus in it.
+          tabIndex={-1}
         >
           {tab === t.key && t.key === "releases" && (
             <>
+              {drainLine}
               {data && (
                 <OpsCard
                   action="release"
@@ -290,6 +317,7 @@ function OpsTeam({ team }: { team: string }) {
               />
             </>
           )}
+          {tab === t.key && t.key === "commands" && drainLine}
           {tab === t.key && t.key === "commands" && data && (
             <ol className="stack" aria-label="Ops actions">
               {commands.map((action) => (
@@ -311,6 +339,126 @@ function OpsTeam({ team }: { team: string }) {
         </div>
       ))}
     </>
+  );
+}
+
+// The drain before a restart of the runner (WT-818): the ops run that drains, the running runs of the team, and the
+// time left. "Go on now" removes the drain record, and the restart runs at once. The ops runs of the team are not in
+// the list: the drain does not wait for them.
+function DrainLine({
+  team,
+  drain,
+  ops,
+  announce,
+}: {
+  team: string;
+  drain: RunnerDrain;
+  ops: OpsState | undefined;
+  announce: (text: string) => void;
+}) {
+  const id = useId();
+  const section = useRef<HTMLElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const mounted = useRef(false);
+  // True while the request of "Go on now" has no response.
+  const pending = useRef(false);
+  // The line goes after "Go on now", or at a load or at until. When the focus is in the line, the tab panel of the
+  // line gets the focus. The line is still in the page when this cleanup runs. A browser moves the focus from the
+  // disabled button to the body. When the line goes before the response, the tab panel gets that focus too.
+  useLayoutEffect(() => {
+    mounted.current = true;
+    const el = section.current;
+    return () => {
+      mounted.current = false;
+      const lost = document.activeElement === null || document.activeElement === document.body;
+      if (el?.contains(document.activeElement) || (pending.current && lost)) el?.closest<HTMLElement>("[role=tabpanel]")?.focus();
+    };
+  }, []);
+  const client = useClient();
+  const { live } = useRunners();
+  const now = useNow();
+  const runs = useLive(() => client.runs.list({ status: "running", team }), topicsOf("runs"));
+  const [ending, setEnding] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const running = runs.data?.filter((run) => run.kind !== "ops") ?? [];
+  // The action of the ops run that drains, when it is the last op of its action.
+  const action = (Object.keys(OPS_ACTIONS) as OpsAction[]).find((a) => ops?.last[a]?.id === drain.opsRunId);
+
+  const end = async () => {
+    setEnding(true);
+    setError(null);
+    // A screen reader reads the status only when its text changes. The same text again must first go away.
+    announce("");
+    pending.current = true;
+    try {
+      await client.runners.endDrain({ team, since: drain.since });
+      pending.current = false;
+      if (mounted.current) {
+        // A browser moves the focus from the disabled button to the body. Then the tab panel gets the focus.
+        if (document.activeElement === document.body) section.current?.closest<HTMLElement>("[role=tabpanel]")?.focus();
+        announce("The drain ended. The restart runs now.");
+      }
+      // The change event of runner_report loads the runners again. The line goes now, not at that load. A load can
+      // show a new drain before the response arrives: that drain stays.
+      live.update((list) => list.map((r) => (r.team === team && r.drain?.since === drain.since ? { ...r, drain: null } : r)));
+    } catch (err) {
+      pending.current = false;
+      // The button must be enabled before it can get the focus.
+      flushSync(() => {
+        setError(err instanceof Error ? err.message : String(err));
+        setEnding(false);
+      });
+      // A browser moves the focus from the disabled button to the body. Then the button gets the focus again.
+      if (document.activeElement === null || document.activeElement === document.body) button.current?.focus();
+    }
+  };
+
+  return (
+    <section ref={section} className="checkout-state checkout-warn ops-drain" aria-labelledby={`${id}-title`}>
+      <p className="card-meta">
+        <span id={`${id}-title`}>Drain before a restart of the runner</span>
+        <span>
+          {drain.opsRunId === null ? (
+            "From make runner or make up in a console"
+          ) : (
+            <>
+              From the op{" "}
+              <Link to={`/runs/${encodeURIComponent(drain.opsRunId)}`}>{action ? OPS_ACTIONS[action] : "Open the op"}</Link>
+            </>
+          )}
+        </span>
+        <span>{formatDuration(new Date(now).toISOString(), drain.until)} left</span>
+      </p>
+      {runs.loading && <p role="status">Loading the running runs…</p>}
+      {runs.error && (
+        <p className="run-error" role="alert">
+          {runs.data ? "Could not refresh the running runs. Showing the last data." : `Could not load the running runs: ${runs.error.message}`}
+        </p>
+      )}
+      {runs.data && running.length === 0 && <p>No run is running. The restart runs soon.</p>}
+      {running.length > 0 && (
+        <>
+          <p id={`${id}-runs`}>The restart waits for these runs:</p>
+          <ul className="release-prs" aria-labelledby={`${id}-runs`}>
+            {running.map((run) => (
+              <li key={run.id}>
+                <Link to={`/runs/${encodeURIComponent(run.id)}`}>{run.issue ?? "No issue"}</Link> {run.kind ?? "run"}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {error && (
+        <p className="run-error" role="alert">
+          Could not end the drain: {error}
+        </p>
+      )}
+      <div className="actions">
+        <button ref={button} type="button" className="primary" disabled={ending} onClick={() => void end()}>
+          Go on now
+        </button>
+      </div>
+    </section>
   );
 }
 
@@ -697,7 +845,7 @@ type CardProps = {
   // The follow-up that the row names, or null when it has none or an op of the follow-up started after the run.
   followUp: OpsAction | null;
   disabled: boolean;
-  onStart: (action: OpsAction) => void;
+  onStart: (action: OpsAction, button: HTMLButtonElement) => void;
 };
 
 function OpsCard({ action, run, followUp, disabled, onStart }: CardProps) {
@@ -723,7 +871,7 @@ function OpsCard({ action, run, followUp, disabled, onStart }: CardProps) {
         <p className="state">No op yet.</p>
       )}
       <div className="actions">
-        <button type="button" className="primary" disabled={disabled} onClick={() => onStart(action)}>
+        <button type="button" className="primary" disabled={disabled} onClick={(e) => onStart(action, e.currentTarget)}>
           {OPS_ACTIONS[action]}
         </button>
       </div>
@@ -736,7 +884,7 @@ function OpsCard({ action, run, followUp, disabled, onStart }: CardProps) {
             className="secondary"
             aria-label={`Follow-up: ${OPS_ACTIONS[followUp]}`}
             disabled={disabled}
-            onClick={() => onStart(followUp)}
+            onClick={(e) => onStart(followUp, e.currentTarget)}
           >
             {OPS_ACTIONS[followUp]}
           </button>

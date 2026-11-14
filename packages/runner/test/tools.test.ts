@@ -2,7 +2,7 @@ import { ApiRequestError, Finding, Review } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { prTitle } from "../src/issue-tools.ts";
 import { createToolset } from "../src/tools.ts";
-import { draft, fakeClient, fakeGitHub, fakeLinear, question } from "./fakes.ts";
+import { BEFORE_RUN, draft, fakeClient, fakeGitHub, fakeLinear, linearComment, question, RUN_CREATED_AT, RUNNER_ID } from "./fakes.ts";
 
 function setup() {
   const { fake, client } = fakeClient();
@@ -132,28 +132,24 @@ describe("watchtower tools", () => {
     expect((res.content[0] as { text: string }).text).toContain("the watch is done");
   });
 
-  // ADR 0033: the teams of record_extraction are the teams of GET /runners that are in ExtractionTeam, as the API takes.
-  it("record_extraction takes only the teams of the runners that are in ExtractionTeam, and lists them in its description", async () => {
+  // ADR 0033, WT-794: the teams of record_extraction are the teams of GET /runners, with no fixed list.
+  it("record_extraction takes only the teams of the runners, and lists them in its description", async () => {
     const { fake, client } = fakeClient();
     const toolset = createToolset({ client, runId: "run1", issue: "WT-12", teams: ["AB", "WT"] });
     const tool = toolset.tools.find((t) => t.name === "record_extraction")!;
-    expect(tool.description).toContain("the Linear team (WT).");
-    for (const team of ["NS", "AB"]) {
-      const res = await tool.handler({ title: "X", body: "", team }, {});
-      expect(res.isError).toBe(true);
-    }
+    expect(tool.description).toContain("the Linear team (AB, WT).");
+    expect((await tool.handler({ title: "X", body: "", team: "NS" }, {})).isError).toBe(true);
     expect(fake.extractions.record).not.toHaveBeenCalled();
-    await tool.handler({ title: "X", body: "", team: "WT" }, {});
-    expect(fake.extractions.record).toHaveBeenCalledWith(expect.objectContaining({ team: "WT" }));
+    await tool.handler({ title: "X", body: "", team: "AB" }, {});
+    expect(fake.extractions.record).toHaveBeenCalledWith(expect.objectContaining({ team: "AB" }));
   });
 
-  it("record_extraction takes each team of ExtractionTeam when no runner team is in it", async () => {
+  it("record_extraction takes any team key with no runner team, and the API checks it", async () => {
     const { fake, client } = fakeClient();
-    const toolset = createToolset({ client, runId: "run1", issue: "WT-12", teams: ["AB"] });
+    const toolset = createToolset({ client, runId: "run1", issue: "WT-12" });
     const tool = toolset.tools.find((t) => t.name === "record_extraction")!;
-    expect((await tool.handler({ title: "X", body: "", team: "AB" }, {})).isError).toBe(true);
-    await tool.handler({ title: "X", body: "", team: "NS" }, {});
-    expect(fake.extractions.record).toHaveBeenCalledWith(expect.objectContaining({ team: "NS" }));
+    await tool.handler({ title: "X", body: "", team: "OPS" }, {});
+    expect(fake.extractions.record).toHaveBeenCalledWith(expect.objectContaining({ team: "OPS" }));
   });
 
   it("record_extraction rejects a team that is not a team key", async () => {
@@ -509,11 +505,10 @@ describe("link_adr", () => {
   });
 });
 
-function issueSetup() {
+function issueSetup(linear = fakeLinear()) {
   const { fake, client } = fakeClient();
-  const linear = fakeLinear();
   const github = fakeGitHub();
-  const run = { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree: "/repo/.worktrees/wt-12" };
+  const run = { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree: "/repo/.worktrees/wt-12", createdAt: RUN_CREATED_AT, runner: RUNNER_ID };
   const toolset = createToolset({
     client,
     runId: "run1",
@@ -648,6 +643,33 @@ describe("issue tools", () => {
     );
     expect(linear.setStatus).toHaveBeenCalledWith("WT-12", "Scoping");
     expect(toolset.handedBack()).toBe(true);
+  });
+
+  it("hand_back comments when only a comment from before the run has the same first line", async () => {
+    const { linear, toolset, call } = issueSetup();
+    linear.comments.mockResolvedValue([linearComment("Handed back by Watch Tower: The spec does not say which store.\n\nAn older gap.", BEFORE_RUN)]);
+    const res = await call("hand_back", { gap: "The spec does not say which store.\n\nA new gap." });
+    expect(res.isError).toBeUndefined();
+    expect(linear.comment).toHaveBeenCalledTimes(1);
+    expect(toolset.handedBack()).toBe(true);
+  });
+
+  it("hand_back in a later turn of the run adds no second comment after a comment that Linear saved and that timed out", async () => {
+    const linear = fakeLinear();
+    const stored: ReturnType<typeof linearComment>[] = [];
+    linear.comment.mockImplementationOnce(async (_key: string, body: string) => {
+      stored.push(linearComment(body));
+      throw new Error("Linear timed out.");
+    });
+    linear.comments.mockImplementation(async () => stored);
+    // Each turn of the run gets a new toolset.
+    const turn1 = issueSetup(linear);
+    expect((await turn1.call("hand_back", { gap: "The spec does not say which store." })).isError).toBe(true);
+    const turn2 = issueSetup(linear);
+    const res = await turn2.call("hand_back", { gap: "The spec does not say which store." });
+    expect(res.isError).toBeUndefined();
+    expect(linear.comment).toHaveBeenCalledTimes(1);
+    expect(turn2.toolset.handedBack()).toBe(true);
   });
 
   it("hand_back does not end the run when Linear fails", async () => {
@@ -785,7 +807,7 @@ describe("secret masking", () => {
     const { fake, client } = fakeClient();
     const linear = fakeLinear();
     const github = fakeGitHub();
-    const run = { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree: "/repo/.worktrees/wt-12" };
+    const run = { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree: "/repo/.worktrees/wt-12", createdAt: RUN_CREATED_AT, runner: RUNNER_ID };
     const toolset = createToolset({
       client,
       runId: "run1",

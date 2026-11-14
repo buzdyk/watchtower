@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
-import { open, readFile, stat } from "node:fs/promises";
+import { open, readFile, readlink, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { OpsAction, OpsFollowUp, ReleaseCommit, ReleasePr, RunStackService } from "@watchtower/contract";
 import { MAKE_STATE } from "./run-env.ts";
@@ -190,10 +190,17 @@ export function commandEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return out;
 }
 
+// The env of the commands of the supervisor: commandEnv, with DRAIN=0, also over a DRAIN of the shell. make runner
+// and make up of an ops run, and of the follow-up of a release, do not drain: the person answered the go-on question
+// of the ops run before the command (WT-822). commandEnv passes a DRAIN of its env on unchanged.
+export function opsEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return { ...commandEnv(env), DRAIN: "0" };
+}
+
 // The reads and the fixed commands of the supervisor, in the checkout at cwd. Each call runs exec with a
 // fixed file and fixed arguments.
 export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: string; env?: NodeJS.ProcessEnv }) {
-  const options = { cwd, env: commandEnv(env) };
+  const options = { cwd, env: opsEnv(env) };
   const run = (file: string, ...args: string[]) => exec(file, args, options);
 
   // The output of a git read, trimmed. Throws with the output when git fails.
@@ -387,9 +394,32 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
   // that does not match CONTRACT_PATTERN.
   // beforeRestart: runs after the install and before watchtower runner, with that step.
   async function executeProjectRunner(contract: string, beforeRestart?: (step: string) => Promise<void>): Promise<ExecuteResult> {
+    checkContract(contract);
+    return runSteps(projectRunnerSteps(contract), beforeRestart);
+  }
+
+  // Only the first step of runner in a project: watchtower install <contract>. The supervisor runs it for the install
+  // of the package of the api with no ops run, and starts the runner later with executeProjectStart. Throws, and runs
+  // nothing, for a contract that does not match CONTRACT_PATTERN.
+  async function executeProjectInstall(contract: string): Promise<ExecuteResult> {
+    checkContract(contract);
+    return runSteps(projectRunnerSteps(contract).slice(0, 1));
+  }
+
+  // Only the last step of runner in a project: watchtower runner.
+  async function executeProjectStart(): Promise<ExecuteResult> {
+    // That step has no contract.
+    return runSteps(projectRunnerSteps("").slice(1));
+  }
+
+  function checkContract(contract: string): void {
     if (!CONTRACT_PATTERN.test(contract)) throw new Error(`the contract version ${JSON.stringify(contract)} is not 64 lowercase hex characters`);
+  }
+
+  // The steps of runner in a project, or a part of them, one after the other. The first step that fails ends them.
+  async function runSteps(steps: readonly Step[], beforeRestart?: (step: string) => Promise<void>): Promise<ExecuteResult> {
     let output = "";
-    for (const [file, ...args] of projectRunnerSteps(contract)) {
+    for (const [file, ...args] of steps) {
       const step = [file, ...args].join(" ");
       // The line of the install has the contract, so STEP_TIMEOUTS has no key for it. watchtower runner has no
       // timeout, as make runner.
@@ -400,6 +430,18 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
       if (result.exitCode !== 0) return { exitCode: result.exitCode, outputTail: tail(output), failedStep: step };
     }
     return { exitCode: 0, outputTail: tail(output), failedStep: null };
+  }
+
+  // The DIGEST of the runner package of the runner of .data/runner.pid: the bin starts the runner with the cwd
+  // packages/runner of its package. Null when no runner runs, or when the package of the runner has no DIGEST that is
+  // 64 lowercase hex characters.
+  async function runnerPackageDigest(): Promise<string | null> {
+    const pid = await runnerPid();
+    if (pid === null) return null;
+    const dir = await readlink(`/proc/${pid}/cwd`).catch(() => null);
+    if (dir === null) return null;
+    const digest = (await readFile(join(dir, "..", "..", "DIGEST"), "utf8").catch(() => "")).trim();
+    return CONTRACT_PATTERN.test(digest) ? digest : null;
   }
 
   // The full sha of HEAD.
@@ -427,7 +469,20 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
     throw new Error(`git ${MERGE_BASE_READ.join(" ")} exited with ${exitCode}: ${tail(sha, 500) || "no output"}`);
   }
 
-  return { fetch, checkout, services, runnerPid, runnerLogTail, execute, executeProjectRunner, head, mergedPrs };
+  return {
+    fetch,
+    checkout,
+    services,
+    runnerPid,
+    runnerPackageDigest,
+    runnerLogTail,
+    execute,
+    executeProjectRunner,
+    executeProjectInstall,
+    executeProjectStart,
+    head,
+    mergedPrs,
+  };
 }
 
 // The pid of <dir>/.data/runner.pid when that process is alive and started at or before the mtime of the file

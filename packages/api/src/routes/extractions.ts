@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, lte, notExists, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   CreateExtractionHint,
@@ -20,14 +20,17 @@ import {
   TeamQuery,
   Timestamp,
   type FileThen,
+  type RunKind,
+  type RunStatus,
   type StartedWatch,
   type StartKind,
+  WORKTREE_RUN_KINDS,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { extractionHints, extractions, fields, issues, messages, type Row, runs, sightings, wakeups, watches } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, uniqueConflict, validate } from "../http.ts";
 import { addUserMessage, latestRun } from "./messages.ts";
-import { byOwner, type Owner, ownerOf } from "./owner.ts";
+import { byOwner, ofWatch, type Owner, ownerOf } from "./owner.ts";
 import { active, requireRun } from "./runs.ts";
 import { requireRunnerTeam } from "./runner.ts";
 import { addWakeup } from "./wakeups.ts";
@@ -203,9 +206,9 @@ async function dropExtraction(tx: Store, extraction: Extraction, decidedBy: Extr
 }
 
 // Why Fix here is not available on the extraction, or null. A done watch has no unfiled extraction. After the
-// merge of the PR, a fix goes to a merged branch (ADR 0016). Fix here starts no run, so the latest run of the
-// watch needs a worktree. An answer run has a worktree but does not push (ADR 0025), and Fix here pushes. A
-// stopped run gets no wakeup, so no agent reads the Fix here message.
+// merge of the PR, a fix goes to a merged branch (ADR 0016). Fix here starts no run: the latest run needs a worktree,
+// or gets one before its agent starts (getsWorktree), and the message waits for its session. An answer run does not
+// push (ADR 0025). A stopped run, and a done or failed run with no session, get no wakeup.
 // A chat reads the checkout and writes nothing to it (ADR 0019), so Fix here is never available in a chat.
 async function fixHereBlock(tx: Reader, extraction: Extraction): Promise<string | null> {
   if (extraction.watchId === null) return "a chat is read-only: file the extraction";
@@ -213,11 +216,23 @@ async function fixHereBlock(tx: Reader, extraction: Extraction): Promise<string 
   if (watch.doneAt) return "the watch is done";
   if (watch.prMergedAt) return "the PR of the watch merged";
   const latest = await latestRun(tx, ownerOf(extraction));
-  if (latest?.kind === "answer") return "the latest run of the watch is an answer run, which does not push: file the extraction, or fix it in a handoff run";
-  if (!latest?.worktree) return "the latest run of the watch has no worktree";
+  if (!latest) return "the latest run of the watch has no worktree";
+  if (latest.kind === "answer") return "the latest run of the watch is an answer run, which does not push: file the extraction, or fix it in a handoff run";
   if (latest.stoppedAt) return "the latest run of the watch is stopped";
+  if (!latest.worktree && !getsWorktree(latest)) return "the latest run of the watch has no worktree";
+  if (endedUnstarted(latest)) return "the latest run of the watch ended before its agent started";
   return null;
 }
+
+// True for a done or failed run with no Agent SDK session: no agent of it reads a message.
+const endedUnstarted = (run: { status: RunStatus; sdkSessionId: string | null }) =>
+  (run.status === "done" || run.status === "failed") && !run.sdkSessionId;
+
+// True for a run that gets the worktree of the issue before its agent starts: a queued run, for example a handoff
+// that the runner queued after the dev run, or a run that the runner claimed and sets up now. The runner writes the
+// worktree after its setup steps, and the session after that.
+const getsWorktree = (run: { status: RunStatus; kind: RunKind | null; sdkSessionId: string | null }) =>
+  WORKTREE_RUN_KINDS.includes(run.kind) && (run.status === "queued" || (run.status === "running" && !run.sdkSessionId));
 
 // Throws 409 when the watch of the row is done. A chat gets no check: a closed chat keeps its unfiled extractions,
 // and the user files or drops them.
@@ -265,6 +280,43 @@ async function withdrawFixMessage(tx: Store, messageId: string | null) {
   const at = now();
   await tx.update(wakeups).set({ ackedAt: at, delivered: false }).where(and(ofMessage, isNull(wakeups.ackedAt)));
   await tx.update(messages).set({ withdrawnAt: at }).where(and(eq(messages.id, messageId), isNull(messages.withdrawnAt)));
+}
+
+// The run ended or stopped, and no agent of it reads a Fix here message that waits: a message with no chat-reply
+// wakeup that waits or that gave it to the agent. The next run of the watch can be an answer run, which does not
+// push (ADR 0025), or a run with no worktree. So each such message is withdrawn, and its extraction is unfiled
+// again for the user. Only for the latest run of the watch: the messages after a later run go to that run. The
+// runner acks the wakeup of a turn with delivered true when its agent starts, so a message that the agent read stays.
+export async function withdrawWaitingFixes(tx: Store, run: { id: string; watchId: string | null }) {
+  if (run.watchId === null) return;
+  if ((await latestRun(tx, ofWatch(run.watchId)))?.id !== run.id) return;
+  const waiting = await tx
+    .select({ id: extractions.id, messageId: messages.id })
+    .from(extractions)
+    .innerJoin(messages, eq(messages.id, extractions.fixMessageId))
+    .where(
+      and(
+        eq(extractions.watchId, run.watchId),
+        eq(extractions.status, "fixing"),
+        isNull(messages.withdrawnAt),
+        notExists(
+          tx
+            .select({ id: wakeups.id })
+            .from(wakeups)
+            .where(
+              and(
+                eq(wakeups.reason, "chat-reply"),
+                eq(wakeups.refId, messages.id),
+                or(isNull(wakeups.ackedAt), eq(wakeups.delivered, true)),
+              ),
+            ),
+        ),
+      ),
+    );
+  for (const { id, messageId } of waiting) {
+    await withdrawFixMessage(tx, messageId);
+    await tx.update(extractions).set({ status: "unfiled", error: null, decidedBy: null }).where(eq(extractions.id, id));
+  }
 }
 
 // With auto, the action of the answer of the hint: File with no changes, Drop, or Fix here when it is available.
@@ -346,8 +398,15 @@ async function pendingHint(store: Reader, row: Pick<ExtractionRow, "id" | "watch
     )
     .orderBy(desc(messages.createdAt), desc(messages.seq))
     .limit(DIALOG_MESSAGES);
-  // Fix here refuses an answer run and a stopped run (fixHereBlock), so their worktree gives Jev no branch files.
+  // Fix here refuses an answer run, a stopped run and a run that ended with no session (fixHereBlock), so their
+  // worktree gives Jev no branch files. A run that gets its worktree later (getsWorktree) gives the worktree of the
+  // newest run of the watch that has one: the runner makes the run in the worktree of the issue, on the branch of
+  // that run.
   const latest = await latestRun(store, owner);
+  const worktree =
+    !latest || latest.kind === "answer" || latest.stoppedAt || endedUnstarted(latest)
+      ? null
+      : (latest.worktree ?? (getsWorktree(latest) ? await newestWorktree(store, owner) : null));
   return {
     extractionId: row.id,
     issue,
@@ -355,8 +414,21 @@ async function pendingHint(store: Reader, row: Pick<ExtractionRow, "id" | "watch
     body: row.body,
     team: row.team,
     dialog: before.reverse(),
-    worktree: latest?.kind === "answer" || latest?.stoppedAt ? null : (latest?.worktree ?? null),
+    worktree,
   } satisfies PendingExtractionHint;
+}
+
+// The worktree of the newest run of the watch that has one, or null.
+async function newestWorktree(store: Reader, owner: Owner): Promise<string | null> {
+  const row = await first(
+    store
+      .select({ worktree: runs.worktree })
+      .from(runs)
+      .where(and(byOwner(runs, owner), isNotNull(runs.worktree)))
+      .orderBy(desc(runs.createdAt), desc(runs.seq))
+      .limit(1),
+  );
+  return row?.worktree ?? null;
 }
 
 // Parses WATCHTOWER_EXTRACTION_AUTO. Off when the value is not set, empty or 0. Each value other than 1 or 0 stops
@@ -403,8 +475,7 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
         .where(
           and(
             eq(extractions.status, "unfiled"),
-            // The column holds only the teams of ExtractionTeam, and the query can hold any team.
-            eq(sql`${extractions.team}`, team),
+            eq(extractions.team, team),
             or(isNotNull(extractions.chatId), and(isNotNull(watches.id), isNull(watches.doneAt))),
             isNull(extractionHints.id),
             or(

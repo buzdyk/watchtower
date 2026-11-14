@@ -1,7 +1,7 @@
 # Watch Tower stack: the API, the web app, the database and the browser in compose, the runner
 # detached in the devcontainer.
 # make up, make down, make logs, make status, make runner, make supervisor, make worktree,
-# make install, make prune, make host-check, make skills, make bundle-export.
+# make install, make runner-package, make prune, make host-check, make skills, make bundle-export.
 # make rebuild and make shell run on the host: they drive the devcontainer of this checkout.
 
 # -p gives the project name of .env precedence over COMPOSE_PROJECT_NAME in the shell:
@@ -27,6 +27,8 @@ PROJECT := $(call env,COMPOSE_PROJECT_NAME)
 # the containers. Without it, compose up is a no-op for unchanged images.
 # The test points DOCKER at a stub.
 DOCKER ?= docker
+# The pack of the runner package (ADR 0033). The test points it at a stub.
+RUNNER_PACKAGE ?= scripts/runner-package
 # The prune of make up keeps a network younger than this, in seconds.
 NET_GRACE ?= 300
 # make prune keeps containers that stopped less than this ago, and build cache younger than this.
@@ -58,7 +60,8 @@ SUPERVISOR_HANDOVER_PID := $(DATA)/supervisor-handover.pid
 WAIT_OPS_IDLE ?= env -C $(CURDIR)/packages/runner node_modules/.bin/tsx src/cli.ts wait-ops-idle
 # The drain before the stop of the runner (WT-818): make runner and make up run it when a runner of the checkout runs.
 # It waits until no non-ops run of the team is running, at most DRAIN_MS of the contract (10 min). DRAIN=0 skips it.
-# WT-822 gives DRAIN=0 to the make commands of the supervisor. The test points DRAIN_RUNNER at a stub.
+# The make commands of the supervisor have DRAIN=0 (opsEnv of packages/runner/src/ops.ts). The test points
+# DRAIN_RUNNER at a stub.
 DRAIN_RUNNER ?= env -C $(CURDIR)/packages/runner node_modules/.bin/tsx src/cli.ts drain
 # The loop is a file of the repo of this Makefile, also when make runs with -C in another dir.
 SUPERVISOR_LOOP_SCRIPT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))/scripts/supervisor-loop
@@ -150,7 +153,7 @@ WATCHTOWER_UID := $(shell id -u)
 WATCHTOWER_GID := $(shell id -g)
 export WATCHTOWER_UID WATCHTOWER_GID
 
-.PHONY: up down runner supervisor logs status worktree install prune host-check skills bundle-export rebuild shell
+.PHONY: up down runner supervisor logs status worktree install runner-package prune host-check skills bundle-export rebuild shell
 
 ## Start or restart the stack: stop the runner, prune the watchtower-* networks, make .data/pg,
 ## compose up (db, api, web, browser), seed the WT bundle when the store has none, then start the runner,
@@ -173,6 +176,7 @@ endif
 	$(COMPOSE) up -d --build --renew-anon-volumes $(SERVICES)
 	@$(BUNDLE_ENV) $(SEED)
 ifeq ($(UP_RUNNER),1)
+	@$(RUNNER_PACKAGE) || echo "runner-package: warning, the pack failed: a project devcontainer cannot install the package of this contract."
 	@$(start_runner)
 	@$(handover_supervisor)
 	@$(start_supervisor_once)
@@ -248,9 +252,18 @@ worktree:
 	scripts/worktree
 
 ## pnpm install --frozen-lockfile in this checkout, under the install lock of the pnpm store. Each
-## filesystem has its own store and lock. See scripts/install-deps.
+## filesystem has its own store and lock. See scripts/install-deps. Then pack the runner package of the contract of
+## this checkout (make runner-package): a pull or a release of WT, with its make install, publishes it. A failed pack
+## only warns, as in make up: install is the last step of a pull and a release.
 install:
 	scripts/install-deps
+	@$(RUNNER_PACKAGE) || echo "runner-package: warning, the pack failed: a project devcontainer cannot install the package of this contract."
+
+## Pack the runner package of the contract of this checkout into .data/runner-package/<contract>.<digest>.tgz (ADR
+## 0033, Runner package). GET /runner-package of the api serves it to watchtower install of a project devcontainer.
+## See scripts/runner-package and docs/runner-package.md.
+runner-package:
+	@$(RUNNER_PACKAGE)
 
 ## Free the space of the docker-in-docker: remove the containers that stopped more than PRUNE_AGE
 ## ago (default 72h), the build cache older than PRUNE_AGE, and the anonymous volumes that no

@@ -20,12 +20,20 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-// A store after its first sync, with one old issue. The clock then moves to the later syncs.
+// A store after the first sync of WT, with one old issue, and after the first sync of NS. The clock then moves to the
+// later syncs.
 async function synced() {
   const ctx = await setup();
   await ctx.client.issues.upsert([issueInput({ key: "WT-1" })]);
+  await nsSynced(ctx.db);
   vi.setSystemTime(LATER_SYNC);
   return ctx;
+}
+
+// The first sync of NS, at the first sync of WT: a first PUT of NS with no fetchStartedAt starts it at the time of the
+// PUT (WT-794).
+async function nsSynced(db: Awaited<ReturnType<typeof setup>>["db"]) {
+  await db.insert(issueSync).values({ team: "NS", firstSyncAt: FIRST_SYNC });
 }
 
 // An open sighting with no row for its issue in the store.
@@ -68,10 +76,10 @@ describe("sightings", () => {
     const { client } = await synced();
     await client.issues.upsert([issueInput({ key: "WT-2", status: "Backlog", updatedAt: after() })]);
     const blocker = { key: "NS-1", status: "In Progress", closedAt: null };
-    await client.issues.setBlockers([{ issue: "WT-2", blocker }]);
+    await client.issues.setBlockers([{ issue: "WT-2", blocker }], { team: "WT" });
     expect(await client.sightings.list()).toMatchObject([{ issue: "WT-2", issueBlockers: [blocker] }]);
 
-    await client.issues.setBlockers([]);
+    await client.issues.setBlockers([], { team: "WT" });
     expect(await client.sightings.list()).toMatchObject([{ issue: "WT-2", issueBlockers: [] }]);
   });
 
@@ -139,7 +147,8 @@ describe("sightings", () => {
   });
 
   it("opens one sighting when an issue of the first sync moves to another team and to Todo after the first sync", async () => {
-    const { client } = await setup();
+    const { client, db } = await setup();
+    await nsSynced(db);
     await client.issues.upsert([issueInput({ key: "WT-1", status: "In Progress", updatedAt: "2026-10-01T00:00:00.000Z" })]);
     vi.setSystemTime(LATER_SYNC);
     await client.issues.upsert([
@@ -480,7 +489,8 @@ describe("sightings", () => {
   // not depend on the order of the PUT and of POST /issues/remove.
   describe.each(["remove first", "upsert first"])("an issue of the first sync that moves to another team and keeps its status, %s", (order) => {
     it("gives the new key one open sighting with no watch", async () => {
-      const { client } = await setup();
+      const { client, db } = await setup();
+      await nsSynced(db);
       await client.issues.upsert([issueInput({ key: "WT-1", status: "Backlog", updatedAt: "2026-10-01T00:00:00.000Z" })]);
       vi.setSystemTime(LATER_SYNC);
       expect(await client.sightings.list()).toEqual([]);
@@ -838,39 +848,20 @@ describe("the first sync", () => {
     expect((await client.sightings.list()).map((s) => s.issue)).toEqual(["WT-2"]);
   });
 
-  it("starts the first sync of a team at the earliest first sync of the store when the PUT has no fetchStartedAt", async () => {
+  // No first sync of another team stands in for the first sync of a new team.
+  it("starts the first sync of a new team at the time of the PUT when the PUT has no fetchStartedAt", async () => {
     const { client, db } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-1" })], { fetchStartedAt: FIRST_SYNC });
     vi.setSystemTime(LATER_SYNC);
-    // An incremental sync of a runner that syncs all the teams with no team: the first issue of NS, created after the
-    // first sync of WT.
     await client.issues.upsert([issueInput({ key: "NS-1", team: "NS", status: "Todo", createdAt: after(), updatedAt: after() })]);
 
-    expect(await firstSyncAt(db, "NS")).toEqual([FIRST_SYNC]);
-    const rows = await db.select({ key: issues.key, sightable: issues.sightable }).from(issues).orderBy(issues.key);
-    expect(rows).toEqual([
-      { key: "NS-1", sightable: true },
-      { key: "WT-1", sightable: false },
-    ]);
-    expect((await client.sightings.list()).map((s) => s.issue)).toEqual(["NS-1"]);
-  });
-
-  it("starts the first sync of a new team at the earliest of the first syncs of two teams when the PUT has no fetchStartedAt", async () => {
-    const { client, db } = await setup();
-    await client.issues.upsert([issueInput({ key: "WT-1" })], { fetchStartedAt: FIRST_SYNC });
-    vi.setSystemTime(LATER_SYNC);
-    await client.issues.upsert([issueInput({ key: "NS-1", team: "NS" })], { fetchStartedAt: LATER_SYNC });
-    // The first issue of OPS, created between the first sync of WT and the first sync of NS.
-    await client.issues.upsert([issueInput({ key: "OPS-1", team: "OPS", status: "Todo", createdAt: after(), updatedAt: after() })]);
-
-    expect(await firstSyncAt(db, "OPS")).toEqual([FIRST_SYNC]);
+    expect(await firstSyncAt(db, "NS")).toEqual([LATER_SYNC]);
     const rows = await db.select({ key: issues.key, sightable: issues.sightable }).from(issues).orderBy(issues.key);
     expect(rows).toEqual([
       { key: "NS-1", sightable: false },
-      { key: "OPS-1", sightable: true },
       { key: "WT-1", sightable: false },
     ]);
-    expect((await client.sightings.list()).map((s) => s.issue)).toEqual(["OPS-1"]);
+    expect(await client.sightings.list()).toEqual([]);
   });
 });
 

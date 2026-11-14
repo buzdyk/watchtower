@@ -1,7 +1,7 @@
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { watchAdditions, watchChanges } from "../test/a11y.ts";
-import { extraction, extractionHint, run, watch } from "../test/fixtures.ts";
+import { extraction, extractionHint, run, runnerState, watch } from "../test/fixtures.ts";
 import { percentText } from "./Extractions.tsx";
 import { formatRelative } from "../time.ts";
 import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
@@ -502,6 +502,36 @@ describe("extractions page", () => {
       await waitFor(() => expect(cardTitles(v)).toEqual(["Second", "Retry the Linear sync"]));
     });
 
+    it("Fix here when the latest run of the watch is queued with no worktree yet: the note says that the fix goes to the next run", async ({
+      signal,
+    }) => {
+      const user = setupUser(signal);
+      const fixing = extraction({ status: "fixing" });
+      // The runs are newest first: the queued handoff, then the done dev run.
+      const runs = async () => [
+        run({ id: "r2", watchId: "w1", kind: "handoff" }),
+        run({ watchId: "w1", kind: "implementation", status: "done", worktree: "/repos/wt-12" }),
+      ];
+      const client = fakeClient({ allExtractions: async () => [extraction()], fixHere: async () => fixing, watches: async () => [watch()], runs });
+      const v = view(client, "/inbox/extractions");
+      const card = await within(page(v)).findByRole("article", { name: "Retry the Linear sync" });
+      const fix = await within(card).findByRole("button", { name: "Fix here" });
+      expect(fix).toHaveAccessibleDescription("The latest run of the watch has no worktree yet. Fix here goes to the next run.");
+      await user.click(fix);
+      expect(await within(card).findByText("fixing")).toBeInTheDocument();
+    });
+
+    it("Fix here is disabled when the latest run of the watch is a queued answer run", async () => {
+      const runs = async () => [
+        run({ id: "r2", watchId: "w1", kind: "answer" }),
+        run({ watchId: "w1", kind: "implementation", status: "done", worktree: "/repos/wt-12" }),
+      ];
+      const v = view(fakeClient({ allExtractions: async () => [extraction()], watches: async () => [watch()], runs }), "/inbox/extractions");
+      const card = await within(page(v)).findByRole("article", { name: "Retry the Linear sync" });
+      await within(card).findByRole("button", { name: "Drop" });
+      expect(within(card).getByRole("button", { name: "Fix here" })).toBeDisabled();
+    });
+
     it("File: the card stays in its place until the next load, then the order of the api shows", async ({ signal }) => {
       const user = setupUser(signal);
       let list = [extraction(), extraction({ id: "e2", title: "Second", createdAt: "2026-10-20T10:01:00.000Z" })];
@@ -617,10 +647,35 @@ describe("extractions page", () => {
       const client = fakeClient({
         listExtractions: async ({ status } = {}) => ({ items: rows().filter((e) => !status || status.includes(e.status)), next: null }),
         watches: async () => [watch()],
+        // The team picker lists the teams of GET /runners (WT-794).
+        runners: async () => [runnerState("NS")],
         ...more,
       });
       return { client, v: view(client, "/inbox/extractions") };
     };
+
+    it("lists WT first, then the teams of GET /runners, and keeps the team of the extraction", async ({ signal }) => {
+      const user = setupUser(signal);
+      const { v } = open(() => [extraction({ team: "AB" })], { runners: async () => [runnerState("NS"), runnerState("OPS")] });
+      const c = await card(v, "Retry the Linear sync");
+      await user.click(within(c).getByRole("button", { name: "File" }));
+      const select = within(c).getByLabelText("Team") as HTMLSelectElement;
+      await within(select).findByRole("option", { name: "OPS" });
+      expect([...select.options].map((o) => o.value)).toEqual(["WT", "NS", "OPS", "AB"]);
+      expect(select.value).toBe("AB");
+    });
+
+    it("says that it could not load the teams when GET /runners fails, and lists WT and the team of the extraction", async ({ signal }) => {
+      const user = setupUser(signal);
+      const { v } = open(() => [extraction({ team: "AB" })], { runners: async () => Promise.reject(new Error("GET /runners failed")) });
+      const c = await card(v, "Retry the Linear sync");
+      await user.click(within(c).getByRole("button", { name: "File" }));
+      const status = await within(c).findByText("Could not load the teams: the list has only WT and the team of the extraction.");
+      expect(status).toHaveAttribute("role", "status");
+      const select = within(c).getByLabelText("Team") as HTMLSelectElement;
+      expect([...select.options].map((o) => o.value)).toEqual(["WT", "AB"]);
+      expect(select.value).toBe("AB");
+    });
 
     it("opens the form again with its draft after a change of tab, and leaves the focus on the tab", async ({ signal }) => {
       const user = setupUser(signal);
@@ -641,6 +696,7 @@ describe("extractions page", () => {
             ? { items: [extraction({ id: "e1", title: "e1" })], next: "c1" }
             : { items: [extraction({ id: "e2", title: "e2" })], next: null },
         watches: async () => [watch()],
+        runners: async () => [runnerState("NS")],
       });
       const v = view(client, "/inbox/extractions");
       await edit(user, await card(v, "e1"), "Dev", "My draft");

@@ -124,6 +124,8 @@ export function fakeClient(overrides: {
   disk?: WebClient["disk"]["get"];
   // The runner of each team that has a runner report (GET /runners). Defaults to none.
   runners?: WebClient["runners"]["list"];
+  // DELETE /runner/drain. Defaults to a call that fails.
+  endDrain?: WebClient["runners"]["endDrain"];
   // GET /health. Defaults to an api that sends no contract version.
   health?: WebClient["health"];
   // The supervisor report and the last op of each action. Defaults to no report and no ops.
@@ -316,6 +318,7 @@ export function fakeClient(overrides: {
     },
     runners: {
       list: vi.fn<WebClient["runners"]["list"]>(overrides.runners ?? (() => Promise.resolve([]))),
+      endDrain: vi.fn<WebClient["runners"]["endDrain"]>(overrides.endDrain ?? (() => Promise.reject(new Error("not stubbed")))),
     },
     ops: {
       get: vi.fn<WebClient["ops"]["get"]>(

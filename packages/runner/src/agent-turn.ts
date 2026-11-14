@@ -21,6 +21,7 @@ import type { WebSearch } from "./search.ts";
 import type { Slots } from "./slots.ts";
 import { activityLog } from "./tool-activity.ts";
 import { ASK_QUESTION, type createToolset, type Toolset } from "./tools.ts";
+import type { TeamClient } from "./team.ts";
 
 // A run as the runner works on it. A handoff, merge or answer run that the runner just started has the PR that
 // the start checked. A resumed run has none: the turn checks the PR of the watch again.
@@ -30,7 +31,9 @@ export type Working = Run & { checkedPr?: string };
 export type TurnOptions = {
   // The Agent SDK session that the turn resumes.
   resumeId?: string | null;
-  onStart?: () => Promise<unknown>;
+  // The acks of the wakeups of the turn. delivered: false when the turn ends before its agent starts, after a failed
+  // PR check or bundle load. The agent then reads no chat message of the turn.
+  onStart?: (delivered: boolean) => Promise<unknown>;
   // True for a chat or review turn of a run that waits, and for its restart or usage-limit turn. The turn leaves
   // the run waiting, also when it fails.
   keepWaiting?: boolean;
@@ -153,7 +156,7 @@ export function createAgentTurn({
   now,
   log,
 }: {
-  client: Client;
+  client: TeamClient;
   // The team of the runner. record_extraction takes it also when GET /runners fails.
   team: Team;
   query: (params: { prompt: string; options: Options }) => AsyncIterable<SDKMessage>;
@@ -212,7 +215,7 @@ export function createAgentTurn({
     if (!r.branch || !r.worktree) return undefined;
     return {
       // A run with a branch is a run of a watch.
-      run: { id: r.id, watchId: r.watchId!, branch: r.branch, worktree: r.worktree },
+      run: { id: r.id, watchId: r.watchId!, branch: r.branch, worktree: r.worktree, createdAt: r.createdAt, runner },
       linear,
       github: queuedGithub,
       base: () => prBaseOf(r),
@@ -221,7 +224,7 @@ export function createAgentTurn({
   }
 
   // The teams of record_extraction: each team with a runner report (GET /runners, ADR 0033), and the team of this
-  // runner, also when the list fails. The toolset keeps the ones that are in ExtractionTeam.
+  // runner, also when the list fails.
   async function runnerTeams(runId: string): Promise<Team[]> {
     const listed = await client.runner.list().then(
       (runners) => runners.map((r) => r.team),
@@ -356,8 +359,8 @@ export function createAgentTurn({
     // subagent message does not stop the agent, so it is not a hit.
     let rejected: SDKRateLimitInfo | null = null;
     let rateLimited = false;
-    // True from the call of query(), or of onStart after a failed PR check: the wakeups of the turn are delivered.
-    // A stop before it is a stop before the turn started.
+    // True from the call of query(), or of onStart after a failed PR check or bundle load: the wakeups of the turn
+    // have their acks. A stop before it is a stop before the turn started.
     let started = false;
     // True from the call of query(). A turn with no query gets no stop activity.
     let queried = false;
@@ -368,9 +371,10 @@ export function createAgentTurn({
       if (update) await update;
       if (pr && "error" in pr) {
         if (abortController.signal.aborted) throw new Error(STOPPED);
-        // The agent does not start. The ack ends the wakeup, so the run does not resume again.
+        // The agent does not start. The ack ends the wakeup, so the run does not resume again. No agent read a chat
+        // message of the turn.
         started = true;
-        await onStart?.();
+        await onStart?.(false);
         throw new TurnError(pr.error);
       }
       // The instructions of the turn (ADR 0034). With no bundle the agent does not start: no fallback to the checkout.
@@ -391,7 +395,7 @@ export function createAgentTurn({
       } catch (err) {
         if (abortController.signal.aborted) throw new Error(STOPPED);
         started = true;
-        await onStart?.();
+        await onStart?.(false);
         throw new TurnError(err instanceof NoBundleError ? err.message : `The runner could not record the bundle version of the turn: ${message(err)}`);
       }
       // The skills of the session, by their names in the plugin. The skill gate denies the other skills, also in a
@@ -505,7 +509,7 @@ export function createAgentTurn({
                 },
                 gateSkills,
               ],
-              // Only a toolset with hand_back gets its hook. A handoff run has no hand_back.
+              // Only a toolset with hand_back gets its hook. A merge and an answer run have no hand_back.
               PostToolUse: [
                 { matcher: `mcp__${SERVER}__${ASK_QUESTION}`, hooks: [stopAfterQuestion] },
                 ...(tools.tools.some((t) => t.name === HAND_BACK)
@@ -530,7 +534,7 @@ export function createAgentTurn({
       const sent = head === prompt ? skillPrompt(prompt, runSkills) : `${head}${skillPrompt(userMessage!, runSkills)}`;
       const messages = query({ prompt: sent, options });
       queried = true;
-      await onStart?.();
+      await onStart?.(true);
       // The label of each subagent that an agent started in this query, by the ID of its Agent call. A
       // subagent can start a subagent, so the runner keeps the Agent calls of each thread.
       const subagents = new Map<string, string>();
@@ -666,6 +670,7 @@ export function createAgentTurn({
     }
     const fixed =
       (r.kind === "implementation" && (tools.handedBack() || tools.pr() !== null || documented)) ||
+      (r.kind === "handoff" && tools.handedBack()) ||
       (r.kind === "answer" && saved !== null && "roundId" in saved);
     // An answer run whose last save_replies call failed has no round of its last replies. A later call that saves
     // clears the error.

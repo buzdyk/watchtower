@@ -26,12 +26,19 @@
   // exists so --env-file never fails.
   // Also make sure ~/.claude exists for the bind mount below, and snapshot the host ~/.claude.json
   // into the (git-ignored) workspace for post-create.sh to seed from.
-  "initializeCommand": "touch .devcontainer/.env && mkdir -p \"$HOME/.claude\" && { cp \"$HOME/.claude.json\" .devcontainer/.claude.json.seed 2>/dev/null || true; }",
+  // Last, make the shared network of the devcontainers (ADR 0033) when it does not exist. A project devcontainer
+  // makes it too: the first one to start makes it. The create comes first: when two devcontainers start at the same
+  // time, the create of one fails because the network exists, and the inspect then passes.
+  "initializeCommand": "touch .devcontainer/.env && mkdir -p \"$HOME/.claude\" && { cp \"$HOME/.claude.json\" .devcontainer/.claude.json.seed 2>/dev/null || true; } && { docker network create watchtower-shared >/dev/null 2>&1 || docker network inspect watchtower-shared >/dev/null; }",
   // Watch Tower web app (4800 in the container), published on host loopback port 4900 only.
   // Tailscale serve on the host exposes it to the tailnet.
+  // The shared network: a project devcontainer reaches the api of this devcontainer at http://watchtower:8100
+  // (docs/project-devcontainer.md).
   "runArgs": [
     "--env-file", "${localWorkspaceFolder}/.devcontainer/.env",
-    "-p", "127.0.0.1:4900:4800"
+    "-p", "127.0.0.1:4900:4800",
+    "--network", "watchtower-shared",
+    "--network-alias", "watchtower"
   ],
 
   // The runner works on the clone in repos/watchtower (.devcontainer/repos.sh, which

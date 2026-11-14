@@ -727,6 +727,11 @@ a {
   margin-top: var(--space-5);
 }
 
+/* The drain line is the first item of the tab. */
+.ops-drain {
+  margin: var(--space-4) 0;
+}
+
 .ops-more {
   margin: var(--space-4) 0 0;
 }
@@ -759,6 +764,15 @@ a {
   margin: 0 0 var(--space-4);
   color: var(--gray-11);
   font-size: var(--text-sm);
+}
+
+/* The lines of the last sync of each team: one gap below the set, none between the lines. */
+.last-syncs {
+  margin: 0 0 var(--space-4);
+}
+
+.last-syncs .last-sync {
+  margin: 0;
 }
 
 .state.state-error {
@@ -2035,6 +2049,12 @@ button.badge-blocked:hover {
 
 .extraction-actions button {
   white-space: nowrap;
+}
+
+.fix-next-note {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-sm);
+  color: var(--gray-11);
 }
 
 .hint-percent {

@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -62,6 +62,25 @@ describe("the ops tools", () => {
     expect(make.cwd).toBe(cwd);
     expect(make.env).not.toHaveProperty("WATCHTOWER_RUN");
     expect(make.env).toMatchObject({ PATH: "/usr/bin", HOME: "/home/x" });
+  });
+});
+
+// WT-822: the supervisor runs make runner and make up with DRAIN=0, so that make does not drain after a go-on.
+describe("the env of the make commands of the supervisor", () => {
+  it("has DRAIN=0 for runner, up and the follow-up of a release, also when the shell has another DRAIN", async () => {
+    for (const action of ["runner", "up", "release"] as const) {
+      const exec = fakeExec();
+      const ops = createOps({ exec: exec.exec, cwd: "/nowhere", env: { PATH: "/usr/bin", DRAIN: "1" } });
+      await ops.execute(action);
+      const line = action === "runner" ? "make runner" : "make up";
+      const make = exec.calls.filter((c) => c.line === line);
+      expect(make, action).toHaveLength(1);
+      expect(make[0]!.env, action).toMatchObject({ PATH: "/usr/bin", DRAIN: "0" });
+    }
+  });
+
+  it("is not in commandEnv, which the prune, the make down of a sweep and the worktree removal use", () => {
+    expect(commandEnv({ PATH: "/usr/bin" })).not.toHaveProperty("DRAIN");
   });
 });
 
@@ -602,7 +621,42 @@ describe("executeProjectRunner", () => {
     const exec = fakeExec();
     const ops = createOps({ exec: exec.exec, cwd: "/nowhere", env: {} });
     await expect(ops.executeProjectRunner("C".repeat(64))).rejects.toThrow("is not 64");
+    await expect(ops.executeProjectInstall("C".repeat(64))).rejects.toThrow("is not 64");
     expect(exec.exec).not.toHaveBeenCalled();
+  });
+
+  // The supervisor runs the install, waits for the running runs of the team, then starts the runner.
+  it("runs only watchtower install with executeProjectInstall, and only watchtower runner with executeProjectStart", async () => {
+    const exec = fakeExec();
+    const ops = createOps({ exec: exec.exec, cwd: "/nowhere", env: {} });
+    expect(await ops.executeProjectInstall(CONTRACT_VERSION)).toMatchObject({ exitCode: 0, failedStep: null });
+    expect(exec.lines()).toEqual([`watchtower install ${CONTRACT_VERSION}`]);
+    expect(exec.exec.mock.calls[0]![2]).toMatchObject({ timeout: INSTALL_TIMEOUT_MS });
+    expect(await ops.executeProjectStart()).toMatchObject({ exitCode: 0, failedStep: null });
+    expect(exec.lines()).toEqual([`watchtower install ${CONTRACT_VERSION}`, "watchtower runner"]);
+    expect(exec.exec.mock.calls[1]![2]).not.toHaveProperty("timeout");
+  });
+});
+
+// The bin starts the runner with the cwd packages/runner of its package (watchtower runner).
+describe("runnerPackageDigest", () => {
+  it("is the DIGEST of the package of the runner of .data/runner.pid, and null with no runner or no DIGEST", async () => {
+    const checkout = await mkdtemp(join(tmpdir(), "ops-"));
+    const pkg = await mkdtemp(join(tmpdir(), "package-"));
+    onTestFinished(() => Promise.all([rm(checkout, { recursive: true, force: true }), rm(pkg, { recursive: true, force: true })]).then(() => {}));
+    await mkdir(join(pkg, "packages", "runner"), { recursive: true });
+    await mkdir(join(checkout, ".data"));
+    const ops = createOps({ exec: fakeExec().exec, cwd: checkout, env: {} });
+    expect(await ops.runnerPackageDigest()).toBeNull();
+    const child = spawn("sleep", ["30"], { cwd: join(pkg, "packages", "runner"), stdio: "ignore" });
+    onTestFinished(() => void child.kill("SIGKILL"));
+    await writeFile(join(checkout, ".data", "runner.pid"), `${child.pid}\n`);
+    expect(await ops.runnerPackageDigest()).toBeNull();
+    const digest = "d".repeat(64);
+    await writeFile(join(pkg, "DIGEST"), `${digest}\n`);
+    expect(await ops.runnerPackageDigest()).toBe(digest);
+    await writeFile(join(pkg, "DIGEST"), "not a digest\n");
+    expect(await ops.runnerPackageDigest()).toBeNull();
   });
 });
 

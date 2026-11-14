@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { publishCwdFromCheckout } from "../src/publish-check.ts";
 import { fixedSettings } from "../src/config.ts";
 import { createRunner } from "../src/runner.ts";
-import { deferred, fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, MAIN_SHA, release, type Script, memoryBundleFs } from "./fakes.ts";
+import { deferred, linearComment, fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, MAIN_SHA, release, type Script, memoryBundleFs } from "./fakes.ts";
 
 const idle: Script = async function* () {};
 const url = "https://github.com/buzdyk/watchtower/releases/tag/release-3";
@@ -241,7 +241,9 @@ describe("the publish check", () => {
     const { linear, runner, bodies } = setup([done({ number: 1, prs })]);
     const url1 = "https://github.com/buzdyk/watchtower/releases/tag/release-1";
     linear.comments.mockImplementation(async (key) =>
-      key === "WT-12" ? ["LGTM", `Live in release-1 (\`aaaaaaa\`): ${url1}. PRs: #9`] : [`Live in release-12 (\`bbbbbbb\`): x. PRs: #10`],
+      (key === "WT-12" ? ["LGTM", `Live in release-1 (\`aaaaaaa\`): ${url1}. PRs: #9`] : [`Live in release-12 (\`bbbbbbb\`): x. PRs: #10`]).map((b) =>
+        linearComment(b),
+      ),
     );
     await runner.checkPublishes();
     expect(linear.comment.mock.calls).toEqual([["WT-13", `Live in release-1 (\`aaaaaaa\`): ${url1}. PRs: #10`]]);

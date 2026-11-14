@@ -13,6 +13,7 @@ import {
   CreateSightingHint,
   CreateRun,
   CreateWatch,
+  HandoffOutcome,
   HandoffShape,
   IssueKey,
   OpsState,
@@ -100,9 +101,11 @@ describe("the team of a watch, a claim and a list", () => {
     expect(Watch.parse(watch).team).toBe("WT");
   });
 
-  it("is WT for a claim and a team query with no team, and no team for a run list with no team", () => {
-    expect(ClaimQuery.parse({}).team).toBe("WT");
-    expect(TeamQuery.parse({}).team).toBe("WT");
+  it("needs the team in a claim and a team query, and no team in a run list (WT-794)", () => {
+    expect(ClaimQuery.safeParse({}).success).toBe(false);
+    expect(TeamQuery.safeParse({}).success).toBe(false);
+    expect(ClaimQuery.parse({ team: "NS" }).team).toBe("NS");
+    expect(TeamQuery.parse({ team: "NS" }).team).toBe("NS");
     expect(RunListQuery.parse({}).team).toBeUndefined();
   });
 });
@@ -574,10 +577,10 @@ describe("unfiledBlock", () => {
 });
 
 describe("ops", () => {
-  it("takes only an action of the list and a team in StartOps, WT with no team", () => {
-    for (const action of ["runner", "pull", "up"]) expect(StartOps.parse({ action })).toEqual({ action, team: "WT" });
+  it("takes only an action of the list and a team in StartOps, and needs the team (WT-794)", () => {
+    for (const action of ["runner", "pull", "up"]) expect(StartOps.parse({ action, team: "WT" })).toEqual({ action, team: "WT" });
     expect(StartOps.parse({ action: "runner", team: "NS" })).toEqual({ action: "runner", team: "NS" });
-    for (const body of [{}, { action: "down" }, { action: "up", command: "make down" }, { action: "up", team: "ns" }]) {
+    for (const body of [{}, { action: "up" }, { action: "down", team: "WT" }, { action: "up", team: "WT", command: "make down" }, { action: "up", team: "ns" }]) {
       expect(StartOps.safeParse(body).success, JSON.stringify(body)).toBe(false);
     }
   });
@@ -851,6 +854,27 @@ describe("handoff shapes", () => {
     expect(UpdateRun.parse({ handoffShape: shape })).toEqual({ handoffShape: shape });
     expect(UpdateRun.safeParse({ handoffShape: null }).success).toBe(false);
     expect(Run.shape.handoffShape.safeParse(null).success).toBe(true);
+  });
+
+  it("HandoffOutcome takes counts, nulls for the counts that a shape does not have, and shot-only defects up to the defects", () => {
+    const outcome = { sliceBlocking: 2, sliceNonBlocking: 3, regrillBlocking: 1, proofDefects: 2, shotOnlyDefects: 2 };
+    expect(HandoffOutcome.parse(outcome)).toEqual(outcome);
+    const light = { ...outcome, sliceBlocking: null, sliceNonBlocking: null, shotOnlyDefects: null };
+    expect(HandoffOutcome.parse(light)).toEqual(light);
+    expect(UpdateRun.parse({ handoffOutcome: outcome })).toEqual({ handoffOutcome: outcome });
+    expect(UpdateRun.safeParse({ handoffOutcome: null }).success).toBe(false);
+    expect(Run.shape.handoffOutcome.safeParse(null).success).toBe(true);
+    for (const bad of [
+      { ...outcome, shotOnlyDefects: 3 },
+      { ...outcome, regrillBlocking: null },
+      { ...outcome, proofDefects: null },
+      { ...outcome, sliceBlocking: -1 },
+      { ...outcome, sliceNonBlocking: 1.5 },
+    ]) {
+      expect(HandoffOutcome.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+    const { regrillBlocking: _, ...noRegrill } = outcome;
+    expect(HandoffOutcome.safeParse(noRegrill).success).toBe(false);
   });
 
   it("Watch.fullHandoff and the body of POST /watches/:id/full-handoff are a boolean", () => {
