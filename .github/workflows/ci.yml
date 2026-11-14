@@ -6,9 +6,11 @@ on:
   push:
     branches: [main]
 
+# A new push to a PR cancels the run of the push before it. On main, each merge gets its run to the end: a cancel
+# there leaves main with no result.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
