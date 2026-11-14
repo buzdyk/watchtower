@@ -108,7 +108,7 @@ export function fakeClient(overrides: {
   completeDraft?: WebClient["drafts"]["complete"];
   // The state of the primary checkout of the runner of the team. Defaults to no report yet.
   checkout?: WebClient["checkout"]["get"];
-  // The free space of the disks of the runner. Defaults to a load that does not end, so the Dashboard shows
+  // The free space of the disks of the runner. Defaults to a load that does not end, so the Ops page shows
   // no disk line, and the tests of the checkout line find only its status.
   disk?: WebClient["disk"]["get"];
   // The runner of each team that has a runner report (GET /runners). Defaults to none.

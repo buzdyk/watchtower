@@ -1,5 +1,6 @@
 import { useRunners } from "../runners.tsx";
 import { useNow } from "../useLive.ts";
+import { claimStopped, usagePaused } from "../runnerWarnings.ts";
 import { Time } from "./Time.tsx";
 
 // The line shows while the claim of the runner is stopped, and a line shows the Claude usage limit of the last
@@ -18,7 +19,7 @@ export function ClaimLine({ team }: { team: string }) {
       </p>
     ) : null;
   }
-  const stop = data.report?.claimStop;
+  const stop = claimStopped(data.report) ? data.report!.claimStop : null;
   const limit = data.report?.usageLimit;
   if (!stop && !limit) {
     return error ? (
@@ -35,7 +36,7 @@ export function ClaimLine({ team }: { team: string }) {
       <span role="status">{error && "Could not refresh."}</span>
     </>
   );
-  const paused = !!limit && Date.parse(limit.resetsAt) > now;
+  const paused = usagePaused(data.report, now);
   return (
     <>
       {limit && (

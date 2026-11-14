@@ -1,514 +1,412 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
-import type { CheckoutReport, RunnerReport } from "@watchtower/contract";
+import type { CheckoutReport, DiskReport, RunnerReport, RunnerState } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ask, extraction, question, run, sighting } from "../test/fixtures.ts";
-import { watchAdditions, watchChanges } from "../test/a11y.ts";
+import { ask, extraction, inProgressWatch, question, run, sighting } from "../test/fixtures.ts";
+import { watchAdditions } from "../test/a11y.ts";
 import { fakeClient, renderApp, reload } from "../test/render.tsx";
-import { mockClipboard } from "../test/clipboard.ts";
-import { formatDate, formatRelative } from "../time.ts";
 
 afterEach(() => {
   vi.useRealTimers();
 });
 
-// The statuses of the lines of the checkout and the claim have no name. The new counts have one.
-const unnamed = { name: "" };
-// The head of a runner row comes first and has statuses of its own: the lease and the version.
-const outsideHead = (statuses: HTMLElement[]) => statuses.filter((s) => !s.closest(".runner-head"));
-
+const GIB = 1024 ** 3;
+const CONTRACT = "7";
+const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 const down = async (): Promise<never> => {
   throw new Error("down");
 };
 
-describe("dashboard", () => {
-  it("shows a title and one line for each inbox page, with its count and a link", async () => {
+const runnerReport = (over: Partial<RunnerReport> = {}): RunnerReport => ({
+  claimStop: null,
+  usageLimit: null,
+  repo: "acme/watchtower",
+  contract: CONTRACT,
+  reportedAt: ago(60_000),
+  ...over,
+});
+const held = () => ({ runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: ago(-60_000) });
+const runner = (team: string, report: Partial<RunnerReport> = {}, lease: RunnerState["lease"] = held()): RunnerState => ({
+  team,
+  report: runnerReport(report),
+  lease,
+});
+const checkoutReport = (over: Partial<CheckoutReport> = {}): CheckoutReport => ({
+  status: "current",
+  base: "main",
+  commit: "abc1234def5678",
+  behind: 0,
+  reason: null,
+  reportedAt: ago(60_000),
+  ...over,
+});
+const diskReport = (over: Partial<DiskReport> = {}): DiskReport => ({
+  minFree: 5 * GIB,
+  disks: [{ path: "/", free: 40 * GIB, size: 100 * GIB, error: null }],
+  held: false,
+  reportedAt: ago(60_000),
+  ...over,
+});
+
+type Overrides = NonNullable<Parameters<typeof fakeClient>[0]>;
+// A client with no warning: a runner that holds the lease with the contract of the api, a current checkout, disks
+// with space, and a recent issue sync.
+const quiet = (over: Overrides = {}): Overrides => ({
+  runners: async () => [runner("WT")],
+  health: async () => ({ ok: true as const, contract: CONTRACT }),
+  checkout: async () => ({ report: checkoutReport() }),
+  disk: async () => ({ report: diskReport() }),
+  syncStatus: async () => ({ lastSyncAt: ago(60_000) }),
+  ...over,
+});
+
+const page = () => screen.getByRole("region", { name: "Needs you" });
+const itemRows = async () => within(await within(page()).findByRole("list", { name: "Items" })).getAllByRole("listitem");
+const warningRows = async () =>
+  within(await within(page()).findByRole("list", { name: "Warnings" })).getAllByRole("listitem");
+const texts = (rows: HTMLElement[]) => rows.map((r) => r.textContent);
+// The text of the warnings, after the loads of the warnings end.
+const warningTexts = async (expected: string[]) => {
+  await waitFor(async () => expect(texts(await warningRows())).toEqual(expected));
+};
+
+describe("the Needs you page", () => {
+  it("is the page at /, with its title, and the first item of the nav, with no count", async () => {
+    renderApp(fakeClient(quiet({ sightings: async () => [sighting()] })));
+    expect(within(page()).getByRole("heading", { level: 1, name: "Needs you" })).toBeInTheDocument();
+    const nav = screen.getByRole("navigation", { name: "Main" });
+    const first = within(nav).getAllByRole("link")[0]!;
+    expect(first).toHaveTextContent(/^Needs you$/);
+    expect(first).toHaveAttribute("href", "/");
+    expect(first).toHaveAttribute("aria-current", "page");
+    await itemRows();
+    expect(first).toHaveTextContent(/^Needs you$/);
+  });
+
+  it("says Nothing needs you when no item and no warning shows", async () => {
+    renderApp(fakeClient(quiet()));
+    expect(await within(page()).findByText("Nothing needs you.")).toBeInTheDocument();
+    expect(within(page()).queryByRole("list", { name: "Items" })).not.toBeInTheDocument();
+    expect(within(page()).queryByRole("list", { name: "Warnings" })).not.toBeInTheDocument();
+  });
+
+  it("shows Loading, and not Nothing needs you, until the lists of items load", async () => {
+    renderApp(fakeClient(quiet({ open: () => new Promise(() => {}) })));
+    expect(within(page()).getByText("Loading…")).toBeInTheDocument();
+    await act(async () => {});
+    expect(within(page()).getByText("Loading…")).toBeInTheDocument();
+    expect(within(page()).queryByText("Nothing needs you.")).not.toBeInTheDocument();
+  });
+
+  it("shows Loading, and not Nothing needs you, while a load of the warnings is pending", async () => {
+    const client = fakeClient(quiet({ disk: () => new Promise(() => {}) }));
+    renderApp(client);
+    await waitFor(() => expect(client.issues.syncStatus).toHaveBeenCalled());
+    await act(async () => {});
+    expect(within(page()).getByText("Loading…")).toBeInTheDocument();
+    expect(within(page()).queryByText("Nothing needs you.")).not.toBeInTheDocument();
+  });
+
+  it("has no count lines of the inbox and no runner rows", async () => {
+    renderApp(fakeClient(quiet()));
+    await within(page()).findByText("Nothing needs you.");
+    expect(within(page()).queryByText(/\d+ open/)).not.toBeInTheDocument();
+    expect(within(page()).queryByRole("list", { name: "Runners" })).not.toBeInTheDocument();
+    expect(within(page()).queryByRole("button")).not.toBeInTheDocument();
+  });
+});
+
+describe("the items of Needs you", () => {
+  it("shows an open question with its issue key and the question, with a link to its run, which opens the watch chat", async () => {
+    renderApp(fakeClient(quiet({ open: async () => [question()] })));
+    const [row] = await itemRows();
+    expect(row).toHaveTextContent(/^QuestionWT-12: Which store holds agent messages\?/);
+    expect(within(row!).getByRole("link", { name: "WT-12: Which store holds agent messages?" })).toHaveAttribute("href", "/runs/r1");
+  });
+
+  it("names a question with no issue by the title of its watch", async () => {
+    const chat = inProgressWatch({ id: "w2", issue: null, issueTitle: null, prompt: "Look at the logs\nand more", latestRun: run({ id: "r2", watchId: "w2", issue: null, kind: "chat", status: "waiting" }) });
+    renderApp(fakeClient(quiet({ open: async () => [question({ issue: null, runId: "r2", watchId: "w2" })], inProgress: async () => [chat] })));
+    await waitFor(async () =>
+      expect(within((await itemRows())[0]!).getByRole("link")).toHaveTextContent("Look at the logs: Which store holds agent messages?"),
+    );
+  });
+
+  it("shows an open ask with its issue key and title, with a link to its watch and one to its page", async () => {
     renderApp(
-      fakeClient({
-        sightings: async () => [sighting(), sighting({ id: "si2", issue: "WT-31" })],
-        open: async () => [question()],
-        allAsks: async () => [ask(), ask({ id: "k2" }), ask({ id: "k3" })],
+      fakeClient(quiet({ allAsks: async () => [ask(), ask({ id: "k2", url: "https://github.com/acme/watchtower/pull/12", urlLabel: "PR #12", createdAt: "2026-10-20T10:05:00.000Z" })] })),
+    );
+    const [plain, withUrl] = await itemRows();
+    expect(plain).toHaveTextContent(/^AskWT-1: Merge PR #12/);
+    expect(within(plain!).getAllByRole("link")).toHaveLength(1);
+    expect(within(plain!).getByRole("link", { name: "WT-1: Merge PR #12" })).toHaveAttribute("href", "/watches/w1");
+    expect(within(withUrl!).getByRole("link", { name: "WT-1: Merge PR #12" })).toHaveAttribute("href", "/watches/w1");
+    expect(within(withUrl!).getByRole("link", { name: "PR #12" })).toHaveAttribute("href", "https://github.com/acme/watchtower/pull/12");
+  });
+
+  it("shows an open sighting with its issue key and title, with a link to Routing", async () => {
+    renderApp(fakeClient(quiet({ sightings: async () => [sighting()] })));
+    const [row] = await itemRows();
+    expect(row).toHaveTextContent(/^SightingWT-30: Show the new issues in the inbox/);
+    expect(within(row!).getByRole("link")).toHaveAttribute("href", "/inbox/routing");
+  });
+
+  it("shows an unfiled extraction with its title and its watch, with a link to Extractions", async () => {
+    renderApp(fakeClient(quiet({ allExtractions: async () => [extraction()], inProgress: async () => [inProgressWatch({ issue: "WT-12" })] })));
+    await waitFor(async () => expect((await itemRows())[0]).toHaveTextContent(/^ExtractionRetry the Linear sync from WT-12/));
+    const [row] = await itemRows();
+    expect(within(row!).getByRole("link")).toHaveTextContent(/^Retry the Linear sync$/);
+    expect(within(row!).getByRole("link")).toHaveAttribute("href", "/inbox/extractions");
+  });
+
+  it("shows no filed or dropped extraction", async () => {
+    renderApp(fakeClient(quiet({ allExtractions: async () => [extraction({ status: "dropped" }), extraction({ id: "e2", status: "filed", issue: "WT-99" })] })));
+    expect(await within(page()).findByText("Nothing needs you.")).toBeInTheDocument();
+  });
+
+  it("shows a watch in progress whose latest run failed, with a link to the watch, and no other watch", async () => {
+    renderApp(
+      fakeClient(
+        quiet({
+          inProgress: async () => [
+            inProgressWatch({ id: "w1", issue: "WT-12", latestRun: run({ status: "failed", updatedAt: "2026-10-20T10:06:00.000Z" }) }),
+            inProgressWatch({ id: "w2", issue: "WT-13", latestRun: run({ id: "r2", watchId: "w2", status: "running" }) }),
+            inProgressWatch({ id: "w3", issue: "WT-14", latestRun: null }),
+          ],
+        }),
+      ),
+    );
+    const rows = await itemRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toHaveTextContent(/^WatchWT-12: Run failed/);
+    expect(within(rows[0]!).getByRole("link")).toHaveAttribute("href", "/watches/w1");
+    expect(rows[0]!.querySelector("time")).toHaveAttribute("dateTime", "2026-10-20T10:06:00.000Z");
+  });
+
+  it("shows the items oldest first, by the time that each one opened", async () => {
+    renderApp(
+      fakeClient(
+        quiet({
+          sightings: async () => [sighting({ createdAt: "2026-10-20T10:03:00.000Z" })],
+          open: async () => [question({ createdAt: "2026-10-20T10:05:00.000Z" })],
+          allExtractions: async () => [extraction({ createdAt: "2026-10-20T10:01:00.000Z" })],
+          allAsks: async () => [ask({ createdAt: "2026-10-20T10:04:00.000Z" })],
+          inProgress: async () => [inProgressWatch({ latestRun: run({ status: "failed", updatedAt: "2026-10-20T10:02:00.000Z" }) })],
+        }),
+      ),
+    );
+    await waitFor(async () => expect(await itemRows()).toHaveLength(5));
+    expect((await itemRows()).map((r) => r.querySelector(".needs-kind")!.textContent)).toEqual([
+      "Extraction",
+      "Watch",
+      "Sighting",
+      "Ask",
+      "Question",
+    ]);
+  });
+});
+
+describe("the warnings of Needs you", () => {
+  it("shows the warnings above the items", async () => {
+    renderApp(fakeClient(quiet({ sightings: async () => [sighting()], syncStatus: async () => ({ lastSyncAt: null }) })));
+    const items = await within(page()).findByRole("list", { name: "Items" });
+    const warnings = await within(page()).findByRole("list", { name: "Warnings" });
+    expect(warnings.compareDocumentPosition(items) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("warns, with no link, when a team has no issue sync yet", async () => {
+    renderApp(fakeClient(quiet({ syncStatus: async () => ({ lastSyncAt: null }) })));
+    await warningTexts(["Issue sync of WT: no sync yet."]);
+    expect(within((await warningRows())[0]!).queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it("warns, with the time and no link, when the last issue sync of a team is older than 10 minutes", async () => {
+    const at = ago(11 * 60_000);
+    renderApp(fakeClient(quiet({ syncStatus: async () => ({ lastSyncAt: at }) })));
+    await warningTexts(["Issue sync of WT: last 11 minutes ago."]);
+    const [row] = await warningRows();
+    expect(within(row!).queryByRole("link")).not.toBeInTheDocument();
+    expect(within(row!).getByText("11 minutes ago")).toHaveAttribute("dateTime", at);
+  });
+
+  it("does not warn when the last issue sync is 9 minutes old", async () => {
+    renderApp(fakeClient(quiet({ syncStatus: async () => ({ lastSyncAt: ago(9 * 60_000) }) })));
+    expect(await within(page()).findByText("Nothing needs you.")).toBeInTheDocument();
+  });
+
+  it("loads the issue sync of each team, and names the team", async () => {
+    const client = fakeClient(
+      quiet({
+        runners: async () => [runner("NS"), runner("WT")],
+        syncStatus: async ({ team } = {}) => ({ lastSyncAt: team === "NS" ? null : ago(60_000) }),
       }),
     );
-    const page = screen.getByRole("region", { name: "Dashboard" });
-    expect(within(page).getByRole("heading", { level: 1, name: "Dashboard" })).toBeInTheDocument();
-    const runners = within(page).getByRole("list", { name: "Runners" });
-    const lines = within(page).getAllByRole("listitem").filter((l) => !runners.contains(l));
-    expect(lines).toHaveLength(5);
-    expect(await within(lines[0]!).findByText("2 open")).toBeInTheDocument();
-    expect(await within(lines[1]!).findByText("1 open")).toBeInTheDocument();
-    expect(await within(lines[3]!).findByText("3 open")).toBeInTheDocument();
-    expect(lines.map((l) => within(l).getByRole("link").getAttribute("href"))).toEqual([
-      "/inbox/routing",
-      "/inbox/questions",
-      "/inbox/extractions",
-      "/inbox/asks",
-      "/events",
-    ]);
-    expect(lines.map((l) => within(l).getByRole("link").textContent)).toEqual(["Routing", "Questions", "Extractions", "Asks", "Events"]);
-  });
-
-  it("shows a zero count when nothing is open", async () => {
-    renderApp(fakeClient());
-    const lines = screen.getAllByRole("listitem").filter((l) => l.closest("main"));
-    expect(await within(lines[0]!).findByText("0 open")).toBeInTheDocument();
-    expect(within(lines[1]!).getByText("0 open")).toBeInTheDocument();
-    expect(await within(lines[3]!).findByText("0 open")).toBeInTheDocument();
-  });
-
-  it("shows could not load, and no count, when a list fails to load", async () => {
-    renderApp(fakeClient({ sightings: down, open: down, allAsks: down }));
-    const lines = screen.getAllByRole("listitem").filter((l) => l.closest("main"));
-    expect(await within(lines[0]!).findByRole("status")).toHaveTextContent("Could not load.");
-    expect(await within(lines[1]!).findByRole("status")).toHaveTextContent("Could not load.");
-    expect(await within(lines[3]!).findByRole("status")).toHaveTextContent("Could not load.");
-    expect(lines[0]).not.toHaveTextContent("open");
-    expect(lines[1]).not.toHaveTextContent("open");
-    expect(lines[3]).not.toHaveTextContent("open");
-  });
-
-  it("marks the last count as old when a refresh fails", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    let sightings = async () => [sighting()];
-    renderApp(fakeClient({ sightings: () => sightings() }));
-    const line = screen.getAllByRole("listitem").filter((l) => l.closest("main"))[0]!;
-    expect(await within(line).findByText("1 open")).toBeInTheDocument();
-    expect(within(line).queryByRole("status")).not.toBeInTheDocument();
-
-    sightings = down;
-    await reload();
-    expect(line).toHaveTextContent("1 open");
-    expect(within(line).getByRole("status")).toHaveTextContent("Could not refresh. Showing the last data.");
-  });
-});
-
-describe("the new count on the dashboard", () => {
-  it("announces the new count when a poll adds a sighting or a question, and nothing when a poll changes nothing", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    let sightings = [sighting()];
-    let open = [question()];
-    const client = fakeClient({ sightings: async () => sightings, open: async () => open });
     renderApp(client);
-    const page = screen.getByRole("region", { name: "Dashboard" });
-    const lines = within(page).getAllByRole("listitem");
-    expect(await within(lines[0]!).findByText("1 open")).toBeInTheDocument();
-    expect(await within(lines[1]!).findByText("1 open")).toBeInTheDocument();
-    const newSightings = within(page).getByRole("status", { name: "New sightings" });
-    const newQuestions = within(page).getByRole("status", { name: "New questions" });
-    expect(newSightings).toBeEmptyDOMElement();
-    expect(newQuestions).toBeEmptyDOMElement();
-
-    sightings = [sighting(), sighting({ id: "si2", issue: "WT-31" })];
-    await reload();
-    expect(await within(newSightings).findByText("2 open sightings, 1 new.")).toBeInTheDocument();
-    expect(newQuestions).toBeEmptyDOMElement();
-
-    open = [question(), question({ id: "q2" }), question({ id: "q3" })];
-    await reload();
-    expect(await within(newQuestions).findByText("3 open questions, 2 new.")).toBeInTheDocument();
-
-    const changed = [watchChanges(newSightings), watchChanges(newQuestions)];
-    const loads = client.sightings.list.mock.calls.length;
-    await reload();
-    await waitFor(() => expect(client.sightings.list.mock.calls.length).toBeGreaterThan(loads));
-    await act(() => vi.advanceTimersByTimeAsync(0));
-    expect(changed.map((c) => c())).toEqual([0, 0]);
+    await warningTexts(["Issue sync of NS: no sync yet."]);
+    expect(client.issues.syncStatus).toHaveBeenCalledWith({ team: "NS" });
+    expect(client.issues.syncStatus).toHaveBeenCalledWith({ team: "WT" });
   });
 
-  it("clears the new count, and announces nothing, when a poll takes the new sighting out", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    let sightings = [sighting()];
-    renderApp(fakeClient({ sightings: async () => sightings }));
-    const page = screen.getByRole("region", { name: "Dashboard" });
-    const line = within(page).getAllByRole("listitem")[0]!;
-    expect(await within(line).findByText("1 open")).toBeInTheDocument();
-    const status = within(page).getByRole("status", { name: "New sightings" });
+  const reason = "the claimed run does not parse";
+  // Each case of the runner row that warns: the client, and the text of the warning on the page.
+  const runnerCases: [string, Overrides, string][] = [
+    ["no lease", { runners: async () => [runner("WT", {}, null)] }, "WT: No runner holds the lease."],
+    ["a lease that ended", { runners: async () => [runner("WT", {}, { ...held(), expiresAt: ago(1000) })] }, "WT: No runner holds the lease."],
+    ["an older contract", { runners: async () => [runner("WT", { contract: "6" })] }, "WT: The runner has an older contract and claims no run."],
+    [
+      "a skipped checkout",
+      { checkout: async () => ({ report: checkoutReport({ status: "skipped", behind: 2, reason: "dirty" }) }) },
+      "WT: Checkout not updated: dirty.",
+    ],
+    ["no checkout report", { checkout: async () => ({ report: null }) }, "WT: No checkout report from the runner."],
+    ["an old checkout report", { checkout: async () => ({ report: checkoutReport({ reportedAt: ago(5 * 60_000) }) }) }, "WT: No checkout report from the runner."],
+    [
+      "a disk below the limit",
+      { disk: async () => ({ report: diskReport({ held: true, disks: [{ path: "/", free: 1 * GIB, size: 100 * GIB, error: null }] }) }) },
+      "WT: No run starts: / has less than 5.0 GiB free.",
+    ],
+    [
+      "an unread disk",
+      { disk: async () => ({ report: diskReport({ disks: [{ path: "/var/lib/docker", free: null, size: null, error: "timeout" }] }) }) },
+      "WT: The runner could not read /var/lib/docker (timeout).",
+    ],
+    ["no disk report", { disk: async () => ({ report: null }) }, "WT: No disk report from the runner."],
+    [
+      "a claim stop",
+      { runners: async () => [runner("WT", { claimStop: { reason, since: ago(60_000), retryAt: ago(-60_000) } })] },
+      `WT: The runner stopped claiming runs: ${reason}.`,
+    ],
+    [
+      "a usage-limit pause",
+      { runners: async () => [runner("WT", { usageLimit: { since: ago(60_000), resetsAt: ago(-2 * 60 * 60_000), limit: null } })] },
+      "WT: The runner is paused at a Claude usage limit. Resets in 2 hours.",
+    ],
+  ];
 
-    sightings = [sighting(), sighting({ id: "si2", issue: "WT-31" })];
-    await reload();
-    expect(await within(status).findByText("2 open sightings, 1 new.")).toBeInTheDocument();
-
-    const added = watchAdditions(status);
-    sightings = [sighting()];
-    await reload();
-    expect(await within(line).findByText("1 open")).toBeInTheDocument();
-    expect(status).toBeEmptyDOMElement();
-    expect(added()).toBe(0);
+  it.each(runnerCases)("warns of %s, with a link to the Ops page of the team", async (_, over, text) => {
+    renderApp(fakeClient(quiet(over)));
+    await warningTexts([text]);
+    const [row] = await warningRows();
+    expect(within(row!).getByRole("link")).toHaveAttribute("href", "/ops?team=WT");
+    expect(within(row!).getByRole("link")).toHaveTextContent(text);
   });
 
-  it("announces the new count when a poll adds an unfiled extraction or an open ask, and nothing when a poll changes nothing", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    let extractions = [extraction()];
-    let asks = [ask()];
-    const client = fakeClient({ allExtractions: async () => extractions, allAsks: async () => asks });
-    renderApp(client);
-    const page = screen.getByRole("region", { name: "Dashboard" });
-    const lines = within(page).getAllByRole("listitem");
-    expect(await within(lines[2]!).findByText("1 open")).toBeInTheDocument();
-    expect(await within(lines[3]!).findByText("1 open")).toBeInTheDocument();
-    const newExtractions = within(page).getByRole("status", { name: "New extractions" });
-    const newAsks = within(page).getByRole("status", { name: "New asks" });
-    expect(newExtractions).toBeEmptyDOMElement();
-    expect(newAsks).toBeEmptyDOMElement();
-
-    extractions = [extraction({ id: "e2" }), extraction()];
-    await reload();
-    expect(await within(newExtractions).findByText("2 unfiled extractions, 1 new.")).toBeInTheDocument();
-    expect(newAsks).toBeEmptyDOMElement();
-
-    asks = [ask(), ask({ id: "k2" }), ask({ id: "k3" })];
-    await reload();
-    expect(await within(newAsks).findByText("3 open asks, 2 new.")).toBeInTheDocument();
-
-    const changed = [watchChanges(newExtractions), watchChanges(newAsks)];
-    const loads = client.asks.list.mock.calls.length;
-    await reload();
-    await waitFor(() => expect(client.asks.list.mock.calls.length).toBeGreaterThan(loads));
-    await act(() => vi.advanceTimersByTimeAsync(0));
-    expect(changed.map((c) => c())).toEqual([0, 0]);
+  it("names the team of the runner in its warning, and links to the Ops page of that team", async () => {
+    renderApp(fakeClient(quiet({ runners: async () => [runner("NS", {}, null), runner("WT")] })));
+    await warningTexts(["NS: No runner holds the lease."]);
+    expect(within((await warningRows())[0]!).getByRole("link")).toHaveAttribute("href", "/ops?team=NS");
   });
 
-  it("clears the new count, and announces nothing, when a poll takes the new extraction and the new ask out", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    let extractions = [extraction()];
-    let asks = [ask()];
-    renderApp(fakeClient({ allExtractions: async () => extractions, allAsks: async () => asks }));
-    const page = screen.getByRole("region", { name: "Dashboard" });
-    const lines = within(page).getAllByRole("listitem");
-    expect(await within(lines[2]!).findByText("1 open")).toBeInTheDocument();
-    expect(await within(lines[3]!).findByText("1 open")).toBeInTheDocument();
-    const newExtractions = within(page).getByRole("status", { name: "New extractions" });
-    const newAsks = within(page).getByRole("status", { name: "New asks" });
+  // The runner row on the Ops page and Needs you use the same warning tests. Each case warns on one line of the row and
+  // in one warning of the page. A case of no warning, and the cases at the edge of the age of a report, warn in
+  // neither. The line of a usage limit after its reset time is not a pause, so it is not one of the cases.
+  describe("the runner row and the page warn in the same cases", () => {
+    const rowWarnings = () =>
+      screen.getByRole("list", { name: "Runners" }).querySelectorAll(".runner-head.runner-warn, .checkout-state.checkout-warn").length;
+    const pageWarnings = () =>
+      within(page())
+        .queryAllByRole("link")
+        .filter((l) => l.getAttribute("href") === "/ops?team=WT").length;
+    const quietCases: [string, Overrides][] = [
+      ["no warning", {}],
+      ["a checkout report 4 minutes 59 seconds old", { checkout: async () => ({ report: checkoutReport({ reportedAt: ago(4 * 60_000 + 59_000) }) }) }],
+      ["a disk report 4 minutes 59 seconds old", { disk: async () => ({ report: diskReport({ reportedAt: ago(4 * 60_000 + 59_000) }) }) }],
+    ];
 
-    extractions = [extraction({ id: "e2" }), extraction()];
-    asks = [ask({ id: "k2" }), ask()];
-    await reload();
-    expect(await within(newExtractions).findByText("2 unfiled extractions, 1 new.")).toBeInTheDocument();
-    expect(await within(newAsks).findByText("2 open asks, 1 new.")).toBeInTheDocument();
+    it.each(runnerCases)("both warn of %s", async (_, over) => {
+      const ops = renderApp(fakeClient(quiet(over)), "/ops");
+      await waitFor(() => expect(rowWarnings()).toBe(1));
+      ops.unmount();
+      renderApp(fakeClient(quiet(over)));
+      await waitFor(() => expect(pageWarnings()).toBe(1));
+    });
 
-    const added = [watchAdditions(newExtractions), watchAdditions(newAsks)];
-    extractions = [extraction()];
-    asks = [ask()];
-    await reload();
-    expect(await within(lines[2]!).findByText("1 open")).toBeInTheDocument();
-    expect(await within(lines[3]!).findByText("1 open")).toBeInTheDocument();
-    expect(newExtractions).toBeEmptyDOMElement();
-    expect(newAsks).toBeEmptyDOMElement();
-    expect(added.map((a) => a())).toEqual([0, 0]);
-  });
-});
-
-describe("the primary checkout", () => {
-  const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
-  const report = (over: Partial<CheckoutReport> = {}): CheckoutReport => ({
-    status: "current",
-    base: "main",
-    commit: "abc1234def5678",
-    behind: 0,
-    reason: null,
-    reportedAt: ago(2 * 60_000),
-    ...over,
-  });
-  // The status holds the state of the checkout with no time. The line around it adds the time. The status of the copy
-  // button comes after it.
-  const status = async () => outsideHead(await screen.findAllByRole("status", unnamed))[0]!;
-  const line = async () => (await status()).closest("p")!;
-  // The text of each code element in the status: the commit and the branch.
-  const code = async () => [...(await status()).querySelectorAll("code")].map((c) => c.textContent);
-
-  it("shows the short commit and the time of the check when the checkout is current", async () => {
-    const r = report();
-    renderApp(fakeClient({ checkout: async () => ({ report: r }) }));
-    const p = await line();
-    expect(p).toHaveTextContent("Checkout at abc1234, current with origin/main. Checked 2 minutes ago.");
-    expect(within(p).getAllByRole("status", unnamed)[0]).toHaveTextContent(/^Checkout at abc1234, current with origin\/main\.$/);
-    expect(await code()).toEqual(["abc1234", "origin/main"]);
-    expect(within(p).getByText("2 minutes ago")).toHaveAttribute("dateTime", r.reportedAt);
-    expect(within(p).getByText("2 minutes ago")).toHaveAttribute("title", formatDate(r.reportedAt));
-  });
-
-  it("copies the full commit of the checkout, with the copy button outside the status", async () => {
-    const writeText = mockClipboard();
-    renderApp(fakeClient({ checkout: async () => ({ report: report() }) }));
-    const p = await line();
-    const button = within(p).getByRole("button", { name: "Copy SHA" });
-    expect(await status()).not.toContainElement(button);
-    expect(p).toHaveClass("copy-row");
-    await act(async () => button.click());
-    expect(writeText).toHaveBeenCalledWith("abc1234def5678");
+    it.each(quietCases)("neither warns with %s", async (_, over) => {
+      const ops = renderApp(fakeClient(quiet(over)), "/ops");
+      const rows = within(screen.getByRole("list", { name: "Runners" }));
+      await rows.findByText(/holds the lease/);
+      await rows.findByText(/^Checkout at/);
+      await rows.findByText("No disk is below the limit.");
+      expect(rowWarnings()).toBe(0);
+      ops.unmount();
+      renderApp(fakeClient(quiet(over)));
+      expect(await within(page()).findByText("Nothing needs you.")).toBeInTheDocument();
+      expect(pageWarnings()).toBe(0);
+    });
   });
 
   it.each([
-    ["the checkout is behind", { status: "skipped", behind: 2, reason: "dirty" }, "Checkout behind origin/main by 2 commits"],
-    ["the report is old", { reportedAt: ago(6 * 60_000) }, "No report from the runner."],
-  ] as const)("shows no copy button when %s", async (_, over, text) => {
-    renderApp(fakeClient({ checkout: async () => ({ report: report(over) }) }));
-    const p = await line();
-    expect(p).toHaveTextContent(text);
-    expect(within(p).queryByRole("button", { name: "Copy SHA" })).not.toBeInTheDocument();
+    ["sightings", { sightings: down }],
+    ["questions", { open: down }],
+    ["extractions", { allExtractions: down }],
+    ["asks", { allAsks: down }],
+    ["watches in progress", { inProgress: down }],
+    ["runners", { runners: down }],
+    ["checkout of WT", { checkout: down }],
+    ["disks of WT", { disk: down }],
+    ["issue sync of WT", { syncStatus: down }],
+  ] as [string, Overrides][])("says Could not load the %s, with no link, when its first load fails", async (part, over) => {
+    renderApp(fakeClient(quiet(over)));
+    await warningTexts([`Could not load the ${part}.`]);
+    expect(within((await warningRows())[0]!).queryByRole("link")).not.toBeInTheDocument();
   });
 
-  // A skip with no count shows the commit, so the line has a copy button.
-  it("copies the commit of a skip with no count", async () => {
-    const writeText = mockClipboard();
-    renderApp(fakeClient({ checkout: async () => ({ report: report({ status: "skipped", behind: null, reason: "the fetch failed" }) }) }));
-    const p = await line();
-    expect(p).toHaveTextContent("Checkout at abc1234, count behind origin/main unknown");
-    await act(async () => within(p).getByRole("button", { name: "Copy SHA" }).click());
-    expect(writeText).toHaveBeenCalledWith("abc1234def5678");
-  });
-
-  it("shows an update as current, at the commit it moved to", async () => {
-    renderApp(fakeClient({ checkout: async () => ({ report: report({ status: "updated", commit: "9999999eeee" }) }) }));
-    expect(await line()).toHaveTextContent("Checkout at 9999999, current with origin/main.");
-  });
-
-  it("warns with the count and the reason when the runner skipped the update", async () => {
-    const r = report({ status: "skipped", behind: 3, reason: "the checkout has uncommitted changes" });
-    renderApp(fakeClient({ checkout: async () => ({ report: r }) }));
-    const p = await line();
-    expect(p).toHaveTextContent(
-      "Checkout behind origin/main by 3 commits: not updated: the checkout has uncommitted changes. Checked 2 minutes ago.",
-    );
-    expect(within(p).getAllByRole("status", unnamed)[0]).toHaveTextContent(
-      /^Checkout behind origin\/main by 3 commits: not updated: the checkout has uncommitted changes\.$/,
-    );
-    expect(await code()).toEqual(["origin/main"]);
-  });
-
-  it("says one commit, and uses the base of the report", async () => {
-    const r = report({ status: "skipped", base: "trunk", behind: 1, reason: "a compose stack of the checkout is up" });
-    renderApp(fakeClient({ checkout: async () => ({ report: r }) }));
-    expect(await line()).toHaveTextContent("Checkout behind origin/trunk by 1 commit: not updated:");
-  });
-
-  it("warns with the commit and says that the count is unknown when the skip has no count", async () => {
-    const r = report({ status: "skipped", behind: null, reason: "git fetch failed: fatal: unable to access" });
-    renderApp(fakeClient({ checkout: async () => ({ report: r }) }));
-    expect(await status()).toHaveTextContent(
-      /^Checkout at abc1234, count behind origin\/main unknown: not updated: git fetch failed: fatal: unable to access\.$/,
-    );
-    expect(await code()).toEqual(["abc1234", "origin/main"]);
-  });
-
-  it("warns with the commit and no count when the checkout is not behind", async () => {
-    const r = report({ status: "skipped", behind: 0, reason: "main has commits that origin/main does not have" });
-    renderApp(fakeClient({ checkout: async () => ({ report: r }) }));
-    expect(await status()).toHaveTextContent(/^Checkout at abc1234: not updated: main has commits that origin\/main does not have\.$/);
-  });
-
-  it("says that no report came before the first one", async () => {
-    renderApp(fakeClient());
-    expect(await status()).toHaveTextContent(/^No report from the runner\.$/);
-  });
-
-  it("shows an unknown commit when git could not read HEAD", async () => {
-    const r = report({ status: "skipped", commit: null, behind: null, reason: "fatal: not a git repository" });
-    renderApp(fakeClient({ checkout: async () => ({ report: r }) }));
-    expect(await status()).toHaveTextContent(
-      /^Checkout at an unknown commit, count behind origin\/main unknown: not updated: fatal: not a git repository\.$/,
-    );
-    expect(await code()).toEqual(["origin/main"]);
-  });
-
-  it("says that no report came when the last one is exactly 5 minutes old, with its time", async () => {
-    // Only the date is fake, so the age stays at 5 minutes while the page loads.
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date("2026-10-26T12:00:00.000Z"));
-    const r = report({ reportedAt: "2026-10-26T11:55:00.000Z" });
-    renderApp(fakeClient({ checkout: async () => ({ report: r }) }));
-    const p = await line();
-    expect(p).toHaveTextContent("No report from the runner. Last report: 5 minutes ago.");
-    expect(p).not.toHaveTextContent("abc1234");
-  });
-
-  it("shows the commit when the last report is 4 minutes and 59 seconds old", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date("2026-10-26T12:00:00.000Z"));
-    const r = report({ reportedAt: "2026-10-26T11:55:01.000Z" });
-    renderApp(fakeClient({ checkout: async () => ({ report: r }) }));
-    expect(await status()).toHaveTextContent(/^Checkout at abc1234, current with origin\/main\.$/);
-  });
-
-  it("uses the time now for the age when the timers of the clock stop, as in a hidden tab", async () => {
+  it("keeps the items of the last load when a refresh fails", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const r = report({ reportedAt: ago(4 * 60_000) });
-    let resolve!: (state: { report: CheckoutReport }) => void;
-    let load = async () => ({ report: r });
-    renderApp(fakeClient({ checkout: () => load() }));
-    expect(await line()).toHaveTextContent("Checkout at abc1234");
-    load = () => new Promise((done) => (resolve = done));
+    let sightings: () => Promise<ReturnType<typeof sighting>[]> = async () => [sighting()];
+    renderApp(fakeClient(quiet({ sightings: () => sightings() })));
+    expect(await itemRows()).toHaveLength(1);
+    sightings = down;
     await reload();
-    expect(outsideHead(screen.getAllByRole("status", unnamed))[0]).toHaveTextContent("Checkout at abc1234");
-    // No timer runs, so the clock stays old. The load that ends renders the line again.
-    vi.setSystemTime(Date.now() + 6 * 60_000);
-    await act(async () => resolve({ report: r }));
-    expect(outsideHead(screen.getAllByRole("status", unnamed))[0]).toHaveTextContent(/^No report from the runner\.$/);
+    await warningTexts(["Could not load the sightings."]);
+    expect(texts(await itemRows())[0]).toMatch(/^SightingWT-30: Show the new issues in the inbox/);
   });
 
-  it("turns a report into no report when it grows old, also when no load ends", async () => {
+  it("does not blame the runner for an old report when a refresh fails", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const r = report({ reportedAt: ago(4 * 60_000) });
-    let load = async () => ({ report: r });
-    renderApp(fakeClient({ checkout: () => load() }));
-    expect(await line()).toHaveTextContent("Checkout at abc1234");
-    load = () => new Promise(() => {});
-    await act(() => vi.advanceTimersByTimeAsync(60_000));
-    expect(outsideHead(screen.getAllByRole("status", unnamed))[0]).toHaveTextContent(/^No report from the runner\.$/);
-    expect(outsideHead(screen.getAllByRole("status", unnamed))[0]!.closest("p")).toHaveTextContent("Last report: 5 minutes ago.");
-  });
-
-  it("says that it could not refresh, and does not blame the runner, when the api fails until the report is old", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    let load: () => Promise<{ report: CheckoutReport }> = async () => ({ report: report() });
-    renderApp(fakeClient({ checkout: () => load() }));
-    expect(await line()).toHaveTextContent("Checkout at abc1234");
-    load = down;
-    await reload(5 * 60_000);
-    expect(outsideHead(screen.getAllByRole("status", unnamed))[0]).toHaveTextContent(/^Could not refresh the state of the checkout\.$/);
-    expect(outsideHead(screen.getAllByRole("status", unnamed))[0]!.closest("p")).toHaveTextContent("Last report: 7 minutes ago.");
-    expect(screen.queryByText(/No report from the runner/)).not.toBeInTheDocument();
-  });
-
-  it("keeps the last report when a refresh fails, and alerts when the first load fails", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    let load: () => Promise<{ report: CheckoutReport }> = async () => ({ report: report() });
-    const { unmount } = renderApp(fakeClient({ checkout: () => load() }));
-    expect(await line()).toHaveTextContent("Checkout at abc1234");
-    load = down;
-    await reload();
-    expect(outsideHead(screen.getAllByRole("status", unnamed))[0]).toHaveTextContent("Checkout at abc1234, current with origin/main.");
-    unmount();
-
-    renderApp(fakeClient({ checkout: down }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the state of the checkout.");
+    let checkout = async () => ({ report: checkoutReport({ reportedAt: ago(4 * 60_000) }) });
+    renderApp(fakeClient(quiet({ checkout: () => checkout() })));
+    await within(page()).findByText("Nothing needs you.");
+    checkout = down;
+    await reload(2 * 60_000);
+    await warningTexts(["Could not load the checkout of WT."]);
   });
 });
 
-describe("the claim of the runner", () => {
-  const at = (ms: number) => new Date(Date.now() + ms).toISOString();
-  const reason = "The claimed run without an ID does not parse: id: Invalid input: expected string, received number";
-  const stopped = (retryIn: number): RunnerReport => ({
-    claimStop: { reason, since: at(-5 * 60_000), retryAt: at(retryIn) },
-    usageLimit: null,
-    repo: null,
-    contract: null,
-    reportedAt: at(-5 * 60_000),
-  });
-
-  it("warns with the cause, the time of the stop and the time of the next try", async () => {
-    const report = stopped(3 * 60_000);
-    renderApp(fakeClient({ runners: async () => [{ team: "WT", lease: null, report }] }));
-    const status = await screen.findByText(/stopped claiming runs/);
-    expect(status).toHaveTextContent(`The runner stopped claiming runs: ${reason}. Queued runs wait.`);
-    const p = status.closest("p")!;
-    expect(p).toHaveTextContent("Stopped 5 minutes ago. Next try in 3 minutes.");
-    expect(within(p).getByText("in 3 minutes")).toHaveAttribute("dateTime", report.claimStop!.retryAt);
-    expect(within(p).getByText("5 minutes ago")).toHaveAttribute("title", formatDate(report.claimStop!.since));
-  });
-
-  it("says that the next try was due when its time has passed", async () => {
-    renderApp(fakeClient({ runners: async () => [{ team: "WT", lease: null, report: stopped(-2 * 60_000) }] }));
-    expect((await screen.findByText(/stopped claiming runs/)).closest("p")).toHaveTextContent(
-      "Next try was due 2 minutes ago.",
-    );
-  });
-
-  it("shows nothing while the runner claims runs, or before the first report", async () => {
-    for (const runner of [
-      async () => ({ team: "WT", lease: null, report: { claimStop: null, usageLimit: null, repo: null, contract: null, reportedAt: at(0) } }),
-      async () => ({ team: "WT", lease: null, report: null }),
-    ]) {
-      const client = fakeClient({ runners: async () => [await runner()] });
-      const { unmount } = renderApp(client);
-      await vi.waitFor(() => expect(client.runners.list).toHaveBeenCalled());
-      await act(async () => {});
-      expect(screen.queryByText(/stopped claiming runs/)).toBeNull();
-      expect(screen.queryByText(/usage limit/)).toBeNull();
-      expect(screen.queryByText(/state of the claim/)).toBeNull();
-      unmount();
-    }
-  });
-
-  it("says that the runner is paused at a usage limit until the reset time", async () => {
-    const usageLimit = { since: at(-60 * 60_000), resetsAt: at(4 * 60 * 60_000), limit: "five_hour" };
-    renderApp(fakeClient({ runners: async () => [{ team: "WT", lease: null, report: { claimStop: null, usageLimit, repo: null, contract: null, reportedAt: at(0) } }] }));
-    const status = await screen.findByText(/paused at a Claude usage limit/);
-    expect(status).toHaveTextContent(/^The runner is paused at a Claude usage limit\. Queued runs and answers wait\.$/);
-    // The time is outside the status, so the status does not change on each tick of the clock.
-    const line = status.parentElement!;
-    expect(line).toHaveTextContent(`Resets ${formatRelative(usageLimit.resetsAt)}.`);
-    expect(within(line).getByText("in 4 hours")).toHaveAttribute("dateTime", usageLimit.resetsAt);
-    expect(within(line).getByText("in 4 hours")).toHaveAttribute("title", formatDate(usageLimit.resetsAt));
-    expect(screen.queryByText(/stopped claiming runs/)).toBeNull();
-  });
-
-  it("says that the limit was due to reset, and not that the runner is paused, when the reset time has passed", async () => {
-    const usageLimit = { since: at(-60 * 60_000), resetsAt: at(-2 * 60_000), limit: "five_hour" };
-    renderApp(fakeClient({ runners: async () => [{ team: "WT", lease: null, report: { claimStop: null, usageLimit, repo: null, contract: null, reportedAt: at(-60 * 60_000) } }] }));
-    const status = await screen.findByText(/usage limit/);
-    expect(status).toHaveTextContent(/^The Claude usage limit was due to reset\.$/);
-    const line = status.parentElement!;
-    expect(line).toHaveTextContent("Reset 2 minutes ago.");
-    expect(within(line).getByText("2 minutes ago")).toHaveAttribute("dateTime", usageLimit.resetsAt);
-    expect(screen.queryByText(/paused|wait/)).toBeNull();
-  });
-
-  it("shows the pause and the stop together, and the refresh failure once", async () => {
+describe("the new count on Needs you", () => {
+  it("announces nothing when the page opens, then the new count when a live update adds an item or a warning", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const usageLimit = { since: at(-60 * 60_000), resetsAt: at(4 * 60 * 60_000), limit: null };
-    let load: () => Promise<{ team: string; report: RunnerReport; lease: null }> = async () => ({ team: "WT", lease: null, report: { ...stopped(3 * 60_000), usageLimit } });
-    renderApp(fakeClient({ runners: async () => [await load()] }));
-    expect(await screen.findByText(/paused at a Claude usage limit/)).toBeInTheDocument();
-    expect(screen.getByText(/stopped claiming runs/)).toBeInTheDocument();
-    load = down;
-    await reload();
-    expect(screen.getAllByText("Could not refresh.")).toHaveLength(1);
-    expect(screen.getByText(/stopped claiming runs/).closest("p")).toHaveTextContent(/Could not refresh\.$/);
-  });
-
-  it("warns when the state of the claim does not load", async () => {
-    const report: CheckoutReport = {
-      status: "current",
-      base: "main",
-      commit: "abc1234def5678",
-      behind: 0,
-      reason: null,
-      reportedAt: at(0),
-    };
-    renderApp(fakeClient({ checkout: async () => ({ report }), runners: down }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(/^Could not load the state of the claim of the runner\.$/);
-    expect(outsideHead(screen.getAllByRole("status", unnamed))[0]).toHaveTextContent("Checkout at abc1234, current with origin/main.");
-  });
-
-  it("keeps the stop and says that it could not refresh when a refresh fails", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    let load: () => Promise<{ team: string; report: RunnerReport; lease: null }> = async () => ({ team: "WT", lease: null, report: stopped(3 * 60_000) });
-    renderApp(fakeClient({ runners: async () => [await load()] }));
-    const before = (await screen.findByText(/stopped claiming runs/)).closest("p")!;
-    expect(before).not.toHaveTextContent("Could not refresh.");
-    // A screen reader reads a change in a status that is already on the page.
-    expect(within(before).getAllByRole("status")[1]).toBeEmptyDOMElement();
-    load = down;
-    await reload();
-    const p = screen.getByText(/stopped claiming runs/).closest("p")!;
-    expect(p).toHaveTextContent(`The runner stopped claiming runs: ${reason}. Queued runs wait.`);
-    expect(p).toHaveTextContent(/Next try in 3 minutes\. Could not refresh\.$/);
-    expect(within(p).getAllByRole("status")[1]).toHaveTextContent(/^Could not refresh\.$/);
-  });
-
-  it("says that it could not refresh when a refresh fails after a report with no stop", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    let load: () => Promise<{ team: string; report: RunnerReport; lease: null }> = async () => ({ team: "WT", lease: null, report: { claimStop: null, usageLimit: null, repo: null, contract: null, reportedAt: at(0) } });
-    const client = fakeClient({ runners: async () => [await load()] });
+    let sightings = [sighting()];
+    let checkout = checkoutReport();
+    const client = fakeClient(quiet({ sightings: async () => sightings, checkout: async () => ({ report: checkout }) }));
     renderApp(client);
-    await vi.waitFor(() => expect(client.runners.list).toHaveBeenCalled());
-    await act(async () => {});
-    expect(screen.queryByText(/state of the claim/)).toBeNull();
-    load = down;
+    expect(await itemRows()).toHaveLength(1);
+    const status = within(page()).getByRole("status", { name: "New items" });
+    await waitFor(() => expect(client.disk.get).toHaveBeenCalled());
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(status).toBeEmptyDOMElement();
+
+    sightings = [sighting(), sighting({ id: "si2", issue: "WT-31" })];
     await reload();
-    expect(screen.getByText(/state of the claim/)).toHaveTextContent(
-      /^Could not refresh the state of the claim of the runner\.$/,
-    );
-    expect(screen.queryByText(/stopped claiming runs/)).toBeNull();
+    expect(await within(status).findByText("2 open items, 1 new.")).toBeInTheDocument();
+
+    checkout = checkoutReport({ status: "skipped", behind: 1, reason: "dirty" });
+    await reload();
+    expect(await within(status).findByText("3 open items, 1 new.")).toBeInTheDocument();
+    // Only the count is in the status, not the text of the rows.
+    expect(status).not.toHaveTextContent(/dirty|WT-31/);
+  });
+
+  it("announces nothing when a live update takes an item out", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let sightings = [sighting(), sighting({ id: "si2", issue: "WT-31" })];
+    renderApp(fakeClient(quiet({ sightings: async () => sightings })));
+    expect(await itemRows()).toHaveLength(2);
+    const status = within(page()).getByRole("status", { name: "New items" });
+    const added = watchAdditions(status);
+    sightings = [sighting()];
+    await reload();
+    await waitFor(async () => expect(await itemRows()).toHaveLength(1));
+    expect(status).toBeEmptyDOMElement();
+    expect(added()).toBe(0);
   });
 });

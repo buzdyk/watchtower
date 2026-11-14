@@ -1232,15 +1232,15 @@ describe("the disk hold on the questions page", () => {
     return v;
   };
 
-  it("names the low disks, says that an answer waits, and links to the Dashboard", async () => {
+  it("names the low disks, says that an answer waits, and links to the Ops page of the team", async () => {
     const v = await page({ disk: async () => held() });
     const line = (await v.findByText(/^Disk space of/)).closest("p")!;
     expect(line).toHaveTextContent(
-      "Disk space of WT is low: /var/lib/docker and / have less than 5.0 GiB free. No run starts or resumes, so a sent message or an answer waits until there is space again. See the Dashboard.",
+      "Disk space of WT is low: /var/lib/docker and / have less than 5.0 GiB free. No run starts or resumes, so a sent message or an answer waits until there is space again. See Ops.",
     );
     expect([...line.querySelectorAll("code")].map((c) => c.textContent)).toEqual(["/var/lib/docker", "/"]);
     expect(line.closest("[role=status]")).not.toBeNull();
-    expect(within(line).getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/");
+    expect(within(line).getByRole("link", { name: "Ops" })).toHaveAttribute("href", "/ops?team=WT");
   });
 
   it("shows the hold of the team of each open question, with the team in the line", async () => {

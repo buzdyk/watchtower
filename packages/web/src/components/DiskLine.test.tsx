@@ -1,4 +1,4 @@
-import { act, screen } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import type { DiskReport, DiskState } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fakeClient, renderApp, reload } from "../test/render.tsx";
@@ -19,17 +19,19 @@ const report = (over: Partial<DiskReport> = {}): DiskReport => ({
   reportedAt: ago(2 * 60_000),
   ...over,
 });
-// The checkout line has no report and its own status, so the disk line is the paragraph with "disk" in it.
-const line = async () => (await screen.findAllByText(/disk/i))[0]!.closest("p")!;
+// The checkout line has no report and its own status, so the disk line is the paragraph with "disk" in it. The Ops
+// page has more text after the runner rows.
+const rows = () => within(screen.getByRole("list", { name: "Runners" }));
+const line = async () => (await rows().findAllByText(/disk/i))[0]!.closest("p")!;
 const status = async () => (await line()).querySelector("[role=status]")!;
 // The text of each code element in an element: the paths of the disks.
 const code = (el: Element) => [...el.querySelectorAll("code")].map((c) => c.textContent);
-const render = (disk: () => Promise<DiskState>) => renderApp(fakeClient({ disk }));
+const render = (disk: () => Promise<DiskState>) => renderApp(fakeClient({ disk }), "/ops");
 const down = async (): Promise<never> => {
   throw new Error("down");
 };
 
-describe("the disks of the runner on the Dashboard", () => {
+describe("the disks of the runner on the Ops page", () => {
   it("shows the free space of each disk and the time of the check", async () => {
     render(async () => ({ report: report() }));
     const p = await line();

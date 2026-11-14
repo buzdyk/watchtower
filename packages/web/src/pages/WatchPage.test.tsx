@@ -4715,14 +4715,14 @@ describe("the disk hold on the watch page", () => {
     return v;
   };
 
-  it("names the low disks and the limit, says that the runs wait, and links to the Dashboard", async () => {
+  it("names the low disks and the limit, says that the runs wait, and links to the Ops page of the team", async () => {
     const v = await page({ disk: async () => held() });
     const line = (await v.findByText(/Disk space is low/)).closest("p")!;
     expect(line).toHaveTextContent(
-      "Disk space is low: /var/lib/docker and / have less than 5.0 GiB free. No run starts or resumes, so a sent message or an answer waits until there is space again. See the Dashboard.",
+      "Disk space is low: /var/lib/docker and / have less than 5.0 GiB free. No run starts or resumes, so a sent message or an answer waits until there is space again. See Ops.",
     );
     expect(line.closest("[role=status]")).not.toBeNull();
-    expect(within(line).getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/");
+    expect(within(line).getByRole("link", { name: "Ops" })).toHaveAttribute("href", "/ops?team=WT");
   });
 
   it("shows no line when the runner does not hold the runs", async () => {

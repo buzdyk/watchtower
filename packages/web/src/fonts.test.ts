@@ -115,7 +115,7 @@ describe("fonts", () => {
   });
 
   it("gives counts and times tabular numbers", () => {
-    expect(rule("time, table, .count, .run-time, .dashboard-count")).toMatch(/font-variant-numeric:\s*tabular-nums;/);
+    expect(rule("time, table, .count, .run-time, .needs-time")).toMatch(/font-variant-numeric:\s*tabular-nums;/);
     expect(rule(".run-count")).toMatch(/font-variant-numeric:\s*tabular-nums;/);
     expect(rule(".issue")).toMatch(/font-variant-numeric:\s*tabular-nums;/);
     expect(rule(".process-node-count")).toMatch(/font-variant-numeric:\s*tabular-nums;/);
