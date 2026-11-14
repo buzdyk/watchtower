@@ -720,7 +720,7 @@ function ReleaseLine({ release }: { release: ReleaseListItem }) {
   );
 }
 
-// A full row has no title line: its name gives the status and the short SHA, which the row does not show.
+// The name of a full row gives the short SHA and the status, which the row does not show.
 function ReleaseRow({ release }: { release: ReleaseListItem }) {
   const id = useId();
   const sha = release.sha ? release.sha.slice(0, 7) : release.status === "running" ? "no SHA yet" : "no SHA";
@@ -842,7 +842,7 @@ function PublishMeta({ release, date = true }: { release: Release; date?: boolea
 
 type CardProps = {
   action: OpsAction;
-  // False: the card does not show the last op. The release list shows each release with its own summary.
+  // False: the card shows no last op, summary or error.
   lastOp?: boolean;
   // The last op of the action, or null when the action has no op.
   run: Run | null;

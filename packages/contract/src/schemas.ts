@@ -1911,8 +1911,8 @@ export const Release = z.object({
   publishError: z.string().nullable(),
 });
 
-// One item of GET /releases: the release with the summary of its run, the report of op_finish. Null while the run
-// runs, and when the run ended with no summary.
+// One item of GET /releases: the release with the summary of its run. Null while the run runs, and when the run ended
+// with no summary.
 export const ReleaseListItem = Release.extend({ summary: z.string().nullable() });
 
 // The body of PUT /runs/:id/release: the end of the release. The API fills the issue of each PR from the watches.
