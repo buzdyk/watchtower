@@ -1,5 +1,5 @@
 import { createReadStream } from "node:fs";
-import { stat } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
@@ -11,26 +11,48 @@ import { HttpError, validate } from "../http.ts";
 // Compose mounts the checkout at /app, so the api reads the package that make install of the checkout packed.
 export const RUNNER_PACKAGE_DIR = fileURLToPath(new URL("../../../../.data/runner-package", import.meta.url));
 
+// The newest package of the contract in the directory, with its digest and size, or null. scripts/runner-package
+// writes <contract>.<digest>.tgz with a rename, then removes the other packages: between the two steps, the directory
+// has two packages of the contract.
+async function findPackage(dir: string, contract: string) {
+  const names = await readdir(dir).catch(() => [] as string[]);
+  const pattern = new RegExp(`^${contract}\\.([0-9a-f]{64})\\.tgz$`);
+  let found: { path: string; digest: string; size: number; mtime: number } | null = null;
+  for (const name of names) {
+    const digest = pattern.exec(name)?.[1];
+    if (!digest) continue;
+    const path = join(dir, name);
+    const s = await stat(path).catch(() => null);
+    if (!s?.isFile()) continue;
+    if (!found || s.mtimeMs > found.mtime) found = { path, digest, size: s.size, mtime: s.mtimeMs };
+  }
+  return found;
+}
+
 // GET /runner-package?contract=<v>: the runner package of the contract version of the api, as gzip tar (ADR 0033,
-// Runner package). The file <contract>.tgz is the map from a contract version to a package. 404 for another contract,
-// or when make install did not pack the package of this contract yet.
+// Runner package). The file <contract>.<digest>.tgz is the map from a contract version to a package. The ETag is the
+// digest of the files of the package, as the file DIGEST of the package has it: watchtower start installs the package
+// when the ETag is not the DIGEST of its current package. HEAD gives the same headers with no body. 404 for another
+// contract, or when make install did not pack the package of this contract yet.
 export function runnerPackageRoutes({ contract, dir = RUNNER_PACKAGE_DIR }: { contract: string; dir?: string }) {
   return new Hono().get("/", async (c) => {
     const query = validate(RunnerPackageQuery, c.req.query());
     if (query.contract !== contract) {
       throw new HttpError(404, { error: `the api serves only the package of its contract ${contract}` });
     }
-    const path = join(dir, `${contract}.tgz`);
-    const size = await stat(path).then(
-      (s) => (s.isFile() ? s.size : null),
-      () => null,
-    );
-    if (size === null) {
+    const found = await findPackage(dir, contract);
+    if (found === null) {
       throw new HttpError(404, { error: `no package of contract ${contract}: run make install in the checkout of the api` });
     }
-    const body = Readable.toWeb(createReadStream(path)) as ReadableStream;
-    return new Response(body, {
-      headers: { "content-type": "application/gzip", "content-length": String(size), "cache-control": "no-store" },
-    });
+    const headers = {
+      "content-type": "application/gzip",
+      "content-length": String(found.size),
+      "cache-control": "no-store",
+      etag: `"${found.digest}"`,
+    };
+    // Hono runs the GET route for a HEAD request. The route does not open the file for a HEAD request.
+    if (c.req.method === "HEAD") return new Response(null, { headers });
+    const body = Readable.toWeb(createReadStream(found.path)) as ReadableStream;
+    return new Response(body, { headers });
   });
 }

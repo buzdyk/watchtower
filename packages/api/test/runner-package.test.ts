@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -12,14 +12,19 @@ describe("GET /runner-package", () => {
     for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true });
   });
 
-  async function withPackage(bytes: Buffer | null) {
+  const DIGEST = "d".repeat(64);
+
+  async function withPackage(bytes: Buffer | null, digest = DIGEST) {
     const dir = await mkdtemp(join(tmpdir(), "runner-package-"));
     dirs.push(dir);
-    if (bytes) await writeFile(join(dir, `${CONTRACT_VERSION}.tgz`), bytes);
+    if (bytes) await writeFile(join(dir, `${CONTRACT_VERSION}.${digest}.tgz`), bytes);
     const ctx = await setup({ runnerPackageDir: dir });
-    const get = (query: string, token: string | null = TOKEN) =>
-      ctx.app.request(`/runner-package${query}`, { headers: token === null ? {} : { authorization: `Bearer ${token}` } });
-    return { ...ctx, get };
+    const get = (query: string, token: string | null = TOKEN, method = "GET") =>
+      ctx.app.request(`/runner-package${query}`, {
+        method,
+        headers: token === null ? {} : { authorization: `Bearer ${token}` },
+      });
+    return { ...ctx, dir, get };
   }
 
   it("serves the package of the contract of the api as gzip", async () => {
@@ -30,6 +35,32 @@ describe("GET /runner-package", () => {
     expect(res.headers.get("content-type")).toBe("application/gzip");
     expect(res.headers.get("content-length")).toBe(String(bytes.length));
     expect(Buffer.from(await res.arrayBuffer())).toEqual(bytes);
+  });
+
+  // watchtower start compares the ETag with the DIGEST of the current package: a new digest with the same contract is
+  // a new package to install.
+  it("gives the digest of the file name of the package as its ETag, on GET and on HEAD", async () => {
+    const bytes = Buffer.from([0x1f, 0x8b, 8, 0, 1, 2, 3]);
+    const { get } = await withPackage(bytes);
+    const res = await get(`?contract=${CONTRACT_VERSION}`);
+    expect(res.headers.get("etag")).toBe(`"${DIGEST}"`);
+    const head = await get(`?contract=${CONTRACT_VERSION}`, TOKEN, "HEAD");
+    expect(head.status).toBe(200);
+    expect(head.headers.get("etag")).toBe(`"${DIGEST}"`);
+    expect(head.headers.get("content-length")).toBe(String(bytes.length));
+    expect(head.body).toBeNull();
+  });
+
+  it("serves the newest package of the contract when the directory has two, and no file of another name", async () => {
+    const { dir, get } = await withPackage(Buffer.from("old"));
+    const newer = "e".repeat(64);
+    await writeFile(join(dir, `${CONTRACT_VERSION}.${newer}.tgz`), "new");
+    await utimes(join(dir, `${CONTRACT_VERSION}.${DIGEST}.tgz`), new Date(1_000_000), new Date(1_000_000));
+    await writeFile(join(dir, `${CONTRACT_VERSION}.tgz`), "no digest");
+    await writeFile(join(dir, `${CONTRACT_VERSION}.${"f".repeat(64)}.tgz.tmp`), "not a package");
+    const res = await get(`?contract=${CONTRACT_VERSION}`);
+    expect(res.headers.get("etag")).toBe(`"${newer}"`);
+    expect(await res.text()).toBe("new");
   });
 
   it("gives 404 for another contract, and 400 for a query with no contract or a contract that is not 64 hex", async () => {
