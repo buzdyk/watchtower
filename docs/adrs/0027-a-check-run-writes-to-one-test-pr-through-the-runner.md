@@ -2,6 +2,8 @@
 
 [ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md) gives each team its own runner. Only the runner of the `WT` team starts check runs and writes to the test PR.
 
+[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves `release_test_pr` and `merge_hold_paths` from `watchtower.yaml` to the runner settings of the team in the store.
+
 Status: accepted
 Date: 2026-11-07
 

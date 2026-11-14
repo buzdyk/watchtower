@@ -1,5 +1,7 @@
 # 0030. A search session reads the web for scoping runs and chats
 
+[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves `merge_hold_paths` from `watchtower.yaml` to the runner settings of the team in the store.
+
 Status: accepted
 Date: 2026-11-07
 

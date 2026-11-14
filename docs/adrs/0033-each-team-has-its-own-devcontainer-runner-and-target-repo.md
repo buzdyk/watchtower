@@ -1,5 +1,7 @@
 # 0033. Each team has its own devcontainer, runner and target repo
 
+[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves the runner settings from `watchtower.yaml` to the store. The runner reads the settings of its team from the api. The process profile is the bundle of the team ([ADR 0034](0034-the-store-holds-the-instructions-of-the-runs.md)).
+
 Status: accepted
 Date: 2026-11-10
 

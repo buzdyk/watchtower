@@ -6,6 +6,8 @@
 
 [ADR 0030](0030-a-search-session-reads-the-web-for-scoping-runs-and-chats.md) adds the file of the search session, `packages/runner/src/search.ts`, to the default hold paths and to `merge_hold_paths` of `watchtower.yaml`: it holds the limits of the search session.
 
+[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves `auto_merge` and `merge_hold_paths` from `watchtower.yaml` to the runner settings of the team in the store. The default hold paths are the `merge_hold_paths` of `DEFAULT_TEAM_SETTINGS` in `packages/contract/src/settings.ts`, for a team with no settings version. The list loses `watchtower.yaml`. It gains the check files of the settings and of the bundles: `packages/runner/src/tools.ts`, `packages/runner/src/handoff-tools.ts`, `packages/runner/src/answer-tools.ts`, `packages/runner/src/issue-tools.ts`, `packages/runner/src/scoping-tools.ts`, `packages/runner/src/ops-tools.ts`, `packages/runner/src/mcp-servers.ts`, `packages/runner/src/run-env.ts`, `packages/contract/src/client.ts`, `packages/contract/src/settings.ts`, `packages/api/src/routes/settings.ts`, `packages/api/src/routes/bundles.ts`, `packages/api/src/bundle-seed.ts`, `packages/runner/src/bundle.ts`, `packages/runner/test/bundles.test.ts` and `packages/runner/test/settings.test.ts`.
+
 Status: accepted
 Date: 2026-10-31
 
