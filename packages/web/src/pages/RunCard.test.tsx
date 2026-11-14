@@ -150,6 +150,11 @@ describe("handoff shape", () => {
     expect(row).toHaveTextContent("Proof shots, Jev was not sure, 75% that output proof is enough");
   });
 
+  it("does not round a threshold just over a whole percent down to it, and shows that whole percent", () => {
+    const row = handoff(shape({ ...jev, proofReason: "jev-unsure", pOutput: 0.75, outputThreshold: 0.7500001, reviewReason: "jev-unsure" }));
+    expect(row).toHaveTextContent("Proof shots, Jev was not sure, 75% that output proof is enough");
+  });
+
   it("limits a jev-unsure axis under a threshold of less than 1% to 0%, not less", () => {
     const row = handoff(shape({ ...jev, proofReason: "jev-unsure", pOutput: 0.002, outputThreshold: 0.004, reviewReason: "jev-unsure" }));
     expect(row).toHaveTextContent("Proof shots, Jev was not sure, 0% that output proof is enough");
