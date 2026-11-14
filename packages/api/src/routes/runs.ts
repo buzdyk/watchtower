@@ -378,7 +378,7 @@ export async function insertRun(
   const at = now();
   const [row] = await store
     .insert(runs)
-    .values({ id: randomUUID(), ...run, kind, prompt, baseSha, fromSighting, status: "queued", createdAt: at, updatedAt: at })
+    .values({ id: randomUUID(), ...run, kind, prompt, baseSha, fromSighting, status: "queued", createdAt: at, updatedAt: at, statusAt: at })
     .returning(fields(runs));
   // A new run has no stack report, no bundle version and no usage row.
   return toRun({ run: row!, stack: null, version: null, usage: null }, null);
@@ -393,7 +393,7 @@ export async function stopRun(tx: Store, run: RunRow, error: string): Promise<Ru
   const at = now();
   const [row] = await tx
     .update(runs)
-    .set({ status: "failed", error, stoppedAt: at, turnWakeupId: null, forcedAt: null, updatedAt: at })
+    .set({ status: "failed", error, stoppedAt: at, turnWakeupId: null, forcedAt: null, updatedAt: at, statusAt: at })
     .where(eq(runs.id, run.id))
     .returning(fields(runs));
   const acked = await tx
@@ -478,7 +478,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
           .limit(1);
         const [row] = await tx
           .update(runs)
-          .set({ status: "running", claimedAt: at, updatedAt: at, turnWakeupId: null, turnRunner: runner, bundleVersionId: null })
+          .set({ status: "running", claimedAt: at, updatedAt: at, statusAt: at, turnWakeupId: null, turnRunner: runner, bundleVersionId: null })
           .where(and(eq(runs.id, oldest), eq(runs.status, "queued")))
           .returning(fields(runs));
         return row && withStack(tx, row);
@@ -627,9 +627,11 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         // also when the body sends one.
         const { heldBy, ...rest } = set;
         const change = (input.status ?? run.status) === "queued" ? set : rest;
+        // Only a change of status sets statusAt: a write of the same status keeps it.
+        const statusAt = input.status && input.status !== run.status ? { statusAt: at } : {};
         const [row] = await tx
           .update(runs)
-          .set({ ...queue, ...change, ...turn, ...turnWakeup, updatedAt: at })
+          .set({ ...queue, ...change, ...turn, ...turnWakeup, ...statusAt, updatedAt: at })
           .where(and(eq(runs.id, run.id), turnGate(input.status)))
           .returning(fields(runs));
         // The global write lock of db.write (ADR 0014) runs the writes one after the other on any pool
@@ -662,9 +664,10 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         requireTurnRunner(run, runner);
         if (!resumeAt && (await interruptsInARow(tx, run.id)) >= INTERRUPT_LIMIT) {
           const error = `Interrupted ${INTERRUPT_LIMIT} times in a row.`;
+          const at = now();
           const [row] = await tx
             .update(runs)
-            .set({ status: "failed", error, forcedAt: null, updatedAt: now() })
+            .set({ status: "failed", error, forcedAt: null, updatedAt: at, statusAt: at })
             .where(eq(runs.id, run.id))
             .returning(fields(runs));
           if (!row!.sdkSessionId) await withdrawWaitingFixes(tx, row!);
@@ -675,9 +678,10 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
           ? { reason: "usage-limit" as const, dueAt: resumeAt }
           : { reason: "runner-restarted" as const };
         await addWakeup(tx, { ...wakeup, runId: run.id, refId: run.id });
+        const at = now();
         const [row] = await tx
           .update(runs)
-          .set({ status: "interrupted", error: reason, updatedAt: now() })
+          .set({ status: "interrupted", error: reason, updatedAt: at, statusAt: at })
           .where(eq(runs.id, run.id))
           .returning(fields(runs));
         return withStack(tx, row!);

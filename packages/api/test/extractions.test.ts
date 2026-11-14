@@ -501,8 +501,8 @@ describe("scope and dev", () => {
     await t.db.execute(sql`INSERT INTO watches (id, issue, team, created_at) VALUES ('w2', NULL, 'WT', '2026-01-01T00:00:00.000Z')`);
     await t.db.execute(
       sql.raw(`CREATE FUNCTION rival() RETURNS trigger AS $$ BEGIN
-        INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at)
-          VALUES (${id}, 'w2', ${issue}, NEW.kind, 'rival', 'queued', NEW.created_at, NEW.updated_at);
+        INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at, status_at)
+          VALUES (${id}, 'w2', ${issue}, NEW.kind, 'rival', 'queued', NEW.created_at, NEW.updated_at, NEW.status_at);
         RETURN NEW;
       END $$ LANGUAGE plpgsql`),
     );

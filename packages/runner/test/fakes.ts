@@ -213,6 +213,7 @@ export function run(over: Partial<Run> = {}): Run {
     lastHeartbeatAt: null,
     createdAt: now,
     updatedAt: now,
+    statusAt: now,
     claimedAt: now,
     stack: null,
     opsAction: null,

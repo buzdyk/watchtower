@@ -423,6 +423,8 @@ export const runs = pgTable(
     lastHeartbeatAt: timestamptz("last_heartbeat_at"),
     createdAt: timestamptz("created_at").notNull(),
     updatedAt: timestamptz("updated_at").notNull(),
+    // The time of the last change of status (Run.statusAt). Each write that changes the status sets it.
+    statusAt: timestamptz("status_at").notNull(),
     claimedAt: timestamptz("claimed_at"),
     // The open blockers that hold a queued dev run. Empty when the run is not held.
     heldBy: jsonb("held_by").$type<string[]>().notNull().default([]),
