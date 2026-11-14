@@ -747,7 +747,7 @@ describe("ops prompts", () => {
       expect(prompt).toContain('"drain" asks the running runs to stop at a safe point, and waits for them at most 20 minutes before the restart.');
     }
     for (const prompt of [opsPrompt("runner"), opsPrompt("up"), opsPrompt("release")]) {
-      expect(prompt).toContain('A run that is still in a turn then is cut, as on "go-on". Each run resumes after the restart.');
+      expect(prompt).toContain('A run that is still in a turn then is cut, as on "go-on". Each run resumes after the restart, unless a cut run reached the limit of interrupts in a row (INTERRUPT_LIMIT): then it fails.');
       expect(prompt).not.toContain("10 minutes");
     }
   });
