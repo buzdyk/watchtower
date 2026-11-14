@@ -1,6 +1,6 @@
 # 0034. The store holds the instructions of the runs
 
-[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves the settings of `watchtower.yaml`, which this ADR leaves out, to the store. It makes the files of the write check of the Edit row default hold paths: `packages/api/src/routes/bundles.ts`, `packages/api/src/bundle-seed.ts`, `packages/runner/src/bundle.ts`, `packages/contract/src/client.ts`, `packages/runner/test/bundles.test.ts`, the tool lists of the runs and of the ops session (`packages/runner/src/tools.ts` and `packages/runner/src/*-tools.ts`) and the MCP server build, `packages/runner/src/mcp-servers.ts`.
+[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves the settings of `watchtower.yaml`, which this ADR leaves out, to the store. It makes the files of the write check of the Edit row default hold paths: `packages/api/src/routes/bundles.ts`, `packages/api/src/bundle-seed.ts`, `packages/runner/src/bundle.ts`, `packages/contract/src/client.ts`, `packages/runner/src/run-env.ts`, `packages/runner/test/bundles.test.ts`, the tool lists of the runs and of the ops session (`packages/runner/src/tools.ts` and `packages/runner/src/*-tools.ts`) and the MCP server build, `packages/runner/src/mcp-servers.ts`.
 
 Status: accepted
 Date: 2026-11-13
