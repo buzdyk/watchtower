@@ -64,10 +64,10 @@ describe("the action of the Jev hint (WATCHTOWER_EXTRACTION_AUTO)", () => {
     const { client, run, e } = await recorded();
     await client.runs.update(run.id, { sdkSessionId: "sdk-1" });
     await client.runs.update(run.id, { status: "done" });
-    await client.watches.startRun(run.watchId, { kind: "handoff", prompt: "" });
+    await client.watches.startRun(run.watchId!, { kind: "handoff", prompt: "" });
     await hint(client, e.id, "fix");
     expect(await client.extractions.get(e.id)).toMatchObject({ status: "fixing", decidedBy: "jev" });
-    expect(await userMessages(client, run.watchId)).toEqual([expect.objectContaining({ text: fixHereMessage(e), runId: null })]);
+    expect(await userMessages(client, run.watchId!)).toEqual([expect.objectContaining({ text: fixHereMessage(e), runId: null })]);
     expect(await client.wakeups.pending()).toEqual([]);
   });
 
@@ -75,10 +75,10 @@ describe("the action of the Jev hint (WATCHTOWER_EXTRACTION_AUTO)", () => {
     const { client, run, e } = await recorded();
     await client.runs.update(run.id, { sdkSessionId: "sdk-1" });
     await client.runs.update(run.id, { status: "done" });
-    await client.watches.startRun(run.watchId, { kind: "scoping", prompt: "Scope more." });
+    await client.watches.startRun(run.watchId!, { kind: "scoping", prompt: "Scope more." });
     await hint(client, e.id, "fix");
     expect(await client.extractions.get(e.id)).toMatchObject({ status: "unfiled", decidedBy: null });
-    expect(await userMessages(client, run.watchId)).toEqual([]);
+    expect(await userMessages(client, run.watchId!)).toEqual([]);
   });
 
   it("takes no action on the answer fix when Fix here is not available", async () => {

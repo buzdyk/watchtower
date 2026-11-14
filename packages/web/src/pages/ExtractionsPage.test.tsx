@@ -521,7 +521,7 @@ describe("extractions page", () => {
       expect(await within(card).findByText("fixing")).toBeInTheDocument();
     });
 
-    it("no Fix here when the latest run of the watch is a queued answer run", async () => {
+    it("Fix here is disabled when the latest run of the watch is a queued answer run", async () => {
       const runs = async () => [
         run({ id: "r2", watchId: "w1", kind: "answer" }),
         run({ watchId: "w1", kind: "implementation", status: "done", worktree: "/repos/wt-12" }),
@@ -529,7 +529,7 @@ describe("extractions page", () => {
       const v = view(fakeClient({ allExtractions: async () => [extraction()], watches: async () => [watch()], runs }), "/inbox/extractions");
       const card = await within(page(v)).findByRole("article", { name: "Retry the Linear sync" });
       await within(card).findByRole("button", { name: "Drop" });
-      expect(within(card).queryByRole("button", { name: "Fix here" })).toBeNull();
+      expect(within(card).getByRole("button", { name: "Fix here" })).toBeDisabled();
     });
 
     it("File: the card stays in its place until the next load, then the order of the api shows", async ({ signal }) => {

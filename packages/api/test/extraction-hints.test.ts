@@ -73,7 +73,7 @@ describe("extraction hints", () => {
     const { client, run } = await recorded();
     await client.runs.update(run.id, { worktree: "/wt/WT-1", sdkSessionId: "sdk-1" });
     await client.runs.update(run.id, { status: "done" });
-    await client.watches.startRun(run.watchId, { kind: "handoff", prompt: "" });
+    await client.watches.startRun(run.watchId!, { kind: "handoff", prompt: "" });
     expect(await client.extractions.pendingHints(EXTRACTION_QUESTION)).toMatchObject([{ worktree: "/wt/WT-1" }]);
   });
 
@@ -81,7 +81,7 @@ describe("extraction hints", () => {
     const { client, run } = await recorded();
     await client.runs.update(run.id, { worktree: "/wt/WT-1", sdkSessionId: "sdk-1" });
     await client.runs.update(run.id, { status: "done" });
-    await client.watches.startRun(run.watchId, { kind: "scoping", prompt: "Scope more." });
+    await client.watches.startRun(run.watchId!, { kind: "scoping", prompt: "Scope more." });
     expect(await client.extractions.pendingHints(EXTRACTION_QUESTION)).toMatchObject([{ worktree: null }]);
   });
 

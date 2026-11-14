@@ -1532,7 +1532,7 @@ describe("watch extractions", () => {
       });
 
       // Each kind of run, queued with no worktree: only a kind that the runner starts in the worktree of the issue
-      // shows Fix here. A null kind gets its kind at the claim, so it shows no Fix here.
+      // enables Fix here. A null kind gets its kind at the claim, so it disables Fix here.
       const shows: [RunKind | null, boolean][] = [
         ["implementation", true],
         ["handoff", true],
@@ -1557,7 +1557,7 @@ describe("watch extractions", () => {
         ["the latest run ended before its agent started", { kind: "handoff", status: "failed", worktree: "/wt/WT-12" }, false],
       ];
       for (const [name, latest, show] of latestRuns) {
-        it(`${show ? "shows Fix here with the note" : "shows no Fix here"} when ${name}`, async ({ signal }) => {
+        it(`${show ? "shows Fix here with the note" : "shows Fix here disabled"} when ${name}`, async ({ signal }) => {
           const user = setupUser(signal);
           const { v } = extractions(async () => [extraction()], { getWatch: async () => withRuns(inWorktree, run({ id: "r2", ...latest })) });
           await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
@@ -1567,13 +1567,14 @@ describe("watch extractions", () => {
           if (show) {
             expect(await within(card).findByRole("button", { name: "Fix here" })).toHaveAccessibleDescription(note);
           } else {
-            expect(buttons(card)).toEqual(["Drop", "Scope", "Dev", "File"]);
+            expect(buttons(card)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File"]);
+            expect(within(card).getByRole("button", { name: "Fix here" })).toBeDisabled();
             expect(within(card).queryByText(note)).toBeNull();
           }
         });
       }
 
-      it("shows no Fix here when the PR of the watch merged", async ({ signal }) => {
+      it("shows Fix here disabled when the PR of the watch merged", async ({ signal }) => {
         const user = setupUser(signal);
         const watch = { ...withRuns(inWorktree, handoff), prMergedAt: "2026-10-20T11:00:00.000Z" };
         const { v } = extractions(async () => [extraction()], { getWatch: async () => watch });
@@ -1581,7 +1582,8 @@ describe("watch extractions", () => {
         const card = v.getByRole("article", { name: "Retry the Linear sync" });
         // The watch with its runs has loaded.
         await v.findByRole("log", { name: "Messages", hidden: true });
-        expect(buttons(card)).toEqual(["Drop", "Scope", "Dev", "File"]);
+        expect(buttons(card)).toEqual(["Drop", "Fix here", "Scope", "Dev", "File"]);
+        expect(within(card).getByRole("button", { name: "Fix here" })).toBeDisabled();
         expect(within(card).queryByText(note)).toBeNull();
       });
     });

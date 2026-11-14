@@ -139,7 +139,7 @@ describe("POST /runs/:id/stop", () => {
   it("acks the chat-reply wakeup of the turn that the stop ends with delivered false when its message is not a Fix here message", async () => {
     const { client, db } = await setup();
     const run = await runIn(client, "waiting");
-    const message = await client.watches.addMessage(run.watchId, { text: "Use SQLite." });
+    const message = await client.watches.addMessage(run.watchId!, { text: "Use SQLite." });
     const [wakeup] = await pendingOf(client, run.id);
     // The runner locks the turn of the wakeup, and the user stops the run before the ack.
     await client.runs.update(run.id, { status: "running", wakeupId: wakeup!.id, runner: RUNNER });

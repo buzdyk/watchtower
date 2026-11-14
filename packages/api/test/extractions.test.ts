@@ -679,14 +679,14 @@ describe("fix here", () => {
     async function queuedHandoff() {
       const t = await inWorktree();
       await t.client.runs.update(t.run.id, { status: "done" });
-      const handoff = await t.client.watches.startRun(t.run.watchId, { kind: "handoff", prompt: "" });
+      const handoff = await t.client.watches.startRun(t.run.watchId!, { kind: "handoff", prompt: "" });
       return { ...t, handoff };
     }
 
     it("accepts Fix here, and the message waits until the run gets its session", async () => {
       const { client, run, e, handoff } = await queuedHandoff();
       expect(await client.extractions.fixHere(e.id)).toMatchObject({ status: "fixing", decidedBy: "user" });
-      const messages = await userMessages(client, run.watchId);
+      const messages = await userMessages(client, run.watchId!);
       expect(messages).toEqual([expect.objectContaining({ text: fixHereMessage(e), runId: null })]);
       // No run reads the message yet: the done dev run does not get it, and the handoff has no session.
       expect(await client.wakeups.pending()).toEqual([]);
@@ -704,7 +704,7 @@ describe("fix here", () => {
       const { client, run, e, handoff } = await queuedHandoff();
       expect(await client.runs.claim()).toMatchObject({ id: handoff.id, status: "running", worktree: null, sdkSessionId: null });
       expect(await client.extractions.fixHere(e.id)).toMatchObject({ status: "fixing", decidedBy: "user" });
-      const messages = await userMessages(client, run.watchId);
+      const messages = await userMessages(client, run.watchId!);
       expect(messages).toEqual([expect.objectContaining({ text: fixHereMessage(e), runId: null })]);
       expect(await client.wakeups.pending()).toEqual([]);
       await client.runs.update(handoff.id, { worktree: "/wt/WT-1", branch: "wt-1", sdkSessionId: "sdk-2" });
@@ -738,7 +738,7 @@ describe("fix here", () => {
         const { status, body } = await call("POST", `/extractions/${e.id}/fix-here`);
         if (error) {
           expect({ status, body }).toEqual({ status: 409, body: { error } });
-          expect(await userMessages(client, run.watchId)).toEqual([]);
+          expect(await userMessages(client, run.watchId!)).toEqual([]);
         } else {
           expect(status).toBe(200);
           expect(body).toMatchObject({ status: "fixing" });
@@ -768,12 +768,12 @@ describe("fix here", () => {
         it(`withdraws the message and unfiles the extraction when ${end}, and the next ${next} run gets no message`, async () => {
           const { client, run, e, handoff } = await queuedHandoff();
           await client.extractions.fixHere(e.id);
-          const [message] = await userMessages(client, run.watchId);
+          const [message] = await userMessages(client, run.watchId!);
           await client.runs.update(handoff.id, { status: "running" });
           await endRun(client, handoff.id);
           expect(await client.extractions.get(e.id)).toMatchObject({ status: "unfiled", decidedBy: null });
-          expect(await userMessages(client, run.watchId)).toEqual([expect.objectContaining({ id: message!.id, withdrawnAt: expect.any(String) })]);
-          const later = await client.watches.startRun(run.watchId, { kind: next, prompt: "More." });
+          expect(await userMessages(client, run.watchId!)).toEqual([expect.objectContaining({ id: message!.id, withdrawnAt: expect.any(String) })]);
+          const later = await client.watches.startRun(run.watchId!, { kind: next, prompt: "More." });
           await client.runs.update(later.id, { status: "running", sdkSessionId: "sdk-3" });
           expect((await client.wakeups.pending()).filter((w) => w.reason === "chat-reply" && w.refId === message!.id)).toEqual([]);
         });
@@ -786,11 +786,11 @@ describe("fix here", () => {
       const [wakeup] = await client.wakeups.pending();
       await client.wakeups.ack(wakeup!.id);
       await client.runs.update(run.id, { status: "done" });
-      const handoff = await client.watches.startRun(run.watchId, { kind: "handoff", prompt: "" });
+      const handoff = await client.watches.startRun(run.watchId!, { kind: "handoff", prompt: "" });
       await client.runs.update(handoff.id, { status: "running" });
       await client.runs.update(handoff.id, { status: "failed", error: "no PR" });
       expect(await client.extractions.get(e.id)).toMatchObject({ status: "fixing" });
-      expect(await userMessages(client, run.watchId)).toEqual([expect.objectContaining({ withdrawnAt: null })]);
+      expect(await userMessages(client, run.watchId!)).toEqual([expect.objectContaining({ withdrawnAt: null })]);
     });
 
     it("withdraws the Fix here message when the user stops the run in the setup of its turn: no agent got it", async () => {
@@ -802,13 +802,13 @@ describe("fix here", () => {
       await client.runs.update(run.id, { status: "running", wakeupId: wakeup!.id, runner: randomUUID() });
       await client.runs.stop(run.id);
       expect(await client.extractions.get(e.id)).toMatchObject({ status: "unfiled", decidedBy: null });
-      const [message] = await userMessages(client, run.watchId);
+      const [message] = await userMessages(client, run.watchId!);
       expect(message).toMatchObject({ withdrawnAt: expect.any(String) });
       const [acked] = await db.select().from(wakeups).where(eq(wakeups.id, wakeup!.id));
       expect(acked).toMatchObject({ ackedAt: expect.any(String), delivered: false });
       // No later run of the watch gets the withdrawn message, also not an answer run or a scoping run.
       for (const kind of ["answer", "scoping"] as const) {
-        const later = await client.watches.startRun(run.watchId, { kind, prompt: "More." });
+        const later = await client.watches.startRun(run.watchId!, { kind, prompt: "More." });
         await client.runs.update(later.id, { status: "running", sdkSessionId: `sdk-${kind}` });
         expect((await client.wakeups.pending()).filter((w) => w.reason === "chat-reply" && w.refId === message!.id)).toEqual([]);
         expect(await client.extractions.get(e.id)).toMatchObject({ status: "unfiled" });
@@ -826,9 +826,9 @@ describe("fix here", () => {
       await client.wakeups.ack(wakeup!.id);
       await client.runs.stop(run.id);
       expect(await client.extractions.get(e.id)).toMatchObject({ status: "fixing" });
-      const [message] = await userMessages(client, run.watchId);
+      const [message] = await userMessages(client, run.watchId!);
       expect(message).toMatchObject({ withdrawnAt: null });
-      const later = await client.watches.startRun(run.watchId, { kind: "answer", prompt: "More." });
+      const later = await client.watches.startRun(run.watchId!, { kind: "answer", prompt: "More." });
       await client.runs.update(later.id, { status: "running", sdkSessionId: "sdk-answer" });
       expect((await client.wakeups.pending()).filter((w) => w.reason === "chat-reply" && w.refId === message!.id)).toEqual([]);
       expect(await client.extractions.get(e.id)).toMatchObject({ status: "fixing" });
@@ -839,13 +839,13 @@ describe("fix here", () => {
       // Run A ends failed with no session, and the queued handoff B follows it. Fix here waits for B.
       await client.runs.update(a.id, { status: "running" });
       await client.runs.update(a.id, { status: "failed", error: "no PR" });
-      const b = await client.watches.startRun(run.watchId, { kind: "handoff", prompt: "" });
+      const b = await client.watches.startRun(run.watchId!, { kind: "handoff", prompt: "" });
       await client.extractions.fixHere(e.id);
-      const [message] = await userMessages(client, run.watchId);
+      const [message] = await userMessages(client, run.watchId!);
       // A later write to A, with no status: A is not the latest run, so the message of B stays.
       await client.runs.update(a.id, { error: "no PR, and no retry" });
       expect(await client.extractions.get(e.id)).toMatchObject({ status: "fixing" });
-      expect(await userMessages(client, run.watchId)).toEqual([expect.objectContaining({ id: message!.id, withdrawnAt: null })]);
+      expect(await userMessages(client, run.watchId!)).toEqual([expect.objectContaining({ id: message!.id, withdrawnAt: null })]);
       await client.runs.update(b.id, { status: "running", worktree: "/wt/WT-1", branch: "wt-1", sdkSessionId: "sdk-2" });
       expect((await client.wakeups.pending()).filter((w) => w.reason === "chat-reply")).toEqual([
         expect.objectContaining({ runId: b.id, refId: message!.id }),
@@ -860,17 +860,17 @@ describe("fix here", () => {
         status: 409,
         body: { error: "the latest run of the watch ended before its agent started" },
       });
-      expect(await userMessages(client, run.watchId)).toEqual([]);
+      expect(await userMessages(client, run.watchId!)).toEqual([]);
     });
 
     it("refuses Fix here when the queued run is an answer run", async () => {
       const { call, client, run, e } = await inWorktree();
       await client.runs.update(run.id, { status: "done" });
-      await client.watches.startRun(run.watchId, { kind: "answer", prompt: "" });
+      await client.watches.startRun(run.watchId!, { kind: "answer", prompt: "" });
       const { status, body } = await call("POST", `/extractions/${e.id}/fix-here`);
       expect(status).toBe(409);
       expect(JSON.stringify(body)).toContain("answer run");
-      expect(await userMessages(client, run.watchId)).toEqual([]);
+      expect(await userMessages(client, run.watchId!)).toEqual([]);
     });
 
     it("refuses Fix here when the run is stopped before it gets its worktree", async () => {
@@ -882,22 +882,22 @@ describe("fix here", () => {
         status: 409,
         body: { error: "the latest run of the watch is stopped" },
       });
-      expect(await userMessages(client, run.watchId)).toEqual([]);
+      expect(await userMessages(client, run.watchId!)).toEqual([]);
     });
 
     it("refuses Fix here after the merge of the PR of the watch", async () => {
       const { call, client, run, e } = await queuedHandoff();
       const pr = "https://github.com/buzdyk/watchtower/pull/9";
-      await client.watches.setPr(run.watchId, { prUrl: pr });
-      await client.watches.merged(run.watchId, { prUrl: pr, mergedAt: "2026-10-28T09:00:00.000Z" });
+      await client.watches.setPr(run.watchId!, { prUrl: pr });
+      await client.watches.merged(run.watchId!, { prUrl: pr, mergedAt: "2026-10-28T09:00:00.000Z" });
       expect(await call("POST", `/extractions/${e.id}/fix-here`)).toEqual({ status: 409, body: { error: "the PR of the watch merged" } });
-      expect(await userMessages(client, run.watchId)).toEqual([]);
+      expect(await userMessages(client, run.watchId!)).toEqual([]);
     });
 
     it("refuses Fix here when the queued run gets no worktree, for example a scoping run", async () => {
       const { call, client, run, e } = await inWorktree();
       await client.runs.update(run.id, { status: "done" });
-      await client.watches.startRun(run.watchId, { kind: "scoping", prompt: "Scope more." });
+      await client.watches.startRun(run.watchId!, { kind: "scoping", prompt: "Scope more." });
       expect(await call("POST", `/extractions/${e.id}/fix-here`)).toEqual({
         status: 409,
         body: { error: "the latest run of the watch has no worktree" },
