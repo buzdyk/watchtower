@@ -596,7 +596,7 @@ describe("the issues of a team", () => {
     expect(await client.issues.cursor({ team: "OPS" })).toEqual({ at: null, keys: [] });
   });
 
-  // WT-794: a runner of a second team must not act as WT, so each route of one team gives 400 with no team.
+  // A runner of a second team must not act as WT, so each route of one team gives 400 with no team.
   it("gives 400 for the cursor, the blockers and the sync status with no team", async () => {
     const { call } = await setup();
     expect((await call("GET", "/issues/cursor")).status).toBe(400);

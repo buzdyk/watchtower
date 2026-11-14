@@ -191,7 +191,7 @@ describe("config", () => {
     expect(() => parseConfig("merge_main: never\nmerge_main: always\n", "x.yaml")).toThrow(/^x\.yaml: /);
   });
 
-  // WT-794: the bin of the runner package points the runner at the watchtower.yaml of /workspace.
+  // The bin of the runner package points the runner at the watchtower.yaml of /workspace.
   it("reads the watchtower.yaml of WATCHTOWER_WORKSPACE, else of the checkout of the cli", () => {
     expect(configPath({ WATCHTOWER_WORKSPACE: "/workspace" })).toBe("/workspace/watchtower.yaml");
     expect(configPath({ WATCHTOWER_WORKSPACE: "/workspace/" })).toBe("/workspace/watchtower.yaml");

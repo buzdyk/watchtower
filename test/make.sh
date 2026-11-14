@@ -1010,7 +1010,7 @@ for _ in $(seq 30); do grep -q "^stub supervisor " "$tmp/supervisor.log" && brea
 check "supervisor with the state of make in the shell env starts a supervisor without it" 'grep -q "^stub supervisor .* api http://localhost:$port$" "$tmp/supervisor.log" && ! grep "^stub env " "$tmp/supervisor.log"'
 pkill -KILL -s "$(cat "$tmp/supervisor.pid")"; rm -f "$tmp/supervisor.pid"
 
-# WT-794: a failed pack of make up only warns: the stack and the runner still start.
+# A failed pack of make up only warns: the stack and the runner still start.
 out=$(m COMPOSE=true SEED=true RUNNER_PACKAGE=false up 2>&1); rc=$?
 check "up goes on after a failed pack of the runner package, with a warning" '[ $rc -eq 0 ] && [[ $out == *"runner-package: warning, the pack failed"* ]]'
 m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)' >/dev/null

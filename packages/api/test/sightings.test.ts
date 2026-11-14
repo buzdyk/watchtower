@@ -848,7 +848,7 @@ describe("the first sync", () => {
     expect((await client.sightings.list()).map((s) => s.issue)).toEqual(["WT-2"]);
   });
 
-  // WT-794: no first sync of another team stands in for the first sync of a new team.
+  // No first sync of another team stands in for the first sync of a new team.
   it("starts the first sync of a new team at the time of the PUT when the PUT has no fetchStartedAt", async () => {
     const { client, db } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-1" })], { fetchStartedAt: FIRST_SYNC });

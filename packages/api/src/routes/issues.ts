@@ -199,9 +199,9 @@ export function issueRoutes(db: Api) {
       return c.json(written satisfies Issue[]);
     })
     // Replaces the stored "blocks" relations, so a relation that is not in the input goes. The runner sends its team
-    // (ADR 0033): the call replaces only the relations whose blocked issue is of the team. A relation of the input to an issue of another team is written too. Only the
-    // difference with the stored rows is written: a set with no change writes no row, so GET /events sends no change
-    // of issue_blockers.
+    // (ADR 0033): the call replaces only the relations whose blocked issue is of the team. A relation of the input to
+    // an issue of another team is written too. Only the difference with the stored rows is written: a set with no
+    // change writes no row, so GET /events sends no change of issue_blockers.
     .put("/blockers", async (c) => {
       const team = teamOf(c);
       const input = await readBody(c, SetIssueBlockers);

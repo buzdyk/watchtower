@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { setup, TOKEN } from "./helpers.ts";
 
-// WT-794: the api serves the runner package of its own contract (ADR 0033, Runner package).
+// The api serves the runner package of its own contract (ADR 0033, Runner package).
 describe("GET /runner-package", () => {
   const dirs: string[] = [];
   afterEach(async () => {
