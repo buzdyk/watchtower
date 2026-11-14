@@ -17,13 +17,13 @@ export const HOST_ENV = "WATCHTOWER_HOST";
 export const CODE_ROOT = fileURLToPath(new URL("../../../", import.meta.url)).replace(/\/$/, "");
 
 // The host and the code version of the runner, for each runner report (WT-553). The runner reads them once at start.
-export type RunnerIdentity = { host: string; code: RunnerCode };
+export type RunnerIdentity = { host: string | null; code: RunnerCode };
 
-// The host of the runner: WATCHTOWER_HOST when it is set and not empty, else the hostname. Cut to the 200 characters
-// that the contract takes.
-export function runnerHost(env: NodeJS.ProcessEnv = process.env, host: () => string = hostname): string {
-  const name = env[HOST_ENV]?.trim() || host() || "unknown";
-  return name.slice(0, 200);
+// The host of the runner: WATCHTOWER_HOST when it is set and not empty, else the hostname. Null when both are empty:
+// the host is unknown. Cut to the 200 characters that the contract takes.
+export function runnerHost(env: NodeJS.ProcessEnv = process.env, host: () => string = hostname): string | null {
+  const name = env[HOST_ENV]?.trim() || host() || null;
+  return name === null ? null : name.slice(0, 200);
 }
 
 // The commit of HEAD of the git checkout at root. Null when root is not the top of a git checkout: a runner package

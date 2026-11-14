@@ -259,6 +259,13 @@ describe("createClaim", () => {
       expect(none.client.runner.report).toHaveBeenCalledWith(expect.objectContaining({ host: null, code: null }));
     });
 
+    it("sends host null for a runner with no host", async () => {
+      const identity = { host: null, code: { commit: null, digest: "d".repeat(64) } };
+      const { claim, client } = claimOf({ identity });
+      await claim.claim();
+      expect(client.runner.report).toHaveBeenCalledWith(expect.objectContaining({ host: null, code: identity.code }));
+    });
+
     // The api does not check the lease: a report after the loss of the lease writes over the report of the holder.
     it("sends no report at the end of a claim after the loss of the lease", async () => {
       const claimed = run({ kind: "chat", issue: null });

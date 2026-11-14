@@ -35,6 +35,11 @@ describe("the host of the runner", () => {
     expect(runnerHost(env, () => "container-1")).toBe("container-1");
   });
 
+  it("is null when the hostname is empty and WATCHTOWER_HOST is not set", () => {
+    expect(runnerHost({}, () => "")).toBeNull();
+    expect(runnerHost({ WATCHTOWER_HOST: " " }, () => "")).toBeNull();
+  });
+
   it("keeps the 200 characters that the contract takes", () => {
     expect(runnerHost({ WATCHTOWER_HOST: "h".repeat(250) })).toHaveLength(200);
   });
