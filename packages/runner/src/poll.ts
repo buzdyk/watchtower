@@ -224,6 +224,18 @@ export function createPoll({
         await client.wakeups.ack(wakeup.id, { delivered: false });
         return "failed";
       }
+      // A restart, a drain or a usage limit cut the run before its agent started, for example between the claim
+      // and the first turn (WT-869). The run has no turn to resume, but it can start from the start: it goes back to
+      // the queue with its ID, its watch and its force, and a claim starts its first turn with the prompt of the
+      // claim. The update comes before the ack, as for the change to failed below. When the ack fails, the run is
+      // not interrupted at the next poll, and the check above acks the wakeup. The interrupt limit of the api
+      // still ends a run that a restart cuts each time.
+      if (CUT.has(wakeup.reason)) {
+        await client.runs.update(r.id, { status: "queued", error: null });
+        for (const w of wakeups) await client.wakeups.ack(w.id);
+        log(`run ${r.id}: ${wakeup.reason} cut the run before its agent started. The run goes back to the queue, and a claim starts its first turn.`);
+        return "done";
+      }
       // The update comes before the ack. When the update fails, the wakeup stays pending, and the next poll
       // tries again: an interrupted run with no wakeup blocks its watch.
       await client.runs.update(r.id, { status: "failed", error: "No Agent SDK session to resume." });
