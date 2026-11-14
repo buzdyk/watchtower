@@ -156,8 +156,8 @@ export function liveItems(machines: Machine[], { watches, issues, sightings }: P
   const issueMachine = of("issue");
   const sightingMachine = of("sighting");
   const prMachine = of("pr");
-  // A watch with no issue is a chat, an ops run or a check run.
-  const LABELS: Partial<Record<RunKind, string>> = { chat: "Chat", ops: "Ops", check: "Check" };
+  // A watch with no issue is an ops or a check watch (ADR 0038).
+  const LABELS: Partial<Record<RunKind, string>> = { ops: "Ops", check: "Check" };
   const labelOf = (watch: InProgressWatch) => watch.issue ?? ((watch.latestRun?.kind && LABELS[watch.latestRun.kind]) || "No issue");
   const titleOf = (watch: InProgressWatch) => watch.issueTitle ?? (firstLine(watch.prompt) || `${watch.latestRun ? kindName(watch.latestRun) : "no"} run`);
 

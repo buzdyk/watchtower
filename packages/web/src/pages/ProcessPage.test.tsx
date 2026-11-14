@@ -26,7 +26,7 @@ const client = () =>
         prMergedAt: "2026-10-21T00:00:00.000Z",
         latestRun: run({ id: "r4", status: "queued", kind: "merge" }),
       }),
-      inProgressWatch({ id: "w5", issue: null, prompt: "Ask about the logs", latestRun: run({ id: "r5", status: "done", kind: "chat", issue: null }) }),
+      inProgressWatch({ id: "w5", issue: null, prompt: "", latestRun: run({ id: "r5", status: "done", kind: "check", issue: null }) }),
     ],
     issues: async () => [
       issue({ key: "WT-12", status: "Scoping", closedAt: null }),
@@ -84,7 +84,7 @@ describe("process page", () => {
       ["WT-20 · handoff", "/watches/w3"],
     ]);
     expect(within(chips(v, "Run", "Queued")).getByRole("link", { name: "WT-21 · merge" })).toBeInTheDocument();
-    expect(within(chips(v, "Run", "Done")).getByRole("link", { name: "Chat · chat" })).toHaveAttribute("href", "/watches/w5");
+    expect(within(chips(v, "Run", "Done")).getByRole("link", { name: "Check · check" })).toHaveAttribute("href", "/watches/w5");
     // The name for a screen reader has the key, the kind and the note.
     expect(within(chips(v, "Run", "Waiting")).getByRole("link", { name: "WT-12 · scoping, 1 open question" })).toHaveAttribute("href", "/watches/w1");
     expect(within(phoneList(v, "Run")).getByRole("link", { name: "WT-20 · handoff" })).toHaveAttribute("href", "/watches/w3");

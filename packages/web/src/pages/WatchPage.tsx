@@ -383,7 +383,6 @@ function WatchChat({ watchId }: { watchId: string }) {
     const watch = await client.watches.setPr(watchId, { prUrl: url });
     flushSync(() => changeWatch(watch));
   };
-  const chat = state.data ? isChat(state.data.watch) : false;
   // Null: the header shows no start actor.
   const startedBy = state.data?.watch.startedBy ?? null;
   // The branch of the watch is the branch of its latest run that has one.
@@ -404,11 +403,6 @@ function WatchChat({ watchId }: { watchId: string }) {
       {/* A new header for each key, so the data of an old key does not show. */}
       {issue ? (
         <IssueHeader key={issue} issue={issue} titleLine prUrl={prUrl} prMerged={prMerged} underTitle={doneLine}>
-          {chat && (
-            <p className="card-meta">
-              <span>Chat</span>
-            </p>
-          )}
           {startedBy && (
             <p className="card-meta">
               <span>Started {STARTED_BY[startedBy]}</span>
@@ -420,7 +414,7 @@ function WatchChat({ watchId }: { watchId: string }) {
       ) : (
         <header className="watch-header">
           <div className="title-line">
-            <h1 id="page-title">{chat ? "Chat" : "Watch"}</h1>
+            <h1 id="page-title">Watch</h1>
             {prUrl && <PrIconLink url={prUrl} />}
             {prUrl && prMerged && <PrMergedBadge />}
           </div>
@@ -903,8 +897,8 @@ function IssueRuns({
     onFullHandoffSending(next === "full-handoff");
   };
   const [error, setError] = useState<{ noun: string; message: string } | null>(null);
-  // A chat takes only chat runs (ADR 0011), also after it got an issue.
-  if (!watch.issue || watch.doneAt || isChat(watch)) return null;
+  // An ops or a check watch has no issue, and takes no other run (ADR 0017, ADR 0024).
+  if (!watch.issue || watch.doneAt) return null;
   const running = watch.runs.some(isActive);
 
   const start = async (kind: StartKind, noun: string) => {
@@ -1104,7 +1098,7 @@ const list = (items: string[]) =>
   items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 
 // The user ends the watch after a confirm. The button is disabled while a run is active, a question is open, a
-// message or an answer waits for the agent (not in a chat) or an extraction is unfiled, and until the extractions
+// message or an answer waits for the agent or an extraction is unfiled, and until the extractions
 // load. One line next to the button tells why, with links to the open question and the Inbox tab. A done
 // watch shows Resume, which opens the watch again. The header tells when the watch was done.
 function MarkDone({
@@ -1147,10 +1141,7 @@ function MarkDone({
 
   // A run that waits only for the publish of its draft does not block: Mark done ends it.
   const running = watch.runs.some((r) => isActive(r) && r.id !== watch.draftWaitRunId);
-  // A person leads a chat (ADR 0011), so it can end with a message or an answer that no agent read.
-  const chat = isChat(watch);
-  const messageWaits = watch.messageWaits && !chat;
-  const answerWaits = watch.answerWaits && !chat;
+  const { messageWaits, answerWaits } = watch;
   // The latest run did not start, so a new run reads the message that waits. Null when the page cannot
   // start a run of that kind.
   const latest = watch.runs.at(-1);
@@ -1357,9 +1348,6 @@ function MarkDone({
   );
 }
 
-// A watch with a chat run is a chat (ADR 0011).
-const isChat = (watch: WatchWithRuns) => watch.runs.some((r) => r.kind === "chat");
-
 // A watch with an ops run is an ops watch: it takes no other run, no issue and no message (ADR 0017).
 const isOps = (watch: WatchWithRuns) => watch.runs.some((r) => r.kind === "ops");
 
@@ -1375,8 +1363,7 @@ function startKind(run: Run | undefined): StartKind | null {
 }
 
 // The latest run ended before its agent started, so no agent reads the message that waits. A new run of
-// the same kind, with the same prompt, reads it when its agent gets a session. A watch with no issue has
-// no other page that starts a run. The button is disabled while a write of the Full handoff box is in flight, so
+// the same kind, with the same prompt, reads it when its agent gets a session. The button is disabled while a write of the Full handoff box is in flight, so
 // a handoff run does not start before the flag that it reads is set.
 function RunAgain({
   watch,

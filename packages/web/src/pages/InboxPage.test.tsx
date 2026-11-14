@@ -216,13 +216,13 @@ describe("events", () => {
     expect(within(card).queryByRole("link")).not.toBeInTheDocument();
   });
 
-  it("links an open question in a watch without an issue to its chat", async () => {
+  it("links an open question of an ops watch, with no issue, to its watch", async () => {
     const events = [
-      feedEvent({ id: "question:q1-asked", kind: "question-asked", waiting: true, issue: null, watchTitle: "Look at the logs", text: "Asked: Which store?" }),
+      feedEvent({ id: "question:q1-asked", kind: "question-asked", waiting: true, issue: null, watchTitle: "Ops: pull", text: "Asked: Which store?" }),
     ];
     const v = view(fakeClient({ feed: async () => ({ events, next: null }) }), "/events");
-    const card = await v.findByRole("article", { name: "Look at the logs: Asked: Which store?" });
-    expect(within(card).getByRole("link", { name: "Answer in the chat" })).toHaveAttribute("href", "/watches/w1");
+    const card = await v.findByRole("article", { name: "Ops: pull: Asked: Which store?" });
+    expect(within(card).getByRole("link", { name: "Answer in the watch" })).toHaveAttribute("href", "/watches/w1");
   });
 
   it("links to the PR of an event with a prUrl, and to no PR without one", async () => {

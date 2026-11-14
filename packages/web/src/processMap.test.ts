@@ -155,15 +155,15 @@ describe("the live items", () => {
     const items = liveItems(MACHINES, {
       watches: [
         inProgressWatch({ id: "w1", issue: "WT-12", openQuestions: 1, latestRun: run({ id: "r1", status: "waiting" }) }),
-        inProgressWatch({ id: "w2", issue: null, issueTitle: null, prompt: "Look at the logs\nmore", latestRun: run({ id: "r2", kind: "chat", issue: null, status: "done" }) }),
+        inProgressWatch({ id: "w2", issue: "WT-14", issueTitle: null, prompt: "Look at the logs\nmore", latestRun: run({ id: "r2", issue: "WT-14", status: "done" }) }),
         inProgressWatch({ id: "w3", issue: "WT-13", latestRun: null }),
       ],
       issues: [],
       sightings: [],
     });
     expect(items.run).toEqual([
-      { id: "r2", label: "Chat", detail: "chat", to: "/watches/w2", title: "Look at the logs", apiState: "done", state: "Done", note: null },
       { id: "r1", label: "WT-12", detail: "scoping", to: "/watches/w1", title: "Sync the issues", apiState: "waiting", state: "Waiting", note: "1 open question" },
+      { id: "r2", label: "WT-14", detail: "scoping", to: "/watches/w2", title: "Look at the logs", apiState: "done", state: "Done", note: null },
     ]);
   });
 
