@@ -7420,7 +7420,7 @@ describe("watches", () => {
   const append = (options: Options) => (options.systemPrompt as { append: string }).append;
 
   // The next turn of a scoping run on WT-7, after the loads of the draft of WT-7 give this answer.
-  async function linkedTurn(answer: (get: ReturnType<typeof setup>["fake"]["drafts"]["get"]) => void) {
+  async function nextTurn(answer: (get: ReturnType<typeof setup>["fake"]["drafts"]["get"]) => void) {
     const t = setup({ found: issue({ key: "WT-7", status: "Scoping" }), queue: [run({ issue: "WT-7", kind: "scoping" })] });
     await t.runner.claim();
     await t.runner.idle();
@@ -7436,14 +7436,14 @@ describe("watches", () => {
   }
 
   it("give a run no draft tools when another run holds the draft of the issue", async () => {
-    const { fake, calls } = await linkedTurn((get) => get.mockResolvedValue(draft({ root: "WT-7", runId: "run9" })));
+    const { fake, calls } = await nextTurn((get) => get.mockResolvedValue(draft({ root: "WT-7", runId: "run9" })));
     expect(calls[1]!.options.allowedTools).toContain("mcp__watchtower__ask_question");
     expect(calls[1]!.options.allowedTools).not.toContain("mcp__watchtower__save_draft");
     expect(fake.drafts.complete).not.toHaveBeenCalled();
   });
 
   it("give a run the draft tools when the draft does not load for a reason other than a 404", async () => {
-    const { calls } = await linkedTurn((get) =>
+    const { calls } = await nextTurn((get) =>
       get.mockRejectedValue(new ApiRequestError(500, { error: "database is locked" })),
     );
     expect(calls[1]!.options.allowedTools).toContain("mcp__watchtower__save_draft");
