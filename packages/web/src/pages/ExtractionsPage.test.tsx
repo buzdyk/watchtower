@@ -619,7 +619,6 @@ describe("extractions page", () => {
       return { client, v: view(client, "/inbox/extractions") };
     };
 
-    // WT-794: no fixed list of teams. The picker has WT, the teams of GET /runners and the team of the extraction.
     it("lists WT first, then the teams of GET /runners, and keeps the team of the extraction", async ({ signal }) => {
       const user = setupUser(signal);
       const { v } = open(() => [extraction({ team: "AB" })], { runners: async () => [runnerState("NS"), runnerState("OPS")] });
@@ -628,6 +627,18 @@ describe("extractions page", () => {
       const select = within(c).getByLabelText("Team") as HTMLSelectElement;
       await within(select).findByRole("option", { name: "OPS" });
       expect([...select.options].map((o) => o.value)).toEqual(["WT", "NS", "OPS", "AB"]);
+      expect(select.value).toBe("AB");
+    });
+
+    it("says that it could not load the teams when GET /runners fails, and lists WT and the team of the extraction", async ({ signal }) => {
+      const user = setupUser(signal);
+      const { v } = open(() => [extraction({ team: "AB" })], { runners: async () => Promise.reject(new Error("GET /runners failed")) });
+      const c = await card(v, "Retry the Linear sync");
+      await user.click(within(c).getByRole("button", { name: "File" }));
+      const status = await within(c).findByText("Could not load the teams: the list has only WT and the team of the extraction.");
+      expect(status).toHaveAttribute("role", "status");
+      const select = within(c).getByLabelText("Team") as HTMLSelectElement;
+      expect([...select.options].map((o) => o.value)).toEqual(["WT", "AB"]);
       expect(select.value).toBe("AB");
     });
 
