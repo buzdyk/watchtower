@@ -715,8 +715,7 @@ describe("the follow-up of a pull", () => {
     expect(pullFollowUp(["packages/contract/src/schemas.ts"])).toBe("runner");
   });
 
-  // The runner settings are in the store (ADR 0036): watchtower.yaml, the settings file of the runner before ADR 0036,
-  // and another settings file at the root of the checkout are no runner files.
+  // The runner settings are in the store (ADR 0036): a settings file at the root of the checkout is no runner file.
   it("is none for a YAML file at the root that no up rule names", () => {
     expect(pullFollowUp(["watchtower.yaml"])).toBeNull();
     expect(pullFollowUp(["watchtower.yaml", "docs/runner.md"])).toBeNull();

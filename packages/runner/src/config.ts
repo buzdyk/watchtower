@@ -77,8 +77,7 @@ export function createTeamSettings({
   }
 
   // The current version, or null when the team has no settings version: the 404 of the settings route. Throws on
-  // another error, also on a 404 with another body, for example from an api with no settings route. Readers: start,
-  // which uses the defaults for null, and readOnce, which uses null only before the first version.
+  // another error, also on a 404 with another body, for example from an api with no settings route.
   async function fetchVersion(): Promise<SettingsVersion | null> {
     try {
       return await read();
