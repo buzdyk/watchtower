@@ -314,6 +314,9 @@ export function createAgentTurn({
     const withLinear = linearServer !== undefined;
     const drafting = scoping && r.issue !== null && (await holdsDraft(r.issue, r.id));
     const teams = await runnerTeams(r.id);
+    // The hooks record the tool calls, the ends of the turns and the subagents of the run. They also run for
+    // each tool call of a subagent. The queue also posts the usage of each query: the turn and its searches.
+    const activity = activityLog({ client, runId: r.id, mask: (text) => masked(text, env), log });
     const tools = toolset({
       client,
       runId: r.id,
@@ -333,12 +336,8 @@ export function createAgentTurn({
       // Only a scoping run that holds the draft of its issue gets the draft tools. Each query call is a new turn.
       ...(drafting ? { scoping: { turn: randomUUID() } } : {}),
       // A scoping run and a chat search the web through a search session (ADR 0030).
-      ...(scoping || chatRun ? { search: (question: string, signal?: AbortSignal) => search.ask({ id: r.id, watchId: r.watchId, chatId: r.chatId }, question, signal) } : {}),
+      ...(scoping || chatRun ? { search: (question: string, signal?: AbortSignal) => search.ask({ id: r.id, watchId: r.watchId, chatId: r.chatId }, question, signal, (usage) => activity.usage("search", usage)) } : {}),
     });
-
-    // The hooks record the tool calls, the ends of the turns and the subagents of the run. They also run for
-    // each tool call of a subagent.
-    const activity = activityLog({ client, runId: r.id, mask: (text) => masked(text, env), log });
 
     let sdkSessionId = r.sdkSessionId;
     let error: string | null = null;
@@ -570,6 +569,8 @@ export function createAgentTurn({
             );
           }
         } else if (message.type === "result") {
+          // A result with success or with an error: the tokens of the query are spent.
+          activity.usage("turn", message.modelUsage);
           const failed = resultError(message);
           error = failed === null ? null : masked(failed, env);
         }

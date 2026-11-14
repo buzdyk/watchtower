@@ -12,6 +12,7 @@ import { CONTRACT_STOP, PROJECT_CONTRACT_STOP } from "../src/claim.ts";
 import { fixedSettings } from "../src/config.ts";
 import { createRunner, linearNote, type RunnerDeps } from "../src/runner.ts";
 import { POST_TIMEOUT_MS } from "../src/post.ts";
+import type { QueryUsage } from "../src/usage.ts";
 import { chatReplyPrompt, handoffPrompt } from "../src/prompts.ts";
 import { handoffSkills } from "../src/handoff/blocks.ts";
 import { pluginSkill } from "../src/bundle.ts";
@@ -50,6 +51,7 @@ import {
   claimCalls,
   WT,
   memoryBundleFs,
+  modelUsage,
 } from "./fakes.ts";
 
 // The first message of a handoff run that starts with no Jev: the blocks of the safe shape (ADR 0031).
@@ -3098,6 +3100,99 @@ describe("implementation runs", () => {
     expect(calls[0]!.options.cwd).toBe("/wt");
     // Only the heartbeat check of the poll lists runs. The tools do not come from a list of runs.
     expect(fake.runs.list.mock.calls).toEqual([[{ status: "running", team: "WT" }]]);
+  });
+});
+
+describe("the usage of the queries of a turn", () => {
+  const usage = { "claude-opus-5-5": modelUsage({ costUSD: 0.5, costBasis: undefined }) };
+  // The done script, with the usage on its result.
+  const doneWith = (over: Record<string, unknown>): Script =>
+    async function* ({ call }) {
+      yield init("sdk-1");
+      await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+      yield result(over);
+    };
+  const opus = { inputTokens: 100, outputTokens: 20, cacheReadInputTokens: 3000, cacheCreationInputTokens: 400, costUsd: 0.5, costBasis: "list" };
+
+  it("posts the modelUsage of the result with a new key and the source turn", async () => {
+    const { fake, runner, runUpdates } = setup({
+      script: doneWith({ modelUsage: usage }),
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(fake.runs.addUsage.mock.calls).toEqual([
+      ["run1", { key: expect.any(String), source: "turn", models: { "claude-opus-5-5": opus }, at: expect.any(String) }, { timeoutMs: POST_TIMEOUT_MS }],
+    ]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
+  });
+
+  it("posts the modelUsage of an error result, and the run fails as before", async () => {
+    const { fake, runner, runUpdates } = setup({
+      script: async function* () {
+        yield init("sdk-1");
+        yield result({ subtype: "error_max_turns", modelUsage: usage });
+      },
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(fake.runs.addUsage).toHaveBeenCalledTimes(1);
+    expect(fake.runs.addUsage.mock.calls[0]![1]).toMatchObject({ source: "turn" });
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "error_max_turns", runner: RUNNER_ID }]);
+  });
+
+  it("posts nothing for a query that ends with no result message", async () => {
+    const { fake, runner } = setup({
+      script: async function* () {
+        yield init("sdk-1");
+        throw new Error("the Claude Code process exited");
+      },
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(fake.runs.addUsage).not.toHaveBeenCalled();
+  });
+
+  it("posts nothing for an empty modelUsage", async () => {
+    const { fake, runner } = setup({
+      script: async function* () {
+        yield init("sdk-1");
+        yield result({ modelUsage: {} });
+      },
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(fake.runs.addUsage).not.toHaveBeenCalled();
+  });
+
+  it("logs a failed post, and the run gets its status as before", async () => {
+    const lines: string[] = [];
+    const { fake, runner, runUpdates } = setup({
+      log: (l) => lines.push(l),
+      script: doneWith({ modelUsage: usage }),
+    });
+    fake.runs.addUsage.mockRejectedValueOnce(new ApiRequestError(400, null));
+    await runner.claim();
+    await runner.idle();
+    expect(lines.filter((l) => l.startsWith("usage run1: "))).toHaveLength(1);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
+  });
+
+  it("gives the run its status after the usage post", async () => {
+    const posted = deferred();
+    const { fake, runner } = setup({
+      script: doneWith({ modelUsage: usage }),
+    });
+    fake.runs.addUsage.mockImplementationOnce(async () => {
+      await posted.promise;
+      return { inputTokens: 100, outputTokens: 20, cacheReadTokens: 3000, cacheCreationTokens: 400, costUsd: 0.5, queries: 1 };
+    });
+    await runner.claim();
+    await vi.waitFor(() => expect(fake.runs.addUsage).toHaveBeenCalled());
+    await settled();
+    expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: "done" }));
+    posted.resolve();
+    await runner.idle();
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done", runner: RUNNER_ID });
   });
 });
 
@@ -8769,7 +8864,9 @@ describe("check runs", () => {
 describe("search_web", () => {
   const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
   const FENCE = '<untrusted-web-data search="s1">\nfindings\n</untrusted-web-data>';
-  const fakeSearch = () => ({ ask: vi.fn(async (_run: { id: string; watchId: string | null; chatId: string | null }, _question: string, _signal?: AbortSignal) => FENCE) });
+  const fakeSearch = () => ({
+    ask: vi.fn(async (_run: { id: string; watchId: string | null; chatId: string | null }, _question: string, _signal?: AbortSignal, _usage?: (modelUsage: QueryUsage) => void) => FENCE),
+  });
   const append = (options: Options) => (options.systemPrompt as { append: string }).append;
   const signal = { signal: new AbortController().signal };
   const gateReason = async (options: Options, tool_name: string) => {
@@ -8793,12 +8890,24 @@ describe("search_web", () => {
     await runner.idle();
     const { options, prompt } = calls[0]!;
     expect(options.allowedTools).toEqual(expect.arrayContaining(["mcp__watchtower__search_web", "mcp__watchtower__save_draft"]));
-    expect(webSearch.ask).toHaveBeenCalledWith({ id: "run1", watchId: "w1", chatId: null }, "What is the rate limit of the Linear API?", undefined);
+    expect(webSearch.ask).toHaveBeenCalledWith({ id: "run1", watchId: "w1", chatId: null }, "What is the rate limit of the Linear API?", undefined, expect.any(Function));
     expect(answer).toEqual({ content: [{ type: "text", text: FENCE }] });
     expect(append(options)).toContain("Call search_web with a question");
     expect(append(options)).toContain("cite the URL of its source");
     expect(prompt).toContain("cite the URLs of its sources in the spec");
     expect(await gateReason(options, "WebSearch")).toMatchObject({ permissionDecision: "deny" });
+  });
+
+  it("posts the usage of the search session with the source search, in the queue of the turn", async () => {
+    const webSearch = fakeSearch();
+    webSearch.ask.mockImplementationOnce(async (_run, _question, _signal, usage) => {
+      usage?.({ "claude-haiku-5-5": modelUsage() });
+      return FENCE;
+    });
+    const { fake, runner } = setup({ found: issue({ status: "Scoping" }), queue: [run()], webSearch, script: searchOnce });
+    await runner.claim();
+    await runner.idle();
+    expect(fake.runs.addUsage.mock.calls.map(([runId, body]) => [runId, body.source, Object.keys(body.models)])).toEqual([["run1", "search", ["claude-haiku-5-5"]]]);
   });
 
   it("a scoping run without the draft tools has search_web too", async () => {
@@ -8823,7 +8932,7 @@ describe("search_web", () => {
     expect(options.allowedTools).toContain("mcp__watchtower__search_web");
     expect(options.disallowedTools).toEqual(expect.arrayContaining(["WebSearch", "WebFetch"]));
     expect(append(options)).toContain("Call search_web with a question");
-    expect(webSearch.ask).toHaveBeenCalledWith({ id: "run1", watchId: null, chatId: "c1" }, "What is the rate limit of the Linear API?", undefined);
+    expect(webSearch.ask).toHaveBeenCalledWith({ id: "run1", watchId: null, chatId: "c1" }, "What is the rate limit of the Linear API?", undefined, expect.any(Function));
   });
 
   it("an implementation run with Bash has no search_web and no search lines, and the gate denies WebSearch and WebFetch", async () => {

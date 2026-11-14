@@ -26,7 +26,7 @@ import {
   sharesRun,
   type WebSearchDeps,
 } from "../src/search.ts";
-import { chatWithRuns, fakeClient, result, watchWithRuns } from "./fakes.ts";
+import { chatWithRuns, fakeClient, modelUsage, result, watchWithRuns } from "./fakes.ts";
 
 const RUN1 = { id: "run1", watchId: "w1", chatId: null };
 const RUN2 = { id: "run2", watchId: "w1", chatId: null };
@@ -565,6 +565,29 @@ describe("the end of the search", () => {
     });
     await expect(search.ask(RUN1, QUESTION)).rejects.toThrow("Claude Code exited with code 1");
     expect(fake.searches.record).toHaveBeenCalledWith(expect.objectContaining({ status: "failed", error: "Claude Code exited with code 1" }));
+  });
+
+  it("gives the modelUsage of the result to the caller, also for an error result", async () => {
+    const usage = { "claude-haiku-5-5": modelUsage() };
+    const { search } = harness(async function* (agent) {
+      for await (const _ of goodAgent(agent)) {
+        // The findings are recorded; the result is an error.
+      }
+      yield result({ subtype: "error_max_turns", is_error: true, errors: [], modelUsage: usage });
+    }, {}, { [DOCS]: html(DOCS_HTML) });
+    const onUsage = vi.fn();
+    await expect(search.ask(RUN1, QUESTION, undefined, onUsage)).rejects.toThrow("error_max_turns");
+    expect(onUsage.mock.calls).toEqual([[usage]]);
+  });
+
+  it("gives no usage for a session that ends with no result message", async () => {
+    const { search, fake } = harness(async function* () {
+      throw new Error("Claude Code exited with code 1");
+    });
+    const onUsage = vi.fn();
+    await expect(search.ask(RUN1, QUESTION, undefined, onUsage)).rejects.toThrow("Claude Code exited with code 1");
+    expect(onUsage).not.toHaveBeenCalled();
+    expect(fake.runs.addUsage).not.toHaveBeenCalled();
   });
 
   it("posts a failed search with an error text when the query throws an error with no message, also after findings", async () => {

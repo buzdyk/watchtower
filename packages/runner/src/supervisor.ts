@@ -695,6 +695,7 @@ export function createSupervisor({
           );
           if (text) await retryPost((o) => client.runs.addMessage(r.id, { text }, o)).catch((err) => log(`message ${r.id}: ${err}`));
         } else if (message.type === "result") {
+          activity.usage("ops", message.modelUsage);
           error = message.subtype === "success" ? (message.is_error ? message.result || "error" : null) : message.subtype;
         }
       }

@@ -17,6 +17,7 @@ import { z } from "zod";
 import type { JevPort } from "./jev.ts";
 import { sessionEnv } from "./run-env.ts";
 import type { QueryFn } from "./runner.ts";
+import type { QueryUsage } from "./usage.ts";
 
 // search_web: a scoping run or a chat asks a question, and a search session in the runner process reads the web
 // and gives findings in its own words (ADR 0030). The session has only WebSearch, fetch and record_findings. No
@@ -117,7 +118,9 @@ export type SearchRun = { id: string; watchId: string | null; chatId: string | n
 
 export type WebSearch = {
   // The fence with the findings. It throws when the run has no search left, or when the search failed.
-  ask: (run: SearchRun, question: string, signal?: AbortSignal) => Promise<string>;
+  // usage takes the modelUsage of the result message of the session: the caller posts it in the activity queue of
+  // the run. A session with no result message gives no usage.
+  ask: (run: SearchRun, question: string, signal?: AbortSignal, usage?: (modelUsage: QueryUsage) => void) => Promise<string>;
 };
 
 export function createWebSearch({
@@ -158,7 +161,7 @@ export function createWebSearch({
     return seeding;
   }
 
-  async function ask(run: SearchRun, question: string, signal?: AbortSignal): Promise<string> {
+  async function ask(run: SearchRun, question: string, signal?: AbortSignal, usage?: (modelUsage: QueryUsage) => void): Promise<string> {
     const runId = run.id;
     const asked = SearchQuestion.parse(question);
     // A run that already stopped starts no session and uses no search. Like the 6th call, it posts no record.
@@ -212,6 +215,7 @@ export function createWebSearch({
       });
       for await (const message of query({ prompt: searchPrompt(asked), options })) {
         if (message.type === "result") {
+          usage?.(message.modelUsage);
           if (message.subtype !== "success") error = [message.subtype, ...(message.errors ?? [])].join(": ");
           else if (message.is_error) error = message.result || "error";
         }
