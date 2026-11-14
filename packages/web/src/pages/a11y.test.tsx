@@ -251,7 +251,8 @@ const alert = () => within(main()).findAllByRole("alert");
 // loads, and the data state is not an empty page.
 type Shows = Record<State, () => Promise<unknown>>;
 const pages: Record<string, Shows> = {
-  "/": { empty: text("0 open"), data: text("1 open"), error: alert },
+  // The alerts of the runner rows do not show the error state of the counts.
+  "/": { empty: text("0 open"), data: text("1 open"), error: () => within(main()).findAllByText("Could not load.", { selector: "[role=alert]" }) },
   "/inbox/routing": { empty: text("No open sightings."), data: article("WT-30 New issue"), error: alert },
   "/inbox/questions": { empty: text("No open questions."), data: article("Which store holds agent messages?"), error: alert },
   "/inbox/extractions": { empty: text(/^No /), data: article(/./), error: alert },
