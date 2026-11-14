@@ -41,13 +41,18 @@ export const HAND_BACK_PREFIX = "Handed back by Watch Tower: ";
 // The reasons of the hand back of a handoff run (ADR 0039): the spec does not cover the work of the PR, or the fixes of
 // the grill are too much for one PR.
 export const HandBackReason = z.enum(["underscoped", "too-big"]);
+// The text of the comment when each finding of the round is accepted.
 export const NO_OPEN_FINDINGS = "No open findings.";
 
-// The comment of the hand back of a handoff run: the reason, the gap, and the open findings of the newest round.
+// The comment of the hand back of a handoff run: the reason, the gap, and each finding of the newest round that is not
+// accepted, with its status. An answered finding is not done: its verdict is still to come.
 export function handoffHandBackComment(reason: z.infer<typeof HandBackReason>, gap: string, findings: Finding[]): string {
-  const open = findings.filter((f) => f.status === "open");
+  const open = findings.filter((f) => f.status !== "accepted");
   const list = open.length
-    ? ["Open findings of the newest review round:", ...open.map((f) => `- ${f.label} (${f.severity}): ${f.scenario}`)].join("\n")
+    ? [
+        "Findings of the newest review round that are not accepted:",
+        ...open.map((f) => `- ${f.label} (${f.severity}, ${f.status}): ${f.scenario}`),
+      ].join("\n")
     : NO_OPEN_FINDINGS;
   return `Handed back by Watch Tower (${reason}): ${gap}\n\n${list}`;
 }
@@ -202,7 +207,7 @@ export function createIssueTools(
     tools.push(
       tool(
         HAND_BACK,
-        "Hand the issue back to Scoping: reason underscoped when the spec does not cover the work of the PR, too-big when the fixes of the grill are too much for one PR. Say what is missing in gap. The PR goes back to draft, the open findings of the newest review round go into the comment, and the round stays open. The run ends after this call.",
+        "Hand the issue back to Scoping: reason underscoped when the spec does not cover the work of the PR, too-big when the fixes of the grill are too much for one PR. Say what is missing in gap. The PR goes back to draft, the findings of the newest review round that are not accepted go into the comment, and the round stays open. The run ends after this call.",
         { reason: HandBackReason, gap: z.string().min(1) },
         ({ reason, gap }) =>
           run(async () => {

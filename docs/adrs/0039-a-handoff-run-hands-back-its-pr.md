@@ -23,9 +23,10 @@ after it gets the same PR from `open_pr`, because `openDraftPr` gives the open P
   that is a draft gets no write. When the undo fails, the call is a tool error: the issue keeps
   its status and gets no comment.
 - After the draft, `hand_back` adds one comment to the issue:
-  `Handed back by Watch Tower (<reason>): <gap>`, and the open findings of the newest review round
-  of the PR (label, severity, scenario), or "No open findings.". A second call adds no second
-  comment. Then the issue moves to Scoping, and the run ends done.
+  `Handed back by Watch Tower (<reason>): <gap>`, and each finding of the newest review round of
+  the PR that is not accepted (label, severity, status, scenario). An answered finding is in the
+  list: its verdict is still to come. When each finding is accepted, or the PR has no round, the
+  comment says "No open findings.". A second call adds no second comment. Then the issue moves to Scoping, and the run ends done.
 - The review round stays open. The merge rule
   ([ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md)) holds the PR: it is a
   draft, and the round is not closed.
@@ -46,8 +47,8 @@ its run, so the queue cannot tell which handoff run handed back.
 
 ## Consequences
 
-- An underscoped or too-big PR goes back to Scoping as a draft, with its open findings on the
-  issue. The next dev run works on the same PR.
+- An underscoped or too-big PR goes back to Scoping as a draft, with the findings that are not
+  accepted on the issue. The next dev run works on the same PR.
 - The runner tools binding of the bundle of each team
   ([ADR 0034](0034-the-store-holds-the-instructions-of-the-runs.md)) tells a handoff run when to
   call `hand_back`.
