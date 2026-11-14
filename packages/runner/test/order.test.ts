@@ -212,6 +212,30 @@ describe("the order of a dev run", () => {
     expect(github.openDraftPr.mock.calls[0]![0].base).toBe("greg/wt-7-work");
   });
 
+  it("the claim of a queued dev run with a worktree keeps its base", async () => {
+    // A restart cut the stacked run before its agent started, and the run went back to the queue with its worktree
+    // (WT-869). The claim keeps the base of the run: the PR of a later turn goes into the branch of the blocker.
+    const queued = run({
+      issue: "WT-12",
+      kind: "dev",
+      worktree: "/repo/.worktrees/wt-12",
+      branch: "greg/wt-12-store-the-runs",
+      base: "greg/wt-7-work",
+    });
+    const { fake, runner, worktrees, github } = setup({ queue: [queued], remote: ["main", "greg/wt-7-work"] });
+    await claimOnce(runner);
+    const updates = fake.runs.update.mock.calls.map((c) => c[1] as Record<string, unknown>);
+    expect(updates.some((u) => "base" in u && u.base === null)).toBe(false);
+    expect(updates).toContainEqual(expect.objectContaining({ branch: "greg/wt-12-store-the-runs", base: "greg/wt-7-work" }));
+    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({
+      key: "WT-12",
+      branch: "greg/wt-12-store-the-runs",
+      base: "origin/greg/wt-7-work",
+      fetched: true,
+    });
+    expect(github.openDraftPr.mock.calls[0]![0].base).toBe("greg/wt-7-work");
+  });
+
   it("one open blocker with no branch: the worktree starts off origin/main, and the run is not held", async () => {
     const { fake, runner, worktrees } = setup({ blockers: [blocker("WT-7")] });
     await claimOnce(runner);

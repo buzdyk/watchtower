@@ -143,8 +143,11 @@ export function createOrder({
   }
 
   async function orderOf(run: Run, atClaim: boolean, pass: Pass): Promise<Order> {
-    // Only a dev run gets a worktree, so only a dev run has an order. A run with a worktree keeps its base.
-    if (run.kind !== "dev" || !run.issue || run.worktree) return free;
+    // Only a dev run gets a worktree, so only a dev run has an order. A run with a worktree keeps its base: the
+    // claim of a run that went back to the queue after a restart writes the base again (WT-869). The hold check
+    // skips a run with a worktree, so only the claim reads this order.
+    if (run.kind !== "dev" || !run.issue) return free;
+    if (run.worktree) return { base: run.base, heldBy: [] };
     // An earlier dev run of the issue made its branch: the worktree keeps its branch, and the run takes the base
     // of that run from the API. A worktree that is made again from origin/<branch> has no other record of it.
     // When origin does not have that base, the run takes the default base. The run keeps its branch and its base
