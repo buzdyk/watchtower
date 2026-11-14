@@ -752,7 +752,7 @@ export const HandoffOutcome = z
     sliceBlocking: z.number().int().min(0).nullable(),
     // A full review: the other findings of step 1 after the merge of the reports. Null in a light review.
     sliceNonBlocking: z.number().int().min(0).nullable(),
-    // The new blockers that step 3 found in the fixes, the sum of each pass.
+    // The new blockers that the re-grills of steps 3 to 6 found in the fixes, the sum of each pass.
     regrillBlocking: z.number().int().min(0),
     // The defects that the proof of step 5 showed.
     proofDefects: z.number().int().min(0),
