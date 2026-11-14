@@ -520,7 +520,6 @@ describe("start popup", () => {
 });
 
 const cardLabels = (cards: HTMLElement[]) => cards.map((c) => c.getAttribute("aria-label"));
-// The visible "No issue" of a row. The link of the watch has a hidden "No issue" too.
 
 describe("watches in progress", () => {
   it("shows the rows of the API in its order, each with its title and a link to the watch", async ({ signal }) => {
