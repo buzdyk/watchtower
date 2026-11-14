@@ -22,6 +22,9 @@ const LAYOUT: Record<MachineId, Record<string, [number, number]>> = {
 // The arrows whose curve bends to the other side, so that their label does not overlap the label of an arrow
 // next to them.
 const FLIP: Record<MachineId, readonly string[]> = { run: ["Interrupted>Failed"], issue: [], sighting: [], pr: [] };
+// The arrows whose label sits at a third of the curve, not at its middle: a label longer than the arrow hides the
+// arrowhead at the middle.
+const EARLY_LABEL: Record<MachineId, readonly string[]> = { run: [], issue: [], sighting: ["SightingOpen>Watched"], pr: [] };
 // The cell of the live entities whose state is not in the spec: a cell with no state.
 const UNMAPPED_CELL: Record<MachineId, [number, number]> = { run: [0, 2], issue: [1, 2], sighting: [0, 2], pr: [0, 2] };
 
@@ -221,11 +224,12 @@ export function ProcessDiagram({
         const len = Math.hypot(dx, dy) || 1;
         const bend = FLIP[machine.id].includes(`${from}>${to}`) ? -14 * k : 14 * k;
         const c = { x: (p0.x + p2.x) / 2 + (dy / len) * bend, y: (p0.y + p2.y) / 2 - (dx / len) * bend };
-        // The label goes on the outer side of the curve, so the labels of a pair of arrows do not overlap. It sits at a
-        // third of the curve, so a long label does not hide the arrowhead at its end.
+        // The label goes on the outer side of the curve, so the labels of a pair of arrows do not overlap.
         const nx = (Math.sign(bend) * dy) / len;
         const ny = (Math.sign(bend) * -dx) / len;
-        const at = (a: number, b: number, d: number) => (4 * a + 4 * b + d) / 9;
+        // The point of the curve at t, a half or a third.
+        const t = EARLY_LABEL[machine.id].includes(`${from}>${to}`) ? 1 / 3 : 1 / 2;
+        const at = (a: number, b: number, d: number) => (1 - t) ** 2 * a + 2 * t * (1 - t) * b + t ** 2 * d;
         const mid = { x: at(p0.x, c.x, p2.x) + nx * 3 * k, y: at(p0.y, c.y, p2.y) + ny * 3 * k };
         const anchor = nx > 0.5 ? "start" : nx < -0.5 ? "end" : "middle";
         const baseline = anchor !== "middle" ? "central" : ny > 0 ? "hanging" : "text-after-edge";
