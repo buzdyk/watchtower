@@ -4388,8 +4388,8 @@ describe("restarts", () => {
       expect(current()).toMatchObject({ status: "queued", error: null });
     });
 
-    // The release restarted the runner after the claim and before the agent started (WT-869). The runner after the
-    // restart starts the first turn of the run again, with the prompt of the claim, and the run keeps its ID.
+    // A restart cuts the run after the claim and before its agent started. After the restart, the run keeps its ID,
+    // and its claim starts the first turn with the prompt of the claim.
     it("gives a run that a restart cut before its Agent SDK session its first turn again after the restart", async () => {
       const { fake, client, pending, run: current } = store(
         stored({ status: "running", sdkSessionId: null, worktree: null, lastHeartbeatAt: new Date().toISOString() }),
