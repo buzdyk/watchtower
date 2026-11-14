@@ -47,7 +47,6 @@ merge_hold_paths:
   - docs/adrs/**
   - .github/**
   - .devcontainer/**
-  - watchtower.yaml
   - packages/api/migrations/**
   - packages/contract/src/merge.ts
   - packages/runner/src/gate.ts
@@ -57,3 +56,20 @@ merge_hold_paths:
   - packages/runner/src/test-tools.ts
   - packages/runner/src/pr-url.ts
   - packages/runner/src/search.ts
+  - packages/runner/src/tools.ts
+  - packages/runner/src/handoff-tools.ts
+  - packages/runner/src/answer-tools.ts
+  - packages/runner/src/issue-tools.ts
+  - packages/runner/src/scoping-tools.ts
+  - packages/runner/src/ops-tools.ts
+  - packages/runner/src/mcp-servers.ts
+  - packages/runner/src/run-env.ts
+  - packages/contract/src/client.ts
+  - packages/contract/src/settings.ts
+  - packages/api/src/routes/settings.ts
+  - packages/api/src/routes/bundles.ts
+  - packages/api/src/bundle-seed.ts
+  - packages/runner/src/bundle.ts
+  - packages/runner/test/bundles.test.ts
+  - packages/runner/test/settings.test.ts
+  - watchtower.yaml

@@ -219,8 +219,7 @@ describe("config", () => {
     expect(HANDOFF_AFTER_DEV).toContain(config.handoffAfterDev);
     expect(DEV_AFTER_SCOPING).toContain(config.devAfterScoping);
     expect(AUTO_MERGE).toContain(config.autoMerge);
-    // The default hold paths also have the check files of ADR 0036, which the file does not list.
-    for (const path of config.mergeHoldPaths) expect(DEFAULT_CONFIG.mergeHoldPaths).toContain(path);
+    expect(config.mergeHoldPaths).toEqual(DEFAULT_CONFIG.mergeHoldPaths);
   });
 
   // The contract enums of the settings of the store (ADR 0036) have the values of the config lists. The seed of WT
