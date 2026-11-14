@@ -772,7 +772,7 @@ describe("ops prompts", () => {
   // On "go-on" the restart cuts each running run, so the go-on context says RESUME_AFTER_CUT, the last line of the drain:
   // a cut run at INTERRUPT_LIMIT fails.
   it("the context of the go-on question says that a cut run at INTERRUPT_LIMIT fails, with the last line of the drain", () => {
-    expect(RESUME_AFTER_CUT).toBe("A cut run resumes after the restart, unless it reached the limit of interrupts in a row (INTERRUPT_LIMIT): then it fails.");
+    expect(RESUME_AFTER_CUT).toBe("A cut run resumes after the restart, unless it reached the limit of interrupts in a row (INTERRUPT_LIMIT): then it fails. A run that the restart cut before its agent started goes back to the queue.");
     const qualified = RESUME_AFTER_CUT;
     const contexts: [string, string][] = [
       [opsPrompt("runner"), "The restart stops the turns of these runs."],

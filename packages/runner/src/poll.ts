@@ -168,8 +168,8 @@ export function createPoll({
     try {
       return await resumeRun(wakeup, runStop.signal);
     } catch (err) {
-      // 409 RUN_IS_STOPPED on a write before the turn, for example the change to failed of a run with no session: the
-      // user stopped the run, and the api acked its wakeups.
+      // 409 RUN_IS_STOPPED on a write before the turn, for example the change to queued or failed of a run with no
+      // session: the user stopped the run, and the api acked its wakeups.
       if (!runStop.signal.aborted && !isStopped(err)) throw err;
       log(`run ${wakeup.runId}: the user stopped the run before its turn. The runner starts no turn.`);
       return "failed";
@@ -223,6 +223,16 @@ export function createPoll({
       if (wakeup.reason === "chat-reply") {
         await client.wakeups.ack(wakeup.id, { delivered: false });
         return "failed";
+      }
+      // A restart, a drain or a usage limit cut the run before its agent started (WT-869). The run goes back to the
+      // queue with its ID, its watch and its force, and a claim starts its first turn. The update comes before the
+      // ack: when the ack fails, the next poll finds the run not interrupted and acks the wakeup. INTERRUPT_LIMIT
+      // still fails a run that each restart cuts.
+      if (CUT.has(wakeup.reason)) {
+        await client.runs.update(r.id, { status: "queued", error: null });
+        for (const w of wakeups) await client.wakeups.ack(w.id);
+        log(`run ${r.id}: ${wakeup.reason} cut the run before its agent started. The run goes back to the queue, and a claim starts its first turn.`);
+        return "done";
       }
       // The update comes before the ack. When the update fails, the wakeup stays pending, and the next poll
       // tries again: an interrupted run with no wakeup blocks its watch.
@@ -728,7 +738,7 @@ export function createPoll({
   // A crash leaves a run running with no agent at work. When no process of this runner runs it and its
   // last sign of life is older than STALE_BEATS heartbeats, the runner interrupts it, so a poll resumes it.
   // The last sign of life is the last heartbeat, else the claim: a crash before the first heartbeat of
-  // startRun leaves a run with no heartbeat. Its resume fails it with no Agent SDK session. The runner that
+  // startRun leaves a run with no heartbeat. Its resume puts it back in the queue. The runner that
   // claimed a run beats from the claim, so a slow start in another runner does not go stale.
   // The supervisor checks the ops runs, so the runner skips them (ADR 0017). It skips a run that it cannot
   // read: a newer runner can run it. An unreadable ops run or a run in unfailed does not log.
