@@ -160,6 +160,7 @@ export function NeedsYouPage() {
       ["asks", asks],
       ["watches in progress", watches],
       ["runners", runners.live],
+      ["version of the api", runners.health],
     ]),
     ...teams.flatMap((team) => syncWarnings(team, teamLoads[team]?.sync, now)),
     ...teams.flatMap((team) => runnerWarnings(team, runners, teamLoads[team], now)),
@@ -173,6 +174,7 @@ export function NeedsYouPage() {
   const all =
     loaded &&
     settled(runners.live) &&
+    settled(runners.health) &&
     teams.every((team) => {
       const loads = teamLoads[team];
       return settled(loads?.checkout) && settled(loads?.disk) && settled(loads?.sync);

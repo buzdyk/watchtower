@@ -106,6 +106,21 @@ describe("the Needs you page", () => {
     expect(within(page()).queryByText("Nothing needs you.")).not.toBeInTheDocument();
   });
 
+  it("waits for the version of the api, then warns of an older contract and announces nothing", async () => {
+    let resolve: (health: { ok: true; contract: string }) => void = () => {};
+    const health = () => new Promise<{ ok: true; contract: string }>((r) => (resolve = r));
+    const client = fakeClient(quiet({ runners: async () => [runner("WT", { contract: "6" })], health }));
+    renderApp(client);
+    const status = within(page()).getByRole("status", { name: "New items" });
+    await waitFor(() => expect(client.issues.syncStatus).toHaveBeenCalled());
+    await act(async () => {});
+    expect(within(page()).getByText("Loading…")).toBeInTheDocument();
+    expect(within(page()).queryByText("Nothing needs you.")).not.toBeInTheDocument();
+    await act(async () => resolve({ ok: true, contract: CONTRACT }));
+    await warningTexts(["WT: The runner has an older contract and claims no run."]);
+    expect(status).toBeEmptyDOMElement();
+  });
+
   it("has no count lines of the inbox and no runner rows", async () => {
     renderApp(fakeClient(quiet()));
     await within(page()).findByText("Nothing needs you.");
@@ -363,6 +378,7 @@ describe("the warnings of Needs you", () => {
     ["asks", { allAsks: down }],
     ["watches in progress", { inProgress: down }],
     ["runners", { runners: down }],
+    ["version of the api", { health: down }],
     ["checkout of WT", { checkout: down }],
     ["disks of WT", { disk: down }],
     ["issue sync of WT", { syncStatus: down }],

@@ -16,6 +16,8 @@ export type Runners = {
   // The contract version of the api. Undefined before the load, after a failed load, and from an api that does not
   // send it.
   contract: string | undefined;
+  // The load of GET /health, which gives the contract. A page that waits for the contract waits for this load.
+  health: Live<Health>;
 };
 
 // One shared load of the runners and of the contract of the api.
@@ -26,7 +28,7 @@ export function RunnersProvider({ children }: { children: ReactNode }) {
   const live = useLive(() => client.runners.list(), topicsOf("runner"));
   // No table holds the contract: it changes when the api starts again, and the stream is then ready again.
   const health = useLive<Health>(() => client.health(), []);
-  return <RunnersContext value={{ live, contract: health.data?.contract }}>{children}</RunnersContext>;
+  return <RunnersContext value={{ live, contract: health.data?.contract, health }}>{children}</RunnersContext>;
 }
 
 export function useRunners(): Runners {
