@@ -254,7 +254,10 @@ describe("Chats in the nav", () => {
           : [chatListItem({ unfiled: 2, latestRun: { status: "waiting" } })],
     });
     const v = view(client, "/");
-    await user.click(v.getAllByRole("link", { name: "Chats" })[0]!);
+    // The count of Chats in the nav loads the open chats too. Clear its call, so the assertion below pins the call of the page.
+    await waitFor(() => expect(client.chats.list).toHaveBeenCalled());
+    vi.mocked(client.chats.list).mockClear();
+    await user.click(v.getAllByRole("link", { name: /^Chats\b/ })[0]!);
     const row = await v.findByRole("article", { name: "Look into the logs" });
     expect(within(row).getByRole("link", { name: "Look into the logs" })).toHaveAttribute("href", "/chats/c1");
     expect(row).toHaveTextContent("2 unfiled");
