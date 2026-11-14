@@ -11,7 +11,7 @@
 # as a slow start of tsx. With the second argument fail, each start exits with 3. With the second argument term-75,
 # the stub exits with 75 after the exit of its child on SIGTERM, as a supervisor whose stop came after a run that
 # changed its code. With the second argument linger, the stub stays after the exit of its child on SIGTERM, as a
-# supervisor that does not exit. The stop then sends SIGKILL after the child wrote $1/supervisor-stop.
+# supervisor that does not exit.
 export STUB_DIR="$1"
 echo "$$ $(ps -o sid= -p $$ | tr -d ' ')" >> "$STUB_DIR/supervisor-starts"
 if [ "$2" = fail ]; then echo "stub supervisor $$ exits with 3"; exit 3; fi
