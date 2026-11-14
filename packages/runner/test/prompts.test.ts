@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerPrompt, answersPrompt, checkSystemAppend, handoffPrompt, issuePrompt, mergePrompt, opsPrompt, opsSystemPrompt, prNumber, resumePrompt, skillPrompt, systemAppend, chatPrompt } from "../src/prompts.ts";
+import { answerPrompt, answersPrompt, checkSystemAppend, handoffPrompt, issuePrompt, mergePrompt, opsPrompt, opsSystemPrompt, prNumber, resumePrompt, skillPrompt, systemAppend, chatPrompt, chatReplyPrompt } from "../src/prompts.ts";
 import { fakeClient, issue, question, review, verdictOf, wakeup } from "./fakes.ts";
 
 describe("record_extraction in the prompts", () => {
@@ -91,7 +91,6 @@ describe("record_ask in the prompts", () => {
     systemAppend(false, false),
     systemAppend(true, true),
     systemAppend(true, false),
-    systemAppend(true, false, undefined, true),
     systemAppend(true, true, { pr: 12 }),
     systemAppend(true, true, { pr: 12, merge: true }),
   ];
@@ -136,21 +135,24 @@ describe("record_check_result in the prompts", () => {
 });
 
 describe("suggest_issues in the prompts", () => {
-  it("tells only a run in a watch without an issue to send the issues with suggest_issues, and not in prose", () => {
+  it("tells only a chat to send the issues with suggest_issues, and not in prose", () => {
     const line =
       /^When the user asks which issues to pick up, read Linear, then call suggest_issues with the issues that fit\. Do not also list the same issues in prose\.$/m;
-    expect(systemAppend(true, false)).toMatch(line);
+    expect(systemAppend(true, false, undefined, true)).toMatch(line);
+    // A run of an ops or a check watch has no issue, and no suggest_issues (ADR 0038).
+    expect(systemAppend(true, false)).not.toContain("suggest_issues");
     expect(systemAppend(true, true)).not.toContain("suggest_issues");
   });
 
   // The agent reads Linear for the list. A run without the Linear tools has no suggest_issues.
   it("does not tell a run without the Linear tools about suggest_issues", () => {
+    expect(systemAppend(false, false, undefined, true)).not.toContain("suggest_issues");
     expect(systemAppend(false, false)).not.toContain("suggest_issues");
     expect(systemAppend(false, true)).not.toContain("suggest_issues");
   });
 
   it("tells the agent to list the issues in its reply when suggest_issues fails", () => {
-    expect(systemAppend(true, false)).toMatch(/^If suggest_issues fails, list the issues in your reply\.$/m);
+    expect(systemAppend(true, false, undefined, true)).toMatch(/^If suggest_issues fails, list the issues in your reply\.$/m);
   });
 });
 
@@ -306,11 +308,15 @@ describe("ENOSPC in the prompts", () => {
     handoff: systemAppend(true, true, { pr: 42 }),
     merge: systemAppend(true, true, { pr: 42, merge: true }),
     answer: systemAppend(true, true, { pr: 42, answer: true }),
-    chat: systemAppend(true, false, undefined, true),
   };
 
   it.each(Object.entries(runs))("gives the ENOSPC line to a %s run", (_kind, append) => {
     expect(append).toMatch(line);
+  });
+
+  // A chat has no ask_question (ADR 0038), and it only reads.
+  it("gives no ENOSPC line to a chat run", () => {
+    expect(systemAppend(true, false, undefined, true)).not.toMatch(line);
   });
 
   it("gives the subagent form only to a handoff and an answer run", () => {
@@ -446,7 +452,9 @@ describe("chats in the prompts", () => {
     expect(append).toContain("This is a chat in the primary checkout of the runner, on main.");
     expect(append).toContain("The chat is read-only");
     expect(append).not.toMatch(/Commit on main|push main|gh and git/);
-    expect(append).toContain("call ask_question");
+    // The person is in the chat: the agent asks in its reply (ADR 0038).
+    expect(append).toContain("ask in your reply. You have no ask_question, record_decision or record_ask.");
+    expect(append).not.toMatch(/call ask_question|call record_ask|call record_decision|record_check/);
     expect(append).toContain("suggest_issues");
     expect(append).not.toContain("Linear is read-only for you.");
     expect(systemAppend(true, true, undefined, true)).not.toContain("suggest_issues");
@@ -462,6 +470,12 @@ describe("chats in the prompts", () => {
 
   it("gives no chat lines to the other runs", () => {
     expect(systemAppend(true, false)).not.toContain("This is a chat");
+  });
+
+  it("names the chat in the reply prompt of a chat run, and the watch in the reply prompt of a watch run", () => {
+    expect(chatReplyPrompt("Go on.", false, "chat")).toContain("The user wrote in the messages of the chat.");
+    expect(chatReplyPrompt("Go on.", false, "chat")).not.toMatch(/watch/);
+    expect(chatReplyPrompt("Go on.")).toContain("The user wrote in the messages of the watch.");
   });
 });
 

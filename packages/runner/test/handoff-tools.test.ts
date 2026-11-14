@@ -32,7 +32,6 @@ function setup({
   const toolset = createToolset({
     client,
     runId: "run1",
-    watchId: "w1",
     issue: "WT-12",
     linear,
     work: { run: { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree }, linear, github, base: async () => "main" },
@@ -167,7 +166,6 @@ describe("handoff tools", () => {
     const toolset = createToolset({
       client,
       runId: "run1",
-      watchId: "w1",
       issue: "WT-12",
       linear,
       work: { run: { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree }, linear, github: fakeGitHub(), base: async () => "main" },
@@ -284,7 +282,6 @@ describe("save_issue_document", () => {
     const toolset = createToolset({
       client,
       runId: "run1",
-      watchId: "w1",
       issue: "WT-12",
       linear: fakeLinear(),
       kind,

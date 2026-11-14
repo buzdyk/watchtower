@@ -35,6 +35,7 @@ import { floorPercent } from "../percent.ts";
 import { topicsOf } from "../topics.ts";
 import { useUnfiledExtractions, withChange } from "../unfiledExtractions.tsx";
 import { useLive } from "../useLive.ts";
+import { ownerPath } from "../owner.ts";
 
 export const unfiledCount = (list: Extraction[]) => list.filter((e) => e.status === "unfiled").length;
 
@@ -50,6 +51,10 @@ export const fixesHere = (latest: Pick<Run, "kind" | "status" | "worktree" | "st
   const setsUp = latest.status === "queued" || (latest.status === "running" && !latest.sdkSessionId);
   return setsUp && WORKTREE_RUN_KINDS.includes(latest.kind) ? "next" : null;
 };
+
+// Why Fix here is disabled: the rule of fixesHere and of the merge (ADR 0016).
+const NOT_FIXABLE =
+  "Fix here needs a latest run of the watch with a worktree, not an answer run and not stopped, and a PR that did not merge. A queued run gets its worktree when it starts.";
 
 // An extraction with the facts of its watch that the row needs.
 type WatchedExtraction = { extraction: Extraction; fixable: FixHere; open: boolean };
@@ -174,7 +179,7 @@ function ExtractionPage({ status, cursor, empty, drafts, onDraft, onOlder, onNew
     const merged = new Set(watches.filter((w) => w.prMergedAt).map((w) => w.id));
     // The runs are newest first, so the first run of a watch is its latest run.
     const latest = new Map<string, FixHere>();
-    for (const r of runs) if (!latest.has(r.watchId)) latest.set(r.watchId, fixesHere(r));
+    for (const r of runs) if (r.watchId !== null && !latest.has(r.watchId)) latest.set(r.watchId, fixesHere(r));
     // load: a new object for each load. A change of one row keeps it.
     return { list: toWatched(page.items, done, latest, merged), next: page.next, load: {} };
   }, topicsOf("allExtractions", "watches", "runs"));
@@ -308,7 +313,13 @@ function ExtractionPage({ status, cursor, empty, drafts, onDraft, onOlder, onNew
                   onEdit={onEdit}
                   draft={drafts.get(extraction.id)}
                   onDraft={onDraft}
-                  links={<WatchIconLink to={`/watches/${encodeURIComponent(extraction.watchId)}`} label="Open the watch" size={14} />}
+                  links={
+                    extraction.chatId ? (
+                      <WatchIconLink to={ownerPath(extraction)!} label="Open the chat" size={14} />
+                    ) : (
+                      <WatchIconLink to={ownerPath(extraction)!} label="Open the watch" size={14} />
+                    )
+                  }
                 />
               </li>
             ))}
@@ -343,7 +354,9 @@ export function toWatched(
   merged: Set<string>,
 ): WatchedExtraction[] {
   return extractions.map((extraction) => {
-    // A watch that is not in the list has not loaded: it gets no action that needs an open watch.
+    // A watch that is not in the list has not loaded: it gets no action that needs an open watch. A chat keeps its
+    // unfiled extractions also when it is closed, and has no Fix here (ADR 0038).
+    if (extraction.watchId === null) return { extraction, open: true, fixable: null };
     const open = done.get(extraction.watchId) === false;
     return { extraction, open, fixable: open && !merged.has(extraction.watchId) ? (latest.get(extraction.watchId) ?? null) : null };
   });
@@ -630,17 +643,23 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
                 Drop
                 <HintPercent hint={e.hint} action="drop" />
               </button>
-              {fixable && (
-                <button
-                  type="button"
-                  aria-describedby={fixable === "next" ? `${id}-fix-next` : undefined}
-                  className={kind("fix")}
-                  disabled={sending}
-                  onClick={() => send(() => client.extractions.fixHere(e.id))}
-                >
-                  Fix here
-                  <HintPercent hint={e.hint} action="fix" />
-                </button>
+              {/* Fix here shows also when the latest run of the watch cannot take the fix, disabled, so the Jev
+                  percent of fix stays in view. The note says why. */}
+              <button
+                type="button"
+                className={kind("fix")}
+                disabled={sending || !fixable}
+                aria-describedby={fixable === "next" ? `${id}-fix-next` : fixable ? undefined : `${id}-fix`}
+                title={fixable ? undefined : NOT_FIXABLE}
+                onClick={() => send(() => client.extractions.fixHere(e.id))}
+              >
+                Fix here
+                <HintPercent hint={e.hint} action="fix" />
+              </button>
+              {!fixable && (
+                <span id={`${id}-fix`} className="visually-hidden">
+                  {NOT_FIXABLE}
+                </span>
               )}
               {FILE_ACTIONS.map(({ action, label }) => (
                 <button

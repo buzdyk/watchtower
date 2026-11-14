@@ -53,6 +53,7 @@ import type {
   Watch,
   Suggestion,
   WatchWithRuns,
+  ChatWithRuns,
 } from "@watchtower/contract";
 import { ApiRequestError, CreateActivity, DEFAULT_TEAM_SETTINGS, type SettingsVersion, type TeamSettings, CreateReplyRound, FinishReplyRound, PostedReply, PutPublish, PutRelease, PutRunDocument as PutRunDocumentBody, type Release, SetWatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
 import { vi } from "vitest";
@@ -109,6 +110,7 @@ export function question(over: Partial<Question> = {}): Question {
     id: "q1",
     runId: "run1",
     watchId: "w1",
+    chatId: null,
     issue: "WT-12",
     question: "SQLite or Postgres?",
     options: [
@@ -174,11 +176,14 @@ export function review(): Review {
   };
 }
 
+// A chat run is a run of chat c1, with no watch and no issue (ADR 0038).
 export function run(over: Partial<Run> = {}): Run {
+  const chat = over.kind === "chat";
   return {
     id: "run1",
-    watchId: "w1",
-    issue: "WT-12",
+    watchId: chat ? null : "w1",
+    chatId: chat ? "c1" : null,
+    issue: chat ? null : "WT-12",
     kind: null,
     prompt: "",
     status: "running",
@@ -235,10 +240,28 @@ export function watchWithRuns(over: Partial<WatchWithRuns> = {}): WatchWithRuns 
   };
 }
 
+// A chat with no run (ADR 0038).
+export function chatWithRuns(over: Partial<ChatWithRuns> = {}): ChatWithRuns {
+  return {
+    id: "c1",
+    team: "WT",
+    startedBy: "user",
+    createdAt: now,
+    closedAt: null,
+    runs: [],
+    suggestions: [],
+    searches: [],
+    messageWaits: false,
+    latestRunUnstarted: false,
+    ...over,
+  };
+}
+
 export function message(over: Partial<Message> = {}): Message {
   return {
     id: "m1",
     watchId: "w1",
+    chatId: null,
     author: "user",
     runId: null,
     text: "Use SQLite.",
@@ -449,6 +472,7 @@ export function extraction(over: Partial<Extraction> = {}): Extraction {
   return {
     id: "e1",
     watchId: "w1",
+    chatId: null,
     runId: "run1",
     title: "Retry the Linear sync",
     body: "It stops after one error.",
@@ -727,10 +751,16 @@ export function fakeClient() {
       dropChecks: vi.fn(async (_watchId: string, _input: { prUrl: string; reason: "closed" | "other-repo" }): Promise<Check[]> => []),
       // Newest first.
       replyRounds: vi.fn(async (_watchId: string): Promise<ReplyRound[]> => []),
+    },
+    // The chats (ADR 0038).
+    chats: {
+      get: vi.fn(async (id: string): Promise<ChatWithRuns> => chatWithRuns({ id })),
+      messages: vi.fn(async (_chatId: string): Promise<Message[]> => []),
       suggest: vi.fn(
-        async (watchId: string, input: { runId: string; items: Suggestion["items"] }): Promise<Suggestion> => ({
+        async (chatId: string, input: { runId: string; items: Suggestion["items"] }): Promise<Suggestion> => ({
           id: "s1",
-          watchId,
+          watchId: null,
+          chatId,
           runId: input.runId,
           items: input.items,
           createdAt: now,
@@ -796,6 +826,7 @@ export function fakeClient() {
       record: vi.fn(async (input: { runId: string; title: string; body?: string; url?: string; urlLabel?: string }): Promise<Ask> => ({
         id: "k1",
         watchId: "w1",
+        chatId: null,
         runId: input.runId,
         title: input.title,
         body: input.body ?? "",
@@ -818,7 +849,7 @@ export function fakeClient() {
       ),
     },
     searches: {
-      record: vi.fn(async (input: RecordSearch): Promise<Search> => ({ id: "s1", watchId: "w1", createdAt: now, ...input, injection: input.injection ?? null })),
+      record: vi.fn(async (input: RecordSearch): Promise<Search> => ({ id: "s1", watchId: "w1", chatId: null, createdAt: now, ...input, injection: input.injection ?? null })),
     },
     // list and finish: the release of the ops run ops1, running, the first release by default. get: a done release
     // at MAIN_SHA, for the release checks.

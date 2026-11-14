@@ -2,10 +2,10 @@
 //
 // Models: the Linear status of each issue (ADR 0003) and its copy in the issue store of the api. The sighting
 // of a new issue, Jev's hint, and the decision of the user or the overseer: scope, dev or dismiss. A watch
-// that starts with an issue, a chat that takes no issue (ADR 0011, ADR 0019, ADR 0037), and the runs that the user
-// starts in a watch. The draft of a scoping run (ADR 0008), Scoping complete, and the publish that moves the
-// issue to Todo. The questions and answers of segment 1. A user message to a watch, and Mark done of a chat
-// that gives the message back. The user moves an issue in Linear at any time, also while a run runs.
+// that starts with an issue, and the runs that the user starts in a watch. A chat is no watch (ADR 0038), so the
+// segment has no chat. The draft of a scoping run (ADR 0008), Scoping complete, and the publish that moves the
+// issue to Todo. The questions and answers of segment 1. A user message to a watch. The user moves an issue in
+// Linear at any time, also while a run runs.
 // Leaves out: the text of an issue, its children and its blockers, the issues of the first sync (all issues
 // are sightable), a move of an issue to another team, the problems of a doc, a drift in Linear, the publish
 // steps one by one, a child draft, the runner processes (segment 2) and the PR (segment 3). An issue
@@ -25,10 +25,9 @@
 //   createWatch   POST /watches (watches.ts): a dev run needs DEV_STATUSES (Todo or In Progress) in the store
 //                 (requireDevStatus). startWatch(): a scoping run needs an issue that is not closed in the
 //                 store (requireOpenIssue), requireNoOpenWatch, and the open sighting becomes watched.
-//   startChat     POST /watches with no issue: a chat.
-//   startRun      POST /watches/:id/runs (startRun, insertRun and requireChatFits in runs.ts): a chat takes
-//                 only chat runs. A dev run needs DEV_STATUSES in the store, and a scoping
-//                 run an issue that is not closed in the store (requireOpenIssue).
+//   startRun      POST /watches/:id/runs (startRun, insertRun and requireRunFits in runs.ts): a dev run needs
+//                 DEV_STATUSES in the store, and a scoping run an issue that is not closed in the store
+//                 (requireOpenIssue).
 //   claim         claim() and work() in packages/runner/src/claim.ts. A dev run reads the live status: not in
 //                 DEV_STATUSES fails the run, else the runner moves the issue to In Progress. The dev run of Dev
 //                 on a sighting (fromSighting) also takes Backlog (SIGHTING_DEV_RUN_STATUSES). A scoping run
@@ -63,11 +62,9 @@
 //   resumeChat    resume() in poll.ts with a chat-reply wakeup, and ackChat its ack at the start of the turn. A
 //                 scoping run on an issue and a dev run read the live issue first: closed (isClosed) acks the
 //                 messages, with no turn, and the run keeps its status (WT-674).
-//   markDone      markDone() and doneBlocker() in watches.ts: outside a chat, a message that waits blocks. A
-//                 waiting scoping run that holds its open draft, with no publish and no wakeup that waits
-//                 (draftWaitRun), does not block, and Mark done ends it done.
-//                 In a chat, closeWaits() acks each chat-reply and answer wakeup with delivered false, and
-//                 the message waits again.
+//   markDone      markDone() and doneBlocker() in watches.ts: a message that waits blocks. A waiting scoping run
+//                 that holds its open draft, with no publish and no wakeup that waits (draftWaitRun), does not
+//                 block, and Mark done ends it done.
 //   reopen        POST /watches/:id/reopen: requireNoOpenWatch.
 //   overseer      decides a sighting only with a hint, and as the hint says. It answers only a question that
 //                 does not need a person (segment 1).
@@ -79,7 +76,8 @@ module issue {
 
   action init = S1::w' = emptyWorld
 
-  // The watches with an issue. Watch 1 is the chat.
+  // The watches of the segment. Each has an issue. Watch 1 is left out: it has no issue, as an ops or a check watch,
+  // and the segment has none.
   pure val ISSUE_WATCHES = Set(2, 3, 4)
   // The statuses of an issue that waits for work (WAITING in sightings.ts).
   pure val WAITING = Set(Backlog, InScoping, Todo)
@@ -223,18 +221,11 @@ module issue {
     S1::w' = startWatch(w, watch, r, i, kind).tick(),
   }
 
-  action startChat(r: int): bool = all {
-    not(w.watchStarted.get(1)),
-    free(1, r),
-    S1::w' = startWatch(w, 1, r, 0, Chat).tick(),
-  }
-
   def canStartRun(watch: int, kind: RunKind): bool = and {
     isOpen(watch),
-    isChat(watch) iff kind == Chat,
-    Set(Scoping, Implementation, Chat).contains(kind),
-    kind == Implementation implies (w.watchIssue.get(watch) != 0 and DEV_STATUSES.contains(iss(w.watchIssue.get(watch)).cache)),
-    (kind == Scoping and w.watchIssue.get(watch) != 0) implies not(isClosed(iss(w.watchIssue.get(watch)).cache)),
+    Set(Scoping, Implementation).contains(kind),
+    kind == Implementation implies DEV_STATUSES.contains(iss(w.watchIssue.get(watch)).cache),
+    kind == Scoping implies not(isClosed(iss(w.watchIssue.get(watch)).cache)),
     activeRuns(w, watch).size() == 0,
   }
   action startRun(watch: int, r: int, kind: RunKind): bool = all {
@@ -275,21 +266,13 @@ module issue {
   def canMarkDone(watch: int): bool = and {
     isOpen(watch),
     not(doneBlocked(endDraftWaits(watch), watch)),
-    not(isChat(watch)) implies not(messageWaits(watch)),
+    not(messageWaits(watch)),
   }
   action markDone(watch: int): bool = {
-    val back = w.wakeups.filter(k => and {
-      not(k.acked), runWatch.get(k.runId) == watch, k.reason == ChatReply or k.reason == QuestionAnswered,
-    })
-    val gaveBack = back.exists(k => k.reason == ChatReply)
     val y = endDraftWaits(watch)
     all {
       canMarkDone(watch),
-      if (isChat(watch))
-        S1::w' = { ...y, watchDone: y.watchDone.set(watch, true),
-          wakeups: y.wakeups.map(k => if (back.contains(k)) { ...k, acked: true, delivered: false } else k),
-          msgWaits: y.msgWaits.set(watch, y.msgWaits.get(watch) or gaveBack) }.tick()
-      else S1::w' = { ...y, watchDone: y.watchDone.set(watch, true) }.tick(),
+      S1::w' = { ...y, watchDone: y.watchDone.set(watch, true) }.tick(),
     }
   }
 
@@ -488,13 +471,13 @@ module issue {
     nondet watch = WATCHES.oneOf()
     nondet r = RUNS.oneOf()
     nondet q = QUESTIONS.oneOf()
-    nondet kind = Set(Scoping, Implementation, Chat).oneOf()
+    nondet kind = Set(Scoping, Implementation).oneOf()
     nondet rs = Set(Waiting, Done, Failed).oneOf()
     nondet needsUser = Bool.oneOf()
     nondet auto = Bool.oneOf()
     any {
       createIssue(i, s), moveIssue(i, s), sync(i), hint(i, h),
-      decide(d, i, a, watch, r), createWatch(i, kind, watch, r), startChat(r),
+      decide(d, i, a, watch, r), createWatch(i, kind, watch, r),
       startRun(watch, r, kind), complete(i), markDone(watch), reopen(watch), sendMessage(watch),
       claim(r), ask(r, q, needsUser), answer(d, q), resume(r), ackStart(r), endWaiting(r),
       saveSpec(r), endTurn(r, rs), resumeChat(r), ackChat(r), publish(i), queueDev(i, r, auto), stop(r),
@@ -534,20 +517,19 @@ module issue {
   // A watch with an issue that is done has no message that waits for its agent.
   val doneWatchHasNoMessage = ISSUE_WATCHES.forall(watch => w.watchDone.get(watch) implies not(messageWaits(watch)))
 
-  // A message that Mark done of a chat or the stop of its run gave back waits again, until a later message wakes it.
+  // A message that the stop of its run gave back waits again, until a later message wakes it.
   val givenBackWaits = WATCHES.forall(watch => w.wakeups.forall(k => and {
     k.reason == ChatReply, runWatch.get(k.runId) == watch, k.acked, not(k.delivered),
     not(w.wakeups.exists(j => j.reason == ChatReply and runWatch.get(j.runId) == watch and j.id > k.id)),
   } implies w.msgWaits.get(watch)))
 
-  // Each answer has one wakeup, except an answer to a question of a stopped run. Only Mark done of a chat and the
-  // stop drop an answer: the chat can open again after it, so the rule of segment 1 does not ask for a done chat.
+  // Each answer has one wakeup, except an answer to a question of a stopped run. Only the stop drops an answer.
   val noLostAnswer = QUESTIONS.forall(q => {
     val question = w.questions.get(q)
     val stopped = w.runs.get(question.runId).stopped
     question.status == Answered implies and {
       S1::answerWakeups(q).size() == 1 or (stopped and S1::answerWakeups(q).size() == 0),
-      S1::answerWakeups(q).forall(k => (k.acked and not(k.delivered)) implies (stopped or isChat(runWatch.get(k.runId)))),
+      S1::answerWakeups(q).forall(k => (k.acked and not(k.delivered)) implies stopped),
     }
   })
 
@@ -670,19 +652,6 @@ module issue {
       .then(decide(ByUser, 1, Dev, 2, 2)).then(claim(2))
       .expect(and { inv, w.runs.get(2).status == Failed, w.startsOnClosed == Set() })
 
-  // A chat takes no issue (ADR 0037) and only chat runs. The dev run of an issue starts in a new watch while the
-  // chat is open.
-  run chatNoIssueDevTest =
-    init
-      .then(createIssue(1, Todo)).then(sync(1))
-      .then(startChat(1)).then(claim(1)).then(endTurn(1, Done))
-      .expect(and { w.watchIssue.get(1) == 0, not(canStartRun(1, Implementation)), canCreateWatch(1, Implementation) })
-      .then(createWatch(1, Implementation, 2, 2)).then(claim(2))
-      .expect(and {
-        inv, w.runs.get(2).status == Running, iss(1).starts == 1, iss(1).linear == InProgress,
-        w.watchIssue.get(1) == 0, not(w.watchDone.get(1)),
-      })
-
   // A dismiss changes only the sighting. A dismissed issue gets no new sighting.
   run dismissTest =
     init
@@ -700,8 +669,8 @@ module issue {
       .then(moveIssue(1, Backlog)).then(sync(1))
       .expect(and { inv, iss(1).sighting == SightingOpen, iss(1).hint == NoHint })
 
-  // A watch on an issue keeps the second watch out. After Mark done, a new watch can start,
-  // and the reopen of the first watch is refused.
+  // A watch on an issue keeps the second watch out. After Mark done, a new watch can start, and the reopen of the
+  // first watch is refused.
   run oneOpenWatchTest =
     init
       .then(createIssue(1, Backlog)).then(sync(1))
@@ -794,19 +763,7 @@ module issue {
       .then(answer(ByUser, 1)).then(resume(2)).then(ackStart(2)).then(endTurn(2, Waiting)).then(publish(1))
       .expect(and { inv, iss(1).linear == Todo, iss(1).published })
 
-  // Mark done of a chat gives a message back that no agent read. The message waits again, and goes to the run
-  // with the next message after the reopen.
-  run chatGiveBackTest =
-    init
-      .then(startChat(1)).then(claim(1)).then(endTurn(1, Done))
-      .then(sendMessage(1))
-      .expect(messageWaits(1))
-      .then(markDone(1))
-      .expect(and { inv, w.msgWaits.get(1), w.wakeups.forall(k => k.acked and not(k.delivered)) })
-      .then(reopen(1)).then(sendMessage(1)).then(resumeChat(1)).then(ackChat(1))
-      .expect(and { inv, not(messageWaits(1)) })
-
-  // Outside a chat, a message that waits keeps the watch open until its turn.
+  // A message that waits keeps the watch open until its turn.
   run messageBlocksDoneTest =
     init
       .then(createIssue(1, InScoping)).then(sync(1))

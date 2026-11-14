@@ -245,7 +245,6 @@ module issue_map {
   action hint(i: int, h: Hint): bool = all { I::hint(i, h), record("hint") }
   action decide(d: Answerer, i: int, a: SightingAction, watch: int, r: int): bool = all { I::decide(d, i, a, watch, r), record("decide") }
   action createWatch(i: int, kind: RunKind, watch: int, r: int): bool = all { I::createWatch(i, kind, watch, r), record("createWatch") }
-  action startChat(r: int): bool = all { I::startChat(r), record("startChat") }
   action startRun(watch: int, r: int, kind: RunKind): bool = all { I::startRun(watch, r, kind), record("startRun") }
   action complete(i: int): bool = all { I::complete(i), record("complete") }
   action markDone(watch: int): bool = all { I::markDone(watch), record("markDone") }
@@ -273,14 +272,14 @@ module issue_map {
     nondet watch = WATCHES.oneOf()
     nondet r = RUNS.oneOf()
     nondet q = QUESTIONS.oneOf()
-    nondet kind = Set(Scoping, Implementation, Chat).oneOf()
+    nondet kind = Set(Scoping, Implementation).oneOf()
     // Each status, also the ones that I::step does not pick: the checks of the actions of the segment decide.
     nondet rs = statesOf(RUN_MACHINE).oneOf()
     nondet needsUser = Bool.oneOf()
     nondet auto = Bool.oneOf()
     any {
       createIssue(i, s), moveIssue(i, s), sync(i), hint(i, h),
-      decide(d, i, a, watch, r), createWatch(i, kind, watch, r), startChat(r),
+      decide(d, i, a, watch, r), createWatch(i, kind, watch, r),
       startRun(watch, r, kind), complete(i), markDone(watch), reopen(watch), sendMessage(watch),
       claim(r), ask(r, q, needsUser), answer(d, q), resume(r), ackStart(r), endWaiting(r),
       saveSpec(r), endTurn(r, rs), resumeChat(r), ackChat(r), publish(i), queueDev(i, r, auto),

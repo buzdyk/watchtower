@@ -37,7 +37,9 @@ export const MessageSubagent = z.object({
 
 export const Message = z.object({
   id: Id,
-  watchId: Id,
+  // The watch or the chat of the row: exactly one of the two is set (ADR 0038).
+  watchId: Id.nullable(),
+  chatId: Id.nullable(),
   author: MessageAuthor,
   // The run of an agent message. Null for a user message.
   runId: Id.nullable(),
@@ -161,9 +163,11 @@ export const AdrUrl = HttpUrl;
 export const Question = z.object({
   id: Id,
   runId: Id,
-  // The watch of the run.
-  watchId: Id,
-  // The issue of the watch of the run. Null in a watch without an issue.
+  // The watch or the chat of the run: exactly one of the two is set. A question of a chat is a record from before
+  // ADR 0038: a chat run asks no question.
+  watchId: Id.nullable(),
+  chatId: Id.nullable(),
+  // The issue of the watch of the run. Null in a watch without an issue and in a chat (ADR 0037).
   issue: IssueKey.nullable(),
   question: z.string(),
   options: z.array(QuestionOption),
@@ -515,13 +519,15 @@ export const SuggestIssues = z.object({
 // A stored list, in the timeline of the watch at its createdAt.
 export const Suggestion = z.object({
   id: Id,
-  watchId: Id,
+  // The watch or the chat of the row: exactly one of the two is set (ADR 0038).
+  watchId: Id.nullable(),
+  chatId: Id.nullable(),
   runId: Id,
   items: SuggestIssues.shape.items,
   createdAt: Timestamp,
 });
 
-// The body of POST /watches/:id/suggestions. The run must be a run of the watch.
+// The body of POST /chats/:id/suggestions. The run must be a run of the chat.
 export const CreateSuggestion = SuggestIssues.extend({
   runId: Id,
   // As in CreateQuestion.
@@ -618,9 +624,14 @@ export const RecordSearch = SearchFields.extend({
 
 export const Search = SearchFields.extend({
   id: Id,
-  watchId: Id,
+  // The watch or the chat of the row: exactly one of the two is set (ADR 0038).
+  watchId: Id.nullable(),
+  chatId: Id.nullable(),
   createdAt: Timestamp,
 });
+
+// The 400 of a watch with no issue, and of a chat run in a watch.
+export const START_A_CHAT = "a watch needs an issue: start a chat at /chats";
 
 // --- Watches -----------------------------------------------------------------
 
@@ -738,16 +749,17 @@ export const HandoffShape = z
 // merge: merges the base into the PR of the watch, and pushes it (ADR 0013).
 // answer: /answer-pr on the PR of the watch, as a handoff run. It saves the draft replies as a reply round, and
 // pushes and posts nothing (ADR 0025).
-// chat: a session that a person leads in the primary checkout of the runner (ADR 0011). A watch with a chat
-// run is a chat: it takes only chat runs, and has no issue (ADR 0037).
+// chat: a session that a person leads in the primary checkout of the runner (ADR 0011), in a chat (ADR 0038). Only
+// POST /chats and a message of a chat make it. A chat has no issue (ADR 0037).
 // ops: one of the fixed ops actions, in a new watch without an issue (ADR 0017). Only POST /ops makes it, and
 // only the supervisor claims it and its wakeups.
 // check: does the release checks of a live release, in a new watch without an issue (ADR 0024). Only the api makes
 // it, when a release that brings the PR of a waiting check, or that starts after
 // its merge, becomes done. It only reads.
 export const RunKind = z.enum(["scoping", "implementation", "review", "handoff", "merge", "answer", "chat", "ops", "check"]);
-// The kinds that the web app, the CLI and the runner start. Not ops and not check: only the api makes them.
-export const StartKind = z.enum(["scoping", "implementation", "handoff", "merge", "answer", "chat"]);
+// The kinds that the web app, the CLI and the runner start in a watch. Not ops and not check: only the api makes
+// them. Not chat: a chat starts at POST /chats (ADR 0038).
+export const StartKind = z.enum(["scoping", "implementation", "handoff", "merge", "answer"]);
 // The kinds of run that the runner starts in the worktree of the issue, other than an answer run. A queued or
 // claimed run of these kinds gets the worktree before its agent starts.
 export const WORKTREE_RUN_KINDS: readonly (RunKind | null)[] = ["implementation", "handoff", "merge"];
@@ -827,7 +839,9 @@ export const BundleName = z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "lower-ca
 
 export const Run = z.object({
   id: Id,
-  watchId: Id,
+  // The watch or the chat of the row: exactly one of the two is set (ADR 0038).
+  watchId: Id.nullable(),
+  chatId: Id.nullable(),
   // The issue of the watch. Null in a watch without an issue.
   issue: IssueKey.nullable(),
   // Null: a run from before watches. The runner picks the kind from the Linear status of the issue.
@@ -915,8 +929,8 @@ export const CreateRun = z
     path: ["baseSha"],
   });
 
-// Starts a watch and its first run. Without kind, the first run is a chat without an issue and a scoping
-// run with one. A chat starts without an issue, and a watch without an issue starts only as a chat.
+// Starts a watch and its first run. Without kind, the first run is a scoping run. A watch needs an issue: a chat
+// starts at POST /chats (ADR 0038). The schema takes a null issue, so that its 400 names the chat.
 export const CreateWatch = z
   .object({
     prompt: z.string().default(""),
@@ -932,15 +946,8 @@ export const CreateWatch = z
     message: "the team of a watch with an issue is the team of the issue",
     path: ["team"],
   })
-  .refine((w) => w.issue !== null || w.prompt.trim() !== "", {
-    message: "write a prompt, or give an issue key",
-    path: ["prompt"],
-  })
-  .refine((w) => w.kind === undefined || (w.kind === "chat") === (w.issue === null), {
-    message: "a chat starts without an issue, and a watch without an issue starts as a chat",
-    path: ["kind"],
-  })
-  .transform((w) => ({ ...w, kind: w.kind ?? (w.issue === null ? "chat" : "scoping") }) satisfies { kind: StartKind });
+  .refine((w) => w.issue !== null, { message: START_A_CHAT, path: ["issue"] })
+  .transform((w) => ({ ...w, issue: w.issue!, kind: w.kind ?? "scoping" }) satisfies { issue: string; kind: StartKind });
 
 // The body of POST /watches/:id/runs: a new run in the watch. The prompt is the first user message of the run.
 export const StartWatchRun = z.object({
@@ -990,14 +997,13 @@ export const DONE_WAITS = {
 export const WatchWithRuns = Watch.extend({
   // Oldest first.
   runs: z.array(Run),
-  // The issue lists of the agent. Oldest first.
+  // The issue lists of the agent. Oldest first. No route adds a list to a watch: each list is from before ADR 0038.
   suggestions: z.array(Suggestion),
-  // True while a user message waits for the agent: no agent read it yet. Mark done waits for the reply,
-  // except in a chat.
+  // True while a user message waits for the agent: no agent read it yet. Mark done waits for the reply.
   messageWaits: z.boolean(),
   // True while an answer to a question or to the findings of a review waits for its run: the runner did not
   // give it to the agent yet. A disputed verdict on an answer of the run also counts as an answer. Mark done waits
-  // for the run to read the answer, except in a chat.
+  // for the run to read the answer.
   answerWaits: z.boolean(),
   // True when the latest run ended before its agent started (it has no Agent SDK session ID), or the user
   // stopped it. No agent reads a new message now. The next run reads it when its agent has a session.
@@ -1012,6 +1018,65 @@ export const WatchWithRuns = Watch.extend({
 });
 
 export const StartedWatch = z.object({ watch: Watch, run: Run });
+
+// --- Chats -------------------------------------------------------------------
+
+// A chat (ADR 0038): a person leads it in the primary checkout of the runner (ADR 0011). It has runs of kind chat,
+// messages, extractions, searches and suggestions. It has no issue, no PR and no handoff. It starts watches: the Start
+// of a suggestion card, and Scope and Dev of an extraction.
+export const Chat = z.object({
+  id: Id,
+  // The team of the chat (ADR 0033): the team that the user picked, WT without one. Only the runner of the team
+  // claims the runs of the chat.
+  team: Team,
+  // Who started the chat. Null for a chat that moved from a watch with no startedBy.
+  startedBy: Actor.nullable(),
+  createdAt: Timestamp,
+  // When the user closed the chat. Null while it is open.
+  closedAt: Timestamp.nullable(),
+});
+
+// One item of GET /chats. title: the first line of the prompt of the first run, else "No prompt". latestRun: the
+// status of the newest run, null with no run. unfiled: the count of the unfiled extractions.
+export const ChatListItem = Chat.extend({
+  title: z.string(),
+  latestRun: z.object({ status: RunStatus }).nullable(),
+  unfiled: z.number().int().min(0),
+});
+
+// The query of GET /chats: the closed chats, or the open ones. Without it: the open ones.
+export const ChatListQuery = z.object({
+  closed: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((v) => v === "true"),
+});
+
+export const ChatWithRuns = Chat.extend({
+  // Oldest first.
+  runs: z.array(Run),
+  // The issue lists of the agent. Oldest first.
+  suggestions: z.array(Suggestion),
+  // The searches of the web of the runs of the chat. Oldest first.
+  searches: z.array(Search),
+  // True while a user message waits for the agent: no agent read it yet.
+  messageWaits: z.boolean(),
+  // True when the latest run ended before its agent started, or the user stopped it. See WatchWithRuns.
+  latestRunUnstarted: z.boolean(),
+});
+
+// The body of POST /chats: the first message, and the team. Without a team: WT.
+export const CreateChat = z.object({
+  prompt: z.string().trim().min(1),
+  team: Team.optional(),
+  // Who starts the chat. Without it: the user.
+  startedBy: Actor.default("user"),
+});
+
+export const StartedChat = z.object({ chat: Chat, run: Run });
+
+// The body of POST /chats/:id/runs: a new chat run in the chat. The prompt is the first message to the agent.
+export const StartChatRun = z.object({ prompt: z.string().trim().min(1) });
 
 // The body of POST /watches/:id/merged: the runner saw the merge of the PR at prUrl, the PR of the watch in
 // the list that the runner read.
@@ -1673,8 +1738,6 @@ export const InProgressWatch = Watch.extend({
   // issue, or when the store has no row for the issue.
   issueTitle: z.string().nullable(),
   issueStatus: z.string().nullable(),
-  // The prompt of the first run. A watch without an issue has no other title.
-  prompt: z.string(),
   runCount: z.number().int().nonnegative(),
   // The runs of the watch with status "done".
   doneRuns: z.number().int().nonnegative(),
@@ -1697,17 +1760,12 @@ export const DoneIssue = Issue.pick({ key: true, title: true, status: true, prs:
 export const DoneWatch = Watch.extend({
   issueTitle: z.string().nullable(),
   issueStatus: z.string().nullable(),
-  prompt: z.string(),
   // The kind of the first run. Null for a watch with no run, or a first run from before the kind was stored.
   firstRunKind: RunKind.nullable(),
   // The ops run of an ops watch: its action, its status, and the tag of its release. tag: null for an action
   // other than release, and for a release with no tag. Null for a watch that is not an ops watch.
   ops: z.object({ action: OpsAction, status: RunStatus, tag: ReleaseTag.nullable() }).nullable(),
   runCount: z.number().int().nonnegative(),
-  // The messages of the user and of the main agent, and the prompt of each run that has a character that is not
-  // white space: the watch page shows such a prompt as a user message. A withdrawn message and a message of a
-  // subagent do not count.
-  messageCount: z.number().int().nonnegative(),
 });
 
 export const DoneRow = z.discriminatedUnion("kind", [
@@ -1813,7 +1871,9 @@ export const PendingExtractionHint = z.object({
 
 export const Extraction = z.object({
   id: Id,
-  watchId: Id,
+  // The watch or the chat of the row: exactly one of the two is set (ADR 0038).
+  watchId: Id.nullable(),
+  chatId: Id.nullable(),
   runId: Id,
   title: z.string(),
   body: z.string(),
@@ -1907,7 +1967,10 @@ export const AskStatus = z.enum(["open", "done", "dismissed"]);
 
 export const Ask = z.object({
   id: Id,
-  watchId: Id,
+  // The watch or the chat of the row: exactly one of the two is set (ADR 0038). A chat run records no ask, so only an
+  // ask from before ADR 0038 has a chatId.
+  watchId: Id.nullable(),
+  chatId: Id.nullable(),
   runId: Id,
   title: z.string(),
   body: z.string(),
@@ -1915,7 +1978,8 @@ export const Ask = z.object({
   // The page where the user does the action, and its label. Null when the agent gave no page.
   url: z.string().nullable(),
   urlLabel: z.string().nullable(),
-  // The issue of the watch that asked. Null for a watch with no issue: a chat, an ops watch or a check watch.
+  // The issue of the watch that asked. Null for an ask of a chat, and for an ops or a check watch: they have no issue
+  // (ADR 0038).
   watchIssue: IssueKey.nullable(),
   // The title of that issue in the synced issues. Null when the store has no row for it.
   watchIssueTitle: z.string().nullable(),
@@ -2298,6 +2362,8 @@ export const FeedEventKind = z.enum([
   "watch-started",
   "pr-opened",
   "watch-done",
+  "chat-started",
+  "chat-closed",
   "question-asked",
   "question-decided",
   "question-answered",
@@ -2315,10 +2381,13 @@ export const FeedEvent = z.object({
   // keys unique when a watch and a run have the same ID.
   id: z.string().min(1),
   at: Timestamp,
-  // Null only for the start of a watch from before Watch.startedBy, and for an extraction from before its decidedBy.
+  // Null only for the start of a watch from before Watch.startedBy, the start of a chat that moved from such a watch,
+  // and an extraction from before its decidedBy.
   actor: Actor.nullable(),
   kind: FeedEventKind,
   watchId: Id.nullable(),
+  // The chat of the event (ADR 0038). At most one of watchId and chatId is set.
+  chatId: Id.nullable(),
   // The title of the issue, the ops action, "Release check", the first line of the prompt of the first run, the
   // issue key, or "No prompt". An event with no watch gets "".
   watchTitle: z.string(),
@@ -2414,6 +2483,13 @@ export type WatchWithRuns = z.infer<typeof WatchWithRuns>;
 export type InProgressWatch = z.infer<typeof InProgressWatch>;
 export type DoneWatch = z.infer<typeof DoneWatch>;
 export type StartedWatch = z.infer<typeof StartedWatch>;
+export type Chat = z.infer<typeof Chat>;
+export type ChatListItem = z.infer<typeof ChatListItem>;
+export type ChatListQuery = z.input<typeof ChatListQuery>;
+export type ChatWithRuns = z.infer<typeof ChatWithRuns>;
+export type CreateChat = z.input<typeof CreateChat>;
+export type StartedChat = z.infer<typeof StartedChat>;
+export type StartChatRun = z.input<typeof StartChatRun>;
 export type MergeDecision = z.infer<typeof MergeDecision>;
 export type PutMergeVerdict = z.input<typeof PutMergeVerdict>;
 export type MergedWatch = z.input<typeof MergedWatch>;

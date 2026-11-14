@@ -102,7 +102,7 @@ describe("POST /runs/:id/stop", () => {
     // An answer and a chat message for the waiting run.
     const q = await client.questions.create(questionInput(run.id));
     await client.questions.answer(q.id, { optionKey: "a" });
-    const message = await client.watches.addMessage(run.watchId, { text: "Use SQLite." });
+    const message = await client.watches.addMessage(run.watchId!, { text: "Use SQLite." });
     // The runner resumes the run on the answer, and the turn stops at a usage limit.
     const answered = (await pendingOf(client, run.id)).find((w) => w.reason === "question-answered")!;
     await client.runs.update(run.id, { status: "running", wakeupId: answered.id, runner: RUNNER });
@@ -130,7 +130,7 @@ describe("POST /runs/:id/stop", () => {
 
     // The message waits for the next run of the watch: that run gets it when its agent has a session.
     await syncTodo(client);
-    const next = await client.runs.create({ watchId: run.watchId, kind: "implementation" });
+    const next = await client.runs.create({ watchId: run.watchId!, kind: "implementation" });
     await client.runs.update(next.id, { status: "running" });
     await client.runs.update(next.id, { sdkSessionId: "sdk-2" });
     expect(await pendingOf(client, next.id)).toEqual([expect.objectContaining({ reason: "chat-reply", refId: message.id })]);
@@ -161,7 +161,7 @@ describe("POST /runs/:id/stop", () => {
   it("gives the message of a pending chat-reply to a later run of the watch with a session", async () => {
     const { client, db } = await setup();
     const run = await runIn(client, "waiting");
-    const message = await client.watches.addMessage(run.watchId, { text: "Use SQLite." });
+    const message = await client.watches.addMessage(run.watchId!, { text: "Use SQLite." });
     expect((await pendingOf(client, run.id)).map((w) => w.reason)).toEqual(["chat-reply"]);
     // A later run of the watch whose agent has a session. The store takes it: the API refuses a second active run.
     const at = new Date().toISOString();
@@ -184,7 +184,7 @@ describe("POST /runs/:id/stop", () => {
   it("ends the check watch of a claimed check run, and its open checks need the user", async () => {
     const { client } = await setup();
     const source = await agentRun(client, "WT-1");
-    await client.watches.setPr(source.watchId, { prUrl: "https://github.com/buzdyk/watchtower/pull/7" });
+    await client.watches.setPr(source.watchId!, { prUrl: "https://github.com/buzdyk/watchtower/pull/7" });
     const recorded = await client.checks.record({ runId: source.id, title: "The Asks page lists the asks", body: "GET /asks gives 200." });
     const { run: ops } = await client.ops.start({ action: "release" });
     await client.runs.claim({ kind: "ops" });
@@ -194,8 +194,8 @@ describe("POST /runs/:id/stop", () => {
     const checkRun = (await client.runs.claim())!;
     expect(checkRun).toMatchObject({ kind: "check", status: "running" });
     await client.runs.stop(checkRun.id);
-    expect((await client.watches.get(checkRun.watchId)).doneAt).not.toBeNull();
-    expect(await client.watches.checks(checkRun.watchId)).toEqual([
+    expect((await client.watches.get(checkRun.watchId!)).doneAt).not.toBeNull();
+    expect(await client.watches.checks(checkRun.watchId!)).toEqual([
       expect.objectContaining({ id: recorded.id, status: "needs-user", askId: expect.any(String) }),
     ]);
   });
@@ -294,11 +294,11 @@ describe("a stopped run", () => {
 
   it("stores a chat message with no wakeup, and the message waits for the next run", async () => {
     const { client, run } = await stopped("waiting");
-    const message = await client.watches.addMessage(run.watchId, { text: "Go on." });
-    expect((await client.watches.messages(run.watchId)).map((m) => m.id)).toContain(message.id);
+    const message = await client.watches.addMessage(run.watchId!, { text: "Go on." });
+    expect((await client.watches.messages(run.watchId!)).map((m) => m.id)).toContain(message.id);
     expect((await pendingOf(client, run.id)).map((w) => w.reason)).toEqual(["run-stopped"]);
     await syncTodo(client);
-    const next = await client.runs.create({ watchId: run.watchId, kind: "implementation" });
+    const next = await client.runs.create({ watchId: run.watchId!, kind: "implementation" });
     await client.runs.update(next.id, { status: "running", sdkSessionId: "sdk-2" });
     expect(await pendingOf(client, next.id)).toEqual([expect.objectContaining({ reason: "chat-reply", refId: message.id })]);
   });
@@ -306,16 +306,16 @@ describe("a stopped run", () => {
   it("makes latestRunUnstarted true: no agent reads a new message", async () => {
     const { client, run } = await stopped("waiting");
     expect(run.sdkSessionId).toBe("sdk-1");
-    await client.watches.addMessage(run.watchId, { text: "Go on." });
-    expect(await client.watches.get(run.watchId)).toMatchObject({ messageWaits: true, latestRunUnstarted: true });
+    await client.watches.addMessage(run.watchId!, { text: "Go on." });
+    expect(await client.watches.get(run.watchId!)).toMatchObject({ messageWaits: true, latestRunUnstarted: true });
   });
 
   it("refuses a question with RUN_IS_STOPPED, and its done watch stays done", async () => {
     const { client, run } = await stopped();
-    const { doneAt } = await client.watches.done(run.watchId);
+    const { doneAt } = await client.watches.done(run.watchId!);
     expect(doneAt).not.toBeNull();
     await expect409(client.questions.create(questionInput(run.id)), RUN_IS_STOPPED);
-    expect((await client.watches.get(run.watchId)).doneAt).toBe(doneAt);
+    expect((await client.watches.get(run.watchId!)).doneAt).toBe(doneAt);
     expect(await client.questions.list({ runId: run.id })).toEqual([]);
   });
 
@@ -331,7 +331,7 @@ describe("a stopped run", () => {
   it("stores a review verdict and a review answer with no wakeup for it", async () => {
     const t = await setup();
     const author = await t.client.runs.stop((await runIn(t.client, "running")).id);
-    await t.client.watches.setPr(author.watchId, { prUrl: "https://github.com/buzdyk/rental-ledger/pull/7" });
+    await t.client.watches.setPr(author.watchId!, { prUrl: "https://github.com/buzdyk/rental-ledger/pull/7" });
     const at = new Date().toISOString();
     const reviewer = randomUUID();
     await t.db
@@ -354,13 +354,13 @@ describe("a stopped run", () => {
   it("is not active: the watch takes a new run", async () => {
     const { client, run } = await stopped();
     await syncTodo(client);
-    const next = await client.runs.create({ watchId: run.watchId, kind: "implementation" });
+    const next = await client.runs.create({ watchId: run.watchId!, kind: "implementation" });
     expect(next.status).toBe("queued");
   });
 
   it("does not block Mark done of its watch", async () => {
     const { client, run } = await stopped();
-    expect((await client.watches.done(run.watchId)).doneAt).not.toBeNull();
+    expect((await client.watches.done(run.watchId!)).doneAt).not.toBeNull();
   });
 
   it("does not block Mark done with its open question, and still takes an answer to it", async () => {
@@ -368,7 +368,7 @@ describe("a stopped run", () => {
     const run = await runIn(t.client, "waiting");
     const q = await t.client.questions.create(questionInput(run.id));
     await t.client.runs.stop(run.id);
-    expect((await t.client.watches.done(run.watchId)).doneAt).not.toBeNull();
+    expect((await t.client.watches.done(run.watchId!)).doneAt).not.toBeNull();
     expect(await t.client.questions.list({ runId: run.id, status: "open" })).toEqual([expect.objectContaining({ id: q.id })]);
     expect((await t.call("POST", `/questions/${q.id}/answer`, { optionKey: "a" })).status).toBe(200);
   });

@@ -19,7 +19,7 @@ import type { createClaim } from "./claim.ts";
 import { isStopped, message, rawKind } from "./errors.ts";
 import type { GitHubPort } from "./github.ts";
 import type { LinearPort } from "./linear.ts";
-import type { Notes } from "./notes.ts";
+import { type Notes, ownerMessages, ownerState } from "./notes.ts";
 import type { KillResult, ProcessPort } from "./processes.ts";
 import { answersPrompt, chatReplyPrompt, resumePrompt } from "./prompts.ts";
 import { masked } from "./run-env.ts";
@@ -37,11 +37,14 @@ const CUT = new Set<string>(["runner-restarted", "usage-limit"]);
 // run, so its block gets no "Your answer waits" note.
 const ANSWERED = new Set<string>(["question-answered", "review-answered"]);
 
-// The block of an answer or chat-reply wakeup whose change to running got a 409. watchId and issue: the watch
-// and the issue of the run. While a running run has the same watch or the same issue, each change to running
+// The block of an answer or chat-reply wakeup whose change to running got a 409. owner and issue: the id of the watch
+// or the chat, and the issue of the run. While a running run has the same watch or the same issue, each change to running
 // gets a 409. seen: the count of runs changes at the start of the resume, or null when serve read no stream then.
 // noted: the messages of the watch have the note of the wakeup.
-type Block = { watchId: string; issue: string | null; seen: number | null; noted: boolean };
+type Block = { owner: string; issue: string | null; seen: number | null; noted: boolean };
+
+// The id of the watch or the chat of the run (ADR 0038). The ids are UUIDs, so a watch and a chat never share one.
+const ownerKey = (r: { watchId: string | null; chatId: string | null }) => (r.watchId ?? r.chatId)!;
 
 // The log line of the stop of a run by the user.
 export function haltLine(runId: string, { killed, left }: KillResult): string {
@@ -249,7 +252,7 @@ export function createPoll({
         if (r.status === "running") {
           for (const w of wakeups) {
             const block = blocked.get(w.id);
-            blocked.set(w.id, { watchId: r.watchId, issue: r.issue, seen, noted: block?.noted ?? false });
+            blocked.set(w.id, { owner: ownerKey(r), issue: r.issue, seen, noted: block?.noted ?? false });
             if (block) continue;
             log(`${w.reason} ${w.refId}: ${issue.key} is ${status}, and run ${r.id} is running. The runner reads the issue again when it stops running.`);
           }
@@ -314,9 +317,9 @@ export function createPoll({
     // name in the plugin.
     let userMessage: string | undefined;
     if (wakeup.reason === "chat-reply") {
-      const text = (await client.watches.messages(r.watchId)).find((m) => m.id === wakeup.refId)?.text;
-      if (text === undefined) throw new Error(`No message ${wakeup.refId} in watch ${r.watchId}.`);
-      prompt = chatReplyPrompt(text, questionOpen);
+      const text = (await ownerMessages(client, r)).find((m) => m.id === wakeup.refId)?.text;
+      if (text === undefined) throw new Error(`No message ${wakeup.refId} in ${r.chatId !== null ? `chat ${r.chatId}` : `watch ${r.watchId}`}.`);
+      prompt = chatReplyPrompt(text, questionOpen, r.chatId !== null ? "chat" : "watch");
       userMessage = text.trim();
     } else if (wakeup.reason === "question-answered") {
       prompt = answersPrompt(await batchQuestions(r.id, wakeups));
@@ -375,14 +378,14 @@ export function createPoll({
         blocked.delete(wakeup.id);
         return "done";
       }
-      // A done watch never lets the run run again. The runner gives a chat message back, and drops an
-      // answer. The api refuses done while an answer waits for its run, and Mark done of a chat acks the
-      // answer, so only an answer that is older than that check gets here. A chat message also goes back
-      // when a later run of the watch exists: that run reads it.
-      const watch = await client.watches.get(r.watchId);
+      // A done watch or a closed chat never lets the run run again. The runner gives a chat message back, and drops
+      // an answer. The api refuses done while an answer waits for its run, and Close of a chat acks the wakeups, so
+      // only an answer that is older than that check gets here. A chat message also goes back when a later run of
+      // the watch or the chat exists: that run reads it.
+      const owner = await ownerState(client, r);
       const reply = wakeup.reason === "chat-reply";
-      const later = reply && (watch.runs.at(-1)?.id ?? r.id) !== r.id;
-      if (watch.doneAt !== null || later) {
+      const later = reply && (owner.runs.at(-1)?.id ?? r.id) !== r.id;
+      if (owner.ended || later) {
         for (const w of wakeups) {
           log(`${w.reason} ${w.refId}: ${err.message}. Run ${r.id} does not resume.`);
           await (reply ? client.wakeups.ack(w.id, { delivered: false }) : client.wakeups.ack(w.id));
@@ -405,7 +408,7 @@ export function createPoll({
       for (const w of wakeups) {
         const block = blocked.get(w.id);
         if (!block?.noted) unnoted = true;
-        blocked.set(w.id, { watchId: r.watchId, issue: r.issue, seen, noted: block?.noted ?? false });
+        blocked.set(w.id, { owner: ownerKey(r), issue: r.issue, seen, noted: block?.noted ?? false });
         if (block) continue;
         log(`${w.reason} ${w.refId}: ${err.message}. Run ${r.id} resumes when ${until}.`);
       }
@@ -485,7 +488,7 @@ export function createPoll({
     return [...listed, ...(await Promise.all(missing.map((id) => client.questions.get(id))))];
   }
 
-  // A question in a watch without an issue gets no Linear comment.
+  // A question with no issue, for example of an ops or a check run, gets no Linear comment.
   async function logAnswer(questionId: string): Promise<void> {
     try {
       const q = await client.questions.get(questionId);
@@ -732,7 +735,7 @@ export function createPoll({
   function stillBlocked(wakeupId: string, running: Run[] | null): boolean {
     const block = blocked.get(wakeupId);
     if (!block) return false;
-    const blocks = (o: Run) => o.watchId === block.watchId || (block.issue !== null && o.issue === block.issue);
+    const blocks = (o: Run) => ownerKey(o) === block.owner || (block.issue !== null && o.issue === block.issue);
     if (running?.some(blocks)) return true;
     const seen = runsSeen();
     return seen !== null && block.seen === seen;

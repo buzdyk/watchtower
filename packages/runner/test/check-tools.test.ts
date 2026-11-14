@@ -5,7 +5,7 @@ import { fakeClient } from "./fakes.ts";
 
 function setup(kind: Parameters<typeof createToolset>[0]["kind"], issue: string | null = "WT-12") {
   const { fake, client } = fakeClient();
-  const toolset = createToolset({ client, runId: "run1", watchId: "w1", issue, kind });
+  const toolset = createToolset({ client, runId: "run1", issue, kind });
   const find = (name: string) => toolset.tools.find((t) => t.name === name);
   const call = (name: string, args: Record<string, unknown>, extra: unknown = {}) => find(name)!.handler(args, extra);
   const json = (res: Awaited<ReturnType<typeof call>>) => JSON.parse((res.content[0] as { text: string }).text);
@@ -43,16 +43,16 @@ describe("record_check", () => {
     expect(toolset.asked()).toBe(false);
   });
 
-  it("is not a tool of a chat", () => {
+  it("is not a tool of a chat, which has no record_ask either (ADR 0038)", () => {
     const { find } = setup("chat", null);
     expect(find("record_check")).toBeUndefined();
     expect(find("record_check_result")).toBeUndefined();
-    expect(find("record_ask")).toBeDefined();
+    expect(find("record_ask")).toBeUndefined();
   });
 
   it("is not a tool of a run whose target repo is not the repo of Watch Tower (WT-656)", () => {
     const { client } = fakeClient();
-    const toolset = createToolset({ client, runId: "run1", watchId: "w1", issue: "WT-12", kind: "implementation", checks: false });
+    const toolset = createToolset({ client, runId: "run1", issue: "WT-12", kind: "implementation", checks: false });
     const names = toolset.tools.map((t) => t.name);
     expect(names).not.toContain("record_check");
     expect(names).toContain("record_ask");

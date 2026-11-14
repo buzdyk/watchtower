@@ -30,6 +30,7 @@ import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { extractionHints, extractions, fields, issues, messages, type Row, runs, sightings, wakeups, watches } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, uniqueConflict, validate } from "../http.ts";
 import { addUserMessage, latestRun } from "./messages.ts";
+import { byOwner, ofWatch, type Owner, ownerOf } from "./owner.ts";
 import { active, requireRun } from "./runs.ts";
 import { requireRunnerTeam } from "./runner.ts";
 import { addWakeup } from "./wakeups.ts";
@@ -204,15 +205,17 @@ async function dropExtraction(tx: Store, extraction: Extraction, decidedBy: Extr
   await tx.update(extractions).set({ status: "dropped", error: null, decidedBy, decidedAt: now() }).where(eq(extractions.id, extraction.id));
 }
 
-// Why Fix here is not available on the extraction, or null. After the merge of the PR, a fix goes to a merged branch
-// (ADR 0016). Fix here starts no run: the latest run needs a worktree, or gets one before its agent starts
-// (getsWorktree), and the message waits for its session. An answer run does not push (ADR 0025). A stopped run, and
-// a done or failed run with no session, get no wakeup.
+// Why Fix here is not available on the extraction, or null. A done watch has no unfiled extraction. After the
+// merge of the PR, a fix goes to a merged branch (ADR 0016). Fix here starts no run: the latest run needs a worktree,
+// or gets one before its agent starts (getsWorktree), and the message waits for its session. An answer run does not
+// push (ADR 0025). A stopped run, and a done or failed run with no session, get no wakeup.
+// A chat reads the checkout and writes nothing to it (ADR 0019), so Fix here is never available in a chat.
 async function fixHereBlock(tx: Reader, extraction: Extraction): Promise<string | null> {
+  if (extraction.watchId === null) return "a chat is read-only: file the extraction";
   const watch = await requireWatch(tx, extraction.watchId);
   if (watch.doneAt) return "the watch is done";
   if (watch.prMergedAt) return "the PR of the watch merged";
-  const latest = await latestRun(tx, extraction.watchId);
+  const latest = await latestRun(tx, ownerOf(extraction));
   if (!latest) return "the latest run of the watch has no worktree";
   if (latest.kind === "answer") return "the latest run of the watch is an answer run, which does not push: file the extraction, or fix it in a handoff run";
   if (latest.stoppedAt) return "the latest run of the watch is stopped";
@@ -231,6 +234,12 @@ const endedUnstarted = (run: { status: RunStatus; sdkSessionId: string | null })
 const getsWorktree = (run: { status: RunStatus; kind: RunKind | null; sdkSessionId: string | null }) =>
   WORKTREE_RUN_KINDS.includes(run.kind) && (run.status === "queued" || (run.status === "running" && !run.sdkSessionId));
 
+// Throws 409 when the watch of the row is done. A chat gets no check: a closed chat keeps its unfiled extractions,
+// and the user files or drops them.
+async function requireOwnerOpen(tx: Reader, row: { watchId: string | null }) {
+  if (row.watchId !== null) requireNotDone(await requireWatch(tx, row.watchId));
+}
+
 // The action of Fix here: a user message to the watch resumes the latest run.
 async function fixHere(tx: Store, extraction: Extraction, decidedBy: ExtractionDecider) {
   const [row] = await tx
@@ -238,7 +247,7 @@ async function fixHere(tx: Store, extraction: Extraction, decidedBy: ExtractionD
     .set({ status: "fixing", error: null, decidedBy })
     .where(eq(extractions.id, extraction.id))
     .returning(fields(extractions));
-  const message = await addUserMessage(tx, extraction.watchId, fixHereMessage(row!));
+  const message = await addUserMessage(tx, ownerOf(extraction), fixHereMessage(row!));
   await tx.update(extractions).set({ fixMessageId: message.id }).where(eq(extractions.id, extraction.id));
 }
 
@@ -278,8 +287,9 @@ async function withdrawFixMessage(tx: Store, messageId: string | null) {
 // push (ADR 0025), or a run with no worktree. So each such message is withdrawn, and its extraction is unfiled
 // again for the user. Only for the latest run of the watch: the messages after a later run go to that run. The
 // runner acks the wakeup of a turn with delivered true when its agent starts, so a message that the agent read stays.
-export async function withdrawWaitingFixes(tx: Store, run: { id: string; watchId: string }) {
-  if ((await latestRun(tx, run.watchId))?.id !== run.id) return;
+export async function withdrawWaitingFixes(tx: Store, run: { id: string; watchId: string | null }) {
+  if (run.watchId === null) return;
+  if ((await latestRun(tx, ofWatch(run.watchId)))?.id !== run.id) return;
   const waiting = await tx
     .select({ id: extractions.id, messageId: messages.id })
     .from(extractions)
@@ -324,7 +334,8 @@ async function actOnHint(tx: Store, extraction: Extraction, answer: ExtractionHi
 // before the link is dismissed. A decided sighting stays as it is.
 async function dismissFiled(store: Store, extraction: Extraction, issue: string) {
   const at = now();
-  const message = `Filed from an extraction in watch ${extraction.watchId}`;
+  const message =
+    extraction.watchId !== null ? `Filed from an extraction in watch ${extraction.watchId}` : `Filed from an extraction in chat ${extraction.chatId}`;
   await store
     .update(sightings)
     .set({ status: "dismissed", message, decidedAt: at })
@@ -345,27 +356,32 @@ export function fixHereMessage(extraction: Pick<Extraction, "id" | "title" | "bo
   ].join("\n");
 }
 
-// The extractions of the watch, oldest first.
-export async function listExtractions(store: Reader, watchId: string): Promise<Extraction[]> {
+// The extractions of the watch or the chat, oldest first.
+export async function listExtractions(store: Reader, owner: Owner): Promise<Extraction[]> {
   const rows = await store
     .select(fields(extractions))
     .from(extractions)
-    .where(eq(extractions.watchId, watchId))
+    .where(byOwner(extractions, owner))
     .orderBy(asc(extractions.createdAt), asc(extractions.seq));
   return toExtractions(store, rows);
 }
 
 // The text that Jev reads for an extraction: the issue of the watch, the dialog before the extraction and
-// the worktree of the latest run, if it is not an answer run. An issue with no row in the store has the key only.
-async function pendingHint(store: Reader, row: Pick<ExtractionRow, "id" | "watchId" | "title" | "body" | "team" | "createdAt">) {
-  const watch = await first(
-    store
-      .select({ key: watches.issue, title: issues.title, description: issues.description })
-      .from(watches)
-      .leftJoin(issues, eq(issues.key, watches.issue))
-      .where(eq(watches.id, row.watchId))
-      .limit(1),
-  );
+// the worktree of the latest run, if it is not an answer run. An issue with no row in the store has the key only. A
+// chat has no issue.
+async function pendingHint(store: Reader, row: Pick<ExtractionRow, "id" | "watchId" | "chatId" | "title" | "body" | "team" | "createdAt">) {
+  const owner = ownerOf(row);
+  const watch =
+    owner.watchId === null
+      ? undefined
+      : await first(
+          store
+            .select({ key: watches.issue, title: issues.title, description: issues.description })
+            .from(watches)
+            .leftJoin(issues, eq(issues.key, watches.issue))
+            .where(eq(watches.id, owner.watchId))
+            .limit(1),
+        );
   const issue = watch?.key ? { key: watch.key, title: watch.title, description: watch.description } : null;
   // The newest DIALOG_MESSAGES messages, whole: the runner cuts them after its secret filter. A subagent message
   // is not in the dialog. A withdrawn message is not in the dialog: no agent got it, so it is not a request.
@@ -374,7 +390,7 @@ async function pendingHint(store: Reader, row: Pick<ExtractionRow, "id" | "watch
     .from(messages)
     .where(
       and(
-        eq(messages.watchId, row.watchId),
+        byOwner(messages, owner),
         isNull(messages.subagentId),
         isNull(messages.withdrawnAt),
         lt(messages.createdAt, row.createdAt),
@@ -386,11 +402,11 @@ async function pendingHint(store: Reader, row: Pick<ExtractionRow, "id" | "watch
   // worktree gives Jev no branch files. A run that gets its worktree later (getsWorktree) gives the worktree of the
   // newest run of the watch that has one: the runner makes the run in the worktree of the issue, on the branch of
   // that run.
-  const latest = await latestRun(store, row.watchId);
+  const latest = await latestRun(store, owner);
   const worktree =
     !latest || latest.kind === "answer" || latest.stoppedAt || endedUnstarted(latest)
       ? null
-      : (latest.worktree ?? (getsWorktree(latest) ? await newestWorktree(store, row.watchId) : null));
+      : (latest.worktree ?? (getsWorktree(latest) ? await newestWorktree(store, owner) : null));
   return {
     extractionId: row.id,
     issue,
@@ -403,12 +419,12 @@ async function pendingHint(store: Reader, row: Pick<ExtractionRow, "id" | "watch
 }
 
 // The worktree of the newest run of the watch that has one, or null.
-async function newestWorktree(store: Reader, watchId: string): Promise<string | null> {
+async function newestWorktree(store: Reader, owner: Owner): Promise<string | null> {
   const row = await first(
     store
       .select({ worktree: runs.worktree })
       .from(runs)
-      .where(and(eq(runs.watchId, watchId), isNotNull(runs.worktree)))
+      .where(and(byOwner(runs, owner), isNotNull(runs.worktree)))
       .orderBy(desc(runs.createdAt), desc(runs.seq))
       .limit(1),
   );
@@ -442,14 +458,15 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
       const items = await toExtractions(db, page.map(({ seq: _s, ...row }) => row));
       return c.json({ items, next } satisfies ExtractionPage);
     })
-    // The unfiled extractions of the team that are not filing, on watches that are not done, with no hint for the
-    // question. Oldest first. The runner of the team of the extraction makes its hint (ADR 0033).
+    // The unfiled extractions of the team that are not filing, on watches that are not done and on chats, with no
+    // hint for the question. Oldest first. The runner of the team of the extraction makes its hint (ADR 0033). A
+    // closed chat keeps its unfiled extractions, so they get hints too.
     .get("/hints/pending", async (c) => {
       const { question, team } = validate(PendingQuery, c.req.query());
       const rows = await db
         .select(fields(extractions))
         .from(extractions)
-        .innerJoin(watches, eq(watches.id, extractions.watchId))
+        .leftJoin(watches, eq(watches.id, extractions.watchId))
         .leftJoin(extractionHints, and(eq(extractionHints.extractionId, extractions.id), eq(extractionHints.question, question)))
         // A watch can name an issue that the store does not have yet. Its extraction waits for the issue, so Jev
         // does not read "No parent issue." for it. After ISSUE_WAIT_MS the issue may never come in, so the
@@ -460,7 +477,7 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
             eq(extractions.status, "unfiled"),
             // The column holds only the teams of ExtractionTeam, and the query can hold any team.
             eq(sql`${extractions.team}`, team),
-            isNull(watches.doneAt),
+            or(isNotNull(extractions.chatId), and(isNotNull(watches.id), isNull(watches.doneAt))),
             isNull(extractionHints.id),
             or(
               isNull(watches.issue),
@@ -496,7 +513,7 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
       });
       return c.json(row satisfies ExtractionHint, 201);
     })
-    // The extraction goes on the watch of the run.
+    // The extraction goes on the watch or the chat of the run.
     .post("/", async (c) => {
       const { runId, ...input } = await readBody(c, RecordExtraction);
       const { row, repeat } = await db.write(async (tx) => {
@@ -509,14 +526,15 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
           if (before) return { row: await toExtraction(tx, before), repeat: true };
         }
         const run = await requireRun(tx, runId);
-        // A new extraction would be unfiled, and a done watch has no unfiled extraction.
-        requireNotDone(await requireWatch(tx, run.watchId));
+        // A new extraction would be unfiled, and a done watch has no unfiled extraction. A closed chat keeps its
+        // unfiled extractions.
+        await requireOwnerOpen(tx, run);
         await requireRunnerTeam(tx, input.team, "team");
         const [inserted] = await tx
           .insert(extractions)
           .values({
             id: randomUUID(),
-            watchId: run.watchId,
+            ...ownerOf(run),
             runId: run.id,
             ...input,
             status: "unfiled",
@@ -541,7 +559,7 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
         const extraction = await requireExtraction(tx, c.req.param("id"));
         if (input.leftover) requireUnfiled(extraction);
         else requireFileable(extraction);
-        requireNotDone(await requireWatch(tx, extraction.watchId));
+        await requireOwnerOpen(tx, extraction);
         // Only the runner of the team of the extraction files it (ADR 0033). Without a team in the input, the
         // extraction keeps its team, and that team needs a runner too: else no runner lists the wakeup.
         await requireRunnerTeam(tx, input.team ?? extraction.team, "team");
@@ -581,7 +599,7 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
       const row = await db.write(async (tx) => {
         const extraction = await requireExtraction(tx, c.req.param("id"));
         if (extraction.status !== "fixing") throw conflict(`extraction is ${extraction.status}, not fixing`);
-        requireNotDone(await requireWatch(tx, extraction.watchId));
+        await requireOwnerOpen(tx, extraction);
         const [fix] = await tx.select({ messageId: extractions.fixMessageId }).from(extractions).where(eq(extractions.id, extraction.id));
         await withdrawFixMessage(tx, fix!.messageId);
         const [row] = await tx
@@ -600,7 +618,9 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
       const row = await db.write(async (tx) => {
         const extraction = await requireExtraction(tx, c.req.param("id"));
         const run = await requireRun(tx, runId);
-        if (run.watchId !== extraction.watchId) throw conflict("the run is not a run of the watch of the extraction");
+        if (run.watchId !== extraction.watchId || run.chatId !== extraction.chatId) {
+          throw conflict("the run is not a run of the watch of the extraction");
+        }
         if (extraction.status === "fixed" && extraction.sha === sha) return extraction;
         if (extraction.status === "fixed") throw conflict(`extraction is already fixed in ${extraction.sha}`);
         if (extraction.status !== "fixing") throw conflict(`extraction is ${extraction.status}, not fixing`);

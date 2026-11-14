@@ -32,7 +32,7 @@ describe("run activity", () => {
     expect(body).toMatchObject({ runId: run.id, kind: "tool", tool: "Bash", summary: "pnpm test", status: "ok", agent: null });
 
     expect(await client.runs.activity(run.id)).toEqual([body]);
-    expect(await client.watches.activity(run.watchId)).toEqual([body]);
+    expect(await client.watches.activity(run.watchId!)).toEqual([body]);
   });
 
   it("keeps the subagent of an activity", async () => {
@@ -62,12 +62,12 @@ describe("run activity", () => {
     const other = await agentRun(client, "WT-2");
     await client.runs.update(first.id, { status: "done" });
     await syncTodo(client);
-    const second = (await client.runs.create({ watchId: first.watchId, kind: "implementation" }));
+    const second = (await client.runs.create({ watchId: first.watchId!, kind: "implementation" }));
     await client.runs.addActivity(first.id, toolCall({ at: "2026-10-26T09:00:00.000Z" }));
     await client.runs.addActivity(second.id, toolCall({ at: "2026-10-26T09:00:01.000Z" }));
     await client.runs.addActivity(other.id, toolCall());
 
-    expect((await client.watches.activity(first.watchId)).map((a) => a.runId)).toEqual([second.id, first.id]);
+    expect((await client.watches.activity(first.watchId!)).map((a) => a.runId)).toEqual([second.id, first.id]);
   });
 
   it("takes the activity of a run that ended", async () => {
@@ -116,7 +116,7 @@ describe("run activity", () => {
     await client.runs.addActivity(run.id, toolCall({ tool: "Old" }));
     vi.setSystemTime(new Date("2026-10-22T10:00:00.000Z"));
     expect(await client.runs.activity(run.id)).toEqual([]);
-    expect(await client.watches.activity(run.watchId)).toEqual([]);
+    expect(await client.watches.activity(run.watchId!)).toEqual([]);
   });
 
   it("keeps the activity for 30 days when no limit is set", async () => {

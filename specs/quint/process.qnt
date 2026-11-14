@@ -31,12 +31,13 @@ module process {
 
   // --- Ids ---------------------------------------------------------------------------------------
 
-  // Watch 1 is the chat. Watches 2 and 3 take an issue. Watch 4 is the watch of the ops run 4 of the supervisor.
+  // Watches 2 and 3 take an issue. Watch 4 is the watch of the ops run 4 of the supervisor. Watch 1 does not start: a
+  // chat is no watch (ADR 0038).
   pure val ISSUE_WATCHES = Set(2, 3)
   pure val OPS_WATCH = 4
   pure val OPS_RUN = 4
   // The kinds that a person starts in a watch.
-  pure val USER_KINDS = Set(Scoping, Implementation, Answer, Chat)
+  pure val USER_KINDS = Set(Scoping, Implementation, Answer)
   // WAITING in sightings.ts, DEV_STATUSES and SIGHTING_DEV_STATUSES in packages/contract/src/schemas.ts.
   pure val WAITING = Set(Backlog, InScoping, Todo)
   pure val DEV_STATUSES = Set(Todo, InProgress)
@@ -166,7 +167,7 @@ module process {
   })
   def endDraftWaits(watch: int): World = draftWaits(watch).fold(w, (x, r) => setRun(x, r, y => { ...y, status: Done }))
   // The checks of doneBlocker before the unfiled check.
-  def otherBlock(watch: int): bool = doneBlocked(endDraftWaits(watch), watch) or (not(isChat(watch)) and messageWaits(watch))
+  def otherBlock(watch: int): bool = doneBlocked(endDraftWaits(watch), watch) or messageWaits(watch)
   def canMarkDone(watch: int): bool = isOpen(watch) and not(otherBlock(watch)) and unfiledOf(watch).size() == 0
 
   // --- Writes ------------------------------------------------------------------------------------
@@ -184,13 +185,12 @@ module process {
   pure def queue(x: World, r: int, kind: RunKind): World =
     setRun(x, r, _ => { ...noRun, status: Queued, kind: kind, createdAt: x.clock, baseSha: x.mainSha, forPr: x.prs.get(runWatch.get(r)).id })
 
-  // insertRun and its checks: an open watch, the chat takes only chat runs, no active run in the watch and none of the
-  // issue, requireDevStatus and requireOpenIssue on the issue store.
+  // insertRun and its checks: an open watch, no active run in the watch and none of the issue, requireDevStatus and
+  // requireOpenIssue on the issue store.
   def canInsert(watch: int, kind: RunKind): bool = {
     val i = w.watchIssue.get(watch)
     and {
       isOpen(watch),
-      isChat(watch) iff kind == Chat,
       activeRuns(w, watch).size() == 0,
       activeOfIssue(w, i).size() == 0,
       kind == Implementation implies (i != 0 and DEV_STATUSES.contains(iss(i).cache)),
@@ -221,18 +221,10 @@ module process {
     else z2
   }
 
-  // The end of a watch (Mark done and the merge check): the waiting runs of a draft end done. A chat acks each answer
-  // and message that waits, with delivered false, and the message waits again (closeWaits).
+  // The end of a watch (Mark done and the merge check): the waiting runs of a draft end done.
   def closeWatch(watch: int): World = {
     val y = endDraftWaits(watch)
-    val back = y.wakeups.filter(k => and {
-      not(k.acked), runWatch.get(k.runId) == watch, k.reason == ChatReply or k.reason == QuestionAnswered,
-    })
-    val z = { ...y, watchDone: y.watchDone.set(watch, true) }
-    if (isChat(watch))
-      { ...z, wakeups: z.wakeups.map(k => if (back.contains(k)) { ...k, acked: true, delivered: false } else k),
-        msgWaits: z.msgWaits.set(watch, z.msgWaits.get(watch) or back.exists(k => k.reason == ChatReply)) }
-    else z
+    { ...y, watchDone: y.watchDone.set(watch, true) }
   }
 
   // fileExtraction of the api: unfiled, and a file-extraction wakeup.
@@ -688,11 +680,6 @@ module process {
     w' = startWatch(w, watch, r, i, kind).tick(),
   }
 
-  action startChat(r: int): bool = all {
-    not(w.watchStarted.get(1)), free(1, r),
-    w' = startWatch(w, 1, r, 0, Chat).tick(),
-  }
-
   // The ops watch and its run, for the supervisor.
   action startOps: bool = all {
     not(w.watchStarted.get(OPS_WATCH)),
@@ -822,7 +809,6 @@ module process {
     { nondet watch = ISSUE_WATCHES.oneOf() closePr(watch) },
     { nondet watch = WATCHES.oneOf() nondet r = runsOf(watch).oneOf() nondet kind = USER_KINDS.oneOf() startRun(watch, r, kind) },
     { nondet watch = ISSUE_WATCHES.oneOf() nondet r = runsOf(watch).oneOf() nondet d = Set(ByUser, ByOverseer).oneOf() startHandoff(d, watch, r) },
-    { nondet r = runsOf(1).oneOf() startChat(r) },
     startOps,
     { nondet watch = WATCHES.oneOf() any { sendMessage(watch), markDone(watch), reopen(watch) } },
   }
@@ -854,9 +840,9 @@ module process {
   // (scopingOnTodoAsksTest). The publish moves no issue to Todo with an open question (noMoveWithOpen).
   val todoNoOpenQuestion = ISSUES.forall(i => iss(i).linear == Todo implies openQuestionsOf(i).size() == 0)
 
-  // No run starts a turn for an issue that is Done or Canceled in Linear. A chat does not read its issue. Gap: a
-  // handoff, merge or answer run reads only the PR (handoffOnClosedTest). The scoping and the dev runs read the issue.
-  val noRunOnClosed = w.startsOnClosed.forall(r => at(r).kind == Chat)
+  // No run starts a turn for an issue that is Done or Canceled in Linear. Gap: a handoff, merge or answer run reads
+  // only the PR (handoffOnClosedTest). The scoping and the dev runs read the issue.
+  val noRunOnClosed = w.startsOnClosed == Set()
   val noScopingOrDevOnClosed = w.startsOnClosed.forall(r => not(Set(Scoping, Implementation).contains(at(r).kind)))
 
   // An issue in In Review has an open PR, and no dev run is active for it. Gaps: a person closes the PR on GitHub
@@ -878,7 +864,7 @@ module process {
 
   // Every answer reaches its run or a dropped watch. Each answer has one wakeup, except an answer to a question of a
   // stopped run. A pending answer waits in a watch that is not done. An acked answer went to a turn, or a resume
-  // refused it on a closed issue, or the stop of its run or the Mark done of a chat dropped it.
+  // refused it on a closed issue, or the stop of its run dropped it.
   def answerWakeups(q: int): Set[Wakeup] = w.wakeups.filter(k => k.reason == QuestionAnswered and k.ref == q)
   val answerReaches = QUESTIONS.forall(q => {
     val question = w.questions.get(q)
@@ -889,7 +875,7 @@ module process {
         val watch = runWatch.get(k.runId)
         if (not(k.acked)) not(w.watchDone.get(watch))
         else if (k.delivered) k.given >= 1 or w.refusedOnClosed.contains(k.id)
-        else stopped or isChat(watch)
+        else stopped
       }),
     }
   })

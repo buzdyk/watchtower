@@ -955,9 +955,8 @@ describe("createStackSweep", () => {
     const { sweep } = sweepWith(repo, runs, [watch("w1", DONE), watch("w9", null)], exec);
     await sweep.sweep();
     expect(downs()).toEqual([]);
-    // A chat or a scoping run runs in the main checkout.
-    runs[0] = run({ id: "r9", watchId: "w9", issue: "WT-9", kind: "chat", status: "running", worktree: null });
-    runs.splice(1, 0, run({ id: "r8", watchId: "w9", issue: "WT-9", kind: "scoping", status: "running", worktree: null }));
+    // A scoping run runs in the main checkout.
+    runs[0] = run({ id: "r9", watchId: "w9", issue: "WT-9", kind: "scoping", status: "running", worktree: null });
     await sweep.sweep();
     expect(downs()).toEqual(dirs);
   });

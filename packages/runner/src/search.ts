@@ -112,8 +112,8 @@ export type WebSearchDeps = {
   tempRoot?: string;
 };
 
-// The run that calls search_web, and its watch.
-export type SearchRun = { id: string; watchId: string };
+// The run that calls search_web, and its watch or its chat.
+export type SearchRun = { id: string; watchId: string | null; chatId: string | null };
 
 export type WebSearch = {
   // The fence with the findings. It throws when the run has no search left, or when the search failed.
@@ -142,7 +142,8 @@ export function createWebSearch({
   function seed(run: SearchRun): Promise<void> {
     let seeding = seeds.get(run.id);
     if (!seeding) {
-      seeding = client.watches.get(run.watchId).then(
+      const owner = run.chatId !== null ? client.chats.get(run.chatId) : client.watches.get(run.watchId!);
+      seeding = owner.then(
         (watch) => {
           const stored = watch.searches.filter((s) => s.runId === run.id).length;
           counts.set(run.id, Math.max(counts.get(run.id) ?? 0, stored));

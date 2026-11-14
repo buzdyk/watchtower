@@ -8,13 +8,13 @@ describe("the store", () => {
   // The routes that check, then write, run in one transaction each. On PGlite the transactions run one at a
   // time, so the second sees the write of the first.
   it("runs two requests that check, then write, one after the other", async () => {
-    const { call, client } = await setup();
-    const { watch, run } = await client.watches.create({ prompt: "Look into the logs" });
+    const { call, client, db } = await setup();
+    const { watch, run } = await client.watches.create({ issue: "WT-96", prompt: "Look into the logs" });
     await client.runs.update(run.id, { status: "done" });
 
     const results = await Promise.all([
-      call("POST", `/watches/${watch.id}/runs`, { kind: "chat", prompt: "Again" }),
-      call("POST", `/watches/${watch.id}/runs`, { kind: "chat", prompt: "Again" }),
+      call("POST", `/watches/${watch.id}/runs`, { kind: "scoping", prompt: "Again" }),
+      call("POST", `/watches/${watch.id}/runs`, { kind: "scoping", prompt: "Again" }),
     ]);
     expect(results.map((r) => r.status).toSorted()).toEqual([201, 409]);
     expect((await client.watches.get(watch.id)).runs.filter((r) => r.status === "queued")).toHaveLength(1);
@@ -39,7 +39,7 @@ describe("the store", () => {
   // gives the session to the connect listener of the pool of openDb.
   it("reads times as ISO strings when the database sets DateStyle 'SQL, DMY'", async () => {
     const { db, call, client } = await setup();
-    const { watch } = await client.watches.create({ prompt: "Look into the logs" });
+    const { watch } = await client.watches.create({ issue: "WT-97", prompt: "Look into the logs" });
     await db.$client.exec("SET DateStyle = 'SQL, DMY'");
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
@@ -83,7 +83,7 @@ describe("the store", () => {
     const one = await setup();
     const two = await setup();
     expect(one.db.$client).toBeInstanceOf(PGlite);
-    await one.client.watches.create({ prompt: "Only in one" });
+    await one.client.watches.create({ prompt: "Only in one", issue: "WT-1" });
     expect(await one.client.watches.list()).toHaveLength(1);
     expect(await two.client.watches.list()).toEqual([]);
   });

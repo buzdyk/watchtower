@@ -3,12 +3,14 @@ import type { PutRunDocument, RunDocument } from "@watchtower/contract";
 import type { Reader, Store } from "../db/index.ts";
 import { fields, runDocuments } from "../db/schema.ts";
 import { now } from "../http.ts";
+import { requireWatchRun } from "./owner.ts";
 import { requireRun } from "./runs.ts";
 
 // The run saved the Linear document. The first save makes the row with the action of the body. A later save
 // changes title, url and updatedAt, and keeps the action, the issue and createdAt. 404 when the run does not exist.
 export async function putRunDocument(tx: Store, runId: string, documentId: string, input: PutRunDocument): Promise<RunDocument> {
-  const run = await requireRun(tx, runId);
+  // A chat run has no Linear write tools of the runner (ADR 0038).
+  const run = requireWatchRun(await requireRun(tx, runId), "document");
   const at = now();
   const [row] = await tx
     .insert(runDocuments)

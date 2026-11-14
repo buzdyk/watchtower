@@ -3,10 +3,7 @@ import { useNow, useLive } from "../useLive.ts";
 import { CopyButton } from "./CopyButton.tsx";
 import { Time } from "./Time.tsx";
 import { topicsOf } from "../topics.ts";
-
-// The runner reports each update of its primary checkout once a minute at most (ADR 0013). A report this
-// old says that the runner does not check the checkout.
-export const CHECKOUT_REPORT_MAX_AGE_MS = 5 * 60_000;
+import { checkoutReportOld, checkoutSkipped } from "../runnerWarnings.ts";
 
 // Scoping runs and chats read the primary checkout. The line warns when it stays behind origin, and when
 // the runner stops its reports. A failed load keeps the last report on the line. The status holds only
@@ -23,7 +20,7 @@ export function CheckoutLine({ team }: { team: string }) {
     ) : null;
   }
   const { report } = data;
-  if (!report || now - Date.parse(report.reportedAt) >= CHECKOUT_REPORT_MAX_AGE_MS) {
+  if (!report || checkoutReportOld(report, now)) {
     // A report can be old because the api does not answer. Then the line does not blame the runner.
     return (
       <p className="checkout-state checkout-warn">
@@ -41,7 +38,7 @@ export function CheckoutLine({ team }: { team: string }) {
   // The copy button is outside the status, so a copy does not change the text of the status.
   const copy = report.commit && <CopyButton text={report.commit} label="Copy SHA" />;
   const origin = <code>origin/{report.base}</code>;
-  if (report.status !== "skipped") {
+  if (!checkoutSkipped(report)) {
     return (
       <p className="checkout-state copy-row">
         <span role="status">

@@ -5,6 +5,7 @@ import { CreateFindingAnswer, CreateFindingVerdict, type Finding, type FindingAn
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { fields, findingAnswers, findings, findingVerdicts, reviews, type Row as StoredRow, wakeups } from "../db/schema.ts";
 import { conflict, forbidden, notFound, now, readBody } from "../http.ts";
+import { requireWatchRun } from "./owner.ts";
 import { requireRun } from "./runs.ts";
 import { addWakeup } from "./wakeups.ts";
 
@@ -69,7 +70,7 @@ export function findingRoutes(db: Api) {
       const input = await readBody(c, CreateFindingAnswer);
       const finding = await db.write(async (tx) => {
         const before = await requireFinding(tx, c.req.param("id"));
-        await requireRun(tx, input.authorRunId);
+        requireWatchRun(await requireRun(tx, input.authorRunId), "review");
         await tx.insert(findingAnswers).values({ id: randomUUID(), findingId: before.id, ...input, createdAt: now() });
         await tx.update(findings).set({ status: "answered" }).where(eq(findings.id, before.id));
         await reopenReview(tx, before.reviewId);
@@ -85,7 +86,7 @@ export function findingRoutes(db: Api) {
       const input = await readBody(c, CreateFindingVerdict);
       const finding = await db.write(async (tx) => {
         const before = await requireFinding(tx, c.req.param("id"));
-        await requireRun(tx, input.authorRunId);
+        requireWatchRun(await requireRun(tx, input.authorRunId), "review");
         const review = await first(
           tx.select({ reviewerRunId: reviews.reviewerRunId }).from(reviews).where(eq(reviews.id, before.reviewId)).limit(1),
         );

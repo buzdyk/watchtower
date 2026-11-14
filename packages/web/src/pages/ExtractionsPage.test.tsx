@@ -231,12 +231,17 @@ describe("extractions page", () => {
       }),
       "/inbox/extractions",
     );
-    await waitFor(() => expect(within(page(v)).getAllByRole("button", { name: "Fix here" })).toHaveLength(1));
+    await waitFor(() =>
+      expect(within(page(v)).getAllByRole("button", { name: "Fix here" }).filter((b) => !(b as HTMLButtonElement).disabled)).toHaveLength(1),
+    );
     const [first, second, third, fourth] = within(page(v)).getAllByRole("article");
-    expect(within(first!).getByRole("button", { name: "Fix here" })).toBeInTheDocument();
-    expect(within(second!).queryByRole("button", { name: "Fix here" })).toBeNull();
-    expect(within(third!).queryByRole("button", { name: "Fix here" })).toBeNull();
-    expect(within(fourth!).queryByRole("button", { name: "Fix here" })).toBeNull();
+    expect(within(first!).getByRole("button", { name: "Fix here" })).toBeEnabled();
+    // The others show Fix here disabled, with a note of why.
+    for (const card of [second!, third!, fourth!]) {
+      const fix = within(card).getByRole("button", { name: "Fix here" });
+      expect(fix).toBeDisabled();
+      expect(fix).toHaveAccessibleDescription(/needs a latest run of the watch with a worktree/);
+    }
   });
 
   it("drops an extraction: the card stays in its place until the next load, and the nav count goes down at once", async ({ signal }) => {
@@ -1012,13 +1017,14 @@ describe("extractions page", () => {
       expect((await buttons(v)).filter(([, c]) => c === "primary")).toEqual([["File, Jev hint 50%", "primary"]]);
     });
 
-    it("shows no Fix here and no fix percent without a worktree, and File is primary when the answer is fix", async () => {
+    it("shows Fix here disabled with its percent without a worktree, and File is primary when the answer is fix", async () => {
       const hint = extractionHint({ answer: "fix", probabilities: { file: 0.02, drop: 0.02, fix: 0.93, scope: 0.02, dev: 0.01 } });
       const v = view(withHint(hint, null), "/inbox/extractions");
       const card = await within(page(v)).findByRole("article");
       await within(card).findByRole("button", { name: /^File/ });
-      expect(within(card).queryByRole("button", { name: /Fix here/ })).toBeNull();
-      expect(card.textContent).not.toContain("93%");
+      const fix = within(card).getByRole("button", { name: /Fix here/ });
+      expect(fix).toBeDisabled();
+      expect(fix.textContent).toContain("93%");
       expect(within(card).getByRole("button", { name: /^File/ }).className).toBe("primary");
     });
 
