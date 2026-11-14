@@ -192,6 +192,19 @@ describe("findings", () => {
     expect((await call("GET", `/findings/${finding.id}`)).body).toMatchObject({ status: "open", answers: [] });
   });
 
+  it("rejects a filed answer with an extraction of another watch or of a chat", async () => {
+    const { client, call, review, author } = await withReview();
+    const finding = (await call("POST", `/reviews/${review.id}/findings`, findingInput("N1"))).body;
+    for (const other of [await agentRun(client, "WT-999"), await agentRun(client, null)]) {
+      const extraction = await client.extractions.record({ runId: other.id, title: "Retry the sync", body: "It stops.", team: "WT" });
+      const input = { triage: "file", body: "Filed.", extractionId: extraction.id, authorRunId: author.id };
+      const rejected = await call("POST", `/findings/${finding.id}/answers`, input);
+      expect(rejected.status).toBe(400);
+      expect(rejected.body.issues[0].path).toBe("extractionId");
+    }
+    expect((await call("GET", `/findings/${finding.id}`)).body).toMatchObject({ status: "open", answers: [] });
+  });
+
   it("wakes the reviewer only when the last finding is answered", async () => {
     const { call, review, reviewer, author } = await withReview();
     const b1 = (await call("POST", `/reviews/${review.id}/findings`, findingInput("B1"))).body;

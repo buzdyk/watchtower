@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import { CreateFindingAnswer, CreateFindingVerdict, type Finding, type FindingAnswer, type FindingVerdict } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { extractions, fields, findingAnswers, findings, findingVerdicts, reviews, type Row as StoredRow, wakeups } from "../db/schema.ts";
-import { conflict, forbidden, notFound, now, readBody } from "../http.ts";
+import { conflict, forbidden, HttpError, notFound, now, readBody } from "../http.ts";
 import { requireWatchRun } from "./owner.ts";
 import { requireRun } from "./runs.ts";
 import { addWakeup } from "./wakeups.ts";
@@ -73,10 +73,18 @@ export function findingRoutes(db: Api) {
       const input = await readBody(c, CreateFindingAnswer);
       const finding = await db.write(async (tx) => {
         const before = await requireFinding(tx, c.req.param("id"));
-        requireWatchRun(await requireRun(tx, input.authorRunId), "review");
+        const author = requireWatchRun(await requireRun(tx, input.authorRunId), "review");
+        // The read gives the Linear issue of the extraction as the issue of the answer: only an extraction of the
+        // watch of the author run can hold the finding.
         if (input.extractionId !== null) {
-          const extraction = await first(tx.select({ id: extractions.id }).from(extractions).where(eq(extractions.id, input.extractionId)).limit(1));
+          const extraction = await first(
+            tx.select({ watchId: extractions.watchId }).from(extractions).where(eq(extractions.id, input.extractionId)).limit(1),
+          );
           if (!extraction) throw notFound("extraction");
+          if (extraction.watchId !== author.watchId) {
+            const error = "the extraction is not on the watch of the author run";
+            throw new HttpError(400, { error, issues: [{ path: "extractionId", message: error }] });
+          }
         }
         await tx.insert(findingAnswers).values({ id: randomUUID(), findingId: before.id, ...input, createdAt: now() });
         await tx.update(findings).set({ status: "answered" }).where(eq(findings.id, before.id));
