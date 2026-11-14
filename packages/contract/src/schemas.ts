@@ -754,9 +754,9 @@ export const HandoffShape = z
 // The refine checks only the counts. The PATCH checks the nulls against the shape of the run.
 export const HandoffOutcome = z
   .object({
-    // A full review: the blockers of step 1 after the merge of the reports. Null in a light review.
+    // A full review: the blockers of step 1 after the merge of the reports. Null in a light or a skim review.
     sliceBlocking: z.number().int().min(0).nullable(),
-    // A full review: the other findings of step 1 after the merge of the reports. Null in a light review.
+    // A full review: the other findings of step 1 after the merge of the reports. Null in a light or a skim review.
     sliceNonBlocking: z.number().int().min(0).nullable(),
     // The new blockers that the re-grills of steps 3 to 6 found in the fixes, the sum of each pass.
     regrillBlocking: z.number().int().min(0),
