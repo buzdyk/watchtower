@@ -12,9 +12,8 @@ import { HttpError, validate } from "../http.ts";
 export const RUNNER_PACKAGE_DIR = fileURLToPath(new URL("../../../../.data/runner-package", import.meta.url));
 
 // GET /runner-package?contract=<v>: the runner package of the contract version of the api, as gzip tar (ADR 0033,
-// Runner package). The file <contract>.tgz is the map from a contract version to a package. A project devcontainer
-// gets it over the shared network with WATCHTOWER_TOKEN: watchtower install <contract>. 404 for another contract, or
-// when make install did not pack the package of this contract yet.
+// Runner package). The file <contract>.tgz is the map from a contract version to a package. 404 for another contract,
+// or when make install did not pack the package of this contract yet.
 export function runnerPackageRoutes({ contract, dir = RUNNER_PACKAGE_DIR }: { contract: string; dir?: string }) {
   return new Hono().get("/", async (c) => {
     const query = validate(RunnerPackageQuery, c.req.query());

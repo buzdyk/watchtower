@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 
 // The env that names the checkout of the devcontainer when the cli runs from the runner package (ADR 0033, Runner
-// package): /workspace. The bin of the package sets it.
+// package): /workspace.
 export const WORKSPACE_ENV = "WATCHTOWER_WORKSPACE";
 
 // The root of the checkout of this cli: WATCHTOWER_WORKSPACE, else the checkout that holds this file. The runner and
