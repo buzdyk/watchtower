@@ -594,9 +594,10 @@ a {
   margin: 0 0 var(--space-4);
 }
 
-/* The line after the list when the teams did not load. It has the space of the gap between two rows. */
+/* The line after the list when the teams did not load. It has the space of the gap between two rows above it, and the
+   space under the list below it. */
 .runner-rows + .card-meta {
-  margin-top: var(--space-4);
+  margin: var(--space-4) 0;
 }
 
 .runner-rows > li > .checkout-state,
