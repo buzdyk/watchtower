@@ -108,7 +108,7 @@ function ChatRow({ chat, showTeam, onClosed }: { chat: ChatListItem; showTeam: b
 }
 
 // Close while the chat run is queued, running or interrupted gives 409: the button is disabled then, and its title and
-// description say why. The error of a failed close shows below the button.
+// description say why.
 function CloseChat({ chat, onClosed }: { chat: ChatListItem; onClosed: (button: HTMLButtonElement | null) => void }) {
   const client = useClient();
   const id = useId();

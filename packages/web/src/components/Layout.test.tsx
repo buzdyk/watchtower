@@ -49,7 +49,7 @@ describe("layout", () => {
     // The start button of the Chats page is a target of 2rem high, more than the 24px minimum of WCAG 2.5.8. Its caption
     // gives its width.
     expect(rule(".start-add")).toMatch(/min-height:\s*2rem;/);
-    // The icon buttons of the rows are a target of 24px.
+    // The icon buttons of the rows are a target of 24px, the minimum of WCAG 2.5.8.
     expect(rule("button.icon-button")).toMatch(/min-width:\s*24px;[^}]*min-height:\s*24px;/);
   });
 
