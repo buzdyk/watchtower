@@ -76,7 +76,7 @@ export type ToolContext = {
   // search_web: the fence with the findings of a search session (ADR 0030). Only a scoping run and a chat get the
   // tool, also when the context of another run has `search`.
   search?: (question: string, signal?: AbortSignal) => Promise<string>;
-  // The ID of this runner process. The api takes a write of the run only from the runner of the turn.
+  // The ID of this runner process. A tool sends it on a write of the run, so the api can check the runner of the turn.
   runner?: string;
 };
 

@@ -3777,7 +3777,6 @@ describe("handoff runs", () => {
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
   });
 
-  // The api takes a write of the run only from the runner of the turn, so the turn gives its runner to the tools.
   it("record the outcome of a handoff run with the runner of the turn (ADR 0031)", async () => {
     const outcome = { sliceBlocking: 1, sliceNonBlocking: 2, regrillBlocking: 0, proofDefects: 1, shotOnlyDefects: 0 };
     const { fake, runner, runUpdates } = setup({
