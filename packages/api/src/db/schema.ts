@@ -365,7 +365,8 @@ export const watches = pgTable(
     startedBy: text("started_by").$type<Actor>(),
     startedVia: text("started_via").$type<Via>(),
     // Who marked the watch done with Mark done, and the via. Only the feed reads them, for a done of Mark done.
-    // Null for a watch from before the columns. Watch does not show them.
+    // Null for a watch from before the columns, for an open watch and for a done that is not Mark done. The feed
+    // gives the actor user to a null done of no merge and no ops or check run. Watch does not show them.
     doneBy: text("done_by").$type<Actor>(),
     doneVia: text("done_via").$type<Via>(),
     // True: each handoff run of the watch gets the full shape (Watch.fullHandoff). False for a watch from before the column.
@@ -467,8 +468,8 @@ export const runs = pgTable(
     // Run does not show them.
     turnWakeupId: text("turn_wakeup_id"),
     turnRunner: text("turn_runner"),
-    // When the user stopped the run. The lock of the stop: no later change of status, heartbeat or wakeup makes
-    // the run active again.
+    // When the user, the overseer or the api stopped the run. The lock of the stop: no later change of status,
+    // heartbeat or wakeup makes the run active again.
     stoppedAt: timestamptz("stopped_at"),
     // Who stopped the run with POST /runs/:id/stop (the user or the overseer), and the via of the stop. Null for a
     // run from before the columns, and for a stop of the api: the feed gives such a stop the actor user.

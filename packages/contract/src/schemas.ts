@@ -1064,8 +1064,8 @@ export const Run = z.object({
   // True only for the dev run that Dev on a sighting starts (POST /sightings/:id/decision, action dev).
   // The runner then accepts the live status in SIGHTING_DEV_STATUSES also. False for each other run.
   fromSighting: z.boolean(),
-  // When the user stopped the run (POST /runs/:id/stop). A stopped run is failed, and no later write makes it
-  // active again. Null: the user did not stop the run.
+  // When the user or the overseer stopped the run (POST /runs/:id/stop), or the api stopped it (the issue left its
+  // team). A stopped run is failed, and no later write makes it active again. Null: no one stopped the run.
   stoppedAt: Timestamp.nullable(),
   // The bundle version that the turn of the run loaded (ADR 0034). The claim sets it null. The runner sets it
   // with the change to running of a turn, or alone on the running run of its turn after a claim. Null: the turn
@@ -1213,7 +1213,7 @@ export const Chat = z.object({
   // overseer when the overseer sent the start (WRITER_HEADERS). Null for each other start.
   startedVia: Via.default(null),
   createdAt: Timestamp,
-  // When the user closed the chat. Null while it is open.
+  // When the user or the overseer closed the chat. Null while it is open.
   closedAt: Timestamp.nullable(),
 });
 
@@ -2059,8 +2059,8 @@ export const DoneQuery = z.object({ limit: z.coerce.number().int().min(1).max(DO
 // When the fix does not come, the user sets a fixing extraction back to unfiled.
 export const ExtractionStatus = z.enum(["unfiled", "filed", "dropped", "fixing", "fixed"]);
 
-// Who took the last action of an extraction: the user, the API on the answer of the Jev hint
-// (WATCHTOWER_EXTRACTION_AUTO), or the runner when the PR of the watch merged (ADR 0016). Only the actions of
+// Who took the last action of an extraction: the user, the overseer (ADR 0040), the API on the answer of the Jev
+// hint (WATCHTOWER_EXTRACTION_AUTO), or the runner when the PR of the watch merged (ADR 0016). Only the actions of
 // the user are labels of the extraction question.
 export const ExtractionDecider = z.enum(["user", "jev", "watchtower", "overseer"]);
 

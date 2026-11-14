@@ -2,12 +2,7 @@ import type { Context, MiddlewareHandler } from "hono";
 import { type Actor, type Via, WRITER_HEADERS } from "@watchtower/contract";
 import { HttpError } from "./http.ts";
 
-// Who sent a request, from WRITER_HEADERS (ADR 0040). The writes of the user record the actor and the via:
-// no header (the web, a script): user, null.
-// X-Watchtower-Actor: overseer: overseer, overseer.
-// X-Watchtower-Actor: overseer and X-Watchtower-On-Behalf: user: user, overseer. The user picked in chat, and the
-// overseer only sent the pick.
-// The marker records who acted. It is not a lock: the overseer can read the token of the user.
+// Who sent a request, from WRITER_HEADERS (ADR 0040 has the table). The marker records who acted. It is not a lock.
 export type Writer = { actor: "user" | "overseer"; via: Via; marked: boolean };
 
 declare module "hono" {
