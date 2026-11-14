@@ -125,7 +125,7 @@ export const STATUS_READ = [...NO_QUOTES, "status", "--porcelain", "-z", "--untr
 const MERGE_HEAD_READ = ["rev-parse", "-q", "--verify", "MERGE_HEAD"];
 // The steps that restart the runner. Their env has DRAIN=0: the supervisor drains in op_execute, so make does not drain
 // a second time, or after the answer go-on (WT-818). The drain hook of execute and executeProjectRunner runs just
-// before the first of these steps.
+// before each of these steps.
 const RESTART_STEPS = ["make runner", "make up", "watchtower runner"];
 export const RESTART_ENV = { DRAIN: "0" };
 
@@ -268,8 +268,8 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
   // release runs the steps of the follow-up after the steps of the pull. prevSha: the previous SHA of a release.
   // ahead: the commits of main that origin/main does not have, after the fetch. With more than 0, the steps merge
   // origin/main into them and push main (ADR 0035).
-  // beforeRestart: the drain of op_execute, just before the step that restarts the runner. A release calls it only
-  // before its follow-up, after the pull and make install.
+  // beforeRestart: runs just before the step that restarts the runner. A release calls it only before its follow-up,
+  // after the pull and make install.
   async function execute(action: OpsAction, prevSha: string | null = null, ahead = 0, beforeRestart?: () => Promise<void>): Promise<ExecuteResult> {
     const pulls = action === "pull" || action === "release";
     const before = pulls ? await git("rev-parse", "HEAD") : null;
@@ -385,7 +385,7 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
 
   // Runs the steps of runner in a project, step by step, as execute does. Throws, and runs nothing, for a contract
   // that does not match CONTRACT_PATTERN.
-  // beforeRestart: the drain of op_execute, after the install and before watchtower runner.
+  // beforeRestart: runs after the install and before watchtower runner.
   async function executeProjectRunner(contract: string, beforeRestart?: () => Promise<void>): Promise<ExecuteResult> {
     if (!CONTRACT_PATTERN.test(contract)) throw new Error(`the contract version ${JSON.stringify(contract)} is not 64 lowercase hex characters`);
     let output = "";
