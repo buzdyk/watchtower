@@ -31,21 +31,21 @@
 // run with a null probability (the reasons user and no-jev) or with no shape is in no bucket: a note gives the count.
 // Columns of the pLight table:
 //
-//   full       the runs with a full review.
+//   full       the runs with a full review and an outcome. A run with no outcome counts only in no-outcome.
 //   full-slice  of them, the runs whose outcome has a slice-grill blocker (sliceBlocking > 0). The blocker was fixed
 //              before the reviewer's seat ran, so this is a conservative proxy of a blocker that a light review misses.
 //   full-regrill  of them, the runs whose outcome has a re-grill blocker (regrillBlocking > 0).
 //   full-seat  of them, the runs with a blocking finding in a review round of the run (GET /reviews, reviewerRunId).
-//   light      the runs with a light review.
+//   light      the runs with a light review and an outcome.
 //   light-regrill  of them, the runs whose outcome has a re-grill blocker.
 //   light-answers  of them, the runs with an answer run, by the rule of the answers column.
 //   no-outcome  the runs of the bucket with no handoffOutcome: the run ended with no call of record_handoff_outcome.
 //
 // Columns of the pOutput table:
 //
-//   shots      the runs with a shots proof that took a shot (shotOnlyDefects is not null).
+//   shots      the runs with a shots proof and an outcome that took a shot (shotOnlyDefects is not null).
 //   shots-only  of them, the runs with a defect that only a shot showed (shotOnlyDefects > 0).
-//   output     the runs with an output proof.
+//   output     the runs with an output proof and an outcome.
 //   output-defects  of them, the runs whose proof showed a defect (proofDefects > 0).
 //   no-outcome  the runs of the bucket with no handoffOutcome.
 //
@@ -335,19 +335,19 @@ if (buckets) {
     ];
   };
   const pLight = bucketTable("pLight", [
-    ["full", (_, s) => s.review === "full"],
+    ["full", (_, s, o) => s.review === "full" && o !== null],
     ["full-slice", (_, s, o) => s.review === "full" && o !== null && o.sliceBlocking > 0],
     ["full-regrill", (_, s, o) => s.review === "full" && o !== null && o.regrillBlocking > 0],
-    ["full-seat", (run, s) => s.review === "full" && seatBlockers.has(run.id)],
-    ["light", (_, s) => s.review === "light"],
+    ["full-seat", (run, s, o) => s.review === "full" && o !== null && seatBlockers.has(run.id)],
+    ["light", (_, s, o) => s.review === "light" && o !== null],
     ["light-regrill", (_, s, o) => s.review === "light" && o !== null && o.regrillBlocking > 0],
-    ["light-answers", (run, s) => s.review === "light" && answersOf.has(run.id)],
+    ["light-answers", (run, s, o) => s.review === "light" && o !== null && answersOf.has(run.id)],
     ["no-outcome", (_, __, o) => o === null],
   ]);
   const pOutput = bucketTable("pOutput", [
     ["shots", (_, s, o) => s.proof === "shots" && o !== null && o.shotOnlyDefects !== null],
     ["shots-only", (_, s, o) => s.proof === "shots" && o !== null && o.shotOnlyDefects > 0],
-    ["output", (_, s) => s.proof === "output"],
+    ["output", (_, s, o) => s.proof === "output" && o !== null],
     ["output-defects", (_, s, o) => s.proof === "output" && o !== null && o.proofDefects > 0],
     ["no-outcome", (_, __, o) => o === null],
   ]);

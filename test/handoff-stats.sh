@@ -320,16 +320,16 @@ echo "$out"
 table() { echo "$out" | awk -v t="$1" 'index($0, t) == 1 { on = 1; skip = 1; next } on && skip { skip = 0; next } on { if (NF == 0) exit; $1 = $1; print }'; }
 check "--buckets exits 0" '[ $rc -eq 0 ]'
 check "--buckets keeps the table of the shapes" '[ "$(row shots/full)" = "shots/full 2 2.00 2.0 2.0 1 1 2" ]'
-check "the pLight table: a bucket of 0.05 for each pLight, full and light runs, the slice, re-grill and seat blockers, the answer runs and no outcome" \
+check "the pLight table: a bucket of 0.05 for each pLight, full and light runs, the slice, re-grill and seat blockers, the answer runs and no outcome; a run with no outcome only in no-outcome" \
   '[ "$(table "pLight buckets")" = "pLight full full-slice full-regrill full-seat light light-regrill light-answers no-outcome
 0.60-0.65 1 0 1 0 0 0 0 0
-0.90-0.95 1 1 0 1 3 1 1 1
+0.90-0.95 1 1 0 1 2 1 1 1
 0.95-1.00 0 0 0 0 1 0 0 0" ]'
-check "the pOutput table: shots runs with a shot, shot-only defects, output runs, output runs with a defect and no outcome" \
+check "the pOutput table: shots runs with a shot, shot-only defects, output runs, output runs with a defect and no outcome; a run with no outcome only in no-outcome" \
   '[ "$(table "pOutput buckets")" = "pOutput shots shots-only output output-defects no-outcome
 0.50-0.55 1 1 0 0 0
 0.85-0.90 1 0 0 0 0
-0.90-0.95 0 0 3 1 1
+0.90-0.95 0 0 2 1 1
 0.95-1.00 0 0 1 0 0" ]'
 check "a run with a null probability or no shape is in no bucket, and a note gives the count" \
   '[[ $out == *"5 handoff run(s) with no shape or with a null probability: in no bucket."* ]]'
