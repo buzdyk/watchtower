@@ -189,8 +189,7 @@ export function ProcessDiagram({
         </marker>
       </defs>
       {stubList.map((s) => {
-        // A stub runs from the left edge of the grid to the left edge of its node, or back for a move to the
-        // initial state. The column of the node gives its start, so a stub to a node in a later column is longer.
+        // A stub runs left from the left edge of its node, or back to the left for a move to the initial state.
         const box = boxOf(s.state);
         const { y, below } = stubAt(s);
         const [x0, x1] = s.out ? [box.x, box.x - stub + 4 * k] : [box.x - stub + 4 * k, box.x];

@@ -21,7 +21,7 @@ const SPECS_URL = "https://github.com/buzdyk/watchtower/tree/main/specs/quint";
 
 // The status machines of the Quint specs, with the live runs, issues, sightings and PRs in their states (WT-43). The
 // Model section shows a compact diagram of each machine on the desktop, with the count of the live entities in each
-// state. A click on a state opens its panel: its entities, the moves from it and the steps that keep it (WT-859).
+// state. A click on a state opens its panel: its entities, the moves from it and the steps that keep it.
 // The phone shows a list of each machine, by state.
 export function ProcessPage() {
   const client = useClient();
