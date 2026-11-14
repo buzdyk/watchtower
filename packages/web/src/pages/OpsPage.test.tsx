@@ -419,7 +419,7 @@ describe("ops page", () => {
     expect(within(card(v, "Release")).queryByText("queued")).not.toBeInTheDocument();
   });
 
-  // The Commands tab keeps the last op, its summary and its error. The Release card shows none of them, also with no op.
+  // The Release card shows no last op: the release list shows each release.
   it("shows no last op, summary or error of the last release in the Release card", async () => {
     const last = op({ opsAction: "release", status: "failed", summary: "Released a1b2c3d.\nThe health is bad.", error: "op_health: unhealthy" });
     const v = view(fakeClient({ ops: async () => ops({ last: { runner: null, pull: null, up: null, release: last } }) }), "/ops");
@@ -589,7 +589,7 @@ describe("ops page", () => {
     expect(writeText).toHaveBeenCalledWith(SHA);
   });
 
-  // Its label gives the short SHA and the status, so a copy does not change the name of the row.
+  // The label of a full card gives the short SHA and the status, so a copy does not change the name of the card.
   it("shows no title line in a release card, and names the card by its short SHA and its status", async ({ signal }) => {
     const user = setupUser(signal);
     mockClipboard();
@@ -626,6 +626,33 @@ describe("ops page", () => {
     const row = within(await releaseList(v)).getByRole("article");
     expect(isLine(row)).toBe(true);
     expect(row).not.toHaveAccessibleName(/Summary|Released/);
+  });
+
+  it.for([
+    ["waits for an answer", op({ opsAction: "release", status: "waiting" }), "Waiting for an answer"],
+    ["is interrupted", op({ opsAction: "release", status: "interrupted", error: "No heartbeat. The runner resumes the run." }), "Interrupted: No heartbeat. The runner resumes the run."],
+    ["runs", op({ opsAction: "release", status: "running" }), "Running"],
+  ] as const)("shows the state of the op in the row of a running release whose op %s", async ([, last, text]) => {
+    const r = release({ status: "running", sha: null, finishedAt: null, summary: null });
+    const v = view(fakeClient({ ops: async () => ops({ last: { runner: null, pull: null, up: null, release: last } }), releases: async () => [r] }), "/ops");
+    const row = within(await releaseList(v)).getByRole("article");
+    expect(within(row).getByText(text)).toHaveClass("state");
+  });
+
+  it('shows "Running" in the row of a running release whose run is not the last release op', async () => {
+    const last = op({ id: "op2", opsAction: "release", status: "waiting" });
+    const r = release({ status: "running", sha: null, finishedAt: null, summary: null });
+    const v = view(fakeClient({ ops: async () => ops({ last: { runner: null, pull: null, up: null, release: last } }), releases: async () => [r] }), "/ops");
+    const row = within(await releaseList(v)).getByRole("article");
+    expect(within(row).getByText("Running")).toHaveClass("state");
+    expect(within(row).queryByText("Waiting for an answer")).not.toBeInTheDocument();
+  });
+
+  it("shows no state line in the row of a done release", async () => {
+    const last = op({ opsAction: "release", status: "waiting" });
+    const v = view(fakeClient({ ops: async () => ops({ last: { runner: null, pull: null, up: null, release: last } }), releases: async () => [release({})] }), "/ops");
+    const row = within(await releaseList(v)).getByRole("article");
+    expect(within(row).queryByText(/^(Running|Waiting for an answer|Interrupted)/)).not.toBeInTheDocument();
   });
 
   it("shows no summary toggle for a release whose run has no summary", async () => {

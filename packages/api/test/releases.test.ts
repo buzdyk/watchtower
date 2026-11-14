@@ -60,7 +60,6 @@ describe("releases", () => {
         summary: null,
       },
     ]);
-    // The list adds the summary of the run to the release.
     const { summary: _, ...release } = list[0]!;
     expect(Release.parse(release)).toEqual(release);
     expect(list[0]).not.toHaveProperty("seq");
