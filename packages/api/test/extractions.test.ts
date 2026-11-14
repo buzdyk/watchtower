@@ -792,28 +792,45 @@ describe("fix here", () => {
       expect(await userMessages(client, run.watchId)).toEqual([expect.objectContaining({ withdrawnAt: null })]);
     });
 
-    it("keeps the Fix here message whose turn the user stops: the agent read it", async () => {
+    it("withdraws the Fix here message when the user stops the run in the setup of its turn: no agent got it", async () => {
       const { client, db, run, e } = await inWorktree();
       await client.runs.update(run.id, { status: "waiting" });
       await client.extractions.fixHere(e.id);
       const [wakeup] = (await client.wakeups.pending()).filter((w) => w.reason === "chat-reply");
-      // The runner locks the turn of the wakeup, and the user stops the run before the ack.
+      // The runner locks the turn of the wakeup, and the user stops the run before the agent starts: no ack.
       await client.runs.update(run.id, { status: "running", wakeupId: wakeup!.id, runner: randomUUID() });
       await client.runs.stop(run.id);
-      expect(await client.extractions.get(e.id)).toMatchObject({ status: "fixing" });
+      expect(await client.extractions.get(e.id)).toMatchObject({ status: "unfiled", decidedBy: null });
       const [message] = await userMessages(client, run.watchId);
-      expect(message).toMatchObject({ withdrawnAt: null });
-      // The stop acks the wakeup of the turn with delivered true: no later run of the watch gets the message again,
-      // also not an answer run or a scoping run.
+      expect(message).toMatchObject({ withdrawnAt: expect.any(String) });
       const [acked] = await db.select().from(wakeups).where(eq(wakeups.id, wakeup!.id));
-      expect(acked).toMatchObject({ ackedAt: expect.any(String), delivered: true });
+      expect(acked).toMatchObject({ ackedAt: expect.any(String), delivered: false });
+      // No later run of the watch gets the withdrawn message, also not an answer run or a scoping run.
       for (const kind of ["answer", "scoping"] as const) {
         const later = await client.watches.startRun(run.watchId, { kind, prompt: "More." });
         await client.runs.update(later.id, { status: "running", sdkSessionId: `sdk-${kind}` });
         expect((await client.wakeups.pending()).filter((w) => w.reason === "chat-reply" && w.refId === message!.id)).toEqual([]);
-        expect(await client.extractions.get(e.id)).toMatchObject({ status: "fixing" });
+        expect(await client.extractions.get(e.id)).toMatchObject({ status: "unfiled" });
         await client.runs.update(later.id, { status: "done" });
       }
+    });
+
+    it("keeps the Fix here message when the user stops the run after the runner acked it", async () => {
+      const { client, run, e } = await inWorktree();
+      await client.runs.update(run.id, { status: "waiting" });
+      await client.extractions.fixHere(e.id);
+      const [wakeup] = (await client.wakeups.pending()).filter((w) => w.reason === "chat-reply");
+      // The runner locks the turn of the wakeup and acks it when the agent starts. Then the user stops the run.
+      await client.runs.update(run.id, { status: "running", wakeupId: wakeup!.id, runner: randomUUID() });
+      await client.wakeups.ack(wakeup!.id);
+      await client.runs.stop(run.id);
+      expect(await client.extractions.get(e.id)).toMatchObject({ status: "fixing" });
+      const [message] = await userMessages(client, run.watchId);
+      expect(message).toMatchObject({ withdrawnAt: null });
+      const later = await client.watches.startRun(run.watchId, { kind: "answer", prompt: "More." });
+      await client.runs.update(later.id, { status: "running", sdkSessionId: "sdk-answer" });
+      expect((await client.wakeups.pending()).filter((w) => w.reason === "chat-reply" && w.refId === message!.id)).toEqual([]);
+      expect(await client.extractions.get(e.id)).toMatchObject({ status: "fixing" });
     });
 
     it("keeps the waiting Fix here message of the latest run when an older run with no session gets an update", async () => {
