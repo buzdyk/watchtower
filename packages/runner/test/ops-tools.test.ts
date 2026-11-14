@@ -10,7 +10,7 @@ import { DRAIN, drainEndLine, executeNote, GO_ON, NOT_IN_LOOP, NOT_INSTALLED, OP
 import { changesSupervisor, commandEnv, composeJson, createOps, type Exec, FETCH_TIMEOUT_MS, githubRepo, INSTALL_TIMEOUT_MS, EXEC_OUTPUT_MAX, KILL_GRACE_MS, MERGE_TIMEOUT_MS, OPS_COMMANDS, MAIN_LINE_FORMAT, OUTPUT_TAIL, parseComposePs, parseMainLine, parseStatus, pullFollowUp, spawnExec, spawnStreams, STEP_TIMEOUTS } from "../src/ops.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
 import { drainRunner } from "../src/drain.ts";
-import { deferred, message, question, release, run, serveRuns } from "./fakes.ts";
+import { deferred, message, question, release, run, serveRuns, settled } from "./fakes.ts";
 import { callTool, DIFF, type ExecState, fakeExec, HEALTHY, isRead, MERGE_BASE, opsSetup } from "./ops-fakes.ts";
 
 // drainRunner is the real function, unless a test makes it throw: so a test pins the catch of op_execute alone.
@@ -314,6 +314,45 @@ describe("the drain of op_execute", () => {
     ]);
     await call(OP_FINISH, { status: "failed", summary: "Test." });
     expect(tools.finished()!.summary).toContain("The drain ended: no run of the team was running. Then the restart ran.");
+  });
+
+  it("up: a drain that ends at its until names the runs that the restart interrupts", async () => {
+    const { call, clock, fake, log, tools } = await drainSetup("up", DRAIN);
+    // Each list of the running runs takes 1 minute, and dev1 stays running.
+    fake.runs.list.mockImplementation(async () => {
+      clock.at += 60_000;
+      return running;
+    });
+    const res = await call(OP_EXECUTE);
+    expect(res.json.drain).toEqual({ end: "until", interrupted: ["dev1 WT-7 implementation"] });
+    expect(log).toEqual(["drain", "end drain", "make up"]);
+    await call(OP_FINISH, { status: "failed", summary: "Test." });
+    expect(tools.finished()!.summary).toContain("The drain ended at its until. The restart interrupted these runs: dev1 WT-7 implementation.");
+  });
+
+  it("the drain posts its messages one after another, and the restart waits for them", async () => {
+    const { call, fake, log } = await drainSetup("up", DRAIN);
+    const first = deferred();
+    const addMessage = fake.runs.addMessage.getMockImplementation()!;
+    let held = false;
+    fake.runs.addMessage.mockImplementation(async (runId, input) => {
+      if (!held && !input.text.startsWith("The supervisor runs")) {
+        held = true;
+        await first.promise;
+      }
+      return addMessage(runId, input);
+    });
+    const res = call(OP_EXECUTE);
+    await vi.waitFor(() => expect(drainTexts(fake)).toHaveLength(1));
+    // drainRunner ends while the first message waits: the drain record is gone.
+    await vi.waitFor(() => expect(log).toContain("end drain"));
+    await settled();
+    expect(drainTexts(fake)).toHaveLength(1);
+    expect(log).not.toContain("make up");
+    first.resolve();
+    expect((await res).error).toBe(false);
+    expect(drainTexts(fake)).toHaveLength(3);
+    expect(log.at(-1)).toBe("make up");
   });
 
   it("a person ends the drain: the restart runs, and the summary says so", async () => {
