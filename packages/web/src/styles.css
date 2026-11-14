@@ -2450,9 +2450,12 @@ button.link-button.mono {
   white-space: nowrap;
 }
 
-/* The key and the title of the watch stay on one line: a long title ends in an ellipsis. */
+/* The key and the title of the watch stay on one line: a long title ends in an ellipsis. The cell takes a part of the
+   width and gives no minimum width to the table (max-width: 0), so the title gets the space that the other cells
+   leave and the table does not go past the width of the page. */
 .live-watch {
-  max-width: 24rem;
+  width: 20%;
+  max-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2463,8 +2466,18 @@ button.link-button.mono {
 }
 
 .live-run,
-.live-pr {
+.live-pr,
+.live-table time {
   white-space: nowrap;
+}
+
+/* Below 1200 px, a run or a PR wraps between its parts, so the key and the title keep some space. A time stays on one
+   line. */
+@media (max-width: 1199px) {
+  .live-run,
+  .live-pr {
+    white-space: normal;
+  }
 }
 
 .live-run .heartbeat {
@@ -2489,7 +2502,6 @@ button.link-button.mono {
   gap: var(--space-1);
   align-items: center;
   color: var(--severe-fg);
-  white-space: nowrap;
 }
 
 .live-mark-failed,
@@ -2508,6 +2520,7 @@ button.link-button.mono {
   }
 
   .live-table,
+  .live-table caption,
   .live-table tbody,
   .live-table tr,
   .live-table td {
@@ -2534,17 +2547,13 @@ button.link-button.mono {
 
   .live-table td.live-watch {
     display: block;
+    width: auto;
     max-width: none;
     font-weight: 600;
   }
 
   .live-table td.live-watch::before {
     content: none;
-  }
-
-  .live-run,
-  .live-pr {
-    white-space: normal;
   }
 }
 

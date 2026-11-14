@@ -6,7 +6,8 @@ import { MACHINES, prState, specState, type Machine, type MachineId } from "./pr
 // unhealthy. Before the first heartbeat, the claim time counts, as in the runner. A waiting run gets no heartbeats.
 export const HEARTBEAT_LIMIT_MS = 2 * 60_000;
 
-// A queued run that no blocker and no check run holds waits long after this time: the runner claims a free run in a few seconds.
+// A queued run that no blocker and no check run holds waits long after this time. It can also wait for a free slot of
+// max_runs.
 export const QUEUED_LIMIT_MS = 30 * 60_000;
 
 // A waiting run waits long after this time: its question has had no answer for a day.
