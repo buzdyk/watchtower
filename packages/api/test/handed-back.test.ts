@@ -13,7 +13,7 @@ describe("Run.handedBack", () => {
     const done = await client.runs.update(run.id, { status: "done", handedBack: true });
     expect(done).toMatchObject({ status: "done", handedBack: true });
     expect((await client.runs.get(run.id)).handedBack).toBe(true);
-    expect((await client.watches.get(run.watchId)).runs.map((r) => r.handedBack)).toEqual([true]);
+    expect((await client.watches.get(run.watchId!)).runs.map((r) => r.handedBack)).toEqual([true]);
   });
 
   it("refuses handedBack on a run that is not a handoff run with 409, and keeps it false", async () => {
