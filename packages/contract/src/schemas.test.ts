@@ -803,6 +803,7 @@ describe("handoff shapes", () => {
     pLight: 0.95,
     outputThreshold: 0.8,
     lightThreshold: 0.8,
+    skimMaxLines: 50,
   };
 
   const noJev = {
@@ -815,9 +816,10 @@ describe("handoff shapes", () => {
     pLight: null,
     outputThreshold: null,
     lightThreshold: null,
+    skimMaxLines: null,
   };
   // jev takes a threshold equal to its probability, jev-unsure a threshold above it.
-  const jev = { model: "jev-latest@1.14.0", pOutput: 0.5, pLight: 0.5 };
+  const jev = { model: "jev-latest@1.14.0", pOutput: 0.5, pLight: 0.5, skimMaxLines: 50 };
   const at = { output: { jev: 0.5, "jev-unsure": 0.6 }, light: { jev: 0.5, "jev-unsure": 0.6, "hold-path": 0.1 } } as const;
 
   it("takes each shape that the rules of the pick can give", () => {
@@ -848,9 +850,11 @@ describe("handoff shapes", () => {
       { ...shape, proofReason: "user" },
       { ...shape, proof: "shots", proofReason: "user" },
       { ...noJev, reviewReason: "jev-unsure", ...jev },
-      // A shape with no Jev answer has no thresholds.
+      // A shape with no Jev answer has no thresholds and no size limit.
       { ...noJev, outputThreshold: 0.8 },
       { ...noJev, lightThreshold: 0.8 },
+      { ...noJev, skimMaxLines: 50 },
+      { ...noJev, skimMaxLines: 0 },
       // A Jev answer has the model and both probabilities.
       { ...shape, model: null },
       { ...shape, pOutput: null },
@@ -861,6 +865,10 @@ describe("handoff shapes", () => {
       { ...shape, lightThreshold: null },
       { ...shape, outputThreshold: 1.1 },
       { ...shape, lightThreshold: -0.1 },
+      // A Jev answer has the size limit, a whole number of 0 or more.
+      { ...shape, skimMaxLines: null },
+      { ...shape, skimMaxLines: -1 },
+      { ...shape, skimMaxLines: 12.5 },
       // jev needs a probability at or above the threshold of its axis, jev-unsure below it.
       { ...shape, outputThreshold: 0.91 },
       { ...shape, proof: "shots", proofReason: "jev-unsure" },
@@ -916,11 +924,13 @@ describe("handoff shapes", () => {
     expect(HandoffShape.safeParse({ ...shape, pLight: -0.1 }).success).toBe(false);
     const { model: _, ...noModel } = shape;
     expect(HandoffShape.safeParse(noModel).success).toBe(false);
+    const { skimMaxLines: _s, ...noLimit } = shape;
+    expect(HandoffShape.safeParse(noLimit).success).toBe(false);
   });
 
   it("reads a stored shape with no threshold keys with 0.8 for a Jev answer, and null with none", () => {
-    const { outputThreshold: _o, lightThreshold: _l, ...old } = shape;
-    const { outputThreshold: _so, lightThreshold: _sl, ...oldNoJev } = noJev;
+    const { outputThreshold: _o, lightThreshold: _l, skimMaxLines: _m, ...old } = shape;
+    const { outputThreshold: _so, lightThreshold: _sl, skimMaxLines: _sm, ...oldNoJev } = noJev;
     expect(StoredHandoffShape.parse(old)).toEqual(shape);
     expect(StoredHandoffShape.parse(oldNoJev)).toEqual(noJev);
     expect(StoredHandoffShape.parse({ ...oldNoJev, proofReason: "user", reviewReason: "user" })).toEqual({ ...noJev, proofReason: "user", reviewReason: "user" });
@@ -938,11 +948,27 @@ describe("handoff shapes", () => {
   // the shape is then a shape that the pick can give, also with pLight below the light threshold.
   it("reads a stored skim shape with no threshold keys with 0.8 on each axis", () => {
     const skim = { proof: "output", proofReason: "jev", review: "skim", reviewReason: "size", model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.56 };
-    const read = { ...skim, outputThreshold: 0.8, lightThreshold: 0.8 };
+    const read = { ...skim, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50 };
     expect(StoredHandoffShape.parse(skim)).toEqual(read);
     expect(Run.shape.handoffShape.parse(skim)).toEqual(read);
     expect(HandoffShape.safeParse(read).success).toBe(true);
     expect(HandoffShape.safeParse(skim).success).toBe(false);
+  });
+
+  // A shape from before WT-834 has the thresholds but no size limit: the read gives 50 with a Jev answer, skim or not,
+  // and null with none. A stored limit stays as it is.
+  it("reads a stored shape with no skimMaxLines key with 50 for a Jev answer, and null with none", () => {
+    const { skimMaxLines: _m, ...old } = shape;
+    const { skimMaxLines: _sm, ...oldNoJev } = noJev;
+    const skim = { ...old, review: "skim", reviewReason: "size" };
+    expect(StoredHandoffShape.parse(old)).toEqual(shape);
+    expect(StoredHandoffShape.parse(skim)).toEqual({ ...skim, skimMaxLines: 50 });
+    expect(Run.shape.handoffShape.parse(skim)).toEqual({ ...skim, skimMaxLines: 50 });
+    expect(StoredHandoffShape.parse(oldNoJev)).toEqual(noJev);
+    expect(StoredHandoffShape.parse({ ...oldNoJev, proofReason: "user", reviewReason: "user" })).toEqual({ ...noJev, proofReason: "user", reviewReason: "user" });
+    expect(StoredHandoffShape.parse({ ...skim, skimMaxLines: 120 })).toEqual({ ...skim, skimMaxLines: 120 });
+    expect(HandoffShape.safeParse(skim).success).toBe(false);
+    expect(UpdateRun.safeParse({ handoffShape: skim }).success).toBe(false);
   });
 
   it("UpdateRun takes a shape but not null, and Run takes null", () => {

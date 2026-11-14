@@ -51,11 +51,12 @@ describe("handoff shape", () => {
     pLight: null,
     outputThreshold: null,
     lightThreshold: null,
+    skimMaxLines: null,
     ...overrides,
   });
   const handoff = (handoffShape: HandoffShape | null) => card(run({ kind: "handoff", issue: "WT-1", handoffShape }));
 
-  const jev = { model: "jev-latest@1.14.0", pOutput: 0.91, pLight: 0.42, outputThreshold: 0.8, lightThreshold: 0.8 };
+  const jev = { model: "jev-latest@1.14.0", pOutput: 0.91, pLight: 0.42, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50 };
   const cases: { reason: ShapeReason; shape: HandoffShape; text: string[] }[] = [
     {
       reason: "jev",
@@ -96,6 +97,16 @@ describe("handoff shape", () => {
   it.for(cases)("shows the reason $reason", ({ shape: s, text }) => {
     const row = handoff(s);
     for (const t of text) expect(row).toHaveTextContent(t);
+  });
+
+  // The size reason names the limit that the shape recorded (WT-834), not a fixed number.
+  it("shows the skimMaxLines of the shape in the reason size", () => {
+    for (const skimMaxLines of [120, 0]) {
+      const row = handoff(shape({ ...jev, skimMaxLines, proof: "output", proofReason: "jev", review: "skim", reviewReason: "size" }));
+      expect(row).toHaveTextContent(`Review skim, small PR, at most ${skimMaxLines} lines, 42% that light review is enough`);
+      expect(row).not.toHaveTextContent("at most 50 lines");
+      cleanup();
+    }
   });
 
   it("shows no probability when Jev did not answer, and names the Jev model when it did", () => {

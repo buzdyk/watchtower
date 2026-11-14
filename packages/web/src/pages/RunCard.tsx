@@ -1,7 +1,7 @@
 import { Heart, HeartCrack, HeartPulse } from "lucide-react";
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { HANDOFF_SKIM_MAX_LINES, type HandoffShape, type Run, type ShapeReason } from "@watchtower/contract";
+import { type HandoffShape, type Run, type ShapeReason } from "@watchtower/contract";
 import { versionPath } from "../bundles.ts";
 import { useClient } from "../client.tsx";
 import { CopySha, CopyValue } from "../components/CopyButton.tsx";
@@ -96,14 +96,14 @@ function RunIds({ run }: { run: Run }) {
   );
 }
 
-// Why an axis of the shape took its value (ADR 0031).
-const SHAPE_REASONS: Record<ShapeReason, string> = {
-  jev: "Jev was sure",
-  "jev-unsure": "Jev was not sure",
-  "no-jev": "no Jev answer",
-  "hold-path": "merge hold path",
-  user: "Full handoff on the watch",
-  size: `small PR, at most ${HANDOFF_SKIM_MAX_LINES} lines`,
+// Why an axis of the shape took its value (ADR 0031). size names the limit that the shape recorded.
+const SHAPE_REASONS: Record<ShapeReason, (shape: HandoffShape) => string> = {
+  jev: () => "Jev was sure",
+  "jev-unsure": () => "Jev was not sure",
+  "no-jev": () => "no Jev answer",
+  "hold-path": () => "merge hold path",
+  user: () => "Full handoff on the watch",
+  size: (shape) => `small PR, at most ${shape.skimMaxLines} lines`,
 };
 
 // The shape of a handoff run (ADR 0031). Nothing for a run with no shape.
@@ -112,8 +112,24 @@ export function HandoffShapeLine({ run }: { run: Run }) {
   if (!shape) return null;
   return (
     <p className="card-meta">
-      <ShapeAxis name="Proof" value={shape.proof} reason={shape.proofReason} p={shape.pOutput} cheap="output proof" sureAt={shape.outputThreshold} />
-      <ShapeAxis name="Review" value={shape.review} reason={shape.reviewReason} p={shape.pLight} cheap="light review" sureAt={shape.lightThreshold} />
+      <ShapeAxis
+        name="Proof"
+        value={shape.proof}
+        reason={SHAPE_REASONS[shape.proofReason](shape)}
+        unsure={shape.proofReason === "jev-unsure"}
+        p={shape.pOutput}
+        cheap="output proof"
+        sureAt={shape.outputThreshold}
+      />
+      <ShapeAxis
+        name="Review"
+        value={shape.review}
+        reason={SHAPE_REASONS[shape.reviewReason](shape)}
+        unsure={shape.reviewReason === "jev-unsure"}
+        p={shape.pLight}
+        cheap="light review"
+        sureAt={shape.lightThreshold}
+      />
       {shape.model && <span>Jev model {shape.model}</span>}
     </p>
   );
@@ -123,13 +139,16 @@ function ShapeAxis({
   name,
   value,
   reason,
+  unsure,
   p,
   cheap,
   sureAt,
 }: {
   name: string;
   value: HandoffShape["proof"] | HandoffShape["review"];
-  reason: ShapeReason;
+  // The text of the reason of the axis, and whether the reason is jev-unsure.
+  reason: string;
+  unsure: boolean;
   p: number | null;
   cheap: string;
   // The threshold of the axis at the pick (ADR 0031, rule 3): Jev is sure of the cheap value at it or more. Null when
@@ -141,12 +160,12 @@ function ShapeAxis({
   // the float error of the multiplication, for example 0.07 * 100 = 7.000000000000001.
   const shown = p === null ? null : floorPercent(p);
   const percent =
-    shown !== null && reason === "jev-unsure" && p !== null && sureAt !== null && p < sureAt
+    shown !== null && unsure && p !== null && sureAt !== null && p < sureAt
       ? Math.min(shown, Math.max(0, Math.ceil(sureAt * 100 - 1e-9) - 1))
       : shown;
   return (
     <span>
-      {name} <strong>{value}</strong>, {SHAPE_REASONS[reason]}
+      {name} <strong>{value}</strong>, {reason}
       {percent !== null && `, ${percent}% that ${cheap} is enough`}
     </span>
   );
