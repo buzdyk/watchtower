@@ -521,32 +521,18 @@ describe("startRun", () => {
     return { fake, runner, calls };
   }
 
-  it("gives the tools of a watch without an issue the watch of the run, so suggest_issues stores the list there", async () => {
-    const items = [{ issue: "WT-20", summary: "It unblocks the proofs in runs." }];
-    const { fake, runner, calls } = withLinear(async function* ({ call }) {
-      yield init("sdk-1");
-      await call("suggest_issues", { items });
-      yield result();
-    });
-    const loose = run({ id: "run7", watchId: "w7", issue: null });
-    expect(await runner.startRun(loose, { ...start, prompt: "Which issues next?" })).toBe("done");
-    expect(fake.watches.suggest).toHaveBeenCalledWith("w7", expect.objectContaining({ runId: "run7", items }));
-    expect(calls[0]!.options.allowedTools).toContain("mcp__watchtower__suggest_issues");
-    expect(calls[0]!.options.systemPrompt).toMatchObject({ append: expect.stringContaining("call suggest_issues") });
-  });
-
-  // The agent reads Linear for the list, so a run without the Linear tools gets no suggest_issues.
-  it("gives no suggest_issues to a run in a watch without an issue when it has no Linear tools", async () => {
+  // Only a chat run gets suggest_issues (ADR 0038). A run of an ops or a check watch has no issue, and gets none, also
+  // with the Linear tools.
+  it("gives no suggest_issues to a run in a watch without an issue, with or without the Linear tools", async () => {
     const script: Script = async function* ({ tools }) {
       expect(tools.tools.map((t) => t.name)).not.toContain("suggest_issues");
       yield init("sdk-1");
       yield result();
     };
     const loose = run({ id: "run7", watchId: "w7", issue: null });
-    for (const { runner, calls } of [setup(script), withLinear(script, false)]) {
+    for (const { runner, calls } of [setup(script), withLinear(script, false), withLinear(script)]) {
       expect(await runner.startRun(loose, { ...start, prompt: "Which issues next?" })).toBe("done");
       const options = calls[0]!.options;
-      expect(options.mcpServers).not.toHaveProperty("linear");
       expect(options.allowedTools).not.toContain("mcp__watchtower__suggest_issues");
       expect(options.systemPrompt).toMatchObject({ append: expect.not.stringContaining("suggest_issues") });
     }

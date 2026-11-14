@@ -40,11 +40,10 @@ export type ToolContext = {
   // watch.
   watchId: string | null;
   chatId?: string | null;
-  // Null in a chat, and in an ops or a check watch (ADR 0038). Only a run with no issue gets suggest_issues. Each run
-  // of a watch gets ask_question and record_decision, but only a run with an issue comments in Linear.
+  // Null in a chat, and in an ops or a check watch (ADR 0038). Only a run with an issue comments in Linear.
   issue: string | null;
-  // True when the run has the Linear read tools. The agent reads Linear for the list of
-  // suggest_issues, so a run without them gets no suggest_issues.
+  // True when the run has the Linear read tools. Only a chat run gets suggest_issues, and only with these tools: the
+  // agent reads Linear for the list.
   readsLinear?: boolean;
   // Gets a comment for each recorded decision of a run with an issue.
   linear?: LinearPort;
@@ -146,7 +145,6 @@ export function askQuestionTool(client: Client, runId: string, onAsked: () => vo
 export function createToolset({
   client,
   runId,
-  watchId,
   chatId = null,
   issue,
   readsLinear = false,
@@ -197,12 +195,13 @@ export function createToolset({
   // The person of a chat asks which issues to pick up. The list shows as cards in the messages of the chat.
   const suggestIssues = tool(
     SUGGEST_ISSUES,
-    `Send a list of Linear issues that fit the ask of the user. Each item is an issue key and a summary of one or two sentences: why the issue fits. The ${owner} page shows the list as cards with a button that starts a watch. The run goes on.`,
+    "Send a list of Linear issues that fit the ask of the user. Each item is an issue key and a summary of one or two sentences: why the issue fits. The chat page shows the list as cards with a button that starts a watch. The run goes on.",
     SuggestIssues.shape,
     (args, extra) =>
       call(SuggestIssues, args, async ({ items }) => {
         const input = { runId, items, toolCallId: toolCallId(extra) };
-        const suggestion = chatId !== null ? await client.chats.suggest(chatId, input) : await client.watches.suggest(watchId!, input);
+        // Only the toolset of a chat run has this tool, and a chat run has a chat (ADR 0038).
+        const suggestion = await client.chats.suggest(chatId!, input);
         return { suggestionId: suggestion.id, status: "shown to the user" };
       }),
   );
@@ -268,7 +267,6 @@ export function createToolset({
   }
 
   const tools: SdkMcpToolDefinition<any>[] = questionTools();
-  if (!issue && readsLinear) tools.push(suggestIssues);
   tools.push(recordExtraction, recordAsk);
   // A check that needs the change on main and live. Only a run of the WT runner records one (ADR 0024, ADR 0033).
   if (checks) {

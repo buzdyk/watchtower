@@ -135,21 +135,24 @@ describe("record_check_result in the prompts", () => {
 });
 
 describe("suggest_issues in the prompts", () => {
-  it("tells only a run in a watch without an issue to send the issues with suggest_issues, and not in prose", () => {
+  it("tells only a chat to send the issues with suggest_issues, and not in prose", () => {
     const line =
       /^When the user asks which issues to pick up, read Linear, then call suggest_issues with the issues that fit\. Do not also list the same issues in prose\.$/m;
-    expect(systemAppend(true, false)).toMatch(line);
+    expect(systemAppend(true, false, undefined, true)).toMatch(line);
+    // A run of an ops or a check watch has no issue, and no suggest_issues (ADR 0038).
+    expect(systemAppend(true, false)).not.toContain("suggest_issues");
     expect(systemAppend(true, true)).not.toContain("suggest_issues");
   });
 
   // The agent reads Linear for the list. A run without the Linear tools has no suggest_issues.
   it("does not tell a run without the Linear tools about suggest_issues", () => {
+    expect(systemAppend(false, false, undefined, true)).not.toContain("suggest_issues");
     expect(systemAppend(false, false)).not.toContain("suggest_issues");
     expect(systemAppend(false, true)).not.toContain("suggest_issues");
   });
 
   it("tells the agent to list the issues in its reply when suggest_issues fails", () => {
-    expect(systemAppend(true, false)).toMatch(/^If suggest_issues fails, list the issues in your reply\.$/m);
+    expect(systemAppend(true, false, undefined, true)).toMatch(/^If suggest_issues fails, list the issues in your reply\.$/m);
   });
 });
 

@@ -199,20 +199,25 @@ describe("watchtower tools", () => {
     expect(toolset.tools.map((t) => t.name)).toContain("record_ask");
   });
 
-  it("gives suggest_issues only to a run with no issue that has the Linear tools", () => {
+  // A chat run, with no watch and no issue (ADR 0038).
+  const chatRun = (client: ReturnType<typeof fakeClient>["client"], readsLinear?: boolean) =>
+    createToolset({ client, runId: "run1", watchId: null, chatId: "c1", issue: null, kind: "chat", readsLinear });
+
+  it("gives suggest_issues only to a chat run that has the Linear tools", () => {
     const { client } = fakeClient();
     const names = (issue: string | null, readsLinear?: boolean) =>
       createToolset({ client, runId: "run1", watchId: "w1", issue, readsLinear }).tools.map((t) => t.name);
-    expect(names(null, true)).toContain("suggest_issues");
+    expect(chatRun(client, true).tools.map((t) => t.name)).toContain("suggest_issues");
+    expect(chatRun(client, false).tools.map((t) => t.name)).not.toContain("suggest_issues");
+    expect(chatRun(client).tools.map((t) => t.name)).not.toContain("suggest_issues");
+    // An ops or a check watch has no issue, and its run gets no suggest_issues.
+    expect(names(null, true)).not.toContain("suggest_issues");
     expect(names("WT-12", true)).not.toContain("suggest_issues");
-    expect(names(null, false)).not.toContain("suggest_issues");
-    expect(names(null)).not.toContain("suggest_issues");
   });
 
-  it("suggest_issues stores the list on the watch with the runner's run ID and the tool call ID", async () => {
+  it("suggest_issues stores the list on the chat with the runner's run ID and the tool call ID", async () => {
     const { fake, client } = fakeClient();
-    const toolset = createToolset({ client, runId: "run1", watchId: "w1", issue: null, readsLinear: true });
-    const suggest = toolset.tools.find((t) => t.name === "suggest_issues")!;
+    const suggest = chatRun(client, true).tools.find((t) => t.name === "suggest_issues")!;
     expect(Object.keys(suggest.inputSchema)).toEqual(["items"]);
     const items = [
       { issue: "WT-20", summary: "It unblocks the proofs in runs." },
@@ -220,7 +225,8 @@ describe("watchtower tools", () => {
     ];
     const res = await suggest.handler({ items, runId: "evil" }, { _meta: { "claudecode/toolUseId": "toolu_9" } });
     expect(res.isError).toBeUndefined();
-    expect(fake.watches.suggest).toHaveBeenCalledWith("w1", { runId: "run1", items, toolCallId: "toolu_9" });
+    expect(fake.chats.suggest).toHaveBeenCalledWith("c1", { runId: "run1", items, toolCallId: "toolu_9" });
+    expect(fake.watches.suggest).not.toHaveBeenCalled();
     expect(JSON.parse((res.content[0] as { text: string }).text)).toEqual({
       suggestionId: "s1",
       status: "shown to the user",
@@ -229,14 +235,13 @@ describe("watchtower tools", () => {
 
   it("suggest_issues gives an error for no item, more than 50 items or a key that is not valid, and stores nothing", async () => {
     const { fake, client } = fakeClient();
-    const toolset = createToolset({ client, runId: "run1", watchId: "w1", issue: null, readsLinear: true });
-    const suggest = toolset.tools.find((t) => t.name === "suggest_issues")!;
+    const suggest = chatRun(client, true).tools.find((t) => t.name === "suggest_issues")!;
     const many = Array.from({ length: 51 }, (_, i) => ({ issue: `WT-${i + 1}`, summary: "Fits." }));
     for (const items of [[], many, [{ issue: "wt-1", summary: "Fits." }]]) {
       const res = await suggest.handler({ items }, {});
       expect(res.isError).toBe(true);
     }
-    expect(fake.watches.suggest).not.toHaveBeenCalled();
+    expect(fake.chats.suggest).not.toHaveBeenCalled();
   });
 
   it("sends the tool call ID from the call meta, and does not expose it to the model", async () => {
@@ -689,7 +694,7 @@ describe("scoping tools", () => {
       scoping: { turn: "t1" },
     });
     const names = toolset.tools.map((t) => t.name);
-    expect(names).toEqual(["ask_question", "record_decision", "suggest_issues", "record_extraction", "record_ask", "record_check", "fix_extraction", "link_adr", "open_review", "post_finding", "get_review", "answer_finding", "resolve_finding", "close_review"]);
+    expect(names).toEqual(["ask_question", "record_decision", "record_extraction", "record_ask", "record_check", "fix_extraction", "link_adr", "open_review", "post_finding", "get_review", "answer_finding", "resolve_finding", "close_review"]);
   });
 
   it("give the draft tools and record_extraction only to a scoping toolset, and no write_spec", () => {

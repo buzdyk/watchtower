@@ -303,8 +303,8 @@ export function createAgentTurn({
     const stopAfterHandBack: HookCallback = async () =>
       tools.handedBack() ? { continue: false, stopReason: "Handed back to Scoping." } : {};
 
-    // Before the toolset. Without the proxy, the agent runs without Linear: no server, no allow rule,
-    // no prompt lines and no suggest_issues.
+    // Before the toolset. Without the proxy, the agent runs without Linear: no server, no allow rule and no prompt
+    // lines.
     // A chat uses the linear server of .mcp.json, with LINEAR_TOKEN of the devcontainer, not the proxy.
     const linearServer = linearRemote && !chatRun
       ? await linearProxy(linearRemote, (text) => masked(text, env)).catch((err) => {
