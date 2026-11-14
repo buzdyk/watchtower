@@ -134,8 +134,8 @@ export function createClaim({
   let storedPause: Pause | null | undefined;
   // The end of the pause that the runner logged last, or null when it logged no pause or the end of one.
   let loggedPause: number | null = null;
-  // The drain record of the team from the last read (WT-818), or null when it has none or the read failed.
-  // Undefined before the first read.
+  // The drain record of the team from the last read that succeeded (WT-818), or null when it has none or the
+  // first read failed. Undefined before the first read.
   let drain: RunnerDrain | null | undefined;
   // The end of the drain that the runner logged last, or null when it logged no drain or the end of one.
   let loggedDrain: string | null = null;
@@ -502,27 +502,33 @@ export function createClaim({
     return pause !== null;
   }
 
-  // Reads the drain record of the team. A read that fails gives no drain: the runner logs it and claims as usual.
+  // Reads the drain record of the team. A read that fails keeps the record of the last read that succeeded, and
+  // drained ends its hold at its until. When no read succeeded yet, a read that fails gives no record, and the
+  // runner claims as usual. The runner logs the failure once, until a read succeeds.
   async function readDrain(): Promise<void> {
     try {
       drain = (await client.runner.get()).drain;
       drainUnread = false;
     } catch (err) {
-      drain = null;
-      if (!drainUnread) log(`drain: the runner cannot read the drain record, so it claims and resumes runs as usual: ${err}`);
+      if (drain === undefined) drain = null;
+      if (!drainUnread) {
+        log(
+          drain
+            ? `drain: the runner cannot read the drain record, so it keeps the drain record of the last read: ${err}`
+            : `drain: the runner cannot read the drain record, so it claims and resumes runs as usual: ${err}`,
+        );
+      }
       drainUnread = true;
     }
   }
 
-  // True while the drain record names this runner and its until has not passed: the runner claims no run and
-  // resumes no run, as during a usage-limit pause. The turns in progress, a publish and a filing go on. A record
-  // of another runner holds nothing: a new runner has a new ID. Logs the start, a new end, and the end of the
-  // drain once. After a read that failed, the runner logs no end: readDrain logged that it claims as usual.
+  // True while the drain record names this runner and its until has not passed. Logs the start, each new until,
+  // and the end once. After a read that failed, the record of the last read that succeeded stays.
   function drained(): boolean {
     const until = drain && drain.runner === runner && Date.parse(drain.until) > now() ? drain.until : null;
     if (until && until !== loggedDrain) {
       log(`drain: the runner claims no run and resumes no run until ${until}. The runs in progress go on.`);
-    } else if (!until && loggedDrain !== null && !drainUnread) {
+    } else if (!until && loggedDrain !== null) {
       log("drain: the drain ended. The runner claims and resumes runs again.");
     }
     loggedDrain = until;

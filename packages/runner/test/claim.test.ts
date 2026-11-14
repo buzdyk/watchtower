@@ -210,7 +210,29 @@ describe("createClaim", () => {
       await settled();
     });
 
-    it("logs no end of a drain after a read that failed, and logs the drain again when a read gives it again", async () => {
+    it("keeps the drain record when a read fails during the drain, and claims at its until", async () => {
+      const drain = drainOf();
+      const claimed = run({ kind: "chat", issue: null });
+      const { claim, client, slots, clock, lines } = claimOf({ claims: [claimed], drain });
+      await claim.claim();
+      client.runner.get.mockRejectedValue(new Error("HTTP 503"));
+      await claim.readDrain();
+      await claim.claim();
+      expect(client.runs.claim).not.toHaveBeenCalled();
+      clock.now = Date.parse(drain.until);
+      await claim.readDrain();
+      await claim.claim();
+      expect(slots.claimed(claimed.id)).toBe(true);
+      expect(lines.filter((l) => l.startsWith("drain:"))).toEqual([
+        `drain: the runner claims no run and resumes no run until ${drain.until}. The runs in progress go on.`,
+        "drain: the runner cannot read the drain record, so it keeps the drain record of the last read: Error: HTTP 503",
+        "drain: the drain ended. The runner claims and resumes runs again.",
+      ]);
+      await Promise.all(slots.claimTasks());
+      await settled();
+    });
+
+    it("logs the drain once over a read that failed, and logs the end when a read then gives no record", async () => {
       const drain = drainOf();
       const claimed = run({ kind: "chat", issue: null });
       const { claim, client, slots, lines } = claimOf({ claims: [claimed], drain });
@@ -218,36 +240,20 @@ describe("createClaim", () => {
       client.runner.get.mockRejectedValueOnce(new Error("HTTP 503"));
       await claim.readDrain();
       await claim.claim();
-      expect(slots.claimed(claimed.id)).toBe(true);
       await claim.readDrain();
       await claim.claim();
+      expect(client.runs.claim).not.toHaveBeenCalled();
       client.runner.get.mockResolvedValue({ drain: null });
       await claim.readDrain();
       await claim.claim();
-      const start = `drain: the runner claims no run and resumes no run until ${drain.until}. The runs in progress go on.`;
+      expect(slots.claimed(claimed.id)).toBe(true);
       expect(lines.filter((l) => l.startsWith("drain:"))).toEqual([
-        start,
-        "drain: the runner cannot read the drain record, so it claims and resumes runs as usual: Error: HTTP 503",
-        start,
+        `drain: the runner claims no run and resumes no run until ${drain.until}. The runs in progress go on.`,
+        "drain: the runner cannot read the drain record, so it keeps the drain record of the last read: Error: HTTP 503",
         "drain: the drain ended. The runner claims and resumes runs again.",
       ]);
       await Promise.all(slots.claimTasks());
       await settled();
-    });
-
-    it("logs no end of a drain when a read gives no record after a read that failed", async () => {
-      const { claim, client, lines } = claimOf({ drain: drainOf() });
-      await claim.claim();
-      client.runner.get.mockRejectedValueOnce(new Error("HTTP 503"));
-      await claim.readDrain();
-      await claim.claim();
-      client.runner.get.mockResolvedValue({ drain: null });
-      await claim.readDrain();
-      await claim.claim();
-      expect(lines.filter((l) => l.startsWith("drain:"))).toEqual([
-        `drain: the runner claims no run and resumes no run until ${drainOf().until}. The runs in progress go on.`,
-        "drain: the runner cannot read the drain record, so it claims and resumes runs as usual: Error: HTTP 503",
-      ]);
     });
   });
 
