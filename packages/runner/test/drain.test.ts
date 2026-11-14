@@ -135,7 +135,7 @@ describe("drainRunner", () => {
 
   it("ends at once when a new record replaced it, and does not remove it", async () => {
     const { fake, state, client } = fakeApi();
-    const { say } = lines();
+    const { said, say } = lines();
     const drained = drainRunner({ client, team: "WT", opsRunId: null, say, pollMs: 5 });
     await vi.waitFor(() => expect(state.drain).not.toBeNull());
     const next = { ...state.drain!, since: iso(Date.parse(state.drain!.since) + 1) };
@@ -143,6 +143,8 @@ describe("drainRunner", () => {
     expect(await drained).toEqual({ end: "removed" });
     expect(fake.runner.endDrain).not.toHaveBeenCalled();
     expect(state.drain).toBe(next);
+    expect(said.at(-1)).toBe("Another drain replaced the drain record.");
+    expect(said).not.toContain("A person ended the drain.");
   });
 
   it("goes on through a read that fails, and says it once", async () => {

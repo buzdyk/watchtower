@@ -7,7 +7,8 @@ export const DRAIN_POLL_MS = 5_000;
 
 // How a drain ended (WT-818). skipped: no record, the restart runs at once. idle: no non-ops run is running. until:
 // until passed, and interrupted lists the runs that the restart interrupts. removed: the record is gone, for example
-// after "Go on now". aborted: the signal aborted the drain, and the caller does no restart.
+// after "Go on now", or another drain replaced it. aborted: the signal aborted the drain, and the caller does no
+// restart.
 export type DrainEnd =
   | { end: "skipped" }
   | { end: "idle" }
@@ -127,8 +128,12 @@ export async function drainRunner({
       }
       try {
         const { drain } = await call(client.runner.get({ team }));
-        if (!drain || drain.runner !== record.runner || drain.since !== record.since) {
+        if (!drain) {
           say("A person ended the drain.");
+          return { end: "removed" };
+        }
+        if (drain.runner !== record.runner || drain.since !== record.since) {
+          say("Another drain replaced the drain record.");
           return { end: "removed" };
         }
         const current = await call(runningRuns(client, team));
