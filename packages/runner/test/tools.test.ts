@@ -836,7 +836,7 @@ describe("search_web", () => {
   const toolset = (kind: "scoping" | "chat" | "implementation" | "handoff" | "answer" | "merge" | "check", search: (q: string, signal?: AbortSignal) => Promise<string> = async () => FENCE) => {
     const { client } = fakeClient();
     // A chat run is a run of a chat, with no watch and no issue (ADR 0038).
-    const owner = kind === "chat" ? { watchId: null, chatId: "c1", issue: null } : { watchId: "w1", issue: "WT-12" };
+    const owner = kind === "chat" ? { chatId: "c1", issue: null } : { issue: "WT-12" };
     return createToolset({ client, runId: "run1", ...owner, kind, search, mask: (t) => t.replaceAll("lin-secret", "[redacted]") });
   };
   const names = (kind: Parameters<typeof toolset>[0]) => toolset(kind).tools.map((t) => t.name);

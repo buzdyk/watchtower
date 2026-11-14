@@ -51,7 +51,6 @@ describe("bundles and team settings in the runner", () => {
           const toolset = createToolset({
             client,
             runId: "run1",
-            watchId: "w1",
             issue,
             readsLinear: true,
             linear,
