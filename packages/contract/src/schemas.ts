@@ -1680,9 +1680,10 @@ export const ReleaseLease = TakeLease.pick({ runner: true });
 export const RunnerLease = TakeLease.extend({ expiresAt: Timestamp });
 
 // The drain before a restart of the runner (WT-818): the runner that the record names claims no run and resumes no
-// run while the record exists and its until has not passed. The caller removes the record, and the write that ends
+// run while the record exists and its until has not passed. It asks each running run to stop at a safe point
+// (WT-847), and a turn that runs longer than the cap is cut by the restart. The caller removes the record, and the write that ends
 // the ops run of the record removes it.
-export const DRAIN_MS = 10 * 60_000;
+export const DRAIN_MS = 20 * 60_000;
 
 // The body of PUT /runner/drain. opsRunId: the active ops run of the team that drains, or null for make runner or make
 // up in a console. runner: TakeLease.runner of the runner to drain.

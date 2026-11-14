@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { DRAIN_MS, drainedError } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cliCheckout } from "../src/cli-checkout.ts";
 import { PRUNE_SCRIPT } from "../src/disk.ts";
@@ -557,7 +558,7 @@ describe("cli drain", () => {
         if (req.method === "PUT" && path === "/runner/drain") {
           bodies.push(JSON.parse(data));
           const since = new Date();
-          drain = { ...JSON.parse(data), since: since.toISOString(), until: new Date(since.getTime() + 600_000).toISOString() };
+          drain = { ...JSON.parse(data), since: since.toISOString(), until: new Date(since.getTime() + DRAIN_MS).toISOString() };
           sinces.push(since.toISOString());
           return json(drain);
         }
@@ -571,6 +572,11 @@ describe("cli drain", () => {
           return;
         }
         if (path === "/runs") return json(lists.length > 1 ? lists.shift() : lists[0]);
+        // A run that left the list: the agent stopped it at a safe point with drain_stop (WT-847).
+        if (req.method === "GET" && path?.startsWith("/runs/")) {
+          const id = path.slice("/runs/".length);
+          return json(run({ id, issue: "NS-1", kind: "dev", status: "interrupted", error: drainedError("Step 3 of the handoff, the review.") }));
+        }
         res.writeHead(404);
         res.end("{}");
       });
@@ -599,11 +605,12 @@ describe("cli drain", () => {
         "GET /runs?status=running&team=NS",
         "GET /runner?team=NS",
         "GET /runs?status=running&team=NS",
+        "GET /runs/r1",
         api.removal("NS"),
       ]);
       expect(stdout).toContain(`drain: The runner ${RUNNER} claims no run and resumes no run until`);
       expect(stdout).toContain("drain:   r1 NS-1 dev");
-      expect(stdout).toContain("drain: The drain ended: no run is running.");
+      expect(stdout).toContain("drain: Stopped at a safe point: r1 NS-1 dev. Note: Step 3 of the handoff, the review.\ndrain: The drain ended: no run is running.");
     } finally {
       api.server.close();
     }

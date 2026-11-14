@@ -190,7 +190,11 @@ export function drainEndLine(d: OpsDrainEnd): string {
     case "idle":
       return "The drain ended: no run of the team was running. Then the restart ran.";
     case "until":
-      return `The drain ended at its until. The restart interrupted these runs: ${d.interrupted.join("; ")}.`;
+      if (d.listed) return `The drain ended at its until. The restart cut these runs in a turn: ${d.interrupted.join("; ")}.`;
+      // The list of the running runs failed at until: the drain knows only the runs of the last list.
+      return d.interrupted.length
+        ? `The drain ended at its until, with no list of the running runs. The restart cut each of these runs of the last list that was still in a turn: ${d.interrupted.join("; ")}.`
+        : "The drain ended at its until, with no list of the running runs. No run of the last list was still in a turn.";
     case "removed":
       // drainRunner ends so when a person removes the drain record, and when another drain replaces it. The timeline
       // has the cause.
