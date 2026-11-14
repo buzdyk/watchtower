@@ -661,8 +661,9 @@ if (shapes) {
   } else {
     // A handoff on a merged PR that has no merge commit in origin/main: its band is unknown, and reverts counts the
     // merged handoff as 0 because the script cannot read a revert of the PR. The note gives the count, so that 0 does
-    // not read as no revert.
-    const noMerge = [...prOf]
+    // not read as no revert. prOf gives the runs with a band, and mergedOf the merged handoff with no shape, whose row
+    // also counts reverts.
+    const noMerge = [...new Map([...prOf, ...[...mergedOf].map(([id, { prUrl }]) => [id, prUrl])])]
       .filter(([, prUrl]) => {
         const number = prNumber(prUrl);
         return number === null || !mergeCommits.has(number);
@@ -671,7 +672,7 @@ if (shapes) {
       .sort();
     if (noMerge.length > 0) {
       process.stdout.write(
-        `\n${noMerge.length} handoff run(s) on a merged PR that is not of the repo of origin (${originRepo ?? "origin is not a GitHub URL"}), or with no merge commit in origin/main: their size band is unknown, and reverts counts the merged handoff of the PR as 0, but its revert is not known. The last commit of origin/main is of ${tipDate}: run git fetch origin main to read newer merges. ${noMerge.join(", ")}\n`,
+        `\n${noMerge.length} handoff run(s) on a merged PR that is not of the repo of origin (${originRepo ?? "origin is not a GitHub URL"}), or with no merge commit in origin/main: the size band of a run with a shape is unknown, and reverts counts the merged handoff of the PR as 0, but its revert is not known. The last commit of origin/main is of ${tipDate}: run git fetch origin main to read newer merges. ${noMerge.join(", ")}\n`,
       );
     }
   }
