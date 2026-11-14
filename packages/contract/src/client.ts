@@ -450,7 +450,10 @@ export function createClient(options: ClientOptions) {
       // before the check of the runner. A body with handoffShape gets 409 on a run that is not a handoff run, on
       // a run that has another shape, on a run that is stopped or is not running, also a waiting run, and, with
       // a runner, on a run whose turn is of another runner. The same shape again is a retry: 200, and the shape
-      // does not change.
+      // does not change. A body with handoffOutcome gets the same 409 answers, with no 409 for a stored outcome: a
+      // second outcome replaces the first. It also gets 409 HANDOFF_SHAPE_NOT_SET on a handoff run with no shape, and
+      // 400 when its nulls do not fit the shape: sliceBlocking and sliceNonBlocking are null only in a light review,
+      // and shotOnlyDefects is null in an output proof.
       update: (runId: string, input: s.UpdateRun) =>
         call("PATCH", `/runs/${id(runId)}`, s.Run, input),
       // The bundle version that the running turn of the runner loaded (ADR 0034), before its query starts. 409
