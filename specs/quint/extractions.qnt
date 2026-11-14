@@ -10,8 +10,7 @@
 // back to unfiled. An unfiled extraction blocks Mark done, and the merge of the PR files the leftovers (ADR 0016).
 // The PR stage is segment 3, imported as S3: the extractions are on watch SOURCE.
 // Leaves out: the questions and the processes (segments 1 and 2): one runner, and a turn is a claim and an end.
-// The text, the team and the body of an extraction. Chats, so the closeWaits of a chat does not drop a Fix here
-// message. The handoff and merge runs, and main that moves. A run whose start fails before it gets its
+// The text, the team and the body of an extraction. Chats: a chat is no watch (ADR 0038). The handoff and merge runs, and main that moves. A run whose start fails before it gets its
 // worktree: the model gives a worktree, and an Agent SDK session, to each implementation, handoff or merge run
 // after its claim. The message that waits for a run with no session. The window in which a turn has the lock of a Fix here
 // wakeup and has no ack yet (withdrawFixMessage). The retry of a link or a fix with the same issue or sha, and a
@@ -85,9 +84,9 @@ module extractions {
   def latest(watch: int): int = w.latestRun.get(watch)
 
   def unfiledOf(watch: int): Set[int] = EXTRACTIONS.filter(e => ext(e).watch == watch and ext(e).status == Unfiled)
-  // A chat-reply wakeup with no ack (messageWaits). A chat skips the check.
+  // A chat-reply wakeup with no ack (messageWaits).
   def messageWaits(watch: int): bool =
-    not(isChat(watch)) and pending(w).exists(k => k.reason == ChatReply and runWatch.get(k.runId) == watch)
+    pending(w).exists(k => k.reason == ChatReply and runWatch.get(k.runId) == watch)
   // The checks of doneBlocker before the unfiled check.
   def otherBlock(watch: int): bool = doneBlocked(w, watch) or messageWaits(watch)
   def blockedX(watch: int): bool = otherBlock(watch) or unfiledOf(watch).size() > 0
