@@ -328,7 +328,7 @@ describe("the drain record of the runner", () => {
     const { call, client } = await setup();
     const run = await runningOps(client);
     const before = Date.now();
-    const res = await call("PUT", "/runner/drain", { opsRunId: run.id, runner: A.runner, since: "2000-01-01T00:00:00.000Z" });
+    const res = await call("PUT", "/runner/drain?team=WT", { opsRunId: run.id, runner: A.runner, since: "2000-01-01T00:00:00.000Z" });
     const after = Date.now();
     expect(res.status).toBe(200);
     const drain = res.body as RunnerDrain;
@@ -336,7 +336,7 @@ describe("the drain record of the runner", () => {
     expect(Date.parse(drain.since)).toBeGreaterThanOrEqual(before);
     expect(Date.parse(drain.since)).toBeLessThanOrEqual(after);
     expect(Date.parse(drain.until)).toBe(Date.parse(drain.since) + DRAIN_MS);
-    expect(await client.runner.get()).toEqual({ team: "WT", report: null, lease: null, drain });
+    expect(await client.runner.get({ team: "WT" })).toEqual({ team: "WT", report: null, lease: null, drain });
   });
 
   it("replaces an older record", async () => {
@@ -345,30 +345,30 @@ describe("the drain record of the runner", () => {
     const at = Date.now();
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(at);
-    const first = await client.runner.drain({ opsRunId: null, runner: A.runner });
+    const first = await client.runner.drain({ opsRunId: null, runner: A.runner }, { team: "WT" });
     expect(first.since).toBe(new Date(at).toISOString());
     vi.setSystemTime(at + 1_000);
-    const second = await client.runner.drain({ opsRunId: run.id, runner: B.runner });
+    const second = await client.runner.drain({ opsRunId: run.id, runner: B.runner }, { team: "WT" });
     vi.useRealTimers();
     expect(second.since).toBe(new Date(at + 1_000).toISOString());
-    expect((await client.runner.get()).drain).toEqual(second);
+    expect((await client.runner.get({ team: "WT" })).drain).toEqual(second);
   });
 
   it("stores a record with no ops run, for make runner or make up in a console, and keeps it at the end of an ops run", async () => {
     const { client } = await setup();
-    const report = await client.runner.report(stopped);
-    const drain = await client.runner.drain({ opsRunId: null, runner: A.runner });
+    const report = await client.runner.report(stopped, { team: "WT" });
+    const drain = await client.runner.drain({ opsRunId: null, runner: A.runner }, { team: "WT" });
     expect(drain).toMatchObject({ opsRunId: null, runner: A.runner });
-    expect(await client.runner.get()).toEqual({ ...report, drain });
+    expect(await client.runner.get({ team: "WT" })).toEqual({ ...report, drain });
     expect(await client.runner.list()).toEqual([{ ...report, drain }]);
     const run = await runningOps(client);
     await client.runs.update(run.id, { status: "done" });
-    expect((await client.runner.get()).drain).toEqual(drain);
+    expect((await client.runner.get({ team: "WT" })).drain).toEqual(drain);
   });
 
   it("answers 400 to an opsRunId that is not an active ops run of the team, and keeps the record", async () => {
     const { call, client } = await setup();
-    const kept = await client.runner.drain({ opsRunId: null, runner: A.runner });
+    const kept = await client.runner.drain({ opsRunId: null, runner: A.runner }, { team: "WT" });
     const ended = await runningOps(client);
     await client.runs.update(ended.id, { status: "done" });
     const ns = await runningOps(client, "NS");
@@ -376,27 +376,27 @@ describe("the drain record of the runner", () => {
     // WT has an active ops run, so a check that takes any id while an ops run is active fails here.
     await runningOps(client);
     for (const opsRunId of ["4c1f6a2e-8b3d-4e5f-9a7b-0c1d2e3f4a5b", ended.id, ns.id, agent.id]) {
-      const res = await call("PUT", "/runner/drain", { opsRunId, runner: B.runner });
+      const res = await call("PUT", "/runner/drain?team=WT", { opsRunId, runner: B.runner });
       expect(res.status, opsRunId).toBe(400);
     }
     for (const body of [{}, { opsRunId: null }, { opsRunId: null, runner: "a" }, { opsRunId: "a", runner: B.runner }]) {
-      expect((await call("PUT", "/runner/drain", body)).status, JSON.stringify(body)).toBe(400);
+      expect((await call("PUT", "/runner/drain?team=WT", body)).status, JSON.stringify(body)).toBe(400);
     }
     expect((await call("PUT", "/runner/drain?team=wt", { opsRunId: null, runner: B.runner })).status).toBe(400);
-    expect((await client.runner.get()).drain).toEqual(kept);
+    expect((await client.runner.get({ team: "WT" })).drain).toEqual(kept);
     // The ops run of NS drains NS, not WT.
     expect((await client.runner.drain({ opsRunId: ns.id, runner: B.runner }, { team: "NS" })).opsRunId).toBe(ns.id);
-    expect((await client.runner.get()).drain).toEqual(kept);
+    expect((await client.runner.get({ team: "WT" })).drain).toEqual(kept);
   });
 
   it("answers 204 to a DELETE with or without a record, and removes the record of the team only", async () => {
     const { call, client } = await setup();
-    expect((await call("DELETE", "/runner/drain")).status).toBe(204);
-    expect((await client.runner.get()).drain).toBeNull();
-    await client.runner.drain({ opsRunId: null, runner: A.runner });
+    expect((await call("DELETE", "/runner/drain?team=WT")).status).toBe(204);
+    expect((await client.runner.get({ team: "WT" })).drain).toBeNull();
+    await client.runner.drain({ opsRunId: null, runner: A.runner }, { team: "WT" });
     const ns = await client.runner.drain({ opsRunId: null, runner: B.runner }, { team: "NS" });
-    expect((await call("DELETE", "/runner/drain")).status).toBe(204);
-    expect((await client.runner.get()).drain).toBeNull();
+    expect((await call("DELETE", "/runner/drain?team=WT")).status).toBe(204);
+    expect((await client.runner.get({ team: "WT" })).drain).toBeNull();
     expect((await client.runner.get({ team: "NS" })).drain).toEqual(ns);
     await client.runner.endDrain({ team: "NS" });
     expect((await client.runner.get({ team: "NS" })).drain).toBeNull();
@@ -409,45 +409,45 @@ describe("the drain record of the runner", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(at);
     // A drain from a console, then the drain of the ops run, which replaces it.
-    const older = await client.runner.drain({ opsRunId: null, runner: A.runner });
+    const older = await client.runner.drain({ opsRunId: null, runner: A.runner }, { team: "WT" });
     vi.setSystemTime(at + 1_000);
-    const newer = await client.runner.drain({ opsRunId: run.id, runner: A.runner });
+    const newer = await client.runner.drain({ opsRunId: run.id, runner: A.runner }, { team: "WT" });
     vi.useRealTimers();
     // The late end of the console drain keeps the record of the ops run.
-    await client.runner.endDrain({ since: older.since });
-    expect((await client.runner.get()).drain).toEqual(newer);
-    await client.runner.endDrain({ since: newer.since });
-    expect((await client.runner.get()).drain).toBeNull();
+    await client.runner.endDrain({ team: "WT", since: older.since });
+    expect((await client.runner.get({ team: "WT" })).drain).toEqual(newer);
+    await client.runner.endDrain({ team: "WT", since: newer.since });
+    expect((await client.runner.get({ team: "WT" })).drain).toBeNull();
     // With no since, the DELETE removes any record, for a caller that ends each drain, as "Go on now" of the web app.
-    await client.runner.drain({ opsRunId: null, runner: A.runner });
-    await client.runner.endDrain();
-    expect((await client.runner.get()).drain).toBeNull();
+    await client.runner.drain({ opsRunId: null, runner: A.runner }, { team: "WT" });
+    await client.runner.endDrain({ team: "WT" });
+    expect((await client.runner.get({ team: "WT" })).drain).toBeNull();
     for (const since of ["a", "2026-10-26", "0000-01-01T00:00:00.000Z"]) {
-      expect((await call("DELETE", `/runner/drain?since=${since}`)).status, since).toBe(400);
+      expect((await call("DELETE", `/runner/drain?team=WT&since=${since}`)).status, since).toBe(400);
     }
   });
 
   it("gives drain null in GET /runner after until", async () => {
     const { client } = await setup();
-    const drain = await client.runner.drain({ opsRunId: null, runner: A.runner });
+    const drain = await client.runner.drain({ opsRunId: null, runner: A.runner }, { team: "WT" });
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(Date.parse(drain.until) - 1);
-    expect((await client.runner.get()).drain).toEqual(drain);
+    expect((await client.runner.get({ team: "WT" })).drain).toEqual(drain);
     vi.setSystemTime(Date.parse(drain.until));
-    expect((await client.runner.get()).drain).toBeNull();
+    expect((await client.runner.get({ team: "WT" })).drain).toBeNull();
   });
 
   it("clears the record in the write that ends its ops run, done or failed", async () => {
     for (const status of ["done", "failed"] as const) {
       const { client } = await setup();
       const run = await runningOps(client);
-      await client.runner.drain({ opsRunId: run.id, runner: A.runner });
+      await client.runner.drain({ opsRunId: run.id, runner: A.runner }, { team: "WT" });
       // A turn that waits does not end the run.
       await client.runs.update(run.id, { status: "waiting" });
-      expect((await client.runner.get()).drain, status).not.toBeNull();
+      expect((await client.runner.get({ team: "WT" })).drain, status).not.toBeNull();
       await client.runs.update(run.id, { status: "running" });
       await client.runs.update(run.id, status === "failed" ? { status, error: "make runner failed" } : { status });
-      expect((await client.runner.get()).drain, status).toBeNull();
+      expect((await client.runner.get({ team: "WT" })).drain, status).toBeNull();
     }
   });
 
@@ -455,14 +455,14 @@ describe("the drain record of the runner", () => {
     const { client } = await setup();
     const wt = await runningOps(client);
     const ns = await runningOps(client, "NS");
-    const drain = await client.runner.drain({ opsRunId: wt.id, runner: A.runner });
+    const drain = await client.runner.drain({ opsRunId: wt.id, runner: A.runner }, { team: "WT" });
     await client.runs.update(ns.id, { status: "done" });
-    expect((await client.runner.get()).drain).toEqual(drain);
+    expect((await client.runner.get({ team: "WT" })).drain).toEqual(drain);
   });
 
   it("needs the token", async () => {
     const { call } = await setup();
-    expect((await call("PUT", "/runner/drain", { opsRunId: null, runner: A.runner }, null)).status).toBe(401);
-    expect((await call("DELETE", "/runner/drain", undefined, null)).status).toBe(401);
+    expect((await call("PUT", "/runner/drain?team=WT", { opsRunId: null, runner: A.runner }, null)).status).toBe(401);
+    expect((await call("DELETE", "/runner/drain?team=WT", undefined, null)).status).toBe(401);
   });
 });

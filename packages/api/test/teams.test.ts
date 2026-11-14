@@ -18,6 +18,8 @@ describe("a route of one team with no team", () => {
     ["GET", "/runner", undefined],
     ["PUT", "/runner/lease", { runner: randomUUID(), pid: 1 }],
     ["DELETE", "/runner/lease", { runner: randomUUID() }],
+    ["PUT", "/runner/drain", { opsRunId: null, runner: randomUUID() }],
+    ["DELETE", "/runner/drain", undefined],
     ["PUT", "/supervisor", { pid: 1 }],
     ["GET", "/ops", undefined],
     ["POST", "/ops", { action: "up" }],

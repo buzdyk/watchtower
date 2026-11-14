@@ -3040,7 +3040,7 @@ describe("the install of the package of the api in a project", () => {
     expect(s.fake.questions.create).toHaveBeenCalledWith(expect.objectContaining({ runId: "ops1" }));
     // The user answers go-on. The answer resumes the run, and op_execute installs and starts the runner. The run of the
     // team ends during op_execute.
-    s.fake.runner.get.mockResolvedValue({ report: { claimStop: null, usageLimit: null, repo: null, contract: CONTRACT_VERSION, reportedAt: new Date().toISOString() }, lease: { runner: "runner-new", pid: 5151, expiresAt: new Date(Date.now() + 600_000).toISOString() } });
+    s.fake.runner.get.mockResolvedValue({ team: "WT", report: { claimStop: null, usageLimit: null, repo: null, contract: CONTRACT_VERSION, reportedAt: new Date().toISOString() }, lease: { runner: "runner-new", pid: 5151, expiresAt: new Date(Date.now() + 600_000).toISOString() }, drain: null });
     s.fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", runId: "ops1", refId: "q1" })]);
     s.fake.questions.list.mockImplementation(async (params) => (params?.status === "open" ? [] : [answeredWith(GO_ON)]));
     s.fake.questions.get.mockResolvedValue(answeredWith(GO_ON));

@@ -1493,7 +1493,7 @@ export const RunnerDrain = StartDrain.extend({ since: Timestamp, until: Timestam
 
 // The query of DELETE /runner/drain. since: RunnerDrain.since of the record that the caller wrote. With since, only
 // that record goes: a late end of an older drain does not remove a newer record. With no since, any record goes.
-export const EndDrainQuery = z.object({ since: Timestamp.optional(), team: Team.default("WT") });
+export const EndDrainQuery = z.object({ since: Timestamp.optional(), team: Team });
 
 // The runner of one team (ADR 0033). report: null before the first report of the team. The runner reports when it
 // starts and when its claim stops or starts again. lease: the holder of the runner lease of the team, also when it

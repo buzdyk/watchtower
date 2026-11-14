@@ -607,10 +607,10 @@ describe("the team of a route", () => {
     // The since of the record that the caller wrote goes in the query, so that the API removes only that record.
     const ended = client(204);
     await ended.api.runner.endDrain({ team: "NS", since: "2026-10-26T10:00:00.000Z" });
-    await ended.api.runner.endDrain();
+    await ended.api.runner.endDrain({ team: "WT" });
     expect(ended.fetch.mock.calls.map((c) => [c[0], c[1]?.method])).toEqual([
       ["http://api/runner/drain?team=NS&since=2026-10-26T10%3A00%3A00.000Z", "DELETE"],
-      ["http://api/runner/drain", "DELETE"],
+      ["http://api/runner/drain?team=WT", "DELETE"],
     ]);
 
     // Only the url is under test: the client sends the input as it is, and a response that its schema refuses

@@ -11,7 +11,7 @@ describe("Run.handedBack", () => {
     const { client } = await setup();
     const { run } = await client.watches.create({ issue: "WT-1", kind: "handoff" });
     expect(run.handedBack).toBe(false);
-    await client.runs.claim();
+    await client.runs.claim({ team: "WT" });
     const done = await client.runs.update(run.id, { status: "done", handedBack: true });
     expect(done).toMatchObject({ status: "done", handedBack: true });
     expect((await client.runs.get(run.id)).handedBack).toBe(true);
@@ -21,7 +21,7 @@ describe("Run.handedBack", () => {
   it("refuses handedBack on a run that is not a handoff run with 409, and keeps it false", async () => {
     const { client } = await setup();
     const { run } = await client.watches.create({ issue: "WT-1", kind: "scoping" });
-    await client.runs.claim();
+    await client.runs.claim({ team: "WT" });
     const err = await errorOf(client.runs.update(run.id, { status: "done", handedBack: true }));
     expect(err).toMatchObject({ status: 409, body: { error: NOT_A_HANDOFF_RUN } });
     expect(await client.runs.get(run.id)).toMatchObject({ status: "running", handedBack: false });
@@ -30,7 +30,7 @@ describe("Run.handedBack", () => {
   it("takes handedBack alone on the running run from the runner of its turn, and refuses it from another runner or on a run that is not running", async () => {
     const { client } = await setup();
     const { run } = await client.watches.create({ issue: "WT-1", kind: "handoff" });
-    await client.runs.claim({ runner: RUNNER });
+    await client.runs.claim({ runner: RUNNER, team: "WT" });
     const other = await errorOf(client.runs.update(run.id, { handedBack: true, runner: OTHER }));
     expect(other).toMatchObject({ status: 409, body: { error: RUN_TURN_OF_OTHER_RUNNER } });
     expect(await client.runs.get(run.id)).toMatchObject({ status: "running", handedBack: false });

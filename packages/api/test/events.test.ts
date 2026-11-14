@@ -495,25 +495,25 @@ describe("the drain record of the runner on GET /events", () => {
 
   it("sends a runner_report change on each write of the record, and none for a DELETE with no record", async () => {
     const { app, db, client } = await setup();
-    expect(await topicsOf(app, db, () => client.runner.drain({ opsRunId: null, runner }))).toContain("runner_report");
-    expect(await topicsOf(app, db, () => client.runner.endDrain())).toContain("runner_report");
-    expect(await topicsOf(app, db, () => client.runner.endDrain())).toEqual(["issue_sync"]);
+    expect(await topicsOf(app, db, () => client.runner.drain({ opsRunId: null, runner }, { team: "WT" }))).toContain("runner_report");
+    expect(await topicsOf(app, db, () => client.runner.endDrain({ team: "WT" }))).toContain("runner_report");
+    expect(await topicsOf(app, db, () => client.runner.endDrain({ team: "WT" }))).toEqual(["issue_sync"]);
   });
 
   it("sends no change for a DELETE with a since that is not the since of the record", async () => {
     const { app, db, client } = await setup();
-    const drain = await client.runner.drain({ opsRunId: null, runner });
+    const drain = await client.runner.drain({ opsRunId: null, runner }, { team: "WT" });
     const since = new Date(Date.parse(drain.since) - 1_000).toISOString();
-    expect(await topicsOf(app, db, () => client.runner.endDrain({ since }))).toEqual(["issue_sync"]);
-    expect((await client.runner.get()).drain).toEqual(drain);
-    expect(await topicsOf(app, db, () => client.runner.endDrain({ since: drain.since }))).toContain("runner_report");
+    expect(await topicsOf(app, db, () => client.runner.endDrain({ team: "WT", since }))).toEqual(["issue_sync"]);
+    expect((await client.runner.get({ team: "WT" })).drain).toEqual(drain);
+    expect(await topicsOf(app, db, () => client.runner.endDrain({ team: "WT", since: drain.since }))).toContain("runner_report");
   });
 
   it("sends a runner_report change when the end of its ops run clears the record", async () => {
     const { app, db, client } = await setup();
-    const { run } = await client.ops.start({ action: "runner" });
-    await client.runs.claim({ kind: "ops" });
-    await client.runner.drain({ opsRunId: run.id, runner });
+    const { run } = await client.ops.start({ action: "runner", team: "WT" });
+    await client.runs.claim({ kind: "ops", team: "WT" });
+    await client.runner.drain({ opsRunId: run.id, runner }, { team: "WT" });
     expect(await topicsOf(app, db, () => client.runs.update(run.id, { status: "done" }))).toContain("runner_report");
   });
 });
