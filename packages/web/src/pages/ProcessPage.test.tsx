@@ -413,6 +413,7 @@ describe("process page", () => {
       await within(page(v)).findByRole("table");
       await user.click(within(liveWork(v)).getByRole("checkbox", { name: "Only stuck" }));
       expect(liveKeys(v)).toEqual(["WT-1"]);
+      expect(within(liveWork(v)).getByRole("status")).toHaveTextContent(/^1 of 2 watches$/);
       cleanup();
 
       const calm = view(fakeClient({ inProgress: async () => [inProgressWatch({ latestRun: run({ status: "running", lastHeartbeatAt: ago(0), statusAt: ago(MIN) }) })] }), "/process");
@@ -420,6 +421,7 @@ describe("process page", () => {
       await user.click(within(liveWork(calm)).getByRole("checkbox", { name: "Only stuck" }));
       expect(within(liveWork(calm)).queryByRole("table")).toBeNull();
       expect(liveWork(calm)).toHaveTextContent("Nothing is stuck.");
+      expect(within(liveWork(calm)).getByRole("status")).toHaveTextContent(/^0 of 1 watch$/);
     });
 
     it("says No live work. when no watch is open", async () => {

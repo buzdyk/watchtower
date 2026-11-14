@@ -9,6 +9,7 @@ import { CopyButton } from "./components/CopyButton.tsx";
 import { IssueIconLink, PrIconLink } from "./components/IconLinks.tsx";
 import { MergeVerdict } from "./components/MergeVerdict.tsx";
 import { RUN_STATUS_ICONS, RunStatusIcon } from "./components/RunStatusIcon.tsx";
+import { MARK_ICONS } from "./pages/LiveWork.tsx";
 import { RunHeartbeat, WaitsForCheck } from "./pages/RunCard.tsx";
 import { run } from "./test/fixtures.ts";
 
@@ -86,6 +87,11 @@ describe("run status icon", () => {
   it("has a different icon for each run status", () => {
     const icons = RunStatus.options.map((status) => RUN_STATUS_ICONS[status]);
     expect(new Set(icons).size).toBe(RunStatus.options.length);
+  });
+
+  it("is the icon of the mark of the live table for the same run status", () => {
+    expect(MARK_ICONS.interrupted).toBe(RUN_STATUS_ICONS.interrupted);
+    expect(MARK_ICONS.failed).toBe(RUN_STATUS_ICONS.failed);
   });
 
   it.each(RunStatus.options)("shows the %s icon at 14 px, hidden from a screen reader", (status) => {

@@ -1,4 +1,4 @@
-import { CircleAlert, CirclePause, CircleX, GitPullRequestArrow, HeartCrack, Hourglass, type LucideIcon } from "lucide-react";
+import { CircleAlert, GitPullRequestArrow, HeartCrack, Hourglass, type LucideIcon } from "lucide-react";
 import { useId, useState } from "react";
 import { Link } from "react-router";
 import type { InProgressWatch, Sighting } from "@watchtower/contract";
@@ -7,12 +7,14 @@ import { STAGES, stageOf } from "../stages.ts";
 import { liveRows, type LiveRow, type Mark, type MarkKind } from "../stuck.ts";
 import { formatDate, formatDuration } from "../time.ts";
 import { useNow } from "../useLive.ts";
+import { RUN_STATUS_ICONS } from "../components/RunStatusIcon.tsx";
 import { RunHeartbeat } from "./RunCard.tsx";
 
-// One icon for each mark, so the mark does not show by color only (WCAG 1.4.1).
-const MARK_ICONS: Record<MarkKind, LucideIcon> = {
-  interrupted: CirclePause,
-  failed: CircleX,
+// One icon for each mark, so the mark does not show by color only (WCAG 1.4.1). A mark of a run status has the icon of
+// the status.
+export const MARK_ICONS: Record<MarkKind, LucideIcon> = {
+  interrupted: RUN_STATUS_ICONS.interrupted,
+  failed: RUN_STATUS_ICONS.failed,
   "stale-heartbeat": HeartCrack,
   "waits-long": Hourglass,
   "pr-no-handoff": GitPullRequestArrow,
@@ -64,6 +66,10 @@ export function LiveWork({ watches, sightings }: { watches: InProgressWatch[]; s
           </>
         )}
       </div>
+      {/* The count of the rows, for a screen reader: a filter changes the rows with no other announcement. */}
+      <p role="status" className="visually-hidden">
+        {watches.length > 0 && `${rows.length} of ${plural(watches.length, "watch", "watches")}`}
+      </p>
       {watches.length === 0 ? (
         <p className="state">No live work.</p>
       ) : rows.length === 0 ? (
