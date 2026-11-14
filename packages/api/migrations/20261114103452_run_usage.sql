@@ -1,6 +1,6 @@
 -- The token usage and the estimated cost of each Agent SDK query of a run (WT-774): one row for each run, query key
--- and model. Each row has the usage of its query and the session totals of its body. late: the body came after a
--- newer body of the session, so the row has zeros and is not a baseline. No retention limit.
+-- and model. Each row has the usage of its query and the session totals of its body. late: the body is older than
+-- the newest body of the session, or has the same at and a reset, so the row has zeros and is not a baseline. No retention limit.
 CREATE TABLE "run_usage" (
 	"seq" bigint GENERATED ALWAYS AS IDENTITY (sequence name "run_usage_seq_seq" INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START WITH 1 CACHE 1),
 	"run_id" text NOT NULL,
