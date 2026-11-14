@@ -6,8 +6,7 @@ import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { teamSettingsVersions } from "../db/schema.ts";
 import { conflict, notFound, now, readBody, validate } from "../http.ts";
 
-// The runner settings of each team (ADR 0036). A person writes them through the web app. The runner client and the
-// MCP tools of a run have only the reads, so a run cannot write the settings of its team.
+// The runner settings of each team (ADR 0036). The runner client has only the reads.
 
 const columns = {
   id: teamSettingsVersions.id,
