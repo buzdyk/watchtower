@@ -1,6 +1,6 @@
 import { waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiRequestError, DEFAULT_TEAM_SETTINGS, type SettingsVersion } from "@watchtower/contract";
+import { ApiRequestError, ApiTimeoutError, DEFAULT_TEAM_SETTINGS, type SettingsVersion } from "@watchtower/contract";
 import { runnerState, settingsVersion } from "../test/fixtures.ts";
 import { fakeClient, setupUser, view, type View } from "../test/render.tsx";
 
@@ -171,6 +171,36 @@ describe("settings page", () => {
     expect(alert).not.toHaveTextContent("Merge main");
     expect(f.getByRole("textbox", { name: "Max runs" })).toHaveValue("8");
     expect(f.getByRole("combobox", { name: "Merge main" })).toHaveValue("always");
+  });
+
+  it("a save whose response did not come, then a 409: the current version has the settings of the form, so the page tells that and shows no conflict", async ({ signal }) => {
+    const user = setupUser(signal);
+    let current = v2;
+    const writeSettings = vi.fn(async (_team: string, input: { note: string; settings: SettingsVersion["settings"] }): Promise<SettingsVersion> => {
+      // The api stores the first save, but its response does not come. The second save has the old base.
+      if (current === v2) {
+        current = settingsVersion({ id: "sv3", number: 3, note: input.note, settings: input.settings });
+        throw new ApiTimeoutError(30_000);
+      }
+      throw new ApiRequestError(409, { error: "the current version of the settings of team WT is 3" });
+    });
+    const v = view(wt({ writeSettings, settings: async () => current }), "/settings/WT");
+    const f = within(await form(v));
+    await user.clear(f.getByRole("textbox", { name: "Max runs" }));
+    await user.type(f.getByRole("textbox", { name: "Max runs" }), "8");
+    await user.click(save(v));
+    const alert = await main(v).findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "Could not save: the API did not answer in 30 s. The API can still have saved the settings: look in the Versions list before you save again.",
+    );
+    await user.click(save(v));
+    expect(await main(v).findByRole("status")).toHaveTextContent("Version 3 has your settings. It is now the current version of WT.");
+    expect(main(v).queryByRole("alert")).not.toBeInTheDocument();
+    expect(main(v).queryByText(/a new Save writes/)).not.toBeInTheDocument();
+    const current3 = main(v).getByRole("region", { name: "Current settings" });
+    expect(within(current3).getByRole("link", { name: "v3" })).toHaveAttribute("href", "/settings/WT/versions/3");
+    expect(f.getByRole("textbox", { name: "Max runs" })).toHaveValue("8");
+    expect(save(v)).toBeDisabled();
   });
 
   it("a 400 shows the error at its key, gives focus to its field and keeps the edits", async ({ signal }) => {

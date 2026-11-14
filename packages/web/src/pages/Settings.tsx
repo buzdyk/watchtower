@@ -2,6 +2,7 @@ import { type FormEvent, type ReactNode, useEffect, useId, useState } from "reac
 import { Link, NavLink, useParams } from "react-router";
 import {
   ApiRequestError,
+  ApiTimeoutError,
   AutoMerge,
   DEFAULT_TEAM_SETTINGS,
   DevAfterScoping,
@@ -187,7 +188,8 @@ function SettingsForm({ team, start, onSaved }: { team: string; start: SettingsV
   // The current version after a save got 409 for its base, and the keys that it and the form changed to different
   // values.
   const [conflict, setConflict] = useState<{ number: number; keys: SettingKey[] } | null>(null);
-  const [saved, setSaved] = useState<number | null>(null);
+  // The text after a save that the current version has.
+  const [saved, setSaved] = useState<string | null>(null);
 
   const errors = fieldErrors(fields);
   const valid = Object.keys(errors).length === 0;
@@ -208,6 +210,15 @@ function SettingsForm({ team, start, onSaved }: { team: string; start: SettingsV
     setSaved(null);
   };
 
+  // The form moves to a version that has the settings of the form.
+  const done = (version: SettingsVersion, text: string) => {
+    setBase({ number: version.number, settings: version.settings });
+    setFields(fieldsOf(version.settings));
+    setNote("");
+    setSaved(text);
+    onSaved(version);
+  };
+
   const save = async (event: FormEvent) => {
     event.preventDefault();
     if (!draft) return;
@@ -218,11 +229,7 @@ function SettingsForm({ team, start, onSaved }: { team: string; start: SettingsV
     setSaved(null);
     try {
       const version = await client.settings.write(team, { base: base.number, note, settings: draft });
-      setBase({ number: version.number, settings: version.settings });
-      setFields(fieldsOf(version.settings));
-      setNote("");
-      setSaved(version.number);
-      onSaved(version);
+      done(version, `Saved version ${version.number}.`);
     } catch (err) {
       const status = err instanceof ApiRequestError ? err.status : null;
       if (status === 400 && err instanceof ApiRequestError) {
@@ -240,16 +247,21 @@ function SettingsForm({ team, start, onSaved }: { team: string; start: SettingsV
         // A 409 for the base: the form moves its base to the current version key by key. A key that the user did not
         // change takes the value of the current version. A key that the user changed keeps the value of the user, so
         // a new Save writes only the changes of the user over the current version. A 409 for settings equal to the
-        // current version keeps the base.
+        // current version keeps the base. A current version with the settings of the form is a save of the user whose
+        // response did not come, so the form moves to it with no conflict.
         const now = status === 409 ? await currentVersion(client, team) : null;
-        if (now && now.number !== base.number) {
+        if (now && now.number !== base.number && changedKeys(now.settings, draft).length === 0) {
+          done(now, `Version ${now.number} has your settings. It is now the current version of ${team}.`);
+        } else if (now && now.number !== base.number) {
           const mine = changedKeys(base.settings, draft);
           const theirs = changedKeys(base.settings, now.settings);
           const different = changedKeys(draft, now.settings);
           setBase({ number: now.number, settings: now.settings });
           setFields(Object.assign(fieldsOf(now.settings), Object.fromEntries(mine.map((key) => [key, fields[key]]))));
           setConflict({ number: now.number, keys: mine.filter((key) => theirs.includes(key) && different.includes(key)) });
-        } else setError(`Could not save: ${errorText(err)}`);
+        } else if (err instanceof ApiTimeoutError)
+          setError(`Could not save: ${err.message}. The API can still have saved the settings: look in the Versions list before you save again.`);
+        else setError(`Could not save: ${errorText(err)}`);
       }
     } finally {
       setSending(false);
@@ -347,7 +359,7 @@ function SettingsForm({ team, start, onSaved }: { team: string; start: SettingsV
         )}
         {saved !== null && (
           <p className="state" role="status">
-            Saved version {saved}.
+            {saved}
           </p>
         )}
         <div className="actions">
