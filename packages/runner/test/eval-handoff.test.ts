@@ -89,6 +89,18 @@ describe("the cases of the handoff question", () => {
     expect(r.proof[0]).toEqual({ threshold: 0.5, cheap: 1, right: 1, misses: [], waste: [] });
   });
 
+  it("picks no threshold when no case has an answer, and says so", () => {
+    const r = report([result("e", "shots", "full", null, null)], [0.5]);
+    expect(r.pick).toEqual({ proof: null, review: null });
+    const line = reportTable(r).split("\n").find((l) => l.startsWith("Pick:"))!;
+    expect(line).toBe("Pick: none, no case has an answer.");
+    expect(line).not.toContain("0.5");
+  });
+
+  it("picks no proof threshold when each threshold has a miss", () => {
+    expect(report([result("b", "shots", "full", 0.95, 0.1)], [0.5, 0.9]).pick.proof).toBeNull();
+  });
+
   it("checks the thresholds from 0.4 to 0.9 in steps of 0.05", () => {
     expect(THRESHOLDS).toEqual([0.4, 0.45, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9]);
   });

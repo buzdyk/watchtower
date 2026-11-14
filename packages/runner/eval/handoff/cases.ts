@@ -73,10 +73,13 @@ export function report(results: Result[], thresholds = THRESHOLDS) {
     models: [...new Set(scored.map((r) => r.model))],
     proof,
     review,
-    pick: {
-      proof: proof.find((x) => x.misses.length === 0)?.threshold ?? null,
-      review: review.find((x) => x.misses.length === 0 && x.held.length === 0)?.threshold ?? null,
-    },
+    pick:
+      scored.length === 0
+        ? { proof: null, review: null }
+        : {
+            proof: proof.find((x) => x.misses.length === 0)?.threshold ?? null,
+            review: review.find((x) => x.misses.length === 0 && x.held.length === 0)?.threshold ?? null,
+          },
   };
 }
 
@@ -97,6 +100,8 @@ export function reportTable(r: ReturnType<typeof report>): string {
     "| -- | -- | -- | -- | -- | -- |",
     ...r.review.map((x) => `| ${x.threshold} | ${x.cheap} | ${x.right} | ${ids(x.misses)} | ${ids(x.held)} | ${ids(x.waste)} |`),
     "",
-    `Pick: outputProofThreshold ${pick(r.pick.proof)}. lightReviewThreshold ${pick(r.pick.review)} (a held case counts as a miss).`,
+    r.cases === r.failed
+      ? "Pick: none, no case has an answer."
+      : `Pick: outputProofThreshold ${pick(r.pick.proof)}. lightReviewThreshold ${pick(r.pick.review)} (a held case counts as a miss).`,
   ].join("\n");
 }
