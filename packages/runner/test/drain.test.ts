@@ -169,7 +169,7 @@ describe("drainRunner", () => {
     const r1 = run({ id: "r1", issue: "WT-1", kind: "handoff", status: "running" });
     const r2 = run({ id: "r2", issue: "WT-2", kind: "dev", status: "running" });
     const ended = { r1: { ...r1, status: "interrupted" as const, error: drainedError("Step 2: the grill.") } };
-    const { client } = fakeApi({ lists: [[r1, r2], [r2]], lengthMs: 30, ended });
+    const { client } = fakeApi({ lists: [[r1, r2], [r2]], lengthMs: 0, ended });
     const { said, say } = lines();
     const result = await drainRunner({ client, team: "WT", opsRunId: null, say, pollMs: 100 });
     expect(result).toEqual({ end: "until", interrupted: ["r2 WT-2 dev"], listed: true });
