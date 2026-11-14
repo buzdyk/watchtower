@@ -2447,8 +2447,10 @@ describe("spawnExec", () => {
   it("sends SIGTERM first at the timeout, so that git can remove its lock files before it exits", async () => {
     const { dir, save } = await scratch();
     const cleaned = join(dir, "cleaned");
-    const script = `${save} process.on("SIGTERM", () => { require("node:fs").writeFileSync(${JSON.stringify(cleaned)}, ""); process.exit(143); }); setInterval(() => {}, 1000)`;
-    const res = await spawnExec(process.execPath, ["-e", script], opts(300));
+    // The command sets its SIGTERM handler before it writes its pid. The timeout of 1 s gives a slow start of node the
+    // time to set the handler: a SIGTERM before the handler exits the command, and the cleaned file is then missing.
+    const script = `process.on("SIGTERM", () => { require("node:fs").writeFileSync(${JSON.stringify(cleaned)}, ""); process.exit(143); }); ${save} setInterval(() => {}, 1000)`;
+    const res = await spawnExec(process.execPath, ["-e", script], opts(1_000));
     expect(res.exitCode).toBe(124);
     expect(existsSync(cleaned)).toBe(true);
   });
@@ -2480,7 +2482,7 @@ describe("spawnExec", () => {
 
   it("sends SIGKILL after the grace to a child process that does not exit on SIGTERM, also when the command exited", async () => {
     const { pids, save } = await scratch();
-    const script = `${save} ${withChild(`${save} process.on("SIGTERM", () => {}); setInterval(() => {}, 1000)`)} setInterval(() => {}, 1000)`;
+    const script = `${save} ${withChild(`process.on("SIGTERM", () => {}); ${save} setInterval(() => {}, 1000)`)} setInterval(() => {}, 1000)`;
     const res = await spawnExec(process.execPath, ["-e", script], opts(1_000));
     expect(res.exitCode).toBe(124);
     expect(pids()).toHaveLength(2);
