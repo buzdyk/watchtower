@@ -579,7 +579,7 @@ describe("wakeups.pending", () => {
 });
 
 describe("the team of a route", () => {
-  const state = { team: "NS", report: null, lease: null };
+  const state = { team: "NS", report: null, lease: null, drain: null };
   const lease = { runner: "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01", pid: 101 };
 
   it("sends no team when the call has none, so the api reads WT", async () => {
@@ -596,11 +596,27 @@ describe("the team of a route", () => {
     await leased.api.runner.lease(lease, { team: "NS", timeoutMs: 1_000 });
     const released = client(204);
     await released.api.runner.release({ runner: lease.runner }, { team: "NS" });
-    expect([...fetch.mock.calls, ...leased.fetch.mock.calls, ...released.fetch.mock.calls].map((c) => c[0])).toEqual([
-      "http://api/runner?team=NS",
-      "http://api/runner?team=NS",
-      "http://api/runner/lease?team=NS",
-      "http://api/runner/lease?team=NS",
+    const drain = { opsRunId: null, runner: lease.runner };
+    const drained = client(200, { ...drain, since: "2026-10-26T10:00:00.000Z", until: "2026-10-26T10:10:00.000Z" });
+    await drained.api.runner.drain(drain, { team: "NS" });
+    await released.api.runner.endDrain({ team: "NS" });
+    const sent = [...fetch.mock.calls, ...leased.fetch.mock.calls, ...released.fetch.mock.calls, ...drained.fetch.mock.calls];
+    expect(sent.map((c) => [c[0], c[1]?.method])).toEqual([
+      ["http://api/runner?team=NS", "GET"],
+      ["http://api/runner?team=NS", "PUT"],
+      ["http://api/runner/lease?team=NS", "PUT"],
+      ["http://api/runner/lease?team=NS", "DELETE"],
+      ["http://api/runner/drain?team=NS", "DELETE"],
+      ["http://api/runner/drain?team=NS", "PUT"],
+    ]);
+
+    // The since of the record that the caller wrote goes in the query, so that the API removes only that record.
+    const ended = client(204);
+    await ended.api.runner.endDrain({ team: "NS", since: "2026-10-26T10:00:00.000Z" });
+    await ended.api.runner.endDrain();
+    expect(ended.fetch.mock.calls.map((c) => [c[0], c[1]?.method])).toEqual([
+      ["http://api/runner/drain?team=NS&since=2026-10-26T10%3A00%3A00.000Z", "DELETE"],
+      ["http://api/runner/drain", "DELETE"],
     ]);
 
     // Only the url is under test: the client sends the input as it is, and a response that its schema refuses
