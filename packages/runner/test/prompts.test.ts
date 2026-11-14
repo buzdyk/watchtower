@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { answerPrompt, answersPrompt, checkSystemAppend, handoffPrompt, issuePrompt, mergePrompt, opsPrompt, opsSystemPrompt, prNumber, resumePrompt, skillPrompt, systemAppend, chatPrompt, chatReplyPrompt } from "../src/prompts.ts";
+import { RESUME_AFTER_CUT } from "../src/drain.ts";
 import { fakeClient, issue, question, review, verdictOf, wakeup } from "./fakes.ts";
 
 describe("record_extraction in the prompts", () => {
@@ -748,15 +749,16 @@ describe("ops prompts", () => {
       expect(prompt).toContain('"drain" asks the running runs to stop at a safe point, and waits for them at most 20 minutes before the restart.');
     }
     for (const prompt of [opsPrompt("runner"), opsPrompt("up"), opsPrompt("release")]) {
-      expect(prompt).toContain('A run that is still in a turn then is cut, as on "go-on". Each run resumes after the restart, unless a cut run reached the limit of interrupts in a row (INTERRUPT_LIMIT): then it fails.');
+      expect(prompt).toContain(`A run that is still in a turn then is cut, as on "go-on". ${RESUME_AFTER_CUT}`);
       expect(prompt).not.toContain("10 minutes");
     }
   });
 
-  // On "go-on" the restart cuts each running run, so the resume of the go-on context has the same qualifier as the
-  // drain line: a cut run at INTERRUPT_LIMIT fails.
-  it("the context of the go-on question says that a cut run at INTERRUPT_LIMIT fails", () => {
-    const qualified = "Each run resumes after the restart, unless a cut run reached the limit of interrupts in a row (INTERRUPT_LIMIT): then it fails.";
+  // On "go-on" the restart cuts each running run, so the go-on context says RESUME_AFTER_CUT, the last line of the drain:
+  // a cut run at INTERRUPT_LIMIT fails.
+  it("the context of the go-on question says that a cut run at INTERRUPT_LIMIT fails, with the last line of the drain", () => {
+    expect(RESUME_AFTER_CUT).toBe("A cut run resumes after the restart, unless it reached the limit of interrupts in a row (INTERRUPT_LIMIT): then it fails.");
+    const qualified = RESUME_AFTER_CUT;
     const contexts: [string, string][] = [
       [opsPrompt("runner"), "The restart stops the turns of these runs."],
       [opsPrompt("runner", "NS"), "The restart stops the turns of these runs."],

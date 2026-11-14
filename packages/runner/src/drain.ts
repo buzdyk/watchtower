@@ -172,7 +172,7 @@ export async function drainRunner({
             : `The drain ended at ${record.until}. These runs were in a turn at the last read, and the restart cuts each one that is still in a turn:`,
         );
         for (const r of running) say(`  ${r.line}`);
-        say(RESUME_LINE);
+        say(RESUME_AFTER_CUT);
         return { end: "until", interrupted: running.map((r) => r.line), listed };
       }
       try {
@@ -227,9 +227,10 @@ export async function drainRunner({
   }
 }
 
-// What happens to a run that the restart cuts in a turn. An interrupt that is not a drained stop counts toward
-// INTERRUPT_LIMIT of the api, so a run at the limit fails.
-const RESUME_LINE = "A cut run resumes after the restart, unless it reached the limit of interrupts in a row (INTERRUPT_LIMIT): then it fails.";
+// What happens to a run that the restart cuts in a turn: the last line of the drain, and the context of the go-on
+// question of the ops prompt. An interrupt that is not a drained stop counts toward INTERRUPT_LIMIT of the api, so a
+// run at the limit fails.
+export const RESUME_AFTER_CUT = "A cut run resumes after the restart, unless it reached the limit of interrupts in a row (INTERRUPT_LIMIT): then it fails.";
 
 // A running run of the drain: its ID, null for an unreadable run without one, and its line.
 type RunningRun = { id: string | null; line: string };

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { ApiRequestError, ApiTimeoutError, type Client, DRAIN_MS, drainedError, type Run, type RunnerDrain, type RunnerLease, UnreadableRunError } from "@watchtower/contract";
-import { drainRunner } from "../src/drain.ts";
+import { drainRunner, RESUME_AFTER_CUT } from "../src/drain.ts";
 import { run } from "./fakes.ts";
 
 const RUNNER = "6f1c2a52-0d5e-4a43-9b8e-3c1d7f0a2b11";
@@ -126,7 +126,7 @@ describe("drainRunner", () => {
       expect.stringMatching(/^The drain ended at .*\. These runs are still in a turn, and the restart cuts them:$/),
       "  r1 WT-1 dev",
       "  r2 no issue chat",
-      "A cut run resumes after the restart, unless it reached the limit of interrupts in a row (INTERRUPT_LIMIT): then it fails.",
+      RESUME_AFTER_CUT,
     ]);
   });
 
@@ -177,7 +177,7 @@ describe("drainRunner", () => {
       "Stopped at a safe point: r1 WT-1 handoff. Note: Step 2: the grill.",
       expect.stringMatching(/^The drain ended at .*\. These runs are still in a turn, and the restart cuts them:$/),
       "  r2 WT-2 dev",
-      "A cut run resumes after the restart, unless it reached the limit of interrupts in a row (INTERRUPT_LIMIT): then it fails.",
+      RESUME_AFTER_CUT,
     ]);
   });
 
@@ -206,7 +206,7 @@ describe("drainRunner", () => {
     expect(result).toEqual({ end: "until", interrupted: ["r1 WT-1 handoff"], listed: true });
     expect(removedAt - writtenAt).toBeGreaterThanOrEqual(DRAIN_MS);
     expect(removedAt - writtenAt).toBeLessThanOrEqual(DRAIN_MS + 60_000);
-    expect(said.slice(-2)).toEqual(["  r1 WT-1 handoff", "A cut run resumes after the restart, unless it reached the limit of interrupts in a row (INTERRUPT_LIMIT): then it fails."]);
+    expect(said.slice(-2)).toEqual(["  r1 WT-1 handoff", RESUME_AFTER_CUT]);
   });
 
   it("ends at once when the record is gone, and does not remove it", async () => {
@@ -496,7 +496,7 @@ describe("drainRunner", () => {
       "Stopped at a safe point: r1 WT-1 handoff. Note: Step 2: the grill.",
       expect.stringMatching(/^The drain ended at .*\. These runs were in a turn at the last read, and the restart cuts each one that is still in a turn:$/),
       "  r2 WT-2 dev",
-      "A cut run resumes after the restart, unless it reached the limit of interrupts in a row (INTERRUPT_LIMIT): then it fails.",
+      RESUME_AFTER_CUT,
     ]);
   });
 
@@ -512,7 +512,7 @@ describe("drainRunner", () => {
     const { said, say } = lines();
     const result = await drainRunner({ client, team: "WT", opsRunId: null, say, pollMs: 1_000 });
     expect(result).toEqual({ end: "until", interrupted: ["r4 WT-4 dev", "r5 WT-5 dev"], listed: false });
-    expect(said.slice(-3)).toEqual(["  r4 WT-4 dev", "  r5 WT-5 dev", "A cut run resumes after the restart, unless it reached the limit of interrupts in a row (INTERRUPT_LIMIT): then it fails."]);
+    expect(said.slice(-3)).toEqual(["  r4 WT-4 dev", "  r5 WT-5 dev", RESUME_AFTER_CUT]);
   });
 
   it("ends at until with no cut run when no run of the last list still runs and the list fails at until", async () => {
