@@ -1657,12 +1657,13 @@ function UserMessage({ text, createdAt, withdrawn = false }: { text: string; cre
 }
 
 // send: the write of the message to the watch or the chat. doneText: the line above a message that did not go out,
-// when done is true.
+// when done is true. unstartedText: the line under the field when unstarted is true.
 type MessageBoxProps = {
   send: (text: string) => Promise<Message>;
   done: boolean;
   doneText?: string;
   unstarted: boolean;
+  unstartedText?: string;
   onSent: (message: Message) => void;
 };
 
@@ -1670,7 +1671,14 @@ type MessageBoxProps = {
 // A done watch and a closed chat have no box. The text that the user wrote and did not send stays on the page, so
 // that the user can copy it. When the latest run did not start, the box tells the user that no agent
 // reads the message now.
-export function MessageBox({ send, done, doneText = "The watch is done. This message did not go to the agent:", unstarted, onSent }: MessageBoxProps) {
+export function MessageBox({
+  send,
+  done,
+  doneText = "The watch is done. This message did not go to the agent:",
+  unstarted,
+  unstartedText = "The latest run did not start, so no agent reads this message now. A new run reads it when it starts.",
+  onSent,
+}: MessageBoxProps) {
   const id = useId();
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
@@ -1743,7 +1751,7 @@ export function MessageBox({ send, done, doneText = "The watch is done. This mes
           />
           {unstarted && (
             <span id={`${id}-unstarted`} className="card-meta">
-              The latest run did not start, so no agent reads this message now. A new run reads it when it starts.
+              {unstartedText}
             </span>
           )}
           {fieldError && (

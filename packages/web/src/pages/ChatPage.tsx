@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { useParams } from "react-router";
-import type { Chat, ChatWithRuns, Extraction, Message, Watch } from "@watchtower/contract";
+import type { Chat, ChatWithRuns, Extraction, Message, Run, Watch } from "@watchtower/contract";
 import { useClient, type WebClient } from "../client.tsx";
 import { useChatBoxes } from "../components/ChatBox.tsx";
 import { FailedMark } from "../components/FailedMark.tsx";
@@ -92,6 +92,11 @@ function ChatView({ chatId }: { chatId: string }) {
     chatWrites.current += 1;
     state.update((s) => ({ ...s, chat: { ...s.chat, ...next } }));
   };
+  // The new run shows at once, and the button goes away.
+  const runStarted = (run: Run) => {
+    chatWrites.current += 1;
+    state.update((s) => ({ ...s, chat: { ...s.chat, runs: [...s.chat.runs, run], latestRunUnstarted: false } }));
+  };
 
   const unfiled = extractions.data ? unfiledCount(extractions.data) : 0;
   const tabs: { key: Tab; label: ReactNode }[] = [
@@ -159,6 +164,7 @@ function ChatView({ chatId }: { chatId: string }) {
             </p>
             <TeamLine team={chat.team} />
             <CloseOpen chat={chat} onChange={changeChat} />
+            <RunAgain chat={chat} onStarted={runStarted} />
           </>
         )}
       </header>
@@ -190,6 +196,7 @@ function ChatView({ chatId }: { chatId: string }) {
             done={closed}
             doneText="The chat is closed. This message did not go to the agent:"
             unstarted={state.data.chat.latestRunUnstarted}
+            unstartedText="The latest run did not start, so no agent reads this message now. Run again starts a run that reads it."
             onSent={sent}
           />
         )}
@@ -249,6 +256,44 @@ function CloseOpen({ chat, onChange }: { chat: ChatWithRuns; onChange: (chat: Ch
       {error && (
         <p className="state-error" role="alert">
           Could not {chat.closedAt ? "open" : "close"} the chat: {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+// The latest run ended before its agent got a session, so no agent reads the message that waits, and no message
+// starts a run. A new chat run with the prompt of the latest run reads the message when its agent gets a session.
+function RunAgain({ chat, onStarted }: { chat: ChatWithRuns; onStarted: (run: Run) => void }) {
+  const client = useClient();
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // A run from before ADR 0038 can have no prompt. The api takes no empty prompt.
+  const prompt = chat.runs.findLast((r) => r.prompt.trim())?.prompt;
+  const active = chat.runs.some((r) => r.status === "queued" || r.status === "running" || r.status === "waiting" || r.status === "interrupted");
+  if (chat.closedAt || !chat.messageWaits || !chat.latestRunUnstarted || active || !prompt) return null;
+  const start = async () => {
+    setSending(true);
+    setError(null);
+    try {
+      const run = await client.chats.startRun(chat.id, { prompt });
+      // The button goes away, so the title gets the focus.
+      flushSync(() => onStarted(run));
+      document.getElementById("page-title")?.focus();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSending(false);
+    }
+  };
+  return (
+    <div className="actions">
+      <button type="button" className="secondary" disabled={sending} onClick={start}>
+        {sending ? "Starting…" : "Run again"}
+      </button>
+      {error && (
+        <p className="state-error" role="alert">
+          Could not start the run: {error}
         </p>
       )}
     </div>

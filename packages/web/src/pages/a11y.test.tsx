@@ -105,7 +105,14 @@ const states: Record<State, Overrides> = {
   },
   data: {
     chats: async () => [chatListItem({ unfiled: 2 })],
-    getChat: async () => chatWithRuns({ searches: [search({ watchId: null, chatId: "c1" })] }),
+    // The latest run failed before a session and a message waits, so the chat shows Run again.
+    getChat: async () =>
+      chatWithRuns({
+        runs: [run({ id: "r9", watchId: null, chatId: "c1", issue: null, kind: "chat", status: "failed", prompt: "Look into the logs", sdkSessionId: null })],
+        searches: [search({ watchId: null, chatId: "c1" })],
+        messageWaits: true,
+        latestRunUnstarted: true,
+      }),
     chatMessages: async () => [message({ watchId: null, chatId: "c1", author: "agent", runId: "r9", text: "## The logs\n\nThe runner restarted." })],
     chatExtractions: async () => [extraction({ watchId: null, chatId: "c1" })],
     chatActivity: async () => [activity()],

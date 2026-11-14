@@ -102,6 +102,36 @@ describe("the chat page", () => {
   });
 });
 
+describe("Run again", () => {
+  const failed = run({ id: "r9", watchId: null, chatId: "c1", issue: null, kind: "chat", status: "failed", prompt: "Look into the logs", sdkSessionId: null });
+  const stuck = { runs: [failed], messageWaits: true, latestRunUnstarted: true };
+
+  it("starts a new chat run with the prompt of the latest run when a message waits and the latest run did not start", async ({ signal }) => {
+    const user = setupUser(signal);
+    const queued = run({ id: "r10", watchId: null, chatId: "c1", issue: null, kind: "chat", status: "queued", prompt: "Look into the logs" });
+    const client = fakeClient({ getChat: async () => chatWithRuns(stuck), startChatRun: async () => queued });
+    const v = view(client, "/chats/c1");
+    expect(
+      await v.findByText("The latest run did not start, so no agent reads this message now. Run again starts a run that reads it."),
+    ).toBeInTheDocument();
+    await user.click(await v.findByRole("button", { name: "Run again" }));
+    expect(client.chats.startRun).toHaveBeenCalledWith("c1", { prompt: "Look into the logs" });
+    await waitFor(() => expect(v.queryByRole("button", { name: "Run again" })).not.toBeInTheDocument());
+    expect(v.getByRole("heading", { level: 1, name: "Chat" })).toHaveFocus();
+  });
+
+  it.each([
+    ["no message waits", { messageWaits: false }],
+    ["the latest run started", { latestRunUnstarted: false }],
+    ["the chat is closed", { closedAt: "2026-10-20T11:00:00.000Z" }],
+    ["a run is active", { runs: [failed, run({ id: "r10", watchId: null, chatId: "c1", issue: null, kind: "chat", status: "queued" })] }],
+  ])("is not there when %s", async (_, overrides) => {
+    const v = view(fakeClient({ getChat: async () => chatWithRuns({ ...stuck, ...overrides }) }), "/chats/c1");
+    expect(await v.findByRole("button", { name: /^(Close|Open)$/ })).toBeInTheDocument();
+    expect(v.queryByRole("button", { name: "Run again" })).not.toBeInTheDocument();
+  });
+});
+
 describe("the watch page of a moved chat", () => {
   it("goes to /chats/:id", async () => {
     const client = fakeClient({

@@ -61,6 +61,7 @@ export function fakeClient(overrides: {
   chatActivity?: WebClient["chats"]["activity"];
   closeChat?: WebClient["chats"]["close"];
   openChat?: WebClient["chats"]["open"];
+  startChatRun?: WebClient["chats"]["startRun"];
   createWatch?: WebClient["watches"]["create"];
   doneWatch?: WebClient["watches"]["done"];
   reopenWatch?: WebClient["watches"]["reopen"];
@@ -189,6 +190,7 @@ export function fakeClient(overrides: {
       activity: vi.fn<WebClient["chats"]["activity"]>(overrides.chatActivity ?? (() => Promise.resolve([]))),
       close: vi.fn<WebClient["chats"]["close"]>(overrides.closeChat ?? (() => Promise.reject(new Error("not stubbed")))),
       open: vi.fn<WebClient["chats"]["open"]>(overrides.openChat ?? (() => Promise.reject(new Error("not stubbed")))),
+      startRun: vi.fn<WebClient["chats"]["startRun"]>(overrides.startChatRun ?? (() => Promise.reject(new Error("not stubbed")))),
     },
     watches: {
       list: vi.fn<WebClient["watches"]["list"]>(overrides.watches ?? (() => Promise.resolve([]))),
