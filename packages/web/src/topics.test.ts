@@ -17,9 +17,16 @@ describe("READS", () => {
     expect(READS.issueTitles).toEqual(["issues"]);
   });
 
-  // Each read of an ask joins the watch for its issue and the synced issues for the title (selectAsks).
-  it("gives watches and issues for the asks", () => {
-    expect(READS.asks).toEqual(["asks", "watches", "issues"]);
+  // Each read of an ask joins the watch for its issue, the synced issues for the title and the chat that Chat started
+  // about the ask (selectAsks).
+  it("gives watches, issues and chats for the asks", () => {
+    expect(READS.asks).toEqual(["asks", "watches", "issues", "chats"]);
+  });
+
+  // Each read of an extraction gives the chat that Chat started about it (startedChats), so Chat shows "Open chat".
+  it("gives chats for the extractions", () => {
+    expect(READS.extractions).toContain("chats");
+    expect(READS.allExtractions).toContain("chats");
   });
 
   // GET /watches/:id gives each run with its stack. GET /stacks reads the snapshot, not run_stacks. GET /done
