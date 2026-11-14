@@ -46,17 +46,20 @@ describe("dashboard", () => {
     const lines = screen.getAllByRole("listitem").filter((l) => l.closest("main"));
     expect(await within(lines[0]!).findByText("0 open")).toBeInTheDocument();
     expect(within(lines[1]!).getByText("0 open")).toBeInTheDocument();
+    expect(await within(lines[2]!).findByText("0 open")).toBeInTheDocument();
     expect(await within(lines[3]!).findByText("0 open")).toBeInTheDocument();
   });
 
   it("shows could not load, and no count, when a list fails to load", async () => {
-    renderApp(fakeClient({ sightings: down, open: down, allAsks: down }));
+    renderApp(fakeClient({ sightings: down, open: down, allExtractions: down, allAsks: down }));
     const lines = screen.getAllByRole("listitem").filter((l) => l.closest("main"));
     expect(await within(lines[0]!).findByRole("status")).toHaveTextContent("Could not load.");
     expect(await within(lines[1]!).findByRole("status")).toHaveTextContent("Could not load.");
+    expect(await within(lines[2]!).findByRole("status")).toHaveTextContent("Could not load.");
     expect(await within(lines[3]!).findByRole("status")).toHaveTextContent("Could not load.");
     expect(lines[0]).not.toHaveTextContent("open");
     expect(lines[1]).not.toHaveTextContent("open");
+    expect(lines[2]).not.toHaveTextContent("open");
     expect(lines[3]).not.toHaveTextContent("open");
   });
 
