@@ -2232,13 +2232,13 @@ describe("a resume on a closed issue", () => {
       expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
     });
 
-    it.each(closed)("gives no turn to a chat-reply wakeup on a $status issue, keeps the run, acks and notes", async (found) => {
+    it.each(closed)("gives no turn to a chat-reply wakeup on a $status issue, keeps the run, acks with delivered false and notes", async (found) => {
       const { fake, runner, calls } = resumeSetup(kind, "chat-reply", found);
       await runner.poll();
       await runner.idle();
       expect(calls).toHaveLength(0);
       expect(fake.runs.update).not.toHaveBeenCalled();
-      expect(fake.wakeups.ack.mock.calls).toEqual([["w1"]]);
+      expect(fake.wakeups.ack.mock.calls).toEqual([["w1", { delivered: false }]]);
       expect(fake.runs.addMessage).toHaveBeenCalledWith(
         "run1",
         { text: `Your message did not reach the agent: WT-12 is ${found.status} in Linear.` },
@@ -3925,7 +3925,7 @@ describe("restarts", () => {
       await a.runner.idle();
       expect(a.calls).toHaveLength(0);
       expect(current()).toMatchObject({ status: "done", error: null });
-      expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
+      expect(fake.wakeups.ack).toHaveBeenCalledWith("w1", { delivered: false });
       expect(pending).toEqual([]);
       expect(fake.runs.addMessage.mock.calls.filter(([, m]) => /did not reach the agent/.test(m.text))).toHaveLength(1);
     });
@@ -4394,6 +4394,25 @@ describe("restarts", () => {
       expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: "waiting" }));
       expect(pending.map((w) => w.id)).toEqual(["wr"]);
       expect(current().status).toBe("interrupted");
+    });
+
+    // No agent read the message after a failed PR check, so its ack has delivered false: the message waits for a run
+    // again, and a Fix here message is not kept as read (WT-813). Another wakeup of the turn is delivered.
+    it.each([
+      ["chat-reply", "m1", [["w1", { delivered: false }]]],
+      ["question-answered", "q1", [["w1"]]],
+    ] as const)("acks a %s wakeup after a failed PR check of a handoff run with no agent", async (reason, refId, acks) => {
+      const { client, fake } = store(stored({ kind: "handoff", status: "waiting", branch: "wt-12" }), [wakeup({ reason, refId })]);
+      fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Fix the sync." })]);
+      const github = fakeGitHub();
+      github.findOpenPr.mockRejectedValue(new Error("gh is down"));
+      const a = runner(client, async function* () {
+        yield result();
+      }, { github });
+      await a.runner.poll();
+      await a.runner.idle();
+      expect(a.calls).toHaveLength(0);
+      expect(fake.wakeups.ack.mock.calls).toEqual(acks);
     });
 
     // The flag of stop() aborts only a resume turn. The first turn of a claimed run that stop() catches in the

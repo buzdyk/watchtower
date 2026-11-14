@@ -37,7 +37,7 @@ describe("teamClient", () => {
   const lease = { runner: "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01", pid: 101 };
   const NS = { team: "NS" };
 
-  it("sends the team on the lease, the runner, checkout, disk and stacks reports, and keeps the other options", async () => {
+  it("sends the team on the lease, the drain, the runner, checkout, disk and stacks reports, and keeps the other options", async () => {
     const { fake, client } = fakeClient();
     // The fake client has no stacks routes.
     const stacks = { put: vi.fn(async () => ({}) as never), get: vi.fn(async () => ({}) as never) };
@@ -45,6 +45,10 @@ describe("teamClient", () => {
     const runnerReport = { claimStop: null, usageLimit: null, repo: "buzdyk/hapsland", contract: "c1" };
     await api.runner.lease(lease, { timeoutMs: 1_000 });
     await api.runner.release({ runner: lease.runner }, { timeoutMs: 1_000 });
+    // The team of the client replaces a team in the arguments.
+    await api.runner.drain({ opsRunId: null, runner: lease.runner }, { team: "WT" });
+    await api.runner.endDrain({ team: "WT" });
+    await api.runner.endDrain({ team: "WT", since: "2026-10-26T10:00:00.000Z" });
     await api.runner.report(runnerReport);
     await api.runner.get();
     const checkout = { status: "current", base: "main", commit: "abc", behind: 0, reason: null } as const;
@@ -54,6 +58,9 @@ describe("teamClient", () => {
     await api.stacks.put({ stacks: [] } as never);
     expect(fake.runner.lease).toHaveBeenCalledWith(lease, { timeoutMs: 1_000, team: "NS" });
     expect(fake.runner.release).toHaveBeenCalledWith({ runner: lease.runner }, { timeoutMs: 1_000, team: "NS" });
+    expect(fake.runner.drain).toHaveBeenCalledWith({ opsRunId: null, runner: lease.runner }, NS);
+    expect(fake.runner.endDrain).toHaveBeenCalledWith(NS);
+    expect(fake.runner.endDrain).toHaveBeenCalledWith({ since: "2026-10-26T10:00:00.000Z", team: "NS" });
     expect(fake.runner.report).toHaveBeenCalledWith(runnerReport, NS);
     expect(fake.runner.get).toHaveBeenCalledWith(NS);
     expect(fake.checkout.report).toHaveBeenCalledWith(checkout, NS);

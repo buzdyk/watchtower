@@ -778,9 +778,15 @@ check "a process that pnpm leaves running: the next install does not wait" \
 deps() { (cd "$1" && PATH="$tmp/pnpmbin:$PATH" "$repo/scripts/install-deps" "${@:2}"); }
 rm -f "$repo/.git/worktree-install.lock" "$tmp/install-gate"
 : >"$tmp/install-log"
-out=$(touch "$tmp/install-gate"; cd "$repo/.worktrees/lock1" && PATH="$tmp/pnpmbin:$PATH" make --no-print-directory install 2>&1); rc=$?
+out=$(touch "$tmp/install-gate"; cd "$repo/.worktrees/lock1" && PATH="$tmp/pnpmbin:$PATH" make --no-print-directory install RUNNER_PACKAGE=true 2>&1); rc=$?
 check "make install: exit 0, pnpm install in the checkout of the Makefile, no wait" \
   '[ $rc -eq 0 ] && [ "$(cat "$tmp/install-log" | tr "\n" " ")" = "start lock1 end lock1 " ] && [[ $out != *waiting* ]]'
+mkdir -p "$tmp/pack"
+out=$(cd "$repo/.worktrees/lock1" && PATH="$tmp/pnpmbin:$PATH" make --no-print-directory install RUNNER_PACKAGE="sh $src/test/stub-pack.sh $tmp/pack" 2>&1); rc=$?
+check "make install packs the runner package" '[ $rc -eq 0 ] && [ "$(cat "$tmp/pack/pack")" = pack ]'
+out=$(cd "$repo/.worktrees/lock1" && PATH="$tmp/pnpmbin:$PATH" make --no-print-directory install RUNNER_PACKAGE=false 2>&1); rc=$?
+check "make install goes on after a failed pack of the runner package, with a warning" \
+  '[ $rc -eq 0 ] && [[ $out == *"runner-package: warning, the pack failed"* ]]'
 : >"$tmp/install-log"
 out=$(deps "$repo/.worktrees/lock1/scripts" 2>&1); rc=$?
 check "install-deps with no DIR: the top level of the current checkout" \

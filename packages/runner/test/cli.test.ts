@@ -398,6 +398,13 @@ describe("cliCheckout", () => {
     expect(readFileSync(join(cliCheckout(), "Makefile"), "utf8")).toMatch(/^prune:\n\t.* packages\/runner\/bin\/prune$/m);
     expect(join(cliCheckout(), "packages/runner/bin/prune")).toBe(PRUNE_SCRIPT);
   });
+
+  // A cli of the runner package keeps .data/ in the /workspace of the devcontainer.
+  it("is WATCHTOWER_WORKSPACE when the env has it", () => {
+    expect(cliCheckout({ WATCHTOWER_WORKSPACE: "/workspace" })).toBe("/workspace");
+    expect(cliCheckout({ WATCHTOWER_WORKSPACE: "/workspace/" })).toBe("/workspace");
+    expect(cliCheckout({ WATCHTOWER_WORKSPACE: "" })).toBe(cliCheckout({}));
+  });
 });
 
 describe("cli supervise", () => {
@@ -414,6 +421,13 @@ describe("cli supervise", () => {
     expect(cwd).toBe(tmpdir());
     expect(stderr).toContain("supervisor: team WT, pid ");
     expect(stderr).not.toContain("WATCHTOWER_RUN is set");
+  }, 60_000);
+
+  // The checkout has no DIGEST: the supervisor gets packageDigest null, and installs no runner package.
+  it("says runner package none in the start line in a checkout with no DIGEST", async () => {
+    const { code, stderr } = await supervise({ WATCHTOWER_RUN: "" });
+    expect(code).toBeNull();
+    expect(stderr).toMatch(/, runner package none\n/);
   }, 60_000);
 
   // A supervisor of another team (ADR 0033).

@@ -67,11 +67,11 @@ describe("contract client", () => {
     expect(closed.findings.map((f) => f.status)).toEqual(["accepted"]);
     expect((await client.reviews.get(review.id)).coversSha).toBe(coversSha);
 
-    const wakeups = await client.wakeups.pending();
+    const wakeups = await client.wakeups.pending({ team: "WT" });
     // The run answers its own round, so the answer wakes no run.
     expect(wakeups.map((w) => w.reason)).toEqual(["question-answered"]);
     for (const w of wakeups) await client.wakeups.ack(w.id);
-    expect(await client.wakeups.pending()).toEqual([]);
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([]);
   });
 
   it("surfaces API errors in the ApiError shape", async () => {

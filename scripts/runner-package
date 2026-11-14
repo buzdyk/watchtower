@@ -1,0 +1,67 @@
+#!/bin/sh
+# scripts/runner-package: pack the runner package of this checkout (ADR 0033, Runner package). make install and make up
+# run it, so a pull or a release of WT, with its make install, publishes the package of the new contract.
+#
+# Usage: scripts/runner-package [OUT_DIR]. OUT_DIR: default .data/runner-package of the checkout.
+#
+# The package is OUT_DIR/<contract>.<digest>.tgz. <contract> is the contract version of this checkout: the version that
+# GET /health of its api gives. <digest> is the sha256 of the files of the package: their paths, types, modes, link
+# targets and contents, with no mtime. So two packs of the same files give the same digest, and a change of the runner
+# with no change of the contract gives another digest. GET /runner-package?contract=<contract> of the api serves the
+# package of its contract, with the digest as its ETag. watchtower start installs it when the contract or the digest
+# is not the one of the current package. The file name is the map from a contract version to a package and its digest.
+#
+# The package holds the runner and the contract, the lockfile of the repo, scripts/supervisor-loop, bin/watchtower
+# and the files CONTRACT and DIGEST. The digest is of the files before DIGEST. watchtower install runs pnpm install
+# --frozen-lockfile --prod for the runner in it. The script writes the package to a temp file, then renames it, so the
+# api never serves a part of a package. It removes the other packages.
+#
+# One pack at a time: a pack takes the lock OUT_DIR/.lock before it reads the files, and keeps it to its end. So a pack
+# of older files that ends last does not remove the package of newer files. RUNNER_PACKAGE_WAIT: the seconds that a
+# pack waits for the lock, default 600.
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+out=${1:-$root/.data/runner-package}
+mkdir -p "$out"
+exec 9>"$out/.lock"
+flock -w "${RUNNER_PACKAGE_WAIT:-600}" 9 || { echo "runner-package: another pack runs, and holds $out/.lock." >&2; exit 1; }
+
+tsx=$root/packages/runner/node_modules/.bin/tsx
+[ -x "$tsx" ] || { echo "runner-package: $tsx is missing: run make install." >&2; exit 1; }
+
+contract=$(cd "$root/packages/runner" && "$tsx" -e 'import("@watchtower/contract/version").then((m) => console.log(m.CONTRACT_VERSION))')
+printf '%s' "$contract" | grep -Eqx '[0-9a-f]{64}' || { echo "runner-package: no contract version: '$contract'" >&2; exit 1; }
+
+# A failed step removes the stage and the temp file of the package: OUT_DIR keeps no part of a package.
+tmp=
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"; [ -z "$tmp" ] || rm -f "$tmp"' EXIT
+mkdir -p "$stage/packages/runner" "$stage/packages/contract" "$stage/scripts" "$stage/bin"
+cp "$root/package.json" "$root/pnpm-lock.yaml" "$root/pnpm-workspace.yaml" "$stage/"
+cp -R "$root/patches" "$stage/"
+cp -R "$root/packages/runner/package.json" "$root/packages/runner/tsconfig.json" "$root/packages/runner/src" \
+  "$root/packages/runner/bin" "$stage/packages/runner/"
+cp -R "$root/packages/contract/package.json" "$root/packages/contract/src" "$stage/packages/contract/"
+cp "$root/scripts/supervisor-loop" "$stage/scripts/"
+cp "$root/packages/runner/bin/watchtower" "$stage/bin/"
+# The tests of the source are not a part of the package.
+find "$stage/packages" -name '*.test.ts' -exec rm -f {} +
+printf '%s\n' "$contract" >"$stage/CONTRACT"
+# The list of the entries (type, mode, path, link target), then the sha256 of each file, in the order of the C locale.
+digest=$(cd "$stage" && {
+  find . -printf '%y %m %p %l\n' | LC_ALL=C sort
+  find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum
+} | sha256sum | cut -d' ' -f1)
+printf '%s' "$digest" | grep -Eqx '[0-9a-f]{64}' || { echo "runner-package: no digest: '$digest'" >&2; exit 1; }
+printf '%s\n' "$digest" >"$stage/DIGEST"
+
+tmp=$(mktemp "$out/.pack.XXXXXX")
+tar -czf "$tmp" -C "$stage" .
+chmod 644 "$tmp"
+pkg=$out/$contract.$digest.tgz
+mv -f "$tmp" "$pkg"
+for old in "$out"/*.tgz; do
+  [ "$old" = "$pkg" ] || rm -f "$old"
+done
+echo "runner-package: $pkg"

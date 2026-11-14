@@ -1,0 +1,55 @@
+{
+  // The devcontainer of a project of Watch Tower (ADR 0033): the runner and the supervisor of the team of the
+  // project, with its own docker-in-docker. scripts/project-devcontainer of the Watch Tower repo copies this
+  // directory into the .devcontainer/ of the project. See docs/project-devcontainer.md of the Watch Tower repo.
+  "name": "Watch Tower project",
+  "image": "mcr.microsoft.com/devcontainers/base:bookworm",
+
+  // As the watchtower devcontainer: /workspace is the checkout of the user.
+  "workspaceMount": "source=${localWorkspaceFolder},target=/workspace,type=bind",
+  "workspaceFolder": "/workspace",
+
+  "features": {
+    // The stacks of the runs of this project. Each dockerd has its own address pool.
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {
+      "dockerDashComposeVersion": "v2",
+      "dockerDefaultAddressPool": "base=10.201.0.0/16,size=24"
+    },
+    "ghcr.io/devcontainers/features/node:1": {
+      "version": "22",
+      "pnpmVersion": "12"
+    },
+    "ghcr.io/devcontainers/features/github-cli:1": {},
+    // The runner package: the bin watchtower, and watchtower start on each start of the container.
+    "./watchtower-runner": {}
+  },
+
+  // .devcontainer/.env (git-ignored) holds the keys of .devcontainer/.env.example: make sure it exists so --env-file
+  // never fails. Make sure ~/.claude exists for the bind mount below, and snapshot the host ~/.claude.json for
+  // post-create.sh. Make the shared network of the devcontainers when it does not exist: the watchtower devcontainer
+  // makes it too, and the first one to start makes it. The create comes first: when two devcontainers start at the same
+  // time, the create of one fails because the network exists, and the inspect then passes.
+  "initializeCommand": "touch .devcontainer/.env && mkdir -p \"$HOME/.claude\" && { cp \"$HOME/.claude.json\" .devcontainer/.claude.json.seed 2>/dev/null || true; } && { docker network create watchtower-shared >/dev/null 2>&1 || docker network inspect watchtower-shared >/dev/null; }",
+  // The shared network: the api is at http://watchtower:8100, the watchtower devcontainer.
+  "runArgs": [
+    "--env-file", "${localWorkspaceFolder}/.devcontainer/.env",
+    "--network", "watchtower-shared"
+  ],
+
+  // The port of WATCHTOWER_API_URL is the WATCHTOWER_API_PORT of the .env of the primary checkout of the watchtower
+  // devcontainer, 8100 by default. When that port is not 8100, set it here: a key of .devcontainer/.env does not win
+  // over containerEnv.
+  "containerEnv": {
+    "WATCHTOWER_API_URL": "http://watchtower:8100",
+    "WATCHTOWER_WORKSPACE": "/workspace"
+  },
+
+  // The Claude login of the host: share ~/.claude (with .credentials.json), writable so that a token refresh lands
+  // on the host too. repos/ (the clone of the runner and its worktrees) is a Docker volume.
+  "mounts": [
+    "source=${localEnv:HOME}/.claude,target=/home/vscode/.claude,type=bind",
+    "source=watchtower-project-repos-${devcontainerId},target=/workspace/repos,type=volume"
+  ],
+
+  "postCreateCommand": "bash .devcontainer/post-create.sh"
+}

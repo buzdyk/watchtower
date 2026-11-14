@@ -1,9 +1,10 @@
 import { tool, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
-import { samePr, type Client, type Question } from "@watchtower/contract";
+import { samePr, type Client, type Finding, type Question } from "@watchtower/contract";
 import { z } from "zod";
 import type { GitHubPort } from "./github.ts";
 import { LinearLastingError, type LinearPort } from "./linear.ts";
 import { describeError } from "./post.ts";
+import { prOf } from "./pr-url.ts";
 
 // The run of the agent. The runner supplies it. The model never sees it.
 export type RunContext = {
@@ -12,6 +13,10 @@ export type RunContext = {
   watchId: string;
   branch: string;
   worktree: string;
+  // When the api created the run (ISO time). Each turn and each restart of the run gets the same time.
+  createdAt: string;
+  // The ID of this runner process: a write of the run in the turn carries it, as the end of the turn does.
+  runner: string;
 };
 
 export type IssueToolContext = {
@@ -33,6 +38,34 @@ type Run = (send: () => Promise<unknown>) => Promise<CallToolResult>;
 export const HAND_BACK = "hand_back";
 export const SAVE_ISSUE_DOCUMENT = "save_issue_document";
 export const HAND_BACK_PREFIX = "Handed back by Watch Tower: ";
+// The reasons of the hand back of a handoff run (ADR 0039): the spec does not cover the work of the PR, or the fixes of
+// the grill are too much for one PR.
+export const HandBackReason = z.enum(["underscoped", "too-big"]);
+// The text of the comment when each finding of the round is accepted.
+export const NO_OPEN_FINDINGS = "No open findings.";
+// The text of the comment when the run opened no review round of the PR.
+export const NO_ROUND_OF_RUN = "This run opened no review round.";
+
+// The lines after the first line of a scenario go under its list item, so that a multi-line scenario does not end the
+// Markdown list.
+const indent = (text: string) => text.split(/\r?\n/).join("\n  ");
+
+// The comment of the hand back of a handoff run: the reason, the gap, and each finding of the newest round of the run
+// that is not accepted, with its status. An answered finding is not done: its verdict is still to come. Null findings:
+// the run opened no round.
+export function handoffHandBackComment(reason: z.infer<typeof HandBackReason>, gap: string, findings: Finding[] | null): string {
+  const open = findings?.filter((f) => f.status !== "accepted") ?? [];
+  const list =
+    findings === null
+      ? NO_ROUND_OF_RUN
+      : open.length
+        ? [
+            "Findings of the newest review round of this run that are not accepted:",
+            ...open.map((f) => `- ${f.label} (${f.severity}, ${f.status}): ${indent(f.scenario)}`),
+          ].join("\n")
+        : NO_OPEN_FINDINGS;
+  return `Handed back by Watch Tower (${reason}): ${gap}\n\n${list}`;
+}
 
 const documentShape = { title: z.string().trim().min(1), content: z.string().min(1), id: z.string().min(1).optional() };
 
@@ -52,13 +85,13 @@ export function prTitle(key: string, title: string): string {
 }
 
 // The tools of an implementation run: open the draft PR, comment, save a document of the issue, and hand back.
-// With `inReview`, the PR is open and the issue stays In Review, so the tools leave out open_pr and hand_back.
-// WT-193 tracks a hand-back for a handoff run. Without `documents`, the tools leave out save_issue_document: only a
-// dev and a handoff run write a document.
+// With `inReview`, the PR is open and the issue stays In Review, so the tools leave out open_pr and hand_back. With
+// `handBackPr` too, a handoff run hands back its PR (ADR 0039): hand_back puts the PR back to draft first. Without
+// `documents`, the tools leave out save_issue_document: only a dev and a handoff run write a document.
 export function createIssueTools(
   ctx: IssueToolContext,
   run: Run,
-  { inReview = false, documents = true }: { inReview?: boolean; documents?: boolean } = {},
+  { inReview = false, documents = true, handBackPr }: { inReview?: boolean; documents?: boolean; handBackPr?: string } = {},
 ) {
   const { client, issue, run: r, linear, github } = ctx;
   let handedBack = false;
@@ -169,30 +202,75 @@ export function createIssueTools(
     ),
   ];
 
-  tools.push(
-    tool(
-      HAND_BACK,
-      "Hand the issue back to Scoping when the spec does not cover the work. Say what is missing. The run ends after this call.",
-      { gap: z.string().min(1) },
-      ({ gap }) =>
-        run(async () => {
-          // A comment can time out after Linear saved it. A second call then adds no second comment.
-          const body = `${HAND_BACK_PREFIX}${gap}`;
-          // After an error that is not lasting, a second call is safe, so the error tells the agent to call again.
-          if (!(await linear.comments(issue)).includes(body)) {
-            await linear.comment(issue, body).catch((err: unknown) => {
+  // A comment of this run with the same first line stops a second comment, also from a call in a later turn. The
+  // check compares the first line, which Linear does not rewrite. A comment from before the run does not count: an
+  // earlier run can have the same first line.
+  const firstLine = (text: string) => text.split("\n", 1)[0];
+  const since = Date.parse(r.createdAt);
+  const commentOnce = async (body: string) => {
+    const comments = await linear.comments(issue);
+    if (comments.some((c) => Date.parse(c.createdAt) >= since && firstLine(c.body) === firstLine(body))) return;
+    await linear.comment(issue, body);
+  };
+
+  if (inReview && handBackPr) {
+    tools.push(
+      tool(
+        HAND_BACK,
+        "Hand the issue back to Scoping: reason underscoped when the spec does not cover the work of the PR, too-big when the fixes of the grill are too much for one PR. Say what is missing in gap. The PR goes back to draft, the findings of the newest review round of this run that are not accepted go into the comment, and the round stays open. The run ends after this call.",
+        { reason: HandBackReason, gap: z.string().min(1) },
+        ({ reason, gap }) =>
+          run(async () => {
+            // The draft comes first: when the undo fails, the issue keeps its status and gets no comment.
+            await github.markPrDraft({ cwd: r.worktree, url: handBackPr });
+            // After the draft, an error says so: the agent must not end the run with a draft PR on an issue In Review.
+            try {
+              const { repo, pr } = prOf(handBackPr);
+              // Only a round of this run: a round of an earlier run is not the grill of this handoff. The list comes
+              // newest first.
+              const own = (await client.reviews.list({ repo, pr })).find((round) => round.reviewerRunId === r.id);
+              await commentOnce(handoffHandBackComment(reason, gap, own?.findings ?? null));
+              await linear.setStatus(issue, "Scoping");
+            } catch (err) {
+              const next =
+                err instanceof LinearLastingError
+                  ? "A second call fails the same way: ask the user with ask_question."
+                  : `Call ${HAND_BACK} again, or ask the user with ask_question.`;
+              throw new Error(`${describeError(err)} The PR is a draft now, but the issue can still be In Review. ${next}`);
+            }
+            handedBack = true;
+            // The run stores the hand back now, so that a failed end of the turn, a stop of the runner or a question
+            // after the call does not lose it. The end of the turn sends it again. A failed write does not fail the
+            // call: the issue is in Scoping, and the call stops the turn.
+            const stored = await client.runs.update(r.id, { handedBack: true, runner: r.runner }).then(
+              () => true,
+              () => false,
+            );
+            return { status: "handed back to Scoping", pr: "draft", ...(stored ? {} : { run: "the end of the run records the hand back" }) };
+          }),
+      ),
+    );
+  } else if (!inReview) {
+    tools.push(
+      tool(
+        HAND_BACK,
+        "Hand the issue back to Scoping when the spec does not cover the work. Say what is missing. The run ends after this call.",
+        { gap: z.string().min(1) },
+        ({ gap }) =>
+          run(async () => {
+            await commentOnce(`${HAND_BACK_PREFIX}${gap}`).catch((err: unknown) => {
               if (err instanceof LinearLastingError || !(err instanceof Error)) throw err;
               throw new Error(`${err.message} Call ${HAND_BACK} again: it adds no second comment.`);
             });
-          }
-          await linear.setStatus(issue, "Scoping");
-          handedBack = true;
-          return { status: "handed back to Scoping" };
-        }),
-    ),
-  );
+            await linear.setStatus(issue, "Scoping");
+            handedBack = true;
+            return { status: "handed back to Scoping" };
+          }),
+      ),
+    );
+  }
 
-  const dropped = new Set([...(inReview ? ["open_pr", HAND_BACK] : []), ...(documents ? [] : [SAVE_ISSUE_DOCUMENT])]);
+  const dropped = new Set([...(inReview ? ["open_pr"] : []), ...(documents ? [] : [SAVE_ISSUE_DOCUMENT])]);
   const kept = tools.filter((t) => !dropped.has(t.name));
   return { tools: kept, handedBack: () => handedBack, pr: () => pr, documented: () => documented };
 }

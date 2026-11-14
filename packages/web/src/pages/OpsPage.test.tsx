@@ -1,17 +1,17 @@
 import { act, render, within } from "@testing-library/react";
-import { type OpsState, type Release, type Run, SUPERVISOR_STALE_MS } from "@watchtower/contract";
+import { type OpsState, type Release, type Run, type RunnerDrain, SUPERVISOR_STALE_MS } from "@watchtower/contract";
 import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChangesProvider } from "../changes.tsx";
 import { ClientProvider } from "../client.tsx";
 import { RunnersProvider } from "../runners.tsx";
-import { run, stackRow, stackRun, stacks } from "../test/fixtures.ts";
+import { run, runnerState, stackRow, stackRun, stacks } from "../test/fixtures.ts";
 import { mockClipboard } from "../test/clipboard.ts";
 import { OpsPage, RELEASES_PAGE } from "./OpsPage.tsx";
 import { STACK_REPORT_LIMIT_MS } from "./RunCard.tsx";
 import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
 import { formatRelative } from "../time.ts";
-import { FALLBACK_LOAD_MS } from "../useLive.ts";
+import { CLOCK_MS, FALLBACK_LOAD_MS } from "../useLive.ts";
 import { expectSmallIcons, expectWatchIcon } from "../test/iconLinks.ts";
 
 const page = (v: View) => v.getByRole("region", { name: "Ops" });
@@ -294,6 +294,22 @@ describe("ops page", () => {
     await user.click(runner!);
     expect(await within(page(v)).findByRole("alert")).toHaveTextContent("Could not start the op: api down");
     expect(runner).toBeEnabled();
+  });
+
+  it("gives the focus back to the start button when the start fails", async ({ signal }) => {
+    const user = setupUser(signal);
+    // A browser moves the focus from the disabled button to the body. jsdom does not, so the stub does it.
+    const startOps = () => {
+      (document.activeElement as HTMLElement | null)?.blur();
+      expect(document.activeElement).toBe(document.body);
+      return Promise.reject(new Error("api down"));
+    };
+    const v = view(fakeClient({ ops: async () => ops(), startOps }), COMMANDS);
+    const [runner] = await buttons(v);
+    runner!.focus();
+    await user.keyboard("{Enter}");
+    expect(await within(page(v)).findByRole("alert")).toHaveTextContent("Could not start the op: api down");
+    expect(document.activeElement).toBe(runner);
   });
 
   it("removes the error of a failed start when a load shows an op of that action made after the press", async ({ signal }) => {
@@ -900,6 +916,234 @@ describe("ops page", () => {
       await user.click(tab(v, "Commands"));
       expect(await buttons(v)).toHaveLength(3);
       expect(within(page(v)).getByRole("alert")).toHaveTextContent("Could not start the op: api down");
+    });
+  });
+
+  describe("drain line", () => {
+    // The contract reads opsRunId as a UUID.
+    const OPS_RUN = "6f1c2d3e-4a5b-4c6d-8e7f-001122334455";
+    const opsRun = op({ id: OPS_RUN, opsAction: "runner", status: "running" });
+    const drain = (overrides: Partial<RunnerDrain> = {}): RunnerDrain => ({
+      opsRunId: OPS_RUN,
+      runner: "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01",
+      since: ago(60_000),
+      until: new Date(Date.now() + 9 * 60_000).toISOString(),
+      ...overrides,
+    });
+    const line = (v: View) => within(page(v)).findByRole("region", { name: "Drain before a restart of the runner" });
+    // Two running runs of the team, and the ops run that drains, which the line does not list.
+    // A new list for each call, so that a test that changes its list changes no other test.
+    const running = () => [
+      run({ id: "r1", issue: "WT-1", kind: "implementation", status: "running" }),
+      run({ id: "r2", issue: "WT-2", kind: "review", status: "running" }),
+      opsRun,
+    ];
+    const client = (state: () => RunnerDrain | null, overrides: Parameters<typeof fakeClient>[0] = {}) =>
+      fakeClient({
+        ops: async () => ops({ last: { runner: opsRun, pull: null, up: null, release: null } }),
+        runners: async () => [runnerState("WT", { drain: state() })],
+        runs: async () => running(),
+        ...overrides,
+      });
+
+    it("shows no line and loads no running runs with no drain", async () => {
+      const c = client(() => null);
+      const v = view(c, COMMANDS);
+      await buttons(v);
+      await act(async () => {});
+      expect(within(page(v)).queryByText("Drain before a restart of the runner")).not.toBeInTheDocument();
+      expect(within(page(v)).queryByRole("button", { name: "Go on now" })).not.toBeInTheDocument();
+      expect(c.runs.list).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["Commands", COMMANDS],
+      ["Releases", "/ops"],
+    ])("shows the op, the two running runs with links and the time left in the %s tab", async (_, path) => {
+      const c = client(() => drain());
+      const v = view(c, path);
+      const region = await line(v);
+      expect(within(region).getByRole("link", { name: "Restart the runner" })).toHaveAttribute("href", `/runs/${OPS_RUN}`);
+      const list = await within(region).findByRole("list", { name: "The restart waits for these runs:" });
+      const links = within(list).getAllByRole("link");
+      expect(links.map((l) => [l.textContent, l.getAttribute("href")])).toEqual([
+        ["WT-1", "/runs/r1"],
+        ["WT-2", "/runs/r2"],
+      ]);
+      expect(within(region).getByText(/^\d+m \d+s left$/)).toHaveTextContent(/^(8m 5\ds|9m 0s) left$/);
+      expect(within(region).getByRole("button", { name: "Go on now" })).toBeEnabled();
+      expect(c.runs.list).toHaveBeenCalledWith({ status: "running", team: "WT" });
+    });
+
+    it("names a drain of make runner or make up in a console", async () => {
+      const v = view(client(() => drain({ opsRunId: null })), COMMANDS);
+      expect(within(await line(v)).getByText("From make runner or make up in a console")).toBeInTheDocument();
+    });
+
+    it("says that the restart runs soon when only the ops run runs", async () => {
+      const region = await line(view(client(() => drain(), { runs: async () => [opsRun] }), COMMANDS));
+      expect(await within(region).findByText("No run is running. The restart runs soon.")).toBeInTheDocument();
+      expect(within(region).queryByRole("list")).not.toBeInTheDocument();
+    });
+
+    it("names the link Open the op when the op that drains is not the last op of its action", async () => {
+      const region = await line(view(client(() => drain(), { ops: async () => ops() }), COMMANDS));
+      expect(within(region).getByRole("link", { name: "Open the op" })).toHaveAttribute("href", `/runs/${OPS_RUN}`);
+    });
+
+    it("shows no error of a press of an old drain on the line of a new drain", async ({ signal }) => {
+      const user = setupUser(signal);
+      let state: RunnerDrain | null = drain();
+      const v = view(client(() => state, { endDrain: () => Promise.reject(new Error("HTTP 500")) }), COMMANDS);
+      const region = await line(v);
+      await user.click(within(region).getByRole("button", { name: "Go on now" }));
+      expect(await within(region).findByRole("alert")).toBeInTheDocument();
+      state = drain({ opsRunId: null, since: ago(1_000) });
+      await act(async () => changes.change("runner_report"));
+      expect(await within(await line(v)).findByText("From make runner or make up in a console")).toBeInTheDocument();
+      expect(within(await line(v)).queryByRole("alert")).not.toBeInTheDocument();
+    });
+
+    it("shows the line on the change event of the runner, and the new running runs on a change of the runs", async () => {
+      let state: RunnerDrain | null = null;
+      let list = running();
+      const c = client(() => state, { runs: async () => list });
+      const v = view(c, COMMANDS);
+      await buttons(v);
+      state = drain();
+      await act(async () => changes.change("runner_report"));
+      const region = await line(v);
+      expect(await within(region).findAllByRole("listitem")).toHaveLength(2);
+      list = list.slice(1);
+      await act(async () => changes.change("runs"));
+      await vi.waitFor(() => expect(within(region).getAllByRole("listitem")).toHaveLength(1));
+      state = null;
+      await act(async () => changes.change("runner_report"));
+      await vi.waitFor(() => expect(within(page(v)).queryByText("Drain before a restart of the runner")).not.toBeInTheDocument());
+    });
+
+    it("ends the drain of the team on a press of Go on now, and the line goes", async ({ signal }) => {
+      const user = setupUser(signal);
+      const first = drain();
+      let state: RunnerDrain | null = first;
+      const c = client(() => state, {
+        endDrain: async () => {
+          state = null;
+        },
+      });
+      const v = view(c, COMMANDS);
+      await user.click(within(await line(v)).getByRole("button", { name: "Go on now" }));
+      expect(c.runners.endDrain).toHaveBeenCalledTimes(1);
+      expect(c.runners.endDrain).toHaveBeenCalledWith({ team: "WT", since: first.since });
+      await vi.waitFor(() => expect(within(page(v)).queryByText("Drain before a restart of the runner")).not.toBeInTheDocument());
+    });
+
+    it("says that the drain ended and keeps the focus in the page when the line goes after Go on now", async ({ signal }) => {
+      const user = setupUser(signal);
+      let state: RunnerDrain | null = drain();
+      const c = client(() => state, {
+        endDrain: async () => {
+          state = null;
+        },
+      });
+      const v = view(c, COMMANDS);
+      within(await line(v)).getByRole("button", { name: "Go on now" }).focus();
+      await user.keyboard("{Enter}");
+      await vi.waitFor(() => expect(within(page(v)).queryByText("Drain before a restart of the runner")).not.toBeInTheDocument());
+      expect(document.activeElement).not.toBe(document.body);
+      expect(page(v)).toContainElement(document.activeElement as HTMLElement);
+      expect(announcement(v)).toHaveTextContent("The drain ended. The restart runs now.");
+    });
+
+    it("gives the focus to the tab panel when the drain ends after Go on now and the focus is on the body", async ({ signal }) => {
+      const user = setupUser(signal);
+      let state: RunnerDrain | null = drain();
+      // A browser moves the focus from the disabled button to the body. jsdom does not, so the stub does it.
+      const endDrain = async () => {
+        (document.activeElement as HTMLElement | null)?.blur();
+        expect(document.activeElement).toBe(document.body);
+        state = null;
+      };
+      const v = view(client(() => state, { endDrain }), COMMANDS);
+      within(await line(v)).getByRole("button", { name: "Go on now" }).focus();
+      await user.keyboard("{Enter}");
+      await vi.waitFor(() => expect(within(page(v)).queryByText("Drain before a restart of the runner")).not.toBeInTheDocument());
+      expect(document.activeElement).toBe(within(page(v)).getByRole("tabpanel", { name: "Commands" }));
+    });
+
+    it("gives the focus to the tab panel when the line goes at a load with the focus in it", async () => {
+      let state: RunnerDrain | null = drain();
+      const v = view(client(() => state), COMMANDS);
+      within(await line(v)).getByRole("button", { name: "Go on now" }).focus();
+      state = null;
+      await act(async () => changes.change("runner_report"));
+      await vi.waitFor(() => expect(within(page(v)).queryByText("Drain before a restart of the runner")).not.toBeInTheDocument());
+      expect(document.activeElement).toBe(within(page(v)).getByRole("tabpanel", { name: "Commands" }));
+    });
+
+    it("keeps the line of a new drain when the end of the old drain arrives after it", async ({ signal }) => {
+      const user = setupUser(signal);
+      let state: RunnerDrain | null = drain();
+      let resolve = () => {};
+      const c = client(() => state, { endDrain: () => new Promise<void>((r) => (resolve = r)) });
+      const v = view(c, COMMANDS);
+      await user.click(within(await line(v)).getByRole("button", { name: "Go on now" }));
+      state = drain({ opsRunId: null, since: ago(1_000) });
+      await act(async () => changes.change("runner_report"));
+      expect(await within(await line(v)).findByText("From make runner or make up in a console")).toBeInTheDocument();
+      await act(async () => resolve());
+      expect(within(await line(v)).getByText("From make runner or make up in a console")).toBeInTheDocument();
+    });
+
+    it("gives the focus to the tab panel when a new drain replaces the line before the end of the old drain arrives", async ({ signal }) => {
+      const user = setupUser(signal);
+      let state: RunnerDrain | null = drain();
+      // A browser moves the focus from the disabled button to the body. jsdom does not, so the stub does it.
+      const endDrain = () => {
+        (document.activeElement as HTMLElement | null)?.blur();
+        expect(document.activeElement).toBe(document.body);
+        return new Promise<void>(() => {});
+      };
+      const v = view(client(() => state, { endDrain }), COMMANDS);
+      within(await line(v)).getByRole("button", { name: "Go on now" }).focus();
+      await user.keyboard("{Enter}");
+      state = drain({ opsRunId: null, since: ago(1_000) });
+      await act(async () => changes.change("runner_report"));
+      expect(await within(await line(v)).findByText("From make runner or make up in a console")).toBeInTheDocument();
+      expect(document.activeElement).toBe(within(page(v)).getByRole("tabpanel", { name: "Commands" }));
+    });
+
+    it("keeps the line with the error when the end of the drain fails", async ({ signal }) => {
+      const user = setupUser(signal);
+      const v = view(client(() => drain(), { endDrain: () => Promise.reject(new Error("HTTP 500")) }), COMMANDS);
+      const region = await line(v);
+      await user.click(within(region).getByRole("button", { name: "Go on now" }));
+      expect(await within(region).findByRole("alert")).toHaveTextContent("Could not end the drain: HTTP 500");
+      expect(within(region).getByRole("button", { name: "Go on now" })).toBeEnabled();
+    });
+
+    it("gives the focus back to Go on now when the end of the drain fails", async ({ signal }) => {
+      const user = setupUser(signal);
+      // A browser moves the focus from the disabled button to the body. jsdom does not, so the stub does it.
+      const endDrain = () => {
+        (document.activeElement as HTMLElement | null)?.blur();
+        expect(document.activeElement).toBe(document.body);
+        return Promise.reject(new Error("HTTP 500"));
+      };
+      const v = view(client(() => drain(), { endDrain }), COMMANDS);
+      const region = await line(v);
+      within(region).getByRole("button", { name: "Go on now" }).focus();
+      await user.keyboard("{Enter}");
+      expect(await within(region).findByRole("alert")).toHaveTextContent("Could not end the drain: HTTP 500");
+      expect(document.activeElement).toBe(within(region).getByRole("button", { name: "Go on now" }));
+    });
+
+    it("hides the line at until, also when no load ends", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const v = view(client(() => drain({ until: new Date(Date.now() + 3_000).toISOString() })), COMMANDS);
+      await line(v);
+      await act(async () => vi.advanceTimersByTime(CLOCK_MS));
+      expect(within(page(v)).queryByText("Drain before a restart of the runner")).not.toBeInTheDocument();
     });
   });
 

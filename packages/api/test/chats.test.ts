@@ -167,7 +167,7 @@ describe("POST /chats/:id/messages", () => {
     const sent = await call("POST", `/chats/${chat.id}/messages`, { text: "Go on" });
     expect(sent.status).toBe(201);
     expect(sent.body).toMatchObject({ chatId: chat.id, watchId: null, author: "user", text: "Go on" });
-    expect(await client.wakeups.pending()).toEqual([expect.objectContaining({ runId: run.id, reason: "chat-reply", refId: sent.body.id })]);
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([expect.objectContaining({ runId: run.id, reason: "chat-reply", refId: sent.body.id })]);
     expect((await client.chats.messages(chat.id)).map((m) => m.text)).toEqual(["Go on"]);
     expect((await client.chats.get(chat.id)).messageWaits).toBe(true);
     // The agent text goes into the messages of the chat.
@@ -191,14 +191,14 @@ describe("POST /chats/:id/runs", () => {
     await client.runs.update(run.id, { status: "failed", error: "The checkout failed." });
     const message = await client.chats.send(chat.id, { text: "Go on" });
     // No agent has a session, so no wakeup goes to the failed run.
-    expect(await client.wakeups.pending()).toEqual([]);
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([]);
     expect(await client.chats.get(chat.id)).toMatchObject({ messageWaits: true, latestRunUnstarted: true });
     const started = await call("POST", `/chats/${chat.id}/runs`, { prompt: "Look into the logs" });
     expect(started.status).toBe(201);
     expect(started.body).toMatchObject({ chatId: chat.id, watchId: null, issue: null, kind: "chat", prompt: "Look into the logs", status: "queued" });
     expect((await client.chats.get(chat.id)).latestRunUnstarted).toBe(false);
     await client.runs.update(started.body.id, { status: "running", sdkSessionId: "s-2" });
-    expect(await client.wakeups.pending()).toEqual([expect.objectContaining({ runId: started.body.id, reason: "chat-reply", refId: message.id })]);
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([expect.objectContaining({ runId: started.body.id, reason: "chat-reply", refId: message.id })]);
   });
 
   it("gives 409 when the chat has an active run or is closed, 400 for an empty prompt and 404 for a watch", async () => {
@@ -235,7 +235,7 @@ describe("Close and Open", () => {
     await client.runs.interrupt(run.id, "The runner stopped.");
     expect(await call("POST", `/chats/${chat.id}/close`)).toEqual(refused);
     expect(await client.runs.get(run.id)).toMatchObject({ status: "interrupted" });
-    expect(await client.wakeups.pending()).toEqual([expect.objectContaining({ runId: run.id, reason: "runner-restarted" })]);
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([expect.objectContaining({ runId: run.id, reason: "runner-restarted" })]);
     expect((await client.chats.get(chat.id)).closedAt).toBeNull();
   });
 
@@ -248,12 +248,12 @@ describe("Close and Open", () => {
     await client.runs.update(run.id, { status: "waiting" });
     await client.extractions.file(filed.id);
     const message = await client.chats.send(chat.id, { text: "Go on" });
-    expect((await client.wakeups.pending()).map((w) => w.reason).sort()).toEqual(["chat-reply", "file-extraction"]);
+    expect((await client.wakeups.pending({ team: "WT" })).map((w) => w.reason).sort()).toEqual(["chat-reply", "file-extraction"]);
     const closed = await client.chats.close(chat.id);
     expect(closed.closedAt).not.toBeNull();
     expect(await client.runs.get(run.id)).toMatchObject({ status: "done" });
     // The runner still files the filed extraction.
-    expect(await client.wakeups.pending()).toEqual([expect.objectContaining({ reason: "file-extraction", refId: filed.id })]);
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([expect.objectContaining({ reason: "file-extraction", refId: filed.id })]);
     const rows = await db.select().from(wakeups).where(eq(wakeups.runId, run.id));
     expect(rows.find((w) => w.reason === "chat-reply")).toMatchObject({ refId: message.id, ackedAt: expect.any(String), delivered: false });
     expect((await client.chats.extractions(chat.id)).find((e) => e.id === recorded.id)).toMatchObject({ status: "unfiled" });
@@ -279,7 +279,7 @@ describe("Close and Open", () => {
       chatId: chat.id,
       answer: { optionKey: null, text: "The chat is closed. No run reads this answer.", answeredBy: "watchtower" },
     });
-    expect(await client.wakeups.pending()).toEqual([]);
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([]);
   });
 
   it("Close keeps a file-extraction wakeup: the runner still files the extraction", async () => {
@@ -289,7 +289,7 @@ describe("Close and Open", () => {
     await client.runs.update(run.id, { status: "done" });
     await client.extractions.file(recorded.id);
     await client.chats.close(chat.id);
-    expect(await client.wakeups.pending()).toEqual([expect.objectContaining({ reason: "file-extraction", refId: recorded.id })]);
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([expect.objectContaining({ reason: "file-extraction", refId: recorded.id })]);
   });
 
   it("Open sets closedAt null, an open chat stays as it is, and the chat takes messages again", async () => {
@@ -371,8 +371,8 @@ describe("the runner of a team and the chats of the team", () => {
     await report(client, "NS");
     const ns = await client.chats.start({ prompt: "Look", team: "NS" });
     const wt = await client.chats.start({ prompt: "Look" });
-    expect(await client.runs.claim()).toMatchObject({ id: wt.run.id, chatId: wt.chat.id });
-    expect(await client.runs.claim()).toBeNull();
+    expect(await client.runs.claim({ team: "WT" })).toMatchObject({ id: wt.run.id, chatId: wt.chat.id });
+    expect(await client.runs.claim({ team: "WT" })).toBeNull();
     expect(await client.runs.claim({ team: "NS" })).toMatchObject({ id: ns.run.id });
     expect((await client.runs.list({ team: "NS" })).map((r) => r.id)).toEqual([ns.run.id]);
     expect((await client.runs.list({ team: "WT" })).map((r) => r.id)).toEqual([wt.run.id]);
@@ -382,7 +382,7 @@ describe("the runner of a team and the chats of the team", () => {
       await client.chats.send(chat.id, { text: "Go on" });
     }
     expect((await client.wakeups.pending({ team: "NS" })).map((w) => w.runId)).toEqual([ns.run.id]);
-    expect((await client.wakeups.pending()).map((w) => w.runId)).toEqual([wt.run.id]);
+    expect((await client.wakeups.pending({ team: "WT" })).map((w) => w.runId)).toEqual([wt.run.id]);
   });
 
   it("allows one active run in a chat", async () => {

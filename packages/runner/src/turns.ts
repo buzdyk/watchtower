@@ -158,8 +158,11 @@ export function createTurns({
       });
       return stoppedNow || stored?.status === "failed" ? "failed" : outcome;
     }
-    // The end carries this runner: 409 when another runner resumed the run.
-    const update = outcome === "failed" ? { status: outcome, error, runner: runner } : { status: outcome, runner: runner };
+    // The end carries this runner: 409 when another runner resumed the run. A handoff run that handed back says so, so
+    // the queue of a later handoff does not count it (ADR 0039).
+    const handBack = r.kind === "handoff" && handedBack ? { handedBack: true as const } : {};
+    const update =
+      outcome === "failed" ? { status: outcome, error, runner: runner } : { status: outcome, runner: runner, ...handBack };
     let stoppedNow = false;
     const stored = await client.runs.update(r.id, update).then(
       () => true,
@@ -189,14 +192,18 @@ export function createTurns({
       const prUrl = afterMerge ? watch.prUrl : (turnPrUrl ?? watch.runs.find((x) => x.id === r.id)?.prUrl);
       if (!prUrl || !watch.prUrl || !watch.prOpenedAt || watch.prMergedAt || !samePr(prUrl, watch.prUrl)) return;
       const opened = Date.parse(watch.prOpenedAt);
-      // prOpenedAt is the open time on GitHub, so a handoff run that failed before the watch took the PR can be
-      // later than it: after a dev run, a failed handoff run does not count. After a merge run, it counts, so a
-      // failed handoff gets no second queue: the user or the overseer starts it. An update of an earlier handoff
-      // run moves updatedAt: the user then starts the handoff run.
-      const counts = (x: Run) => x.kind === "handoff" && (afterMerge || x.status !== "failed") && Date.parse(x.updatedAt) >= opened;
+      // A handoff run counts when its last update is not before the open of the PR. After a dev run, a failed handoff
+      // run does not count. A handoff run that handed back counts only after a merge run, until a later dev run ends
+      // done (ADR 0039). The runs of the watch come in the order of their creation.
+      const devDoneAfter = (i: number) => watch.runs.some((d, j) => j > i && d.kind === "implementation" && d.status === "done");
+      const counts = (x: Run, i: number) =>
+        x.kind === "handoff" &&
+        (!x.handedBack || (afterMerge && !devDoneAfter(i))) &&
+        (afterMerge || x.status !== "failed") &&
+        Date.parse(x.updatedAt) >= opened;
       if (watch.runs.some(counts)) return;
-      // After a merge run, only when the last dev run ended done with the PR. The run data stores no hand back: only the
-      // Scoping check below finds a dev run that handed back.
+      // After a merge run, only when the last dev run ended done with the PR. The run data stores no hand back of a dev
+      // run: the Scoping check below finds a dev run that handed back.
       const dev = watch.runs.findLast((x) => x.kind === "implementation");
       if (afterMerge && (dev?.status !== "done" || !dev.prUrl || !samePr(dev.prUrl, watch.prUrl))) return;
       // An issue in Scoping is not finished: a hand back left it there.

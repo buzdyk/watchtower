@@ -48,6 +48,8 @@ export type GitHubPort = {
   setPrBody: (input: { cwd: string; url: string; body: string }) => Promise<void>;
   // Marks a draft PR ready for review.
   markPrReady: (input: { cwd: string; url: string }) => Promise<void>;
+  // Puts a ready PR back to draft (ADR 0039). A PR that is a draft gets no write.
+  markPrDraft: (input: { cwd: string; url: string }) => Promise<void>;
   // The state of the PR, when it merged, and its base branch (baseRefName). mergedAt is null while the PR is
   // not merged.
   prState: (input: { cwd: string; url: string }) => Promise<PrState & { base: string }>;
@@ -479,6 +481,13 @@ export function createGitHub({
 
     async markPrReady({ cwd, url }) {
       await run("gh", ["pr", "ready", url], cwd);
+    },
+
+    async markPrDraft({ cwd, url }) {
+      const out = await run("gh", ["pr", "view", url, "--json", "isDraft"], cwd);
+      const { isDraft } = JSON.parse(out) as { isDraft?: unknown };
+      if (typeof isDraft !== "boolean") throw new Error(`gh pr view gave the draft flag ${JSON.stringify(isDraft)} for ${url}`);
+      if (!isDraft) await run("gh", ["pr", "ready", url, "--undo"], cwd);
     },
 
     async prState({ cwd, url }) {

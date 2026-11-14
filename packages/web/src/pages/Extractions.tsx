@@ -14,13 +14,14 @@ import { flushSync } from "react-dom";
 import {
   DEV_CUTOFF,
   EXTRACTION_PAGE_MAX,
-  ExtractionTeam,
   type Extraction,
   type ExtractionAction,
   type ExtractionHint,
   type ExtractionStatus,
   type FileThen,
   type Run,
+  type Team,
+  WORKTREE_RUN_KINDS,
 } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { NewCount } from "../components/Announce.tsx";
@@ -31,6 +32,7 @@ import { Markdown } from "../components/Markdown.tsx";
 import { PageState } from "../components/PageBody.tsx";
 import { Time } from "../components/Time.tsx";
 import { floorPercent } from "../percent.ts";
+import { pickerTeams, useTeams, useTeamsFailed } from "../runners.tsx";
 import { topicsOf } from "../topics.ts";
 import { useUnfiledExtractions, withChange } from "../unfiledExtractions.tsx";
 import { useLive } from "../useLive.ts";
@@ -38,18 +40,25 @@ import { ownerPath } from "../owner.ts";
 
 export const unfiledCount = (list: Extraction[]) => list.filter((e) => e.status === "unfiled").length;
 
-// True when Fix here can go to the latest run of a watch: the run has a worktree, is not an answer run and is
-// not stopped. An answer run does not push (ADR 0025), and a stopped run gets no wakeup, so the api refuses Fix
-// here with 409.
-export const fixesHere = (latest: Pick<Run, "kind" | "worktree" | "stoppedAt"> | undefined) =>
-  Boolean(latest?.worktree) && latest?.kind !== "answer" && !latest?.stoppedAt;
+// Where Fix here goes, or null when it is not available. now: the latest run of the watch has a worktree. next:
+// the latest run gets a worktree before its agent starts: it is queued, or the runner claimed it and sets it up. The
+// fix then waits for that run. An answer run does not push (ADR 0025), and a stopped run, or a done or failed run
+// with no session, gets no wakeup, so the api refuses Fix here with 409.
+export type FixHere = "now" | "next" | null;
+export const fixesHere = (latest: Pick<Run, "kind" | "status" | "worktree" | "stoppedAt" | "sdkSessionId"> | undefined): FixHere => {
+  if (!latest || latest.kind === "answer" || latest.stoppedAt) return null;
+  if ((latest.status === "done" || latest.status === "failed") && !latest.sdkSessionId) return null;
+  if (latest.worktree) return "now";
+  const setsUp = latest.status === "queued" || (latest.status === "running" && !latest.sdkSessionId);
+  return setsUp && WORKTREE_RUN_KINDS.includes(latest.kind) ? "next" : null;
+};
 
 // Why Fix here is disabled: the rule of fixesHere and of the merge (ADR 0016).
 const NOT_FIXABLE =
   "Fix here needs a latest run of the watch with a worktree, not an answer run and not stopped, and a PR that did not merge. A queued run gets its worktree when it starts.";
 
 // An extraction with the facts of its watch that the row needs.
-type WatchedExtraction = { extraction: Extraction; fixable: boolean; open: boolean };
+type WatchedExtraction = { extraction: Extraction; fixable: FixHere; open: boolean };
 
 type Tab = "open" | "processed";
 const TABS: { key: Tab; label: string; status: ExtractionStatus[]; empty: string }[] = [
@@ -170,7 +179,7 @@ function ExtractionPage({ status, cursor, empty, drafts, onDraft, onOlder, onNew
     const done = new Map(watches.map((w) => [w.id, w.doneAt !== null] as const));
     const merged = new Set(watches.filter((w) => w.prMergedAt).map((w) => w.id));
     // The runs are newest first, so the first run of a watch is its latest run.
-    const latest = new Map<string, boolean>();
+    const latest = new Map<string, FixHere>();
     for (const r of runs) if (r.watchId !== null && !latest.has(r.watchId)) latest.set(r.watchId, fixesHere(r));
     // load: a new object for each load. A change of one row keeps it.
     return { list: toWatched(page.items, done, latest, merged), next: page.next, load: {} };
@@ -336,29 +345,28 @@ function ExtractionPage({ status, cursor, empty, drafts, onDraft, onOlder, onNew
   );
 }
 
-// done: true for a done watch. latest: true when Fix here can go to the latest run of the watch (fixesHere).
+// done: true for a done watch. latest: where Fix here goes in the watch (fixesHere).
 // merged: the watches whose PR merged, with no Fix here (ADR 0016). The list keeps the order of the api, also on a
 // change: a filed row stays where it is until the next load.
 export function toWatched(
   extractions: Extraction[],
   done: Map<string, boolean>,
-  latest: Map<string, boolean>,
+  latest: Map<string, FixHere>,
   merged: Set<string>,
 ): WatchedExtraction[] {
   return extractions.map((extraction) => {
     // A watch that is not in the list has not loaded: it gets no action that needs an open watch. A chat keeps its
     // unfiled extractions also when it is closed, and has no Fix here (ADR 0038).
-    if (extraction.watchId === null) return { extraction, open: true, fixable: false };
+    if (extraction.watchId === null) return { extraction, open: true, fixable: null };
     const open = done.get(extraction.watchId) === false;
-    return { extraction, open, fixable: open && !merged.has(extraction.watchId) && latest.get(extraction.watchId) === true };
+    return { extraction, open, fixable: open && !merged.has(extraction.watchId) ? (latest.get(extraction.watchId) ?? null) : null };
   });
 }
 
 type ListProps = {
   extractions: Extraction[];
-  // True when Fix here can go to the latest run of the watch (fixesHere): an unfiled extraction then also has
-  // "Fix here".
-  fixable: boolean;
+  // Where Fix here goes in the watch (fixesHere): when not null, an unfiled extraction also has "Fix here".
+  fixable: FixHere;
   // True when the watch has loaded and is not done: a fixing extraction then has "Back to unfiled".
   open: boolean;
   onChange: (extraction: Extraction) => void;
@@ -383,7 +391,7 @@ export function ExtractionList({ extractions, fixable, open, onChange }: ListPro
 
 type CardProps = {
   extraction: Extraction;
-  fixable: boolean;
+  fixable: FixHere;
   open: boolean;
   onChange: (extraction: Extraction) => void;
   // Icon links at the end of the header line, for example to the watch of the extraction.
@@ -398,7 +406,7 @@ type CardProps = {
 // The button that opens the file form, and so the start after the filing.
 type FileAction = "file" | FileThen;
 // The open form of a row: its action and the fields as the user edited them.
-type DraftFields = { action: FileAction; title: string; body: string; team: ExtractionTeam };
+type DraftFields = { action: FileAction; title: string; body: string; team: Team };
 // openedOn: the status of the row when the form opened. sending: the send of the form while the api has not
 // answered. error: the error of the last send. A row that mounts again during the send shows the send, and its
 // result.
@@ -637,19 +645,21 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
                 <HintPercent hint={e.hint} action="drop" />
               </button>
               {/* Fix here shows also when the latest run of the watch cannot take the fix, disabled, so the Jev
-                  percent of fix stays in view. The note says why. */}
-              <button
-                type="button"
-                className={kind("fix")}
-                disabled={sending || !fixable}
-                aria-describedby={fixable ? undefined : `${id}-fix`}
-                title={fixable ? undefined : NOT_FIXABLE}
-                onClick={() => send(() => client.extractions.fixHere(e.id))}
-              >
-                Fix here
-                <HintPercent hint={e.hint} action="fix" />
-              </button>
-              {!fixable && (
+                  percent of fix stays in view. The note says why. A chat has no Fix here (ADR 0038). */}
+              {!e.chatId && (
+                <button
+                  type="button"
+                  className={kind("fix")}
+                  disabled={sending || !fixable}
+                  aria-describedby={fixable === "next" ? `${id}-fix-next` : fixable ? undefined : `${id}-fix`}
+                  title={fixable ? undefined : NOT_FIXABLE}
+                  onClick={() => send(() => client.extractions.fixHere(e.id))}
+                >
+                  Fix here
+                  <HintPercent hint={e.hint} action="fix" />
+                </button>
+              )}
+              {!fixable && !e.chatId && (
                 <span id={`${id}-fix`} className="visually-hidden">
                   {NOT_FIXABLE}
                 </span>
@@ -673,6 +683,11 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
                 </button>
               ))}
             </div>
+          )}
+          {fileable && fixable === "next" && (
+            <p id={`${id}-fix-next`} className="fix-next-note">
+              The latest run of the watch has no worktree yet. Fix here goes to the next run.
+            </p>
           )}
           {refileable && (
             <div className="actions">
@@ -719,7 +734,7 @@ type FormProps = {
   onDraft: ((draft: DraftFields) => void) | undefined;
   sending: boolean;
   onCancel: () => void;
-  onSubmit: (input: { title: string; body: string; team: ExtractionTeam }) => void;
+  onSubmit: (input: { title: string; body: string; team: Team }) => void;
 };
 
 // The label of the submit button for each action.
@@ -735,6 +750,11 @@ function FileForm({ extraction, action, draft, autoFocus, onDraft, sending, onCa
     team: draft?.team ?? extraction.team,
   }));
   const { title, body, team } = fields;
+  // The teams of GET /runners, WT first (ADR 0033). The team of the extraction stays in the list after its runner
+  // report is gone, so the select still shows it.
+  const runners = pickerTeams(useTeams());
+  const teams = runners.includes(team) ? runners : [...runners, team];
+  const failed = useTeamsFailed();
   const edit = (change: Partial<typeof fields>) => {
     const next = { ...fields, ...change };
     setFields(next);
@@ -761,13 +781,18 @@ function FileForm({ extraction, action, draft, autoFocus, onDraft, sending, onCa
         </div>
         <div className="field">
           <label htmlFor={`${id}-team`}>Team</label>
-          <select id={`${id}-team`} value={team} onChange={(e) => edit({ team: ExtractionTeam.parse(e.target.value) })}>
-            {ExtractionTeam.options.map((t) => (
+          <select id={`${id}-team`} value={team} onChange={(e) => edit({ team: e.target.value })}>
+            {teams.map((t) => (
               <option key={t} value={t}>
                 {t}
               </option>
             ))}
           </select>
+          {failed && (
+            <p className="card-meta" role="status">
+              Could not load the teams: the list has only WT and the team of the extraction.
+            </p>
+          )}
         </div>
       </fieldset>
       <div className="actions">

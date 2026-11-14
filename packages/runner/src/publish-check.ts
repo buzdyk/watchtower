@@ -142,8 +142,8 @@ export function createPublishCheck({
   // A comment that starts with "Live in <tag> (" is the comment of the release: the issue gets no second one. The
   // match takes the whole tag, so release-1 does not match release-12.
   async function commentOnce(key: string, tag: string, body: string): Promise<void> {
-    const bodies = await linear.comments(key);
-    if (bodies.some((b) => b.startsWith(`Live in ${tag} (`))) return;
+    const comments = await linear.comments(key);
+    if (comments.some(({ body: b }) => b.startsWith(`Live in ${tag} (`))) return;
     await linear.comment(key, body);
   }
 

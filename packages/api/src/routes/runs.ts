@@ -10,6 +10,7 @@ import {
   CreateReplyRound,
   CreateRun,
   HANDOFF_SHAPE_IS_SET,
+  HANDOFF_SHAPE_NOT_SET,
   INTERRUPT_LIMIT,
   InterruptRun,
   NOT_A_HANDOFF_RUN,
@@ -56,6 +57,7 @@ import { ACTIVITY_RETENTION_DAYS, insertActivity, listRunActivity } from "./acti
 import { findBundleVersion } from "./bundles.ts";
 import { endChecks } from "./checks.ts";
 import { requireChat, requireChatOpen } from "./chats.ts";
+import { withdrawWaitingFixes } from "./extractions.ts";
 import { giveBackMessage, insertMessage, wakeForWaitingMessages } from "./messages.ts";
 import { byOwner, ownerOf, requireWatchRun } from "./owner.ts";
 import { failRunningRelease, finishRelease } from "./releases.ts";
@@ -344,7 +346,9 @@ export async function insertRun(
 
 // Stops the run with the error: the run fails and gets stoppedAt, the lock against each write that makes it active
 // again. Each pending wakeup of the run that starts a turn gets an ack with delivered false: no agent got it. A
-// chat-reply message goes to a later run of the watch. The runner gets a run-stopped wakeup.
+// chat-reply message goes to a later run of the watch, but a Fix here message that waits is withdrawn
+// (withdrawWaitingFixes). The wakeup of a turn that the agent started has an ack from the runner already, so the stop
+// does not change it. The runner gets a run-stopped wakeup.
 export async function stopRun(tx: Store, run: RunRow, error: string): Promise<RunRow> {
   const at = now();
   const [row] = await tx
@@ -358,6 +362,7 @@ export async function stopRun(tx: Store, run: RunRow, error: string): Promise<Ru
     .where(and(eq(wakeups.runId, run.id), isNull(wakeups.ackedAt), notInArray(wakeups.reason, keptOnStop)))
     .returning(fields(wakeups));
   for (const wakeup of acked) if (wakeup.reason === "chat-reply") await giveBackMessage(tx, wakeup, wakeup.refId);
+  await withdrawWaitingFixes(tx, row!);
   await addWakeup(tx, { reason: "run-stopped", runId: run.id, refId: run.id });
   await endOpsWatch(tx, run, row!);
   return row!;
@@ -471,6 +476,36 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
             throw conflict(HANDOFF_SHAPE_IS_SET);
           }
         }
+        // The outcome of a handoff run (ADR 0031) has the same gate as the shape. A second write replaces it. Its nulls
+        // follow the shape: the slice counts exist only in a full review, and a shot-only count only in a shots proof.
+        if (input.handoffOutcome !== undefined) {
+          if (run.kind !== "handoff") throw conflict(NOT_A_HANDOFF_RUN);
+          const shape = input.handoffShape ?? run.handoffShape;
+          if (shape === null) throw conflict(HANDOFF_SHAPE_NOT_SET);
+          requireNotStopped(run);
+          if (run.status !== "running") throw conflict(RUN_IS_NOT_RUNNING);
+          requireTurnRunner(run, input.runner);
+          const outcome = input.handoffOutcome;
+          const sliceSet = outcome.sliceBlocking !== null && outcome.sliceNonBlocking !== null;
+          const sliceNull = outcome.sliceBlocking === null && outcome.sliceNonBlocking === null;
+          if (shape.review === "full" && !sliceSet) {
+            throw new HttpError(400, { error: "a full review gives sliceBlocking and sliceNonBlocking" });
+          }
+          if (shape.review === "light" && !sliceNull) {
+            throw new HttpError(400, { error: "a light review has no slice grill: sliceBlocking and sliceNonBlocking are null" });
+          }
+          if (shape.proof === "output" && outcome.shotOnlyDefects !== null) {
+            throw new HttpError(400, { error: "an output proof takes no shot: shotOnlyDefects is null" });
+          }
+        }
+        // Only a handoff run hands back with its PR (ADR 0039), and only the runner of its turn writes the flag: a late
+        // write of a turn that another runner took gets 409. hand_back writes it alone, on the running run, and the
+        // end of the turn writes it again with the status.
+        if (input.handedBack !== undefined) {
+          if (run.kind !== "handoff") throw conflict(NOT_A_HANDOFF_RUN);
+          if (input.status === undefined && run.status !== "running") throw conflict(RUN_IS_NOT_RUNNING);
+          requireTurnRunner(run, input.runner);
+        }
         const { wakeupId, runner = null } = input;
         // The change to running with a wakeup is the lock of the turn of that wakeup: a runner that read the
         // wakeup before another runner ended its turn gets 409. The global write lock (ADR 0014) keeps the
@@ -560,6 +595,9 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         // watch that waits then gets a chat-reply wakeup for the run. The wakeups come before the end of an
         // ops watch, so that its checks of Mark done see them and the watch stays open.
         if (!run.sdkSessionId && row.sdkSessionId) await wakeForWaitingMessages(tx, row);
+        // The run ended with no session, for example a setup step of the claim failed: no agent reads a Fix here
+        // message that waits.
+        if (isEnded(row.status) && !row.sdkSessionId) await withdrawWaitingFixes(tx, row);
         await endOpsWatch(tx, run, row);
         return withStack(tx, row);
       });
@@ -583,6 +621,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
             .set({ status: "failed", error, updatedAt: now() })
             .where(eq(runs.id, run.id))
             .returning(fields(runs));
+          if (!row!.sdkSessionId) await withdrawWaitingFixes(tx, row!);
           await endOpsWatch(tx, run, row!);
           return withStack(tx, row!);
         }

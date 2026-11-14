@@ -2,6 +2,7 @@ import type { Client, DiskSpace, ReportDisk } from "@watchtower/contract";
 import { DOCKER_DISK, type DiskPort, formatGib, lowDisks, PRUNE_COOLDOWN_MS } from "./disk.ts";
 import type { ExecResult } from "./ops.ts";
 import { periodic } from "./periodic.ts";
+import type { TeamClient } from "./team.ts";
 
 // The lines at the end of the output of the prune that the log keeps.
 const PRUNE_LOG_LINES = 10;
@@ -15,7 +16,7 @@ export function createDiskJob({
   now,
   log,
 }: {
-  client: Client;
+  client: TeamClient;
   port: DiskPort;
   diskReportMs: number;
   now: () => number;

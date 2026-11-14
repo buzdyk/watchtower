@@ -107,6 +107,39 @@ Rejected:
   ([ADR 0015](0015-the-text-that-goes-to-jev.md)), and the paths with their line counts are
   enough to judge the size and the kind of a PR.
 
+### The outcome record
+
+`Run.handoffOutcome` records what the review and the proof of a handoff run found, for the
+calibration of the thresholds. The main agent records it with `record_handoff_outcome` in step 6,
+before `close_review`. The push gate denies the tool to a subagent. A second call replaces the
+record: when `close_review` fails and the agent fixes again, it records the new counts. A run
+that ends with no call keeps a null record.
+
+The record holds only the counts that the other records do not have:
+
+| Field | Count |
+| -- | -- |
+| `sliceBlocking`, `sliceNonBlocking` | The findings of the step 1 slice grill of a `full` review, after the merge of the reports. Null in a `light` review. |
+| `regrillBlocking` | The new blockers that the re-grills of steps 3 to 6 found in the fixes, the sum of each pass. |
+| `proofDefects` | The defects that the step 5 proof showed. |
+| `shotOnlyDefects` | Of them, the defects that only a screenshot or a video showed. Null when the proof took no shot, and in an `output` proof. |
+
+The review round of the run holds the findings of the reviewer's seat, and
+`scripts/handoff-stats` gives the later misses: the answer runs and the extractions after the
+merge. `scripts/handoff-stats --buckets` puts each run in a bucket of 0.05 by its `pLight` and
+by its `pOutput`, and counts the outcomes of each bucket. A run with a null probability is in no
+bucket. A run with no outcome counts only in the `no-outcome` column of its bucket.
+
+A `full` run with a slice-grill blocker is the proxy for a blocker that a `light` review misses.
+The fix of that blocker comes before the reviewer's seat, so the proxy can only raise a
+threshold. The eval of `packages/runner/eval/handoff` gives the first lower threshold. After it,
+the `light` runs in the lower band give the direct outcome.
+
+Rejected:
+
+- Shadow mode, a `light` review that also runs on each `full` run: it doubles the cost of the
+  review. It is an option only when the report shows that the proxy is the limit.
+
 ## Consequences
 
 - A small PR gets `light` review when Jev is sure, and a small web PR also gets `output` proof.
@@ -117,6 +150,8 @@ Rejected:
 - The watch page shows the shape and the reason for each axis.
 - `scripts/handoff-stats` gives the hours, the subagents, the tool calls and the misses of the
   handoff runs for each shape.
+- `scripts/handoff-stats --buckets` gives the outcomes of the handoff runs for each bucket of
+  `pLight` and `pOutput`. A change of a threshold goes to this ADR and to the contract.
 - A change to the steps of `/handoff-pr` goes to the instruction blocks in the runner too.
 - Answer runs and merge runs keep their process.
 
@@ -127,4 +162,4 @@ Rejected:
   [0034](0034-the-store-holds-the-instructions-of-the-runs.md).
 - Skills: `handoff-pr` of the `wt` bundle (`/bundles/wt` in the web app).
 - Issues: WT-758 (handoff shapes), WT-430 (a limit for each repo), WT-111 (the skills in the
-  runner).
+  runner), WT-816 (the outcome record), WT-815 (the thresholds).

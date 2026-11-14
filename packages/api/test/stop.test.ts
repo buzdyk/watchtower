@@ -20,7 +20,7 @@ async function expect409(promise: Promise<unknown>, message: string) {
 }
 
 // The pending wakeups of the run.
-const pendingOf = async (client: Client, runId: string) => (await client.wakeups.pending()).filter((w) => w.runId === runId);
+const pendingOf = async (client: Client, runId: string) => (await client.wakeups.pending({ team: "WT" })).filter((w) => w.runId === runId);
 
 // A run of WT-1 in the status, whose agent has a session. The turn of a running run is of RUNNER.
 async function runIn(client: Client, status: "running" | "waiting" | "interrupted"): Promise<Run> {
@@ -136,6 +136,18 @@ describe("POST /runs/:id/stop", () => {
     expect(await pendingOf(client, next.id)).toEqual([expect.objectContaining({ reason: "chat-reply", refId: message.id })]);
   });
 
+  it("acks the chat-reply wakeup of the turn that the stop ends with delivered false when its message is not a Fix here message", async () => {
+    const { client, db } = await setup();
+    const run = await runIn(client, "waiting");
+    const message = await client.watches.addMessage(run.watchId!, { text: "Use SQLite." });
+    const [wakeup] = await pendingOf(client, run.id);
+    // The runner locks the turn of the wakeup, and the user stops the run before the ack.
+    await client.runs.update(run.id, { status: "running", wakeupId: wakeup!.id, runner: RUNNER });
+    await client.runs.stop(run.id);
+    const [acked] = await db.select().from(wakeups).where(eq(wakeups.id, wakeup!.id));
+    expect(acked).toMatchObject({ refId: message.id, ackedAt: expect.any(String), delivered: false });
+  });
+
   it("acks a pending question-answered wakeup with delivered false: no agent got it", async () => {
     const { client, db } = await setup();
     const run = await runIn(client, "waiting");
@@ -174,12 +186,12 @@ describe("POST /runs/:id/stop", () => {
     const source = await agentRun(client, "WT-1");
     await client.watches.setPr(source.watchId!, { prUrl: "https://github.com/buzdyk/watchtower/pull/7" });
     const recorded = await client.checks.record({ runId: source.id, title: "The Asks page lists the asks", body: "GET /asks gives 200." });
-    const { run: ops } = await client.ops.start({ action: "release" });
-    await client.runs.claim({ kind: "ops" });
+    const { run: ops } = await client.ops.start({ action: "release", team: "WT" });
+    await client.runs.claim({ kind: "ops", team: "WT" });
     const pr = { number: 7, title: "PR 7", url: "https://github.com/buzdyk/watchtower/pull/7" };
     await client.releases.finish(ops.id, { status: "done", sha: "a".repeat(40), failedStep: null, prs: [pr] });
     await client.runs.update(ops.id, { status: "done" });
-    const checkRun = (await client.runs.claim())!;
+    const checkRun = (await client.runs.claim({ team: "WT" }))!;
     expect(checkRun).toMatchObject({ kind: "check", status: "running" });
     await client.runs.stop(checkRun.id);
     expect((await client.watches.get(checkRun.watchId!)).doneAt).not.toBeNull();

@@ -90,6 +90,8 @@ export function run(overrides: Partial<Run> = {}): Run {
     bundleVersionId: null,
     bundleVersion: null,
     handoffShape: null,
+    handoffOutcome: null,
+    handedBack: false,
     ...overrides,
   });
 }

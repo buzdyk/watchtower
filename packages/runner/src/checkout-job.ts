@@ -3,6 +3,7 @@ import { type CheckoutPort, type CheckoutUpdate, failure, toReport } from "./che
 import type { FetchQueue } from "./fetch-queue.ts";
 import { periodic } from "./periodic.ts";
 import { masked } from "./run-env.ts";
+import type { TeamClient } from "./team.ts";
 
 // The reason of a check while a turn runs in the primary checkout. A skip gives it after the blocker of
 // an update, or alone when no blocker stops an update.
@@ -20,7 +21,7 @@ export function createCheckoutJob({
   now,
   log,
 }: {
-  client: Client;
+  client: TeamClient;
   // Without it, nothing updates the checkout.
   port: CheckoutPort | undefined;
   // The primary checkout, for the log line of a fast-forward.

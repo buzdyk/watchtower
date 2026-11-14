@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { and, asc, eq, isNotNull, type SQL, sql } from "drizzle-orm";
 import {
   DRAIN_MS,
+  EndDrainQuery,
   LEASE_TTL_MS,
   ReleaseLease,
   type RunnerDrain,
@@ -15,7 +16,7 @@ import {
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { runnerReport } from "../db/schema.ts";
-import { HttpError, now, readBody, teamOf } from "../http.ts";
+import { HttpError, now, readBody, teamOf, validate } from "../http.ts";
 import { activeOpsRun } from "./runs.ts";
 
 type LeaseRow = { leaseRunner: string | null; leasePid: number | null; leaseExpiresAt: string | null };
@@ -53,7 +54,7 @@ function stateOf(team: Team, row: typeof runnerReport.$inferSelect | undefined):
 }
 
 // The team has a runner report. A row that only the lease made is not a report.
-const hasRunnerReport = async (store: Reader, team: Team) =>
+export const hasRunnerReport = async (store: Reader, team: Team) =>
   Boolean(
     await first(
       store
@@ -78,7 +79,7 @@ export const clearDrain = (tx: Store, where: SQL | undefined) =>
   tx.update(runnerReport).set(noDrain).where(and(where, isNotNull(runnerReport.drainRunner)));
 
 // GET /runners: the runner of each team that has a runner report, in the order of team. The teams of the api are
-// these teams (ADR 0033). A team with only a lease is not in the list.
+// these teams (ADR 0033). A team with only a lease or a drain record is not in the list.
 export function runnersRoutes(db: Api) {
   return new Hono().get("/", async (c) => {
     const rows = await db.select().from(runnerReport).where(isNotNull(runnerReport.reportedAt)).orderBy(asc(runnerReport.team));
@@ -190,10 +191,13 @@ export function runnerRoutes(db: Api) {
         });
         return c.json(drain);
       })
-      // The caller at the end of the drain, "Go on now" of the web app, or Ctrl-C of the CLI. 204 also with no record.
+      // Removes the drain record of the team. With since, only the record with that since goes, so that a late end of
+      // an older drain does not remove the record of a newer drain. With no since, any record goes. 204 also when no
+      // record goes: then the write changes no row and sends no event.
       .delete("/drain", async (c) => {
-        const team = teamOf(c);
-        await db.write((tx) => clearDrain(tx, eq(runnerReport.team, team)));
+        const { team, since } = validate(EndDrainQuery, c.req.query());
+        const ofSince = since === undefined ? undefined : eq(runnerReport.drainSince, since);
+        await db.write((tx) => clearDrain(tx, and(eq(runnerReport.team, team), ofSince)));
         return c.body(null, 204);
       })
   );

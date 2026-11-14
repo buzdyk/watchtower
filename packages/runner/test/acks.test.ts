@@ -37,6 +37,16 @@ describe("createAcks", () => {
     expect(lines).toEqual(["ack chat-reply m1: Error: api down"]);
   });
 
+  // The agent of the turn did not start: the retry of the ack keeps delivered false (WT-813).
+  it("retries the ack of a wakeup whose agent did not start with delivered false", async () => {
+    const { acks, client } = acksOf();
+    const w = wakeup({ id: "w1", reason: "chat-reply", refId: "m1" });
+    acks.add(w, false);
+    await acks.ackDelivered(w);
+    expect(client.wakeups.ack).toHaveBeenCalledWith("w1", { delivered: false }, { timeoutMs: STOP_ACK_TIMEOUT_MS });
+    expect(acks.has("w1")).toBe(false);
+  });
+
   it("forgets the delivered wakeups that are not pending", () => {
     const { acks } = acksOf();
     acks.add(wakeup({ id: "w1" }));

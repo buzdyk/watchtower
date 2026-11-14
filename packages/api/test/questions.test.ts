@@ -14,7 +14,7 @@ async function withRun() {
 
 // A running ops run with a heartbeat: an ops watch is the watch that has no issue (ADR 0038).
 async function opsRun(client: Client) {
-  const { run } = await client.ops.start({ action: "pull" });
+  const { run } = await client.ops.start({ action: "pull", team: "WT" });
   await client.runs.update(run.id, { status: "running" });
   return client.runs.heartbeat(run.id);
 }
@@ -58,7 +58,7 @@ describe("questions", () => {
 
     // The answer wakes the run, as in a watch with an issue. The supervisor gets the wakeup of an ops run (ADR 0017).
     await client.questions.answer(body.id, { optionKey: "b" });
-    expect(await client.wakeups.pending({ kind: "ops" })).toEqual([
+    expect(await client.wakeups.pending({ kind: "ops", team: "WT" })).toEqual([
       expect.objectContaining({ runId: run.id, reason: "question-answered", refId: body.id }),
     ]);
   });
@@ -104,7 +104,7 @@ describe("questions", () => {
       status: 409,
       body: { error: RUN_IS_RUNNING },
     });
-    expect(await client.wakeups.pending()).toEqual([expect.objectContaining({ runId: run.id, refId: question.id })]);
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([expect.objectContaining({ runId: run.id, refId: question.id })]);
 
     // The turn ends: the runner sets the run waiting, and the change to running succeeds.
     await client.runs.update(run.id, { status: "waiting" });
@@ -204,7 +204,7 @@ describe("questions", () => {
       answeredAt: expect.any(String),
     });
 
-    const wakeups = (await call("GET", "/wakeups")).body;
+    const wakeups = (await call("GET", "/wakeups?team=WT")).body;
     expect(wakeups).toEqual([
       {
         id: expect.any(String),
@@ -218,7 +218,7 @@ describe("questions", () => {
     ]);
 
     expect((await call("POST", `/questions/${question.id}/answer`, { optionKey: "b" })).status).toBe(409);
-    expect((await call("GET", "/wakeups")).body).toHaveLength(1);
+    expect((await call("GET", "/wakeups?team=WT")).body).toHaveLength(1);
   });
 
   // The answer is the lock of its wakeup: one answer, one wakeup, so one resume.
@@ -233,7 +233,7 @@ describe("questions", () => {
     expect(results.map((r) => r.status).toSorted()).toEqual([200, 409]);
     const answered = results.find((r) => r.status === 200)!.body;
     expect((await call("GET", `/questions/${question.id}`)).body.answer.optionKey).toBe(answered.answer.optionKey);
-    expect((await call("GET", "/wakeups")).body).toEqual([
+    expect((await call("GET", "/wakeups?team=WT")).body).toEqual([
       expect.objectContaining({ runId: run.id, reason: "question-answered", refId: question.id }),
     ]);
   });
@@ -272,7 +272,7 @@ describe("recorded decisions", () => {
     });
 
     expect((await client.runs.get(run.id)).status).toBe("running");
-    expect(await client.wakeups.pending()).toEqual([]);
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([]);
     expect(await client.questions.list({ status: "answered" })).toEqual([recorded]);
   });
 
@@ -349,7 +349,7 @@ describe("ADR link", () => {
   // The question, its run and the wakeups, so a test can check that a link changes none of them.
   async function snapshot(call: Awaited<ReturnType<typeof withRun>>["call"], questionId: string, runId: string) {
     const { adr: _, ...question } = (await call("GET", `/questions/${questionId}`)).body;
-    return { question, run: (await call("GET", `/runs/${runId}`)).body.status, wakeups: (await call("GET", "/wakeups")).body };
+    return { question, run: (await call("GET", `/runs/${runId}`)).body.status, wakeups: (await call("GET", "/wakeups?team=WT")).body };
   }
 
   it("links an ADR to an open question, and a new link replaces the old one", async () => {

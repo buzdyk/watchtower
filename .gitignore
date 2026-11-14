@@ -49,3 +49,6 @@ dist/
 
 # Local notes, such as agent handoffs.
 .sandbox/
+
+# The bin of the feature of the project template: scripts/project-devcontainer copies it from packages/runner/bin.
+devcontainer/project/.devcontainer/watchtower-runner/watchtower

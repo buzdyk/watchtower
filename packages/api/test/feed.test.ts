@@ -39,7 +39,7 @@ async function paged(client: Client, limit: number, actor?: "user" | "agent" | "
 // A run on the issue that the runner claimed: running, with its claimedAt.
 async function claimedRun(client: Client, issue: string) {
   await client.watches.create({ issue });
-  return (await client.runs.claim())!;
+  return (await client.runs.claim({ team: "WT" }))!;
 }
 
 // The startedBy of the watch.
@@ -50,7 +50,7 @@ describe("watches.started_by", () => {
     const { client, db } = await setup();
     const watch = await client.watches.create({ issue: "WT-1" });
     const chat = await client.chats.start({ prompt: "Look into the logs" });
-    const ops = await client.ops.start({ action: "pull" });
+    const ops = await client.ops.start({ action: "pull", team: "WT" });
     expect(watch.watch.startedBy).toBe("user");
     expect(chat.chat.startedBy).toBe("user");
     expect(await startedBy(client, ops.run.watchId!)).toBe("user");
@@ -87,8 +87,8 @@ describe("watches.started_by", () => {
     const source = await agentRun(client, "WT-1");
     await client.watches.setPr(source.watchId!, { prUrl: PR(7) });
     await client.checks.record({ runId: source.id, title: "The page loads", body: "GET / gives 200." });
-    const { run } = await client.ops.start({ action: "release" });
-    await client.runs.claim({ kind: "ops" });
+    const { run } = await client.ops.start({ action: "release", team: "WT" });
+    await client.runs.claim({ kind: "ops", team: "WT" });
     await client.releases.finish(run.id, { status: "done", sha: SHA, failedStep: null, prs: [{ number: 7, title: "PR 7", url: PR(7) }] });
     const check = (await client.runs.list()).find((r) => r.kind === "check")!;
     expect(await startedBy(client, check.watchId!)).toBe("watchtower");
@@ -160,12 +160,12 @@ describe("GET /feed", () => {
   it("run done after a resume (a chat reply): no duration, as claimedAt is the time of the first turn. A run with no resume keeps it", async () => {
     const { client, db } = await setup();
     const { chat } = await client.chats.start({ prompt: "Look into the logs" });
-    const run = (await client.runs.claim({ runner: RUNNER }))!;
+    const run = (await client.runs.claim({ runner: RUNNER, team: "WT" }))!;
     await client.runs.update(run.id, { status: "done", sdkSessionId: "sdk-1", runner: RUNNER });
     // The user writes in the chat, and the runner resumes the run as poll does: the change to running with the
     // wakeup, the ack, then the end of the turn.
     await client.chats.send(chat.id, { text: "One more thing." });
-    const [wakeup] = await client.wakeups.pending();
+    const [wakeup] = await client.wakeups.pending({ team: "WT" });
     expect(wakeup).toMatchObject({ reason: "chat-reply", runId: run.id });
     await client.runs.update(run.id, { status: "running", error: null, wakeupId: wakeup!.id, runner: RUNNER });
     await client.wakeups.ack(wakeup!.id);
@@ -220,7 +220,7 @@ describe("GET /feed", () => {
     await client.issues.upsert([issueInput({ key: "WT-2", title: "Add the feed", status: "Todo" })]);
     const dev = await client.watches.create({ issue: "WT-2", kind: "implementation", startedBy: "watchtower" });
     const scoping = await client.watches.create({ issue: "WT-3", prompt: "\nLook into the logs\nThey are big." });
-    const ops = await client.ops.start({ action: "release" });
+    const ops = await client.ops.start({ action: "release", team: "WT" });
     const events = await all(client);
     expect(byId(events, `watch:${dev.watch.id}-started`)).toMatchObject({
       actor: "watchtower",
@@ -243,7 +243,7 @@ describe("GET /feed", () => {
     expect(byId(await all(client), `chat:${chat.id}-closed`)).toBeUndefined();
 
     // Close refuses while the chat run is queued: the runner claims it and ends the turn first.
-    await client.runs.claim({ runner: RUNNER });
+    await client.runs.claim({ runner: RUNNER, team: "WT" });
     await client.runs.update(run.id, { status: "done", sdkSessionId: "sdk-1", runner: RUNNER });
     const closed = await client.chats.close(chat.id);
     const events = await all(client);
@@ -296,8 +296,8 @@ describe("GET /feed", () => {
 
   it("watch done: watchtower when the end of its ops run closed it", async () => {
     const { client } = await setup();
-    const { run } = await client.ops.start({ action: "pull" });
-    await client.runs.claim({ kind: "ops" });
+    const { run } = await client.ops.start({ action: "pull", team: "WT" });
+    await client.runs.claim({ kind: "ops", team: "WT" });
     await client.runs.update(run.id, { status: "done" });
     expect(byId(await all(client), `watch:${run.watchId}-done`)).toMatchObject({ actor: "watchtower", text: "Closed at the end of the run." });
   });
@@ -307,11 +307,11 @@ describe("GET /feed", () => {
     const source = await agentRun(client, "WT-1");
     await client.watches.setPr(source.watchId!, { prUrl: PR(7) });
     await client.checks.record({ runId: source.id, title: "The page loads", body: "GET / gives 200." });
-    const { run } = await client.ops.start({ action: "release" });
-    await client.runs.claim({ kind: "ops" });
+    const { run } = await client.ops.start({ action: "release", team: "WT" });
+    await client.runs.claim({ kind: "ops", team: "WT" });
     await client.releases.finish(run.id, { status: "done", sha: SHA, failedStep: null, prs: [{ number: 7, title: "PR 7", url: PR(7) }] });
     await client.runs.update(run.id, { status: "done" });
-    const check = (await client.runs.claim())!;
+    const check = (await client.runs.claim({ team: "WT" }))!;
     expect(check.kind).toBe("check");
     await client.runs.update(check.id, { status: "done" });
     expect(byId(await all(client), `watch:${check.watchId}-done`)).toMatchObject({
@@ -486,14 +486,14 @@ describe("GET /feed", () => {
 
   it("release done and failed: watchtower, with the tag and the number of PRs", async () => {
     const { client, db } = await setup();
-    const one = await client.ops.start({ action: "release" });
-    await client.runs.claim({ kind: "ops" });
+    const one = await client.ops.start({ action: "release", team: "WT" });
+    await client.runs.claim({ kind: "ops", team: "WT" });
     const pr = (n: number) => ({ number: n, title: `PR ${n}`, url: PR(n) });
     const done = await client.releases.finish(one.run.id, { status: "done", sha: SHA, failedStep: null, prs: [pr(7), pr(8)] });
     await db.update(releases).set({ tag: "release-4", prevSha: "b".repeat(40) }).where(eq(releases.id, done.id));
     await client.runs.update(one.run.id, { status: "done" });
-    const two = await client.ops.start({ action: "release" });
-    await client.runs.claim({ kind: "ops" });
+    const two = await client.ops.start({ action: "release", team: "WT" });
+    await client.runs.claim({ kind: "ops", team: "WT" });
     const failed = await client.releases.finish(two.run.id, { status: "failed", sha: SHA, failedStep: "make up", prs: [pr(9)] });
     const events = await all(client);
     expect(byId(events, `release:${done.id}-done`)).toMatchObject({
@@ -510,12 +510,12 @@ describe("GET /feed", () => {
 
   it("release with no PR list (a prsError, or no PUT before the end of its run): no count of PRs, and the prsError", async () => {
     const { client } = await setup();
-    const one = await client.ops.start({ action: "release" });
-    await client.runs.claim({ kind: "ops" });
+    const one = await client.ops.start({ action: "release", team: "WT" });
+    await client.runs.claim({ kind: "ops", team: "WT" });
     const unread = await client.releases.finish(one.run.id, { status: "done", sha: SHA, failedStep: null, prs: [], prsError: "gh failed." });
     await client.runs.update(one.run.id, { status: "done" });
-    const two = await client.ops.start({ action: "release" });
-    await client.runs.claim({ kind: "ops" });
+    const two = await client.ops.start({ action: "release", team: "WT" });
+    await client.runs.claim({ kind: "ops", team: "WT" });
     await client.runs.update(two.run.id, { status: "failed", error: "The supervisor stopped." });
     const ended = (await client.releases.list()).find((l) => l.runId === two.run.id)!;
     expect(ended).toMatchObject({ status: "failed", sha: null, prs: [] });
@@ -527,8 +527,8 @@ describe("GET /feed", () => {
 
   it("a first release (no prevSha): no count of PRs", async () => {
     const { client } = await setup();
-    const { run } = await client.ops.start({ action: "release" });
-    await client.runs.claim({ kind: "ops" });
+    const { run } = await client.ops.start({ action: "release", team: "WT" });
+    await client.runs.claim({ kind: "ops", team: "WT" });
     const first = await client.releases.finish(run.id, { status: "done", sha: SHA, failedStep: null, prs: [] });
     expect(first.prevSha).toBeNull();
     const events = await all(client);
