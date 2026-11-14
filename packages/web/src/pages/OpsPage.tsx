@@ -5,6 +5,7 @@ import {
   type OpsAction,
   type OpsState,
   type Release,
+  type ReleaseListItem,
   type Run,
   type RunnerDrain,
   type Stacks,
@@ -302,6 +303,7 @@ function OpsTeam({ team }: { team: string }) {
               {data && (
                 <OpsCard
                   action="release"
+                  lastOp={false}
                   run={data.last.release ?? null}
                   followUp={pendingFollowUp(data, data.last.release ?? null)}
                   disabled={disabled}
@@ -310,6 +312,7 @@ function OpsTeam({ team }: { team: string }) {
               )}
               <Releases
                 releases={releases.data}
+                op={data?.last.release ?? null}
                 loading={releases.loading}
                 error={releases.error}
                 shown={shown}
@@ -602,15 +605,20 @@ function StackCard({ stack, old }: { stack: StackRow; old: boolean }) {
   );
 }
 
-// The releases, newest first (ADR 0023), with the SHA and the PRs of each. The api gives all the releases.
+// The releases, newest first (ADR 0023), with the SHA, the PRs and the run summary of each. The api gives all the
+// releases.
 function Releases({
   releases,
+  op,
   loading,
   error,
   shown,
   onMore,
 }: {
-  releases?: Release[];
+  releases?: ReleaseListItem[];
+  // The last release op, or null. The running release of that op shows the state of the op; another running release
+  // shows "Running".
+  op: Run | null;
   loading: boolean;
   error?: Error;
   shown: number;
@@ -646,7 +654,7 @@ function Releases({
         <ol ref={list} className="stack" aria-label="Releases">
           {releases.slice(0, shown).map((release) => (
             <li key={release.id} tabIndex={-1}>
-              {compact(release) ? <ReleaseLine release={release} /> : <ReleaseRow release={release} />}
+              {compact(release) ? <ReleaseLine release={release} /> : <ReleaseRow release={release} op={op} />}
             </li>
           ))}
         </ol>
@@ -683,7 +691,7 @@ const compact = (release: Release) =>
 
 // A release line is named without its links and its copy button, so that a screen reader does not read "Open the
 // watch", "Copy SHA" or "Copied" in the name of each line.
-function ReleaseLine({ release }: { release: Release }) {
+function ReleaseLine({ release }: { release: ReleaseListItem }) {
   const id = useId();
   return (
     <article className="row" aria-labelledby={`${id}-status ${id}-sha ${id}-date`}>
@@ -712,36 +720,41 @@ function ReleaseLine({ release }: { release: Release }) {
         )}
         <WatchIconLink to={`/runs/${encodeURIComponent(release.runId)}`} label="Open the watch" size={14} />
       </p>
+      <ReleaseSummary summary={release.summary} />
     </article>
   );
 }
 
-function ReleaseRow({ release }: { release: Release }) {
+// The state line of a running release. The user answers the question of a waiting release on its watch, not on this
+// tab, so the row says that the release waits. The state comes from the last release op when its run is the run of the release.
+// Another running release shows "Running".
+// An interrupted op shows as an error.
+const releaseState = (op: Run | null, runId: string): { text: string; error: boolean } => {
+  if (op?.id !== runId) return { text: "Running", error: false };
+  if (op.status === "waiting") return { text: "Waiting for an answer", error: false };
+  if (op.status === "interrupted") {
+    return { text: op.error ? `Interrupted: ${op.error}` : "Interrupted", error: true };
+  }
+  return { text: "Running", error: false };
+};
+
+function ReleaseState({ op, runId }: { op: Run | null; runId: string }) {
+  const { text, error } = releaseState(op, runId);
+  return <p className={error ? "run-error" : "release-state"}>{text}</p>;
+}
+
+// The name of a full row gives the short SHA and the status. Only a running release shows its state as text.
+function ReleaseRow({ release, op }: { release: ReleaseListItem; op: Run | null }) {
   const id = useId();
+  const sha = release.sha ? release.sha.slice(0, 7) : release.status === "running" ? "no SHA yet" : "no SHA";
   return (
-    <article className="row" aria-labelledby={`${id}-title`}>
-      {/* The copy button is outside the title, so the name of the row does not hold its label or its status. */}
+    <article className="row" aria-label={`Release ${sha}, ${release.status}`}>
       <p className="card-meta">
-        <span id={`${id}-title`} className="release-title">
-          <span className={`badge badge-${release.status}`}>{release.status}</span>
-          {release.sha ? (
-            <code title={release.sha}>{release.sha.slice(0, 7)}</code>
-          ) : (
-            <span>{release.status === "running" ? "No SHA yet" : "No SHA"}</span>
-          )}
-          <span>
-            Started <Time at={release.startedAt} />
-          </span>
-          {release.finishedAt && (
-            <span>
-              Ended <Time at={release.finishedAt} />
-            </span>
-          )}
-        </span>
         {release.sha && <CopyButton text={release.sha} label="Copy SHA" size={14} />}
         {/* The run of a release is an ops run: /runs/:id opens its watch. */}
         <WatchIconLink to={`/runs/${encodeURIComponent(release.runId)}`} label="Open the watch" size={14} />
       </p>
+      {release.status === "running" && <ReleaseState op={op} runId={release.runId} />}
       {release.status === "done" && <ReleasePublish release={release} />}
       {release.failedStep && <p className="run-error">Failed step: {release.failedStep}</p>}
       {/* The failed step is null when op_execute did not run, or when a restart lost its result (ADR 0023). */}
@@ -795,7 +808,20 @@ function ReleaseRow({ release }: { release: Release }) {
           </ul>
         </>
       )}
+      <ReleaseSummary summary={release.summary} />
     </article>
+  );
+}
+
+// The summary of the run of a release, closed at first. A release with no summary has no toggle: its run runs, or
+// ended with no summary.
+function ReleaseSummary({ summary }: { summary: string | null }) {
+  if (!summary) return null;
+  return (
+    <details className="release-summary">
+      <summary>Summary</summary>
+      <p className="run-summary">{summary}</p>
+    </details>
   );
 }
 
@@ -840,6 +866,8 @@ function PublishMeta({ release, date = true }: { release: Release; date?: boolea
 
 type CardProps = {
   action: OpsAction;
+  // False: the card shows no last op, summary or error, and no "No op yet." line.
+  lastOp?: boolean;
   // The last op of the action, or null when the action has no op.
   run: Run | null;
   // The follow-up that the row names, or null when it has none or an op of the follow-up started after the run.
@@ -848,14 +876,14 @@ type CardProps = {
   onStart: (action: OpsAction, button: HTMLButtonElement) => void;
 };
 
-function OpsCard({ action, run, followUp, disabled, onStart }: CardProps) {
+function OpsCard({ action, lastOp = true, run, followUp, disabled, onStart }: CardProps) {
   const id = useId();
   return (
     <article className="row" aria-labelledby={`${id}-title`}>
       <h2 id={`${id}-title`} className="card-title">
         {OPS_ACTIONS[action]}
       </h2>
-      {run ? (
+      {!lastOp ? null : run ? (
         <>
           <p className="card-meta">
             <span>Last op</span>

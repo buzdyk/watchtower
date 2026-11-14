@@ -29,7 +29,8 @@ export const READS = {
   disk: ["disk_report"],
   runner: ["runner_report"],
   ops: ["runs", "run_usage", "supervisor_report"],
-  releases: ["releases"],
+  // The list gives each release the summary of its run.
+  releases: ["releases", "runs"],
   feed: ["runs", "watches", "chats", "issues", "questions", "extractions", "messages", "releases"],
   bundles: ["bundles", "bundle_versions", "team_bundles"],
   // A version does not change, so the files of a version need no topic: only the list of the versions changes.

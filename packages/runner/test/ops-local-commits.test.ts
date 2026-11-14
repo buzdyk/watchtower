@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { executeNote, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, SUPERVISOR_RESTART } from "../src/ops-tools.ts";
 import { actionSteps, commandsText, commandText, createOps, type Exec, FETCH_STEP, FF_MERGE_STEP, MERGE_STEP, MERGE_TIMEOUT_MS, PUSH_STEP, PUSH_TIMEOUT_MS, spawnExec, STEP_TIMEOUTS } from "../src/ops.ts";
-import { message, release } from "./fakes.ts";
+import { message, releaseItem } from "./fakes.ts";
 import { callTool, CONFLICTS, type ExecState, fakeExec, isRead, opsSetup, RESTORE, stubDocker } from "./ops-fakes.ts";
 
 // A pull and a release on main with commits that origin/main does not have (ADR 0035): the merge of origin/main into
@@ -293,7 +293,7 @@ for (const action of ACTIONS) {
       it(`a push that ${why}: fails at the push step, the merge commit stays, and nothing is reset`, async () => {
         const files = ["pnpm-lock.yaml"];
         const { call, exec, tools, fake } = await setup(action, { ahead: 1, behind: 2, files, fail: { [PUSH_STEP]: failed } });
-        if (action === "release") fake.releases.list.mockResolvedValue([release({ id: "rel0", runId: "old", status: "done", sha: PREV }), release({ prevSha: PREV })]);
+        if (action === "release") fake.releases.list.mockResolvedValue([releaseItem({ id: "rel0", runId: "old", status: "done", sha: PREV }), releaseItem({ prevSha: PREV })]);
         if (action === "release") exec.state.diffs[`${PREV}..${MERGED}`] = files;
         const res = await call(OP_EXECUTE);
         expect(res.json).toMatchObject({ exitCode: failed.exitCode, failedStep: PUSH_STEP, headMoved: true });
@@ -588,7 +588,7 @@ describe("the record of a failed release with local commits in a git repo", () =
     });
     const ops = createOps({ exec, cwd: o.checkout, env: o.env });
     const s = await opsSetup("release", {}, { ops });
-    s.fake.releases.list.mockResolvedValue([release({ id: "rel0", runId: "old", status: "done", sha: prev }), release({ prevSha: prev })]);
+    s.fake.releases.list.mockResolvedValue([releaseItem({ id: "rel0", runId: "old", status: "done", sha: prev }), releaseItem({ prevSha: prev })]);
     const res = await s.call(first);
     await s.call(OP_FINISH, { status: "failed", summary: "The release failed." });
     const onOrigin = new Set(o.git(o.origin, "rev-list", "main").split("\n"));

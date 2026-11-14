@@ -10,12 +10,12 @@ const pr = (n: number) => ({ number: n, title: `PR ${n}`, url: PR(n) });
 const commit = (c: string) => ({ sha: c.repeat(40), subject: `Commit ${c}`, url: `https://github.com/buzdyk/watchtower/commit/${c.repeat(40)}` });
 const TAG_URL = (n: number) => `https://github.com/buzdyk/watchtower/releases/tag/release-${n}`;
 
-// A release run that the supervisor claimed, with its release.
+// A release run that the supervisor claimed, with its release as GET /releases/:id gives it: no summary.
 async function startRelease(client: Client) {
   const { started, run } = await client.ops.start({ action: "release", team: "WT" });
   expect(started).toBe(true);
   await client.runs.claim({ kind: "ops", team: "WT" });
-  const release = (await client.releases.list()).find((r) => r.runId === run.id)!;
+  const { summary: _, ...release } = (await client.releases.list()).find((r) => r.runId === run.id)!;
   return { run, release };
 }
 
@@ -57,11 +57,27 @@ describe("releases", () => {
         commentedIssues: [],
         publishedAt: null,
         publishError: null,
+        summary: null,
       },
     ]);
-    expect(Release.parse(list[0])).toEqual(list[0]);
+    const { summary: _, ...release } = list[0]!;
+    expect(Release.parse(release)).toEqual(release);
     expect(list[0]).not.toHaveProperty("seq");
-    expect(await client.releases.get(list[0]!.id)).toEqual(list[0]);
+    expect(await client.releases.get(release.id)).toEqual(release);
+  });
+
+  it("GET /releases gives each release the summary of its run", async () => {
+    const { client } = await setup();
+    const first = await startRelease(client);
+    await client.releases.finish(first.run.id, { status: "done", sha: SHA1, failedStep: null, prs: [] });
+    await client.runs.update(first.run.id, { status: "done", summary: "Released 1111111." });
+    const second = await startRelease(client);
+    expect((await client.releases.list()).map((r) => [r.runId, r.summary])).toEqual([
+      [second.run.id, null],
+      [first.run.id, "Released 1111111."],
+    ]);
+    // GET /releases/:id gives the release without the summary.
+    expect(await client.releases.get(first.release.id)).not.toHaveProperty("summary");
   });
 
   it("makes no release for another ops action", async () => {

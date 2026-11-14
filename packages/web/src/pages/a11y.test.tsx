@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { ApiRequestError, DEFAULT_TEAM_SETTINGS, type DoneRow, type OpsState, type Release } from "@watchtower/contract";
+import { ApiRequestError, DEFAULT_TEAM_SETTINGS, type DoneRow, type OpsState, type ReleaseListItem } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { axeViolations, headingFaults } from "../test/a11y.ts";
 import {
@@ -78,7 +78,8 @@ const opsState = (): OpsState => ({
   supervisor: { pid: 42, reportedAt: new Date().toISOString() },
   last: { runner: null, pull: run({ id: "op1", watchId: "w9", issue: null, kind: "ops", opsAction: "pull", status: "done" }), up: null, release: null },
 });
-const release = (): Release => ({
+// The release has the summary of its run, so that the check covers its toggle.
+const release = (): ReleaseListItem => ({
   id: "rl1",
   runId: "op2",
   status: "done",
@@ -96,6 +97,7 @@ const release = (): Release => ({
   commentedIssues: [],
   publishedAt: null,
   publishError: null,
+  summary: "Released a1b2c3d.",
 });
 
 // Each state of the pages: no items, items, and loads that fail.
