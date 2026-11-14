@@ -751,4 +751,20 @@ describe("ops prompts", () => {
       expect(prompt).not.toContain("10 minutes");
     }
   });
+
+  // On "go-on" the restart cuts each running run, so the resume of the go-on context has the same qualifier as the
+  // drain line: a cut run at INTERRUPT_LIMIT fails.
+  it("the context of the go-on question says that a cut run at INTERRUPT_LIMIT fails", () => {
+    const qualified = "Each run resumes after the restart, unless a cut run reached the limit of interrupts in a row (INTERRUPT_LIMIT): then it fails.";
+    const contexts: [string, string][] = [
+      [opsPrompt("runner"), "The restart stops the turns of these runs."],
+      [opsPrompt("runner", "NS"), "The restart stops the turns of these runs."],
+      [opsPrompt("up"), "make up stops the turns of these runs."],
+      [opsPrompt("release"), "A follow-up stops the turns of these runs."],
+    ];
+    for (const [prompt, stops] of contexts) {
+      expect(prompt).not.toContain("They resume after the restart.");
+      expect(prompt).toContain(`Put the list of the runs in the context. ${stops} ${qualified}`);
+    }
+  });
 });
