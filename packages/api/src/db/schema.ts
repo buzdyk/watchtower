@@ -813,6 +813,12 @@ export const runnerReport = pgTable("runner_report", {
   leaseRunner: text("lease_runner"),
   leasePid: integer("lease_pid"),
   leaseExpiresAt: timestamptz("lease_expires_at"),
+  // The drain record of the team (WT-818). Null when the team has none. drainOpsRunId is null also for a drain of
+  // make runner or make up in a console. The write that ends the ops run of the record clears it.
+  drainOpsRunId: text("drain_ops_run_id"),
+  drainRunner: text("drain_runner"),
+  drainSince: timestamptz("drain_since"),
+  drainUntil: timestamptz("drain_until"),
 });
 
 // One row for each team: the last report of the supervisor of the team (ADR 0017, ADR 0033). No row before the first

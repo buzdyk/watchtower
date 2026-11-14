@@ -489,3 +489,22 @@ describe("the change triggers", () => {
     expect(rows, "Add the three change triggers of each new table in its migration. See docs/migrations.md.").toEqual(expected);
   });
 });
+
+describe("the drain record of the runner on GET /events", () => {
+  const runner = "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01";
+
+  it("sends a runner_report change on each write of the record, and none for a DELETE with no record", async () => {
+    const { app, db, client } = await setup();
+    expect(await topicsOf(app, db, () => client.runner.drain({ opsRunId: null, runner }))).toContain("runner_report");
+    expect(await topicsOf(app, db, () => client.runner.endDrain())).toContain("runner_report");
+    expect(await topicsOf(app, db, () => client.runner.endDrain())).toEqual(["issue_sync"]);
+  });
+
+  it("sends a runner_report change when the end of its ops run clears the record", async () => {
+    const { app, db, client } = await setup();
+    const { run } = await client.ops.start({ action: "runner" });
+    await client.runs.claim({ kind: "ops" });
+    await client.runner.drain({ opsRunId: run.id, runner });
+    expect(await topicsOf(app, db, () => client.runs.update(run.id, { status: "done" }))).toContain("runner_report");
+  });
+});

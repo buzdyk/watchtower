@@ -37,7 +37,20 @@ import {
   type Release,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
-import { activeRunStatuses, bundleVersions, chats, checks, fields, releases, type Row, runStacks, runs, wakeups, watches } from "../db/schema.ts";
+import {
+  activeRunStatuses,
+  bundleVersions,
+  chats,
+  checks,
+  fields,
+  releases,
+  type Row,
+  runnerReport,
+  runStacks,
+  runs,
+  wakeups,
+  watches,
+} from "../db/schema.ts";
 import { conflict, HttpError, issueHasActiveRun, notFound, now, readBody, validate, watchHasActiveRun } from "../http.ts";
 import { ACTIVITY_RETENTION_DAYS, insertActivity, listRunActivity } from "./activity.ts";
 import { findBundleVersion } from "./bundles.ts";
@@ -47,6 +60,7 @@ import { giveBackMessage, insertMessage, wakeForWaitingMessages } from "./messag
 import { byOwner, ownerOf, requireWatchRun } from "./owner.ts";
 import { failRunningRelease, finishRelease } from "./releases.ts";
 import { addReplyRound } from "./reply-rounds.ts";
+import { clearDrain } from "./runner.ts";
 import { listRunDocuments, putRunDocument } from "./run-documents.ts";
 import { addWakeup } from "./wakeups.ts";
 import {
@@ -123,9 +137,11 @@ const turnEnds: ReadonlySet<RunRow["status"]> = new Set(["waiting", "done", "fai
 // a write to an ended run does not end a watch that the user opened again (WT-556).
 // A check run first gives its running checks to the user (ADR 0024). A release ops run first fails its running
 // release (ADR 0023). The checks of Mark done (doneBlocker) also apply: when a check fails, for example when a user
-// message waits, the watch stays open, and the end of the next turn ends it.
+// message waits, the watch stays open, and the end of the next turn ends it. An ops run also clears the drain record
+// that names it (WT-818).
 async function endOpsWatch(tx: Store, before: RunRow, row: RunRow) {
   if ((row.kind !== "ops" && row.kind !== "check") || isEnded(before.status) || !isEnded(row.status)) return;
+  if (row.kind === "ops") await clearDrain(tx, eq(runnerReport.drainOpsRunId, row.id));
   // An ops run and a check run are runs of a watch.
   if (row.kind === "check") await endChecks(tx, { ...row, watchId: row.watchId! });
   if (row.opsAction === "release") await failRunningRelease(tx, row.id, row.updatedAt);

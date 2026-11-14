@@ -1,18 +1,22 @@
 import { Hono } from "hono";
-import { and, asc, eq, isNotNull, sql } from "drizzle-orm";
+import { and, asc, eq, isNotNull, type SQL, sql } from "drizzle-orm";
 import {
+  DRAIN_MS,
   LEASE_TTL_MS,
   ReleaseLease,
+  type RunnerDrain,
   type RunnerLease,
   type RunnerReport,
   type RunnerState,
   ReportRunner,
+  StartDrain,
   TakeLease,
   type Team,
 } from "@watchtower/contract";
-import { type Api, first, type Reader } from "../db/index.ts";
+import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { runnerReport } from "../db/schema.ts";
 import { HttpError, now, readBody, teamOf } from "../http.ts";
+import { activeOpsRun } from "./runs.ts";
 
 type LeaseRow = { leaseRunner: string | null; leasePid: number | null; leaseExpiresAt: string | null };
 const leaseOf = (row: LeaseRow): RunnerLease => ({
@@ -26,17 +30,26 @@ const leaseColumns = {
   leaseExpiresAt: runnerReport.leaseExpiresAt,
 };
 
-// The state of the runner of the team from its row. No row: no report and no lease.
+// The drain record of the row, or null when the row has none or its until passed.
+function drainOf(row: typeof runnerReport.$inferSelect | undefined): RunnerDrain | null {
+  if (!row?.drainRunner || !row.drainSince || !row.drainUntil || Date.parse(row.drainUntil) <= Date.now()) return null;
+  return { opsRunId: row.drainOpsRunId, runner: row.drainRunner, since: row.drainSince, until: row.drainUntil };
+}
+
+const noDrain = { drainOpsRunId: null, drainRunner: null, drainSince: null, drainUntil: null };
+
+// The state of the runner of the team from its row. No row: no report, no lease and no drain.
 function stateOf(team: Team, row: typeof runnerReport.$inferSelect | undefined): RunnerState {
   // A lease with no expiry is not a lease that a runner holds: the next take gets it.
   const lease = row?.leaseRunner && row.leasePid !== null && row.leaseExpiresAt ? leaseOf(row) : null;
-  // A row that only the lease made has no report.
-  if (!row?.reportedAt) return { team, report: null, lease };
+  const drain = drainOf(row);
+  // A row that only the lease or the drain made has no report.
+  if (!row?.reportedAt) return { team, report: null, lease, drain };
   const { claimStopReason: reason, claimStopSince: since, claimRetryAt: retryAt, reportedAt, repo, contract } = row;
   const claimStop = reason !== null && since !== null && retryAt !== null ? { reason, since, retryAt } : null;
   const { usageLimitSince, usageLimitResetsAt: resetsAt, usageLimitType: limit } = row;
   const usageLimit = usageLimitSince !== null && resetsAt !== null ? { since: usageLimitSince, resetsAt, limit } : null;
-  return { team, report: { claimStop, usageLimit, repo, contract, reportedAt } satisfies RunnerReport, lease };
+  return { team, report: { claimStop, usageLimit, repo, contract, reportedAt } satisfies RunnerReport, lease, drain };
 }
 
 // The team has a runner report. A row that only the lease made is not a report.
@@ -58,6 +71,11 @@ export async function requireRunnerTeam(store: Reader, team: Team, path: string)
   const error = `team ${team} has no runner`;
   throw new HttpError(400, { error, issues: [{ path, message: error }] });
 }
+
+// Clears the drain record of the rows of where. Only a row with a record changes, so a write with no record sends no
+// change event.
+export const clearDrain = (tx: Store, where: SQL | undefined) =>
+  tx.update(runnerReport).set(noDrain).where(and(where, isNotNull(runnerReport.drainRunner)));
 
 // GET /runners: the runner of each team that has a runner report, in the order of team. The teams of the api are
 // these teams (ADR 0033). A team with only a lease is not in the list.
@@ -150,6 +168,32 @@ export function runnerRoutes(db: Api) {
             .set({ leaseRunner: null, leasePid: null, leaseExpiresAt: null })
             .where(and(eq(runnerReport.team, team), eq(runnerReport.leaseRunner, runner))),
         );
+        return c.body(null, 204);
+      })
+      // The drain record of the team (WT-818). It replaces the current record. The API sets since with its own clock.
+      // A record with an ops run names the active ops run of the team, so that the write that ends that run clears it
+      // (endOpsWatch). Each write changes the runner_report row, so the trigger notifies runner_report.
+      .put("/drain", async (c) => {
+        const team = teamOf(c);
+        const { opsRunId, runner } = await readBody(c, StartDrain);
+        const drain = await db.write(async (tx) => {
+          if (opsRunId !== null && (await activeOpsRun(tx, team))?.id !== opsRunId) {
+            const error = `run ${opsRunId} is not the active ops run of team ${team}`;
+            throw new HttpError(400, { error, issues: [{ path: "opsRunId", message: error }] });
+          }
+          const at = new Date();
+          const since = at.toISOString();
+          const until = new Date(at.getTime() + DRAIN_MS).toISOString();
+          const set = { drainOpsRunId: opsRunId, drainRunner: runner, drainSince: since, drainUntil: until };
+          await tx.insert(runnerReport).values({ team, ...set }).onConflictDoUpdate({ target: runnerReport.team, set });
+          return { opsRunId, runner, since, until } satisfies RunnerDrain;
+        });
+        return c.json(drain);
+      })
+      // The caller at the end of the drain, "Go on now" of the web app, or Ctrl-C of the CLI. 204 also with no record.
+      .delete("/drain", async (c) => {
+        const team = teamOf(c);
+        await db.write((tx) => clearDrain(tx, eq(runnerReport.team, team)));
         return c.body(null, 204);
       })
   );

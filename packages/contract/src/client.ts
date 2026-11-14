@@ -583,6 +583,14 @@ export function createClient(options: ClientOptions) {
       release: async (input: s.ReleaseLease, { team, ...options }: RequestOptions & TeamOption = {}): Promise<void> => {
         await request("DELETE", `/runner/lease${query({ team })}`, input, options);
       },
+      // Writes the drain record of the team (WT-818). It replaces the current record. 400 when opsRunId is not null
+      // and not the active ops run of the team.
+      drain: (input: s.StartDrain, { team }: TeamOption = {}) =>
+        call("PUT", `/runner/drain${query({ team })}`, s.RunnerDrain, input),
+      // Removes the drain record of the team, also when it has none.
+      endDrain: async ({ team }: TeamOption = {}): Promise<void> => {
+        await request("DELETE", `/runner/drain${query({ team })}`);
+      },
     },
     ops: {
       // A new watch without an issue and its queued ops run. A 409 is no error: the result has started false and
