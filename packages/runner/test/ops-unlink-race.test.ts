@@ -156,6 +156,41 @@ for (const action of ACTIONS) {
       expect(tools.finished()!.summary).toContain(`watchtower-web stays paused. A person runs \`${stuck}\` in the checkout.`);
     });
 
+    it("a pause that fails because the container exited: the unpause fails with another output than not paused, and nothing stays paused", async () => {
+      const { call, exec, log, tools } = await opsSetup(action, {
+        fail: { "docker compose unpause watchtower-api": { exitCode: 1, output: "Error response from daemon: Container 0123abcd is not running\n" } },
+      });
+      const inner = exec.exec.getMockImplementation()!;
+      exec.exec.mockImplementation(async (file, args, options) => {
+        const line = [file, ...args].join(" ");
+        if (line !== "docker compose pause watchtower-api") return inner(file, args, options);
+        exec.state.services = exec.state.services.map((s) => (s.name === "watchtower-api" ? { ...s, state: "exited" } : s));
+        return { exitCode: 1, output: "Error response from daemon: Container 0123abcd is not running\n" };
+      });
+      const res = await call(OP_EXECUTE);
+      expect(res.json.exitCode).toBe(0);
+      expect(res.json.stillPaused).toBeUndefined();
+      expect(res.json.unpauseCommand).toBeUndefined();
+      expect(res.json.outputTail).toContain("docker compose ps gives watchtower-api as exited, so it is not paused.");
+      expect(log).not.toHaveBeenCalled();
+      await finish(call, action);
+      expect(tools.finished()!.summary).not.toContain("paused. A person runs");
+    });
+
+    it("an unpause that keeps failing, and a docker compose ps after it that fails: the service can be paused, so it stays in stillPaused", async () => {
+      const stuck = "docker compose unpause watchtower-web";
+      const { call, exec } = await opsSetup(action, { fail: { [stuck]: { exitCode: 1, output: "daemon error\n" } } });
+      const inner = exec.exec.getMockImplementation()!;
+      exec.exec.mockImplementation(async (file, args, options) => {
+        const line = [file, ...args].join(" ");
+        if (line.startsWith("docker compose ps ") && exec.lines().includes(stuck)) return { exitCode: 1, output: "Cannot connect to the Docker daemon\n" };
+        return inner(file, args, options);
+      });
+      const res = await call(OP_EXECUTE);
+      expect(res.json).toMatchObject({ exitCode: 0, stillPaused: ["watchtower-web"], unpauseCommand: stuck });
+      expect(res.json.outputTail).toContain("So the state of watchtower-web is not known, and the supervisor gives it as paused.");
+    });
+
     it("an unpause that passes writes nothing to the stderr", async () => {
       const { call, log } = await opsSetup(action);
       await call(OP_EXECUTE);

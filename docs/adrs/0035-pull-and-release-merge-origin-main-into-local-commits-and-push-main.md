@@ -79,8 +79,11 @@ A release then runs its follow-up, as in ADR 0023. No input of the agent goes in
   take more than 3 s, and the ps runs before the first pause, so it is not in the 25 s. The services pause at the same time, and unpause at the same time. An unpause that fails
   runs again after 1 s, up to 3 tries in all, so an unpause lasts at most 17 s. When the merge or
   the cleanup still runs 8 s after the pause, the supervisor unpauses the services, and the summary
-  says so. So a service stays paused at most 25 s (`PAUSE_MAX_MS`). `stillPaused` and the summary name a service that stays
-  paused, and give the unpause command with the project of the checkout. The stderr of the
+  says so. So a service stays paused at most 25 s (`PAUSE_MAX_MS`). After an unpause that fails, the
+  supervisor reads the state of the service again with `docker compose ps`: a pause can fail
+  because the container exited or was removed, and then the service is not paused. Only a service
+  that `docker compose ps` gives as paused, or each service when the read fails, stays paused.
+  `stillPaused` and the summary name a service that stays paused, and give the unpause command with the project of the checkout. The stderr of the
   supervisor has the same command.
 - The ops agent resolves no conflict. A person merges, resolves the conflict and pushes `main`.
 - When the push is rejected, the run fails at the push step. The merge commit stays, and nothing

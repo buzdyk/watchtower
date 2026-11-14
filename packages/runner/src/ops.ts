@@ -605,8 +605,28 @@ export function createOps({
     async function unpause(paused: string[]): Promise<string[]> {
       const argsOf = await Promise.all(paused.map((service) => compose("unpause", service)));
       const stays = await Promise.all(paused.map((service, i) => unpauseOne(service, argsOf[i]!)));
-      const left = paused.filter((_, i) => stays[i]);
+      const failed = paused.filter((_, i) => stays[i]);
+      const left = failed.length ? await pausedOf(failed) : [];
       if (left.length) log(`ops: docker compose unpause failed, so ${left.join(" and ")} ${left.length === 1 ? "stays" : "stay"} paused. Run \`docker ${(await compose("unpause", ...left)).join(" ")}\` in ${cwd}.`);
+      return left;
+    }
+
+    // Of the watchers whose unpause failed, the ones that docker compose ps gives as paused. A pause can fail because
+    // the container exited or was removed after the ps before the pause. Then the unpause fails with another output
+    // than "is not paused", and the service is not paused. When docker compose ps fails, each of them can be paused,
+    // so each stays in the list. The ps comes after the tries of the unpause, so it does not make a pause longer.
+    async function pausedOf(failed: string[]): Promise<string[]> {
+      const list = await services(DOCKER_PS_TIMEOUT_MS).catch((err: Error) => {
+        output += `${err.message}\nSo the state of ${failed.join(" and ")} is not known, and the supervisor gives ${failed.length === 1 ? "it" : "them"} as paused.\n`;
+        return null;
+      });
+      if (!list) return failed;
+      const left: string[] = [];
+      for (const service of failed) {
+        const state = list.find((s) => s.name === service)?.state ?? "missing";
+        if (state === "paused") left.push(service);
+        else output += `docker compose ps gives ${service} as ${state}, so it is not paused.\n`;
+      }
       return left;
     }
 
