@@ -34,8 +34,9 @@ writes a line on stderr, and its case is not in the counts. `out/` is not in git
 First, one line for each case: the proof label and `pOutput`, the review label and `pLight`, and the
 id. `(held)` marks a case that touches a merge hold path.
 
-Then one table for each axis, with one row for each threshold. The cheap value is `output` or
-`light`, and a case gets it when its p is at the threshold or over it.
+Then the Jev models that answered, and one table for each axis, with one row for each threshold from
+0.4 to 0.9 in steps of 0.05. The cheap value is `output` or `light`, and a case gets it when its p is
+at the threshold or over it.
 
 - `output` or `light`: the count of cases that get the cheap value.
 - `right`: the count of them that have the cheap value as their label.
@@ -43,11 +44,18 @@ Then one table for each axis, with one row for each threshold. The cheap value i
   `shots` case, `light` on a `full` case.
 - `held by rule 4` (review only): the `light` misses on a case that touches a merge hold path. Rule 4
   gives them full review, so they are not misses of the run.
+- `waste`: the cases that get the safe value with the cheap value as their label: `shots` on an
+  `output` case, `full` on a `light` case.
 
-A miss costs more than a case that gets the safe value with no need. Pick the lowest threshold of each
-axis with no misses. Set the threshold of the proof axis as the `outputProofThreshold` and the
-threshold of the review axis as the `lightReviewThreshold` of the settings of the team, on the
-settings page of the web app
+A miss costs more than a waste. The line after the tables gives the pick of each axis: the lowest
+threshold with no misses, or none when each threshold has a miss. When no case has an answer, the line
+gives no pick. For the review pick, a held case counts as a miss. The hold-path rule can change
+(WT-845), and the value must not depend on it.
+
+Set the pick of the proof axis as the `outputProofThreshold` and the pick of the review axis as the
+`lightReviewThreshold` of the settings of the team, on the settings page of the web app
 ([ADR 0036](../../../../docs/adrs/0036-the-store-holds-the-runner-settings-of-each-team.md)). Each
 pick of the runner reads them, and the shape records them. Both are 0.8 in `DEFAULT_TEAM_SETTINGS`.
 The last line of the report gives the default values.
+
+A skim label is out of the eval: the size rule picks `skim`, not Jev.
