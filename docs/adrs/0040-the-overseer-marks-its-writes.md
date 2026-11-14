@@ -26,9 +26,13 @@ write of the user, and its via `overseer` keeps the trace.
 
 The writes that the feed gives the actor `user` record the actor and the via of the writer: the answer of a
 question, File, Drop and Fix here of an extraction (the Fix here message has the actor of its extraction), a
-message to a watch or a chat, the start of a watch or a chat, Mark done, the stop of a run, and the close of a
-chat. The feed takes the actor and the via from these columns, and `FeedEvent.via` gives the via. A row from
+message to a watch or a chat, the start of a watch or a chat, Mark done, the close of a watch after the Drop or
+the File of its last unfiled extraction (`doneBy` and `doneVia`), the stop of a run, and the close of a chat. The
+feed takes the actor and the via from these columns, and `FeedEvent.via` gives the via. A row from
 before the columns has a null via and keeps its actor.
+
+A run that the overseer stops fails with the error "Stopped by the overseer." (`STOPPED_BY_OVERSEER`). A stop of
+the user, and a stop on behalf of the user, keep the error "Stopped by the user." (`STOPPED_BY_USER`).
 
 A request with either header cannot write the settings of a team: `POST /teams/:team/settings/versions` gives
 403 ([ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md), Edit row).
