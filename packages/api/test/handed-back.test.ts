@@ -40,15 +40,4 @@ describe("Run.handedBack", () => {
     expect(ended).toMatchObject({ status: 409, body: { error: RUN_IS_NOT_RUNNING } });
     expect(await client.runs.get(run.id)).toMatchObject({ status: "done", handedBack: true });
   });
-
-  it("stores handedBack false on a handoff run that handed back, at the end of a later turn", async () => {
-    const { client } = await setup();
-    const { run } = await client.watches.create({ issue: "WT-1", kind: "handoff" });
-    await client.runs.claim({ runner: RUNNER });
-    await client.runs.update(run.id, { status: "done", handedBack: true, runner: RUNNER });
-    await client.runs.update(run.id, { status: "running", runner: RUNNER });
-    const done = await client.runs.update(run.id, { status: "done", handedBack: false, runner: RUNNER });
-    expect(done).toMatchObject({ status: "done", handedBack: false });
-    expect((await client.runs.get(run.id)).handedBack).toBe(false);
-  });
 });

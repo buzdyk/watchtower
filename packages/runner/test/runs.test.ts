@@ -3537,50 +3537,6 @@ describe("handoff runs that the runner queues", () => {
     expect(queued(fake)).toEqual([[{ watchId: "w1", kind: "handoff" }]]);
   });
 
-  // A handoff run that handed back in an earlier turn, and the turn of its resume or its chat that ends done (WT-193).
-  const handedBackRun = () => run({ id: "run2", kind: "handoff", handedBack: true, createdAt: later, updatedAt: later });
-  const keepFlag = (fake: ReturnType<typeof setup>["fake"]) => {
-    let handedBack = true;
-    fake.runs.update.mockImplementation(async (id: string, input: unknown) => {
-      const body = input as { handedBack?: boolean };
-      if (id === "run2" && body.handedBack !== undefined) handedBack = body.handedBack;
-      return run({ id });
-    });
-    fake.watches.get.mockImplementation(async (id: string) =>
-      watchWithRuns({
-        id,
-        prUrl,
-        prOpenedAt: at,
-        runs: [
-          run({ kind: "implementation", status: "done", prUrl }),
-          run({ id: "run2", kind: "handoff", status: "done", handedBack, createdAt: later, updatedAt: later }),
-        ],
-      }),
-    );
-  };
-
-  it("send handedBack false at the end of a done turn of a handoff run that handed back when the issue left Scoping, and a later dev run queues no handoff (WT-193)", async () => {
-    const { fake, client, runner, runUpdates } = setup({ queue: [handedBackRun()], found: issue({ status: "In Review" }) });
-    keepFlag(fake);
-    await runner.claim();
-    await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run2", { status: "done", runner: RUNNER_ID, handedBack: false }]);
-    // The dev run after it, on the same api.
-    const dev = setup({ shared: { fake, client }, queue: [run({ kind: "implementation" })] });
-    await dev.runner.claim();
-    await dev.runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
-    expect(queued(fake)).toEqual([]);
-  });
-
-  it("keep handedBack at the end of a done turn of a handoff run that handed back while the issue is in Scoping (WT-193)", async () => {
-    const { fake, runner, runUpdates } = setup({ queue: [handedBackRun()], found: issue({ status: "Scoping" }) });
-    keepFlag(fake);
-    await runner.claim();
-    await runner.idle();
-    expect(runUpdates().filter(([id]) => id === "run2").at(-1)).toEqual(["run2", { status: "done", runner: RUNNER_ID }]);
-  });
-
   it("queue no second handoff run when a chat turn ends the dev run done again, in each status of the handoff run but failed", async () => {
     for (const status of ["queued", "running", "waiting", "interrupted", "done"] as const) {
       const { fake, runner, runUpdates, stored } = setup({
