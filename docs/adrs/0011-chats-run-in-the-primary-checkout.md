@@ -1,6 +1,6 @@
 # 0011. Chats run in the primary checkout of the runner
 
-[ADR 0038](0038-a-chat-is-its-own-entity-not-a-watch.md) makes a chat a row of its own table `chats`, not a watch. It replaces the parts of this ADR that make a chat a watch, and the rejected option "a chat next to the watch without an issue, as a separate thing". The primary checkout and the setup of the session stay as they are.
+[ADR 0038](0038-a-chat-is-its-own-entity-not-a-watch.md) makes a chat a row of its own table `chats`, not a watch. It replaces the parts of this ADR that make a chat a watch and give its run the `watchtower` tools, the Consequence that a chat that starts watches needs its own decision, and the rejected option "a chat next to the watch without an issue, as a separate thing". The primary checkout and the setup of the session stay as they are, apart from the `watchtower` tools.
 
 [ADR 0019](0019-chats-are-read-only.md) makes a chat read-only: no write tools, no `Bash`, no commit and no push. It also lets more than one chat be open.
 
@@ -8,7 +8,7 @@
 
 [ADR 0013](0013-merge-runs-and-the-update-of-the-primary-checkout.md) fast-forwards the primary checkout when it has no changes to tracked files. A new chat can start on a newer `main`.
 
-[ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md) gives each team its own runner, with one primary checkout. "The runner" is the runner of the team of the watch. A chat starts with a team, and the runner of that team claims it.
+[ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md) gives each team its own runner, with one primary checkout. "The runner" is the runner of the team of the watch or the chat. A chat starts with a team, and the runner of that team claims it.
 
 Status: accepted
 Date: 2026-10-25

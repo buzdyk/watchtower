@@ -2,6 +2,8 @@
 
 [ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves the runner settings from `watchtower.yaml` to the store. The runner reads the settings of its team from the api. The process profile is the bundle of the team ([ADR 0034](0034-the-store-holds-the-instructions-of-the-runs.md)).
 
+[ADR 0038](0038-a-chat-is-its-own-entity-not-a-watch.md) makes a chat its own entity. A chat has its own `team`, set at the start. The runner of a team also claims, resumes, holds and stale-checks the chat runs of the chats of its team. In ADRs 0011, 0013, 0019 and this ADR, "the runner" of a chat is the runner of the team of the chat.
+
 Status: accepted
 Date: 2026-11-10
 
