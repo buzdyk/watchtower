@@ -143,6 +143,28 @@ describe("the items of Needs you", () => {
     expect(within(withUrl!).getByRole("link", { name: "PR #12" })).toHaveAttribute("href", "https://github.com/acme/watchtower/pull/12");
   });
 
+  it("names a question and an ask of a chat Chat, and links the ask to its chat", async () => {
+    renderApp(
+      fakeClient(
+        quiet({
+          open: async () => [question({ issue: null, watchId: null, chatId: "c1" })],
+          allAsks: async () => [ask({ watchId: null, chatId: "c1", watchIssue: null, createdAt: "2026-10-20T10:05:00.000Z" })],
+        }),
+      ),
+    );
+    await waitFor(async () => expect(await itemRows()).toHaveLength(2));
+    const rows = await itemRows();
+    const q = rows.find((r) => r.textContent?.startsWith("Question"))!;
+    const a = rows.find((r) => r.textContent?.startsWith("Ask"))!;
+    expect(within(q).getByRole("link")).toHaveTextContent("Chat: Which store holds agent messages?");
+    expect(within(a).getByRole("link", { name: "Chat: Merge PR #12" })).toHaveAttribute("href", "/chats/c1");
+  });
+
+  it("shows an unfiled extraction of a chat with no watch name", async () => {
+    renderApp(fakeClient(quiet({ allExtractions: async () => [extraction({ watchId: null, chatId: "c1" })] })));
+    await waitFor(async () => expect((await itemRows())[0]).toHaveTextContent(/^ExtractionRetry the Linear syncOct 20/));
+  });
+
   it("shows an open sighting with its issue key and title, with a link to Routing", async () => {
     renderApp(fakeClient(quiet({ sightings: async () => [sighting()] })));
     const [row] = await itemRows();

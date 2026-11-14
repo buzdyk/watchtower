@@ -8,6 +8,7 @@ import { Time } from "../components/Time.tsx";
 import { useOpenAsks } from "../openAsks.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { useOpenSightings } from "../openSightings.tsx";
+import { ownerPath } from "../owner.ts";
 import {
   checkoutReportOld,
   checkoutSkipped,
@@ -57,10 +58,12 @@ export function NeedsYouPage() {
     [],
   );
 
-  // The name of a watch: its issue key, or its title. A watch that is not in progress has no title here.
+  // The name of a watch: its issue key, or its title. A watch that is not in progress has no title here. A row of a
+  // chat has no watch (ADR 0038): its name is Chat.
   const watchById = new Map(watches.data?.map((w) => [w.id, w] as const));
-  const nameOf = (watchId: string, issue: string | null) => {
+  const nameOf = (watchId: string | null, issue: string | null) => {
     if (issue) return issue;
+    if (watchId === null) return "Chat";
     const watch = watchById.get(watchId);
     return watch ? (watch.issue ?? inProgressTitle(watch)) : "No issue";
   };
@@ -85,7 +88,7 @@ export function NeedsYouPage() {
         at: a.createdAt,
         body: (
           <>
-            <Link to={`/watches/${encodeURIComponent(a.watchId)}`}>
+            <Link to={ownerPath(a) ?? "/inbox/asks"}>
               {nameOf(a.watchId, a.watchIssue)}: {a.title}
             </Link>
             {/* The page of the action is a second link, apart from the link of the watch. */}
@@ -125,7 +128,7 @@ export function NeedsYouPage() {
           <>
             <Link to="/inbox/extractions">{e.title}</Link>
             {/* A watch that is not in progress has no name here. */}
-            {watchById.has(e.watchId) && (
+            {e.watchId !== null && watchById.has(e.watchId) && (
               <>
                 {" "}
                 <span className="needs-meta">from {nameOf(e.watchId, null)}</span>
