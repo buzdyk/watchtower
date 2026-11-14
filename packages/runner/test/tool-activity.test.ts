@@ -560,6 +560,16 @@ describe("activityLog usage", () => {
     expect(log.pending()).toBe(0);
   });
 
+  it("leaves out a model with zeroed usage, and posts nothing when no model is left", async () => {
+    const { fake, client } = fakeClient();
+    const log = activityLog({ client, runId: "run1", mask, log: () => {} });
+    const zero = modelUsage({ inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: 0 });
+    log.usage("turn", { m: zero });
+    log.usage("turn", { m: zero, "claude-opus-5-5": modelUsage() });
+    await log.flush();
+    expect(fake.runs.addUsage.mock.calls.map(([, body]) => Object.keys(body.models))).toEqual([["claude-opus-5-5"]]);
+  });
+
   it("tries again with the same key when the api does not answer, then logs a line", async () => {
     const { fake, client } = fakeClient();
     const down = new TypeError("fetch failed");
