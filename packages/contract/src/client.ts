@@ -243,7 +243,7 @@ export function createClient(options: ClientOptions) {
       // An issue list of the agent of the run, in the messages of the chat.
       suggest: (chatId: string, input: s.CreateSuggestion) =>
         call("POST", `/chats/${id(chatId)}/suggestions`, s.Suggestion, input),
-      // Closes the chat. 409 while its run is queued or running. A closed chat stays as it is.
+      // Closes the chat. 409 while its run is queued, running or interrupted. A closed chat stays as it is.
       close: (chatId: string) => call("POST", `/chats/${id(chatId)}/close`, s.Chat),
       // Opens a closed chat again. An open chat stays as it is.
       open: (chatId: string) => call("POST", `/chats/${id(chatId)}/open`, s.Chat),
