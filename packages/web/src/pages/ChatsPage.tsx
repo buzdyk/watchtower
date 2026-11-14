@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Link } from "react-router";
 import { X } from "lucide-react";
@@ -41,25 +41,36 @@ export function ChatsPage() {
 }
 
 // After a close, the chat leaves the list. The focus goes to the link of the next row, of the row before when the
-// chat was the last one, or to the title of the page when the list is empty.
+// chat was the last one, or to the title of the page when the list is empty or a load removed the row. The rows come
+// from the page when the close returns, because a load can change the list during the close. The focus moves only
+// when the list is still on the page, and the focus is still on the Close button or on no element: a disabled or
+// removed button loses the focus. Thus a slow close does not take the focus from the next step of the user.
 function ChatList({ closed }: { closed: boolean }) {
   const client = useClient();
   const state = useLive(() => client.chats.list({ closed }), topicsOf("chats"));
   const teams = useTeams();
-  const listRef = useRef<HTMLUListElement>(null);
-  const onClosed = (id: string) => {
-    const index = state.data?.findIndex((c) => c.id === id) ?? -1;
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const onClosed = (id: string, button: HTMLButtonElement | null) => {
+    const active = document.activeElement;
+    const focused = mounted.current && (active === button || active === null || active === document.body);
+    const row = button?.closest("li");
+    const next = row?.isConnected ? (row.nextElementSibling ?? row.previousElementSibling) : null;
     flushSync(() => state.update((rows) => rows.filter((c) => c.id !== id)));
-    const links = listRef.current?.querySelectorAll<HTMLElement>(".row-title a") ?? [];
-    (links[index] ?? links[index - 1] ?? document.getElementById("page-title"))?.focus();
+    if (focused) (next?.querySelector<HTMLElement>(".row-title a") ?? document.getElementById("page-title"))?.focus();
   };
   return (
     <PageState state={state} empty={closed ? "No closed chats." : "No open chats."}>
       {(rows) => (
-        <ul ref={listRef} className="stack" aria-label={closed ? "Closed chats" : "Open chats"}>
+        <ul className="stack" aria-label={closed ? "Closed chats" : "Open chats"}>
           {rows.map((chat) => (
             <li key={chat.id}>
-              <ChatRow chat={chat} showTeam={teams.length > 1} onClosed={() => onClosed(chat.id)} />
+              <ChatRow chat={chat} showTeam={teams.length > 1} onClosed={(button) => onClosed(chat.id, button)} />
             </li>
           ))}
         </ul>
@@ -70,7 +81,7 @@ function ChatList({ closed }: { closed: boolean }) {
 
 // One chat: the first line of its prompt, the status of its latest run, its unfiled extractions and its start. An open
 // chat has a Close button.
-function ChatRow({ chat, showTeam, onClosed }: { chat: ChatListItem; showTeam: boolean; onClosed: () => void }) {
+function ChatRow({ chat, showTeam, onClosed }: { chat: ChatListItem; showTeam: boolean; onClosed: (button: HTMLButtonElement | null) => void }) {
   return (
     <article className="row" aria-label={chat.title}>
       <div className="row-head">
@@ -98,9 +109,10 @@ function ChatRow({ chat, showTeam, onClosed }: { chat: ChatListItem; showTeam: b
 
 // Close while the chat run is queued, running or interrupted gives 409: the button is disabled then, and its title and
 // description say why. The error of a failed close shows below the button.
-function CloseChat({ chat, onClosed }: { chat: ChatListItem; onClosed: () => void }) {
+function CloseChat({ chat, onClosed }: { chat: ChatListItem; onClosed: (button: HTMLButtonElement | null) => void }) {
   const client = useClient();
   const id = useId();
+  const buttonRef = useRef<HTMLButtonElement>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const status = chat.latestRun?.status;
@@ -109,11 +121,13 @@ function CloseChat({ chat, onClosed }: { chat: ChatListItem; onClosed: () => voi
   const why = busy ? `${status === "interrupted" ? "The runner resumes the run." : "The agent is working."} Close the chat after its turn.` : null;
   const label = `Close the chat ${chat.title}`;
   const close = async () => {
+    // The button of the click. A load can remove the row, and then the ref is null.
+    const button = buttonRef.current;
     setSending(true);
     setError(null);
     try {
       await client.chats.close(chat.id);
-      onClosed();
+      onClosed(button);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setSending(false);
@@ -122,6 +136,7 @@ function CloseChat({ chat, onClosed }: { chat: ChatListItem; onClosed: () => voi
   return (
     <>
       <button
+        ref={buttonRef}
         type="button"
         className="icon-button"
         aria-label={label}
