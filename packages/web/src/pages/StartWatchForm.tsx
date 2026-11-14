@@ -1,9 +1,10 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { ApiRequestError, ApiTimeoutError, CreateWatch, type InProgressWatch, type StartedWatch } from "@watchtower/contract";
+import { ApiRequestError, ApiTimeoutError, CreateWatch, type InProgressWatch, type StartedWatch, UnreadableBodyError } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { MAIN_TEAM, pickerTeams, useRunners, useTeams } from "../runners.tsx";
 
-// The parent holds the prompt, "sending" and the error of the API, so that they can outlive the form.
+// The parent holds the prompt, "sending" and the error of the API, so that they can outlive the form. The error is the full
+// text of the alert.
 type Props = {
   prompt: string;
   onPromptChange: (prompt: string) => void;
@@ -77,8 +78,11 @@ export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChang
       const found = err instanceof ApiRequestError && err.status === 400 ? fieldErrors(err.body?.issues ?? []) : {};
       if (found.prompt || found.issue) setErrors(found);
       else if (err instanceof ApiTimeoutError)
-        onErrorChange(`${err.message}. The API can still have started the watch: look in ${place} before you start it again.`);
-      else onErrorChange(err instanceof Error ? err.message : String(err));
+        onErrorChange(`Could not start the watch: ${err.message}. The API can still have started the watch: look in ${place} before you start it again.`);
+      // A 2xx is a start: only the body of the answer is not readable.
+      else if (err instanceof UnreadableBodyError)
+        onErrorChange(`The API answered ${err.status}: it started the watch. The page cannot read the body of the answer: look in ${place} for the watch.`);
+      else onErrorChange(`Could not start the watch: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       onSendingChange(false);
     }
@@ -156,7 +160,7 @@ export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChang
       </fieldset>
       {error && (
         <p className="state-error" role="alert">
-          Could not start the watch: {error}
+          {error}
         </p>
       )}
       <div className="actions">
