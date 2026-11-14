@@ -221,10 +221,12 @@ export function ProcessDiagram({
         const len = Math.hypot(dx, dy) || 1;
         const bend = FLIP[machine.id].includes(`${from}>${to}`) ? -14 * k : 14 * k;
         const c = { x: (p0.x + p2.x) / 2 + (dy / len) * bend, y: (p0.y + p2.y) / 2 - (dx / len) * bend };
-        // The label goes on the outer side of the curve, so the labels of a pair of arrows do not overlap.
+        // The label goes on the outer side of the curve, so the labels of a pair of arrows do not overlap. It sits at a
+        // third of the curve, so a long label does not hide the arrowhead at its end.
         const nx = (Math.sign(bend) * dy) / len;
         const ny = (Math.sign(bend) * -dx) / len;
-        const mid = { x: 0.25 * p0.x + 0.5 * c.x + 0.25 * p2.x + nx * 3 * k, y: 0.25 * p0.y + 0.5 * c.y + 0.25 * p2.y + ny * 3 * k };
+        const at = (a: number, b: number, d: number) => (4 * a + 4 * b + d) / 9;
+        const mid = { x: at(p0.x, c.x, p2.x) + nx * 3 * k, y: at(p0.y, c.y, p2.y) + ny * 3 * k };
         const anchor = nx > 0.5 ? "start" : nx < -0.5 ? "end" : "middle";
         const baseline = anchor !== "middle" ? "central" : ny > 0 ? "hanging" : "text-after-edge";
         return (

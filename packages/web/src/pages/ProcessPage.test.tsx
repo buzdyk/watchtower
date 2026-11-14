@@ -59,7 +59,10 @@ describe("process page", () => {
       "Sighting issue.qnt",
       "PR pr.qnt",
     ]);
-    // One sentence of intro, with a link to the specs.
+    // The intro, with a link to the specs. The phone shows a list, so the click is only on a wide page.
+    expect(model(v).querySelector(".process-intro")).toHaveTextContent(
+      "The status machines of the Quint specs in specs/quint, with the count of the live entities in each state. On a wide page, a click on a state lists them.",
+    );
     expect(within(model(v)).getByRole("link", { name: "specs/quint" })).toHaveAttribute("href", "https://github.com/buzdyk/watchtower/tree/main/specs/quint");
     // The initial state of the spec is not a node.
     expect(within(diagram(v, "Run")).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
@@ -80,6 +83,11 @@ describe("process page", () => {
     expect(within(diagram(v, "Run")).getByText("claim")).toBeInTheDocument();
     expect(within(diagram(v, "Run")).getByText("createRun")).toBeInTheDocument();
     expect(within(diagram(v, "Issue")).getAllByText("createIssue")).toHaveLength(3);
+    // The label of an arrow sits at a third of it, so a long label does not hide the arrowhead. At the middle, the
+    // label of this short arrow covered it.
+    const edge = within(diagram(v, "Sighting")).getByText("decide, createWatch").closest("g")!;
+    const [x0 = 0, , , , x2 = 0] = edge.querySelector("path")!.getAttribute("d")!.match(/-?[\d.]+/g)!.map(Number);
+    expect(Number(edge.querySelector("text")!.getAttribute("x")) - x0).toBeLessThan((x2 - x0) * 0.4);
     // The move back to the initial state is a stub too.
     expect(within(diagram(v, "Sighting")).getAllByText("sync")).toHaveLength(2);
     // The long texts are not in the Model section: the panels have them.

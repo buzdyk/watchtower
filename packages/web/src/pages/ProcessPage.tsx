@@ -55,7 +55,7 @@ export function ProcessPage() {
           <h2 id="process-model">Model</h2>
           <p className="process-intro">
             The status machines of the Quint specs in <a href={SPECS_URL}>specs/quint</a>, with the count of the live
-            entities in each state: a click on a state lists them.
+            entities in each state. On a wide page, a click on a state lists them.
           </p>
           {MACHINES.map((machine) => {
             const list = items[machine.id];
