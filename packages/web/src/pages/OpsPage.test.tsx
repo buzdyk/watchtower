@@ -916,7 +916,8 @@ describe("ops page", () => {
     });
     const line = (v: View) => within(page(v)).findByRole("region", { name: "Drain before a restart of the runner" });
     // Two running runs of the team, and the ops run that drains, which the line does not list.
-    const running = [
+    // A new list for each call, so that a test that changes its list changes no other test.
+    const running = () => [
       run({ id: "r1", issue: "WT-1", kind: "implementation", status: "running" }),
       run({ id: "r2", issue: "WT-2", kind: "review", status: "running" }),
       opsRun,
@@ -925,7 +926,7 @@ describe("ops page", () => {
       fakeClient({
         ops: async () => ops({ last: { runner: opsRun, pull: null, up: null, release: null } }),
         runners: async () => [runnerState("WT", { drain: state() })],
-        runs: async () => running,
+        runs: async () => running(),
         ...overrides,
       });
 
@@ -989,17 +990,17 @@ describe("ops page", () => {
 
     it("shows the line on the change event of the runner, and the new running runs on a change of the runs", async () => {
       let state: RunnerDrain | null = null;
-      const c = client(() => state);
+      let list = running();
+      const c = client(() => state, { runs: async () => list });
       const v = view(c, COMMANDS);
       await buttons(v);
       state = drain();
       await act(async () => changes.change("runner_report"));
       const region = await line(v);
       expect(await within(region).findAllByRole("listitem")).toHaveLength(2);
-      running.splice(0, 1);
+      list = list.slice(1);
       await act(async () => changes.change("runs"));
       await vi.waitFor(() => expect(within(region).getAllByRole("listitem")).toHaveLength(1));
-      running.unshift(run({ id: "r1", issue: "WT-1", kind: "implementation", status: "running" }));
       state = null;
       await act(async () => changes.change("runner_report"));
       await vi.waitFor(() => expect(within(page(v)).queryByText("Drain before a restart of the runner")).not.toBeInTheDocument());
