@@ -25,7 +25,8 @@ function setup({
   answer = false,
   secrets = { GH_TOKEN: "gh-secret-123" },
   kind,
-}: { handoff?: boolean; merge?: boolean; answer?: boolean; secrets?: Record<string, string>; kind?: RunKind } = {}) {
+  runner,
+}: { handoff?: boolean; merge?: boolean; answer?: boolean; secrets?: Record<string, string>; kind?: RunKind; runner?: string } = {}) {
   const { fake, client } = fakeClient();
   const linear = fakeLinear();
   const github = fakeGitHub();
@@ -39,6 +40,7 @@ function setup({
     ...(handoff || merge || answer ? { handoff: { prUrl, merge, answer } } : {}),
     secrets,
     kind: kind ?? (merge ? "merge" : answer ? "answer" : handoff ? "handoff" : "implementation"),
+    ...(runner ? { runner } : {}),
   });
   const call = (name: string, args: Record<string, unknown>) =>
     toolset.tools.find((t) => t.name === name)!.handler(args, {});
@@ -303,5 +305,39 @@ describe("contentType", () => {
     ["blob", "application/octet-stream"],
   ])("%s is %s", (path, type) => {
     expect(contentType(path)).toBe(type);
+  });
+});
+
+describe("record_handoff_outcome (ADR 0031)", () => {
+  const outcome = { sliceBlocking: 1, sliceNonBlocking: 2, regrillBlocking: 0, proofDefects: 1, shotOnlyDefects: null };
+
+  it("is only in a handoff toolset: not in a merge, an answer or a dev run", () => {
+    expect(setup().names).toContain("record_handoff_outcome");
+    expect(setup({ merge: true }).names).not.toContain("record_handoff_outcome");
+    expect(setup({ answer: true }).names).not.toContain("record_handoff_outcome");
+    expect(setup({ handoff: false }).names).not.toContain("record_handoff_outcome");
+  });
+
+  it("sends the outcome on the run, with the runner of the turn", async () => {
+    const runner = "00000000-0000-4000-8000-00000000000a";
+    const { client, call } = setup({ runner });
+    const res = await call("record_handoff_outcome", outcome);
+    expect(res.isError).toBeUndefined();
+    expect(client.runs.update).toHaveBeenCalledWith("run1", { handoffOutcome: outcome, runner });
+  });
+
+  it("refuses shot-only defects above the defects, and sends nothing", async () => {
+    const { client, call } = setup();
+    const res = await call("record_handoff_outcome", { ...outcome, proofDefects: 0, shotOnlyDefects: 1 });
+    expect(res.isError).toBe(true);
+    expect(client.runs.update).not.toHaveBeenCalled();
+  });
+
+  it("returns a 409 of the api as a tool error", async () => {
+    const { client, call, text } = setup();
+    client.runs.update.mockRejectedValueOnce(new Error("409: the run has no handoff shape"));
+    const res = await call("record_handoff_outcome", outcome);
+    expect(res.isError).toBe(true);
+    expect(text(res)).toContain("the run has no handoff shape");
   });
 });

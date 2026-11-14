@@ -209,6 +209,7 @@ export function run(over: Partial<Run> = {}): Run {
     bundleVersionId: null,
     bundleVersion: null,
     handoffShape: null,
+    handoffOutcome: null,
     ...over,
   };
 }

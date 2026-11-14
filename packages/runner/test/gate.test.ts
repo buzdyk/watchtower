@@ -374,6 +374,15 @@ describe("push gate: answer run", () => {
 });
 
 describe("push gate: subagents", () => {
+  // Only the main agent records the outcome of a handoff run (ADR 0031): a subagent puts its counts in its report.
+  it("denies record_handoff_outcome to a subagent, and allows it to the main agent", () => {
+    const handoff = { worktree, handoff: { pr: 12 } };
+    const decision = checkToolUse("mcp__watchtower__record_handoff_outcome", {}, { ...handoff, subagent: true });
+    expect(decision).toEqual({ allow: false, reason: expect.stringContaining("only the main agent records the outcome") });
+    expect(decision).toEqual({ allow: false, reason: expect.stringContaining("Put your counts in your report") });
+    expect(checkToolUse("mcp__watchtower__record_handoff_outcome", {}, handoff)).toEqual({ allow: true });
+  });
+
   it.each(["ask_question", "hand_back"])("denies %s to a subagent and tells it to stop with QUESTIONS", (name) => {
     const decision = checkToolUse(`mcp__watchtower__${name}`, {}, { worktree, handoff: { pr: 12 }, subagent: true });
     expect(decision).toEqual({ allow: false, reason: expect.stringContaining("QUESTIONS — PR #12 <step>") });

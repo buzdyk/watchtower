@@ -3,7 +3,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { SAVE_REPLIES } from "./answer-tools.ts";
 import { HAND_BACK, SAVE_ISSUE_DOCUMENT } from "./issue-tools.ts";
-import { ASK_QUESTION } from "./tools.ts";
+import { ASK_QUESTION, RECORD_HANDOFF_OUTCOME } from "./tools.ts";
 
 // The push gate. Only the runner's tools push: open_pr, and push_branch in a handoff or a merge run. Nothing merges a PR.
 // An answer run pushes and posts nothing: the user sends its replies from the watch (ADR 0025).
@@ -56,7 +56,7 @@ const GH_API_SHORT_WITH_VALUE = new Set(["f", "F", "H", "X", "p", "q", "t"]);
 export const LINEAR_SERVER = "linear";
 const LINEAR_PREFIX = `mcp__${LINEAR_SERVER}__`;
 export const WATCHTOWER_SERVER = "watchtower";
-const MAIN_AGENT_TOOLS = new Set([ASK_QUESTION, HAND_BACK, SAVE_REPLIES].map((name) => `mcp__${WATCHTOWER_SERVER}__${name}`));
+const MAIN_AGENT_TOOLS = new Set([ASK_QUESTION, HAND_BACK, SAVE_REPLIES, RECORD_HANDOFF_OUTCOME].map((name) => `mcp__${WATCHTOWER_SERVER}__${name}`));
 // The end of each deny reason of a push or a post in an answer run. A subagent cannot call save_replies, so it puts
 // its draft replies in its report.
 function answerSends(ctx: GateContext): string {
@@ -133,12 +133,18 @@ function realpathOfNearest(path: string): string {
 }
 
 // Only the main agent asks the user (ADR 0009). A subagent gets no ask_question and no hand_back: it
-// stops with its questions, and the main agent asks them. Only the main agent saves the replies of an answer run.
+// stops with its questions, and the main agent asks them. Only the main agent saves the replies of an answer run, and
+// records the outcome of a handoff run (ADR 0031).
 function checkSubagent(toolName: string, ctx: GateContext): GateDecision {
   const name = toolName.slice(`mcp__${WATCHTOWER_SERVER}__`.length);
   if (name === SAVE_REPLIES) {
     return deny(
       `${SAVE_REPLIES} is blocked in a subagent: only the main agent saves the replies. Put your draft replies in your report. The main agent saves them.`,
+    );
+  }
+  if (name === RECORD_HANDOFF_OUTCOME) {
+    return deny(
+      `${RECORD_HANDOFF_OUTCOME} is blocked in a subagent: only the main agent records the outcome of the run. Put your counts in your report. The main agent records them in step 6.`,
     );
   }
   const title = ctx.handoff ? `QUESTIONS — PR #${ctx.handoff.pr} <step>` : "QUESTIONS";

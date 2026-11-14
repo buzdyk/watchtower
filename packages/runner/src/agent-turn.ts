@@ -326,6 +326,7 @@ export function createAgentTurn({
       kind: r.kind,
       checks,
       teams,
+      runner,
       // Only a check run gets the test tools (ADR 0027). The runner posts with its own token, in the primary checkout.
       ...(test ? { test: { ...test, github, cwd: root } } : {}),
       // Only a scoping run that holds the draft of its issue gets the draft tools. Each query call is a new turn.
