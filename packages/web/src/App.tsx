@@ -10,7 +10,7 @@ import { BundleDiffRoute } from "./pages/BundleDiff.tsx";
 import { BundleEditRoute } from "./pages/BundleEdit.tsx";
 import { BundleRedirect, BundlesPage } from "./pages/Bundles.tsx";
 import { BundleVersionRoute } from "./pages/BundleVersion.tsx";
-import { DashboardPage } from "./pages/DashboardPage.tsx";
+import { NeedsYouPage } from "./pages/NeedsYouPage.tsx";
 import { ExtractionsPage } from "./pages/Extractions.tsx";
 import { EventsPage, QuestionsPage, RoutingPage } from "./pages/InboxPage.tsx";
 import { ChatPage } from "./pages/ChatPage.tsx";
@@ -34,7 +34,7 @@ export function App() {
               <IssueTitlesProvider>
                 <Routes>
                   <Route element={<Layout />}>
-                    <Route index element={<DashboardPage />} />
+                    <Route index element={<NeedsYouPage />} />
                     <Route path="inbox/routing" element={<RoutingPage />} />
                     <Route path="inbox/questions" element={<QuestionsPage />} />
                     <Route path="inbox/extractions" element={<ExtractionsPage />} />

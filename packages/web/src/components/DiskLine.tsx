@@ -4,11 +4,8 @@ import { useClient } from "../client.tsx";
 import { amount, gib } from "../disk.ts";
 import { useNow, useLive } from "../useLive.ts";
 import { topicsOf } from "../topics.ts";
+import { diskReportOld, diskWarns, unreadDisks } from "../runnerWarnings.ts";
 import { Time } from "./Time.tsx";
-
-// The runner reports its disks at least once a minute, and at once on a change. A report this old says that
-// the runner does not check the disks.
-export const DISK_REPORT_MAX_AGE_MS = 5 * 60_000;
 
 // Below the limit on one disk, the runner claims no run and resumes no run. The line gives the free space
 // of each disk, and warns when no run starts, when the runner could not read a disk, and when the runner
@@ -26,7 +23,7 @@ export function DiskLine({ team }: { team: string }) {
     ) : null;
   }
   const { report } = data;
-  if (!report || now - Date.parse(report.reportedAt) >= DISK_REPORT_MAX_AGE_MS) {
+  if (!report || diskReportOld(report, now)) {
     // A report can be old because the api does not answer. Then the line does not blame the runner.
     return (
       <p className="checkout-state checkout-warn">
@@ -42,8 +39,8 @@ export function DiskLine({ team }: { team: string }) {
     );
   }
   const read = report.disks.filter((d) => d.free !== null);
-  const unread = report.disks.filter((d) => d.free === null);
-  const warn = report.held || unread.length > 0;
+  const unread = unreadDisks(report);
+  const warn = diskWarns(report);
   return (
     <p className={warn ? "checkout-state checkout-warn" : "checkout-state"}>
       {read.length > 0 && (

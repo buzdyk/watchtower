@@ -1,6 +1,7 @@
 import { useId } from "react";
 import { Link } from "react-router";
 import { MAIN_TEAM, useRunners, useTeams, useTeamsFailed } from "../runners.tsx";
+import { leaseOver, olderContract } from "../runnerWarnings.ts";
 import { useNow } from "../useLive.ts";
 import { CheckoutLine } from "./CheckoutLine.tsx";
 import { ClaimLine } from "./ClaimLine.tsx";
@@ -54,9 +55,9 @@ function RunnerHead({ id, team }: { id: string; team: string }) {
   // Before the first load, and after a failed first load, the head has only the team: the claim line tells the load.
   const runner = live.data?.find((r) => r.team === team);
   const lease = runner?.lease ?? null;
-  const held = lease !== null && Date.parse(lease.expiresAt) > now;
+  const held = lease !== null && !leaseOver(runner, now);
   const runnerContract = runner?.report?.contract ?? null;
-  const older = runnerContract !== null && contract !== undefined && runnerContract !== contract;
+  const older = olderContract(runner, contract);
   // After a failed refresh, the lease of the last load can be over only because the list is old. Then the head does
   // not blame the runner.
   const stale = live.data !== undefined && live.error !== undefined;

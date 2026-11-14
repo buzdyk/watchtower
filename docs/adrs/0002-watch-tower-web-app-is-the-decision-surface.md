@@ -46,13 +46,18 @@ the asking agent back to work.
 - Events is at `/events`, outside the inbox. Events shows the events of all runs: questions,
   decisions, run status and PRs. Each event of a run links to the chat of its watch.
 - Routing shows in the nav only when it has open sightings or its load fails. On the Routing
-  page it stays in the nav until the user goes to another page. The Routing page and the Routing
-  line on the dashboard stay at all times.
+  page it stays in the nav until the user goes to another page. The Routing page stays at all
+  times.
 - The answer form shows the context, the options with the recommendation, and a free-text
   answer. The issue page and Events show a question with a link to the chat of its watch, and
   no answer form.
-- The start page of the web app is a dashboard. It shows the number of open sightings, open
-  questions, unfiled extractions and open asks, and links to each inbox page and to Events.
+- The start page of the web app is Needs you, at `/`, the first item of the nav. It is one list
+  of the items that wait for the user, oldest first: open questions, open asks, open sightings,
+  unfiled extractions, and watches in progress whose latest run failed. Each item links to the
+  one place where the user acts on it. The page has no answer forms. Above the items, warnings
+  show only when something is wrong: an issue sync of a team older than 10 minutes, a warning of
+  a runner row, or a failed load. The counts of the inbox stay in the nav, and the runner rows
+  stay on the Ops page.
 - The agent writes the resulting spec into the Linear issue. Decisions at ground-rule level are
   also proposed as ADRs in `docs/adrs/`.
 - The web app keeps a log of all decisions, linked to their issues and ADRs.
@@ -62,6 +67,6 @@ the asking agent back to work.
 ## Consequences
 
 - Watch Tower needs its own web app; a Linear-only setup is ruled out.
-- The user's attention goes to the inbox, the watch chats and the decision log. The user decides
-  once on each new issue, as a sighting, and does not read the full queue.
+- The user's attention goes to Needs you, the inbox, the watch chats and the decision log. The
+  user decides once on each new issue, as a sighting, and does not read the full queue.
 - Scoping agents need repo access. A run pauses for an answer and resumes after it, as the same run.

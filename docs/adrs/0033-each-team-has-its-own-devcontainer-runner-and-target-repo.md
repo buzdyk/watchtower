@@ -6,6 +6,8 @@
 
 [ADR 0038](0038-a-chat-is-its-own-entity-not-a-watch.md) makes a chat its own entity. A chat has its own `team`, set at the start. The runner of a team also claims, resumes, holds and stale-checks the chat runs of the chats of its team. In ADRs 0011, 0013, 0019 and this ADR, "the runner" of a chat is the runner of the team of the chat.
 
+[ADR 0002](0002-watch-tower-web-app-is-the-decision-surface.md) makes Needs you the start page. Only the Ops page has the runner rows. Needs you shows a warning for the lease, the version, the checkout, the disks, a claim stop and a usage limit of a row.
+
 Status: accepted
 Date: 2026-11-10
 
