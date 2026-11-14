@@ -23,7 +23,7 @@ const ABOUT: Partial<Record<MachineId, string>> = {
   pr: "The PR of each watch that is not done, with the kind and the status of the newest run of the watch. The api state of a PR comes from the watch: open when it has a PR and no merge, merged when the runner saw the merge. The api does not store a PR that closed with no merge: PrClosed shows no live watch, and the watch of a closed PR shows in PrOpen.",
 };
 
-// The live work, the stuck watches first (WT-858). Then the status machines of the Quint specs, with the live runs,
+// The live work, the stuck watches first. Then the status machines of the Quint specs, with the live runs,
 // issues, sightings and PRs in their states (WT-43). The desktop shows a diagram of each machine, and a click on a
 // state lists its entities and the moves from it. The phone shows a list of each machine, by state.
 export function ProcessPage() {
