@@ -1,5 +1,5 @@
 import { act, waitFor, within } from "@testing-library/react";
-import { ApiRequestError } from "@watchtower/contract";
+import { ApiRequestError, type Chat, type Run } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
 import { activity, ask, chatListItem, chatWithRuns, extraction, feedEvent, message, question, run, search, suggestion } from "../test/fixtures.ts";
 import { fakeClient, setupUser, view, type View } from "../test/render.tsx";
@@ -91,6 +91,58 @@ describe("the chat page", () => {
     expect(client.chats.open).toHaveBeenCalledWith("c1");
     expect(await v.findByRole("form", { name: "Send a message" })).toBeInTheDocument();
     expect(v.getByRole("heading", { level: 1, name: "Chat" })).toHaveFocus();
+  });
+
+  it("moves the focus back to Close when the close fails and the focus is on no element", async ({ signal }) => {
+    const user = setupUser(signal);
+    let reject: (err: Error) => void = () => {};
+    const client = fakeClient({ getChat: async () => chatWithRuns(), closeChat: () => new Promise((_, r) => (reject = r)) });
+    const v = view(client, "/chats/c1");
+    (await v.findByRole("button", { name: "Close" })).focus();
+    await user.keyboard("{Enter}");
+    const button = v.getByRole("button", { name: "Closing…" }) as HTMLButtonElement;
+    expect(button).toBeDisabled();
+    // A browser moves the focus from a disabled button to the page. jsdom does not, and it does not blur a disabled
+    // button, so the test enables the button for the blur.
+    button.disabled = false;
+    button.blur();
+    button.disabled = true;
+    expect(document.body).toHaveFocus();
+    await act(async () => reject(new ApiRequestError(409, { error: "the chat run is queued, running or interrupted" })));
+
+    expect(await v.findByRole("alert")).toHaveTextContent(/^Could not close the chat: the chat run is queued, running or interrupted$/);
+    expect(v.getByRole("button", { name: "Close" })).toBeEnabled();
+    expect(v.getByRole("button", { name: "Close" })).toHaveFocus();
+  });
+
+  it("keeps the focus on the element of the user when the close fails", async ({ signal }) => {
+    const user = setupUser(signal);
+    let reject: (err: Error) => void = () => {};
+    const client = fakeClient({ getChat: async () => chatWithRuns(), closeChat: () => new Promise((_, r) => (reject = r)) });
+    const v = view(client, "/chats/c1");
+    await user.click(await v.findByRole("button", { name: "Close" }));
+    const tab = v.getByRole("tab", { name: "Messages" });
+    tab.focus();
+    await act(async () => reject(new ApiRequestError(409, { error: "the chat run is queued, running or interrupted" })));
+
+    expect(v.getByRole("button", { name: "Close" })).toBeEnabled();
+    expect(tab).toHaveFocus();
+  });
+
+  it("keeps the focus on the element of the user when the close ends", async ({ signal }) => {
+    const user = setupUser(signal);
+    const open = chatWithRuns();
+    const { runs: _r, suggestions: _s, searches: _se, messageWaits: _m, latestRunUnstarted: _l, ...chat } = open;
+    let resolve: (chat: Chat) => void = () => {};
+    const client = fakeClient({ getChat: async () => open, closeChat: () => new Promise((r) => (resolve = r)) });
+    const v = view(client, "/chats/c1");
+    await user.click(await v.findByRole("button", { name: "Close" }));
+    const tab = v.getByRole("tab", { name: "Messages" });
+    tab.focus();
+    await act(async () => resolve({ ...chat, closedAt: "2026-10-20T11:00:00.000Z" }));
+
+    expect(await v.findByRole("button", { name: "Open" })).toBeEnabled();
+    expect(tab).toHaveFocus();
   });
 
   it.each([
@@ -211,6 +263,56 @@ describe("Run again", () => {
     expect(client.chats.startRun).toHaveBeenCalledWith("c1", { prompt: "Look into the logs" });
     await waitFor(() => expect(v.queryByRole("button", { name: "Run again" })).not.toBeInTheDocument());
     expect(v.getByRole("heading", { level: 1, name: "Chat" })).toHaveFocus();
+  });
+
+  it("moves the focus back to Run again when the start fails and the focus is on no element", async ({ signal }) => {
+    const user = setupUser(signal);
+    let reject: (err: Error) => void = () => {};
+    const client = fakeClient({ getChat: async () => chatWithRuns(stuck), startChatRun: () => new Promise((_, r) => (reject = r)) });
+    const v = view(client, "/chats/c1");
+    (await v.findByRole("button", { name: "Run again" })).focus();
+    await user.keyboard("{Enter}");
+    const button = v.getByRole("button", { name: "Starting…" }) as HTMLButtonElement;
+    expect(button).toBeDisabled();
+    // jsdom does not blur a disabled button, so the test enables the button for the blur.
+    button.disabled = false;
+    button.blur();
+    button.disabled = true;
+    expect(document.body).toHaveFocus();
+    await act(async () => reject(new ApiRequestError(409, { error: "the chat has an active run" })));
+
+    expect(await v.findByRole("alert")).toHaveTextContent(/^Could not start the run: the chat has an active run$/);
+    expect(v.getByRole("button", { name: "Run again" })).toBeEnabled();
+    expect(v.getByRole("button", { name: "Run again" })).toHaveFocus();
+  });
+
+  it("keeps the focus on the element of the user when the start fails", async ({ signal }) => {
+    const user = setupUser(signal);
+    let reject: (err: Error) => void = () => {};
+    const client = fakeClient({ getChat: async () => chatWithRuns(stuck), startChatRun: () => new Promise((_, r) => (reject = r)) });
+    const v = view(client, "/chats/c1");
+    await user.click(await v.findByRole("button", { name: "Run again" }));
+    const tab = v.getByRole("tab", { name: "Messages" });
+    tab.focus();
+    await act(async () => reject(new ApiRequestError(409, { error: "the chat has an active run" })));
+
+    expect(v.getByRole("button", { name: "Run again" })).toBeEnabled();
+    expect(tab).toHaveFocus();
+  });
+
+  it("keeps the focus on the element of the user when the start ends", async ({ signal }) => {
+    const user = setupUser(signal);
+    const queued = run({ id: "r10", watchId: null, chatId: "c1", issue: null, kind: "chat", status: "queued", prompt: "Look into the logs" });
+    let resolve: (run: Run) => void = () => {};
+    const client = fakeClient({ getChat: async () => chatWithRuns(stuck), startChatRun: () => new Promise((r) => (resolve = r)) });
+    const v = view(client, "/chats/c1");
+    await user.click(await v.findByRole("button", { name: "Run again" }));
+    const tab = v.getByRole("tab", { name: "Messages" });
+    tab.focus();
+    await act(async () => resolve(queued));
+
+    expect(v.queryByRole("button", { name: "Run again" })).not.toBeInTheDocument();
+    expect(tab).toHaveFocus();
   });
 
   it.each([
