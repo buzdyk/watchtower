@@ -184,10 +184,17 @@ export function commandEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return out;
 }
 
+// The env of the commands of the supervisor: commandEnv, with DRAIN=0, also over a DRAIN of the shell. make runner
+// and make up of an ops run, and of the follow-up of a release, do not drain: the person answered the go-on question
+// of the ops run before the command (WT-822). commandEnv passes a DRAIN of its env on unchanged.
+export function opsEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return { ...commandEnv(env), DRAIN: "0" };
+}
+
 // The reads and the fixed commands of the supervisor, in the checkout at cwd. Each call runs exec with a
 // fixed file and fixed arguments.
 export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: string; env?: NodeJS.ProcessEnv }) {
-  const options = { cwd, env: commandEnv(env) };
+  const options = { cwd, env: opsEnv(env) };
   const run = (file: string, ...args: string[]) => exec(file, args, options);
 
   // The output of a git read, trimmed. Throws with the output when git fails.

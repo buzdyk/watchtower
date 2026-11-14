@@ -58,6 +58,25 @@ describe("the ops tools", () => {
   });
 });
 
+// WT-822: the supervisor runs make runner and make up with DRAIN=0, so that make does not drain after a go-on.
+describe("the env of the make commands of the supervisor", () => {
+  it("has DRAIN=0 for runner, up and the follow-up of a release, also when the shell has another DRAIN", async () => {
+    for (const action of ["runner", "up", "release"] as const) {
+      const exec = fakeExec();
+      const ops = createOps({ exec: exec.exec, cwd: "/nowhere", env: { PATH: "/usr/bin", DRAIN: "1" } });
+      await ops.execute(action);
+      const line = action === "runner" ? "make runner" : "make up";
+      const make = exec.calls.filter((c) => c.line === line);
+      expect(make, action).toHaveLength(1);
+      expect(make[0]!.env, action).toMatchObject({ PATH: "/usr/bin", DRAIN: "0" });
+    }
+  });
+
+  it("is not in commandEnv, which the prune, the make down of a sweep and the worktree removal use", () => {
+    expect(commandEnv({ PATH: "/usr/bin" })).not.toHaveProperty("DRAIN");
+  });
+});
+
 describe("commandEnv", () => {
   // A supervisor in a worktree has WORKTREE_RUNNER=1. Its make up must start the worktree runner again.
   it("keeps WORKTREE_RUNNER, and drops WATCHTOWER_RUN, the marker of the supervisor loop and the state of make", () => {

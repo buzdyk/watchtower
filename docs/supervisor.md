@@ -114,7 +114,7 @@ The old supervisor ends its run first: `op_health`, `op_finish` and the report o
 
 When `main` has commits that `origin/main` does not have, `pull` and `release` merge `origin/main` into them and push `main`: see [local commits on main](#local-commits-on-main).
 
-The command runs in the checkout of the supervisor. Its env has no `WATCHTOWER_RUN`, no `SUPERVISOR_LOOP` and none of the pnpm script variables (`npm_*`, `pnpm_*`, `PNPM_*`, `INIT_CWD`) of the `pnpm start` that started the supervisor: with them, the `pnpm start` of `make runner` skips the runner package as a recursion, and no runner starts. In a worktree, the Makefile gives `WORKTREE_RUNNER=1` to the supervisor, and the command keeps it: `make up` there starts a runner again.
+The command runs in the checkout of the supervisor. Its env has no `WATCHTOWER_RUN`, no `SUPERVISOR_LOOP` and none of the pnpm script variables (`npm_*`, `pnpm_*`, `PNPM_*`, `INIT_CWD`) of the `pnpm start` that started the supervisor: with them, the `pnpm start` of `make runner` skips the runner package as a recursion, and no runner starts. In a worktree, the Makefile gives `WORKTREE_RUNNER=1` to the supervisor, and the command keeps it: `make up` there starts a runner again. The env of the command has `DRAIN=0`, also when the shell of the supervisor has another `DRAIN`: `make runner` and `make up` of an ops run do not drain the runner (see the drain in [runner.md](runner.md#the-drain)). The ops run asks its go-on question before the command, and a drain in make would come after that answer.
 
 ## The ops agent
 

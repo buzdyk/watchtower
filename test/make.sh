@@ -19,8 +19,9 @@ cd "$(dirname "$0")/.."
 # they test it.
 # The prune checks use the default NET_GRACE of 300 s and PRUNE_AGE of 72h, not the values of the shell.
 # STUB_DELAY of the shell does not delay each stub: the checks below set it only where they test it.
+# DRAIN and DRAIN_EXIT of the shell do not skip or stop the drain: the checks below set them only where they test them.
 # WATCHTOWER_TEAM of the shell does not set the team of the runner: the checks below set it only where they test it.
-unset WATCHTOWER_RUN WORKTREE_RUNNER NET_GRACE PRUNE_AGE STUB_DELAY MAX_RUNS WATCHTOWER_TEAM
+unset WATCHTOWER_RUN WORKTREE_RUNNER NET_GRACE PRUNE_AGE STUB_DELAY MAX_RUNS WATCHTOWER_TEAM DRAIN DRAIN_EXIT
 tmp=$(mktemp -d)
 mkdir -p "$tmp/docker/ps" "$tmp/docker/created" "$tmp/docker/containers" && : > "$tmp/docker/networks" && mkdir -p "$tmp/seed"
 fails=0
@@ -84,7 +85,8 @@ export STUB_CWD="$checkout/packages/runner"
 m() {
   make --no-print-directory DATA="$tmp" RUNNER_CWD="$checkout/packages/runner" WATCHTOWER_API_URL="http://localhost:$port" WORKTREE= \
     DOCKER="sh test/stub-docker.sh $tmp/docker" RUNNER="sh test/stub-runner.sh $tmp ${STUB:-}" SUPERVISOR="sh test/stub-supervisor.sh $tmp" \
-    SEED="sh test/stub-seed.sh $tmp/seed" RUNNER_PACKAGE="sh test/stub-pack.sh $tmp" STOP_TIMEOUT=1 SUPERVISOR_STOP_TIMEOUT=1 LIST_TIMEOUT=30 "$@"
+    SEED="sh test/stub-seed.sh $tmp/seed" DRAIN_RUNNER="sh test/stub-drain.sh $tmp" RUNNER_PACKAGE="sh test/stub-pack.sh $tmp" \
+    STOP_TIMEOUT=1 SUPERVISOR_STOP_TIMEOUT=1 LIST_TIMEOUT=30 "$@"
 }
 check() {
   if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi
@@ -483,7 +485,8 @@ w() {
   WATCHTOWER_API_URL=http://localhost:8100 make --no-print-directory DATA="$tmp" RUNNER_CWD="$checkout/packages/runner" ENV_FILE="$tmp/wt-env" \
     PRIMARY_ENV_FILE="${PRIMARY_ENV:-$tmp/primary-env}" \
     WORKTREE=1 DOCKER="sh test/stub-docker.sh $tmp/docker" COMPOSE="sh $tmp/compose" RUNNER="sh test/stub-runner.sh $tmp" \
-    SUPERVISOR="sh test/stub-supervisor.sh $tmp" SEED="sh test/stub-seed.sh $tmp/seed" RUNNER_PACKAGE=true STOP_TIMEOUT=1 SUPERVISOR_STOP_TIMEOUT=1 "$@"
+    SUPERVISOR="sh test/stub-supervisor.sh $tmp" SEED="sh test/stub-seed.sh $tmp/seed" DRAIN_RUNNER="sh test/stub-drain.sh $tmp" \
+    RUNNER_PACKAGE=true STOP_TIMEOUT=1 SUPERVISOR_STOP_TIMEOUT=1 "$@"
 }
 out=$(WATCHTOWER_API_URL=http://localhost:8100 make -s -f Makefile -f - ENV_FILE="$tmp/env" WORKTREE=1 print <<<'print: ; @echo $$WATCHTOWER_API_URL')
 check "in a worktree, the URL of the worktree wins over the shell" '[ "$out" = "http://localhost:10100" ]'
@@ -601,8 +604,9 @@ out=$(WATCHTOWER_RUN=1 m runner 2>&1); rc=$?
 check "runner with the run marker fails, says why and writes no pid file" '[ $rc -ne 0 ] && [[ $out == *"WATCHTOWER_RUN is set"* ]] && [ ! -e "$tmp/runner.pid" ] && [ "$(stubs)" -eq 0 ] && [ ! -s "$tmp/runner.log" ]'
 m runner >/dev/null
 old=$(cat "$tmp/runner.pid")
+: > "$tmp/drain-calls"
 out=$(WATCHTOWER_RUN=1 m runner 2>&1); rc=$?
-check "runner with the run marker does not stop the runner of the checkout" '[ $rc -ne 0 ] && alive "$old" && [ "$(cat "$tmp/runner.pid")" = "$old" ]'
+check "runner with the run marker does not drain or stop the runner of the checkout" '[ $rc -ne 0 ] && [ ! -s "$tmp/drain-calls" ] && alive "$old" && [ "$(cat "$tmp/runner.pid")" = "$old" ]'
 out=$(WATCHTOWER_RUN=1 m COMPOSE="sh $tmp/compose" up 2>&1); rc=$?
 check "up with the run marker does not stop the runner of the checkout, runs compose and says why" '[ $rc -eq 0 ] && alive "$old" && [ "$(cat "$tmp/runner.pid")" = "$old" ] && [ "$(stubs)" -eq 1 ] && [ "$(tail -n 1 "$tmp/calls")" = "compose with runner" ] && [[ $out == *"runner: not stopped, WATCHTOWER_RUN is set: a run of the runner made this call."* ]] && [[ $out != *"runner: stopping"* ]]'
 : > "$tmp/calls"
@@ -968,6 +972,54 @@ out=$(m PROC="$tmp/proc-sup" WAIT_OPS_IDLE="$wait_stub" -f Makefile -f - hand <<
 check "the handover does not count a supervisor whose environ cannot be read or is empty, and starts nothing" \
   '[ "$out" = "$(printf "201\n202")" ] && [ ! -e "$tmp/supervisor-handover.pid" ] && [ ! -e "$tmp/wait-started" ] && [ ! -s "$tmp/hand.err" ]'
 
+# The drain before the stop of the runner (WT-818). The stub drain records the team, whether the runner of the pid file
+# still runs, and the api.
+m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)' >/dev/null
+: > "$tmp/drain-calls"
+out=$(m runner 2>&1)
+check "runner with no runner of the checkout does not drain, and says why" \
+  '[ ! -s "$tmp/drain-calls" ] && [[ $out == *"runner: no drain, no runner of this checkout runs."* ]] && alive "$(cat "$tmp/runner.pid")"'
+old=$(cat "$tmp/runner.pid")
+out=$(m runner WATCHTOWER_TEAM=NS 2>&1)
+check "runner drains the runner of the team on the api of the runner, before the stop" \
+  '[ "$(cat "$tmp/drain-calls")" = "drain team NS runner alive api http://localhost:$port" ] && ! alive "$old" && alive "$(cat "$tmp/runner.pid")"'
+check "runner prints the drain before the stop" '[[ $out == *"stub drain"*"runner: stopping"* ]]'
+old=$(cat "$tmp/runner.pid"); : > "$tmp/drain-calls"
+out=$(m runner DRAIN=0 2>&1)
+check "runner DRAIN=0 does not drain, says so, and restarts the runner" \
+  '[ ! -s "$tmp/drain-calls" ] && [[ $out == *"runner: no drain, DRAIN=0."* ]] && ! alive "$old" && alive "$(cat "$tmp/runner.pid")"'
+old=$(cat "$tmp/runner.pid"); : > "$tmp/drain-calls"
+out=$(DRAIN_EXIT=130 m runner 2>&1); rc=$?
+check "runner after a drain that exits 130 fails, and the runner neither stops nor restarts" \
+  '[ $rc -ne 0 ] && [ -s "$tmp/drain-calls" ] && alive "$old" && [ "$(cat "$tmp/runner.pid")" = "$old" ] && [ "$(stubs)" -eq 1 ]'
+: > "$tmp/drain-calls"; : > "$tmp/calls"
+m COMPOSE="sh $tmp/compose" up >/dev/null
+check "up drains the runner before the stop" '[ "$(cat "$tmp/drain-calls")" = "drain team WT runner alive api http://localhost:$port" ] && [ "$(cat "$tmp/calls")" = "compose without runner" ]'
+old=$(cat "$tmp/runner.pid"); : > "$tmp/drain-calls"
+out=$(m COMPOSE="sh $tmp/compose" up DRAIN=0 2>&1)
+check "up DRAIN=0 does not drain, says so, and restarts the runner" \
+  '[ ! -s "$tmp/drain-calls" ] && [[ $out == *"runner: no drain, DRAIN=0."* ]] && ! alive "$old" && alive "$(cat "$tmp/runner.pid")"'
+old=$(cat "$tmp/runner.pid"); : > "$tmp/drain-calls"; : > "$tmp/calls"
+out=$(DRAIN_EXIT=130 m COMPOSE="sh $tmp/compose" up 2>&1); rc=$?
+check "up after a drain that exits 130 fails before compose, and the runner does not stop" \
+  '[ $rc -ne 0 ] && [ -s "$tmp/drain-calls" ] && [ ! -s "$tmp/calls" ] && alive "$old" && [ "$(stubs)" -eq 1 ]'
+: > "$tmp/drain-calls"
+out=$(WATCHTOWER_RUN=1 m COMPOSE="sh $tmp/compose" up 2>&1); rc=$?
+check "up with the run marker does not drain" '[ $rc -eq 0 ] && [ ! -s "$tmp/drain-calls" ] && alive "$old"'
+m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)' >/dev/null
+: > "$tmp/drain-calls"
+out=$(w up 2>&1)
+check "up in a worktree with no runner does not drain, and says why" \
+  '[ ! -s "$tmp/drain-calls" ] && [[ $out == *"runner: no drain, no runner of this checkout runs."* ]]'
+w runner >/dev/null
+: > "$tmp/drain-calls"
+out=$(w up 2>&1)
+check "up in a worktree with a runner drains it on the api of the worktree" '[ "$(cat "$tmp/drain-calls")" = "drain team WT runner alive api http://localhost:$port" ]'
+m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)' >/dev/null
+sup=$(cat "$tmp/supervisor.pid" 2>/dev/null) && pkill -KILL -s "$sup"; rm -f "$tmp/supervisor.pid"
+for _ in $(seq 30); do [ "$(sups)" -eq 0 ] && break; sleep 0.1; done
+m runner >/dev/null
+
 # Make exports each variable of its command line to its commands. The runner and the supervisor get none
 # of them, also not one that the Makefile does not read (FOO), and no MAKE_ name of the state of make.
 # The WATCHTOWER_ names stay (WT-187).
@@ -999,7 +1051,8 @@ e() {
   WORKTREE=1 WORKTREE_RUNNER=1 DATA="$tmp" ENV_FILE="$tmp/env" PRIMARY_ENV_FILE="$tmp/primary-env" \
     MAKE_TERMOUT=/dev/null MAKE_TERMERR=/dev/null make --no-print-directory -C "$tmp/repo" -f "$PWD/Makefile" \
     RUNNER_CWD="$checkout/packages/runner" WATCHTOWER_API_URL="http://localhost:$port" STOP_TIMEOUT=1 \
-    RUNNER="sh $PWD/test/stub-runner.sh $tmp" SUPERVISOR="sh $PWD/test/stub-supervisor.sh $tmp" "$@"
+    RUNNER="sh $PWD/test/stub-runner.sh $tmp" SUPERVISOR="sh $PWD/test/stub-supervisor.sh $tmp" \
+    DRAIN_RUNNER="sh $PWD/test/stub-drain.sh $tmp" "$@"
 }
 : > "$tmp/runner.log"; : > "$tmp/supervisor.log"
 e runner >/dev/null

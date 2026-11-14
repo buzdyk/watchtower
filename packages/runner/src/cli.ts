@@ -6,6 +6,7 @@ import { createCheckout } from "./checkout.ts";
 import { cliCheckout } from "./cli-checkout.ts";
 import { createTeamSettings, maxRunsFlag } from "./config.ts";
 import { createDisk, minFreeFromEnv, PRUNE_SCRIPT } from "./disk.ts";
+import { DRAIN_POLL_MS, drainRunner } from "./drain.ts";
 import { sseChanges } from "./events.ts";
 import { createGitHub } from "./github.ts";
 import { jevFromEnv } from "./jev.ts";
@@ -25,6 +26,7 @@ const usage = `Usage:
   cli serve [--max-runs 5]
   cli supervise
   cli wait-ops-idle
+  cli drain
   cli run [WT-12] [--kind scoping|implementation|handoff|merge|answer|chat] [--prompt "text"]
   A run without an issue starts a chat (POST /chats), in the team of WATCHTOWER_TEAM when it is set.
   serve works for the team of WATCHTOWER_TEAM, for example WT.`;
@@ -45,7 +47,7 @@ const { positionals, values } = parseArgs({
     kind: { type: "string" },
     prompt: { type: "string" },
     "max-runs": { type: "string" },
-    // wait-ops-idle: the time between two reads, in ms. For the tests.
+    // wait-ops-idle and drain: the time between two reads, in ms. For the tests.
     "poll-ms": { type: "string" },
   },
 });
@@ -64,6 +66,9 @@ switch (positionals[0]) {
     console.error("wait-ops-idle: no ops run is running.");
     break;
   }
+  case "drain":
+    await drain();
+    break;
   case "run": {
     const issue = positionals[1] ?? null;
     let team: string | undefined;
@@ -214,6 +219,46 @@ async function supervise(): Promise<void> {
     },
     shutdown,
   );
+}
+
+// make runner and make up drain the runner of the team before they stop it (WT-818). Exit 0: the restart goes on.
+// A signal removes the record and exits with its code (SIGINT 130, SIGTERM 143, SIGHUP 129), also during the
+// removal at the end of the drain: make stops, and the runner does not restart. The first signal sets the code. A
+// later signal does not stop the removal: tsx relays the SIGINT of a terminal, so a Ctrl-C can come two times.
+async function drain(): Promise<void> {
+  let team: Team;
+  try {
+    team = teamFromEnv(process.env);
+  } catch (err) {
+    fail(`drain: ${(err as Error).message}`);
+  }
+  const pollMs = values["poll-ms"] === undefined ? DRAIN_POLL_MS : Number(values["poll-ms"]);
+  if (!Number.isInteger(pollMs) || pollMs <= 0) fail("--poll-ms must be a whole number of 1 or more.");
+  const abort = new AbortController();
+  let code: number | null = null;
+  for (const [name, exit] of [
+    ["SIGINT", 130],
+    ["SIGTERM", 143],
+    ["SIGHUP", 129],
+  ] as const) {
+    process.on(name, () => {
+      code ??= exit;
+      abort.abort();
+    });
+  }
+  const result = await drainRunner({
+    client,
+    team,
+    opsRunId: null,
+    pollMs,
+    signal: abort.signal,
+    say: (line) => console.log(`drain: ${line}`),
+  });
+  if (result.end === "aborted" || code !== null) {
+    console.log("drain: no restart.");
+    process.exit(code ?? 130);
+  }
+  process.exit(0);
 }
 
 function fail(message: string): never {
