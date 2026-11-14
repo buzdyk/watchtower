@@ -1029,7 +1029,10 @@ function stoppedMergeLine(e: ExecuteResult): string {
 function removedLine({ removedFiles: removed, keptFiles: kept = [] }: ExecuteResult): string {
   const them = (n: number) => (n === 1 ? "it" : "them");
   if (!removed) {
-    return `git cannot read which new paths of origin/main are untracked, so the supervisor removed no file. These new paths stay: ${kept.join(", ")}. The next pull or release fails on each untracked one of them until a person removes it.`;
+    const stay = kept.length === 1
+      ? `This new path stays: ${kept[0]}. The next pull or release fails on it until a person removes it.`
+      : `These new paths stay: ${kept.join(", ")}. The next pull or release fails on each untracked one of them until a person removes it.`;
+    return `git cannot read which new paths of origin/main are untracked, so the supervisor removed no file. ${stay}`;
   }
   const written = removed.length + kept.length;
   if (!written) return "After the failed merge, the supervisor removed no untracked file of origin/main.";

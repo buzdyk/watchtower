@@ -213,6 +213,20 @@ for (const action of ACTIONS) {
         `git cannot read which new paths of origin/main are untracked, so the supervisor removed no file. These new paths stay: ${NEW.join(", ")}. The next pull or release fails on each untracked one of them until a person removes it.`,
       );
     });
+
+    it("git cannot read which written path is untracked, with one written path: the summary names it in the singular", async () => {
+      const one = NEW[0]!;
+      const { call, exec, tools } = await failing(action, { added: [one], failWrites: [one] });
+      exec.state.fail[`${UNTRACKED} ${one}`] = { exitCode: 128, output: "fatal: not a git repository\n" };
+      const res = await call(OP_EXECUTE);
+      expect(res.json.keptFiles).toEqual([one]);
+      await finish(call, action);
+      const summary = tools.finished()!.summary;
+      expect(summary).not.toContain("These new paths stay");
+      expect(summary).toContain(
+        `git cannot read which new paths of origin/main are untracked, so the supervisor removed no file. This new path stays: ${one}. The next pull or release fails on it until a person removes it.`,
+      );
+    });
   });
 }
 

@@ -476,8 +476,8 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
   }
 
   // True when the path exists in the work tree, also as a broken symlink. Only ENOENT and ENOTDIR give false. Each
-  // other error, as EACCES, gives true: before the merge step, the path then stays; after it, a path that did not
-  // exist before goes to the remove, and a failed remove puts it in keptFiles.
+  // other error, as EACCES, gives true: before the merge step, the path then stays; after it, a path that git cannot
+  // read is not in the untracked list, so it stays.
   async function exists(path: string): Promise<boolean> {
     return lstat(join(cwd, path)).then(
       () => true,
