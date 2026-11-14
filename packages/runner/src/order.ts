@@ -144,10 +144,12 @@ export function createOrder({
 
   async function orderOf(run: Run, atClaim: boolean, pass: Pass): Promise<Order> {
     // Only a dev run gets a worktree, so only a dev run has an order. A run with a worktree keeps its base: the
-    // claim of a run that went back to the queue after a restart writes the base again (WT-869). The hold check
-    // skips a run with a worktree, so only the claim reads this order.
+    // claim of a run that went back to the queue after a restart writes the base again (WT-869). When origin does
+    // not have that base, the run takes the default base: the blocker merged during the restart, and origin deleted
+    // its branch. The worktree keeps its branch. The hold check skips a run with a worktree, so only the claim reads
+    // this order.
     if (run.kind !== "dev" || !run.issue) return free;
-    if (run.worktree) return { base: run.base, heldBy: [] };
+    if (run.worktree) return { base: await onOrigin(run.base, pass), heldBy: [] };
     // The run has its own branch: an earlier claim of the run stored the branch and the base, and then a restart cut
     // it before make worktree ended. The branch exists when make made it: it starts off that base, and make does not
     // move it. So the run keeps the base, as an earlier dev run of the issue does below, and is not held. The live

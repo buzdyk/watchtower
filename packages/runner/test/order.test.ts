@@ -236,6 +236,24 @@ describe("the order of a dev run", () => {
     expect(github.openDraftPr.mock.calls[0]![0].base).toBe("greg/wt-7-work");
   });
 
+  it("the claim of a queued dev run with a worktree whose base is gone from origin goes to the default base", async () => {
+    // The blocker WT-7 merged during the restart, and origin deleted its branch (WT-869). The claim stores no base,
+    // and the PR goes into the default base, not into a branch that origin does not have.
+    const queued = run({
+      issue: "WT-12",
+      kind: "dev",
+      worktree: "/repo/.worktrees/wt-12",
+      branch: "greg/wt-12-store-the-runs",
+      base: "greg/wt-7-work",
+    });
+    const { fake, runner, worktrees, github } = setup({ queue: [queued], remote: ["main"] });
+    await claimOnce(runner);
+    const updates = fake.runs.update.mock.calls.map((c) => c[1] as Record<string, unknown>);
+    expect(updates).toContainEqual(expect.objectContaining({ branch: "greg/wt-12-store-the-runs", base: null }));
+    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true });
+    expect(github.openDraftPr.mock.calls[0]![0].base).toBe("main");
+  });
+
   // The first claim stored the branch and the base of the run, and make worktree made the branch. A restart then
   // cut the run before startRun stored its worktree, and the run went back to the queue (WT-869).
   const requeued = (over: Partial<Run> = {}) =>
