@@ -532,12 +532,22 @@ a {
   background: var(--danger-muted);
 }
 
+/* A count that is information, not an alert: a plain number in gray. */
+.count-plain {
+  font-size: var(--text-sm);
+  font-weight: 400;
+  color: var(--gray-11);
+  font-variant-numeric: tabular-nums;
+}
+
 /* The count and the mark of a nav link stay together at the right edge. */
-.nav-links .count {
+.nav-links .count,
+.nav-links .count-plain {
   margin-left: auto;
 }
 
-.nav-links .count + .count {
+.nav-links .count + .count,
+.nav-links .count-plain + .count {
   margin-left: var(--space-1);
 }
 

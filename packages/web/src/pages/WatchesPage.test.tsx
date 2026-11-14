@@ -1320,4 +1320,23 @@ describe("bulk actions", () => {
     expect(client.watches.done).toHaveBeenCalledWith("w5");
     expect(await v.findByRole("status", { name: "" })).toHaveTextContent("Marked done 1 watch.");
   });
+
+  it("takes a watch that the user marks done out of the nav count at once, with one load for the page and the count", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = fakeClient({
+      inProgress: async () => [
+        inProgressWatch({ id: "w5", issue: "WT-5", latestRun: run({ kind: "dev" }) }),
+        inProgressWatch({ id: "w6", issue: "WT-6", latestRun: run({ kind: "dev" }) }),
+      ],
+      doneWatch: async (id) => watch({ id, issue: "WT-5", doneAt: "2026-10-26T12:00:00.000Z" }),
+    });
+    const v = view(client, "/watches/dev");
+    const side = v.getByRole("navigation", { name: "Main" });
+    expect(await within(side).findByRole("link", { name: /^Dev\s*2\s*open$/ })).toBeInTheDocument();
+    expect(client.inProgress.list).toHaveBeenCalledTimes(1);
+    await user.click(v.getByRole("checkbox", { name: "Select WT-5" }));
+    await user.click(v.getByRole("button", { name: "Mark done" }));
+    expect(await within(side).findByRole("link", { name: /^Dev\s*1\s*open$/ })).toBeInTheDocument();
+    expect(v.queryByRole("checkbox", { name: "Select WT-5" })).not.toBeInTheDocument();
+  });
 });

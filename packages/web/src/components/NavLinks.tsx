@@ -2,9 +2,11 @@ import { Wrench } from "lucide-react";
 import { useCallback, useEffect, useId, useRef } from "react";
 import { NavLink, useMatch } from "react-router";
 import { useOpenAsks } from "../openAsks.tsx";
+import { useOpenChats } from "../openChats.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { useOpenSightings } from "../openSightings.tsx";
-import { STAGES, type Stage } from "../stages.ts";
+import { useOpenWatches } from "../openWatches.tsx";
+import { STAGES, type Stage, stageOf } from "../stages.ts";
 import { useUnfiledExtractions } from "../unfiledExtractions.tsx";
 import { Count } from "./Count.tsx";
 import { FailedMark } from "./FailedMark.tsx";
@@ -17,6 +19,9 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
   const questions = useOpenQuestions();
   const extractions = useUnfiledExtractions();
   const asks = useOpenAsks();
+  const watches = useOpenWatches();
+  const chats = useOpenChats();
+  const stageCount = (stage: Stage) => watches.data?.filter((w) => stageOf(w) === stage).length ?? 0;
   // Routing shows only when it needs the user: open sightings or a failed load. On its page it stays, also at 0.
   const onRouting = useMatch("/inbox/routing") !== null;
   const showRouting = (sightings.data?.length ?? 0) > 0 || sightings.error !== undefined || onRouting;
@@ -92,6 +97,9 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
             <li key={stage}>
               <NavLink to={`/watches/${stage}`} onClick={onNavigate}>
                 {STAGES[stage].title}
+                {/* The counts of the watches are information, not alerts: plain numbers, not the bubble of the inbox. */}
+                <Count value={stageCount(stage)} variant="plain" />
+                {watches.error && <FailedMark />}
               </NavLink>
             </li>
           ))}
@@ -101,6 +109,8 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
       <li className="nav-link-row">
         <NavLink to="/chats" onClick={onNavigate}>
           Chats
+          <Count value={chats.data?.length ?? 0} variant="plain" />
+          {chats.error && <FailedMark />}
         </NavLink>
         <StartWatchDialog onNavigate={onNavigate} />
       </li>

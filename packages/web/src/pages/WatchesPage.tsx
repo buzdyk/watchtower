@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { Link } from "react-router";
 import {
   DONE_LIMIT,
@@ -22,7 +22,8 @@ import { TeamCheckouts } from "../components/RunnerRow.tsx";
 import { MAIN_TEAM, useTeams, useTeamsFailed } from "../runners.tsx";
 import { formatDate, formatDuration } from "../time.ts";
 import { Time } from "../components/Time.tsx";
-import { useLive, useNow } from "../useLive.ts";
+import { type Live, useLive, useNow } from "../useLive.ts";
+import { useOpenWatches } from "../openWatches.tsx";
 import { topicsOf } from "../topics.ts";
 import { doneStillUp, OPS_ACTIONS, stacksAreOld } from "./OpsPage.tsx";
 import { HeldBy, RunHeartbeat, WaitsForCheck } from "./RunCard.tsx";
@@ -30,12 +31,11 @@ import { STAGES, type Stage, stageOf } from "../stages.ts";
 
 // The watches of one section that are not done, newest first. The API picks the rows and their order.
 // Scoping runs read the primary checkout of the runner of their team, so their pages show the state of each.
+// The page reads the shared load of the nav counts, so a bulk action takes a watch out of the page and its count at once.
 export function StagePage({ stage }: { stage: Stage }) {
-  const client = useClient();
-  const state = useLive(
-    async (): Promise<InProgressWatch[]> => (await client.inProgress.list()).filter((w) => stageOf(w) === stage),
-    topicsOf("inProgress"),
-  );
+  const open = useOpenWatches();
+  const data = useMemo(() => open.data?.filter((w) => stageOf(w) === stage), [open.data, stage]);
+  const state: Live<InProgressWatch[]> = { ...open, data };
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   // The result of the last bulk action. It stays when the action moved the last watch from the page.
   const [result, setResult] = useState<BulkResult | null>(null);
