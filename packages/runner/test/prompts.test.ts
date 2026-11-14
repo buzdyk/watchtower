@@ -680,11 +680,17 @@ describe("ops prompts", () => {
   });
 
   // up and release stop the runs of each team, and the drain waits only for the runs of the team (WT-818).
-  it("up and release: the context of the question says that the drain does not wait for the runs of other teams", () => {
+  // op_check gives drainWaits for each run, so the context splits the list.
+  it("up and release: the context of the question splits the runs that the drain waits for from the runs of other teams", () => {
     for (const prompt of [opsPrompt("up"), opsPrompt("release")]) {
-      expect(prompt).toContain('"drain" lets the running runs of this team end their turns first, at most 10 minutes, before the restart. The drain does not wait for the runs of other teams: the restart stops their turns.');
+      expect(prompt).toContain("op_check gives drainWaits for each run. In the context, put the runs in separate lists. First the runs that the drain waits for, drainWaits true: the runs of team WT.");
+      expect(prompt).toContain("Then the runs of other teams, drainWaits false: the drain does not wait for them, and the restart stops their turns.");
+      expect(prompt).toContain("When a run has drainWaits null, its team is not known: put it in a third list, and say that the drain can wait for it or not.");
+      expect(prompt).toContain('"drain" lets the running runs of team WT end their turns first, at most 10 minutes, before the restart.');
       expect(prompt).not.toContain('"drain" lets the running runs end their turns first');
     }
+    expect(opsPrompt("up", "NS")).toContain("drainWaits true: the runs of team NS.");
+    for (const prompt of [opsPrompt("runner"), opsPrompt("runner", "NS"), opsPrompt("pull")]) expect(prompt).not.toContain("drainWaits");
     for (const prompt of [opsPrompt("runner"), opsPrompt("runner", "NS")]) {
       expect(prompt).toContain('"drain" lets the running runs end their turns first, at most 10 minutes, before the restart.');
     }
