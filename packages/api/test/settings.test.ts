@@ -84,7 +84,7 @@ async function twoVersions(call: Call) {
 const issues = (body: { issues?: { path: string; message: string }[] }) => (body.issues ?? []).map((i) => `${i.path}: ${i.message}`);
 
 describe("team settings", () => {
-  it("a new store gives WT version 1 with the values of watchtower.yaml on main, without the watchtower.yaml hold path, and with the check files", async () => {
+  it("a new store gives WT version 1 with the seed settings of the migration", async () => {
     const { call } = await setup();
     const res = await call("GET", "/teams/WT/settings");
     expect(res.status).toBe(200);
