@@ -144,8 +144,17 @@ export type OpsToolset = {
 };
 
 // A running run as op_check shows it. unreadable: the contract cannot read the run, and the other fields are the
-// raw fields, or null when they are not strings.
-type RunningRun = { id: string | null; kind: string | null; issue: string | null; watchId: string | null; unreadable?: true };
+// raw fields, or null when they are not strings. drainWaits, for up and release only: true for a run of the team of
+// the supervisor, as the drain waits for it, false for a run of another team, and null for a run without an ID, as
+// the supervisor cannot find it in the list of the team. pull and runner list only the runs of the team.
+type RunningRun = {
+  id: string | null;
+  kind: string | null;
+  issue: string | null;
+  watchId: string | null;
+  unreadable?: true;
+  drainWaits?: boolean | null;
+};
 
 function rawRunning(err: UnreadableRunError): RunningRun {
   const raw = (err.raw !== null && typeof err.raw === "object" ? err.raw : {}) as Record<string, unknown>;
@@ -272,6 +281,10 @@ export function createOpsTools({
   // fields that it has, so that op_execute still refuses while it runs: a newer runner can run it. up and release
   // restart the api that the runner of each team uses, so they list the runs of each team. pull and runner list
   // only the runs of the team of the supervisor. The list of each team goes through the client with no team.
+  // up and release then read the list of the team too, and set drainWaits on each run: the drain waits only for the
+  // runs of the team (WT-818). The drain waits for each running run of the team other than ops runs, and the team has
+  // at most one active ops run, this one, so each run in the list of the team gets true. A run without an ID gets
+  // null: no ID finds it in the list of the team.
   const everyTeam = action === "up" || action === "release";
   const runningRuns = async (): Promise<RunningRun[]> => {
     const { runs, unreadable } = await (everyTeam ? apiClient : client).runs.listReadable({ status: "running" });
@@ -282,11 +295,21 @@ export function createOpsTools({
     for (const err of others) {
       logUnreadable(err.runId, `ops run ${r.id}: ${unreadableLine(err)}. The check counts it as a running run.`);
     }
-    return [...readable, ...others.map(rawRunning)];
+    const all: RunningRun[] = [...readable, ...others.map(rawRunning)];
+    if (!everyTeam) return all;
+    const mine = await client.runs.listReadable({ status: "running" });
+    const ids = new Set([...mine.runs.map((x) => x.id), ...mine.unreadable.map((err) => err.runId)]);
+    return all.map((x) => ({ ...x, drainWaits: x.id === null ? null : ids.has(x.id) }));
   };
 
-  // A running run as the refusal of op_execute and the drain lines name it.
+  // A running run as the drain lines name it.
   const runLabel = (x: RunningRun) => `${x.id ?? "a run without an ID"} (${x.kind ?? "no kind"}, ${x.issue ?? "no issue"}${x.unreadable ? ", unreadable" : ""})`;
+
+  // A running run as the refusal of op_execute names it. up and release add whether the drain waits for it.
+  const drainNote = (w: boolean | null | undefined) =>
+    w === undefined ? "" : w === null ? ", team not known, the drain can wait for it or not" : w ? `, of team ${team}, the drain waits for it` : ", of another team, the drain does not wait for it";
+  const refusalLabel = (x: RunningRun) =>
+    `${x.id ?? "a run without an ID"} (${x.kind ?? "no kind"}, ${x.issue ?? "no issue"}${x.unreadable ? ", unreadable" : ""}${drainNote(x.drainWaits)})`;
 
   // Why the pull must not run: another branch, changed tracked files, or a merge in progress. Commits that
   // origin/main does not have are no blocker: the pull merges origin/main into them and pushes main (ADR 0035).
@@ -306,14 +329,9 @@ export function createOpsTools({
     return newest?.optionKey === GO_ON || newest?.optionKey === DRAIN ? newest.optionKey : null;
   };
 
-  // The running runs of other teams: the runs of each team, less the runs of the team of the supervisor. A run with no
-  // ID is in neither list as an ID, so it is not named.
-  const otherTeamRuns = async (): Promise<string[]> => {
-    const all = await runningRuns();
-    const { runs, unreadable } = await client.runs.listReadable({ status: "running" });
-    const mine = new Set([...runs.map((x) => x.id), ...unreadable.map((err) => err.runId)]);
-    return all.filter((x) => x.id !== null && !mine.has(x.id)).map(runLabel);
-  };
+  // The running runs of other teams: the runs with drainWaits false. A run with no ID has drainWaits null, so it is
+  // not named.
+  const otherTeamRuns = async (): Promise<string[]> => (await runningRuns()).filter((x) => x.drainWaits === false).map(runLabel);
 
   // The drain of the runner of the team, just before the step that restarts it (WT-818). The messages of the drain go
   // to the timeline of this run, in their order. A drain that throws does not stop the restart: the restart then runs
@@ -486,7 +504,7 @@ export function createOpsTools({
           // the drain field of the result and the drain line of the summary follow the answer, whatever the count.
           const answer = await approval();
           if (running.length && !answer) {
-            const list = running.map(runLabel).join(", ");
+            const list = running.map(refusalLabel).join(", ");
             return refuse(
               `${opsCommandText(action, ahead, team)} does not run: these runs are running: ${list}. Ask the user with the options ${GO_ON}, ${DRAIN} and ${STOP} first. Nothing ran.`,
             );
