@@ -28,14 +28,11 @@ export type DrainOptions = {
   now?: () => number;
 };
 
-// Drains the runner of the team before a restart (WT-818). It writes the drain record that names the runner of the
-// lease. Then it waits until no non-ops run of the team is running, until until, or until the record is gone. Then it
-// removes the record and says how the drain ended. A read of the lease or of the running runs that fails, a write that
-// fails, no lease that has not expired, or no running run: no record, and the restart runs at once. The removal gives
-// the since of the record that this drain wrote, so it does not remove the record of another drain. After a write that
-// fails, the drain knows no since, so it sends no removal: a record that the api stored ends at its until, at most
-// DRAIN_MS after its since. An abort during or after the write waits until the write settles. Then it removes the
-// record when the write stored it.
+// Drains the runner of the team before a restart (WT-818): writes the drain record that names the runner of the
+// lease, waits until no non-ops run of the team runs, until until, or until the record is gone, then removes it.
+// A failed read, a failed write, no live lease or no running run: no record, and the restart runs at once.
+// The removal sends the since of its own record, so the record of another drain stays. After a failed write it
+// sends none: the record ends at its until. An abort waits for the write to settle, then removes a stored record.
 export async function drainRunner({
   client,
   team,

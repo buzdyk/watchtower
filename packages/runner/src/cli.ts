@@ -221,12 +221,10 @@ async function supervise(): Promise<void> {
   );
 }
 
-// make runner and make up drain the runner of the team before they stop it (WT-818). Exit 0: the restart goes on, also
-// after a drain that did not start. Ctrl-C removes the record and exits 130, so make stops and the runner does not
-// restart. SIGTERM does the same and exits 143, and SIGHUP (the terminal closed) exits 129. A signal that comes after
-// the end of the drain, during the removal, also exits with its code. The exit code is the one of the first signal. A
-// later signal does not stop the removal: tsx relays the SIGINT of a terminal to the cli, so a Ctrl-C can come two
-// times.
+// make runner and make up drain the runner of the team before they stop it (WT-818). Exit 0: the restart goes on.
+// A signal removes the record and exits with its code (SIGINT 130, SIGTERM 143, SIGHUP 129), also during the
+// removal at the end of the drain: make stops, and the runner does not restart. The first signal sets the code. A
+// later signal does not stop the removal: tsx relays the SIGINT of a terminal, so a Ctrl-C can come two times.
 async function drain(): Promise<void> {
   let team: Team;
   try {
@@ -256,7 +254,6 @@ async function drain(): Promise<void> {
     signal: abort.signal,
     say: (line) => console.log(`drain: ${line}`),
   });
-  // A signal that comes after the drain ended, while it removes the record, also stops the restart.
   if (result.end === "aborted" || code !== null) {
     console.log("drain: no restart.");
     process.exit(code ?? 130);

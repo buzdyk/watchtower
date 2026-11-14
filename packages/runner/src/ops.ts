@@ -184,10 +184,9 @@ export function commandEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return out;
 }
 
-// The env of the commands of the supervisor: commandEnv, with DRAIN=0. make runner and make up of an ops run, and of
-// the follow-up of a release, do not drain. The person answers the go-on question of the ops run, and a drain in make
-// would come after a go-on (WT-822). DRAIN=0 wins over a DRAIN of the shell of the supervisor. Only the Makefile reads
-// DRAIN. The other callers of commandEnv run no make runner and no make up, so their env has no DRAIN.
+// The env of the commands of the supervisor: commandEnv, with DRAIN=0, also over a DRAIN of the shell. make runner
+// and make up of an ops run, and of the follow-up of a release, do not drain: the person answered the go-on question
+// of the ops run before the command (WT-822). commandEnv passes a DRAIN of its env on unchanged.
 export function opsEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return { ...commandEnv(env), DRAIN: "0" };
 }
