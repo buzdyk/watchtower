@@ -171,7 +171,7 @@ describe("POST /runs/:id/usage", () => {
     }
   });
 
-  it("gives 400 for a body with no model, no session, a negative number, a fraction of a token or an unknown cost basis", async () => {
+  it("gives 400 for a body with no model, no session, a negative number, a number above its bound, a fraction of a token or an unknown cost basis", async () => {
     const { call, client, db } = await setup();
     const run = await agentRun(client);
     const bad = [
@@ -182,6 +182,8 @@ describe("POST /runs/:id/usage", () => {
       usage({ models: { m: model({ cacheCreationInputTokens: -1 }) } }),
       usage({ models: { m: model({ costUsd: -0.01 }) } }),
       usage({ models: { m: model({ inputTokens: 1.5 }) } }),
+      usage({ models: { m: model({ inputTokens: Number.MAX_SAFE_INTEGER }) } }),
+      usage({ models: { m: model({ costUsd: 1e308 }) } }),
       { ...usage(), models: { m: { ...model(), costBasis: "free" } } },
       { ...usage(), source: "chat" },
       { ...usage(), key: "" },

@@ -687,7 +687,12 @@ export const UsageSource = z.enum(["turn", "search", "ops"]);
 // unknown: the runner does not know the prices of the account.
 export const CostBasis = z.enum(["list", "managed", "unknown"]);
 
-const tokens = z.number().int().min(0);
+// The bounds of one model of a body. A sum of up to 900,000 rows stays below 2^53, so a read of the totals gives an
+// exact integer, and UsageTotals parses it.
+export const MAX_USAGE_TOKENS = 1e10;
+export const MAX_USAGE_COST_USD = 1e6;
+
+const tokens = z.number().int().min(0).max(MAX_USAGE_TOKENS);
 
 export const ModelUsage = z.object({
   inputTokens: tokens,
@@ -695,7 +700,7 @@ export const ModelUsage = z.object({
   cacheReadInputTokens: tokens,
   cacheCreationInputTokens: tokens,
   // An estimate at the API list prices.
-  costUsd: z.number().min(0),
+  costUsd: z.number().min(0).max(MAX_USAGE_COST_USD),
   costBasis: CostBasis,
 });
 
