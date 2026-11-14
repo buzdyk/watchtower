@@ -87,7 +87,7 @@ install.
 | -- | -- | -- |
 | `watchtower start` | The contract, then the digest | It is the `postStartCommand`: each start of the container gets the package of the api, also after a release with no change of the contract. |
 | The `runner` ops action of a project | Nothing: `watchtower install <contract>` always installs | The action asks for the package of the api, so it gets the newest one. |
-| The supervisor of the devcontainer, before each claim | The `digest` of `GET /health` against the `DIGEST` of its package. With no digest, the `contract` against its `CONTRACT_VERSION` | A devcontainer that keeps running also gets each new package, with no ops action. It installs only when no run of the team runs, and tries a failed package again only after 30 minutes. It runs `watchtower runner` only when no run of the team runs, also when a run starts during the install. See [docs/supervisor.md](supervisor.md#the-install-of-the-package-of-the-api-with-no-ops-run). |
+| The supervisor of the devcontainer, before each claim | The `digest` of `GET /health` against the `DIGEST` of its package. With no digest, the `contract` against its `CONTRACT_VERSION` | A devcontainer that keeps running also gets each new package, with no ops action. It installs only when no run of the team runs, and tries a failed package again only after 30 minutes. It runs `watchtower runner` only when no run of the team runs, also when a run starts during the install. Until then it claims ops runs as usual. See [docs/supervisor.md](supervisor.md#the-install-of-the-package-of-the-api-with-no-ops-run). |
 
 ### The restart of the supervisor
 
