@@ -29,7 +29,7 @@ const answered = question({
   runId: "r1",
   question: "Which port?",
   status: "answered",
-  answer: { optionKey: null, text: "Use 8100.", answeredBy: "user", answeredAt: "2026-10-21T10:00:00.000Z" },
+  answer: { optionKey: null, text: "Use 8100.", answeredBy: "user", answeredAt: "2026-10-21T10:00:00.000Z", via: null },
 });
 
 // The run r1 of the questions, in the runs of the issue.
@@ -294,7 +294,7 @@ describe("issue page tabs", () => {
       ...answered,
       id: "q3",
       question: "Which host?",
-      answer: { optionKey: "sqlite", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:00:00.000Z" },
+      answer: { optionKey: "sqlite", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:00:00.000Z", via: null },
     });
     const client = fakeClient({ answered: async () => [older, answered], runs: issueClient().runs.list });
     const v = view(client, "/issues/WT-86");
@@ -312,11 +312,11 @@ describe("issue page tabs", () => {
       ...answered,
       id: "q4",
       question: "Which store?",
-      answer: { optionKey: "sqlite", text: "The store is small.", answeredBy: "agent", answeredAt: "2026-10-21T11:00:00.000Z" },
+      answer: { optionKey: "sqlite", text: "The store is small.", answeredBy: "agent", answeredAt: "2026-10-21T11:00:00.000Z", via: null },
     });
     const byUser = question({
       ...answered,
-      answer: { optionKey: "sqlite", text: "Keep it local.", answeredBy: "user", answeredAt: "2026-10-21T10:00:00.000Z" },
+      answer: { optionKey: "sqlite", text: "Keep it local.", answeredBy: "user", answeredAt: "2026-10-21T10:00:00.000Z", via: null },
     });
     const v = view(fakeClient({ answered: async () => [auto, byUser], runs }), "/issues/WT-86");
     await openTab(user, v, "Answers");

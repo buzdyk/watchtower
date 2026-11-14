@@ -28,6 +28,7 @@ import {
   CreateUsage,
   WAKEUP_NOT_PENDING,
   type Activity,
+  type Actor,
   type Message,
   type ReplyRound,
   type RunDocument,
@@ -35,6 +36,7 @@ import {
   type StartKind,
   type Team,
   type UsageTotals,
+  type Via,
   type WakeupReason,
   type Watch,
   PutRelease,
@@ -56,6 +58,7 @@ import {
   watches,
 } from "../db/schema.ts";
 import { conflict, HttpError, issueHasActiveRun, notFound, now, readBody, validate, watchHasActiveRun } from "../http.ts";
+import { writerOf } from "../writer.ts";
 import { ACTIVITY_RETENTION_DAYS, insertActivity, listRunActivity } from "./activity.ts";
 import { findBundleVersion } from "./bundles.ts";
 import { endChecks } from "./checks.ts";
@@ -198,7 +201,7 @@ export type RunRead = { run: RunRow; stack: StackRow | null; version: VersionRef
 // The shape goes through StoredHandoffShape: a shape from before the thresholds gets its threshold keys. A shape that
 // does not parse gives 500.
 export function toRun(
-  { run: { turnWakeupId: _wakeup, turnRunner: _runner, handoffShape, ...rest }, stack, version, usage }: RunRead,
+  { run: { turnWakeupId: _wakeup, turnRunner: _runner, stoppedBy: _by, stoppedVia: _via, handoffShape, ...rest }, stack, version, usage }: RunRead,
   wait: CheckWait,
 ): Run {
   const row = { ...rest, handoffShape: handoffShape === null ? null : StoredHandoffShape.parse(handoffShape) };
@@ -390,11 +393,12 @@ export async function insertRun(
 // chat-reply message goes to a later run of the watch, but a Fix here message that waits is withdrawn
 // (withdrawWaitingFixes). The wakeup of a turn that the agent started has an ack from the runner already, so the stop
 // does not change it. The runner gets a run-stopped wakeup.
-export async function stopRun(tx: Store, run: RunRow, error: string): Promise<RunRow> {
+// by: who stopped it with POST /runs/:id/stop. Null for a stop of the api.
+export async function stopRun(tx: Store, run: RunRow, error: string, by: { actor: Actor; via: Via } | null = null): Promise<RunRow> {
   const at = now();
   const [row] = await tx
     .update(runs)
-    .set({ status: "failed", error, stoppedAt: at, turnWakeupId: null, forcedAt: null, updatedAt: at })
+    .set({ status: "failed", error, stoppedAt: at, stoppedBy: by?.actor ?? null, stoppedVia: by?.via ?? null, turnWakeupId: null, forcedAt: null, updatedAt: at })
     .where(eq(runs.id, run.id))
     .returning(fields(runs));
   const acked = await tx
@@ -689,7 +693,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
       });
       return c.json(row satisfies Run);
     })
-    // The user stops the run. stoppedAt is the lock: no later change of status, heartbeat or wakeup makes the run
+    // The user or the overseer (writerOf) stops the run. stoppedAt is the lock: no later change of status, heartbeat or wakeup makes the run
     // active again. Each wakeup that the stop acks gets delivered false: no agent got it. A chat-reply message
     // goes to a later run of the watch. An ops run is the supervisor's: no stop. While a publish of the draft of the
     // run waits for the runner (a scoping-complete wakeup of the run), the stop gets 409: an ack of that wakeup
@@ -709,7 +713,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
             .limit(1),
         );
         if (publish) throw conflict("a publish of the draft waits for the runner");
-        return withStack(tx, await stopRun(tx, run, STOPPED_BY_USER));
+        return withStack(tx, await stopRun(tx, run, STOPPED_BY_USER, writerOf(c)));
       });
       return c.json(row satisfies Run);
     })

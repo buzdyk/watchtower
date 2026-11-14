@@ -14,7 +14,7 @@ import { ExtractionList, unfiledCount } from "./Extractions.tsx";
 import { AgentWorking, StartNow, StopRun } from "./RunCard.tsx";
 import { SearchList } from "./Searches.tsx";
 import type { PickFacts } from "./Suggestions.tsx";
-import { ChatLog, ChatNews, type Entry, FactsNote, LoadState, loadEntries, MessageBox, TeamLine } from "./WatchPage.tsx";
+import { ChatLog, ChatNews, type Entry, FactsNote, LoadState, loadEntries, MessageBox, startedWords, TeamLine } from "./WatchPage.tsx";
 
 // The chat and the entries of its messages. chatLoad: the number of the load that gave the chat.
 type ChatState = { chat: ChatWithRuns; entries: Entry[]; facts: PickFacts | null; factsFailed: boolean; chatLoad: number };
@@ -160,7 +160,7 @@ function ChatView({ chatId }: { chatId: string }) {
           <>
             <p className="card-meta">
               <span>
-                Started {chat.startedBy === "user" ? "by the user " : chat.startedBy ? `by ${chat.startedBy === "agent" ? "an agent" : "Watchtower"} ` : ""}
+                Started {chat.startedBy && <>{startedWords(chat.startedBy, chat.startedVia)} </>}
                 <Time at={chat.createdAt} />
               </span>
               {chat.closedAt && (

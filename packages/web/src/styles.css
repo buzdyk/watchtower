@@ -1146,13 +1146,15 @@ li:focus-visible > .row {
   background: var(--done-muted);
 }
 
-/* The actor of an event, as a status role: the user is accent, an agent is neutral and Watch Tower is done. */
+/* The actor of an event, as a status role: the user is accent, an agent and the overseer are neutral and Watch Tower
+   is done. */
 .badge-actor-user {
   color: var(--accent-fg);
   background: var(--accent-muted);
 }
 
-.badge-actor-agent {
+.badge-actor-agent,
+.badge-actor-overseer {
   color: var(--neutral-fg);
   background: var(--neutral-muted);
 }

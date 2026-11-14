@@ -1590,6 +1590,7 @@ describe("wakeups", () => {
       mergeDoneAt: null,
       mergeVerdict: null,
       startedBy: null,
+      startedVia: null,
       fullHandoff: false,
       runs: [],
       messageWaits: false,
@@ -1659,6 +1660,7 @@ describe("wakeups", () => {
       mergeDoneAt: null,
       mergeVerdict: null,
       startedBy: null,
+      startedVia: null,
       fullHandoff: false,
       runs: [run({ id: "run1", status: "done", sdkSessionId: "sdk-1" }), run({ id: "run2", status: "queued" })],
       messageWaits: true,
@@ -1819,6 +1821,7 @@ describe("wakeups", () => {
       mergeDoneAt: null,
       mergeVerdict: null,
       startedBy: null,
+      startedVia: null,
       fullHandoff: false,
       runs: [],
       suggestions: [],
@@ -2454,7 +2457,7 @@ describe("answers to more than one question", () => {
     // The user answers a question: the API closes it and makes its wakeup.
     const answer = (id: string, optionKey = "a", text = "") => {
       const i = questions.findIndex((q) => q.id === id);
-      questions[i] = { ...questions[i]!, status: "answered", answer: { optionKey, text, answeredBy: "greg", answeredAt: claimed.createdAt } };
+      questions[i] = { ...questions[i]!, status: "answered", answer: { optionKey, text, answeredBy: "greg", answeredAt: claimed.createdAt, via: null } };
       pending.push(wakeup({ id: `w-${id}`, runId: questions[i]!.runId, refId: id }));
     };
     const poll = async () => {

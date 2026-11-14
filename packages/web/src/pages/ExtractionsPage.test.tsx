@@ -613,6 +613,26 @@ describe("extractions page", () => {
     expect(within(card!).getByText(/^Decided by/).parentElement?.textContent).toBe("Decided by Watch Tower");
   });
 
+  it("shows the overseer on an extraction that the overseer decided, and the user via the overseer (ADR 0040)", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(
+      fakeClient({
+        allExtractions: async () => [
+          extraction({ id: "e1", status: "dropped", decidedBy: "overseer", decidedVia: "overseer" }),
+          extraction({ id: "e2", status: "dropped", decidedBy: "user", decidedVia: "overseer" }),
+          extraction({ id: "e3", status: "dropped", decidedBy: "user", decidedVia: null }),
+        ],
+        watches: async () => [watch()],
+      }),
+      "/inbox/extractions",
+    );
+    await user.click(await within(page(v)).findByRole("tab", { name: "Processed" }));
+    const [overseer, onBehalf, own] = await within(page(v)).findAllByRole("article");
+    expect(within(overseer!).getByText(/^Decided/).parentElement?.textContent).toBe("Decided by the overseer");
+    expect(within(onBehalf!).getByText(/^Decided/).parentElement?.textContent).toBe("Decided by the user, via the overseer");
+    expect(within(own!).queryByText(/^Decided/)).toBeNull();
+  });
+
   it("shows the empty state of each tab", async ({ signal }) => {
     const user = setupUser(signal);
     const v = view(fakeClient(), "/inbox/extractions");

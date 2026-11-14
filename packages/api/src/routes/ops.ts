@@ -12,7 +12,7 @@ import {
   type Team,
 } from "@watchtower/contract";
 import { type Api, first, type Reader } from "../db/index.ts";
-import { fields, runs, supervisorReport, watches } from "../db/schema.ts";
+import { fields, runs, supervisorReport, watchFields, watches } from "../db/schema.ts";
 import { HttpError, now, readBody, teamOf } from "../http.ts";
 import { addRelease } from "./releases.ts";
 import { activeOpsRun, ofTeam, selectRuns, toRun } from "./runs.ts";
@@ -64,7 +64,7 @@ export function opsRoutes(db: Api) {
         const busy = await activeOpsRun(tx, team);
         if (busy) return { run: busy, started: false };
         const at = now();
-        const [watch] = await tx.insert(watches).values({ id: randomUUID(), issue: null, team, createdAt: at, startedBy: "user" }).returning(fields(watches));
+        const [watch] = await tx.insert(watches).values({ id: randomUUID(), issue: null, team, createdAt: at, startedBy: "user" }).returning(watchFields);
         const [row] = await tx
           .insert(runs)
           .values({

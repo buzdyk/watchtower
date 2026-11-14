@@ -22,7 +22,7 @@ vi.mock("../src/drain.ts", async (importOriginal) => {
 
 const running = [run({ id: "dev1", kind: "dev", issue: "WT-7", status: "running" })];
 const answered = (optionKey: string, runId = "ops1") =>
-  question({ id: `q-${optionKey}`, runId, status: "answered", answer: { optionKey, text: null, answeredBy: "greg", answeredAt: "2026-10-28T10:00:00.000Z" } });
+  question({ id: `q-${optionKey}`, runId, status: "answered", answer: { optionKey, text: null, answeredBy: "greg", answeredAt: "2026-10-28T10:00:00.000Z", via: null } });
 // The command lines of an action, as the fake exec records them.
 const commandLines = (action: OpsAction) => OPS_COMMANDS[action].map((s) => s.join(" "));
 // The command lines that op_execute runs with the fake client: the release of the fake is the first release, so it
@@ -196,7 +196,7 @@ describe("op_execute of runner and up", () => {
 describe("the drain of op_execute", () => {
   const RUNNER = "6f1c2a52-0d5e-4a43-9b8e-3c1d7f0a2b11";
   const answeredAt = (optionKey: string, at: string) =>
-    question({ id: `q-${optionKey}`, runId: "ops1", status: "answered", answer: { optionKey, text: null, answeredBy: "greg", answeredAt: at } });
+    question({ id: `q-${optionKey}`, runId: "ops1", status: "answered", answer: { optionKey, text: null, answeredBy: "greg", answeredAt: at, via: null } });
 
   // The ops tools with a live lease of RUNNER, the answer, and dev1 running for the first `lists` lists of the team. A
   // list of each team (the check of up and release, and their list of the runs of other teams) gives the same state,
@@ -531,7 +531,7 @@ describe("the drain of op_execute", () => {
   it(`takes the newest answer ${GO_ON} or ${DRAIN} of this run`, async () => {
     const { call, fake, log } = await drainSetup("up", DRAIN);
     // The answer of another run is the newest: only the answers of this run count.
-    const other = question({ id: "q-other", runId: "other", status: "answered", answer: { optionKey: DRAIN, text: null, answeredBy: "greg", answeredAt: "2026-10-28T10:02:00.000Z" } });
+    const other = question({ id: "q-other", runId: "other", status: "answered", answer: { optionKey: DRAIN, text: null, answeredBy: "greg", answeredAt: "2026-10-28T10:02:00.000Z", via: null } });
     fake.questions.list.mockResolvedValue([answeredAt(DRAIN, "2026-10-28T10:00:00.000Z"), answeredAt(GO_ON, "2026-10-28T10:01:00.000Z"), other]);
     await call(OP_EXECUTE);
     expect(log).toEqual(["make up"]);

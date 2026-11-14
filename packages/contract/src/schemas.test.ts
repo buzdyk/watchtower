@@ -1,6 +1,10 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 import {
+  Actor,
   ChatListQuery,
+  ExtractionDecider,
+  FeedQuery,
+  Via,
   CreateChat,
   ACTIVITY_NAME_MAX,
   ACTIVITY_SUMMARY_MAX,
@@ -539,6 +543,7 @@ describe("the watch rows", () => {
     mergeDoneAt: null,
     mergeVerdict: null,
     startedBy: null,
+    startedVia: null,
     fullHandoff: false,
   };
   const inProgress = {
@@ -1073,5 +1078,19 @@ describe("drain stop", () => {
     expect(drainedNote(drainedError(" Next: re-grill. "))).toBe("Next: re-grill.");
     expect(drainedNote("Other error.")).toBeNull();
     expect(drainedNote(null)).toBeNull();
+  });
+});
+
+describe("the writer of the overseer (ADR 0040)", () => {
+  it("takes the actor overseer, in the feed query too, and the decider overseer", () => {
+    expect(Actor.parse("overseer")).toBe("overseer");
+    expect(FeedQuery.parse({ actor: "overseer" }).actor).toBe("overseer");
+    expect(ExtractionDecider.parse("overseer")).toBe("overseer");
+  });
+
+  it("takes only the via overseer or null", () => {
+    expect(Via.parse("overseer")).toBe("overseer");
+    expect(Via.parse(null)).toBeNull();
+    expect(Via.safeParse("user").success).toBe(false);
   });
 });

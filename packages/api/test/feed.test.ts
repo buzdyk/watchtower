@@ -131,6 +131,7 @@ describe("GET /feed", () => {
         id: `run:${run.id}-done`,
         at: "2026-11-01T10:03:00.000Z",
         actor: "agent",
+        via: null,
         kind: "run-done",
         watchId: run.watchId,
         chatId: null,

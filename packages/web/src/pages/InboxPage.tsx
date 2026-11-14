@@ -277,9 +277,10 @@ const ACTOR_FILTERS: { key: Actor | null; label: string }[] = [
   { key: "user", label: "User" },
   { key: "agent", label: "Agent" },
   { key: "watchtower", label: "Watchtower" },
+  { key: "overseer", label: "Overseer" },
 ];
 
-const ACTOR_LABELS: Record<Actor, string> = { user: "User", agent: "Agent", watchtower: "Watchtower" };
+const ACTOR_LABELS: Record<Actor, string> = { user: "User", agent: "Agent", watchtower: "Watchtower", overseer: "Overseer" };
 
 // The key of a page of the feed: its actor filter and the cursors of the pages that the user went through to it.
 const pageKey = (actor: Actor | null, cursors: string[]) => JSON.stringify([actor, cursors]);
@@ -412,6 +413,8 @@ function EventCard({ event }: { event: FeedEvent }) {
             {ACTOR_LABELS[event.actor]}
           </span>
         )}
+        {/* A write that the overseer sent on behalf of the user (ADR 0040). The badge of the overseer says the rest. */}
+        {event.actor !== "overseer" && event.via === "overseer" && <span className="via">via the overseer</span>}
         {event.issue && <IssueLink issue={event.issue} />}
         <Time at={event.at} />
         {event.waiting && <span className="badge badge-waiting">needs answer</span>}

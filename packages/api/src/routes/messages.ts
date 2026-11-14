@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, isNull, notExists, or } from "drizzle-orm";
-import type { Message, MessageSubagent } from "@watchtower/contract";
+import type { Actor, Message, MessageSubagent, Via } from "@watchtower/contract";
 import { first, type Reader, type Store } from "../db/index.ts";
 import { fields, messages, type Row, runs, wakeups, watches } from "../db/schema.ts";
 import { now } from "../http.ts";
@@ -25,6 +25,8 @@ export async function insertMessage(
     runId: string | null;
     text: string;
     subagent?: MessageSubagent | null;
+    actor?: Actor | null;
+    via?: Via;
   },
 ): Promise<Message> {
   const { subagent, ...rest } = message;
@@ -42,8 +44,9 @@ export async function insertMessage(
 }
 
 // A row without a subagent ID, for example from before the subagent columns, has no subagent.
+// The actor and the via are for the feed only.
 function toMessage(row: Row<typeof messages>): Message {
-  const { subagentId, subagentLabel, ...rest } = row;
+  const { subagentId, subagentLabel, actor: _actor, via: _via, ...rest } = row;
   return { ...rest, subagent: subagentId ? { id: subagentId, label: subagentLabel || "Subagent" } : null };
 }
 
@@ -68,9 +71,9 @@ export function latestRun(store: Reader, owner: Owner) {
 
 // A user message resumes the latest run through a chat-reply wakeup when its agent has an Agent SDK
 // session: before that, a run that fails could not resume. Otherwise the run gets it when its agent
-// gets a session. A message that waits from earlier goes to the run too.
-export async function addUserMessage(store: Store, owner: Owner, text: string): Promise<Message> {
-  const message = await insertMessage(store, { ...owner, author: "user", runId: null, text });
+// gets a session. A message that waits from earlier goes to the run too. by: who wrote it. The author stays user.
+export async function addUserMessage(store: Store, owner: Owner, text: string, by: { actor: Actor; via: Via }): Promise<Message> {
+  const message = await insertMessage(store, { ...owner, author: "user", runId: null, text, actor: by.actor, via: by.via });
   const latest = await latestRun(store, owner);
   if (latest?.sdkSessionId) await wakeForWaitingMessages(store, { id: latest.id, ...owner });
   return message;

@@ -76,7 +76,7 @@ describe("watch messages", () => {
       answer: async () =>
         question({
           status: "answered",
-          answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z" },
+          answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z", via: null },
         }),
     });
     await openInbox(v);
@@ -101,7 +101,7 @@ describe("watch messages", () => {
       answer: async () =>
         question({
           status: "answered",
-          answer: { optionKey: "sqlite", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z" },
+          answer: { optionKey: "sqlite", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z", via: null },
         }),
     });
     const nav = v.getByRole("navigation", { name: "Main" });
@@ -117,7 +117,7 @@ describe("watch messages", () => {
     const { v } = chat(async () => [
       question({
         status: "answered",
-        answer: { optionKey: "sqlite", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z" },
+        answer: { optionKey: "sqlite", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z", via: null },
       }),
     ]);
     await openInbox(v);
@@ -130,7 +130,7 @@ describe("watch messages", () => {
       answer: async () =>
         question({
           status: "answered",
-          answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z" },
+          answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z", via: null },
         }),
     });
     await openInbox(v);
@@ -165,7 +165,7 @@ describe("watch messages", () => {
       getQuestion: async () =>
         question({
           status: "answered",
-          answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z" },
+          answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z", via: null },
         }),
     });
     const nav = v.getByRole("navigation", { name: "Main" });
@@ -202,7 +202,7 @@ describe("watch messages", () => {
     questions = [
       question({
         status: "answered",
-        answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z" },
+        answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z", via: null },
       }),
     ];
     await reload();
@@ -244,7 +244,7 @@ describe("watch messages", () => {
     const { v } = chat(async () => [
       question({
         status: "answered",
-        answer: { optionKey: "sqlite", text: "Keep it local.", answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z" },
+        answer: { optionKey: "sqlite", text: "Keep it local.", answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z", via: null },
       }),
     ]);
     await openInbox(v);
@@ -261,13 +261,13 @@ describe("watch messages", () => {
       question({
         status: "answered",
         recommendation: "sqlite",
-        answer: { optionKey: "sqlite", text: "The store is small.", answeredBy: "agent", answeredAt: "2026-10-20T10:05:00.000Z" },
+        answer: { optionKey: "sqlite", text: "The store is small.", answeredBy: "agent", answeredAt: "2026-10-20T10:05:00.000Z", via: null },
       }),
       question({
         id: "q2",
         question: "Which port?",
         status: "answered",
-        answer: { optionKey: "linear", text: "Keep it.", answeredBy: "user", answeredAt: "2026-10-20T10:06:00.000Z" },
+        answer: { optionKey: "linear", text: "Keep it.", answeredBy: "user", answeredAt: "2026-10-20T10:06:00.000Z", via: null },
       }),
     ]);
     await openInbox(v);
@@ -287,6 +287,27 @@ describe("watch messages", () => {
     await user.click(within(own).getByRole("button", { name: "Show" }));
     expect(within(own).getByText("Note", { selector: "dt" })).toBeVisible();
     expect(within(own).queryByText("Reason", { selector: "dt" })).not.toBeInTheDocument();
+  });
+
+  it("shows who sent an answer of the overseer: by the overseer, or by the user, via the overseer (ADR 0040)", async ({ signal }) => {
+    const user = setupUser(signal);
+    const at = "2026-10-20T10:05:00.000Z";
+    const { v } = chat(async () => [
+      question({ status: "answered", answer: { optionKey: "sqlite", text: null, answeredBy: "overseer", answeredAt: at, via: "overseer" } }),
+      question({ id: "q2", question: "Which port?", status: "answered", answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: at, via: "overseer" } }),
+      question({ id: "q3", question: "Which shell?", status: "answered", answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: at, via: null } }),
+    ]);
+    await openInbox(v);
+    const overseer = card(v);
+    const onBehalf = card(v, "Which port?");
+    const own = card(v, "Which shell?");
+    // On the minimized line, after the badge.
+    expect(within(overseer).getByText("answered").closest("p")).toHaveTextContent("answeredby the overseer");
+    expect(within(onBehalf).getByText("answered").closest("p")).toHaveTextContent("answeredby the user, via the overseer");
+    expect(own).not.toHaveTextContent(/overseer/);
+
+    await user.click(within(overseer).getByRole("button", { name: "Show" }));
+    expect(within(overseer).getByText("by the overseer")).toBeVisible();
   });
 
   it("shows the run and the empty state when the agent of the run has not started", async ({ signal }) => {
@@ -478,7 +499,7 @@ describe("watch messages", () => {
           question: "Which **store**?",
           context: "",
           status: "answered",
-          answer: { optionKey: null, text: "Use **SQLite**.", answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z" },
+          answer: { optionKey: null, text: "Use **SQLite**.", answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z", via: null },
         }),
       ],
     });
@@ -755,7 +776,7 @@ describe("action boxes of the messages", () => {
   const answeredQuestion = () =>
     question({
       status: "answered",
-      answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z" },
+      answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z", via: null },
     });
   const toggle = (v: View) => within(card(v)).getByRole("button", { name: /^(Minimize|Show)$/ });
   // The element that the button controls.
@@ -1165,7 +1186,7 @@ describe("the announcement of new messages", () => {
       question({
         createdAt: "2026-10-20T10:02:00.000Z",
         status: "answered",
-        answer: { optionKey: "sqlite", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:03:00.000Z" },
+        answer: { optionKey: "sqlite", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:03:00.000Z", via: null },
       }),
     ];
     await reload();
@@ -2898,13 +2919,26 @@ describe("watch header", () => {
     ["user", "Started by the user"],
     ["agent", "Started by an agent"],
     ["watchtower", "Started by Watchtower"],
+    ["overseer", "Started by the overseer"],
   ] as const)("says in the header of a watch with an issue who started it: %s", async (startedBy, text) => {
     const v = view(
-      fakeClient({ getWatch: async () => ({ ...withRuns(started), startedBy }), getIssue: async () => issue({ key: "WT-12", title: "Store the agent messages" }) }),
+      fakeClient({ getWatch: async () => ({ ...withRuns(started), startedBy, startedVia: startedBy === "overseer" ? "overseer" : null }), getIssue: async () => issue({ key: "WT-12", title: "Store the agent messages" }) }),
       "/watches/w1",
     );
     await v.findByRole("heading", { level: 1, name: "Store the agent messages" });
     await waitFor(() => expect(startLine(v)).toHaveTextContent(new RegExp(`^${text}$`)));
+  });
+
+  it("says in the header of a watch that the overseer started on behalf of the user: by the user, via the overseer", async () => {
+    const v = view(
+      fakeClient({
+        getWatch: async () => ({ ...withRuns(started), startedBy: "user", startedVia: "overseer" }),
+        getIssue: async () => issue({ key: "WT-12", title: "Store the agent messages" }),
+      }),
+      "/watches/w1",
+    );
+    await v.findByRole("heading", { level: 1, name: "Store the agent messages" });
+    await waitFor(() => expect(startLine(v)).toHaveTextContent(/^Started by the user, via the overseer$/));
   });
 
   it("says in the header of a watch without an issue who started it, with the time", async () => {
@@ -3456,7 +3490,7 @@ describe("mark a watch done", () => {
       answer: async () =>
         question({
           status: "answered",
-          answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z" },
+          answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z", via: null },
         }),
     });
     await openActions(user, v);
@@ -3502,7 +3536,7 @@ describe("mark a watch done", () => {
         answered = true;
         return question({
           status: "answered",
-          answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z" },
+          answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z", via: null },
         });
       },
     });
@@ -3533,7 +3567,7 @@ describe("mark a watch done", () => {
     });
     const answer = question({
       status: "answered",
-      answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z" },
+      answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z", via: null },
     });
     let answered = false;
     let loads = 0;
@@ -3587,7 +3621,7 @@ describe("mark a watch done", () => {
       getQuestion: async () =>
         question({
           status: "answered",
-          answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z" },
+          answer: { optionKey: "linear", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:05:00.000Z", via: null },
         }),
     });
     await openActions(user, v);

@@ -9,6 +9,7 @@ import {
   type OpsAction,
   type RunKind,
   Timestamp,
+  type Via,
   type WakeupReason,
 } from "@watchtower/contract";
 import type { Api, Reader } from "../db/index.ts";
@@ -30,6 +31,7 @@ type FeedRow = {
   r: number;
   at: string;
   actor: Actor | null;
+  via: Via;
   kind: FeedEventKind;
   watchId: string | null;
   chatId: string | null;
@@ -50,15 +52,17 @@ const TURN_REASONS = (
   .map((reason) => `'${reason}'`)
   .join(", ");
 
-// One branch for each event. The columns: id (the source, the row ID and the event), r, at, actor, kind, watch_id,
+// One branch for each event. The columns: id (the source, the row ID and the event), r, at, actor, via, kind, watch_id,
 // chat_id, then subject, detail and extra: the data of the source that textOf reads. The SQL comments give the rules of a branch.
 const UNION = `
 -- A run ended: the kind, the summary or the error, and the duration in ms from claimed_at. claimed_at is the time of
 -- the first turn, so a run that resumed has no duration. A run resumed when the runner gave a wakeup of a turn to
 -- the agent, and that wakeup came after the claim and before the end. The user stopped a run that has stopped_at
--- (POST /runs/:id/stop), so its actor is user.
+-- (POST /runs/:id/stop), so its actor is stopped_by: the user or the overseer. A stop from before stopped_by, and a
+-- stop of the api, have the actor user.
 SELECT 'run:' || r.id || '-' || r.status AS id, 1 AS r, r.updated_at AS at,
-  CASE WHEN r.stopped_at IS NOT NULL THEN 'user' ELSE 'agent' END AS actor, 'run-' || r.status AS kind,
+  CASE WHEN r.stopped_at IS NOT NULL THEN coalesce(r.stopped_by, 'user') ELSE 'agent' END AS actor,
+  CASE WHEN r.stopped_at IS NOT NULL THEN r.stopped_via END AS via, 'run-' || r.status AS kind,
   r.watch_id, r.chat_id, r.kind AS subject, CASE WHEN r.status = 'done' THEN r.summary ELSE r.error END AS detail,
   CASE WHEN r.claimed_at IS NOT NULL AND NOT EXISTS (
     SELECT 1 FROM wakeups k WHERE k.run_id = r.id AND k.reason IN (${TURN_REASONS}) AND k.acked_at IS NOT NULL
@@ -67,29 +71,31 @@ SELECT 'run:' || r.id || '-' || r.status AS id, 1 AS r, r.updated_at AS at,
   NULL::text AS pr_url
 FROM runs r WHERE r.status IN ('done', 'failed')
 UNION ALL
-SELECT 'run:' || r.id || '-started', 1, r.claimed_at, 'agent', 'run-started', r.watch_id, r.chat_id, r.kind, NULL, NULL, NULL
+SELECT 'run:' || r.id || '-started', 1, r.claimed_at, 'agent', NULL, 'run-started', r.watch_id, r.chat_id, r.kind, NULL, NULL, NULL
 FROM runs r WHERE r.status = 'running' AND r.claimed_at IS NOT NULL
 UNION ALL
-SELECT 'watch:' || w.id || '-started', 1, w.created_at, w.started_by, 'watch-started', w.id, NULL, NULL, NULL, NULL, NULL
+SELECT 'watch:' || w.id || '-started', 1, w.created_at, w.started_by, w.started_via, 'watch-started', w.id, NULL, NULL, NULL, NULL, NULL
 FROM watches w
 UNION ALL
-SELECT 'watch:' || w.id || '-pr', 1, w.pr_opened_at, 'agent', 'pr-opened', w.id, NULL, NULL, NULL, NULL, w.pr_url
+SELECT 'watch:' || w.id || '-pr', 1, w.pr_opened_at, 'agent', NULL, 'pr-opened', w.id, NULL, NULL, NULL, NULL, w.pr_url
 FROM watches w WHERE w.pr_url IS NOT NULL AND w.pr_opened_at IS NOT NULL
 UNION ALL
--- A chat started, and a chat closed (ADR 0038). Only the user closes a chat. Open sets closed_at to null, so an open
--- chat has no closed event.
-SELECT 'chat:' || c.id || '-started', 1, c.created_at, c.started_by, 'chat-started', NULL, c.id, NULL, NULL, NULL, NULL
+-- A chat started, and a chat closed (ADR 0038). Only the user or the overseer closes a chat: a close from before
+-- closed_by has the actor user. Open sets closed_at to null, so an open chat has no closed event.
+SELECT 'chat:' || c.id || '-started', 1, c.created_at, c.started_by, c.started_via, 'chat-started', NULL, c.id, NULL, NULL, NULL, NULL
 FROM chats c
 UNION ALL
-SELECT 'chat:' || c.id || '-closed', 1, c.closed_at, 'user', 'chat-closed', NULL, c.id, NULL, NULL, NULL, NULL
+SELECT 'chat:' || c.id || '-closed', 1, c.closed_at, coalesce(c.closed_by, 'user'), c.closed_via, 'chat-closed', NULL, c.id, NULL, NULL, NULL, NULL
 FROM chats c WHERE c.closed_at IS NOT NULL
 UNION ALL
 -- How a watch became done: by a merge (merge_done_at = done_at), by the end of its ops or check run (the run ended
--- at done_at), or else by Mark done of the user.
-SELECT 'watch:' || d.id || '-done', 1, d.done_at, CASE WHEN d.how = 'user' THEN 'user' ELSE 'watchtower' END, 'watch-done', d.id, NULL, NULL,
+-- at done_at), or else by Mark done of the user or the overseer (done_by). A Mark done from before done_by has the
+-- actor user.
+SELECT 'watch:' || d.id || '-done', 1, d.done_at, CASE WHEN d.how = 'user' THEN coalesce(d.done_by, 'user') ELSE 'watchtower' END,
+  CASE WHEN d.how = 'user' THEN d.done_via END, 'watch-done', d.id, NULL, NULL,
   NULL, d.how, CASE WHEN d.how = 'merge' THEN d.pr_url END
 FROM (
-  SELECT w.id, w.done_at, w.pr_url, CASE
+  SELECT w.id, w.done_at, w.pr_url, w.done_by, w.done_via, CASE
     WHEN w.merge_done_at = w.done_at THEN 'merge'
     WHEN EXISTS (SELECT 1 FROM runs o WHERE o.watch_id = w.id AND o.kind IN ('ops', 'check') AND o.updated_at = w.done_at) THEN 'run'
     ELSE 'user' END AS how
@@ -100,31 +106,35 @@ UNION ALL
 -- question of a chat is a record from before ADR 0038, and does not wait.
 SELECT 'question:' || q.id || CASE WHEN q.answered_by = 'agent' THEN '-decided' ELSE '-asked' END,
   CASE WHEN q.status = 'open' AND r.stopped_at IS NULL AND w.id IS NOT NULL AND w.done_at IS NULL THEN 0 ELSE 1 END,
-  CASE WHEN q.answered_by = 'agent' THEN coalesce(q.answered_at, q.created_at) ELSE q.created_at END, 'agent',
+  CASE WHEN q.answered_by = 'agent' THEN coalesce(q.answered_at, q.created_at) ELSE q.created_at END, 'agent', NULL,
   CASE WHEN q.answered_by = 'agent' THEN 'question-decided' ELSE 'question-asked' END, r.watch_id, r.chat_id, q.question,
   CASE WHEN q.answered_by = 'agent' THEN ${answer("q")} END, NULL, NULL
 FROM questions q JOIN runs r ON r.id = q.run_id LEFT JOIN watches w ON w.id = r.watch_id
 UNION ALL
-SELECT 'question:' || q.id || '-answered', 1, q.answered_at, CASE WHEN q.answered_by = 'watchtower' THEN 'watchtower' ELSE 'user' END,
+-- An answer of the user, of the overseer, or of Watch Tower (the close of a chat).
+SELECT 'question:' || q.id || '-answered', 1, q.answered_at,
+  CASE WHEN q.answered_by IN ('watchtower', 'overseer') THEN q.answered_by ELSE 'user' END, q.answered_via,
   'question-answered', r.watch_id, r.chat_id, q.question, ${answer("q")}, NULL, NULL
 FROM questions q JOIN runs r ON r.id = q.run_id
 WHERE q.answered_by IS NOT NULL AND q.answered_by <> 'agent' AND q.answered_at IS NOT NULL
 UNION ALL
 -- An extraction: the title and the issue.
 SELECT 'extraction:' || e.id || '-' || e.status, 1, coalesce(e.decided_at, e.created_at), CASE WHEN e.decided_by = 'jev' THEN 'watchtower' ELSE e.decided_by END,
-  'extraction-' || e.status, e.watch_id, e.chat_id, e.title, NULL, e.issue, NULL
+  e.decided_via, 'extraction-' || e.status, e.watch_id, e.chat_id, e.title, NULL, e.issue, NULL
 FROM extractions e WHERE e.status IN ('filed', 'dropped', 'fixed')
 UNION ALL
--- The Fix here message of Jev has decided_by jev on its extraction. A withdrawn message is not in the feed.
+-- A user message has the actor and the via of its writer: a Fix here message has those of its extraction. A message
+-- from before the actor column: Watch Tower for the Fix here message of Jev (decided_by jev on its extraction), else
+-- the user. A withdrawn message is not in the feed.
 SELECT 'message:' || m.id || '-message', 1, m.created_at,
-  CASE WHEN EXISTS (SELECT 1 FROM extractions x WHERE x.fix_message_id = m.id AND x.decided_by = 'jev') THEN 'watchtower' ELSE 'user' END,
-  'message', m.watch_id, m.chat_id, m.text, NULL, NULL, NULL
+  coalesce(m.actor, CASE WHEN EXISTS (SELECT 1 FROM extractions x WHERE x.fix_message_id = m.id AND x.decided_by = 'jev') THEN 'watchtower' ELSE 'user' END),
+  m.via, 'message', m.watch_id, m.chat_id, m.text, NULL, NULL, NULL
 FROM messages m WHERE m.author = 'user' AND m.withdrawn_at IS NULL
 UNION ALL
 -- A release: the tag, the failed step or else the prsError, and the PR count. A release with a prsError, with no sha
 -- (no PUT before the end of its run), or with no prev_sha (the first release: the supervisor reads no PR list) has an
 -- empty prs that is not its PR list, so no count.
-SELECT 'release:' || l.id || '-' || l.status, 1, l.finished_at, 'watchtower', 'release-' || l.status, r.watch_id, NULL, l.tag,
+SELECT 'release:' || l.id || '-' || l.status, 1, l.finished_at, 'watchtower', NULL, 'release-' || l.status, r.watch_id, NULL, l.tag,
   CASE WHEN l.status = 'failed' AND l.failed_step IS NOT NULL THEN l.failed_step ELSE l.prs_error END,
   CASE WHEN l.prs_error IS NULL AND l.sha IS NOT NULL AND l.prev_sha IS NOT NULL THEN jsonb_array_length(l.prs)::text END, NULL
 FROM releases l JOIN runs r ON r.id = l.run_id WHERE l.status IN ('done', 'failed') AND l.finished_at IS NOT NULL
@@ -133,7 +143,7 @@ FROM releases l JOIN runs r ON r.id = l.run_id WHERE l.status IN ('done', 'faile
 // The store keeps microseconds, and the api gives milliseconds. The order and the cursor use the time cut to
 // milliseconds, so two events in the same millisecond go on by id.
 const FEED = sql.raw(
-  `(SELECT id, r, date_trunc('milliseconds', at) AS at, actor, kind, watch_id, chat_id, subject, detail, extra, pr_url FROM (${UNION}) u) f`,
+  `(SELECT id, r, date_trunc('milliseconds', at) AS at, actor, via, kind, watch_id, chat_id, subject, detail, extra, pr_url FROM (${UNION}) u) f`,
 );
 
 const col = <T>(name: string) => sql<T>`${sql.raw(`f.${name}`)}`;
@@ -307,6 +317,7 @@ export async function feedPage(store: Reader, query: { before?: string; limit: n
       r: col<number>("r"),
       at: iso,
       actor: col<Actor | null>("actor"),
+      via: col<Via>("via"),
       kind: col<FeedEventKind>("kind"),
       watchId: col<string | null>("watch_id"),
       chatId: col<string | null>("chat_id"),
@@ -328,6 +339,7 @@ export async function feedPage(store: Reader, query: { before?: string; limit: n
       id: row.id,
       at: row.at,
       actor: row.actor,
+      via: row.via,
       kind: row.kind,
       watchId: row.watchId,
       chatId: row.chatId,

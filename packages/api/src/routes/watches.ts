@@ -32,6 +32,7 @@ import {
   type StartedWatch,
   type Team,
   type WatchWithRuns,
+  type Via,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import {
@@ -46,9 +47,11 @@ import {
   runs,
   sightings,
   wakeups,
+  watchFields,
   watches,
 } from "../db/schema.ts";
 import { conflict, notFound, now, readBody, teamOfKey, validate } from "../http.ts";
+import { startedBy, writerOf } from "../writer.ts";
 import { ACTIVITY_RETENTION_DAYS, listWatchActivity } from "./activity.ts";
 import { listAsks } from "./asks.ts";
 import { dropChecks, dropChecksOfPr, listChecks } from "./checks.ts";
@@ -64,7 +67,7 @@ import { requireRunnerTeam } from "./runner.ts";
 import { listSuggestions } from "./suggestions.ts";
 
 export async function requireWatch(store: Reader, id: string): Promise<Watch> {
-  const row = await first(store.select(fields(watches)).from(watches).where(eq(watches.id, id)).limit(1));
+  const row = await first(store.select(watchFields).from(watches).where(eq(watches.id, id)).limit(1));
   if (!row) throw notFound("watch");
   return row;
 }
@@ -147,7 +150,7 @@ async function hasRunOfKind(store: Reader, watchId: string, kind: "ops" | "check
 // starts at POST /chats (ADR 0038).
 export async function startWatch(
   store: Store,
-  input: { issue: string; kind: StartKind; prompt: string; fromSighting: boolean; startedBy: Actor },
+  input: { issue: string; kind: StartKind; prompt: string; fromSighting: boolean; startedBy: Actor; startedVia?: Via },
 ): Promise<StartedWatch> {
   const team = teamOfKey(input.issue);
   await requireRunnerTeam(store, team, "issue");
@@ -156,8 +159,8 @@ export async function startWatch(
   const at = now();
   const [watch] = await store
     .insert(watches)
-    .values({ id: randomUUID(), issue: input.issue, team, createdAt: at, startedBy: input.startedBy })
-    .returning(fields(watches));
+    .values({ id: randomUUID(), issue: input.issue, team, createdAt: at, startedBy: input.startedBy, startedVia: input.startedVia ?? null })
+    .returning(watchFields);
   const run = await insertRun(store, watch!, input.kind, input.prompt, { fromSighting: input.fromSighting });
   await store
     .update(sightings)
@@ -365,10 +368,10 @@ export async function draftWaitRun(store: Reader, watchId: string): Promise<stri
   return row?.id ?? null;
 }
 
-// The user ends the watch, after the checks of doneBlocker. A done watch stays as it is. A run that waits only for
+// The user or the overseer (by) ends the watch, after the checks of doneBlocker. A done watch stays as it is. A run that waits only for
 // the publish of its draft (draftWaitRun) ends done with the watch, and the draft stays unpublished. A watch with no
 // PR drops its waiting checks (ADR 0024). A watch with a PR keeps them for the merged-PR poll of the runner.
-async function markDone(store: Store, id: string): Promise<Watch> {
+async function markDone(store: Store, id: string, by: { actor: Actor; via: Via }): Promise<Watch> {
   const watch = await requireWatch(store, id);
   if (watch.doneAt) return watch;
   const draftWait = await draftWaitRun(store, watch.id);
@@ -381,7 +384,11 @@ async function markDone(store: Store, id: string): Promise<Watch> {
       .where(eq(runs.id, draftWait));
   }
   await dropChecks(store, watch);
-  const [done] = await store.update(watches).set({ doneAt: now() }).where(eq(watches.id, watch.id)).returning(fields(watches));
+  const [done] = await store
+    .update(watches)
+    .set({ doneAt: now(), doneBy: by.actor, doneVia: by.via })
+    .where(eq(watches.id, watch.id))
+    .returning(watchFields);
   return done!;
 }
 
@@ -398,7 +405,7 @@ async function markMerged(store: Store, id: string, prUrl: string, mergedAt: str
   const prMergedAt = watch.prMergedAt ?? mergedAt;
   if (watch.doneAt || blocked) {
     if (watch.prMergedAt) return { watch, blocked };
-    const [row] = await store.update(watches).set({ prMergedAt }).where(eq(watches.id, watch.id)).returning(fields(watches));
+    const [row] = await store.update(watches).set({ prMergedAt }).where(eq(watches.id, watch.id)).returning(watchFields);
     return { watch: row!, blocked };
   }
   const at = now();
@@ -406,7 +413,7 @@ async function markMerged(store: Store, id: string, prUrl: string, mergedAt: str
     .update(watches)
     .set({ prMergedAt, mergeDoneAt: at, doneAt: at })
     .where(eq(watches.id, watch.id))
-    .returning(fields(watches));
+    .returning(watchFields);
   return { watch: done!, blocked: null };
 }
 
@@ -420,7 +427,7 @@ async function reopen(store: Store, id: string): Promise<Watch> {
     await requireIssueInTeam(store, watch.issue);
     await requireNoOpenWatch(store, watch.issue);
   }
-  const [row] = await store.update(watches).set({ doneAt: null }).where(eq(watches.id, watch.id)).returning(fields(watches));
+  const [row] = await store.update(watches).set({ doneAt: null }).where(eq(watches.id, watch.id)).returning(watchFields);
   return row!;
 }
 
@@ -474,7 +481,7 @@ async function setPr(store: Store, id: string, prUrl: string, openedAt?: string)
     .update(watches)
     .set({ prUrl, prOpenedAt: openedAt ?? now(), ...merge })
     .where(eq(watches.id, watch.id))
-    .returning(fields(watches));
+    .returning(watchFields);
   return row!;
 }
 
@@ -483,7 +490,7 @@ async function setPr(store: Store, id: string, prUrl: string, openedAt?: string)
 async function setFullHandoff(store: Store, id: string, fullHandoff: boolean): Promise<Watch> {
   const watch = await requireWatch(store, id);
   if (watch.fullHandoff === fullHandoff) return watch;
-  const [row] = await store.update(watches).set({ fullHandoff }).where(eq(watches.id, watch.id)).returning(fields(watches));
+  const [row] = await store.update(watches).set({ fullHandoff }).where(eq(watches.id, watch.id)).returning(watchFields);
   return row!;
 }
 
@@ -499,14 +506,14 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
       const input = await readBody(c, CreateWatch);
       const started = await db.write(async (tx) => {
         if (input.kind === "dev" && input.issue) await requireDevStatus(tx, input.issue);
-        return startWatch(tx, { ...input, fromSighting: false });
+        return startWatch(tx, { ...input, ...startedBy(input.startedBy, writerOf(c)), fromSighting: false });
       });
       return c.json(started satisfies StartedWatch, 201);
     })
     .get("/", async (c) => {
       const { issue, issues } = validate(WatchListQuery, c.req.query());
       const rows = await db
-        .select(fields(watches))
+        .select(watchFields)
         .from(watches)
         .where(and(issue ? eq(watches.issue, issue) : undefined, issues ? inArray(watches.issue, issues) : undefined))
         .orderBy(desc(watches.createdAt), desc(watches.seq));
@@ -553,7 +560,7 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
         const watch = await requireWatch(tx, c.req.param("id"));
         requireNotDone(watch);
         if (await isOps(tx, watch.id)) throw conflict("an ops watch takes no message");
-        return addUserMessage(tx, ofWatch(watch.id), input.text);
+        return addUserMessage(tx, ofWatch(watch.id), input.text, writerOf(c));
       });
       return c.json(row satisfies Message, 201);
     })
@@ -584,7 +591,7 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
       return c.json((await listReplyRounds(db, watch.id)) satisfies ReplyRound[]);
     })
     .post("/:id/done", async (c) => {
-      const watch = await db.write((tx) => markDone(tx, c.req.param("id")));
+      const watch = await db.write((tx) => markDone(tx, c.req.param("id"), writerOf(c)));
       return c.json(watch satisfies Watch);
     })
     // The runner saw the merge of the PR of the watch: see markMerged.
@@ -605,7 +612,7 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
           .update(watches)
           .set({ mergeVerdict: { ...verdict, at: now() } })
           .where(eq(watches.id, before.id))
-          .returning(fields(watches));
+          .returning(watchFields);
         return row!;
       });
       return c.json(watch satisfies Watch);

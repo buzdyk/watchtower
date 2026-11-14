@@ -179,7 +179,7 @@ const askTurn: Turn = async function* ({ call }) {
 };
 
 function answeredWith(key: string) {
-  return question({ id: "q1", runId: "ops1", issue: null, ...goOnQuestion, options: goOnQuestion.options.map((o) => ({ ...o, description: null })), status: "answered", answer: { optionKey: key, text: null, answeredBy: "greg", answeredAt: "2026-10-28T10:00:00.000Z" } });
+  return question({ id: "q1", runId: "ops1", issue: null, ...goOnQuestion, options: goOnQuestion.options.map((o) => ({ ...o, description: null })), status: "answered", answer: { optionKey: key, text: null, answeredBy: "greg", answeredAt: "2026-10-28T10:00:00.000Z", via: null } });
 }
 
 // The supervisor claims the ops run, and the agent asks. The answer then resumes the run.

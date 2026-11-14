@@ -21,6 +21,7 @@ const watchRow = (over: Partial<InProgressWatch> = {}): InProgressWatch => ({
   mergeDoneAt: null,
   mergeVerdict: null,
   startedBy: null,
+  startedVia: null,
   fullHandoff: false,
   issueTitle: "Store the runs",
   issueStatus: "In Review",
@@ -148,6 +149,7 @@ describe("the merge check", () => {
       mergeDoneAt: null,
       mergeVerdict: null,
       startedBy: null,
+      startedVia: null,
       fullHandoff: false,
     }));
     await runner.checkMergeVerdicts();

@@ -278,7 +278,7 @@ describe("the Chats page", () => {
 
   it("starts a chat with POST /chats from the start button, and opens its page", async ({ signal }) => {
     const user = setupUser(signal);
-    const started = { chat: { id: "c1", team: "WT", startedBy: "user" as const, createdAt: "2026-10-20T10:00:00.000Z", closedAt: null }, run: chatWithRuns().runs[0]! };
+    const started = { chat: { id: "c1", team: "WT", startedBy: "user" as const, startedVia: null, createdAt: "2026-10-20T10:00:00.000Z", closedAt: null }, run: chatWithRuns().runs[0]! };
     const client = fakeClient({ startChat: async () => started, getChat: async () => chatWithRuns() });
     const v = view(client, "/chats");
     await user.click(v.getByRole("button", { name: "Start a watch" }));

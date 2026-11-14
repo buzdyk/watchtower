@@ -17,6 +17,7 @@ import {
 } from "drizzle-orm/pg-core";
 import type {
   Actor,
+  Via,
   ActivityKind,
   ChatBefore,
   ActivityStatus,
@@ -113,6 +114,13 @@ export function fields<T extends Table>(table: T): Omit<T["_"]["columns"], "seq"
 // A row of the table without seq, as fields selects it.
 export type Row<T extends Table> = Omit<T["$inferSelect"], "seq">;
 
+// The columns of the table without seq and without the columns that only the feed reads.
+function fieldsWithout<T extends Table, K extends keyof Omit<T["_"]["columns"], "seq">>(table: T, ...omit: K[]): Omit<T["_"]["columns"], "seq" | K> {
+  const columns: Record<string, unknown> = { ...fields(table) };
+  for (const key of omit) delete columns[key as string];
+  return columns as Omit<T["_"]["columns"], "seq" | K>;
+}
+
 export const questions = pgTable(
   "questions",
   {
@@ -132,6 +140,8 @@ export const questions = pgTable(
     answerText: text("answer_text"),
     answeredBy: text("answered_by"),
     answeredAt: timestamptz("answered_at"),
+    // overseer when the overseer sent the answer on behalf of the user. Null for each other answer.
+    answeredVia: text("answered_via").$type<Via>(),
     adr: text("adr"),
     // The agent tool call that made the row. Null for a question from the web or the API.
     toolCallId: text("tool_call_id"),
@@ -348,6 +358,11 @@ export const watches = pgTable(
     mergeVerdict: jsonb("merge_verdict").$type<NonNullable<Watch["mergeVerdict"]>>(),
     // Who started the watch. Null for a watch from before the column: the migration does not fill it in.
     startedBy: text("started_by").$type<Actor>(),
+    startedVia: text("started_via").$type<Via>(),
+    // Who marked the watch done with Mark done, and the via. Only the feed reads them, for a done of Mark done.
+    // Null for a watch from before the columns. Watch does not show them.
+    doneBy: text("done_by").$type<Actor>(),
+    doneVia: text("done_via").$type<Via>(),
     // True: each handoff run of the watch gets the full shape (Watch.fullHandoff). False for a watch from before the column.
     fullHandoff: boolean("full_handoff").notNull().default(false),
   },
@@ -358,6 +373,9 @@ export const watches = pgTable(
   ],
 );
 
+// The columns of Watch.
+export const watchFields = fieldsWithout(watches, "doneBy", "doneVia");
+
 // A chat (ADR 0038): a person leads it in the primary checkout of the runner. It has runs of kind chat, messages,
 // extractions, searches and suggestions, and no issue.
 export const chats = pgTable("chats", {
@@ -367,10 +385,17 @@ export const chats = pgTable("chats", {
   team: text("team").$type<Team>().notNull(),
   // Who started the chat. Null for a chat that moved from a watch with no startedBy.
   startedBy: text("started_by").$type<Actor>(),
+  startedVia: text("started_via").$type<Via>(),
   createdAt: timestamptz("created_at").notNull(),
   // Set by Close, null after Open.
   closedAt: timestamptz("closed_at"),
+  // Who closed the chat last, and the via. Null for a chat from before the columns. Chat does not show them.
+  closedBy: text("closed_by").$type<Actor>(),
+  closedVia: text("closed_via").$type<Via>(),
 });
+
+// The columns of Chat.
+export const chatFields = fieldsWithout(chats, "closedBy", "closedVia");
 
 // The check of a row of a watch or a chat: exactly one of watch_id and chat_id is set (ADR 0038).
 const oneOwner = (name: string, t: { watchId: AnyPgColumn; chatId: AnyPgColumn }) =>
@@ -437,6 +462,11 @@ export const runs = pgTable(
     // When the user stopped the run. The lock of the stop: no later change of status, heartbeat or wakeup makes
     // the run active again.
     stoppedAt: timestamptz("stopped_at"),
+    // Who stopped the run with POST /runs/:id/stop (the user or the overseer), and the via of the stop. Null for a
+    // run from before the columns, and for a stop of the api: the feed gives such a stop the actor user.
+    // Run does not show them.
+    stoppedBy: text("stopped_by").$type<Actor>(),
+    stoppedVia: text("stopped_via").$type<Via>(),
     // The bundle version that the turn loaded (ADR 0034). The claim sets it null. The change to running of a
     // turn sets it, or a write of the runner of the turn on the running run after a claim.
     bundleVersionId: text("bundle_version_id").references((): AnyPgColumn => bundleVersions.id),
@@ -555,6 +585,10 @@ export const messages = pgTable(
     // When Back to unfiled withdrew the Fix here message before an agent got it. No run gets a withdrawn
     // message.
     withdrawnAt: timestamptz("withdrawn_at"),
+    // Who wrote a user message: the user, the overseer, or Watch Tower for a Fix here of Jev. author stays user.
+    // Null for an agent message and for a message from before the columns. Message does not show them.
+    actor: text("actor").$type<Actor>(),
+    via: text("via").$type<Via>(),
   },
   (t) => [index("messages_watch_idx").on(t.watchId), index("messages_chat_idx").on(t.chatId), oneOwner("messages_one_owner", t)],
 );
@@ -650,6 +684,7 @@ export const extractions = pgTable(
     startedWatchId: text("started_watch_id").references(() => watches.id),
     // Who took the last action. Null while unfiled and not filing.
     decidedBy: text("decided_by").$type<ExtractionDecider>(),
+    decidedVia: text("decided_via").$type<Via>(),
     // The agent tool call that made the row.
     toolCallId: text("tool_call_id"),
     // The user message of the last Fix here. Null before Fix here, and for a Fix here from before the column.

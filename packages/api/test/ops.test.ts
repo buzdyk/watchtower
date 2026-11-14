@@ -11,7 +11,7 @@ afterEach(() => {
 });
 
 // Writes a message to an ops watch through the store: the route refuses it (WT-563).
-const storeMessage = (db: Store, watchId: string, { text }: { text: string }) => addUserMessage(db, { watchId, chatId: null }, text);
+const storeMessage = (db: Store, watchId: string, { text }: { text: string }) => addUserMessage(db, { watchId, chatId: null }, text, { actor: "user", via: null });
 
 describe("ops", () => {
   it("makes a new watch without an issue and its queued ops run", async () => {

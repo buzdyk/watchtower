@@ -25,10 +25,12 @@ import {
   type StartedWatch,
   type StartKind,
   WORKTREE_RUN_KINDS,
+  type Via,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { extractionHints, extractions, fields, issues, messages, type Row, runs, sightings, wakeups, watches } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, uniqueConflict, validate } from "../http.ts";
+import { writerOf } from "../writer.ts";
 import { addUserMessage, latestRun } from "./messages.ts";
 import { byOwner, ofWatch, type Owner, ownerOf } from "./owner.ts";
 import { active, requireRun } from "./runs.ts";
@@ -196,13 +198,17 @@ async function fileExtraction(
   extraction: Extraction,
   { then, leftover: _leftover, ...input }: FileExtraction,
   decidedBy: ExtractionDecider,
+  decidedVia: Via = null,
 ) {
-  await tx.update(extractions).set({ ...input, status: "unfiled", error: null, decidedBy }).where(eq(extractions.id, extraction.id));
+  await tx.update(extractions).set({ ...input, status: "unfiled", error: null, decidedBy, decidedVia }).where(eq(extractions.id, extraction.id));
   await addWakeup(tx, { reason: "file-extraction", runId: extraction.runId, refId: extraction.id, then: then ?? null });
 }
 
-async function dropExtraction(tx: Store, extraction: Extraction, decidedBy: ExtractionDecider) {
-  await tx.update(extractions).set({ status: "dropped", error: null, decidedBy, decidedAt: now() }).where(eq(extractions.id, extraction.id));
+async function dropExtraction(tx: Store, extraction: Extraction, decidedBy: ExtractionDecider, decidedVia: Via = null) {
+  await tx
+    .update(extractions)
+    .set({ status: "dropped", error: null, decidedBy, decidedVia, decidedAt: now() })
+    .where(eq(extractions.id, extraction.id));
   await closeAfterExtraction(tx, extraction.watchId);
 }
 
@@ -241,14 +247,16 @@ async function requireOwnerOpen(tx: Reader, row: { watchId: string | null }) {
   if (row.watchId !== null) requireNotDone(await requireWatch(tx, row.watchId));
 }
 
-// The action of Fix here: a user message to the watch resumes the latest run.
-async function fixHere(tx: Store, extraction: Extraction, decidedBy: ExtractionDecider) {
+// The action of Fix here: a user message to the watch resumes the latest run. The message has the actor and the via
+// of the decision: Watch Tower for Jev.
+async function fixHere(tx: Store, extraction: Extraction, decidedBy: ExtractionDecider, decidedVia: Via = null) {
   const [row] = await tx
     .update(extractions)
-    .set({ status: "fixing", error: null, decidedBy })
+    .set({ status: "fixing", error: null, decidedBy, decidedVia })
     .where(eq(extractions.id, extraction.id))
     .returning(fields(extractions));
-  const message = await addUserMessage(tx, ownerOf(extraction), fixHereMessage(row!));
+  const by = { actor: decidedBy === "jev" ? "watchtower" : decidedBy, via: decidedVia } as const;
+  const message = await addUserMessage(tx, ownerOf(extraction), fixHereMessage(row!), by);
   await tx.update(extractions).set({ fixMessageId: message.id }).where(eq(extractions.id, extraction.id));
 }
 
@@ -316,7 +324,7 @@ export async function withdrawWaitingFixes(tx: Store, run: { id: string; watchId
     );
   for (const { id, messageId } of waiting) {
     await withdrawFixMessage(tx, messageId);
-    await tx.update(extractions).set({ status: "unfiled", error: null, decidedBy: null }).where(eq(extractions.id, id));
+    await tx.update(extractions).set({ status: "unfiled", error: null, decidedBy: null, decidedVia: null }).where(eq(extractions.id, id));
   }
 }
 
@@ -555,6 +563,7 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
     // that is not filing, so a drop since the list of the runner stays, and the action is of "watchtower".
     .post("/:id/file", async (c) => {
       const input = await readBody(c, FileExtraction);
+      const writer = writerOf(c);
       const row = await db.write(async (tx) => {
         const extraction = await requireExtraction(tx, c.req.param("id"));
         if (input.leftover) requireUnfiled(extraction);
@@ -563,16 +572,18 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
         // Only the runner of the team of the extraction files it (ADR 0033). Without a team in the input, the
         // extraction keeps its team, and that team needs a runner too: else no runner lists the wakeup.
         await requireRunnerTeam(tx, input.team ?? extraction.team, "team");
-        await fileExtraction(tx, extraction, input, input.leftover ? "watchtower" : "user");
+        if (input.leftover) await fileExtraction(tx, extraction, input, "watchtower");
+        else await fileExtraction(tx, extraction, input, writer.actor, writer.via);
         return requireExtraction(tx, extraction.id);
       });
       return c.json(row satisfies Extraction);
     })
     .post("/:id/drop", async (c) => {
+      const writer = writerOf(c);
       const row = await db.write(async (tx) => {
         const extraction = await requireExtraction(tx, c.req.param("id"));
         requireUnfiled(extraction);
-        await dropExtraction(tx, extraction, "user");
+        await dropExtraction(tx, extraction, writer.actor, writer.via);
         return requireExtraction(tx, extraction.id);
       });
       return c.json(row satisfies Extraction);
@@ -580,12 +591,13 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
     // The latest run of the watch fixes the extraction in its worktree: a user message to the watch resumes
     // it through a chat-reply wakeup. 409 when Fix here is not available (fixHereBlock).
     .post("/:id/fix-here", async (c) => {
+      const writer = writerOf(c);
       const row = await db.write(async (tx) => {
         const extraction = await requireExtraction(tx, c.req.param("id"));
         requireUnfiled(extraction);
         const block = await fixHereBlock(tx, extraction);
         if (block) throw conflict(block);
-        await fixHere(tx, extraction, "user");
+        await fixHere(tx, extraction, writer.actor, writer.via);
         return requireExtraction(tx, extraction.id);
       });
       return c.json(row satisfies Extraction);
@@ -604,7 +616,7 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
         await withdrawFixMessage(tx, fix!.messageId);
         const [row] = await tx
           .update(extractions)
-          .set({ status: "unfiled", error: null, decidedBy: null })
+          .set({ status: "unfiled", error: null, decidedBy: null, decidedVia: null })
           .where(eq(extractions.id, extraction.id))
           .returning(fields(extractions));
         return toExtraction(tx, row!);
@@ -684,7 +696,7 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
           )
           .returning({ id: wakeups.id });
         if (!acked) throw conflict("the filing of the wakeup already ended");
-        const [row] = await tx.update(extractions).set({ error, decidedBy: null }).where(eq(extractions.id, extraction.id)).returning(fields(extractions));
+        const [row] = await tx.update(extractions).set({ error, decidedBy: null, decidedVia: null }).where(eq(extractions.id, extraction.id)).returning(fields(extractions));
         return toExtraction(tx, row!);
       });
       return c.json(row satisfies Extraction);
