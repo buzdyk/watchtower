@@ -1,5 +1,5 @@
 // The slots of maxRuns: the claimed runs and the resume turns, with the controller of each run for its stop by
-// the user. setMaxRuns changes the count, on a change of max_runs in the settings of the team.
+// the user.
 export function createSlots({
   maxRuns: initialMaxRuns,
   wake,

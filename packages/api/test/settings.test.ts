@@ -29,8 +29,7 @@ const LATER_CHECK_FILES = ["packages/runner/src/mcp-servers.ts"];
 
 const REPO_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 
-// The settings of WT version 1: the seed of the migration, the values of the runner settings file before ADR 0036,
-// without the hold path of that file, and with the check files of ADR 0036.
+// The settings of WT version 1, as the seed migration writes them, with the check files of ADR 0036.
 const SEED: TeamSettings = {
   mergeMain: "conflicts",
   handoffAfterDev: "auto",
