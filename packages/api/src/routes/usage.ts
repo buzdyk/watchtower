@@ -44,9 +44,10 @@ export async function watchUsageTotals(store: Reader, watchId: string): Promise<
 // Stores the usage of one query of the run: one row for each model. False when the run already has the key: a retry
 // adds no row, also when its models differ. The run exists: the caller read it.
 // Each row keeps the session totals of the body. The baseline is the newest body (by at, then seq) of the same run and
-// session that is not late: a new model starts at zero. A reset (a /clear or a resume) sets all the models back, so when
-// one field of one model is below its baseline, or a model of the baseline is not in the body, all the rows take the
-// body as is. Else each row gets the difference. A late body (at before the baseline, or the same at and a reset)
+// session that is not late: a new model starts at zero. A resume continues from the totals that the transcript saved.
+// A reset (a /clear, a crash with zeroed usage, or a resume with no saved totals) sets all the models back, so when one
+// field of one model is below its baseline, or a model of the baseline is not in the body, all the rows take the body
+// as is. Else each row gets the difference. A late body (at before the baseline, or the same at and a reset)
 // stores zeros and is not a baseline.
 export async function insertUsage(tx: Store, runId: string, input: CreateUsage): Promise<boolean> {
   const known = await first(
