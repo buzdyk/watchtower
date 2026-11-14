@@ -57,8 +57,8 @@ SUPERVISOR_LOG := $(DATA)/supervisor.log
 SUPERVISOR_HANDOVER_PID := $(DATA)/supervisor-handover.pid
 WAIT_OPS_IDLE ?= env -C $(CURDIR)/packages/runner node_modules/.bin/tsx src/cli.ts wait-ops-idle
 # The drain before the stop of the runner (WT-818): make runner and make up run it when a runner of the checkout runs.
-# It waits until no run of the team is running, at most DRAIN_MS of the contract (10 min). DRAIN=0 skips it: the
-# supervisor runs make runner and make up with DRAIN=0. The test points DRAIN_RUNNER at a stub.
+# It waits until no non-ops run of the team is running, at most DRAIN_MS of the contract (10 min). DRAIN=0 skips it
+# (WT-822 makes the supervisor give it). The test points DRAIN_RUNNER at a stub.
 DRAIN_RUNNER ?= env -C $(CURDIR)/packages/runner node_modules/.bin/tsx src/cli.ts drain
 # The loop is a file of the repo of this Makefile, also when make runs with -C in another dir.
 SUPERVISOR_LOOP_SCRIPT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))/scripts/supervisor-loop

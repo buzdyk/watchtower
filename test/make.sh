@@ -601,8 +601,9 @@ out=$(WATCHTOWER_RUN=1 m runner 2>&1); rc=$?
 check "runner with the run marker fails, says why and writes no pid file" '[ $rc -ne 0 ] && [[ $out == *"WATCHTOWER_RUN is set"* ]] && [ ! -e "$tmp/runner.pid" ] && [ "$(stubs)" -eq 0 ] && [ ! -s "$tmp/runner.log" ]'
 m runner >/dev/null
 old=$(cat "$tmp/runner.pid")
+: > "$tmp/drain-calls"
 out=$(WATCHTOWER_RUN=1 m runner 2>&1); rc=$?
-check "runner with the run marker does not stop the runner of the checkout" '[ $rc -ne 0 ] && alive "$old" && [ "$(cat "$tmp/runner.pid")" = "$old" ]'
+check "runner with the run marker does not drain or stop the runner of the checkout" '[ $rc -ne 0 ] && [ ! -s "$tmp/drain-calls" ] && alive "$old" && [ "$(cat "$tmp/runner.pid")" = "$old" ]'
 out=$(WATCHTOWER_RUN=1 m COMPOSE="sh $tmp/compose" up 2>&1); rc=$?
 check "up with the run marker does not stop the runner of the checkout, runs compose and says why" '[ $rc -eq 0 ] && alive "$old" && [ "$(cat "$tmp/runner.pid")" = "$old" ] && [ "$(stubs)" -eq 1 ] && [ "$(tail -n 1 "$tmp/calls")" = "compose with runner" ] && [[ $out == *"runner: not stopped, WATCHTOWER_RUN is set: a run of the runner made this call."* ]] && [[ $out != *"runner: stopping"* ]]'
 : > "$tmp/calls"
@@ -968,9 +969,6 @@ out=$(m PROC="$tmp/proc-sup" WAIT_OPS_IDLE="$wait_stub" -f Makefile -f - hand <<
 check "the handover does not count a supervisor whose environ cannot be read or is empty, and starts nothing" \
   '[ "$out" = "$(printf "201\n202")" ] && [ ! -e "$tmp/supervisor-handover.pid" ] && [ ! -e "$tmp/wait-started" ] && [ ! -s "$tmp/hand.err" ]'
 
-# Make exports each variable of its command line to its commands. The runner and the supervisor get none
-# of them, also not one that the Makefile does not read (FOO), and no MAKE_ name of the state of make.
-# The WATCHTOWER_ names stay (WT-187).
 # The drain before the stop of the runner (WT-818). The stub drain records the team, whether the runner of the pid file
 # still runs, and the api.
 m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)' >/dev/null
@@ -1016,8 +1014,12 @@ out=$(w up 2>&1)
 check "up in a worktree with a runner drains it on the api of the worktree" '[ "$(cat "$tmp/drain-calls")" = "drain team WT runner alive api http://localhost:$port" ]'
 m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)' >/dev/null
 sup=$(cat "$tmp/supervisor.pid" 2>/dev/null) && pkill -KILL -s "$sup"; rm -f "$tmp/supervisor.pid"
+for _ in $(seq 30); do [ "$(sups)" -eq 0 ] && break; sleep 0.1; done
 m runner >/dev/null
 
+# Make exports each variable of its command line to its commands. The runner and the supervisor get none
+# of them, also not one that the Makefile does not read (FOO), and no MAKE_ name of the state of make.
+# The WATCHTOWER_ names stay (WT-187).
 : > "$tmp/runner.log"; : > "$tmp/supervisor.log"
 out=$(MAKE_TERMOUT=/dev/null MAKE_TERMERR=/dev/null m COMPOSE=true up STOP_TIMEOUT=5 FOO=1 2>&1)
 logged "^stub runner "
