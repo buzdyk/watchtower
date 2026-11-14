@@ -30,6 +30,7 @@ import { runnerRoutes, runnersRoutes } from "./routes/runner.ts";
 import { packageDigest, RUNNER_PACKAGE_DIR, runnerPackageRoutes } from "./routes/runner-package.ts";
 import { searchRoutes } from "./routes/searches.ts";
 import { sightingRoutes } from "./routes/sightings.ts";
+import { usageRoutes } from "./routes/usage.ts";
 import { wakeupRoutes } from "./routes/wakeups.ts";
 import { watchRoutes } from "./routes/watches.ts";
 
@@ -101,6 +102,7 @@ export function createApp({ db: store, changes, token, activityRetentionDays, ev
   app.route("/ops", opsRoutes(db));
   app.route("/releases", releaseRoutes(db));
   app.route("/supervisor", supervisorRoutes(db));
+  app.route("/usage", usageRoutes(db));
   app.route("/bundles", bundleRoutes(db));
   app.route("/teams", teamRoutes(db));
   app.route("/teams", settingsRoutes(db));

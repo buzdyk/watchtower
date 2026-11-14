@@ -55,6 +55,7 @@ const withRuns = (runs: ReturnType<typeof run>[], searches: ReturnType<typeof se
   issueStatus: null as string | null,
   suggestions: [],
   searches,
+  usage: null,
   runs,
 });
 const doneRows = (): DoneRow[] => {

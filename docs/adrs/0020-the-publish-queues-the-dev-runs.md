@@ -33,6 +33,14 @@ values are `auto` and `manual`. The default is `manual`.
   - The publish queues the dev runs once. A click on a published draft gets 409. When the API completed the
     draft but the runner did not get the response, the runner reads the draft and queues the dev runs.
 
+The publish of an epic with a child closes the watch of the root, with either value of `dev_after_scoping`.
+The children get their own watches and the root gets no dev run, so the watch has no more work. The watch
+closes with no PR after the checks of Mark done, with its close steps, when the scoping run ended done. The
+close comes at the end of the scoping run or at the publish, the later of the two. A watch with a PR or with a
+dev run stays open. A blocker of Mark done keeps the watch open. The end of a later scoping run of the watch,
+a delivered ack that comes after the end of the turn that got the wakeup, or the last file or drop of an
+extraction tries the close again.
+
 The hold of 0018 has one more case, with either value of `dev_after_scoping`. A queued dev run is held while
 an open blocker in its team has an active dev run and no branch on `origin`. `Run.heldBy` names that blocker.
 An active run is queued, running, waiting or interrupted. Thus a dev run waits for the branch of its blocker:
