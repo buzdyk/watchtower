@@ -1079,9 +1079,9 @@ describe("runner report", () => {
     }
   });
 
-  it("needs heartbeatAt in the runner state, and takes null or a time", () => {
+  it("reads a runner state with no heartbeatAt, from an older api, as heartbeatAt null, and takes null or a time", () => {
     const state = { team: "WT", report: null, lease: null, drain: null };
-    expect(RunnerState.safeParse(state).success).toBe(false);
+    expect(RunnerState.parse(state).heartbeatAt).toBeNull();
     expect(RunnerState.parse({ ...state, heartbeatAt: null }).heartbeatAt).toBeNull();
     expect(RunnerState.parse({ ...state, heartbeatAt: "2026-11-14T10:00:00.000Z" }).heartbeatAt).toBe("2026-11-14T10:00:00.000Z");
   });

@@ -1716,8 +1716,9 @@ export const RunnerState = z.object({
   lease: RunnerLease.nullable(),
   drain: RunnerDrain.nullable(),
   // The last heartbeat of the runner of the team: the API sets it with its own clock at each take or renew of the lease
-  // that holds (PUT /runner/lease 200). The release keeps it. Null before the first take.
-  heartbeatAt: Timestamp.nullable(),
+  // that holds (PUT /runner/lease 200). The release keeps it. Null before the first take, and from an older api that
+  // does not send it.
+  heartbeatAt: Timestamp.nullable().default(null),
 });
 
 // The contract version of GET /health: 64 hex characters.
