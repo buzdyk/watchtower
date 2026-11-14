@@ -85,14 +85,16 @@
 //              run of the row has usage.
 //   answers, extractions  the misses, by the rules of the main table.
 //   reverts    the merged handoffs whose PR has a revert on origin/main: a commit whose message says
-//              "Reverts <owner>/<repo>#N", or a merge of a branch revert-N-….
+//              "Reverts <owner>/<repo>#N" in any letter case, or a merge of a branch revert-N-….
 //
 // The size bands: ≤skim, at most the skimMaxLines of the shape (only a shape with a size limit), ≤200, ≤500 and >500
 // changed lines, and unknown: the run is not the merged handoff of its watch, the PR is not of the repo of origin, or
-// its merge commit is not in git log origin/main. The changed lines are the insertions and the deletions of
-// git diff --shortstat <merge>^1 <merge>, in the checkout of the current directory. The merge commit is "Merge pull
-// request #N from …", or a squash whose subject ends "(#N)". The script reads no GitHub api. A row with fewer than 10
-// runs gets a * and a note: too few runs for a change of a threshold.
+// its merge commit is not in git log origin/main. The names of the repo compare in lower case, as in GitHub. The script
+// does no fetch: run git fetch origin main first. A note gives the count of the merged handoffs with an unknown band,
+// and the date of the last commit of origin/main. reverts counts them as 0, but their revert is not known. The changed
+// lines are the insertions and the deletions of git diff --shortstat <merge>^1 <merge>, in the checkout of the current
+// directory. The merge commit is "Merge pull request #N from …", or a squash whose subject ends "(#N)". The script
+// reads no GitHub api. A row with fewer than 10 runs gets a * and a note: too few runs for a change of a threshold.
 //
 // Usage:
 //   scripts/handoff-stats [--since <date>] [--buckets] [--shapes]
@@ -440,8 +442,12 @@ if (shapes) {
       return null;
     }
   };
-  // The owner/repo of origin, as in a PR URL. Null when the checkout has no origin.
-  const originRepo = (git("remote", "get-url", "origin") ?? "").trim().match(/github\.com[:/]([^/\s]+\/[^/\s]+?)(\.git)?$/)?.[1] ?? null;
+  // The owner/repo of origin, as in a PR URL, in lower case: GitHub ignores the case of the names. Null when the checkout
+  // has no origin, or when origin is not a GitHub URL, for example an SSH host alias.
+  const originRepo =
+    (git("remote", "get-url", "origin") ?? "").trim().match(/github\.com[:/]([^/\s]+\/[^/\s]+?)(\.git)?$/)?.[1]?.toLowerCase() ?? null;
+  // The commit date of the tip of origin/main. The script does no fetch, so origin/main can be older than the merges.
+  const tipDate = git("log", "-1", "--format=%cI", "origin/main")?.trim() || null;
   // Each commit of origin/main: its sha and its message. A NUL ends a field, so a message can hold any other character.
   const log = git("log", "origin/main", "--format=%H%x00%B%x00");
   const commits = [];
@@ -459,14 +465,14 @@ if (shapes) {
     const subject = message.split("\n")[0];
     const number = subject.match(/^Merge pull request #(\d+) from /)?.[1] ?? subject.match(/\(#(\d+)\)\s*$/)?.[1];
     if (number && !mergeCommits.has(Number(number))) mergeCommits.set(Number(number), sha);
-    if (originRepo) for (const m of message.matchAll(new RegExp(`Reverts ${escaped}#(\\d+)\\b`, "g"))) reverted.add(Number(m[1]));
+    if (originRepo) for (const m of message.matchAll(new RegExp(`Reverts ${escaped}#(\\d+)\\b`, "gi"))) reverted.add(Number(m[1]));
     const branch = subject.match(/^Merge pull request #\d+ from [^/\s]+\/revert-(\d+)-/)?.[1];
     if (branch) reverted.add(Number(branch));
   }
-  // The PR number of a prUrl of the repo of origin, or null.
+  // The PR number of a prUrl of the repo of origin, or null. The names compare in lower case, as in GitHub.
   const prNumber = (prUrl) => {
     const m = prUrl?.match(/^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)$/);
-    return m && m[1] === originRepo ? Number(m[2]) : null;
+    return m && m[1].toLowerCase() === originRepo ? Number(m[2]) : null;
   };
   // The changed lines of a merged PR, from its merge commit: insertions and deletions. Null when the PR is not in the
   // log of origin/main.
@@ -590,5 +596,22 @@ if (shapes) {
   if (noAnswer > 0) process.stdout.write(`\n${noAnswer} finding(s) with no answer: not in seat-B/run, seat-N/run and not-fault.\n`);
   const noShape = handoffs.filter((r) => !r.handoffShape).length;
   if (noShape > 0) process.stdout.write(`\n${noShape} handoff run(s) with no shape: not in the size bands.\n`);
-  if (log === null) process.stdout.write("\ngit log origin/main failed in this directory: each size band is unknown, and no PR has a revert.\n");
+  if (log === null) {
+    process.stdout.write("\ngit log origin/main failed in this directory: each size band is unknown, and the revert of each PR is not known.\n");
+  } else {
+    // A merged handoff whose PR has no merge commit in origin/main: its band is unknown, and reverts counts it as 0
+    // because the script cannot read a revert of it. The note gives the count, so that 0 does not read as no revert.
+    const noMerge = [...mergedOf]
+      .filter(([, m]) => {
+        const number = prNumber(m.prUrl);
+        return number === null || !mergeCommits.has(number);
+      })
+      .map(([id]) => id)
+      .sort();
+    if (noMerge.length > 0) {
+      process.stdout.write(
+        `\n${noMerge.length} merged handoff run(s) with a PR that is not of the repo of origin (${originRepo ?? "origin is not a GitHub URL"}), or with no merge commit in origin/main: their size band is unknown, and reverts counts them as 0, but their revert is not known. The last commit of origin/main is of ${tipDate}: run git fetch origin main to read newer merges. ${noMerge.join(", ")}\n`,
+      );
+    }
+  }
 }

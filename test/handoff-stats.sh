@@ -110,7 +110,7 @@ const baseRuns = [
 ];
 // With the second argument shapes (WT-877), only these runs. The PRs of the watches are in the git fixture of the test:
 // #10 has 30 changed lines, #11 150, #12 300, #13 600, #14 10 (a squash), and #15 is not in the log. A commit reverts #11
-// by its message, and a merge of the branch revert-12-… reverts #12.
+// by its message, with the repo in an other letter case, and a merge of the branch revert-12-… reverts #12.
 const usage = (costUsd) => ({ inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheCreationTokens: 0, costUsd, queries: 1 });
 const light50 = { ...shape("output", "light"), skimMaxLines: 50 };
 const skim50 = { ...skim, skimMaxLines: 50 };
@@ -131,6 +131,8 @@ const shapeRuns = [
   run("sa", "w26", "answer", at(5, 14)),
   // 8 more light runs on open PRs: output/light has 11 runs, and unknown/light exactly 10.
   ...Array.from({ length: 8 }, (_, i) => run(`x${i}`, `wx${i}`, "handoff", at(5, 10), { handoffShape: light50, usage: usage(1) })),
+  // s12: a merged PR #11 of an other repo, not the #11 of origin: unknown, and no revert.
+  run("s12", "w31", "handoff", at(5, 10), { handoffShape: skim50, usage: usage(1) }),
 ];
 const runs = process.argv[3] === "shapes" ? shapeRuns : baseRuns;
 const watches = {
@@ -158,6 +160,7 @@ const open = (id) => ({ id, prUrl: null, prOpenedAt: null, prMergedAt: null });
 Object.assign(watches, {
   w20: merged("w20", 10), w21: merged("w21", 11), w22: merged("w22", 12), w23: merged("w23", 13), w24: merged("w24", 14),
   w25: merged("w25", 15), w26: open("w26"), w27: open("w27"),
+  w31: { ...merged("w31", 11), prUrl: "https://github.com/other/watchtower/pull/11" },
   ...Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`wx${i}`, open(`wx${i}`)])),
 });
 // The review rounds, by the run that opened them: the reviewer's seat. h9, h2 and h17 have a blocker. h15 has only a
@@ -453,11 +456,13 @@ git init -q -b main "$repo"
   pr 13 600
   # A squash: one commit on main whose subject ends with the PR number.
   seq 1 10 >f14 && git add f14 && git commit -q -m "a squash (#14)"
-  git commit -q --allow-empty -m 'Revert "change 11"' -m "Reverts o/watchtower#11"
+  git commit -q --allow-empty -m 'Revert "change 11"' -m "Reverts O/WatchTower#11"
   pr 20 1 revert-12-b12
   git remote add origin https://github.com/o/watchtower.git
   git update-ref refs/remotes/origin/main HEAD
 )
+# The commit of origin/main before the merge of #13: a check sets origin/main back to it, as a checkout with no fetch.
+before13=$(git -C "$repo" rev-parse 'HEAD^{/^Merge pull request #13 }^1')
 serve shapes
 bad=$(contract_bad)
 check "the runs of the shapes fixture have a StoredHandoffShape and a HandoffOutcome of the contract" '[ "$bad" = none ]'
@@ -470,7 +475,7 @@ check "the shapes table: cost/run of the runs with usage, the seat faults by the
   '[ "$(table "Shapes:")" = "shape runs cost/run seat-B/run seat-N/run slice-B/run regrill-B/run not-fault \$/blocker answers extractions reverts
 none* 1 - 0.00 0.00 - - 0 - 0 0 0
 output/light 11 1.50 0.09 0.00 - 0.00 1 15.00 1 1 1
-output/skim* 1 2.00 1.00 1.00 - 1.00 1 1.00 0 0 0
+output/skim* 2 1.50 0.50 0.50 - 1.00 1 1.50 0 0 0
 shots/full* 3 7.50 0.33 0.00 1.00 0.50 0 3.75 0 0 1" ]'
 check "the size bands table: ≤skim by the limit of the shape, a shape with no limit in ≤200, ≤500, >500, and unknown for an open PR and a merge not in the log" \
   '[ "$(table "Size bands:")" = "size/review runs cost/run seat-B/run seat-N/run slice-B/run regrill-B/run not-fault \$/blocker answers extractions reverts
@@ -479,7 +484,25 @@ check "the size bands table: ≤skim by the limit of the shape, a shape with no 
 ≤200/light* 1 4.00 1.00 0.00 - 0.00 1 4.00 0 1 1
 ≤500/full* 1 10.00 1.00 0.00 2.00 1.00 0 2.50 0 0 1
 >500/full* 1 - 0.00 0.00 - - 0 - 0 0 0
-unknown/light 10 1.22 0.00 0.00 - - 0 - 1 0 0" ]'
+unknown/light 10 1.22 0.00 0.00 - - 0 - 1 0 0
+unknown/skim* 1 1.00 0.00 0.00 - - 0 - 0 0 0" ]'
+check "a PR of an other repo with the number of a PR of origin is unknown, with no revert, and not in the band of that PR" \
+  '[ "$(table "Size bands:" | grep "^unknown/skim")" = "unknown/skim* 1 1.00 0.00 0.00 - - 0 - 0 0 0" ] && [[ $(table "Size bands:") != *"≤200/skim"* ]]'
+# nomerge prints the line of the note on the merged handoffs with no merge commit in origin/main.
+nomerge() { echo "$out" | grep "merged handoff run(s) with a PR that is not of the repo of origin"; }
+check "the merged handoffs with a PR of an other repo or no merge commit in origin/main get a note: band unknown, revert not known, fetch" \
+  '[[ $(nomerge) == "2 merged handoff run(s) with a PR that is not of the repo of origin (o/watchtower), or with no merge commit in origin/main: their size band is unknown, and reverts counts them as 0, but their revert is not known. The last commit of origin/main is of 20"*": run git fetch origin main to read newer merges. s12, s6" ]]'
+lower=$(table "Shapes:"; table "Size bands:")
+git -C "$repo" remote set-url origin https://github.com/O/Watchtower.git
+out=$(cd "$repo" && "$root/scripts/handoff-stats" --since 2026-11-03 --shapes 2>&1)
+check "an origin URL in an other letter case gives the same bands and reverts" '[ "$(table "Shapes:"; table "Size bands:")" = "$lower" ]'
+git -C "$repo" remote set-url origin https://github.com/o/watchtower.git
+git -C "$repo" update-ref refs/remotes/origin/main "$before13"
+out=$(cd "$repo" && "$root/scripts/handoff-stats" --since 2026-11-03 --shapes 2>&1)
+check "an origin/main from before some merges gives a note with the count of the merged handoffs with no merge commit in it" \
+  '[[ $(nomerge) == "4 merged handoff run(s) "*"run git fetch origin main to read newer merges. s12, s4, s5, s6" ]]'
+git -C "$repo" update-ref refs/remotes/origin/main "$(git -C "$repo" rev-parse main)"
+out=$(cd "$repo" && "$root/scripts/handoff-stats" --since 2026-11-03 --shapes 2>&1)
 check "a row under 10 runs gets a note" '[[ $out == *"* fewer than 10 runs: too few runs for a change of a threshold."* ]]'
 check "the runs with no usage get a note" '[[ $out == *"3 handoff run(s) with no usage: not in cost/run and \$/blocker."* ]]'
 check "a finding with no answer gets a note" '[[ $out == *"1 finding(s) with no answer: not in seat-B/run, seat-N/run and not-fault."* ]]'
