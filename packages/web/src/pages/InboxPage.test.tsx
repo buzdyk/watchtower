@@ -1293,6 +1293,16 @@ describe("the disk hold on the questions page", () => {
     expect(hold(v)).toBeNull();
   });
 
+  it("shows no line for an ops question whose watch is not in the loaded watches", async () => {
+    const disk = vi.fn(async () => held());
+    const watches = vi.fn(async () => [watch({ id: "w3", issue: null, team: "NS" })]);
+    const v = await page({ runs: async () => [run(), opsRun("r2", "w2")], open: async () => [question({ issue: null, watchId: "w2", runId: "r2" })], watches, disk });
+    await waitFor(() => expect(watches).toHaveBeenCalled());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 100)));
+    expect(disk).not.toHaveBeenCalled();
+    expect(hold(v)).toBeNull();
+  });
+
   it("keeps the line of a team when an ops question opens and the next disk load fails", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let fail = false;
