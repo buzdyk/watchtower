@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createClient, OpsAction, RunKind } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
 import { OPS_TOOLS } from "../src/ops-tools.ts";
@@ -121,5 +124,16 @@ describe("bundles and team settings in the runner", () => {
     const names = tools.map((t) => t.name);
     expect(names.sort()).toEqual(["fetch", "record_findings"]);
     expect(names.filter(bundleTool)).toEqual([]);
+  });
+
+  // The tests above check the names of the tools. A tool with another name could call a writer, so no source file
+  // of the runner refers to the writers of the contract.
+  it("no file under packages/runner/src refers to createSettingsWriter or createBundleWriter", () => {
+    const src = fileURLToPath(new URL("../src", import.meta.url));
+    const files = readdirSync(src, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => join(entry.parentPath, entry.name));
+    expect(files.length).toBeGreaterThan(0);
+    expect(files.filter((file) => /create(Settings|Bundle)Writer/.test(readFileSync(file, "utf8")))).toEqual([]);
   });
 });

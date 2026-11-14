@@ -1,9 +1,36 @@
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { createSettingsWriter, DEFAULT_TEAM_SETTINGS, type TeamSettings } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { setup, TOKEN } from "./helpers.ts";
 
+// The check files of the Hold paths row of ADR 0036: the files of the write check of the settings and of the bundles.
+const CHECK_FILES = [
+  "packages/runner/src/tools.ts",
+  "packages/runner/src/handoff-tools.ts",
+  "packages/runner/src/answer-tools.ts",
+  "packages/runner/src/issue-tools.ts",
+  "packages/runner/src/scoping-tools.ts",
+  "packages/runner/src/ops-tools.ts",
+  "packages/runner/src/mcp-servers.ts",
+  "packages/runner/src/run-env.ts",
+  "packages/contract/src/client.ts",
+  "packages/contract/src/settings.ts",
+  "packages/api/src/routes/settings.ts",
+  "packages/api/src/routes/bundles.ts",
+  "packages/api/src/bundle-seed.ts",
+  "packages/runner/src/bundle.ts",
+  "packages/runner/test/bundles.test.ts",
+  "packages/runner/test/settings.test.ts",
+];
+
+// The check files that later work adds: the MCP server build of the runs and the settings test of the runner.
+const LATER_CHECK_FILES = ["packages/runner/src/mcp-servers.ts", "packages/runner/test/settings.test.ts"];
+
+const REPO_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
+
 // The settings of WT version 1: the seed of the migration, the values of the runner settings file before ADR 0036,
-// without the hold path of that file.
+// without the hold path of that file, and with the check files of ADR 0036.
 const SEED: TeamSettings = {
   mergeMain: "conflicts",
   handoffAfterDev: "auto",
@@ -22,6 +49,22 @@ const SEED: TeamSettings = {
     "packages/runner/src/test-tools.ts",
     "packages/runner/src/pr-url.ts",
     "packages/runner/src/search.ts",
+    "packages/runner/src/tools.ts",
+    "packages/runner/src/handoff-tools.ts",
+    "packages/runner/src/answer-tools.ts",
+    "packages/runner/src/issue-tools.ts",
+    "packages/runner/src/scoping-tools.ts",
+    "packages/runner/src/ops-tools.ts",
+    "packages/runner/src/mcp-servers.ts",
+    "packages/runner/src/run-env.ts",
+    "packages/contract/src/client.ts",
+    "packages/contract/src/settings.ts",
+    "packages/api/src/routes/settings.ts",
+    "packages/api/src/routes/bundles.ts",
+    "packages/api/src/bundle-seed.ts",
+    "packages/runner/src/bundle.ts",
+    "packages/runner/test/bundles.test.ts",
+    "packages/runner/test/settings.test.ts",
   ],
   maxRuns: 5,
   releaseTestPr: null,
@@ -41,13 +84,26 @@ async function twoVersions(call: Call) {
 const issues = (body: { issues?: { path: string; message: string }[] }) => (body.issues ?? []).map((i) => `${i.path}: ${i.message}`);
 
 describe("team settings", () => {
-  it("a new store gives WT version 1 with the seed values", async () => {
+  it("a new store gives WT version 1 with the seed settings of the migration", async () => {
     const { call } = await setup();
     const res = await call("GET", "/teams/WT/settings");
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ team: "WT", number: 1, settings: SEED });
     expect((await call("GET", "/teams/WT/settings/versions")).body).toEqual([res.body]);
     expect((await call("GET", "/teams/WT/settings/versions/1")).body).toEqual(res.body);
+  });
+
+  it("WT version 1 and DEFAULT_TEAM_SETTINGS hold each check file of ADR 0036", async () => {
+    const { call } = await setup();
+    const seed: TeamSettings = (await call("GET", "/teams/WT/settings")).body.settings;
+    for (const file of CHECK_FILES) {
+      expect(seed.mergeHoldPaths).toContain(file);
+      expect(DEFAULT_TEAM_SETTINGS.mergeHoldPaths).toContain(file);
+    }
+    expect(DEFAULT_TEAM_SETTINGS.mergeHoldPaths).not.toContain("watchtower.yaml");
+    // Each check file is a file of the repo, so a hold path does not miss it. Later work adds the files of
+    // LATER_CHECK_FILES.
+    for (const file of CHECK_FILES.filter((f) => !LATER_CHECK_FILES.includes(f))) expect(existsSync(`${REPO_ROOT}${file}`), file).toBe(true);
   });
 
   it("a write with base null on a team with no version gives 201 and version 1 with the given settings", async () => {
