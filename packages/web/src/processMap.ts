@@ -124,6 +124,16 @@ export const kindName = (run: Pick<Run, "kind" | "branch">): string => {
   return kind ? KIND_NAMES[kind] : "run";
 };
 
+// The label of a watch: the key of its issue. A watch with no issue is an ops or a check watch (ADR 0038).
+const NO_ISSUE_LABELS: Partial<Record<RunKind, string>> = { ops: "Ops", check: "Check" };
+export const watchLabel = (watch: InProgressWatch): string =>
+  watch.issue ?? ((watch.latestRun?.kind && NO_ISSUE_LABELS[watch.latestRun.kind]) || "No issue");
+
+// A watch with an issue and no title of the issue shows the text of the Watches page. A watch with no issue shows
+// the kind of its run: an ops or a check watch has an empty prompt (ADR 0038).
+export const watchTitle = (watch: InProgressWatch): string =>
+  watch.issueTitle ?? (watch.issue ? "Not synced from Linear yet" : `${watch.latestRun ? kindName(watch.latestRun) : "no"} run`);
+
 // A live entity on the map. state: the spec state, null when the api state does not map to one.
 export type ProcessItem = {
   id: string;
@@ -155,13 +165,6 @@ export function liveItems(machines: Machine[], { watches, issues, sightings }: P
   const issueMachine = of("issue");
   const sightingMachine = of("sighting");
   const prMachine = of("pr");
-  // A watch with no issue is an ops or a check watch (ADR 0038).
-  const LABELS: Partial<Record<RunKind, string>> = { ops: "Ops", check: "Check" };
-  const labelOf = (watch: InProgressWatch) => watch.issue ?? ((watch.latestRun?.kind && LABELS[watch.latestRun.kind]) || "No issue");
-  // A watch with an issue and no title of the issue shows the text of the Watches page. A watch with no issue shows
-  // the kind of its run: an ops or a check watch has an empty prompt (ADR 0038).
-  const titleOf = (watch: InProgressWatch) =>
-    watch.issueTitle ?? (watch.issue ? "Not synced from Linear yet" : `${watch.latestRun ? kindName(watch.latestRun) : "no"} run`);
 
   const runs = watches.flatMap((watch): ProcessItem[] => {
     const run = watch.latestRun;
@@ -169,10 +172,10 @@ export function liveItems(machines: Machine[], { watches, issues, sightings }: P
     return [
       {
         id: run.id,
-        label: labelOf(watch),
+        label: watchLabel(watch),
         detail: kindName(run),
         to: `/watches/${encodeURIComponent(watch.id)}`,
-        title: titleOf(watch),
+        title: watchTitle(watch),
         apiState: run.status,
         state: specState(runMachine, run.status),
         note: watch.openQuestions > 0 ? plural(watch.openQuestions, "open question", "open questions") : null,
@@ -227,10 +230,10 @@ export function liveItems(machines: Machine[], { watches, issues, sightings }: P
     return [
       {
         id: watch.id,
-        label: labelOf(watch),
+        label: watchLabel(watch),
         detail: run ? `${kindName(run)} ${run.status}` : "no run",
         to: `/watches/${encodeURIComponent(watch.id)}`,
-        title: titleOf(watch),
+        title: watchTitle(watch),
         apiState: pr,
         state: specState(prMachine, pr),
         note: null,

@@ -200,7 +200,7 @@ describe("watches", () => {
     const { watch, run } = await client.watches.create({ issue: "WT-2", prompt: "Explore" });
     await client.runs.update(run.id, { status: "done" });
     const at = new Date().toISOString();
-    await db.insert(runs).values({ id: randomUUID(), watchId: watch.id, issue: null, kind: "scoping", prompt: "Go on", status: "running", createdAt: at, updatedAt: at });
+    await db.insert(runs).values({ id: randomUUID(), watchId: watch.id, issue: null, kind: "scoping", prompt: "Go on", status: "running", createdAt: at, updatedAt: at, statusAt: at });
     const error = { status: 409, body: { error: "the watch already has a queued, running, waiting or interrupted run" } };
     expect(await errorOf(client.runs.create({ watchId: watch.id, kind: "scoping", prompt: "Go on" }))).toMatchObject(error);
     await expect(requireNoActiveRun(db, { watchId: watch.id, chatId: null, issue: "WT-2" })).rejects.toMatchObject(error);
@@ -569,7 +569,7 @@ describe("mark a watch done on the merge of its PR", () => {
     const at = new Date().toISOString();
     const [reviewer] = await db
       .insert(runs)
-      .values({ id: randomUUID(), watchId: watch.id, issue: watch.issue, kind: "review", status: "done", sdkSessionId: "sdk-review", createdAt: at, updatedAt: at })
+      .values({ id: randomUUID(), watchId: watch.id, issue: watch.issue, kind: "review", status: "done", sdkSessionId: "sdk-review", createdAt: at, updatedAt: at, statusAt: at })
       .returning({ id: runs.id });
     const review = await client.reviews.create(reviewInput(reviewer!.id));
     const finding = await client.reviews.addFinding(review.id, { ...findingInput("B1"), severity: "blocking" });
@@ -829,7 +829,7 @@ describe("a run in a watch without an issue", () => {
     const run = { id: randomUUID() };
     await db
       .insert(runs)
-      .values({ id: run.id, watchId: watch.id, issue: null, kind: "scoping", prompt: "Look into the logs", status: "done", createdAt: at, updatedAt: at });
+      .values({ id: run.id, watchId: watch.id, issue: null, kind: "scoping", prompt: "Look into the logs", status: "done", createdAt: at, updatedAt: at, statusAt: at });
     for (const kind of ["scoping", "dev", "handoff", "merge", "answer"] as const) {
       const error = `${kind === "answer" ? "an" : "a"} ${kind} run needs a watch with an issue`;
       for (const res of [

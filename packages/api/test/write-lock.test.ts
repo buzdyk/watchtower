@@ -53,8 +53,8 @@ describe("uniqueConflict", () => {
     const err = await api(db)
       .write((tx) =>
         tx.execute(
-          sql`INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at)
-            VALUES ('second', ${watchId}, ${issue}, 'scoping', '', 'queued', now(), now())`,
+          sql`INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at, status_at)
+            VALUES ('second', ${watchId}, ${issue}, 'scoping', '', 'queued', now(), now(), now())`,
         ),
       )
       .catch((e: unknown) => e);

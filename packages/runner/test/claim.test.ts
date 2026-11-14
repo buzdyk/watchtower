@@ -4,6 +4,7 @@ import { z } from "zod";
 import { ApiRequestError, type Client, DRAIN_MS, type RunnerDrain, type HandoffShape, RUN_IS_STOPPED, RUN_TURN_OF_OTHER_RUNNER, type Run, UnreadableRunError, type WatchWithRuns } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { createClaim } from "../src/claim.ts";
+import type { RunnerIdentity } from "../src/identity.ts";
 import type { GitHubPort } from "../src/github.ts";
 import { BLOCKS } from "../src/handoff/blocks.ts";
 import { createHandoffShape } from "../src/handoff-shape.ts";
@@ -48,6 +49,7 @@ function claimOf({
   diskFull = false,
   heldBy = [] as string[],
   lease = { gone: false },
+  identity = undefined as RunnerIdentity | undefined,
 } = {}) {
   const client = {
     watches: { get: vi.fn(async () => watch) },
@@ -90,6 +92,7 @@ function claimOf({
     prBase: "main",
     env: {},
     runner: RUNNER,
+    identity,
     claimRetryMs: 60_000,
     leaseGone: () => lease.gone,
     diskHeld: async () => diskFull,
@@ -316,6 +319,23 @@ describe("createClaim", () => {
     expect(claim.usagePaused()).toBe(true);
     await claim.claim();
     expect(client.runs.claim).not.toHaveBeenCalled();
+  });
+
+  it("sends the host and the code version of the runner in each report, and null for each without them", async () => {
+    const identity = { host: "devbox", code: { commit: "c".repeat(40), digest: null } };
+    const sent = claimOf({ identity });
+    await sent.claim.claim();
+    expect(sent.client.runner.report).toHaveBeenCalledWith(expect.objectContaining(identity));
+    const none = claimOf();
+    await none.claim.claim();
+    expect(none.client.runner.report).toHaveBeenCalledWith(expect.objectContaining({ host: null, code: null }));
+  });
+
+  it("sends host null for a runner with no host", async () => {
+    const identity = { host: null, code: { commit: null, digest: "d".repeat(64) } };
+    const { claim, client } = claimOf({ identity });
+    await claim.claim();
+    expect(client.runner.report).toHaveBeenCalledWith(expect.objectContaining({ host: null, code: identity.code }));
   });
 
   describe("the drain record (WT-818)", () => {

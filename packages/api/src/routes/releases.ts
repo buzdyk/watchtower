@@ -1,15 +1,30 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, max } from "drizzle-orm";
 import { Hono } from "hono";
-import { PutPublish, type PutRelease, type Release, ReleaseListQuery, type ReleasePr, releaseIs } from "@watchtower/contract";
+import {
+  PutPublish,
+  type PutRelease,
+  type Release,
+  type ReleaseListItem,
+  ReleaseListQuery,
+  type ReleasePr,
+  releaseIs,
+} from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
-import { fields, releases, watches } from "../db/schema.ts";
+import { fields, releases, runs, watches } from "../db/schema.ts";
 import { conflict, notFound, now, readBody, validate } from "../http.ts";
 import { startChecks } from "./checks.ts";
 import { isEnded, requireRun } from "./runs.ts";
 
 // The API leaves seq out of its responses.
 const select = (store: Reader) => store.select(fields(releases)).from(releases);
+
+// A release of the list, with the summary of its run. Each release has its run.
+const selectWithSummary = (store: Reader) =>
+  store
+    .select({ ...fields(releases), summary: runs.summary })
+    .from(releases)
+    .innerJoin(runs, eq(runs.id, releases.runId));
 
 async function requireRelease(store: Reader, id: string): Promise<Release> {
   const row = await first(select(store).where(eq(releases.id, id)).limit(1));
@@ -68,8 +83,8 @@ export function releaseRoutes(db: Api) {
         ? await select(db)
             .where(and(eq(releases.status, "done"), isNotNull(releases.number), isNull(releases.publishedAt)))
             .orderBy(asc(releases.number))
-        : await select(db).orderBy(desc(releases.startedAt), desc(releases.seq));
-      return c.json(rows satisfies Release[]);
+        : await selectWithSummary(db).orderBy(desc(releases.startedAt), desc(releases.seq));
+      return c.json(rows satisfies Release[] | ReleaseListItem[]);
     })
     .get("/:id", async (c) => c.json((await requireRelease(db, c.req.param("id"))) satisfies Release))
     // The publish check of the runner reports each step of the publish of a done release (ADR 0026).

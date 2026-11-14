@@ -635,6 +635,21 @@ describe("review prompt", () => {
     expect(fake.reviews.get).not.toHaveBeenCalled();
   });
 
+  it("shows the extraction of a filed answer, then its Linear issue", async () => {
+    const { fake, client } = fakeClient();
+    const r = review();
+    const b1 = r.findings[0]!;
+    const filed = { ...b1.answers[0]!, triage: "file" as const, body: "Later.", fixedIn: null, pinningTest: null, extractionId: "ex1" };
+    fake.reviews.get.mockResolvedValueOnce({ ...r, findings: [{ ...b1, answers: [filed] }] });
+    expect(await resumePrompt(client, wakeup({ reason: "review-answered", refId: r.id }))).toContain(
+      "Answer (file): Later. [filed as extraction ex1]",
+    );
+    fake.reviews.get.mockResolvedValueOnce({ ...r, findings: [{ ...b1, answers: [{ ...filed, linkedIssue: "WT-200" }] }] });
+    expect(await resumePrompt(client, wakeup({ reason: "review-answered", refId: r.id }))).toContain(
+      "Answer (file): Later. [filed as WT-200]",
+    );
+  });
+
   it("says when no finding waits for a verdict", async () => {
     const { fake, client } = fakeClient();
     const r = review();
@@ -757,7 +772,7 @@ describe("ops prompts", () => {
   // On "go-on" the restart cuts each running run, so the go-on context says RESUME_AFTER_CUT, the last line of the drain:
   // a cut run at INTERRUPT_LIMIT fails.
   it("the context of the go-on question says that a cut run at INTERRUPT_LIMIT fails, with the last line of the drain", () => {
-    expect(RESUME_AFTER_CUT).toBe("A cut run resumes after the restart, unless it reached the limit of interrupts in a row (INTERRUPT_LIMIT): then it fails.");
+    expect(RESUME_AFTER_CUT).toBe("A cut run resumes after the restart, unless it reached the limit of interrupts in a row (INTERRUPT_LIMIT): then it fails. A run that the restart cut before its agent started goes back to the queue.");
     const qualified = RESUME_AFTER_CUT;
     const contexts: [string, string][] = [
       [opsPrompt("runner"), "The restart stops the turns of these runs."],

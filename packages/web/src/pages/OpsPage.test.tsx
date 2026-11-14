@@ -1,5 +1,5 @@
 import { act, render, within } from "@testing-library/react";
-import { type OpsState, type Release, type Run, type RunnerDrain, SUPERVISOR_STALE_MS } from "@watchtower/contract";
+import { type OpsState, type ReleaseListItem, type Run, type RunnerDrain, SUPERVISOR_STALE_MS } from "@watchtower/contract";
 import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChangesProvider } from "../changes.tsx";
@@ -42,7 +42,7 @@ const buttons = async (v: View) => {
 const SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
 
 // A done release has number 1 by default. A running or failed release has no number.
-const release = (overrides: Partial<Release>): Release => ({
+const release = (overrides: Partial<ReleaseListItem>): ReleaseListItem => ({
   id: "r1",
   runId: "op1",
   status: "done",
@@ -60,6 +60,7 @@ const release = (overrides: Partial<Release>): Release => ({
   commentedIssues: [],
   publishedAt: null,
   publishError: null,
+  summary: null,
   ...overrides,
 });
 
@@ -67,9 +68,9 @@ const releaseList = (v: View) => within(page(v)).findByRole("list", { name: "Rel
 const releaseButton = async (v: View) =>
   within(await within(page(v)).findByRole("article", { name: "Release" })).getByRole("button", { name: "Release" });
 const tab = (v: View, name: string) => within(page(v)).getByRole("tab", { name });
-// A release with nothing to show is one line, not a full row. A full row says when the release started, and a line
-// shows only the date.
-const isLine = (row: HTMLElement) => within(row).queryByText(/^Started/) === null;
+// A release with nothing to show is one line, named by its status, SHA and date. A full row is named
+// "Release <sha>, <status>".
+const isLine = (row: HTMLElement) => within(row.parentElement!).queryByRole("article", { name: /^Release / }) === null;
 
 afterEach(() => {
   vi.useRealTimers();
@@ -414,7 +415,25 @@ describe("ops page", () => {
     await user.click(await releaseButton(v));
     expect(client.ops.start).toHaveBeenCalledWith({ action: "release", team: "WT" });
     expect(await within(page(v)).findByText("Release started.")).toHaveAttribute("role", "status");
-    expect(within(card(v, "Release")).getByText("queued")).toHaveClass("badge-queued");
+    // The Release card does not show the last op: the release list shows each release.
+    expect(within(card(v, "Release")).queryByText("queued")).not.toBeInTheDocument();
+  });
+
+  // The Release card shows no last op: the release list shows each release.
+  it("shows no last op, summary or error of the last release in the Release card", async () => {
+    const last = op({ opsAction: "release", status: "failed", summary: "Released a1b2c3d.\nThe health is bad.", error: "op_health: unhealthy" });
+    const v = view(fakeClient({ ops: async () => ops({ last: { runner: null, pull: null, up: null, release: last } }) }), "/ops");
+    const row = within(await releaseButton(v).then((b) => b.closest("article")!));
+    expect(row.queryByText("Last op")).not.toBeInTheDocument();
+    expect(row.queryByText(/Released a1b2c3d/)).not.toBeInTheDocument();
+    expect(row.queryByText("op_health: unhealthy")).not.toBeInTheDocument();
+    expect(row.queryByRole("link", { name: "Open the watch" })).not.toBeInTheDocument();
+  });
+
+  it('shows no "No op yet." line in the Release card when the release has no op', async () => {
+    const v = view(fakeClient({ ops: async () => ops() }), "/ops");
+    const row = (await releaseButton(v)).closest("article")!;
+    expect(within(row).queryByText("No op yet.")).not.toBeInTheDocument();
   });
 
   it("disables the Release button and the buttons of the Commands tab while a release is running", async () => {
@@ -428,7 +447,7 @@ describe("ops page", () => {
     expect(await releaseButton(v)).toBeDisabled();
   });
 
-  it("lists the done, failed and running releases, newest first, with the status, the short sha, the times, the PRs and a link to the watch", async () => {
+  it("lists the done, failed and running releases, newest first, with the PRs and a link to the watch", async () => {
     const releases = [
       release({ id: "r3", runId: "op3", status: "running", sha: null, finishedAt: null, startedAt: "2026-11-01T12:00:00.000Z" }),
       release({
@@ -450,12 +469,13 @@ describe("ops page", () => {
     const client = fakeClient({ ops: async () => ops(), releases: async () => releases });
     const v = view(client, "/ops");
     const rows = within(await releaseList(v)).getAllByRole("article");
-    expect(rows.map((row) => within(row).getByText(/^(running|failed|done)$/).textContent)).toEqual(["running", "failed", "done"]);
-
     const [running, failed, done] = rows as [HTMLElement, HTMLElement, HTMLElement];
-    expect(within(running).getByText("running")).toHaveClass("badge-running");
-    expect(within(running).getByText("No SHA yet")).toBeInTheDocument();
-    expect(within(running).queryByText(/^Ended/)).not.toBeInTheDocument();
+    // The name of a full card gives the short SHA and the status. A failed release with no PRs is one line, which keeps
+    // its status and its SHA.
+    expect(running).toHaveAccessibleName("Release no SHA yet, running");
+    expect(isLine(failed)).toBe(true);
+    expect(done).toHaveAccessibleName("Release a1b2c3d, done");
+    expect(within(running).queryByText(/^(running|No SHA yet|Started|Ended)/)).not.toBeInTheDocument();
     expectWatchIcon(running, "Open the watch", "/runs/op3");
 
     expect(within(failed).getByText("failed")).toHaveClass("badge-failed");
@@ -463,10 +483,7 @@ describe("ops page", () => {
     expect(within(failed).getByText("Failed step: make up")).toHaveClass("run-error");
     expectWatchIcon(failed, "Open the watch", "/runs/op2");
 
-    expect(within(done).getByText("done")).toHaveClass("badge-done");
-    expect(within(done).getByText("a1b2c3d")).toBeInTheDocument();
     expect(within(done).queryByText(/Failed step/)).not.toBeInTheDocument();
-    expect(within(done).getByText(/^Started/).querySelector("time")).toHaveAttribute("dateTime", "2026-11-01T10:00:00.000Z");
     const prs = within(within(done).getByRole("list", { name: "PRs" })).getAllByRole("listitem");
     expect(prs.map((pr) => pr.textContent)).toEqual(["#281 Add the release WT-639", "#280 A PR with no watch No issue"]);
     expect(within(prs[0]!).getByRole("link", { name: "#281" })).toHaveAttribute("href", "https://github.com/o/r/pull/281");
@@ -567,26 +584,84 @@ describe("ops page", () => {
     const writeText = mockClipboard();
     const v = view(fakeClient({ ops: async () => ops(), releases: async () => [release({})] }), "/ops");
     const row = within(await releaseList(v)).getByRole("article");
-    expect(within(row).getByText(SHA.slice(0, 7))).toHaveAttribute("title", SHA);
     expectSmallIcons(row);
     await user.click(within(row).getByRole("button", { name: "Copy SHA" }));
     expect(writeText).toHaveBeenCalledWith(SHA);
   });
 
-  // The row has the name of its title line. The copy button and its status are outside the title, so a copy does not
-  // change the name of the row.
-  it("keeps the copy button and its status out of the name of a release card", async ({ signal }) => {
+  // The label of a full card gives the short SHA and the status, so a copy does not change the name of the card.
+  it("shows no title line in a release card, and names the card by its short SHA and its status", async ({ signal }) => {
     const user = setupUser(signal);
     mockClipboard();
     const v = view(fakeClient({ ops: async () => ops(), releases: async () => [release({})] }), "/ops");
     const row = within(await releaseList(v)).getByRole("article");
-    const title = document.getElementById(row.getAttribute("aria-labelledby")!)!;
-    expect(title).toHaveTextContent(SHA.slice(0, 7));
-    expect(within(title).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(row).queryByText(/^(done|a1b2c3d)$/)).not.toBeInTheDocument();
+    expect(within(row).queryByText(/^(Started|Ended)/)).not.toBeInTheDocument();
+    expect(row.querySelector("time")).toBeNull();
+    expectWatchIcon(row, "Open the watch", "/runs/op1");
     await user.click(within(row).getByRole("button", { name: "Copy SHA" }));
     expect(within(row).getByRole("status")).toHaveTextContent("Copied");
-    expect(row).toHaveAccessibleName(/^done.*a1b2c3d.*Started/);
-    expect(row).not.toHaveAccessibleName(/Cop(y|ied)/);
+    expect(row).toHaveAccessibleName("Release a1b2c3d, done");
+  });
+
+  it.for([
+    ["a full card", release({})],
+    ["a line", release({ prevSha: "f".repeat(40) })],
+  ] as const)("hides the summary of the run of a release in %s until the user opens it", async ([, r], { signal }) => {
+    const user = setupUser(signal);
+    const v = view(fakeClient({ ops: async () => ops(), releases: async () => [{ ...r, summary: "Released a1b2c3d.\nThe health is good." }] }), "/ops");
+    const row = within(await releaseList(v)).getByRole("article");
+    const toggle = within(row).getByText("Summary");
+    const text = within(row).getByText(/^Released a1b2c3d\./);
+    expect(text).not.toBeVisible();
+    expect(text).toHaveClass("run-summary");
+    await user.click(toggle);
+    expect(text).toBeVisible();
+  });
+
+  // A full card has a fixed label. A line is named by its status, SHA and date, and not by its summary.
+  it("keeps the summary of the run out of the name of a release line", async () => {
+    const r = release({ prevSha: "f".repeat(40), summary: "Released a1b2c3d.\nThe health is good." });
+    const v = view(fakeClient({ ops: async () => ops(), releases: async () => [r] }), "/ops");
+    const row = within(await releaseList(v)).getByRole("article");
+    expect(isLine(row)).toBe(true);
+    expect(row).not.toHaveAccessibleName(/Summary|Released/);
+  });
+
+  it.for([
+    ["waits for an answer", op({ opsAction: "release", status: "waiting" }), "Waiting for an answer", "release-state"],
+    ["is interrupted", op({ opsAction: "release", status: "interrupted", error: "No heartbeat. The runner resumes the run." }), "Interrupted: No heartbeat. The runner resumes the run.", "run-error"],
+    ["runs", op({ opsAction: "release", status: "running" }), "Running", "release-state"],
+  ] as const)("shows the state of the op in the row of a running release whose op %s", async ([, last, text, cls]) => {
+    const r = release({ status: "running", sha: null, finishedAt: null, summary: null });
+    const v = view(fakeClient({ ops: async () => ops({ last: { runner: null, pull: null, up: null, release: last } }), releases: async () => [r] }), "/ops");
+    const row = within(await releaseList(v)).getByRole("article");
+    // A line of the row, not the box of an empty state.
+    const line = within(row).getByText(text);
+    expect(line).toHaveClass(cls);
+    expect(line).not.toHaveClass("state");
+  });
+
+  it('shows "Running" in the row of a running release whose run is not the last release op', async () => {
+    const last = op({ id: "op2", opsAction: "release", status: "waiting" });
+    const r = release({ status: "running", sha: null, finishedAt: null, summary: null });
+    const v = view(fakeClient({ ops: async () => ops({ last: { runner: null, pull: null, up: null, release: last } }), releases: async () => [r] }), "/ops");
+    const row = within(await releaseList(v)).getByRole("article");
+    expect(within(row).getByText("Running")).toHaveClass("release-state");
+    expect(within(row).queryByText("Waiting for an answer")).not.toBeInTheDocument();
+  });
+
+  it("shows no state line in the row of a done release", async () => {
+    const last = op({ opsAction: "release", status: "waiting" });
+    const v = view(fakeClient({ ops: async () => ops({ last: { runner: null, pull: null, up: null, release: last } }), releases: async () => [release({})] }), "/ops");
+    const row = within(await releaseList(v)).getByRole("article");
+    expect(within(row).queryByText(/^(Running|Waiting for an answer|Interrupted)/)).not.toBeInTheDocument();
+  });
+
+  it("shows no summary toggle for a release whose run has no summary", async () => {
+    const v = view(fakeClient({ ops: async () => ops(), releases: async () => [release({ status: "running", sha: null, finishedAt: null })] }), "/ops");
+    const row = within(await releaseList(v)).getByRole("article");
+    expect(within(row).queryByText("Summary")).not.toBeInTheDocument();
   });
 
   // A release line has the name of its status, SHA and date. Its copy button is outside them.
@@ -612,12 +687,22 @@ describe("ops page", () => {
   });
 
   it("loads the releases again on a change of the releases", async () => {
-    let releases: Release[] = [release({ status: "running", sha: null, finishedAt: null })];
+    let releases: ReleaseListItem[] = [release({ status: "running", sha: null, finishedAt: null })];
     const v = view(fakeClient({ ops: async () => ops(), releases: async () => releases }), "/ops");
-    expect(await within(await releaseList(v)).findByText("running")).toBeInTheDocument();
+    expect(await within(await releaseList(v)).findByRole("article", { name: "Release no SHA yet, running" })).toBeInTheDocument();
     releases = [release({})];
     await act(async () => changes.change("releases"));
-    expect(await within(await releaseList(v)).findByText("done")).toBeInTheDocument();
+    expect(await within(await releaseList(v)).findByRole("article", { name: "Release a1b2c3d, done" })).toBeInTheDocument();
+  });
+
+  // The summary of a release is the summary of its run: the end of the run loads the list again.
+  it("loads the releases again on a change of the runs", async () => {
+    let releases = [release({})];
+    const v = view(fakeClient({ ops: async () => ops(), releases: async () => releases }), "/ops");
+    expect(await within(await releaseList(v)).findByRole("article")).toBeInTheDocument();
+    releases = [release({ summary: "Released a1b2c3d." })];
+    await act(async () => changes.change("runs"));
+    expect(await within(await releaseList(v)).findByText("Summary")).toBeInTheDocument();
   });
 
   it("a failed release with no failed step says that no step is recorded", async () => {
@@ -673,17 +758,17 @@ describe("ops page", () => {
   });
 
   it("keeps the releases and says that they could not refresh", async () => {
-    let load = (): Promise<Release[]> => Promise.resolve([release({})]);
+    let load = (): Promise<ReleaseListItem[]> => Promise.resolve([release({})]);
     const v = view(fakeClient({ ops: async () => ops(), releases: () => load() }), "/ops");
-    expect(await within(await releaseList(v)).findByText("a1b2c3d")).toBeInTheDocument();
+    expect(await within(await releaseList(v)).findByRole("article", { name: "Release a1b2c3d, done" })).toBeInTheDocument();
     load = () => Promise.reject(new Error("api down"));
     await act(async () => changes.change("releases"));
     expect(await within(page(v)).findByText("Could not refresh the releases. Showing the last data.")).toHaveAttribute("role", "alert");
-    expect(within(await releaseList(v)).getByText("a1b2c3d")).toBeInTheDocument();
+    expect(within(await releaseList(v)).getByRole("article", { name: "Release a1b2c3d, done" })).toBeInTheDocument();
   });
 
   describe("the row of each release", () => {
-    const one = async (r: Release) => {
+    const one = async (r: ReleaseListItem) => {
       const v = view(fakeClient({ ops: async () => ops(), releases: async () => [r] }), "/ops");
       return within(await releaseList(v)).getByRole("article");
     };
@@ -692,7 +777,13 @@ describe("ops page", () => {
       const row = await one(release({ prevSha: SHA, prs: [{ number: 281, title: "Add the release", url: "https://github.com/o/r/pull/281", issue: null }] }));
       expect(isLine(row)).toBe(false);
       expect(within(row).getByRole("list", { name: "PRs" })).toBeInTheDocument();
-      expect(within(row).getByText(/^Started/)).toBeInTheDocument();
+    });
+
+    // A done release with no SHA keeps its full row. Its name says "no SHA": only a running release has "no SHA yet".
+    it("a done release with no SHA is a full card named Release no SHA, done", async () => {
+      const row = await one(release({ sha: null }));
+      expect(isLine(row)).toBe(false);
+      expect(row).toHaveAccessibleName("Release no SHA, done");
     });
 
     it("a done release with no PRs, not a first release and no error, is one line: status, short SHA, tag, date, No PRs and the link to the watch", async () => {
@@ -787,8 +878,7 @@ describe("ops page", () => {
     it("a running release is a full card", async () => {
       const row = await one(release({ status: "running", sha: null, finishedAt: null, prevSha: SHA }));
       expect(isLine(row)).toBe(false);
-      expect(within(row).getByText("No SHA yet")).toBeInTheDocument();
-      expect(within(row).getByText(/^Started/)).toBeInTheDocument();
+      expect(row).toHaveAccessibleName("Release no SHA yet, running");
     });
 
     it("a first release is a full card", async () => {

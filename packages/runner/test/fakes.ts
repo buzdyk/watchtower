@@ -59,7 +59,7 @@ import type {
   WatchWithRuns,
   ChatWithRuns,
 } from "@watchtower/contract";
-import { ApiRequestError, DRAIN_MS, CreateActivity, CreateUsage, type UsageTotals, DEFAULT_TEAM_SETTINGS, type SettingsVersion, type TeamSettings, CreateReplyRound, FinishReplyRound, PostedReply, PutPublish, PutRelease, PutRunDocument as PutRunDocumentBody, type Release, SetWatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
+import { ApiRequestError, DRAIN_MS, CreateActivity, CreateUsage, type UsageTotals, DEFAULT_TEAM_SETTINGS, type SettingsVersion, type TeamSettings, CreateReplyRound, FinishReplyRound, PostedReply, PutPublish, PutRelease, PutRunDocument as PutRunDocumentBody, type Release, type ReleaseListItem, SetWatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
 import { expect, vi } from "vitest";
 import { createTeamSettings } from "../src/config.ts";
 import type {
@@ -180,6 +180,7 @@ export function review(): Review {
             fixedIn: "def5678",
             pinningTest: "test/a.test.ts",
             linkedIssue: null,
+            extractionId: null,
             authorRunId: "run1",
             createdAt: now,
           },
@@ -213,6 +214,7 @@ export function run(over: Partial<Run> = {}): Run {
     lastHeartbeatAt: null,
     createdAt: now,
     updatedAt: now,
+    statusAt: now,
     claimedAt: now,
     stack: null,
     opsAction: null,
@@ -586,6 +588,11 @@ export function release(over: Partial<Release> = {}): Release {
   };
 }
 
+// An item of GET /releases: the release with the summary of its run, null by default.
+export function releaseItem(over: Partial<ReleaseListItem> = {}): ReleaseListItem {
+  return { ...release(over), summary: null, ...over };
+}
+
 export function fakeClient() {
   // The runner lease, as the API keeps it, on the clock of the test process. Two runners on one fake share it.
   const lease = { holder: null as RunnerLease | null };
@@ -847,12 +854,13 @@ export function fakeClient() {
         report: { ...input, reportedAt: now },
         lease: lease.holder,
         drain: drain.record,
+        heartbeatAt: null,
       })),
-      get: vi.fn(async (options?: TeamOption) => ({ team: options?.team ?? "WT", report: null as RunnerReport | null, lease: lease.holder, drain: drain.record })),
+      get: vi.fn(async (options?: TeamOption) => ({ team: options?.team ?? "WT", report: null as RunnerReport | null, lease: lease.holder, drain: drain.record, heartbeatAt: null as string | null })),
       // The teams with a runner report: record_extraction takes them.
       list: vi.fn(async () => [
-        { team: "NS", report: null, lease: null, drain: null },
-        { team: "WT", report: null, lease: lease.holder, drain: drain.record },
+        { team: "NS", report: null, lease: null, drain: null, heartbeatAt: null },
+        { team: "WT", report: null, lease: lease.holder, drain: drain.record, heartbeatAt: null as string | null },
       ]),
       lease: vi.fn(async (input: TakeLease, _options?: unknown) => {
         const { holder } = lease;
@@ -906,7 +914,7 @@ export function fakeClient() {
     // list and finish: the release of the ops run ops1, running, the first release by default. get: a done release
     // at MAIN_SHA, for the release checks.
     releases: {
-      list: vi.fn(async (): Promise<Release[]> => [release()]),
+      list: vi.fn(async (): Promise<ReleaseListItem[]> => [releaseItem()]),
       // The rule of the API: the input parses, the issue of each PR is null, and a done release gets the highest
       // number + 1. A failed release has no number.
       finish: vi.fn(async (runId: string, input: PutRelease): Promise<Release> => {
@@ -1155,7 +1163,7 @@ export function fakeProcesses() {
 
 // The input of a runner report of the claim, as the runner of the tests sends it: no repo, and the contract version of
 // the runner (ADR 0033).
-export const claimReport = (report: Pick<ReportRunner, "claimStop" | "usageLimit">) => ({ ...report, repo: null, contract: CONTRACT_VERSION, slots: { maxRuns: expect.any(Number), active: expect.any(Number), forced: expect.any(Number) } });
+export const claimReport = (report: Pick<ReportRunner, "claimStop" | "usageLimit">) => ({ ...report, repo: null, contract: CONTRACT_VERSION, host: null, code: null, slots: { maxRuns: expect.any(Number), active: expect.any(Number), forced: expect.any(Number) } });
 
 // The team option of each call of the runner of WT to a route of one team (teamClient).
 export const WT = { team: "WT" } as const;

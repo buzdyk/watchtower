@@ -59,7 +59,7 @@ import {
   waitOpsIdle,
 } from "../src/supervisor.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
-import { assistant, deferred, fakeClient, init, modelUsage, question, release, result, run, serveRuns, settled, wakeup } from "./fakes.ts";
+import { assistant, deferred, fakeClient, init, modelUsage, question, release, releaseItem, result, run, serveRuns, settled, wakeup } from "./fakes.ts";
 import { callTool, DIFF, fakeExec, isRead, tempCheckout } from "./ops-fakes.ts";
 
 type Turn = (ctx: {
@@ -324,7 +324,7 @@ describe("the supervisor", () => {
 
     it("runs the pull and the follow-up, reports the release done with its PRs, then ends the run done", async () => {
       const s = await setup([releaseTurn("done", "Released.")], { exec: { diffs: { [`${PREV}..${HEAD}`]: ["pnpm-lock.yaml"] }, log: LOG } });
-      s.fake.releases.list.mockResolvedValue([release({ prevSha: PREV })]);
+      s.fake.releases.list.mockResolvedValue([releaseItem({ prevSha: PREV })]);
       s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
       await tickAndWait(s.supervisor);
       expect(s.calls[0]!.prompt).toBe(opsPrompt("release"));
@@ -393,7 +393,7 @@ describe("the supervisor", () => {
 
     it("a failed step ends the run failed, and the release failed with the step and the sha of HEAD, with no rollback", async () => {
       const s = await setup([releaseTurn("failed", "make up failed.")], { exec: { diffs: { [`${PREV}..${HEAD}`]: ["compose.yaml"] }, fail: { "make up": { exitCode: 2, output: "boom\n" } } } });
-      s.fake.releases.list.mockResolvedValue([release({ prevSha: PREV })]);
+      s.fake.releases.list.mockResolvedValue([releaseItem({ prevSha: PREV })]);
       s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
       await tickAndWait(s.supervisor);
       expect(s.fake.releases.finish).toHaveBeenCalledWith("ops1", { status: "failed", sha: HEAD, failedStep: "make up", prs: [], commits: [], prsError: null }, { timeoutMs: POST_TIMEOUT_MS });
@@ -412,7 +412,7 @@ describe("the supervisor", () => {
     it("says in the summary that the supervisor starts again when the files since the previous release change the contract, and restarts after the report", async () => {
       // The fast-forward is a no-op: the files come from the previous SHA, not from this pull.
       const s = await setup([releaseTurn("done", "Released.")], { exec: { behind: 0, diffs: { [`${PREV}..${"a".repeat(40)}`]: ["packages/contract/src/schemas.ts", "compose.yaml"] } } });
-      s.fake.releases.list.mockResolvedValue([release({ prevSha: PREV })]);
+      s.fake.releases.list.mockResolvedValue([releaseItem({ prevSha: PREV })]);
       s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
       await tickAndWait(s.supervisor);
       expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "done", summary: expect.stringContaining("The supervisor starts again on the new code after this run.") }));
@@ -2035,7 +2035,7 @@ describe("the restart of the supervisor after a run that changed it", () => {
         if ([file, ...args].join(" ") !== "make install") return real(file, args, o);
         return new Promise((resolve) => (finish = resolve));
       });
-      if (action === "release") s.fake.releases.list.mockResolvedValue([release({ prevSha: PREV })]);
+      if (action === "release") s.fake.releases.list.mockResolvedValue([releaseItem({ prevSha: PREV })]);
       s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: action }));
       await s.supervisor.tick();
       await vi.waitFor(() => expect(finish).toBeDefined());
@@ -2059,7 +2059,7 @@ describe("the restart of the supervisor after a run that changed it", () => {
       ],
       { exec: { diffs: { [`${PREV}..${"b".repeat(40)}`]: ["pnpm-lock.yaml"] } } },
     );
-    s.fake.releases.list.mockResolvedValue([release({ prevSha: PREV })]);
+    s.fake.releases.list.mockResolvedValue([releaseItem({ prevSha: PREV })]);
     s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
     await tickAndWait(s.supervisor);
     expect(s.fake.releases.finish).toHaveBeenCalledWith("ops1", expect.objectContaining({ status: "failed", failedStep: "op_finish" }), { timeoutMs: POST_TIMEOUT_MS });
@@ -2505,11 +2505,11 @@ describe("the runner action of a project", () => {
   const statusUpdates = (s: Awaited<ReturnType<typeof setup>>) => s.fake.runs.update.mock.calls.filter(([, u]) => "status" in (u as object));
 
   // The report of a runner of the contract. op_execute installs CONTRACT_VERSION, the contract of the fake api.
-  const reportOf = (contract: string | null) => ({ claimStop: null, usageLimit: null, repo: null, contract, slots: null, reportedAt: new Date().toISOString() });
+  const reportOf = (contract: string | null) => ({ claimStop: null, usageLimit: null, repo: null, contract, slots: null, host: null, code: null, reportedAt: new Date().toISOString() });
 
   // The lease before op_execute is the old runner, and each read after it the new runner, which reports the contract.
   const newRunner = (s: Awaited<ReturnType<typeof setup>>, contract: string | null = CONTRACT_VERSION) => {
-    s.fake.runner.get.mockResolvedValueOnce({ team: "NS", report: null, lease: OLD_LEASE, drain: null }).mockResolvedValue({ team: "NS", report: reportOf(contract), lease: NEW_LEASE, drain: null });
+    s.fake.runner.get.mockResolvedValueOnce({ team: "NS", report: null, lease: OLD_LEASE, drain: null, heartbeatAt: null }).mockResolvedValue({ team: "NS", report: reportOf(contract), lease: NEW_LEASE, drain: null, heartbeatAt: null });
   };
 
   const doneTurn: Turn = async function* ({ call }) {
@@ -2705,7 +2705,7 @@ describe("the runner action of a project", () => {
   });
 
   for (const [name, arrange, problem] of [
-    ["the same runner holds the lease", (s: Awaited<ReturnType<typeof setup>>) => s.fake.runner.get.mockResolvedValue({ team: "NS", report: null, lease: OLD_LEASE, drain: null }), "No new runner holds the runner lease."],
+    ["the same runner holds the lease", (s: Awaited<ReturnType<typeof setup>>) => s.fake.runner.get.mockResolvedValue({ team: "NS", report: null, lease: OLD_LEASE, drain: null, heartbeatAt: null }), "No new runner holds the runner lease."],
     [
       "the api does not answer",
       (s: Awaited<ReturnType<typeof setup>>) => {
@@ -2722,7 +2722,7 @@ describe("the runner action of a project", () => {
       "the supervisor cannot read the runner lease",
       (s: Awaited<ReturnType<typeof setup>>) => {
         // The read of op_execute gives the lease before. The reads of op_health fail, and the api answers GET /health.
-        s.fake.runner.get.mockResolvedValueOnce({ team: "NS", report: null, lease: OLD_LEASE, drain: null }).mockRejectedValue(new ApiRequestError(500, null));
+        s.fake.runner.get.mockResolvedValueOnce({ team: "NS", report: null, lease: OLD_LEASE, drain: null, heartbeatAt: null }).mockRejectedValue(new ApiRequestError(500, null));
       },
       "The supervisor cannot read the runner lease: HTTP 500.",
     ],
@@ -2739,7 +2739,7 @@ describe("the runner action of a project", () => {
     [
       "the new runner has no report",
       (s: Awaited<ReturnType<typeof setup>>) => {
-        s.fake.runner.get.mockResolvedValueOnce({ team: "NS", report: null, lease: OLD_LEASE, drain: null }).mockResolvedValue({ team: "NS", report: null, lease: NEW_LEASE, drain: null });
+        s.fake.runner.get.mockResolvedValueOnce({ team: "NS", report: null, lease: OLD_LEASE, drain: null, heartbeatAt: null }).mockResolvedValue({ team: "NS", report: null, lease: NEW_LEASE, drain: null, heartbeatAt: null });
       },
       `The new runner reports no contract, not the installed contract ${CONTRACT_VERSION}.`,
     ],
@@ -3128,7 +3128,7 @@ describe("the install of the package of the api in a project", () => {
     expect(s.fake.questions.create).toHaveBeenCalledWith(expect.objectContaining({ runId: "ops1" }));
     // The user answers go-on. The answer resumes the run, and op_execute installs and starts the runner. The run of the
     // team ends during op_execute.
-    s.fake.runner.get.mockResolvedValue({ team: "WT", report: { claimStop: null, usageLimit: null, repo: null, contract: CONTRACT_VERSION, slots: null, reportedAt: new Date().toISOString() }, lease: { runner: "runner-new", pid: 5151, expiresAt: new Date(Date.now() + 600_000).toISOString() }, drain: null });
+    s.fake.runner.get.mockResolvedValue({ team: "WT", report: { claimStop: null, usageLimit: null, repo: null, contract: CONTRACT_VERSION, slots: null, host: null, code: null, reportedAt: new Date().toISOString() }, lease: { runner: "runner-new", pid: 5151, expiresAt: new Date(Date.now() + 600_000).toISOString() }, drain: null, heartbeatAt: null });
     s.fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", runId: "ops1", refId: "q1" })]);
     s.fake.questions.list.mockImplementation(async (params) => (params?.status === "open" ? [] : [answeredWith(GO_ON)]));
     s.fake.questions.get.mockResolvedValue(answeredWith(GO_ON));

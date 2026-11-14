@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App.tsx";
 import { ChangesProvider } from "./changes.tsx";
 import { ClientProvider } from "./client.tsx";
+import { mockClipboard } from "./test/clipboard.ts";
 import { run, sighting, stacks, stackRow, stackRun, watch } from "./test/fixtures.ts";
 import { changes, fakeClient, reload, setupUser, type View, view } from "./test/render.tsx";
 
@@ -19,8 +20,11 @@ const GIB = 1024 ** 3;
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 const CONTRACT = "7";
 
-const runner = (team: string, over: Partial<RunnerState["report"] & { lease: RunnerState["lease"] }> = {}): RunnerState => {
-  const { lease = { runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: ago(-30_000) }, ...report } = over;
+const runner = (
+  team: string,
+  over: Partial<RunnerState["report"] & { lease: RunnerState["lease"]; heartbeatAt: RunnerState["heartbeatAt"] }> = {},
+): RunnerState => {
+  const { lease = { runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: ago(-30_000) }, heartbeatAt = null, ...report } = over;
   return {
     team,
     report: {
@@ -29,11 +33,14 @@ const runner = (team: string, over: Partial<RunnerState["report"] & { lease: Run
       repo: team === "WT" ? "acme/watchtower" : `acme/${team.toLowerCase()}`,
       contract: CONTRACT,
       slots: null,
+      host: null,
+      code: null,
       reportedAt: ago(60_000),
       ...report,
     },
     lease,
     drain: null,
+    heartbeatAt,
   };
 };
 const checkoutReport = (over: Partial<CheckoutReport> = {}): CheckoutReport => ({
@@ -73,7 +80,7 @@ const row = async (v: View, team: string) => {
   const list = await v.findByRole("list", { name: "Runners" });
   return within(list).findByRole("article", { name: team });
 };
-// The head line of a row: the team, the repo, the lease and the version.
+// The head line of a row: the team, the repo, the host, the code, Online or Offline, the lease and the version.
 const head = (r: HTMLElement) => r.querySelector(".runner-head")!;
 // The items of a card-meta line. The flex gap spaces them, so their text has no space between them.
 const parts = (line: Element | null) => [...line!.children].map((c) => c.textContent);
@@ -84,7 +91,17 @@ describe.each(["/", "/ops"])("the runner rows on %s", (path) => {
     const v = view(client, path);
     await waitFor(async () => expect((await rowsOf(v)).map((r) => head(r).firstChild!.textContent)).toEqual(["NS", "WT"]));
     const wt = await row(v, "WT");
-    await waitFor(() => expect(parts(head(wt))).toEqual(["WT", "acme/watchtower", "Runner pid 40 holds the lease.", "Version current."]));
+    await waitFor(() =>
+      expect(parts(head(wt))).toEqual([
+        "WT",
+        "acme/watchtower",
+        "host unknown",
+        "code unknown",
+        "Online, last heartbeat unknown",
+        "Runner pid 40 holds the lease.",
+        "Version current.",
+      ]),
+    );
     expect(await within(wt).findByText(/Checkout at/)).toHaveTextContent("Checkout at abc1234, current with origin/main.");
     expect(await within(wt).findByText(/No disk is below the limit/)).toBeInTheDocument();
     expect(client.checkout.get).toHaveBeenCalledWith({ team: "NS" });
@@ -214,7 +231,7 @@ describe.each(["/", "/ops"])("the runner rows on %s", (path) => {
     const v = view(fakeClient({ checkout: async () => ({ report: checkoutReport() }) }), path);
     const rows = await rowsOf(v);
     expect(rows).toHaveLength(1);
-    await waitFor(() => expect(parts(head(rows[0]!))).toEqual(["WT", "no runner", "No runner holds the lease.", "Version unknown."]));
+    await waitFor(() => expect(parts(head(rows[0]!))).toEqual(["WT", "no runner", "Offline, no heartbeat yet", "No runner holds the lease.", "Version unknown."]));
     expect(await within(rows[0]!).findByText(/Checkout at/)).toBeInTheDocument();
 
     const w = view(fakeClient(twoTeams({ runners: async () => [runner("NS")] })), path);
@@ -235,6 +252,160 @@ describe.each(["/", "/ops"])("the runner rows on %s", (path) => {
     const list = v.getByRole("list", { name: "Runners" });
     expect(within(list).getAllByRole("listitem")).toHaveLength(1);
     expect(list.nextElementSibling).toBe(v.getByText(/^Could not load the teams/));
+  });
+});
+
+// The head of the runner row of WT-553: Online or Offline with the last heartbeat, the host and the code, and the running
+// runs of an online runner.
+describe.each(["/", "/ops"])("the heartbeat, the host, the code and the runs of a runner row on %s", (path) => {
+  const commit = "0123456789abcdef0123456789abcdef01234567";
+  const digest = "fedcba9876543210".repeat(4);
+  const over = { runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: ago(3 * 60_000) };
+
+  it("says Online with the last heartbeat while the lease holds", async () => {
+    const heartbeatAt = ago(2 * 60_000);
+    const v = view(fakeClient(twoTeams({ runners: async () => [runner("NS"), runner("WT", { heartbeatAt })] })), path);
+    const wt = head(await row(v, "WT"));
+    await waitFor(() => expect(wt).toHaveTextContent("Online, last heartbeat 2 minutes ago"));
+    expect(within(wt as HTMLElement).getByText("2 minutes ago")).toHaveAttribute("dateTime", heartbeatAt);
+    // The status of the lease tells the change, so Online is not a second status.
+    expect(within(wt as HTMLElement).getAllByRole("status").map((s) => s.textContent)).toEqual(["Runner pid 40 holds the lease.", "Version current."]);
+  });
+
+  it.each([
+    ["no lease", null],
+    ["a lease that is over", over],
+  ])("says Offline with the last heartbeat for %s, and last heartbeat unknown for a report with no heartbeat", async (_, lease) => {
+    const heartbeatAt = ago(3 * 60_000 + 50_000);
+    const v = view(fakeClient(twoTeams({ runners: async () => [runner("NS", { lease }), runner("WT", { lease, heartbeatAt })] })), path);
+    await waitFor(async () => expect(head(await row(v, "WT"))).toHaveTextContent("Offline, last heartbeat 4 minutes ago"));
+    expect(head(await row(v, "NS"))).toHaveTextContent("Offline, last heartbeat unknown");
+    expect(head(await row(v, "NS"))).not.toHaveTextContent("no heartbeat yet");
+    expect(head(await row(v, "NS"))).not.toHaveTextContent("Online");
+  });
+
+  it("says neither Online nor Offline after a failed refresh of the runners", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let fail = false;
+    const v = view(fakeClient(twoTeams({ runners: async () => (fail ? down() : [runner("NS"), runner("WT", { heartbeatAt: ago(1000) })]) })), path);
+    await waitFor(async () => expect(head(await row(v, "WT"))).toHaveTextContent("Online"));
+    fail = true;
+    await reload(2 * 60_000);
+    const wt = head(await row(v, "WT"));
+    await waitFor(() => expect(wt).toHaveTextContent("Could not refresh the lease."));
+    expect(wt).not.toHaveTextContent(/Online|Offline|heartbeat/);
+  });
+
+  it("shows the host, and host unknown when the report has none", async () => {
+    const v = view(fakeClient(twoTeams({ runners: async () => [runner("NS"), runner("WT", { host: "greg-devbox" })] })), path);
+    await waitFor(async () => expect(parts(head(await row(v, "WT")))).toContain("greg-devbox"));
+    expect(parts(head(await row(v, "NS")))).toContain("host unknown");
+  });
+
+  it("shows the short commit with a copy button that copies the full commit", async () => {
+    const writeText = mockClipboard();
+    const v = view(fakeClient(twoTeams({ runners: async () => [runner("NS"), runner("WT", { code: { commit, digest } })] })), path);
+    const wt = head(await row(v, "WT")) as HTMLElement;
+    await waitFor(() => expect(within(wt).getByText("0123456")).toHaveAttribute("title", commit));
+    expect(wt).not.toHaveTextContent("package");
+    await act(async () => within(wt).getByRole("button", { name: "Copy the commit of the runner" }).click());
+    expect(writeText).toHaveBeenCalledWith(commit);
+  });
+
+  it("shows package and the first 12 characters of the digest when the code has no commit", async () => {
+    const v = view(fakeClient(twoTeams({ runners: async () => [runner("NS", { code: { commit: null, digest } }), runner("WT")] })), path);
+    await waitFor(async () => expect(parts(head(await row(v, "NS")))).toContain("package fedcba987654"));
+    expect(within(head(await row(v, "NS")) as HTMLElement).queryByRole("button")).toBeNull();
+  });
+
+  it.each([
+    ["no code", null],
+    ["a code with both null", { commit: null, digest: null }],
+  ])("says code unknown for %s", async (_, code) => {
+    const v = view(fakeClient(twoTeams({ runners: async () => [runner("NS", { code }), runner("WT")] })), path);
+    await waitFor(async () => expect(parts(head(await row(v, "NS")))).toContain("code unknown"));
+  });
+
+  it("lists the running runs of an online team, each to the page of its watch or chat, with no ops run", async () => {
+    const runs = vi.fn(async (params?: { team?: string; status?: string }) => {
+      if (params?.status !== "running" || params.team !== "WT") return [];
+      return [
+        run({ id: "r1", watchId: "w1", issue: "WT-553", kind: "dev", status: "running" }),
+        run({ id: "r2", watchId: null, chatId: "c1", issue: null, kind: "chat", status: "running" }),
+        run({ id: "r3", watchId: "w3", issue: null, kind: "ops", status: "running" }),
+      ];
+    });
+    const v = view(fakeClient(twoTeams({ runners: async () => [runner("NS"), runner("WT", { heartbeatAt: ago(1000) })], runs })), path);
+    const list = await within(await row(v, "WT")).findByRole("list", { name: "Running runs of WT" });
+    expect([...list.children].map((li) => li.textContent)).toEqual(["WT-553 dev", "Chat"]);
+    expect(within(list).getByRole("link", { name: "WT-553" })).toHaveAttribute("href", "/watches/w1");
+    expect(within(list).getByRole("link", { name: "Chat c1" })).toHaveAttribute("href", "/chats/c1");
+    expect(runs).toHaveBeenCalledWith({ team: "WT", status: "running" });
+    // NS is online with no running run.
+    expect(await within(await row(v, "NS")).findByText("No run running.")).toBeInTheDocument();
+  });
+
+  it("shows no run list for an offline team", async () => {
+    const runs = vi.fn(async () => [run({ status: "running", kind: "dev", issue: "NS-1" })]);
+    const v = view(fakeClient(twoTeams({ runners: async () => [runner("NS", { lease: null }), runner("WT")], runs })), path);
+    await within(await row(v, "WT")).findByRole("list", { name: "Running runs of WT" });
+    const ns = await row(v, "NS");
+    expect(within(ns).queryByRole("list", { name: "Running runs of NS" })).toBeNull();
+    expect(within(ns).queryByText("No run running.")).toBeNull();
+    expect(runs).not.toHaveBeenCalledWith({ team: "NS", status: "running" });
+  });
+
+  it("alerts when the running runs do not load", async () => {
+    const v = view(fakeClient(twoTeams({ runs: down })), path);
+    const wt = await row(v, "WT");
+    await waitFor(() => expect(within(wt).getAllByRole("alert").map((a) => a.textContent)).toContain("Could not load the running runs."));
+    expect(within(wt).queryByRole("list", { name: "Running runs of WT" })).toBeNull();
+  });
+
+  it.each([
+    ["no run", []],
+    ["one run", [run({ id: "r1", watchId: "w1", issue: "WT-553", kind: "dev", status: "running" })]],
+  ])("does not show the old list as current after a failed refresh of the running runs, with %s", async (_, list) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let fail = false;
+    const v = view(fakeClient(twoTeams({ runs: async () => (fail ? down() : list) })), path);
+    const wt = await row(v, "WT");
+    await waitFor(() => expect(within(wt).queryByText("No run running.") ?? within(wt).queryByRole("list", { name: "Running runs of WT" })).not.toBeNull());
+    fail = true;
+    await reload();
+    await waitFor(() => expect(within(wt).getByText("Could not refresh the running runs.")).toHaveAttribute("role", "status"));
+    expect(within(wt).queryByText("No run running.")).toBeNull();
+    expect(within(wt).queryByRole("list", { name: "Running runs of WT" })).toBeNull();
+  });
+
+  it("says Watch, not Chat, for a running run of a watch with no issue", async () => {
+    const runs = async () => [run({ id: "r9", watchId: "w9", issue: null, kind: "check", status: "running" })];
+    const v = view(fakeClient(twoTeams({ runs })), path);
+    const list = await within(await row(v, "WT")).findByRole("list", { name: "Running runs of WT" });
+    const link = within(list).getByRole("link");
+    expect(link).not.toHaveTextContent("Chat");
+    expect(link).toHaveTextContent("Watch");
+    expect(link).toHaveAttribute("href", "/watches/w9");
+  });
+
+  it("gives the links of two running chats different names", async () => {
+    const runs = async () => [
+      run({ id: "r1", watchId: null, chatId: "c1", issue: null, kind: "chat", status: "running" }),
+      run({ id: "r2", watchId: null, chatId: "c2", issue: null, kind: "chat", status: "running" }),
+    ];
+    const v = view(fakeClient(twoTeams({ runs })), path);
+    const list = await within(await row(v, "WT")).findByRole("list", { name: "Running runs of WT" });
+    const links = within(list).getAllByRole("link");
+    expect(links.map((l) => l.textContent)).toEqual(["Chat", "Chat"]);
+    expect(links.map((l) => l.getAttribute("aria-label"))).toEqual(["Chat c1", "Chat c2"]);
+    expect(within(list).getByRole("link", { name: "Chat c2" })).toHaveAttribute("href", "/chats/c2");
+  });
+
+  it("says run for a running run with no kind", async () => {
+    const runs = async () => [run({ id: "r1", watchId: "w1", issue: "WT-553", kind: null, status: "running" })];
+    const v = view(fakeClient(twoTeams({ runs })), path);
+    const list = await within(await row(v, "WT")).findByRole("list", { name: "Running runs of WT" });
+    expect([...list.children].map((li) => li.textContent)).toEqual(["WT-553 run"]);
   });
 });
 

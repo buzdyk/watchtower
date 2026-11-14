@@ -55,4 +55,9 @@ describe("READS", () => {
   it("gives questions, runs and watches for the feed", () => {
     expect(READS.feed).toEqual(expect.arrayContaining(["questions", "runs", "watches"]));
   });
+
+  // GET /releases joins each release to its run for the summary, so the end of a release run loads the list again.
+  it("gives releases and runs for the releases", () => {
+    expect(READS.releases).toEqual(["releases", "runs"]);
+  });
 });
