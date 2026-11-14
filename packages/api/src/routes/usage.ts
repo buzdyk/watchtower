@@ -41,27 +41,62 @@ export async function watchUsageTotals(store: Reader, watchId: string): Promise<
   return toUsage(row ?? null);
 }
 
+// The tolerance of the cost compare: a sum of doubles can be a little above the total of the SDK.
+const COST_EPSILON = 1e-9;
+
 // Stores the usage of one query of the run: one row for each model. False when the run already has the key: a retry
 // adds no row, also when its models differ. The run exists: the caller read it.
+// The body has the totals of the SDK session (CreateUsage), so each row gets the difference to the sums of the rows
+// of the same run, session and model. A reset: a /clear starts the totals of the session again, and the result of a
+// crash can have zeros. When one field of a model is below its sum, the model had a reset: its row gets the values
+// of the body for all the fields, not a difference. The rule is per model, so the other models of the query keep
+// their differences.
 export async function insertUsage(tx: Store, runId: string, input: CreateUsage): Promise<boolean> {
   const known = await first(
     tx.select({ key: runUsage.key }).from(runUsage).where(and(eq(runUsage.runId, runId), eq(runUsage.key, input.key))).limit(1),
   );
   if (known) return false;
+  const stored = await tx
+    .select({
+      model: runUsage.model,
+      inputTokens: usageSums.inputTokens,
+      outputTokens: usageSums.outputTokens,
+      cacheReadTokens: usageSums.cacheReadTokens,
+      cacheCreationTokens: usageSums.cacheCreationTokens,
+      costUsd: usageSums.costUsd,
+    })
+    .from(runUsage)
+    .where(and(eq(runUsage.runId, runId), eq(runUsage.sessionId, input.sessionId)))
+    .groupBy(runUsage.model);
+  const before = new Map(stored.map((row) => [row.model, row]));
   await tx.insert(runUsage).values(
-    Object.entries(input.models).map(([model, m]) => ({
-      runId,
-      key: input.key,
-      model,
-      source: input.source,
-      inputTokens: m.inputTokens,
-      outputTokens: m.outputTokens,
-      cacheReadTokens: m.cacheReadInputTokens,
-      cacheCreationTokens: m.cacheCreationInputTokens,
-      costUsd: m.costUsd,
-      costBasis: m.costBasis,
-      at: input.at,
-    })),
+    Object.entries(input.models).map(([model, m]) => {
+      const now = {
+        inputTokens: m.inputTokens,
+        outputTokens: m.outputTokens,
+        cacheReadTokens: m.cacheReadInputTokens,
+        cacheCreationTokens: m.cacheCreationInputTokens,
+        costUsd: m.costUsd,
+      };
+      const sums = before.get(model);
+      const whole =
+        !sums ||
+        now.inputTokens < sums.inputTokens ||
+        now.outputTokens < sums.outputTokens ||
+        now.cacheReadTokens < sums.cacheReadTokens ||
+        now.cacheCreationTokens < sums.cacheCreationTokens ||
+        now.costUsd < sums.costUsd - COST_EPSILON;
+      const values = whole
+        ? now
+        : {
+            inputTokens: now.inputTokens - sums.inputTokens,
+            outputTokens: now.outputTokens - sums.outputTokens,
+            cacheReadTokens: now.cacheReadTokens - sums.cacheReadTokens,
+            cacheCreationTokens: now.cacheCreationTokens - sums.cacheCreationTokens,
+            costUsd: Math.max(0, now.costUsd - sums.costUsd),
+          };
+      return { runId, key: input.key, sessionId: input.sessionId, model, source: input.source, ...values, costBasis: m.costBasis, at: input.at };
+    }),
   );
   return true;
 }

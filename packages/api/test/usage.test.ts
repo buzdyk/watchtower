@@ -19,6 +19,8 @@ const model = (over: Partial<ModelUsage> = {}): ModelUsage => ({
 
 const usage = (over: Partial<CreateUsage> = {}): CreateUsage => ({
   key: randomUUID(),
+  // A new session for each query, so the body is the usage of the query.
+  sessionId: randomUUID(),
   source: "turn",
   models: { "claude-opus-5-5": model() },
   at,
@@ -86,6 +88,55 @@ describe("POST /runs/:id/usage", () => {
     expect((await client.runs.get(run.id)).usage).toEqual(totals(1));
   });
 
+  it("stores the difference of the totals of the same session: 10 then 25 gives 25", async () => {
+    const { client, db } = await setup();
+    const run = await agentRun(client);
+    const sessionId = randomUUID();
+    await client.runs.addUsage(run.id, usage({ sessionId, models: { m: model({ inputTokens: 10, costUsd: 1 }) } }));
+    const after = await client.runs.addUsage(run.id, usage({ sessionId, models: { m: model({ inputTokens: 25, costUsd: 2.5 }) } }));
+    expect([after.inputTokens, after.costUsd, after.queries]).toEqual([25, 2.5, 2]);
+    // The other fields of the second body do not change, so the second row has zeros for them.
+    expect([after.outputTokens, after.cacheReadTokens, after.cacheCreationTokens]).toEqual([20, 300, 40]);
+    const rows = await db.select().from(runUsage);
+    expect(rows.map((r) => r.inputTokens).sort((a, b) => a - b)).toEqual([10, 15]);
+  });
+
+  it("stores the body as it is after a reset of the session: 25 then 5 gives 30", async () => {
+    const { client } = await setup();
+    const run = await agentRun(client);
+    const sessionId = randomUUID();
+    await client.runs.addUsage(run.id, usage({ sessionId, models: { m: model({ inputTokens: 25 }) } }));
+    // A /clear: only inputTokens is below its sum, and all the fields of the model take the body.
+    const after = await client.runs.addUsage(run.id, usage({ sessionId, models: { m: model({ inputTokens: 5 }) } }));
+    expect(after).toEqual({ ...totals(2), inputTokens: 30 });
+  });
+
+  it("adds up the totals of two sessions of the run, and the models of a session one by one", async () => {
+    const { client } = await setup();
+    const run = await agentRun(client);
+    const [a, b] = [randomUUID(), randomUUID()];
+    await client.runs.addUsage(run.id, usage({ sessionId: a, models: { m: model({ inputTokens: 10 }) } }));
+    await client.runs.addUsage(run.id, usage({ sessionId: b, models: { m: model({ inputTokens: 7 }) } }));
+    // Session a: m goes on to 12, and n is new in the session.
+    await client.runs.addUsage(run.id, usage({ sessionId: a, models: { m: model({ inputTokens: 12 }), n: model({ inputTokens: 3 }) } }));
+    const after = await client.runs.addUsage(run.id, usage({ sessionId: b, models: { m: model({ inputTokens: 9 }) } }));
+    expect(after.inputTokens).toBe(12 + 9 + 3);
+    expect(after.queries).toBe(4);
+  });
+
+  it("gives 200 for a retry of a key of a session, and keeps the totals", async () => {
+    const { call, client, db } = await setup();
+    const run = await agentRun(client);
+    const sessionId = randomUUID();
+    await client.runs.addUsage(run.id, usage({ sessionId, models: { m: model({ inputTokens: 10 }) } }));
+    const input = usage({ sessionId, models: { m: model({ inputTokens: 25 }) } });
+    expect((await call("POST", `/runs/${run.id}/usage`, input)).status).toBe(201);
+    const again = await call("POST", `/runs/${run.id}/usage`, input);
+    // The second row has only the difference: 15 input tokens, and zeros for the fields that did not change.
+    expect(again).toEqual({ status: 200, body: { ...totals(1), inputTokens: 25, queries: 2 } });
+    expect(await db.select().from(runUsage)).toHaveLength(2);
+  });
+
   it("takes the same key on another run as a new query", async () => {
     const { call, client } = await setup();
     const a = await agentRun(client, "WT-1");
@@ -120,7 +171,7 @@ describe("POST /runs/:id/usage", () => {
     }
   });
 
-  it("gives 400 for a body with no model, a negative number, a fraction of a token or an unknown cost basis", async () => {
+  it("gives 400 for a body with no model, no session, a negative number, a fraction of a token or an unknown cost basis", async () => {
     const { call, client, db } = await setup();
     const run = await agentRun(client);
     const bad = [
@@ -134,6 +185,8 @@ describe("POST /runs/:id/usage", () => {
       { ...usage(), models: { m: { ...model(), costBasis: "free" } } },
       { ...usage(), source: "chat" },
       { ...usage(), key: "" },
+      { ...usage(), sessionId: "" },
+      (({ sessionId: _, ...rest }) => rest)(usage()),
     ];
     for (const body of bad) expect((await call("POST", `/runs/${run.id}/usage`, body)).status).toBe(400);
     expect(await db.select().from(runUsage)).toEqual([]);

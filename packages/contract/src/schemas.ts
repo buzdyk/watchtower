@@ -699,10 +699,13 @@ export const ModelUsage = z.object({
   costBasis: CostBasis,
 });
 
-// The body of POST /runs/:id/usage: the modelUsage of the result of one SDK query, by model ID. key: the runner
-// makes it for each query, so a retry of the same query adds no row.
+// The body of POST /runs/:id/usage: the modelUsage of the SDK result of one query, by model ID. The SDK adds up the
+// modelUsage of all the turns of a session, so the body carries the totals of the session, and the api stores the
+// difference to the rows of the session. key: the runner makes it for each query, so a retry of the same query adds
+// no row. sessionId: the SDK session of the query.
 export const CreateUsage = z.object({
   key: Id,
+  sessionId: Id,
   source: UsageSource,
   models: z.record(z.string().min(1), ModelUsage).refine((m) => Object.keys(m).length > 0, "at least one model"),
   at: Timestamp,

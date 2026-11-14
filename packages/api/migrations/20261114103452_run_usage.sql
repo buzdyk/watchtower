@@ -1,8 +1,9 @@
 -- The token usage and the estimated cost of each Agent SDK query of a run (WT-774): one row for each run, query key
--- and model. No retention limit.
+-- and model. Each row has the difference to the rows before it of the same SDK session and model. No retention limit.
 CREATE TABLE "run_usage" (
 	"run_id" text NOT NULL,
 	"key" text NOT NULL,
+	"session_id" text NOT NULL,
 	"model" text NOT NULL,
 	"source" text NOT NULL,
 	"input_tokens" bigint NOT NULL,

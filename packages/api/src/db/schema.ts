@@ -476,6 +476,7 @@ export const runStacks = pgTable("run_stacks", {
 });
 
 // The token usage and the estimated cost of each Agent SDK query of a run: one row for each query key and model.
+// Each row has the difference to the rows before it of the same SDK session and model, so a sum gives the total.
 // No retention limit: the totals of a run, a watch and a merged PR read all the rows.
 export const runUsage = pgTable(
   "run_usage",
@@ -484,6 +485,7 @@ export const runUsage = pgTable(
       .notNull()
       .references(() => runs.id),
     key: text("key").notNull(),
+    sessionId: text("session_id").notNull(),
     model: text("model").notNull(),
     source: text("source").$type<UsageSource>().notNull(),
     inputTokens: bigint("input_tokens", { mode: "number" }).notNull(),

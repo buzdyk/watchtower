@@ -374,6 +374,7 @@ describe("runs.addUsage and usage.prs", () => {
   const totals = { inputTokens: 1, outputTokens: 2, cacheReadTokens: 3, cacheCreationTokens: 4, costUsd: 0.5, queries: 1 };
   const usage = {
     key: "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01",
+    sessionId: "5d3f0c1e-8a2b-4c7d-9e6f-1a2b3c4d5e6f",
     source: "turn" as const,
     models: {
       "claude-opus-5-5": {
