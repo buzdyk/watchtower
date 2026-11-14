@@ -35,7 +35,9 @@ type Loaded<T> = { data: T | undefined; error: Error | undefined };
 // The loads of one team: the checkout and the disks of its runner, and its issue sync.
 type TeamLoads = { checkout: Loaded<CheckoutState>; disk: Loaded<DiskState>; sync: Loaded<IssueSyncStatus> };
 
-// A row of the page. id: unique on the page, so the new count can tell the new rows.
+// A row of the page. id: unique on the page, so the new count can tell the new rows. The new count knows each id that
+// it saw, so the id of a state that can end and come again has a key of that time, for example the run or the start
+// time. Then the page announces the row again when the state comes again.
 type Row = { id: string; body: ReactNode };
 type Item = Row & { kind: string; at: string };
 type Warning = Row & { link?: string };
@@ -53,6 +55,14 @@ export function NeedsYouPage() {
   const teams = useTeams();
   const now = useNow();
   const [teamLoads, setTeamLoads] = useState<Record<string, TeamLoads>>({});
+  // The expiry of the last lease that the page saw for each team. A lease that a runner releases is null, so this key
+  // tells one time with no lease from the next.
+  const [lastLease, setLastLease] = useState<Record<string, string>>({});
+  useEffect(() => {
+    const leases = (runners.live.data ?? []).flatMap((r) => (r.lease ? [[r.team, r.lease.expiresAt] as const] : []));
+    if (leases.some(([team, at]) => lastLease[team] !== at))
+      setLastLease((prev) => ({ ...prev, ...Object.fromEntries(leases) }));
+  }, [runners.live.data, lastLease]);
   const onLoads = useCallback(
     (team: string, loads: TeamLoads) => setTeamLoads((prev) => ({ ...prev, [team]: loads })),
     [],
@@ -140,7 +150,7 @@ export function NeedsYouPage() {
     ),
     ...(watches.data ?? []).filter(failed).map(
       (w): Item => ({
-        id: `watch:${w.id}`,
+        id: `watch:${w.latestRun!.id}`,
         kind: "Watch",
         at: w.latestRun!.updatedAt,
         body: (
@@ -163,7 +173,7 @@ export function NeedsYouPage() {
       ["version of the api", runners.health],
     ]),
     ...teams.flatMap((team) => syncWarnings(team, teamLoads[team]?.sync, now)),
-    ...teams.flatMap((team) => runnerWarnings(team, runners, teamLoads[team], now)),
+    ...teams.flatMap((team) => runnerWarnings(team, runners, teamLoads[team], lastLease[team], now)),
   ];
 
   // The page waits for the first load of each list of items, so it does not say that nothing needs the user before
@@ -253,11 +263,11 @@ function syncWarnings(team: string, sync: Loaded<IssueSyncStatus> | undefined, n
   if (sync.error) out.push({ id: `load:sync:${team}`, body: `Could not load the issue sync of ${team}.` });
   if (!sync.data) return out;
   const at = sync.data.lastSyncAt;
-  if (!at) out.push({ id: `sync:${team}`, body: `Issue sync of ${team}: no sync yet.` });
+  if (!at) out.push({ id: `sync:${team}:none`, body: `Issue sync of ${team}: no sync yet.` });
   // After a failed load, the last sync can be old only because the time is old. Then the page does not warn of it.
   else if (!sync.error && now - Date.parse(at) > SYNC_MAX_AGE_MS)
     out.push({
-      id: `sync:${team}`,
+      id: `sync:${team}:${at}`,
       body: (
         <>
           Issue sync of {team}: last <Time at={at} />.
@@ -273,12 +283,14 @@ function runnerWarnings(
   team: string,
   { live, contract }: ReturnType<typeof useRunners>,
   loads: TeamLoads | undefined,
+  lastLease: string | undefined,
   now: number,
 ): Warning[] {
   const out: Warning[] = [];
-  const warn = (kind: string, body: ReactNode) =>
+  // since: the key of the time of the state, when the state has one.
+  const warn = (kind: string, body: ReactNode, since?: string) =>
     out.push({
-      id: `${kind}:${team}`,
+      id: since === undefined ? `${kind}:${team}` : `${kind}:${team}:${since}`,
       link: opsOf(team),
       body: (
         <>
@@ -288,16 +300,20 @@ function runnerWarnings(
     });
   if (live.data) {
     const runner = live.data.find((r) => r.team === team);
-    if (!live.error && leaseOver(runner, now)) warn("lease", "No runner holds the lease.");
-    if (olderContract(runner, contract)) warn("contract", "The runner has an older contract and claims no run.");
+    if (!live.error && leaseOver(runner, now))
+      warn("lease", "No runner holds the lease.", runner?.lease?.expiresAt ?? lastLease ?? "none");
     const report = runner?.report;
-    if (claimStopped(report)) warn("claim", `The runner stopped claiming runs: ${report!.claimStop!.reason}.`);
+    if (olderContract(runner, contract))
+      warn("contract", "The runner has an older contract and claims no run.", report!.contract!);
+    if (claimStopped(report))
+      warn("claim", `The runner stopped claiming runs: ${report!.claimStop!.reason}.`, report!.claimStop!.since);
     if (usagePaused(report, now))
       warn(
         "usage",
         <>
           The runner is paused at a Claude usage limit. Resets <Time at={report!.usageLimit!.resetsAt} />.
         </>,
+        report!.usageLimit!.since,
       );
   }
   const checkout = loads?.checkout;
@@ -305,15 +321,15 @@ function runnerWarnings(
   if (checkout?.data) {
     const { report } = checkout.data;
     if (!report || checkoutReportOld(report, now)) {
-      if (!checkout.error) warn("checkout", "No checkout report from the runner.");
-    } else if (checkoutSkipped(report)) warn("checkout", `Checkout not updated: ${report.reason}.`);
+      if (!checkout.error) warn("checkout-old", "No checkout report from the runner.", report?.reportedAt ?? "none");
+    } else if (checkoutSkipped(report)) warn("checkout-skipped", `Checkout not updated: ${report.reason}.`);
   }
   const disk = loads?.disk;
   if (disk?.error) out.push({ id: `load:disk:${team}`, body: `Could not load the disks of ${team}.` });
   if (disk?.data) {
     const { report } = disk.data;
     if (!report || diskReportOld(report, now)) {
-      if (!disk.error) warn("disk", "No disk report from the runner.");
+      if (!disk.error) warn("disk-old", "No disk report from the runner.", report?.reportedAt ?? "none");
     } else {
       if (report.held)
         warn(

@@ -440,6 +440,43 @@ describe("the new count on Needs you", () => {
     expect(status).not.toHaveTextContent(/dirty|WT-31/);
   });
 
+  it("announces a failed watch again when a new run of it fails", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let latestRun = run({ status: "failed" });
+    const client = fakeClient(quiet({ inProgress: async () => [inProgressWatch({ latestRun })] }));
+    renderApp(client);
+    expect(await itemRows()).toHaveLength(1);
+    const status = within(page()).getByRole("status", { name: "New items" });
+    await waitFor(() => expect(client.disk.get).toHaveBeenCalled());
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(status).toBeEmptyDOMElement();
+    latestRun = run({ id: "r2", status: "running" });
+    await reload();
+    expect(await within(page()).findByText("Nothing needs you.")).toBeInTheDocument();
+    latestRun = run({ id: "r2", status: "failed" });
+    await reload();
+    expect(await within(status).findByText("1 open item, 1 new.")).toBeInTheDocument();
+  });
+
+  it("announces the warning of the lease again when the lease ends again", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let lease: RunnerState["lease"] = null;
+    const client = fakeClient(quiet({ runners: async () => [runner("WT", {}, lease)] }));
+    renderApp(client);
+    await warningTexts(["WT: No runner holds the lease."]);
+    const status = within(page()).getByRole("status", { name: "New items" });
+    await waitFor(() => expect(client.disk.get).toHaveBeenCalled());
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(status).toBeEmptyDOMElement();
+    lease = held();
+    await reload();
+    expect(await within(page()).findByText("Nothing needs you.")).toBeInTheDocument();
+    lease = null;
+    await reload();
+    await warningTexts(["WT: No runner holds the lease."]);
+    expect(await within(status).findByText("1 open item, 1 new.")).toBeInTheDocument();
+  });
+
   it("announces nothing when a live update takes an item out", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let sightings = [sighting(), sighting({ id: "si2", issue: "WT-31" })];
