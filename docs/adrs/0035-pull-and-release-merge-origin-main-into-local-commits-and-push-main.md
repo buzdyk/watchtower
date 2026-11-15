@@ -97,7 +97,9 @@ A release then runs its follow-up, as in ADR 0023. No input of the agent goes in
   `make install`.
 - `op_execute` still refuses a checkout on another branch, a checkout with changes to tracked
   files, and a fetch that fails. It also refuses a checkout with a merge in progress, for example
-  the merge of a person with its conflicts resolved.
+  the merge of a person with its conflicts resolved, and a checkout with `.git/index.lock`, stale
+  or of a git that runs
+  ([ADR 0017](0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md)).
 
 The update of the primary checkout by the runner
 ([ADR 0013](0013-merge-runs-and-the-update-of-the-primary-checkout.md)) does not change: it still

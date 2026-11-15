@@ -99,6 +99,16 @@ This is also true after a merge that exited 0: the steps go on, and the exit cod
 `make up` and `make runner` have no timeout.
 `op_execute` refuses the pull when the checkout is not on `main`, has changes to tracked files,
 or has commits that `origin/main` does not have.
+`op_check` and `op_execute` of `pull` and `release` also refuse a checkout with `.git/index.lock`:
+the merge fails on it with exit 128. Git removes the lock on SIGTERM, but not on SIGKILL, so a
+merge that timed out can leave it. The supervisor scans `/proc` for the processes with comm `git`
+whose cwd is the checkout or a path in it, other than the supervisor, after its own git reads. With
+none, the lock is stale, and the blocker tells a person to check with `pgrep -a git`, then
+`rm .git/index.lock`. With one, or with a `git` process whose cwd cannot be read, the lock is held,
+and the blocker names the pids and tells a person to wait and not to remove the lock. When `/proc`
+cannot be read, the blocker gives the error and the steps of a stale lock with the check first.
+The supervisor never removes the lock. `runner` and `up` do not read it. A lock age is no rule:
+`git commit` with an open editor holds the lock for as long as the editor is open.
 
 `op_execute` refuses `runner` and `up` while other runs are running, unless the user approved the
 action in an answer to a question of this ops run.
