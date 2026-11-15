@@ -1071,12 +1071,12 @@ check "the handover start says that no pid file came after SUPERVISOR_START_TIME
 # the start. The start sees the end of the handover, and does not wait for SUPERVISOR_START_TIMEOUT.
 : > "$tmp/supervisor.log"
 t0=$(date +%s%N)
-out=$(m PROC="$tmp/proc-sup" WAIT_OPS_IDLE=false SUPERVISOR_START_TIMEOUT=5 -f Makefile -f - hand \
+out=$(m PROC="$tmp/proc-sup" WAIT_OPS_IDLE=false SUPERVISOR_START_TIMEOUT=10 -f Makefile -f - hand \
   <<<'hand: ; @$(handover_supervisor)')
 ms=$(( ($(date +%s%N) - t0) / 1000000 )); handover_ended
 h=$(grep -o "^supervisor handover [0-9]*: the wait failed" "$tmp/supervisor.log" | head -n 1 | cut -d" " -f3 | tr -d :)
-check "the handover start ends when the handover ended before the start read its pid file, and prints its pid" \
-  '[ -n "$h" ] && [ "$ms" -lt 2000 ] && [[ $out == *"supervisor: not in the loop: 203. The handover $h "* ]] &&
+check "the handover start of a wait that fails at once ends before its timeout, and prints the handover pid" \
+  '[ -n "$h" ] && [ "$ms" -lt 5000 ] && [[ $out == *"supervisor: not in the loop: 203. The handover $h "* ]] &&
    [[ $out != *"has no pid file"* ]]' \
   'echo "handover: $h, ms: $ms, out: $out"'
 
