@@ -316,7 +316,6 @@ describe("the merge check", () => {
     expect(github.mergePr).not.toHaveBeenCalled();
   });
 
-  // The URL has the name of root before a rename of the repo (WT-691).
   it("reads the commits after the round of a PR whose URL has an old name of root", async () => {
     const repos = { target: "acme/product" };
     const { fake, github, runner } = setup([watchRow()], { repos });

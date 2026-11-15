@@ -134,14 +134,11 @@ export function createMergeCheck({
     return mergeVerdict({ pr: facts, checks, round, ownCommits, files, openQuestions: w.openQuestions, config: { autoMerge: autoMerge(), holdPaths: holdPaths() } });
   }
 
-  // The commits after the round with changes of their own: a merge run merges the base after the review. root can
-  // miss the PR head, or have an old origin/<base> that makes a clean merge of the base look like a change of its own.
-  // So a result that is not empty gets one fetch and a second read, one time for each pair of heads. A PR of another
-  // repo than root is not known with no read of git: root does not have its commits, and the rule holds it. A failed
-  // read of git or a failed fetch logs, and the rule holds on the result that the check has: a moved head always
-  // gets a verdict. A failed fetch is not counted, so the next check fetches again. The repo of the PR is its repo by
-  // its current name: a URL with a name of root before a rename is of root. A failed read of that name logs, and the
-  // rule holds.
+  // The commits after the round with changes of their own. root can miss the PR head or have an old origin/<base>, so
+  // a result that is not empty gets one fetch and a second read, one time for each pair of heads. A PR of another repo
+  // than root, by the current name of its repo, or of a repo that gives 404, holds: root does not have its commits. A
+  // failed read of the name or of git, or a failed fetch, logs and the rule holds. A failed fetch is not counted, so
+  // the next check fetches again.
   async function commitsAfter(watchId: string, name: string, prUrl: string, from: string, pr: PrMergeInput): Promise<string[] | null> {
     let current: { repo: string | null } | null;
     try {
