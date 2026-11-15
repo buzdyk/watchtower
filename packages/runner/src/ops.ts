@@ -308,7 +308,7 @@ export function createOps({
   const run = (file: string, ...args: string[]) => exec(file, args, options);
   const wait = () => new Promise<void>((resolve) => setTimeout(resolve, retryMs));
 
-  // The output of a git read, trimmed. Throws with the output when git fails.
+  // The stdout of a git read, trimmed. Throws with the output when git fails.
   async function git(...args: string[]): Promise<string> {
     return (await gitOutput(args)).trim();
   }
@@ -945,7 +945,7 @@ export const MAIN_LINE_FORMAT = "--format=%H%x1f%P%x1f%s%x1f%b%x1e";
 // (ADR 0023): the last entry is the end of the range. The walk follows first parents from the end of the range, and
 // also each other parent of a merge that is not a PR merge. A PR merge goes in prs, with the first line of its body
 // as the title (GitHub writes it there). A commit that is not a merge goes in commits. Throws on an entry with no
-// full sha, for example a warning of git on stderr.
+// full sha.
 export function parseMainLine(log: string, repo: string): MainLine {
   const entries = log.split("\x1e").flatMap((entry) => {
     const text = entry.replace(/^\n+/, "");
@@ -1112,11 +1112,11 @@ function signalTree(tree: Tree, sig: NodeJS.Signals): void {
 // this process alive.
 export const spawnExec: Exec = (file, args, options) => spawnStreams(file, args, options).then(({ exitCode, output, stdout, stderr }) => ({ exitCode, output, stdout, stderr }));
 
-// The result of spawnStreams: the result of spawnExec, with stdout and stderr each on its own, and timedOut when the
+// The result of spawnStreams: the result of spawnExec, with stdout and stderr always set, and timedOut when the
 // timeout killed the command. The line of a timeout or of an error is at the end of stderr too.
 export type StreamsResult = ExecResult & { stdout: string; stderr: string; timedOut: boolean };
 
-// spawnExec, with stdout and stderr each on its own. Its timeout kills the command as the timeout of spawnExec does.
+// spawnExec, with timedOut. Its timeout kills the command as the timeout of spawnExec does.
 export const spawnStreams = (file: string, args: string[], { cwd, env, timeout, signal, whole = false }: Parameters<Exec>[2]) =>
   new Promise<StreamsResult>((resolve) => {
     let output = "";
