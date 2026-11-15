@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { ApiRequestError } from "@watchtower/contract";
-import { agentRun, setup } from "./helpers.ts";
+import { agentRun, asHandoff, setup } from "./helpers.ts";
 
 // Drives the API through the contract client, so every body is parsed with the contract schemas.
 describe("contract client", () => {
   it("runs a question and a review round end to end", async () => {
-    const { client } = await setup();
+    const { client, db } = await setup();
 
-    const run = await agentRun(client, "WT-16");
+    const run = await asHandoff(db, await agentRun(client, "WT-16"));
     await client.runs.heartbeat(run.id);
 
     const question = await client.questions.create({
