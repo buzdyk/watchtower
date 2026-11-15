@@ -261,6 +261,9 @@ export function createClaim({
         if (baseError) throw new Error(baseError);
         const prUrl = open.url;
         await step(fetchOrigin(cwd));
+        // The turn merges the base onto HEAD and pushes the branch, so the branch moves to origin/<branch> first, as
+        // for an answer run (ADR 0025). A merge on an old HEAD gives a push that is not a fast-forward.
+        await step(fastForward(cwd, branch));
         // The runner queues no second merge run on this commit.
         const baseSha = (await step(github.head({ cwd, ref: `origin/${prBase}` }))) ?? undefined;
         const prompt = withUserMessage(mergePrompt(prNumber(prUrl), prBase), r.prompt);

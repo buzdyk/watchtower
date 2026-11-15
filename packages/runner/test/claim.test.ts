@@ -760,4 +760,42 @@ describe("createClaim", () => {
       }
     });
   });
+
+  describe("the branch before the merge turn (WT-833)", () => {
+    const WORKTREE = "/repo/.worktrees/wt-12";
+    const BRANCH = "greg/wt-12-store-the-runs";
+    const claimMoved = async (claimed: Run, moved: { ahead: number; behind: number }) => {
+      const github = fakeGitHub();
+      github.fastForward.mockResolvedValueOnce(moved);
+      const out = claimOf({ claims: [claimed], github });
+      await out.claim.claim();
+      await Promise.all(out.slots.claimTasks());
+      await settled();
+      return out;
+    };
+
+    for (const moved of [{ ahead: 0, behind: 0 }, { ahead: 0, behind: 2 }, { ahead: 3, behind: 0 }]) {
+      it(`fast-forwards the branch after the fetch and before the turn: ${moved.ahead} ahead, ${moved.behind} behind`, async () => {
+        const claimed = run({ kind: "merge" });
+        const { github, startRun, fetchOrigin } = await claimMoved(claimed, moved);
+        expect(github.fastForward).toHaveBeenCalledWith({ cwd: WORKTREE, branch: BRANCH });
+        expect(fetchOrigin.mock.invocationCallOrder[0]!).toBeLessThan(github.fastForward.mock.invocationCallOrder[0]!);
+        expect(github.fastForward.mock.invocationCallOrder[0]!).toBeLessThan(startRun.mock.invocationCallOrder[0]!);
+        expect(startRun).toHaveBeenCalledOnce();
+      });
+    }
+
+    it("fails a diverged branch with the error of the answer path: no turn", async () => {
+      const claimed = run({ kind: "merge" });
+      const { client, startRun } = await claimMoved(claimed, { ahead: 1, behind: 2 });
+      expect(startRun).not.toHaveBeenCalled();
+      expect(client.runs.update).toHaveBeenCalledWith(claimed.id, {
+        status: "failed",
+        error:
+          `${BRANCH} and origin/${BRANCH} diverged: 1 local commits are not on origin, and ` +
+          `origin has 2 commits that the branch does not have. Merge or rebase the branch in ${WORKTREE}, then start the run again.`,
+        runner: RUNNER,
+      });
+    });
+  });
 });
