@@ -878,11 +878,15 @@ module process {
   // handoff, merge or answer run read the live issue (claimRefused, resumeRefused), and a closed issue starts no turn.
   val noRunOnClosed = w.startsOnClosed == Set()
 
-  // An issue in In Review has an open PR, and no dev run is active for it. Gaps: a person closes the PR on GitHub
-  // (closedPrInReviewTest), a Fix here or a user message resumes the dev run of the PR (fixHereInReviewTest), and
-  // the user queues a dev run while the store still has the issue in Todo (staleDevQueuedTest).
-  // What holds: the issue has a PR. A claim of a dev run starts no turn while Linear has the issue In Review
-  // (claimRefused), but a resume does (noDevTurnInReview, fixHereInReviewTest).
+  // The rule of In Review (ADR 0003): the issue has a PR, open or closed (inReviewHasPr, in inv). A claim of a new
+  // dev run starts no turn while Linear has the issue In Review (claimRefused). These rules stay out of inv by design:
+  // - inReviewHasOpenPr: a person closes the PR on GitHub, and nothing moves the issue. The user reopens the PR or
+  //   moves the issue in Linear (ADR 0024, closedPrInReviewTest).
+  // - inReviewNoDevRun and noDevTurnInReview: a Fix here or a user message resumes the done dev run of the PR, and the
+  //   issue stays In Review while the run is active (fixHereInReviewTest).
+  // This rule stays out of inv because of a gap:
+  // - inReviewNoQueuedDev: the user queues a dev run while the store still has the issue in Todo
+  //   (staleDevQueuedTest). The claim fails the run and starts no turn.
   // inReviewHasPr holds only because the model leaves out the dev run that ends done with a document of its issue and
   // no PR (ADR 0028, missingPr in agent-turn.ts): that run moves the issue to In Review with no PR.
   val inReviewHasOpenPr = ISSUES.forall(i => iss(i).linear == InReview implies watchesOf(i).exists(x => pr(x).status == PrOpen))
@@ -1174,6 +1178,22 @@ module process {
       .then(endTurn(1, 6, Done, false)).then(queueHandoff(2, 7)).then(claim(1, 7)).then(openReview(7))
       .expect(and { inv, pr(2).roundBy == 7, reviewerIsHandoff })
 
+  // A person closes the PR on GitHub, and the issue stays In Review with no open PR. By design: nothing moves the
+  // issue, and the user reopens the PR or moves the issue in Linear (ADR 0024).
+  run closedPrInReviewTest =
+    prOpen.then(closePr(2))
+      .expect(and { inv, iss(1).linear == InReview, not(inReviewHasOpenPr) })
+
+  // Fix here resumes the done dev run of the PR, and the issue is In Review with an active dev run. By design: the
+  // turn pushes, and the issue stays In Review.
+  run fixHereInReviewTest =
+    scoped
+      .then(claim(1, 6)).then(record(1, 6, false)).then(commit(6)).then(openPr(6)).then(endTurn(1, 6, Done, false))
+      .then(decideExtraction(ByUser, 1, FixAction)).then(resume(1, 6, true))
+      .expect(and { inv, iss(1).linear == InReview, at(6).status == Running, not(inReviewNoDevRun), not(noDevTurnInReview) })
+      .then(agentFixed(1, 6)).then(openPr(6)).then(endTurn(1, 6, Done, false))
+      .expect(and { inv, inReviewNoDevRun, ext(1).status == Fixed })
+
   // --- Gaps: a test that expects the broken rule, and the rule stays out of inv ----------------------
 
   // Gap: Scope on a sighting of an issue in Todo starts a scoping run, and the issue stays in Todo. The run asks, and
@@ -1191,21 +1211,6 @@ module process {
       .then(claim(1, 2)).then(saveSpec(2)).then(endTurn(1, 2, Waiting, false)).then(publish(1))
       .then(sendMessage(2)).then(resume(1, 2, true)).then(ask(2, 1, false))
       .expect(and { inv, iss(1).linear == Todo, not(todoNoOpenQuestion) })
-
-  // Gap: a person closes the PR on GitHub, and the issue stays In Review with no open PR.
-  run closedPrInReviewTest =
-    prOpen.then(closePr(2))
-      .expect(and { inv, iss(1).linear == InReview, not(inReviewHasOpenPr) })
-
-  // Gap: Fix here resumes the done dev run of the PR, and the issue is In Review with an active dev run. The turn
-  // pushes, and the issue stays In Review.
-  run fixHereInReviewTest =
-    scoped
-      .then(claim(1, 6)).then(record(1, 6, false)).then(commit(6)).then(openPr(6)).then(endTurn(1, 6, Done, false))
-      .then(decideExtraction(ByUser, 1, FixAction)).then(resume(1, 6, true))
-      .expect(and { inv, iss(1).linear == InReview, at(6).status == Running, not(inReviewNoDevRun), not(noDevTurnInReview) })
-      .then(agentFixed(1, 6)).then(openPr(6)).then(endTurn(1, 6, Done, false))
-      .expect(and { inv, inReviewNoDevRun, ext(1).status == Fixed })
 
   // The PR merges while the Fix here turn runs. The agent cannot mark the extraction fixed. The merge check sets it
   // back to unfiled, and after the turn the runner files it as a leftover and the merge ends the watch.
