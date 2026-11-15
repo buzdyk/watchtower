@@ -99,6 +99,24 @@ This is also true after a merge that exited 0: the steps go on, and the exit cod
 `make up` and `make runner` have no timeout.
 `op_execute` refuses the pull when the checkout is not on `main`, has changes to tracked files,
 or has commits that `origin/main` does not have.
+`op_check` and `op_execute` of `pull` and `release` also refuse a checkout with an index lock:
+the merge fails on it with exit 128. The path of the lock comes from
+`git rev-parse --git-path index.lock` in the checkout: `.git/index.lock`, or in a worktree a path
+in the `.git` directory of the main checkout. When this read fails, the state is `unknown`, and the
+blocker gives the error. Git removes the lock on SIGTERM, but not on SIGKILL, so a merge that
+timed out can leave it. The supervisor scans `/proc` for the processes with comm `git` whose cwd
+is the checkout or a path in it, other than the supervisor, after its own git reads. A path in a
+nested repo or worktree does not count: the nearest directory with a `.git` entry from the cwd up
+must be the checkout. A zombie process (state `Z` or `X` in `/proc/<pid>/stat`) does not count.
+With none, the lock is stale: no git process of this container runs in the checkout. The scan
+does not see a git on the host, for example `git commit` in an IDE, through the bind mount of the
+checkout. So the blocker tells a person to check git on the host too, an IDE or a terminal, then
+`rm "$(git rev-parse --git-path index.lock)"` in the checkout. With one, or with a live `git`
+process whose cwd cannot be read, the lock is held, and the blocker names the pids and tells a
+person to wait and not to remove the lock. When `/proc` cannot be read, the blocker gives the
+error, a check with `pgrep -a git` and a check of git on the host, then the same `rm`.
+The supervisor never removes the lock. `runner` and `up` do not read it. A lock age is no rule:
+`git commit` with an open editor holds the lock for as long as the editor is open.
 
 `op_execute` refuses `runner` and `up` while other runs are running, unless the user approved the
 action in an answer to a question of this ops run.

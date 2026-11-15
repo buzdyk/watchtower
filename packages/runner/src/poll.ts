@@ -18,7 +18,7 @@ import { NO_TURN, type Outcome, STOPPED } from "./agent-turn.ts";
 import type { createClaim } from "./claim.ts";
 import { isStopped, message, rawKind } from "./errors.ts";
 import type { GitHubPort } from "./github.ts";
-import type { LinearPort } from "./linear.ts";
+import { LinearLastingError, type LinearPort, LinearWorkspaceError } from "./linear.ts";
 import { type Notes, ownerMessages, ownerState } from "./notes.ts";
 import type { KillResult, ProcessPort } from "./processes.ts";
 import { answersPrompt, chatReplyPrompt, resumePrompt } from "./prompts.ts";
@@ -192,6 +192,9 @@ export function createPoll({
       answered = (await client.wakeups.pending()).filter(
         (w) => w.runId === wakeup.runId && w.reason === "question-answered" && !acks.has(w.id),
       );
+      // Each read of the resume can answer after the abort deadline of the lease. Then the resume writes nothing: the
+      // wakeup stays pending, and another runner can hold the lease.
+      if (leaseGone()) return "waiting";
     }
     if (wakeup.reason === "question-answered") wakeups = answered.some((w) => w.id === wakeup.id) ? answered : [wakeup];
     let found: Run;
@@ -203,6 +206,7 @@ export function createPoll({
       claiming.skipUnreadable("resume", err, wakeup.runId);
       return "waiting";
     }
+    if (leaseGone()) return "waiting";
     // A retry of a change to running whose response was lost: the status, the error and chatBefore are
     // those before the change, which wrote them. Each check below and the turn then read them as a first try.
     const prior = readBefore.get(wakeups[0]!.id);
@@ -244,23 +248,49 @@ export function createPoll({
     // Linear, so a scoping run on an issue and a dev run read it again before each turn (WT-674). Other kinds do
     // not read it.
     if (r.issue !== null && (r.kind === "scoping" || r.kind === "dev")) {
-      let issue: Awaited<ReturnType<typeof linear.getIssue>>;
+      const kindName = r.kind === "scoping" ? "scoping" : "dev";
+      // The cause of a refusal of the wakeup, for the log of a running run, the note of a chat message and the
+      // error of a failed run. Undefined when the issue is open.
+      let refusal: { cause: string; note: string; error: string } | undefined;
       try {
-        issue = await linear.getIssue(r.issue);
+        const issue = await linear.getIssue(r.issue);
         issueUnread.delete(wakeup.id);
-      } catch (err) {
-        // No turn and no ack: a later poll tries the wakeup again. One log line for each wakeup, not one for each poll.
-        if (!issueUnread.has(wakeup.id)) {
-          issueUnread.add(wakeup.id);
-          log(`resume ${r.id}: read ${r.issue} in Linear: ${message(err)}. A later poll tries ${wakeup.reason} ${wakeup.refId} again.`);
+        if (isClosed(issue)) {
+          const status = issue.status || "closed";
+          refusal = {
+            cause: `${issue.key} is ${status}`,
+            note: `${issue.key} is ${status} in Linear.`,
+            error: `${issue.key} is ${status}. A ${kindName} run needs an open issue.`,
+          };
         }
-        return "waiting";
+      } catch (err) {
+        // A lasting error of the issue, for example an issue that Linear purged from the trash or that the token
+        // cannot read any more, never ends: the runner refuses the wakeup, as for a closed issue (WT-702). For another
+        // error, no turn and no ack: a later poll tries the wakeup again, with no time limit, so that a Linear outage
+        // does not fail healthy runs. A bad token or a usage limit (LinearWorkspaceError) is lasting, but it is a fault
+        // of the whole runner, not of the issue, so it also waits. One log line for each wakeup, not one for each poll.
+        if (!(err instanceof LinearLastingError) || err instanceof LinearWorkspaceError) {
+          if (!issueUnread.has(wakeup.id)) {
+            issueUnread.add(wakeup.id);
+            // The log line goes on after the message, so the message has no sentence mark at its end.
+            const cause = message(err).replace(/[.!?]$/, "");
+            log(`resume ${r.id}: read ${r.issue} in Linear: ${cause}. A later poll tries ${wakeup.reason} ${wakeup.refId} again.`);
+          }
+          return "waiting";
+        }
+        issueUnread.delete(wakeup.id);
+        const text = message(err);
+        refusal = {
+          // The log line goes on after the cause, so the cause has no sentence mark at its end.
+          cause: text.replace(/[.!?]$/, ""),
+          note: text,
+          error: `${/[.!?]$/.test(text) ? text : `${text}.`} A ${kindName} run needs an issue that the runner can read.`,
+        };
       }
       // The read can last up to the Linear timeout, so the lease can lapse during it. Then the runner writes nothing, as before the
       // change to running below: the wakeup stays pending.
       if (leaseGone()) return "waiting";
-      if (isClosed(issue)) {
-        const status = issue.status || "closed";
+      if (refusal) {
         // The run has a turn of another wakeup, or the heartbeat check interrupts it. As after a 409 RUN_IS_RUNNING
         // below, nothing is written or acked, and a later resume reads the issue again. A retry after a lost response
         // has the status of its first read. It gets here only when that read was also running.
@@ -269,7 +299,7 @@ export function createPoll({
             const block = blocked.get(w.id);
             blocked.set(w.id, { owner: ownerKey(r), issue: r.issue, seen, noted: block?.noted ?? false });
             if (block) continue;
-            log(`${w.reason} ${w.refId}: ${issue.key} is ${status}, and run ${r.id} is running. The runner reads the issue again when it stops running.`);
+            log(`${w.reason} ${w.refId}: ${refusal.cause}, and run ${r.id} is running. The runner reads the issue again when it stops running.`);
           }
           return "waiting";
         }
@@ -282,13 +312,12 @@ export function createPoll({
           readBefore.delete(wakeups[0]!.id);
           for (const w of wakeups) blocked.delete(w.id);
           await client.wakeups.ack(wakeup.id, { delivered: false });
-          await notes.postNote(r.id, `Your message did not reach the agent: ${issue.key} is ${status} in Linear.`);
+          await notes.postNote(r.id, `Your message did not reach the agent: ${refusal.note}`);
           return "failed";
         }
         // The update comes before the acks, as for a run with no session. On a retry after a lost response, the
         // update also ends the running status of the first try.
-        const error = `${issue.key} is ${status}. A ${r.kind === "scoping" ? "scoping" : "dev"} run needs an open issue.`;
-        await client.runs.update(r.id, { status: "failed", error });
+        await client.runs.update(r.id, { status: "failed", error: refusal.error });
         readBefore.delete(wakeups[0]!.id);
         for (const w of wakeups) blocked.delete(w.id);
         for (const w of wakeups) await client.wakeups.ack(w.id);
@@ -369,6 +398,8 @@ export function createPoll({
     } catch (err) {
       if (!(err instanceof ApiRequestError && err.status === 409)) throw err;
       readBefore.delete(wakeups[0]!.id);
+      // A 409 writes nothing, and it can answer after the abort deadline. Then the runner sends no ack and no note.
+      if (leaseGone()) return "waiting";
       // The user stopped the run: the api failed it and locked it. The wakeups of the batch end, and no turn starts. A
       // chat message goes back, so that it waits for the next run of the watch, as the api does at the stop.
       if (err.message === RUN_IS_STOPPED) {
@@ -398,6 +429,7 @@ export function createPoll({
       // only an answer that is older than that check gets here. A chat message also goes back when a later run of
       // the watch or the chat exists: that run reads it.
       const owner = await ownerState(client, r);
+      if (leaseGone()) return "waiting";
       const reply = wakeup.reason === "chat-reply";
       const later = reply && (owner.runs.at(-1)?.id ?? r.id) !== r.id;
       if (owner.ended || later) {
@@ -541,10 +573,12 @@ export function createPoll({
     return true;
   }
 
-  // After each await, the poll returns when the signal aborted or stop() came. The poll can end after the stop,
-  // and then starts no resume, publish, send of replies, filing, ack or interrupt.
+  // After each await, the poll returns when the signal aborted, stop() came, or the runner has no held renew of the
+  // lease (a lapse, or a lost lease). The poll can end after the stop or in a lapse, and then starts no resume,
+  // publish, send of replies, filing, ack, stop of a run or interrupt: another runner can hold the lease. A renew that
+  // holds the lease again ends the lapse, and the next check goes on.
   async function poll(signal?: AbortSignal): Promise<void> {
-    const stopped = () => runnerStopped() || signal?.aborted === true;
+    const stopped = () => runnerStopped() || signal?.aborted === true || leaseGone();
     // A poll that fails before its wakeups clears the gate, so the claim goes on.
     slots.clearWait();
     // Before the wakeups: a pending answer to a run that is running with no turn starts a resume on each
@@ -744,8 +778,8 @@ export function createPoll({
   // claimed a run beats from the claim, so a slow start in another runner does not go stale.
   // The supervisor checks the ops runs, so the runner skips them (ADR 0017). It skips a run that it cannot
   // read: a newer runner can run it. An unreadable ops run or a run in unfailed does not log.
-  // Returns the readable runs that are running after the check. After the stop, the check interrupts no run:
-  // another runner can hold the lease and run the turn of the run.
+  // Returns the readable runs that are running after the check. After the stop and in a lapse of the lease, the check
+  // interrupts no run: another runner can hold the lease and run the turn of the run.
   async function interruptStale(stopped: () => boolean): Promise<Run[]> {
     const { runs, unreadable } = await client.runs.listReadable({ status: "running" });
     if (stopped()) return [];
