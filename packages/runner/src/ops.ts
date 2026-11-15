@@ -1195,15 +1195,26 @@ function signalTree(tree: Tree, sig: NodeJS.Signals): void {
 // timeout, the result does not wait for close: a child process of the command can keep the pipes open.
 // With a signal, the command runs in its own session and process group. An abort sends SIGTERM to the group, and
 // the result settles at once with exit code 127 and the abort error. A child that keeps the pipes open does not keep
-// this process alive.
+// this process alive. spawnStreams with inSession keeps the command in the session of the caller: see there.
 export const spawnExec: Exec = (file, args, options) => spawnStreams(file, args, options).then(({ exitCode, output, stdout, stderr }) => ({ exitCode, output, stdout, stderr }));
 
 // The result of spawnStreams: the result of spawnExec, with stdout and stderr always set, and timedOut when the
 // timeout killed the command. The line of a timeout or of an error is at the end of stderr too.
 export type StreamsResult = ExecResult & { stdout: string; stderr: string; timedOut: boolean };
 
+// The options of spawnStreams. killGrace: the milliseconds from the SIGTERM to the SIGKILL, KILL_GRACE_MS by default.
+// inSession: with a signal, the command stays in the session and the process group of the caller, so that a SIGKILL of
+// that session reaches it. An abort then kills the command as the timeout does: SIGTERM to the command and to its child
+// processes, SIGKILL killGrace later. The result settles when the command exits, or at the SIGKILL, with exit code 127
+// and the abort line. A signal that aborted before the call starts no command.
+export type StreamsOptions = Parameters<Exec>[2] & { killGrace?: number; inSession?: boolean };
+
 // spawnExec, with timedOut. Its timeout kills the command as the timeout of spawnExec does.
-export const spawnStreams = (file: string, args: string[], { cwd, env, timeout, signal, whole = false }: Parameters<Exec>[2]) =>
+export const spawnStreams = (
+  file: string,
+  args: string[],
+  { cwd, env, timeout, signal, whole = false, killGrace = KILL_GRACE_MS, inSession = false }: StreamsOptions,
+) =>
   new Promise<StreamsResult>((resolve) => {
     let output = "";
     const streams = { stdout: "", stderr: "" };
@@ -1221,7 +1232,11 @@ export const spawnStreams = (file: string, args: string[], { cwd, env, timeout, 
       stderr: `${streams.stderr}${line}`,
       timedOut,
     });
-    const child = spawn(file, args, { cwd, env, detached: signal !== undefined, stdio: ["ignore", "pipe", "pipe"] });
+    const abortLine = "The operation was aborted\n";
+    if (inSession && signal?.aborted) return resolve(ended(127, abortLine));
+    // True after an abort of the signal in the session of the caller.
+    let aborted = false;
+    const child = spawn(file, args, { cwd, env, detached: signal !== undefined && !inSession, stdio: ["ignore", "pipe", "pipe"] });
     // The child processes of the command that get the signals of the timeout. The command gets them from
     // child.kill: after the command exits, child.kill sends nothing, also when its pid is reused.
     const tree: Tree = new Map();
@@ -1231,25 +1246,29 @@ export const spawnStreams = (file: string, args: string[], { cwd, env, timeout, 
       child.kill(sig);
       signalTree(tree, sig);
     };
-    // The SIGKILL of a timeout stays: a child process of the command can run after the command exits.
+    // The SIGKILL of a kill stays: a child process of the command can run after the command exits.
     const done = (result: StreamsResult) => {
       if (timer) clearTimeout(timer);
       resolve(result);
     };
-    const timeoutResult = () => {
+    // The result of a kill: of the timeout, or of an abort in the session of the caller.
+    const killResult = () => {
       child.stdout.destroy();
       child.stderr.destroy();
-      done(ended(124, `${[file, ...args].join(" ")} timed out after ${timeout! / 1000} s\n`));
+      done(aborted ? ended(127, abortLine) : ended(124, `${[file, ...args].join(" ")} timed out after ${timeout! / 1000} s\n`));
+    };
+    const kill = () => {
+      signalAll("SIGTERM");
+      setTimeout(() => {
+        // signalAll reads the tree again: a process that started after the SIGTERM gets SIGKILL too.
+        signalAll("SIGKILL");
+        killResult();
+      }, killGrace);
     };
     const timer = timeout
       ? setTimeout(() => {
           timedOut = true;
-          signalAll("SIGTERM");
-          setTimeout(() => {
-            // signalAll reads the tree again: a process that started after the SIGTERM gets SIGKILL too.
-            signalAll("SIGKILL");
-            timeoutResult();
-          }, KILL_GRACE_MS);
+          kill();
         }, timeout)
       : null;
     // The decoder of each stream keeps the bytes of a character that the end of a chunk cuts, for the next chunk.
@@ -1259,10 +1278,18 @@ export const spawnStreams = (file: string, args: string[], { cwd, env, timeout, 
     child.stderr.on("data", keep("stderr"));
     child.on("error", (err) => done(ended(127, `${err.message}\n`)));
     child.on("exit", () => {
-      if (timedOut) timeoutResult();
+      if (timedOut || aborted) killResult();
     });
     child.on("close", (code, killSignal) => done(ended(code ?? (killSignal ? 128 : 1))));
     const abort = () => {
+      if (inSession) {
+        // A timeout that killed the command already gives the result.
+        if (timedOut || aborted) return;
+        aborted = true;
+        if (timer) clearTimeout(timer);
+        kill();
+        return;
+      }
       try {
         if (child.pid !== undefined) process.kill(-child.pid, "SIGTERM");
       } catch {
@@ -1271,7 +1298,7 @@ export const spawnStreams = (file: string, args: string[], { cwd, env, timeout, 
       child.stdout.destroy();
       child.stderr.destroy();
       child.unref();
-      done(ended(127, "The operation was aborted\n"));
+      done(ended(127, abortLine));
     };
     if (signal?.aborted) abort();
     else if (signal) {

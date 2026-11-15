@@ -373,9 +373,10 @@ export const watches = pgTable(
     // and not the end of an ops or check run. Watch does not show them.
     doneBy: text("done_by").$type<Actor>(),
     doneVia: text("done_via").$type<Via>(),
-    // Why Watch Tower ended the watch: left-team when its issue left its team (endWatchesOf), with the doneBy
-    // watchtower. Null for each other done, for an open watch, and for an end from before the column that the migration
-    // did not find. Watch does not show it.
+    // Why Watch Tower ended the watch: left-team when its issue left its team (endWatchesOf), run-end when its ops run
+    // or check run closed it (closeOpsWatch). A run-end that a migration found keeps the doneBy of the old close. Null for
+    // each other done, for an open watch, and for an end from before the column that the migrations did not find.
+    // Watch does not show it.
     doneReason: text("done_reason").$type<DoneReason>(),
     // True: each handoff run of the watch gets the full shape (Watch.fullHandoff). False for a watch from before the column.
     fullHandoff: boolean("full_handoff").notNull().default(false),
@@ -388,7 +389,7 @@ export const watches = pgTable(
 );
 
 // The reason of an end of a watch by Watch Tower (watches.doneReason).
-export type DoneReason = "left-team";
+export type DoneReason = "left-team" | "run-end";
 
 // The columns of Watch.
 export const watchFields = fieldsWithout(watches, "doneBy", "doneVia", "doneReason");

@@ -258,7 +258,7 @@ const pages: Record<string, Shows> = {
   // The runner rows have alerts of their own, so the error state of "/" looks for the alert of a count.
   "/": { empty: text("0 open"), data: text("1 open"), error: () => within(main()).findAllByText((_, e) => /^Routing: Could not load\.$/.test(e?.textContent?.trim() ?? ""), { selector: "[role=alert]" }) },
   "/inbox/routing": { empty: text("No open sightings."), data: article("WT-30 New issue"), error: alert },
-  "/inbox/questions": { empty: text("No open questions."), data: article("Which store holds agent messages?"), error: alert },
+  "/inbox/questions": { empty: text("No questions that wait."), data: article("Which store holds agent messages?"), error: alert },
   "/inbox/extractions": { empty: text(/^No /), data: article(/./), error: alert },
   "/inbox/asks": { empty: text("No open asks."), data: article(/./), error: alert },
   "/events": { empty: text("Nothing happened yet."), data: article(/./), error: alert },

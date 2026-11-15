@@ -20,6 +20,8 @@ import {
   HandoffOutcome,
   HandoffShape,
   StoredHandoffShape,
+  REVIEW_RANGE_COMMITS_MAX,
+  REVIEW_RANGE_FILES_MAX,
   IssueKey,
   OpsState,
   PutPublish,
@@ -181,10 +183,18 @@ describe("Question", () => {
     options: question.options.map((o) => ({ ...o, description: null })),
     context: "",
     status: "open",
+    waits: true,
     answer: null,
     adr: null,
     createdAt: "2026-10-20T10:00:00.000Z",
   };
+
+  // A Question with no waits does not parse: the client does not guess the value.
+  it("has waits", () => {
+    expect(Question.safeParse({ ...stored, waits: false }).success).toBe(true);
+    const { waits: _w, ...old } = stored;
+    expect(Question.safeParse(old).success).toBe(false);
+  });
 
   // Each question has a run: its answer goes to the messages of the watch of the run.
   it("has a run", () => {
@@ -997,6 +1007,24 @@ describe("handoff shapes", () => {
     expect(Run.shape.handoffShape.parse(skim)).toEqual(read);
     expect(HandoffShape.safeParse({ ...read, reviewPaths: [] }).success).toBe(true);
     expect(HandoffShape.safeParse(skim).success).toBe(false);
+  });
+
+  // The range of a handoff run after a merge run (#510 B1).
+  it("takes a range with commits after from, at most REVIEW_RANGE_COMMITS_MAX, on a shape that is not the user override", () => {
+    const range = { from: "a".repeat(40), to: "b".repeat(40), commits: ["b".repeat(40)], files: ["a.ts"] };
+    expect(HandoffShape.parse({ ...shape, range })).toEqual({ ...shape, range });
+    expect(HandoffShape.parse({ ...noJev, range })).toEqual({ ...noJev, range });
+    expect(StoredHandoffShape.parse({ ...shape, range })).toEqual({ ...shape, range });
+    // No key: the review reads the branch against its base.
+    expect("range" in StoredHandoffShape.parse(shape)).toBe(false);
+    expect(HandoffShape.safeParse({ ...noJev, proofReason: "user", reviewReason: "user", range }).success).toBe(false);
+    expect(HandoffShape.safeParse({ ...shape, range: { ...range, to: range.from } }).success).toBe(false);
+    expect(HandoffShape.safeParse({ ...shape, range: { ...range, commits: [] } }).success).toBe(false);
+    expect(HandoffShape.safeParse({ ...shape, range: { ...range, commits: Array(REVIEW_RANGE_COMMITS_MAX + 1).fill(range.to) } }).success).toBe(false);
+    expect(HandoffShape.safeParse({ ...shape, range: { ...range, from: "abc1234" } }).success).toBe(false);
+    // files: null when the pick did not read them, and at most REVIEW_RANGE_FILES_MAX.
+    expect(HandoffShape.parse({ ...noJev, range: { ...range, files: null } })).toEqual({ ...noJev, range: { ...range, files: null } });
+    expect(HandoffShape.safeParse({ ...shape, range: { ...range, files: Array(REVIEW_RANGE_FILES_MAX + 1).fill("a.ts") } }).success).toBe(false);
   });
 
   // A stored limit stays as it is.

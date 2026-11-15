@@ -583,6 +583,9 @@ export function createRunner({
   async function stop(): Promise<void> {
     runnerStopped = true;
     agentTurn.abortAll();
+    // make worktree gets its SIGTERM now, not only the SIGKILL of the session from make runner after STOP_TIMEOUT: its
+    // undo can then run. idle() waits for the exit of make.
+    claiming.abortSetups();
     // A SIGTERM runs stop() two times. The wait for the jobs and the acks start at the first stop only, so that
     // both stops end by the same deadline, and a failed ack or the line of the jobs is sent and logged once.
     stopJobs ??= stopBackgroundJobs();

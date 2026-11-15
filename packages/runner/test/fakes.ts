@@ -83,6 +83,7 @@ import { epicMember } from "../src/publish.ts";
 import type { OpenPr, PrMergeInput, PrState, RepoInfo } from "../src/github.ts";
 import type { QueryFn } from "../src/runner.ts";
 import { createToolset, type Toolset } from "../src/tools.ts";
+import type { WorktreePort } from "../src/worktree.ts";
 
 const now = "2026-10-23T10:00:00.000Z";
 // The createdAt of the fake run, and of the fake run context of the issue tools.
@@ -135,6 +136,7 @@ export function question(over: Partial<Question> = {}): Question {
     recommendation: "a",
     context: "",
     status: "answered",
+    waits: false,
     answer: { optionKey: "a", text: "Keep it local.", answeredBy: "greg", answeredAt: now, via: null },
     adr: null,
     createdAt: now,
@@ -353,7 +355,7 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
     uncommitted: vi.fn(async (_input: { cwd: string }): Promise<string[]> => []),
     ahead: vi.fn(async (_input: { cwd: string; base: string }) => 2),
     push: vi.fn(async (_input: { cwd: string; branch: string }) => {}),
-    fetch: vi.fn(async (_input: { cwd: string }) => {}),
+    fetch: vi.fn(async (_input: { cwd: string; signal?: AbortSignal }) => {}),
     remoteBranches: vi.fn(async (_input: { cwd: string }): Promise<string[]> => []),
     head: vi.fn(async (_input: { cwd: string; ref: string }): Promise<string | null> => MAIN_SHA),
     // HEAD is at origin/<branch>.
@@ -430,7 +432,7 @@ export const HEAD_SHA = "c".repeat(40);
 export function fakeWorktrees(path = "/repo/.worktrees/wt-12") {
   return {
     root: "/repo",
-    ensureWorktree: vi.fn(async (_input: { key: string; branch: string; base?: string; fetched?: boolean }) => path),
+    ensureWorktree: vi.fn(async (_input: Parameters<WorktreePort["ensureWorktree"]>[0]) => path),
     serial: <T>(fn: () => Promise<T>) => fn(),
     present: vi.fn(async (_path: string) => true),
     // A repo in stack mode, with make install.

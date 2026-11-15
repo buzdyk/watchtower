@@ -51,6 +51,8 @@ export function question(overrides: Partial<Question> = {}): Question {
     recommendation: "sqlite",
     context: "The runner needs to resume sessions after a restart.",
     status: "open",
+    // An open question waits, as when its run is not stopped and its watch is not done.
+    waits: (overrides.status ?? "open") === "open",
     answer: null,
     adr: null,
     createdAt: "2026-10-20T10:00:00.000Z",
