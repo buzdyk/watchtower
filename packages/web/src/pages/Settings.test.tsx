@@ -764,6 +764,18 @@ describe("settings version page", () => {
     expect(within(values).getByText("docs/adrs/**")).toBeInTheDocument();
   });
 
+  // Null is only the value of maxOpenPrs, and it means no limit.
+  it("shows no limit for a null max open PRs, and on for check run writes", async () => {
+    const v3 = settingsVersion({ id: "sv3", number: 3, settings: { ...v2.settings, maxOpenPrs: null, releaseCheckWrites: true } });
+    const v = view(
+      wt({ settingsVersions: async () => [v3, v2, v1], settingsVersion: async (_team, number) => ({ 1: v1, 2: v2, 3: v3 })[number]! }),
+      "/settings/WT/versions/3",
+    );
+    const values = await main(v).findByRole("region", { name: "Values" });
+    expect(values).toHaveTextContent("Max open PRsno limit");
+    expect(values).toHaveTextContent("Check run writeson");
+  });
+
   it("version 1 shows all keys, with only the new value", async () => {
     const v = view(wt(), "/settings/WT/versions/1");
     const changes = await main(v).findByRole("list", { name: "Changed keys" });

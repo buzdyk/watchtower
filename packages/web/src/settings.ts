@@ -75,10 +75,11 @@ export const runModelText = (entry: { model: string | null; effort: Effort | nul
 export const runModelEntries = (value: TeamSettings["runModels"]) =>
   MODEL_KINDS.flatMap((kind) => (value[kind] ? [[kind, value[kind]] as const] : []));
 
-// The value of a key as text. A list gives one item on each line, and run models one kind on each line.
+// The value of a key as text. A list gives one item on each line, and run models one kind on each line. Only
+// maxOpenPrs can be null: null is no limit.
 export const valueText = (value: TeamSettings[SettingKey]): string =>
   value === null
-    ? "none"
+    ? "no limit"
     : typeof value === "boolean"
       ? value
         ? "on"
