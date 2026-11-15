@@ -4931,7 +4931,7 @@ describe("restarts", () => {
       expect(fake.runs.interrupt).toHaveBeenCalledExactlyOnceWith(current().id, "The runner stopped before the turn ended.", { runner: a.id });
       expect(fake.runs.update.mock.calls.filter(([, patch]) => "status" in (patch as object))).toEqual([]);
       expect(current()).toMatchObject({ status: "interrupted" });
-      // The Linear read runs no process of the run: the stop only aborts the wait for it.
+      // The stop sends no signal to the Linear read: it only aborts the wait for it.
       expect(a.logs).toContain(
         `run ${current().id}: the runner stopped during the Linear read of the issue of the setup (abort). The runner interrupts the run, and the next runner puts it back in the queue.`,
       );

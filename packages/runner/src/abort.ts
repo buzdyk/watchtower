@@ -47,6 +47,6 @@ export function queued<T>(before: Promise<unknown>, work: () => Promise<T>, sign
 }
 
 // A step of the setup of a claimed run, for the log line of a runner stop during the setup: its name, and the signal
-// that the stop sends to its process. null: the step runs no process of the run, e.g. a wait in a queue or an API call,
-// and the stop only aborts the wait.
+// that the stop sends to its process. null: the stop sends no signal to a process of the step, e.g. a wait in a queue,
+// an API call, or a gh or git command that the stop lets finish. The stop only aborts the wait for the step.
 export type SetupStep = { name: string; signal: "SIGTERM" | null };

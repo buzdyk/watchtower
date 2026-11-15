@@ -33,7 +33,7 @@ export type WorktreePort = {
   // new branch starts from, by default origin/<base> of the runner. An existing branch keeps its base.
   // fetched: the caller fetched origin, so make gets WORKTREE_SKIP_FETCH=1 and does not fetch. signal: the stop of the
   // run. An abort skips a make that waits, and kills a make that runs: the call rejects after make exits. onStep: called
-  // when make starts, after the wait in the queue.
+  // after the wait in the queue, when the read of the Makefile starts and when make starts.
   ensureWorktree: (input: {
     key: string;
     branch: string;
@@ -196,6 +196,7 @@ export function createWorktrees({
     onStep?: (step: SetupStep) => void,
   ): Promise<string> {
     // A repo with a partial set of targets fails the run before make worktree (docs/target-repo.md).
+    onStep?.({ name: "the read of the Makefile", signal: null });
     const read = await targets();
     const mode = stackMode(read);
     if (mode.mode === "partial") throw new TargetRepoError(partialError(repo, read, mode.missing));

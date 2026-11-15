@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { createWorktrees, repoRoot, type ExecFn, WORKTREE_KILL_GRACE_MS, WORKTREE_TIMEOUT_MS } from "../src/worktree.ts";
+import { readMakeTargets } from "../src/makefile.ts";
 import { deferred } from "./fakes.ts";
 
 // A temp repo whose Makefile has the targets of a repo in stack mode.
@@ -406,7 +407,7 @@ describe("ensureWorktree with the signal of the stop of the run", () => {
     stop.abort("stopped by the user");
     expect(signal).toBe(stop.signal);
     // The step of the log line of a runner stop: make runs, and the abort sends it SIGTERM.
-    expect(onStep).toHaveBeenCalledExactlyOnceWith({ name: "make worktree", signal: "SIGTERM" });
+    expect(onStep.mock.calls).toEqual([[{ name: "the read of the Makefile", signal: null }], [{ name: "make worktree", signal: "SIGTERM" }]]);
     expect(await isSettled(call)).toBe(false);
     // present waits for the make of the worktree until it exits.
     expect(await isSettled(worktrees.present(join(repo, ".worktrees", "wt-12")))).toBe(false);
@@ -415,6 +416,26 @@ describe("ensureWorktree with the signal of the stop of the run", () => {
     // The reason of the stop, not the error of make.
     await expect(call).rejects.toBe("stopped by the user");
     expect(await next).toBe(join(repo, ".worktrees", "wt-13"));
+  });
+
+  it("a stop while the Makefile is read: the step of the log line is the read of the Makefile, and make does not start", async () => {
+    const repo = tempRepo();
+    const exec = vi.fn<ExecFn>();
+    const read = deferred();
+    const targets = async () => {
+      await read.promise;
+      return readMakeTargets(repo);
+    };
+    const worktrees = createWorktrees({ repo, base: "origin/main", exec, targets });
+    const stop = new AbortController();
+    const onStep = vi.fn();
+    const call = worktrees.ensureWorktree({ key: "WT-12", branch: "b", signal: stop.signal, onStep });
+    await vi.waitFor(() => expect(onStep).toHaveBeenCalled());
+    stop.abort("stopped by the user");
+    expect(onStep).toHaveBeenCalledExactlyOnceWith({ name: "the read of the Makefile", signal: null });
+    read.resolve();
+    await expect(call).rejects.toBe("stopped by the user");
+    expect(exec).not.toHaveBeenCalled();
   });
 
   it("at WORKTREE_TIMEOUT_MS, waits WORKTREE_KILL_GRACE_MS for the exit of make, not KILL_GRACE_MS", async () => {
