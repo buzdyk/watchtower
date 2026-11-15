@@ -3549,23 +3549,36 @@ describe("handoff runs that the runner queues", () => {
     expect(queued(fake)).toEqual([[{ watchId: "w1", kind: "handoff" }]]);
   });
 
-  it("queue no handoff run after a merge run that ends done when the PR has a handoff run", async () => {
-    const { fake, runner, runUpdates } = setup({ queue: [mergeRun({ id: "run3" })], found: issue({ status: "In Review" }) });
-    afterDev(fake, [
-      run({ id: "run2", kind: "handoff", status: "done", createdAt: later, updatedAt: later }),
-      mergeEnded({ id: "run3" }),
-    ]);
-    await runner.claim();
-    await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run3", { status: "done", runner: RUNNER_ID }]);
-    expect(queued(fake)).toEqual([]);
+  // The queue table of WT-715: a handoff run of the PR in each state, after a dev run and after a merge run. The
+  // handoff run ended before the merge run, so a done handoff run reviewed an older head.
+  it.each([
+    ["no handoff run", null, true, true],
+    ["a queued handoff run", { status: "queued" }, false, false],
+    ["a running handoff run", { status: "running" }, false, false],
+    ["a waiting handoff run", { status: "waiting" }, false, false],
+    ["a handoff run that ended done before the merge run", { status: "done" }, false, true],
+    ["a handoff run that failed before the merge run", { status: "failed" }, true, true],
+    ["a handoff run that handed back, and no later dev run ended done", { status: "done", handedBack: true }, true, false],
+  ] as const)("queue table (WT-715): with %s, queue after a dev run %s, after a merge run %s", async (_what, handoff, afterDevRun, afterMergeRun) => {
+    const handoffs = handoff ? [run({ id: "run2", kind: "handoff", createdAt: later, updatedAt: later, ...handoff })] : [];
+    for (const [ended, queues] of [["dev", afterDevRun], ["merge", afterMergeRun]] as const) {
+      const ran = ended === "dev" ? run({ kind: "dev" }) : mergeRun({ id: "run3" });
+      const found = issue({ status: ended === "dev" ? "In Progress" : "In Review" });
+      const { fake, runner, runUpdates } = setup({ queue: [ran], found });
+      afterDev(fake, ended === "dev" ? handoffs : [...handoffs, mergeEnded({ id: "run3" })]);
+      fake.runs.create.mockResolvedValueOnce(run({ id: "run9", kind: "handoff", status: "queued" }));
+      await runner.claim();
+      await runner.idle();
+      expect(runUpdates().at(-1)).toEqual([ran.id, { status: "done", runner: RUNNER_ID }]);
+      expect([ended, queued(fake)]).toEqual([ended, queues ? [[{ watchId: "w1", kind: "handoff" }]] : []]);
+    }
   });
 
-  it("queue no handoff run after a merge run that ends done when a handoff run of the PR failed", async () => {
+  it("queue no handoff run after a merge run that ends done when a handoff run ended done after the merge run", async () => {
     const { fake, runner, runUpdates } = setup({ queue: [mergeRun({ id: "run3" })], found: issue({ status: "In Review" }) });
     afterDev(fake, [
-      run({ id: "run2", kind: "handoff", status: "failed", createdAt: later, updatedAt: later }),
       mergeEnded({ id: "run3" }),
+      run({ id: "run4", kind: "handoff", status: "done", createdAt: later, updatedAt: later }),
     ]);
     await runner.claim();
     await runner.idle();
