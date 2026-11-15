@@ -618,16 +618,16 @@ describe("prMergeInput", () => {
     expect(repoReads()).toBe(3);
   });
 
-  it("reads the default branch again after the clock steps back past the last read, and keeps the new read for an hour", async () => {
+  it("reads the repo again after the clock steps back past the last read, and keeps the new read for an hour", async () => {
     let time = 10 * 60 * 60_000;
     const { exec, github } = setupInput({ now: () => time });
     const repoReads = () => exec.mock.calls.filter(([, args]) => args[0] === "api" && args[1] === "repos/o/r").length;
-    await github.defaultBranch({ cwd: "/repo", repo: "o/r" });
+    await github.repoInfo({ cwd: "/repo", repo: "o/r" });
     time = 60_000;
-    await github.defaultBranch({ cwd: "/repo", repo: "o/r" });
+    await github.repoInfo({ cwd: "/repo", repo: "o/r" });
     expect(repoReads()).toBe(2);
     time += 59 * 60_000;
-    await github.defaultBranch({ cwd: "/repo", repo: "o/r" });
+    await github.repoInfo({ cwd: "/repo", repo: "o/r" });
     expect(repoReads()).toBe(2);
   });
 
