@@ -85,17 +85,22 @@ describe("the turn log", () => {
   it("an interrupt ends the turn interrupted, and the turn of a usage-limit wakeup waits from its dueAt", async () => {
     const { client, db } = await setup();
     const run = await claimed(client);
-    const resumeAt = new Date(Date.now() + 60 * 60_000).toISOString();
+    const resumeAt = new Date(Date.now() + 150).toISOString();
     const interrupted = await client.runs.interrupt(run.id, "Usage limit.", { resumeAt, runner: RUNNER });
     const wakeup = await wakeupOf(db, run.id);
     expect(wakeup).toMatchObject({ reason: "usage-limit", dueAt: resumeAt });
+    // The runner starts the turn only after the dueAt.
+    await sleep(Date.parse(resumeAt) - Date.now() + 5);
     const second = await client.runs.update(run.id, { status: "running", error: null, wakeupId: wakeup.id, runner: RUNNER });
     await client.wakeups.ack(wakeup.id);
     const failed = await client.runs.update(run.id, { status: "failed", error: "boom", runner: RUNNER });
-    expect(await turnsOf(db, run.id)).toEqual([
+    const due = Date.parse(resumeAt) > Date.parse(interrupted.statusAt) ? resumeAt : interrupted.statusAt;
+    const turns = await turnsOf(db, run.id);
+    expect(turns).toEqual([
       { n: 1, queuedAt: run.createdAt, startedAt: run.claimedAt, endedAt: interrupted.statusAt, endStatus: "interrupted", wakeupReason: null },
-      { n: 2, queuedAt: resumeAt, startedAt: second.statusAt, endedAt: failed.statusAt, endStatus: "failed", wakeupReason: "usage-limit" },
+      { n: 2, queuedAt: due, startedAt: second.statusAt, endedAt: failed.statusAt, endStatus: "failed", wakeupReason: "usage-limit" },
     ]);
+    expect(Date.parse(turns[1]!.startedAt)).toBeGreaterThanOrEqual(Date.parse(turns[1]!.queuedAt));
   });
 
   it("the interrupt that fails the run at the limit ends the turn failed", async () => {
