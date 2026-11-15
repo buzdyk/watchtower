@@ -1024,7 +1024,7 @@ describe("set the PR of a watch with an expected PR URL", () => {
     expect(set).toMatchObject({ prUrl: other, prOpenedAt: "2026-10-28T10:00:00.000Z", prMergedAt: null, mergeDoneAt: null, mergeVerdict: null });
   });
 
-  // The pin: a rename that read pr writes it back after a turn set PR 11, and the API cleared the merge of PR 11.
+  // The pin of WT-901: an expected URL that is not the stored URL writes nothing and keeps the merge of the stored PR.
   it("writes nothing and keeps prMergedAt, mergeDoneAt and mergeVerdict when the expected URL is not the stored URL", async () => {
     const { client, watch } = await merged();
     expect(await client.watches.setPr(watch.id, { prUrl: other, expectedPrUrl: renamed })).toEqual(watch);
