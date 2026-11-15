@@ -1,7 +1,15 @@
 import { Heart, HeartCrack, HeartPulse, Play, Square, X } from "lucide-react";
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { type HandoffShape, isCanceled, type Run, type ShapeReason } from "@watchtower/contract";
+import {
+  atPrLimit,
+  type HandoffShape,
+  isCanceled,
+  type OpenPrs,
+  prLimitReason,
+  type Run,
+  type ShapeReason,
+} from "@watchtower/contract";
 import { versionPath } from "../bundles.ts";
 import { settingsVersionPath } from "../settings.ts";
 import { useClient } from "../client.tsx";
@@ -15,6 +23,7 @@ import { formatDate, formatDuration, formatRelative } from "../time.ts";
 import { Time } from "../components/Time.tsx";
 import { useNow } from "../useLive.ts";
 import { healthy } from "../stuck.ts";
+import { teamOfIssue, useOpenPrs } from "../runners.tsx";
 
 // The runner reports the stack of a worktree each 30 s (WT-158). After three missed reports, the web app does not
 // trust the last one: the state of the stack is unknown.
@@ -54,6 +63,7 @@ export function RunCard({ run, onStopped, prUrl = null }: RunCardProps) {
       <UsageLine usage={run.usage} label="Tokens" />
       <HandoffShapeLine run={run} prUrl={prUrl} />
       <HeldBy run={run} />
+      <WaitsForPrs run={run} />
       <WaitsForCheck run={run} />
       <RunStackLine run={run} />
       {run.error && (
@@ -469,6 +479,27 @@ export function HeldBy({ run }: { run: Run }) {
   );
 }
 
+// Why a queued dev run waits at the limit of the open PRs of its team (max_open_prs), from the report of the runner of
+// the team while it holds the lease: "3 open PRs, the limit is 3". A forced run does not wait for the limit, and a
+// held run shows its blockers. The runner claims the run when the count goes under the limit.
+export function WaitsForPrs({ run }: { run: Run }) {
+  const open = usePrLimitWait(run);
+  if (!open) return null;
+  return <p className="run-held">{prLimitText(open)}</p>;
+}
+
+// The open PRs of the team of a queued dev run that waits at the limit, or null when the run does not wait for it.
+function usePrLimitWait(run: Run | undefined): OpenPrs | null {
+  const teams = useOpenPrs();
+  if (!run || run.status !== "queued" || run.kind !== "dev" || run.forcedAt || run.heldBy.length > 0 || !run.issue) return null;
+  const team = teamOfIssue(run.issue);
+  const open = teams.find((t) => t.team === team)?.open;
+  return open && atPrLimit(open) ? open : null;
+}
+
+const prLimitText = (open: OpenPrs) =>
+  `Waiting for an open PR to merge or close: ${prLimitReason(open)}. A dev run that runs or is interrupted and has no PR yet counts as an open PR.`;
+
 // The command that resumes the Agent SDK session of the run in a terminal of the devcontainer. The SDK stores the
 // session under ~/.claude/projects/ in a folder for the directory of the run, so the command starts in cwd. The API
 // accepts any string as the session ID, so the command quotes it as it quotes cwd.
@@ -636,6 +667,7 @@ function Heartbeat({ at, waiting }: { at: string; waiting: boolean }) {
 // after the run stops.
 export function AgentWorking({ run, withWaiting = false, children }: { run: Run | undefined; withWaiting?: boolean; children?: ReactNode }) {
   const now = useNow();
+  const prLimit = usePrLimitWait(run);
   if (!run) return null;
   const shown =
     run.status === "queued" || run.status === "running" || run.status === "interrupted" || (withWaiting && run.status === "waiting");
@@ -652,6 +684,8 @@ export function AgentWorking({ run, withWaiting = false, children }: { run: Run 
       <span className="working-text copy-row">
         Queued. <WaitsForCheckText wait={run.waitsForCheck} />
       </span>
+    ) : prLimit ? (
+      <span className="working-text">Queued. {prLimitText(prLimit)}</span>
     ) : (
       workingText(run, now) && <span className="working-text">{workingText(run, now)}</span>
     );

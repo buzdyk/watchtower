@@ -35,6 +35,7 @@ const NAMES: Record<keyof TeamSettings, string> = {
   maxHandoffRounds: "max_handoff_rounds",
   runModels: "run_models",
   releaseTestPr: "release_test_pr",
+  maxOpenPrs: "max_open_prs",
   maxRuns: "max_runs",
 };
 const KEYS = Object.keys(NAMES) as (keyof TeamSettings)[];
@@ -172,6 +173,7 @@ function show(key: keyof TeamSettings, settings: TeamSettings): string {
   const value = settings[key];
   if (key === "mergeHoldPaths" || key === "fullReviewPaths" || key === "testPaths") return (value as string[]).length > 0 ? (value as string[]).join(", ") : "none";
   if (key === "releaseTestPr") return value === null ? "none" : `#${value}`;
+  if (key === "maxOpenPrs") return value === null ? "no limit" : String(value);
   if (key === "runModels") {
     // In the order of MODEL_KINDS, not in the order of the store.
     const entries = MODEL_KINDS.flatMap((kind) => (settings.runModels[kind] ? [[kind, settings.runModels[kind]] as const] : []));

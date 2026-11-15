@@ -80,7 +80,7 @@ describe("settings page", () => {
       ["Merge main", "Auto merge", "Merge hold paths"],
       ["Handoff after dev", "Dev after scoping"],
       ["Full review paths", "Test paths", "Output proof threshold", "Light review threshold", "Skim size limit", "Max handoff rounds"],
-      ["Max runs", "Release test PR"],
+      ["Max runs", "Max open PRs", "Release test PR"],
     ]);
     // Models: a table with a model and an effort for each run kind of the runner.
     const table = within(groups[4]!).getByRole("table");
@@ -168,7 +168,7 @@ describe("settings page", () => {
     const hint = document.getElementById(maxRuns.getAttribute("aria-describedby")!)!;
     expect(hint).toHaveClass("field-hint");
     expect(maxRuns.compareDocumentPosition(hint) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    for (const name of ["Max runs", "Release test PR", "Output proof threshold", "Light review threshold", "Skim size limit", "Max handoff rounds"])
+    for (const name of ["Max runs", "Max open PRs", "Release test PR", "Output proof threshold", "Light review threshold", "Skim size limit", "Max handoff rounds"])
       expect(f.getByRole("textbox", { name }), name).toHaveClass("field-narrow");
     expect(f.getByRole("textbox", { name: "Merge hold paths" })).not.toHaveClass("field-narrow");
   });
@@ -256,7 +256,7 @@ describe("settings page", () => {
     expect(save(v)).toBeDisabled();
   });
 
-  it("Edit and Save sends one POST with base the current number, the note and all fourteen keys; on 201 the page shows the new version as current", async ({ signal }) => {
+  it("Edit and Save sends one POST with base the current number, the note and all fifteen keys; on 201 the page shows the new version as current", async ({ signal }) => {
     const user = setupUser(signal);
     const v3 = settingsVersion({ id: "sv3", number: 3, note: "Fewer runs", settings: { ...v2.settings, maxRuns: 3, releaseTestPr: 12 } });
     const writeSettings = vi.fn(async () => v3);
@@ -270,7 +270,7 @@ describe("settings page", () => {
     expect(writeSettings).toHaveBeenCalledTimes(1);
     expect(writeSettings).toHaveBeenCalledWith("WT", { base: 2, note: "Fewer runs", settings: { ...v2.settings, maxRuns: 3, releaseTestPr: 12 } });
     expect(Object.keys((writeSettings.mock.calls[0] as unknown[])[1] as object)).toEqual(["base", "note", "settings"]);
-    expect(Object.keys(((writeSettings.mock.calls[0] as unknown[])[1] as { settings: object }).settings)).toHaveLength(14);
+    expect(Object.keys(((writeSettings.mock.calls[0] as unknown[])[1] as { settings: object }).settings)).toHaveLength(15);
     expect(await f.findByRole("status")).toHaveTextContent("Saved version 3.");
     const current = main(v).getByRole("region", { name: "Current settings" });
     expect(within(current).getByText("current")).toHaveClass("badge");
@@ -281,6 +281,25 @@ describe("settings page", () => {
     expect(rows).toHaveLength(3);
     expect(rows[0]).toHaveTextContent(/^v3current/);
     expect(rows[0]).toHaveTextContent("Changed: Max runs, Release test PR");
+  });
+
+  // max_open_prs: empty is no limit, and a value under 1 is an error.
+  it("Max open PRs: an empty field saves no limit, and 0 gives an error", async ({ signal }) => {
+    const user = setupUser(signal);
+    const writeSettings = vi.fn(async () => settingsVersion({ id: "sv3", number: 3, note: "No limit", settings: { ...v2.settings, maxOpenPrs: null } }));
+    const v = view(wt({ writeSettings }), "/settings/WT");
+    const f = within(await form(v));
+    const field = f.getByRole("textbox", { name: "Max open PRs" });
+    expect(field).toHaveValue(String(v2.settings.maxOpenPrs));
+    await user.clear(field);
+    await user.type(field, "0");
+    await user.type(f.getByRole("textbox", { name: "Note" }), "No limit");
+    await user.click(save(v));
+    expect(writeSettings).not.toHaveBeenCalled();
+    expect(await f.findByText("Give a whole number of 1 or more, or leave it empty.")).toBeInTheDocument();
+    await user.clear(field);
+    await user.click(save(v));
+    expect(writeSettings).toHaveBeenCalledWith("WT", { base: 2, note: "No limit", settings: { ...v2.settings, maxOpenPrs: null } });
   });
 
   it("a new version from another writer: the form tells that it is now the current version and links it", async () => {
@@ -755,6 +774,7 @@ describe("settings version page", () => {
       "Skim size limit",
       "Max handoff rounds",
       "Max runs",
+      "Max open PRs",
       "Release test PR",
       "Run models",
     ]);

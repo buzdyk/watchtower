@@ -546,9 +546,9 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
     // that it loads with a write of bundleVersionId and settingsVersionId alone (ADR 0034, ADR 0036). The forced runs
     // go first, the oldest force first, then the other runs, the oldest first. forced: only a forced run, for the forced
     // slot of the runner. chat: only a chat run (ADR 0038), which takes no slot of the runner. Without chat, the claim
-    // gives no chat run.
+    // gives no chat run. skipDev: no dev run that is not forced, while the team is at its limit of open PRs.
     .post("/claim", async (c) => {
-      const { kind, runner = null, team, forced, chat } = validate(ClaimQuery, c.req.query());
+      const { kind, runner = null, team, forced, chat, skipDev } = validate(ClaimQuery, c.req.query());
       const run = await db.write(async (tx) => {
         const at = now();
         const checkBusy = await activeCheckRun(tx);
@@ -565,6 +565,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
                 checkBusy ? sql`${runs.kind} is distinct from 'check'` : undefined,
                 forced ? isNotNull(runs.forcedAt) : undefined,
                 chat ? eq(runs.kind, "chat") : sql`${runs.kind} is distinct from 'chat'`,
+                skipDev ? sql`(${runs.kind} is distinct from 'dev' or ${runs.forcedAt} is not null)` : undefined,
               ),
             )
             .orderBy(sql`${runs.forcedAt} asc nulls last`, asc(runs.createdAt), asc(runs.seq))

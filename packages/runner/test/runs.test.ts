@@ -172,6 +172,105 @@ function setup({
 }
 
 describe("claim", () => {
+  // The limit of the open PRs of the team (max_open_prs).
+  describe("the limit of the open PRs", () => {
+    const openPr = (n: number) =>
+      ({ id: `w${n}`, issue: `WT-${n}`, team: "WT", doneAt: null, prUrl: `https://github.com/buzdyk/watchtower/pull/${n}`, prMergedAt: null }) as InProgressWatch;
+
+    // The api of the claim: one queued dev run, that skipDev skips.
+    function devQueue(fake: ReturnType<typeof setup>["fake"]) {
+      let queued: Run | null = run({ id: "dev1", issue: "WT-12" });
+      fake.runs.claim.mockImplementation(async (query?: { skipDev?: true }) => {
+        if (query?.skipDev || !queued) return null;
+        const next = queued;
+        queued = null;
+        return next;
+      });
+    }
+
+    it("claims no dev run at the limit, and claims it after the merge of a PR", async () => {
+      const store = await storeSettings({ maxOpenPrs: 2 });
+      const clock = { now: Date.now() };
+      const { fake, runner, calls } = setup({ queue: [], settings: store.settings, now: () => clock.now });
+      devQueue(fake);
+      fake.inProgress.list.mockResolvedValue([openPr(1), openPr(2)]);
+      await runner.claim();
+      expect(fake.runs.claim).toHaveBeenCalledWith(expect.objectContaining({ skipDev: true }));
+      expect(calls).toHaveLength(0);
+      expect(fake.runner.report).toHaveBeenCalledWith(expect.objectContaining({ openPrs: { count: 2, limit: 2 } }), WT);
+      // The PR of WT-2 merges: the claim after the next read of the open watches, at most mergeMs later, gives the dev
+      // run.
+      fake.inProgress.list.mockResolvedValue([openPr(1), { ...openPr(2), prMergedAt: "2026-11-15T05:00:00.000Z" }]);
+      await runner.claim();
+      expect(calls).toHaveLength(0);
+      clock.now += 60_000;
+      await runner.claim();
+      await runner.idle();
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.prompt).toContain("WT-12");
+    });
+
+    // GitHub closed the PR of WT-2 with no merge: its watch stays open, and the merged check frees its place.
+    it("does not count a PR that the merged check saw closed", async () => {
+      const store = await storeSettings({ maxOpenPrs: 2 });
+      const clock = { now: Date.now() };
+      const { fake, runner, calls, github } = setup({ queue: [], settings: store.settings, now: () => clock.now, mergeMain: "never" });
+      devQueue(fake);
+      fake.inProgress.list.mockResolvedValue([openPr(1), openPr(2)]);
+      await runner.claim();
+      expect(fake.runs.claim).toHaveBeenCalledWith(expect.objectContaining({ skipDev: true }));
+      expect(calls).toHaveLength(0);
+      github.prState.mockImplementation(async ({ url }: { url: string }) =>
+        url === openPr(2).prUrl ? { state: "CLOSED", mergedAt: null, base: "main" } : { state: "OPEN", mergedAt: null, base: "main" },
+      );
+      await runner.checkMergedPrs();
+      clock.now += 60_000;
+      fake.runs.claim.mockClear();
+      await runner.claim();
+      await runner.idle();
+      expect(fake.runs.claim.mock.calls.some(([q]) => (q as { skipDev?: true } | undefined)?.skipDev)).toBe(false);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.prompt).toContain("WT-12");
+      expect(fake.runner.report).toHaveBeenLastCalledWith(expect.objectContaining({ openPrs: { count: 1, limit: 2 } }), WT);
+    });
+
+    it("follows a change of the setting at the next claim, with no restart", async () => {
+      const store = await storeSettings({ maxOpenPrs: 2 });
+      const { fake, runner, calls } = setup({ queue: [], settings: store.settings });
+      devQueue(fake);
+      fake.inProgress.list.mockResolvedValue([openPr(1), openPr(2)]);
+      await runner.claim();
+      expect(calls).toHaveLength(0);
+      await store.write({ maxOpenPrs: 3 });
+      await runner.claim();
+      await runner.idle();
+      expect(calls).toHaveLength(1);
+      expect(fake.runner.report).toHaveBeenLastCalledWith(expect.objectContaining({ openPrs: { count: 2, limit: 3 } }), WT);
+    });
+
+    // The watch of the test PR of the release checks has no issue, so it does not count. A PR of a watch with an issue
+    // counts, also with the number of the test PR: it can be a PR of another repo.
+    it("counts a PR of a watch with an issue that has the number of the test PR of the release checks", async () => {
+      const store = await storeSettings({ maxOpenPrs: 2, releaseTestPr: 7 });
+      const { fake, runner } = setup({ queue: [], settings: store.settings });
+      const otherRepo = { ...openPr(1), id: "w7", issue: "WT-7", prUrl: "https://github.com/buzdyk/hapsland/pull/7" } as InProgressWatch;
+      const testPr = { ...openPr(7), id: "w-test", issue: null } as InProgressWatch;
+      fake.inProgress.list.mockResolvedValue([otherRepo, testPr]);
+      await runner.claim();
+      expect(fake.runner.report).toHaveBeenCalledWith(expect.objectContaining({ openPrs: { count: 1, limit: 2 } }), WT);
+    });
+
+    it("claims with no skipDev when the setting has no limit", async () => {
+      const store = await storeSettings({ maxOpenPrs: null });
+      const { fake, runner } = setup({ queue: [], settings: store.settings });
+      fake.inProgress.list.mockResolvedValue([openPr(1), openPr(2), openPr(3), openPr(4), openPr(5)]);
+      await runner.claim();
+      expect(fake.runs.claim).toHaveBeenCalled();
+      expect(fake.runs.claim.mock.calls.some(([q]) => (q as { skipDev?: true }).skipDev)).toBe(false);
+      expect(fake.inProgress.list).not.toHaveBeenCalled();
+    });
+  });
+
   it("kills the leftover processes of the run at the end of its turn", async () => {
     const { runner, processes } = setup();
     await runner.claim();
@@ -10812,7 +10911,7 @@ describe("check runs", () => {
       expect(fake.runs.claim).toHaveBeenCalledWith(expect.objectContaining({ team: "NS" }));
       expect(fake.wakeups.pending).toHaveBeenCalledWith({ team: "NS" });
       expect(fake.runner.report).toHaveBeenCalledWith(
-        { claimStop: null, usageLimit: null, repo: "buzdyk/hapsland", contract: CONTRACT_VERSION, slots: { maxRuns: 5, active: 0, forced: 0, chats: 0 }, ...identity, runner: TEST_LEASE.runner },
+        { claimStop: null, usageLimit: null, repo: "buzdyk/hapsland", contract: CONTRACT_VERSION, slots: { maxRuns: 5, active: 0, forced: 0, chats: 0 }, openPrs: { count: 0, limit: 4 }, ...identity, runner: TEST_LEASE.runner },
         { team: "NS" },
       );
       expect(fake.runner.release).toHaveBeenCalledWith({ runner: TEST_LEASE.runner }, expect.objectContaining({ team: "NS" }));

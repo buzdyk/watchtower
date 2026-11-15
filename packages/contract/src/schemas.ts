@@ -1851,6 +1851,21 @@ export const RunnerCode = z.object({
   digest: z.string().regex(/^[0-9a-f]{64}$/).nullable(),
 });
 
+// The open PRs of the team, and the limit of max_open_prs. An open PR is a PR that is not merged and not closed, or
+// a dev run that runs or is interrupted and has no PR yet. At count >= limit, the runner claims no dev run that is not forced.
+export const OpenPrs = z.object({
+  count: z.number().int().min(0).max(INT4_MAX),
+  limit: z.number().int().min(1).max(INT4_MAX),
+});
+
+// True when the team is at its limit of open PRs: the claim skips each dev run that is not forced.
+export const atPrLimit = (open: { count: number; limit: number } | null | undefined): boolean =>
+  !!open && open.count >= open.limit;
+
+// Why a dev run waits at the limit, as the log of the runner and the web app give it: "3 open PRs, the limit is 3".
+export const prLimitReason = ({ count, limit }: { count: number; limit: number }): string =>
+  `${count} open ${count === 1 ? "PR" : "PRs"}, the limit is ${limit}`;
+
 export const ReportRunner = z.object({
   // Null when the runner claims runs.
   claimStop: ClaimStop.nullable(),
@@ -1875,6 +1890,9 @@ export const ReportRunner = z.object({
   // The ID of the runner process (TakeLease.runner). The API rejects the report with 409 while another runner holds
   // a lease that did not expire. Null from a runner that does not send it: the API does not check the lease.
   runner: z.uuid().nullable().default(null),
+  // The open PRs of the team and the limit of max_open_prs. Null when the team has no limit, when the runner has no
+  // count yet, or from a runner that does not send it.
+  openPrs: OpenPrs.nullable().default(null),
 });
 
 // The API sets reportedAt with its own clock. The stored report does not keep the runner.
@@ -1983,6 +2001,11 @@ export const ClaimQuery = z.object({
     .transform(() => true as const)
     .optional(),
   chat: z
+    .union([z.literal(true), z.literal("true")])
+    .transform(() => true as const)
+    .optional(),
+  // skipDev: no dev run that is not forced. The runner sends it while the team is at its limit of open PRs.
+  skipDev: z
     .union([z.literal(true), z.literal("true")])
     .transform(() => true as const)
     .optional(),
@@ -3187,6 +3210,7 @@ export type StartKind = z.infer<typeof StartKind>;
 export type OpsAction = z.infer<typeof OpsAction>;
 export type OpsFollowUp = z.infer<typeof OpsFollowUp>;
 export type ClaimQuery = z.input<typeof ClaimQuery>;
+export type OpenPrs = z.infer<typeof OpenPrs>;
 export type RunListQuery = z.input<typeof RunListQuery>;
 export type StartOps = z.input<typeof StartOps>;
 export type PutSupervisor = z.input<typeof PutSupervisor>;

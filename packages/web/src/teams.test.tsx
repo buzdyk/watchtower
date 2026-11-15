@@ -35,6 +35,7 @@ const runner = (
       slots: null,
       host: null,
       code: null,
+      openPrs: null,
       reportedAt: ago(60_000),
       ...report,
     },

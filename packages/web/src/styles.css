@@ -2941,6 +2941,12 @@ html:has(.bundle-save-bar) {
   color: var(--gray-11);
 }
 
+.process-open-prs {
+  margin: 0 0 var(--space-4);
+  padding: 0;
+  list-style: none;
+}
+
 .process-machine {
   margin-top: var(--space-4);
 }

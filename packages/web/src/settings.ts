@@ -5,7 +5,7 @@ export const SETTING_GROUPS = [
   { title: "Merge", keys: ["mergeMain", "autoMerge", "mergeHoldPaths"] },
   { title: "Flow", keys: ["handoffAfterDev", "devAfterScoping"] },
   { title: "Review", keys: ["fullReviewPaths", "testPaths", "outputProofThreshold", "lightReviewThreshold", "skimMaxLines", "maxHandoffRounds"] },
-  { title: "Capacity", keys: ["maxRuns", "releaseTestPr"] },
+  { title: "Capacity", keys: ["maxRuns", "maxOpenPrs", "releaseTestPr"] },
   { title: "Models", keys: ["runModels"] },
 ] as const satisfies readonly { title: string; keys: readonly (keyof TeamSettings)[] }[];
 
@@ -23,6 +23,7 @@ export const SETTING_LABELS: Record<SettingKey, string> = {
   fullReviewPaths: "Full review paths",
   testPaths: "Test paths",
   maxRuns: "Max runs",
+  maxOpenPrs: "Max open PRs",
   releaseTestPr: "Release test PR",
   outputProofThreshold: "Output proof threshold",
   lightReviewThreshold: "Light review threshold",
