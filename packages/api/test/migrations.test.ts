@@ -1470,6 +1470,18 @@ describe("migrations", { timeout: 60_000 }, () => {
         sql`INSERT INTO team_settings_versions (id, team, number, note, settings, created_at) VALUES (${id}, ${team}, ${number}, '', ${JSON.stringify(settings)}::jsonb, ${at})`,
       );
     }
+    // The open watch of the old test PR #123 of WT becomes done. A watch of another PR, a watch of #123 of another team
+    // and a done watch of #123 do not change.
+    const pr = (n: number) => `https://github.com/buzdyk/watchtower/pull/${n}`;
+    const watchRows: Array<[string, string, string, string, string | null]> = [
+      ["wtest", "WT-1", "WT", pr(123), null],
+      ["wother", "WT-2", "WT", pr(1234), null],
+      ["wdone", "WT-3", "WT", pr(123), at],
+      ["nother", "NS-1", "NS", pr(123), null],
+    ];
+    for (const [id, issue, team, prUrl, doneAt] of watchRows) {
+      await db.execute(sql`INSERT INTO watches (id, issue, team, created_at, pr_url, done_at) VALUES (${id}, ${issue}, ${team}, ${at}, ${prUrl}, ${doneAt})`);
+    }
     const logged: string[] = [];
     await migrate(db, migrationsFolder, (line) => logged.push(line));
     const after = await rows(db, sql`SELECT team, number, note, settings FROM team_settings_versions ORDER BY team, number`);
@@ -1481,6 +1493,17 @@ describe("migrations", { timeout: 60_000 }, () => {
       { team: "WT", number: 3, note: "WT-926: releaseCheckWrites on, from the test PR #123", settings: { maxRuns: 3, releaseCheckWrites: true } },
       { team: "XX", number: 1, note: "", settings: { maxRuns: 2 } },
     ]);
-    expect(logged).toContain("migration: team settings WT v3: WT-926: releaseCheckWrites on, from the test PR #123. Close the old test PR by hand, or keep it.");
+    expect(logged).toContain("migration: team settings WT v3: WT-926: releaseCheckWrites on, from the test PR #123. The merge check no longer holds the old test PR.");
+    expect(logged).toContain(
+      `migration: watch wtest of WT-1 on the old test PR ${pr(123)} is done: the runner does not merge the PR, but the merge check no longer holds it from a merge. Close the PR by hand.`,
+    );
+    expect(logged.filter((line) => line.includes("watch "))).toHaveLength(1);
+    const watched = await rows(db, sql`SELECT id, done_at IS NOT NULL AS done, done_by, done_via, done_reason FROM watches ORDER BY id`);
+    expect(watched).toEqual([
+      { id: "nother", done: false, done_by: null, done_via: null, done_reason: null },
+      { id: "wdone", done: true, done_by: null, done_via: null, done_reason: null },
+      { id: "wother", done: false, done_by: null, done_via: null, done_reason: null },
+      { id: "wtest", done: true, done_by: "watchtower", done_via: null, done_reason: null },
+    ]);
   });
 });
