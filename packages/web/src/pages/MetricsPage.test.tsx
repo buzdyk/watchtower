@@ -2,7 +2,7 @@ import { fireEvent, within } from "@testing-library/react";
 import { ApiRequestError } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
 import { fakeClient, setupUser, view, type View } from "../test/render.tsx";
-import { METRICS_PRS } from "../test/metricsFixture.ts";
+import { METRICS_JEV, METRICS_PRS } from "../test/metricsFixture.ts";
 import { ESTIMATE_TITLE } from "./MetricsPage.tsx";
 
 const page = (v: View) => v.getByRole("region", { name: "Metrics" });
@@ -99,5 +99,33 @@ describe("Metrics page", () => {
   it("shows a line when no PR merged in the range", async () => {
     const v = view(fakeClient({}), RANGE);
     expect(await within(page(v)).findByText("No PR merged in this range.")).toBeVisible();
+  });
+
+  it("Jev: shows the extraction hints and the handoff shapes against the final decision, by model and week", async ({ signal }) => {
+    const user = setupUser(signal);
+    const jev = vi.fn(() => Promise.resolve(METRICS_JEV));
+    const v = view(fakeClient({ metricsPrs: () => Promise.resolve(METRICS_PRS), metricsJev: jev }), RANGE);
+    await within(page(v)).findByRole("region", { name: /^wt v1/ });
+    await user.click(v.getByRole("tab", { name: "Jev" }));
+    expect(v.getByRole("tab", { name: "Jev" })).toHaveAttribute("aria-selected", "true");
+    const hints = await within(page(v)).findByRole("table", { name: "Extraction hint: 5 of 6 match" });
+    expect(jev).toHaveBeenCalledWith({ team: "WT", from: "2026-11-01T00:00:00.000Z", to: "2026-11-15T23:59:59.999Z" });
+    expect(v.getByLabelText("Decided from")).toHaveValue("2026-11-01");
+    expect(rows(hints)).toEqual([
+      ["2026-11-09", "jev-latest@1.14.0", "drop", "drop", "match", "3"],
+      ["2026-11-09", "jev-latest@1.14.0", "file", "dev", "miss", "1"],
+      ["2026-11-02", "jev-latest@1.13.0", "fix", "fix", "match", "2"],
+    ]);
+    expect(rows(table(page(v), "Handoff shape: 1 of 8 too light"))).toEqual([
+      ["2026-11-09", "jev-latest@1.14.0", "light", "output", "clean", "match", "4"],
+      ["2026-11-09", "jev-latest@1.14.0", "skim", "output", "found", "miss: too light", "1"],
+      ["2026-11-02", "jev-latest@1.13.0", "full", "shots", "clean", "more care than needed", "2"],
+      ["2026-11-02", "jev-latest@1.13.0", "full", "shots", "found", "match", "1"],
+    ]);
+  });
+
+  it("Jev: shows a line when Jev has no answer with a final decision in the range", async () => {
+    const v = view(fakeClient({}), `${RANGE}&tab=jev`);
+    expect(await within(page(v)).findByText("No Jev answer with a final decision in this range.")).toBeVisible();
   });
 });

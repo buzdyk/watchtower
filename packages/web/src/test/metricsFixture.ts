@@ -1,4 +1,4 @@
-import type { MetricsPr, MetricsRun } from "@watchtower/contract";
+import type { JevAgreement, MetricsPr, MetricsRun } from "@watchtower/contract";
 import { usage } from "./fixtures.ts";
 
 const MIN = 60_000;
@@ -65,3 +65,18 @@ export const METRICS_PRS: MetricsPr[] = [
   ]),
   pr(3, "2026-11-13T06:00:00.000Z", "2026-11-13T10:00:00.000Z", [metricsRun("r31", "2026-11-13T06:00:00.000Z", 10, 40)]),
 ];
+
+// Two weeks of hints and handoff shapes of two Jev models.
+export const METRICS_JEV: JevAgreement = {
+  extraction: [
+    { model: "jev-latest@1.14.0", week: "2026-11-09", hint: "drop", final: "drop", count: 3 },
+    { model: "jev-latest@1.14.0", week: "2026-11-09", hint: "file", final: "dev", count: 1 },
+    { model: "jev-latest@1.13.0", week: "2026-11-02", hint: "fix", final: "fix", count: 2 },
+  ],
+  handoff: [
+    { model: "jev-latest@1.14.0", week: "2026-11-09", review: "light", proof: "output", outcome: "clean", count: 4 },
+    { model: "jev-latest@1.14.0", week: "2026-11-09", review: "skim", proof: "output", outcome: "found", count: 1 },
+    { model: "jev-latest@1.13.0", week: "2026-11-02", review: "full", proof: "shots", outcome: "clean", count: 2 },
+    { model: "jev-latest@1.13.0", week: "2026-11-02", review: "full", proof: "shots", outcome: "found", count: 1 },
+  ],
+};

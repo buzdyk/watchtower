@@ -36,7 +36,7 @@ import {
 } from "../test/fixtures.ts";
 import { fakeClient, findNoOpenChats, renderApp } from "../test/render.tsx";
 import { STACK_REPORT_LIMIT_MS } from "./RunCard.tsx";
-import { METRICS_PRS } from "../test/metricsFixture.ts";
+import { METRICS_JEV, METRICS_PRS } from "../test/metricsFixture.ts";
 
 type Overrides = NonNullable<Parameters<typeof fakeClient>[0]>;
 type State = "empty" | "data" | "error";
@@ -201,6 +201,7 @@ const states: Record<State, Overrides> = {
       next: "c2",
     }),
     metricsPrs: async () => METRICS_PRS,
+    metricsJev: async () => METRICS_JEV,
   },
   error: {
     chats: down,
@@ -240,6 +241,7 @@ const states: Record<State, Overrides> = {
     stacks: down,
     feed: down,
     metricsPrs: down,
+    metricsJev: down,
     bundles: down,
     bundleVersions: down,
     bundleVersion: down,
@@ -310,6 +312,7 @@ const pages: Record<string, Shows> = {
   "/settings/bundles/wt/diff?from=1&to=2": { empty: alert, data: () => within(main()).findByRole("list", { name: "Changed files" }), error: alert },
   "/metrics": { empty: text("No PR merged in this range."), data: () => within(main()).findAllByRole("table"), error: alert },
   "/metrics?tab=cost": { empty: text("No PR merged in this range."), data: () => within(main()).findAllByRole("table"), error: alert },
+  "/metrics?tab=jev": { empty: text("No Jev answer with a final decision in this range."), data: () => within(main()).findAllByRole("table"), error: alert },
   "/settings/WT": { empty: text("No version yet."), data: () => within(main()).findByRole("list", { name: "Versions" }), error: alert },
   "/settings/NS": { empty: text("No version yet."), data: () => within(main()).findByRole("list", { name: "Versions" }), error: alert },
   "/settings/WT/versions/2": { empty: alert, data: () => within(main()).findByRole("list", { name: "Changed keys" }), error: alert },
