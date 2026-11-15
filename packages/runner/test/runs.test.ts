@@ -3773,14 +3773,15 @@ describe("handoff runs that the runner queues", () => {
 
   it("queue no handoff run when the done of the dev run gets the 409 of a user stop: the run ends failed", async () => {
     const lines: string[] = [];
-    const { fake, runner } = setup({ queue: [run({ kind: "dev" })], log: (l) => lines.push(l) });
+    const { fake, runner } = setup({ queue: [], log: (l) => lines.push(l) });
     afterDev(fake);
     fake.runs.update.mockImplementation(async (id: string, input: unknown) => {
       if ((input as { status?: string }).status === "done") throw new ApiRequestError(409, { error: RUN_IS_STOPPED });
       return run({ id });
     });
-    await runner.claim();
-    await runner.idle();
+    const cwd = "/repo/.worktrees/wt-12";
+    const outcome = await runner.startRun(run({ kind: "dev" }), { kind: "dev", prompt: "Work WT-12.", cwd, branch: "greg/wt-12-store-the-runs", worktree: cwd });
+    expect(outcome).toBe("failed");
     expect(fake.runs.create).not.toHaveBeenCalled();
     expect(lines.filter((l) => l.startsWith("end run run1"))).toEqual([]);
   });
