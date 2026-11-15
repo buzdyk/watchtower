@@ -914,7 +914,7 @@ rm -f "$tmp/supervisor-starts" "$tmp/supervisor-restarted"; : > "$tmp/supervisor
 : > "$tmp/supervisor-hold"
 once="sh test/stub-supervisor.sh $tmp restart-once"
 m supervisor SUPERVISOR="$once" >/dev/null
-# make supervisor waits only 1 s for the pid file. So each read of the pid file after a start without sup_started
+# make supervisor can end before the pid file is there. So each read of the pid file after a start without sup_started
 # waits for it first.
 within3 '[ -s "$tmp/supervisor.pid" ]'
 loop=$(cat "$tmp/supervisor.pid")
