@@ -1765,10 +1765,13 @@ export const ReportRunner = z.object({
   // The code that runs: the commit of the checkout of the runner code (WT, make runner), or the DIGEST of the runner
   // package (project devcontainer). One of them, or both null. Null from a runner that does not send it.
   code: RunnerCode.nullable().default(null),
+  // The ID of the runner process (TakeLease.runner). The API rejects the report with 409 while another runner holds
+  // a lease that did not expire. Null from a runner that does not send it: the API does not check the lease.
+  runner: z.uuid().nullable().default(null),
 });
 
-// The API sets reportedAt with its own clock.
-export const RunnerReport = ReportRunner.extend({ reportedAt: Timestamp });
+// The API sets reportedAt with its own clock. The stored report does not keep the runner.
+export const RunnerReport = ReportRunner.omit({ runner: true }).extend({ reportedAt: Timestamp });
 
 // The runner lease: one runner process works at a time. A runner works only while it holds the lease.
 // The holder renews it on each tick of its serve loop. A runner that a SIGKILL stopped holds it until
