@@ -7185,11 +7185,20 @@ describe("watches that the merge of their PR ends", () => {
         expect(lines[0]).toBe(`merged check watch w5: the repo of ${old} is now buzdyk/watchtower, so the watch gets the PR URL ${prUrl}`);
       });
 
-      it("set the URL with the current name of an open watch, and ask GitHub nothing more", async () => {
+      // The merge check reads the review rounds of an open watch by the repo of its URL. The watch gets the new URL
+      // after it is done.
+      it("set no URL for an open watch, drop nothing, and ask GitHub nothing more", async () => {
         const { fake, runner, github } = renamed([waiting({ prUrl: old, doneAt: null })]);
         await runner.checkMergedPrs();
-        expect(fake.watches.setPr).toHaveBeenCalledWith("w5", { prUrl, openedAt: PR_OPENED_AT });
+        expect(fake.watches.setPr).not.toHaveBeenCalled();
         expect(fake.watches.dropChecks).not.toHaveBeenCalled();
+        expect(github.prState).not.toHaveBeenCalled();
+      });
+
+      it("set the URL with the current name of a done watch whose merge is known, and ask GitHub nothing more", async () => {
+        const { fake, runner, github } = renamed([waiting({ prUrl: old, prMergedAt: mergedAt })]);
+        await runner.checkMergedPrs();
+        expect(fake.watches.setPr).toHaveBeenCalledWith("w5", { prUrl, openedAt: PR_OPENED_AT });
         expect(github.prState).not.toHaveBeenCalled();
       });
 

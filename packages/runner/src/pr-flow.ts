@@ -349,16 +349,17 @@ export function createPrFlow({
   }
 
   // The line to log for a watch with waiting checks, else null. Only a release of Watch Tower runs a check, so a PR
-  // outside the target repo drops its checks. A URL with the name of the target gets no call to GitHub. A URL with an
-  // old name of the target gets the URL with the current name (rename), so that a release lists it. For a done watch
-  // with no known merge, a closed PR drops its checks, and a merge into the base of its repo, also through a stacked
-  // chain, sets prMergedAt. An open PR gets nothing. Open watches are the job of endMergedWatch.
+  // outside the target repo, by the current name of its repo, drops its checks. A 404 of the repo also drops them. A
+  // done watch whose URL has an old name of the target gets the URL with the current name, so that a release lists
+  // it. An open watch keeps its URL: its review rounds have that repo. For a done watch with no known merge, a closed
+  // PR drops its checks, and a merge into the base of its repo, also through a stacked chain, sets prMergedAt. An open
+  // PR gets nothing. Open watches are the job of endMergedWatch.
   async function pollWaiting({ watchId, prUrl, doneAt, prMergedAt }: WaitingChecks): Promise<string | null> {
     if (!prUrl) return null;
     const name = `watch ${watchId}`;
     const current = await currentPrRepo(prUrl, repos?.target, (repo) => github.repoInfo({ cwd: root, repo }));
     if (current && current.repo !== repos?.target) return drop(watchId, prUrl, "other-repo", name);
-    if (current?.repo && prRepo(prUrl) !== current.repo) {
+    if (doneAt && current?.repo && prRepo(prUrl) !== current.repo) {
       const renamed = await rename(watchId, prUrl, current.repo, name);
       if (!renamed) return null;
       prUrl = renamed;
