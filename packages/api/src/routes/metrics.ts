@@ -1,7 +1,6 @@
 import { and, asc, desc, eq, gte, inArray, isNotNull, lte, ne, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
-  EXTRACTION_QUESTION,
   type ExtractionAction,
   type HandoffOutcome,
   type HandoffShape,
@@ -183,8 +182,7 @@ export function metricsRoutes(db: Api) {
       return c.json(list satisfies MetricsPr[]);
     })
     // The hints and the handoff shapes of Jev against the final decision, counted by Jev model and week. One query
-    // gives the hints for EXTRACTION_QUESTION of the extractions that the user decided, with the start of their
-    // filing, and one the handoff runs whose review Jev picked, with an outcome.
+    // gives the newest hint of each extraction that the user decided, with the start of its filing, and one the handoff runs whose review Jev picked, with an outcome.
     .get("/jev", async (c) => {
       const query = validate(MetricsQuery, c.req.query());
       const { from, to } = rangeOf(query);
@@ -197,8 +195,12 @@ export function metricsRoutes(db: Api) {
         .innerJoin(extractions, eq(extractions.id, extractionHints.extractionId))
         .where(
           and(
-            // One hint for each extraction: a hint for another question (a new version) is not a second count.
-            eq(extractionHints.question, EXTRACTION_QUESTION),
+            // One hint for each extraction, the newest, for any question: a hint for another question (a new version) is
+            // not a second count, and an extraction with only a hint for an old question still counts. Only an unfiled
+            // extraction gets a hint, and each decision sets decidedAt to its time, so no hint is after the decision.
+            // On the same createdAt, the highest id.
+            sql`${extractionHints.id} = (select h.id from ${extractionHints} h where h.extraction_id = ${extractions.id}
+              order by h.created_at desc, h.id desc limit 1)`,
             eq(extractions.team, query.team),
             inArray(extractions.status, ["filed", "dropped", "fixed"]),
             // Only the decisions of the user: not an action of Jev (WATCHTOWER_EXTRACTION_AUTO) or of the overseer, and
