@@ -1,35 +1,51 @@
 import { STOPPED_BY_USER } from "@watchtower/contract";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { guarded, runStopped } from "../src/abort.ts";
+import { createFetchQueue } from "../src/fetch-queue.ts";
+import type { GitHubPort } from "../src/github.ts";
 import { LEASE_LAPSED } from "../src/lease.ts";
 import { createToolset } from "../src/tools.ts";
-import { fakeClient, fakeGitHub, fakeLinear, RUN_CREATED_AT, RUNNER_ID } from "./fakes.ts";
+import { fakeClient, fakeGitHub, fakeLinear, question, RUN_CREATED_AT, RUNNER_ID, watchWithRuns } from "./fakes.ts";
 
 const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
 const worktree = "/repo/.worktrees/wt-12";
 const STOPPED_TEXT = "The run stopped: Stopped by the user.";
 
-// A toolset of a dev run, or of a handoff run with handoff, with the signal of a turn.
-function setup({ handoff = false, signal = true }: { handoff?: boolean; signal?: boolean } = {}) {
+// A toolset of a dev run, or of a handoff run with handoff, with the signal of a turn. queued: work.github as the turn
+// makes it (agent-turn.ts workFor), with its pushes in the queue of the fetches. prCheck: the PR check of
+// fix_extraction.
+function setup({
+  handoff = false,
+  signal = true,
+  queued = false,
+  prCheck = false,
+}: { handoff?: boolean; signal?: boolean; queued?: boolean; prCheck?: boolean } = {}) {
   const { fake, client } = fakeClient();
   const github = fakeGitHub();
   const linear = fakeLinear();
   const abort = new AbortController();
+  const base = vi.fn(async () => "main");
+  const queue = createFetchQueue(github as unknown as GitHubPort);
+  const workGithub = queued ? queue.queued(github as unknown as GitHubPort, abort.signal) : github;
   const toolset = createToolset({
     client,
     runId: "run1",
     issue: "WT-12",
     linear,
-    work: { run: { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree, createdAt: RUN_CREATED_AT, runner: RUNNER_ID }, linear, github, base: async () => "main" },
+    work: { run: { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree, createdAt: RUN_CREATED_AT, runner: RUNNER_ID }, linear, github: workGithub, base },
     ...(handoff ? { handoff: { prUrl } } : {}),
+    ...(prCheck ? { prCheck: { watchId: "w1", github, cwd: "/repo" } } : {}),
     kind: handoff ? "handoff" : "dev",
     ...(signal ? { signal: abort.signal } : {}),
   });
   const call = (name: string, args: Record<string, unknown> = {}) => toolset.tools.find((t) => t.name === name)!.handler(args, {});
   const text = (res: Awaited<ReturnType<typeof call>>) => (res.content[0] as { text: string }).text;
   const stop = () => abort.abort(STOPPED_BY_USER);
-  return { fake, github, linear, toolset, call, text, stop };
+  return { fake, github, linear, base, queue, toolset, call, text, stop };
 }
+
+// The end of each microtask and timer that is due now.
+const settle = () => new Promise((r) => setTimeout(r, 0));
 
 // A promise that the test settles: a call that is in flight until then.
 function pending() {
@@ -66,6 +82,15 @@ describe("guarded", () => {
     abort.abort(STOPPED_BY_USER);
     await expect(port.extractions.get("e1")).rejects.toThrow(STOPPED_TEXT);
     expect(fake.extractions.get).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects a function at the top of the port after the abort, and makes no call", async () => {
+    const github = fakeGitHub();
+    const abort = new AbortController();
+    const port = guarded(github, abort.signal);
+    abort.abort(STOPPED_BY_USER);
+    await expect(port.pushHead({ cwd: worktree, branch: "greg/wt-12" })).rejects.toThrow(STOPPED_TEXT);
+    expect(github.pushHead).not.toHaveBeenCalled();
   });
 });
 
@@ -158,6 +183,106 @@ describe("a stop of the turn during a tool call", () => {
     expect(github.markPrReady).not.toHaveBeenCalled();
   });
 
+  it("push_branch and open_pr: a push that waits in the queue of the fetches at the stop makes no call", async () => {
+    for (const [handoff, name, push] of [
+      [true, "push_branch", "pushHead"],
+      [false, "open_pr", "push"],
+    ] as const) {
+      const { fake, github, queue, call, text, stop } = setup({ handoff, queued: true });
+      const fetch = pending();
+      github.fetch.mockImplementationOnce(() => fetch.promise);
+      const fetched = queue.fetchOrigin("/repo");
+      const res = call(name, { title: "T", body: "B" });
+      // open_pr reads the decisions of the run just before its push.
+      if (!handoff) await expect.poll(() => fake.questions.list.mock.calls.length).toBe(1);
+      await settle();
+      stop();
+      fetch.resolve();
+      await fetched;
+      const done = await res;
+      expect(done.isError, name).toBe(true);
+      expect(text(done), name).toBe(STOPPED_TEXT);
+      expect(github[push], name).not.toHaveBeenCalled();
+    }
+  });
+
+  it("open_pr: a stop during the check of the worktree does not read the base", async () => {
+    const { github, base, call, text, stop } = setup();
+    github.uncommitted.mockImplementationOnce(async () => {
+      stop();
+      return [];
+    });
+    const res = await call("open_pr", { title: "T", body: "B" });
+    expect(res.isError).toBe(true);
+    expect(text(res)).toBe(STOPPED_TEXT);
+    expect(base).not.toHaveBeenCalled();
+  });
+
+  it("comment: a stop before the call writes no comment", async () => {
+    const { linear, call, text, stop } = setup();
+    stop();
+    const res = await call("comment", { body: "A note." });
+    expect(res.isError).toBe(true);
+    expect(text(res)).toBe(STOPPED_TEXT);
+    expect(linear.comment).not.toHaveBeenCalled();
+  });
+
+  it("record_decision: a stop while the decision is recorded writes no Linear comment", async () => {
+    const { fake, linear, call, text, stop } = setup();
+    fake.questions.record.mockImplementationOnce(async () => {
+      stop();
+      return question({ id: "d1", answer: { ...question().answer!, answeredBy: "agent" } });
+    });
+    const res = await call("record_decision", {
+      question: "SQLite or Postgres?",
+      options: [
+        { key: "a", label: "SQLite" },
+        { key: "b", label: "Postgres" },
+      ],
+      pick: "a",
+      reason: "The store is small.",
+    });
+    expect(JSON.parse(text(res))).toMatchObject({ status: "recorded, the Linear comment failed" });
+    expect(linear.comment).not.toHaveBeenCalled();
+  });
+
+  it("fix_extraction: a stop while the watch is read does not read the PR on GitHub", async () => {
+    const { fake, github, call, text, stop } = setup({ prCheck: true });
+    fake.watches.get.mockImplementationOnce(async () => {
+      stop();
+      return watchWithRuns({ id: "w1", prUrl });
+    });
+    const res = await call("fix_extraction", { extractionId: "e1", sha: "0123456789abcdef0123456789abcdef01234567" });
+    expect(res.isError).toBe(true);
+    expect(text(res)).toBe(STOPPED_TEXT);
+    expect(github.prState).not.toHaveBeenCalled();
+    expect(fake.extractions.fixed).not.toHaveBeenCalled();
+  });
+
+  it("test_post: a stop while the test watch is read does not read the test PR on GitHub", async () => {
+    const { fake, client } = fakeClient();
+    const github = fakeGitHub();
+    const abort = new AbortController();
+    const testUrl = "https://github.com/buzdyk/watchtower/pull/123";
+    fake.watches.list.mockImplementationOnce(async () => {
+      abort.abort(STOPPED_BY_USER);
+      return [watchWithRuns({ id: "wt", prUrl: testUrl })];
+    });
+    const toolset = createToolset({
+      client,
+      runId: "cr1",
+      issue: null,
+      kind: "check",
+      test: { pr: 123, repo: "buzdyk/watchtower", github, cwd: "/repo" },
+      signal: abort.signal,
+    });
+    const res = await toolset.tools.find((t) => t.name === "test_post")!.handler({ pr: 123, body: "A comment." }, {});
+    expect(res.isError).toBe(true);
+    expect((res.content[0] as { text: string }).text).toBe(STOPPED_TEXT);
+    expect(github.prHead).not.toHaveBeenCalled();
+    expect(github.commentPr).not.toHaveBeenCalled();
+  });
+
   it("record_extraction: a stop before the call records nothing", async () => {
     const { fake, call, text, stop } = setup();
     stop();
@@ -181,10 +306,12 @@ describe("a stop of the turn during a tool call", () => {
   });
 
   it("a toolset with no signal writes as before", async () => {
-    const { github, linear, call } = setup({ signal: false });
+    const { fake, github, linear, call } = setup({ signal: false });
     expect((await call("open_pr", { title: "T", body: "B" })).isError).toBeUndefined();
     expect(github.openDraftPr).toHaveBeenCalled();
     expect(linear.setStatus).toHaveBeenCalledWith("WT-12", "In Review");
+    expect((await call("record_extraction", { title: "Retry the sync", body: "It stops.", team: "WT" })).isError).toBeUndefined();
+    expect(fake.extractions.record).toHaveBeenCalled();
     const handoff = setup({ handoff: true, signal: false });
     expect((await handoff.call("push_branch")).isError).toBeUndefined();
     expect((await handoff.call("update_pr", { body: "New body", ready: true })).isError).toBeUndefined();
