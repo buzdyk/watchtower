@@ -128,8 +128,9 @@ merge of the base has no changes of its own.
   With no such commits or more than 50, or with `Watch.fullHandoff`, the shape has no range.
 - With a range, the pick reads only the own changes of these commits: the diff of a commit
   against its parent, and of a merge commit against the merge of its parents that git makes
-  again (`git show --remerge-diff`). Jev and rule 4 get these paths, not the branch against its
-  base.
+  again (`git show --remerge-diff`). Jev, rule 4 and the size rule get these paths and their
+  line counts, not the branch against its base. The range records these paths in `files`, at
+  most 100. `files` is null when the pick did not read them.
 - With a range, the first message starts with a range block. The review and the proof read
   only the changes of the commits of the range, and post no finding on other code.
 
@@ -139,6 +140,8 @@ The Jev call `handoff` sends the title and the description of the issue. It also
 of the files that the branch changes, each with its count of added lines and removed lines. It
 sends the first 100 paths and the count of the other paths. It sends no diff and no file content.
 It goes through the request path and the filter of [ADR 0015](0015-the-text-that-goes-to-jev.md).
+With a range, the files are the files of the range, and a line after the issue tells Jev that the
+run reviews again only the changes of a merge after a review round.
 
 ### The instructions of a handoff run
 
