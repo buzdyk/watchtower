@@ -72,8 +72,9 @@ Rejected:
 - The file of the publish check, `packages/runner/src/publish-check.ts`, is a hold path of
   [ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md), in the default hold paths,
   as `merge-check.ts` is. A person who edits the `merge_hold_paths` of a team
-  ([ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md)) keeps it in the list. The settings write does not check this. It writes to GitHub and
-  Linear with the tokens of the runner process, so a person merges a change to it.
+  ([ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md)) keeps it in the list. A save of the
+  settings does not check this. The publish check writes to GitHub and Linear with the tokens of
+  the runner process, so a person merges a change to it.
 - A runner with no `GH_TOKEN` writes the GitHub release with the token that `gh` finds next:
   `GITHUB_TOKEN`, or the stored login of `gh`. With no token, the release keeps `publishError`
   and gets no Linear comment. The runner does not start with no `LINEAR_TOKEN`.

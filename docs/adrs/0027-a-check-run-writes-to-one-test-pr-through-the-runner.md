@@ -85,8 +85,8 @@ the target repo is unknown, not that the PR is the test PR.
 
 Two files are hold paths of ADR 0021, in the default hold paths. A person who edits the
 `merge_hold_paths` of a team
-([ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md)) keeps them in the list. The settings write does not check this. A
-person merges a change to them:
+([ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md)) keeps them in the list. A save of
+the settings does not check this. A person merges a change to them:
 
 - `packages/runner/src/test-tools.ts`: the test tools and their gate.
 - `packages/runner/src/pr-url.ts`: the PR number and the repo of a URL, and the test PR match. The
