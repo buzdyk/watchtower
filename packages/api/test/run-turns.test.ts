@@ -85,7 +85,7 @@ describe("the turn log", () => {
   it("an interrupt ends the turn interrupted, and the turn of a usage-limit wakeup waits from its dueAt", async () => {
     const { client, db } = await setup();
     const run = await claimed(client);
-    const resumeAt = new Date(Date.now() + 150).toISOString();
+    const resumeAt = new Date(Date.now() + 1000).toISOString();
     const interrupted = await client.runs.interrupt(run.id, "Usage limit.", { resumeAt, runner: RUNNER });
     const wakeup = await wakeupOf(db, run.id);
     expect(wakeup).toMatchObject({ reason: "usage-limit", dueAt: resumeAt });
@@ -328,7 +328,7 @@ describe("the turn log", () => {
   it("the claim of a run sent back to the queue after a usage-limit cut starts turn 2 with reason usage-limit, waiting from the dueAt", async () => {
     const { client, db } = await setup();
     const run = await claimed(client);
-    const resumeAt = new Date(Date.now() + 150).toISOString();
+    const resumeAt = new Date(Date.now() + 1000).toISOString();
     const interrupted = await client.runs.interrupt(run.id, "Usage limit.", { resumeAt, runner: RUNNER });
     const wakeup = await wakeupOf(db, run.id);
     await sleep(Date.parse(resumeAt) - Date.now() + 5);
