@@ -299,7 +299,7 @@ describe("the runner lease", () => {
 });
 
 describe("the lease check of the runner report (WT-893)", () => {
-  // The stored report and its reportedAt do not change on a 409.
+  // The stored report and its reportedAt do not change.
   const unchanged = async (client: Client, before: RunnerState) => expect(await client.runner.get({ team: "WT" })).toEqual(before);
 
   it("stores the report of the holder of a lease that did not expire", async () => {

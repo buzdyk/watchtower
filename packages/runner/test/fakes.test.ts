@@ -19,8 +19,6 @@ describe("fakeClient", () => {
     expect(fake.runner.endDrain).toHaveBeenCalledTimes(1);
   });
 
-  // The rule of the API: the stored report does not keep the runner, and a report from a runner that does not hold
-  // the lease gets 409 with the holder (WT-893).
   it("drops the runner from the report and answers 409 to a report from a runner that does not hold the lease", async () => {
     const { fake } = fakeClient();
     const A = "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01";
