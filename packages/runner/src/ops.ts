@@ -918,7 +918,7 @@ export function createOps({
   // commit of origin/main that the release did not merge into HEAD.
   async function mergedPrs(prevSha: string): Promise<MainLine> {
     const { gitHubName, why } = await origin(cwd);
-    if (!gitHubName) throw new Error(`the runner cannot read the GitHub repo of the origin of the checkout: ${why}`);
+    if (!gitHubName) throw new Error(`the supervisor cannot read the GitHub repo of the origin of the checkout: ${why}`);
     const log = await gitOutput(["log", "--date-order", "--reverse", MAIN_LINE_FORMAT, `${prevSha}..${await rangeEnd()}`], true);
     return parseMainLine(log, gitHubName);
   }

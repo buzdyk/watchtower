@@ -1631,7 +1631,7 @@ describe("a release", () => {
       await call(OP_EXECUTE);
       await call(OP_HEALTH);
       await call(OP_FINISH, { status: "done", summary: "Released." });
-      const error = `The release has no PR list: git cannot read the PRs since ${PREV.slice(0, 12)}: ${MERGE_BASE} exited with ${exitCode}: ${output || "no output"}.`;
+      const error = `The release has no PR list: the supervisor cannot read the PRs since ${PREV.slice(0, 12)}: ${MERGE_BASE} exited with ${exitCode}: ${output || "no output"}.`;
       expect(tools.finished()!.release).toMatchObject({ prs: [], commits: [], prsError: error });
       expect(tools.finished()!.summary).toContain(error);
       expect(exec.lines().some((l) => l.startsWith("git log --date-order "))).toBe(false);
@@ -1678,9 +1678,9 @@ describe("a release", () => {
     await call(OP_FINISH, { status: "done", summary: "Released." });
     expect(tools.finished()!.release!.prs).toEqual([]);
     expect(tools.finished()!.release!.commits).toEqual([]);
-    expect(tools.finished()!.summary).toContain("The release has no PR list: git cannot read the PRs since cccccccccccc");
+    expect(tools.finished()!.summary).toContain("The release has no PR list: the supervisor cannot read the PRs since cccccccccccc");
     const prsError = tools.finished()!.release!.prsError!;
-    expect(prsError).toMatch(/^The release has no PR list: git cannot read the PRs since cccccccccccc: .*fatal: bad revision\.$/);
+    expect(prsError).toMatch(/^The release has no PR list: the supervisor cannot read the PRs since cccccccccccc: .*fatal: bad revision\.$/);
     expect(tools.finished()!.summary.split("\n\n")).toContain(prsError);
   });
 
@@ -1985,7 +1985,7 @@ describe("mergedPrs: the main line of a release in a git repo", () => {
     const prev = commit("base");
     git("remote", "set-url", "origin", "https://user:secret@gitlab.com/o/r.git");
     const err = await ops.mergedPrs(prev).catch((e: Error) => e);
-    expect(err).toEqual(new Error("the runner cannot read the GitHub repo of the origin of the checkout: the origin is not a GitHub URL"));
+    expect(err).toEqual(new Error("the supervisor cannot read the GitHub repo of the origin of the checkout: the origin is not a GitHub URL"));
   });
 
   it("gives the PR URLs with the current name of the repo when the origin has an old name (WT-900)", async () => {
