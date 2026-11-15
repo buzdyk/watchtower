@@ -126,8 +126,8 @@ merge of the base has no changes of its own.
   range: `from` is the `coversSha` of the newest round, `to` the head at the pick, and
   `commits` the commits with changes of their own, at most 50. The shape records the range.
   With no such commits or more than 50, or with `Watch.fullHandoff`, the shape has no range.
-- Two cases hide code from the range, so the pick drops it, and the pick and the review read
-  the whole branch. The log gets one line for each drop.
+- In each case of the table, the pick drops the range, and the pick and the review read the
+  whole branch. The log gets one line for each drop.
 
   | Case | Why the range hides code |
   | -- | -- |
@@ -146,8 +146,11 @@ merge of the base has no changes of its own.
   only the changes of the commits of the range, and post no finding on other code.
 - The watch page shows the range on the shape line of the run: `from..to` as short SHAs with a
   link to the compare view, and the count of commits.
-- `scripts/handoff-stats` gives a run with a range rows of its own, the shape with `+range`, in
-  each table of `--shapes` and `--buckets`. Its size band is `range`. The misses of a merged PR
+- `scripts/handoff-stats` gives a run with a range rows of its own, with `+range` in the key:
+  in the main table and the shapes table the shape (`output/light+range`), in the pLight and
+  the pOutput tables the bucket (`0.90-0.95+range`), and in the review reasons table the reason
+  (`jev+range`). In the size bands table its band is `range` (`range/light`). The review paths
+  table counts a run with a range together with the other runs. The misses of a merged PR
   (the `merged` column, the extractions and the reverts) count on the last handoff run on the
   PR before the merge with no range, which reviewed the whole branch. With no such run, they
   count on the last handoff run before the merge.
