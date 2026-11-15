@@ -12,7 +12,20 @@ export const READS = {
   runs: ["runs", "run_stacks", "run_usage"],
   watches: ["watches"],
   chats: ["chats", "runs", "extractions"],
-  chat: ["chats", "runs", "run_stacks", "run_usage", "suggestions", "searches", "messages", "wakeups", "issues", "issue_blockers"],
+  // GET /chats/:id gives the counts of the extractions of the chat.
+  chat: [
+    "chats",
+    "runs",
+    "run_stacks",
+    "run_usage",
+    "suggestions",
+    "searches",
+    "messages",
+    "wakeups",
+    "issues",
+    "issue_blockers",
+    "extractions",
+  ],
   watch: ["watches", "runs", "run_stacks", "run_usage", "suggestions", "searches", "messages", "wakeups", "issues", "issue_blockers"],
   messages: ["messages"],
   // An extraction and an ask give the chat that Chat started about it (startedChatId).

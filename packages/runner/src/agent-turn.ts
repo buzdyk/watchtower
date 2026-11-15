@@ -75,6 +75,9 @@ export type TurnEnd = {
   // The note of drain_stop: the agent stopped the turn at a safe point for a drain. The outcome is interrupted, and
   // the interrupt makes a drained wakeup.
   drained?: string;
+  // The answer that each open question of the run gets from watchtower with the failed update (closeQuestions of
+  // PATCH /runs/:id). The failed run reads no answer.
+  closeQuestions?: string;
   // True when the abort deadline of the lease aborted the turn (LEASE_LAPSED), also when the end of the turn drops
   // the error, for example after ask_question or drain_stop, and when the lease is lapsed at the end of the turn, for
   // example after a lapse during the wait for the activity posts. Another runner can hold the run.
@@ -102,7 +105,8 @@ export const NO_TURN = new Set<string>(["scoping-complete", "file-extraction", "
 const BASE_TOOLS = ["Read", "Glob", "Grep"];
 const DEV_TOOLS = [...BASE_TOOLS, "Edit", "Write", "Bash"];
 // A handoff run starts subagents and runs the skills that the steps of its shape call (ADR 0009, ADR 0031).
-const HANDOFF_TOOLS = [...DEV_TOOLS, "Agent", "Skill"];
+// SendMessage: the main agent sends the reviewer agent of a light review the fixes for its verdicts.
+const HANDOFF_TOOLS = [...DEV_TOOLS, "Agent", "SendMessage", "Skill"];
 // The skills of a handoff run with no stored shape: it started with /handoff-pr before the runner picked shapes, and
 // keeps them on each resume (ADR 0009, ADR 0031). The names in the lists of skills are of skills of the bundle
 // (ADR 0034).
@@ -399,6 +403,8 @@ export function createAgentTurn({
     // True from the call of query(), or of onStart after a failed PR check or bundle load: the wakeups of the turn
     // have their acks. A stop before it is a stop before the turn started.
     let started = false;
+    // The answer to the open questions of the run when the PR check refused the turn (prRefusal).
+    let refusedPr: string | undefined;
     // True from the call of query(). A turn with no query gets no stop activity.
     let queried = false;
     // The plugin directory of the turn. The end of the turn removes it.
@@ -412,6 +418,7 @@ export function createAgentTurn({
         // message of the turn.
         started = true;
         await onStart?.(false);
+        refusedPr = masked(prRefusal(pr), env);
         throw new TurnError(pr.error);
       }
       // The instructions of the turn (ADR 0034). With no bundle the agent does not start: no fallback to the checkout.
@@ -531,6 +538,7 @@ export function createAgentTurn({
                     checks,
                     scoping,
                     bundle.dir,
+                    implementing,
                   ),
             },
             hooks: {
@@ -759,7 +767,8 @@ export function createAgentTurn({
         log(`turn of run ${r.id}: ${said}. The run stays failed.`);
         await endMessage(masked(`${failedTurn(replied)}: ${said}.`, env));
       }
-      return end({ outcome: "failed", error });
+      // A run that the PR check fails answers its open questions in the same write. Else they block Mark done.
+      return end({ outcome: "failed", error, ...(refusedPr !== undefined ? { closeQuestions: refusedPr } : {}) });
     }
     // The run that holds the draft waits for the publish, and the publish ends the run done. A clean draft
     // publishes with no click. A draft that the API refuses waits for the user. A turn after the publish
@@ -840,7 +849,7 @@ export function createAgentTurn({
   // keeps its URL and the time of the open: GitHub redirects the old URL. A failed read of the repo name throws.
   async function watchPr(watchId: string, cwd: string, branch: string): Promise<OpenPr> {
     const open = await github.findOpenPr({ cwd, branch });
-    if (!open) throw new Error(`${branch} has no open PR.`);
+    if (!open) throw new NoOpenPrError(`${branch} has no open PR.`);
     const { prUrl } = await client.watches.get(watchId);
     if (!prUrl) {
       await client.watches.setPr(watchId, { prUrl: open.url, openedAt: open.createdAt });
@@ -860,16 +869,26 @@ export function createAgentTurn({
   // The PR that a handoff, merge or answer run works on in this turn: the PR that the start checked, or on a
   // resume the PR of the watch, checked again. Else the reason that the run fails. On a resume, a merge run
   // also needs the base prBase: the user can retarget the PR while the run waits.
-  async function runPr(r: Working, cwd: string): Promise<{ url: string } | { error: string }> {
+  // closed: the PR of the watch when the branch has no open PR, else null. A failed read of the watch gives null.
+  async function runPr(r: Working, cwd: string): Promise<{ url: string } | { error: string; closed: string | null }> {
     if (r.checkedPr) return { url: r.checkedPr };
-    if (!r.branch) return { error: `A ${r.kind} run has no branch.` };
+    if (!r.branch) return { error: `A ${r.kind} run has no branch.`, closed: null };
     try {
       const open = await watchPr(r.watchId!, cwd, r.branch);
       const error = r.kind === "merge" ? mergeBaseError(open) : null;
-      return error ? { error } : { url: open.url };
+      return error ? { error, closed: null } : { url: open.url };
     } catch (err) {
-      return { error: message(err) };
+      const closed =
+        err instanceof NoOpenPrError ? await client.watches.get(r.watchId!).then((w) => w.prUrl, () => null) : null;
+      return { error: message(err), closed };
     }
+  }
+
+  // The answer to the open questions of a run that the PR check fails: it names the PR of the run. With no PR of the
+  // watch, the error of the check names what failed.
+  function prRefusal({ error, closed }: { error: string; closed: string | null }): string {
+    const why = closed ? `${closed} is no longer open.` : /[.!?]$/.test(error) ? error : `${error}.`;
+    return `The run failed: ${why} No run reads this answer.`;
   }
 
   // Null when the run ends with a PR, or with a document of its issue and a branch with no work, else the reason that it
@@ -945,3 +964,6 @@ export function createAgentTurn({
 
 // The reason that a turn ends before its agent starts. Its message is the error of the run.
 class TurnError extends Error {}
+
+// The branch of a run has no open PR: the PR of the run merged or closed, or the branch never had one.
+class NoOpenPrError extends Error {}

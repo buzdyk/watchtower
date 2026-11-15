@@ -171,6 +171,15 @@ async function closeOpsWatch(tx: Store, row: RunRow, at: string) {
   await closeIfNoBlocker(tx, row.watchId, at, "run-end");
 }
 
+// A failed run reads no answer, so each open question of the run gets an answer from watchtower with no wakeup, as at
+// Close of a chat. Else the questions stay open and block Mark done (WT-704).
+async function closeRunQuestions(tx: Store, runId: string, answerText: string, at: string) {
+  await tx
+    .update(questions)
+    .set({ status: "answered", answerText, answeredBy: "watchtower", answeredAt: at })
+    .where(and(eq(questions.runId, runId), eq(questions.status, "open")));
+}
+
 // A scoping run that ends done closes its watch when its draft is published with a child (closePublishedParent).
 // The publish usually completes the draft after the end of the run: then /drafts/:root/publish/done closes it.
 async function endParentWatch(tx: Store, before: RunRow, row: RunRow) {
@@ -726,14 +735,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         // size, so the read checks above stop a second change to running and a change to waiting of a run that
         // is not running. The WHERE is a second protection.
         if (!row) throw conflict(input.status === "waiting" ? RUN_IS_NOT_RUNNING : RUN_IS_RUNNING);
-        // The failed run reads no answer, so its open questions get one from watchtower with no wakeup, as at Close of a
-        // chat. Else they stay open and block Mark done (WT-704).
-        if (closeQuestions !== undefined) {
-          await tx
-            .update(questions)
-            .set({ status: "answered", answerText: closeQuestions, answeredBy: "watchtower", answeredAt: at })
-            .where(and(eq(questions.runId, run.id), eq(questions.status, "open")));
-        }
+        if (closeQuestions !== undefined) await closeRunQuestions(tx, run.id, closeQuestions, at);
         // The agent of the run has its first Agent SDK session: it can resume. Each user message of the
         // watch that waits then gets a chat-reply wakeup for the run. The wakeups come before the end of an
         // ops watch, so that its checks of Mark done see them and the watch stays open.
@@ -749,7 +751,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
     })
     // The runner stopped before the turn of the run ended. The run is interrupted and gets a wakeup, so a
     // poll resumes it, or it fails after INTERRUPT_LIMIT interrupts in a row, so that a run that stops the
-    // runner each time does not loop.
+    // runner each time does not loop. The failed run closes its open questions (closeRunQuestions).
     // With resumeAt, the turn ended at a Claude usage limit: the wakeup is usage-limit, due at resumeAt, and the
     // limit does not count it. With drained, the agent stopped the turn at a safe point for a drain (drain_stop): the
     // wakeup is drained, and the limit does not count it. With a runner, 409 RUN_TURN_OF_OTHER_RUNNER when the turn is
@@ -768,6 +770,8 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
             .set({ status: "failed", error, forcedAt: null, updatedAt: at, statusAt: at })
             .where(eq(runs.id, run.id))
             .returning(fields(runs));
+          // The open questions close in the same write, before the checks of Mark done of an ops watch.
+          await closeRunQuestions(tx, run.id, `The run failed: ${error} No run reads this answer.`, at);
           if (!row!.sdkSessionId) await withdrawWaitingFixes(tx, row!);
           await endOpsWatch(tx, run, row!);
           return withStack(tx, row!);

@@ -278,6 +278,16 @@ export function createClient(options: ClientOptions) {
       close: (chatId: string) => call("POST", `/chats/${id(chatId)}/close`, s.Chat),
       // Opens a closed chat again. An open chat stays as it is.
       open: (chatId: string) => call("POST", `/chats/${id(chatId)}/open`, s.Chat),
+      // The user asks for a new summary title: 202 with the chat. 409 while a request waits, and before the first
+      // summary title. A closed chat also takes it.
+      refreshTitle: (chatId: string) => call("POST", `/chats/${id(chatId)}/title/refresh`, s.ChatWithRuns),
+      // The runner gives the summary title of the chat. 409 when requestedAt is not the request of the chat: a newer
+      // request waits, or a title is there.
+      setTitle: (chatId: string, input: s.SetChatTitle) => call("POST", `/chats/${id(chatId)}/title`, s.Chat, input),
+      // The chats of the team that wait for a summary title: the refresh requests, oldest first, then the chats with no
+      // summary title and a message of the main agent, newest first. At most limit, 10 by default.
+      pendingTitles: ({ team, limit }: TeamOption & { limit?: number }) =>
+        call("GET", `/runner/chat-titles/pending${query({ team, limit })}`, z.array(s.PendingChatTitle)),
     },
     watches: {
       // Starts the watch and its first run. 409 when the issue has a watch that is not done or an active run,
@@ -493,9 +503,10 @@ export function createClient(options: ClientOptions) {
       setBundle: (runId: string, input: { bundleVersionId: string; runner: string }, options?: RequestOptions) =>
         call("PATCH", `/runs/${id(runId)}`, s.Run, input satisfies s.UpdateRun, options),
       // The runner stopped before the turn of the running run ended. The run is interrupted and gets a
-      // runner-restarted wakeup, or is failed after INTERRUPT_LIMIT of them in a row. With resumeAt, the turn
-      // ended at a Claude usage limit: the wakeup is usage-limit, due at resumeAt, and the run does not fail. With
-      // drained, the agent stopped at a safe point for a drain: the wakeup is drained, and the run does not fail.
+      // runner-restarted wakeup, or is failed after INTERRUPT_LIMIT of them in a row. The fail answers each open
+      // question of the run, from watchtower, with no wakeup. With resumeAt, the turn ended at a Claude usage limit:
+      // the wakeup is usage-limit, due at resumeAt, and the run does not fail. With drained, the agent stopped at a
+      // safe point for a drain: the wakeup is drained, and the run does not fail.
       // 409 when the run is not running, or, with a runner, when the turn of the run is of another runner.
       // UnreadableRunError when the run of a 2xx does not parse: the api did the interrupt.
       interrupt: async (runId: string, reason: string, more: Omit<s.InterruptRun, "reason"> = {}, options?: RequestOptions): Promise<s.Run> =>

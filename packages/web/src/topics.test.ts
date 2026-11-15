@@ -29,6 +29,12 @@ describe("READS", () => {
     expect(READS.allExtractions).toContain("chats");
   });
 
+  // GET /chats and GET /chats/:id give the counts of the extractions of each chat.
+  it("gives extractions for the chats and the chat", () => {
+    expect(READS.chats).toContain("extractions");
+    expect(READS.chat).toContain("extractions");
+  });
+
   // GET /watches/:id gives each run with its stack. GET /stacks reads the snapshot, not run_stacks. GET /done
   // does not read run_stacks, so a stack report does not load the done list again.
   it("gives run_stacks for the watch view, not for the stacks or the done list", () => {
