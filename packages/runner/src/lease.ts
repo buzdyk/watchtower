@@ -139,7 +139,6 @@ export function createLease({
     renewDuring,
     lapsed: () => leaseLapsed,
     lost: () => leaseLost,
-    // Aborts when takeLease() gives lost.
     lostSignal: lostController.signal,
     held: () => leaseHeld,
     // The time since the request of the last held take, on the monotonic clock. Infinity before the first.
