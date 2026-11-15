@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, count, desc, eq, exists, inArray, isNotNull, isNull, ne, notExists, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, exists, gt, inArray, isNotNull, isNull, ne, notExists, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { Hono } from "hono";
 import {
   ActivityListQuery,
@@ -202,14 +203,31 @@ export async function answerWaits(store: Reader, watchId: string): Promise<boole
   return answer !== undefined;
 }
 
+// A later round on the repo and the PR of the round of reviews: the order of GET /reviews (createdAt, then seq). The
+// repo matches with no regard to letter case, as GET /reviews.
+function laterRound(store: Store) {
+  const later = alias(reviews, "later_reviews");
+  return store
+    .select({ id: later.id })
+    .from(later)
+    .where(
+      and(
+        sql`lower(${later.repo}) = lower(${reviews.repo})`,
+        eq(later.pr, reviews.pr),
+        or(gt(later.createdAt, reviews.createdAt), and(eq(later.createdAt, reviews.createdAt), gt(later.seq, reviews.seq))),
+      ),
+    );
+}
+
 // The check of Mark done that keeps the watch open, with the text of its 409. Null when all the checks pass.
 // A queued run would start after the end, so it blocks the same as a running, waiting or interrupted run. An open
 // question blocks, because its answer resumes the run. An open question of a stopped run does not block: its answer is
 // stored, and it resumes no run. An open finding in a review of a run of the watch blocks: a finding with no answer, or
 // a finding with a disputed answer. An open finding of a review whose reviewer run is stopped does not block: no
-// verdict comes from that run. A message that waits for the agent blocks, because it resumes the run (messageWaits:
-// after a merge, only a message with a wakeup that waits). An answer that
-// waits for its run blocks, because the resume of a done watch fails. An extraction that the runner files is still
+// verdict comes from that run. An open finding of a round with a later round on the same repo and PR does not block:
+// the later round replaces it, as in the merge check of the runner. A message that waits for the agent blocks, because
+// it resumes the run (messageWaits: after a merge, only a message with a wakeup that waits). An answer that waits for
+// its run blocks, because the resume of a done watch fails. An extraction that the runner files is still
 // unfiled. The unfiled check is last, and the merged-PR check of the runner matches its text with isUnfiledBlock: when
 // it is the block, the runner files the leftover extractions (ADR 0016).
 // skip: a run that does not block.
@@ -237,7 +255,14 @@ export async function doneBlocker(store: Store, watch: Watch, skip?: string): Pr
       .from(findings)
       .innerJoin(reviews, eq(reviews.id, findings.reviewId))
       .innerJoin(runs, eq(runs.id, reviews.reviewerRunId))
-      .where(and(eq(runs.watchId, watch.id), eq(findings.status, "open"), isNull(runs.stoppedAt)))
+      .where(
+        and(
+          eq(runs.watchId, watch.id),
+          eq(findings.status, "open"),
+          isNull(runs.stoppedAt),
+          notExists(laterRound(store)),
+        ),
+      )
       .limit(1),
   );
   if (finding) return "a review of the watch has an open finding";

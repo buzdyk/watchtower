@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
+import { eq } from "drizzle-orm";
 import { runs, watches } from "../src/db/schema.ts";
 import { agentRun, answerInput, findingInput, issueInput, questionInput, reviewInput, setup } from "./helpers.ts";
 
@@ -332,5 +333,73 @@ describe("mark done with an open finding", () => {
     await client.reviews.addFinding(review.id, { ...findingInput("B1"), severity: "blocking" });
     await client.runs.update(reviewer, { status: "done" });
     expect((await client.watches.done(author.watchId!)).doneAt).not.toBeNull();
+  });
+});
+
+// A later round on the same repo and PR replaces an earlier round for Mark done, as in the merge check of the runner.
+describe("mark done with an open finding in an earlier round", () => {
+  // The author run, and a done reviewer run with a round on the PR that has an open finding.
+  async function openRound() {
+    const t = await setup();
+    const author = await t.client.runs.update((await agentRun(t.client, "WT-1")).id, { status: "done" });
+    const reviewer = await reviewRun(t.db, author);
+    const review = await t.client.reviews.create(reviewInput(reviewer));
+    await t.client.reviews.addFinding(review.id, { ...findingInput("B1"), severity: "blocking" });
+    await t.client.runs.update(reviewer, { status: "done" });
+    return { ...t, author };
+  }
+
+  // A later round of a done reviewer run of the watch, with an open finding when finding is set.
+  async function laterRound(t: Awaited<ReturnType<typeof openRound>>, input: { repo?: string; pr?: number; finding?: boolean } = {}) {
+    const { finding, ...round } = input;
+    const reviewer = await reviewRun(t.db, t.author);
+    const review = await t.client.reviews.create({ ...reviewInput(reviewer), ...round });
+    if (finding) await t.client.reviews.addFinding(review.id, { ...findingInput("B1"), severity: "blocking" });
+    await t.client.runs.update(reviewer, { status: "done" });
+    return review;
+  }
+
+  it("returns 409 while the newest round of the PR has an open finding", async () => {
+    const t = await openRound();
+    expect(await errorOf(t.client.watches.done(t.author.watchId!))).toMatchObject({
+      status: 409,
+      body: { error: "a review of the watch has an open finding" },
+    });
+  });
+
+  it("does not block on the finding when a later round exists on the same repo and PR", async () => {
+    const t = await openRound();
+    await laterRound(t);
+    expect((await t.client.watches.done(t.author.watchId!)).doneAt).not.toBeNull();
+  });
+
+  it("does not block on the finding when the repo of the later round differs only in letter case", async () => {
+    const t = await openRound();
+    await laterRound(t, { repo: "Buzdyk/Rental-Ledger" });
+    expect((await t.client.watches.done(t.author.watchId!)).doneAt).not.toBeNull();
+  });
+
+  it("returns 409 when the later round is only on another PR", async () => {
+    const t = await openRound();
+    await laterRound(t, { pr: 8 });
+    expect(await errorOf(t.client.watches.done(t.author.watchId!))).toMatchObject({
+      status: 409,
+      body: { error: "a review of the watch has an open finding" },
+    });
+  });
+
+  it("does not block on the finding of the newest round when its reviewer run is stopped", async () => {
+    const t = await openRound();
+    await t.db.update(runs).set({ stoppedAt: new Date().toISOString() }).where(eq(runs.kind, "review"));
+    expect((await t.client.watches.done(t.author.watchId!)).doneAt).not.toBeNull();
+  });
+
+  it("returns 409 from the newest round when it has an open finding too", async () => {
+    const t = await openRound();
+    await laterRound(t, { finding: true });
+    expect(await errorOf(t.client.watches.done(t.author.watchId!))).toMatchObject({
+      status: 409,
+      body: { error: "a review of the watch has an open finding" },
+    });
   });
 });
