@@ -399,7 +399,6 @@ export function createRunner({
     startRun: turns.startRun,
     prLimit: {
       max: () => settings.current().maxOpenPrs,
-      releaseTestPr: () => settings.current().releaseTestPr,
       closed: prFlow.closedPr,
       everyMs: mergeMs,
     },

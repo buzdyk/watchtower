@@ -158,8 +158,6 @@ export function createClaim({
   prLimit?: {
     // max_open_prs of the settings of the team, read at each claim. Null: no limit.
     max: () => number | null;
-    // The number of the test PR of the release checks, or null.
-    releaseTestPr: () => number | null;
     // True when the merged check saw the PR of the watch closed with no merge.
     closed: (watchId: string, prUrl: string) => boolean;
     // The claim reads the open watches at most once each everyMs. The end of a dev run of this runner starts a read at
@@ -599,7 +597,7 @@ export function createClaim({
     const ended = [...endedDevRuns];
     try {
       const watches = await client.inProgress.list();
-      prWatches = openPrWatches(watches, { team, releaseTestPr: prLimit.releaseTestPr(), closed: prLimit.closed });
+      prWatches = openPrWatches(watches, { team, closed: prLimit.closed });
       prsRead = true;
       if (devRunEnds === ends) prsReadAt = at;
       for (const id of ended) endedDevRuns.delete(id);

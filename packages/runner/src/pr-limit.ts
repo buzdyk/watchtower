@@ -8,12 +8,6 @@ import type { InProgressWatch, Team } from "@watchtower/contract";
 // The statuses of a dev run that runs: the run has a turn, or waits for an answer in its turn.
 const RUNS = new Set(["running", "waiting"]);
 
-// The PR number of a GitHub PR URL, or null for another URL.
-const numberOf = (url: string): number | null => {
-  const found = /\/pull\/(\d+)(?:$|[/?#])/.exec(url)?.[1];
-  return found ? Number(found) : null;
-};
-
 // The IDs of the watches of the team that count as open PRs: each watch of the team that is not done and has an issue,
 // with a PR that did not merge and did not close (closed: the merged check saw it closed), or with a dev run that runs
 // as its newest run. A PR that a merge hold path holds for a person counts. The test PR of the release checks
@@ -21,10 +15,10 @@ const numberOf = (url: string): number | null => {
 // (GET /in-progress).
 export function openPrWatches(
   watches: readonly InProgressWatch[],
-  { team, releaseTestPr, closed }: { team: Team; releaseTestPr: number | null; closed: (watchId: string, prUrl: string) => boolean },
+  { team, closed }: { team: Team; closed: (watchId: string, prUrl: string) => boolean },
 ): Set<string> {
   const openPr = (w: InProgressWatch, prUrl: string) =>
-    w.prMergedAt === null && !closed(w.id, prUrl) && (releaseTestPr === null || numberOf(prUrl) !== releaseTestPr);
+    w.prMergedAt === null && !closed(w.id, prUrl);
   const devRuns = (w: InProgressWatch) => w.latestRun?.kind === "dev" && RUNS.has(w.latestRun.status);
   return new Set(
     watches

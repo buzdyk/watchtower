@@ -10,8 +10,8 @@ function watch(id: string, over: Partial<InProgressWatch> = {}): InProgressWatch
   return { ...w, issueTitle: null, runCount: 1, doneRuns: 1, latestRun: null, openQuestions: 0, unfiledExtractions: 0, ...over };
 }
 
-const count = (watches: InProgressWatch[], { releaseTestPr = null as number | null, closed = new Set<string>() } = {}) =>
-  openPrWatches(watches, { team: "WT", releaseTestPr, closed: (id, url) => closed.has(`${id} ${url}`) }).size;
+const count = (watches: InProgressWatch[], { closed = new Set<string>() } = {}) =>
+  openPrWatches(watches, { team: "WT", closed: (id, url) => closed.has(`${id} ${url}`) }).size;
 
 describe("openPrWatches", () => {
   it("counts each open watch of the team with a PR that did not merge", () => {
@@ -35,10 +35,9 @@ describe("openPrWatches", () => {
     expect(count([watch("1"), watch("2")], { closed })).toBe(1);
   });
 
-  // The test PR of the release checks never merges (WT-924, Open). Its watch has no issue.
-  it("does not count the test PR of the release checks, or a watch with no issue", () => {
-    expect(count([watch("7"), watch("8", { issue: null })], { releaseTestPr: 7 })).toBe(0);
-    expect(count([watch("7")], { releaseTestPr: null })).toBe(1);
+  // The test PR of the release checks never merges. Its watch has no issue.
+  it("does not count a watch with no issue", () => {
+    expect(count([watch("7"), watch("8", { issue: null })])).toBe(1);
   });
 
   // A dev run that runs opens a PR at its end: it counts as an open PR before its PR exists.

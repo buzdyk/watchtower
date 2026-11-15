@@ -115,7 +115,7 @@ function claimOf({
     handoffShape,
     beat: () => () => {},
     startRun,
-    ...(maxOpenPrs && { prLimit: { max: maxOpenPrs, releaseTestPr: () => null, closed: () => false, everyMs: PR_EVERY_MS } }),
+    ...(maxOpenPrs && { prLimit: { max: maxOpenPrs, closed: () => false, everyMs: PR_EVERY_MS } }),
     now: () => clock.now,
     log: (line) => lines.push(line),
   });

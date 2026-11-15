@@ -224,6 +224,18 @@ describe("claim", () => {
       expect(fake.runner.report).toHaveBeenLastCalledWith(expect.objectContaining({ openPrs: { count: 2, limit: 3 } }), WT);
     });
 
+    // The watch of the test PR of the release checks has no issue, so it does not count. A PR of a watch with an issue
+    // counts, also with the number of the test PR: it can be a PR of another repo.
+    it("counts a PR of a watch with an issue that has the number of the test PR of the release checks", async () => {
+      const store = await storeSettings({ maxOpenPrs: 2, releaseTestPr: 7 });
+      const { fake, runner } = setup({ queue: [], settings: store.settings });
+      const otherRepo = { ...openPr(1), id: "w7", issue: "WT-7", prUrl: "https://github.com/buzdyk/hapsland/pull/7" } as InProgressWatch;
+      const testPr = { ...openPr(7), issue: null } as InProgressWatch;
+      fake.inProgress.list.mockResolvedValue([otherRepo, testPr]);
+      await runner.claim();
+      expect(fake.runner.report).toHaveBeenCalledWith(expect.objectContaining({ openPrs: { count: 1, limit: 2 } }), WT);
+    });
+
     it("claims with no skipDev when the setting has no limit", async () => {
       const store = await storeSettings({ maxOpenPrs: null });
       const { fake, runner } = setup({ queue: [], settings: store.settings });
