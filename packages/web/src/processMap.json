@@ -275,7 +275,7 @@
           "name": "mergePr",
           "from": "PrOpen",
           "to": "PrMerged",
-          "what": "The user merges the PR, the overseer after a handoff run ends done, or the runner when the merge rule gives merge.",
+          "what": "The user merges the PR, the overseer when a handoff run ended done and a closed round covers the head, or the runner when the merge rule gives merge.",
           "test": "prMergeTest"
         },
         {
@@ -329,13 +329,13 @@
         {
           "name": "queueHandoff",
           "state": "PrOpen",
-          "what": "After the dev run, or a merge run that ends done, the runner queues the handoff run.",
+          "what": "After the dev run, or a merge run that ends done, the runner queues the handoff run. After a merge run, a done handoff run before it does not count: no round covers the new head.",
           "test": "prQueueHandoffNoteTest"
         },
         {
           "name": "startHandoff",
           "state": "PrOpen",
-          "what": "The user, or the overseer when the PR has no handoff run, starts a handoff run.",
+          "what": "The user, or the overseer when the PR has no handoff run or no closed round covers the head, starts a handoff run.",
           "test": "prStartHandoffNoteTest"
         },
         {

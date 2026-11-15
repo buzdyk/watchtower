@@ -94,7 +94,7 @@ describe("stop of a run", () => {
     const killed = [[41, 42], [43, 44]];
     processes.killRun.mockImplementation(async () => {
       events.push("kill");
-      return { killed: killed.shift()!, left: [] };
+      return { killed: killed.shift()!, left: [], children: [] };
     });
     await runner.claim();
     await started.promise;
@@ -329,7 +329,7 @@ describe("stop of a run", () => {
 
   it("of a run with no turn in this runner: kills only, acks, and starts no turn", async () => {
     const { fake, runner, calls, processes, lines } = setup();
-    processes.killRun.mockResolvedValueOnce({ killed: [7, 8, 9], left: [] });
+    processes.killRun.mockResolvedValueOnce({ killed: [7, 8, 9], left: [], children: [] });
     fake.wakeups.pending.mockResolvedValueOnce([stoppedWakeup()]);
     await runner.poll();
     await runner.idle();
@@ -368,7 +368,7 @@ describe("stop of a run", () => {
   it("counts a process once when the first kill leaves it in its exit and the second kill kills it again", async () => {
     const started = deferred();
     const { fake, runner, processes, lines } = setup({ queue: [run({ kind: "dev" })], script: untilAborted([], started) });
-    processes.killRun.mockResolvedValueOnce({ killed: [42], left: [42] }).mockResolvedValueOnce({ killed: [42], left: [] });
+    processes.killRun.mockResolvedValueOnce({ killed: [42], left: [42], children: [] }).mockResolvedValueOnce({ killed: [42], left: [], children: [] });
     await runner.claim();
     await started.promise;
     fake.wakeups.pending.mockResolvedValueOnce([stoppedWakeup()]);
@@ -429,7 +429,7 @@ describe("stop of a run", () => {
 
   it("with processes left after the kills: logs the pids, and the wakeup stays pending until a later poll kills them all", async () => {
     const { fake, runner, processes, lines } = setup();
-    processes.killRun.mockResolvedValueOnce({ killed: [4320], left: [4321, 4322] });
+    processes.killRun.mockResolvedValueOnce({ killed: [4320], left: [4321, 4322], children: [] });
     fake.wakeups.pending.mockResolvedValueOnce([stoppedWakeup()]);
     await runner.poll();
     await runner.idle();

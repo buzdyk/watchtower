@@ -33,7 +33,7 @@ import { chats, extractionHints, extractions, fields, issues, messages, type Row
 import { conflict, HttpError, notFound, now, readBody, uniqueConflict, validate } from "../http.ts";
 import { writerOf } from "../writer.ts";
 import { chatAbout } from "./chats.ts";
-import { addUserMessage, latestRun } from "./messages.ts";
+import { addUserMessage, giveBackMessage, laterReader, latestRun } from "./messages.ts";
 import { byOwner, ofWatch, type Owner, ownerOf } from "./owner.ts";
 import { active, requireRun } from "./runs.ts";
 import { requireRunnerTeam } from "./runner.ts";
@@ -233,15 +233,17 @@ async function dropExtraction(tx: Store, extraction: Extraction, decidedBy: Extr
 }
 
 // Why Fix here is not available on the extraction, or null. A done watch has no unfiled extraction. After the
-// merge of the PR, a fix goes to a merged branch (ADR 0016). Fix here starts no run: the latest run needs a worktree,
-// or gets one before its agent starts (getsWorktree), and the message waits for its session. An answer run does not
-// push (ADR 0025). A stopped run, and a done or failed run with no session, get no wakeup.
+// merge of the PR, a fix goes to a merged branch (ADR 0016). A run on a closed issue gets no turn. Fix here starts no
+// run: the latest run needs a worktree, or gets one before its agent starts (getsWorktree), and the message waits for
+// its session. An answer run does not push (ADR 0025). A stopped run, and a done or failed run with no session, get no wakeup.
 // A chat reads the checkout and writes nothing to it (ADR 0019), so Fix here is never available in a chat.
 async function fixHereBlock(tx: Reader, extraction: Extraction): Promise<string | null> {
   if (extraction.watchId === null) return "a chat is read-only: file the extraction";
   const watch = await requireWatch(tx, extraction.watchId);
   if (watch.doneAt) return "the watch is done";
   if (watch.prMergedAt) return "the PR of the watch merged";
+  // No run resumes on a closed issue: the runner refuses the message, and the api unfiles the extraction again (WT-701).
+  if (watch.issue !== null && (await closedInStore(tx, watch.issue))) return `issue ${watch.issue} is closed: file the extraction`;
   const latest = await latestRun(tx, ownerOf(extraction));
   if (!latest) return "the latest run of the watch has no worktree";
   if (latest.kind === "answer") return "the latest run of the watch is an answer run, which does not push: file the extraction, or fix it in a handoff run";
@@ -280,14 +282,16 @@ async function fixHere(tx: Store, extraction: Extraction, decidedBy: ExtractionD
   await tx.update(extractions).set({ fixMessageId: message.id }).where(eq(extractions.id, extraction.id));
 }
 
-// Withdraws the Fix here message while no chat-reply wakeup delivered it. A chat-reply wakeup of it with no ack
+// Withdraws the user message while no chat-reply wakeup delivered it. A chat-reply wakeup of it with no ack
 // gets an ack with delivered false, so the runner does not pick it up. A message that an agent got stays. A
 // chat-reply wakeup with no ack whose turn has the lock (a running run with that turnWakeupId) also counts as
 // delivered: the runner acks it later in the turn, and the agent gets the message. The global write lock
 // (ADR 0014) makes the check exact. An interrupted run keeps its turnWakeupId, so the check also needs the
-// status running. A null messageId (a Fix here from before fixMessageId) changes no message.
-async function withdrawFixMessage(tx: Store, messageId: string | null) {
-  if (!messageId) return;
+// status running. A null messageId (a Fix here from before fixMessageId) changes no message. The Fix here paths
+// and the refusal of a chat-reply (refuseMessage) call it.
+// True when the message is withdrawn after the call, false when an agent has it or a turn of it has the lock.
+async function withdrawMessage(tx: Store, messageId: string | null): Promise<boolean> {
+  if (!messageId) return false;
   const ofMessage = and(eq(wakeups.reason, "chat-reply"), eq(wakeups.refId, messageId));
   const delivered = await first(
     tx
@@ -296,7 +300,7 @@ async function withdrawFixMessage(tx: Store, messageId: string | null) {
       .where(and(ofMessage, isNotNull(wakeups.ackedAt), eq(wakeups.delivered, true)))
       .limit(1),
   );
-  if (delivered) return;
+  if (delivered) return false;
   const locked = await first(
     tx
       .select({ id: wakeups.id })
@@ -305,10 +309,26 @@ async function withdrawFixMessage(tx: Store, messageId: string | null) {
       .where(and(ofMessage, isNull(wakeups.ackedAt)))
       .limit(1),
   );
-  if (locked) return;
+  if (locked) return false;
   const at = now();
   await tx.update(wakeups).set({ ackedAt: at, delivered: false }).where(and(ofMessage, isNull(wakeups.ackedAt)));
   await tx.update(messages).set({ withdrawnAt: at }).where(and(eq(messages.id, messageId), isNull(messages.withdrawnAt)));
+  return true;
+}
+
+// The runner refused the chat-reply because the issue is closed or it cannot read the issue (WT-701). A later run that
+// can read the message gets it back. Else the message is withdrawn and its Fix here extraction is unfiled, so it does
+// not block Mark done.
+export async function refuseMessage(tx: Store, wakeup: { runId: string }, messageId: string) {
+  if (await laterReader(tx, wakeup, messageId)) {
+    await giveBackMessage(tx, wakeup, messageId);
+    return;
+  }
+  if (!(await withdrawMessage(tx, messageId))) return;
+  await tx
+    .update(extractions)
+    .set({ status: "unfiled", error: null, decidedBy: null, decidedVia: null })
+    .where(and(eq(extractions.fixMessageId, messageId), eq(extractions.status, "fixing")));
 }
 
 // The run ended or stopped, and no agent of it reads a Fix here message that waits: a message with no chat-reply
@@ -343,7 +363,7 @@ export async function withdrawWaitingFixes(tx: Store, run: { id: string; watchId
       ),
     );
   for (const { id, messageId } of waiting) {
-    await withdrawFixMessage(tx, messageId);
+    await withdrawMessage(tx, messageId);
     await tx.update(extractions).set({ status: "unfiled", error: null, decidedBy: null, decidedVia: null }).where(eq(extractions.id, id));
   }
 }
@@ -356,7 +376,7 @@ export async function unfixMerged(tx: Store, watchId: string) {
     .from(extractions)
     .where(and(eq(extractions.watchId, watchId), eq(extractions.status, "fixing")));
   for (const { id, messageId } of fixing) {
-    await withdrawFixMessage(tx, messageId);
+    await withdrawMessage(tx, messageId);
     await tx.update(extractions).set({ status: "unfiled", error: null, decidedBy: null, decidedVia: null }).where(eq(extractions.id, id));
   }
 }
@@ -658,7 +678,7 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
     })
     // Back to unfiled: the fix did not come, so the fixing extraction is unfiled again. File, Drop and Fix
     // here then work again, and a late fix_extraction gets 409. The Fix here message is withdrawn while no
-    // agent has it and no turn of it has the lock (withdrawFixMessage). 409 for each status other than
+    // agent has it and no turn of it has the lock (withdrawMessage). 409 for each status other than
     // fixing, also for a repeat call. 409 on a done watch: a done watch has no unfiled extraction. The user
     // reopens it first.
     .post("/:id/unfix", async (c) => {
@@ -667,7 +687,7 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
         if (extraction.status !== "fixing") throw conflict(`extraction is ${extraction.status}, not fixing`);
         await requireOwnerOpen(tx, extraction);
         const [fix] = await tx.select({ messageId: extractions.fixMessageId }).from(extractions).where(eq(extractions.id, extraction.id));
-        await withdrawFixMessage(tx, fix!.messageId);
+        await withdrawMessage(tx, fix!.messageId);
         const [row] = await tx
           .update(extractions)
           .set({ status: "unfiled", error: null, decidedBy: null, decidedVia: null })

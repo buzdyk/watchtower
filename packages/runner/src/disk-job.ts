@@ -3,6 +3,7 @@ import { DOCKER_DISK, type DiskPort, formatGib, lowDisks, PRUNE_COOLDOWN_MS } fr
 import type { ExecResult } from "./ops.ts";
 import { periodic } from "./periodic.ts";
 import type { TeamClient } from "./team.ts";
+import { waited } from "./waited.ts";
 
 // The lines at the end of the output of the prune that the log keeps.
 const PRUNE_LOG_LINES = 10;
@@ -75,7 +76,7 @@ export function createDiskJob({
         for (const e of errors) log(`disk: ${e}`);
       }
       lastDiskHeld = held;
-      if (state !== lastDiskState || now() - lastDiskReportAt >= diskReportMs) {
+      if (state !== lastDiskState || waited(now(), lastDiskReportAt, diskReportMs)) {
         lastDiskState = state;
         lastDiskReportAt = now();
         reportDisk({ minFree: port.minFree, disks, held }, state);
@@ -93,7 +94,7 @@ export function createDiskJob({
   // after the last one ended. The port settles the prune by its time limit, so a hung prune does not stop the
   // prunes for good.
   function startPrune(): void {
-    if (!pruning || port.minFree <= 0 || pruning.active || now() - lastPruneEndedAt < PRUNE_COOLDOWN_MS) return;
+    if (!pruning || port.minFree <= 0 || pruning.active || !waited(now(), lastPruneEndedAt, PRUNE_COOLDOWN_MS)) return;
     void pruning.kick();
   }
 
