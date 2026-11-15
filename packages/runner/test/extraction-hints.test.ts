@@ -176,6 +176,40 @@ describe("branch files", () => {
     expect(await createBranchFiles({ base: "main" })(dir)).toEqual(["a.ts", "b.ts"]);
   });
 
+  it("lists both the old and the new path of a renamed file", async () => {
+    const dir = repo();
+    git(dir, "mv", "a.ts", "b.ts");
+    git(dir, "commit", "-q", "-m", "mv");
+
+    expect(await createBranchFiles({ base: "main" })(dir)).toEqual(["a.ts", "b.ts"]);
+  });
+
+  it("lists a path with a character that is not ASCII as it is, with no quotes or escapes", async () => {
+    const dir = repo();
+    writeFileSync(join(dir, "café.ts"), "c");
+    git(dir, "add", ".");
+    git(dir, "commit", "-q", "-m", "café");
+
+    expect(await createBranchFiles({ base: "main" })(dir)).toEqual(["café.ts"]);
+  });
+
+  it("lists a path that starts or ends with a space as it is, with the space", async () => {
+    const dir = repo();
+    writeFileSync(join(dir, " lead.ts"), "l");
+    writeFileSync(join(dir, "trail.ts "), "t");
+    git(dir, "add", ".");
+    git(dir, "commit", "-q", "-m", "spaces");
+
+    expect(await createBranchFiles({ base: "main" })(dir)).toEqual([" lead.ts", "trail.ts "]);
+  });
+
+  it("gives no files for a branch whose commits change no file", async () => {
+    const dir = repo();
+    git(dir, "commit", "-q", "--allow-empty", "-m", "empty");
+
+    expect(await createBranchFiles({ base: "main" })(dir)).toEqual([]);
+  });
+
   it("gives no files for a branch with no commit of its own, a null worktree, or a worktree that does not exist", async () => {
     const files = createBranchFiles({ base: "main" });
     expect(await files(repo())).toEqual([]);

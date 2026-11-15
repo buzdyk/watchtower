@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { promisify } from "node:util";
+import { FILES_READ } from "./ops.ts";
 import type { ExecFn } from "./worktree.ts";
 
 const execFileAsync: ExecFn = promisify(execFile);
@@ -14,7 +15,8 @@ export class BranchFilesError extends Error {
 }
 
 // The paths that the commits of the worktree change since its merge base with base (for example
-// origin/main), as `git diff --name-only` gives them. Empty when the worktree is null, does not exist,
+// origin/main), as `git diff --name-only` gives them, each path as it is with no quotes. A renamed file gives both
+// its old and its new path. Empty when the worktree is null, does not exist,
 // or has no commit that changes a file since the merge base. When git fails, it throws a BranchFilesError:
 // the caller asks again later, and Jev does not get an empty list in place of the files. It logs the first
 // failure of a worktree, and no other failure until git works again for that worktree or a call finds
@@ -39,12 +41,13 @@ export function createBranchFiles({
       failing.delete(worktree);
       return [];
     }
-    const git = async (args: string[]) => (await exec("git", args, { cwd: worktree, env: process.env, timeout: 10_000 })).stdout.trim();
+    const git = async (args: string[]) => (await exec("git", args, { cwd: worktree, env: process.env, timeout: 10_000 })).stdout;
     try {
-      const mergeBase = await git(["merge-base", "HEAD", at]);
-      const out = await git(["diff", "--name-only", mergeBase, "HEAD"]);
+      const mergeBase = (await git(["merge-base", "HEAD", at])).trim();
+      // With -z, each path ends with NUL, and a path can start or end with a space: no trim.
+      const out = await git([...FILES_READ, mergeBase, "HEAD"]);
       failing.delete(worktree);
-      return out ? out.split("\n") : [];
+      return out.split("\0").filter((f) => f !== "");
     } catch (err) {
       const message = `branch files ${worktree}: ${(err as { stderr?: string }).stderr?.trim() || String(err)}`;
       if (!failing.has(worktree)) log(message);
