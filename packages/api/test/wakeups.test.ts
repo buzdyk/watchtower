@@ -19,23 +19,6 @@ describe("wakeups", () => {
     expect((await call("GET", "/wakeups?team=WT")).body).toEqual([pending[1]]);
   });
 
-  it("gives the kind of the run of each wakeup, also on the ack (WT-929)", async () => {
-    const { client } = await setup();
-    const { chat, run } = await client.chats.start({ prompt: "Look" });
-    await client.runs.update(run.id, { status: "running", sdkSessionId: "s-1" });
-    await client.runs.update(run.id, { status: "done" });
-    await client.chats.send(chat.id, { text: "Go on" });
-    const watchRun = await agentRun(client);
-    const question = await client.questions.create(questionInput(watchRun.id));
-    await client.questions.answer(question.id, { optionKey: "a" });
-    const pending = await client.wakeups.pending({ team: "WT" });
-    expect(pending.map((w) => [w.runId, w.runKind])).toEqual([
-      [run.id, "chat"],
-      [watchRun.id, watchRun.kind],
-    ]);
-    expect((await client.wakeups.ack(pending[0]!.id)).runKind).toBe("chat");
-  });
-
   it("returns 404 when acking an unknown wakeup", async () => {
     const { call } = await setup();
     expect(await call("POST", "/wakeups/missing/ack")).toEqual({

@@ -474,7 +474,6 @@ export function wakeup(over: Partial<Wakeup> = {}): Wakeup {
     then: null,
     dueAt: null,
     createdAt: now,
-    runKind: null,
     ...over,
   };
 }

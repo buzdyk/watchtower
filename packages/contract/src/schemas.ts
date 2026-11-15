@@ -529,11 +529,6 @@ export const Wakeup = z.object({
   // When the runner can resume the run. Null: due at once. Only a usage-limit wakeup sets it.
   dueAt: Timestamp.nullable(),
   createdAt: Timestamp,
-  // The kind of the run (Run.kind). The turn of a chat run takes no slot of maxRuns of the runner (WT-929). Null for a
-  // run from before the kind was stored, and from an api from before this field: the turn takes a slot. A kind that
-  // this runner does not know, from a newer api, also reads as null: the wakeup stays, and its turn takes a slot.
-  // Lazy: RunKind comes after Wakeup in this file.
-  runKind: z.lazy(() => RunKind).nullable().default(null).catch(null),
 });
 
 // delivered: false when the runner did not give the user message to the agent: the run has no Agent SDK

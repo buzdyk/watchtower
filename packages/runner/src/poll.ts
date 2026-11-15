@@ -149,6 +149,12 @@ export function createPoll({
   // Wakeup ID to true when its run is forced (Run.forcedAt), from one read of the run while no slot of maxRuns was free.
   // Only a queued run gets the force, and the end of the run clears it, so the answer holds while the wakeup is pending.
   const forcedRuns = new Map<string, boolean>();
+  // Run ID to the kind of the run (Run.kind), from one read of the run. The kind of a run does not change, so the entry
+  // holds while a wakeup of the run is pending.
+  const runKinds = new Map<string, Run["kind"]>();
+  // IDs of the pending wakeups whose poll could not read the kind of the run. The runner logged them. A read that
+  // succeeds clears the entry, and so does a poll that does not list it.
+  const kindUnread = new Set<string>();
   // Run IDs of the resume turns of the chat runs. Their end frees no slot of maxRuns.
   const chatResumes = new Set<string>();
   // Run IDs of the resumes that changed the run to running, so that the turn of the agent started. The end of the
@@ -652,6 +658,9 @@ export function createPoll({
     for (const id of readBefore.keys()) if (!ids.has(id)) readBefore.delete(id);
     for (const id of slotWaits) if (!ids.has(id)) slotWaits.delete(id);
     for (const id of forcedRuns.keys()) if (!ids.has(id)) forcedRuns.delete(id);
+    const runIds = new Set(pending.map((w) => w.runId));
+    for (const id of runKinds.keys()) if (!runIds.has(id)) runKinds.delete(id);
+    for (const id of kindUnread) if (!ids.has(id)) kindUnread.delete(id);
     for (const id of resumeSkips.keys()) if (!ids.has(id)) resumeSkips.delete(id);
     for (const id of throwSeries.keys()) if (!ids.has(id)) throwSeries.delete(id);
     for (const id of chatRunning.keys()) if (!ids.has(id)) chatRunning.delete(id);
@@ -740,15 +749,20 @@ export function createPoll({
       if (wakeup.reason === "question-answered" && ((await asking(wakeup)) || turns.isActive(wakeup.runId))) continue;
       if (stopped()) return;
       // A turn of a chat run (ADR 0038) takes no slot: it resumes at once, also when no slot is free or an earlier
-      // wakeup waits for one. A chat-reply turn on a watch run takes a slot: that run can write code and push.
-      const chat = wakeup.runKind === "chat";
+      // wakeup waits for one. A chat-reply turn on a watch run takes a slot: that run can write code and push. The
+      // read of the kind awaits, so the poll checks the stop and the turn of the run again after it: another caller of
+      // poll can start the run in that time.
+      const kind = await kindOf(wakeup);
+      if (stopped()) return;
+      if (turns.isActive(wakeup.runId) || halting.has(wakeup.runId)) continue;
+      const chat = kind.kind === "chat";
       // No free slot, or an earlier wakeup waits for one: the wakeup stays pending, and a later poll tries it again.
       // The order of the wakeups thus holds, and a restart wakeup goes first. The poll runs before the claim, and
       // slots.wait() stops the claim of a run that is not forced, so the resumes take the free slots first. A
       // forced run takes the forced slot when it is free: the read of the run awaits, so the poll checks the slot and
       // the stop again after it.
       const noSlot = !chat && (waiting || !slots.free());
-      const inForced = noSlot && slots.forcedFree() && (await forced(wakeup));
+      const inForced = noSlot && slots.forcedFree() && (await forced(wakeup, kind.run));
       if (stopped()) return;
       if (noSlot && !(inForced && slots.forcedFree())) {
         waiting = true;
@@ -778,12 +792,33 @@ export function createPoll({
     }
   }
 
-  // True when the run of the wakeup is forced. A read that fails gives false, and a later poll reads it again.
-  async function forced(wakeup: Wakeup): Promise<boolean> {
+  // The kind of the run of the wakeup, and the run when this call read it. A read that fails gives the kind null: the
+  // turn takes a slot of maxRuns, and a later poll reads the run again. The runner logs the first failed read of each
+  // wakeup. A run that the contract cannot read gets no log here: the resume reads the run again and logs it once.
+  async function kindOf(wakeup: Wakeup): Promise<{ kind: Run["kind"]; run?: Run }> {
+    const known = runKinds.get(wakeup.runId);
+    if (known !== undefined) return { kind: known };
+    try {
+      const run = await client.runs.get(wakeup.runId);
+      runKinds.set(wakeup.runId, run.kind);
+      kindUnread.delete(wakeup.id);
+      return { kind: run.kind, run };
+    } catch (err) {
+      if (!(err instanceof UnreadableRunError) && !kindUnread.has(wakeup.id)) {
+        kindUnread.add(wakeup.id);
+        log(`${wakeup.reason} ${wakeup.refId}: the runner cannot read the kind of run ${wakeup.runId}: ${masked(String(err), env)}`);
+      }
+      return { kind: null };
+    }
+  }
+
+  // True when the run of the wakeup is forced. A read that fails gives false, and a later poll reads it again. read:
+  // the run that this poll read for its kind, so that the poll reads the run once.
+  async function forced(wakeup: Wakeup, read?: Run): Promise<boolean> {
     const known = forcedRuns.get(wakeup.id);
     if (known !== undefined) return known;
     try {
-      const isForced = (await client.runs.get(wakeup.runId)).forcedAt !== null;
+      const isForced = (read ?? (await client.runs.get(wakeup.runId))).forcedAt !== null;
       forcedRuns.set(wakeup.id, isForced);
       return isForced;
     } catch (err) {

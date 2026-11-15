@@ -17,7 +17,6 @@ const columns = {
   then: wakeups.then,
   dueAt: wakeups.dueAt,
   createdAt: wakeups.createdAt,
-  runKind: runs.kind,
 };
 
 // The wakeups that a stopped run still gets: they start no agent turn.
@@ -84,7 +83,7 @@ export function wakeupRoutes(db: Api) {
           else await giveBackMessage(tx, acked, acked.refId);
         }
         if (acked && delivered) await closeWatchAfterAck(tx, acked);
-        return first(tx.select(columns).from(wakeups).innerJoin(runs, eq(runs.id, wakeups.runId)).where(eq(wakeups.id, id)).limit(1));
+        return first(tx.select(columns).from(wakeups).where(eq(wakeups.id, id)).limit(1));
       });
       if (!row) throw notFound("wakeup");
       if (row.reason === "send-replies") throw conflict("the end of the send acks a send-replies wakeup");
