@@ -124,9 +124,15 @@ The runner finds the scope at the pick, after rule 1 and before rule 2:
 | `Watch.fullHandoff` is true | null | rule 1 |
 | No done handoff run of the PR with a closed round, or a run of a kind other than merge ended done after it, or no merge run ended done after it | null | rules 2 to 4 on the whole branch |
 | Only merge runs ended done after the last done handoff run, and the own commits are not empty | `{ since, commits }` | rules 2 to 4 on the delta |
-| The same, and the own commits are empty, also when `since` is the head | `{ since, commits: [] }` | `output` and `skim`, each with the reason `merge`. No Jev call |
+| The same, and the own commits are empty, also when `since` is the head, and a merge of `origin/<base>` into the head has no conflict | `{ since, commits: [] }` | `output` and `skim`, each with the reason `merge`. No Jev call |
+| The same, and the own commits are empty, but a merge of `origin/<base>` into the head has a conflict, or git cannot do the check | null | rules 2 to 4 on the whole branch. The runner logs one line |
 | The same, and `since` is not on the first-parent chain of the head (for example after a force push), git cannot read the own commits or the delta, or there are more than 50 own commits | null | rules 2 to 4 on the whole branch. The runner logs one line |
 | The same, and an own commit is a merge whose second parent is not on `origin/<base>`, or a merge of more than two parents | null | rules 2 to 4 on the whole branch. The runner logs one line |
+
+The base can move after the merge run, with a change that conflicts with the branch. Step 0 of the
+run then resolves that conflict, and an empty delta does not show the resolution. Thus the runner
+does the check of `git merge-tree --write-tree` on `origin/<base>` and the head before it gives the
+reason `merge`.
 
 The runs of the watch come in the order of their creation, and a handoff run is of the PR when its
 last update is not before the time that the watch got the PR. A failed read of the review rounds
@@ -227,7 +233,11 @@ tables give the count of the runs for each review reason, `review-path` and `hol
 included, and the count of the runs for each path of `reviewPaths`.
 A run with a merge scope counts in rows of its own: the shape with `+merge`, the bucket with
 `+merge`, the review reason with `+merge` and the size band `merge`. So the thresholds keep their
-calibration on whole branches.
+calibration on whole branches. On a merged PR, the merged column, the extractions and the reverts
+count on the last handoff before the merge with no merge scope, and an answer run counts on the last
+handoff before it with no merge scope. That handoff reviewed the whole branch, and a later run with
+a merge scope reviewed only the delta. When each such handoff has a merge scope, the last handoff
+gets them.
 `scripts/handoff-stats --shapes` gives the cost of each shape, and of each size band and review,
 against the faults that it found (the findings with a last answer of `fix` or `file`, and the
 slice and re-grill blockers) and the faults that it missed (the answer runs, the extractions and
