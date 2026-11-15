@@ -274,7 +274,7 @@ module runner {
     nondet q = QUESTIONS.oneOf()
     nondet watch = WATCHES.oneOf()
     nondet s = Set(Waiting, Done, Failed).oneOf()
-    nondet kind = Set(Scoping, Implementation, Ops).oneOf()
+    nondet kind = Set(Scoping, DevRun, Ops).oneOf()
     nondet needsUser = Bool.oneOf()
     nondet d = Set(ByUser, ByOverseer).oneOf()
     nondet ackOk = Bool.oneOf()

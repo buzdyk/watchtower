@@ -64,10 +64,10 @@ module pr {
   def devDoneFor(watch: int): bool = runsOf(watch).exists(r => {
     val x = w.runs.get(r)
     and {
-      x.kind == Implementation,
+      x.kind == DevRun,
       x.status == Done,
       x.updatedAt == pr(watch).id,
-      runsOf(watch).forall(q => (w.runs.get(q).kind == Implementation and w.runs.get(q).status != NoRun) implies w.runs.get(q).updatedAt <= x.updatedAt),
+      runsOf(watch).forall(q => (w.runs.get(q).kind == DevRun and w.runs.get(q).status != NoRun) implies w.runs.get(q).updatedAt <= x.updatedAt),
     }
   })
 
@@ -106,7 +106,7 @@ module pr {
     PR_WATCHES.contains(watch),
     free(watch, r),
     quiet(watch),
-    w' = queue(w, r, Implementation).tick(),
+    w' = queue(w, r, DevRun).tick(),
   }
 
   action claim(r: int): bool = all {
@@ -118,7 +118,7 @@ module pr {
   action devDone(r: int, behind: bool, conflicts: bool): bool = {
     val watch = runWatch.get(r)
     all {
-      w.runs.get(r).kind == Implementation,
+      w.runs.get(r).kind == DevRun,
       w.runs.get(r).inTurn,
       behind or not(conflicts),
       val y = setRun(w, r, x => { ...x, status: Done, inTurn: false })
@@ -135,7 +135,7 @@ module pr {
     all {
       x.inTurn,
       Set(Done, Failed).contains(s),
-      x.kind != Implementation or s == Failed,
+      x.kind != DevRun or s == Failed,
       val y = setRun(w, r, z => { ...z, status: s, inTurn: false })
       val z = if (merged) setPr(y, watch, p => { ...p, handoffDue: true, dueByMerge: true }) else y
       w' = (if (merged and pr(watch).status == PrOpen) setPr(z, watch, p => { ...p, behind: false, conflicts: false }) else z).tick(),
