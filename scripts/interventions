@@ -161,6 +161,8 @@ const FEED_KINDS = {
 };
 // The error of a run that Watch Tower stopped when the issue of its watch left its team (ISSUE_LEFT_TEAM of the
 // contract). An api from before the migration of done_reason gives that stop the actor user: it is not an intervention.
+// Against that api, the watch-done of the same end also has the actor user and the text "Mark done.", so it still gives
+// one overrode row. The script cannot tell that row from a real Mark done.
 const ISSUE_LEFT_TEAM = "The issue left the team of the watch.";
 // The first line of the Fix here message of the api (fixHereMessage). The title can hold quotes.
 const FIX_HERE = /^Fix the extraction "[^\n]*" here \(extraction ID: ([^)\s]+)\)\./;
