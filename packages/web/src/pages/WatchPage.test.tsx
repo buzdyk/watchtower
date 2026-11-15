@@ -4550,7 +4550,7 @@ describe("handoff shape", () => {
     await openRuns(user, v);
     const row = await v.findByRole("article", { name: "WT-12 handoff" });
     expect(row).toHaveTextContent("Proof output, Jev was sure, 90% that output proof is enough");
-    expect(row).toHaveTextContent("Review skim, small PR, at most 50 code lines (40 code, 120 test), 56% that light review is enough");
+    expect(row).toHaveTextContent("Review skim, small PR, 40 code lines (120 test lines), at most 50, 56% that light review is enough");
   });
 
   it("links the range of a handoff run to the compare view of the PR of the watch (WT-895)", async ({ signal }) => {

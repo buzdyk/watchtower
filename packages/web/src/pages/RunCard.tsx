@@ -106,7 +106,7 @@ const SHAPE_REASONS: Record<ShapeReason, (shape: HandoffShape) => string> = {
   user: () => "Full handoff on the watch",
   size: ({ skimMaxLines, codeLines, testLines }) =>
     codeLines !== null && testLines !== null
-      ? `small PR, at most ${skimMaxLines} code lines (${codeLines} code, ${testLines} test)`
+      ? `small PR, ${codeLines} code lines (${testLines} test lines), at most ${skimMaxLines}`
       : `small PR, at most ${skimMaxLines} lines`,
 };
 
