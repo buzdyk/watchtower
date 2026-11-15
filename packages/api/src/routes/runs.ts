@@ -26,6 +26,7 @@ import {
   RUN_TURN_OF_OTHER_RUNNER,
   STOPPED_BY_OVERSEER,
   STOPPED_BY_USER,
+  StoredHandoffOutcome,
   StoredHandoffShape,
   UpdateRun,
   CreateUsage,
@@ -207,15 +208,16 @@ export type RunRead = { run: RunRow; stack: StackRow | null; version: VersionRef
 // Only a queued check run gets the wait, and not when the wait is the run itself: a claim can start the run between
 // the two reads.
 // The shape goes through StoredHandoffShape: a shape from before the thresholds gets its threshold keys. A shape that
-// does not parse gives 500.
+// does not parse gives 500. The outcome goes through StoredHandoffOutcome: an outcome from before WT-921 gets rounds null.
 // Run.chatBefore has only status and error: the two times of StoredChatBefore are for the change of status in the api.
 export function toRun(
-  { run: { turnWakeupId: _wakeup, turnRunner: _runner, stoppedBy: _by, stoppedVia: _via, handoffShape, chatBefore, ...rest }, stack, version, usage }: RunRead,
+  { run: { turnWakeupId: _wakeup, turnRunner: _runner, stoppedBy: _by, stoppedVia: _via, handoffShape, handoffOutcome, chatBefore, ...rest }, stack, version, usage }: RunRead,
   wait: CheckWait,
 ): Run {
   const row = {
     ...rest,
     handoffShape: handoffShape === null ? null : StoredHandoffShape.parse(handoffShape),
+    handoffOutcome: handoffOutcome === null ? null : StoredHandoffOutcome.parse(handoffOutcome),
     chatBefore: chatBefore === null ? null : { status: chatBefore.status, error: chatBefore.error },
   };
   const kind = row.kind === "ops" ? row : { ...row, summary: null, opsFollowUp: null };

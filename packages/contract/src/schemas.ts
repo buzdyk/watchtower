@@ -852,6 +852,9 @@ const ShapeFields = z
     // The paths of the branch that matched the fullReviewPaths of the settings of the team at the pick (rule 4),
     // sorted, at most REVIEW_PATHS_MAX. [] when none matched. Null when no Jev answer.
     reviewPaths: z.array(z.string().min(1)).max(REVIEW_PATHS_MAX).nullable(),
+    // The maxHandoffRounds of the settings of the team at the pick: the most review rounds after the first review. The
+    // first message of the run gives it. Null only in a stored shape from before WT-921.
+    maxRounds: z.number().int().min(0).nullable(),
     // The range of a handoff run after a merge run (ADR 0031): the review and the pick read only the commits of the
     // range. No key: the review and the pick read the branch against its base.
     range: ReviewRange.optional(),
@@ -898,6 +901,7 @@ const ShapeFields = z
 // review-path is the review reason exactly when the list is not empty. hold-path is only for a stored shape.
 export const HandoffShape = ShapeFields.superRefine((shape, ctx) => {
   const fail = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
+  if (shape.maxRounds === null) fail("maxRounds", "the runner records the round cap of the settings in the shape");
   for (const key of ["proofReason", "reviewReason"] as const) {
     if (shape[key] === "hold-path") fail(key, "hold-path is only for a stored shape: rule 4 gives review-path");
   }
@@ -923,36 +927,44 @@ export const HandoffShape = ShapeFields.superRefine((shape, ctx) => {
 });
 // The shape of a stored run. A shape from before the thresholds or the size limit has no key for them: the read gives
 // OLD_SHAPE_THRESHOLD and OLD_SHAPE_SKIM_MAX_LINES with a Jev answer, and null with none. A shape from before WT-845
-// has no reviewPaths key: the read gives null. The read does not check rules 3 and 4, so that a stored shape does not
+// has no reviewPaths key, and a shape from before WT-921 no maxRounds key: the read gives null. The read does not check rules 3 and 4, so that a stored shape does not
 // make its run unreadable. A write uses HandoffShape.
 export const StoredHandoffShape = z.preprocess((value) => {
   if (typeof value !== "object" || value === null) return value;
   const shape = value as Record<string, unknown>;
   const noJev = pickEnds.has(String(shape.proofReason)) || pickEnds.has(String(shape.reviewReason));
   const old = noJev ? null : OLD_SHAPE_THRESHOLD;
-  return { outputThreshold: old, lightThreshold: old, skimMaxLines: noJev ? null : OLD_SHAPE_SKIM_MAX_LINES, reviewPaths: null, ...shape };
+  return { outputThreshold: old, lightThreshold: old, skimMaxLines: noJev ? null : OLD_SHAPE_SKIM_MAX_LINES, reviewPaths: null, maxRounds: null, ...shape };
 }, ShapeFields);
 
 // What the review and the proof of a handoff run found (ADR 0031), for the calibration of the thresholds. The round of
 // the run holds the findings of the reviewer's seat; this record holds only the counts that the round does not have.
 // The refine checks only the counts. The PATCH checks the nulls against the shape of the run.
-export const HandoffOutcome = z
-  .object({
-    // A full review: the blockers of step 1 after the merge of the reports. Null in a light or a skim review.
-    sliceBlocking: z.number().int().min(0).nullable(),
-    // A full review: the other findings of step 1 after the merge of the reports. Null in a light or a skim review.
-    sliceNonBlocking: z.number().int().min(0).nullable(),
-    // The new blockers that the re-grills of steps 3 to 6 found in the fixes, the sum of each pass.
-    regrillBlocking: z.number().int().min(0),
-    // The defects that the proof of step 5 showed.
-    proofDefects: z.number().int().min(0),
-    // Of proofDefects, the ones that only a screenshot or a video showed. Null when the proof took no shot.
-    shotOnlyDefects: z.number().int().min(0).nullable(),
-  })
-  .refine((o) => o.shotOnlyDefects === null || o.shotOnlyDefects <= o.proofDefects, {
-    message: "shotOnlyDefects is a part of proofDefects",
-    path: ["shotOnlyDefects"],
-  });
+const OutcomeFields = z.object({
+  // A full review: the blockers of step 1 after the merge of the reports. Null in a light or a skim review.
+  sliceBlocking: z.number().int().min(0).nullable(),
+  // A full review: the other findings of step 1 after the merge of the reports. Null in a light or a skim review.
+  sliceNonBlocking: z.number().int().min(0).nullable(),
+  // The new blockers that the re-grills of steps 3 to 6 found in the fixes, the sum of each pass.
+  regrillBlocking: z.number().int().min(0),
+  // The defects that the proof of step 5 showed.
+  proofDefects: z.number().int().min(0),
+  // Of proofDefects, the ones that only a screenshot or a video showed. Null when the proof took no shot.
+  shotOnlyDefects: z.number().int().min(0).nullable(),
+  // The review rounds that the run did after its first review: each fix of open blockers and re-grill of the fixes.
+  // The maxRounds of the shape caps it, plus one round for each blocker that the user sent back to fix at the cap.
+  rounds: z.number().int().min(0),
+});
+const shotsInProof = <T extends { shotOnlyDefects: number | null; proofDefects: number }>(o: T) =>
+  o.shotOnlyDefects === null || o.shotOnlyDefects <= o.proofDefects;
+const SHOTS_IN_PROOF = { message: "shotOnlyDefects is a part of proofDefects", path: ["shotOnlyDefects"] };
+export const HandoffOutcome = OutcomeFields.refine(shotsInProof, SHOTS_IN_PROOF);
+// The outcome of a stored run. An outcome from before WT-921 has no rounds key: the read gives null. A write uses
+// HandoffOutcome.
+export const StoredHandoffOutcome = z.preprocess(
+  (value) => (typeof value === "object" && value !== null ? { rounds: null, ...value } : value),
+  OutcomeFields.extend({ rounds: OutcomeFields.shape.rounds.nullable() }).refine(shotsInProof, SHOTS_IN_PROOF),
+);
 
 // A run is one agent conversation inside a watch, from the claim to its end, and each resume after it.
 // The web app creates it. The runner claims it, starts the agent and reports back on the run.
@@ -1130,7 +1142,7 @@ export const Run = z.object({
   handoffShape: StoredHandoffShape.nullable(),
   // What the review and the proof of a handoff run found (ADR 0031). Null for a run that is not a handoff run, and
   // null until the main agent records it in step 6.
-  handoffOutcome: HandoffOutcome.nullable(),
+  handoffOutcome: StoredHandoffOutcome.nullable(),
   // True after the handoff run handed its issue back to Scoping (ADR 0039). False for each other run.
   handedBack: z.boolean(),
   // The sums of the usage rows of the run. Null: the run has no usage row.

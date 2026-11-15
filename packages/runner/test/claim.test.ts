@@ -6,7 +6,7 @@ import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { CONTRACT_STOP, createClaim } from "../src/claim.ts";
 import type { RunnerIdentity } from "../src/identity.ts";
 import type { GitHubPort } from "../src/github.ts";
-import { BLOCKS } from "../src/handoff/blocks.ts";
+import { BLOCKS, fillBlock } from "../src/handoff/blocks.ts";
 import { createHandoffShape } from "../src/handoff-shape.ts";
 import type { JevPort } from "../src/jev.ts";
 import type { LinearPort } from "../src/linear.ts";
@@ -22,9 +22,9 @@ function unreadableRun(runId: string | null): UnreadableRunError {
   return new UnreadableRunError(runId, { id: runId, kind: "scoping" }, parsed.error!);
 }
 
-const SHAPE: HandoffShape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.85, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] };
+const SHAPE: HandoffShape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.85, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [], maxRounds: 2 };
 // The shape of a watch with fullHandoff (ADR 0031 rule 1).
-const USER_SHAPE: HandoffShape = { proof: "shots", proofReason: "user", review: "full", reviewReason: "user", model: null, pOutput: null, pLight: null, outputThreshold: null, lightThreshold: null, skimMaxLines: null, reviewPaths: null };
+const USER_SHAPE: HandoffShape = { proof: "shots", proofReason: "user", review: "full", reviewReason: "user", model: null, pOutput: null, pLight: null, outputThreshold: null, lightThreshold: null, skimMaxLines: null, reviewPaths: null, maxRounds: 2 };
 
 type PickShape = ReturnType<typeof createHandoffShape>;
 
@@ -607,13 +607,13 @@ describe("createClaim", () => {
       );
       expect(client.runs.update).toHaveBeenCalledWith(claimed.id, { handoffShape: USER_SHAPE, runner: RUNNER });
       expect(client.runs.update.mock.invocationCallOrder[0]!).toBeLessThan(startRun.mock.invocationCallOrder[0]!);
-      expect(lines).toContain(`run ${claimed.id}: the handoff shape is shots (user) and full (user)`);
+      expect(lines).toContain(`run ${claimed.id}: the handoff shape is shots (user) and full (user), at most 2 review rounds`);
     });
 
     it("starts a run of a watch with fullHandoff with the shape shots and full of the user, and calls no Jev", async () => {
       const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev-latest@1.14.0", pOutput: 0.95, pLight: 0.95 })) } satisfies JevPort;
       const lineCounts = async () => ({ files: [{ path: "packages/web/src/App.tsx", added: 3, removed: 1 }], paths: ["packages/web/src/App.tsx"] });
-      const pick = createHandoffShape({ jev, reviewPaths: () => [], thresholds: () => ({ output: 0.8, light: 0.8, skimMaxLines: 50 }), lineCounts, log: () => {} });
+      const pick = createHandoffShape({ jev, maxRounds: () => 2, reviewPaths: () => [], thresholds: () => ({ output: 0.8, light: 0.8, skimMaxLines: 50 }), lineCounts, log: () => {} });
       const claimed = run({ kind: "handoff", handoffShape: null });
       const out = await claimRun(claimed, watchWithRuns({ fullHandoff: true }), pick);
       const stored = out.client.runs.update.mock.calls.find(([, patch]) => "handoffShape" in patch)![1].handoffShape as HandoffShape;
@@ -622,8 +622,8 @@ describe("createClaim", () => {
       const [started, input] = out.startRun.mock.calls[0]! as unknown as [Run, { prompt: string }];
       expect(started.handoffShape).toEqual(USER_SHAPE);
       expect(input.prompt).toContain("proof shots, review full");
-      expect(input.prompt).toContain(BLOCKS.fullReview.replaceAll("{{pr}}", "9"));
-      expect(input.prompt).not.toContain(BLOCKS.lightReview.replaceAll("{{pr}}", "9"));
+      expect(input.prompt).toContain(fillBlock(BLOCKS.fullReview, 9, 2));
+      expect(input.prompt).not.toContain(fillBlock(BLOCKS.lightReview, 9, 2));
     });
 
     // The claimed run has no shape on a first start.
@@ -631,7 +631,7 @@ describe("createClaim", () => {
       const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.9 })) } satisfies JevPort;
       // Over a skimMaxLines of 50, so the size rule does not apply.
       const lineCounts = async () => ({ files: [{ path: "packages/runner/src/claim.ts", added: 60, removed: 1 }], paths: ["packages/runner/src/claim.ts"] });
-      const pick = createHandoffShape({ jev, reviewPaths: () => ["docs/adrs/**"], thresholds: () => ({ output: 0.8, light: 0.8, skimMaxLines: 50 }), lineCounts, log: () => {} });
+      const pick = createHandoffShape({ jev, maxRounds: () => 2, reviewPaths: () => ["docs/adrs/**"], thresholds: () => ({ output: 0.8, light: 0.8, skimMaxLines: 50 }), lineCounts, log: () => {} });
       const claimed = run({ kind: "handoff", handoffShape: null });
       const out = claimOf({ claims: [claimed], pick });
       await out.claim.claim();
@@ -643,16 +643,16 @@ describe("createClaim", () => {
       expect(started.handoffShape).toEqual(stored);
       expect(input.prompt).not.toContain("/handoff-pr 9");
       expect(input.prompt).toContain("proof output, review light");
-      expect(input.prompt).toContain(BLOCKS.lightReview.replaceAll("{{pr}}", "9"));
-      expect(input.prompt).toContain(BLOCKS.outputProof.replaceAll("{{pr}}", "9"));
-      expect(input.prompt).not.toContain(BLOCKS.fullReview.replaceAll("{{pr}}", "9"));
-      expect(input.prompt).not.toContain(BLOCKS.shotsProof.replaceAll("{{pr}}", "9"));
+      expect(input.prompt).toContain(fillBlock(BLOCKS.lightReview, 9, 2));
+      expect(input.prompt).toContain(fillBlock(BLOCKS.outputProof, 9, 2));
+      expect(input.prompt).not.toContain(fillBlock(BLOCKS.fullReview, 9, 2));
+      expect(input.prompt).not.toContain(fillBlock(BLOCKS.shotsProof, 9, 2));
     });
 
     it("starts a first start of a small branch with the skim block and only proof-pr, the shape that it stores (WT-825)", async () => {
       const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.5 })) } satisfies JevPort;
       const lineCounts = async () => ({ files: [{ path: "packages/runner/src/claim.ts", added: 3, removed: 1 }], paths: ["packages/runner/src/claim.ts"] });
-      const pick = createHandoffShape({ jev, reviewPaths: () => ["docs/adrs/**"], thresholds: () => ({ output: 0.8, light: 0.8, skimMaxLines: 50 }), lineCounts, log: () => {} });
+      const pick = createHandoffShape({ jev, maxRounds: () => 2, reviewPaths: () => ["docs/adrs/**"], thresholds: () => ({ output: 0.8, light: 0.8, skimMaxLines: 50 }), lineCounts, log: () => {} });
       const claimed = run({ kind: "handoff", handoffShape: null });
       const out = claimOf({ claims: [claimed], pick });
       await out.claim.claim();
@@ -663,9 +663,9 @@ describe("createClaim", () => {
       const [started, input] = out.startRun.mock.calls[0]! as unknown as [Run, { prompt: string }];
       expect(started.handoffShape).toEqual(stored);
       expect(input.prompt).toContain("proof output, review skim");
-      expect(input.prompt).toContain(BLOCKS.skimReview.replaceAll("{{pr}}", "9"));
-      expect(input.prompt).not.toContain(BLOCKS.lightReview.replaceAll("{{pr}}", "9"));
-      expect(input.prompt).not.toContain(BLOCKS.fullReview.replaceAll("{{pr}}", "9"));
+      expect(input.prompt).toContain(fillBlock(BLOCKS.skimReview, 9, 2));
+      expect(input.prompt).not.toContain(fillBlock(BLOCKS.lightReview, 9, 2));
+      expect(input.prompt).not.toContain(fillBlock(BLOCKS.fullReview, 9, 2));
     });
 
     it("keeps the shape that a run stored: no second pick and no second write", async () => {

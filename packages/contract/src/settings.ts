@@ -47,6 +47,10 @@ export const TeamSettings = z.strictObject({
   // The limit of the size rule (ADR 0031): the most added and removed lines of a branch that gets skim review. Each
   // pick reads it.
   skimMaxLines: z.number().int().min(0).max(INT4_MAX),
+  // The most review rounds of a handoff run after its first review (ADR 0031): a round fixes the open blockers and
+  // re-grills the fixes. After the last round, each blocker that is still open goes to the user as a question. Each
+  // pick of a shape reads it.
+  maxHandoffRounds: z.number().int().min(0).max(INT4_MAX),
 });
 
 // The settings of a team with no settings version. The hold paths are the default hold paths of ADR 0036, and the full
@@ -106,6 +110,7 @@ export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
   outputProofThreshold: 0.8,
   lightReviewThreshold: 0.8,
   skimMaxLines: 50,
+  maxHandoffRounds: 2,
 };
 
 // The hold paths that a WT save with autoMerge "rules" must keep: the default merge_hold_paths (ADR 0036).
@@ -149,6 +154,7 @@ export const StoredTeamSettings = z.object({
   outputProofThreshold: TeamSettings.shape.outputProofThreshold.default(DEFAULT_TEAM_SETTINGS.outputProofThreshold),
   lightReviewThreshold: TeamSettings.shape.lightReviewThreshold.default(DEFAULT_TEAM_SETTINGS.lightReviewThreshold),
   skimMaxLines: TeamSettings.shape.skimMaxLines.default(DEFAULT_TEAM_SETTINGS.skimMaxLines),
+  maxHandoffRounds: TeamSettings.shape.maxHandoffRounds.default(DEFAULT_TEAM_SETTINGS.maxHandoffRounds),
 });
 
 // number: 1 for the first version of the settings of the team, then 2, 3...

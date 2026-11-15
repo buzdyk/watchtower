@@ -119,6 +119,7 @@ type Fields = {
   outputProofThreshold: string;
   lightReviewThreshold: string;
   skimMaxLines: string;
+  maxHandoffRounds: string;
 };
 
 const fieldsOf = (s: TeamSettings): Fields => ({
@@ -133,6 +134,7 @@ const fieldsOf = (s: TeamSettings): Fields => ({
   outputProofThreshold: String(s.outputProofThreshold),
   lightReviewThreshold: String(s.lightReviewThreshold),
   skimMaxLines: String(s.skimMaxLines),
+  maxHandoffRounds: String(s.maxHandoffRounds),
 });
 
 // The error of each field that is not valid in the form.
@@ -147,6 +149,8 @@ function fieldErrors(fields: Fields): Partial<Record<SettingKey, string>> {
   if (Number.isNaN(wholeNumber(fields.releaseTestPr, 1))) errors.releaseTestPr = "Give the number of a PR, or leave it empty.";
   const skimMaxLines = wholeNumber(fields.skimMaxLines, 0);
   if (skimMaxLines === null || Number.isNaN(skimMaxLines)) errors.skimMaxLines = "Give a whole number of 0 or more.";
+  const maxHandoffRounds = wholeNumber(fields.maxHandoffRounds, 0);
+  if (maxHandoffRounds === null || Number.isNaN(maxHandoffRounds)) errors.maxHandoffRounds = "Give a whole number of 0 or more.";
   for (const key of THRESHOLDS) if (Number.isNaN(threshold(fields[key]))) errors[key] = "Give a number from 0 to 1.";
   return errors;
 }
@@ -164,6 +168,7 @@ const settingsOf = (fields: Fields): TeamSettings => ({
   outputProofThreshold: threshold(fields.outputProofThreshold),
   lightReviewThreshold: threshold(fields.lightReviewThreshold),
   skimMaxLines: wholeNumber(fields.skimMaxLines, 0)!,
+  maxHandoffRounds: wholeNumber(fields.maxHandoffRounds, 0)!,
 });
 
 const THRESHOLDS = ["outputProofThreshold", "lightReviewThreshold"] as const;
@@ -186,6 +191,8 @@ const HINTS: Record<SettingKey, string> = {
     "From 0 to 1. A handoff run gets light review when Jev gives light review a probability at or above it, and the PR touches no full review path, unless the size rule gives skim review.",
   skimMaxLines:
     "A whole number of 0 or more. A handoff run with output proof gets skim review when the added and removed lines of its branch are at most this number, and the PR touches no full review path.",
+  maxHandoffRounds:
+    "A whole number of 0 or more. The most review rounds of a handoff run after its first review: each round fixes the open blockers and reviews the fixes again. After the last round, each open blocker goes to you as a question.",
 };
 
 const MAIN_HOLD_HINT = `${HINTS.mergeHoldPaths} With auto merge rules, the list keeps each default hold path of ${MAIN_TEAM}: a save that drops one gets an error.`;
@@ -419,6 +426,15 @@ function SettingsForm({
             inputMode="numeric"
             value={fields.skimMaxLines}
             onChange={(e) => edit("skimMaxLines", e.target.value)}
+            autoComplete="off"
+          />
+        </Field>
+        <Field id={`${id}-maxHandoffRounds`} label={SETTING_LABELS.maxHandoffRounds} hint={HINTS.maxHandoffRounds} error={shown.maxHandoffRounds}>
+          <input
+            {...control("maxHandoffRounds")}
+            inputMode="numeric"
+            value={fields.maxHandoffRounds}
+            onChange={(e) => edit("maxHandoffRounds", e.target.value)}
             autoComplete="off"
           />
         </Field>

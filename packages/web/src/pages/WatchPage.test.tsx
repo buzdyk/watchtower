@@ -4519,6 +4519,7 @@ describe("handoff shape", () => {
       lightThreshold: null,
       skimMaxLines: null,
       reviewPaths: null,
+      maxRounds: 2,
     };
     const v = view(fakeClient({ getWatch: async () => withRuns(run({ kind: "handoff", status: "done", handoffShape })) }), "/watches/w1");
     await openRuns(user, v);
@@ -4541,6 +4542,7 @@ describe("handoff shape", () => {
       lightThreshold: 0.8,
       skimMaxLines: 50,
       reviewPaths: [],
+      maxRounds: 2,
     };
     const v = view(fakeClient({ getWatch: async () => withRuns(run({ kind: "handoff", status: "done", handoffShape })) }), "/watches/w1");
     await openRuns(user, v);
@@ -4565,6 +4567,7 @@ describe("handoff shape", () => {
       lightThreshold: null,
       skimMaxLines: null,
       reviewPaths: null,
+      maxRounds: 2,
       range: { from, to, commits: [to], files: ["a.ts"] },
     };
     // A handoff run opens no PR: its prUrl is null, and only the watch has the PR.

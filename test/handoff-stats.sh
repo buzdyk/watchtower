@@ -385,18 +385,19 @@ serve
 unset WATCHTOWER_TOKEN
 
 # contract_bad prints the ids of the fixture runs whose shape or outcome the contract rejects, or "none". A shape with
-# the threshold keys must be a HandoffShape, and one with none a StoredHandoffShape. An outcome must be a HandoffOutcome
-# with the nulls of its shape. node strips the TypeScript types. The call runs in packages/contract to find zod.
+# the threshold keys must be a HandoffShape, and one with none a StoredHandoffShape. A shape from before WT-921 has no
+# round cap, so the check gives it one. An outcome must be a StoredHandoffOutcome with the nulls of its shape: an
+# outcome from before WT-921 has no rounds. node strips the TypeScript types. The call runs in packages/contract to find zod.
 contract_bad() {
   (cd packages/contract && node --experimental-strip-types --no-warnings --input-type=module -e '
-    const { HandoffOutcome, HandoffShape, StoredHandoffShape } = await import(`${process.cwd()}/src/schemas.ts`);
+    const { HandoffShape, StoredHandoffOutcome, StoredHandoffShape } = await import(`${process.cwd()}/src/schemas.ts`);
     const runs = JSON.parse(await (await import("node:fs/promises")).readFile(process.argv[1], "utf8"));
-    const fits = (s, o) => o === null || (HandoffOutcome.safeParse(o).success
+    const fits = (s, o) => o === null || (StoredHandoffOutcome.safeParse(o).success
       && (s.review === "full") === (o.sliceBlocking !== null && o.sliceNonBlocking !== null)
       && (s.review !== "full") === (o.sliceBlocking === null && o.sliceNonBlocking === null)
       && (s.proof === "shots" || o.shotOnlyDefects === null));
     const schema = (s) => ("outputThreshold" in s || "lightThreshold" in s ? HandoffShape : StoredHandoffShape);
-    console.log(runs.filter(([, s, o]) => !schema(s).safeParse(s).success || !fits(s, o)).map(([id]) => id).join(" ") || "none");
+    console.log(runs.filter(([, s, o]) => !schema(s).safeParse({ maxRounds: 2, ...s }).success || !fits(s, o)).map(([id]) => id).join(" ") || "none");
   ' "$tmp/shapes.json" 2>&1)
 }
 bad=$(contract_bad)

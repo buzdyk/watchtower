@@ -1,7 +1,8 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
+import { DEFAULT_TEAM_SETTINGS } from "@watchtower/contract";
 import { SEED_COMMIT } from "../../api/src/bundle-seed.ts";
-import { BLOCKS, handoffBlocks, handoffSkills, type Shape } from "../src/handoff/blocks.ts";
+import { BLOCKS, fillBlock, handoffBlocks, handoffSkills, type Shape } from "../src/handoff/blocks.ts";
 import { handoffPrompt, mergePrompt } from "../src/prompts.ts";
 
 // The instruction files are in the store (ADR 0034). The test reads them at the pinned commit of the seed: the
@@ -44,7 +45,7 @@ const SHAPES: { shape: Shape; blocks: string[]; skills: string[] }[] = [
 describe("the blocks of a handoff run (ADR 0031)", () => {
   for (const { shape, blocks, skills } of SHAPES) {
     it(`give the ${shape.proof} ${shape.review} shape its blocks in order, and the skills that they call`, () => {
-      const expected = blocks.map((b) => b.replaceAll("{{pr}}", "42"));
+      const expected = blocks.map((b) => fillBlock(b, 42, 2));
       expect(handoffBlocks(42, shape)).toEqual(expected);
       const prompt = handoffPrompt(42, shape);
       const at = expected.map((b) => prompt.indexOf(b));
@@ -96,10 +97,53 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
       expect(close).toContain("Only you, the main agent,");
       // A close that fails sends the agent back to fix: it records the new counts before the next close.
       const flat = close.replace(/\s+/g, " ");
-      const again = flat.indexOf("call `record_handoff_outcome` again with the new counts before the next `close_review`");
+      const again = flat.indexOf("call `record_handoff_outcome` again with the new counts and `rounds` before the next `close_review`");
       expect(again).toBeGreaterThan(flat.indexOf("Call `close_review` last"));
     });
   }
+
+  // WT-921: the round cap of the shape. A round fixes the open blockers and re-grills the fixes. With a cap of 2, the
+  // blocker of the first review and the blockers of the re-grills of rounds 1 and 2 make three blockers, and the third
+  // goes to the user as a question.
+  for (const { shape } of SHAPES) {
+    it(`give the ${shape.proof} ${shape.review} shape the round cap of the shape in step 3, and send a blocker after the cap to the user`, () => {
+      const prompt = handoffPrompt(42, { ...shape, maxRounds: 2 });
+      const flat = prompt.replace(/\s+/g, " ");
+      const step = (n: number) => flat.slice(flat.indexOf(`## ${n}. `), n < 6 ? flat.indexOf(`## ${n + 1}. `) : undefined);
+      expect(flat).not.toContain("{{");
+      expect(flat).not.toContain("until a run finds no blocker");
+      expect(flat).toMatch(/^Get PR #42 ready for review: proof \w+, review \w+, at most 2 review rounds after the first review\./);
+      const three = step(3);
+      expect(three).toContain("This run does at most 2 review rounds after the first review.");
+      expect(three).toContain("A round fixes the blocking findings that are open, then re-grills the fixes and gives the verdicts.");
+      expect(three).toContain("step 6 records the count as `rounds`");
+      // At the cap: no more fixes, and each open blocker is a question with the three options.
+      const atCap = three.slice(three.indexOf("When the run has done 2 rounds, fix no more."));
+      expect(atCap.length).toBeGreaterThan(0);
+      expect(atCap).toContain("Each blocking finding that is still open goes to step 4 as its own question with `ask_question`, also when it has a recommendation.");
+      expect(atCap).toContain("The options are: fix it in this PR (one more round), file it, or accept it.");
+      expect(atCap).toContain("The context gives the mechanism of the finding and what each round before did about it.");
+      expect(atCap).toContain("Fix it again only when the user picks fix.");
+      // Step 4 and the close of step 6 keep the cap: a fix of a blocker there is a round.
+      expect(step(4)).toContain("A fix of a blocking finding here is one more round, and the round cap of step 3 applies to it.");
+      expect(step(6)).toContain("when the run has done 2 rounds, ask the user first, as the round cap of step 3 says.");
+      expect(step(6)).toContain("`rounds` is the number of review rounds after the first review");
+      expect(flat).toContain("Step 3 also gives the rounds that the run did, against the cap of 2.");
+    });
+  }
+
+  it("give the cap of the shape to each block, and the default cap to a shape from before WT-921", () => {
+    for (const maxRounds of [0, 1, 5]) {
+      const prompt = handoffPrompt(42, { proof: "shots", review: "full", maxRounds }).replace(/\s+/g, " ");
+      expect(prompt).toContain(`This run does at most ${maxRounds} review rounds after the first review.`);
+      expect(prompt).toContain(`When the run has done ${maxRounds} rounds, fix no more.`);
+      expect(prompt).toContain(`against the cap of ${maxRounds}.`);
+    }
+    const old = handoffPrompt(42, { proof: "shots", review: "full", maxRounds: null });
+    expect(old).toBe(handoffPrompt(42, { proof: "shots", review: "full", maxRounds: DEFAULT_TEAM_SETTINGS.maxHandoffRounds }));
+    expect(handoffPrompt(42, { proof: "shots", review: "full" })).toBe(old);
+    for (const block of [BLOCKS.fullReview, BLOCKS.lightReview, BLOCKS.skimReview]) expect(block).toContain(BLOCKS.roundCap);
+  });
 
   it("give the full shape the steps of /handoff-pr at the seed commit, with the same headings in the same order", () => {
     expect(steps(SKILL)).toHaveLength(7);
@@ -161,7 +205,7 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
     expect(skim).toContain("Apply `docs/agents/review-lens.md` §3 to the diff.");
     expect(skim).toContain("`docs/agents/review-lens.md` §3, to `git diff <recorded sha>..HEAD`");
     expect(skim).toContain("run the test, which must fail; then restore the fix");
-    expect(prompt).toMatch(/^Get PR #42 ready for review: proof output, review skim\./);
+    expect(prompt).toMatch(/^Get PR #42 ready for review: proof output, review skim, /);
   });
 
   it("tell step 6 that a skim review records null slice counts", () => {

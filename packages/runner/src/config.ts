@@ -26,6 +26,7 @@ const NAMES: Record<keyof TeamSettings, string> = {
   outputProofThreshold: "output_proof_threshold",
   lightReviewThreshold: "light_review_threshold",
   skimMaxLines: "skim_max_lines",
+  maxHandoffRounds: "max_handoff_rounds",
   releaseTestPr: "release_test_pr",
   maxRuns: "max_runs",
 };

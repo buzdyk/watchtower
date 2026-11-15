@@ -13,6 +13,7 @@ export const SETTING_KEYS = [
   "outputProofThreshold",
   "lightReviewThreshold",
   "skimMaxLines",
+  "maxHandoffRounds",
 ] as const satisfies readonly (keyof TeamSettings)[];
 
 export type SettingKey = (typeof SETTING_KEYS)[number];
@@ -29,6 +30,7 @@ export const SETTING_LABELS: Record<SettingKey, string> = {
   outputProofThreshold: "Output proof threshold",
   lightReviewThreshold: "Light review threshold",
   skimMaxLines: "Skim size limit",
+  maxHandoffRounds: "Max handoff rounds",
 };
 
 export const settingsPath = (team: string) => `/settings/${encodeURIComponent(team)}`;

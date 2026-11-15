@@ -290,7 +290,7 @@ export function createClaim({
             throw new Error(`the write of the handoff shape failed: ${message(err)}`);
           });
           const of = picked.range ? ` of ${picked.range.from.slice(0, 7)}..${picked.range.to.slice(0, 7)}` : "";
-          log(`run ${r.id}: the handoff shape is ${picked.proof} (${picked.proofReason}) and ${picked.review} (${picked.reviewReason})${of}`);
+          log(`run ${r.id}: the handoff shape is ${picked.proof} (${picked.proofReason}) and ${picked.review} (${picked.reviewReason})${of}, at most ${picked.maxRounds} review rounds`);
           shape = picked;
         }
         // The shape gives the steps of the first message, and the turn gives the skills and the lines of the shape. The
