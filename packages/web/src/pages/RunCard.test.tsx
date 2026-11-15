@@ -278,7 +278,7 @@ describe("run card", () => {
       ];
       for (const [r, runners] of cases) {
         const article = await cardWithRunners(r, runners);
-        expect(article).not.toHaveTextContent("open PRs");
+        expect(article).not.toHaveTextContent("Waiting for an open PR");
         cleanup();
       }
     });
