@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { byDay, byRunKey, groupsOf, otherModels, percentile, prGroup, prStats, runKey } from "./metrics.ts";
+import { byDay, byRunKey, groupsOf, modelKeys, otherModels, percentile, prGroup, prStats, runKey } from "./metrics.ts";
 import { METRICS_PRS, MODEL_PRS, metricsRun } from "./test/metricsFixture.ts";
 
 const MIN = 60_000;
@@ -41,12 +41,12 @@ describe("groupsOf", () => {
 });
 
 describe("group by model", () => {
-  const [pr7, pr6, pr5, pr8] = MODEL_PRS;
-  const OPUS = "wt v1 · scoping default default, dev claude-opus-5-5 high";
+  const [pr7, pr6, pr5, pr8, pr9] = MODEL_PRS;
+  const S2 = "wt v1 · settings v2";
 
   it("with bundle, groups as by the bundle version alone", () => {
-    expect(MODEL_PRS.map((p) => prGroup(p))).toEqual(["wt v1", "wt v1", "wt v1", "wt v1"]);
-    expect(groupsOf(MODEL_PRS, "bundle").map((g) => [g.key, g.prs.length])).toEqual([["wt v1", 4]]);
+    expect(MODEL_PRS.map((p) => prGroup(p))).toEqual(["wt v1", "wt v1", "wt v1", "wt v1", "wt v1"]);
+    expect(groupsOf(MODEL_PRS, "bundle").map((g) => [g.key, g.prs.length])).toEqual([["wt v1", 5]]);
   });
 
   it("keys a run on its bundle version, its kind, and the model and the effort of its setting", () => {
@@ -56,21 +56,59 @@ describe("group by model", () => {
   });
 
   it("gives default for the model and the effort of a run with no settings version", () => {
-    expect(pr7!.runs[0]!.settingsVersion).toBeNull();
-    expect(runKey(pr7!.runs[0]!, "model")).toBe("wt v1 · scoping default default");
+    expect(pr9!.runs[0]!.settingsVersion).toBeNull();
+    expect(runKey(pr9!.runs[0]!, "model")).toBe("wt v1 · scoping default default");
   });
 
-  it("puts a PR whose runs have one key for each kind in the key of its version and kinds, else in mixed", () => {
-    expect([pr7, pr6, pr5, pr8].map((p) => prGroup(p!, "model"))).toEqual([OPUS, "mixed", OPUS, "wt v1 · dev claude-sonnet-5-5 default"]);
+  it("gives — for the model and the effort of a kind that is not a model kind", () => {
+    const ops = metricsRun("o", "2026-11-14T10:00:00.000Z", 1, 1, { kind: "ops", usedModels: ["claude-opus-5-5"] });
+    expect(runKey(ops, "model")).toBe("none · ops — —");
+    expect(otherModels(ops)).toEqual([]);
+  });
+
+  it("puts a PR whose runs have one bundle version and one settings version in that pair, else in mixed", () => {
+    expect(MODEL_PRS.map((p) => prGroup(p, "model"))).toEqual([S2, "mixed", S2, "wt v1 · settings v4", "wt v1 · no settings version"]);
     // Two bundle versions are mixed also with model.
     expect(prGroup(METRICS_PRS[1]!, "model")).toBe("mixed");
+    // A run with no settings version and a run with a settings version are mixed.
+    expect(prGroup({ ...pr7!, runs: [...pr7!.runs, pr9!.runs[0]!] }, "model")).toBe("mixed");
     expect(prGroup({ ...pr7!, runs: [] }, "model")).toBe("none");
-    // The runs go in the group of their PR, also in mixed. The groups of one version are in the order of their keys.
+    // The runs go in the group of their PR, also in mixed. The groups of one bundle version are in the order of their
+    // settings versions, the newest first and no settings version last.
     expect(groupsOf(MODEL_PRS, "model").map((g) => [g.key, g.prs.map((p) => p.pr.issue), g.runs.map((r) => r.id)])).toEqual([
-      ["wt v1 · dev claude-sonnet-5-5 default", ["WT-8"], ["r81"]],
-      [OPUS, ["WT-7", "WT-5"], ["r71", "r72", "r73", "r51", "r52"]],
+      ["wt v1 · settings v4", ["WT-8"], ["r81"]],
+      [S2, ["WT-7", "WT-5"], ["r71", "r72", "r73", "r51", "r52"]],
+      ["wt v1 · no settings version", ["WT-9"], ["r91"]],
       ["mixed", ["WT-6"], ["r61", "r62"]],
     ]);
+  });
+
+  it("does not split the PRs of one pair on an answer run or a run of a kind that is not a model kind", () => {
+    const at = "2026-11-14T10:00:00.000Z";
+    const answer = metricsRun("a", at, 1, 1, {
+      kind: "answer",
+      bundleVersion: { bundle: "wt", number: 1 },
+      settingsVersion: { team: "WT", number: 2 },
+      modelSetting: { model: null, effort: null },
+    });
+    // The supervisor runs ops: no bundle version and no settings version. A review run has no setting.
+    const ops = metricsRun("o", at, 1, 1, { kind: "ops" });
+    const review = metricsRun("v", at, 1, 1, { kind: "review", bundleVersion: { bundle: "wt", number: 2 }, settingsVersion: { team: "WT", number: 9 } });
+    const more = { ...pr5!, runs: [...pr5!.runs, answer, ops, review] };
+    expect(prGroup(more, "model")).toBe(S2);
+    expect(groupsOf([pr7!, more], "model").map((g) => [g.key, g.prs.length])).toEqual([[S2, 2]]);
+    // Two settings versions give two groups.
+    expect(groupsOf([pr7!, more, pr8!], "model").map((g) => [g.key, g.prs.length])).toEqual([
+      ["wt v1 · settings v4", 1],
+      [S2, 2],
+    ]);
+    // A PR with only runs of other kinds is in none.
+    expect(prGroup({ ...pr5!, runs: [ops, review] }, "model")).toBe("none");
+  });
+
+  it("gives the key of each model kind of the runs in the order of the work", () => {
+    expect(modelKeys([...pr7!.runs].reverse())).toBe("scoping default default, dev claude-opus-5-5 high");
+    expect(modelKeys([metricsRun("o", "2026-11-14T10:00:00.000Z", 1, 1, { kind: "ops" })])).toBe("");
   });
 
   it("gives the models of the usage that are not the model of the setting, and none for a default model", () => {

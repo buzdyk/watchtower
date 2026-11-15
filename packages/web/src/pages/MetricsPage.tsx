@@ -13,6 +13,7 @@ import {
   isModelKind,
   type KeyRow,
   MIXED,
+  modelKeys,
   NONE,
   otherModels,
   type PrStats,
@@ -126,18 +127,23 @@ const spreadText = (s: Spread) => `${ms(s.p50)} / ${ms(s.p90)}`;
 const usd = (value: number) => `$${value.toFixed(2)}`;
 const plural = (n: number, one: string, more: string) => `${n} ${n === 1 ? one : more}`;
 
-const groupTitle = (key: string, by: GroupBy) =>
-  key === MIXED
+// The title of a group. With model, the title of a version pair also has the model and the effort of each model kind
+// of its runs, for example "wt v3 · settings v5 · scoping default default, dev claude-opus-5-5 high".
+const groupTitle = (group: Group, by: GroupBy) =>
+  group.key === MIXED
     ? by === "bundle"
       ? "mixed: runs of two or more versions"
-      : "mixed: runs of two or more versions, or a kind with two or more models or efforts"
-    : key === NONE
-      ? "none: no bundle version"
-      : key;
+      : "mixed: runs of two or more bundle versions or settings versions"
+    : group.key === NONE
+      ? by === "bundle"
+        ? "none: no bundle version"
+        : "none: no bundle version, or no run that reads the run models"
+      : by === "bundle"
+        ? group.key
+        : `${group.key} · ${modelKeys(group.runs)}`;
 
-// The time to merge and the cost of the merged PRs, grouped by bundle version, or by bundle version and the model and
-// the effort of each run kind. The api gives the PRs and their
-// runs. The page makes the groups, the days and the p50 and the p90.
+// The time to merge and the cost of the merged PRs, grouped by bundle version, or by bundle version and settings
+// version. The api gives the PRs and their runs. The page makes the groups, the days and the p50 and the p90.
 export function MetricsPage() {
   const id = useId();
   const [params, setParams] = useSearchParams();
@@ -283,8 +289,9 @@ function Groups({ prs, tab, by }: { prs: MetricsPr[]; tab: Tab; by: GroupBy }) {
         ) : (
           <>
             The key of a run is its bundle version, its kind, and the model and the effort of its kind in its settings version (default for a
-            run from before the settings version). A PR and its runs count in the group of its version and the key of each kind, or in mixed
-            when its runs have two versions or a kind has two keys.{" "}
+            run from before the settings version, — for ops and review, which do not read the run models). A PR and its runs count in the
+            group of the bundle version and the settings version of its runs, or in mixed when its runs have two. Ops and review runs do not
+            count for the group of the PR.{" "}
           </>
         )}
         {tab === "time" && <>≈: {ESTIMATE_TITLE.toLowerCase()}.</>}{" "}
@@ -308,7 +315,7 @@ function GroupSection({ group, tab, by }: { group: Group; tab: Tab; by: GroupBy 
   return (
     <section className="metrics-group" aria-labelledby={`${id}-title`}>
       <h2 id={`${id}-title`}>
-        {groupTitle(group.key, by)} <span className="metrics-count">· {plural(group.prs.length, "PR", "PRs")}</span>
+        {groupTitle(group, by)} <span className="metrics-count">· {plural(group.prs.length, "PR", "PRs")}</span>
       </h2>
       {tab === "time" ? <TimeTables group={group} by={by} /> : <CostTables group={group} by={by} />}
     </section>

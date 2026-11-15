@@ -71,16 +71,19 @@ export const METRICS_PRS: MetricsPr[] = [
 
 const s2 = { team: "WT", number: 2 };
 const opusHigh = { model: "claude-opus-5-5", effort: "high" } as const;
+// Version 2 has no entry for scoping.
+const noEntry = { model: null, effort: null };
 
-// The PRs of the tests of the group by model, all runs on wt v1, newest merge first:
-// WT-7: scoping from before the settings version (default default), two dev runs on opus high. A dev run used haiku
-// too, for example in a subagent.
-// WT-6: two dev runs with two efforts, so mixed.
-// WT-5: the same key as WT-7.
-// WT-8: a dev run on sonnet with the default effort.
+// The PRs of the tests of the group by model, all runs on wt v1, newest merge first. Settings version 2 gives opus high
+// to dev, version 3 opus low, version 4 sonnet with the default effort.
+// WT-7: scoping and two dev runs on settings version 2. A dev run used haiku too, for example in a subagent.
+// WT-6: two dev runs on settings versions 2 and 3, so mixed.
+// WT-5: the same pair as WT-7.
+// WT-8: a dev run on settings version 4.
+// WT-9: a scoping run from before the settings version (default default).
 export const MODEL_PRS: MetricsPr[] = [
   pr(7, "2026-11-14T10:00:00.000Z", "2026-11-14T12:00:00.000Z", [
-    metricsRun("r71", "2026-11-14T10:00:00.000Z", 1, 10, { kind: "scoping", bundleVersion: v1, usage: cost(0.5) }),
+    metricsRun("r71", "2026-11-14T10:00:00.000Z", 1, 10, { kind: "scoping", bundleVersion: v1, settingsVersion: s2, modelSetting: noEntry, usage: cost(0.5) }),
     metricsRun("r72", "2026-11-14T10:20:00.000Z", 1, 20, {
       bundleVersion: v1,
       settingsVersion: s2,
@@ -100,16 +103,19 @@ export const MODEL_PRS: MetricsPr[] = [
     }),
   ]),
   pr(5, "2026-11-13T10:00:00.000Z", "2026-11-13T11:00:00.000Z", [
-    metricsRun("r51", "2026-11-13T10:00:00.000Z", 2, 5, { kind: "scoping", bundleVersion: v1, usage: cost(0.25) }),
+    metricsRun("r51", "2026-11-13T10:00:00.000Z", 2, 5, { kind: "scoping", bundleVersion: v1, settingsVersion: s2, modelSetting: noEntry, usage: cost(0.25) }),
     metricsRun("r52", "2026-11-13T10:10:00.000Z", 2, 30, { bundleVersion: v1, settingsVersion: s2, modelSetting: opusHigh, usedModels: ["claude-opus-5-5"], usage: cost(3) }),
   ]),
   pr(8, "2026-11-12T10:00:00.000Z", "2026-11-12T11:00:00.000Z", [
     metricsRun("r81", "2026-11-12T10:00:00.000Z", 1, 15, {
       bundleVersion: v1,
-      settingsVersion: s2,
+      settingsVersion: { team: "WT", number: 4 },
       modelSetting: { model: "claude-sonnet-5-5", effort: null },
       usedModels: ["claude-sonnet-5-5"],
       usage: cost(0.75),
     }),
+  ]),
+  pr(9, "2026-11-11T10:00:00.000Z", "2026-11-11T11:00:00.000Z", [
+    metricsRun("r91", "2026-11-11T10:00:00.000Z", 1, 5, { kind: "scoping", bundleVersion: v1, usage: cost(0.25) }),
   ]),
 ];

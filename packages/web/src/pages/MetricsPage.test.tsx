@@ -298,7 +298,7 @@ describe("Metrics page", () => {
 });
 
 describe("Metrics page: group by", () => {
-  const OPUS = /^wt v1 · scoping default default, dev claude-opus-5-5 high/;
+  const OPUS = /^wt v1 · settings v2 · scoping default default, dev claude-opus-5-5 high/;
   const heads = (t: HTMLElement) => within(t).getAllByRole("columnheader").map((h) => h.textContent);
 
   it("groups by bundle by default, as with no group selector", async () => {
@@ -306,28 +306,29 @@ describe("Metrics page: group by", () => {
     await within(page(v)).findByRole("region", { name: /^wt v1/ });
     expect(v.getByLabelText("Group by")).toHaveValue("bundle");
     expect(at.current).not.toMatch(/group=/);
-    expect(within(page(v)).getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["wt v1 · 4 PRs"]);
+    expect(within(page(v)).getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["wt v1 · 5 PRs"]);
     const v1 = group(v, /^wt v1/);
     expect(heads(table(v1, /Runs by kind/))).toEqual(["Kind", "Runs", "Slot wait", "Span"]);
     expect(heads(table(v1, "PRs"))).toEqual(["PR", "Time to merge", "Slot wait", "Runs", "Other", "By kind"]);
     expect(within(page(v)).queryByTitle(new RegExp(OTHER_MODEL_TITLE))).toBeNull();
   });
 
-  it("Time with bundle + model: a group for each version and key of each kind, mixed for a PR with two keys of a kind, and the key columns", async ({ signal }) => {
+  it("Time with bundle + model: a group for each bundle version and settings version, mixed for a PR with two, and the key columns", async ({ signal }) => {
     const user = setupUser(signal);
     const { v, at } = viewAt(fakeClient({ metricsPrs: () => Promise.resolve(MODEL_PRS) }), RANGE);
     await within(page(v)).findByRole("region", { name: /^wt v1/ });
     await user.selectOptions(v.getByLabelText("Group by"), "model");
     expect(new URLSearchParams(at.current.split("?")[1]).get("group")).toBe("model");
     expect(within(page(v)).getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
-      "wt v1 · dev claude-sonnet-5-5 default · 1 PR",
-      "wt v1 · scoping default default, dev claude-opus-5-5 high · 2 PRs",
-      "mixed: runs of two or more versions, or a kind with two or more models or efforts · 1 PR",
+      "wt v1 · settings v4 · dev claude-sonnet-5-5 default · 1 PR",
+      "wt v1 · settings v2 · scoping default default, dev claude-opus-5-5 high · 2 PRs",
+      "wt v1 · no settings version · scoping default default · 1 PR",
+      "mixed: runs of two or more bundle versions or settings versions · 1 PR",
     ]);
     const opus = group(v, OPUS);
     const kinds = table(opus, /Runs by key/);
     expect(heads(kinds)).toEqual(["Bundle", "Kind", "Model", "Effort", "Runs", "Slot wait", "Span"]);
-    // The scoping runs have no settings version: default model and effort.
+    // Settings version 2 has no entry for scoping: default model and effort.
     expect(rows(kinds)).toEqual([
       ["wt v1", "scoping", "default", "default", "2", "1m 0s / 2m 0s", "5m 0s / 10m 0s"],
       ["wt v1", "dev", "claude-opus-5-5 + also used claude-haiku-5-5", "high", "3", "1m 0s / 2m 0s", "20m 0s / 30m 0s"],
