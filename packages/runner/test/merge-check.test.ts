@@ -125,6 +125,30 @@ describe("the merge check", () => {
     expect(github.mergePr).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl, headSha: HEAD_SHA });
   });
 
+  it("holds the test PR whose URL has an old name of the target repo", async () => {
+    const repos = { target: "acme/product" };
+    const { fake, github, runner } = setup([watchRow()], { releaseTestPr: 9, repos });
+    github.repoInfo.mockResolvedValue({ fullName: "acme/product", defaultBranch: "main" });
+    const moved = "d".repeat(40);
+    github.prMergeInput.mockResolvedValue({ ...(await github.prMergeInput({ cwd: "/repo", url: prUrl })), headSha: moved });
+    github.ownCommits.mockResolvedValue([]);
+    await runner.checkMergeVerdicts();
+    expect(github.repoInfo).toHaveBeenCalledTimes(1);
+    const reason = "PR #9 is the test PR of release_test_pr: the runner does not merge it (ADR 0027)";
+    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "hold", reasons: [reason], headSha: moved });
+    expect(github.mergePr).not.toHaveBeenCalled();
+  });
+
+  it("holds a PR at the head of its round when the runner cannot read the current name of its repo", async () => {
+    const repos = { target: "acme/product" };
+    const { fake, github, runner } = setup([watchRow()], { releaseTestPr: 9, repos });
+    github.repoInfo.mockRejectedValue(new Error("gh api failed: HTTP 502"));
+    await runner.checkMergeVerdicts();
+    const reason = `the runner cannot read the current name of the repo of ${prUrl}: gh api failed: HTTP 502`;
+    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "hold", reasons: [reason], headSha: HEAD_SHA });
+    expect(github.mergePr).not.toHaveBeenCalled();
+  });
+
   it("merges nothing when the store of the verdict fails", async () => {
     const { fake, github, runner, lines } = setup([watchRow()]);
     fake.watches.mergeVerdict.mockRejectedValueOnce(new Error("HTTP 500"));
