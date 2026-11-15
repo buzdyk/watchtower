@@ -509,6 +509,8 @@ export const runs = pgTable(
     index("runs_status_idx").on(t.status),
     index("runs_watch_idx").on(t.watchId),
     index("runs_chat_idx").on(t.chatId),
+    // The newest run of a worktree (Run.stack): the highest createdAt, then seq.
+    index("runs_worktree_newest_idx").on(t.worktree, t.createdAt, t.seq),
     oneOwner("runs_one_owner", t),
     // At most one queued, running, waiting or interrupted run for an issue.
     uniqueIndex("runs_active_issue_unique").on(t.issue).where(isActive(t.status)),
