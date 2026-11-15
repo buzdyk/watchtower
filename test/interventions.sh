@@ -46,8 +46,9 @@ const events = [
   event("extraction:e1-fixed", "extraction-fixed", at(7, 0), { text: "Fixed here: one" }),
   event("message:m2-message", "message", at(6, 20), { text: `Wrote: ${fix('one "quoted"', "e1")}` }),
   event("run:r1-failed", "run-failed", at(6, 0), { text: "Dev run failed.", detail: "Stopped by the user." }),
-  // The api stopped the run when the issue left its team: no row.
-  event("run:r3-failed", "run-failed", at(5, 45), { text: "Dev run failed.", detail: "The issue left the team of the watch." }),
+  // The issue left its team: Watch Tower stopped the run and ended the watch, so no row.
+  event("run:r3-failed", "run-failed", at(5, 45), { actor: "watchtower", text: "Dev run failed.", detail: "The issue left the team of the watch." }),
+  event("watch:w1-done", "watch-done", at(5, 46), { actor: "watchtower", text: "Closed: the issue left its team." }),
   event("extraction:e3-dropped", "extraction-dropped", at(5, 30), { text: "Dropped: three" }),
   event("extraction:e4-filed", "extraction-filed", at(5, 0), { text: "Filed WT-9: four" }),
   // The overseer answered: the api does not give it in the feed of the user, and the script skips it too. On behalf of
@@ -184,8 +185,9 @@ check "a Fix here message and the extraction-fixed of the same extraction give o
 check "an extraction-fixed with no Fix here message gives a fixed row" \
   '[ "$(count "^fixed feed:extraction-fixed WT-1 ")" = 1 ] && [[ $out == *"Fixed here: two"* ]]'
 check "extraction-dropped is rejected" '[ "$(count "^rejected feed:extraction-dropped WT-1 $pr1$")" = 1 ]'
-check "run-failed of the user (a stopped run) is overrode, not a run that the api stopped when its issue left the team" \
-  '[ "$(count "^overrode feed:run-failed WT-1 $pr1$")" = 1 ]'
+check "run-failed of the user (a stopped run) is overrode" '[ "$(count "^overrode feed:run-failed WT-1 $pr1$")" = 1 ]'
+check "the run-failed and the watch-done of Watch Tower when the issue left its team give no row" \
+  '[[ $out != *"Closed: the issue left its team."* ]] && [ "$(count "^overrode feed:watch-done WT-1 ")" = 0 ]'
 check "watch-done of the user (Mark done) is overrode" '[ "$(count "^overrode feed:watch-done WT-2 https://github.com/o/r/pull/2$")" = 1 ]'
 check "a message that is not a Fix here message is overrode" \
   '[ "$(count "^overrode feed:message WT-1 $pr1$")" = 1 ] && [[ $out == *"Stop, do it the other way."* ]]'
