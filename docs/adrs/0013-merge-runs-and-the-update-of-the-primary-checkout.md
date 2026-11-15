@@ -7,6 +7,8 @@
 
 [ADR 0025](0025-answer-runs-draft-the-replies-of-a-review-round.md) adds a rule to the queue of a merge run: the runner queues none in a watch whose newest reply round is in `draft`, `sending` or `failed`.
 
+[ADR 0027](0027-a-check-run-writes-to-one-test-pr-through-the-runner.md) changes the claim for the branch `watchtower/release-checks`: when the branch diverged from `origin`, the runner moves it to `origin/<branch>`, and the run does not fail.
+
 [ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md) gives each team its own runner, with one primary checkout. "The runner" is the runner of the team of the watch or the chat.
 
 [ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves `merge_main` to the runner settings of the team in the store.
@@ -81,7 +83,7 @@ A run has the kind `merge`. It merges `origin/main` into the branch of the PR of
   `origin/<branch>`, as for an answer run
   ([ADR 0025](0025-answer-runs-draft-the-replies-of-a-review-round.md)). A branch that is only
   ahead of `origin` keeps its commits. When the two diverged, the run fails and no agent starts
-  (WT-833). Without this step, a merge on an old `HEAD` gives a push that is not a fast-forward.
+  (WT-833), apart from the branch of the test PR ([ADR 0027](0027-a-check-run-writes-to-one-test-pr-through-the-runner.md)). Without this step, a merge on an old `HEAD` gives a push that is not a fast-forward.
 - The agent has `Read`, `Glob`, `Grep`, `Edit`, `Write` and `Bash`, the `watchtower` tools,
   and `push_branch` of the handoff tools. It has no `update_pr`, no proof tools, no `Agent`,
   no `Skill`, no `open_pr` and no `hand_back`.

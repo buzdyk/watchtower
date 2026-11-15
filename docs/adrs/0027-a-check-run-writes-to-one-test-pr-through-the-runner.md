@@ -48,6 +48,16 @@ runner starts one: `POST /watches` with the branch of the test PR and `stopFirst
 of the watch holds the branch, and the api stops it in the same write, so the watch has no active
 run. A handoff or an answer run of the watch then works on the test PR.
 
+The worktree of the issue can hold the branch of an old test PR, with the old marker commit. On
+the claim of a handoff, an answer or a merge run, the runner fast-forwards the branch to
+`origin/<branch>`, as for each branch. When the branch of the test PR and `origin` diverged, the
+runner moves the branch to `origin/<branch>` with `git reset --hard`, logs it, and the run starts.
+The local commits of the branch go. The runner owns the branch, so no person has commits on it. On
+each other branch, a diverged branch fails the run
+([ADR 0013](0013-merge-runs-and-the-update-of-the-primary-checkout.md),
+[ADR 0025](0025-answer-runs-draft-the-replies-of-a-review-round.md),
+[ADR 0031](0031-the-runner-picks-the-shape-of-a-handoff-run.md)).
+
 The turn then has the test tools with the number of the PR. When a step fails, the turn has no
 test tools, and the prompt gives the step and its error: a check that needs a write ends
 `needs-user` with them. The runner logs the step and the error.
