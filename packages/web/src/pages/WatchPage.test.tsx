@@ -3567,6 +3567,29 @@ describe("mark a watch done", () => {
     expect(within(row).queryByRole("radio")).not.toBeInTheDocument();
   });
 
+  // A load swaps the answer form for the text: a screen reader reads the text, and the focus does not drop to the body.
+  it("reads the text when a load swaps the answer form of the run that stops, and keeps the focus in the row", async ({ signal }) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = setupUser(signal);
+    let stopped = false;
+    const stoppedAt = "2026-10-20T10:00:00.000Z";
+    const { v } = page({
+      getWatch: async () =>
+        withRuns(stopped ? run({ status: "failed", error: "Stopped by the user.", stoppedAt }) : run({ status: "waiting", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })),
+      ofRun: async () => [question({ waits: !stopped })],
+    });
+    await openInbox(v);
+    const row = await inbox(v).findByRole("article", { name: "Which store holds agent messages?" });
+    await user.click(within(row).getByRole("radio", { name: "Linear agent sessions" }));
+    expect(within(row).getByRole("radio", { name: "Linear agent sessions" })).toHaveFocus();
+
+    stopped = true;
+    await reload();
+    await waitFor(() => expect(within(row).getByRole("status")).toHaveTextContent("The run stopped: no answer is needed."));
+    expect(within(row).queryByRole("radio")).not.toBeInTheDocument();
+    await waitFor(() => expect(row).toHaveFocus());
+  });
+
   it("counts a question that waits in the Inbox badge, with its answer form", async () => {
     const { v } = page({
       getWatch: async () => withRuns(run({ status: "waiting", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })),

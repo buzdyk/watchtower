@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ApiRequestError, type AnswerQuestion, type Question } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { BoxToggle, useBoxOpen, type Box } from "../components/ChatBox.tsx";
@@ -24,7 +24,8 @@ type Props = {
   links?: ReactNode;
   // With a box, the row has the eye button and the user can minimize it to one line. The row starts open.
   box?: Box;
-  // The text in place of the answer form, for an open question that does not wait (Question.waits).
+  // The text in place of the answer form, for an open question that does not wait (Question.waits). With this prop,
+  // the row can get the focus.
   noWait?: string;
 };
 
@@ -58,6 +59,21 @@ function Card({
   useEffect(() => {
     if (focus) ref.current?.focus();
   }, [focus]);
+  // A load can swap the answer form for the text of a question that does not wait. When the form had the focus, the
+  // focus goes to the row, so that the focus does not drop to the body. The cleanup of the ref runs before React
+  // removes the form, so the form still holds the focus.
+  const formHadFocus = useRef(false);
+  const formRef = useCallback((form: HTMLFormElement | null) => {
+    if (!form) return;
+    return () => {
+      formHadFocus.current = form.contains(document.activeElement);
+    };
+  }, []);
+  useEffect(() => {
+    if (noWait === undefined || !formHadFocus.current) return;
+    formHadFocus.current = false;
+    if (document.activeElement === null || document.activeElement === document.body) ref.current?.focus();
+  }, [noWait]);
   const [choice, setChoice] = useState<Choice>(null);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
@@ -93,7 +109,7 @@ function Card({
   );
 
   return (
-    <article ref={ref} className="row" aria-labelledby={`${id}-q`} tabIndex={focus === undefined ? undefined : -1}>
+    <article ref={ref} className="row" aria-labelledby={`${id}-q`} tabIndex={focus === undefined && noWait === undefined ? undefined : -1}>
       {!onToggle ? (
         meta
       ) : (
@@ -118,9 +134,11 @@ function Card({
         </Heading>
         {question.context && <p className="context">{question.context}</p>}
         {noWait !== undefined ? (
-          <p className="state">{noWait}</p>
+          <p className="state" role="status">
+            {noWait}
+          </p>
         ) : (
-          <form onSubmit={submit}>
+          <form ref={formRef} onSubmit={submit}>
             <fieldset className="options" disabled={sending}>
               <legend className="visually-hidden">Your answer</legend>
               {question.options.map((option) => (
