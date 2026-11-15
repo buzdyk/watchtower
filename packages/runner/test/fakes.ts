@@ -82,6 +82,7 @@ import { epicMember } from "../src/publish.ts";
 import type { OpenPr, PrMergeInput, PrState, RepoInfo } from "../src/github.ts";
 import type { QueryFn } from "../src/runner.ts";
 import { createToolset, type Toolset } from "../src/tools.ts";
+import type { WorktreePort } from "../src/worktree.ts";
 
 const now = "2026-10-23T10:00:00.000Z";
 // The createdAt of the fake run, and of the fake run context of the issue tools.
@@ -428,7 +429,7 @@ export const HEAD_SHA = "c".repeat(40);
 export function fakeWorktrees(path = "/repo/.worktrees/wt-12") {
   return {
     root: "/repo",
-    ensureWorktree: vi.fn(async (_input: { key: string; branch: string; base?: string; fetched?: boolean; signal?: AbortSignal }) => path),
+    ensureWorktree: vi.fn(async (_input: Parameters<WorktreePort["ensureWorktree"]>[0]) => path),
     serial: <T>(fn: () => Promise<T>) => fn(),
     present: vi.fn(async (_path: string) => true),
     // A repo in stack mode, with make install.

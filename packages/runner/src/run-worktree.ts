@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { Client, Run } from "@watchtower/contract";
-import { abortable } from "./abort.ts";
+import { abortable, type SetupStep } from "./abort.ts";
 import { message } from "./errors.ts";
 import { TargetRepoError } from "./makefile.ts";
 import { masked } from "./run-env.ts";
@@ -19,7 +19,7 @@ export function createRunWorktree({
   client: Client;
   worktrees: WorktreePort;
   stacks?: StackSweepPort;
-  fetchOrigin: (cwd: string, signal?: AbortSignal) => Promise<void>;
+  fetchOrigin: (cwd: string, signal?: AbortSignal, onStep?: (step: SetupStep) => void) => Promise<void>;
   env: NodeJS.ProcessEnv;
   log: (message: string) => void;
 }) {
@@ -56,12 +56,20 @@ export function createRunWorktree({
   // gets the masked error of the fetch, because the fetch is a possible cause. A TargetRepoError comes before make
   // worktree, so it does not get the error of the fetch.
   // signal: the stop of the run. An abort during the fetch rejects with its reason, with no WARN line, and make does
-  // not run. An abort during make rejects after make exits.
-  async function ensureWorktree(input: { key: string; branch: string; base?: string; signal?: AbortSignal }): Promise<string> {
-    const { signal } = input;
+  // not run. An abort during make rejects after make exits. onStep: called at the start of each wait and of each
+  // process, for the log line of a runner stop.
+  async function ensureWorktree(input: {
+    key: string;
+    branch: string;
+    base?: string;
+    signal?: AbortSignal;
+    onStep?: (step: SetupStep) => void;
+  }): Promise<string> {
+    const { signal, onStep } = input;
     let fetchError: string | undefined;
     try {
-      await fetchOrigin(worktrees.root, signal);
+      onStep?.({ name: "the wait for git fetch", signal: null });
+      await fetchOrigin(worktrees.root, signal, onStep);
     } catch (err) {
       if (signal?.aborted) throw signal.reason;
       fetchError = masked(message(err), env);
@@ -69,6 +77,7 @@ export function createRunWorktree({
     }
     try {
       // make worktree waits for the slot of the sweep that runs. A later slot reads this claimed run.
+      onStep?.({ name: "the wait for make worktree", signal: null });
       return await worktrees.ensureWorktree({ ...input, fetched: true });
     } catch (err) {
       if (fetchError === undefined || err instanceof TargetRepoError || signal?.aborted) throw err;

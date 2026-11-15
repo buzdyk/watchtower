@@ -26,7 +26,7 @@ describe("createRunWorktree with the signal of the stop of the run", () => {
     });
     const stop = new AbortController();
     const call = ensureWorktree({ key: "WT-12", branch: "b", signal: stop.signal });
-    await vi.waitFor(() => expect(fetch).toHaveBeenCalledWith("/repo", stop.signal));
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledWith("/repo", stop.signal, undefined));
     stop.abort("stopped by the user");
     exited.resolve();
     await expect(call).rejects.toBe("stopped by the user");
@@ -34,12 +34,14 @@ describe("createRunWorktree with the signal of the stop of the run", () => {
     expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
   });
 
-  it("passes the signal to the fetch and to make worktree", async () => {
+  it("passes the signal and onStep to the fetch and to make worktree, and gives onStep each wait before them", async () => {
     const { ensureWorktree, worktrees, fetch } = setup();
     const stop = new AbortController();
-    await ensureWorktree({ key: "WT-12", branch: "b", signal: stop.signal });
-    expect(fetch).toHaveBeenCalledWith("/repo", stop.signal);
-    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "b", signal: stop.signal, fetched: true });
+    const onStep = vi.fn();
+    await ensureWorktree({ key: "WT-12", branch: "b", signal: stop.signal, onStep });
+    expect(fetch).toHaveBeenCalledWith("/repo", stop.signal, onStep);
+    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "b", signal: stop.signal, onStep, fetched: true });
+    expect(onStep.mock.calls).toEqual([[{ name: "the wait for git fetch", signal: null }], [{ name: "the wait for make worktree", signal: null }]]);
   });
 
   it("liveWorktree passes the signal to make worktree of a gone worktree", async () => {

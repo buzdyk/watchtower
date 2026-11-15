@@ -66,7 +66,8 @@ describe("createFetchQueue", () => {
     const queue = createFetchQueue(github);
     const a = queue.inFetchQueue(() => first.promise);
     const stop = new AbortController();
-    const stopped = queue.fetchOrigin("/repo", stop.signal);
+    const onStep = vi.fn();
+    const stopped = queue.fetchOrigin("/repo", stop.signal, onStep);
     const next = queue.fetchOrigin("/repo/.worktrees/wt-13");
     stop.abort("stopped by the user");
     await expect(stopped).rejects.toBe("stopped by the user");
@@ -74,6 +75,8 @@ describe("createFetchQueue", () => {
     await a;
     await next;
     expect(order).toEqual(["fetch /repo/.worktrees/wt-13"]);
+    // The fetch that waits is not the git fetch step of the log line of a runner stop.
+    expect(onStep).not.toHaveBeenCalled();
   });
 
   it("a stop while git fetch runs: the fetch gets the signal, and the call settles with the fetch", async () => {
@@ -89,11 +92,14 @@ describe("createFetchQueue", () => {
     const queue = createFetchQueue(github);
     const stop = new AbortController();
     let settled = false;
-    const call = queue.fetchOrigin("/repo", stop.signal).catch((err: unknown) => {
+    const onStep = vi.fn();
+    const call = queue.fetchOrigin("/repo", stop.signal, onStep).catch((err: unknown) => {
       settled = true;
       return err;
     });
     await vi.waitFor(() => expect(signal).toBe(stop.signal));
+    // The step of the log line of a runner stop: git fetch runs, and the abort sends it SIGTERM.
+    expect(onStep).toHaveBeenCalledExactlyOnceWith({ name: "git fetch", signal: "SIGTERM" });
     stop.abort("stopped by the user");
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(settled).toBe(false);

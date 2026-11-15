@@ -1,4 +1,4 @@
-import { queued } from "./abort.ts";
+import { queued, type SetupStep } from "./abort.ts";
 import type { GitHubPort } from "./github.ts";
 
 // Work that writes the refs of the repo runs one at a time, in one queue: the worktrees share the refs, and two
@@ -15,9 +15,12 @@ export function createFetchQueue(github: GitHubPort) {
   }
 
   // signal: the stop of the run. An abort while git fetch runs sends SIGTERM to git, and the call rejects after git
-  // exits.
-  function fetchOrigin(cwd: string, signal?: AbortSignal): Promise<void> {
-    return inFetchQueue(() => github.fetch({ cwd, ...(signal ? { signal } : {}) }), signal);
+  // exits. onStep: called when git fetch starts, after the wait in the queue.
+  function fetchOrigin(cwd: string, signal?: AbortSignal, onStep?: (step: SetupStep) => void): Promise<void> {
+    return inFetchQueue(() => {
+      onStep?.({ name: "git fetch", signal: "SIGTERM" });
+      return github.fetch({ cwd, ...(signal ? { signal } : {}) });
+    }, signal);
   }
 
   // The github port with push and pushHead in the queue: a push writes refs/remotes/origin/<branch>.

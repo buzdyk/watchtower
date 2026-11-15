@@ -4931,8 +4931,9 @@ describe("restarts", () => {
       expect(fake.runs.interrupt).toHaveBeenCalledExactlyOnceWith(current().id, "The runner stopped before the turn ended.", { runner: a.id });
       expect(fake.runs.update.mock.calls.filter(([, patch]) => "status" in (patch as object))).toEqual([]);
       expect(current()).toMatchObject({ status: "interrupted" });
+      // The Linear read runs no process of the run: the stop only aborts the wait for it.
       expect(a.logs).toContain(
-        `run ${current().id}: the runner stopped during the setup of the run. The runner starts no turn, and the next runner handles the run.`,
+        `run ${current().id}: the runner stopped during the Linear read of the issue of the setup (abort). The runner interrupts the run, and the next runner puts it back in the queue.`,
       );
       // The run has no Agent SDK session: the next runner puts it back in the queue with no error.
       const b = runner(client, async function* () {
@@ -4986,6 +4987,8 @@ describe("restarts", () => {
       let signal: AbortSignal | undefined;
       worktrees.ensureWorktree.mockImplementation(async (input) => {
         signal = input.signal;
+        // As the port: make starts after its wait in the queue.
+        input.onStep?.({ name: "make worktree", signal: "SIGTERM" });
         await exited.promise;
         throw signal!.reason;
       });
@@ -5012,6 +5015,9 @@ describe("restarts", () => {
       expect(fake.runs.interrupt).toHaveBeenCalledExactlyOnceWith(current().id, "The runner stopped before the turn ended.", { runner: a.id });
       expect(fake.runs.update.mock.calls.filter(([, patch]) => "status" in (patch as object))).toEqual([]);
       expect(current()).toMatchObject({ status: "interrupted" });
+      expect(a.logs).toContain(
+        `run ${current().id}: the runner stopped during make worktree of the setup (SIGTERM). The runner interrupts the run, and the next runner puts it back in the queue.`,
+      );
     });
   });
 });

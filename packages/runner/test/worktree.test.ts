@@ -372,7 +372,8 @@ describe("ensureWorktree with the signal of the stop of the run", () => {
     const running = worktrees.ensureWorktree({ key: "WT-11", branch: "a" });
     await vi.waitFor(() => expect(exec).toHaveBeenCalledTimes(1));
     const stop = new AbortController();
-    const waiting = worktrees.ensureWorktree({ key: "WT-12", branch: "b", signal: stop.signal });
+    const onStep = vi.fn();
+    const waiting = worktrees.ensureWorktree({ key: "WT-12", branch: "b", signal: stop.signal, onStep });
     const next = worktrees.ensureWorktree({ key: "WT-13", branch: "c" });
     stop.abort("stopped by the user");
     // The call rejects at once, while the first make still runs.
@@ -381,6 +382,8 @@ describe("ensureWorktree with the signal of the stop of the run", () => {
     expect(await running).toBe(join(repo, ".worktrees", "wt-11"));
     expect(await next).toBe(join(repo, ".worktrees", "wt-13"));
     expect(exec.mock.calls.map(([, , o]) => o.env.NAME)).toEqual(["wt-11", "wt-13"]);
+    // The make that waits is not the make worktree step of the log line of a runner stop.
+    expect(onStep).not.toHaveBeenCalled();
   });
 
   it("a stop while make runs: the exec gets the abort, the call rejects after the exec settles, and only then does the next make start", async () => {
@@ -396,11 +399,14 @@ describe("ensureWorktree with the signal of the stop of the run", () => {
     });
     const worktrees = createWorktrees({ repo, base: "origin/main", exec });
     const stop = new AbortController();
-    const call = worktrees.ensureWorktree({ key: "WT-12", branch: "b", signal: stop.signal });
+    const onStep = vi.fn();
+    const call = worktrees.ensureWorktree({ key: "WT-12", branch: "b", signal: stop.signal, onStep });
     const next = worktrees.ensureWorktree({ key: "WT-13", branch: "c" });
     await vi.waitFor(() => expect(exec).toHaveBeenCalledTimes(1));
     stop.abort("stopped by the user");
     expect(signal).toBe(stop.signal);
+    // The step of the log line of a runner stop: make runs, and the abort sends it SIGTERM.
+    expect(onStep).toHaveBeenCalledExactlyOnceWith({ name: "make worktree", signal: "SIGTERM" });
     expect(await isSettled(call)).toBe(false);
     // present waits for the make of the worktree until it exits.
     expect(await isSettled(worktrees.present(join(repo, ".worktrees", "wt-12")))).toBe(false);

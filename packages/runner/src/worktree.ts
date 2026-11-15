@@ -3,7 +3,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { type MakeTargets, partialError, readMakeTargets, stackMode, TargetRepoError } from "./makefile.ts";
-import { queued } from "./abort.ts";
+import { queued, type SetupStep } from "./abort.ts";
 import { spawnStreams } from "./ops.ts";
 import { masked, withoutSecrets } from "./run-env.ts";
 
@@ -32,8 +32,16 @@ export type WorktreePort = {
   // worktree. When the primary checkout or a worktree outside .worktrees/ has it, throws. base: the ref that a
   // new branch starts from, by default origin/<base> of the runner. An existing branch keeps its base.
   // fetched: the caller fetched origin, so make gets WORKTREE_SKIP_FETCH=1 and does not fetch. signal: the stop of the
-  // run. An abort skips a make that waits, and kills a make that runs: the call rejects after make exits.
-  ensureWorktree: (input: { key: string; branch: string; base?: string; fetched?: boolean; signal?: AbortSignal }) => Promise<string>;
+  // run. An abort skips a make that waits, and kills a make that runs: the call rejects after make exits. onStep: called
+  // when make starts, after the wait in the queue.
+  ensureWorktree: (input: {
+    key: string;
+    branch: string;
+    base?: string;
+    fetched?: boolean;
+    signal?: AbortSignal;
+    onStep?: (step: SetupStep) => void;
+  }) => Promise<string>;
   // Runs fn in the next slot of the serial queue of make worktree, and gives its result. The sweep of the stacks
   // reads the runs again and runs make down and the removal of a worktree in one slot (ADR 0022).
   serial: <T>(fn: () => Promise<T>) => Promise<T>;
@@ -178,7 +186,15 @@ export function createWorktrees({
     return Promise.race([make, end]).finally(() => clearTimeout(timer));
   }
 
-  async function runMake(name: string, path: string, branch: string, from: string, fetched: boolean, signal?: AbortSignal): Promise<string> {
+  async function runMake(
+    name: string,
+    path: string,
+    branch: string,
+    from: string,
+    fetched: boolean,
+    signal?: AbortSignal,
+    onStep?: (step: SetupStep) => void,
+  ): Promise<string> {
     // A repo with a partial set of targets fails the run before make worktree (docs/target-repo.md).
     const read = await targets();
     const mode = stackMode(read);
@@ -189,6 +205,7 @@ export function createWorktrees({
     try {
       // WORKTREE_SKIP_FETCH comes only from fetched, not from the env of the runner.
       const { WORKTREE_SKIP_FETCH: _, ...makeEnv } = withoutSecrets(env);
+      onStep?.({ name: "make worktree", signal: "SIGTERM" });
       const make = exec("make", ["worktree"], {
         cwd: repo,
         env: { ...makeEnv, NAME: name, BRANCH: branch, BASE: from, ...(fetched ? { WORKTREE_SKIP_FETCH: "1" } : {}) },
@@ -214,11 +231,11 @@ export function createWorktrees({
 
   return {
     root: repo,
-    ensureWorktree({ key, branch, base: from = base, fetched = false, signal }) {
+    ensureWorktree({ key, branch, base: from = base, fetched = false, signal, onStep }) {
       const name = worktreeName(key);
       const path = join(repo, ".worktrees", name);
       // present(path) waits for the make: git makes the directory before the make copies the env and installs.
-      return byPath(path, () => runMake(name, path, branch, from, fetched, signal), signal);
+      return byPath(path, () => runMake(name, path, branch, from, fetched, signal, onStep), signal);
     },
     serial,
     // A resume or a send does not wait for a make worktree of another worktree, for example for its pnpm install.

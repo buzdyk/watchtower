@@ -13,7 +13,7 @@ import {
   type Wakeup,
 } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
-import { abortable } from "./abort.ts";
+import { abortable, type SetupStep } from "./abort.ts";
 import { contractReader } from "./contract-check.ts";
 import { brief, isStopped, message, unparsed } from "./errors.ts";
 import { failUnfailed as failUnreadable, unreadableSkipper } from "./unreadable.ts";
@@ -125,9 +125,16 @@ export function createClaim({
   runnerStopped?: () => boolean;
   diskHeld: () => Promise<boolean>;
   updateCheckout: (force?: boolean) => Promise<void>;
-  // signal: the stop of the setup. fetchOrigin and ensureWorktree reject after their git or make exits.
-  fetchOrigin: (cwd: string, signal?: AbortSignal) => Promise<void>;
-  ensureWorktree: (input: { key: string; branch: string; base?: string; signal?: AbortSignal }) => Promise<string>;
+  // signal: the stop of the setup. fetchOrigin and ensureWorktree reject after their git or make exits. onStep: called
+  // at the start of each wait and of each process of them.
+  fetchOrigin: (cwd: string, signal?: AbortSignal, onStep?: (step: SetupStep) => void) => Promise<void>;
+  ensureWorktree: (input: {
+    key: string;
+    branch: string;
+    base?: string;
+    signal?: AbortSignal;
+    onStep?: (step: SetupStep) => void;
+  }) => Promise<string>;
   // The make targets of the target repo. The prompt of a dev run names make install only for a repo that has it.
   targets: () => Promise<MakeTargets>;
   watchPr: (watchId: string, cwd: string, branch: string) => Promise<OpenPr>;
@@ -181,7 +188,24 @@ export function createClaim({
   // interrupts the run with STOPPED, and the next runner handles it.
   async function work(r: Run, stopBeats: () => void, signal: AbortSignal): Promise<void> {
     const setup = AbortSignal.any([signal, runnerStop.signal]);
-    const step = <T>(promise: Promise<T>) => abortable(promise, setup);
+    // The step of the setup that runs, for the log line of a runner stop. step(name, promise) sets it before its await.
+    let at: SetupStep = { name: "the start", signal: null };
+    const onStep = (next: SetupStep) => {
+      at = next;
+    };
+    const step = <T>(name: string, promise: Promise<T>) => {
+      at = { name, signal: null };
+      return abortable(promise, setup);
+    };
+    // fetchOrigin waits in the queue of the fetches, then runs git fetch.
+    const fetched = (cwd: string) => {
+      at = { name: "the wait for git fetch", signal: null };
+      return fetchOrigin(cwd, setup, onStep);
+    };
+    const worktreeOf = (input: { key: string; branch: string; base?: string }) => {
+      at = { name: "the wait for make worktree", signal: null };
+      return ensureWorktree({ ...input, signal: setup, onStep });
+    };
     // True from the start of the turn: an error after it is not an error of the setup.
     let started = false;
     const start: typeof startRun = (...args) => {
@@ -192,37 +216,37 @@ export function createClaim({
       if (r.kind === "review") throw new Error("The runner does not start a review run.");
       if (r.kind === "chat") {
         // A chat works in the primary checkout, on main, and has no issue (ADR 0011, ADR 0037, ADR 0038).
-        await step(updateCheckout(true));
+        await step("the update of the checkout", updateCheckout(true));
         await start(r, { kind: "chat", prompt: chatPrompt(r.prompt), cwd: root, branch: null, worktree: null }, stopBeats);
         return;
       }
       if (r.kind === "check") {
         // A check run reads the primary checkout and the live api, and writes nothing (ADR 0024).
-        await step(updateCheckout(true));
-        const prompt = withUserMessage(await step(checkRunPrompt(r)), r.prompt);
+        await step("the update of the checkout", updateCheckout(true));
+        const prompt = withUserMessage(await step("the read of the checks", checkRunPrompt(r)), r.prompt);
         await start(r, { kind: "check", prompt, cwd: root, branch: null, worktree: null }, stopBeats);
         return;
       }
       // Each watch has an issue apart from an ops or a check watch (ADR 0038), and the supervisor claims the ops runs.
       if (!r.issue) throw new Error(`The ${r.kind} run has no issue.`);
-      const issue = await step(linear.getIssue(r.issue));
+      const issue = await step("the Linear read of the issue", linear.getIssue(r.issue));
       // Linear derives the branch name from the title, so a new title after the dev run gives another name. The
       // branch of the newest run of the watch that has one wins: the dev run made it, and its PR is on it.
-      const watch = await step(client.watches.get(r.watchId!));
+      const watch = await step("the read of the watch", client.watches.get(r.watchId!));
       const branch = watch.runs.findLast((run) => run.branch)?.branch ?? issue.branch;
       if (r.kind === "handoff") {
         // The run works on the PR of the watch, in the worktree of the issue. The issue stays in its status.
         // The runner fetches origin for it: step 0 of its steps compares origin/main with origin/<base>.
-        const cwd = await ensureWorktree({ key: issue.key, branch: branch, signal: setup });
-        const { url: prUrl, base } = await step(watchPr(r.watchId!, cwd, branch));
-        await fetchOrigin(cwd, setup);
+        const cwd = await worktreeOf({ key: issue.key, branch: branch });
+        const { url: prUrl, base } = await step("the read of the PR", watchPr(r.watchId!, cwd, branch));
+        await fetched(cwd);
         // The runner picks the shape once (ADR 0031). A run that has its shape keeps it, and Jev gets no second call.
         let shape = r.handoffShape;
         if (!shape) {
           const input = { fullHandoff: watch.fullHandoff, worktree: cwd, base: `origin/${base}`, title: issue.title, description: issue.description };
-          const picked = await step(handoffShape(r.id, input, setup));
+          const picked = await step("the pick of the handoff shape", handoffShape(r.id, input, setup));
           // The error names the failed write (ADR 0031). A stop stays as it is, so that the catch below sees it.
-          await step(client.runs.update(r.id, { handoffShape: picked, runner })).catch((err: unknown) => {
+          await step("the write of the handoff shape", client.runs.update(r.id, { handoffShape: picked, runner })).catch((err: unknown) => {
             if (setup.aborted || isStopped(err)) throw err;
             throw new Error(`the write of the handoff shape failed: ${message(err)}`);
           });
@@ -242,10 +266,10 @@ export function createClaim({
         // run does (ADR 0025). The runner fetches origin for it and moves the branch to origin/<branch>, so that
         // /answer-pr pins the head of the PR. A branch that is only ahead keeps its commits: the fix commits of an
         // earlier round that the user did not send. The issue keeps its status.
-        const cwd = await ensureWorktree({ key: issue.key, branch: branch, signal: setup });
-        const { url: prUrl } = await step(watchPr(r.watchId!, cwd, branch));
-        await fetchOrigin(cwd, setup);
-        const { ahead, behind } = await step(github.fastForward({ cwd, branch: branch }));
+        const cwd = await worktreeOf({ key: issue.key, branch: branch });
+        const { url: prUrl } = await step("the read of the PR", watchPr(r.watchId!, cwd, branch));
+        await fetched(cwd);
+        const { ahead, behind } = await step("the fast-forward of the branch", github.fastForward({ cwd, branch: branch }));
         if (ahead > 0 && behind > 0) {
           throw new Error(
             `${branch} and origin/${branch} diverged: ${ahead} local commits are not on origin, and ` +
@@ -259,14 +283,14 @@ export function createClaim({
       if (r.kind === "merge") {
         // The run merges the base into the PR of the watch, in the worktree of the issue (ADR 0013).
         // The agent has no token, so the runner fetches the base for it. The issue stays in its status.
-        const cwd = await ensureWorktree({ key: issue.key, branch: branch, signal: setup });
-        const open = await step(watchPr(r.watchId!, cwd, branch));
+        const cwd = await worktreeOf({ key: issue.key, branch: branch });
+        const open = await step("the read of the PR", watchPr(r.watchId!, cwd, branch));
         const baseError = mergeBaseError(open);
         if (baseError) throw new Error(baseError);
         const prUrl = open.url;
-        await fetchOrigin(cwd, setup);
+        await fetched(cwd);
         // The runner queues no second merge run on this commit.
-        const baseSha = (await step(github.head({ cwd, ref: `origin/${prBase}` }))) ?? undefined;
+        const baseSha = (await step("the read of the base", github.head({ cwd, ref: `origin/${prBase}` }))) ?? undefined;
         const prompt = withUserMessage(mergePrompt(prNumber(prUrl), prBase), r.prompt);
         await start(r, { kind: "merge", prompt, cwd, branch: branch, worktree: cwd, prUrl, baseSha }, stopBeats);
         return;
@@ -281,10 +305,10 @@ export function createClaim({
         // The API gates a scoping run on its issue store, which can be up to one sync old. The live issue decides.
         if (isClosed(issue)) throw new Error(`${issue.key} is ${issue.status || "closed"}. A scoping run needs an open issue.`);
         // The epic: the issue and its children, one level. A child is an epic without children.
-        const children = await step(linear.children(issue.key));
+        const children = await step("the Linear read of the children", linear.children(issue.key));
         const prompt = withUserMessage(issuePrompt(kind, issue, { children }), r.prompt);
         const epic = [issue, ...children].map(epicMember);
-        await step(updateCheckout(true));
+        await step("the update of the checkout", updateCheckout(true));
         await start(r, { kind, prompt, cwd: root, branch: null, worktree: null, epic }, stopBeats);
         return;
       }
@@ -295,24 +319,24 @@ export function createClaim({
       if (kind === "dev" && !devStatuses.includes(issue.status)) {
         throw new Error(`${issue.key} has status ${issue.status || "unknown"}. A dev run needs ${devStatuses.join(", ")}.`);
       }
-      const { base, heldBy } = await step(order.of(r, { atClaim: true }));
+      const { base, heldBy } = await step("the read of the blockers", order.of(r, { atClaim: true }));
       if (heldBy.length) {
         // Linear has an open blocker with an active dev run and no branch on origin, or two or more open blockers
         // with a branch. The run waits in the queue again, and the claim skips it until a check of the queue frees it.
-        await step(client.runs.update(r.id, { status: "queued", heldBy }));
+        await step("the write of the hold", client.runs.update(r.id, { status: "queued", heldBy }));
         holdLine(r.id, `waits for ${heldBy.join(", ")}`);
         return;
       }
       // A Makefile that does not read fails the run here with the error of the read: make worktree would fail too.
-      const { install } = await step(targets());
+      const { install } = await step("the read of the Makefile", targets());
       const prompt = withUserMessage(issuePrompt(kind, issue, { install }), r.prompt);
       // The run keeps its branch and its base before make worktree makes the branch. make does not move an existing
       // branch to a new base, so a later dev run of the issue takes this base also when this run fails.
-      await step(client.runs.update(r.id, { branch: branch, base }));
+      await step("the write of the branch", client.runs.update(r.id, { branch: branch, base }));
       // A run with one open blocker that has a branch is stacked on that branch. Its PR goes into that branch.
       const from = base ? { base: `origin/${base}` } : {};
-      const cwd = await ensureWorktree({ key: issue.key, branch: branch, ...from, signal: setup });
-      if (issue.status !== "In Progress") await step(linear.setStatus(issue.key, "In Progress"));
+      const cwd = await worktreeOf({ key: issue.key, branch: branch, ...from });
+      if (issue.status !== "In Progress") await step("the Linear write of the status", linear.setStatus(issue.key, "In Progress"));
       await start(r, { kind, prompt, cwd, branch: branch, worktree: cwd, ...(base ? { base } : {}) }, stopBeats);
     } catch (err) {
       if (signal.aborted || isStopped(err)) {
@@ -320,9 +344,13 @@ export function createClaim({
         return;
       }
       // As at a stop before a resume turn: the interrupt gives the run a runner-restarted wakeup, and the next runner
-      // puts it back in the queue. A 409 RUN_IS_STOPPED is the stop by the user.
+      // puts it back in the queue. A 409 RUN_IS_STOPPED is the stop by the user. The line names the step and the
+      // signal that its process got: "abort" for a step with no process of the run.
       if (!started && runnerStop.signal.aborted) {
-        log(`run ${r.id}: the runner stopped during the setup of the run. The runner starts no turn, and the next runner handles the run.`);
+        log(
+          `run ${r.id}: the runner stopped during ${at.name} of the setup (${at.signal ?? "abort"}). ` +
+            "The runner interrupts the run, and the next runner puts it back in the queue.",
+        );
         await client.runs.interrupt(r.id, STOPPED, { runner: runner }).catch((stopErr: unknown) => {
           if (isStopped(stopErr)) log(`run ${r.id}: the user stopped the run before its turn. The runner starts no turn.`);
           else log(`interrupt run ${r.id}: ${stopErr}`);
