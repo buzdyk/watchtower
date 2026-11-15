@@ -4904,7 +4904,7 @@ describe("restarts", () => {
     });
 
     // stop() aborts the setup of each claimed run with SETUP_RUNNER_STOP (WT-709). No turn starts, and the run is not
-    // failed and not interrupted: the next runner handles it as a run that a restart cut.
+    // failed: the runner interrupts it, as a run that a restart cut, and the next runner puts it back in the queue.
     it("starts no first turn of a claimed run when stop comes during the setup of the work, and writes no status", async () => {
       const { fake, client, run: current } = store(
         run({ kind: "scoping", status: "running", lastHeartbeatAt: null, claimedAt: new Date().toISOString() }),
@@ -4928,12 +4928,20 @@ describe("restarts", () => {
       gate.resolve();
       await stopping;
       expect(a.calls).toHaveLength(0);
-      expect(fake.runs.interrupt).not.toHaveBeenCalled();
+      expect(fake.runs.interrupt).toHaveBeenCalledExactlyOnceWith(current().id, "The runner stopped before the turn ended.", { runner: a.id });
       expect(fake.runs.update.mock.calls.filter(([, patch]) => "status" in (patch as object))).toEqual([]);
-      expect(current()).toMatchObject({ status: "running" });
+      expect(current()).toMatchObject({ status: "interrupted" });
       expect(a.logs).toContain(
         `run ${current().id}: the runner stopped during the setup of the run. The runner starts no turn, and the next runner handles the run.`,
       );
+      // The run has no Agent SDK session: the next runner puts it back in the queue with no error.
+      const b = runner(client, async function* () {
+        yield result();
+      });
+      await b.runner.poll();
+      await b.runner.idle();
+      expect(b.calls).toHaveLength(0);
+      expect(current()).toMatchObject({ status: "queued", error: null });
     });
 
     // The pinning test of WT-709: make worktree gets the abort of the setup with SETUP_RUNNER_STOP, not
@@ -4972,7 +4980,9 @@ describe("restarts", () => {
       await stopping;
       await vi.waitFor(() => expect(idle).toBe(true));
       expect(a.calls).toHaveLength(0);
+      expect(fake.runs.interrupt).toHaveBeenCalledExactlyOnceWith(current().id, "The runner stopped before the turn ended.", { runner: a.id });
       expect(fake.runs.update.mock.calls.filter(([, patch]) => "status" in (patch as object))).toEqual([]);
+      expect(current()).toMatchObject({ status: "interrupted" });
     });
   });
 });

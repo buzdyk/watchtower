@@ -35,7 +35,7 @@ import {
 } from "./prompts.ts";
 import { epicMember } from "./publish.ts";
 import { masked } from "./run-env.ts";
-import type { Outcome } from "./agent-turn.ts";
+import { type Outcome, STOPPED } from "./agent-turn.ts";
 import type { StartInput } from "./turns.ts";
 import type { Slots } from "./slots.ts";
 import type { TeamClient } from "./team.ts";
@@ -177,24 +177,30 @@ export function createClaim({
   // signal: the stop of the run by the user. It and the stop of the runner (abortSetups) end the setup step that awaits:
   // the Linear read, the worktree, the fetch or the checkout update. make worktree and git fetch get the signal of the
   // setup, and the work waits for the exit of their process, so the claim task and idle() wait for it too. No turn
-  // starts, and the work writes no status: at a stop by the user the api failed the run, and at a stop of the runner
-  // the next runner handles the run.
+  // starts. At a stop by the user, the work writes no status: the api failed the run. At a stop of the runner, the work
+  // interrupts the run with STOPPED, and the next runner handles it.
   async function work(r: Run, stopBeats: () => void, signal: AbortSignal): Promise<void> {
     const setup = AbortSignal.any([signal, runnerStop.signal]);
     const step = <T>(promise: Promise<T>) => abortable(promise, setup);
+    // True from the start of the turn: an error after it is not an error of the setup.
+    let started = false;
+    const start: typeof startRun = (...args) => {
+      started = true;
+      return startRun(...args);
+    };
     try {
       if (r.kind === "review") throw new Error("The runner does not start a review run.");
       if (r.kind === "chat") {
         // A chat works in the primary checkout, on main, and has no issue (ADR 0011, ADR 0037, ADR 0038).
         await step(updateCheckout(true));
-        await startRun(r, { kind: "chat", prompt: chatPrompt(r.prompt), cwd: root, branch: null, worktree: null }, stopBeats);
+        await start(r, { kind: "chat", prompt: chatPrompt(r.prompt), cwd: root, branch: null, worktree: null }, stopBeats);
         return;
       }
       if (r.kind === "check") {
         // A check run reads the primary checkout and the live api, and writes nothing (ADR 0024).
         await step(updateCheckout(true));
         const prompt = withUserMessage(await step(checkRunPrompt(r)), r.prompt);
-        await startRun(r, { kind: "check", prompt, cwd: root, branch: null, worktree: null }, stopBeats);
+        await start(r, { kind: "check", prompt, cwd: root, branch: null, worktree: null }, stopBeats);
         return;
       }
       // Each watch has an issue apart from an ops or a check watch (ADR 0038), and the supervisor claims the ops runs.
@@ -228,7 +234,7 @@ export function createClaim({
         // shape agree.
         const prompt = withUserMessage(handoffPrompt(prNumber(prUrl), shape), r.prompt);
         const input = { kind: "handoff", prompt, cwd, branch: branch, worktree: cwd, prUrl } as const;
-        await startRun({ ...r, handoffShape: shape }, input, stopBeats);
+        await start({ ...r, handoffShape: shape }, input, stopBeats);
         return;
       }
       if (r.kind === "answer") {
@@ -247,7 +253,7 @@ export function createClaim({
           );
         }
         const prompt = withUserMessage(answerPrompt(prNumber(prUrl)), r.prompt);
-        await startRun(r, { kind: "answer", prompt, cwd, branch: branch, worktree: cwd, prUrl }, stopBeats);
+        await start(r, { kind: "answer", prompt, cwd, branch: branch, worktree: cwd, prUrl }, stopBeats);
         return;
       }
       if (r.kind === "merge") {
@@ -262,7 +268,7 @@ export function createClaim({
         // The runner queues no second merge run on this commit.
         const baseSha = (await step(github.head({ cwd, ref: `origin/${prBase}` }))) ?? undefined;
         const prompt = withUserMessage(mergePrompt(prNumber(prUrl), prBase), r.prompt);
-        await startRun(r, { kind: "merge", prompt, cwd, branch: branch, worktree: cwd, prUrl, baseSha }, stopBeats);
+        await start(r, { kind: "merge", prompt, cwd, branch: branch, worktree: cwd, prUrl, baseSha }, stopBeats);
         return;
       }
       const kind = r.kind ?? KIND_FOR_STATUS[issue.status];
@@ -279,7 +285,7 @@ export function createClaim({
         const prompt = withUserMessage(issuePrompt(kind, issue, { children }), r.prompt);
         const epic = [issue, ...children].map(epicMember);
         await step(updateCheckout(true));
-        await startRun(r, { kind, prompt, cwd: root, branch: null, worktree: null, epic }, stopBeats);
+        await start(r, { kind, prompt, cwd: root, branch: null, worktree: null, epic }, stopBeats);
         return;
       }
       // The API gates a dev run on its issue store, which can be up to one sync old. The live status decides.
@@ -307,14 +313,20 @@ export function createClaim({
       const from = base ? { base: `origin/${base}` } : {};
       const cwd = await ensureWorktree({ key: issue.key, branch: branch, ...from, signal: setup });
       if (issue.status !== "In Progress") await step(linear.setStatus(issue.key, "In Progress"));
-      await startRun(r, { kind, prompt, cwd, branch: branch, worktree: cwd, ...(base ? { base } : {}) }, stopBeats);
+      await start(r, { kind, prompt, cwd, branch: branch, worktree: cwd, ...(base ? { base } : {}) }, stopBeats);
     } catch (err) {
       if (signal.aborted || isStopped(err)) {
         log(`run ${r.id}: the user stopped the run before its turn. The runner starts no turn.`);
         return;
       }
-      if (runnerStop.signal.aborted) {
+      // As at a stop before a resume turn: the interrupt gives the run a runner-restarted wakeup, and the next runner
+      // puts it back in the queue. A 409 RUN_IS_STOPPED is the stop by the user.
+      if (!started && runnerStop.signal.aborted) {
         log(`run ${r.id}: the runner stopped during the setup of the run. The runner starts no turn, and the next runner handles the run.`);
+        await client.runs.interrupt(r.id, STOPPED, { runner: runner }).catch((stopErr: unknown) => {
+          if (isStopped(stopErr)) log(`run ${r.id}: the user stopped the run before its turn. The runner starts no turn.`);
+          else log(`interrupt run ${r.id}: ${stopErr}`);
+        });
         return;
       }
       // The error of gh can hold a secret value, as the other run errors can. The user can stop the run after the

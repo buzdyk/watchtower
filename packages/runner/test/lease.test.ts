@@ -181,7 +181,8 @@ describe("a poll call that hangs at the stop", () => {
     await exit;
     expect(code).toBe(0);
     expect(a.calls).toHaveLength(0);
-    // The run is not failed: the next runner handles it as a run that a restart cut.
+    // The run is not failed: the runner interrupts it, and the next runner handles it as a run that a restart cut.
+    expect(fake.runs.interrupt).toHaveBeenCalledExactlyOnceWith("run1", "The runner stopped before the turn ended.", { runner: A.runner });
     expect(fake.runs.update.mock.calls.filter(([, patch]) => "status" in (patch as object))).toEqual([]);
   });
 
