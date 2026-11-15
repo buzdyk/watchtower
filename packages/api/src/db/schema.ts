@@ -368,9 +368,9 @@ export const watches = pgTable(
     startedVia: text("started_via").$type<Via>(),
     // Who marked the watch done, and the via: the writer of Mark done, or watchtower with a null via for a close of
     // Watch Tower (closeIfNoBlocker: no work left, a published parent, the end of an ops or check run) or for the end
-    // of an issue that left its team (doneReason). Null for a merge, an open watch and a watch from before the columns.
-    // The feed gives the actor user to a null done that is not a merge and not the end of an ops or check run.
-    // Watch does not show them.
+    // of an issue that left its team (doneReason). Null for a merge, an open watch, a watch from before the columns and
+    // a close of Watch Tower that an older api wrote. The feed gives the actor user to a null done that is not a merge
+    // and not the end of an ops or check run. Watch does not show them.
     doneBy: text("done_by").$type<Actor>(),
     doneVia: text("done_via").$type<Via>(),
     // Why Watch Tower ended the watch: left-team when its issue left its team (endWatchesOf), with the doneBy
