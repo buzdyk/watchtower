@@ -260,7 +260,7 @@ export function StopRun({
   };
 
   return (
-    <div ref={stopArea} className={inline ? "run-stop run-stop-inline" : "run-stop"}>
+    <div ref={stopArea} className={inline ? "run-stop-inline" : "run-stop"}>
       {confirming ? (
         <div className="watch-confirm" role="group" aria-labelledby={`${id}-confirm`}>
           <p id={`${id}-confirm`}>Stop this run? It ends failed and never resumes.</p>
@@ -345,7 +345,7 @@ export function StartNow({ run, onStarted, inline = false }: { run: Run; onStart
   };
   const note = "Goes past max_runs: the run takes the one extra slot of the team.";
   return (
-    <div ref={startArea} className={inline ? "run-stop run-stop-inline" : "run-stop"}>
+    <div ref={startArea} className={inline ? "run-stop-inline" : "run-stop"}>
       {inline ? (
         <>
           <button

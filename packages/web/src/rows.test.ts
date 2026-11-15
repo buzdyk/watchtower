@@ -118,6 +118,30 @@ describe("list rows", () => {
     expect(valueOf(".message-working", "border-style")).toBeUndefined();
   });
 
+  it("lets the inline Stop and Start now wrapper of the status row take no box of its own, so an error goes under the line", () => {
+    // Each className of the inline wrapper in RunCard. The value of a property for an element with these classes is
+    // the value of the rule that matches with the highest specificity, and of the last such rule on a tie.
+    const source = readFileSync(resolve(import.meta.dirname, "pages/RunCard.tsx"), "utf8");
+    const wrappers = [...source.matchAll(/"([^"]*\brun-stop-inline\b[^"]*)"/g)].map((m) => m[1]!.split(/\s+/));
+    expect(wrappers).toHaveLength(2);
+    const cascade = (classes: string[], property: string) =>
+      rules
+        .flatMap((r) => r.selectors.filter((s) => /^(\.[\w-]+)+$/.test(s)).map((s) => ({ s, body: r.body })))
+        .filter(({ s }) => s.slice(1).split(".").every((c) => classes.includes(c)))
+        .flatMap(({ s, body }) =>
+          [...body.matchAll(new RegExp(`(?:^|[^-])${property}:\\s*([^;]+?)\\s*(?:;|$)`, "g"))].map((m) => ({
+            weight: s.split(".").length,
+            value: m[1],
+          })),
+        )
+        .reduce<{ weight: number; value?: string } | undefined>((win, d) => (!win || d.weight >= win.weight ? d : win), undefined)
+        ?.value;
+    for (const classes of wrappers) {
+      expect(cascade(classes, "display"), classes.join(" ")).toBe("contents");
+      expect(cascade(classes, "margin-top"), classes.join(" ")).toBeUndefined();
+    }
+  });
+
   it("starts the head line and the expanded body of a box at the same left edge", () => {
     expect(valueOf(".box-head .card-meta", "margin")).toBe("0");
     // A row in a row, for example a message of a subagent, starts at the left edge of the outer row.
