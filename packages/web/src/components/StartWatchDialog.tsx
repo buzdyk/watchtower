@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useNavigate } from "react-router";
+import { Plus } from "lucide-react";
 import { StartWatchForm } from "../pages/StartWatchForm.tsx";
 import { useStartDraft } from "../startDraft.tsx";
 
 const FOCUSABLE = "a[href], button:not(:disabled), textarea:not(:disabled), input:not(:disabled)";
 
-// A New chat button that opens a popup with the start form. A started chat or watch opens its page. A typed prompt
-// stays after the popup closes, and after the user goes to another page.
+// A New chat card: one button that opens a popup with the start form. A started chat or watch opens its page. A typed
+// prompt stays after the popup closes, and after the user goes to another page.
 export function StartWatchDialog() {
   const id = useId();
   const navigate = useNavigate();
@@ -64,11 +65,12 @@ export function StartWatchDialog() {
       <button
         ref={buttonRef}
         type="button"
-        className="start-add"
+        className="start-card"
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen(true)}
       >
+        <Plus className="icon" size={16} aria-hidden="true" focusable="false" />
         New chat
       </button>
       {open && (
