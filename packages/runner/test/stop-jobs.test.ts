@@ -121,7 +121,7 @@ describe("the wait of stop() for the background jobs", () => {
     ]);
   });
 
-  it("waits for a turn in flight past the bound, as idle() does today", async () => {
+  it("waits for a turn in flight past the bound", async () => {
     const gate = deferred();
     // The turn does not end at the abort: it ends when the gate opens.
     const turn: Script = async function* () {
