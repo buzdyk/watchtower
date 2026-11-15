@@ -72,14 +72,15 @@ export function runTime(run: MetricsRun): RunTime {
   };
 }
 
-// The time and the cost of a set of runs. timed: the runs with a span. betweenMs: the waits between the turns of the
-// runs with turns. estimate: a resumed run with no turns and a span counts in spanMs, so spanMs includes the waits
+// The time and the cost of a set of runs. timed: the runs with a span. logged: the runs with a turn log (turns not
+// null). betweenMs: the waits between the turns of the logged runs; with no logged run, the waits are not known. estimate: a resumed run with no turns and a span counts in spanMs, so spanMs includes the waits
 // between its turns. open: the runs that are not over (no endedAt). Such a run can get more time and usage, so spanMs,
 // tokens and costUsd are at least the values. queued: the open runs with no claim. Such a run has no slot wait, so
 // slotWaitMs is at least the value.
 export type RunTotals = {
   runs: number;
   timed: number;
+  logged: number;
   failed: number;
   open: number;
   queued: number;
@@ -97,6 +98,7 @@ export function runTotals(runs: MetricsRun[]): RunTotals {
   return {
     runs: runs.length,
     timed: times.filter((t) => t.spanMs !== null).length,
+    logged: runs.filter((r) => r.turns !== null).length,
     failed: runs.filter((r) => r.status === "failed").length,
     open: open.length,
     queued: open.filter((r) => r.claimedAt === null).length,
@@ -157,7 +159,7 @@ export function prStats(pr: MetricsPr): PrStats {
 
 // The p50 and the p90 of the PRs that merged on one day (UTC). open: a PR of the day has a run that is not over, so the
 // span is at least the value and the other time is an estimate. queued: a PR of the day has a run with no claim that
-// is not over, so the slot wait is at least the value.
+// is not over, so the slot wait is at least the value. between: only the PRs with a logged run, null with none.
 export type DayRow = {
   day: string;
   prs: number;
@@ -185,7 +187,7 @@ export function byDay(prs: PrStats[]): DayRow[] {
       timeToMerge: spread(list.map((p) => p.timeToMergeMs)),
       slotWait: spread(list.map((p) => p.totals.slotWaitMs)),
       span: spread(list.map((p) => p.totals.spanMs)),
-      between: spread(list.map((p) => p.totals.betweenMs)),
+      between: spread(list.filter((p) => p.totals.logged > 0).map((p) => p.totals.betweenMs)),
       other: spread(list.map((p) => p.otherMs)),
       estimate: list.some((p) => p.totals.estimate),
       open: list.some((p) => p.totals.open > 0),

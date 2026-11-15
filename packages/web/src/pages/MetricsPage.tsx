@@ -278,7 +278,7 @@ function TimeTables({ group }: { group: Group }) {
                   <Estimate on={d.estimate}>{spreadText(d.span)}</Estimate>
                 </Partial>
               </td>
-              <td>{spreadText(d.between)}</td>
+              <td>{d.between.p50 === null ? "–" : spreadText(d.between)}</td>
               <td>
                 <Estimate on={d.open} title={OTHER_ESTIMATE_TITLE}>
                   {spreadText(d.other)}
@@ -329,7 +329,7 @@ function TimeTables({ group }: { group: Group }) {
                   <Estimate on={p.totals.estimate}>{formatMs(p.totals.spanMs)}</Estimate>
                 </Partial>
               </td>
-              <td>{formatMs(p.totals.betweenMs)}</td>
+              <td>{p.totals.logged === 0 ? "–" : formatMs(p.totals.betweenMs)}</td>
               <td>
                 <Estimate on={p.otherEstimate} title={OTHER_ESTIMATE_TITLE}>
                   {formatMs(p.otherMs)}

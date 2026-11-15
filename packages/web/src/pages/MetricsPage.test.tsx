@@ -70,15 +70,15 @@ describe("Metrics page", () => {
       "none: no bundle version · 1 PR",
     ]);
     const v1 = group(v, /^wt v1/);
-    expect(rows(table(v1, /By day/))).toEqual([["2026-11-14", "2", "2h 0m / 3h 0m", "1m 0s / 6m 0s", "≈estimate 5m 0s / 40m 0s", "0ms / 0ms", "1h 14m / 2h 54m"]]);
+    expect(rows(table(v1, /By day/))).toEqual([["2026-11-14", "2", "2h 0m / 3h 0m", "1m 0s / 6m 0s", "≈estimate 5m 0s / 40m 0s", "–", "1h 14m / 2h 54m"]]);
     expect(rows(table(v1, /Runs by kind/))).toEqual([
       ["scoping", "3", "2m 0s / 5m 0s", "8m 0s / 10m 0s"],
       ["dev", "1", "1m 0s / 1m 0s", "≈estimate 30m 0s / 30m 0s"],
     ]);
     const prRows = rows(table(v1, "PRs"));
     expect(prRows).toEqual([
-      ["WT-4 #4", "3h 0m", "1m 0s", "5m 0s", "0ms", "2h 54m", "scoping 5m 0s"],
-      ["WT-1 #1", "2h 0m", "6m 0s", "≈estimate 40m 0s", "0ms", "1h 14m", "scoping 10m 0s, dev ≈estimate 30m 0s"],
+      ["WT-4 #4", "3h 0m", "1m 0s", "5m 0s", "–", "2h 54m", "scoping 5m 0s"],
+      ["WT-1 #1", "2h 0m", "6m 0s", "≈estimate 40m 0s", "–", "1h 14m", "scoping 10m 0s, dev ≈estimate 30m 0s"],
     ]);
     expect(within(table(v1, "PRs")).getAllByTitle(ESTIMATE_TITLE)).toHaveLength(2);
     const wt1 = within(table(v1, "PRs")).getByRole("row", { name: /^WT-1/ });
@@ -88,7 +88,7 @@ describe("Metrics page", () => {
     // The mixed PR has no run in its group: its runs are in wt v1, wt v2 and none.
     const mixed = group(v, /^mixed/);
     expect(within(mixed).queryByRole("table", { name: /Runs by kind/ })).not.toBeInTheDocument();
-    expect(rows(table(mixed, "PRs"))).toEqual([["WT-2 #2", "1h 0m", "5m 0s", "28m 0s", "0ms", "27m 0s", "scoping 8m 0s, dev 20m 0s, review –"]]);
+    expect(rows(table(mixed, "PRs"))).toEqual([["WT-2 #2", "1h 0m", "5m 0s", "28m 0s", "–", "27m 0s", "scoping 8m 0s, dev 20m 0s, review –"]]);
     // The review that failed in the queue has no slot wait and no span.
     expect(rows(table(group(v, /^none/), /Runs by kind/))).toEqual([
       ["dev", "1", "10m 0s / 10m 0s", "40m 0s / 40m 0s"],

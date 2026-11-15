@@ -51,7 +51,7 @@ describe("byDay", () => {
         timeToMerge: { p50: 2 * H, p90: 3 * H },
         slotWait: { p50: MIN, p90: 6 * MIN },
         span: { p50: 5 * MIN, p90: 40 * MIN },
-        between: { p50: 0, p90: 0 },
+        between: { p50: null, p90: null },
         other: { p50: 74 * MIN, p90: 174 * MIN },
         estimate: true,
         open: false,
@@ -93,8 +93,13 @@ describe("runTime", () => {
 
   it("counts the waits between turns out of the other time of the PR", () => {
     const stats = prStats(TURN_PRS[0]!);
-    expect(stats.totals).toMatchObject({ slotWaitMs: 6 * MIN, spanMs: 70 * MIN, betweenMs: 2 * H, estimate: true });
+    expect(stats.totals).toMatchObject({ logged: 1, slotWaitMs: 6 * MIN, spanMs: 70 * MIN, betweenMs: 2 * H, estimate: true });
     expect(stats.otherMs).toBe(44 * MIN);
+    // A PR with no logged run has no known waits between turns: the day leaves it out of the spread.
+    const old = prStats({ ...METRICS_PRS[3]!, mergedAt: TURN_PRS[0]!.mergedAt });
+    expect(old.totals).toMatchObject({ logged: 0, betweenMs: 0 });
+    expect(byDay([stats, old])[0]!.between).toEqual({ p50: 2 * H, p90: 2 * H });
+    expect(byDay([old])[0]!.between).toEqual({ p50: null, p90: null });
     expect(waitsByReason(TURN_PRS[0]!.runs)).toEqual([
       { reason: "answer", waits: 1, spread: { p50: H, p90: H } },
       { reason: "usage limit", waits: 1, spread: { p50: H, p90: H } },
