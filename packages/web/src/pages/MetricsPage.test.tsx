@@ -212,16 +212,16 @@ describe("Metrics page", () => {
     expect(rows(kinds)).toEqual([["dev", "2", "0", "≥at least 1K", "≥at least $0.30"]]);
   });
 
-  it("marks the other time as an estimate when the runs are longer than the time to merge", async () => {
+  it("marks the other time as an estimate when the runs are longer than the time to merge, and shows the zero time as 0s", async () => {
     const pr = METRICS_PRS[3]!;
     const late = metricsRun("r32", "2026-11-13T11:00:00.000Z", 1, 300);
     const v = view(fakeClient({ metricsPrs: () => Promise.resolve([{ ...pr, runs: [...pr.runs, late] }]) }), RANGE);
     const none = await within(page(v)).findByRole("region", { name: /^none/ });
     const prOther = within(within(table(none, "PRs")).getAllByRole("row")[1]!).getAllByRole("cell")[4]!;
-    expect(prOther).toHaveTextContent("≈estimate 0ms");
+    expect(prOther).toHaveTextContent(/^≈estimate 0s$/);
     expect(within(prOther).getByTitle(OTHER_CLAMPED_TITLE)).toHaveAttribute("aria-hidden", "true");
     const dayOther = within(within(table(none, /By day/)).getAllByRole("row")[1]!).getAllByRole("cell")[5]!;
-    expect(dayOther).toHaveTextContent("≈estimate 0ms / 0ms");
+    expect(dayOther).toHaveTextContent(/^≈estimate 0s \/ 0s$/);
     expect(within(dayOther).getByTitle(OTHER_CLAMPED_TITLE)).toBeInTheDocument();
   });
 

@@ -79,7 +79,10 @@ function Partial({ on, children }: { on: boolean; children: ReactNode }) {
 const otherTitle = (open: boolean, clamped: boolean) =>
   [open && OTHER_ESTIMATE_TITLE, clamped && OTHER_CLAMPED_TITLE].filter(Boolean).join(". ");
 
-const ms = (value: number | null) => (value === null ? "–" : formatMs(value));
+// A time of the page. A zero time shows as "0s" and not as "0ms", as the other times of the page are in seconds,
+// minutes and hours.
+const duration = (value: number) => (value === 0 ? "0s" : formatMs(value));
+const ms = (value: number | null) => (value === null ? "–" : duration(value));
 const spreadText = (s: Spread) => `${ms(s.p50)} / ${ms(s.p90)}`;
 const usd = (value: number) => `$${value.toFixed(2)}`;
 const plural = (n: number, one: string, more: string) => `${n} ${n === 1 ? one : more}`;
@@ -325,18 +328,18 @@ function TimeTables({ group }: { group: Group }) {
               <td>
                 <PrCell pr={p.pr} />
               </td>
-              <td>{formatMs(p.timeToMergeMs)}</td>
+              <td>{duration(p.timeToMergeMs)}</td>
               <td>
-                <Partial on={p.totals.queued > 0}>{formatMs(p.totals.slotWaitMs)}</Partial>
+                <Partial on={p.totals.queued > 0}>{duration(p.totals.slotWaitMs)}</Partial>
               </td>
               <td>
                 <Partial on={p.totals.open > 0}>
-                  <Estimate on={p.totals.estimate}>{formatMs(p.totals.spanMs)}</Estimate>
+                  <Estimate on={p.totals.estimate}>{duration(p.totals.spanMs)}</Estimate>
                 </Partial>
               </td>
               <td>
                 <Estimate on={p.otherEstimate} title={otherTitle(p.totals.open > 0, p.otherClamped)}>
-                  {formatMs(p.otherMs)}
+                  {duration(p.otherMs)}
                 </Estimate>
               </td>
               <td>
@@ -347,7 +350,7 @@ function TimeTables({ group }: { group: Group }) {
                       "–"
                     ) : (
                       <Partial on={t.open > 0}>
-                        <Estimate on={t.estimate}>{formatMs(t.spanMs)}</Estimate>
+                        <Estimate on={t.estimate}>{duration(t.spanMs)}</Estimate>
                       </Partial>
                     )
                   }
