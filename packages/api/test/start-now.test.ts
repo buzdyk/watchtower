@@ -96,7 +96,7 @@ describe("POST /runs/:id/start-now", () => {
     const { client } = await setup();
     const { chat, run } = await client.chats.start({ prompt: "Look into the logs" });
     await client.runs.startNow(run.id);
-    await client.runs.claim({ team: "WT" });
+    await client.runs.claim({ team: "WT", chat: true });
     expect((await client.runs.update(run.id, { status: "waiting" })).forcedAt).not.toBeNull();
     await client.chats.close(chat.id);
     expect(await client.runs.get(run.id)).toMatchObject({ status: "done", forcedAt: null });

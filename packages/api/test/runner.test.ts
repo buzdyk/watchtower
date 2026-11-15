@@ -94,10 +94,13 @@ describe("runner", () => {
 
   it("stores the turns of the runner, and gives null slots for a report with none (WT-817)", async () => {
     const { call, client } = await setup();
-    const slots = { maxRuns: 5, active: 6, forced: 1 };
+    const slots = { maxRuns: 5, active: 6, forced: 1, chats: 2 };
     const state = await client.runner.report({ claimStop: null, usageLimit: null, slots }, { team: "WT" });
     expect(state.report).toMatchObject({ slots });
     expect((await client.runner.get({ team: "WT" })).report?.slots).toEqual(slots);
+    // A runner from before the chat turns sends no chats (WT-929): 0.
+    await call("PUT", "/runner?team=WT", { claimStop: null, usageLimit: null, slots: { maxRuns: 5, active: 4, forced: 0 } });
+    expect((await client.runner.get({ team: "WT" })).report?.slots).toEqual({ maxRuns: 5, active: 4, forced: 0, chats: 0 });
     expect((await client.runner.report({ claimStop: null, usageLimit: null }, { team: "WT" })).report?.slots).toBeNull();
     expect((await call("PUT", "/runner?team=WT", { claimStop: null, usageLimit: null, slots: { maxRuns: 5, active: -1, forced: 0 } })).status).toBe(400);
   });

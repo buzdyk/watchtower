@@ -357,13 +357,23 @@ describe("the turns of the runner", () => {
   const head = async () => (await within(await screen.findByRole("list", { name: "Runners" })).findByText("WT")).closest("p")!;
 
   it("shows the turns of max_runs and the forced count", async () => {
-    renderApp(withSlots({ maxRuns: 5, active: 6, forced: 1 }));
+    renderApp(withSlots({ maxRuns: 5, active: 6, forced: 1, chats: 0 }));
     expect(await within(await head()).findByText("6 of 5 turns (1 forced)")).toBeInTheDocument();
   });
 
   it("shows no forced count when no turn is forced", async () => {
-    renderApp(withSlots({ maxRuns: 5, active: 4, forced: 0 }));
+    renderApp(withSlots({ maxRuns: 5, active: 4, forced: 0, chats: 0 }));
     expect(await within(await head()).findByText("4 of 5 turns")).toBeInTheDocument();
+  });
+
+  it("shows the chat turns after the turns of max_runs (WT-929)", async () => {
+    renderApp(withSlots({ maxRuns: 5, active: 4, forced: 1, chats: 2 }));
+    expect(await within(await head()).findByText("4 of 5 turns (1 forced), 2 chats")).toBeInTheDocument();
+  });
+
+  it("shows one chat turn as 1 chat (WT-929)", async () => {
+    renderApp(withSlots({ maxRuns: 5, active: 0, forced: 0, chats: 1 }));
+    expect(await within(await head()).findByText("0 of 5 turns, 1 chat")).toBeInTheDocument();
   });
 
   it("shows no line of the turns for a report with no slots", async () => {
@@ -375,14 +385,14 @@ describe("the turns of the runner", () => {
 
   // DELETE /runner/lease keeps the last report, so its turns are old.
   it("shows no line of the turns after the lease is released", async () => {
-    renderApp(withSlots({ maxRuns: 5, active: 6, forced: 1 }, null));
+    renderApp(withSlots({ maxRuns: 5, active: 6, forced: 1, chats: 0 }, null));
     const p = await head();
     await waitFor(() => expect(p).toHaveTextContent("No runner holds the lease."));
     expect(p).not.toHaveTextContent(/turns/);
   });
 
   it("shows no line of the turns when the lease is over", async () => {
-    renderApp(withSlots({ maxRuns: 5, active: 6, forced: 1 }, { ...heldLease(), expiresAt: at(-60_000) }));
+    renderApp(withSlots({ maxRuns: 5, active: 6, forced: 1, chats: 0 }, { ...heldLease(), expiresAt: at(-60_000) }));
     const p = await head();
     await waitFor(() => expect(p).toHaveTextContent("No runner holds the lease."));
     expect(p).not.toHaveTextContent(/turns/);
@@ -395,7 +405,7 @@ describe("the turns of the runner", () => {
       lease: heldLease(),
       drain: null,
       heartbeatAt: null,
-      report: { claimStop: null, usageLimit: null, repo: null, contract: null, slots: { maxRuns: 5, active: 6, forced: 1 }, host: null, code: null, openPrs: null, reportedAt: at(0) },
+      report: { claimStop: null, usageLimit: null, repo: null, contract: null, slots: { maxRuns: 5, active: 6, forced: 1, chats: 0 }, host: null, code: null, openPrs: null, reportedAt: at(0) },
     });
     const client = fakeClient({ runners: async () => [await load()] });
     renderApp(client);

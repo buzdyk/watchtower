@@ -173,7 +173,7 @@ describe("GET /feed", () => {
   it("run done after a resume with no chatBefore: no duration, as claimedAt is the time of the first turn. A run with no resume keeps it", async () => {
     const { client, db } = await setup();
     const { chat } = await client.chats.start({ prompt: "Look into the logs" });
-    const run = (await client.runs.claim({ runner: RUNNER, team: "WT" }))!;
+    const run = (await client.runs.claim({ runner: RUNNER, team: "WT", chat: true }))!;
     await client.runs.update(run.id, { status: "done", sdkSessionId: "sdk-1", runner: RUNNER });
     // The user writes in the chat, and the run resumes with no chatBefore: the change to running with the wakeup, the
     // ack, then the end of the turn.
@@ -208,7 +208,7 @@ describe("GET /feed", () => {
   it("a chat turn on a done run that ends done again: the event stays at the first end, with the duration of the first turn", async () => {
     const { client, db } = await setup();
     const { chat } = await client.chats.start({ prompt: "Look into the logs" });
-    const run = (await client.runs.claim({ runner: RUNNER, team: "WT" }))!;
+    const run = (await client.runs.claim({ runner: RUNNER, team: "WT", chat: true }))!;
     await client.runs.update(run.id, { status: "done", sdkSessionId: "sdk-1", runner: RUNNER });
     // The first turn: claimed at 10:00, done at 10:03.
     await db

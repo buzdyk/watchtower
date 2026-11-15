@@ -70,7 +70,8 @@ export const TeamSettings = z.strictObject({
   // the handoff call gives the lines of the test files apart. A path that no glob matches counts as code. Each pick
   // reads them.
   testPaths: z.array(HoldGlob),
-  // The most agent turns of the runner at a time. The --max-runs flag of serve goes over it.
+  // The most agent turns of the runner at a time, besides the forced slot and the chat turns. The --max-runs flag of
+  // serve goes over it.
   maxRuns: z.number().int().min(1).max(INT4_MAX),
   // The most open PRs of the team (WT-924): the PRs that are not merged and not closed, and the dev runs that run and
   // have no PR yet. At the limit, the runner claims no dev run that is not forced: the open PRs get the slots for their

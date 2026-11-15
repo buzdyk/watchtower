@@ -44,7 +44,7 @@ import { openPrWatches } from "./pr-limit.ts";
 import { masked } from "./run-env.ts";
 import { type Outcome, STOPPED } from "./agent-turn.ts";
 import type { StartInput } from "./turns.ts";
-import type { Slots } from "./slots.ts";
+import type { Place, Slots } from "./slots.ts";
 import type { TeamClient } from "./team.ts";
 
 // The longest wait before a claim after a stop.
@@ -173,8 +173,10 @@ export function createClaim({
   const runnerStop = new AbortController();
   // Set when the runner stops claiming: a claimed run has no readable ID, the claim body cannot be read, or the
   // api has another contract version. The runner claims again after a wait. delay: the wait of this stop. A
-  // readable run or no run clears it. The same version on GET /health also clears a version stop.
-  let claimStop: { reason: string; since: number; retryAt: number; delay: number } | null = null;
+  // readable run or no run clears it. The same version on GET /health also clears a version stop. ofSlots: a claim of a
+  // slot made the stop. The chat claim does not clear such a stop: its answer does not show that the runner can read
+  // the claim of a slot.
+  let claimStop: { reason: string; since: number; retryAt: number; delay: number; ofSlots: boolean } | null = null;
   // The state of the claim that the API has, as JSON. Undefined before the first report that succeeded,
   // so that the first claim of a new runner clears a stop of the last one.
   let reportedClaim: string | undefined;
@@ -502,52 +504,76 @@ export function createClaim({
     await reportClaim(stopped);
   }
 
-  // Claims runs into the free slots of maxRuns, then a forced run into the forced slot.
+  // Claims each queued chat run, then runs into the free slots of maxRuns, then a forced run into the forced slot.
   async function claimRuns(stopped: () => boolean): Promise<void> {
+    // A chat run takes no slot (ADR 0038): a person waits for its reply. The runner claims each queued chat run, also
+    // when no slot is free or a wakeup waits for one.
+    while (!leaseGone() && !stopped()) {
+      const before = claimStop;
+      if (await claimOne("chat", stopped)) continue;
+      // The chat claim stopped the claims: the runner claims no more runs in this tick.
+      if (claimStop && claimStop !== before) return;
+      break;
+    }
     // The awaits of claim can free a slot. A wakeup that waits for a slot gets it before a queued run. The api gives
     // the forced runs first.
     while (slots.free() && !slots.waiting() && !leaseGone() && !stopped()) {
-      if (!(await claimOne(false, stopped))) return;
+      if (!(await claimOne("maxRuns", stopped))) return;
     }
     // Each slot of maxRuns is taken, or a wakeup waits for one: a forced run takes the forced slot. The wakeup keeps
     // its wait for a slot of maxRuns.
     while (slots.forcedFree() && (!slots.free() || slots.waiting()) && !leaseGone() && !stopped()) {
-      if (!(await claimOne(true, stopped))) return;
+      if (!(await claimOne("forced", stopped))) return;
     }
   }
 
-  // Claims one run, and starts its work in a slot. inForced: only a forced run, in the forced slot. False when the
-  // claim gave no run or stopped: the runner claims no more runs in this tick.
-  async function claimOne(inForced: boolean, stopped: () => boolean): Promise<boolean> {
+  // Claims one run, and starts its work in a slot. place: maxRuns, a run that is not a chat run, in a slot of maxRuns;
+  // forced, only a forced run, in the forced slot; chat, only a chat run, in no slot. False when the claim gave no run,
+  // stopped, or the chat claim gave a run that is not a chat run: the runner claims no more runs of the place in this
+  // tick.
+  async function claimOne(place: Place, stopped: () => boolean): Promise<boolean> {
+    const inForced = place === "forced";
     let r: Run | null;
     try {
       // At the limit of the open PRs, or with a limit and no count, the claim skips each dev run that is not forced. A
-      // forced run, in either slot, does not wait for the limit.
-      r = await client.runs.claim(inForced ? { runner: runner, forced: true } : { runner: runner, ...(holdsDev() && { skipDev: true }) });
+      // forced run, in either slot, does not wait for the limit. The chat claim gives only chat runs.
+      r = await client.runs.claim(
+        inForced
+          ? { runner: runner, forced: true }
+          : place === "chat"
+            ? { runner: runner, chat: true }
+            : { runner: runner, ...(holdsDev() && { skipDev: true }) },
+      );
     } catch (err) {
       // After the stop or a lost lease, an unreadable run does not go into unfailed, and this runner does not fail
       // it. The heartbeat check skips a run that it cannot read, so the run stays running until a runner that reads
       // it, or the user, ends it.
       if (stopped()) return false;
       if (err instanceof UnreadableBodyError) {
-        await stopClaim(`The claim response body cannot be read as JSON: ${message(err.cause)}`, stopped);
+        await stopClaim(`The claim response body cannot be read as JSON: ${message(err.cause)}`, stopped, place !== "chat");
         return false;
       }
       if (!(err instanceof UnreadableRunError)) throw err;
-      await unreadable(err, stopped);
+      await unreadable(err, stopped, place !== "chat");
       return false;
     }
     // A run that the claim gave after the stop or a lost lease gets no slot, no beats and no work. It has claimedAt
     // and no heartbeat, so the heartbeat check of the next runner, or of the runner that holds the lease, interrupts
     // it.
     if (stopped()) return false;
-    if (claimStop) {
+    if (claimStop && !(place === "chat" && claimStop.ofSlots)) {
       log("claim: the claim gave a readable run or no run. The runner claims runs again.");
       claimStop = null;
       await reportClaim(stopped);
       if (stopped()) return false;
     }
     if (!r) return false;
+    // An api from before the chat claim (WT-929) does not read the chat key, and gives any queued run. The claim set
+    // the run running, so it must run: it takes a slot of maxRuns, also when no slot is free. The chat claims of this
+    // tick stop, so that the other queued runs do not go past maxRuns.
+    const notChat = place === "chat" && r.kind !== "chat";
+    if (notChat) log(`run ${r.id}: the chat claim gave a run of kind ${r.kind ?? "none"}. The run takes a slot of max_runs.`);
+    const at: Place = notChat ? "maxRuns" : place;
     const key = r.issue ?? r.watchId ?? r.chatId!;
     if (slots.working(key)) {
       // 409 RUN_IS_STOPPED: the user stopped the run after the claim, and the api failed it.
@@ -556,7 +582,7 @@ export function createClaim({
         .catch((err) => {
           if (!isStopped(err)) throw err;
         });
-      return true;
+      return !notChat;
     }
     if (inForced) log(`run ${r.id}: the run is forced, and takes the forced slot: max_runs is ${slots.maxRuns()}.`);
     // The claim set the run running. The beats start now, not at the turn: the Linear read can last up to its
@@ -576,9 +602,9 @@ export function createClaim({
           .catch((err) => log(`run ${claimed.id}: ${err}`))
           .finally(() => devRunEnded(claimed.id)),
       stopBeats,
-      inForced,
+      at,
     );
-    return true;
+    return !notChat;
   }
 
   // Reads the open PRs of the team (pr-limit.ts) when the team has a limit. A failed read keeps the last value, and
@@ -683,11 +709,11 @@ export function createClaim({
   }
 
   // The API set the run running, and this runner cannot read it. The runner fails it by its ID, so that
-  // it does not block its watch and its issue. The next tick claims again.
-  async function unreadable(err: UnreadableRunError, stopped: () => boolean): Promise<void> {
+  // it does not block its watch and its issue. The next tick claims again. ofSlots: a claim of a slot gave the run.
+  async function unreadable(err: UnreadableRunError, stopped: () => boolean, ofSlots: boolean): Promise<void> {
     if (stopped()) return;
     if (err.runId === null) {
-      await stopClaim(unparsed(err), stopped);
+      await stopClaim(unparsed(err), stopped, ofSlots);
       return;
     }
     const raw = err.raw as { kind?: unknown };
@@ -709,13 +735,14 @@ export function createClaim({
   );
 
   // The runner stops claiming, and backs off with each stop in a row. A version stop and a stop for an
-  // unreadable claim each have their own series.
-  async function stopClaim(reason: string, stopped: () => boolean): Promise<void> {
+  // unreadable claim each have their own series. ofSlots: a claim of a slot made the stop, not the chat claim and not
+  // the version check.
+  async function stopClaim(reason: string, stopped: () => boolean, ofSlots = false): Promise<void> {
     const stop = contractStop(team);
     if (claimStop && (claimStop.reason === stop) !== (reason === stop)) claimStop = null;
     const delay = claimStop ? Math.min(claimStop.delay * 2, CLAIM_RETRY_MAX_MS) : claimRetryMs;
     const at = now();
-    claimStop = { reason: brief(reason), since: claimStop?.since ?? at, retryAt: at + delay, delay };
+    claimStop = { reason: brief(reason), since: claimStop?.since ?? at, retryAt: at + delay, delay, ofSlots };
     log(`claim: ${claimStop.reason}. The runner stops claiming runs until ${new Date(claimStop.retryAt).toISOString()}.`);
     await reportClaim(stopped);
   }

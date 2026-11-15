@@ -229,7 +229,7 @@ const HINTS: Record<SettingKey, string> = {
     "One glob on each line, from the repo root. A handoff run gets full review when its branch changes a path of a glob, whatever Jev answers. Empty: no path gives full review.",
   testPaths:
     "One glob on each line, from the repo root. The lines of a file of a glob are test lines: the size rule does not count them, and Jev gets them apart from the code lines. A path of no glob counts as code. Keep the globs narrow: a glob that matches code takes that code out of the size.",
-  maxRuns: "The most agent turns of the runner at a time, besides the forced slot. The --max-runs flag of serve goes over it.",
+  maxRuns: "The most agent turns of the runner at a time, besides the forced slot and the chat turns. The --max-runs flag of serve goes over it.",
   maxOpenPrs:
     "The most open PRs of the team: the PRs that are not merged and not closed, and the dev runs that run and have no PR yet. At the limit, the runner starts no new dev run: the open PRs get the runs for their handoffs and merges. A dev run that a person forces does not wait. Empty: no limit.",
   releaseTestPr: "The number of the test PR of the release checks. Empty: a check run has no test tools.",

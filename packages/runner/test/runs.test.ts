@@ -799,6 +799,36 @@ describe("claim", () => {
       await runner.idle();
     });
 
+    // A chat run takes no slot of max_runs: a person waits for its reply (WT-929).
+    it("with max_runs turns of watch runs, claims a queued chat run in the same tick and resumes a chat-reply wakeup of a chat run at once", async () => {
+      const s = interrupted(2);
+      const { fake, runner, calls, gates, pending, end } = s;
+      const readRun = fake.runs.get.getMockImplementation()!;
+      fake.runs.get.mockImplementation(async (id) =>
+        id === "chat-run-2" ? s.stored({ id, kind: "chat", issue: null, watchId: null, chatId: "c2", status: "done", sdkSessionId: "sdk-chat-run-2" }) : readRun(id),
+      );
+      await runner.poll();
+      await vi.waitFor(() => expect(gates.size).toBe(2));
+      // run1 and run2 take each slot of max_runs: run3 waits.
+      expect(calls.map((c) => c.options.resume)).toEqual(["sdk-run1", "sdk-run2"]);
+      fake.runs.chatClaim.mockResolvedValueOnce(run({ id: "chat-run-1", kind: "chat", chatId: "c1", prompt: "Look" }));
+      await runner.claim();
+      await vi.waitFor(() => expect(gates.has("claimed")).toBe(true));
+      expect(fake.runs.chatClaim).toHaveBeenCalledTimes(2);
+      // No slot of max_runs is free: no claim of a slot. The forced slot is free, so the claim asks for a forced run.
+      expect(fake.runs.claim).not.toHaveBeenCalled();
+      // A chat-reply wakeup of a chat run resumes at once, after the wakeup of run3 that waits for a slot.
+      fake.chats.messages.mockResolvedValue([message({ id: "m1", watchId: null, chatId: "c2", text: "Go on." })]);
+      const reply = wakeup({ id: "wc", runId: "chat-run-2", reason: "chat-reply", refId: "m1" });
+      fake.wakeups.pending.mockResolvedValue([pending[2]!, reply]);
+      await runner.poll();
+      await vi.waitFor(() => expect(gates.has("sdk-chat-run-2")).toBe(true));
+      expect(calls.map((c) => c.options.resume)).toEqual(["sdk-run1", "sdk-run2", undefined, "sdk-chat-run-2"]);
+      fake.wakeups.pending.mockResolvedValue([]);
+      for (const id of ["sdk-run1", "sdk-run2", "claimed", "sdk-chat-run-2"]) await end(id);
+      await runner.idle();
+    });
+
     // ADR 0036: max_runs of the store applies to the next claim and resume, with no restart.
     it("with a higher max_runs of the store, claims up to the new count at once", async () => {
       const store = await storeSettings({ maxRuns: 1 });
@@ -1155,16 +1185,17 @@ describe("claim", () => {
         throw new UnreadableRunError("run1", raw, Run.safeParse(raw).error!);
       });
       fake.wakeups.pending.mockResolvedValue(pending.slice(0, 1));
+      // Each try reads the run twice: the poll for its kind, and the resume. The kind of an unreadable run stays unknown.
       for (const at of [0, 0, 999]) {
         clock = at;
         await runner.poll();
         await runner.idle();
       }
-      expect(fake.runs.get).toHaveBeenCalledTimes(1);
+      expect(fake.runs.get).toHaveBeenCalledTimes(2);
       clock = 1_000;
       await runner.poll();
       await runner.idle();
-      expect(fake.runs.get).toHaveBeenCalledTimes(2);
+      expect(fake.runs.get).toHaveBeenCalledTimes(4);
     });
 
     it("skips a wakeup whose resume started no turn in each poll when the clock does not move", async () => {
@@ -1178,7 +1209,8 @@ describe("claim", () => {
         await runner.poll();
         await runner.idle();
       }
-      expect(fake.runs.get).toHaveBeenCalledTimes(1);
+      // One try: the poll reads the run for its kind, and the resume reads it.
+      expect(fake.runs.get).toHaveBeenCalledTimes(2);
     });
 
     it("tries a wakeup whose resume started no turn again after the clock steps back past the end", async () => {
@@ -1193,11 +1225,12 @@ describe("claim", () => {
         await runner.poll();
         await runner.idle();
       }
-      expect(fake.runs.get).toHaveBeenCalledTimes(1);
+      // Each try reads the run twice: the poll for its kind, and the resume.
+      expect(fake.runs.get).toHaveBeenCalledTimes(2);
       clock = 1_000;
       await runner.poll();
       await runner.idle();
-      expect(fake.runs.get).toHaveBeenCalledTimes(2);
+      expect(fake.runs.get).toHaveBeenCalledTimes(4);
     });
 
     // The run of w1 is running after the change, and the worktree check throws before the turn. The wakeup stays
@@ -1220,7 +1253,8 @@ describe("claim", () => {
       expect(fake.runs.update).toHaveBeenCalledWith("run1", expect.objectContaining({ status: "running" }));
       await runner.poll();
       await vi.waitFor(() => expect(calls.map((c) => c.options.resume)).toEqual(["sdk-run2"]));
-      expect(fake.runs.get.mock.calls.filter(([id]) => id === "run1")).toHaveLength(1);
+      // The read of the kind in the first poll, and the read of the resume. The poll keeps the kind.
+      expect(fake.runs.get.mock.calls.filter(([id]) => id === "run1")).toHaveLength(2);
       fake.wakeups.pending.mockResolvedValue([]);
       await end("sdk-run2");
       await runner.idle();
@@ -1252,7 +1286,8 @@ describe("claim", () => {
       const reply = wakeup({ id: "wc", runId: "run1", reason: "chat-reply", refId: "m1" });
       fake.watches.messages.mockResolvedValue([message({ id: "m1" })]);
       fake.wakeups.pending.mockResolvedValue([pending[0]!, reply]);
-      fake.runs.get.mockRejectedValueOnce(new ApiRequestError(500, { error: "internal error" }));
+      // The read of the kind in the poll succeeds, and the read of the resume throws.
+      fake.runs.get.mockImplementationOnce(fake.runs.get.getMockImplementation()!).mockRejectedValueOnce(new ApiRequestError(500, { error: "internal error" }));
       await runner.poll();
       await runner.idle();
       await runner.poll();
@@ -1343,15 +1378,30 @@ describe("claim", () => {
         const s = interrupted(1, [], log, { pollMs: 1_000, now: () => clock, env });
         const get = s.fake.runs.get.getMockImplementation()!;
         const state = { error: "boom" as string | null };
+        // The first read of run1 is the read of its kind in the poll: it does not throw, and the poll keeps the kind
+        // while a wakeup of run1 is pending. reads counts the reads after it. readKindAgain: the poll lost the kind, and
+        // its next read of run1 is a read of the kind again.
+        let kindRead = false;
+        let again = false;
+        let kindReads = 0;
         s.fake.runs.get.mockImplementation(async (id) => {
+          if (id === "run1" && !kindRead) {
+            kindRead = true;
+            if (again) kindReads++;
+            return get(id);
+          }
           if (id === "run1" && state.error !== null) throw new Error(state.error);
           return get(id);
         });
+        const readKindAgain = () => {
+          kindRead = false;
+          again = true;
+        };
         const w1 = first ? wakeup({ id: "w1", runId: "run1", refId: "run1", ...first }) : s.pending[0]!;
         const w2 = wakeup({ id: "wc2", runId: "run1", reason: "chat-reply", refId: "m2" });
         s.fake.watches.messages.mockResolvedValue([message({ id: "m2", text: "Go on." })]);
         s.fake.wakeups.pending.mockResolvedValue([w1, w2]);
-        const reads = () => s.fake.runs.get.mock.calls.filter(([id]) => id === "run1").length;
+        const reads = () => Math.max(0, s.fake.runs.get.mock.calls.filter(([id]) => id === "run1").length - 1 - kindReads);
         const poll = async () => {
           await s.runner.poll();
           await s.runner.idle();
@@ -1369,7 +1419,7 @@ describe("claim", () => {
         };
         const gaveUp = () => s.fake.wakeups.ack.mock.calls.some(([id, body]) => id === "w1" && body?.delivered === false);
         const notes = () => s.fake.runs.addMessage.mock.calls.map(([, input]) => input.text);
-        return { ...s, w1, w2, state, reads, poll, throwNext, throws, gaveUp, notes, at: () => clock, advance: (ms: number) => (clock += ms) };
+        return { ...s, w1, w2, state, reads, readKindAgain, poll, throwNext, throws, gaveUp, notes, at: () => clock, advance: (ms: number) => (clock += ms) };
       }
 
       it("skips and retries while the same error repeats, and gives up after 5 throws when the first is 10 minutes old", async () => {
@@ -1502,6 +1552,7 @@ describe("claim", () => {
         await s.throws(4);
         s.fake.wakeups.pending.mockResolvedValue([]);
         await s.poll();
+        s.readKindAgain();
         s.fake.wakeups.pending.mockResolvedValue([s.w1, s.w2]);
         await s.throws(4);
         await s.poll();
@@ -2379,7 +2430,8 @@ describe("claim", () => {
       await runner.claim();
       clock = 60_000;
       fake.health.mockImplementationOnce(health);
-      fake.runs.claim.mockRejectedValueOnce(new Error("claim: ECONNREFUSED"));
+      // The chat claim is the first claim of the tick (WT-929).
+      fake.runs.chatClaim.mockRejectedValueOnce(new Error("claim: ECONNREFUSED"));
       await expect(runner.claim()).rejects.toThrow("claim: ECONNREFUSED");
       expect(log).not.toHaveBeenCalledWith(expect.stringContaining("The runner claims runs again."));
       expect(fake.runner.report.mock.calls.map(([r]) => r.claimStop?.reason ?? null)).toEqual([null, CONTRACT_STOP]);
@@ -3477,8 +3529,8 @@ describe("dev runs", () => {
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
     await runner.idle();
-    // Only the read of the run to resume. No read of its PR.
-    expect(fake.runs.get).toHaveBeenCalledTimes(1);
+    // Only the read of the kind of the run in the poll, and the read of the run to resume. No read of its PR.
+    expect(fake.runs.get).toHaveBeenCalledTimes(2);
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
     expect(calls[0]!.options.env).toMatchObject({ CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" });
   });
@@ -4060,7 +4112,9 @@ describe("dev runs", () => {
 
   it("get the issue tools again after a restart, from the run", async () => {
     const { fake, runner, calls, stored } = setup({ queue: [] });
-    fake.runs.get.mockResolvedValueOnce(stored({ kind: "dev", branch: "greg/wt-12", worktree: "/wt" }));
+    // The poll reads the run for its kind, and the resume reads it again.
+    const read = stored({ kind: "dev", branch: "greg/wt-12", worktree: "/wt" });
+    fake.runs.get.mockResolvedValueOnce(read).mockResolvedValueOnce(read);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
     await runner.poll();
     await runner.idle();
@@ -9618,7 +9672,9 @@ describe("scoping runs", () => {
     });
     await runner.claim();
     await runner.idle();
-    fake.runs.get.mockResolvedValueOnce(stored({ kind: "scoping", worktree: null }));
+    // The poll reads the run for its kind, and the resume reads it again.
+    const read = stored({ kind: "scoping", worktree: null });
+    fake.runs.get.mockResolvedValueOnce(read).mockResolvedValueOnce(read);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
     await runner.poll();
     await runner.idle();
@@ -9644,7 +9700,9 @@ describe("watches", () => {
     await t.runner.idle();
     // The first turn completes its own draft. The checks below are of the next turn.
     t.fake.drafts.complete.mockClear();
-    t.fake.runs.get.mockResolvedValueOnce(t.stored({ issue: "WT-7", kind: "scoping", status: "done", worktree: null }));
+    // The poll reads the run for its kind, and the resume reads it again.
+    const read = t.stored({ issue: "WT-7", kind: "scoping", status: "done", worktree: null });
+    t.fake.runs.get.mockResolvedValueOnce(read).mockResolvedValueOnce(read);
     answer(t.fake.drafts.get);
     t.fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Look again." })]);
     t.fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
@@ -10025,7 +10083,9 @@ describe("chats", () => {
     const s = setup({ queue: [chat({ watchId: null, chatId: "c1" })], env, script: chatDone });
     await s.runner.claim();
     await s.runner.idle();
-    s.fake.runs.get.mockResolvedValueOnce(s.stored({ status: "done", issue: null, kind: "chat", watchId: null, chatId: "c1" }));
+    // The poll reads the run for its kind, and the resume reads it again.
+    const read = s.stored({ status: "done", issue: null, kind: "chat", watchId: null, chatId: "c1" });
+    s.fake.runs.get.mockResolvedValueOnce(read).mockResolvedValueOnce(read);
     s.fake.chats.messages.mockResolvedValue([message({ id: "m1", watchId: null, chatId: "c1", text: "Go on." })]);
     s.fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await s.runner.poll();
@@ -10107,7 +10167,9 @@ describe("chats", () => {
     await runner.claim();
     await runner.idle();
     expect(notes(fake)).toEqual([["run1", { text: linearNote(status) }, { timeoutMs: POST_TIMEOUT_MS }]]);
-    fake.runs.get.mockResolvedValueOnce(stored({ kind: "chat", issue: null, status: "done", worktree: null }));
+    // The poll reads the run for its kind, and the resume reads it again.
+    const read = stored({ kind: "chat", issue: null, status: "done", worktree: null });
+    fake.runs.get.mockResolvedValueOnce(read).mockResolvedValueOnce(read);
     fake.chats.messages.mockResolvedValue([
       message({ id: "m0", author: "agent", runId: "run1", text: linearNote(status)! }),
       message({ id: "m1", text: "Go on." }),
@@ -10139,7 +10201,9 @@ describe("chats", () => {
     await runner.claim();
     await runner.idle();
     expect(notes(fake)).toEqual([["run1", { text: linearNote("needs-auth") }, { timeoutMs: POST_TIMEOUT_MS }]]);
-    fake.runs.get.mockResolvedValueOnce(stored({ kind: "chat", issue: null, status: "done", worktree: null }));
+    // The poll reads the run for its kind, and the resume reads it again.
+    const read = stored({ kind: "chat", issue: null, status: "done", worktree: null });
+    fake.runs.get.mockResolvedValueOnce(read).mockResolvedValueOnce(read);
     fake.chats.messages.mockResolvedValue([
       message({ id: "m0", author: "agent", runId: "run1", text: linearNote("needs-auth")! }),
       message({ id: "m1", text: "Go on." }),
@@ -10194,7 +10258,9 @@ describe("chats", () => {
     const { fake, runner, calls, stored } = setup({ queue: [chat()], env, script: chatDone });
     await runner.claim();
     await runner.idle();
-    fake.runs.get.mockResolvedValueOnce(stored({ kind: "chat", issue: null, status: reason === "chat-reply" ? "done" : "waiting", worktree: null }));
+    // The poll reads the run for its kind, and the resume reads it again.
+    const read = stored({ kind: "chat", issue: null, status: reason === "chat-reply" ? "done" : "waiting", worktree: null });
+    fake.runs.get.mockResolvedValueOnce(read).mockResolvedValueOnce(read);
     fake.chats.messages.mockResolvedValue([message({ id: "m1", text: "Commit it." })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason, refId: "m1" })]);
     await runner.poll();
@@ -10360,7 +10426,8 @@ describe("serve on the changes of the store", () => {
     const polls = fake.wakeups.pending.mock.calls.length;
     await vi.waitFor(() => expect(fake.wakeups.pending.mock.calls.length).toBeGreaterThan(polls + 4));
     expect(fake.runs.update).toHaveBeenCalledTimes(1);
-    expect(fake.runs.get).toHaveBeenCalledTimes(1);
+    // The read of the kind of the run in the first poll, and the read of the resume. The poll keeps the kind.
+    expect(fake.runs.get).toHaveBeenCalledTimes(2);
     expect(fake.watches.get).toHaveBeenCalledTimes(1);
 
     // The other run ended.
@@ -10820,7 +10887,7 @@ describe("check runs", () => {
       expect(fake.runs.claim).toHaveBeenCalledWith(expect.objectContaining({ team: "NS" }));
       expect(fake.wakeups.pending).toHaveBeenCalledWith({ team: "NS" });
       expect(fake.runner.report).toHaveBeenCalledWith(
-        { claimStop: null, usageLimit: null, repo: "buzdyk/hapsland", contract: CONTRACT_VERSION, slots: { maxRuns: 5, active: 0, forced: 0 }, openPrs: { count: 0, limit: 4 }, ...identity, runner: TEST_LEASE.runner },
+        { claimStop: null, usageLimit: null, repo: "buzdyk/hapsland", contract: CONTRACT_VERSION, slots: { maxRuns: 5, active: 0, forced: 0, chats: 0 }, openPrs: { count: 0, limit: 4 }, ...identity, runner: TEST_LEASE.runner },
         { team: "NS" },
       );
       expect(fake.runner.release).toHaveBeenCalledWith({ runner: TEST_LEASE.runner }, expect.objectContaining({ team: "NS" }));
