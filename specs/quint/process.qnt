@@ -132,8 +132,10 @@ module process {
     val r = pr(watch).roundBy
     if (r == 0) false else at(r).status == Done and not(at(r).handedBack)
   }
-  // The open questions of the watch, also of a stopped run (openQuestions of packages/api/src/routes/in-progress.ts).
-  def watchAsks(watch: int): bool = runsOf(watch).exists(r => hasOpenQuestion(w, r))
+  // The questions of the watch that wait: open, of a run that is not stopped, in a watch that is not done (openQuestions
+  // of packages/api/src/routes/in-progress.ts).
+  def watchAsks(watch: int): bool =
+    not(w.watchDone.get(watch)) and runsOf(watch).exists(r => hasOpenQuestion(w, r) and not(at(r).stopped))
   // queueHandoff in turns.ts: a merged PR, a counted handoff run, after a merge run the checks of the dev run and of
   // the open PR, and an issue in Scoping (a hand back left it there).
   def handoffSkipped(watch: int): bool = or {
@@ -573,7 +575,7 @@ module process {
 
   // The merge on GitHub by the user, the overseer or the merge check of the runner. GitHub moves the issue to Done.
   // The merge check of the runner (mergeVerdict): no active run, the newest round closed at the head, its reviewer run
-  // done with no hand back, and no open question of the watch.
+  // done with no hand back, and no question of the watch that waits.
   def canMerge(d: Answerer, watch: int): bool = and {
     pr(watch).status == PrOpen,
     not(pr(watch).conflicts),
@@ -1299,12 +1301,16 @@ module process {
       .then(sendMessage(2)).then(resume(1, 7, true)).then(pushBranch(7)).then(endTurn(1, 7, Done, false))
       .expect(and { inv, at(7).status == Done, not(canMerge(ByRunner, 2)) })
 
-  // The merge check waits while a question of the watch is open, also a question of a stopped run.
-  run runnerWaitsOnOpenQuestionTest =
+  // The merge check waits while a question of the watch waits. The open question of a stopped run does not wait, so
+  // the runner merges.
+  run runnerMergesPastStoppedQuestionTest =
     handedOff
       .then(startRun(2, 8, Answer)).then(claim(1, 8)).then(ask(8, 2, true)).then(endTurn(1, 8, Waiting, false))
+      .expect(and { inv, watchAsks(2), not(canMerge(ByRunner, 2)) })
       .then(stop(8))
-      .expect(and { inv, at(8).stopped, quiet(2), roundAtHead(2), not(canMerge(ByRunner, 2)) })
+      .expect(and { inv, at(8).stopped, hasOpenQuestion(w, 8), quiet(2), roundAtHead(2), not(watchAsks(2)), canMerge(ByRunner, 2) })
+      .then(mergePr(ByRunner, 2))
+      .expect(and { inv, pr(2).status == PrMerged, pr(2).mergedBy == ByRunner })
 
   // The merge check reads only the newest round. A second handoff opens a round and fails before its close: the round
   // of the first handoff still covers the head, but the runner does not merge.
