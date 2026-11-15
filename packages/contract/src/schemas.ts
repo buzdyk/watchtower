@@ -527,7 +527,7 @@ export const Wakeup = z.object({
 // waits for a run again. refused: true when the runner refused the turn because the issue of the run is closed or
 // the runner cannot read it (WT-701). Then the api gives the message back only when a later run of the watch can
 // still read it. Else the api withdraws the message, and the extraction of a Fix here message is unfiled again.
-// refused has no effect with delivered true. An ack with no refused is an ack of an older runner, as before.
+// refused has no effect with delivered true.
 export const AckWakeup = z.object({ delivered: z.boolean().default(true), refused: z.boolean().default(false) });
 
 // --- Suggestions -----------------------------------------------------------

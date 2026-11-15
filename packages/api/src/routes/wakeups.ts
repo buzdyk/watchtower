@@ -62,9 +62,9 @@ export function wakeupRoutes(db: Api) {
       return c.json(rows satisfies Wakeup[]);
     })
     // An ack with no body delivered the wakeup. A chat message that the runner gives back waits for a
-    // run again. A chat message that the runner refused on a closed issue goes back only to a later run that can
-    // read it, else the api withdraws it (refuseMessage). A delivered ack can end the watch of an ended ops run, check run or parent scoping run
-    // (closeWatchAfterAck). A second ack changes nothing. 409 for a send-replies wakeup: the end of the send
+    // run again. A chat message that the runner refused because its issue is closed or unreadable goes back only to
+    // a later run that can read it, else the api withdraws it (refuseMessage). A delivered ack can end the watch of an
+    // ended ops run, check run or parent scoping run (closeWatchAfterAck). A second ack changes nothing. 409 for a send-replies wakeup: the end of the send
     // acks it (PATCH /reply-rounds/:id).
     // The API reads the body as JSON for each content type: the client sends no content type with no body.
     .post("/:id/ack", async (c) => {

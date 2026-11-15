@@ -280,7 +280,7 @@ async function fixHere(tx: Store, extraction: Extraction, decidedBy: ExtractionD
   await tx.update(extractions).set({ fixMessageId: message.id }).where(eq(extractions.id, extraction.id));
 }
 
-// Withdraws the Fix here message while no chat-reply wakeup delivered it. A chat-reply wakeup of it with no ack
+// Withdraws the user message while no chat-reply wakeup delivered it. A chat-reply wakeup of it with no ack
 // gets an ack with delivered false, so the runner does not pick it up. A message that an agent got stays. A
 // chat-reply wakeup with no ack whose turn has the lock (a running run with that turnWakeupId) also counts as
 // delivered: the runner acks it later in the turn, and the agent gets the message. The global write lock
@@ -313,12 +313,9 @@ async function withdrawFixMessage(tx: Store, messageId: string | null): Promise<
   return true;
 }
 
-// The runner refused a chat-reply wakeup because the issue of its run is closed or the runner cannot read it
-// (WT-701). The api decides under its write lock, so a run that starts after the read of the runner also counts. When
-// a later run of the watch or the chat can still read the message (laterReader), the message goes back to it
-// (giveBackMessage). Else no run reads the message: no run starts on a closed issue, and a message that waits blocks
-// Mark done. So the message is withdrawn, and the extraction of a Fix here message is unfiled again, as at Back to
-// unfiled. Then Mark done reports the unfiled extraction, and the user decides again.
+// The runner refused the chat-reply because the issue is closed or it cannot read the issue (WT-701). A later run that
+// can read the message gets it back. Else the message is withdrawn and its Fix here extraction is unfiled, so it does
+// not block Mark done.
 export async function refuseMessage(tx: Store, wakeup: { runId: string }, messageId: string) {
   if (await laterReader(tx, wakeup, messageId)) {
     await giveBackMessage(tx, wakeup, messageId);

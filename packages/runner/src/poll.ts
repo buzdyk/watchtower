@@ -305,10 +305,7 @@ export function createPoll({
           return "waiting";
         }
         // The run keeps its status and its error. The agent does not read the message, and the note tells the user.
-        // The ack has delivered false and refused true, for a closed issue and for an issue that the runner cannot
-        // read. The api decides under its write lock (WT-701): it gives the message back when a later run of the
-        // watch can still read it, else it withdraws the message and unfiles the extraction of a Fix here message.
-        // No run starts on a closed issue, so a message that waits would block Mark done.
+        // The ack is a refusal: the api decides where the message goes (WT-701).
         if (wakeup.reason === "chat-reply") {
           // A retry after a lost response: the change to running of the first try applied. The run gets its status
           // and its error back, as at a stop before the turn.

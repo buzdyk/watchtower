@@ -146,7 +146,7 @@ export async function latestRunUnstarted(store: Reader, owner: Owner): Promise<b
 
 // True when the latest run of the owner of the message is a later run than the run of the wakeup, and an agent of it
 // can still read the message: the run has an Agent SDK session, or it is queued or active, and the user did not stop
-// it. The api reads it under the write lock at the ack of a refused chat-reply wakeup (WT-701).
+// it.
 export async function laterReader(store: Reader, wakeup: { runId: string }, messageId: string): Promise<boolean> {
   const message = await first(
     store.select({ watchId: messages.watchId, chatId: messages.chatId }).from(messages).where(eq(messages.id, messageId)).limit(1),
