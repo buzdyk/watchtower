@@ -506,8 +506,8 @@ describe("the Chats page", () => {
     const client = fakeClient({
       chats: async (params) =>
         params?.closed
-          ? [chatListItem({ id: "c2", title: "Old chat", closedAt: "2026-10-20T11:00:00.000Z", latestRun: { status: "done" } })]
-          : [chatListItem({ extractions: { filed: 1, total: 3 }, latestRun: { status: "waiting" } })],
+          ? [chatListItem({ id: "c2", title: "Old chat", closedAt: "2026-10-20T11:00:00.000Z", latestRun: { status: "done", stoppedAt: null, error: null } })]
+          : [chatListItem({ extractions: { filed: 1, total: 3 }, latestRun: { status: "waiting", stoppedAt: null, error: null } })],
     });
     const v = view(client, "/");
     // The count of Chats in the nav loads the open chats too. Clear its call, so the assertion below pins the call of the page.

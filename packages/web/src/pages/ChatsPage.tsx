@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Link } from "react-router";
 import { ArchiveRestore, X } from "lucide-react";
-import type { ChatListItem } from "@watchtower/contract";
+import { type ChatListItem, isCanceled } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { ExtractionCount } from "../components/ExtractionCount.tsx";
 import { PageState } from "../components/PageBody.tsx";
@@ -87,7 +87,7 @@ function ChatRow({ chat, showTeam, onDone }: { chat: ChatListItem; showTeam: boo
         <ChatAction chat={chat} action={chat.closedAt ? "open" : "close"} onDone={onDone} />
       </div>
       <p className="card-meta">
-        {chat.latestRun && <span className={`badge badge-${chat.latestRun.status}`}>{chat.latestRun.status}</span>}
+        {chat.latestRun && <RunBadge run={chat.latestRun} />}
         <ExtractionCount extractions={chat.extractions} />
         {showTeam && <span>{chat.team}</span>}
         <span>
@@ -101,6 +101,12 @@ function ChatRow({ chat, showTeam, onDone }: { chat: ChatListItem; showTeam: boo
       </p>
     </article>
   );
+}
+
+// A canceled run is failed with a stop: the badge says canceled, in the neutral role (WT-925).
+function RunBadge({ run }: { run: NonNullable<ChatListItem["latestRun"]> }) {
+  const status = isCanceled(run) ? "canceled" : run.status;
+  return <span className={`badge badge-${status}`}>{status}</span>;
 }
 
 const ACTIONS = {
