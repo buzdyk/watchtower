@@ -12,6 +12,7 @@ import { CONTRACT_STOP, PROJECT_CONTRACT_STOP } from "../src/claim.ts";
 import { fixedSettings } from "../src/config.ts";
 import { createRunner, linearNote, type RunnerDeps } from "../src/runner.ts";
 import { POST_TIMEOUT_MS } from "../src/post.ts";
+import { LEASE_RENEW_MS } from "../src/lease.ts";
 import type { QueryUsage } from "../src/usage.ts";
 import { chatReplyPrompt, drainRequest, handoffPrompt } from "../src/prompts.ts";
 import { handoffSkills } from "../src/handoff/blocks.ts";
@@ -1034,6 +1035,25 @@ describe("claim", () => {
       fake.wakeups.pending.mockResolvedValue(pending.slice(0, 1));
       for (const at of [0, 0, 999]) {
         clock = at;
+        await runner.poll();
+        await runner.idle();
+      }
+      expect(fake.runs.get).toHaveBeenCalledTimes(1);
+      clock = 1_000;
+      await runner.poll();
+      await runner.idle();
+      expect(fake.runs.get).toHaveBeenCalledTimes(2);
+    });
+
+    it("tries a wakeup whose resume started no turn again after the clock steps back past the end", async () => {
+      let clock = 100_000;
+      const { fake, runner, pending } = interrupted(1, [], undefined, { pollMs: 1_000, now: () => clock });
+      fake.runs.get.mockImplementation(async () => {
+        const raw = { ...run({ id: "run1" }), kind: "deploy" };
+        throw new UnreadableRunError("run1", raw, Run.safeParse(raw).error!);
+      });
+      fake.wakeups.pending.mockResolvedValue(pending.slice(0, 1));
+      for (let i = 0; i < 2; i++) {
         await runner.poll();
         await runner.idle();
       }
@@ -8719,7 +8739,7 @@ describe("serve on the changes of the store", () => {
     return { changes, open, send: (event: StreamEvent) => send(event) };
   }
 
-  function serving(pollMs: number, settings?: RunnerDeps["settings"]) {
+  function serving(pollMs: number, settings?: RunnerDeps["settings"], now?: () => number) {
     const { fake, client } = fakeClient();
     const stream = fakeChanges();
     const runner = createRunner({
@@ -8734,6 +8754,7 @@ describe("serve on the changes of the store", () => {
       pollMs,
       changes: stream.changes,
       ...(settings && { settings }),
+      ...(now && { now }),
       log: () => {},
     });
     const stop = new AbortController();
@@ -8973,6 +8994,22 @@ describe("serve on the changes of the store", () => {
     expect(fake.runs.get.mock.calls.length - gets).toBeGreaterThanOrEqual(1);
     expect(fake.runs.get.mock.calls.length - gets).toBeLessThanOrEqual(2);
     await end(done);
+  });
+
+  it("works on the next tick after the clock steps back past the last work", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let clock = 10 * 60 * 60_000;
+      const { fake, stream, end } = serving(60 * 60_000, undefined, () => clock);
+      await stream.open;
+      await vi.waitFor(() => expect(fake.runs.claim).toHaveBeenCalledTimes(1));
+      clock = 1000;
+      await vi.advanceTimersByTimeAsync(LEASE_RENEW_MS);
+      expect(fake.runs.claim).toHaveBeenCalledTimes(2);
+      await end();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("polls after pollMs with no change", async () => {

@@ -301,7 +301,9 @@ export function createSupervisor({
     if (!other) return restartRunner();
     const { contract, digest } = other;
     const key = `${contract}.${digest ?? ""}`;
-    if (failedPackage?.key === key && now() - failedPackage.at < PACKAGE_RETRY_MS) return false;
+    // A failed install in the future means that the clock stepped back. The wait then has passed.
+    const since = failedPackage ? now() - failedPackage.at : 0;
+    if (failedPackage?.key === key && since >= 0 && since < PACKAGE_RETRY_MS) return false;
     if (!(await teamIdle(key, (ids) => packageWaits(contract, digest, ids)))) return false;
     if (stopped) return true;
     log(packageInstalls(contract, digest));

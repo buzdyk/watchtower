@@ -265,7 +265,11 @@ export function createGitHub({
   async function defaultBranch(repo: string, cwd: string): Promise<string> {
     const key = repo.toLowerCase();
     const cached = defaultBranches.get(key);
-    if (cached && now() - cached.at < DEFAULT_BRANCH_TTL_MS) return cached.branch;
+    if (cached) {
+      // A read in the future means that the clock stepped back. The entry then is old.
+      const since = now() - cached.at;
+      if (since >= 0 && since < DEFAULT_BRANCH_TTL_MS) return cached.branch;
+    }
     const branch = (await run("gh", ["api", `repos/${repo}`, "--jq", ".default_branch"], cwd)).trim();
     if (!branch) throw new Error(`gh api gave no default branch for ${repo}`);
     defaultBranches.set(key, { branch, at: now() });

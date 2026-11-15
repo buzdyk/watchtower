@@ -630,7 +630,9 @@ export function createPoll({
       if (stillBlocked(wakeup.id, running)) continue;
       if (skippedRuns.has(wakeup.runId)) continue;
       const skip = resumeSkips.get(wakeup.id);
-      if (skip && (!skip.skipped || now() - skip.at < pollMs)) {
+      // A skip in the future means that the clock stepped back. The pollMs of the skip then has passed.
+      const since = skip ? now() - skip.at : 0;
+      if (skip && (!skip.skipped || (since >= 0 && since < pollMs))) {
         skip.skipped = true;
         skippedRuns.add(wakeup.runId);
         continue;

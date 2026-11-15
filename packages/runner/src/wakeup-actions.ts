@@ -86,7 +86,9 @@ export function createWakeupActions({
     log(`file extraction ${wakeup.refId}: ${err}`);
     const first = fileFailures.get(wakeup.id) ?? now();
     fileFailures.set(wakeup.id, first);
-    if (!(err instanceof LinearLastingError) && now() - first < fileGiveUpMs) return;
+    // A first failure in the future means that the clock stepped back. The window then has passed.
+    const since = now() - first;
+    if (!(err instanceof LinearLastingError) && since >= 0 && since < fileGiveUpMs) return;
     // Linear can create the issue and then lose the response. A lasting error comes before Linear
     // creates the issue, so only the other errors need the lookup.
     if (!(err instanceof LinearLastingError) && (await linkFound(wakeup))) return;

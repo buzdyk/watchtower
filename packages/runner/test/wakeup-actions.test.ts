@@ -71,6 +71,21 @@ describe("createWakeupActions", () => {
     expect(client.extractions.fail).toHaveBeenCalledTimes(1);
   });
 
+  it("ends a failed filing after the clock steps back past the first failed filing", async () => {
+    const linear = fakeLinear();
+    linear.createIssue.mockRejectedValue(new Error("Linear down"));
+    const { actions, client, tick } = actionsOf(linear);
+    const w = wakeup({ id: "w1", reason: "file-extraction", refId: "x1" });
+    tick(100_000);
+    actions.file(w);
+    await Promise.all(actions.tasks());
+    actions.prune(new Set(["w1"]));
+    tick(-99_000);
+    actions.file(w);
+    await Promise.all(actions.tasks());
+    expect(client.extractions.fail).toHaveBeenCalledTimes(1);
+  });
+
   it("starts the time of a failed filing again after a prune that does not list the wakeup", async () => {
     const linear = fakeLinear();
     linear.createIssue.mockRejectedValue(new Error("Linear down"));
