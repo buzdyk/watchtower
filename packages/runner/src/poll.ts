@@ -162,6 +162,10 @@ export function createPoll({
   // entry. A give-up, or a resume that starts the turn and does not throw, clears it, and so does a poll that does not
   // list it.
   const chatRunning = new Map<string, Run>();
+  // From the ID of a chat-reply wakeup whose resume found its message gone, to the error of that resume. When the ack of
+  // that give-up fails long enough, the series give-up posts this note, not the note of a message that waits. A give-up
+  // clears the entry, and so does a poll that does not list it.
+  const messageGone = new Map<string, string>();
   // IDs of the wakeups whose resume ended at the 409 that blocked them. The end of the resume reads and clears the
   // entry. An entry in blocked from an earlier resume does not count: see resumeEnded.
   const blockEnds = new Set<string>();
@@ -383,14 +387,18 @@ export function createPoll({
       // the later wakeups of the run go on (WT-707). The run keeps its status and its error, as for a closed issue.
       if (text === undefined) {
         const error = `No message ${wakeup.refId} in ${r.chatId !== null ? `chat ${r.chatId}` : `watch ${r.watchId}`}.`;
+        messageGone.set(wakeup.id, error);
         // A run that an earlier resume set running, with no turn, gets its status and its error from before that resume.
-        const back = chatRunning.get(wakeup.id) ?? (retried ? r : undefined);
+        // A read of running before that resume gives no status to put back: putBack would interrupt the run.
+        const saved = chatRunning.get(wakeup.id) ?? (retried ? r : undefined);
+        const back = saved?.status === "running" ? undefined : saved;
         if (back && found.status === "running") await putBack(back);
         chatRunning.delete(wakeup.id);
         readBefore.delete(wakeups[0]!.id);
         blocked.delete(wakeup.id);
         await client.wakeups.ack(wakeup.id, { delivered: false });
         givenUp.add(wakeup.id);
+        messageGone.delete(wakeup.id);
         log(`${wakeup.reason} ${wakeup.refId}: ${error} The runner gives the wakeup up.`);
         await notes.postNote(r.id, `Your message did not reach the agent: ${error}`);
         return "failed";
@@ -639,6 +647,7 @@ export function createPoll({
     for (const id of throwSeries.keys()) if (!ids.has(id)) throwSeries.delete(id);
     for (const id of chatRunning.keys()) if (!ids.has(id)) chatRunning.delete(id);
     for (const id of givenUp) if (!ids.has(id)) givenUp.delete(id);
+    for (const id of messageGone.keys()) if (!ids.has(id)) messageGone.delete(id);
     for (const id of issueUnread) if (!ids.has(id)) issueUnread.delete(id);
     // A runner-restarted, usage-limit or drained wakeup goes before the other wakeups of its run. Its turn completes the
     // turn that the stop or the limit cut, and a later wakeup then resumes the run. Else a chat turn ends the
@@ -839,13 +848,15 @@ export function createPoll({
 
   // Gives up a wakeup whose resume threw the same error long enough: puts the run back or fails it, acks the wakeup
   // with delivered false, then posts the note. A chat-reply wakeup puts the run back only when the run reads running:
-  // the heartbeat check or a stop can end the running status first. The error gets the mask. True when the ack
-  // succeeds. Else the wakeup keeps its series, and the next poll tries again.
+  // the heartbeat check or a stop can end the running status first, and only when it read another status before the
+  // change. The error gets the mask. True when the ack succeeds. Else the wakeup keeps its series, and the next poll
+  // tries again.
   async function giveUp(wakeup: Wakeup, stopped: () => boolean): Promise<boolean> {
     const series = throwSeries.get(wakeup.id)!;
     const error = masked(series.error, env);
     const reply = wakeup.reason === "chat-reply";
-    const saved = reply ? (chatRunning.get(wakeup.id) ?? readBefore.get(wakeup.id)) : undefined;
+    const read = reply ? (chatRunning.get(wakeup.id) ?? readBefore.get(wakeup.id)) : undefined;
+    const saved = read?.status === "running" ? undefined : read;
     try {
       const back = saved && (await client.runs.get(wakeup.runId)).status === "running" ? saved : undefined;
       if (stopped()) return false;
@@ -860,8 +871,15 @@ export function createPoll({
     throwSeries.delete(wakeup.id);
     chatRunning.delete(wakeup.id);
     readBefore.delete(wakeup.id);
+    const gone = messageGone.get(wakeup.id);
+    messageGone.delete(wakeup.id);
     const minutes = Math.floor((now() - series.since) / 60_000);
     log(`${wakeup.reason} ${wakeup.refId}: the resume of run ${wakeup.runId} threw ${series.count} times: ${error} The runner gives the wakeup up.`);
+    // The message of an at-once give-up whose ack failed is gone, so it does not wait.
+    if (gone !== undefined) {
+      await notes.postNote(wakeup.runId, `Your message did not reach the agent: ${gone}`);
+      return true;
+    }
     const waits = reply ? " Your message waits, and goes to the agent with your next message." : "";
     await notes.postNote(wakeup.runId, `The runner gave up on this wakeup after ${series.count} tries over ${minutes} min: ${error.replace(/\.+$/, "")}.${waits}`);
     return true;
