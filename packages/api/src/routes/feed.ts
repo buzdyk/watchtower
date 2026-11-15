@@ -55,19 +55,20 @@ const TURN_REASONS = (
 // One branch for each event. The columns: id (the source, the row ID and the event), r, at, actor, via, kind, watch_id,
 // chat_id, then subject, detail and extra: the data of the source that textOf reads. The SQL comments give the rules of a branch.
 const UNION = `
--- A run ended: the kind, the summary or the error, and the duration in ms from claimed_at. claimed_at is the time of
--- the first turn, so a run that resumed has no duration. A run resumed when the runner gave a wakeup of a turn to
--- the agent, and that wakeup came after the claim and before the end. The user stopped a run that has stopped_at
+-- A run ended: the kind, the summary or the error, and the duration in ms from claimed_at. The end is status_at, the
+-- time of the last change of status: a later write to the run, for example the clear of its cwd, moves updated_at
+-- and not the end. claimed_at is the time of the first turn, so a run that resumed has no duration. A run resumed
+-- when the runner gave a wakeup of a turn to the agent, and that wakeup came after the claim and before the end. The user stopped a run that has stopped_at
 -- (POST /runs/:id/stop), so its actor is stopped_by: the user or the overseer. A stop from before stopped_by, and a
 -- stop of the api, have the actor user.
-SELECT 'run:' || r.id || '-' || r.status AS id, 1 AS r, r.updated_at AS at,
+SELECT 'run:' || r.id || '-' || r.status AS id, 1 AS r, r.status_at AS at,
   CASE WHEN r.stopped_at IS NOT NULL THEN coalesce(r.stopped_by, 'user') ELSE 'agent' END AS actor,
   CASE WHEN r.stopped_at IS NOT NULL THEN r.stopped_via END AS via, 'run-' || r.status AS kind,
   r.watch_id, r.chat_id, r.kind AS subject, CASE WHEN r.status = 'done' THEN r.summary ELSE r.error END AS detail,
   CASE WHEN r.claimed_at IS NOT NULL AND NOT EXISTS (
     SELECT 1 FROM wakeups k WHERE k.run_id = r.id AND k.reason IN (${TURN_REASONS}) AND k.acked_at IS NOT NULL
-      AND k.delivered AND k.created_at > r.claimed_at AND k.created_at <= r.updated_at
-  ) THEN round(extract(epoch FROM r.updated_at - r.claimed_at) * 1000)::bigint::text END AS extra,
+      AND k.delivered AND k.created_at > r.claimed_at AND k.created_at <= r.status_at
+  ) THEN round(extract(epoch FROM r.status_at - r.claimed_at) * 1000)::bigint::text END AS extra,
   NULL::text AS pr_url
 FROM runs r WHERE r.status IN ('done', 'failed')
 UNION ALL
