@@ -394,7 +394,7 @@ describe("mark done with an open finding in an earlier round", () => {
     expect((await t.client.watches.done(t.author.watchId!)).doneAt).not.toBeNull();
   });
 
-  it("returns 409 from the newest round when it has an open finding too", async () => {
+  it("returns 409 when the newest round has an open finding too", async () => {
     const t = await openRound();
     await laterRound(t, { finding: true });
     expect(await errorOf(t.client.watches.done(t.author.watchId!))).toMatchObject({
