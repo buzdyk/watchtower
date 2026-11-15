@@ -304,8 +304,8 @@ export type DoneBy = { actor: Actor; via: Via };
 // waits close (closeWaits), and a watch with no PR drops its waiting checks (dropChecks). A done watch keeps its
 // doneAt. A blocker keeps the watch open: a later event tries the close again. True when the watch closed.
 // The close is a close of Watch Tower (ADR 0040): doneBy is watchtower and doneVia is null. The act that comes
-// before it, for example the Drop of the user, keeps its own writer. reason: the doneReason, run-end for the end of
-// an ops or check run (closeOpsWatch), else null.
+// before it, for example the Drop of the user, keeps its own writer. reason: the doneReason of the close, null by
+// default.
 export async function closeIfNoBlocker(tx: Store, watchId: string, at: string, reason: DoneReason | null = null): Promise<boolean> {
   const watch = await requireWatch(tx, watchId);
   if (watch.doneAt || (await doneBlocker(tx, watch))) return false;

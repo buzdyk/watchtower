@@ -4847,7 +4847,6 @@ describe("handoff runs that the runner queues", () => {
     expect(queued(fake)).toEqual(queues ? [[{ watchId: "w1", kind: "handoff" }]] : []);
   });
 
-  // An active handoff run counts for the PR, also when its statusAt and updatedAt are before the open of the PR.
   it.each(["queued", "running", "waiting", "interrupted"] as const)("queue no handoff run when a handoff run is %s, also from before the open of the PR", async (status) => {
     const { fake, runner } = setup({ queue: [run({ kind: "dev" })] });
     afterDev(fake, [run({ id: "run0", kind: "handoff", status, createdAt: earlier, statusAt: earlier, updatedAt: earlier })]);

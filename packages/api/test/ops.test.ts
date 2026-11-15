@@ -203,7 +203,7 @@ describe("ops", () => {
 describe("the watch of an ops run", () => {
   const inProgress = async (client: Client) => (await client.inProgress.list()).map((w) => w.id);
   const done = async (client: Client) => (await client.done.list()).flatMap((r) => (r.kind === "watch" ? [r.watch.id] : []));
-  // The doneAt and the doneReason of the watch in the store, and the how of its watch-done in the feed (WT-896).
+  // The doneAt and the doneReason of the watch in the store, and the text of its watch-done in the feed (WT-896).
   const closeOf = async (client: Client, db: Store, watchId: string) => {
     const [row] = await db.select({ doneAt: watches.doneAt, doneReason: watches.doneReason }).from(watches).where(eq(watches.id, watchId));
     const event = (await client.feed({ limit: 100 })).events.find((e) => e.id === `watch:${watchId}-done`);
@@ -307,7 +307,6 @@ describe("the watch of an ops run", () => {
 
     vi.setSystemTime(new Date("2026-10-28T09:04:00.000Z"));
     await client.wakeups.ack(reply!.id);
-    // The close is at the time of the ack, with the doneReason run-end (WT-896).
     expect(ended.updatedAt).toBe("2026-10-28T09:03:00.000Z");
     expect(await closeOf(client, db, run.watchId!)).toEqual({ doneAt: "2026-10-28T09:04:00.000Z", doneReason: "run-end", text: RUN_END });
     expect(await inProgress(client)).toEqual([]);
