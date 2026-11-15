@@ -2949,6 +2949,33 @@ export const MetricsRun = z.object({
   turns: z.array(MetricsTurn).nullable(),
 });
 
+const Count = z.number().int().min(0);
+
+// The rework of a merged PR (WT-956). rounds and blockingFindings: the reviews of the repo and the number of the PR, also
+// a review from before the current PR URL of the watch. The run counts are of the runs of the watch. questions: the
+// questions of the runs, not the rows of record_decision. notTaken: the answers whose option key is not the
+// recommendation, a free-text answer too, from the user or the overseer. An answer of the overseer on behalf of the user
+// counts in user (ADR 0040). An answer from watchtower, which closes the question of a failed run, is not in notTaken.
+export const MetricsRework = z.object({
+  rounds: Count,
+  blockingFindings: Count,
+  // The sums of handoffOutcome over the handoff runs that have one. Null when no handoff run of the PR has a handoffOutcome:
+  // a hand-back, a failed run and a run from before handoffOutcome record none, so the counts are not known.
+  regrillBlocking: Count.nullable(),
+  proofDefects: Count.nullable(),
+  handoffRuns: Count,
+  // The handoff runs with a handoffOutcome.
+  outcomes: Count,
+  mergeRuns: Count,
+  answerRuns: Count,
+  // The handoff runs with handedBack.
+  handBacks: Count,
+  // recorded: all the extractions of the watch.
+  extractions: z.object({ recorded: Count, filed: Count, dropped: Count, fixed: Count }),
+  questions: Count,
+  notTaken: z.object({ user: Count, overseer: Count }),
+});
+
 // A watch with a merged PR, and all its runs other than chat, oldest first. createdAt: the time of the watch.
 export const MetricsPr = z.object({
   watchId: Id,
@@ -2958,6 +2985,7 @@ export const MetricsPr = z.object({
   prOpenedAt: Timestamp.nullable(),
   mergedAt: Timestamp,
   runs: z.array(MetricsRun),
+  rework: MetricsRework,
 });
 
 // --- Errors ------------------------------------------------------------------
@@ -3020,6 +3048,7 @@ export type MetricsQuery = z.input<typeof MetricsQuery>;
 export type TurnEndStatus = z.infer<typeof TurnEndStatus>;
 export type MetricsTurn = z.infer<typeof MetricsTurn>;
 export type MetricsRun = z.infer<typeof MetricsRun>;
+export type MetricsRework = z.infer<typeof MetricsRework>;
 export type MetricsPr = z.infer<typeof MetricsPr>;
 export type CreateWatch = z.input<typeof CreateWatch>;
 export type SetWatchPr = z.input<typeof SetWatchPr>;

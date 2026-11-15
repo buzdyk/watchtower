@@ -1,4 +1,4 @@
-import type { MetricsPr, MetricsRun, MetricsTurn } from "@watchtower/contract";
+import type { MetricsPr, MetricsRework, MetricsRun, MetricsTurn } from "@watchtower/contract";
 import { usage } from "./fixtures.ts";
 
 const MIN = 60_000;
@@ -36,7 +36,24 @@ const v1 = { bundle: "wt", number: 1 };
 const v2 = { bundle: "wt", number: 2 };
 const cost = (costUsd: number) => usage({ inputTokens: 1000, outputTokens: 2000, cacheReadTokens: 0, cacheCreationTokens: 0, costUsd, queries: 1 });
 
-const pr = (n: number, createdAt: string, mergedAt: string, runs: MetricsRun[]): MetricsPr => ({
+// The rework of a PR: no rework, with the counts of more.
+export const rework = (more: Partial<MetricsRework> = {}): MetricsRework => ({
+  rounds: 0,
+  blockingFindings: 0,
+  regrillBlocking: null,
+  proofDefects: null,
+  handoffRuns: 0,
+  outcomes: 0,
+  mergeRuns: 0,
+  answerRuns: 0,
+  handBacks: 0,
+  extractions: { recorded: 0, filed: 0, dropped: 0, fixed: 0 },
+  questions: 0,
+  notTaken: { user: 0, overseer: 0 },
+  ...more,
+});
+
+const pr = (n: number, createdAt: string, mergedAt: string, runs: MetricsRun[], more: Partial<MetricsRework> = {}): MetricsPr => ({
   watchId: `w${n}`,
   issue: `WT-${n}`,
   prUrl: `https://github.com/buzdyk/watchtower/pull/${n}`,
@@ -44,6 +61,7 @@ const pr = (n: number, createdAt: string, mergedAt: string, runs: MetricsRun[]):
   prOpenedAt: null,
   mergedAt,
   runs,
+  rework: rework(more),
 });
 
 // The PRs of the tests, newest merge first:
@@ -51,10 +69,26 @@ const pr = (n: number, createdAt: string, mergedAt: string, runs: MetricsRun[]):
 // WT-2: runs on wt v1 and wt v2, so mixed. Its review failed in the queue.
 // WT-1: all runs on wt v1, 2 h to merge, slot wait 6 min, runs 40 min with a resumed dev run.
 // WT-3: a run with no version, so none.
+// The rework: WT-4 had two rounds, a hand-back and a second handoff run, and one of its handoff runs has an outcome. WT-1
+// had one round, one handoff run with no outcome, one merge run, one filed extraction and one question. A PR with no
+// handoff outcome has no re-grill blockers and no proof defects (null).
 export const METRICS_PRS: MetricsPr[] = [
   pr(4, "2026-11-14T15:00:00.000Z", "2026-11-14T18:00:00.000Z", [
     metricsRun("r41", "2026-11-14T15:00:00.000Z", 1, 5, { kind: "scoping", bundleVersion: v1, usage: cost(0.25) }),
-  ]),
+  ], {
+    rounds: 2,
+    blockingFindings: 3,
+    regrillBlocking: 1,
+    proofDefects: 2,
+    handoffRuns: 2,
+    outcomes: 1,
+    mergeRuns: 1,
+    answerRuns: 1,
+    handBacks: 1,
+    extractions: { recorded: 4, filed: 2, dropped: 1, fixed: 1 },
+    questions: 3,
+    notTaken: { user: 1, overseer: 1 },
+  }),
   pr(2, "2026-11-14T14:00:00.000Z", "2026-11-14T15:00:00.000Z", [
     metricsRun("r21", "2026-11-14T14:00:00.000Z", 2, 8, { kind: "scoping", bundleVersion: v1, usage: cost(0.5) }),
     metricsRun("r22", "2026-11-14T14:10:00.000Z", 3, 20, { bundleVersion: v2, usage: cost(2) }),
@@ -63,7 +97,7 @@ export const METRICS_PRS: MetricsPr[] = [
   pr(1, "2026-11-14T10:00:00.000Z", "2026-11-14T12:00:00.000Z", [
     metricsRun("r11", "2026-11-14T10:00:00.000Z", 5, 10, { kind: "scoping", bundleVersion: v1, usage: cost(0.5) }),
     metricsRun("r12", "2026-11-14T10:15:00.000Z", 1, 30, { bundleVersion: v1, resumed: true, usage: cost(1.5) }),
-  ]),
+  ], { rounds: 1, handoffRuns: 1, mergeRuns: 1, extractions: { recorded: 1, filed: 1, dropped: 0, fixed: 0 }, questions: 1 }),
   pr(3, "2026-11-13T06:00:00.000Z", "2026-11-13T10:00:00.000Z", [metricsRun("r31", "2026-11-13T06:00:00.000Z", 10, 40)]),
 ];
 
