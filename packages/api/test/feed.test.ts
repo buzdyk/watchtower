@@ -445,7 +445,7 @@ describe("GET /feed", () => {
       expect(byId(await all(client), `watch:${run.watchId}-done`)).toMatchObject({ actor: "watchtower", via: null, text: "Closed: the issue left its team." });
     });
 
-    it("an end with no busy run, a stop of the user, and a Mark done more than a minute after the stop: no change", async () => {
+    it("an end with no busy run, a stop of the user, and a Mark done more than a minute after the stop: each watch-done and the stop of the user keep the actor user", async () => {
       const { client, db } = await setup();
       // The issue leaves its team after the end of the run: no run stops.
       const idle = await agentRun(client, "WT-1");
