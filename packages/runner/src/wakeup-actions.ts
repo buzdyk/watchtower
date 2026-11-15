@@ -5,6 +5,7 @@ import type { GitHubPort } from "./github.ts";
 import { LinearLastingError, type LinearPort } from "./linear.ts";
 import { changedIssues, changedSection, epicMember, PublishError, publishDraft, publishedIssues, readEpic } from "./publish.ts";
 import { masked } from "./run-env.ts";
+import { waited } from "./waited.ts";
 
 // The Linear status of the issue of a filed extraction, from the then of its file-extraction wakeup.
 export function filingStatus(then: Wakeup["then"]): string {
@@ -55,7 +56,8 @@ export function createWakeupActions({
   const sentReplies = new Map<string, Set<string>>();
   // The replies whose resolve went in a send, by wakeup, as sentReplies.
   const resolvedReplies = new Map<string, Set<string>>();
-  // Wakeup ID to the time of the first failed try to file its extraction.
+  // Wakeup ID to the start of the give-up window of its filing: the first failed try, or the first failed try
+  // after the clock stepped back.
   const fileFailures = new Map<string, number>();
 
   // Files the extraction to Linear: a new issue, with no model call. No run resumes. The issue is in
@@ -79,17 +81,24 @@ export function createWakeupActions({
     fileFailures.delete(wakeup.id);
   }
 
-  // The next poll tries again. When fileGiveUpMs has passed since the first failed try, or on a
+  // The next poll tries again. When fileGiveUpMs has passed since the start of the window, or on a
   // lasting error, the API gets the error and ends the filing: the user can then file the extraction
   // again or drop it. When the report fails, the next poll tries the filing and the report again.
   async function fileFailed(wakeup: Wakeup, err: unknown): Promise<void> {
     log(`file extraction ${wakeup.refId}: ${err}`);
+    const lasting = err instanceof LinearLastingError;
     const first = fileFailures.get(wakeup.id) ?? now();
+    // A first failure in the future means that the clock stepped back. The window then starts again, so a
+    // step back does not end the filing before fileGiveUpMs. A lasting error ends the filing at once.
+    if (!lasting && now() < first) {
+      fileFailures.set(wakeup.id, now());
+      return;
+    }
     fileFailures.set(wakeup.id, first);
-    if (!(err instanceof LinearLastingError) && now() - first < fileGiveUpMs) return;
+    if (!lasting && !waited(now(), first, fileGiveUpMs)) return;
     // Linear can create the issue and then lose the response. A lasting error comes before Linear
     // creates the issue, so only the other errors need the lookup.
-    if (!(err instanceof LinearLastingError) && (await linkFound(wakeup))) return;
+    if (!lasting && (await linkFound(wakeup))) return;
     try {
       await client.extractions.fail(wakeup.refId, { wakeupId: wakeup.id, error: brief(masked(message(err), env)) });
     } catch (e) {

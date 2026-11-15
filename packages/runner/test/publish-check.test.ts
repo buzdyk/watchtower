@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { publishCwdFromCheckout } from "../src/publish-check.ts";
 import { fixedSettings } from "../src/config.ts";
 import { createRunner } from "../src/runner.ts";
-import { deferred, linearComment, fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, MAIN_SHA, release, type Script, memoryBundleFs } from "./fakes.ts";
+import { deferred, linearComment, fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, MAIN_SHA, release, type Script, memoryBundleFs, fakeProcesses } from "./fakes.ts";
 
 const idle: Script = async function* () {};
 const url = "https://github.com/buzdyk/watchtower/releases/tag/release-3";
@@ -25,6 +25,7 @@ function setup(rows: Release[], { publish = true, team = "WT" } = {}) {
   const linear = fakeLinear();
   const q = fakeQuery(idle);
   const runner = createRunner({
+    processes: fakeProcesses(),
     team,
     bundleFs: memoryBundleFs(),
     client,

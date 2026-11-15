@@ -3,6 +3,7 @@ import { promisify } from "node:util";
 import type { CheckConclusion, MergeInput } from "@watchtower/contract";
 import { githubRepo } from "./ops.ts";
 import type { ExecFn } from "./worktree.ts";
+import { waited } from "./waited.ts";
 
 export type GitHubPort = {
   // The lines of `git status --porcelain`. Empty when the worktree is clean.
@@ -273,7 +274,7 @@ export function createGitHub({
   async function repoInfo(repo: string, cwd: string, fresh = false): Promise<RepoInfo | null> {
     const key = repo.toLowerCase();
     const cached = repoInfos.get(key);
-    if (!fresh && cached && now() - cached.at < REPO_INFO_TTL_MS) return cached.info;
+    if (!fresh && cached && !waited(now(), cached.at, REPO_INFO_TTL_MS)) return cached.info;
     const out = await apiOrNull(`repos/${repo}`, "[.full_name, .default_branch]", cwd);
     if (out === null) {
       repoInfos.delete(key);

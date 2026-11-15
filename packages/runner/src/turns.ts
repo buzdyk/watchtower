@@ -5,7 +5,7 @@ import type { GitHubPort } from "./github.ts";
 import type { LinearPort } from "./linear.ts";
 import { haltLine } from "./poll.ts";
 import { retryPost } from "./post.ts";
-import type { KillResult } from "./processes.ts";
+import type { KillResult, ProcessPort } from "./processes.ts";
 import type { Slots } from "./slots.ts";
 
 export type StartInput = {
@@ -43,6 +43,7 @@ export function createTurns({
   agentTurn,
   holdUsage,
   halt,
+  processes,
   log,
 }: {
   client: Client;
@@ -61,6 +62,8 @@ export function createTurns({
   holdUsage: (resumeAt: number, limit: string | null) => void;
   // Stops the work on the run in this runner (poll.ts).
   halt: (runId: string) => Promise<KillResult>;
+  // Kills the processes of the run that are left at the end of each turn, by the env marker of the run.
+  processes: ProcessPort;
   log: (message: string) => void;
 }) {
   const active = new Map<string, Promise<Outcome>>();
@@ -127,9 +130,13 @@ export function createTurns({
     } finally {
       stop();
     }
-    const { outcome, error, usageLimit, prUrl, handedBack, stoppedBeforeStart, stoppedByUser, drained } = ended;
+    const { outcome, error, usageLimit, prUrl, handedBack, stoppedBeforeStart, stoppedByUser, drained, leaseLapsed } = ended;
     // No status and no interrupt: the api failed the run at the stop, and each such write gets 409 RUN_IS_STOPPED.
+    // halt already killed the processes of the run.
     if (stoppedByUser || userStop?.reason === STOPPED_BY_USER) return "failed";
+    // No process of the run outlives its turn: a waiting run can wait for days. After a lapse of the lease, another
+    // runner can hold the run: only the end of a later turn of the run on this host kills the leftovers.
+    if (!leaseLapsed) await sweep(r.id);
     // PATCH cannot set interrupted, so an interrupted run is interrupted again: its new runner-restarted wakeup
     // ends at the CUT check. When the PATCH fails, the run stays running, and the heartbeat check of the next
     // runner interrupts it.
@@ -205,6 +212,26 @@ export function createTurns({
       await queueHandoff(r, prUrl);
     }
     return outcome;
+  }
+
+  // Kills the processes of the run that the turn left, for example a dev server that the agent started with nohup or
+  // setsid. The Claude Code process of the turn can still be in its exit: the sweep kills it, and it does not count in
+  // the line, so that a line names only the leftovers of the agent. A failed or partial sweep logs one line, and the
+  // run gets its status: the next end of a turn or a stop tries again.
+  async function sweep(runId: string): Promise<void> {
+    try {
+      const result = await processes.killRun(runId);
+      const leftover = (pid: number) => !result.children.includes(pid);
+      const killed = result.killed.filter(leftover);
+      const left = result.left.filter(leftover);
+      if (left.length > 0) {
+        log(`run ${runId}: processes of the run are left after the end of the turn: ${left.join(", ")}. The next end of a turn or a stop tries again.`);
+      } else if (killed.length > 0) {
+        log(`run ${runId}: the end of the turn killed ${killed.length} leftover processes of the run: ${killed.join(", ")}.`);
+      }
+    } catch (err) {
+      log(`run ${runId}: the sweep of the processes of the run at the end of the turn: ${message(err)}`);
+    }
   }
 
   // Queues one handoff run for each PR of the watch, and one more after each merge run that ends done. A handoff run
