@@ -173,20 +173,23 @@ const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
 const fetchReason = (error: string) => sentence(`git cannot fetch origin main: ${error}`);
 const checkoutReason = (error: string) => sentence(`git cannot read the checkout: ${error}`);
 
-// The blocker line of .git/index.lock: a merge fails on it with exit 128. The supervisor never removes the lock.
+// The blocker line of the lock of the index. The line names the lock by the command that gives its path, as the path
+// is not .git/index.lock in a worktree. A merge fails on the lock with exit 128. The supervisor never removes the lock.
+const LOCK = "index lock of the checkout (`git rev-parse --git-path index.lock`)";
+const RM_LOCK = '`rm "$(git rev-parse --git-path index.lock)"` in the checkout';
 export function indexLockBlockers(lock: IndexLock): string[] {
   switch (lock.state) {
     case "none":
       return [];
     case "stale":
       return [
-        "The checkout has a stale `.git/index.lock`, for example of a merge that was killed: no git process of this container runs in the checkout. Check that no git runs on the host too, for example in an IDE or a terminal, then remove it: `rm .git/index.lock`. Then run the pull again.",
+        `The ${LOCK} is stale, for example of a merge that was killed: no git process of this container runs in the checkout. Check that no git runs on the host too, for example in an IDE or a terminal, then remove it: ${RM_LOCK}. Then run the pull again.`,
       ];
     case "held":
-      return [`The checkout has \`.git/index.lock\` of a git that runs (pids ${lock.pids.join(", ")}). Wait until it ends, then run the pull again. Do not remove the lock.`];
+      return [`A git that runs (pids ${lock.pids.join(", ")}) has the ${LOCK}. Wait until it ends, then run the pull again. Do not remove the lock.`];
     case "unknown":
       return [
-        `The checkout has \`.git/index.lock\`, and the supervisor cannot tell whether a git process runs: ${lock.error}. Check with \`pgrep -a git\`. Check that no git runs on the host too, for example in an IDE or a terminal. When none runs, remove it: \`rm .git/index.lock\`.`,
+        `The supervisor cannot tell whether the ${LOCK} is stale: ${lock.error}. Check with \`pgrep -a git\`. Check that no git runs on the host too, for example in an IDE or a terminal. When none runs and the lock exists, remove it: ${RM_LOCK}.`,
       ];
   }
 }
@@ -333,7 +336,7 @@ export function createOpsTools({
   const refusalLabel = (x: RunningRun) =>
     `${x.id ?? "a run without an ID"} (${x.kind ?? "no kind"}, ${x.issue ?? "no issue"}${x.unreadable ? ", unreadable" : ""}${drainNote(x.drainWaits)})`;
 
-  // Why the pull must not run: another branch, changed tracked files, a merge in progress, or .git/index.lock. Commits
+  // Why the pull must not run: another branch, changed tracked files, a merge in progress, or the index lock. Commits
   // that origin/main does not have are no blocker: the pull merges origin/main into them and pushes main (ADR 0035).
   const pulls = action === "pull" || action === "release";
   const pullBlockers = (c: CheckoutFacts): string[] => [
@@ -438,14 +441,14 @@ export function createOpsTools({
   const check = projectRunner ? projectCheck : tool(
     OP_CHECK,
     pulls
-      ? `Fetch origin main, then read the state for the ${action} action: the running runs, the branch, the changed tracked files, the commits ahead of and behind origin/main, .git/index.lock, the compose services and the runner pid. It changes no file. command is the command that op_execute runs for this checkout.`
+      ? `Fetch origin main, then read the state for the ${action} action: the running runs, the branch, the changed tracked files, the commits ahead of and behind origin/main, the index lock (git rev-parse --git-path index.lock), the compose services and the runner pid. It changes no file. command is the command that op_execute runs for this checkout.`
       : `Read the state for the ${action} action: the running runs, the branch, the changed tracked files, the commits ahead of and behind origin/main, the compose services and the runner pid. It changes nothing.`,
     {},
     async () => {
       const running = await runningRuns();
       // A pull counts the commits ahead against the origin/main of now, not of the last fetch.
       const fetchError = pulls ? await ops.fetch().then(() => null, (err: Error) => err.message) : null;
-      // Only a pull and a release read .git/index.lock.
+      // Only a pull and a release read the index lock.
       const checkout: GitFacts | { error: string } = await (pulls ? ops.pullCheckout() : ops.checkout()).catch((err: Error) => ({ error: err.message }));
       const services = await ops.services().catch((err: Error) => ({ error: err.message }));
       const blockers =

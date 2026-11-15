@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { lstat, open, readdir, readFile, readlink, realpath, rm, rmdir, stat } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import type { OpsAction, OpsFollowUp, ReleaseCommit, ReleasePr, RunStackService } from "@watchtower/contract";
 import { envValue } from "./dotenv.ts";
 import { MAKE_STATE } from "./run-env.ts";
@@ -189,16 +189,18 @@ const PUSH_ENV = { GIT_TERMINAL_PROMPT: "0" };
 // conflicts resolved has no changed tracked files in git status, so changedFiles does not show it.
 export type GitFacts = { branch: string; changedFiles: string[]; ahead: number; behind: number; mergeInProgress: boolean };
 
-// The lock of the index of the checkout, .git/index.lock. A git that gets SIGKILL, as a step that times out does
-// (WT-580), leaves it, and the next merge then fails with exit 128. stale: no git process of this container runs in the
-// checkout. The scan does not see a git on the host. held: these git processes run in the checkout, or have a cwd that
-// cannot be read. unknown: the scan of /proc failed.
+// The lock of the index of the checkout, at the path that git rev-parse --git-path index.lock gives: .git/index.lock,
+// or in a worktree a path in the .git directory of the main checkout. A git that gets SIGKILL, as a step that times out
+// does (WT-580), leaves it, and the next merge then fails with exit 128. stale: no git process of this container runs
+// in the checkout. The scan does not see a git on the host. held: these git processes run in the checkout, or have a
+// cwd that cannot be read. unknown: git cannot give the path of the lock, or the scan of /proc failed.
 export type IndexLock = { state: "none" } | { state: "stale" } | { state: "held"; pids: number[] } | { state: "unknown"; error: string };
 
 // The facts of a pull and a release: runner and up do not read the lock.
 export type CheckoutFacts = GitFacts & { indexLock: IndexLock };
 
-export const INDEX_LOCK = join(".git", "index.lock");
+// The read of the path of the lock. A relative path is relative to the cwd of git, the checkout.
+export const INDEX_LOCK_READ = ["rev-parse", "--git-path", "index.lock"];
 
 export type ExecuteResult = {
   exitCode: number;
@@ -356,20 +358,22 @@ export function createOps({
     return { branch, changedFiles, ahead, behind, mergeInProgress: await mergeHead() };
   }
 
-  // The facts of a pull and a release: checkout(), then the lock. The lock read comes after the git reads of
-  // checkout(), so that they do not count in the scan.
+  // The facts of a pull and a release: checkout(), the path of the lock, then the lock. The scan comes after the git
+  // reads, so that they do not count in it.
   async function pullCheckout(): Promise<CheckoutFacts> {
     const facts = await checkout();
-    return { ...facts, indexLock: await indexLock() };
+    const path = await git(...INDEX_LOCK_READ).then((p) => (isAbsolute(p) ? p : join(cwd, p)), (err: Error) => err);
+    return { ...facts, indexLock: path instanceof Error ? { state: "unknown", error: path.message } : await indexLock(path) };
   }
 
-  // The state of .git/index.lock. Throws when the supervisor cannot read whether the lock exists.
-  async function indexLock(): Promise<IndexLock> {
-    const exists = await lstat(join(cwd, INDEX_LOCK)).then(
+  // The state of the lock at path. Throws when the supervisor cannot read whether the lock exists. ENOTDIR: a
+  // directory of the path is a file, so the lock cannot exist.
+  async function indexLock(path: string): Promise<IndexLock> {
+    const exists = await lstat(path).then(
       () => true,
       (err: NodeJS.ErrnoException) => {
         if (err.code === "ENOENT" || err.code === "ENOTDIR") return false;
-        throw new Error(`cannot read ${INDEX_LOCK}: ${err.message}`);
+        throw new Error(`cannot read ${path}: ${err.message}`);
       },
     );
     if (!exists) return { state: "none" };

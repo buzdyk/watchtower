@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import type { OpsAction, RunStackService } from "@watchtower/contract";
 import { vi } from "vitest";
 import { createOpsTools, type OpsToolContext, type OpsToolset } from "../src/ops-tools.ts";
-import { CHANGED_READ, CONFLICTS_READ, createOps, RESTORE as RESTORE_ARGS, type Exec, type ExecResult, FILES_READ, MERGE_BASE_READ, SERVICES, spawnExec, STATUS_READ, UNTRACKED_READ } from "../src/ops.ts";
+import { CHANGED_READ, CONFLICTS_READ, createOps, INDEX_LOCK_READ, RESTORE as RESTORE_ARGS, type Exec, type ExecResult, FILES_READ, MERGE_BASE_READ, SERVICES, spawnExec, STATUS_READ, UNTRACKED_READ } from "../src/ops.ts";
 import { fakeClient, run } from "./fakes.ts";
 
 // The command lines of the file lists of git: the changed tracked files, the files with a conflict, and the start of
@@ -24,6 +24,9 @@ export const UNTRACKED = `git ${UNTRACKED_READ.join(" ")}`;
 export const CHANGED = `git ${CHANGED_READ.join(" ")}`;
 // The start of the restore of tracked files to HEAD after a failed merge, which the paths follow.
 export const RESTORE = `git ${RESTORE_ARGS.join(" ")}`;
+// The read of the path of the index lock. The fake gives .git/index.lock, as git does in a checkout that is not a
+// worktree.
+export const LOCK_PATH = `git ${INDEX_LOCK_READ.join(" ")}`;
 
 export const HEALTHY: RunStackService[] = SERVICES.map((name) => ({
   name,
@@ -143,6 +146,7 @@ export function fakeExec(over: Partial<ExecState> = {}) {
     if (line === STATUS) return out(state.changed.map((f) => ` M ${f}\0`).join(""));
     if (line === "git rev-list --left-right --count HEAD...origin/main") return out(`${state.ahead}\t${state.behind}\n`);
     if (line === "git rev-parse HEAD") return out(`${state.head}\n`);
+    if (line === LOCK_PATH) return out(".git/index.lock\n");
     if (line === "git fetch origin main") {
       Object.assign(state, state.fetched);
       return out("");
@@ -236,6 +240,7 @@ export const READS = [
   "git rev-parse -q --verify MERGE_HEAD",
   CONFLICTS,
   MERGE_BASE,
+  LOCK_PATH,
 ];
 // The pause and the unpause of the watchers around the merge step.
 export const isPause = (line: string) => /^docker compose (-p \S+ )?(pause|unpause) /.test(line);
