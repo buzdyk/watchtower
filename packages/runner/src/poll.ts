@@ -192,6 +192,9 @@ export function createPoll({
       answered = (await client.wakeups.pending()).filter(
         (w) => w.runId === wakeup.runId && w.reason === "question-answered" && !acks.has(w.id),
       );
+      // Each read of the resume can answer after the abort deadline of the lease. Then the resume writes nothing: the
+      // wakeup stays pending, and another runner can hold the lease.
+      if (leaseGone()) return "waiting";
     }
     if (wakeup.reason === "question-answered") wakeups = answered.some((w) => w.id === wakeup.id) ? answered : [wakeup];
     let found: Run;
@@ -203,6 +206,7 @@ export function createPoll({
       claiming.skipUnreadable("resume", err, wakeup.runId);
       return "waiting";
     }
+    if (leaseGone()) return "waiting";
     // A retry of a change to running whose response was lost: the status, the error and chatBefore are
     // those before the change, which wrote them. Each check below and the turn then read them as a first try.
     const prior = readBefore.get(wakeups[0]!.id);
@@ -394,6 +398,8 @@ export function createPoll({
     } catch (err) {
       if (!(err instanceof ApiRequestError && err.status === 409)) throw err;
       readBefore.delete(wakeups[0]!.id);
+      // A 409 writes nothing, and it can answer after the abort deadline. Then the runner sends no ack and no note.
+      if (leaseGone()) return "waiting";
       // The user stopped the run: the api failed it and locked it. The wakeups of the batch end, and no turn starts. A
       // chat message goes back, so that it waits for the next run of the watch, as the api does at the stop.
       if (err.message === RUN_IS_STOPPED) {
@@ -423,6 +429,7 @@ export function createPoll({
       // only an answer that is older than that check gets here. A chat message also goes back when a later run of
       // the watch or the chat exists: that run reads it.
       const owner = await ownerState(client, r);
+      if (leaseGone()) return "waiting";
       const reply = wakeup.reason === "chat-reply";
       const later = reply && (owner.runs.at(-1)?.id ?? r.id) !== r.id;
       if (owner.ended || later) {
@@ -566,10 +573,12 @@ export function createPoll({
     return true;
   }
 
-  // After each await, the poll returns when the signal aborted or stop() came. The poll can end after the stop,
-  // and then starts no resume, publish, send of replies, filing, ack or interrupt.
+  // After each await, the poll returns when the signal aborted, stop() came, or the runner has no held renew of the
+  // lease (a lapse, or a lost lease). The poll can end after the stop or in a lapse, and then starts no resume,
+  // publish, send of replies, filing, ack, stop of a run or interrupt: another runner can hold the lease. A renew that
+  // holds the lease again ends the lapse, and the next check goes on.
   async function poll(signal?: AbortSignal): Promise<void> {
-    const stopped = () => runnerStopped() || signal?.aborted === true;
+    const stopped = () => runnerStopped() || signal?.aborted === true || leaseGone();
     // A poll that fails before its wakeups clears the gate, so the claim goes on.
     slots.clearWait();
     // Before the wakeups: a pending answer to a run that is running with no turn starts a resume on each
@@ -769,8 +778,8 @@ export function createPoll({
   // claimed a run beats from the claim, so a slow start in another runner does not go stale.
   // The supervisor checks the ops runs, so the runner skips them (ADR 0017). It skips a run that it cannot
   // read: a newer runner can run it. An unreadable ops run or a run in unfailed does not log.
-  // Returns the readable runs that are running after the check. After the stop, the check interrupts no run:
-  // another runner can hold the lease and run the turn of the run.
+  // Returns the readable runs that are running after the check. After the stop and in a lapse of the lease, the check
+  // interrupts no run: another runner can hold the lease and run the turn of the run.
   async function interruptStale(stopped: () => boolean): Promise<Run[]> {
     const { runs, unreadable } = await client.runs.listReadable({ status: "running" });
     if (stopped()) return [];

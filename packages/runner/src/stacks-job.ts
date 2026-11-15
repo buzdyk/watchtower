@@ -8,6 +8,7 @@ export function createStacksJob({
   stackSweepMs,
   stacksReport,
   stackReportMs,
+  leaseGone,
   now,
   log,
 }: {
@@ -17,6 +18,8 @@ export function createStacksJob({
   // Without it, nothing reports the stacks.
   stacksReport: StackReportPort | undefined;
   stackReportMs: number;
+  // True when the runner has no held renew of the lease: then the report sends no PUT.
+  leaseGone: () => boolean;
   now: () => number;
   log: (message: string) => void;
 }) {
@@ -24,7 +27,7 @@ export function createStacksJob({
   const stackSweeping = stacks && periodic({ name: "stacks", every: stackSweepMs, run: () => stacks.sweep(), now, log });
   // Reports the stacks in the background, at most once each stackReportMs. A stop aborts the pass.
   const stackReporting =
-    stacksReport && periodic({ name: "stacks report", every: stackReportMs, run: (signal) => stacksReport.report(signal), now, log });
+    stacksReport && periodic({ name: "stacks report", every: stackReportMs, run: (signal) => stacksReport.report(signal, leaseGone), now, log });
 
   return {
     // Starts the sweep and the report when their waits have passed.
