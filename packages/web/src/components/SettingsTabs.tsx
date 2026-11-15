@@ -24,3 +24,17 @@ export function SettingsTabs({ current }: { current: SettingsTab }) {
     </nav>
   );
 }
+
+// The head of a page of one bundle: the tabs of the settings, with Bundles current, and a link back to the list.
+export function BundlesBack() {
+  return (
+    <>
+      <SettingsTabs current="bundles" />
+      <p className="back-link">
+        <Link to={BUNDLES_PATH}>
+          <span aria-hidden="true">← </span>All bundles
+        </Link>
+      </p>
+    </>
+  );
+}

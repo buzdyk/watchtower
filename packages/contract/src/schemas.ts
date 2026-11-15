@@ -1923,8 +1923,14 @@ export const BundleVersion = z.object({
 
 export const BundleVersionSummary = BundleVersion.omit({ files: true });
 
-// current: the newest version, null for a bundle with no version. teams: the teams whose bundle it is.
-export const Bundle = z.object({ name: BundleName, current: BundleVersionSummary.nullable(), teams: z.array(Team) });
+// current: the newest version, null for a bundle with no version. files: the count of the files of current, 0 for a
+// bundle with no version. teams: the teams whose bundle it is.
+export const Bundle = z.object({
+  name: BundleName,
+  current: BundleVersionSummary.nullable(),
+  files: z.number().int().min(0),
+  teams: z.array(Team),
+});
 
 export const CreateBundle = z.object({ name: BundleName });
 

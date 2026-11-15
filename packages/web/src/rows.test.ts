@@ -166,11 +166,11 @@ describe("cards and the page", () => {
     expect(dark).not.toMatch(/--shadow:/);
   });
 
-  it("keeps a card only for the start form, the message form, the unsent notice and the suggestions group", () => {
+  it("keeps a card only for a bundle, the start form, the message form, the unsent notice and the suggestions group", () => {
     const cards = sources(resolve(import.meta.dirname))
       .flatMap((file) => cardClasses(readFileSync(file, "utf8")))
       .toSorted();
-    expect(cards).toEqual(["message-form", "message-unsent", "run-form", "suggestions"]);
+    expect(cards).toEqual(["bundle-card", "message-form", "message-unsent", "run-form", "suggestions"]);
   });
 
   it("caps prose at 75 characters, and lets the lists use the full width of the content area", () => {

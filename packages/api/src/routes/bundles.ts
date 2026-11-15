@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import {
@@ -65,7 +65,8 @@ async function withFiles(store: Reader, version: BundleVersionSummary): Promise<
   return { ...version, files: await versionFiles(store, version.id) };
 }
 
-// The bundles with these names, in the order of the names, each with its current version and its teams.
+// The bundles with these names, in the order of the names, each with its current version, the count of its files,
+// and its teams.
 async function toBundles(store: Reader, names: string[]): Promise<Bundle[]> {
   if (names.length === 0) return [];
   const currents = await store
@@ -73,16 +74,27 @@ async function toBundles(store: Reader, names: string[]): Promise<Bundle[]> {
     .from(bundleVersions)
     .where(inArray(bundleVersions.bundle, names))
     .orderBy(bundleVersions.bundle, desc(bundleVersions.number));
+  const counts = currents.length
+    ? await store
+        .select({ versionId: bundleFiles.versionId, files: count() })
+        .from(bundleFiles)
+        .where(inArray(bundleFiles.versionId, currents.map((v) => v.id)))
+        .groupBy(bundleFiles.versionId)
+    : [];
   const teams = await store
     .select({ team: teamBundles.team, bundle: teamBundles.bundle })
     .from(teamBundles)
     .where(inArray(teamBundles.bundle, names))
     .orderBy(asc(teamBundles.team));
-  return names.map((name) => ({
-    name,
-    current: currents.find((v) => v.bundle === name) ?? null,
-    teams: teams.filter((t) => t.bundle === name).map((t) => t.team),
-  }));
+  return names.map((name) => {
+    const current = currents.find((v) => v.bundle === name) ?? null;
+    return {
+      name,
+      current,
+      files: counts.find((c) => c.versionId === current?.id)?.files ?? 0,
+      teams: teams.filter((t) => t.bundle === name).map((t) => t.team),
+    };
+  });
 }
 
 async function toBundle(store: Reader, name: string): Promise<Bundle> {

@@ -43,16 +43,60 @@ const save = (v: View) => main(v).getByRole("button", { name: "Save" });
 afterEach(() => vi.restoreAllMocks());
 
 describe("bundles page", () => {
-  it("lists each bundle with its current number, its date and its teams, with a link to the bundle", async () => {
+  it("shows a card for each bundle with its current number, date, note, file count and teams", async () => {
     const v = view(
-      wt({ bundles: async () => [bundle({ name: "light", current: null, teams: [] }), bundle({ teams: ["NS", "WT"] })] }),
+      wt({ bundles: async () => [bundle({ name: "light", current: null, files: 0, teams: [] }), bundle({ teams: ["NS", "WT"] })] }),
       "/settings/bundles",
     );
     const list = await main(v).findByRole("list", { name: "Bundles" });
-    const rows = within(list).getAllByRole("article");
-    expect(rows.map((r) => r.textContent)).toEqual([expect.stringMatching(/^lightNo version yetNo team$/), expect.stringMatching(/^wtv2.*Teams: NS, WT$/)]);
-    expect(within(rows[1]!).getByRole("link", { name: "wt" })).toHaveAttribute("href", "/settings/bundles/wt");
-    expect(within(rows[1]!).getByRole("time")).toHaveAttribute("dateTime", v2.createdAt);
+    const cards = within(list).getAllByRole("article");
+    expect(cards.map((c) => within(c).getByRole("heading", { level: 2 }).textContent)).toEqual(["light", "wt"]);
+    expect(cards[0]).toHaveAccessibleName("light");
+    expect(cards[0]).toHaveTextContent(/^lightNo version yetNo team/);
+    expect(cards[1]).toHaveTextContent(/^wtv2.*2 filesTeams: NS, WTShorter grill/);
+    expect(within(cards[1]!).getByRole("time")).toHaveAttribute("dateTime", v2.createdAt);
+  });
+
+  it("each card has View, Edit and Diff; Diff only when the bundle has a version before the current one", async () => {
+    const v = view(
+      wt({
+        bundles: async () => [
+          bundle({ name: "light", current: null, files: 0, teams: [] }),
+          bundle({ name: "one", current: bundleSummary({ id: "o1", bundle: "one", number: 1 }), files: 1, teams: [] }),
+          bundle(),
+        ],
+      }),
+      "/settings/bundles",
+    );
+    const list = await main(v).findByRole("list", { name: "Bundles" });
+    const links = (name: string) =>
+      within(within(list).getByRole("article", { name })).getAllByRole("link").map((l) => [l.textContent, l.getAttribute("href")]);
+    expect(links("light")).toEqual([
+      ["View", "/settings/bundles/light"],
+      ["Edit", "/settings/bundles/light/edit"],
+    ]);
+    expect(links("one")).toEqual([
+      ["View", "/settings/bundles/one/versions/1"],
+      ["Edit", "/settings/bundles/one/edit"],
+    ]);
+    expect(links("wt")).toEqual([
+      ["View", "/settings/bundles/wt/versions/2"],
+      ["Edit", "/settings/bundles/wt/edit"],
+      ["Diff", "/settings/bundles/wt/diff?from=1&to=2"],
+    ]);
+    expect(within(within(list).getByRole("article", { name: "wt" })).getByRole("link", { name: "Edit" })).toHaveClass("primary");
+    expect(within(list).getByRole("article", { name: "one" })).toHaveTextContent("1 file");
+  });
+
+  it("sets the bundle of a team in one table with a row for each team; the card only shows the teams", async () => {
+    const v = view(wt(), "/settings/bundles");
+    const table = await main(v).findByRole("table", { name: "Teams" });
+    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Team", "Bundle"]);
+    await waitFor(() => expect(within(table).getAllByRole("rowheader").map((h) => h.textContent)).toEqual(["WT"]));
+    expect(within(table).getByRole("form", { name: "Bundle of team WT" })).toBeInTheDocument();
+    const card = within(main(v).getByRole("list", { name: "Bundles" })).getByRole("article", { name: "wt" });
+    expect(within(card).queryByRole("combobox")).not.toBeInTheDocument();
+    expect(within(card).queryByRole("form")).not.toBeInTheDocument();
   });
 
   it("is the Bundles tab of the settings; the Runner tab links the runner settings", async () => {
@@ -94,7 +138,7 @@ describe("bundles page", () => {
   });
 
   it("a bundle with no version is disabled in the team picker, so no team moves to a bundle with no instructions", async () => {
-    const v = view(wt({ bundles: async () => [bundle({ name: "light", current: null, teams: [] }), bundle()] }), "/settings/bundles");
+    const v = view(wt({ bundles: async () => [bundle({ name: "light", current: null, files: 0, teams: [] }), bundle()] }), "/settings/bundles");
     const form = await main(v).findByRole("form", { name: "Bundle of team WT" });
     const light = within(form).getByRole("option", { name: "light (no version)" });
     expect(light).toBeDisabled();
@@ -106,7 +150,7 @@ describe("bundles page", () => {
       wt({ runners: async () => [runnerState("CD"), runnerState("WT")], bundles: async () => [bundle({ teams: ["WT", "AB"] })] }),
       "/settings/bundles",
     );
-    const teams = await main(v).findByRole("list", { name: "Teams" });
+    const teams = await main(v).findByRole("table", { name: "Teams" });
     await waitFor(() =>
       expect(within(teams).getAllByRole("form").map((f) => f.getAttribute("aria-label"))).toEqual([
         "Bundle of team CD",
@@ -130,7 +174,7 @@ describe("bundles page", () => {
     expect(await main(v).findByText(/^Could not load the teams/)).toHaveTextContent(
       "Could not load the teams: the list has only WT and the teams of the bundles.",
     );
-    const teams = main(v).getByRole("list", { name: "Teams" });
+    const teams = main(v).getByRole("table", { name: "Teams" });
     expect(within(teams).getAllByRole("form").map((f) => f.getAttribute("aria-label"))).toEqual(["Bundle of team WT"]);
   });
 
@@ -142,7 +186,7 @@ describe("bundles page", () => {
 
   it("a new bundle with a name and a source: POST /bundles, then version 1 with the files of the current version of the source", async ({ signal }) => {
     const user = setupUser(signal);
-    const createBundle = vi.fn(async () => bundle({ name: "light", current: null, teams: [] }));
+    const createBundle = vi.fn(async () => bundle({ name: "light", current: null, files: 0, teams: [] }));
     const writeBundle = vi.fn(async () => bundleVersion({ bundle: "light", number: 1, note: "From wt v2" }));
     const v = view(wt({ createBundle, writeBundle }), "/settings/bundles");
     const form = await main(v).findByRole("form", { name: "New bundle" });
@@ -157,8 +201,8 @@ describe("bundles page", () => {
   it("a new bundle takes its files from a source that the list gets after the mount", async ({ signal }) => {
     const user = setupUser(signal);
     let loaded = false;
-    const bundles = async () => (loaded ? [bundle()] : [bundle({ current: null })]);
-    const createBundle = vi.fn(async () => bundle({ name: "light", current: null, teams: [] }));
+    const bundles = async () => (loaded ? [bundle()] : [bundle({ current: null, files: 0 })]);
+    const createBundle = vi.fn(async () => bundle({ name: "light", current: null, files: 0, teams: [] }));
     const writeBundle = vi.fn(async () => bundleVersion({ bundle: "light", number: 1, note: "From wt v2" }));
     const v = view(wt({ bundles, createBundle, writeBundle }), "/settings/bundles");
     const form = await main(v).findByRole("form", { name: "New bundle" });
@@ -179,7 +223,7 @@ describe("bundles page", () => {
     const createBundle = vi.fn(async () => {
       if (made) throw new ApiRequestError(409, { error: "bundle light exists" });
       made = true;
-      return bundle({ name: "light", current: null, teams: [] });
+      return bundle({ name: "light", current: null, files: 0, teams: [] });
     });
     const writeBundle = vi
       .fn()
@@ -234,6 +278,33 @@ describe("a bundle", () => {
     await main(v).findByRole("heading", { level: 1, name: "wt v2" });
   });
 
+  it.each([
+    ["/settings/bundles/wt/versions/2", "wt v2"],
+    ["/settings/bundles/wt/diff?from=1&to=2", "Diff of wt v1 and v2"],
+    ["/settings/bundles/wt/diff", "Diff of wt"],
+    ["/settings/bundles/wt/edit", "Edit wt"],
+  ])("%s has the settings tabs with Bundles current, and a link back to the list", async (path, title) => {
+    const v = view(wt(), path);
+    await main(v).findByRole("heading", { level: 1, name: title });
+    const tabs = within(main(v).getByRole("navigation", { name: "Settings" }));
+    expect(tabs.getByRole("link", { name: "Bundles" })).toHaveAttribute("aria-current", "page");
+    expect(main(v).getByRole("link", { name: "All bundles" })).toHaveAttribute("href", "/settings/bundles");
+  });
+
+  it("the page of a bundle with no version has the settings tabs and a link back to the list", async () => {
+    const v = view(wt({ bundleVersions: async () => [] }), "/settings/bundles/wt");
+    await main(v).findByText("No version yet.");
+    expect(within(main(v).getByRole("navigation", { name: "Settings" })).getByRole("link", { name: "Bundles" })).toHaveAttribute("aria-current", "page");
+    expect(main(v).getByRole("link", { name: "All bundles" })).toHaveAttribute("href", "/settings/bundles");
+  });
+
+  it("All bundles goes back to the list", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(wt(), "/settings/bundles/wt/versions/2");
+    await user.click(await main(v).findByRole("link", { name: "All bundles" }));
+    expect(await main(v).findByRole("list", { name: "Bundles" })).toBeInTheDocument();
+  });
+
   it("/settings/bundles/:name of a bundle with no version says so, with a link to the editor", async () => {
     const v = view(wt({ bundleVersions: async () => [] }), "/settings/bundles/wt");
     await main(v).findByText("No version yet.");
@@ -264,6 +335,14 @@ describe("a version page", () => {
     expect(within(items[1]!).getByRole("link", { name: "v1" })).toHaveAttribute("aria-current", "page");
     expect(within(items[0]!).getByRole("link", { name: "v2" })).toHaveAttribute("href", "/settings/bundles/wt/versions/2");
     expect(within(items[0]!).getByRole("time")).toHaveAttribute("dateTime", v2.createdAt);
+  });
+
+  it("has Edit as the primary action, before Diff", async () => {
+    const v = view(wt(), "/settings/bundles/wt/versions/2");
+    const edit = await main(v).findByRole("link", { name: "Edit" });
+    expect(edit).toHaveAttribute("href", "/settings/bundles/wt/edit");
+    expect(edit).toHaveClass("primary");
+    expect(within(edit.parentElement!).getAllByRole("link").map((l) => l.textContent)).toEqual(["Edit", "Diff from v1"]);
   });
 
   it("links the diff from the version before it; version 1 has none", async () => {
@@ -326,6 +405,24 @@ describe("the editor", () => {
         { path: "docs/agents/new.md", content: "New", executable: false },
       ],
     });
+  });
+
+  it("shows the fields of the open file beside the list, and asks for a pick while no file is open", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(wt(), "/settings/bundles/wt/edit");
+    const files = await editor(v);
+    expect(main(v).getByText("Pick a file to edit it, or add a file.")).toBeInTheDocument();
+    await user.click(fileButton(v, "scripts/prose-lint"));
+    const content = main(v).getByRole("textbox", { name: "Content" });
+    expect(content).toHaveValue("#!/bin/sh\necho lint\n");
+    // The list and the fields are the two columns of the editor; the note and Save are in the bar under them.
+    const columns = files.closest(".bundle-editor")!.children;
+    expect(columns[0]).toContainElement(files);
+    expect(columns[1]).toContainElement(content);
+    const bar = main(v).getByRole("form", { name: "Save the version" });
+    expect(bar).toHaveClass("bundle-save-bar");
+    expect(within(bar).getByRole("textbox", { name: "Note" })).toBeInTheDocument();
+    expect(within(bar).getByRole("button", { name: "Save" })).toBeInTheDocument();
   });
 
   it("Add file puts the focus on the path of the new file, and Remove file puts it on Add file", async ({ signal }) => {
@@ -597,8 +694,8 @@ describe("the editor", () => {
     expect(confirm).not.toHaveBeenCalled();
     await main(v).findByRole("heading", { level: 1, name: "Settings" });
     await user.click(within(main(v).getByRole("navigation", { name: "Settings" })).getByRole("link", { name: "Bundles" }));
-    await user.click(within(await main(v).findByRole("list", { name: "Bundles" })).getByRole("link", { name: "wt" }));
-    await user.click(await main(v).findByRole("link", { name: "Edit" }));
+    const list = await main(v).findByRole("list", { name: "Bundles" });
+    await user.click(within(within(list).getByRole("article", { name: "wt" })).getByRole("link", { name: "Edit" }));
     await editor(v);
     await user.click(fileButton(v, "scripts/prose-lint"));
     await user.click(main(v).getByRole("checkbox", { name: "Executable" }));

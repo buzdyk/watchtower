@@ -76,9 +76,10 @@ export function pathErrors(paths: string[]): (string | null)[] {
   });
 }
 
-// The bundles are a tab of the settings. The URL of the list, of a bundle, of a version page, and of the diff of two
-// versions.
+// The bundles are a tab of the settings. The URL of the list, of a bundle, of its editor, of a version page, and of
+// the diff of two versions.
 export const BUNDLES_PATH = "/settings/bundles";
 export const bundlePath = (bundle: string) => `${BUNDLES_PATH}/${encodeURIComponent(bundle)}`;
+export const editPath = (bundle: string) => `${bundlePath(bundle)}/edit`;
 export const versionPath = (bundle: string, number: number) => `${bundlePath(bundle)}/versions/${number}`;
 export const diffPath = (bundle: string, from: number, to: number) => `${bundlePath(bundle)}/diff?from=${from}&to=${to}`;
