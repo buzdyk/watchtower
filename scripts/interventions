@@ -12,9 +12,6 @@
 //                  run-failed (the user stopped the run)                  overrode
 //                  watch-done (Mark done)                                 overrode
 //                  any other message                                      overrode
-//                A run-failed is a stop of the user only when its detail is "Stopped by the user.": the api also stops
-//                the runs of a watch whose issue left its team, and the feed gives that stop the actor user. The
-//                watch-done of that end is the same as a Mark done in the feed, so it gives an overrode row.
 //                The close of a watch after the Drop or the File of its last unfiled extraction, or after the publish
 //                of its draft, is a close of Watch Tower (ADR 0040): its watch-done has the actor watchtower and is not
 //                in the feed of the user. Only the Drop (rejected) or the File (scoped) gives a row.
@@ -165,8 +162,11 @@ const FEED_KINDS = {
   "watch-done": "overrode",
   message: "overrode",
 };
-// The error of a run that the user stopped (STOPPED_BY_USER of the contract).
-const STOPPED_BY_USER = "Stopped by the user.";
+// The error of a run that Watch Tower stopped when the issue of its watch left its team (ISSUE_LEFT_TEAM of the
+// contract). An api from before the migration of done_reason gives that stop the actor user: it is not an intervention.
+// Against that api, the watch-done of the same end also has the actor user and the text "Mark done.", so it still gives
+// one overrode row. The script cannot tell that row from a real Mark done.
+const ISSUE_LEFT_TEAM = "The issue left the team of the watch.";
 // The first line of the Fix here message of the api (fixHereMessage). The title can hold quotes.
 const FIX_HERE = /^Fix the extraction "[^\n]*" here \(extraction ID: ([^)\s]+)\)\./;
 
@@ -189,7 +189,7 @@ for (const e of events.values()) {
   if (e.actor !== "user" || e.chatId !== null || !ofTeam(e.issue) || !inWindow(e.at)) continue;
   const kind = FEED_KINDS[e.kind];
   if (!kind) continue;
-  if (e.kind === "run-failed" && e.detail !== STOPPED_BY_USER) continue;
+  if (e.kind === "run-failed" && e.detail === ISSUE_LEFT_TEAM) continue;
   const link = e.prUrl ?? watchOf.get(e.watchId)?.prUrl ?? null;
   const what = e.via === "overseer" ? `${e.text} (via the overseer)` : e.text;
   const row = { at: e.at, kind, source: `feed:${e.kind}`, issue: e.issue, what, link };
