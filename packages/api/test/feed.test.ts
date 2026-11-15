@@ -1,7 +1,18 @@
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { readFileSync } from "node:fs";
+import { eq, sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { type Client, createClient, drainedError, EXTRACTION_QUESTION, type FeedEvent, FEED_PAGE_MAX, STOPPED_BY_USER, WRITER_HEADERS } from "@watchtower/contract";
+import {
+  type Client,
+  createClient,
+  drainedError,
+  EXTRACTION_QUESTION,
+  type FeedEvent,
+  FEED_PAGE_MAX,
+  ISSUE_LEFT_TEAM,
+  STOPPED_BY_USER,
+  WRITER_HEADERS,
+} from "@watchtower/contract";
 import { chats, extractions, messages, questions, releases, runs, watches } from "../src/db/schema.ts";
 import { agentRun, decisionInput, issueInput, questionInput, setup, TOKEN } from "./helpers.ts";
 
@@ -123,7 +134,7 @@ describe("GET /feed", () => {
     await client.runs.update(run.id, { status: "done" });
     await db
       .update(runs)
-      .set({ summary: "All good.", claimedAt: "2026-11-01T10:00:00.000Z", updatedAt: "2026-11-01T10:03:00.000Z" })
+      .set({ summary: "All good.", claimedAt: "2026-11-01T10:00:00.000Z", updatedAt: "2026-11-01T10:03:00.000Z", statusAt: "2026-11-01T10:03:00.000Z" })
       .where(eq(runs.id, run.id));
     const events = (await all(client)).filter((e) => e.id.startsWith(`run:${run.id}`));
     expect(events).toEqual([
@@ -150,7 +161,7 @@ describe("GET /feed", () => {
     const run = await agentRun(client, "WT-1");
     await db
       .update(runs)
-      .set({ status: "failed", error: "The agent crashed.", claimedAt: "2026-11-01T10:00:00.000Z", updatedAt: "2026-11-01T10:00:20.000Z" })
+      .set({ status: "failed", error: "The agent crashed.", claimedAt: "2026-11-01T10:00:00.000Z", updatedAt: "2026-11-01T10:00:20.000Z", statusAt: "2026-11-01T10:00:20.000Z" })
       .where(eq(runs.id, run.id));
     const events = (await all(client)).filter((e) => e.id.startsWith(`run:${run.id}`));
     expect(events).toEqual([
@@ -158,13 +169,13 @@ describe("GET /feed", () => {
     ]);
   });
 
-  it("run done after a resume (a chat reply): no duration, as claimedAt is the time of the first turn. A run with no resume keeps it", async () => {
+  it("run done after a resume with no chatBefore: no duration, as claimedAt is the time of the first turn. A run with no resume keeps it", async () => {
     const { client, db } = await setup();
     const { chat } = await client.chats.start({ prompt: "Look into the logs" });
     const run = (await client.runs.claim({ runner: RUNNER, team: "WT" }))!;
     await client.runs.update(run.id, { status: "done", sdkSessionId: "sdk-1", runner: RUNNER });
-    // The user writes in the chat, and the runner resumes the run as poll does: the change to running with the
-    // wakeup, the ack, then the end of the turn.
+    // The user writes in the chat, and the run resumes with no chatBefore: the change to running with the wakeup, the
+    // ack, then the end of the turn.
     await client.chats.send(chat.id, { text: "One more thing." });
     const [wakeup] = await client.wakeups.pending({ team: "WT" });
     expect(wakeup).toMatchObject({ reason: "chat-reply", runId: run.id });
@@ -188,9 +199,39 @@ describe("GET /feed", () => {
     await client.runs.update(other.id, { status: "done" });
     await db
       .update(runs)
-      .set({ claimedAt: "2026-11-01T10:00:00.000Z", updatedAt: "2026-11-01T10:03:00.000Z" })
+      .set({ claimedAt: "2026-11-01T10:00:00.000Z", updatedAt: "2026-11-01T10:03:00.000Z", statusAt: "2026-11-01T10:03:00.000Z" })
       .where(eq(runs.id, other.id));
     expect(byId(await all(client), `run:${other.id}-done`)).toMatchObject({ text: "Scoping run done in 3 min." });
+  });
+
+  it("a chat turn on a done run that ends done again: the event stays at the first end, with the duration of the first turn", async () => {
+    const { client, db } = await setup();
+    const { chat } = await client.chats.start({ prompt: "Look into the logs" });
+    const run = (await client.runs.claim({ runner: RUNNER, team: "WT" }))!;
+    await client.runs.update(run.id, { status: "done", sdkSessionId: "sdk-1", runner: RUNNER });
+    // The first turn: claimed at 10:00, done at 10:03.
+    await db
+      .update(runs)
+      .set({ claimedAt: "2026-11-01T10:00:00.000Z", statusAt: "2026-11-01T10:03:00.000Z", updatedAt: "2026-11-01T10:03:00.000Z" })
+      .where(eq(runs.id, run.id));
+    // The user writes in the chat, and the runner starts the chat turn as poll does: the change to running with the
+    // wakeup and chatBefore, the ack, then the end of the turn in the status of chatBefore.
+    await client.chats.send(chat.id, { text: "One more thing." });
+    const [wakeup] = await client.wakeups.pending({ team: "WT" });
+    expect(wakeup).toMatchObject({ reason: "chat-reply", runId: run.id });
+    await client.runs.update(run.id, { status: "running", error: null, wakeupId: wakeup!.id, runner: RUNNER, chatBefore: { status: "done", error: null } });
+    await client.wakeups.ack(wakeup!.id);
+    await client.runs.update(run.id, { status: "done", runner: RUNNER });
+    // The end of the chat turn sets statusAt back to the first end. updatedAt is the time of the end of the chat turn.
+    const ended = await client.runs.get(run.id);
+    expect(ended).toMatchObject({ status: "done", statusAt: "2026-11-01T10:03:00.000Z" });
+    expect(ended.updatedAt > "2026-11-01T10:03:00.000Z").toBe(true);
+    expect(byId(await all(client), `run:${run.id}-done`)).toMatchObject({
+      kind: "run-done",
+      at: "2026-11-01T10:03:00.000Z",
+      text: "Chat run done in 3 min.",
+      chatId: chat.id,
+    });
   });
 
   it("run done after a drained resume: no duration, as claimedAt is the time of the first turn", async () => {
@@ -205,6 +246,22 @@ describe("GET /feed", () => {
     await client.runs.update(run.id, { status: "done", runner: RUNNER });
     await db.update(runs).set({ claimedAt: "2026-11-01T10:00:00.000Z" }).where(eq(runs.id, run.id));
     expect(byId(await all(client), `run:${run.id}-done`)).toMatchObject({ kind: "run-done", text: "Scoping run done." });
+  });
+
+  it("a write of the cwd to a done run moves neither the run-done event nor its duration", async () => {
+    const { client, db } = await setup();
+    const run = await agentRun(client, "WT-1");
+    await client.runs.update(run.id, { status: "done" });
+    // The run ended at 10:03. A later write that keeps the status moved updatedAt to 10:30.
+    await db
+      .update(runs)
+      .set({ claimedAt: "2026-11-01T10:00:00.000Z", statusAt: "2026-11-01T10:03:00.000Z", updatedAt: "2026-11-01T10:30:00.000Z" })
+      .where(eq(runs.id, run.id));
+    const before = byId(await all(client), `run:${run.id}-done`);
+    expect(before).toMatchObject({ at: "2026-11-01T10:03:00.000Z", text: "Scoping run done in 3 min." });
+    // The stack sweep clears the cwd of an old ended run.
+    await client.runs.update(run.id, { cwd: null });
+    expect(byId(await all(client), `run:${run.id}-done`)).toMatchObject({ at: before!.at, text: before!.text });
   });
 
   it("run stopped by the user: actor user, so the user filter gives it and the agent filter does not", async () => {
@@ -309,11 +366,133 @@ describe("GET /feed", () => {
     expect(byId(events, `watch:${merged.watchId}-done`)).toMatchObject({ actor: "watchtower", text: "Closed on merge.", prUrl: PR(8) });
   });
 
+  it("the issue leaves its team: the stop of a busy run and the end of the open watch are watchtower, with no via", async () => {
+    const { client } = await setup();
+    const run = await agentRun(client, "WT-1");
+    await client.issues.remove(["WT-1"]);
+    const events = await all(client);
+    expect(byId(events, `run:${run.id}-failed`)).toMatchObject({
+      actor: "watchtower",
+      via: null,
+      kind: "run-failed",
+      text: expect.stringMatching(/^Scoping run failed( in .+)?\.$/),
+      detail: ISSUE_LEFT_TEAM,
+    });
+    expect(byId(events, `watch:${run.watchId}-done`)).toMatchObject({
+      actor: "watchtower",
+      via: null,
+      kind: "watch-done",
+      text: "Closed: the issue left its team.",
+    });
+    const mine = await all(client, "user");
+    expect(byId(mine, `run:${run.id}-failed`)).toBeUndefined();
+    expect(byId(mine, `watch:${run.watchId}-done`)).toBeUndefined();
+  });
+
+  it("the issue leaves its team after a Mark done and a reopen of the user: watchtower; after a Mark done with no reopen: the Mark done stays", async () => {
+    const { client } = await setup();
+    const reopened = await agentRun(client, "WT-1");
+    await client.issues.upsert([issueInput({ key: "WT-2" })]);
+    const marked = await agentRun(client, "WT-2");
+    for (const run of [reopened, marked]) {
+      await client.runs.update(run.id, { status: "done" });
+      await client.watches.done(run.watchId!);
+    }
+    await client.watches.reopen(reopened.watchId!);
+    await client.issues.remove(["WT-1", "WT-2"]);
+    const events = await all(client);
+    expect(byId(events, `watch:${reopened.watchId}-done`)).toMatchObject({ actor: "watchtower", via: null, text: "Closed: the issue left its team." });
+    expect(byId(events, `watch:${marked.watchId}-done`)).toMatchObject({ actor: "user", via: null, text: "Mark done." });
+  });
+
+  // The backfill of 20261115023315_watch_done_reason on an end of the code before it: stopped_by, done_by and
+  // done_reason null. The test runs the statements after the ALTER TABLE on a store with the column.
+  describe("the backfill of the ends of an issue that left its team", () => {
+    const backfill = readFileSync(new URL("../migrations/20261115023315_watch_done_reason.sql", import.meta.url), "utf8")
+      .split("--> statement-breakpoint")
+      .slice(1);
+    const asBefore = async (db: Awaited<ReturnType<typeof setup>>["db"], watchId: string) => {
+      await db.update(runs).set({ stoppedBy: null, stoppedVia: null }).where(eq(runs.watchId, watchId));
+      await db.update(watches).set({ doneBy: null, doneVia: null, doneReason: null }).where(eq(watches.id, watchId));
+    };
+
+    it("an end that stopped a busy run: the stop and the watch-done become watchtower", async () => {
+      const { client, db } = await setup();
+      const run = await agentRun(client, "WT-1");
+      await client.issues.remove(["WT-1"]);
+      await asBefore(db, run.watchId!);
+      expect(byId(await all(client), `watch:${run.watchId}-done`)).toMatchObject({ actor: "user", text: "Mark done." });
+      for (const statement of backfill) await db.execute(sql.raw(statement));
+      const events = await all(client);
+      expect(byId(events, `run:${run.id}-failed`)).toMatchObject({ actor: "watchtower", via: null, detail: ISSUE_LEFT_TEAM });
+      expect(byId(events, `watch:${run.watchId}-done`)).toMatchObject({ actor: "watchtower", via: null, text: "Closed: the issue left its team." });
+      const [row] = await db.select({ doneBy: watches.doneBy, doneReason: watches.doneReason }).from(watches).where(eq(watches.id, run.watchId!));
+      expect(row).toEqual({ doneBy: "watchtower", doneReason: "left-team" });
+    });
+
+    it("an end that stopped a busy run, then a later write to the run (the cwd clear): the watch-done becomes watchtower", async () => {
+      const { client, db } = await setup();
+      const run = await agentRun(client, "WT-1");
+      await client.runs.update(run.id, { cwd: "/r/.worktrees/x" });
+      await client.issues.remove(["WT-1"]);
+      await asBefore(db, run.watchId!);
+      // The runner clears the cwd of a run whose worktree is gone (clearCwds): updated_at moves past done_at.
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await client.runs.update(run.id, { cwd: null });
+      for (const statement of backfill) await db.execute(sql.raw(statement));
+      const [row] = await db.select({ doneBy: watches.doneBy, doneReason: watches.doneReason }).from(watches).where(eq(watches.id, run.watchId!));
+      expect(row).toEqual({ doneBy: "watchtower", doneReason: "left-team" });
+      expect(byId(await all(client), `watch:${run.watchId}-done`)).toMatchObject({ actor: "watchtower", via: null, text: "Closed: the issue left its team." });
+    });
+
+    it("an end with no busy run, a stop of the user, and a Mark done more than a minute after the stop: each watch-done and the stop of the user keep the actor user", async () => {
+      const { client, db } = await setup();
+      // The issue leaves its team after the end of the run: no run stops.
+      const idle = await agentRun(client, "WT-1");
+      await client.runs.update(idle.id, { status: "done" });
+      await client.issues.remove(["WT-1"]);
+      await asBefore(db, idle.watchId!);
+      // A stop of the user and its Mark done from before stopped_by and done_by.
+      await client.issues.upsert([issueInput({ key: "WT-2" })]);
+      const stopped = await agentRun(client, "WT-2");
+      await client.runs.stop(stopped.id);
+      await client.watches.done(stopped.watchId!);
+      await asBefore(db, stopped.watchId!);
+      // A run that the issue stopped, then a Mark done of the watch two minutes later (old data).
+      await client.issues.upsert([issueInput({ key: "WT-3" })]);
+      const late = await agentRun(client, "WT-3");
+      await client.issues.remove(["WT-3"]);
+      await asBefore(db, late.watchId!);
+      const [failed] = await db.select({ stoppedAt: runs.stoppedAt }).from(runs).where(eq(runs.id, late.id));
+      const doneAt = new Date(Date.parse(failed!.stoppedAt!) + 2 * 60_000).toISOString();
+      await db.update(watches).set({ doneAt }).where(eq(watches.id, late.watchId!));
+      for (const statement of backfill) await db.execute(sql.raw(statement));
+      const events = await all(client);
+      expect(byId(events, `watch:${idle.watchId}-done`)).toMatchObject({ actor: "user", via: null, text: "Mark done." });
+      expect(byId(events, `run:${stopped.id}-failed`)).toMatchObject({ actor: "user", via: null, detail: STOPPED_BY_USER });
+      expect(byId(events, `watch:${stopped.watchId}-done`)).toMatchObject({ actor: "user", via: null, text: "Mark done." });
+      expect(byId(events, `run:${late.id}-failed`)).toMatchObject({ actor: "watchtower", via: null, detail: ISSUE_LEFT_TEAM });
+      expect(byId(events, `watch:${late.watchId}-done`)).toMatchObject({ actor: "user", via: null, text: "Mark done." });
+    });
+  });
+
   it("watch done: watchtower when the end of its ops run closed it", async () => {
     const { client } = await setup();
     const { run } = await client.ops.start({ action: "pull", team: "WT" });
     await client.runs.claim({ kind: "ops", team: "WT" });
     await client.runs.update(run.id, { status: "done" });
+    expect(byId(await all(client), `watch:${run.watchId}-done`)).toMatchObject({ actor: "watchtower", text: "Closed at the end of the run." });
+  });
+
+  it("watch done: a later write of the cwd to the ended ops run keeps the watch-done watchtower", async () => {
+    const { client } = await setup();
+    const { run } = await client.ops.start({ action: "pull", team: "WT" });
+    await client.runs.claim({ kind: "ops", team: "WT" });
+    await client.runs.update(run.id, { cwd: "/r/.worktrees/x" });
+    await client.runs.update(run.id, { status: "done" });
+    // The runner clears the cwd of a run whose worktree is gone (clearCwds): updated_at moves past done_at.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await client.runs.update(run.id, { cwd: null });
     expect(byId(await all(client), `watch:${run.watchId}-done`)).toMatchObject({ actor: "watchtower", text: "Closed at the end of the run." });
   });
 
