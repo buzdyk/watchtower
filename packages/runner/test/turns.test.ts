@@ -128,10 +128,21 @@ describe("createTurns", () => {
     });
 
     it("does not sweep when the lease lapsed during the turn: another runner can hold the run", async () => {
-      const { turns, processes, order } = swept({ outcome: "interrupted", error: LEASE_LAPSED });
+      const { turns, processes, order } = swept({ outcome: "interrupted", error: LEASE_LAPSED, leaseLapsed: true });
       await turns.run(working(), "go", "/repo");
       expect(processes.killRun).not.toHaveBeenCalled();
       expect(order).toEqual(["interrupt"]);
+    });
+
+    // The end of the turn drops the error of the lapse after ask_question or drain_stop: only the flag says so.
+    it.each([
+      ["waiting after ask_question", { outcome: "waiting", error: null, leaseLapsed: true }, "update"],
+      ["interrupted by drain_stop", { outcome: "interrupted", error: null, drained: "note", leaseLapsed: true }, "interrupt"],
+    ] as const)("does not sweep when the lease lapsed during a turn that ends %s", async (_name, end, write) => {
+      const { turns, processes, order } = swept(end as TurnEnd);
+      await turns.run(working(), "go", "/repo");
+      expect(processes.killRun).not.toHaveBeenCalled();
+      expect(order).toEqual([write]);
     });
 
     it("logs one line with the killed pids when none are left", async () => {

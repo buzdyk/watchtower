@@ -5,7 +5,6 @@ import type { GitHubPort } from "./github.ts";
 import type { LinearPort } from "./linear.ts";
 import { haltLine } from "./poll.ts";
 import { retryPost } from "./post.ts";
-import { LEASE_LAPSED } from "./lease.ts";
 import type { KillResult, ProcessPort } from "./processes.ts";
 import type { Slots } from "./slots.ts";
 
@@ -131,13 +130,13 @@ export function createTurns({
     } finally {
       stop();
     }
-    const { outcome, error, usageLimit, prUrl, handedBack, stoppedBeforeStart, stoppedByUser, drained } = ended;
+    const { outcome, error, usageLimit, prUrl, handedBack, stoppedBeforeStart, stoppedByUser, drained, leaseLapsed } = ended;
     // No status and no interrupt: the api failed the run at the stop, and each such write gets 409 RUN_IS_STOPPED.
     // halt already killed the processes of the run.
     if (stoppedByUser || userStop?.reason === STOPPED_BY_USER) return "failed";
     // No process of the run outlives its turn: a waiting run can wait for days. After a lapse of the lease, another
-    // runner can hold the run, and the end of its next turn kills the leftovers, since they have the same marker.
-    if (error !== LEASE_LAPSED) await sweep(r.id);
+    // runner can hold the run: only the end of a later turn of the run on this host kills the leftovers.
+    if (!leaseLapsed) await sweep(r.id);
     // PATCH cannot set interrupted, so an interrupted run is interrupted again: its new runner-restarted wakeup
     // ends at the CUT check. When the PATCH fails, the run stays running, and the heartbeat check of the next
     // runner interrupts it.

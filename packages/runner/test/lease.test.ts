@@ -35,12 +35,14 @@ function runnerOn(
   const linear = fakeLinear();
   const github = fakeGitHub();
   const fq = fakeQuery(script);
+  const processes = fakeProcesses();
   const runner = createRunner({
-    processes: fakeProcesses(),
+    processes,
     team: "WT",
     bundleFs: memoryBundleFs(),
     client,
     query: fq.query,
+    toolset: fq.toolset,
     linear,
     github,
     worktrees: fakeWorktrees(),
@@ -51,7 +53,7 @@ function runnerOn(
     ...ports,
     log: (line) => logs.push(line),
   });
-  return { runner, logs, linear, github, calls: fq.calls };
+  return { runner, logs, linear, github, processes, calls: fq.calls };
 }
 
 // A stream of GET /events that the test drives. It ends only when its signal aborts.
@@ -930,8 +932,8 @@ describe("the runner lease", () => {
   // time of its request, comes first. Another runner can take the lease only after the abort (WT-589).
   describe("the abort deadline", () => {
     // A on fake timers, with one turn in progress. heldAt: the time of the request of each take that held.
-    // down(true): each take times out.
-    async function servingTurn() {
+    // down(true): each take times out. ask: the turn calls ask_question before it waits for the abort.
+    async function servingTurn({ ask = false }: { ask?: boolean } = {}) {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
       const { fake, client, lease } = fakeClient();
       const take = fake.runner.lease.getMockImplementation()!;
@@ -946,8 +948,9 @@ describe("the runner lease", () => {
       });
       fake.runs.claim.mockResolvedValueOnce(run());
       let aborted = 0;
-      const a = runnerOn(client, A, async function* ({ options }) {
+      const a = runnerOn(client, A, async function* ({ options, call }) {
         yield init("sdk-1");
+        if (ask) await call("ask_question", { question: "Which?", options: [{ key: "a", label: "A" }, { key: "b", label: "B" }], recommendation: "a" });
         await new Promise((_, reject) =>
           options.abortController!.signal.addEventListener("abort", () => {
             aborted += 1;
@@ -997,6 +1000,20 @@ describe("the runner lease", () => {
       await vi.advanceTimersByTimeAsync(LEASE_RENEW_MS);
       expect(s.fake.runs.claim.mock.calls.length).toBeGreaterThan(claims);
       expect(s.a.logs).toContain("lease: a renew holds the runner lease again. The runner claims and resumes runs again.");
+      await s.end();
+    });
+
+    // The end of the turn drops the error of the lapse after ask_question, and the run gets waiting. Another runner can
+    // hold the run, so the end of the turn kills no process of the run.
+    it("kills no process of the run at the end of a turn that the deadline aborted after ask_question", async () => {
+      const s = await servingTurn({ ask: true });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(s.fake.questions.create).toHaveBeenCalledOnce();
+      s.down(true);
+      await vi.advanceTimersByTimeAsync(LEASE_TTL_MS);
+      expect(s.aborted()).toBe(1);
+      await vi.waitFor(() => expect(s.fake.runs.update).toHaveBeenCalledWith("run1", expect.objectContaining({ status: "waiting" })));
+      expect(s.a.processes.killRun).not.toHaveBeenCalled();
       await s.end();
     });
 
