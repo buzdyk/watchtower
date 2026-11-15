@@ -182,7 +182,7 @@ export const NO_SETTINGS_VERSION_ERROR = "settings of the team not found";
 // The settings of a stored version (ADR 0036, Read). A version does not change, so a version from before a new key
 // has no value for it: the read gives the value of DEFAULT_TEAM_SETTINGS. The read drops a key that the schema does not
 // name. A write uses the strict TeamSettings.
-export const StoredTeamSettings = z.object({
+const StoredTeamSettingsObject = z.object({
   mergeMain: MergeMain.default(DEFAULT_TEAM_SETTINGS.mergeMain),
   handoffAfterDev: HandoffAfterDev.default(DEFAULT_TEAM_SETTINGS.handoffAfterDev),
   devAfterScoping: DevAfterScoping.default(DEFAULT_TEAM_SETTINGS.devAfterScoping),
@@ -197,6 +197,14 @@ export const StoredTeamSettings = z.object({
   skimMaxLines: TeamSettings.shape.skimMaxLines.default(DEFAULT_TEAM_SETTINGS.skimMaxLines),
   runModels: StoredRunModels.default(() => ({ ...DEFAULT_TEAM_SETTINGS.runModels })),
 });
+
+// A version from before releaseCheckWrites (WT-926) has releaseTestPr in its place: a number turned the test tools on.
+// Such a version reads releaseCheckWrites as true when releaseTestPr is a number, else false. A version with
+// releaseCheckWrites keeps its value. The read then drops releaseTestPr, as each key that the schema does not name.
+export const StoredTeamSettings = z.preprocess((stored) => {
+  if (typeof stored !== "object" || stored === null || Array.isArray(stored) || "releaseCheckWrites" in stored) return stored;
+  return { ...stored, releaseCheckWrites: typeof (stored as { releaseTestPr?: unknown }).releaseTestPr === "number" };
+}, StoredTeamSettingsObject);
 
 // number: 1 for the first version of the settings of the team, then 2, 3...
 export const SettingsVersion = z.object({
