@@ -549,6 +549,14 @@ describe("Metrics page: group by", () => {
     expect(within(group(v, /claude-sonnet-5-5/)).queryByTitle(new RegExp(OTHER_MODEL_TITLE))).toBeNull();
   });
 
+  it("Rework with bundle + model: no note of the other models, and no mark", async () => {
+    const v = view(fakeClient({ metricsPrs: () => Promise.resolve(MODEL_PRS) }), `${RANGE}&group=model&tab=rework`);
+    const opus = await within(page(v)).findByRole("region", { name: OPUS });
+    expect(table(opus, "Rework of the PRs")).toBeVisible();
+    expect(within(page(v)).queryByText(/\+: a run also used another model/)).toBeNull();
+    expect(within(page(v)).queryByTitle(new RegExp(OTHER_MODEL_TITLE))).toBeNull();
+  });
+
   it("Cost with bundle + model: the tokens and the dollars by key and by PR", async ({ signal }) => {
     const user = setupUser(signal);
     const v = view(fakeClient({ metricsPrs: () => Promise.resolve(MODEL_PRS) }), `${RANGE}&group=model`);
