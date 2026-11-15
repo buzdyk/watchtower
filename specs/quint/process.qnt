@@ -133,7 +133,9 @@ module process {
     if (r == 0) false else at(r).status == Done and not(at(r).handedBack)
   }
   // The questions of the watch that wait: open, of a run that is not stopped, in a watch that is not done (openQuestions
-  // of packages/api/src/routes/in-progress.ts).
+  // of packages/api/src/routes/in-progress.ts). The done half mirrors questionWaits of the api, and no state of the model
+  // reaches it: doneBlocked keeps a watch with an open question of a run that is not stopped from done, and the model has
+  // no reopenForRun that leaves the watch done. canMerge also needs quiet(watch), which needs a watch that is not done.
   def watchAsks(watch: int): bool =
     not(w.watchDone.get(watch)) and runsOf(watch).exists(r => hasOpenQuestion(w, r) and not(at(r).stopped))
   // queueHandoff in turns.ts: a merged PR, a counted handoff run, after a merge run the checks of the dev run and of
