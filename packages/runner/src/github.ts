@@ -57,10 +57,11 @@ export type GitHubPort = {
   // Empty when the branch never had a PR. A branch can have more than one PR: a new PR can open from it after its
   // first PR merged.
   branchPrs: (input: { cwd: string; branch: string; repo?: string }) => Promise<Array<PrState & { url: string; base: string }>>;
-  // The current name of the repo (owner/repo), full_name in lower case, and its default branch. GitHub redirects the
-  // name of a repo before a move or a rename, so a PR URL with an old name gives the current name (WT-691). Null when
-  // GitHub gives 404: the repo is deleted, or the token cannot read it. Another failure of gh throws. The runner keeps
-  // each read for an hour. fresh reads GitHub again and replaces the kept read.
+  // The current name of the repo (owner/repo) and its default branch. GitHub redirects the name of a repo before a
+  // move or a rename, so a PR URL with an old name gives the current name (WT-691). fullName is full_name in lower
+  // case, for a comparison: GitHub ignores the case of owner/repo. gitHubName is full_name as GitHub gives it, for a
+  // URL. Null when GitHub gives 404: the repo is deleted, or the token cannot read it. Another failure of gh throws.
+  // The runner keeps each read for an hour. fresh reads GitHub again and replaces the kept read.
   repoInfo: (input: { cwd: string; repo: string; fresh?: boolean }) => Promise<RepoInfo | null>;
   // Sets the base branch of the PR.
   retargetPr: (input: { cwd: string; url: string; base: string }) => Promise<void>;
@@ -104,7 +105,7 @@ export class HeadMovedError extends Error {
 
 export type PrState = { state: "OPEN" | "CLOSED"; mergedAt: null } | { state: "MERGED"; mergedAt: string };
 
-export type RepoInfo = { fullName: string; defaultBranch: string };
+export type RepoInfo = { fullName: string; gitHubName: string; defaultBranch: string };
 
 export type OpenPr = { url: string; base: string; createdAt: string };
 
@@ -286,7 +287,7 @@ export function createGitHub({
     const [fullName, defaultBranch] = Array.isArray(parsed) ? (parsed as unknown[]) : [];
     if (typeof fullName !== "string" || !fullName.includes("/")) throw new Error(`gh api gave the name ${JSON.stringify(fullName)} for ${repo}`);
     if (typeof defaultBranch !== "string" || !defaultBranch) throw new Error(`gh api gave no default branch for ${repo}`);
-    const info = { fullName: fullName.toLowerCase(), defaultBranch };
+    const info = { fullName: fullName.toLowerCase(), gitHubName: fullName, defaultBranch };
     repoInfos.set(key, { info, at: now() });
     return info;
   }

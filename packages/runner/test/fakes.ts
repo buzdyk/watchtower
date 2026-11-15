@@ -385,7 +385,7 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
     ),
     // The repo kept its name.
     repoInfo: vi.fn(
-      async ({ repo }: { cwd: string; repo: string; fresh?: boolean }): Promise<RepoInfo | null> => ({ fullName: repo.toLowerCase(), defaultBranch: "main" }),
+      async ({ repo }: { cwd: string; repo: string; fresh?: boolean }): Promise<RepoInfo | null> => ({ fullName: repo.toLowerCase(), gitHubName: repo, defaultBranch: "main" }),
     ),
     retargetPr: vi.fn(async (_input: { cwd: string; url: string; base: string }) => {}),
     prHead: vi.fn(async (_input: { cwd: string; url: string }): Promise<{ head: string; state: PrState["state"] }> => ({

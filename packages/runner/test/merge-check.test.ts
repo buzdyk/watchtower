@@ -128,7 +128,7 @@ describe("the merge check", () => {
   it("holds the test PR whose URL has an old name of the target repo", async () => {
     const repos = { target: "acme/product" };
     const { fake, github, runner } = setup([watchRow()], { releaseTestPr: 9, repos });
-    github.repoInfo.mockResolvedValue({ fullName: "acme/product", defaultBranch: "main" });
+    github.repoInfo.mockResolvedValue({ fullName: "acme/product", gitHubName: "acme/product", defaultBranch: "main" });
     const moved = "d".repeat(40);
     github.prMergeInput.mockResolvedValue({ ...(await github.prMergeInput({ cwd: "/repo", url: prUrl })), headSha: moved });
     github.ownCommits.mockResolvedValue([]);
@@ -343,7 +343,7 @@ describe("the merge check", () => {
   it("reads the commits after the round of a PR whose URL has an old name of root", async () => {
     const repos = { target: "acme/product" };
     const { fake, github, runner } = setup([watchRow()], { repos });
-    github.repoInfo.mockResolvedValue({ fullName: "acme/product", defaultBranch: "main" });
+    github.repoInfo.mockResolvedValue({ fullName: "acme/product", gitHubName: "acme/product", defaultBranch: "main" });
     const moved = "d".repeat(40);
     github.prMergeInput.mockResolvedValue({ ...(await github.prMergeInput({ cwd: "/repo", url: prUrl })), headSha: moved });
     github.ownCommits.mockResolvedValue([]);

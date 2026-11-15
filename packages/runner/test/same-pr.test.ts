@@ -3,7 +3,7 @@ import type { RepoInfo } from "../src/github.ts";
 import { createSamePrOfRepo } from "../src/same-pr.ts";
 
 describe("samePrOfRepo", () => {
-  const info = (name: string | null): RepoInfo | null => (name === null ? null : { fullName: name, defaultBranch: "main" });
+  const info = (name: string | null): RepoInfo | null => (name === null ? null : { fullName: name, gitHubName: name, defaultBranch: "main" });
   const setup = (names: Array<string | null>) => {
     const repoInfo = vi.fn(async (_input: { cwd: string; repo: string; fresh?: boolean }) => info(names.shift() ?? null));
     return { repoInfo, same: createSamePrOfRepo({ github: { repoInfo }, cwd: "/repo" }) };

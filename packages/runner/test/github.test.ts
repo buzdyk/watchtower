@@ -535,13 +535,13 @@ describe("prMergeInput", () => {
     return { exec, github: createGitHub({ env, exec, now }) };
   }
 
-  it("gives the current name of a repo in lower case and its default branch from the same hourly read as the merge facts", async () => {
+  it("gives the current name of a repo in lower case and as GitHub gives it, and its default branch from the same hourly read as the merge facts", async () => {
     let time = 0;
     const { exec, github } = setupInput({ repo: '["Buzdyk/Hapsland","develop"]\n', now: () => time });
     const repoReads = () => exec.mock.calls.filter(([, args]) => args[0] === "api" && String(args[1]).toLowerCase() === "repos/o/r").length;
-    expect(await github.repoInfo({ cwd: "/repo", repo: "O/R" })).toEqual({ fullName: "buzdyk/hapsland", defaultBranch: "develop" });
+    expect(await github.repoInfo({ cwd: "/repo", repo: "O/R" })).toEqual({ fullName: "buzdyk/hapsland", gitHubName: "Buzdyk/Hapsland", defaultBranch: "develop" });
     time += 59 * 60_000;
-    expect(await github.repoInfo({ cwd: "/repo", repo: "o/r" })).toEqual({ fullName: "buzdyk/hapsland", defaultBranch: "develop" });
+    expect(await github.repoInfo({ cwd: "/repo", repo: "o/r" })).toEqual({ fullName: "buzdyk/hapsland", gitHubName: "Buzdyk/Hapsland", defaultBranch: "develop" });
     expect((await github.prMergeInput({ cwd: "/repo", url })).defaultBranch).toBe("develop");
     expect(repoReads()).toBe(1);
   });
@@ -550,11 +550,11 @@ describe("prMergeInput", () => {
   it("repoInfo with fresh reads gh again and replaces the entry", async () => {
     const { exec, github } = setupInput({ repo: '["New/R","main"]\n' });
     const repoReads = () => exec.mock.calls.filter(([, args]) => args[1] === "repos/o/r").length;
-    expect(await github.repoInfo({ cwd: "/repo", repo: "o/r" })).toEqual({ fullName: "new/r", defaultBranch: "main" });
+    expect(await github.repoInfo({ cwd: "/repo", repo: "o/r" })).toEqual({ fullName: "new/r", gitHubName: "New/R", defaultBranch: "main" });
     exec.mockResolvedValue({ stdout: '["Newer/R","develop"]\n', stderr: "" });
-    expect(await github.repoInfo({ cwd: "/repo", repo: "o/r", fresh: true })).toEqual({ fullName: "newer/r", defaultBranch: "develop" });
+    expect(await github.repoInfo({ cwd: "/repo", repo: "o/r", fresh: true })).toEqual({ fullName: "newer/r", gitHubName: "Newer/R", defaultBranch: "develop" });
     expect(repoReads()).toBe(2);
-    expect(await github.repoInfo({ cwd: "/repo", repo: "o/r" })).toEqual({ fullName: "newer/r", defaultBranch: "develop" });
+    expect(await github.repoInfo({ cwd: "/repo", repo: "o/r" })).toEqual({ fullName: "newer/r", gitHubName: "Newer/R", defaultBranch: "develop" });
     expect(repoReads()).toBe(2);
   });
 
