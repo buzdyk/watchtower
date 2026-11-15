@@ -929,7 +929,7 @@ wait_for "$tmp/git-log" added
 started=$(git -C "$repo" show-ref --verify --quiet refs/heads/termadd && echo yes)
 kill -TERM -- -"$padd"
 wait "$padd"; rc=$?
-check "a SIGTERM during git worktree add -b: the undo removes the worktree and the branch" \
+check "a SIGTERM during git worktree add of a new branch: the undo removes the worktree and the branch" \
   '[ "$started" = yes ] && [ $rc -ne 0 ] && [ ! -e "$repo/.worktrees/termadd" ] && ! git -C "$repo" show-ref --verify --quiet refs/heads/termadd'
 touch "$tmp/git-gate"
 
@@ -980,6 +980,45 @@ rm -f "$tmp/race-done"
 out=$(PATH="$tmp/racebin:$PATH" RACE_BRANCH=race-t-other RACE_PATH=.worktrees/race-t mw NAME=race-t 2>&1); rc=$?
 check "another run adds the same path first, the branch is on origin: exit 1, its worktree and its file stay, the branch of this run is deleted" \
   '[ $rc -ne 0 ] && [ "$(cat "$repo/.worktrees/race-t/other.txt" 2>/dev/null)" = other ] && [ "$(git -C "$repo/.worktrees/race-t" branch --show-current 2>/dev/null)" = race-t-other ] && ! git -C "$repo" show-ref --verify --quiet refs/heads/race-t && git -C "$repo" show-ref --verify --quiet refs/remotes/origin/race-t'
+
+# Another run with the same BRANCH sees the branch that this run made, and adds its worktree on it
+# before the git worktree add of this run. git worktree add fails, and the undo keeps the branch:
+# the worktree of the other run uses it. A git on PATH runs the real git worktree add of the other
+# run at the first git worktree add of the script, then runs the real command.
+mkdir -p "$tmp/sharebin"
+cat >"$tmp/sharebin/git" <<STUB
+#!/bin/bash
+if [ "\$1 \$2" = "worktree add" ] && [ ! -e "$tmp/share-done" ]; then
+  : >"$tmp/share-done"
+  "$real_git" worktree add --quiet "\$RACE_PATH" "\$RACE_BRANCH" >/dev/null 2>&1
+fi
+exec "$real_git" "\$@"
+STUB
+chmod +x "$tmp/sharebin/git"
+rm -f "$tmp/share-done"
+out=$(PATH="$tmp/sharebin:$PATH" RACE_BRANCH=shared RACE_PATH=.worktrees/share-other mw NAME=share-a BRANCH=shared 2>&1); rc=$?
+check "another run checks out the branch of this run before its git worktree add: exit 1, the branch and the worktree of the other run stay" \
+  '[ $rc -ne 0 ] && [ ! -e "$repo/.worktrees/share-a" ] && git -C "$repo" show-ref --verify --quiet refs/heads/shared && [ "$(git -C "$repo/.worktrees/share-other" rev-parse HEAD 2>/dev/null)" = "$(git -C "$repo" rev-parse origin/main)" ] && [[ $out == *"WARN: the branch shared is not deleted"* ]] && [[ $out != *"deleted the branch shared"* ]]'
+
+# A SIGTERM to the script only, while its git branch fails because another run made the branch
+# first: the branch is of the other run, and the undo keeps it. A git on PATH makes the branch with
+# the real git at the git branch --no-track of the script, runs the real command, sends SIGTERM to
+# the script, then exits with the status of git. Bash runs the trap after git exits.
+mkdir -p "$tmp/brtermbin"
+cat >"$tmp/brtermbin/git" <<STUB
+#!/bin/bash
+if [ "\$1 \$2" = "branch --no-track" ]; then
+  "$real_git" branch --no-track "\$3" "\$4" >/dev/null 2>&1
+  "$real_git" "\$@"; rc=\$?
+  kill -TERM \$PPID
+  exit \$rc
+fi
+exec "$real_git" "\$@"
+STUB
+chmod +x "$tmp/brtermbin/git"
+out=$(PATH="$tmp/brtermbin:$PATH" mw NAME=brterm 2>&1); rc=$?
+check "a SIGTERM to the script while git branch fails because another run made the branch: exit not 0, the branch of the other run stays" \
+  '[ $rc -ne 0 ] && [ ! -e "$repo/.worktrees/brterm" ] && git -C "$repo" show-ref --verify --quiet refs/heads/brterm'
 
 # A second SIGTERM during the undo, as GNU make sends it to its child after the SIGTERM of the
 # runner: the undo continues to the end. A git on PATH logs the pid of the script at git
