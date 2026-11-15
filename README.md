@@ -53,7 +53,7 @@ Open http://localhost:4800. For the details, see:
 
 ```sh
 pnpm typecheck
-pnpm test
+make test
 ```
 
 `make test` runs `pnpm test` without the state of make in its env: use it in place of `pnpm test`. `pnpm test` runs 2 packages at a time, each with at most 2 vitest workers.
