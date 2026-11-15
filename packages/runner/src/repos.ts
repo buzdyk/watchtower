@@ -68,3 +68,27 @@ export function prRepo(url: string): string | null {
   const m = /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/pull\/\d+/.exec(url);
   return m ? m[1]!.toLowerCase() : null;
 }
+
+// The repo of a PR by its current name (WT-691): owner/repo in lower case, and the default branch and the name as
+// GitHub gives it (gitHubName) when the runner read them. A URL with the name of the target gets the target with no
+// read of GitHub. Another name gets one read (repoInfo), because the URL can have the name of the target before a move
+// or a rename. A 404 of that read gives repo null: a repo that the runner cannot read is not the target. Null with no
+// target, or for a URL that is not a GitHub PR: the runner takes the PR as a PR of the target. Another failed read
+// throws.
+export async function currentPrRepo(
+  url: string,
+  target: string | null | undefined,
+  repoInfo: (repo: string) => Promise<{ fullName: string; gitHubName: string; defaultBranch: string } | null>,
+): Promise<{ repo: string; defaultBranch?: string; gitHubName?: string } | { repo: null } | null> {
+  const repo = prRepo(url);
+  if (!target || !repo) return null;
+  if (repo === target) return { repo };
+  const info = await repoInfo(repo);
+  if (!info) return { repo: null };
+  return { repo: info.fullName, defaultBranch: info.defaultBranch, gitHubName: info.gitHubName };
+}
+
+// The PR URL with the repo name in its place. The number names the PR in the repo.
+export function withPrRepo(url: string, repo: string): string {
+  return url.replace(/^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\//, `https://github.com/${repo}/pull/`);
+}
