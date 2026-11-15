@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { type Client, type CreateUsage, drainedError, MetricsPr } from "@watchtower/contract";
-import { bundles, bundleVersions, runs, watches } from "../src/db/schema.ts";
+import { bundles, bundleVersions, runs, wakeups, watches } from "../src/db/schema.ts";
 import { agentRun, setup, syncTodo } from "./helpers.ts";
 
 const RUNNER = randomUUID();
@@ -187,6 +187,29 @@ describe("GET /metrics/prs", () => {
     expect(runOf(PR(1))).toMatchObject({ id: resumed.id, resumed: true });
     expect(runOf(PR(2))).toMatchObject({ id: plain.id, resumed: false });
     expect(runOf(PR(1)).spanMs).not.toBeNull();
+  });
+
+  it("does not mark resumed a run whose turn wakeup came after its end, or was not acked or not delivered", async () => {
+    const { client, db } = await setup();
+    const cases = [
+      { issue: "WT-1", at: "2026-11-10T08:40:00.000Z", ackedAt: "2026-11-10T08:41:00.000Z", delivered: true, resumed: true },
+      { issue: "WT-2", at: "2026-11-10T09:00:00.000Z", ackedAt: "2026-11-10T09:01:00.000Z", delivered: true, resumed: false },
+      { issue: "WT-3", at: "2026-11-10T08:40:00.000Z", ackedAt: null, delivered: true, resumed: false },
+      { issue: "WT-4", at: "2026-11-10T08:40:00.000Z", ackedAt: "2026-11-10T08:41:00.000Z", delivered: false, resumed: false },
+      { issue: "WT-5", at: "2026-11-10T08:00:30.000Z", ackedAt: "2026-11-10T08:41:00.000Z", delivered: true, resumed: false },
+    ];
+    // Each run: claimed at 08:01, done at 08:50. Each has one drained wakeup at its time.
+    const ids = [];
+    for (const [i, c] of cases.entries()) {
+      const { run } = await client.watches.create({ issue: c.issue });
+      await times(db, run.id, { createdAt: "2026-11-10T08:00:00.000Z", claimedAt: "2026-11-10T08:01:00.000Z", statusAt: "2026-11-10T08:50:00.000Z" }, { status: "done" });
+      await db.insert(wakeups).values({ id: randomUUID(), runId: run.id, reason: "drained", refId: run.id, createdAt: c.at, ackedAt: c.ackedAt, delivered: c.delivered });
+      await merge(client, run.watchId!, i + 1, "2026-11-10T10:00:00.000Z");
+      ids.push(run.id);
+    }
+    const prs = await client.metrics.prs(range);
+    const resumedOf = (n: number) => prs.find((p) => p.prUrl === PR(n))!.runs[0]!;
+    expect(cases.map((c, i) => [c.issue, resumedOf(i + 1).id, resumedOf(i + 1).resumed])).toEqual(cases.map((c, i) => [c.issue, ids[i], c.resumed]));
   });
 
   it("leaves out a run of kind chat", async () => {
