@@ -121,11 +121,11 @@ export function MetricsPage() {
           </div>
         )}
         <div className="field">
-          <label htmlFor={`${id}-from`}>Merged from</label>
+          <label htmlFor={`${id}-from`}>Merged from (UTC)</label>
           <input id={`${id}-from`} type="date" value={from} max={to} onChange={(e) => e.target.value && set("from", e.target.value)} />
         </div>
         <div className="field">
-          <label htmlFor={`${id}-to`}>to</label>
+          <label htmlFor={`${id}-to`}>to (UTC)</label>
           <input id={`${id}-to`} type="date" value={to} min={from} onChange={(e) => e.target.value && set("to", e.target.value)} />
         </div>
       </div>
@@ -252,7 +252,7 @@ function TimeTables({ group }: { group: Group }) {
   return (
     <>
       {days.length > 0 && (
-        <Table caption="By day of the merge (p50 / p90)" head={["Day", "PRs", "Time to merge", "Slot wait", "Runs", "Other"]}>
+        <Table caption="By day of the merge (UTC, p50 / p90)" head={["Day", "PRs", "Time to merge", "Slot wait", "Runs", "Other"]}>
           {days.map((d) => (
             <tr key={d.day}>
               <td>{d.day}</td>

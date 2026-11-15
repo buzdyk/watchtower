@@ -24,13 +24,14 @@ describe("Metrics page", () => {
     await within(page(v)).findByRole("region", { name: /^wt v1/ });
     expect(prs).toHaveBeenCalledWith({ team: "WT", from: "2026-11-01T00:00:00.000Z", to: "2026-11-15T23:59:59.999Z" });
     expect(within(v.getByRole("navigation", { name: "Main" })).getByRole("link", { name: "Metrics" })).toHaveAttribute("href", "/metrics");
-    expect(v.getByLabelText("Merged from")).toHaveValue("2026-11-01");
-    expect(v.getByLabelText("to")).toHaveValue("2026-11-15");
+    expect(v.getByLabelText("Merged from (UTC)")).toHaveValue("2026-11-01");
+    expect(v.getByLabelText("to (UTC)")).toHaveValue("2026-11-15");
   });
 
   it("Time: shows the groups with their PR counts, the p50 and the p90 by day, and the estimate mark of a resumed run", async () => {
     const v = view(fakeClient({ metricsPrs: () => Promise.resolve(METRICS_PRS) }), RANGE);
     await within(page(v)).findByRole("region", { name: /^wt v1/ });
+    expect(table(group(v, /^wt v1/), /By day/)).toHaveAccessibleName("By day of the merge (UTC, p50 / p90)");
     expect(within(page(v)).getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
       "wt v2 · 0 PRs",
       "wt v1 · 2 PRs",
@@ -84,7 +85,7 @@ describe("Metrics page", () => {
     const v = view(fakeClient({ metricsPrs: prs }), RANGE);
     await within(page(v)).findByRole("region", { name: /^wt v1/ });
     // A date input takes no typed keys in jsdom.
-    fireEvent.change(v.getByLabelText("Merged from"), { target: { value: "2026-11-10" } });
+    fireEvent.change(v.getByLabelText("Merged from (UTC)"), { target: { value: "2026-11-10" } });
     await vi.waitFor(() =>
       expect(prs).toHaveBeenLastCalledWith({ team: "WT", from: "2026-11-10T00:00:00.000Z", to: "2026-11-15T23:59:59.999Z" }),
     );
