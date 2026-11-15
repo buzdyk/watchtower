@@ -202,8 +202,9 @@ describe("createClaim", () => {
       fail = true;
       clock.now += PR_EVERY_MS;
       await claim.claim();
+      // A read that fails counts against PR_EVERY_MS: the next claim does not read.
       await claim.claim();
-      expect(client.inProgress.list).toHaveBeenCalledTimes(3);
+      expect(client.inProgress.list).toHaveBeenCalledTimes(2);
       expect(slotClaims(client).map(([q]) => q)).toEqual([
         { runner: RUNNER, skipDev: true },
         { runner: RUNNER, skipDev: true },
@@ -239,6 +240,7 @@ describe("createClaim", () => {
         { runner: RUNNER, skipDev: true },
         { runner: RUNNER, skipDev: true },
       ]);
+      expect(client.inProgress.list).toHaveBeenCalledTimes(2);
       expect(client.runner.report).toHaveBeenCalledWith(expect.objectContaining({ openPrs: null }));
       expect(lines.filter((l) => l.includes("cannot read the open PRs"))).toEqual([
         "claim: the runner cannot read the open PRs and has no count, so it claims no dev run that is not forced: Error: api down",
@@ -268,6 +270,26 @@ describe("createClaim", () => {
         clock.now += 5_000;
       }
       expect(client.inProgress.list).toHaveBeenCalledTimes(1);
+      expect(slotClaims(client).every(([q]) => (q as { skipDev?: true } | undefined)?.skipDev)).toBe(true);
+      clock.now = T0 + PR_EVERY_MS;
+      await claim.claim();
+      expect(client.inProgress.list).toHaveBeenCalledTimes(2);
+    });
+
+    // GET /in-progress is heavy: a failing api gets at most one read each PR_EVERY_MS, and the claim keeps its skipDev.
+    it("reads the open watches once in the claims of one PR_EVERY_MS while the reads fail", async () => {
+      const { claim, client, clock } = claimOf({
+        maxOpenPrs: () => 2,
+        inProgress: async () => {
+          throw new Error("api down");
+        },
+      });
+      for (let i = 0; i < 6; i++) {
+        await claim.claim();
+        clock.now += 5_000;
+      }
+      expect(client.inProgress.list).toHaveBeenCalledTimes(1);
+      expect(slotClaims(client)).toHaveLength(6);
       expect(slotClaims(client).every(([q]) => (q as { skipDev?: true } | undefined)?.skipDev)).toBe(true);
       clock.now = T0 + PR_EVERY_MS;
       await claim.claim();

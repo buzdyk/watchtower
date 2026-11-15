@@ -204,7 +204,8 @@ export function createClaim({
   // The watch ID of each dev run of this runner that ended after the start of the last read that succeeded. Its PR can
   // be absent from that read, so the count keeps it until a read that starts after its end.
   const endedDevRuns = new Set<string>();
-  // The time of the start of the last read of the open watches that succeeded, or null when the next claim reads them.
+  // The time of the start of the last read of the open watches, also of a read that failed, or null when the next claim
+  // reads them.
   let prsReadAt: number | null = null;
   // The count of the ends of the dev runs of this runner. A read during which a dev run ended does not stop the next read.
   let devRunEnds = 0;
@@ -608,7 +609,8 @@ export function createClaim({
   }
 
   // Reads the open PRs of the team (pr-limit.ts) when the team has a limit. A failed read keeps the last value, and
-  // logs once until a read succeeds.
+  // logs once until a read succeeds. A read that fails also counts against everyMs: GET /in-progress is heavy, so
+  // a failing api gets at most one read each everyMs.
   async function readOpenPrs(): Promise<void> {
     if (prLimit?.max() == null) {
       countPrs();
@@ -625,7 +627,6 @@ export function createClaim({
       const watches = await client.inProgress.list();
       prWatches = openPrWatches(watches, { team, closed: prLimit.closed });
       prsRead = true;
-      if (devRunEnds === ends) prsReadAt = at;
       for (const id of ended) endedDevRuns.delete(id);
     } catch (err) {
       const line = prsRead
@@ -635,6 +636,9 @@ export function createClaim({
       prReadError = line;
       countPrs();
       return;
+    } finally {
+      // A dev run that ended during the read starts a read at the next claim.
+      if (devRunEnds === ends) prsReadAt = at;
     }
     prReadError = null;
     countPrs();
