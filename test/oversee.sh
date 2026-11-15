@@ -75,6 +75,28 @@ check "the cover rule does not read the cover from mergeVerdict" \
 check "the api gives the review rounds newest first" \
   'grep -qF ".orderBy(desc(reviews.createdAt), desc(reviews.seq))" packages/api/src/routes/reviews.ts'
 
+# The merge: each merge names the covered head, so that a push after the read of the cover makes GitHub refuse it.
+# The overseer merges only when the watch has no active run (canMerge(ByOverseer) of specs/quint/pr.qnt).
+merges=$(grep -oE 'gh pr merge [^`]*' "$skill/SKILL.md")
+check "SKILL.md has merge commands" '[ -n "$merges" ]'
+check "each merge command of SKILL.md carries --match-head-commit <coversSha>" \
+  '! echo "$merges" | grep -vF -- "--match-head-commit <coversSha>" | grep -q .'
+check "the merge row merges only when the watch has no active run" \
+  'grep -E "^\| A handoff run ends done \|" "$skill/SKILL.md" | grep -qE "the watch has no active run, then merge it"'
+check "the merge rule merges only when the watch has no active run, and reads the cover again when the head moved" \
+  'tr "\n" " " <"$skill/SKILL.md" | grep -qF "only when the watch has no active run" && tr "\n" " " <"$skill/SKILL.md" | grep -qF "the head moved, a push came after the read: read the cover of the head again"'
+
+# A hand back (ADR 0039): the overseer reads Run.handedBack from GET /watches/:id. Each row that starts a handoff
+# excludes a PR with a hand back, and the handoff-ended row does not merge it.
+check "the hand back rule reads handedBack from GET /watches/:id" \
+  'tr "\n" " " <"$skill/SKILL.md" | grep -qE "A hand back: in \`wt GET /watches/:id\`, the last handoff run of the PR in \`runs\` has \`handedBack: true\`, and no dev run ended done after it"'
+starts=$(grep -E "^\| " "$skill/SKILL.md" | grep -E "[Ss]tart (one|a handoff|the handoff)|or a handoff when")
+check "SKILL.md has rows that start a handoff" '[ "$(echo "$starts" | grep -c .)" -ge 5 ]'
+check "each row that starts a handoff excludes a PR with a hand back" \
+  '! echo "$starts" | grep -vE "(has no|has a) hand back \(see below\)" | grep -q .'
+check "the handoff-ended row does not merge after a hand back" \
+  'grep -E "^\| A handoff run ends done \| The PR has a hand back \(see below\): do not merge, and start no handoff\." "$skill/SKILL.md" | grep -q .'
+
 # Each reason text that SKILL.md quotes is in the source that writes it: the merge rule or the merge check.
 check "SKILL.md never merges the test PR of release_test_pr" \
   'grep -qE "^Never merge the test PR of \`release_test_pr\`" "$skill/SKILL.md"'
