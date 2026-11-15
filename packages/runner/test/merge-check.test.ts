@@ -71,6 +71,8 @@ function setup(
   // The watch that the check reads again before a merge: the same PR, and no active run.
   fake.watches.get.mockImplementation(async (id) => watchWithRuns({ id, prUrl, runs: [run({ watchId: id, kind: "handoff", status: "done" })] }));
   fake.reviews.list.mockResolvedValue([closedRound()]);
+  // The reviewer run of the round (run2): a done handoff run of the watch.
+  fake.runs.get.mockImplementation(async (id) => run({ id, watchId: "w1", kind: "handoff", status: "done" }));
   const later = () => (now += 60_000);
   return { fake, github, runner, lines, later };
 }
@@ -97,6 +99,48 @@ describe("the merge check", () => {
     expect(github.mergePr).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl, headSha: HEAD_SHA });
     expect(fake.watches.mergeVerdict.mock.invocationCallOrder[0]!).toBeLessThan(github.mergePr.mock.invocationCallOrder[0]!);
     expect(lines).toEqual([`merge verdict WT-12: merge at ccccccc`, `merge verdict WT-12: merged ${prUrl} at ccccccc`]);
+  });
+
+  // The Quint gap witness runnerMergesAfterFailedHandoffTest: a handoff run that closes its round at the head and then
+  // fails, as after a crash or a stop by the user.
+  it("holds a PR whose reviewer run of the round failed after it closed the round, and merges after a resume ends it done", async () => {
+    const { fake, github, runner, later } = setup([watchRow({ latestRun: run({ id: "run2", kind: "handoff", status: "failed" }) })]);
+    fake.runs.get.mockResolvedValue(run({ id: "run2", watchId: "w1", kind: "handoff", status: "failed", stoppedAt: at }));
+    await runner.checkMergeVerdicts();
+    expect(fake.runs.get).toHaveBeenCalledWith("run2");
+    expect(fake.watches.mergeVerdict).toHaveBeenCalledWith("w1", { prUrl, decision: "hold", reasons: ["the reviewer run of the round failed"], headSha: HEAD_SHA });
+    expect(github.mergePr).not.toHaveBeenCalled();
+    // A resume ends the run done: the next check merges.
+    fake.runs.get.mockResolvedValue(run({ id: "run2", watchId: "w1", kind: "handoff", status: "done" }));
+    fake.inProgress.list.mockResolvedValue([watchRow({ mergeVerdict: { decision: "hold", reasons: ["the reviewer run of the round failed"], headSha: HEAD_SHA, at } })]);
+    later();
+    await runner.checkMergeVerdicts();
+    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "merge", reasons: [], headSha: HEAD_SHA });
+    expect(github.mergePr).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl, headSha: HEAD_SHA });
+  });
+
+  it("holds a PR whose reviewer run handed back the PR", async () => {
+    const { fake, github, runner } = setup([watchRow()]);
+    fake.runs.get.mockResolvedValue(run({ id: "run2", watchId: "w1", kind: "handoff", status: "done", handedBack: true }));
+    await runner.checkMergeVerdicts();
+    const reasons = ["the reviewer run of the round handed back the PR"];
+    expect(fake.watches.mergeVerdict).toHaveBeenCalledWith("w1", { prUrl, decision: "hold", reasons, headSha: HEAD_SHA });
+    expect(github.mergePr).not.toHaveBeenCalled();
+  });
+
+  it("holds a PR whose reviewer run the check cannot read, or that is not a run of the watch", async () => {
+    const { fake, github, runner, lines, later } = setup([watchRow()]);
+    fake.runs.get.mockRejectedValueOnce(new Error("HTTP 500"));
+    await runner.checkMergeVerdicts();
+    const reasons = ["the reviewer run of the round is not known"];
+    expect(fake.watches.mergeVerdict).toHaveBeenCalledWith("w1", { prUrl, decision: "hold", reasons, headSha: HEAD_SHA });
+    expect(lines).toContain("merge verdict WT-12: the runner cannot read the reviewer run run2 of the round: HTTP 500");
+    // The run of another watch.
+    fake.runs.get.mockResolvedValue(run({ id: "run2", watchId: "w2", kind: "handoff", status: "done" }));
+    later();
+    await runner.checkMergeVerdicts();
+    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "hold", reasons, headSha: HEAD_SHA });
+    expect(github.mergePr).not.toHaveBeenCalled();
   });
 
   it("holds the test PR of release_test_pr, also when the rule gives merge, and names it (ADR 0027)", async () => {

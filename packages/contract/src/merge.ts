@@ -1,4 +1,4 @@
-import type { MergeDecision, Review } from "./schemas.ts";
+import type { MergeDecision, Review, RunStatus } from "./schemas.ts";
 
 // The merge rule (ADR 0021): one pure function that decides merge, wait or hold for a PR from structured data. It
 // does no I/O. The runner gathers the input.
@@ -24,6 +24,9 @@ export type MergeInput = {
   checks: Array<{ name: string; conclusion: CheckConclusion }>;
   // The newest round of the PR.
   round: Review | null;
+  // The reviewer run of round (reviewerRunId): the merge needs it done, with no hand back. A failed run (also a run
+  // that the user stopped) can have closed the round before it failed. null: the gatherer cannot read the run.
+  reviewer: { status: RunStatus; handedBack: boolean } | null;
   // The commits after the head that the round covers, up to the PR head, with changes of their own: a commit that is
   // not a merge of the base, or a merge whose tree is not the tree of a clean merge of its two parents. A clean merge
   // of the base adds only code that is on the base. Empty when the round covers the PR head. null: not known, for
@@ -40,6 +43,8 @@ export type MergeInput = {
 export type MergeVerdict = { decision: MergeDecision; reasons: string[] };
 
 const PASSED: readonly CheckConclusion[] = ["success", "neutral", "skipped"];
+// The statuses of a reviewer run that has not ended: the rule waits for its end.
+const ACTIVE_RUN: readonly RunStatus[] = ["queued", "running", "waiting", "interrupted"];
 
 // A glob as a regex over a whole path. ** matches any number of path segments, * and ? match inside one segment.
 // A glob with no * and no ? matches only the same path. It does not use node:path: the index must load in a browser.
@@ -63,7 +68,7 @@ export function globRegex(glob: string): RegExp {
 
 // The verdict lists each reason that applies. A hold reason wins over a wait reason. Only a PR with no reason
 // merges.
-export function mergeVerdict({ pr, checks, round, ownCommits, files, openQuestions, config }: MergeInput): MergeVerdict {
+export function mergeVerdict({ pr, checks, round, reviewer, ownCommits, files, openQuestions, config }: MergeInput): MergeVerdict {
   const holds: string[] = [];
   const waits: string[] = [];
 
@@ -108,6 +113,12 @@ export function mergeVerdict({ pr, checks, round, ownCommits, files, openQuestio
     if (blocking.length > 0) holds.push(`blocking findings not accepted: ${blocking.map((f) => f.label).join(", ")}`);
     const nonBlocking = round.findings.filter((f) => f.severity === "non-blocking" && f.status === "open");
     if (nonBlocking.length > 0) holds.push(`non-blocking findings open: ${nonBlocking.map((f) => f.label).join(", ")}`);
+    // The round records the work of its reviewer run: the merge follows the end of that run.
+    if (reviewer === null || typeof reviewer !== "object" || typeof reviewer.handedBack !== "boolean") holds.push("the reviewer run of the round is not known");
+    else if (reviewer.handedBack) holds.push("the reviewer run of the round handed back the PR");
+    else if (reviewer.status === "failed") holds.push("the reviewer run of the round failed");
+    else if (ACTIVE_RUN.includes(reviewer.status)) waits.push(`the reviewer run of the round is ${reviewer.status}`);
+    else if (reviewer.status !== "done") holds.push("the reviewer run of the round is not known");
   }
 
   if (!Number.isInteger(openQuestions) || openQuestions < 0) waits.push(`the open questions of the watch are not known: ${String(openQuestions)}`);
