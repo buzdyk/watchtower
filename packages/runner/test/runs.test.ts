@@ -5045,6 +5045,69 @@ describe("handoff runs", () => {
     expect(calls[0]!.prompt.indexOf("## The range of this review")).toBeLessThan(calls[0]!.prompt.indexOf("## 0. Merge the base"));
   });
 
+  it("tell the agent of a ranged run that a merge with conflicts of step 0 is in the range: the base can move after the pick, and a resume reuses the shape (WT-895)", async () => {
+    const covers = "c".repeat(40);
+    const fix = "d".repeat(40);
+    const { fake, runner, calls, github } = setup({ queue: [handoffRun({ id: "run9" })], found: inReview });
+    fake.watches.get.mockResolvedValue(
+      watchWithRuns({
+        prUrl,
+        runs: [run({ id: "run1", kind: "dev", status: "done" }), run({ id: "run3", kind: "merge", status: "done" }), handoffRun({ id: "run9", status: "running" })],
+      }),
+    );
+    fake.reviews.list.mockResolvedValue([{ ...review(), coversSha: covers }]);
+    github.head.mockResolvedValue(fix);
+    github.ownCommits.mockResolvedValue([fix]);
+    await runner.claim();
+    await runner.idle();
+    expect(calls[0]!.prompt).toContain("## The range of this review");
+    expect(calls[0]!.prompt).toContain("- When step 0 makes a merge with conflicts, its merge commit is also in the range.");
+  });
+
+  it("read the whole branch and log one line when the base conflicts with the branch, a commit of the range merges more than the base, or a check fails (WT-895)", async () => {
+    const covers = "c".repeat(40);
+    const fix = "d".repeat(40);
+    const read = "The handoff reads the branch against main.";
+    for (const [name, arrange, line] of [
+      ["a conflict with the base", (g: ReturnType<typeof fakeGitHub>) => g.conflicts.mockResolvedValue(true), `a merge of origin/main into greg/wt-12-store-the-runs at ddddddd has conflicts. ${read}`],
+      ["a failed conflict check", (g: ReturnType<typeof fakeGitHub>) => g.conflicts.mockRejectedValue(new Error("git merge-tree failed: bad ref")), `the conflict check of origin/main with greg/wt-12-store-the-runs at ddddddd failed: git merge-tree failed: bad ref. ${read}`],
+      ["a merge of more than the base", (g: ReturnType<typeof fakeGitHub>) => g.foreignMerges.mockResolvedValue([fix]), `ddddddd merges more than origin/main. ${read}`],
+      ["a failed read of the parents", (g: ReturnType<typeof fakeGitHub>) => g.foreignMerges.mockRejectedValue(new Error("git rev-list failed: bad object")), `the read of the merge parents failed: git rev-list failed: bad object. ${read}`],
+    ] as const) {
+      const lines: string[] = [];
+      const { fake, runner, calls, github, runUpdates } = setup({ queue: [handoffRun({ id: "run9" })], found: inReview, log: (line) => lines.push(line) });
+      fake.watches.get.mockResolvedValue(
+        watchWithRuns({ prUrl, runs: [run({ id: "run3", kind: "merge", status: "done" }), handoffRun({ id: "run9", status: "running" })] }),
+      );
+      fake.reviews.list.mockResolvedValue([{ ...review(), coversSha: covers }]);
+      github.head.mockResolvedValue(fix);
+      github.ownCommits.mockResolvedValue([fix]);
+      arrange(github);
+      await runner.claim();
+      await runner.idle();
+      const shape = (runUpdates()[0]![1] as { handoffShape: object }).handoffShape;
+      const logged = lines.filter((l) => l.startsWith("run run9: ") && l.endsWith(read));
+      expect([name, "range" in shape, calls[0]!.prompt.includes("## The range of this review"), logged]).toEqual([name, false, false, [`run run9: ${line}`]]);
+    }
+  });
+
+  it("check the range with the branch, the base and the commits of the range, and keep it when the checks pass (WT-895)", async () => {
+    const covers = "c".repeat(40);
+    const fix = "d".repeat(40);
+    const lines: string[] = [];
+    const { fake, runner, github, runUpdates } = setup({ queue: [handoffRun({ id: "run9" })], found: inReview, log: (line) => lines.push(line) });
+    fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl, runs: [run({ id: "run3", kind: "merge", status: "done" }), handoffRun({ id: "run9", status: "running" })] }));
+    fake.reviews.list.mockResolvedValue([{ ...review(), coversSha: covers }]);
+    github.head.mockResolvedValue(fix);
+    github.ownCommits.mockResolvedValue([fix]);
+    await runner.claim();
+    await runner.idle();
+    expect(github.conflicts).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs", base: "main", head: fix });
+    expect(github.foreignMerges).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", commits: [fix], base: "main" });
+    expect(runUpdates()[0]![1]).toEqual({ handoffShape: expect.objectContaining({ range: { from: covers, to: fix, commits: [fix], files: null } }), runner: RUNNER_ID });
+    expect(lines.filter((l) => l.includes("The handoff reads the branch against"))).toEqual([]);
+  });
+
   it("read the branch against its base when the run does not follow a merge run, or the merge was clean, or the watch asks for a full handoff (#510 B1)", async () => {
     const covers = "c".repeat(40);
     for (const [name, runs, own, fullHandoff] of [
