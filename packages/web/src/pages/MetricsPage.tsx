@@ -200,11 +200,18 @@ function Groups({ prs, tab }: { prs: MetricsPr[]; tab: Tab }) {
   if (prs.length === 0) return <p className="state">No PR merged in this range.</p>;
   const groups = groupsOf(prs);
   const open = prs.some((pr) => pr.runs.some((r) => r.endedAt === null));
+  const otherEstimate = groups.some((g) => g.prs.some((p) => p.otherEstimate));
   return (
     <>
       <p className="metrics-note">
         {plural(prs.length, "merged PR", "merged PRs")}. Each run counts in the group of its bundle version. The totals of a PR count in
         the group of the version of all its runs, or in mixed. {tab === "time" && <>≈: {ESTIMATE_TITLE.toLowerCase()}.</>}{" "}
+        {tab === "time" && otherEstimate && (
+          <>
+            ≈ on Other: an estimate when a run is not over, or when the slot waits and the runs of a PR are longer than its time to
+            merge.{" "}
+          </>
+        )}
         {open && <>≥: {PARTIAL_TITLE.toLowerCase()}.</>}
       </p>
       {groups.map((g) => (

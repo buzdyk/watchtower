@@ -215,6 +215,19 @@ describe("Metrics page", () => {
     expect(within(dayOther).getByTitle(OTHER_CLAMPED_TITLE)).toBeInTheDocument();
   });
 
+  it("explains the estimate mark of the other time in the note when a PR shows it", async () => {
+    const OTHER_NOTE =
+      "≈ on Other: an estimate when a run is not over, or when the slot waits and the runs of a PR are longer than its time to merge.";
+    const plain = view(fakeClient({ metricsPrs: () => Promise.resolve(METRICS_PRS) }), RANGE);
+    await within(page(plain)).findByRole("region", { name: /^wt v1/ });
+    expect(page(plain).querySelector(".metrics-note")).not.toHaveTextContent(OTHER_NOTE);
+    const pr = METRICS_PRS[3]!;
+    const late = metricsRun("r32", "2026-11-13T11:00:00.000Z", 1, 300);
+    const v = view(fakeClient({ metricsPrs: () => Promise.resolve([{ ...pr, runs: [...pr.runs, late] }]) }), RANGE);
+    await within(page(v)).findByRole("region", { name: /^none/ });
+    expect(page(v).querySelector(".metrics-note")).toHaveTextContent(OTHER_NOTE);
+  });
+
   it("uses the default range for a day in the URL that is not a day of the calendar", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-11-15T12:00:00.000Z"));
