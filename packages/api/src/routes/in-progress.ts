@@ -26,7 +26,7 @@ export function inProgressRoutes(db: Api) {
         .where(eq(runs.watchId, watch.id))
         .orderBy(asc(runs.createdAt), asc(runs.seq));
       const latest = list.at(-1);
-      // The questions that wait: the merge rule (ADR 0021) waits on them, and an open question of a stopped run does not count.
+      // The questions that wait: the merge rule (ADR 0021) waits on them.
       const asked = await first(
         db
           .select({ count: count() })

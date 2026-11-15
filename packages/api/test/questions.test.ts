@@ -522,7 +522,7 @@ describe("waits", () => {
     expect(await count(answeredRun.watchId!)).toBe(0);
   });
 
-  it("an answer to an open question that does not wait is stored, as before", async () => {
+  it("an answer to an open question that does not wait is stored", async () => {
     const { call, ofStopped, ofDone } = await rows();
     for (const id of [ofStopped.id, ofDone.id]) {
       const { status, body } = await call("POST", `/questions/${id}/answer`, { optionKey: "a" });
