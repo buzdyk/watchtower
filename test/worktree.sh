@@ -927,6 +927,108 @@ out=$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$tm
 check "WORKTREE_SKIP_INSTALL=1: no check on a new worktree" \
   '[ $rc -eq 0 ] && [ -f "$repo/.worktrees/bins-skip/node_modules/.bin/vitest" ] && [ ! -x "$repo/.worktrees/bins-skip/node_modules/.bin/vitest" ] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$repo/.worktrees/bins-skip" ]'
 
+# The making marker: <git common dir>/watchtower-worktree-making/<NAME>. A run writes it before
+# git worktree add and removes it as its last step. A worktree with the marker is half-made.
+making="$repo/.git/watchtower-worktree-making"
+# A new worktree: a post-checkout hook records the marker during git worktree add.
+mkdir -p "$tmp/markhooks"
+printf '#!/bin/sh\n[ -f "%s/fresh" ] && echo marked >"%s/fresh-hook"\nexit 0\n' "$making" "$tmp" >"$tmp/markhooks/post-checkout"
+chmod +x "$tmp/markhooks/post-checkout"
+out=$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$tmp/markhooks" mw NAME=fresh 2>&1); rc=$?
+check "a new worktree: the marker exists during git worktree add, and is gone at the end" \
+  '[ $rc -eq 0 ] && [ "$(cat "$tmp/fresh-hook" 2>/dev/null)" = marked ] && [ ! -e "$making/fresh" ] && [[ $out != *WARN* ]] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$repo/.worktrees/fresh" ]'
+# A run that fails removes the marker.
+out=$(mw NAME=nobase BASE=no-such-ref 2>&1); rc=$?
+check "a run that fails before git worktree add: no worktree, no marker" '[ $rc -ne 0 ] && [ ! -e "$repo/.worktrees/nobase" ] && [ ! -e "$making/nobase" ]'
+out=$(PATH="$tmp/failbin:$PATH" WORKTREE_SKIP_INSTALL= mw NAME=failmark 2>&1); rc=$?
+check "a failed install: no worktree, no branch, no marker" \
+  '[ $rc -ne 0 ] && [ ! -e "$repo/.worktrees/failmark" ] && ! git -C "$repo" show-ref --verify --quiet refs/heads/failmark && [ ! -e "$making/failmark" ]'
+
+# The cuts. A fake pnpm: store prints the store, install logs its dir and, with CUT_HANG=1,
+# waits 30 s. cut_start <out> <env>...: make worktree in a session of its own, in the
+# background, as the runner session; cut_pid is the id of the session.
+mkdir -p "$tmp/cutbin"
+cat >"$tmp/cutbin/pnpm" <<STUB
+#!/bin/sh
+case "\$1" in
+  store) echo "$tmp/pnpm-store/v11" ;;
+  install)
+    echo "install \$PWD" >>"$tmp/cut-log"
+    [ -z "\${CUT_HANG:-}" ] || exec sleep 30 ;;
+esac
+STUB
+chmod +x "$tmp/cutbin/pnpm"
+cut_start() {
+  local log=$1; shift
+  (cd "$repo" && exec env PATH="$tmp/gitbin:$tmp/cutbin:$PATH" WORKTREE_SKIP_INSTALL= "$@" setsid make --no-print-directory worktree) >"$log" 2>&1 &
+  cut_pid=$!
+}
+cut_wt="$repo/.worktrees/cut"
+: >"$tmp/cut-log"
+cut_start "$tmp/cut.out" CUT_HANG=1 NAME=cut
+wait_for "$tmp/cut-log" "install $cut_wt"
+kill -KILL -- -"$cut_pid"; wait "$cut_pid" 2>/dev/null
+check "a SIGKILL during the install: the worktree stays half-made, with its marker and its branch" \
+  '[ -d "$cut_wt" ] && [ -f "$making/cut" ] && git -C "$repo" show-ref --verify --quiet refs/heads/cut'
+: >"$tmp/cut-log"
+out=$(PATH="$tmp/cutbin:$PATH" WORKTREE_SKIP_INSTALL= mw NAME=cut 2>&1); rc=$?
+check "a SIGKILL during the install: the next make worktree installs again and prints WORKTREE= for the same path" \
+  '[ $rc -eq 0 ] && grep -qxF "install $cut_wt" "$tmp/cut-log" && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$cut_wt" ] && [[ $out != *"no change"* ]]'
+check "the remake: one WARN line names the half-made worktree, the branch stays, the marker is gone" \
+  '[ "$(printf "%s\n" "$out" | grep -c "^WARN: .worktrees/cut is a half-made worktree: a make worktree was cut before its end. The script removes it and makes .worktrees/cut on the branch cut\.$")" -eq 1 ] && [[ $out == *"==> .worktrees/cut on the local branch cut"* ]] && [ ! -e "$making/cut" ] && [ "$(git -C "$cut_wt" branch --show-current)" = cut ]'
+
+# A SIGTERM during the install: the undo removes the worktree, the branch and the marker.
+cut_start "$tmp/term.out" CUT_HANG=1 NAME=term
+wait_for "$tmp/cut-log" "install $repo/.worktrees/term"
+kill -TERM -- -"$cut_pid"; wait "$cut_pid" 2>/dev/null
+check "a SIGTERM during the install: no worktree, no branch, no marker" \
+  '[ ! -e "$repo/.worktrees/term" ] && ! git -C "$repo" show-ref --verify --quiet refs/heads/term && [ ! -e "$making/term" ]'
+
+# A SIGKILL after the marker and before git worktree add: the fetch hangs.
+rm -f "$tmp/fetchcut-log"
+cut_start "$tmp/fetchcut.out" GIT_STUB_FETCH_LOG="$tmp/fetchcut-log" GIT_STUB_HANG_FETCH=1 NAME=fetchcut
+wait_for "$tmp/fetchcut-log" fetch
+kill -KILL -- -"$cut_pid"; wait "$cut_pid" 2>/dev/null
+check "a SIGKILL before git worktree add: the marker, and no worktree" '[ -f "$making/fetchcut" ] && [ ! -e "$repo/.worktrees/fetchcut" ]'
+out=$(mw NAME=fetchcut 2>&1); rc=$?
+check "a SIGKILL before git worktree add: the next make worktree makes it as new, with no WARN, and no marker stays" \
+  '[ $rc -eq 0 ] && [[ $out == *"==> .worktrees/fetchcut on the new branch fetchcut"* ]] && [[ $out != *WARN* ]] && [ ! -e "$making/fetchcut" ] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$repo/.worktrees/fetchcut" ]'
+
+# A marker with no worktree, and a NAME with slashes: the run makes the worktree as new.
+mkdir -p "$making/ghost/deep" && : >"$making/ghost/deep/x"
+out=$(mw NAME=ghost/deep/x 2>&1); rc=$?
+check "a marker with no worktree: a new worktree, no WARN, the marker is gone" \
+  '[ $rc -eq 0 ] && [[ $out == *"on the new branch ghost/deep/x"* ]] && [[ $out != *WARN* ]] && [ ! -e "$making/ghost/deep/x" ] && [ -d "$repo/.worktrees/ghost/deep/x" ]'
+
+# A worktree made before the marker existed (no marker) is ready: no change.
+git -C "$repo" worktree add -q -b old-wt "$repo/.worktrees/old" main
+echo mine >"$repo/.worktrees/old/note.txt"
+out=$(mw NAME=old BRANCH=old-wt 2>&1); rc=$?
+check "an old worktree with no marker: exit 0, no change, no WARN" \
+  '[ $rc -eq 0 ] && [[ $out == *"exists: no change"* ]] && [[ $out != *WARN* ]] && [ "$(cat "$repo/.worktrees/old/note.txt")" = mine ] && [ ! -e "$repo/.worktrees/old/.env" ]'
+
+# $BRANCH is checked out in a half-made worktree of another name: the script removes it and
+# makes .worktrees/$NAME on the branch.
+mw NAME=holder BRANCH=shared >/dev/null 2>&1
+: >"$making/holder"
+out=$(mw NAME=taker BRANCH=shared 2>&1); rc=$?
+check "the branch in a half-made worktree of another name: one WARN, that worktree goes, .worktrees/<name> on the branch" \
+  '[ $rc -eq 0 ] && [ "$(printf "%s\n" "$out" | grep -c "^WARN: .*/.worktrees/holder is a half-made worktree: .* makes .worktrees/taker on the branch shared\.$")" -eq 1 ] && [ ! -e "$repo/.worktrees/holder" ] && [ ! -e "$making/holder" ] && [ "$(git -C "$repo/.worktrees/taker" branch --show-current)" = shared ] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$repo/.worktrees/taker" ]'
+
+# The removal of a half-made worktree fails: git worktree remove and rm fail. The run fails and
+# names the path, and the marker stays. The next run removes the worktree.
+mw NAME=stuck >/dev/null 2>&1
+: >"$making/stuck"
+mkdir -p "$tmp/rmbin"
+printf '#!/bin/sh\nexit 1\n' >"$tmp/rmbin/rm"
+chmod +x "$tmp/rmbin/rm"
+out=$(PATH="$tmp/gitbin:$tmp/rmbin:$PATH" GIT_STUB_FAIL=remove mw NAME=stuck 2>&1); rc=$?
+check "the removal of a half-made worktree fails: exit 1, a message with the path, the worktree and the marker stay" \
+  '[ $rc -ne 0 ] && [[ $out == *"scripts/worktree: the removal of the half-made worktree .worktrees/stuck failed."* ]] && [[ $out != *WORKTREE=* ]] && [ -d "$repo/.worktrees/stuck" ] && [ -f "$making/stuck" ]'
+out=$(mw NAME=stuck 2>&1); rc=$?
+check "the removal of a half-made worktree fails: the next run removes it and makes it again" \
+  '[ $rc -eq 0 ] && [[ $out == *"WARN: .worktrees/stuck is a half-made worktree"* ]] && [[ $out != *"no change"* ]] && [ ! -e "$making/stuck" ]'
+
 # Errors.
 out=$(mw 2>&1); rc=$?
 check "no NAME: exit 1 with a message" '[ $rc -ne 0 ] && [[ $out == *"NAME is required"* ]]'

@@ -39,11 +39,24 @@
 #   - else a new branch $BRANCH from $BASE.
 # An existing branch is never put on $BASE again.
 #
-# An existing .worktrees/$NAME is not changed: the script exits 0, or 1 when the bin check fails.
-# When $BRANCH is checked out in a worktree under .worktrees/, the script uses that worktree and
-# does not change it: git allows one worktree for each branch. When $BRANCH is checked out in the
-# primary checkout or in a worktree outside .worktrees/, the script fails. A run that fails
-# removes the worktree that it added, and the branch that it made, so the next run starts again.
+# An existing ready .worktrees/$NAME is not changed: the script exits 0, or 1 when the bin check
+# fails. When $BRANCH is checked out in a ready worktree under .worktrees/, the script uses that
+# worktree and does not change it: git allows one worktree for each branch. When $BRANCH is
+# checked out in the primary checkout or in a worktree outside .worktrees/, the script fails. A
+# run that fails, also on SIGTERM, removes the worktree that it added, the branch that it made and
+# the making marker, so the next run starts again.
+#
+# The making marker: <git common dir>/watchtower-worktree-making/<NAME>, an empty file. The script
+# writes it before the fetch and git worktree add, and removes it as its last step. A SIGKILL can
+# cut the run or its undo, e.g. make runner kills the runner session 10 s after its SIGTERM. Then
+# the worktree stays half-made, with the marker: maybe with no install, no .env or no ports. A
+# worktree with no marker is ready, also a worktree that was made before the marker existed. When
+# the next run finds the marker of .worktrees/$NAME, or of the worktree under .worktrees/ that has
+# $BRANCH checked out, it warns on one line, removes that worktree (git worktree remove --force,
+# else rm -rf), runs git worktree prune, and makes .worktrees/$NAME as a new worktree. It keeps
+# the branch. When the removal fails, the run fails and the marker stays. A marker with no
+# worktree, e.g. after a SIGKILL before git worktree add, changes nothing: the run makes the
+# worktree as new.
 #
 # The bin check: a PATH lookup skips an entry that is not an executable file, e.g. a directory.
 # npx (npm exec) and the lifecycle scripts put the node_modules/.bin of each ancestor directory
@@ -115,6 +128,26 @@ ROOT=$(dirname "$common")
 cd "$ROOT"
 WT=".worktrees/$NAME"
 
+# The making marker of a worktree: making_marker <path under .worktrees/>.
+making_dir="$common/watchtower-worktree-making"
+making_marker() { echo "$making_dir/$1"; }
+marker=$(making_marker "$NAME")
+
+# remove_half_made <worktree> <its marker>: remove a worktree that a cut run left, so that the
+# script makes .worktrees/$NAME again. The branch stays.
+remove_half_made() {
+  echo "WARN: $1 is a half-made worktree: a make worktree was cut before its end. The script removes it and makes $WT on the branch $BRANCH." >&2
+  git worktree remove --force "$1" >/dev/null 2>&1 || rm -rf "$1" 2>/dev/null || true
+  [[ ! -e "$1" && ! -L "$1" ]] ||
+    fail "the removal of the half-made worktree $1 failed. Remove it, then run make worktree again."
+  git worktree prune ||
+    fail "git worktree prune after the removal of the half-made worktree $1 failed. Run git worktree prune, then make worktree again."
+  rm -f "$2"
+}
+
+if [[ -e "$WT" && -e "$marker" ]]; then
+  remove_half_made "$WT" "$marker"
+fi
 if [[ -e "$WT" ]]; then
   check_bins "$ROOT/$WT" "$(reinstall_fix "$ROOT/$WT")"
   echo "$WT exists: no change."
@@ -153,34 +186,57 @@ if [[ -n "$other" ]]; then
   fi
   [[ "$other_real/" == "$worktrees_real/"?* ]] ||
     fail "the branch $BRANCH is checked out in $other, which is not a worktree under .worktrees/. Check out another branch there, then run make worktree again."
+  other_marker=$(making_marker "${other_real#"$worktrees_real"/}")
+  if [[ -e "$other_marker" ]]; then
+    remove_half_made "$other" "$other_marker"
+    other=""
+  fi
+fi
+if [[ -n "$other" ]]; then
   check_bins "$other" "$(reinstall_fix "$other")"
   echo "The branch $BRANCH is checked out in $other: the script uses that worktree, no change."
   echo "WORKTREE=$other"
   exit 0
 fi
 
-# Remove a worktree that this run added, and a branch that it made, when the run fails.
-# Else the next run finds the worktree, changes nothing, and the worktree has no own .env
-# or no dependencies.
+# Remove a worktree that this run added, a branch that it made, and the making marker, when the
+# run fails. Else the next run finds the worktree, changes nothing, and the worktree has no own
+# .env or no dependencies.
 added=""
 made_branch=""
+marked=""
 # Each step of the undo continues when a step before it fails.
 undo() {
   local rc=$?
-  [[ $rc -ne 0 && -n "$added" ]] || return 0
+  [[ $rc -ne 0 ]] || return 0
   set +e
   trap - ERR
-  echo "scripts/worktree: removing $WT after the failure." >&2
-  git worktree remove --force "$WT" >/dev/null 2>&1 || rm -rf "$WT"
-  git worktree prune >/dev/null 2>&1 || echo "WARN: git worktree prune failed." >&2
-  # git branch -D refuses a branch that a registered worktree uses. update-ref deletes it then.
-  if [[ -n "$made_branch" ]]; then
-    git branch -D "$BRANCH" >/dev/null 2>&1 ||
-      git update-ref -d "refs/heads/$BRANCH" ||
-      echo "WARN: the branch $BRANCH is not deleted." >&2
+  # A second signal does not cut the undo.
+  trap '' TERM INT HUP
+  if [[ -n "$added" ]]; then
+    echo "scripts/worktree: removing $WT after the failure." >&2
+    git worktree remove --force "$WT" >/dev/null 2>&1 || rm -rf "$WT"
+    git worktree prune >/dev/null 2>&1 || echo "WARN: git worktree prune failed." >&2
+    # git branch -D refuses a branch that a registered worktree uses. update-ref deletes it then.
+    if [[ -n "$made_branch" ]]; then
+      git branch -D "$BRANCH" >/dev/null 2>&1 ||
+        git update-ref -d "refs/heads/$BRANCH" ||
+        echo "WARN: the branch $BRANCH is not deleted." >&2
+    fi
   fi
+  # The last step: a worktree that stays keeps its marker, so the next run removes it.
+  [[ -z "$marked" || -e "$WT" || -L "$WT" ]] || rm -f "$marker"
 }
 trap undo EXIT
+# With no trap, bash runs the EXIT trap after a SIGTERM with $? = 0, and the undo does nothing.
+trap 'exit 143' TERM
+trap 'exit 130' INT
+trap 'exit 129' HUP
+
+# The making marker, before the fetch and git worktree add. See the header.
+mkdir -p "$(dirname "$marker")"
+: >"$marker"
+marked=1
 
 if [[ "${WORKTREE_SKIP_FETCH:-}" != 1 ]] && git remote get-url origin >/dev/null 2>&1; then
   # No password prompt, and a time limit: a fetch that waits must not stop the runner.
@@ -406,5 +462,8 @@ else
   fi
 fi
 
+# The last step: the worktree is ready.
+rm -f "$marker"
+marked=""
 echo "Worktree ready: $WT (branch $BRANCH)"
 echo "WORKTREE=$ROOT/$WT"
