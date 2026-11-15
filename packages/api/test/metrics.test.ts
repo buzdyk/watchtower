@@ -328,6 +328,15 @@ describe("GET /metrics/jev", () => {
     expect((await client.metrics.jev(range)).extraction).toEqual([]);
   });
 
+  it("counts an extraction one time: only its hint for EXTRACTION_QUESTION, not the hint for another question", async () => {
+    const { client, db } = await setup();
+    const run = await agentRun(client, "WT-1");
+    const e = await decided(client, db, run.id, { top: "drop" }, { status: "unfiled", at: null });
+    await client.extractions.addHint(e.id, { question: "extraction@v2", model: JEV, probabilities: sure("file") });
+    await db.update(extractions).set({ status: "dropped", decidedAt: "2026-11-10T09:00:00.000Z" }).where(eq(extractions.id, e.id));
+    expect((await client.metrics.jev(range)).extraction).toEqual([{ model: JEV, week: WEEK_2, hint: "drop", final: "drop", count: 1 }]);
+  });
+
   it("counts each handoff run with a Jev answer and an outcome by model, week, review, proof and outcome", async () => {
     const { client, db } = await setup();
     // skim or light with found: the pick was too light.

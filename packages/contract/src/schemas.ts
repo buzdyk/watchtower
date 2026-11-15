@@ -2888,9 +2888,10 @@ export const MetricsPr = z.object({
 // The agreement of Jev with the final decision (GET /metrics/jev). week: the Monday of the UTC week, as YYYY-MM-DD.
 // extraction: the hints of the extractions of the team that the user filed, dropped or fixed in the range, by the
 // week of decidedAt. Only the decisions of the user count (decidedBy user): an action of Jev, of the overseer, or a
-// leftover that the merge filed (ADR 0016) is not in it. hint: the action with the highest probability of the hint, not its answer. final: drop for dropped, fix
-// for fixed, and for filed the start after the filing (scope or dev), else file. An unfiled or a fixing extraction, or
-// one with no hint, is not in it.
+// leftover that the merge filed (ADR 0016) is not in it. Only the hint for EXTRACTION_QUESTION counts, so each
+// extraction counts one time. hint: the action with the highest probability of the hint, not its answer. final: drop
+// for dropped, fix for fixed, and for filed the start after the filing (scope or dev), else file. An unfiled or a
+// fixing extraction, or one with no hint, is not in it.
 export const JevExtractionRow = z.object({
   model: z.string(),
   week: z.string(),
