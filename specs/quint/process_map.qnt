@@ -128,13 +128,12 @@ module process_map {
       { name: "endRun", state: NoPr, what: "The dev run fails, with no PR.", test: "prEndRunNoPrNoteTest" },
       { name: "startDev", state: PrOpen, what: "The user or the overseer starts a new dev run on the open PR.", test: "prStartDevOpenNoteTest" },
       { name: "devDone", state: PrOpen, what: "A new dev run ends done with a new PR: the watch takes it.", test: "prDevDoneOpenNoteTest" },
-      { name: "queueHandoff", state: PrOpen, what: "After the dev run, or a merge run that ends done with changes of its own, the runner queues the handoff run. After a merge run, a done handoff run before it does not count: no round covers the new head. A clean merge of main queues none.", test: "prQueueHandoffNoteTest" },
+      { name: "queueHandoff", state: PrOpen, what: "After the dev run, or a merge run that ends done, the runner queues the handoff run. After a merge run, a done handoff run before it does not count: no round covers the new head.", test: "prQueueHandoffNoteTest" },
       { name: "startHandoff", state: PrOpen, what: "The user, or the overseer when the PR has no handoff run or no closed round covers the head, starts a handoff run.", test: "prStartHandoffNoteTest" },
       { name: "startAnswer", state: PrOpen, what: "The user starts an answer run: it drafts the replies to the review threads, and pushes nothing.", test: "prStartAnswerNoteTest" },
       { name: "mainMoves", state: PrOpen, what: "main moves: the PR is behind main, maybe with a conflict.", test: "prMainMovesNoteTest" },
       { name: "queueMerge", state: PrOpen, what: "The runner queues a merge run for a PR that is behind main with a conflict.", test: "prQueueMergeNoteTest" },
-      { name: "queueMergeAlways", state: PrOpen, what: "With merge_main always, the runner queues a merge run for a PR that is behind main, also with no conflict.", test: "prQueueMergeAlwaysNoteTest" },
-      { name: "endRun", state: PrOpen, what: "A run of the watch ends. A merge run that ends done brings the PR up to main. With a conflict, its fix makes the handoff due.", test: "prEndRunNoteTest" },
+      { name: "endRun", state: PrOpen, what: "A run of the watch ends. A merge run that ends done brings the PR up to main.", test: "prEndRunNoteTest" },
       { name: "startDev", state: PrMerged, what: "The user or the overseer starts a new dev run before the merge ends the watch.", test: "prStartDevMergedNoteTest" },
       { name: "queueHandoff", state: PrMerged, what: "The user merged before the runner queued the handoff: the runner queues it, and it holds the end of the watch.", test: "prQueueHandoffMergedNoteTest" },
       { name: "endRun", state: PrMerged, what: "A run of the watch ends. The next merged-PR check can then end the watch.", test: "prEndRunMergedNoteTest" },
@@ -379,7 +378,6 @@ module pr_map {
   action startHandoff(d: Answerer, watch: int, r: int): bool = all { P::startHandoff(d, watch, r), record("startHandoff") }
   action startAnswer(watch: int, r: int): bool = all { P::startAnswer(watch, r), record("startAnswer") }
   action queueMerge(watch: int, r: int): bool = all { P::queueMerge(watch, r), record("queueMerge") }
-  action queueMergeAlways(watch: int, r: int): bool = all { P::queueMergeAlways(watch, r), record("queueMergeAlways") }
   action mainMoves(conflicted: Set[int]): bool = all { P::mainMoves(conflicted), record("mainMoves") }
   action mergePr(d: Answerer, watch: int): bool = all { P::mergePr(d, watch), record("mergePr") }
   action closePr(watch: int): bool = all { P::closePr(watch), record("closePr") }
@@ -399,7 +397,7 @@ module pr_map {
     nondet conflicted = P::PR_WATCHES.powerset().oneOf()
     any {
       startDev(watch, r), claim(r), devDone(r, behind, conflicts), endRun(r, s),
-      queueHandoff(watch, r), startHandoff(d, watch, r), startAnswer(watch, r), queueMerge(watch, r), queueMergeAlways(watch, r),
+      queueHandoff(watch, r), startHandoff(d, watch, r), startAnswer(watch, r), queueMerge(watch, r),
       mainMoves(conflicted), mergePr(m, watch), closePr(watch), checkMerged(watch), markDone(watch), reopen(watch),
     }
   }
@@ -463,9 +461,6 @@ module pr_map {
     .expect(and { after(2, PrOpen), P::pr(2).behind, P::pr(2).conflicts })
   run prQueueMergeNoteTest = init.then(startDev(2, 2)).then(claim(2)).then(devDone(2, true, true))
     .expect(noteBefore("queueMerge", 2, PrOpen)).then(queueMerge(2, 7))
-    .expect(and { after(2, PrOpen), P::w.runs.get(7).kind == Merge })
-  run prQueueMergeAlwaysNoteTest = init.then(startDev(2, 2)).then(claim(2)).then(devDone(2, true, false))
-    .expect(noteBefore("queueMergeAlways", 2, PrOpen)).then(queueMergeAlways(2, 7))
     .expect(and { after(2, PrOpen), P::w.runs.get(7).kind == Merge })
   run prEndRunNoteTest = init.then(startDev(2, 2)).then(claim(2)).then(devDone(2, true, true))
     .then(queueMerge(2, 7)).then(claim(7))

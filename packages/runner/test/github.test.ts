@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -49,6 +49,31 @@ describe("createGitHub", () => {
       env: { ...env, GIT_TERMINAL_PROMPT: "0" },
       timeout: 60_000,
     });
+  });
+
+  // WT-709: the default exec of the port. A git on PATH that takes 300 ms to exit after its SIGTERM, as git does when it
+  // removes its lock files.
+  it("a stop while git fetch runs: git gets SIGTERM, and the call rejects with the reason after git exits", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "runner-git-"));
+    writeFileSync(
+      join(dir, "git"),
+      `#!/bin/sh\ntrap 'sleep 0.3; echo exited > "${dir}/exited"; exit 143' TERM\necho started > "${dir}/started"\nwhile :; do sleep 0.05; done\n`,
+      { mode: 0o755 },
+    );
+    const github = createGitHub({ env: { PATH: `${dir}:/usr/bin:/bin` } });
+    const stop = new AbortController();
+    const call = github.fetch({ cwd: dir, signal: stop.signal });
+    await vi.waitFor(() => expect(existsSync(join(dir, "started"))).toBe(true), { timeout: 5_000 });
+    stop.abort("stopped by the user");
+    await expect(call).rejects.toBe("stopped by the user");
+    expect(existsSync(join(dir, "exited"))).toBe(true);
+  });
+
+  it("passes the signal of a fetch to the exec", async () => {
+    const { exec, github } = setup(new Error("none"));
+    const stop = new AbortController();
+    await github.fetch({ cwd: "/wt", signal: stop.signal });
+    expect(exec.mock.calls[0]![2].signal).toBe(stop.signal);
   });
 
   it("lists the branches of origin with git ls-remote, with no password prompt and a timeout", async () => {
@@ -616,6 +641,19 @@ describe("prMergeInput", () => {
     await expect(github.mergePr({ cwd: "/repo", url, headSha: head })).rejects.toThrow("gh pr merge failed");
     await github.prMergeInput({ cwd: "/repo", url });
     expect(repoReads()).toBe(3);
+  });
+
+  it("reads the repo again after the clock steps back past the last read, and keeps the new read for an hour", async () => {
+    let time = 10 * 60 * 60_000;
+    const { exec, github } = setupInput({ now: () => time });
+    const repoReads = () => exec.mock.calls.filter(([, args]) => args[0] === "api" && args[1] === "repos/o/r").length;
+    await github.repoInfo({ cwd: "/repo", repo: "o/r" });
+    time = 60_000;
+    await github.repoInfo({ cwd: "/repo", repo: "o/r" });
+    expect(repoReads()).toBe(2);
+    time += 59 * 60_000;
+    await github.repoInfo({ cwd: "/repo", repo: "o/r" });
+    expect(repoReads()).toBe(2);
   });
 
   it("reads the PR with gh pr view, the runs of GitHub Actions, the commit statuses and the files with REST on all the pages, and the default branch of the repo", async () => {

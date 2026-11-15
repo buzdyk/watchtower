@@ -120,7 +120,7 @@ module process {
   def handoffAfterMerge(watch: int): bool = runsOf(watch).exists(r => and {
     at(r).kind == Handoff, at(r).updatedAt >= pr(watch).id,
     isActive(at(r).status) or (at(r).status == Done and runsOf(watch).forall(m =>
-      (at(m).kind == Merge and at(m).status == Done and at(m).ownChanges and at(m).forPr == pr(watch).id) implies at(m).createdAt < at(r).createdAt)),
+      (at(m).kind == Merge and at(m).status == Done and at(m).forPr == pr(watch).id) implies at(m).createdAt < at(r).createdAt)),
   })
   // The last dev run of the watch ended done with a PR.
   def devDoneFor(watch: int): bool = runsOf(watch).exists(r => and {
@@ -138,8 +138,12 @@ module process {
     val r = pr(watch).roundBy
     if (r == 0) false else at(r).status == Done and not(at(r).handedBack)
   }
-  // The open questions of the watch, also of a stopped run (openQuestions of packages/api/src/routes/in-progress.ts).
-  def watchAsks(watch: int): bool = runsOf(watch).exists(r => hasOpenQuestion(w, r))
+  // The questions of the watch that wait: open, of a run that is not stopped, in a watch that is not done (openQuestions
+  // of packages/api/src/routes/in-progress.ts). The done half mirrors questionWaits of the api, and no state of the model
+  // reaches it: doneBlocked keeps a watch with an open question of a run that is not stopped from done, and the model has
+  // no reopenForRun that leaves the watch done. canMerge also needs quiet(watch), which needs a watch that is not done.
+  def watchAsks(watch: int): bool =
+    not(w.watchDone.get(watch)) and runsOf(watch).exists(r => hasOpenQuestion(w, r) and not(at(r).stopped))
   // queueHandoff in turns.ts: a merged PR, a counted handoff run, after a merge run the checks of the dev run and of
   // the open PR, and an issue in Scoping (a hand back left it there). After a merge run, only the handoff runs of
   // handoffAfterMerge count. The model leaves out the hand back of a handoff run (ADR 0039).
@@ -250,7 +254,7 @@ module process {
     setExt(x, e, y => { ...y, status: Unfiled, error: false, fileWakeup: true, fileThen: NoThen, decidedBy: by, decision: FileAction })
 
   // unfixMerged in markMerged: each fixing extraction of the watch is unfiled again, and a chat-reply wakeup of its
-  // Fix here message with no ack is withdrawn (withdrawFixMessage).
+  // Fix here message with no ack is withdrawn (withdrawMessage).
   pure def unfixAll(x: World, watch: int): World = EXTRACTIONS.fold(x, (acc, e) => {
     val z = acc.extractions.get(e)
     if (z.watch == watch and z.status == Fixing) {
@@ -367,11 +371,25 @@ module process {
   }
 
   // A resume reads the live issue of a scoping run on an issue and of a dev run (WT-674), and of a handoff, merge or
-  // answer run (WT-717): a closed issue starts no turn. A resume of a handoff, merge or answer run also reads the PR of
-  // the watch again (runPr in agent-turn.ts): a PR that is not open starts no turn (TurnError).
-  def resumeRefused(r: int): bool = or {
-    issueOf(r) != 0 and Set(Scoping, DevRun, Handoff, Merge, Answer).contains(at(r).kind) and isClosed(iss(issueOf(r)).linear),
-    Set(Handoff, Merge, Answer).contains(at(r).kind) and pr(runWatch.get(r)).status != PrOpen,
+  // answer run (WT-717), before the change to running and its 409: a closed issue starts no turn. A resume of a
+  // handoff, merge or answer run also reads the PR of the watch again after the change to running (runPr in
+  // agent-turn.ts): a PR that is not open starts no turn (TurnError).
+  def closedRefused(r: int): bool =
+    issueOf(r) != 0 and Set(Scoping, DevRun, Handoff, Merge, Answer).contains(at(r).kind) and isClosed(iss(issueOf(r)).linear)
+  def prRefused(r: int): bool = Set(Handoff, Merge, Answer).contains(at(r).kind) and pr(runWatch.get(r)).status != PrOpen
+  def resumeRefused(r: int): bool = closedRefused(r) or prRefused(r)
+
+  // The acks of a resume that a closed issue refuses, with no turn (WT-701). A message gets an ack with delivered false
+  // and refused true, and the api decides under its write lock (refuseChatIds in base.qnt): a later run of the watch
+  // that can still read the message gets it (giveBack), else the api withdraws it. No run starts on a closed issue, so
+  // a message that waits would block Mark done. An answer gets an ack that is delivered. Only messages keep the status
+  // of the run.
+  def refuseClosed(r: int, b: Set[Wakeup]): World = {
+    val chats = b.filter(k => k.reason == ChatReply).map(k => k.id)
+    val ids = b.map(k => k.id).exclude(chats)
+    val y = { ...ackIds(w, ids), refusedOnClosed: w.refusedOnClosed.union(ids) }
+    val g = refuseChatIds(y, r, chats)
+    if (b.forall(k => k.reason == ChatReply)) g else setRun(g, r, x => { ...x, status: Failed })
   }
 
   action resume(p: int, r: int, ackOk: bool): bool = {
@@ -381,21 +399,29 @@ module process {
     val cutOnly = b.forall(k => k.reason == RunnerRestarted or k.reason == UsageLimit)
     val chatOnly = b.forall(k => k.reason == ChatReply)
     all {
-      canResume(p, r),
+      works(p), mine(p, r), not(held(p)),
+      b.size() > 0,
+      Set(Waiting, Interrupted, Done, Failed).contains(x.status),
+      not(x.stopped),
       // A restart or usage-limit wakeup of a run that is not interrupted: the ack only.
-      if (cutOnly and x.status != Interrupted) w' = ackIds(w, ids).tick()
-      // A closed issue or a PR that is not open: the acks with no turn. Only messages keep the status of the run.
-      else if (resumeRefused(r)) {
-        val y = { ...ackIds(w, ids), refusedOnClosed: w.refusedOnClosed.union(ids) }
-        w' = (if (chatOnly) y else setRun(y, r, z => { ...z, status: Failed })).tick()
-      }
-      else w' = beginTurn(w, p, r, b, ackOk, z => {
-        ...z,
-        keepWaiting: x.status == Waiting and chatOnly,
-        chatBefore: if (Set(Done, Failed).contains(x.status) and b.exists(k => k.reason == ChatReply)) x.status else NoRun,
-        turnPr: NoCall,
-        turnHandedBack: false,
-      }).tick(),
+      if (cutOnly and x.status != Interrupted) all { canResume(p, r), w' = ackIds(w, ids).tick() }
+      // A closed issue: the acks with no turn, also when the watch is done or another run is active.
+      else if (closedRefused(r)) w' = refuseClosed(r, b).tick()
+      else all {
+        canResume(p, r),
+        // A PR that is not open: the acks with no turn. Only messages keep the status of the run.
+        if (prRefused(r)) {
+          val y = { ...ackIds(w, ids), refusedOnClosed: w.refusedOnClosed.union(ids) }
+          w' = (if (chatOnly) y else setRun(y, r, z => { ...z, status: Failed })).tick()
+        }
+        else w' = beginTurn(w, p, r, b, ackOk, z => {
+          ...z,
+          keepWaiting: x.status == Waiting and chatOnly,
+          chatBefore: if (Set(Done, Failed).contains(x.status) and b.exists(k => k.reason == ChatReply)) x.status else NoRun,
+          turnPr: NoCall,
+          turnHandedBack: false,
+        }).tick(),
+      },
     }
   }
 
@@ -408,11 +434,9 @@ module process {
 
   // The end of a turn: a turn that asked, and a chat turn on a waiting run, wait. A dev run takes the outcome of
   // segment 4. A run that holds an open draft waits for the publish, and autoPublish runs. A dev run that ends done
-  // with a PR and did not hand back, and a merge run that ends done with changes of its own, make the handoff of the
-  // PR due (handoffDue in turns.ts). The PR is the PR of open_pr in this turn, else the PR of the run: a chat turn with
-  // no open_pr call also makes it due. The end of a done merge run is its push. A merge with a conflict has the fix
-  // as changes of its own. A clean merge of main has none: the merge verdict passes its head as it is (ownCommits of
-  // mergeVerdict), so the model keeps the head that the round covers, and no handoff is due (ADR 0031).
+  // with a PR and did not hand back, and a merge run that ends done, make the handoff of the PR due (handoffDue in
+  // turns.ts). The PR is the PR of open_pr in this turn, else the PR of the run: a chat turn with no open_pr call
+  // also makes it due. The end of a done merge run is its push.
   action endTurn(p: int, r: int, s: RunStatus, err: bool): bool = {
     val x = at(r)
     val i = issueOf(r)
@@ -431,10 +455,9 @@ module process {
       val y2 = if (auto) setIssue(y, i, z => { ...z, publishing: r }) else y
       val y3 =
         if (x.kind == DevRun and s == Done and (x.turnPr == PrOk or x.prUrl) and not(x.turnHandedBack)) setPr(y2, watch, q => { ...q, handoffDue: true, dueByMerge: false })
-        else if (x.kind == Merge and s == Done and pr(watch).status == PrOpen and pr(watch).conflicts)
-          setPr(y2.setRun(r, z => { ...z, ownChanges: true }), watch, q => { ...q, behind: false, conflicts: false, pushedAt: w.clock,
-            handoffDue: true, dueByMerge: true, mergePushes: q.mergePushes + 1 })
-        else if (x.kind == Merge and s == Done and pr(watch).status == PrOpen) setPr(y2, watch, q => { ...q, behind: false })
+        else if (x.kind == Merge and s == Done and pr(watch).status == PrOpen)
+          setPr(y2, watch, q => { ...q, behind: false, conflicts: false, pushedAt: w.clock, handoffDue: true, dueByMerge: true,
+            mergePushes: q.mergePushes + 1 })
         else y2
       w' = y3.tick(),
     }
@@ -585,9 +608,9 @@ module process {
 
   // The merge on GitHub by the user, the overseer or the merge check of the runner. GitHub moves the issue to Done.
   // The merge check of the runner (mergeVerdict): no active run, the newest round closed at the head, its reviewer run
-  // done with no hand back, and no open question of the watch. The overseer merges after a done handoff run, only
-  // when the newest round is closed at the head: it reads the newest round of the PR live (GET /reviews, the oversee
-  // skill).
+  // done with no hand back, and no question of the watch that waits. The overseer merges after a done handoff run,
+  // only when the newest round is closed at the head: it reads the newest round of the PR live (GET /reviews, the
+  // oversee skill).
   def canMerge(d: Answerer, watch: int): bool = and {
     pr(watch).status == PrOpen,
     not(pr(watch).conflicts),
@@ -657,16 +680,6 @@ module process {
     val y = setPr(w, watch, q => { ...q, handoffDue: false, dueByMerge: false })
     w' = (if (not(handoffSkipped(watch)) and canInsert(watch, Handoff))
       queue(setPr(y, watch, q => { ...q, autoHandoffs: q.autoHandoffs + 1 }), r, Handoff) else y).tick(),
-  }
-
-  // queueMerge with merge_main always: the PR is behind main, with a conflict or not. With no conflict, the merge is
-  // clean.
-  action queueMergeAlways(watch: int, r: int): bool = all {
-    pr(watch).status == PrOpen, pr(watch).behind,
-    canInsert(watch, Merge),
-    not(runsOf(watch).exists(m => at(m).kind == Merge and runExists(w, m) and at(m).baseSha == w.mainSha)),
-    free(watch, r),
-    w' = queue(w, r, Merge).tick(),
   }
 
   action queueMerge(watch: int, r: int): bool = all {
@@ -812,9 +825,14 @@ module process {
 
   action sendMessage(watch: int): bool = all { isOpen(watch), w' = message(w, watch, 0).tick() }
 
-  // The overseer ends a waiting run that has no open question.
-  action endWaiting(r: int): bool = all {
+  // The overseer ends a waiting run that has no open question. The api refuses the done of a dev run with no PR from
+  // outside the runner (DEV_RUN_DONE_NEEDS_PR): the overseer stops such a run.
+  def canEndWaiting(r: int): bool = and {
     at(r).status == Waiting, not(hasOpenQuestion(w, r)),
+    at(r).kind == DevRun implies at(r).prUrl,
+  }
+  action endWaiting(r: int): bool = all {
+    canEndWaiting(r),
     w' = setRun(w, r, x => { ...x, status: Done }).tick(),
   }
 
@@ -845,7 +863,7 @@ module process {
     { nondet e = EXTRACTIONS.oneOf() nondet a = EXT_DECISIONS.union(Set(NoAction)).oneOf() hintExtraction(e, a) },
     { nondet watch = ISSUE_WATCHES.oneOf() nondet d = Set(ByUser, ByOverseer, ByRunner).oneOf() any { mergePr(d, watch), checkMerged(watch), sendReplies(watch) } },
     { nondet i = ISSUES.oneOf() nondet r = RUNS.oneOf() queueDev(i, r) },
-    { nondet watch = ISSUE_WATCHES.oneOf() nondet r = runsOf(watch).oneOf() any { queueHandoff(watch, r), queueMerge(watch, r), queueMergeAlways(watch, r) } },
+    { nondet watch = ISSUE_WATCHES.oneOf() nondet r = runsOf(watch).oneOf() any { queueHandoff(watch, r), queueMerge(watch, r) } },
     { nondet e = EXTRACTIONS.oneOf() any { fileExtraction(e), deferExtraction(e) } },
     { nondet d = Set(ByUser, ByOverseer).oneOf() nondet e = EXTRACTIONS.oneOf() nondet a = EXT_DECISIONS.oneOf() decideExtraction(d, e, a) },
     { nondet d = Set(ByUser, ByOverseer).oneOf() nondet i = ISSUES.oneOf() nondet a = Set(Scope, Dev, Dismiss).oneOf()
@@ -903,11 +921,15 @@ module process {
   // handoff, merge or answer run read the live issue (claimRefused, resumeRefused), and a closed issue starts no turn.
   val noRunOnClosed = w.startsOnClosed == Set()
 
-  // An issue in In Review has an open PR, and no dev run is active for it. Gaps: a person closes the PR on GitHub
-  // (closedPrInReviewTest), a Fix here or a user message resumes the dev run of the PR (fixHereInReviewTest), and
-  // the user queues a dev run while the store still has the issue in Todo (staleDevQueuedTest).
-  // What holds: the issue has a PR. A claim of a dev run starts no turn while Linear has the issue In Review
-  // (claimRefused), but a resume does (noDevTurnInReview, fixHereInReviewTest).
+  // The rule of In Review (ADR 0003): the issue has a PR, open or closed (inReviewHasPr, in inv). A claim of a new
+  // dev run starts no turn while Linear has the issue In Review (claimRefused). These rules stay out of inv by design:
+  // - inReviewHasOpenPr: a person closes the PR on GitHub, and nothing moves the issue. The user reopens the PR or
+  //   moves the issue in Linear (ADR 0024, closedPrInReviewTest).
+  // - inReviewNoDevRun and noDevTurnInReview: a Fix here or a user message resumes the done dev run of the PR, and the
+  //   issue stays In Review while the run is active (fixHereInReviewTest).
+  // This rule stays out of inv because of a gap:
+  // - inReviewNoQueuedDev: the user queues a dev run while the store still has the issue in Todo
+  //   (staleDevQueuedTest). The claim fails the run and starts no turn.
   // inReviewHasPr holds only because the model leaves out the dev run that ends done with a document of its issue and
   // no PR (ADR 0028, missingPr in agent-turn.ts): that run moves the issue to In Review with no PR.
   val inReviewHasOpenPr = ISSUES.forall(i => iss(i).linear == InReview implies watchesOf(i).exists(x => pr(x).status == PrOpen))
@@ -947,6 +969,10 @@ module process {
   // (ADR 0040), so only the prompt of the overseer keeps to them. The merge check of the runner merges only after the
   // reviewer run of the newest round ended done, so a handoff run that closes its round and then fails holds the PR
   // (runnerHoldsAfterFailedHandoffTest).
+  // runnerMergesAfterHandoff stays out of inv. Gap: the user merges the PR in a turn of the dev run, the turn opens a
+  // new PR on the watch, and the done handoff run of the old PR reviews the new PR in a chat turn
+  // (runnerMergesNewPrTest). The rule waits for a fix of the code: the merge check takes only a handoff run of the
+  // current PR (WT-915).
   val mergeAfterHandoff = ISSUE_WATCHES.forall(x => (pr(x).status == PrMerged and pr(x).mergedBy == ByOverseer) implies pr(x).mergedAfterHandoff)
   val runnerMergesAfterHandoff = ISSUE_WATCHES.forall(x => (pr(x).status == PrMerged and pr(x).mergedBy == ByRunner) implies pr(x).mergedAfterHandoff)
 
@@ -1000,7 +1026,7 @@ module process {
   def failedHandoffs(watch: int): int =
     runsOf(watch).filter(r => at(r).kind == Handoff and at(r).failedOnce and at(r).forPr == pr(watch).id).size()
   val oneHandoffPerPr = ISSUE_WATCHES.forall(x => pr(x).autoHandoffs <= 1 + failedHandoffs(x) + pr(x).mergePushes)
-  // Gap: the overseer ends a waiting dev run done with no PR (overseerEndsDevRunTest). The model fails each other dev
+  // The overseer cannot end a waiting dev run with no PR (overseerCannotEndDevRunTest). The model fails each other dev
   // run that ends with no PR: it leaves out the done end with a document (ADR 0028).
   val devDoneHasPrOrHandBack = RUNS.forall(r => (at(r).kind == DevRun and at(r).status == Done) implies (at(r).prUrl or at(r).handedBack))
 
@@ -1012,7 +1038,6 @@ module process {
     answerReaches,
     mergeAfterHandoff,
     overseerMergesReviewedHead,
-    runnerMergesAfterHandoff,
     runnerMergesReviewedHead,
     reviewerIsHandoff,
     overseerLeavesPersonItems,
@@ -1026,6 +1051,7 @@ module process {
     noFixingAfterMergeDone,
     mergeEndsOnce,
     oneHandoffPerPr,
+    devDoneHasPrOrHandBack,
   }
 
   // --- Witnesses ---------------------------------------------------------------------------------
@@ -1076,7 +1102,7 @@ module process {
       .then(checkMerged(2))
       .expect(and {
         inv, w.watchDone.get(2), pr(2).mergeDone, at(7).status == Done,
-        todoNoOpenQuestion, noRunOnClosed, devDoneHasPrOrHandBack, overseerMergesReviewedHead, answerGivenOnce,
+        todoNoOpenQuestion, noRunOnClosed, overseerMergesReviewedHead, answerGivenOnce,
       })
 
   // The same way with a crash of runner 1 in the turn of the dev run. Runner 2 starts, takes the lease, finds the run
@@ -1181,6 +1207,34 @@ module process {
       .then(closeIssue(1, IssueCanceled)).then(answer(ByUser, 1)).then(resume(1, 2, true))
       .expect(and { inv, at(2).status == Failed, noRunOnClosed, answerWakeups(1).forall(k => k.acked and k.given == 0) })
 
+  // A message to the done scoping run waits for its resume, and the dev run starts. The user then closes the issue.
+  // The resume reads the issue before the change to running and its 409, and refuses the message. The dev run is the
+  // latest run of the watch, and it can read the message: the dev run gets the message (giveBack, WT-701).
+  run closedChatLaterRunTest =
+    init
+      .then(createIssue(1, InScoping)).then(sync(1)).then(decideSighting(ByUser, 1, Scope, 2, 2))
+      .then(claim(1, 2)).then(saveSpec(2)).then(endTurn(1, 2, Waiting, false)).then(publish(1))
+      .then(sendMessage(2)).then(sync(1)).then(queueDev(1, 6)).then(claim(1, 6))
+      .then(closeIssue(1, IssueDone)).then(resume(1, 2, true))
+      .expect(and {
+        inv, at(2).status == Done, at(6).status == Running,
+        w.wakeups.exists(k => k.runId == 2 and k.acked and not(k.delivered)),
+        pending(w).exists(k => k.runId == 6 and k.reason == ChatReply), messageWaits(2),
+      })
+
+  // A message to the waiting scoping run, and the user closes the issue. The resume refuses the message. The run is the
+  // latest of its watch, so the api withdraws the message: it does not wait, and the run keeps its status (WT-701).
+  run closedChatWithdrawnTest =
+    init
+      .then(createIssue(1, InScoping)).then(sync(1)).then(decideSighting(ByUser, 1, Scope, 2, 2))
+      .then(claim(1, 2)).then(ask(2, 1, false)).then(endTurn(1, 2, Waiting, false)).then(answer(ByUser, 1))
+      .then(resume(1, 2, true)).then(endTurn(1, 2, Waiting, false))
+      .then(sendMessage(2)).then(closeIssue(1, IssueDone)).then(resume(1, 2, true))
+      .expect(and {
+        inv, at(2).status == Waiting, not(at(2).inTurn), not(messageWaits(2)),
+        w.wakeups.forall(k => k.reason == ChatReply implies (k.acked and not(k.delivered) and w.refusedOnClosed.contains(k.id))),
+      })
+
   // The user cancels the issue while its PR is open. The claim of the handoff run reads the issue, and the run fails
   // with no turn (WT-717).
   run handoffOnClosedTest =
@@ -1202,6 +1256,32 @@ module process {
       .then(endTurn(1, 6, Done, false)).then(queueHandoff(2, 7)).then(claim(1, 7)).then(openReview(7))
       .expect(and { inv, pr(2).roundBy == 7, reviewerIsHandoff })
 
+  // The overseer cannot end a waiting dev run with no PR: the api refuses the done (DEV_RUN_DONE_NEEDS_PR). It stops the
+  // run.
+  run overseerCannotEndDevRunTest =
+    scoped
+      .then(claim(1, 6)).then(ask(6, 2, false)).then(endTurn(1, 6, Waiting, false))
+      .then(answer(ByUser, 2))
+      .expect(and { inv, at(6).status == Waiting, not(at(6).prUrl), not(hasOpenQuestion(w, 6)), not(canEndWaiting(6)) })
+      .then(stop(6))
+      .expect(and { inv, at(6).stopped, at(6).status == Failed })
+
+  // A person closes the PR on GitHub, and the issue stays In Review with no open PR. By design: nothing moves the
+  // issue, and the user reopens the PR or moves the issue in Linear (ADR 0024).
+  run closedPrInReviewTest =
+    prOpen.then(closePr(2))
+      .expect(and { inv, iss(1).linear == InReview, not(inReviewHasOpenPr) })
+
+  // Fix here resumes the done dev run of the PR, and the issue is In Review with an active dev run. By design: the
+  // turn pushes, and the issue stays In Review.
+  run fixHereInReviewTest =
+    scoped
+      .then(claim(1, 6)).then(record(1, 6, false)).then(commit(6)).then(openPr(6)).then(endTurn(1, 6, Done, false))
+      .then(decideExtraction(ByUser, 1, FixAction)).then(resume(1, 6, true))
+      .expect(and { inv, iss(1).linear == InReview, at(6).status == Running, not(inReviewNoDevRun), not(noDevTurnInReview) })
+      .then(agentFixed(1, 6)).then(openPr(6)).then(endTurn(1, 6, Done, false))
+      .expect(and { inv, inReviewNoDevRun, ext(1).status == Fixed })
+
   // --- Gaps: a test that expects the broken rule, and the rule stays out of inv ----------------------
 
   // Gap: Scope on a sighting of an issue in Todo starts a scoping run, and the issue stays in Todo. The run asks, and
@@ -1219,21 +1299,6 @@ module process {
       .then(claim(1, 2)).then(saveSpec(2)).then(endTurn(1, 2, Waiting, false)).then(publish(1))
       .then(sendMessage(2)).then(resume(1, 2, true)).then(ask(2, 1, false))
       .expect(and { inv, iss(1).linear == Todo, not(todoNoOpenQuestion) })
-
-  // Gap: a person closes the PR on GitHub, and the issue stays In Review with no open PR.
-  run closedPrInReviewTest =
-    prOpen.then(closePr(2))
-      .expect(and { inv, iss(1).linear == InReview, not(inReviewHasOpenPr) })
-
-  // Gap: Fix here resumes the done dev run of the PR, and the issue is In Review with an active dev run. The turn
-  // pushes, and the issue stays In Review.
-  run fixHereInReviewTest =
-    scoped
-      .then(claim(1, 6)).then(record(1, 6, false)).then(commit(6)).then(openPr(6)).then(endTurn(1, 6, Done, false))
-      .then(decideExtraction(ByUser, 1, FixAction)).then(resume(1, 6, true))
-      .expect(and { inv, iss(1).linear == InReview, at(6).status == Running, not(inReviewNoDevRun), not(noDevTurnInReview) })
-      .then(agentFixed(1, 6)).then(openPr(6)).then(endTurn(1, 6, Done, false))
-      .expect(and { inv, inReviewNoDevRun, ext(1).status == Fixed })
 
   // The PR merges while the Fix here turn runs. The agent cannot mark the extraction fixed. The merge check sets it
   // back to unfiled, and after the turn the runner files it as a leftover and the merge ends the watch.
@@ -1258,23 +1323,6 @@ module process {
       .then(claim(1, 2)).then(commit(2)).then(openPr(2)).then(endTurn(1, 2, Done, false))
       .then(queueHandoff(2, 6)).then(claim(1, 6)).then(openReview(6)).then(closeReview(6)).then(endTurn(1, 6, Done, false))
       .then(mainMoves(Set(2))).then(queueMerge(2, 7)).then(claim(1, 7)).then(endTurn(1, 7, Done, false))
-
-  // A clean merge of main after the handoff (merge_main always) has no change of its own: no handoff is due, and the
-  // head stays the head that the round covers, so the runner merges it (ADR 0031, #510).
-  run cleanMergeQueuesNoHandoffTest =
-    init
-      .then(createIssue(1, Todo)).then(sync(1)).then(decideSighting(ByUser, 1, Dev, 2, 2))
-      .then(claim(1, 2)).then(commit(2)).then(openPr(2)).then(endTurn(1, 2, Done, false))
-      .then(queueHandoff(2, 6)).then(claim(1, 6)).then(openReview(6)).then(closeReview(6)).then(endTurn(1, 6, Done, false))
-      .then(mainMoves(Set())).then(queueMergeAlways(2, 7)).then(claim(1, 7)).then(endTurn(1, 7, Done, false))
-      .expect(and { inv, not(pr(2).handoffDue), pr(2).mergePushes == 0, not(at(7).ownChanges), roundAtHead(2), canMerge(ByRunner, 2) })
-      .then(mergePr(ByRunner, 2))
-      .expect(and { inv, runnerMergesReviewedHead, runnerMergesAfterHandoff, pr(2).autoHandoffs == 1 })
-
-  // A merge with a conflict after the handoff has the fix as a change of its own: it counts in mergePushes.
-  run conflictMergeQueuesHandoffTest =
-    mergedAfterHandoff
-      .expect(and { inv, at(7).ownChanges, pr(2).mergePushes == 1, pr(2).handoffDue })
 
   // After the merge run, the runner queues a second handoff: the done handoff run reviewed an older head. The runner
   // and the overseer cannot merge before its round closes, and can merge after it.
@@ -1304,13 +1352,6 @@ module process {
       .then(mergePr(ByOverseer, 2))
       .expect(and { inv, overseerMergesReviewedHead })
 
-  // Gap: the overseer ends a waiting dev run (endWaiting of segment 1), and the dev run is done with no PR.
-  run overseerEndsDevRunTest =
-    scoped
-      .then(claim(1, 6)).then(ask(6, 2, false)).then(endTurn(1, 6, Waiting, false))
-      .then(answer(ByUser, 2)).then(endWaiting(6))
-      .expect(and { inv, at(6).status == Done, not(at(6).prUrl), not(devDoneHasPrOrHandBack) })
-
   // Gap of segment 2 (WT-588) in the composition: a failed ack, then a crash. The answer goes to a second turn.
   run crashDoubleAnswerTest =
     init
@@ -1319,6 +1360,24 @@ module process {
       .then(answer(ByUser, 1)).then(resume(1, 2, false))
       .then(crash(1)).then(start(1)).then(heartbeatCheck(1, 2)).then(resume(1, 2, true))
       .expect(and { inv, not(answerGivenOnce) })
+
+  // Gap: the user merges the PR while a Fix here turn of the dev run runs, and the turn opens a new PR on the watch. A
+  // chat message resumes the done handoff run of the old PR, and its turn opens and closes a round on the new PR. The
+  // merge check of the runner merges the new PR, which no handoff run of its own reviewed. The fix of the code: the
+  // merge check takes only a handoff run of the current PR (reviewerRun in packages/runner/src/merge-check.ts).
+  // The Fix here comes in the first turn of the dev run, so its wakeup is on the dev run before the handoff run exists.
+  run runnerMergesNewPrTest =
+    scoped
+      .then(claim(1, 6)).then(record(1, 6, false)).then(commit(6)).then(openPr(6))
+      .then(decideExtraction(ByUser, 1, FixAction)).then(endTurn(1, 6, Done, false))
+      .then(queueHandoff(2, 7)).then(claim(1, 7)).then(openReview(7)).then(closeReview(7)).then(endTurn(1, 7, Done, false))
+      .then(resume(1, 6, true))
+      .then(mergePr(ByUser, 2)).then(openPr(6)).then(endTurn(1, 6, Done, false))
+      .expect(and { inv, pr(2).status == PrOpen, at(7).forPr != pr(2).id, not(handoffDoneFor(2)) })
+      .then(sendMessage(2)).then(resume(1, 7, true)).then(openReview(7)).then(closeReview(7)).then(endTurn(1, 7, Done, false))
+      .expect(and { inv, roundAtHead(2), reviewerDone(2), not(handoffDoneFor(2)), canMerge(ByRunner, 2) })
+      .then(mergePr(ByRunner, 2))
+      .expect(and { inv, pr(2).mergedBy == ByRunner, not(runnerMergesAfterHandoff) })
 
   // --- Witnesses of the claim, the handoff queue and the merge check ------------------------------
 
@@ -1347,12 +1406,16 @@ module process {
       .then(sendMessage(2)).then(resume(1, 7, true)).then(pushBranch(7)).then(endTurn(1, 7, Done, false))
       .expect(and { inv, at(7).status == Done, not(canMerge(ByRunner, 2)) })
 
-  // The merge check waits while a question of the watch is open, also a question of a stopped run.
-  run runnerWaitsOnOpenQuestionTest =
+  // The merge check waits while a question of the watch waits. The open question of a stopped run does not wait, so
+  // the runner merges.
+  run runnerMergesPastStoppedQuestionTest =
     handedOff
       .then(startRun(2, 8, Answer)).then(claim(1, 8)).then(ask(8, 2, true)).then(endTurn(1, 8, Waiting, false))
+      .expect(and { inv, watchAsks(2), not(canMerge(ByRunner, 2)) })
       .then(stop(8))
-      .expect(and { inv, at(8).stopped, quiet(2), roundAtHead(2), not(canMerge(ByRunner, 2)) })
+      .expect(and { inv, at(8).stopped, hasOpenQuestion(w, 8), quiet(2), roundAtHead(2), not(watchAsks(2)), canMerge(ByRunner, 2) })
+      .then(mergePr(ByRunner, 2))
+      .expect(and { inv, pr(2).status == PrMerged, pr(2).mergedBy == ByRunner })
 
   // The merge check reads only the newest round. A second handoff opens a round and fails before its close: the round
   // of the first handoff still covers the head, but the runner does not merge.

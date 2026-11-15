@@ -43,6 +43,7 @@ Work from the root of the checkout, on `main`. Do not edit code here. Code chang
 | A push came after the review (the newest round covers an older head) | Do not merge. Read the merge verdict at the head (see below). When it has no "pushed after review" reason, the commits after the round are only a clean merge of `main`: start no handoff, and the merge check of the runner merges the head. Else, when the PR has no hand back (see below), start a handoff, so that a review round covers the head. |
 | A PR is stacked on another PR | Wait for the base PR. Then `gh pr edit N --base main` and start a merge run, or a handoff when the PR has no hand back (see below). |
 | A watch has no PR and no more work | `wt POST /watches/:id/done`. |
+| A run waits with no open question and no more work | A scoping run: end it with `wt PATCH /runs/:id '{"status":"done"}'`. A dev run: do not end it done. The api refuses the done of a dev run with no PR (409). Stop it with `wt POST /runs/:id/stop`, or send it a message. |
 
 Merge only a head that a closed round covers, only after a handoff run of the PR ended done, and only when the
 watch has no active run. Never merge right after a merge run: its head can have changes of its own (ADR 0021). A

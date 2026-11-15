@@ -58,12 +58,11 @@ module base {
     mergeEnds: int,
     // A dev run or a merge run ended done with this PR, and the runner did not queue its handoff yet.
     handoffDue: bool,
-    // A merge run with changes of its own made the handoff due.
+    // A merge run made the handoff due.
     dueByMerge: bool,
     // The handoff runs of this PR that the runner queued.
     autoHandoffs: int,
-    // The ends of the merge runs of this PR that ended done with changes of their own: each pushes a head that no
-    // round covers. A clean merge of main does not count: the merge verdict passes its head (ADR 0031).
+    // The ends of the merge runs of this PR that ended done: each pushes a new head that no round covers.
     mergePushes: int,
     // --- The composition (process.qnt) ---
     // The clock of the last push to the head of the PR: open_pr of a dev run, push_branch of a handoff run, the end
@@ -101,9 +100,6 @@ module base {
     // when it was queued.
     baseSha: int,
     forPr: int,
-    // A merge run that ended done made commits with changes of their own after the newest round: the fix of a
-    // conflict (ownCommits in packages/runner/src/github.ts). A clean merge of main has none (ADR 0031).
-    ownChanges: bool,
     // --- Segment 4 (implementation) ---
     // The clock at the create of the run. The latest run of a watch gets the chat messages.
     createdAt: int,
@@ -279,14 +275,16 @@ module base {
     // The runs whose claim or resume started a turn while Linear had their issue Done or Canceled.
     startsOnClosed: Set[int],
     // The wakeups that a resume acked with no turn, as Linear had the issue of the run Done or Canceled. In
-    // process.qnt also as the PR of a handoff, merge or answer run was not open.
+    // process.qnt also as the PR of a handoff, merge or answer run was not open. An answer has a delivered ack. A
+    // chat-reply wakeup of a closed issue has an ack with delivered false, and it is here only when the api withdrew
+    // its message (refuseChatIds). A chat-reply wakeup of a PR that is not open has a delivered ack.
     refusedOnClosed: Set[int],
     // --- The composition (process.qnt) ---
     // The dev runs that started a turn (a claim or a resume) while Linear had their issue In Review.
     devTurnsInReview: Set[int],
   }
 
-  pure val noRun: Run = { status: NoRun, kind: Scoping, inTurn: false, asked: false, turnBy: 0, updatedAt: 0, baseSha: 0, forPr: 0, ownChanges: false,
+  pure val noRun: Run = { status: NoRun, kind: Scoping, inTurn: false, asked: false, turnBy: 0, updatedAt: 0, baseSha: 0, forPr: 0,
     // --- Segment 4 (implementation) ---
     createdAt: 0, heldBy: Set(), base: 0, session: false, dirty: false, ahead: false, prUrl: false, prInto: 0,
     handedBack: false, pushed: Set(), chatBefore: NoRun, turnPr: NoCall, turnHandedBack: false,
@@ -432,22 +430,46 @@ module base {
   pure def latestRunOf(w: World, watch: int): int =
     runsOf(watch).fold(0, (a, r) => if (runExists(w, r) and (a == 0 or w.runs.get(r).createdAt > w.runs.get(a).createdAt)) r else a)
 
+  // The give back of a message of r whose chat-reply wakeup got an ack with delivered false (giveBackMessage in
+  // packages/api/src/routes/messages.ts): the latest run of the watch gets a chat-reply wakeup when it is another run
+  // with a session that is not stopped, else the message waits.
+  pure def giveBack(w: World, r: int): World = {
+    val watch = runWatch.get(r)
+    val latest = latestRunOf(w, watch)
+    if (latest != 0 and latest != r and w.runs.get(latest).session and canWake(w, latest))
+      { ...w, msgWaits: w.msgWaits.set(watch, false),
+        wakeups: w.wakeups.union(Set({ id: w.clock, reason: ChatReply, runId: latest, ref: 0, acked: false, delivered: true, given: 0 })) }
+    else { ...w, msgWaits: w.msgWaits.set(watch, true) }
+  }
+
+  // An agent of the run can still read a user message: the run is not stopped, and it has a session or it is not done
+  // or failed (laterReader in packages/api/src/routes/messages.ts).
+  pure def canRead(w: World, r: int): bool =
+    runExists(w, r) and not(w.runs.get(r).stopped) and (w.runs.get(r).session or not(Set(Done, Failed).contains(w.runs.get(r).status)))
+
+  // The ack of the chat-reply wakeups ids of r that a resume refused on a closed issue, with delivered false and refused
+  // true (refuseMessage in packages/api/src/routes/extractions.ts, WT-701). The api decides under its write lock. When
+  // the latest run of the watch is a later run that can still read the message (canRead), the message goes back to it
+  // (giveBack). Else the api withdraws the message: it does not wait, and the ids go into refusedOnClosed. The api
+  // also sets the extraction of a Fix here message back to unfiled. Segment 5 (extractions.qnt) has Fix here and no
+  // closed issue, so the model leaves out that step.
+  pure def refuseChatIds(w: World, r: int, ids: Set[int]): World = {
+    val y = { ...w, wakeups: w.wakeups.map(k => if (ids.contains(k.id)) { ...k, acked: true, delivered: false } else k) }
+    val latest = latestRunOf(w, runWatch.get(r))
+    if (ids.size() == 0) w
+    else if (latest != 0 and latest != r and canRead(w, latest)) giveBack(y, r)
+    else { ...y, refusedOnClosed: y.refusedOnClosed.union(ids) }
+  }
+
   // POST /runs/:id/stop, in one write: the run fails with stoppedAt, its turn ends, and each pending wakeup of the
   // run gets an ack with delivered false, because no agent got it. The model has only turn wakeups, so the stop
   // acks each one. It leaves out the run-stopped wakeup of the runner. The stop gives back the message of each
-  // chat-reply that it acks (giveBackMessage in packages/api/src/routes/messages.ts): the latest run of the watch
-  // gets a chat-reply wakeup when it is another run with a session that is not stopped, else the message waits.
+  // chat-reply that it acks (giveBack).
   pure def stopRun(w: World, r: int): World = {
     val y = setRun(w, r, x => { ...x, status: Failed, inTurn: false, turnBy: 0, stopped: true })
     val back = y.wakeups.exists(k => k.runId == r and not(k.acked) and k.reason == ChatReply)
     val z = { ...y, wakeups: y.wakeups.map(k => if (k.runId == r and not(k.acked)) { ...k, acked: true, delivered: false } else k) }
-    val watch = runWatch.get(r)
-    val latest = latestRunOf(z, watch)
-    if (not(back)) z
-    else if (latest != 0 and latest != r and z.runs.get(latest).session and canWake(z, latest))
-      { ...z, msgWaits: z.msgWaits.set(watch, false),
-        wakeups: z.wakeups.union(Set({ id: w.clock, reason: ChatReply, runId: latest, ref: 0, acked: false, delivered: true, given: 0 })) }
-    else { ...z, msgWaits: z.msgWaits.set(watch, true) }
+    if (back) giveBack(z, r) else z
   }
 
   // POST /runs/:id/interrupt from the process by. 409 (no change) when the run is not running, or when it

@@ -581,6 +581,18 @@ describe("fix here", () => {
     expect(await userMessages(client, run.watchId!)).toEqual([]);
   });
 
+  // The runner refuses the message on a closed issue, so Fix here would only unfile the extraction again (WT-701).
+  it.each(["Done", "Canceled"])("refuses Fix here when the issue of the watch is %s in the store", async (status) => {
+    const { call, client, run, e } = await inWorktree();
+    await client.issues.upsert([issueInput({ key: "WT-1", status })]);
+    expect(await call("POST", `/extractions/${e.id}/fix-here`)).toEqual({
+      status: 409,
+      body: { error: "issue WT-1 is closed: file the extraction" },
+    });
+    expect(await client.extractions.get(e.id)).toMatchObject({ status: "unfiled" });
+    expect(await userMessages(client, run.watchId!)).toEqual([]);
+  });
+
   it("refuses Fix here when the latest run of the watch is stopped: no agent reads the message", async () => {
     const { call, client, run, e } = await inWorktree();
     await client.runs.update(run.id, { status: "waiting" });
@@ -1218,6 +1230,102 @@ describe("fix here", () => {
       await client.watches.reopen(run.watchId!);
       expect(await client.extractions.unfix(e.id)).toMatchObject({ status: "unfiled" });
       // The unfiled extraction blocks Mark done again.
+      expect(await call("POST", `/watches/${run.watchId}/done`)).toEqual({
+        status: 409,
+        body: { error: "the watch has 1 unfiled extraction" },
+      });
+    });
+  });
+
+  // The runner refused a chat-reply wakeup because the issue of its run is closed or the runner cannot read it. The ack
+  // has refused true, and the api decides under its write lock (WT-701).
+  describe("a refused chat-reply", () => {
+    const chatReplies = async (client: Client) => (await client.wakeups.pending({ team: "WT" })).filter((w) => w.reason === "chat-reply");
+    const waits = async (client: Client, watchId: string) => (await client.inProgress.list()).find((w) => w.id === watchId)?.messageWaits;
+
+    it("withdraws the Fix here message when the run is the latest, so the extraction is unfiled and Mark done reports it", async () => {
+      const { call, client, run, e } = await inWorktree();
+      await client.runs.update(run.id, { status: "done" });
+      await client.extractions.fixHere(e.id);
+      const [wakeup] = await chatReplies(client);
+      await client.wakeups.ack(wakeup!.id, { delivered: false, refused: true });
+      expect(await client.extractions.get(e.id)).toMatchObject({ status: "unfiled", decidedBy: null });
+      expect((await userMessages(client, run.watchId!))[0]!.withdrawnAt).not.toBeNull();
+      expect(await chatReplies(client)).toEqual([]);
+      expect(await waits(client, run.watchId!)).toBe(false);
+      expect(await call("POST", `/watches/${run.watchId}/done`)).toEqual({
+        status: 409,
+        body: { error: "the watch has 1 unfiled extraction" },
+      });
+    });
+
+    it("gives the message back with no refused flag, as for an older runner: the extraction stays fixing and the message waits", async () => {
+      const { client, run, e } = await inWorktree();
+      await client.runs.update(run.id, { status: "done" });
+      await client.extractions.fixHere(e.id);
+      const [wakeup] = await chatReplies(client);
+      await client.wakeups.ack(wakeup!.id, { delivered: false });
+      expect(await client.extractions.get(e.id)).toMatchObject({ status: "fixing" });
+      expect((await userMessages(client, run.watchId!))[0]!.withdrawnAt).toBeNull();
+      expect(await waits(client, run.watchId!)).toBe(true);
+    });
+
+    // The later run starts after the runner read the issue and before its ack: the api reads it under the write lock.
+    it("gives the message back to a later run with a session, which gets a chat-reply wakeup", async () => {
+      const { client, run, e } = await inWorktree();
+      await client.runs.update(run.id, { status: "done" });
+      await client.extractions.fixHere(e.id);
+      const [wakeup] = await chatReplies(client);
+      const r2 = await client.watches.startRun(run.watchId!, { kind: "scoping", prompt: "Scope more." });
+      await client.runs.update(r2.id, { status: "running", sdkSessionId: "sdk-2" });
+      await client.wakeups.ack(wakeup!.id, { delivered: false, refused: true });
+      expect((await chatReplies(client)).map((w) => w.runId)).toEqual([r2.id]);
+      expect(await client.extractions.get(e.id)).toMatchObject({ status: "fixing" });
+      expect((await userMessages(client, run.watchId!))[0]!.withdrawnAt).toBeNull();
+    });
+
+    it("keeps the message for a queued later run, which gets it with its session", async () => {
+      const { client, run, e } = await inWorktree();
+      await client.runs.update(run.id, { status: "done" });
+      await client.extractions.fixHere(e.id);
+      const [wakeup] = await chatReplies(client);
+      const r2 = await client.watches.startRun(run.watchId!, { kind: "scoping", prompt: "Scope more." });
+      await client.wakeups.ack(wakeup!.id, { delivered: false, refused: true });
+      expect(await chatReplies(client)).toEqual([]);
+      expect(await client.extractions.get(e.id)).toMatchObject({ status: "fixing" });
+      expect(await waits(client, run.watchId!)).toBe(true);
+      await client.runs.update(r2.id, { status: "running", sdkSessionId: "sdk-2" });
+      expect((await chatReplies(client)).map((w) => w.runId)).toEqual([r2.id]);
+    });
+
+    // A stopped run does not resume, also with a session, so no run reads the message.
+    it("withdraws a user message when the user stopped the later run, also with a session", async () => {
+      const { client, run } = await inWorktree();
+      await client.runs.update(run.id, { status: "done" });
+      await client.watches.addMessage(run.watchId!, { text: "Fix the typo." });
+      const [wakeup] = await chatReplies(client);
+      const r2 = await client.watches.startRun(run.watchId!, { kind: "scoping", prompt: "Scope more." });
+      await client.runs.update(r2.id, { status: "running", sdkSessionId: "sdk-2" });
+      await client.runs.stop(r2.id);
+      await client.wakeups.ack(wakeup!.id, { delivered: false, refused: true });
+      expect((await userMessages(client, run.watchId!)).find((m) => m.text === "Fix the typo.")!.withdrawnAt).not.toBeNull();
+      expect(await chatReplies(client)).toEqual([]);
+      expect(await waits(client, run.watchId!)).toBe(false);
+    });
+
+    // WT-898: the claim of the later run failed with no session, so no run reads the message.
+    it("withdraws a user message when the later run failed with no session, so the message does not block Mark done", async () => {
+      const { call, client, run } = await inWorktree();
+      await client.runs.update(run.id, { status: "done" });
+      await client.watches.addMessage(run.watchId!, { text: "Fix the typo." });
+      const [wakeup] = await chatReplies(client);
+      const r2 = await client.watches.startRun(run.watchId!, { kind: "scoping", prompt: "Scope more." });
+      await client.runs.update(r2.id, { status: "failed", error: "WT-1 is Done. A scoping run needs an open issue." });
+      await client.wakeups.ack(wakeup!.id, { delivered: false, refused: true });
+      expect((await userMessages(client, run.watchId!)).find((m) => m.text === "Fix the typo.")!.withdrawnAt).not.toBeNull();
+      expect(await chatReplies(client)).toEqual([]);
+      expect(await waits(client, run.watchId!)).toBe(false);
+      // The extraction of inWorktree is unfiled, so Mark done reports it, and not the message.
       expect(await call("POST", `/watches/${run.watchId}/done`)).toEqual({
         status: 409,
         body: { error: "the watch has 1 unfiled extraction" },

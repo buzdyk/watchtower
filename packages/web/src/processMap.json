@@ -329,7 +329,7 @@
         {
           "name": "queueHandoff",
           "state": "PrOpen",
-          "what": "After the dev run, or a merge run that ends done with changes of its own, the runner queues the handoff run. After a merge run, a done handoff run before it does not count: no round covers the new head. A clean merge of main queues none.",
+          "what": "After the dev run, or a merge run that ends done, the runner queues the handoff run. After a merge run, a done handoff run before it does not count: no round covers the new head.",
           "test": "prQueueHandoffNoteTest"
         },
         {
@@ -357,15 +357,9 @@
           "test": "prQueueMergeNoteTest"
         },
         {
-          "name": "queueMergeAlways",
-          "state": "PrOpen",
-          "what": "With merge_main always, the runner queues a merge run for a PR that is behind main, also with no conflict.",
-          "test": "prQueueMergeAlwaysNoteTest"
-        },
-        {
           "name": "endRun",
           "state": "PrOpen",
-          "what": "A run of the watch ends. A merge run that ends done brings the PR up to main. With a conflict, its fix makes the handoff due.",
+          "what": "A run of the watch ends. A merge run that ends done brings the PR up to main.",
           "test": "prEndRunNoteTest"
         },
         {

@@ -8,8 +8,9 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it, vi } from "vitest";
 import { ApiRequestError, ApiTimeoutError, type Client, DRAIN_MS, drainedError, Run, RUN_IS_NOT_RUNNING, RUN_IS_RUNNING, RUN_TURN_OF_OTHER_RUNNER, UnreadableRunError, WAKEUP_NOT_PENDING } from "@watchtower/contract";
 import { LinearLastingError, LinearWorkspaceError } from "../src/linear.ts";
+import { SETUP_RUNNER_STOP } from "../src/claim.ts";
 import { DRAINED_NOTE_LOST, DRAINED_PROMPT, drainedPrompt, drainRequest, RESTART_PROMPT, USAGE_LIMIT_PROMPT } from "../src/prompts.ts";
-import { ACTIVITY_FLUSH_MS, createRunner, type RunnerDeps, STOP_ACK_TIMEOUT_MS } from "../src/runner.ts";
+import { ACTIVITY_FLUSH_MS, createRunner, type RunnerDeps, STOP_ACK_TIMEOUT_MS, STOP_JOBS_TIMEOUT_MS } from "../src/runner.ts";
 import { POST_TIMEOUT_MS } from "../src/post.ts";
 import { createWorktrees, type ExecFn } from "../src/worktree.ts";
 import {
@@ -38,6 +39,7 @@ import {
   watchWithRuns,
   type Script,
   memoryBundleFs,
+  fakeProcesses,
 } from "./fakes.ts";
 
 // A claimed scoping run, and how the runner starts its agent.
@@ -79,6 +81,7 @@ function setup(script: Script, heartbeatMs = 60_000, env: NodeJS.ProcessEnv = {}
   // The time for the runner. A test moves it.
   const clock = { now: 0 };
   const runner = createRunner({
+    processes: fakeProcesses(),
     team: "WT",
     bundleFs: memoryBundleFs(),
     lease: TEST_LEASE,
@@ -505,6 +508,7 @@ describe("startRun", () => {
       return [{ name: "get_issue", inputSchema: { type: "object" as const } }];
     };
     const runner = createRunner({
+      processes: fakeProcesses(),
       team: "WT",
       bundleFs: memoryBundleFs(),
       lease: TEST_LEASE,
@@ -739,6 +743,7 @@ describe("startRun", () => {
       yield result();
     });
     const runner = createRunner({
+      processes: fakeProcesses(),
       team: "WT",
       bundleFs: memoryBundleFs(),
       lease: TEST_LEASE,
@@ -1168,7 +1173,7 @@ describe("wakeups", () => {
     await runner.idle();
     expect(worktrees.present).toHaveBeenCalledWith("/repo/.worktrees/wt-12");
     // make worktree gets the branch: scripts/worktree fast-forwards the local branch to origin/<branch>.
-    expect(worktrees.ensureWorktree).toHaveBeenCalledExactlyOnceWith({ key: "WT-12", branch, fetched: true });
+    expect(worktrees.ensureWorktree).toHaveBeenCalledExactlyOnceWith({ key: "WT-12", branch, fetched: true, signal: expect.any(AbortSignal) });
     // The same path: the run keeps its worktree.
     expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ worktree: expect.anything() }));
     expect(calls).toHaveLength(1);
@@ -1231,12 +1236,12 @@ describe("wakeups", () => {
     await runner.poll();
     await runner.idle();
     expect(worktrees.present).toHaveBeenCalledWith("/repo/.worktrees/wt-12");
-    expect(worktrees.ensureWorktree).toHaveBeenCalledExactlyOnceWith({ key: "WT-12", branch, fetched: true });
+    expect(worktrees.ensureWorktree).toHaveBeenCalledExactlyOnceWith({ key: "WT-12", branch, fetched: true, signal: expect.any(AbortSignal) });
     // make worktree runs after the run is running, so that the sweep does not remove the worktree again.
     const running = fake.runs.update.mock.calls.findIndex(([, set]) => (set as { status?: string }).status === "running");
     expect(fake.runs.update.mock.invocationCallOrder[running]).toBeLessThan(worktrees.ensureWorktree.mock.invocationCallOrder[0]!);
     expect(fake.runs.update).toHaveBeenCalledWith("run1", { worktree: "/repo/.worktrees/wt-12-again" });
-    expect(github.fetch).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12-again" });
+    expect(github.fetch).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12-again", signal: expect.any(AbortSignal) });
     expect(calls).toHaveLength(1);
     expect(calls[0]!.options.cwd).toBe("/repo/.worktrees/wt-12-again");
     expect(logs).toContain("run run1: /repo/.worktrees/wt-12 was gone, make worktree made /repo/.worktrees/wt-12-again");
@@ -2302,13 +2307,16 @@ describe("a resume on a closed issue", () => {
       expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
     });
 
-    it.each(closed)("gives no turn to a chat-reply wakeup on a $status issue, keeps the run, acks with delivered false and notes", async (found) => {
+    // The ack has refused true: the api gives the message back when a later run of the watch can still read it, else
+    // it withdraws the message (WT-701). The runner reads no watch for it.
+    it.each(closed)("gives no turn to a chat-reply wakeup on a $status issue, keeps the run, acks it as refused and notes", async (found) => {
       const { fake, runner, calls } = resumeSetup(kind, "chat-reply", found);
       await runner.poll();
       await runner.idle();
       expect(calls).toHaveLength(0);
       expect(fake.runs.update).not.toHaveBeenCalled();
-      expect(fake.wakeups.ack.mock.calls).toEqual([["w1", { delivered: false }]]);
+      expect(fake.wakeups.ack.mock.calls).toEqual([["w1", { delivered: false, refused: true }]]);
+      expect(fake.watches.get).not.toHaveBeenCalled();
       expect(fake.runs.addMessage).toHaveBeenCalledWith(
         "run1",
         { text: `Your message did not reach the agent: WT-12 is ${found.status} in Linear.` },
@@ -2491,14 +2499,15 @@ describe("a resume on a closed issue", () => {
       expect(logs.filter((l) => l.includes(".,"))).toHaveLength(0);
     });
 
-    it("gives no turn to a chat-reply wakeup on an issue that the runner cannot read, keeps the run, acks with delivered false and notes", async () => {
+    // No run starts on an issue that the runner cannot read, so the ack is refused, as on a closed issue (WT-701).
+    it("gives no turn to a chat-reply wakeup on an issue that the runner cannot read, keeps the run, acks it as refused and notes", async () => {
       const { fake, runner, calls, linear } = resumeSetup(kind, "chat-reply", open);
       linear.getIssue.mockRejectedValue(new LinearLastingError(gone));
       await runner.poll();
       await runner.idle();
       expect(calls).toHaveLength(0);
       expect(fake.runs.update).not.toHaveBeenCalled();
-      expect(fake.wakeups.ack.mock.calls).toEqual([["w1", { delivered: false }]]);
+      expect(fake.wakeups.ack.mock.calls).toEqual([["w1", { delivered: false, refused: true }]]);
       expect(fake.runs.addMessage).toHaveBeenCalledWith(
         "run1",
         { text: `Your message did not reach the agent: ${gone}` },
@@ -2626,8 +2635,9 @@ describe("a resume on a closed issue", () => {
     },
   );
 
+  // The ack has refused true, and the api decides where the message goes (WT-701).
   it.each(prKinds.flatMap((k) => closed.map((found) => [k.kind, found.status, k, found] as const)))(
-    "gives no turn to a chat-reply wakeup on a waiting %s run on a %s issue, keeps the run, acks with delivered false and notes",
+    "gives no turn to a chat-reply wakeup on a waiting %s run on a %s issue, keeps the run, acks it as refused and notes",
     async (_kind, status, k, found) => {
       const { fake, runner, calls, linear } = setup(async function* () {
         yield init("sdk-1");
@@ -2641,7 +2651,7 @@ describe("a resume on a closed issue", () => {
       await runner.idle();
       expect(calls).toHaveLength(0);
       expect(fake.runs.update).not.toHaveBeenCalled();
-      expect(fake.wakeups.ack.mock.calls).toEqual([["w1", { delivered: false }]]);
+      expect(fake.wakeups.ack.mock.calls).toEqual([["w1", { delivered: false, refused: true }]]);
       expect(fake.runs.addMessage).toHaveBeenCalledWith(
         "run1",
         { text: `Your message did not reach the agent: WT-12 is ${status} in Linear.` },
@@ -3019,6 +3029,39 @@ describe("answers to more than one question", () => {
       expect(logs).toEqual(["ack question-answered q1: Error: api is down. A later poll or the stop acks it.", ...ackLogs]);
     },
   );
+
+  it("waits for the ack of the stop past the bound of the background jobs, and the jobs do not wait more", async () => {
+    const { calls, answer, poll, fake, runner, logs } = api({}, asked(1));
+    fake.wakeups.ack.mockImplementationOnce(async () => {
+      throw new Error("api is down");
+    });
+    answer("q1");
+    await poll();
+    expect(calls).toHaveLength(1);
+    // The merged check of the pr flow hangs on the api.
+    fake.inProgress.list.mockImplementation(() => new Promise(() => {}));
+    void runner.checkMergedPrs();
+    await vi.waitFor(() => expect(fake.inProgress.list).toHaveBeenCalled());
+    const acked = deferred();
+    fake.wakeups.ack.mockImplementation(async (id: string) => {
+      await acked.promise;
+      return wakeup({ id });
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let ended = false;
+      const stopped = runner.stop().then(() => (ended = true));
+      await vi.advanceTimersByTimeAsync(STOP_JOBS_TIMEOUT_MS);
+      expect(logs).toContain(`stop: jobs still running after 5000 ms: pr flow`);
+      expect(ended).toBe(false);
+      acked.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      await stopped;
+      expect(fake.wakeups.ack).toHaveBeenLastCalledWith("w-q1", undefined, { timeoutMs: STOP_ACK_TIMEOUT_MS });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("waits STOP_ACK_TIMEOUT_MS at most at the stop for the ack of a poll that does not answer", async () => {
     const { calls, answer, poll, fake, runner } = api({}, asked(1));
@@ -3775,6 +3818,7 @@ describe("restarts", () => {
       yield result();
     });
     const runner = createRunner({
+      processes: fakeProcesses(),
       team: "WT",
       bundleFs: memoryBundleFs(),
       client: fake as unknown as Client,
@@ -3853,6 +3897,7 @@ describe("restarts", () => {
     // The time that nextPoll adds to the clock of the runner.
     let shift = 0;
     const r = createRunner({
+      processes: fakeProcesses(),
       team: "WT",
       bundleFs: memoryBundleFs(),
       lease,
@@ -4474,7 +4519,8 @@ describe("restarts", () => {
       await a.runner.idle();
       expect(a.calls).toHaveLength(0);
       expect(current()).toMatchObject({ status: "done", error: null });
-      expect(fake.wakeups.ack).toHaveBeenCalledWith("w1", { delivered: false });
+      // The api decides where the refused message goes (WT-701).
+      expect(fake.wakeups.ack.mock.calls).toEqual([["w1", { delivered: false, refused: true }]]);
       expect(pending).toEqual([]);
       expect(fake.runs.addMessage.mock.calls.filter(([, m]) => /did not reach the agent/.test(m.text))).toHaveLength(1);
     });
@@ -4499,7 +4545,8 @@ describe("restarts", () => {
       await a.runner.idle();
       expect(a.calls).toHaveLength(0);
       expect(current()).toMatchObject({ status: "done", error: null });
-      expect(fake.wakeups.ack).toHaveBeenCalledWith("w1", { delivered: false });
+      // The api decides where the refused message goes (WT-701).
+      expect(fake.wakeups.ack.mock.calls).toEqual([["w1", { delivered: false, refused: true }]]);
       expect(pending).toEqual([]);
       expect(fake.runs.addMessage.mock.calls.filter(([, m]) => /did not reach the agent: Linear could not get WT-12/.test(m.text))).toHaveLength(1);
     });
@@ -5055,9 +5102,9 @@ describe("restarts", () => {
       expect(fake.wakeups.ack.mock.calls).toEqual(acks);
     });
 
-    // The flag of stop() aborts only a resume turn. The first turn of a claimed run that stop() catches in the
-    // setup of work() runs, and stop() waits for it.
-    it("runs the first turn of a claimed run when stop comes during the setup of the work", async () => {
+    // stop() aborts the setup of each claimed run with SETUP_RUNNER_STOP (WT-709). No turn starts, and the run is not
+    // failed: the runner interrupts it, as a run that a restart cut, and the next runner puts it back in the queue.
+    it("starts no first turn of a claimed run when stop comes during the setup of the work, interrupts the run with STOPPED, and writes no PATCH status", async () => {
       const { fake, client, run: current } = store(
         run({ kind: "scoping", status: "running", lastHeartbeatAt: null, claimedAt: new Date().toISOString() }),
         [],
@@ -5079,9 +5126,97 @@ describe("restarts", () => {
       const stopping = a.runner.stop();
       gate.resolve();
       await stopping;
-      expect(a.calls).toHaveLength(1);
+      expect(a.calls).toHaveLength(0);
+      expect(fake.runs.interrupt).toHaveBeenCalledExactlyOnceWith(current().id, "The runner stopped before the turn ended.", { runner: a.id });
+      expect(fake.runs.update.mock.calls.filter(([, patch]) => "status" in (patch as object))).toEqual([]);
+      expect(current()).toMatchObject({ status: "interrupted" });
+      // The stop sends no signal to the Linear read: it only aborts the wait for it.
+      expect(a.logs).toContain(
+        `run ${current().id}: the runner stopped during the Linear read of the issue of the setup (abort). The runner interrupts the run, and the next runner puts it back in the queue.`,
+      );
+      // The run has no Agent SDK session: the next runner puts it back in the queue with no error.
+      const b = runner(client, async function* () {
+        yield result();
+      });
+      await b.runner.poll();
+      await b.runner.idle();
+      expect(b.calls).toHaveLength(0);
+      expect(current()).toMatchObject({ status: "queued", error: null });
+    });
+
+    // An error after the start of the turn is not an error of the setup: a stop of the runner before it does not
+    // change how the work handles it. startRun fails the write before the turn, and the run is failed, not interrupted.
+    it("fails a claimed run when the write of startRun fails after stop, and does not interrupt it", async () => {
+      const { fake, client, run: current } = store(
+        run({ kind: "scoping", status: "running", lastHeartbeatAt: null, claimedAt: new Date().toISOString() }),
+        [],
+      );
+      fake.runs.claim.mockResolvedValueOnce(current());
+      const update = fake.runs.update.getMockImplementation()!;
+      let stopping: Promise<void> | undefined;
+      fake.runs.update.mockImplementation(async (id: string, patch: unknown) => {
+        if (!("cwd" in (patch as object))) return update(id, patch);
+        stopping = a.runner.stop();
+        throw new ApiRequestError(500, { error: "boom" });
+      });
+      const a = runner(client, async function* () {
+        yield init("sdk-1");
+        yield result();
+      });
+      await a.runner.claim();
+      await vi.waitFor(() => expect(stopping).toBeDefined());
+      await stopping;
+      await a.runner.idle();
+      expect(a.calls).toHaveLength(0);
       expect(fake.runs.interrupt).not.toHaveBeenCalled();
-      expect(current()).toMatchObject({ status: "done", error: null, sdkSessionId: "sdk-1" });
+      expect(fake.runs.update).toHaveBeenCalledWith(current().id, expect.objectContaining({ status: "failed", runner: a.id }));
+      expect(current()).toMatchObject({ status: "failed" });
+    });
+
+    // The pinning test of WT-709: make worktree gets the abort of the setup with SETUP_RUNNER_STOP, not
+    // STOPPED_BY_USER, and stop() and idle() wait for the exit of make, not only for the abort.
+    it("aborts make worktree of a claimed dev run at stop, and stop and idle wait for the exit of make", async () => {
+      const { fake, client, run: current } = store(
+        run({ kind: "dev", status: "running", lastHeartbeatAt: null, claimedAt: new Date().toISOString() }),
+        [],
+      );
+      fake.runs.claim.mockResolvedValueOnce(current());
+      const worktrees = fakeWorktrees();
+      const exited = deferred();
+      let signal: AbortSignal | undefined;
+      worktrees.ensureWorktree.mockImplementation(async (input) => {
+        signal = input.signal;
+        // As the port: make starts after its wait in the queue.
+        input.onStep?.({ name: "make worktree", signal: "SIGTERM" });
+        await exited.promise;
+        throw signal!.reason;
+      });
+      const a = runner(client, async function* () {
+        yield result();
+      }, { worktrees });
+      await a.runner.claim();
+      await vi.waitFor(() => expect(worktrees.ensureWorktree).toHaveBeenCalled());
+      expect(signal!.aborted).toBe(false);
+      let stopped = false;
+      const stopping = a.runner.stop().then(() => (stopped = true));
+      await settled();
+      expect(signal!.aborted).toBe(true);
+      expect(signal!.reason).toBe(SETUP_RUNNER_STOP);
+      expect(stopped).toBe(false);
+      let idle = false;
+      void a.runner.idle().then(() => (idle = true));
+      await settled();
+      expect(idle).toBe(false);
+      exited.resolve();
+      await stopping;
+      await vi.waitFor(() => expect(idle).toBe(true));
+      expect(a.calls).toHaveLength(0);
+      expect(fake.runs.interrupt).toHaveBeenCalledExactlyOnceWith(current().id, "The runner stopped before the turn ended.", { runner: a.id });
+      expect(fake.runs.update.mock.calls.filter(([, patch]) => "status" in (patch as object))).toEqual([]);
+      expect(current()).toMatchObject({ status: "interrupted" });
+      expect(a.logs).toContain(
+        `run ${current().id}: the runner stopped during make worktree of the setup (SIGTERM). The runner interrupts the run, and the next runner puts it back in the queue.`,
+      );
     });
   });
 });

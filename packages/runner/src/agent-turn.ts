@@ -75,6 +75,10 @@ export type TurnEnd = {
   // The note of drain_stop: the agent stopped the turn at a safe point for a drain. The outcome is interrupted, and
   // the interrupt makes a drained wakeup.
   drained?: string;
+  // True when the abort deadline of the lease aborted the turn (LEASE_LAPSED), also when the end of the turn drops
+  // the error, for example after ask_question or drain_stop, and when the lease is lapsed at the end of the turn, for
+  // example after a lapse during the wait for the activity posts. Another runner can hold the run.
+  leaseLapsed?: boolean;
 };
 
 export const STOPPED = "The runner stopped before the turn ended.";
@@ -649,23 +653,29 @@ export function createAgentTurn({
     if (!flushed) {
       log(`activity ${r.id}: ${activity.pending()} posts not sent after ${ACTIVITY_FLUSH_MS} ms. The run gets its status.`);
     }
+    // Each end of the turn says when the lease lapse aborted it, or when the lease is lapsed at the end. The controller
+    // of the turn left controllers before the wait for the activity posts, so a lapse during that wait does not abort
+    // it. The lease stays lapsed until the next held renew, and a turn that begins during a lapse gets the abort at
+    // once: a lapse at the end thus came in this turn.
+    const end = (ended: TurnEnd): TurnEnd =>
+      abortController.signal.reason === LEASE_LAPSED || leaseLapsed() ? { ...ended, leaseLapsed: true } : ended;
     // The user stopped the run: the api failed it. The end of the turn writes nothing to it.
-    if (stoppedByUser()) return { outcome: "failed", error: STOPPED_BY_USER, stoppedByUser: true };
+    if (stoppedByUser()) return end({ outcome: "failed", error: STOPPED_BY_USER, stoppedByUser: true });
     if (error === null && !stopped) await afterTurn?.();
-    if (stopped && !started) return { outcome: "interrupted", error, stoppedBeforeStart: true };
+    if (stopped && !started) return end({ outcome: "interrupted", error, stoppedBeforeStart: true });
 
     // A stop after the question is a normal pause: run() sets the run waiting.
-    if (tools.asked()) return { outcome: "waiting", error: null };
+    if (tools.asked()) return end({ outcome: "waiting", error: null });
     // The agent stopped at a safe point for a drain, also when the stop of the runner came after the call. The note
     // goes to the messages, and the interrupt makes a drained wakeup: the run resumes with the note. A hand back in
     // the same turn wins: the run ends, as after a hand back with no drain.
     const drainNote = tools.drained();
     if (drainNote !== null && !tools.handedBack()) {
       await endMessage(masked(`The agent stopped at a safe point for a drain of the runner. Note: ${drainNote}`, env));
-      return { outcome: "interrupted", error: null, drained: drainNote };
+      return end({ outcome: "interrupted", error: null, drained: drainNote });
     }
     // A hand back ends the run, also when the stop comes before the turn ends.
-    if (stopped && !tools.handedBack()) return { outcome: "interrupted", error };
+    if (stopped && !tools.handedBack()) return end({ outcome: "interrupted", error });
     // A Claude usage limit stopped the turn. The run is interrupted, also in a chat turn on a waiting run, and
     // resumes after the reset. A query that goes on after a rejected event (for example on overage) and ends
     // with no error is a normal turn.
@@ -673,7 +683,7 @@ export function createAgentTurn({
       const resumeAt = resumeTime(rejected?.resetsAt);
       const limit = rejected?.rateLimitType ?? null;
       const text = `The turn stopped at a Claude usage limit: ${error.replace(/\.+$/, "")}. The run resumes at ${new Date(resumeAt).toISOString()}.`;
-      return { outcome: "interrupted", error: text, usageLimit: { resumeAt, limit } };
+      return end({ outcome: "interrupted", error: text, usageLimit: { resumeAt, limit } });
     }
     // The run waits again, also after a failed chat turn: for the answer to its question, for the turn of an
     // answer, or for the publish of its draft. A hand back ends the run.
@@ -692,14 +702,14 @@ export function createAgentTurn({
             : await answerWait(r.id);
         await endMessage(masked(`${failedTurn(replied)}: ${error.replace(/\.+$/, "")}.${wait}`, env));
       }
-      return { outcome: "waiting", error: null };
+      return end({ outcome: "waiting", error: null });
     }
     // A chat message to a done or failed handoff run whose PR merged or closed. The run keeps its status,
     // a failed run keeps its earlier error, and a message tells the user that the agent did not reply.
     if (chat && notStarted && (chatBefore?.status === "done" || failed) && error) {
       await endMessage(masked(`The agent could not reply: ${error.replace(/\.+$/, "")}.`, env));
-      if (failed) return { outcome: "failed", error: failed.error };
-      return { outcome: "done", error: null };
+      if (failed) return end({ outcome: "failed", error: failed.error });
+      return end({ outcome: "done", error: null });
     }
     // The chat turn did not fix the failed run: it opened no PR, did not hand back and saved no document. A failed
     // open_pr call gives its own error below. A save that Linear refused or that the api did not record does not
@@ -736,7 +746,7 @@ export function createAgentTurn({
         log(`turn of run ${r.id}: ${said}. The run stays failed${kept === error ? "" : " with its earlier error"}.`);
         await endMessage(masked(`${failedTurn(replied)}: ${said}.`, env));
       }
-      return { outcome: "failed", error: kept };
+      return end({ outcome: "failed", error: kept });
     }
     // A dev run ends with a PR, a document or a hand back. An earlier turn can have opened the PR. A chat
     // turn that fixes a failed run with a document gets the checks of a first turn.
@@ -749,7 +759,7 @@ export function createAgentTurn({
         log(`turn of run ${r.id}: ${said}. The run stays failed.`);
         await endMessage(masked(`${failedTurn(replied)}: ${said}.`, env));
       }
-      return { outcome: "failed", error };
+      return end({ outcome: "failed", error });
     }
     // The run that holds the draft waits for the publish, and the publish ends the run done. A clean draft
     // publishes with no click. A draft that the API refuses waits for the user. A turn after the publish
@@ -762,14 +772,14 @@ export function createAgentTurn({
       });
       if (!draft?.completedAt && !draft?.outdated) {
         if (draft && !draft.publishing && !stoppedByUser()) await autoPublish(r.issue, r.id);
-        return { outcome: "waiting", error: null };
+        return end({ outcome: "waiting", error: null });
       }
     }
     // The PR that open_pr gave in the turn, and the hand back of the turn, for the handoff run after a dev run.
     // A call that failed after the push gives no PR here: the handoff reads the PR of the run from the watch.
     const opened = tools.pr();
     const prUrl = opened && "url" in opened ? { prUrl: opened.url } : {};
-    return { outcome: "done", error: null, handedBack: tools.handedBack(), ...prUrl };
+    return end({ outcome: "done", error: null, handedBack: tools.handedBack(), ...prUrl });
   }
 
   // The sentence in the messages after a failed chat turn of a scoping run with no open question. The sentence

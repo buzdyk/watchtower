@@ -46,7 +46,7 @@ describe("the process map", () => {
   it("gives the PR stage steps that do not change the PR as notes of a state, not as moves", () => {
     const pr = machine("pr");
     expect(notesOf(pr, "NoPr").map((n) => n.name)).toEqual(["startDev", "endRun"]);
-    expect(notesOf(pr, "PrOpen").map((n) => n.name)).toEqual(["startDev", "devDone", "queueHandoff", "startHandoff", "startAnswer", "mainMoves", "queueMerge", "queueMergeAlways", "endRun"]);
+    expect(notesOf(pr, "PrOpen").map((n) => n.name)).toEqual(["startDev", "devDone", "queueHandoff", "startHandoff", "startAnswer", "mainMoves", "queueMerge", "endRun"]);
     expect(notesOf(pr, "PrMerged").map((n) => n.name)).toEqual(["startDev", "queueHandoff", "endRun", "checkMerged"]);
     expect(notesOf(pr, "PrClosed").map((n) => n.name)).toEqual(["startDev", "queueHandoff", "endRun"]);
     expect(pr.moves.map((m) => `${m.name}: ${m.from}>${m.to}`)).toEqual([
@@ -162,7 +162,7 @@ describe("the live items", () => {
       sightings: [],
     });
     expect(items.run).toEqual([
-      { id: "r1", label: "WT-12", detail: "scoping", to: "/watches/w1", title: "Sync the issues", apiState: "waiting", state: "Waiting", note: "1 open question" },
+      { id: "r1", label: "WT-12", detail: "scoping", to: "/watches/w1", title: "Sync the issues", apiState: "waiting", state: "Waiting", note: "1 question that waits" },
       { id: "r2", label: "WT-14", detail: "scoping", to: "/watches/w2", title: "Not synced from Linear yet", apiState: "done", state: "Done", note: null },
     ]);
   });

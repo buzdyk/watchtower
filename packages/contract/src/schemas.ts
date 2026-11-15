@@ -185,6 +185,9 @@ export const Question = z.object({
   recommendation: z.string(),
   context: z.string(),
   status: QuestionStatus,
+  // True while the question waits for an answer: it is open, its run is not stopped and its watch is not done.
+  // Derived: status stays open. An answer to an open question that does not wait is stored, and resumes no run.
+  waits: z.boolean(),
   answer: Answer.nullable(),
   adr: AdrUrl.nullable(),
   createdAt: Timestamp,
@@ -248,6 +251,12 @@ export const AnswerQuestion = z
 export const UpdateQuestion = z.object({
   adr: AdrUrl.nullable(),
 });
+
+// The query of GET /questions. waits=true: only the questions that wait (Question.waits). A question that waits is
+// open, so the filter needs no status.
+export const QuestionsQuery = Question.pick({ status: true, issue: true, runId: true })
+  .partial()
+  .extend({ waits: z.literal("true").optional() });
 
 // --- Reviews -----------------------------------------------------------------
 
@@ -523,8 +532,12 @@ export const Wakeup = z.object({
 });
 
 // delivered: false when the runner did not give the user message to the agent: the run has no Agent SDK
-// session, its watch is done, or a later run of the watch exists. The message then waits for a run again.
-export const AckWakeup = z.object({ delivered: z.boolean().default(true) });
+// session, its watch is done, a later run of the watch exists, or the runner refused the turn. The message then
+// waits for a run again. refused: true when the runner refused the turn because the issue of the run is closed or
+// the runner cannot read it (WT-701). Then the api gives the message back only when a later run of the watch can
+// still read it. Else the api withdraws the message, and the extraction of a Fix here message is unfiled again.
+// refused has no effect with delivered true.
+export const AckWakeup = z.object({ delivered: z.boolean().default(true), refused: z.boolean().default(false) });
 
 // --- Suggestions -----------------------------------------------------------
 
@@ -1366,7 +1379,8 @@ export const UpdateRun = z
     // running with it makes the turn of the run the turn of this process. A second runner that read the same
     // wakeup is not a retry: it gets 409 RUN_IS_RUNNING. A change to waiting, done or failed with it gets 409
     // RUN_TURN_OF_OTHER_RUNNER when the turn of the run is of another process, or when the run is interrupted.
-    // That change keeps the runner of the turn. Without it: no check.
+    // That change keeps the runner of the turn. Without it: no check of the turn, and a change to done of a dev run
+    // with no PR after the write, or a clear of the PR of a done dev run, gets 409 DEV_RUN_DONE_NEEDS_PR.
     runner: z.uuid(),
     // Only with status failed. Each open question of the run gets this answer, from watchtower, with no wakeup, in the
     // write that fails the run: no run reads the answer, and the open question does not block Mark done (WT-704).
@@ -1440,6 +1454,9 @@ export const RUN_TURN_OF_OTHER_RUNNER = "the turn of the run is of another runne
 // status or an error, a heartbeat, a publish of the draft of the run, a question of the run, or a finding of a
 // review of the run.
 export const RUN_IS_STOPPED = "the run is stopped";
+// The error of the 409 of a PATCH with no runner to done of a dev run with no PR, or that clears the PR of a done dev
+// run. The end of the runner checks for a hand back or a document with no branch work (ADR 0028).
+export const DEV_RUN_DONE_NEEDS_PR = "only the runner ends a dev run with no PR done";
 // The error of the 409 of a PATCH with handoffShape or handedBack on a run that is not a handoff run.
 export const NOT_A_HANDOFF_RUN = "the run is not a handoff run";
 // The error of the 409 of a PATCH with handoffShape on a run that has another shape: the runner sets it once.
@@ -2071,7 +2088,7 @@ export const InProgressWatch = Watch.extend({
   doneRuns: z.number().int().nonnegative(),
   // The newest run. Null for a watch with no run.
   latestRun: Run.nullable(),
-  // The open questions of the runs of the watch.
+  // The questions of the runs of the watch that wait (Question.waits).
   openQuestions: z.number().int().nonnegative(),
   unfiledExtractions: z.number().int().nonnegative(),
   // True while a user message waits for the agent.

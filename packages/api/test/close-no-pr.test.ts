@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Client } from "@watchtower/contract";
-import { questionInput, setup, syncTodo } from "./helpers.ts";
+import { END_RUNNER, questionInput, setup, syncTodo } from "./helpers.ts";
 
 // A watch with no PR closes when its work is over. A parent watch closes when its draft is published with a child. A
 // check, ops or parent watch that unfiled extractions kept open closes when the last one is filed or dropped.
@@ -60,7 +60,7 @@ async function devRun(client: Client, watchId: string, prUrl: string, extract = 
   await client.runs.update(dev.id, { status: "running" });
   await client.watches.setPr(watchId, { prUrl });
   const recorded = extract ? await client.extractions.record({ runId: dev.id, ...extraction }) : null;
-  await client.runs.update(dev.id, { status: "done" });
+  await client.runs.update(dev.id, { status: "done", runner: END_RUNNER });
   return recorded?.id ?? null;
 }
 

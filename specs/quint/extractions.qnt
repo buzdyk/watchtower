@@ -13,7 +13,7 @@
 // text, the team and the body of an extraction. Chats: a chat is no watch (ADR 0038). The handoff and merge runs, and
 // main that moves. A run whose start fails before it gets its worktree: the model gives a worktree, and an Agent SDK
 // session, to each dev, handoff or merge run after its claim. The message that waits for a run with no
-// session. The window in which a turn has the lock of a Fix here wakeup and has no ack yet (withdrawFixMessage). The
+// session. The window in which a turn has the lock of a Fix here wakeup and has no ack yet (withdrawMessage). The
 // retry of a link or a fix with the same issue or sha, and a second hint question. The window between the GitHub
 // read of fix_extraction and its api call: agentFixed is one step, so the model has no fix where GitHub says OPEN,
 // the PR then merges, and the fixed route accepts before the runner stores the merge.
@@ -43,7 +43,7 @@
 //   agentFixed      POST /extractions/:id/fixed (fix_extraction in packages/runner/src/tools.ts): a run of the
 //                   watch, the extraction is fixing, and the api did not store the merge. fix_extraction first
 //                   reads the PR on GitHub, and calls the api only while it did not merge.
-//   unfix           POST /extractions/:id/unfix: fixing, on a watch that is not done. withdrawFixMessage withdraws
+//   unfix           POST /extractions/:id/unfix: fixing, on a watch that is not done. withdrawMessage withdraws
 //                   the message while no turn got it.
 //   markDone        doneBlocker in packages/api/src/routes/watches.ts: the checks of the base, a message that waits
 //                   (messageWaits), and last the unfiled extractions (unfiledBlock).
@@ -211,7 +211,7 @@ module extractions {
     if (start) queueLatest(y, ISSUE_RUN.get(e), if (x.fileThen == ThenScope) Scoping else DevRun) else y
   }
 
-  // unfixIt: unfiled again, and a chat-reply wakeup of its message with no ack is withdrawn (withdrawFixMessage).
+  // unfixIt: unfiled again, and a chat-reply wakeup of its message with no ack is withdrawn (withdrawMessage).
   pure def unfixIt(x: World, e: int): World = {
     val y = setExt(x, e, z => { ...z, status: Unfiled, error: false, decidedBy: Undecided, decision: NoAction })
     { ...y, wakeups: y.wakeups.map(k => if (k.reason == ChatReply and k.ref == e and not(k.acked)) { ...k, acked: true, delivered: false } else k) }
