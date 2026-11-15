@@ -115,17 +115,21 @@ checkout. So the blocker tells a person to check git on the host too, an IDE or 
 process whose cwd cannot be read, the lock is held, and the blocker names the pids and tells a
 person to wait and not to remove the lock. When `/proc` cannot be read, the blocker gives the
 error, a check with `pgrep -a git` and a check of git on the host, then the same `rm`.
-The supervisor removes only the lock that its own merge step left. Three conditions must be true:
-the merge step timed out, the lock did not exist before the merge step, and the scan finds no git
-process in the checkout. The supervisor reads the lock after the pause of the watchers, just
-before the merge step, and again after a merge step that timed out. The removal is the first step
-of the cleanup after the merge, before `git merge --abort` and the cleanup of
+The supervisor removes only the lock that its own merge step left. Four conditions must be true:
+the merge step timed out, the git of the merge step still ran at the SIGKILL of the timeout, the
+lock did not exist before the merge step, and the scan finds no git process in the checkout. The
+timeout sends SIGTERM first, and a git that exits on SIGTERM removes its own lock. So a lock after
+that git is of another git, for example a git on the host that the scan does not see. The
+supervisor reads the lock after the pause of the watchers, just before the merge step, and again
+after a merge step that timed out. The removal is the first step of the cleanup after the merge,
+before `git merge --abort` and the cleanup of
 [ADR 0035](0035-pull-and-release-merge-origin-main-into-local-commits-and-push-main.md), whether
 HEAD moved or not: git cannot abort or restore while the lock exists. `op_execute` gives the
 result in `lockCleanup`. Each other lock stays: a lock that existed before the merge step, a lock
-when the supervisor cannot read the lock before the merge step, a held lock, and a lock whose
-state is unknown. The summary then gives the blocker line of the lock. When the removal fails,
-the summary gives the stale line and the error. A lock before a run stays a blocker that a person
+when the supervisor cannot read the lock before the merge step, a lock after a git that exited on
+the SIGTERM of the timeout, a held lock, and a lock whose state is unknown. The summary then gives
+the blocker line of the lock. When the removal fails, the summary gives the stale line and the
+error. A lock before a run stays a blocker that a person
 removes: `op_check` and `op_execute` do not remove it. The supervisor does not remove the ref
 locks of a killed `git fetch` or `git push`, or a lock of a git that failed with no timeout.
 `runner` and `up` do not read the lock. A lock age is no rule: `git commit` with an open editor
