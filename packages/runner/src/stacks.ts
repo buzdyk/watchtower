@@ -423,12 +423,10 @@ export function createStackSweep({
     return newest;
   }
 
-  // Clears the cwd of each ended run whose cwd is a gone worktree of .worktrees/ (WT-700): the run card then shows no
-  // command whose cd fails. It runs after the removals and the prune, so a worktree that this sweep removed counts. A
-  // read outside the queue finds the runs to clear. Only then the pass takes a slot of the queue and reads the runs
-  // again: a resume waits for the slot in liveWorktree, makes the worktree again, and writes the cwd again. A run that
-  // does not parse does not stop the pass: the pass writes only the ended runs that parse. A failed write logs once, and
-  // the next sweep tries again.
+  // Clears the cwd of each ended run whose cwd is a gone worktree of .worktrees/ (WT-700), so the run card shows no
+  // command whose cd fails. It runs after the removals and the prune. A first read outside the queue finds the runs. The
+  // writes run in a slot, on a fresh read, so a run that resumed in between keeps its cwd. A run that does not parse does
+  // not stop the pass. The pass stops at the first failed write and logs once. The next sweep tries again.
   async function clearCwds(): Promise<void> {
     const first = await readCwds();
     if (!first || first.length === 0 || stopped.signal.aborted) return;
@@ -438,9 +436,10 @@ export function createStackSweep({
         if (stopped.signal.aborted) return;
         try {
           await client.runs.update(r.id, { cwd: null });
-          logged.delete(`cwd:${r.id}`);
+          logged.delete("cwd:write");
         } catch (err) {
-          once(`cwd:${r.id}`, `the clear of the cwd ${r.cwd} of the run ${r.id} failed: ${message(err)}`);
+          once("cwd:write", `the clear of the cwd ${r.cwd} of the run ${r.id} failed: ${message(err)}`);
+          return;
         }
       }
     });

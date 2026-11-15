@@ -1267,27 +1267,43 @@ describe("the clear of cwd in the sweep", () => {
     expect(cleared(client)).toEqual([["r1", { cwd: null }]]);
   });
 
-  it("logs a failed write once by its key, goes on with the sweep, and tries again on the next sweep", async () => {
+  // A slow api holds the slot of the queue for at most one failed write.
+  it("stops the pass at the first failed write, logs once, goes on with the sweep, and writes all on the next sweep", async () => {
     const repo = await repoWith([]);
     const gone = join(repo, ".worktrees", "wt-1");
     // An orphan stack: the sweep stops it after the clear of cwd.
     const ls = [{ Name: "orphan", Status: "exited(1)", ConfigFiles: join(repo, ".worktrees", "wt-9", "compose.yaml") }];
     const { exec, calls } = fakeExec({}, ls);
+    const { sweep, client, log } = sweepWith(repo, [ofCwd("r1", gone), ofCwd("r2", gone), ofCwd("r3", gone)], [watch("w1", DONE)], exec);
+    client.runs.update.mockRejectedValueOnce(new Error("HTTP 503"));
+    await sweep.sweep();
+    expect(cleared(client)).toEqual([["r1", { cwd: null }]]);
+    const clears = () => log.mock.calls.filter(([m]) => m.includes("clear of the cwd"));
+    expect(clears()).toEqual([[`stacks: the clear of the cwd ${gone} of the run r1 failed: HTTP 503`]]);
+    expect(calls.filter((c) => c.line === "docker compose -p orphan down -v")).toHaveLength(1);
+    await sweep.sweep();
+    expect(cleared(client).slice(1)).toEqual([
+      ["r1", { cwd: null }],
+      ["r2", { cwd: null }],
+      ["r3", { cwd: null }],
+    ]);
+    expect(calls.filter((c) => c.line === "docker compose -p orphan down -v")).toHaveLength(2);
+    expect(clears()).toHaveLength(1);
+  });
+
+  it("logs a failed write once over the sweeps", async () => {
+    const repo = await repoWith([]);
+    const gone = join(repo, ".worktrees", "wt-1");
+    const { exec } = fakeExec();
     const { sweep, client, log } = sweepWith(repo, [ofCwd("r1", gone), ofCwd("r2", gone)], [watch("w1", DONE)], exec);
-    client.runs.update.mockImplementation(async (id) => {
-      if (id === "r1") throw new Error("HTTP 503");
-      return run({ id, cwd: null });
-    });
+    client.runs.update.mockRejectedValue(new Error("HTTP 503"));
     await sweep.sweep();
     await sweep.sweep();
     expect(cleared(client)).toEqual([
       ["r1", { cwd: null }],
-      ["r2", { cwd: null }],
       ["r1", { cwd: null }],
-      ["r2", { cwd: null }],
     ]);
-    expect(calls.filter((c) => c.line === "docker compose -p orphan down -v")).toHaveLength(2);
-    expect(log.mock.calls.filter(([m]) => m.includes("clear of the cwd"))).toEqual([[`stacks: the clear of the cwd ${gone} of the run r1 failed: HTTP 503`]]);
+    expect(log.mock.calls).toEqual([[`stacks: the clear of the cwd ${gone} of the run r1 failed: HTTP 503`]]);
   });
 
   it("logs a failed read of the runs once, and writes nothing", async () => {
