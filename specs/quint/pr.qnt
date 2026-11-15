@@ -15,8 +15,9 @@
 //   queueHandoff    queueHandoff() (turns.ts), after a dev run or a merge run that ends done (WT-590). No handoff when the
 //                   api stored a merge of the PR. After a dev run, no handoff when a handoff run that is not failed
 //                   has an updatedAt at or after the open of the PR. After a merge run, only an active handoff run
-//                   of the PR, or one that ended done after the merge run, counts: the merge run pushed a head that
-//                   no round covers (WT-715). The last dev run must have ended done with the PR, and prState
+//                   of the PR, one that ended done after the merge run, or one that handed back, until a later dev
+//                   run ends done (ADR 0039), counts: the merge run pushed a head that no round covers (WT-715).
+//                   The model leaves the hand back out. The last dev run must have ended done with the PR, and prState
 //                   (github.ts) must give the PR open. A 409 of the create (another run is active) logs a line, and
 //                   the next merge run that ends done tries again.
 //   startHandoff    "Start handoff" on the watch page, or POST /watches/:id/runs {"kind":"handoff"}. The overseer
