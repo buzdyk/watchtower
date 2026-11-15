@@ -54,10 +54,9 @@ function checkHoldPaths(team: Team, settings: TeamSettings) {
   });
 }
 
-// A new version with the given settings. 400 from checkHoldPaths. 409 when base is not the number of the current
-// version, or the settings are equal to the settings of the current version. The write lock (ADR 0014) runs two
-// writes one after the other, so the second gets 409 on its base. The unique index on team and number is a second
-// protection.
+// A new version with the given settings. 409 when base is not the number of the current version, or the settings
+// are equal to the settings of the current version. The write lock (ADR 0014) runs two writes one after the other,
+// so the second gets 409 on its base. The unique index on team and number is a second protection.
 export async function writeSettingsVersion(tx: Store, team: Team, input: WriteSettingsVersion): Promise<SettingsVersion> {
   checkHoldPaths(team, input.settings);
   const current = await currentVersion(tx, team);
