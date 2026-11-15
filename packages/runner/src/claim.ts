@@ -99,6 +99,7 @@ export function createClaim({
   watchPr,
   mergeBaseError,
   handoffShape,
+  maxHandoffRounds,
   beat,
   startRun,
   now,
@@ -145,6 +146,9 @@ export function createClaim({
   mergeBaseError: (open: { url: string; base: string }) => string | null;
   // Picks the shape of a handoff run (ADR 0031).
   handoffShape: ReturnType<typeof createHandoffShape>;
+  // The maxHandoffRounds of the current settings of the team: the round cap of a run whose stored shape has no cap, a
+  // shape from before WT-921.
+  maxHandoffRounds: () => number;
   // Starts the beats of the run, and returns their stop.
   beat: (runId: string) => () => void;
   // Starts the agent of a claimed run.
@@ -292,13 +296,21 @@ export function createClaim({
             throw new Error(`the write of the handoff shape failed: ${message(err)}`);
           });
           const of = picked.range ? ` of ${picked.range.from.slice(0, 7)}..${picked.range.to.slice(0, 7)}` : "";
-          log(`run ${r.id}: the handoff shape is ${picked.proof} (${picked.proofReason}) and ${picked.review} (${picked.reviewReason})${of}`);
+          log(`run ${r.id}: the handoff shape is ${picked.proof} (${picked.proofReason}) and ${picked.review} (${picked.reviewReason})${of}, at most ${picked.maxRounds} review rounds`);
           shape = picked;
+        }
+        // A stored shape from before WT-921 has no round cap, and a run that goes back to the queue keeps it. The first
+        // message then gets the maxHandoffRounds of the current settings, so that a cap of 0 is 0 also for this run. The
+        // stored shape keeps null.
+        let maxRounds = shape.maxRounds;
+        if (maxRounds === null) {
+          maxRounds = maxHandoffRounds();
+          log(`run ${r.id}: the stored handoff shape has no round cap, so the cap comes from max_handoff_rounds of the settings: at most ${maxRounds} review rounds`);
         }
         // The shape gives the steps of the first message, and the turn gives the skills and the lines of the shape. The
         // claimed run has no shape on a first start: the run gets the picked shape, so that the blocks and the stored
         // shape agree.
-        const prompt = withUserMessage(handoffPrompt(prNumber(prUrl), shape), r.prompt);
+        const prompt = withUserMessage(handoffPrompt(prNumber(prUrl), { ...shape, maxRounds }), r.prompt);
         const input = { kind: "handoff", prompt, cwd, branch: branch, worktree: cwd, prUrl } as const;
         await start({ ...r, handoffShape: shape }, input, stopBeats);
         return;

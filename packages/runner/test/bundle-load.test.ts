@@ -181,7 +181,7 @@ describe("the first messages and the chat prompt", () => {
     const handoff = setup({ queue: [run({ kind: "handoff" })], found: inReview });
     await handoff.runner.claim();
     await handoff.runner.idle();
-    expect(handoff.calls[0]!.prompt).toBe(handoffPrompt(9, { proof: "shots", review: "full" }));
+    expect(handoff.calls[0]!.prompt).toBe(handoffPrompt(9, { proof: "shots", review: "full", maxRounds: 2 }));
     expect(append(handoff.calls[0]!.options)).toContain("In the files of that directory and in the steps of your first message, the paths docs/skills/, docs/agents/ and scripts/ are relative to that directory");
     expect(append(handoff.calls[0]!.options)).toContain("A file that is not in that directory, for example scripts/install-deps or scripts/mode-repro, is in the checkout.");
     const answer = setup({ queue: [run({ kind: "answer" })], found: inReview });
@@ -214,7 +214,7 @@ describe("the chat reply prompt", () => {
     fake.runs.get.mockResolvedValue(
       kind === "chat"
         ? run({ issue: null, kind: "chat", ...waiting })
-        : run({ kind: "handoff", ...waiting, branch: "greg/wt-12", worktree: "/wt", handoffShape: { proof: "output", proofReason: "jev", review: "full", reviewReason: "jev", model: null, pOutput: null, pLight: null, outputThreshold: null, lightThreshold: null, skimMaxLines: null, reviewPaths: null, codeLines: null, testLines: null } }),
+        : run({ kind: "handoff", ...waiting, branch: "greg/wt-12", worktree: "/wt", handoffShape: { proof: "output", proofReason: "jev", review: "full", reviewReason: "jev", model: null, pOutput: null, pLight: null, outputThreshold: null, lightThreshold: null, skimMaxLines: null, reviewPaths: null, codeLines: null, testLines: null, maxRounds: 2 } }),
     );
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text })]);
     fake.chats.messages.mockResolvedValue([message({ id: "m1", text })]);

@@ -142,6 +142,7 @@ type Fields = {
   outputProofThreshold: string;
   lightReviewThreshold: string;
   skimMaxLines: string;
+  maxHandoffRounds: string;
   // The text of the model and the effort of each kind of the Run models table. "": the SDK default.
   runModels: Record<ModelKind, { model: string; effort: Effort | "" }>;
 };
@@ -161,6 +162,7 @@ const fieldsOf = (s: TeamSettings): Fields => ({
   outputProofThreshold: String(s.outputProofThreshold),
   lightReviewThreshold: String(s.lightReviewThreshold),
   skimMaxLines: String(s.skimMaxLines),
+  maxHandoffRounds: String(s.maxHandoffRounds),
   runModels: Object.fromEntries(
     MODEL_KINDS.map((kind) => [kind, { model: s.runModels[kind]?.model ?? "", effort: s.runModels[kind]?.effort ?? "" }]),
   ) as Fields["runModels"],
@@ -188,6 +190,8 @@ function fieldErrors(fields: Fields): Partial<Record<SettingKey, string>> {
   if (Number.isNaN(wholeNumber(fields.releaseTestPr, 1))) errors.releaseTestPr = "Give the number of a PR, or leave it empty.";
   const skimMaxLines = wholeNumber(fields.skimMaxLines, 0);
   if (skimMaxLines === null || Number.isNaN(skimMaxLines)) errors.skimMaxLines = "Give a whole number of 0 or more.";
+  const maxHandoffRounds = wholeNumber(fields.maxHandoffRounds, 0);
+  if (maxHandoffRounds === null || Number.isNaN(maxHandoffRounds)) errors.maxHandoffRounds = "Give a whole number of 0 or more.";
   for (const key of THRESHOLDS) if (Number.isNaN(threshold(fields[key]))) errors[key] = "Give a number from 0 to 1.";
   return errors;
 }
@@ -206,12 +210,13 @@ const settingsOf = (fields: Fields): TeamSettings => ({
   outputProofThreshold: threshold(fields.outputProofThreshold),
   lightReviewThreshold: threshold(fields.lightReviewThreshold),
   skimMaxLines: wholeNumber(fields.skimMaxLines, 0)!,
+  maxHandoffRounds: wholeNumber(fields.maxHandoffRounds, 0)!,
   runModels: runModelsOf(fields.runModels),
 });
 
 const THRESHOLDS = ["outputProofThreshold", "lightReviewThreshold"] as const;
 // The fields of a whole number.
-const NUMBERS = ["maxRuns", "releaseTestPr", "skimMaxLines"] as const;
+const NUMBERS = ["maxRuns", "releaseTestPr", "skimMaxLines", "maxHandoffRounds"] as const;
 // The lists of globs, each a textarea with one glob on each line.
 const GLOB_LISTS = ["mergeHoldPaths", "fullReviewPaths", "testPaths"] as const;
 
@@ -233,6 +238,8 @@ const HINTS: Record<SettingKey, string> = {
     "From 0 to 1. A handoff run gets light review when Jev gives light review a probability at or above it, and the PR touches no full review path, unless the size rule gives skim review.",
   skimMaxLines:
     "A whole number of 0 or more. A handoff run with output proof gets skim review when the added and removed lines of the code files of its branch are at most this number (the lines of the test paths do not count), and the PR touches no full review path.",
+  maxHandoffRounds:
+    "A whole number of 0 or more. The most review rounds of a handoff run after its first review: each round fixes the open blockers and reviews the fixes again, and when the run fixes a blocker of the first review, those fixes are round 1. A fix of non-blocking findings alone is no round. After the last round, each open blocker goes to you as a question. With 0, the run fixes no blocker: each blocker of the first review goes to you as a question.",
   runModels:
     "The model and the effort of each turn of a run of the kind, and of its search session. An empty model or the default effort: the default of the Agent SDK. A model that the SDK does not know fails the turn. A change applies to the next turn.",
 };
@@ -258,7 +265,7 @@ const issueKey = (path: string): SettingKey | null => {
   return root === "settings" && key && key in SETTING_LABELS ? (key as SettingKey) : null;
 };
 
-// One Save sends the note and all thirteen keys as one new version, with base the number of the current version. newest
+// One Save sends the note and all fourteen keys as one new version, with base the number of the current version. newest
 // is the number of the newest version of the list, which loads again on a new version.
 function SettingsForm({
   team,
