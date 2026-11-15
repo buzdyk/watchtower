@@ -49,6 +49,8 @@ const events = [
   // The issue left its team: Watch Tower stopped the run and ended the watch, so no row.
   event("run:r3-failed", "run-failed", at(5, 45), { actor: "watchtower", text: "Dev run failed.", detail: "The issue left the team of the watch." }),
   event("watch:w1-done", "watch-done", at(5, 46), { actor: "watchtower", text: "Closed: the issue left its team." }),
+  // The same stop from an api before the migration of done_reason: the actor user, and still no row.
+  event("run:r4-failed", "run-failed", at(5, 40), { text: "Scoping run failed.", detail: "The issue left the team of the watch." }),
   event("extraction:e3-dropped", "extraction-dropped", at(5, 30), { text: "Dropped: three" }),
   event("extraction:e4-filed", "extraction-filed", at(5, 0), { text: "Filed WT-9: four" }),
   // The overseer answered: the api does not give it in the feed of the user, and the script skips it too. On behalf of
@@ -188,6 +190,8 @@ check "extraction-dropped is rejected" '[ "$(count "^rejected feed:extraction-dr
 check "run-failed of the user (a stopped run) is overrode" '[ "$(count "^overrode feed:run-failed WT-1 $pr1$")" = 1 ]'
 check "the run-failed and the watch-done of Watch Tower when the issue left its team give no row" \
   '[[ $out != *"Closed: the issue left its team."* ]] && [ "$(count "^overrode feed:watch-done WT-1 ")" = 0 ]'
+check "a run-failed of the user with the detail of an issue that left its team (an older api) gives no row" \
+  '[[ $out != *"Scoping run failed."* ]] && [ "$(count "^overrode feed:run-failed ")" = 1 ]'
 check "watch-done of the user (Mark done) is overrode" '[ "$(count "^overrode feed:watch-done WT-2 https://github.com/o/r/pull/2$")" = 1 ]'
 check "a message that is not a Fix here message is overrode" \
   '[ "$(count "^overrode feed:message WT-1 $pr1$")" = 1 ] && [[ $out == *"Stop, do it the other way."* ]]'
