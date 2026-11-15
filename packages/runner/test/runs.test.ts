@@ -10830,15 +10830,22 @@ describe("check runs", () => {
       expect(stableIssueId("test-pr:WT:watchtower/release-checks:124")).not.toBe(first);
     });
 
-    // A person closed or deleted the test issue while the PR stays open. Linear gives back the issue with the id also
-    // when it is closed, and refuses the id of a deleted one. The runner tries the id of the next try number, and the
-    // watch starts on the new issue.
+    // A person closed, archived or deleted the test issue while the PR stays open. Linear gives back the issue with the
+    // id also when it is closed or archived, and refuses the id of a deleted one. The runner tries the id of the next
+    // try number, and the watch starts on the new issue. The archived issue has an open status: only its archived flag
+    // makes the runner skip it.
     it.each([
       [
         "closed",
         (linear: ReturnType<typeof setup>["linear"]) =>
           linear.getIssue.mockImplementation(async (key: string) => ({ ...issue({ key }), status: key === "WT-200" ? "Done" : "In Review", closedAt: key === "WT-200" ? "2026-11-01T00:00:00.000Z" : null })),
         "test PR: the Linear issue WT-200 is Done, so the runner makes another issue",
+      ],
+      [
+        "archived",
+        (linear: ReturnType<typeof setup>["linear"]) =>
+          linear.getIssue.mockImplementation(async (key: string) => ({ ...issue({ key }), status: "In Review", closedAt: null, archived: key === "WT-200" })),
+        "test PR: the Linear issue WT-200 is archived, so the runner makes another issue",
       ],
       [
         "deleted",
