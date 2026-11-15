@@ -533,6 +533,10 @@ export function chatWithRuns(overrides: Partial<ChatWithRuns> = {}): ChatWithRun
     closedAt: null,
     extractionId: null,
     askId: null,
+    title: "Look into the logs",
+    titleSource: "prompt",
+    titleRefreshing: false,
+    extractions: { filed: 0, total: 0 },
     runs: [run({ id: "r9", watchId: null, chatId: "c1", issue: null, kind: "chat", status: "done", prompt: "Look into the logs", sdkSessionId: "sdk-9" })],
     suggestions: [],
     searches: [],
@@ -552,8 +556,10 @@ export function chatListItem(overrides: Partial<ChatListItem> = {}): ChatListIte
     extractionId: null,
     askId: null,
     title: "Look into the logs",
+    titleSource: "prompt",
+    titleRefreshing: false,
+    extractions: { filed: 0, total: 0 },
     latestRun: { status: "done" },
-    unfiled: 0,
     ...overrides,
   });
 }

@@ -105,7 +105,8 @@ export const NO_TURN = new Set<string>(["scoping-complete", "file-extraction", "
 const BASE_TOOLS = ["Read", "Glob", "Grep"];
 const DEV_TOOLS = [...BASE_TOOLS, "Edit", "Write", "Bash"];
 // A handoff run starts subagents and runs the skills that the steps of its shape call (ADR 0009, ADR 0031).
-const HANDOFF_TOOLS = [...DEV_TOOLS, "Agent", "Skill"];
+// SendMessage: the main agent sends the reviewer agent of a light review the fixes for its verdicts.
+const HANDOFF_TOOLS = [...DEV_TOOLS, "Agent", "SendMessage", "Skill"];
 // The skills of a handoff run with no stored shape: it started with /handoff-pr before the runner picked shapes, and
 // keeps them on each resume (ADR 0009, ADR 0031). The names in the lists of skills are of skills of the bundle
 // (ADR 0034).
@@ -537,6 +538,7 @@ export function createAgentTurn({
                     checks,
                     scoping,
                     bundle.dir,
+                    implementing,
                   ),
             },
             hooks: {

@@ -20,6 +20,7 @@ import type { GitHubPort } from "./github.ts";
 import { createBranchFiles } from "./branch-files.ts";
 import { teamHandoffShape } from "./handoff-shape.ts";
 import { createHints } from "./hints.ts";
+import { createTitles } from "./title.ts";
 import type { JevPort } from "./jev.ts";
 import type { LinearPort } from "./linear.ts";
 import { createLinearMcp } from "./linear-mcp.ts";
@@ -95,7 +96,7 @@ export type RunnerDeps = {
   // Gives each open sighting a hint (dev or scoping), and each unfiled extraction a probability for each action.
   // Without it (no JEV_API_TOKEN), sightings and extractions get no hint.
   jev?: JevPort;
-  // The least time between two rounds of hints.
+  // The least time between two rounds of hints, and between two rounds of chat titles.
   hintMs?: number;
   // The time after the first failed try to file an extraction. When it has passed, the next failed
   // try reports the error to the API and stops. A lasting Linear error stops after the first try.
@@ -268,8 +269,10 @@ export function createRunner({
   const hints = jev
     ? createHints({ client, jev, branchFiles: branchFilesOf(createBranchFiles({ base: `origin/${prBase}`, log }), order, prBase), log })
     : undefined;
-  // The sync of the Linear issues with its resync, and the Jev hints.
-  const syncing = createSyncJob({ client, team, linear, syncMs, hints, hintMs, log });
+  // The summary titles of the chats of the team, on the period of the hints.
+  const titles = createTitles({ client, query, env, log });
+  // The sync of the Linear issues with its resync, the Jev hints and the chat titles.
+  const syncing = createSyncJob({ client, team, linear, syncMs, hints, hintMs, titles, log });
   // The fetches and pushes of the runner and the updates and checks of the checkout, one at a time.
   const fetchQueue = createFetchQueue(github);
   const { inFetchQueue, fetchOrigin, queuedGithub } = fetchQueue;
@@ -508,6 +511,7 @@ export function createRunner({
         changed = false;
         void syncIssues();
         void syncing.hint();
+        void syncing.title();
         void updateCheckout();
         void queueMerges();
         void checkMergedPrs();
