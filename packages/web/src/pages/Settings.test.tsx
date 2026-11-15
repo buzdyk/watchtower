@@ -114,9 +114,11 @@ describe("settings page", () => {
     expect(rows[0]).toHaveTextContent("Changed: Run models");
   });
 
-  it("the form loads the run models of the version, keeps an entry of a kind that it does not show, and a clear of a kind drops its entry", async ({ signal }) => {
+  it("the form loads the run models of the version, and a clear of a kind drops its entry", async ({ signal }) => {
     const user = setupUser(signal);
-    const stored = { ops: { model: "claude-haiku-5-5", effort: null }, scoping: { model: "claude-sonnet-5-5", effort: "max" as const } };
+    // jsonb gives the shorter key first, so the store gives dev before scoping: another order than the order of the
+    // form, which makes scoping before dev.
+    const stored = { dev: { effort: "high" as const, model: "claude-haiku-5-5" }, scoping: { effort: "max" as const, model: "claude-sonnet-5-5" } };
     const current = settingsVersion({ ...v2, settings: { ...v2.settings, runModels: stored } });
     const writeSettings = vi.fn(async () => settingsVersion({ id: "sv3", number: 3 }));
     const v = view(wt({ settings: async () => current, writeSettings }), "/settings/WT");
@@ -124,12 +126,12 @@ describe("settings page", () => {
     const f = within(el);
     expect(f.getByRole("textbox", { name: "Model of scoping runs" })).toHaveValue("claude-sonnet-5-5");
     expect(f.getByRole("combobox", { name: "Effort of scoping runs" })).toHaveValue("max");
-    // The store gives the kinds in another order: no change.
+    // The compare does not count the order of the kinds: no change.
     expect(el.querySelector(".settings-save")).toHaveTextContent("No change");
     await user.clear(f.getByRole("textbox", { name: "Model of scoping runs" }));
     await user.selectOptions(f.getByRole("combobox", { name: "Effort of scoping runs" }), "");
     await user.click(save(v));
-    expect(writeSettings).toHaveBeenCalledWith("WT", { base: 2, note: "", settings: { ...v2.settings, runModels: { ops: stored.ops } } });
+    expect(writeSettings).toHaveBeenCalledWith("WT", { base: 2, note: "", settings: { ...v2.settings, runModels: { dev: stored.dev } } });
   });
 
   it("the selects show words for the choices; each hint has the hint class, under the control; the number fields are narrow", async () => {
@@ -726,7 +728,7 @@ describe("run models of a version", () => {
     const v3 = settingsVersion({
       id: "sv3",
       number: 3,
-      settings: { ...v2.settings, runModels: { dev: { model: "claude-opus-5-5", effort: "xhigh" }, chat: { model: null, effort: null } } },
+      settings: { ...v2.settings, runModels: { dev: { model: "claude-opus-5-5", effort: "xhigh" }, chat: { model: null, effort: "low" }, check: { model: "claude-haiku-5-5", effort: null } } },
     });
     const v = view(
       wt({ settingsVersions: async () => [v3, v2, v1], settingsVersion: async (_team, number) => ({ 1: v1, 2: v2, 3: v3 })[number]! }),
@@ -734,7 +736,7 @@ describe("run models of a version", () => {
     );
     const changes = await main(v).findByRole("list", { name: "Changed keys" });
     expect(within(changes).getByRole("listitem", { name: "Run models" })).toHaveTextContent(
-      "Run modelsOldnoneNewdev: claude-opus-5-5, extra high effortchat: default model, default effort",
+      "Run modelsOldnoneNewdev: claude-opus-5-5, extra high effortchat: default model, low effortcheck: claude-haiku-5-5, default effort",
     );
   });
 });

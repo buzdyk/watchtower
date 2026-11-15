@@ -213,7 +213,13 @@ describe("team settings", () => {
       [{ base: null, note: "", settings: { ...settings, runModels: { dev: { model: null, effort: "huge" } } } }, "settings.runModels.dev.effort"],
       [{ base: null, note: "", settings: { ...settings, runModels: { dev: { model: "", effort: null } } } }, "settings.runModels.dev.model"],
       [{ base: null, note: "", settings: { ...settings, runModels: { dev: { model: "claude-opus-5-5" } } } }, "settings.runModels.dev.effort"],
-      [{ base: null, note: "", settings: { ...settings, runModels: { nope: { model: null, effort: null } } } }, "settings.runModels"],
+      [{ base: null, note: "", settings: { ...settings, runModels: { nope: { model: null, effort: "low" } } } }, "settings.runModels"],
+      // The supervisor does not read run_models, and the runner does not start a review run (WT-954).
+      [{ base: null, note: "", settings: { ...settings, runModels: { ops: { model: "claude-haiku-5-5", effort: null } } } }, "settings.runModels"],
+      [{ base: null, note: "", settings: { ...settings, runModels: { review: { model: "claude-haiku-5-5", effort: null } } } }, "settings.runModels"],
+      // An entry with no model and no effort is the same as no entry (WT-954).
+      [{ base: null, note: "", settings: { ...settings, runModels: { dev: { model: null, effort: null } } } }, "settings.runModels.dev"],
+      [{ base: null, note: "", settings: { ...settings, runModels: { dev: { model: "  ", effort: "low" } } } }, "settings.runModels.dev.model"],
       [{ base: null, note: "", settings: { ...settings, runModels: null } }, "settings.runModels"],
       [{ base: null, settings }, "note"],
       [{ note: "", settings }, "base"],
@@ -357,6 +363,25 @@ describe("team settings", () => {
       expect(res.body.settings.runModels).toEqual(runModels);
       expect((await call("GET", "/teams/NS/settings")).body.settings.runModels).toEqual(runModels);
     }
+  });
+
+  // ADR 0036, Read: the read drops what the schema does not name, so a stored entry of a kind that the runner does not
+  // read, or an entry that a write refuses, does not fail the read (WT-954). A write trims the model.
+  it("a read drops a stored entry of ops, of an unknown kind or with two nulls, and a write trims the model", async () => {
+    const { db, call } = await setup();
+    const runModels = { ops: { model: "x", effort: null }, gone: { model: "x", effort: null }, chat: { model: null, effort: null }, dev: { model: "y", effort: null } };
+    await db.execute(
+      sql`INSERT INTO team_settings_versions (id, team, number, note, settings, created_at) VALUES (gen_random_uuid(), 'NS', 1, 'old', ${JSON.stringify({ ...settings, runModels })}::jsonb, now())`,
+    );
+    const read = await call("GET", "/teams/NS/settings");
+    expect(read.status).toBe(200);
+    expect(read.body.settings.runModels).toEqual({ dev: { model: "y", effort: null } });
+    expect((await call("GET", "/teams/NS/settings/versions/1")).body.settings.runModels).toEqual({ dev: { model: "y", effort: null } });
+    expect((await call("GET", "/teams/NS/settings/versions")).body[0].settings.runModels).toEqual({ dev: { model: "y", effort: null } });
+    const res = await call("POST", "/teams/NS/settings/versions", { base: 1, note: "", settings: { ...settings, runModels: { dev: { model: " z ", effort: null } } } });
+    expect(res.status).toBe(201);
+    expect(res.body.settings.runModels).toEqual({ dev: { model: "z", effort: null } });
+    expect((await call("GET", "/teams/NS/settings")).body.settings.runModels).toEqual({ dev: { model: "z", effort: null } });
   });
 
   it("a write with the runModels of the current version in another key order gives 409", async () => {

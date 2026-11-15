@@ -1,4 +1,4 @@
-import { type Effort, HOLD_GLOB_MESSAGE, INT4_MAX, isHoldGlob, type RunKind, type TeamSettings } from "@watchtower/contract";
+import { type Effort, HOLD_GLOB_MESSAGE, INT4_MAX, isHoldGlob, MODEL_KINDS, type TeamSettings } from "@watchtower/contract";
 
 // The runner settings of each team (ADR 0036): the groups of the form, each with its heading and its keys.
 export const SETTING_GROUPS = [
@@ -30,9 +30,8 @@ export const SETTING_LABELS: Record<SettingKey, string> = {
   runModels: "Run models",
 };
 
-// The run kinds of the turns of the runner, in the order of the Run models table. Not ops: the supervisor runs it.
-// Not review: the runner does not start a review run.
-export const MODEL_KINDS = ["scoping", "dev", "handoff", "merge", "answer", "chat", "check"] as const satisfies readonly RunKind[];
+// The rows of the Run models table: the model kinds of the contract, in its order.
+export { MODEL_KINDS };
 
 // The words of each effort of the Run models table. The empty value is the SDK default.
 export const EFFORT_LABELS: Record<Effort, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };

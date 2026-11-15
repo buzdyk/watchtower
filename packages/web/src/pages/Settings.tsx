@@ -165,18 +165,15 @@ const fieldsOf = (s: TeamSettings): Fields => ({
   ) as Fields["runModels"],
 });
 
-// The run models of the form. A kind with no model and no effort gets no entry: the SDK default. The form keeps an
-// entry of a kind that it does not show, for example ops.
-const runModelsOf = (fields: Fields["runModels"], base: TeamSettings["runModels"]): TeamSettings["runModels"] => {
-  const shown = new Set<string>(MODEL_KINDS);
-  const kept = Object.fromEntries(Object.entries(base).filter(([kind]) => !shown.has(kind)));
-  const entries = MODEL_KINDS.flatMap((kind) => {
-    const model = fields[kind].model.trim();
-    const effort = fields[kind].effort;
-    return model === "" && effort === "" ? [] : [[kind, { model: model === "" ? null : model, effort: effort === "" ? null : effort }] as const];
-  });
-  return { ...kept, ...Object.fromEntries(entries) };
-};
+// The run models of the form. A kind with no model and no effort gets no entry: the SDK default.
+const runModelsOf = (fields: Fields["runModels"]): TeamSettings["runModels"] =>
+  Object.fromEntries(
+    MODEL_KINDS.flatMap((kind) => {
+      const model = fields[kind].model.trim();
+      const effort = fields[kind].effort;
+      return model === "" && effort === "" ? [] : [[kind, { model: model === "" ? null : model, effort: effort === "" ? null : effort }] as const];
+    }),
+  );
 
 // The error of each field that is not valid in the form.
 function fieldErrors(fields: Fields): Partial<Record<SettingKey, string>> {
@@ -194,9 +191,8 @@ function fieldErrors(fields: Fields): Partial<Record<SettingKey, string>> {
   return errors;
 }
 
-// The settings of the form. A number field with an error gives null or NaN: check fieldErrors before a save. base: the
-// settings that the form edits, for the run models of the kinds that the form does not show.
-const settingsOf = (fields: Fields, base: TeamSettings): TeamSettings => ({
+// The settings of the form. A number field with an error gives null or NaN: check fieldErrors before a save.
+const settingsOf = (fields: Fields): TeamSettings => ({
   mergeMain: fields.mergeMain,
   handoffAfterDev: fields.handoffAfterDev,
   devAfterScoping: fields.devAfterScoping,
@@ -209,7 +205,7 @@ const settingsOf = (fields: Fields, base: TeamSettings): TeamSettings => ({
   outputProofThreshold: threshold(fields.outputProofThreshold),
   lightReviewThreshold: threshold(fields.lightReviewThreshold),
   skimMaxLines: wholeNumber(fields.skimMaxLines, 0)!,
-  runModels: runModelsOf(fields.runModels, base.runModels),
+  runModels: runModelsOf(fields.runModels),
 });
 
 const THRESHOLDS = ["outputProofThreshold", "lightReviewThreshold"] as const;
@@ -298,11 +294,11 @@ function SettingsForm({
 
   const errors = fieldErrors(fields);
   const valid = Object.keys(errors).length === 0;
-  const draft = valid ? settingsOf(fields, base.settings) : null;
+  const draft = valid ? settingsOf(fields) : null;
   // A team with no version saves the defaults as version 1, so only a team with a version can have no change.
   const unchanged = draft !== null && base.number !== null && changedKeys(base.settings, draft).length === 0;
   // The keys of the form that differ from the base. A field with an error differs: the base has no error.
-  const parsed = changedKeys(base.settings, settingsOf(fields, base.settings));
+  const parsed = changedKeys(base.settings, settingsOf(fields));
   const edited = SETTING_KEYS.filter((key) => errors[key] !== undefined || parsed.includes(key));
 
   // A disabled control cannot get focus, so the focus waits for the end of the save.

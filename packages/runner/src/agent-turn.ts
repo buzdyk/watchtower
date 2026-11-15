@@ -308,7 +308,7 @@ export function createAgentTurn({
     // One settings version for the whole turn: the model and the effort of the kind of the run (run_models), for the
     // query and for the search session. The turn records the id with its bundle version.
     const settingsVersionId = settings.versionId();
-    const models = modelOptions(r.kind === null ? undefined : settings.current().runModels[r.kind]);
+    const models = modelOptions(settings.current().runModels, r.kind);
     // A merge run works on its PR as a handoff run does, with only push_branch (ADR 0013). An answer run works on
     // its PR with save_replies, and pushes nothing (ADR 0025).
     const onPr = r.kind === "handoff" || r.kind === "merge" || r.kind === "answer";

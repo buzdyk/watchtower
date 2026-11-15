@@ -2,8 +2,11 @@ import {
   ApiRequestError,
   type ChangeTopic,
   DEFAULT_TEAM_SETTINGS,
+  ModelKind,
   NO_SETTINGS_VERSION_ERROR,
+  type RunKind,
   type RunModel,
+  type RunModels,
   type SettingsVersion,
   type TeamSettings,
 } from "@watchtower/contract";
@@ -174,9 +177,11 @@ function show(key: keyof TeamSettings, settings: TeamSettings): string {
   return String(value);
 }
 
-// The options of query() for the model and the effort of a run kind (run_models, ADR 0036). A kind with no entry, or a
-// null field, passes no option: the SDK default. The search session of the run gets the same options.
-export function modelOptions(entry: RunModel | undefined): { model?: string; effort?: NonNullable<RunModel["effort"]> } {
+// The options of query() for the model and the effort of a run kind (run_models, ADR 0036). A kind with no entry, a
+// kind that is not a model kind (ops, review, a run with no kind), or a null field passes no option: the SDK default.
+export function modelOptions(runModels: RunModels, kind: RunKind | null): { model?: string; effort?: NonNullable<RunModel["effort"]> } {
+  const model = ModelKind.safeParse(kind);
+  const entry = model.success ? runModels[model.data] : undefined;
   return {
     ...(entry?.model ? { model: entry.model } : {}),
     ...(entry?.effort ? { effort: entry.effort } : {}),

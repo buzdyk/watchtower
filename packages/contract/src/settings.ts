@@ -16,15 +16,34 @@ export const AutoMerge = z.enum(["never", "rules"]);
 
 // The reasoning effort of a run: the effort option of query() in the Agent SDK.
 export const Effort = z.enum(["low", "medium", "high", "xhigh", "max"]);
+// The run kinds whose turns read run_models, in the order of the Run models table of the web app. Not ops: the
+// supervisor runs it, and it does not read run_models. Not review: the runner does not start a review run.
+export const ModelKind = RunKind.extract(["scoping", "dev", "handoff", "merge", "answer", "chat", "check"]);
+export const MODEL_KINDS = ModelKind.options;
 // The model and the effort of the runs of one kind. Null: the runner does not pass that option, so the run gets the
 // default of the SDK. The model is the model option of query(): the SDK checks the name, and a turn with a model that
-// it rejects fails with the error of the SDK.
-export const RunModel = z.strictObject({
-  model: z.string().min(1).nullable(),
-  effort: Effort.nullable(),
-});
-// The model and the effort of each run kind. A kind with no entry gets the defaults of the SDK.
-export const RunModels = z.partialRecord(RunKind, RunModel);
+// it rejects fails with the error of the SDK. An entry with two nulls is the same as no entry, so a write refuses it.
+export const RunModel = z
+  .strictObject({
+    model: z.string().trim().min(1).nullable(),
+    effort: Effort.nullable(),
+  })
+  .refine((entry) => entry.model !== null || entry.effort !== null, { message: "give a model or an effort, or no entry for the kind" });
+// The model and the effort of each model kind. A kind with no entry gets the defaults of the SDK.
+export const RunModels = z.partialRecord(ModelKind, RunModel);
+
+// The run models of a stored version (ADR 0036, Read): the read keeps the entry of each model kind that parses as
+// RunModel, and drops the other entries. A write uses the strict RunModels.
+const StoredRunModels = z.record(z.string(), z.unknown()).transform(
+  (stored): RunModels =>
+    Object.fromEntries(
+      Object.entries(stored).flatMap(([kind, entry]) => {
+        const k = ModelKind.safeParse(kind);
+        const e = RunModel.safeParse(entry);
+        return k.success && e.success ? [[k.data, e.data]] : [];
+      }),
+    ),
+);
 
 // The message of a glob that the merge check does not support.
 export const HOLD_GLOB_MESSAGE = "a glob with **, * and ? only, in a path from the repo root";
@@ -171,7 +190,7 @@ export const StoredTeamSettings = z.object({
   outputProofThreshold: TeamSettings.shape.outputProofThreshold.default(DEFAULT_TEAM_SETTINGS.outputProofThreshold),
   lightReviewThreshold: TeamSettings.shape.lightReviewThreshold.default(DEFAULT_TEAM_SETTINGS.lightReviewThreshold),
   skimMaxLines: TeamSettings.shape.skimMaxLines.default(DEFAULT_TEAM_SETTINGS.skimMaxLines),
-  runModels: TeamSettings.shape.runModels.default(() => ({ ...DEFAULT_TEAM_SETTINGS.runModels })),
+  runModels: StoredRunModels.default(() => ({ ...DEFAULT_TEAM_SETTINGS.runModels })),
 });
 
 // number: 1 for the first version of the settings of the team, then 2, 3...
@@ -197,6 +216,7 @@ export type HandoffAfterDev = z.infer<typeof HandoffAfterDev>;
 export type DevAfterScoping = z.infer<typeof DevAfterScoping>;
 export type AutoMerge = z.infer<typeof AutoMerge>;
 export type Effort = z.infer<typeof Effort>;
+export type ModelKind = z.infer<typeof ModelKind>;
 export type RunModel = z.infer<typeof RunModel>;
 export type RunModels = z.infer<typeof RunModels>;
 export type TeamSettings = z.infer<typeof TeamSettings>;
