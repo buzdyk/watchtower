@@ -47,8 +47,8 @@ Rejected:
   gives a chat that write.
 - A scoping run reads only the changes that a person or a merge made in the checkout, not the changes of a
   chat.
-- The web app shows Chats as its own item of the nav, after the stages. The start button is on the title line of
-  the Chats page.
+- The web app shows Chats as its own item of the nav, after the stages. On the Open filter of the Chats page, a New
+  chat card is the first card, above the chats.
 
 ## Related
 
