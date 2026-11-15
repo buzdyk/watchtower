@@ -93,6 +93,43 @@ describe("done", () => {
     }
   });
 
+  // The first arm that matches wins: a merge before a left-team end, a run before a done_by of watchtower.
+  it("gives each done watch how it became done, in the order of the watch-done event of the feed", async () => {
+    const { client, db } = await setup();
+    const at = "2026-10-04T00:00:00.000Z";
+    const earlier = "2026-10-03T00:00:00.000Z";
+    const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
+    await db.insert(watches).values([
+      { ...watch(id(1), "WT-1", at), mergeDoneAt: at, doneBy: "watchtower", doneReason: "left-team" },
+      { ...watch(id(2), null, at), doneBy: "watchtower" },
+      { ...watch(id(3), null, at), doneBy: "watchtower" },
+      { ...watch(id(4), "WT-4", at), mergeDoneAt: earlier, doneBy: "watchtower", doneReason: "left-team" },
+      { ...watch(id(5), "WT-5", at), doneBy: "watchtower" },
+      // A Mark done after a reopen of a merged watch, and a done watch from before done_by.
+      { ...watch(id(6), "WT-6", at), mergeDoneAt: earlier, doneBy: "user" },
+      watch(id(7), "WT-7", at),
+    ]);
+    // An ops run that ended at done_at by its status_at, and a check run that ended at done_at by its updated_at.
+    await db.insert(runs).values([
+      { id: randomUUID(), watchId: id(2), kind: "ops", status: "done", createdAt: earlier, updatedAt: "2026-10-05T00:00:00.000Z", statusAt: at },
+      { id: randomUUID(), watchId: id(3), kind: "check", status: "done", createdAt: earlier, updatedAt: at, statusAt: earlier },
+      // A dev run that ended at done_at does not end the watch.
+      { id: randomUUID(), watchId: id(5), issue: "WT-5", kind: "dev", status: "done", createdAt: earlier, updatedAt: at, statusAt: at },
+    ]);
+
+    const rows = await client.done.list();
+    const how = new Map(rows.flatMap((r) => (r.kind === "watch" ? [[r.watch.id, r.watch.doneHow] as const] : [])));
+    expect(Object.fromEntries(how)).toEqual({
+      [id(1)]: "merge",
+      [id(2)]: "run",
+      [id(3)]: "run",
+      [id(4)]: "left-team",
+      [id(5)]: "no-work",
+      [id(6)]: "user",
+      [id(7)]: "user",
+    });
+  });
+
   it("gives an ops watch row its action, its status and the tag of its release", async () => {
     const { client } = await setup();
     const { run: restart } = await client.ops.start({ action: "runner", team: "WT" });

@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import {
   DONE_LIMIT,
   DONE_MAX,
+  type DoneHow,
   type DoneIssue,
   type DoneRow,
   type DoneWatch,
@@ -462,6 +463,15 @@ function InProgressCard({ watch }: { watch: InProgressWatch }) {
 const DONE_BADGES: Record<Exclude<WatchKind, "issue">, string> = { ops: "Ops", check: "Check" };
 
 // A done watch: an issue watch has a full row, an ops or a check watch has one line.
+// The badge of a done issue watch: how it became done. The words of the watch-done event of the feed, shortened.
+const DONE_HOW: Record<DoneHow, string> = {
+  merge: "Closed on merge",
+  run: "Closed at the end of the run",
+  "left-team": "Closed: the issue left its team",
+  "no-work": "Closed with no work left",
+  user: "Marked done",
+};
+
 function DoneWatchCard({ watch }: { watch: DoneWatch }) {
   const facts = doneFacts(watch);
   const kind = kindOf(facts);
@@ -481,12 +491,7 @@ function DoneWatchCard({ watch }: { watch: DoneWatch }) {
         {watch.doneAt && <DoneAt at={watch.doneAt} />}
         {watch.doneAt && <span>Took {formatDuration(watch.createdAt, watch.doneAt)}</span>}
         {watch.prUrl && <PrLink url={watch.prUrl} />}
-        {/* A reopen and a later Mark done give a new doneAt, so the merge did not close the watch. */}
-        {watch.doneAt && watch.mergeDoneAt === watch.doneAt ? (
-          <span className="badge badge-merged">Closed on merge</span>
-        ) : (
-          <span className="badge badge-watch-done">Marked done</span>
-        )}
+        <span className={watch.doneHow === "merge" ? "badge badge-merged" : "badge badge-watch-done"}>{DONE_HOW[watch.doneHow]}</span>
       </div>
     </article>
   );

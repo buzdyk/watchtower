@@ -326,7 +326,7 @@ describe("done list", () => {
     const v = view(
       fakeClient({
         done: async () => [
-          watchRow({ id: "w1", issue: "WT-1", doneAt: at, prMergedAt: at, mergeDoneAt: at }),
+          watchRow({ id: "w1", issue: "WT-1", doneAt: at, prMergedAt: at, mergeDoneAt: at, doneHow: "merge" }),
           // The user reopened the watch after the merge closed it, and marked it done later.
           watchRow({ id: "w2", issue: "WT-2", doneAt: at, prMergedAt: merged, mergeDoneAt: merged }),
           // The user marked the watch done.
@@ -347,6 +347,26 @@ describe("done list", () => {
     }
     // A done watch shows no PR merged badge.
     for (const card of [onMerge, reopened, marked]) expect(card).not.toHaveTextContent("PR merged");
+  });
+
+  it("shows on an issue watch card the badge of how the watch became done", async () => {
+    const badges = [
+      ["merge", "Closed on merge", "badge-merged"],
+      ["run", "Closed at the end of the run", "badge-watch-done"],
+      ["left-team", "Closed: the issue left its team", "badge-watch-done"],
+      ["no-work", "Closed with no work left", "badge-watch-done"],
+      ["user", "Marked done", "badge-watch-done"],
+    ] as const;
+    const v = view(
+      fakeClient({ done: async () => badges.map(([doneHow], i) => watchRow({ id: `w${i}`, issue: `WT-${i}`, doneHow })) }),
+      "/watches/done",
+    );
+    const cards = (await v.findAllByRole("article")) as HTMLElement[];
+    expect(cards).toHaveLength(badges.length);
+    badges.forEach(([, text, badge], i) => {
+      expect(within(cards[i]!).getByText(text)).toHaveClass("badge", badge);
+      for (const [, other] of badges) if (other !== text) expect(cards[i]).not.toHaveTextContent(other);
+    });
   });
 
   it("shows an issue watch row: the issue title, the Linear status, the duration, the run count and the PR", async () => {
