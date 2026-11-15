@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { DEFAULT_TEAM_SETTINGS, mergeVerdict } from "@watchtower/contract";
 import { createGitHub, HeadMovedError } from "../src/github.ts";
+import { afterRound, checkRange, reviewRange } from "../src/review-range.ts";
 import type { ExecFn } from "../src/worktree.ts";
 
 const env = { GH_TOKEN: "gh-secret", PATH: "/bin" };
@@ -165,11 +166,14 @@ describe("createGitHub", () => {
     }
   });
 
-  it("reads a merge of origin/<base> into origin/<branch> with git merge-tree: conflicts, none, or an error", async () => {
+  it("reads a merge of origin/<base> into origin/<branch> or a given head with git merge-tree: conflicts, none, or an error", async () => {
     const input = { cwd: "/repo", branch: "greg/wt-12", base: "main" };
     const { exec, github } = setup(new Error("none"));
     expect(await github.conflicts(input)).toBe(false);
     expect(exec).toHaveBeenCalledWith("git", ["merge-tree", "--write-tree", "--quiet", "origin/main", "origin/greg/wt-12"], { cwd: "/repo", env });
+    exec.mockClear();
+    expect(await github.conflicts({ ...input, head: "HEAD" })).toBe(false);
+    expect(exec).toHaveBeenCalledWith("git", ["merge-tree", "--write-tree", "--quiet", "origin/main", "HEAD"], { cwd: "/repo", env });
     exec.mockRejectedValueOnce(Object.assign(new Error("Command failed"), { code: 1, stderr: "" }));
     expect(await github.conflicts(input)).toBe(true);
     exec.mockRejectedValueOnce(Object.assign(new Error("Command failed"), { code: 1, stderr: "merge-tree: origin/gone - not something we can merge\n" }));
@@ -252,6 +256,86 @@ describe("createGitHub", () => {
     // A repo with no origin/<base>: git cannot read the merges of the base.
     git("update-ref", "-d", "refs/remotes/origin/main");
     expect(await own(merged)).toBeNull();
+  }, 60_000);
+
+  it("gives no range for an own merge of another branch or an octopus merge, and keeps it for a resolved merge of the base, in a real repo (WT-895)", async () => {
+    const repo = mkdtempSync(join(tmpdir(), "runner-range-check-"));
+    const gitEnv = {
+      ...process.env,
+      GIT_AUTHOR_NAME: "Test",
+      GIT_AUTHOR_EMAIL: "test@example.com",
+      GIT_COMMITTER_NAME: "Test",
+      GIT_COMMITTER_EMAIL: "test@example.com",
+    };
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, env: gitEnv, stdio: "pipe" }).toString().trim();
+    const commit = (file: string, text: string, message: string) => {
+      writeFileSync(join(repo, file), text);
+      git("add", file);
+      git("commit", "--quiet", "-m", message);
+      return git("rev-parse", "HEAD");
+    };
+    git("init", "--quiet", "--initial-branch=main");
+    commit("a.ts", "a\n", "first");
+    git("checkout", "--quiet", "-b", "wt-12");
+    const round = commit("b.ts", "b\n", "the change");
+    git("checkout", "--quiet", "main");
+    commit("b.ts", "b on main\n", "a change on main to the file of the PR");
+    git("update-ref", "refs/remotes/origin/main", "main");
+    git("checkout", "--quiet", "-b", "side", round);
+    commit("d.ts", "d\n", "a side change");
+    git("checkout", "--quiet", "-b", "other", round);
+    commit("e.ts", "e\n", "an other change");
+    const github = createGitHub({ env: gitEnv });
+    // The range of the head after the round, as the claim reads it: afterRound, reviewRange, then checkRange. pushed:
+    // origin/wt-12 is at HEAD. Else origin/wt-12 stays where it is, as for a local commit that is not on the remote.
+    const rangeOf = async (pushed = true) => {
+      if (pushed) git("update-ref", "refs/remotes/origin/wt-12", "HEAD");
+      const after = await afterRound({ rounds: async () => [{ coversSha: round }], github, cwd: repo, prUrl: "https://github.com/o/r/pull/9", head: "HEAD", base: "main" });
+      const range = reviewRange(after);
+      return range && (await checkRange({ range, github, cwd: repo, branch: "wt-12", base: "main" }));
+    };
+    git("checkout", "--quiet", "wt-12");
+
+    // A merge of the base that a person resolved by hand keeps the range: its remerge diff shows the resolution.
+    expect(() => git("merge", "--quiet", "--no-edit", "origin/main")).toThrow();
+    writeFileSync(join(repo, "b.ts"), "b resolved\n");
+    git("add", "b.ts");
+    git("commit", "--quiet", "--no-edit");
+    const resolved = git("rev-parse", "HEAD");
+    expect(await rangeOf()).toEqual({ range: { from: round, to: resolved, commits: [resolved] } });
+    // An own merge of a branch that is not the base: its remerge diff does not show d.ts.
+    git("merge", "--quiet", "--no-edit", "side");
+    const side = git("rev-parse", "HEAD");
+    expect(await github.foreignMerges({ cwd: repo, commits: [side, resolved], base: "main" })).toEqual([side]);
+    expect(await rangeOf()).toEqual({ dropped: `${side.slice(0, 7)} merges more than origin/main` });
+    // An octopus merge of the base and two branches.
+    git("reset", "--quiet", "--hard", resolved);
+    git("merge", "--quiet", "--no-edit", "origin/main", "side", "other");
+    const octopus = git("rev-parse", "HEAD");
+    expect(git("rev-list", "--no-walk", "--parents", octopus).split(" ")).toHaveLength(4);
+    expect(await rangeOf()).toEqual({ dropped: `${octopus.slice(0, 7)} merges more than origin/main` });
+    // The base conflicts with the branch again: step 0 makes a resolution that the range does not show.
+    git("reset", "--quiet", "--hard", resolved);
+    const fix = commit("b.ts", "b fixed\n", "a fix");
+    git("checkout", "--quiet", "main");
+    commit("b.ts", "b on main again\n", "a second change on main to the file of the PR");
+    git("update-ref", "refs/remotes/origin/main", "main");
+    git("checkout", "--quiet", "wt-12");
+    expect(await rangeOf()).toEqual({ dropped: `a merge of origin/main into wt-12 at ${fix.slice(0, 7)} has conflicts` });
+    // HEAD is one local commit ahead of origin/wt-12, and only that commit conflicts with the base. fastForward keeps
+    // such a branch, and step 0 merges into HEAD.
+    git("checkout", "--quiet", "main");
+    git("reset", "--quiet", "--hard", "HEAD~1");
+    commit("f.ts", "f on main\n", "a change on main to a new file");
+    git("update-ref", "refs/remotes/origin/main", "main");
+    git("checkout", "--quiet", "wt-12");
+    git("reset", "--quiet", "--hard", resolved);
+    git("update-ref", "refs/remotes/origin/wt-12", "HEAD");
+    const local = commit("f.ts", "f on the branch\n", "a local change to the new file");
+    expect(await github.conflicts({ cwd: repo, branch: "wt-12", base: "main" })).toBe(false);
+    expect(await rangeOf(false)).toEqual({ dropped: `a merge of origin/main into wt-12 at ${local.slice(0, 7)} has conflicts` });
+    // A commit that the repo does not have: the read fails.
+    await expect(github.foreignMerges({ cwd: repo, commits: [fix, "f".repeat(40)], base: "main" })).rejects.toThrow("git rev-list failed");
   }, 60_000);
 
   it("finds the open PR of the branch with its base, and null for a closed PR or none", async () => {
