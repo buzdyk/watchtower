@@ -165,6 +165,10 @@ describe("settings page", () => {
     expect(f.getByRole("combobox", { name: "Auto merge" })).toHaveValue(DEFAULT_TEAM_SETTINGS.autoMerge);
     expect(f.getByRole("textbox", { name: "Max runs" })).toHaveValue(String(DEFAULT_TEAM_SETTINGS.maxRuns));
     expect(save(v)).toBeEnabled();
+    // The save bar does not say "No change" while Save writes version 1.
+    const bar = main(v).getByRole("form", { name: "Settings of team NS" }).querySelector<HTMLElement>(".settings-save")!;
+    expect(bar).toHaveTextContent("No version yet: Save writes version 1 with each key");
+    expect(bar).not.toHaveTextContent("No change");
     await user.click(save(v));
     expect(writeSettings).toHaveBeenCalledWith("NS", { base: null, note: "", settings: DEFAULT_TEAM_SETTINGS });
   });
