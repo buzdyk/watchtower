@@ -324,10 +324,11 @@ export function createClaim({
     return checkPrompt(release?.sha ?? null, withPr);
   }
 
-  // signal: the signal of serve. After each await, the claim returns when the signal aborted or stop() came. Serve
-  // does not wait for a claim at the stop, so the claim can end after the stop: then it makes no API call and
-  // claims no run. A run that runs.claim gave after the stop gets no work and no beats: the heartbeat check of the
-  // next runner interrupts it, and its poll resumes it.
+  // signal: aborts at the signal of serve or at a lost lease. After each await, the claim returns when the signal
+  // aborted or stop() came. Serve does not wait for a claim at the stop or at a lost lease, so the claim can end
+  // after them: then it makes no API call and claims no run. A run that runs.claim gave after them gets no work and
+  // no beats: the heartbeat check of the next runner, or of the runner that holds the lease, interrupts it, and its
+  // poll resumes it.
   async function claim(signal?: AbortSignal): Promise<void> {
     const stopped = () => runnerStopped() || signal?.aborted === true;
     await failUnfailed(stopped);

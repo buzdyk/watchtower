@@ -506,6 +506,27 @@ describe("a poll call that hangs at a lost lease", () => {
     expect(s.fake.runs.interrupt).not.toHaveBeenCalled();
   });
 
+  it("returns lost and exits 1 when runs.claim hangs and a renew gives lost, and the claim makes no other call when runs.claim ends later", async () => {
+    const s = await hangingPoll((fake, hang) => fake.runs.claim.mockImplementationOnce(() => hang.then(() => run({ kind: "chat", issue: null }))));
+    expect(s.fake.runs.claim).toHaveBeenCalledOnce();
+
+    // B takes the lease, and the renew of the claim at 10 s gives lost.
+    s.lease.holder = { ...B, expiresAt: new Date(Date.now() + 60_000).toISOString() };
+    await vi.advanceTimersByTimeAsync(LEASE_RENEW_MS);
+    expect(s.a.logs).toContain("lease: the runner with pid 202 took the runner lease. This runner stops.");
+    // serve returned lost before runs.claim answered.
+    expect(s.code()).toBe(1);
+    expect(s.fake.runner.release).not.toHaveBeenCalled();
+
+    // runs.claim answers after the lost. The claim makes no other call, and the run gets no work and no beats.
+    const calls = allCalls(s.fake);
+    s.gate.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(allCalls(s.fake)).toBe(calls);
+    expect(s.a.calls).toHaveLength(0);
+    expect(s.fake.runs.heartbeat).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["held", () => {}],
     ["failed", (fake: ReturnType<typeof fakeClient>["fake"]) => fake.runner.lease.mockRejectedValueOnce(new ApiTimeoutError(10_000))],

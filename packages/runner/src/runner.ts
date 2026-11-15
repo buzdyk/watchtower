@@ -509,12 +509,12 @@ export function createRunner({
           // The renews of the poll can fail, and then another runner can hold the lease: this runner does not
           // claim. The next tick renews the lease or stops this runner.
           if (!signal.aborted && !leasing.lost() && leasing.heldAge() < LEASE_CLAIM_AGE_MS) {
-            // At the signal, serve stops waiting for the claim too, so a claim call that hangs does not hold the
-            // stop. The claim ends in the background, makes no API call and claims no run. A run that a cut
-            // runs.claim set running has claimedAt and no heartbeat: the heartbeat check of the next runner
+            // At the signal or a lost lease, serve stops waiting for the claim too, so a claim call that hangs does
+            // not hold the stop. The claim ends in the background, makes no API call and claims no run. A run that a
+            // cut runs.claim set running has claimedAt and no heartbeat: the heartbeat check of the next runner
             // interrupts it, and its poll resumes it.
-            const claimed = claim(signal).catch((err) => log(`claim: ${err}`));
-            await abortable(claimed, signal).catch(() => {});
+            const claimed = claim(pollSignal).catch((err) => log(`claim: ${err}`));
+            await abortable(claimed, pollSignal).catch(() => {});
           }
         }, signal);
         workedAt = now();
