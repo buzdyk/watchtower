@@ -102,7 +102,10 @@ describe("handoff shape", () => {
     {
       reason: "size",
       shape: shape({ ...jev, proof: "output", proofReason: "jev", review: "skim", reviewReason: "size" }),
-      text: ["Proof output, Jev was sure, 91% that output proof is enough", "Review skim, small PR, at most 50 lines, 42% that light review is enough"],
+      text: [
+        "Proof output, Jev was sure, 91% that output proof is enough",
+        "Review skim, small PR, at most 50 code lines (40 code, 0 test), 42% that light review is enough",
+      ],
     },
   ];
 
@@ -118,10 +121,21 @@ describe("handoff shape", () => {
   it("shows the skimMaxLines of the shape in the reason size", () => {
     for (const skimMaxLines of [120, 0]) {
       const row = handoff(shape({ ...jev, skimMaxLines, proof: "output", proofReason: "jev", review: "skim", reviewReason: "size" }));
-      expect(row).toHaveTextContent(`Review skim, small PR, at most ${skimMaxLines} lines, 42% that light review is enough`);
-      expect(row).not.toHaveTextContent("at most 50 lines");
+      expect(row).toHaveTextContent(`Review skim, small PR, at most ${skimMaxLines} code lines (40 code, 0 test), 42% that light review is enough`);
+      expect(row).not.toHaveTextContent("at most 50 code lines");
       cleanup();
     }
+  });
+
+  it("shows the code lines and the test lines of the shape in the reason size, and only the limit for a shape with no line counts", () => {
+    const skim = { ...jev, proof: "output", proofReason: "jev", review: "skim", reviewReason: "size" } as const;
+    const row = handoff(shape({ ...skim, codeLines: 40, testLines: 120 }));
+    expect(row).toHaveTextContent("Review skim, small PR, at most 50 code lines (40 code, 120 test), 42% that light review is enough");
+    cleanup();
+    // A shape from before WT-916 has no codeLines and no testLines.
+    const old = handoff(shape({ ...skim, codeLines: null, testLines: null }));
+    expect(old).toHaveTextContent("Review skim, small PR, at most 50 lines, 42% that light review is enough");
+    expect(old).not.toHaveTextContent("code lines");
   });
 
   it("shows no probability when Jev did not answer, and names the Jev model when it did", () => {

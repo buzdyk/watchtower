@@ -94,8 +94,9 @@ function RunIds({ run }: { run: Run }) {
   );
 }
 
-// Why an axis of the shape took its value (ADR 0031). size names the limit that the shape recorded, and review-path
-// the paths of the branch that matched the full review paths. hold-path is the rule 4 of a shape from before WT-845.
+// Why an axis of the shape took its value (ADR 0031). size names the limit that the shape recorded, and the code lines
+// and the test lines when the shape has them: a shape from before WT-916 has none. review-path names the paths of the
+// branch that matched the full review paths. hold-path is the rule 4 of a shape from before WT-845.
 const SHAPE_REASONS: Record<ShapeReason, (shape: HandoffShape) => string> = {
   jev: () => "Jev was sure",
   "jev-unsure": () => "Jev was not sure",
@@ -103,7 +104,10 @@ const SHAPE_REASONS: Record<ShapeReason, (shape: HandoffShape) => string> = {
   "review-path": (shape) => `full review path${shape.reviewPaths?.length ? `: ${shape.reviewPaths.join(", ")}` : ""}`,
   "hold-path": () => "merge hold path",
   user: () => "Full handoff on the watch",
-  size: (shape) => `small PR, at most ${shape.skimMaxLines} lines`,
+  size: ({ skimMaxLines, codeLines, testLines }) =>
+    codeLines !== null && testLines !== null
+      ? `small PR, at most ${skimMaxLines} code lines (${codeLines} code, ${testLines} test)`
+      : `small PR, at most ${skimMaxLines} lines`,
 };
 
 // The shape of a handoff run (ADR 0031). Nothing for a run with no shape. prUrl is the PR URL of the watch.
