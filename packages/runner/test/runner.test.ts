@@ -1018,7 +1018,8 @@ describe("wakeups", () => {
     const { fake, runner, calls } = setup(async function* () {
       yield result();
     });
-    fake.runs.get.mockResolvedValueOnce(stored({ sdkSessionId: null }));
+    // The poll reads the run for its kind, and the resume reads it again.
+    fake.runs.get.mockResolvedValue(stored({ sdkSessionId: null }));
     fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
     await runner.poll();
     await runner.idle();
@@ -4165,11 +4166,17 @@ describe("restarts", () => {
       };
       const read = deferred();
       const reads = vi.fn();
+      // The first read of B is the read of the kind of the run in the poll. The read of the resume waits.
+      let kindRead = false;
       const clientB: Client = {
         ...client,
         runs: {
           ...client.runs,
           get: async (id: string) => {
+            if (!kindRead) {
+              kindRead = true;
+              return client.runs.get(id);
+            }
             reads();
             await read.promise;
             return client.runs.get(id);

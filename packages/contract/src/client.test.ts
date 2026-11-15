@@ -27,6 +27,8 @@ const run = {
   stoppedAt: null,
   bundleVersionId: null,
   bundleVersion: null,
+  settingsVersionId: null,
+  settingsVersion: null,
   handoffShape: null,
   handoffOutcome: null,
   handedBack: false,
@@ -65,6 +67,9 @@ describe("runs.claim", () => {
     const forced = client(204);
     await forced.api.runs.claim({ runner: "6f1c2a52-0d5e-4a43-9b8e-3c1d7f0a2b11", team: "WT", forced: true });
     expect(forced.fetch.mock.calls[0]![0]).toBe("http://api/runs/claim?runner=6f1c2a52-0d5e-4a43-9b8e-3c1d7f0a2b11&team=WT&forced=true");
+    const chat = client(204);
+    await chat.api.runs.claim({ runner: "6f1c2a52-0d5e-4a43-9b8e-3c1d7f0a2b11", team: "WT", chat: true });
+    expect(chat.fetch.mock.calls[0]![0]).toBe("http://api/runs/claim?runner=6f1c2a52-0d5e-4a43-9b8e-3c1d7f0a2b11&team=WT&chat=true");
   });
 
   it("parses statusAt, and a run without a statusAt that is a time does not parse", async () => {

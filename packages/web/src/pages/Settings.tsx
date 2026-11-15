@@ -6,6 +6,7 @@ import {
   AutoMerge,
   DEFAULT_TEAM_SETTINGS,
   DevAfterScoping,
+  Effort,
   HandoffAfterDev,
   MergeMain,
   type SettingsVersion,
@@ -20,6 +21,10 @@ import { MAIN_TEAM, useTeams, useTeamsFailed } from "../runners.tsx";
 import {
   CHOICE_LABELS,
   changedKeys,
+  EFFORT_LABELS,
+  MODEL_KINDS,
+  runModelEntries,
+  runModelText,
   holdGlobErrors,
   SETTING_GROUPS,
   SETTING_KEYS,
@@ -137,7 +142,11 @@ type Fields = {
   outputProofThreshold: string;
   lightReviewThreshold: string;
   skimMaxLines: string;
+  // The text of the model and the effort of each kind of the Run models table. "": the SDK default.
+  runModels: Record<ModelKind, { model: string; effort: Effort | "" }>;
 };
+
+type ModelKind = (typeof MODEL_KINDS)[number];
 
 const fieldsOf = (s: TeamSettings): Fields => ({
   mergeMain: s.mergeMain,
@@ -152,7 +161,20 @@ const fieldsOf = (s: TeamSettings): Fields => ({
   outputProofThreshold: String(s.outputProofThreshold),
   lightReviewThreshold: String(s.lightReviewThreshold),
   skimMaxLines: String(s.skimMaxLines),
+  runModels: Object.fromEntries(
+    MODEL_KINDS.map((kind) => [kind, { model: s.runModels[kind]?.model ?? "", effort: s.runModels[kind]?.effort ?? "" }]),
+  ) as Fields["runModels"],
 });
+
+// The run models of the form. A kind with no model and no effort gets no entry: the SDK default.
+const runModelsOf = (fields: Fields["runModels"]): TeamSettings["runModels"] =>
+  Object.fromEntries(
+    MODEL_KINDS.flatMap((kind) => {
+      const model = fields[kind].model.trim();
+      const effort = fields[kind].effort;
+      return model === "" && effort === "" ? [] : [[kind, { model: model === "" ? null : model, effort: effort === "" ? null : effort }] as const];
+    }),
+  );
 
 // The error of each field that is not valid in the form.
 function fieldErrors(fields: Fields): Partial<Record<SettingKey, string>> {
@@ -184,6 +206,7 @@ const settingsOf = (fields: Fields): TeamSettings => ({
   outputProofThreshold: threshold(fields.outputProofThreshold),
   lightReviewThreshold: threshold(fields.lightReviewThreshold),
   skimMaxLines: wholeNumber(fields.skimMaxLines, 0)!,
+  runModels: runModelsOf(fields.runModels),
 });
 
 const THRESHOLDS = ["outputProofThreshold", "lightReviewThreshold"] as const;
@@ -202,7 +225,7 @@ const HINTS: Record<SettingKey, string> = {
     "One glob on each line, from the repo root. A handoff run gets full review when its branch changes a path of a glob, whatever Jev answers. Empty: no path gives full review.",
   testPaths:
     "One glob on each line, from the repo root. The lines of a file of a glob are test lines: the size rule does not count them, and Jev gets them apart from the code lines. A path of no glob counts as code. Keep the globs narrow: a glob that matches code takes that code out of the size.",
-  maxRuns: "The most agent turns of the runner at a time, besides the forced slot. The --max-runs flag of serve goes over it.",
+  maxRuns: "The most agent turns of the runner at a time, besides the forced slot and the chat turns. The --max-runs flag of serve goes over it.",
   releaseTestPr: "The number of the test PR of the release checks. Empty: a check run has no test tools.",
   outputProofThreshold:
     "From 0 to 1. A handoff run gets output proof, with no screenshots, when Jev gives output proof a probability at or above it. With output proof, the size rule gives skim review to a branch with no more changed lines in its code files than the skim size limit, when the PR touches no full review path.",
@@ -210,6 +233,8 @@ const HINTS: Record<SettingKey, string> = {
     "From 0 to 1. A handoff run gets light review when Jev gives light review a probability at or above it, and the PR touches no full review path, unless the size rule gives skim review.",
   skimMaxLines:
     "A whole number of 0 or more. A handoff run with output proof gets skim review when the added and removed lines of the code files of its branch are at most this number (the lines of the test paths do not count), and the PR touches no full review path.",
+  runModels:
+    "The model and the effort of each turn of a run of the kind, and of its search session. An empty model or the default effort: the default of the Agent SDK. A model that the SDK does not know fails the turn. A change applies to the next turn.",
 };
 
 const MAIN_HOLD_HINT = `${HINTS.mergeHoldPaths} With auto merge rules, the list keeps each default hold path of ${MAIN_TEAM}: a save that drops one gets an error.`;
@@ -233,7 +258,7 @@ const issueKey = (path: string): SettingKey | null => {
   return root === "settings" && key && key in SETTING_LABELS ? (key as SettingKey) : null;
 };
 
-// One Save sends the note and all twelve keys as one new version, with base the number of the current version. newest
+// One Save sends the note and all thirteen keys as one new version, with base the number of the current version. newest
 // is the number of the newest version of the list, which loads again on a new version.
 function SettingsForm({
   team,
@@ -368,6 +393,10 @@ function SettingsForm({
       .join(" "),
   });
 
+  // An edit of one cell of the Run models table.
+  const editModel = (kind: ModelKind, cell: Partial<Fields["runModels"][ModelKind]>) =>
+    edit("runModels", { ...fields.runModels, [kind]: { ...fields.runModels[kind], ...cell } });
+
   // The control of a key: a select with the words of each choice, a textarea of globs, or a narrow field for a number.
   const input = (key: SettingKey) => {
     if (isChoice(key))
@@ -401,6 +430,55 @@ function SettingsForm({
           onChange={(e) => edit(key, e.target.value)}
           autoComplete="off"
         />
+      );
+    if (key === "runModels")
+      return (
+        <table className="settings-models" aria-describedby={control(key)["aria-describedby"]}>
+          <thead>
+            <tr>
+              <th scope="col">Kind</th>
+              <th scope="col">Model</th>
+              <th scope="col">Effort</th>
+            </tr>
+          </thead>
+          <tbody>
+            {MODEL_KINDS.map((kind, i) => (
+              <tr key={kind}>
+                <th scope="row">{kind}</th>
+                <td>
+                  <input
+                    id={i === 0 ? control(key).id : `${id}-${key}-${kind}-model`}
+                    disabled={sending}
+                    aria-invalid={shown[key] ? true : undefined}
+                    aria-label={`Model of ${kind} runs`}
+                    className="mono"
+                    placeholder="default"
+                    value={fields.runModels[kind].model}
+                    onChange={(e) => editModel(kind, { model: e.target.value })}
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
+                </td>
+                <td>
+                  <select
+                    id={`${id}-${key}-${kind}-effort`}
+                    disabled={sending}
+                    aria-label={`Effort of ${kind} runs`}
+                    value={fields.runModels[kind].effort}
+                    onChange={(e) => editModel(kind, { effort: e.target.value as Effort | "" })}
+                  >
+                    <option value="">Default</option>
+                    {Effort.options.map((effort) => (
+                      <option key={effort} value={effort}>
+                        {EFFORT_LABELS[effort]}
+                      </option>
+                    ))}
+                  </select>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       );
     return null;
   };
@@ -666,8 +744,23 @@ function Changes({ before, after, number }: { before: TeamSettings | null; after
   );
 }
 
-// The value of a key. A list shows each item on its own line.
+// The value of a key. A list shows each item on its own line, and run models each kind on its own line.
 function Value({ value }: { value: TeamSettings[SettingKey] }) {
+  if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+    const entries = runModelEntries(value);
+    if (entries.length === 0) return <code>none</code>;
+    return (
+      <ul className="settings-list">
+        {entries.map(([kind, entry]) => (
+          <li key={kind}>
+            <code>
+              {kind}: {runModelText(entry)}
+            </code>
+          </li>
+        ))}
+      </ul>
+    );
+  }
   if (Array.isArray(value) && value.length > 0) {
     return (
       <ul className="settings-list">

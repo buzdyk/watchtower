@@ -1,8 +1,9 @@
 import { Link, useParams, useSearchParams } from "react-router";
 import type { BundleFile, BundleVersionSummary } from "@watchtower/contract";
-import { bundlePath, diffPath, versionPath } from "../bundles.ts";
+import { diffPath, editPath, versionPath } from "../bundles.ts";
 import { useClient } from "../client.tsx";
 import { PageState } from "../components/PageBody.tsx";
+import { BundlesBack } from "../components/SettingsTabs.tsx";
 import { useScrollBox } from "../components/scrollBox.ts";
 import { Time } from "../components/Time.tsx";
 import { topicsOf } from "../topics.ts";
@@ -20,9 +21,10 @@ function BundleVersionPage({ name, number }: { name: string; number: number }) {
   const version = useLive(() => client.bundles.version(name, number).then((v) => [v]));
   const versions = useLive(() => client.bundles.versions(name), topicsOf("bundleVersions"));
   const current = versions.data?.[0]?.number;
-  const edit = `${bundlePath(name)}/edit`;
+  const edit = editPath(name);
   return (
     <section className="page" aria-labelledby="page-title">
+      <BundlesBack />
       <h1 id="page-title" tabIndex={-1}>
         {name} v{Number.isSafeInteger(number) ? number : "?"}
       </h1>
@@ -35,9 +37,19 @@ function BundleVersionPage({ name, number }: { name: string; number: number }) {
               {v!.note && <span>{v!.note}</span>}
             </p>
             <p className="actions">
-              {v!.number > 1 && <Link to={diffPath(name, v!.number - 1, v!.number)}>Diff from v{v!.number - 1}</Link>}
-              <Link to={edit}>Edit</Link>
-              {current !== undefined && current !== v!.number && <Link to={`${edit}?restore=${v!.number}`}>Restore</Link>}
+              <Link className="primary" to={edit}>
+                Edit
+              </Link>
+              {v!.number > 1 && (
+                <Link className="secondary" to={diffPath(name, v!.number - 1, v!.number)}>
+                  Diff from v{v!.number - 1}
+                </Link>
+              )}
+              {current !== undefined && current !== v!.number && (
+                <Link className="secondary" to={`${edit}?restore=${v!.number}`}>
+                  Restore
+                </Link>
+              )}
             </p>
             <Files files={v!.files} />
           </>

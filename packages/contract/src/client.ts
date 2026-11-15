@@ -460,9 +460,12 @@ export function createClient(options: ClientOptions) {
       // not parse. UnreadableBodyError when the body is not JSON. Without kind: never an ops run (the runner).
       // kind ops: only an ops run (the supervisor). runner: the turn of the claimed run is of this process. team:
       // only a run of a watch of the team. forced: only a forced run, for the forced slot of the runner. Without it,
-      // the forced runs come first.
-      claim: async ({ forced, ...params }: s.ClaimQuery): Promise<s.Run | null> => {
-        const json = await request("POST", `/runs/claim${query({ ...params, forced: forced ? "true" : undefined })}`);
+      // the forced runs come first. chat: only a chat run. Without it, never a chat run.
+      claim: async ({ forced, chat, ...params }: s.ClaimQuery): Promise<s.Run | null> => {
+        const json = await request(
+          "POST",
+          `/runs/claim${query({ ...params, forced: forced ? "true" : undefined, chat: chat ? "true" : undefined })}`,
+        );
         if (json === undefined) return null;
         return readRunOrThrow(json);
       },
@@ -494,10 +497,15 @@ export function createClient(options: ClientOptions) {
       // UnreadableRunError when the run of a 2xx does not parse: the api did the write.
       update: async (runId: string, input: s.UpdateRun): Promise<s.Run> =>
         readRunOrThrow(await request("PATCH", `/runs/${id(runId)}`, input)),
-      // The bundle version that the running turn of the runner loaded (ADR 0034), before its query starts. 409
-      // RUN_IS_NOT_RUNNING when the run is not running, and RUN_TURN_OF_OTHER_RUNNER when its turn is of another
-      // runner. 400 for a version that does not exist.
-      setBundle: (runId: string, input: { bundleVersionId: string; runner: string }, options?: RequestOptions) =>
+      // The bundle version (ADR 0034) and the settings version (ADR 0036) that the running turn of the runner loaded,
+      // before its query starts. settingsVersionId null: the turn used the defaults. 409 RUN_IS_NOT_RUNNING when the
+      // run is not running, and RUN_TURN_OF_OTHER_RUNNER when its turn is of another runner. 400 for a version that
+      // does not exist.
+      setBundle: (
+        runId: string,
+        input: { bundleVersionId: string; settingsVersionId?: string | null; runner: string },
+        options?: RequestOptions,
+      ) =>
         call("PATCH", `/runs/${id(runId)}`, s.Run, input satisfies s.UpdateRun, options),
       // The runner stopped before the turn of the running run ended. The run is interrupted and gets a
       // runner-restarted wakeup, or is failed after INTERRUPT_LIMIT of them in a row. The fail answers each open
@@ -768,7 +776,7 @@ export function createClient(options: ClientOptions) {
       // Also the wakeups that are not due yet, each with its dueAt. Without kind: no wakeup of an ops run (the
       // runner). kind ops: only the wakeups of ops runs (the supervisor). Read one wakeup at a time: a wakeup that
       // does not parse, such as a reason of a newer api, is not in the list, and the other wakeups are.
-      pending: async (params: Omit<s.ClaimQuery, "forced">): Promise<s.Wakeup[]> => {
+      pending: async (params: Omit<s.ClaimQuery, "forced" | "chat">): Promise<s.Wakeup[]> => {
         const rows = z.array(z.unknown()).parse(await request("GET", `/wakeups${query(params)}`));
         return rows.flatMap((row) => {
           const w = s.Wakeup.safeParse(row);

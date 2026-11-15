@@ -4,6 +4,7 @@ import { ApiRequestError, type BundleFile } from "@watchtower/contract";
 import { diffFiles, diffPath, pathErrors, rebaseFiles, versionPath } from "../bundles.ts";
 import { useClient } from "../client.tsx";
 import { PageState } from "../components/PageBody.tsx";
+import { BundlesBack } from "../components/SettingsTabs.tsx";
 import { useLive } from "../useLive.ts";
 
 export function BundleEditRoute() {
@@ -30,6 +31,7 @@ function BundleEditPage({ name, restore }: { name: string; restore: number | nul
   });
   return (
     <section className="page" aria-labelledby="page-title">
+      <BundlesBack />
       <h1 id="page-title" tabIndex={-1}>
         Edit {name}
       </h1>
@@ -44,6 +46,9 @@ function BundleEditPage({ name, restore }: { name: string; restore: number | nul
 type Draft = BundleFile & { key: number };
 
 const LEAVE = "Leave the page? Your edits are not saved.";
+
+// The media query of the two columns of the editor: the same as the rule of .bundle-editor in styles.css.
+const TWO_COLUMNS = "(min-width: 900px)";
 
 // What the user moved the base to after a 409: number, and the paths whose change in that version the edits replace.
 type Rebased = { number: number; kept: string[] };
@@ -62,6 +67,7 @@ function Editor({ name, start: first }: { name: string; start: Start }) {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const addRef = useRef<HTMLButtonElement>(null);
+  const mainRef = useRef<HTMLDivElement>(null);
   // The key of the file that Add file made, so that its path gets the focus.
   const added = useRef<number | null>(null);
   // The number of the version that is current after a save got 409 for its base.
@@ -86,6 +92,12 @@ function Editor({ name, start: first }: { name: string; start: Start }) {
   const select = (key: number | null) => {
     added.current = null;
     setSelected(key);
+  };
+  // A pick in the file list. In one column the open file is below the file list and the changes, out of the screen
+  // on a phone: the page scrolls to it. In two columns it is beside the file list.
+  const pick = (key: number) => {
+    select(key);
+    if (!window.matchMedia(TWO_COLUMNS).matches) mainRef.current?.scrollIntoView({ block: "start" });
   };
   const add = () => {
     const key = nextKey.current++;
@@ -147,64 +159,69 @@ function Editor({ name, start: first }: { name: string; start: Start }) {
         <span>{start.base === null ? "No version yet" : `Based on v${start.base}`}</span>
         {start.note && <span>{start.note}</span>}
       </p>
-      <section className="bundle-section" aria-labelledby={`${id}-files`}>
-        <h2 id={`${id}-files`} className="section-title">
-          Files
-        </h2>
-        <ul className="stack" aria-label="Files">
-          {files.map((f, i) => (
-            <li key={f.key} className="row bundle-file-row">
-              <button type="button" className="link-button mono" aria-pressed={f.key === selected} onClick={() => select(f.key)}>
-                {f.path || "(no path)"}
+      {/* On a wide screen the open file is beside the files and the changes, so that a long file does not push the changes down. */}
+      <div className="bundle-editor">
+        <div className="bundle-editor-side">
+          <section aria-labelledby={`${id}-files`}>
+            <h2 id={`${id}-files`} className="section-title">
+              Files
+            </h2>
+            <ul className="stack" aria-label="Files">
+              {files.map((f, i) => (
+                <li key={f.key} className="row bundle-file-row">
+                  <button type="button" className="link-button mono" aria-pressed={f.key === selected} onClick={() => pick(f.key)}>
+                    {f.path || "(no path)"}
+                  </button>
+                  {f.executable && <span className="badge">executable</span>}
+                  {errors[i] && <span className="field-error">Path not valid</span>}
+                </li>
+              ))}
+            </ul>
+            <div className="actions">
+              <button ref={addRef} type="button" className="secondary" onClick={add} disabled={busy}>
+                Add file
               </button>
-              {f.executable && <span className="badge">executable</span>}
-              {errors[i] && <span className="field-error">Path not valid</span>}
-            </li>
-          ))}
-        </ul>
-        <div className="actions">
-          <button ref={addRef} type="button" className="secondary" onClick={add} disabled={busy}>
-            Add file
-          </button>
+            </div>
+          </section>
+          <section className="bundle-section" aria-labelledby={`${id}-changes`}>
+            <h2 id={`${id}-changes`} className="section-title">
+              Changes
+            </h2>
+            {changes === null ? (
+              <p className="state">Fix the paths that are not valid.</p>
+            ) : changes.length === 0 ? (
+              <p className="state">{start.base === null ? "No file yet." : `No change from v${start.base}.`}</p>
+            ) : (
+              <ul className="stack" aria-label="Changes">
+                {changes.map((c) => (
+                  <li key={c.path} className="row">
+                    <p className="card-meta">
+                      <span className={`badge badge-${c.kind}`}>{c.kind}</span>
+                      <span className="mono">{c.path}</span>
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
         </div>
-        {open && (
-          <FileFields
-            key={open.key}
-            file={open}
-            error={errors[files.indexOf(open)] ?? null}
-            disabled={busy}
-            focusPath={open.key === added.current}
-            onChange={(edit) => change(open.key, edit)}
-            onRemove={() => remove(open.key)}
-          />
-        )}
-      </section>
-      <section className="bundle-section" aria-labelledby={`${id}-changes`}>
-        <h2 id={`${id}-changes`} className="section-title">
-          Changes
-        </h2>
-        {changes === null ? (
-          <p className="state">Fix the paths that are not valid.</p>
-        ) : changes.length === 0 ? (
-          <p className="state">{start.base === null ? "No file yet." : `No change from v${start.base}.`}</p>
-        ) : (
-          <ul className="stack" aria-label="Changes">
-            {changes.map((c) => (
-              <li key={c.path} className="row">
-                <p className="card-meta">
-                  <span className={`badge badge-${c.kind}`}>{c.kind}</span>
-                  <span className="mono">{c.path}</span>
-                </p>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-      <form className="watch-fields" aria-label="Save the version" onSubmit={save} noValidate>
-        <div className="field">
-          <label htmlFor={`${id}-note`}>Note</label>
-          <input id={`${id}-note`} value={note} onChange={(e) => setNote(e.target.value)} disabled={busy} autoComplete="off" />
+        <div ref={mainRef} className="bundle-editor-main">
+          {open ? (
+            <FileFields
+              key={open.key}
+              file={open}
+              error={errors[files.indexOf(open)] ?? null}
+              disabled={busy}
+              focusPath={open.key === added.current}
+              onChange={(edit) => change(open.key, edit)}
+              onRemove={() => remove(open.key)}
+            />
+          ) : (
+            <p className="state">Pick a file to edit it, or add a file.</p>
+          )}
         </div>
+      </div>
+      <form className="watch-fields bundle-save-bar" aria-label="Save the version" onSubmit={save} noValidate>
         {conflict !== null && (
           <p className="state-error" role="alert">
             Version {conflict} is now the current version of {name}. Your edits are kept.{" "}
@@ -231,6 +248,10 @@ function Editor({ name, start: first }: { name: string; start: Start }) {
             {error}
           </p>
         )}
+        <div className="field">
+          <label htmlFor={`${id}-note`}>Note</label>
+          <input id={`${id}-note`} value={note} onChange={(e) => setNote(e.target.value)} disabled={busy} autoComplete="off" />
+        </div>
         <div className="actions">
           <button type="submit" className="primary" disabled={busy || invalid || unchanged || files.length === 0}>
             {sending ? "Saving…" : "Save"}
