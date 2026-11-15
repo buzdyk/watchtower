@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { wakeups } from "../src/db/schema.ts";
-import { setup, syncTodo, TOKEN } from "./helpers.ts";
+import { issueInput, setup, syncTodo, TOKEN } from "./helpers.ts";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 
@@ -388,5 +388,89 @@ describe("watch messages", () => {
     expect((await call("POST", "/watches/missing/messages", { text: "x" })).status).toBe(404);
     expect((await call("GET", "/watches/missing/messages")).status).toBe(404);
     expect((await call("POST", "/runs/missing/messages", { text: "x" })).status).toBe(404);
+  });
+});
+
+// No run starts a turn on a closed issue (WT-674, WT-717), so a message that went back to a run with no session waits
+// for no run. While the store has the issue of the watch closed, only a chat-reply wakeup with no ack counts (WT-898).
+describe("messageWaits of a watch whose issue is closed in the store", () => {
+  // Writes WT-1 with the status, a newer version than the one before.
+  let version = 1;
+  async function syncIssue(client: Client, status: string, closedAt: string | null = null) {
+    version += 1;
+    await client.issues.upsert([issueInput({ status, closedAt, updatedAt: `2026-10-${String(version).padStart(2, "0")}T00:00:00.000Z` })]);
+  }
+
+  // A watch on WT-1 whose latest run failed at the claim before its agent started: a message to it waits for no run.
+  async function messageForNoRun(client: Client) {
+    await syncTodo(client);
+    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "dev" });
+    await client.runs.update(run.id, { status: "failed", error: "issue WT-1 is Done" });
+    const message = await client.watches.addMessage(watch.id, { text: "One more thing." });
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([]);
+    return { watch, run, message };
+  }
+
+  const waits = async (client: Client, watchId: string) => (await client.watches.get(watchId)).messageWaits;
+
+  it("counts a message with no wakeup while the store has the issue open, also before the sync of the close", async () => {
+    const { client } = await setup();
+    const { watch } = await messageForNoRun(client);
+    expect(await waits(client, watch.id)).toBe(true);
+    expect((await client.inProgress.list()).find((w) => w.id === watch.id)).toMatchObject({ messageWaits: true });
+    expect(await errorOf(client.watches.done(watch.id))).toMatchObject({ status: 409, body: { error: "a message waits for the agent" } });
+  });
+
+  it("counts a message with no wakeup when the issue is not in the store", async () => {
+    const { client } = await setup();
+    const { watch, run } = await client.watches.create({ issue: "WT-1" });
+    await client.runs.update(run.id, { status: "failed", error: "no worktree" });
+    await client.watches.addMessage(watch.id, { text: "One more thing." });
+    expect(await waits(client, watch.id)).toBe(true);
+  });
+
+  it("does not count a message with no wakeup once the store has the issue closed, and Mark done runs", async () => {
+    const { client } = await setup();
+    const { watch, message } = await messageForNoRun(client);
+    await syncIssue(client, "Done", "2026-10-20T00:00:00.000Z");
+    expect(await waits(client, watch.id)).toBe(false);
+    expect((await client.inProgress.list()).find((w) => w.id === watch.id)).toMatchObject({ messageWaits: false });
+    expect((await client.watches.done(watch.id)).doneAt).not.toBeNull();
+    // The message stays: it is not withdrawn.
+    expect(await client.watches.messages(watch.id)).toEqual([message]);
+  });
+
+  it("does not count a message with no wakeup on a closed status with no closedAt, or a closedAt with another status", async () => {
+    const { client } = await setup();
+    const { watch } = await messageForNoRun(client);
+    await syncIssue(client, "Canceled");
+    expect(await waits(client, watch.id)).toBe(false);
+    await syncIssue(client, "Released", "2026-10-21T00:00:00.000Z");
+    expect(await waits(client, watch.id)).toBe(false);
+  });
+
+  it("still counts a chat-reply wakeup with no ack while the store has the issue closed", async () => {
+    const { client } = await setup();
+    const { watch } = await watchWithRun(client, { status: "done", sdkSessionId: "sdk-1" });
+    await client.watches.addMessage(watch.id, { text: "One more thing." });
+    await syncIssue(client, "Done", "2026-10-20T00:00:00.000Z");
+    expect(await waits(client, watch.id)).toBe(true);
+    expect(await errorOf(client.watches.done(watch.id))).toMatchObject({ status: 409, body: { error: "a message waits for the agent" } });
+
+    // The runner gives the message back: no run reads it, and it does not block.
+    const [wakeup] = await client.wakeups.pending({ team: "WT" });
+    await client.wakeups.ack(wakeup!.id, { delivered: false });
+    expect(await waits(client, watch.id)).toBe(false);
+    expect((await client.watches.done(watch.id)).doneAt).not.toBeNull();
+  });
+
+  it("counts the message again when a sync writes the issue open after a reopen in Linear", async () => {
+    const { client } = await setup();
+    const { watch } = await messageForNoRun(client);
+    await syncIssue(client, "Done", "2026-10-20T00:00:00.000Z");
+    expect(await waits(client, watch.id)).toBe(false);
+    await syncIssue(client, "Todo");
+    expect(await waits(client, watch.id)).toBe(true);
+    expect(await errorOf(client.watches.done(watch.id))).toMatchObject({ status: 409, body: { error: "a message waits for the agent" } });
   });
 });

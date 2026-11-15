@@ -72,8 +72,11 @@
 //                 its 409: closed (isClosed) gives no turn, and the run keeps its status (WT-674). The ack has
 //                 delivered false and refused true, and the api decides (refuseChatIds in base.qnt, WT-701): a
 //                 later run of the watch that can still read the messages gets them (giveBack). Else the api
-//                 withdraws them, so they do not block Mark done.
-//   markDone      markDone() and doneBlocker() in watches.ts: a message that waits blocks. A waiting scoping run
+//                 withdraws them, so they do not block Mark done. On an open issue, the change to running gets a 409
+//                 when the watch is done or another run is active: when the watch is done or the run is not the latest
+//                 of its watch (the later check), the runner acks the messages with a plain delivered false, and the
+//                 api gives them back (giveBack). Else the wakeups stay pending.
+//   markDone      markDone() and doneBlocker() in watches.ts: a message that waits blocks (messageWaits). A waiting scoping run
 //                 that holds its open draft, with no publish and no wakeup that waits (draftWaitRun), does not
 //                 block, and Mark done ends it done.
 //   reopen        POST /watches/:id/reopen: requireNoOpenWatch.
@@ -122,9 +125,14 @@ module issue {
     pending(w).filter(k => k.runId == r and k.given == 0 and (k.reason == ChatReply or k.reason == QuestionAnswered))
   def chatBatch(r: int): Set[Wakeup] = pending(w).filter(k => k.runId == r and k.reason == ChatReply and k.given == 0)
 
-  // messageWaits() in messages.ts.
+  // A chat-reply wakeup of the watch with no ack.
+  def chatPending(watch: int): bool = pending(w).exists(k => k.reason == ChatReply and runWatch.get(k.runId) == watch)
+
+  // messageWaits() in messages.ts. While the store has the issue of the watch closed (closedInStore), a message with no
+  // wakeup does not count: no run starts a turn on a closed issue, so it would wait for good (WT-898). The message
+  // stays (msgWaits), and it counts again when a sync writes the issue open.
   def messageWaits(watch: int): bool =
-    w.msgWaits.get(watch) or pending(w).exists(k => k.reason == ChatReply and runWatch.get(k.runId) == watch)
+    (w.msgWaits.get(watch) and not(isClosed(iss(w.watchIssue.get(watch)).cache))) or chatPending(watch)
 
   // outdated() in drafts.ts.
   def outdated(i: int): bool = or {
@@ -471,7 +479,17 @@ module issue {
   }
 
   // The read of the issue comes before the change to running, so a refused resume needs no done check and no check
-  // of the other runs: the run keeps its status, and refuseChat acks the messages.
+  // of the other runs: the run keeps its status, and refuseChat acks the messages. On an open issue, a 409 of the change
+  // to running on a done watch, or on a run that is not the latest of its watch, gives the messages back: the ack has
+  // delivered false, and the api gives them to the latest run (giveBack).
+  def chatConflict(r: int): bool = {
+    val watch = runWatch.get(r)
+    w.watchDone.get(watch) or activeRuns(w, watch).exclude(Set(r)).size() > 0
+  }
+  def chatGivenBack(r: int): bool = {
+    val watch = runWatch.get(r)
+    w.watchDone.get(watch) or latestRun(watch) != r
+  }
   action resumeChat(r: int): bool = {
     val b = chatBatch(r)
     val watch = runWatch.get(r)
@@ -481,6 +499,10 @@ module issue {
       x.status != Running,
       not(x.stopped),
       if (resumeRefused(r)) S1::w' = refuseChat(r, b).tick()
+      else if (Set(Waiting, Done, Failed).contains(x.status) and chatConflict(r)) all {
+        chatGivenBack(r),
+        S1::w' = giveBack({ ...w, wakeups: w.wakeups.map(k => if (b.contains(k)) { ...k, acked: true, delivered: false } else k) }, r).tick(),
+      }
       else all {
         Set(Waiting, Done, Failed).contains(x.status),
         not(w.watchDone.get(watch)),
@@ -593,8 +615,10 @@ module issue {
     iss(i).decision == Scope and iss(i).decidedHint == HintScoping,
   })
 
-  // A watch with an issue that is done has no message that waits for its agent.
-  val doneWatchHasNoMessage = ISSUE_WATCHES.forall(watch => w.watchDone.get(watch) implies not(messageWaits(watch)))
+  // A watch with an issue that is done has no chat-reply wakeup that waits for its agent. A message with no wakeup can
+  // stay on a done watch: Mark done skips it while the store has the issue closed, and a sync can then write the issue
+  // open again (WT-898).
+  val doneWatchHasNoMessage = ISSUE_WATCHES.forall(watch => w.watchDone.get(watch) implies not(chatPending(watch)))
 
   // A message that the stop of its run or a refused resume gave back waits again, until a later message wakes it. A
   // message that the api withdrew at a refused resume (refusedOnClosed) does not wait.
@@ -962,6 +986,61 @@ module issue {
       })
       .then(markDone(2))
       .expect(and { inv, w.watchDone.get(2) })
+
+  // WT-898 path 1. A message to the scoping run waits for its resume, and the sync queues the dev run after the
+  // publish. The user then closes the issue. The resume of the scoping run refuses the message, and the queued dev run
+  // can still read it, so the api gives it back to that run. The claim of the dev run then fails with no session: the
+  // message waits for no run. Until the sync of the closed issue, Mark done stays blocked. After it, Mark done runs,
+  // and the message stays.
+  run givenBackFailedClaimTest =
+    devPublished
+      .then(sendMessage(2)).then(sync(1)).then(queueDev(1, 6, true))
+      .then(moveIssue(1, IssueDone)).then(resumeChat(2))
+      .expect(and { inv, w.runs.get(6).status == Queued, w.msgWaits.get(2), messageWaits(2) })
+      .then(claim(6))
+      .expect(and { inv, w.runs.get(6).status == Failed, not(w.runs.get(6).session), w.msgWaits.get(2), not(canMarkDone(2)) })
+      .then(sync(1))
+      .expect(and { inv, w.msgWaits.get(2), not(messageWaits(2)), canMarkDone(2) })
+      .then(markDone(2))
+      .expect(and { inv, w.watchDone.get(2), w.msgWaits.get(2) })
+
+  // WT-898 path 2. The issue is open at the resume of the scoping run, and the dev run is queued: the change to running
+  // gets a 409, the scoping run is not the latest of its watch, and the runner gives the message back with a plain
+  // delivered false. The claim of the dev run then fails on the closed issue with no session.
+  run conflictGivenBackFailedClaimTest =
+    devPublished
+      .then(sendMessage(2)).then(sync(1)).then(queueDev(1, 6, true)).then(resumeChat(2))
+      .expect(and {
+        inv, w.runs.get(6).status == Queued, w.msgWaits.get(2), messageWaits(2),
+        w.wakeups.forall(k => k.runId == 2 implies (k.acked and not(k.delivered) and not(w.refusedOnClosed.contains(k.id)))),
+      })
+      .then(moveIssue(1, IssueDone)).then(claim(6))
+      .expect(and { inv, w.runs.get(6).status == Failed, not(w.runs.get(6).session), not(canMarkDone(2)) })
+      .then(sync(1))
+      .expect(and { inv, not(messageWaits(2)), canMarkDone(2) })
+
+  // WT-898 path 3. The claim of the dev run fails on the closed issue, then the user sends a message: the latest run has
+  // no session, so the message waits for no run. With no sync, the store has the issue open, and Mark done stays
+  // blocked.
+  run messageAfterFailedClaimNoSyncTest =
+    devPublished
+      .then(sync(1)).then(queueDev(1, 6, true)).then(moveIssue(1, IssueDone)).then(claim(6))
+      .then(sendMessage(2))
+      .expect(and { inv, w.runs.get(6).status == Failed, w.msgWaits.get(2), pending(w) == Set(), not(canMarkDone(2)) })
+  run messageAfterFailedClaimTest =
+    messageAfterFailedClaimNoSyncTest.then(sync(1))
+      .expect(and { inv, not(messageWaits(2)), canMarkDone(2) })
+
+  // A message that Mark done skipped on a closed issue waits again when a sync writes the issue open: the done watch
+  // has it, and a reopen of the watch is blocked by it at Mark done.
+  run reopenedIssueMessageWaitsTest =
+    devPublished
+      .then(sync(1)).then(queueDev(1, 6, true)).then(moveIssue(1, IssueDone)).then(claim(6))
+      .then(sendMessage(2)).then(sync(1)).then(markDone(2))
+      .then(moveIssue(1, Todo)).then(sync(1))
+      .expect(and { inv, w.watchDone.get(2), messageWaits(2) })
+      .then(reopen(2))
+      .expect(and { inv, not(canMarkDone(2)) })
 
   // The store has the issue as Done: POST /watches and Start run refuse a scoping run on it (WT-592).
   run scopingOnClosedStoreTest =
