@@ -212,8 +212,9 @@ function WatchChat({ watchId }: { watchId: string }) {
   const questions = state.data?.entries.flatMap((e) => (e.kind === "question" ? [e.question] : [])) ?? [];
   const unfiled = extractions.data ? unfiledCount(extractions.data) : 0;
   const open = asks.data ? openCount(asks.data) : 0;
-  // The badge of the Inbox tab: the open questions, the unfiled extractions and the open asks.
-  const waiting = questions.filter((q) => q.status === "open").length + unfiled + open;
+  // The badge of the Inbox tab: the questions that wait, the unfiled extractions and the open asks. The open question
+  // of a stopped run or a done watch does not wait (Question.waits).
+  const waiting = questions.filter((q) => q.waits).length + unfiled + open;
   const tabs: { key: Tab; label: ReactNode }[] = [
     { key: "messages", label: "Messages" },
     {
@@ -427,7 +428,7 @@ function WatchChat({ watchId }: { watchId: string }) {
           The hold loads the disks only after the watch loads, and not on a done watch. */}
       <div role="status">{state.data && !state.data.watch.doneAt && <DiskHold team={state.data.watch.team} />}</div>
       {/* On each tab, so a message from the agent is read also while the Runs tab shows. */}
-      <ChatNews entries={state.data?.entries} />
+      <ChatNews entries={state.data?.entries} noWait={(q) => noWaitText(q, stopped, Boolean(state.data?.watch.doneAt))} />
       {/* The verdict of the merge rule on the PR shows on each tab, as the PR does. */}
       {state.data && <MergeVerdict watch={state.data.watch} running={state.data.watch.runs.some(isActive)} />}
       {/* The Linear documents of the runs show on each tab, as the PR does. A watch that does not load shows only its own error. */}
@@ -507,6 +508,8 @@ function WatchChat({ watchId }: { watchId: string }) {
             <QuestionList
               idPrefix={id}
               questions={questions}
+              stoppedRuns={stopped}
+              watchDone={Boolean(state.data.watch.doneAt)}
               focusId={focusId}
               box={boxes.box}
               onAnswered={answered}
@@ -1381,21 +1384,32 @@ type QuestionListProps = {
   idPrefix: string;
   // Newest first.
   questions: Question[];
+  // The IDs of the stopped runs of the watch, for the text in place of the answer form.
+  stoppedRuns: ReadonlySet<string>;
+  // The watch is done, for the same text.
+  watchDone: boolean;
   focusId: string | null;
   box: (key: string) => Box;
   onAnswered: (q: Question) => void;
   onGone: (q: Question) => void;
 };
 
-// The questions of the runs of the watch, newest first. An open question has an answer form.
-function QuestionList({ idPrefix, questions, focusId, box, onAnswered, onGone }: QuestionListProps) {
+// The questions of the runs of the watch, newest first. A question that waits has an answer form. An open question
+// that does not wait has a text in place of the form.
+function QuestionList({ idPrefix, questions, stoppedRuns, watchDone, focusId, box, onAnswered, onGone }: QuestionListProps) {
   if (questions.length === 0) return <p className="state">No questions.</p>;
   return (
     <ol className="stack chat" aria-label="Questions">
       {questions.map((q) => (
         <li key={q.id} {...(q.status === "open" ? { id: `${idPrefix}-question-${q.id}`, tabIndex: -1 } : {})}>
           {q.status === "open" ? (
-            <QuestionCard question={q} onAnswered={onAnswered} onGone={onGone} box={box(boxKey("question", q.id))} />
+            <QuestionCard
+              question={q}
+              onAnswered={onAnswered}
+              onGone={onGone}
+              box={box(boxKey("question", q.id))}
+              noWait={q.waits ? undefined : noWaitText(q, stoppedRuns, watchDone)}
+            />
           ) : (
             <AnsweredQuestion question={q} focus={q.id === focusId} box={box(boxKey("question", q.id))} />
           )}
@@ -1405,22 +1419,37 @@ function QuestionList({ idPrefix, questions, focusId, box, onAnswered, onGone }:
   );
 }
 
+// The text in place of the answer form of an open question that does not wait. The text names only a fact that the
+// page has: the page can be older than the waits value of the question.
+function noWaitText(q: Question, stoppedRuns: ReadonlySet<string>, watchDone: boolean): string {
+  if (stoppedRuns.has(q.runId)) return "The run stopped: no answer is needed.";
+  if (watchDone) return "The watch is done: no answer is needed.";
+  return "No answer is needed.";
+}
+
+// An item of ChatNews: an entry, or the text in place of the answer form of an open question that does not wait.
+type News = Entry | { kind: "no-wait"; question: Question; text: string };
+
 // What a screen reader reads when a load brings new entries from the agent: a message, or an open question.
+// With noWait, it also reads the text in place of the answer form when a load makes an open question that waits
+// into one that does not wait: the text mounts with the row, and a status that mounts with its text is often not read.
 // The first load reads nothing. A load that changes nothing leaves the status as it is. A load that changes
 // the list and brings nothing new clears the status, for example when the user answers a question: the old
 // text names a question that is not open now.
-export function ChatNews({ entries }: { entries: Entry[] | undefined }) {
-  const news = entries?.filter(
-    (e) => (e.kind === "message" && e.message.author === "agent") || (e.kind === "question" && e.question.status === "open"),
-  );
-  const { items, seq } = useAdded(news, entryKey);
+export function ChatNews({ entries, noWait }: { entries: Entry[] | undefined; noWait?: (q: Question) => string }) {
+  const news = entries?.flatMap((e): News[] => {
+    if (e.kind === "message") return e.message.author === "agent" ? [e] : [];
+    if (e.kind !== "question" || e.question.status !== "open") return [];
+    return noWait && !e.question.waits ? [e, { kind: "no-wait", question: e.question, text: noWait(e.question) }] : [e];
+  });
+  const { items, seq } = useAdded(news, newsKey);
   return (
     <div className="visually-hidden" role="status" aria-label="New messages">
       {items.length > 0 && (
         <span key={seq}>
           {/* Oldest first, as the agent wrote them. */}
           {items.toReversed().map((e) => (
-            <span key={entryKey(e)}>{`${newsLine(e)} `}</span>
+            <span key={newsKey(e)}>{`${newsLine(e)} `}</span>
           ))}
         </span>
       )}
@@ -1428,8 +1457,13 @@ export function ChatNews({ entries }: { entries: Entry[] | undefined }) {
   );
 }
 
-function newsLine(e: Entry): string {
+function newsKey(e: News): string {
+  return e.kind === "no-wait" ? `no-wait-${e.question.id}` : entryKey(e);
+}
+
+function newsLine(e: News): string {
   if (e.kind === "message") return `${e.message.subagent?.label ?? "Agent"}: ${firstLine(e.message.text)}`;
+  if (e.kind === "no-wait") return `${e.text} Question: ${e.question.question}`;
   return e.kind === "question" ? `Question: ${e.question.question}` : "";
 }
 

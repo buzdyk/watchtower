@@ -4,13 +4,17 @@ import type { HandoffShape } from "@watchtower/contract";
 // The instruction blocks of a handoff run (ADR 0031). The first message of the run is the blocks of its shape, in
 // the order of the steps 0 to 6. The full review and the shots proof keep the steps of docs/skills/handoff-pr/SKILL.md,
 // with the runner tools. A change to the steps of /handoff-pr goes to these blocks too: test/handoff-blocks.test.ts
-// checks the step headings. {{pr}} in a block is the number of the PR.
+// checks the step headings. {{pr}} in a block is the number of the PR. The range block has no step heading: it comes
+// before step 0, and only a shape with a range gets it.
 
-export type Shape = Pick<HandoffShape, "proof" | "review">;
+export type Shape = Pick<HandoffShape, "proof" | "review" | "range">;
 
 const read = (name: string) => readFileSync(new URL(`./${name}.md`, import.meta.url), "utf8").trim();
 
 export const BLOCKS = {
+  // The review and the proof read only the commits of the range (ADR 0031). {{from}} is the start of the range, and
+  // {{commits}} the list of its commits.
+  range: read("range"),
   mergeBase: read("merge-base"),
   fullReview: read("full-review"),
   lightReview: read("light-review"),
@@ -24,9 +28,13 @@ export const BLOCKS = {
 };
 
 // The blocks of a shape, in order, with the PR number in place. Only a cheap value of an axis gets its cheap block.
-// Each other value gets the block of the safe value (ADR 0031).
+// Each other value gets the block of the safe value (ADR 0031). A shape with a range starts with the range block.
 export function handoffBlocks(pr: number, shape: Shape): string[] {
+  const range = shape.range
+    ? [BLOCKS.range.replaceAll("{{from}}", `\`${shape.range.from}\``).replaceAll("{{commits}}", shape.range.commits.map((sha) => `- \`${sha}\``).join("\n"))]
+    : [];
   return [
+    ...range,
     BLOCKS.mergeBase,
     shape.review === "skim" ? BLOCKS.skimReview : shape.review === "light" ? BLOCKS.lightReview : BLOCKS.fullReview,
     BLOCKS.outstanding,
