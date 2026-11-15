@@ -1344,8 +1344,16 @@ export const UpdateRun = z
     // RUN_TURN_OF_OTHER_RUNNER when the turn of the run is of another process, or when the run is interrupted.
     // That change keeps the runner of the turn. Without it: no check.
     runner: z.uuid(),
+    // Only with status failed. Each open question of the run gets this answer, from watchtower, with no wakeup, in the
+    // write that fails the run: no run reads the answer, and the open question does not block Mark done (WT-704).
+    // The API trims the text and refuses a blank text.
+    closeQuestions: z.string().trim().min(1),
   })
   .partial()
+  .refine((input) => input.closeQuestions === undefined || input.status === "failed", {
+    message: "closeQuestions needs status failed",
+    path: ["closeQuestions"],
+  })
   .refine((input) => input.wakeupId === undefined || input.status === "running", {
     message: "wakeupId needs status running",
     path: ["wakeupId"],
