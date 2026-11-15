@@ -39,9 +39,9 @@ function titleOf(count: number | undefined, failed: boolean): string {
   return count ? `(${count}) ${APP_NAME}` : APP_NAME;
 }
 
-// Tells the user that a run waits: the count of open questions in the document title, and a browser
-// notification for each new open question. The questions of the first load do not notify: the user
-// sees them on the page. A question that the agent auto-resolved is never open, so it does not notify.
+// Tells the user that a run waits: the count of the questions that wait in the document title, and a browser
+// notification for each new question that waits. The questions of the first load do not notify: the user
+// sees them on the page. A question that the agent auto-resolved never waits, so it does not notify.
 export function useQuestionAlerts() {
   const { data, error } = useOpenQuestions();
   const navigate = useNavigate();

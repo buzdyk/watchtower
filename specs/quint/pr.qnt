@@ -13,21 +13,28 @@
 // Maps to the code (packages/runner/src unless named):
 //   devDone         run() (turns.ts): the dev run ends done with the PR of open_pr. The watch takes the PR.
 //   queueHandoff    queueHandoff() (turns.ts), after a dev run or a merge run that ends done (WT-590). No handoff when the
-//                   api stored a merge of the PR, or when a handoff run that is not failed has an updatedAt at or
-//                   after the open of the PR. After a merge run, a failed handoff run also counts, the last dev
-//                   run must have ended done with the PR, and prState (github.ts) must give the PR open. A 409 of
-//                   the create (another run is active) logs a line, and the next merge run that ends done tries
-//                   again.
-//   startHandoff    "Start handoff" on the watch page, or POST /watches/:id/runs {"kind":"handoff"}.
+//                   api stored a merge of the PR. After a dev run, no handoff when a handoff run that is not failed
+//                   has an updatedAt at or after the open of the PR. After a merge run, only an active handoff run
+//                   of the PR, one that ended done after the merge run, or one that handed back, until a later dev
+//                   run ends done (ADR 0039), counts: the merge run pushed a head that no round covers (WT-715).
+//                   The model leaves the hand back out. The last dev run must have ended done with the PR, and prState
+//                   (github.ts) must give the PR open. A 409 of the create (another run is active) logs a line, and
+//                   the next merge run that ends done tries again.
+//                   After a merge run, only when the commits after the coversSha of the newest round have changes of
+//                   their own (ownCommits, ADR 0031): a clean merge of main queues no handoff. The model has only
+//                   merge_main: conflicts, so each merge run that ends done has the fix of a conflict.
+//   startHandoff    "Start handoff" on the watch page, or POST /watches/:id/runs {"kind":"handoff"}. The overseer
+//                   starts one when the PR has no handoff run, or when no closed round covers the head.
 //   startAnswer     "Answer review" on the watch page, or POST /runs {"kind":"answer"} (ADR 0025). The run
 //                   pushes nothing and does not change the PR.
 //   queueMerge      checkMerges() and queueMerge() (pr-flow.ts): a watch with no active run, whose PR is
 //                   behind main and has a conflict, and no merge run of the watch for this commit of main. At
 //                   most maxMergeRuns merge runs active.
 //   mergePr         the merge on GitHub. The overseer merges only after a handoff run of the PR ends done,
-//                   with no active run. ByRunner: the merge check (packages/runner/src/merge-check.ts and
-//                   mergeVerdict in packages/contract/src/merge.ts) merges an open PR with no conflict of a watch
-//                   that is not done and has no active run, when a closed review round covers the head.
+//                   with no active run, when a closed round covers the head. ByRunner: the merge check
+//                   (packages/runner/src/merge-check.ts and mergeVerdict in packages/contract/src/merge.ts) merges
+//                   an open PR with no conflict of a watch that is not done and has no active run, when a closed
+//                   review round covers the head.
 //   checkMerged     endMergedWatch() (pr-flow.ts) and POST /watches/:id/merged (markMerged in
 //                   packages/api/src/routes/watches.ts): the checks of Mark done, once for each PR.
 module pr {
@@ -54,10 +61,10 @@ module pr {
     x.kind == Handoff and x.status != NoRun and x.status != Failed and x.updatedAt >= pr(watch).id
   })
 
-  // A handoff run written at or after the open of the PR, failed or not.
-  def handoffTried(watch: int): bool = runsOf(watch).exists(r => {
+  // A handoff run of the PR that is still to come: queued or running, written at or after the open of the PR.
+  def handoffComing(watch: int): bool = runsOf(watch).exists(r => {
     val x = w.runs.get(r)
-    x.kind == Handoff and x.status != NoRun and x.updatedAt >= pr(watch).id
+    x.kind == Handoff and isActive(x.status) and x.updatedAt >= pr(watch).id
   })
 
   // The last dev run of the watch ended done with this PR: devDone gives the PR the clock of the end of the run.
@@ -137,18 +144,20 @@ module pr {
       Set(Done, Failed).contains(s),
       x.kind != DevRun or s == Failed,
       val y = setRun(w, r, z => { ...z, status: s, inTurn: false })
-      val z = if (merged) setPr(y, watch, p => { ...p, handoffDue: true, dueByMerge: true }) else y
+      val z = if (merged) setPr(y, watch, p => { ...p, handoffDue: true, dueByMerge: true, mergePushes: p.mergePushes + 1 }) else y
       w' = (if (merged and pr(watch).status == PrOpen) setPr(z, watch, p => { ...p, behind: false, conflicts: false }) else z).tick(),
     }
   }
 
   // The runner queues the handoff after the dev run, and after a merge run that ends done. A 409 leaves the PR
-  // with no handoff until the next merge run ends done. After a merge run, a failed handoff run also counts, and
-  // the last dev run must have ended done with the PR, and the PR must be open on GitHub.
+  // with no handoff until the next merge run ends done. After a merge run, only a handoff run that is still to come,
+  // or a done handoff run after the merge run (its round covers the head), counts. The last dev run must have ended
+  // done with the PR, and the PR must be open on GitHub.
   def handoffSkipped(watch: int): bool = or {
     pr(watch).mergedSeen,
-    handoffCounted(watch),
-    pr(watch).dueByMerge and (handoffTried(watch) or not(devDoneFor(watch)) or pr(watch).status != PrOpen),
+    if (pr(watch).dueByMerge)
+      handoffComing(watch) or roundAtHead(watch) or not(devDoneFor(watch)) or pr(watch).status != PrOpen
+    else handoffCounted(watch),
   }
   action queueHandoff(watch: int, r: int): bool = all {
     pr(watch).handoffDue,
@@ -157,11 +166,12 @@ module pr {
     w' = (if (not(handoffSkipped(watch)) and quiet(watch)) queue(setPr(y, watch, p => { ...p, autoHandoffs: p.autoHandoffs + 1 }), r, Handoff) else y).tick(),
   }
 
-  // The user, or the overseer when the PR has no handoff run, starts the handoff.
+  // The user, or the overseer when the PR has no handoff run or no closed round covers the head, starts the handoff.
+  // quiet: the watch has no active run, so no queued handoff run.
   def canStartHandoff(d: Answerer, watch: int): bool = and {
     pr(watch).status == PrOpen,
     quiet(watch),
-    d == ByUser or not(handoffCounted(watch)),
+    d == ByUser or not(handoffCounted(watch)) or not(roundAtHead(watch)),
   }
   action startHandoff(d: Answerer, watch: int, r: int): bool = all {
     canStartHandoff(d, watch),
@@ -202,16 +212,18 @@ module pr {
   // --- GitHub, the user and the overseer -------------------------------------------------------------
 
   // The runner merges only when the merge rule gives merge: the watch is not done and has no active run, and a
-  // closed round covers the head.
+  // closed round covers the head. The overseer also needs a closed round at the head: it reads the newest round of
+  // the PR live (GET /reviews, the oversee skill).
   def canMerge(d: Answerer, watch: int): bool = and {
     pr(watch).status == PrOpen,
     not(pr(watch).conflicts),
     if (d == ByRunner) quiet(watch) and roundAtHead(watch)
-    else d == ByUser or (d == ByOverseer and handoffDoneFor(watch) and activeRuns(w, watch).size() == 0),
+    else d == ByUser or (d == ByOverseer and handoffDoneFor(watch) and roundAtHead(watch) and activeRuns(w, watch).size() == 0),
   }
   action mergePr(d: Answerer, watch: int): bool = all {
     canMerge(d, watch),
-    w' = setPr(w, watch, p => { ...p, status: PrMerged, mergedBy: d, mergedAfterHandoff: handoffDoneFor(watch) }).tick(),
+    w' = setPr(w, watch, p => { ...p, status: PrMerged, mergedBy: d, mergedAfterHandoff: handoffDoneFor(watch),
+      mergedAtRound: roundAtHead(watch) }).tick(),
   }
 
   action closePr(watch: int): bool = all {
@@ -261,12 +273,13 @@ module pr {
 
   // --- Rules that must always hold ----------------------------------------------------------------
 
-  // In this model, the runner queues at most one handoff run of a PR. The user can start more from the watch page.
+  // In this model, the runner queues one handoff run of a PR, and one more for each merge run that ends done: the
+  // merge run pushes a head that no round covers. The user can start more from the watch page.
   // The code queues more: after a dev run, a failed handoff run does not count (queueHandoff in turns.ts), so a
   // later done turn of the dev run queues the handoff again. This model leaves out the chat turns of a dev run, and
-  // a second dev run of the watch opens a new PR (devDone), so the bound here is 1. process.qnt has the bound of
-  // the code: oneHandoffPerPr is autoHandoffs <= 1 + failedHandoffs, with handoffAgainAfterFailedHandoffTest.
-  val oneHandoffPerPr = PR_WATCHES.forall(watch => pr(watch).autoHandoffs <= 1)
+  // a second dev run of the watch opens a new PR (devDone). process.qnt has the bound of the code: oneHandoffPerPr
+  // is autoHandoffs <= 1 + failedHandoffs + mergePushes, with handoffAgainAfterFailedHandoffTest.
+  val oneHandoffPerPr = PR_WATCHES.forall(watch => pr(watch).autoHandoffs <= 1 + pr(watch).mergePushes)
 
   // At most MAX_MERGES merge runs active, and one merge run of a watch for each commit of main.
   val mergeRunsBounded = activeMerges <= MAX_MERGES
@@ -280,6 +293,10 @@ module pr {
   // The runner merges only after a handoff run of the PR ended done: only its round covers the head.
   val runnerMergesAfterHandoff = PR_WATCHES.forall(watch => pr(watch).mergedBy == ByRunner implies pr(watch).mergedAfterHandoff)
 
+  // The overseer merges only a head that a closed round covers: not the head of a merge run that ends done after the
+  // handoff.
+  val overseerMergesReviewedHead = PR_WATCHES.forall(watch => pr(watch).mergedBy == ByOverseer implies pr(watch).mergedAtRound)
+
   // A merge ends a watch at most once, and only a merge does: a closed PR never.
   val mergeEndsOnce = PR_WATCHES.forall(watch => pr(watch).mergeEnds <= 1)
   val mergeDoneMeansMerged = PR_WATCHES.forall(watch => pr(watch).mergeDone implies pr(watch).status == PrMerged)
@@ -290,6 +307,7 @@ module pr {
     mergeRunsBounded,
     oneMergeRunPerCommit,
     overseerMergesAfterHandoff,
+    overseerMergesReviewedHead,
     runnerMergesAfterHandoff,
     mergeEndsOnce,
     mergeDoneMeansMerged,
@@ -329,7 +347,8 @@ module pr {
       .then(mergePr(ByRunner, 2)).then(checkMerged(2))
       .expect(and { inv, w.watchDone.get(2), pr(2).mergeDone, pr(2).mergedBy == ByRunner })
 
-  // A merge run that ends done after the handoff pushes a new head: the runner waits for the next handoff.
+  // A merge run that ends done after the handoff pushes a new head: the runner and the overseer wait for the next
+  // handoff, which the runner queues.
   run runnerWaitsForRoundTest =
     init
       .then(startDev(2, 2)).then(claim(2)).then(devDone(2, false, false))
@@ -337,10 +356,10 @@ module pr {
       .then(mainMoves(Set(2)))
       .expect(not(canMerge(ByRunner, 2)))
       .then(queueMerge(2, 7)).then(claim(7)).then(endRun(7, Done))
-      .expect(and { not(canMerge(ByRunner, 2)), canMerge(ByUser, 2) })
-      .then(startHandoff(ByUser, 2, 8)).then(claim(8)).then(endRun(8, Done))
+      .expect(and { not(canMerge(ByRunner, 2)), not(canMerge(ByOverseer, 2)), canMerge(ByUser, 2) })
+      .then(queueHandoff(2, 8)).then(claim(8)).then(endRun(8, Done))
       .then(mergePr(ByRunner, 2))
-      .expect(and { inv, pr(2).status == PrMerged })
+      .expect(and { inv, pr(2).status == PrMerged, pr(2).autoHandoffs == 2 })
 
   // main moves with a conflict, a merge run brings the PR up to main, and then the merge.
   run mainMovesTest =
@@ -352,8 +371,10 @@ module pr {
       .then(queueMerge(2, 7))
       .expect(not(canQueueMerge(2)))
       .then(claim(7)).then(endRun(7, Done))
+      .expect(not(canMerge(ByOverseer, 2)))
+      .then(queueHandoff(2, 8)).then(claim(8)).then(endRun(8, Done))
       .then(mergePr(ByOverseer, 2)).then(checkMerged(2))
-      .expect(and { inv, w.watchDone.get(2), w.runs.get(7).baseSha == 2 })
+      .expect(and { inv, w.watchDone.get(2), w.runs.get(7).baseSha == 2, pr(2).mergedAtRound })
 
   // A failed merge run does not run again for the same commit of main, only after main moves.
   run failedMergeWaitsTest =
@@ -432,14 +453,33 @@ module pr {
       .then(queueHandoff(2, 6))
       .expect(and { inv, not(handoffLost), w.runs.get(6).kind == Handoff, w.runs.get(6).status == Queued, pr(2).autoHandoffs == 1 })
 
-  // A merge run that ends done after the handoff queues no second handoff.
+  // A merge run that ends done after the handoff queues a second handoff: the done handoff run reviewed an older
+  // head.
   run handoffAfterMergeRunTest =
     init
       .then(startDev(2, 2)).then(claim(2)).then(devDone(2, false, false))
       .then(queueHandoff(2, 6)).then(claim(6)).then(endRun(6, Done))
       .then(mainMoves(Set(2))).then(queueMerge(2, 7)).then(claim(7)).then(endRun(7, Done))
       .then(queueHandoff(2, 8))
-      .expect(and { inv, w.runs.get(8).status == NoRun, pr(2).autoHandoffs == 1 })
+      .expect(and { inv, w.runs.get(8).kind == Handoff, w.runs.get(8).status == Queued, pr(2).autoHandoffs == 2 })
+
+  // The queue after the merge run fails: the user marks the watch done before it, so the create gets 409, and then
+  // reopens it. The overseer cannot merge the head of the merge run, and starts the handoff. After it ends done, the
+  // overseer merges.
+  run overseerStartsHandoffAfterMergeTest =
+    init
+      .then(startDev(2, 2)).then(claim(2)).then(devDone(2, false, false))
+      .then(queueHandoff(2, 6)).then(claim(6)).then(endRun(6, Done))
+      .then(mainMoves(Set(2))).then(queueMerge(2, 7)).then(claim(7)).then(endRun(7, Done))
+      .then(markDone(2)).then(queueHandoff(2, 8)).then(reopen(2))
+      .expect(and { inv, w.runs.get(8).status == NoRun, not(pr(2).handoffDue), pr(2).autoHandoffs == 1 })
+      .expect(and { not(canMerge(ByOverseer, 2)), canStartHandoff(ByOverseer, 2) })
+      .then(startHandoff(ByOverseer, 2, 8)).then(claim(8))
+      .expect(not(canMerge(ByOverseer, 2)))
+      .then(endRun(8, Done))
+      .expect(and { canMerge(ByOverseer, 2), not(canStartHandoff(ByOverseer, 2)) })
+      .then(mergePr(ByOverseer, 2))
+      .expect(and { inv, pr(2).mergedAtRound })
 
   // The user closes the PR during the merge run. The end of the merge run queues no handoff: prState gives the PR
   // closed.
@@ -486,12 +526,12 @@ module pr {
       .then(queueHandoff(2, 6))
       .expect(and { inv, handoffLost, w.runs.get(6).status == NoRun, pr(2).autoHandoffs == 0 })
 
-  // A failed handoff run counts after a merge run: the runner queues no second handoff of the PR.
+  // A failed handoff run does not count after a merge run: the runner queues the handoff again.
   run failedHandoffTest =
     init
       .then(startDev(2, 2)).then(claim(2)).then(devDone(2, false, false))
       .then(queueHandoff(2, 6)).then(claim(6)).then(endRun(6, Failed))
       .then(mainMoves(Set(2))).then(queueMerge(2, 7)).then(claim(7)).then(endRun(7, Done))
       .then(queueHandoff(2, 8))
-      .expect(and { inv, pr(2).autoHandoffs == 1, w.runs.get(8).status == NoRun })
+      .expect(and { inv, pr(2).autoHandoffs == 2, w.runs.get(8).status == Queued })
 }
