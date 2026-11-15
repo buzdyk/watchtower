@@ -172,7 +172,7 @@ function setup({
 }
 
 describe("claim", () => {
-  // The limit of the open PRs of the team (max_open_prs, WT-924).
+  // The limit of the open PRs of the team (max_open_prs).
   describe("the limit of the open PRs", () => {
     const openPr = (n: number) =>
       ({ id: `w${n}`, issue: `WT-${n}`, team: "WT", doneAt: null, prUrl: `https://github.com/buzdyk/watchtower/pull/${n}`, prMergedAt: null }) as InProgressWatch;

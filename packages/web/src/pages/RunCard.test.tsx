@@ -251,7 +251,7 @@ describe("run card", () => {
     expect(within(queued).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/issues/WT-1"]);
   });
 
-  // max_open_prs (WT-924): the report of the runner of the team gives the open PRs and the limit.
+  // max_open_prs: the report of the runner of the team gives the open PRs and the limit.
   describe("the limit of the open PRs", () => {
     const report = (count: number, limit: number) => ({
       claimStop: null, usageLimit: null, repo: null, contract: null, slots: null, host: null, code: null,

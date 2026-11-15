@@ -116,7 +116,7 @@ describe("createPrFlow", () => {
     expect(client.releases.unpublished).not.toHaveBeenCalled();
   });
 
-  // The count of the open PRs does not count a PR that closed with no merge (WT-924).
+  // The count of the open PRs does not count a PR that closed with no merge.
   it("keeps the PR that the merged check saw closed", async () => {
     const { flow, client, github } = prFlowOf();
     const url = "https://github.com/buzdyk/watchtower/pull/9";

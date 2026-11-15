@@ -18,7 +18,7 @@ async function queued({ db }: Setup, kind: RunKind, { forced = false } = {}) {
   return id;
 }
 
-// The runner sends skipDev while the team is at its limit of open PRs (max_open_prs, WT-924).
+// The runner sends skipDev while the team is at its limit of open PRs (max_open_prs).
 describe("POST /runs/claim with skipDev", () => {
   it("skips a dev run that is not forced, and claims the handoff, merge, answer and check runs", async () => {
     const t = await setup();

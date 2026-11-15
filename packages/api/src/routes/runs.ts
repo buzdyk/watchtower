@@ -513,7 +513,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
     // clears the bundle version of an earlier turn: the runner of the turn sets the version that it loads with a write
     // of bundleVersionId alone (ADR 0034). The forced runs go first, the oldest force first, then the other runs, the
     // oldest first. forced: only a forced run, for the forced slot of the runner. skipDev: no dev run that is not
-    // forced, while the team is at its limit of open PRs (WT-924).
+    // forced, while the team is at its limit of open PRs.
     .post("/claim", async (c) => {
       const { kind, runner = null, team, forced, skipDev } = validate(ClaimQuery, c.req.query());
       const run = await db.write(async (tx) => {

@@ -1799,8 +1799,8 @@ export const RunnerCode = z.object({
   digest: z.string().regex(/^[0-9a-f]{64}$/).nullable(),
 });
 
-// The open PRs of the team that are not merged yet, and the limit of max_open_prs (WT-924). At count >= limit, the
-// runner claims no dev run that is not forced.
+// The open PRs of the team, and the limit of max_open_prs. An open PR is a PR that is not merged and not closed, or
+// a dev run that runs and has no PR yet. At count >= limit, the runner claims no dev run that is not forced.
 export const OpenPrs = z.object({
   count: z.number().int().min(0).max(INT4_MAX),
   limit: z.number().int().min(1).max(INT4_MAX),
@@ -1838,8 +1838,8 @@ export const ReportRunner = z.object({
   // The ID of the runner process (TakeLease.runner). The API rejects the report with 409 while another runner holds
   // a lease that did not expire. Null from a runner that does not send it: the API does not check the lease.
   runner: z.uuid().nullable().default(null),
-  // The open PRs of the team and the limit of max_open_prs (WT-924). Null when the team has no limit, or from a runner
-  // that does not send it.
+  // The open PRs of the team and the limit of max_open_prs. Null when the team has no limit, when the runner has no
+  // count yet, or from a runner that does not send it.
   openPrs: OpenPrs.nullable().default(null),
 });
 
@@ -1917,7 +1917,7 @@ export const ClaimQuery = z.object({
     .union([z.literal(true), z.literal("true")])
     .transform(() => true as const)
     .optional(),
-  // skipDev: no dev run that is not forced. The runner sends it while the team is at its limit of open PRs (WT-924).
+  // skipDev: no dev run that is not forced. The runner sends it while the team is at its limit of open PRs.
   skipDev: z
     .union([z.literal(true), z.literal("true")])
     .transform(() => true as const)

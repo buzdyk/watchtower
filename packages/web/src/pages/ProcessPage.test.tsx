@@ -59,7 +59,7 @@ const openPrsReport = (count: number, limit: number) => ({
 const held = { runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: new Date(Date.now() + 600_000).toISOString() };
 
 describe("process page", () => {
-  // max_open_prs (WT-924): the count and the limit of each team, from the report of its runner.
+  // max_open_prs: the count and the limit of each team, from the report of its runner.
   it("shows the open PRs and the limit of each team with a limit", async () => {
     const report = openPrsReport;
     const runners = async () => [runnerState("NS", { report: report(1, 4), lease: held }), runnerState("WT", { report: report(2, 2), lease: held }), runnerState("XY")];

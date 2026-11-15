@@ -37,8 +37,9 @@ export const TeamSettings = z.strictObject({
   fullReviewPaths: z.array(HoldGlob),
   // The most agent turns of the runner at a time. The --max-runs flag of serve goes over it.
   maxRuns: z.number().int().min(1).max(INT4_MAX),
-  // The most open PRs of the team that are not merged yet (WT-924). At the limit, the runner claims no dev run that is
-  // not forced: the open PRs get the slots for their handoffs and merges. Null: no limit.
+  // The most open PRs of the team (WT-924): the PRs that are not merged and not closed, and the dev runs that run and
+  // have no PR yet. At the limit, the runner claims no dev run that is not forced: the open PRs get the slots for their
+  // handoffs and merges. Null: no limit.
   maxOpenPrs: z.number().int().min(1).max(INT4_MAX).nullable(),
   // The number of the test PR of the release checks (ADR 0027). Null: a check run has no test tools.
   releaseTestPr: z.number().int().positive().max(INT4_MAX).nullable(),

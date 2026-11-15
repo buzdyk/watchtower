@@ -83,7 +83,7 @@ describe("runner", () => {
     expect(cleared.report).toEqual({ claimStop: null, usageLimit: null, ...none, reportedAt: expect.any(String) });
   });
 
-  it("stores the open PRs and the limit, and gives null for a report with none (WT-924)", async () => {
+  it("stores the open PRs and the limit, and gives null for a report with none", async () => {
     const { client, call } = await setup();
     const openPrs = { count: 3, limit: 2 };
     expect((await client.runner.report({ claimStop: null, usageLimit: null, openPrs }, { team: "WT" })).report).toMatchObject({ openPrs });

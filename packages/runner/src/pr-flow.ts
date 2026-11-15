@@ -128,8 +128,7 @@ export function createPrFlow({
   const mergedLines = new Map<string, string>();
   // The same for each watch of the poll of waiting checks.
   const waitingLines = new Map<string, string>();
-  // The PR URL of each open watch whose PR closed with no merge at the last merged check. The count of the open PRs
-  // (pr-limit.ts) does not count them.
+  // The PR URL of each open watch whose PR closed with no merge at the last merged check.
   const closedPrs = new Map<string, string>();
   // Runs the merge rule on the PRs of the open watches in the background, at most once each mergeMs, stores each
   // verdict and merges on merge (merge-check.ts).

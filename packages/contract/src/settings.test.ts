@@ -25,7 +25,7 @@ describe("settings.ts", () => {
     expect(WriteSettingsVersion.safeParse({ base: null, note: "", settings: { ...DEFAULT_TEAM_SETTINGS, extra: 1 } }).success).toBe(false);
   });
 
-  // max_open_prs (WT-924): a version from before the key reads with the limit 4. Null is no limit.
+  // max_open_prs: a version from before the key reads with the limit 4. Null is no limit.
   it("reads a version with no maxOpenPrs key with 4, and a write takes null or a whole number of 1 or more", () => {
     const { maxOpenPrs: _m, ...old } = DEFAULT_TEAM_SETTINGS;
     expect(DEFAULT_TEAM_SETTINGS.maxOpenPrs).toBe(4);

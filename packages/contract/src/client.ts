@@ -460,7 +460,7 @@ export function createClient(options: ClientOptions) {
       // not parse. UnreadableBodyError when the body is not JSON. Without kind: never an ops run (the runner).
       // kind ops: only an ops run (the supervisor). runner: the turn of the claimed run is of this process. team:
       // only a run of a watch of the team. forced: only a forced run, for the forced slot of the runner. Without it,
-      // the forced runs come first.
+      // the forced runs come first. skipDev: no dev run that is not forced.
       claim: async ({ forced, skipDev, ...params }: s.ClaimQuery): Promise<s.Run | null> => {
         const json = await request(
           "POST",

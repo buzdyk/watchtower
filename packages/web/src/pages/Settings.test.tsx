@@ -215,7 +215,7 @@ describe("settings page", () => {
     expect(rows[0]).toHaveTextContent("Changed: Max runs, Release test PR");
   });
 
-  // max_open_prs (WT-924): empty is no limit, and a value under 1 is an error.
+  // max_open_prs: empty is no limit, and a value under 1 is an error.
   it("Max open PRs: an empty field saves no limit, and 0 gives an error", async ({ signal }) => {
     const user = setupUser(signal);
     const writeSettings = vi.fn(async () => settingsVersion({ id: "sv3", number: 3, note: "No limit", settings: { ...v2.settings, maxOpenPrs: null } }));
