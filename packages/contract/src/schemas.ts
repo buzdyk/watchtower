@@ -185,6 +185,9 @@ export const Question = z.object({
   recommendation: z.string(),
   context: z.string(),
   status: QuestionStatus,
+  // True while the question waits for an answer: it is open, its run is not stopped and its watch is not done.
+  // Derived: status stays open. An answer to an open question that does not wait is stored, and resumes no run.
+  waits: z.boolean(),
   answer: Answer.nullable(),
   adr: AdrUrl.nullable(),
   createdAt: Timestamp,
@@ -248,6 +251,12 @@ export const AnswerQuestion = z
 export const UpdateQuestion = z.object({
   adr: AdrUrl.nullable(),
 });
+
+// The query of GET /questions. waits=true: only the questions that wait (Question.waits). A question that waits is
+// open, so the filter needs no status.
+export const QuestionsQuery = Question.pick({ status: true, issue: true, runId: true })
+  .partial()
+  .extend({ waits: z.literal("true").optional() });
 
 // --- Reviews -----------------------------------------------------------------
 
@@ -2057,7 +2066,7 @@ export const InProgressWatch = Watch.extend({
   doneRuns: z.number().int().nonnegative(),
   // The newest run. Null for a watch with no run.
   latestRun: Run.nullable(),
-  // The open questions of the runs of the watch.
+  // The questions of the runs of the watch that wait (Question.waits).
   openQuestions: z.number().int().nonnegative(),
   unfiledExtractions: z.number().int().nonnegative(),
   // True while a user message waits for the agent.
