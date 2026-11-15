@@ -1340,6 +1340,18 @@ out=$(mw NAME=stuck 2>&1); rc=$?
 check "the removal of a half-made worktree fails: the next run removes it and makes it again" \
   '[ $rc -eq 0 ] && [[ $out == *"WARN: worktree: .worktrees/stuck is half-made (a make was cut); removing it and making it again."* ]] && [[ $out != *"no change"* ]] && [ ! -e "$making/stuck" ]'
 
+# The undo cannot remove the worktree: the worktree keeps its marker, so the next run removes it.
+# git worktree remove fails, and an rm on PATH fails on a path in .worktrees/.
+mkdir -p "$tmp/rmwtbin"
+printf '#!/bin/sh\nfor a; do case "$a" in *.worktrees/*) exit 1 ;; esac; done\nexec %s "$@"\n' "$(command -v rm)" >"$tmp/rmwtbin/rm"
+chmod +x "$tmp/rmwtbin/rm"
+out=$(PATH="$tmp/gitbin:$tmp/rmwtbin:$tmp/failbin:$PATH" GIT_STUB_FAIL=remove WORKTREE_SKIP_INSTALL= mw NAME=keepmark 2>&1); rc=$?
+check "a failed install and an undo that cannot remove the worktree: the worktree and its marker stay" \
+  '[ $rc -ne 0 ] && [[ $out == *"WARN: .worktrees/keepmark is not removed"* ]] && [ -d "$repo/.worktrees/keepmark" ] && [ -f "$making/keepmark" ]'
+out=$(mw NAME=keepmark 2>&1); rc=$?
+check "a failed install and an undo that cannot remove the worktree: the next run removes it and makes it again" \
+  '[ $rc -eq 0 ] && [[ $out == *"WARN: worktree: .worktrees/keepmark is half-made (a make was cut); removing it and making it again."* ]] && [[ $out != *"no change"* ]] && [ ! -e "$making/keepmark" ] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$repo/.worktrees/keepmark" ]'
+
 # A SIGKILL during the checkout of git worktree add: git leaves the worktree locked
 # ("initializing"). git worktree remove --force refuses a locked worktree, and git worktree prune
 # keeps its entry.
