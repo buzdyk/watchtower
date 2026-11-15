@@ -24,10 +24,12 @@ make worktree   required. cwd: the main checkout. Env in: NAME, BRANCH, BASE, WO
                 On a failure or a SIGTERM, it removes the worktree that it added and the branch that it made. A SIGKILL can cut that
                 undo. A worktree that a cut make left has a making marker (<git common dir>/watchtower-worktree-making/<key>, where
                 <key> is the path under .worktrees/ with each '/' as ':', e.g. pre:x for .worktrees/pre/x). The next make worktree
-                warns on one line, removes that worktree, keeps its branch and makes .worktrees/$NAME. A make worktree holds a flock
-                on <git common dir>/watchtower-worktree-making/<key>@lock to its exit, so a SIGKILL frees it. A second make worktree
-                of the same NAME, or of the BRANCH of a worktree that a make worktree makes now, fails and changes nothing. With no
-                flock on the host, a worktree with a making marker makes make worktree fail with the path: remove it by hand.
+                warns on one line, removes that worktree, keeps its branch and makes .worktrees/$NAME. When another worktree is in
+                that worktree, e.g. .worktrees/s/x in .worktrees/s, it fails with the paths and removes nothing. A make worktree
+                holds a flock on <git common dir>/watchtower-worktree-making/<key>@lock to its exit, so a SIGKILL frees it. A
+                second make worktree of the same NAME, or of the BRANCH of a worktree that a make worktree makes now, fails and
+                changes nothing. With no flock on the host, a worktree with a making marker makes make worktree fail with the path:
+                remove it by hand.
                 stdout: the last WORKTREE=<absolute path> line names the worktree. With no such line, the runner uses .worktrees/$NAME.
                 stderr: WARN: lines are logged, and the run starts.
                 Non-zero exit: the run fails with stderr. A stack repo writes COMPOSE_PROJECT_NAME, one for each worktree, to the .env of the worktree.

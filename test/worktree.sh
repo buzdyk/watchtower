@@ -1346,6 +1346,20 @@ echo work >"$repo/.worktrees/s/x/work.txt"
 out=$(mw NAME=s BRANCH=s-top 2>&1); rc=$?
 check "a stale marker of a NAME whose dir is only the parent of a worktree: no WARN, the work and the worktree stay, the marker goes" \
   '[ $rc -eq 0 ] && [[ $out != *WARN* ]] && [[ $out == *".worktrees/s exists: no change."* ]] && [ "$(cat "$repo/.worktrees/s/x/work.txt" 2>/dev/null)" = work ] && git -C "$repo" worktree list --porcelain | grep -qxF "worktree $repo/.worktrees/s/x" && [ ! -e "$making/s" ]'
+# .worktrees/t is a half-made worktree, and the worktree t/x is in it (git allows it): NAME=t
+# fails, and does not remove .worktrees/t and the work in t/x.
+mw NAME=t BRANCH=t-top >/dev/null 2>&1
+: >"$making/t"
+mw NAME=t/x >/dev/null 2>&1
+echo work >"$repo/.worktrees/t/x/work.txt"
+out=$(mw NAME=t BRANCH=t-top 2>&1); rc=$?
+check "a half-made worktree with another worktree in it: exit not 0, a message that names it, the work, the worktree and the marker stay" \
+  '[ $rc -ne 0 ] && [[ $out == *"has other worktrees in it: $repo/.worktrees/t/x."* ]] && [[ $out != *WARN* ]] && [[ $out != *WORKTREE=* ]] && [ "$(cat "$repo/.worktrees/t/x/work.txt" 2>/dev/null)" = work ] && git -C "$repo" worktree list --porcelain | grep -qxF "worktree $repo/.worktrees/t/x" && [ -f "$making/t" ]'
+# The same for the worktree of $BRANCH under another NAME.
+out=$(mw NAME=t-taker BRANCH=t-top 2>&1); rc=$?
+check "the branch in a half-made worktree with another worktree in it: exit not 0, a message that names it, both worktrees and the marker stay" \
+  '[ $rc -ne 0 ] && [[ $out == *"has other worktrees in it: $repo/.worktrees/t/x."* ]] && [[ $out != *WARN* ]] && [ "$(cat "$repo/.worktrees/t/x/work.txt" 2>/dev/null)" = work ] && [ "$(git -C "$repo/.worktrees/t" branch --show-current 2>/dev/null)" = t-top ] && [ ! -e "$repo/.worktrees/t-taker" ] && [ -f "$making/t" ]'
+rm -f "$making/t"
 # A NAME that echo reads as an option: the key of the marker is the NAME.
 out=$(mw NAME=-e BRANCH=dash-e 2>&1); rc=$?
 check "NAME=-e: exit 0, and no marker stays" \
