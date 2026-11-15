@@ -27,6 +27,7 @@ import type { Slots } from "./slots.ts";
 import type { Turns } from "./turns.ts";
 import type { createWakeupActions } from "./wakeup-actions.ts";
 import type { TeamClient } from "./team.ts";
+import { waited } from "./waited.ts";
 
 const NO_HEARTBEAT = "No heartbeat. The runner stopped without a clean shutdown.";
 // The missed heartbeats after which a running run that no runner process runs is interrupted.
@@ -666,9 +667,7 @@ export function createPoll({
       if (stillBlocked(wakeup.id, running)) continue;
       if (skippedRuns.has(wakeup.runId)) continue;
       const skip = resumeSkips.get(wakeup.id);
-      // A skip in the future means that the clock stepped back. The pollMs of the skip then has passed.
-      const since = skip ? now() - skip.at : 0;
-      if (skip && (!skip.skipped || (since >= 0 && since < pollMs))) {
+      if (skip && (!skip.skipped || !waited(now(), skip.at, pollMs))) {
         skip.skipped = true;
         skippedRuns.add(wakeup.runId);
         continue;

@@ -30,6 +30,7 @@ import { teamClient } from "./team.ts";
 import { activityLog } from "./tool-activity.ts";
 import { ASK_QUESTION } from "./tools.ts";
 import { failUnfailed as failUnreadable, unreadableSkipper } from "./unreadable.ts";
+import { waited } from "./waited.ts";
 
 export const SUPERVISOR_STOPPED = "The supervisor stopped before the turn ended.";
 export const SUPERVISOR_NO_HEARTBEAT = "No heartbeat. The supervisor stopped without a clean shutdown.";
@@ -301,9 +302,7 @@ export function createSupervisor({
     if (!other) return restartRunner();
     const { contract, digest } = other;
     const key = `${contract}.${digest ?? ""}`;
-    // A failed install in the future means that the clock stepped back. The wait then has passed.
-    const since = failedPackage ? now() - failedPackage.at : 0;
-    if (failedPackage?.key === key && since >= 0 && since < PACKAGE_RETRY_MS) return false;
+    if (failedPackage?.key === key && !waited(now(), failedPackage.at, PACKAGE_RETRY_MS)) return false;
     if (!(await teamIdle(key, (ids) => packageWaits(contract, digest, ids)))) return false;
     if (stopped) return true;
     log(packageInstalls(contract, digest));
