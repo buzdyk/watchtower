@@ -43,17 +43,17 @@ const save = (v: View) => main(v).getByRole("button", { name: "Save" });
 afterEach(() => vi.restoreAllMocks());
 
 describe("bundles page", () => {
-  it("shows a card for each bundle with its current number, date, note, file count and teams", async () => {
+  it("shows a card for each bundle with its current number, date, note, file count, teams and skills", async () => {
     const v = view(
-      wt({ bundles: async () => [bundle({ name: "light", current: null, files: 0, teams: [] }), bundle({ teams: ["NS", "WT"] })] }),
+      wt({ bundles: async () => [bundle({ name: "light", current: null, files: 0, skills: [], teams: [] }), bundle({ skills: ["adr", "grill-pr"], teams: ["NS", "WT"] })] }),
       "/settings/bundles",
     );
     const list = await main(v).findByRole("list", { name: "Bundles" });
     const cards = within(list).getAllByRole("article");
     expect(cards.map((c) => within(c).getByRole("heading", { level: 2 }).textContent)).toEqual(["light", "wt"]);
     expect(cards[0]).toHaveAccessibleName("light");
-    expect(cards[0]).toHaveTextContent(/^lightNo version yetNo team/);
-    expect(cards[1]).toHaveTextContent(/^wtv2.*2 filesTeams: NS, WTShorter grill/);
+    expect(cards[0]).toHaveTextContent(/^lightNo version yetNo teamView/);
+    expect(cards[1]).toHaveTextContent(/^wtv2.*2 filesTeams: NS, WTSkills: adr, grill-prShorter grill/);
     expect(within(cards[1]!).getByRole("time")).toHaveAttribute("dateTime", v2.createdAt);
   });
 
@@ -61,8 +61,8 @@ describe("bundles page", () => {
     const v = view(
       wt({
         bundles: async () => [
-          bundle({ name: "light", current: null, files: 0, teams: [] }),
-          bundle({ name: "one", current: bundleSummary({ id: "o1", bundle: "one", number: 1 }), files: 1, teams: [] }),
+          bundle({ name: "light", current: null, files: 0, skills: [], teams: [] }),
+          bundle({ name: "one", current: bundleSummary({ id: "o1", bundle: "one", number: 1 }), files: 1, skills: [], teams: [] }),
           bundle(),
         ],
       }),
@@ -86,6 +86,7 @@ describe("bundles page", () => {
     ]);
     expect(within(within(list).getByRole("article", { name: "wt" })).getByRole("link", { name: "Edit" })).toHaveClass("primary");
     expect(within(list).getByRole("article", { name: "one" })).toHaveTextContent("1 file");
+    expect(within(list).getByRole("article", { name: "one" })).toHaveTextContent("No skill");
   });
 
   it("sets the bundle of a team in one table with a row for each team; the card only shows the teams", async () => {
@@ -138,7 +139,7 @@ describe("bundles page", () => {
   });
 
   it("a bundle with no version is disabled in the team picker, so no team moves to a bundle with no instructions", async () => {
-    const v = view(wt({ bundles: async () => [bundle({ name: "light", current: null, files: 0, teams: [] }), bundle()] }), "/settings/bundles");
+    const v = view(wt({ bundles: async () => [bundle({ name: "light", current: null, files: 0, skills: [], teams: [] }), bundle()] }), "/settings/bundles");
     const form = await main(v).findByRole("form", { name: "Bundle of team WT" });
     const light = within(form).getByRole("option", { name: "light (no version)" });
     expect(light).toBeDisabled();
@@ -186,7 +187,7 @@ describe("bundles page", () => {
 
   it("a new bundle with a name and a source: POST /bundles, then version 1 with the files of the current version of the source", async ({ signal }) => {
     const user = setupUser(signal);
-    const createBundle = vi.fn(async () => bundle({ name: "light", current: null, files: 0, teams: [] }));
+    const createBundle = vi.fn(async () => bundle({ name: "light", current: null, files: 0, skills: [], teams: [] }));
     const writeBundle = vi.fn(async () => bundleVersion({ bundle: "light", number: 1, note: "From wt v2" }));
     const v = view(wt({ createBundle, writeBundle }), "/settings/bundles");
     const form = await main(v).findByRole("form", { name: "New bundle" });
@@ -201,8 +202,8 @@ describe("bundles page", () => {
   it("a new bundle takes its files from a source that the list gets after the mount", async ({ signal }) => {
     const user = setupUser(signal);
     let loaded = false;
-    const bundles = async () => (loaded ? [bundle()] : [bundle({ current: null, files: 0 })]);
-    const createBundle = vi.fn(async () => bundle({ name: "light", current: null, files: 0, teams: [] }));
+    const bundles = async () => (loaded ? [bundle()] : [bundle({ current: null, files: 0, skills: [] })]);
+    const createBundle = vi.fn(async () => bundle({ name: "light", current: null, files: 0, skills: [], teams: [] }));
     const writeBundle = vi.fn(async () => bundleVersion({ bundle: "light", number: 1, note: "From wt v2" }));
     const v = view(wt({ bundles, createBundle, writeBundle }), "/settings/bundles");
     const form = await main(v).findByRole("form", { name: "New bundle" });
@@ -223,7 +224,7 @@ describe("bundles page", () => {
     const createBundle = vi.fn(async () => {
       if (made) throw new ApiRequestError(409, { error: "bundle light exists" });
       made = true;
-      return bundle({ name: "light", current: null, files: 0, teams: [] });
+      return bundle({ name: "light", current: null, files: 0, skills: [], teams: [] });
     });
     const writeBundle = vi
       .fn()

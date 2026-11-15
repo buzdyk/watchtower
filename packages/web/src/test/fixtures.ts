@@ -502,7 +502,7 @@ export function bundleSummary(overrides: Partial<BundleVersionSummary> = {}): Bu
 
 // The bundle wt with version 2 current and its 2 files, the bundle of WT.
 export function bundle(overrides: Partial<Bundle> = {}): Bundle {
-  return Bundle.parse({ name: "wt", current: bundleSummary(), files: 2, teams: ["WT"], ...overrides });
+  return Bundle.parse({ name: "wt", current: bundleSummary(), files: 2, skills: ["adr"], teams: ["WT"], ...overrides });
 }
 
 // Version 2 of the settings of WT: version 1 with autoMerge rules.

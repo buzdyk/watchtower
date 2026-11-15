@@ -2398,6 +2398,7 @@ a.secondary {
   margin-top: var(--space-3);
 }
 
+.bundle-skills,
 .bundle-note {
   margin: 0;
   font-size: var(--text-sm);

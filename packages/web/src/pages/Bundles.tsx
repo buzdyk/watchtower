@@ -52,7 +52,7 @@ export function BundlesPage() {
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
 function BundleCard({ bundle }: { bundle: Bundle }) {
-  const { name, current, files, teams } = bundle;
+  const { name, current, files, skills, teams } = bundle;
   const id = useId();
   return (
     <article className="card bundle-card" aria-labelledby={`${id}-name`}>
@@ -71,6 +71,7 @@ function BundleCard({ bundle }: { bundle: Bundle }) {
         )}
         <span>{teams.length > 0 ? `Teams: ${teams.join(", ")}` : "No team"}</span>
       </p>
+      {current && <p className="bundle-skills">{skills.length > 0 ? `Skills: ${skills.join(", ")}` : "No skill"}</p>}
       {current?.note && <p className="bundle-note">{current.note}</p>}
       <p className="actions">
         <Link className="secondary" to={current ? versionPath(name, current.number) : bundlePath(name)}>

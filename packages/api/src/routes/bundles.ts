@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, count, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, like } from "drizzle-orm";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import {
@@ -11,6 +11,7 @@ import {
   type BundleFile,
   type BundleVersion,
   type BundleVersionSummary,
+  bundleSkills,
   CreateBundle,
   INT4_MAX,
   SetTeamBundle,
@@ -65,8 +66,8 @@ async function withFiles(store: Reader, version: BundleVersionSummary): Promise<
   return { ...version, files: await versionFiles(store, version.id) };
 }
 
-// The bundles with these names, in the order of the names, each with its current version, the count of its files,
-// and its teams.
+// The bundles with these names, in the order of the names, each with its current version, the count of its files, the
+// names of its skills, and its teams.
 async function toBundles(store: Reader, names: string[]): Promise<Bundle[]> {
   if (names.length === 0) return [];
   // DISTINCT ON keeps one row for each bundle: the first in the order, the version with the highest number. The count
@@ -83,6 +84,14 @@ async function toBundles(store: Reader, names: string[]): Promise<Bundle[]> {
         .where(inArray(bundleFiles.versionId, currents.map((v) => v.id)))
         .groupBy(bundleFiles.versionId)
     : [];
+  // The LIKE reads only the paths that can be a skill. bundleSkills keeps the ones one directory under docs/skills/.
+  const skillPaths = currents.length
+    ? await store
+        .select({ versionId: bundleFiles.versionId, path: bundleFiles.path })
+        .from(bundleFiles)
+        .where(and(inArray(bundleFiles.versionId, currents.map((v) => v.id)), like(bundleFiles.path, "docs/skills/%/SKILL.md")))
+        .orderBy(asc(bundleFiles.path))
+    : [];
   const teams = await store
     .select({ team: teamBundles.team, bundle: teamBundles.bundle })
     .from(teamBundles)
@@ -94,6 +103,7 @@ async function toBundles(store: Reader, names: string[]): Promise<Bundle[]> {
       name,
       current,
       files: counts.find((c) => c.versionId === current?.id)?.files ?? 0,
+      skills: bundleSkills(skillPaths.filter((p) => p.versionId === current?.id).map((p) => p.path)),
       teams: teams.filter((t) => t.bundle === name).map((t) => t.team),
     };
   });
