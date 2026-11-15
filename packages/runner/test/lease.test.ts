@@ -364,7 +364,7 @@ describe("a claim call that hangs at the stop", () => {
       return () => expect(github.remoteBranches).toHaveBeenCalled();
     }],
     ["runs.listReadable of the earlier runs of the issue", {}, (fake, _github, gate, list) => {
-      fake.runs.listReadable.mockImplementation(async (input) => (input?.issue === "WT-1" ? gate.promise.then(() => noRuns) : list(input)));
+      fake.runs.listReadable.mockImplementation(async (input) => (input?.issue === "WT-1" ? gate.promise.then(() => earlierRuns) : list(input)));
       return () => expect(fake.runs.listReadable).toHaveBeenCalledWith(expect.objectContaining({ issue: "WT-1" }));
     }],
     ["github.head of the branch of the earlier run", {}, (fake, github, gate, list) => {
