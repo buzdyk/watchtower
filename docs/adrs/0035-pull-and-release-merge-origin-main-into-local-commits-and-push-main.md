@@ -34,6 +34,13 @@ A release then runs its follow-up, as in ADR 0023. No input of the agent goes in
   supervisor gets no new token.
 - The merge commit takes the git identity of the checkout.
 - With `behind` 0, the merge is a no-op and makes no merge commit. The push sends the local commits.
+- When the merge step times out, the first step of the cleanup is the removal of the index lock
+  that the git of the merge step left
+  ([ADR 0017](0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md)): the lock
+  did not exist before the merge step, and no git process of this container runs in the checkout.
+  The removal runs whether HEAD moved or not. Then `git merge --abort`, the removal of the files
+  and the restore run, as the items below say. They fail while the lock exists. Each other lock
+  stays, and the cleanup runs all the same.
 - When the merge fails or times out and a merge is in progress (`MERGE_HEAD`), the supervisor reads
   the files with a conflict, then runs `git merge --abort`. HEAD and the work tree go back to where
   they were. The run fails at the merge step, and the summary lists the files. Nothing is pushed.
