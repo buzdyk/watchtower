@@ -249,11 +249,11 @@ async function expectWatchDone(
   else expect(users).toBeUndefined();
 }
 
-// The close of Watch Tower after the last extraction (closeIfNoBlocker): not in the feed of the user (WT-880).
+// The close of Watch Tower after the last extraction (closeIfNoBlocker): not in the feed of the user.
 const NO_WORK = { actor: "watchtower", via: null, text: "Closed with no work left.", user: false } as const;
 
 // The Drop or the File of the last unfiled extraction closes the watch (closeIfNoBlocker). The close is a close of
-// Watch Tower, and the Drop or the File keeps its writer (WT-880).
+// Watch Tower, and the Drop or the File keeps its writer.
 describe.each(WRITERS)("the close of a watch after its last extraction with $name", ({ headers, actor, via }) => {
   async function expectDecided(client: Setup["client"], extractionId: string, status: "dropped" | "filed") {
     const id = `extraction:${extractionId}-${status}`;
@@ -444,7 +444,7 @@ describe("the headers of the overseer", () => {
 
 // Mark done writes the writer to doneBy and doneVia, and a close of Watch Tower with no work left (closeIfNoBlocker)
 // writes watchtower and null. A reopen clears them. The end of an issue that leaves its team (endWatchesOf) writes
-// watchtower and the doneReason left-team. The merge writes null (WT-865, WT-880). Each other write of doneAt writes
+// watchtower and the doneReason left-team. The merge writes null. Each other write of doneAt writes
 // doneReason null.
 describe("doneBy and doneVia after a reopen and after an end that is not Mark done", () => {
   async function doneOf(db: Setup["db"], id: string) {
