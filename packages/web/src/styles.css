@@ -400,19 +400,6 @@ a {
   background: var(--gray-4);
 }
 
-/* The open chats under Chats: one line each, indented, and a long title ends in an ellipsis. */
-.nav-chats > li > a {
-  padding-left: var(--space-5);
-  font-size: var(--text-sm);
-}
-
-.nav-chat-title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .nav-title {
   display: block;
   padding: var(--space-4) var(--space-3) var(--space-1);
