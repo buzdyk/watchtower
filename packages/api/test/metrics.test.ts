@@ -202,7 +202,7 @@ describe("GET /metrics/prs", () => {
       { issue: "WT-5", at: "2026-11-10T08:00:30.000Z", ackedAt: "2026-11-10T08:41:00.000Z", delivered: true, resumed: false },
     ];
     // Each run: claimed at 08:01, done at 08:50. Each has one drained wakeup at its time.
-    const ids = [];
+    const ids: string[] = [];
     for (const [i, c] of cases.entries()) {
       const { run } = await client.watches.create({ issue: c.issue });
       await times(db, run.id, { createdAt: "2026-11-10T08:00:00.000Z", claimedAt: "2026-11-10T08:01:00.000Z", statusAt: "2026-11-10T08:50:00.000Z" }, { status: "done" });
