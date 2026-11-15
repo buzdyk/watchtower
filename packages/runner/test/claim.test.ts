@@ -704,9 +704,11 @@ describe("createClaim", () => {
     describe("the branch before the pick (WT-833)", () => {
       const WORKTREE = "/repo/.worktrees/wt-12";
       const BRANCH = "greg/wt-12-store-the-runs";
-      const claimMoved = async (claimed: Run, moved: { ahead: number; behind: number }, pick?: PickShape) => {
+      type Moved = { ahead: number; behind: number };
+      const claimMoved = async (claimed: Run, moved: Moved | (() => Promise<Moved>), pick?: PickShape) => {
         const github = fakeGitHub();
-        github.fastForward.mockResolvedValueOnce(moved);
+        if (typeof moved === "function") github.fastForward.mockImplementationOnce(moved);
+        else github.fastForward.mockResolvedValueOnce(moved);
         const out = claimOf({ claims: [claimed], github, ...(pick ? { pick } : {}) });
         await out.claim.claim();
         await Promise.all(out.slots.claimTasks());
@@ -758,16 +760,15 @@ describe("createClaim", () => {
         const head = { added: 3 };
         const lineCounts = async () => ({ files: [{ path: "packages/runner/src/claim.ts", added: head.added, removed: 1 }], paths: ["packages/runner/src/claim.ts"] });
         const pick = createHandoffShape({ jev, reviewPaths: () => [], thresholds: () => ({ output: 0.8, light: 0.8, skimMaxLines: 50 }), lineCounts, log: () => {} });
-        const github = fakeGitHub();
-        github.fastForward.mockImplementationOnce(async () => {
-          head.added += 300;
-          return { ahead: 0, behind: 1 };
-        });
         const claimed = run({ kind: "handoff", handoffShape: null });
-        const out = claimOf({ claims: [claimed], github, pick });
-        await out.claim.claim();
-        await Promise.all(out.slots.claimTasks());
-        await settled();
+        const out = await claimMoved(
+          claimed,
+          async () => {
+            head.added += 300;
+            return { ahead: 0, behind: 1 };
+          },
+          pick,
+        );
         const stored = out.client.runs.update.mock.calls.find(([, patch]) => "handoffShape" in patch)![1].handoffShape as HandoffShape;
         expect(stored).toMatchObject({ review: "full", reviewReason: "jev-unsure" });
         expect(stored.review).not.toBe("skim");
