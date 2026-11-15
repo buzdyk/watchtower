@@ -441,6 +441,14 @@ describe("runs.addUsage and usage.prs", () => {
     expect(await api.usage.prs()).toEqual([row]);
     expect(fetch.mock.calls.map((c) => [c[0], c[1]?.method])).toEqual([["http://api/usage/prs", "GET"]]);
   });
+
+  it("gets the merged PRs of the metrics with the team and the range in the query", async () => {
+    const { fetch, api } = client(200, []);
+    expect(await api.metrics.prs({ team: "WT", from: "2026-11-01T00:00:00.000Z" })).toEqual([]);
+    expect(fetch.mock.calls.map((c) => [c[0], c[1]?.method])).toEqual([
+      ["http://api/metrics/prs?team=WT&from=2026-11-01T00%3A00%3A00.000Z", "GET"],
+    ]);
+  });
 });
 
 describe("releases.finish and releases.publish", () => {

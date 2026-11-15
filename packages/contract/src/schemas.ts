@@ -2867,6 +2867,51 @@ export const FeedQuery = z.object({
 // the client reads the first page again.
 export const FeedPage = z.object({ events: z.array(FeedEvent), next: z.string().nullable() });
 
+// --- Metrics -----------------------------------------------------------------
+
+// The days of GET /metrics/prs with no from.
+export const METRICS_DEFAULT_DAYS = 30;
+
+// The query of GET /metrics/prs: the watches of the team with a prMergedAt from from to to, both included. from
+// defaults to to - METRICS_DEFAULT_DAYS days, to defaults to now.
+export const MetricsQuery = z
+  .object({ team: Team, from: Timestamp.optional(), to: Timestamp.optional() })
+  .refine((q) => q.from === undefined || q.to === undefined || Date.parse(q.from) <= Date.parse(q.to), {
+    message: "from is after to",
+    path: ["from"],
+  });
+
+// A run of a merged PR. The times come from the columns of the run: claimedAt is the time of the first turn, and
+// endedAt is the statusAt of a done or failed run. resumed: the runner gave a turn wakeup to the agent after the claim
+// and before the end (the rule of the feed), so spanMs includes the waits between the turns and is an estimate.
+export const MetricsRun = z.object({
+  id: Id,
+  kind: RunKind,
+  status: RunStatus,
+  error: z.string().nullable(),
+  createdAt: Timestamp,
+  claimedAt: Timestamp.nullable(),
+  endedAt: Timestamp.nullable(),
+  // claimedAt - createdAt. Null with no claim.
+  slotWaitMs: z.number().int().nullable(),
+  // endedAt - claimedAt. Null with no claim or no end.
+  spanMs: z.number().int().nullable(),
+  resumed: z.boolean(),
+  bundleVersion: z.object({ bundle: BundleName, number: z.number().int().min(1) }).nullable(),
+  usage: UsageTotals.nullable(),
+});
+
+// A watch with a merged PR, and all its runs other than chat, oldest first. createdAt: the time of the watch.
+export const MetricsPr = z.object({
+  watchId: Id,
+  issue: IssueKey.nullable(),
+  prUrl: z.string(),
+  createdAt: Timestamp,
+  prOpenedAt: Timestamp.nullable(),
+  mergedAt: Timestamp,
+  runs: z.array(MetricsRun),
+});
+
 // --- Errors ------------------------------------------------------------------
 
 export const ApiError = z.object({
@@ -2923,6 +2968,9 @@ export type FeedEventKind = z.infer<typeof FeedEventKind>;
 export type FeedEvent = z.infer<typeof FeedEvent>;
 export type FeedQuery = z.input<typeof FeedQuery>;
 export type FeedPage = z.infer<typeof FeedPage>;
+export type MetricsQuery = z.input<typeof MetricsQuery>;
+export type MetricsRun = z.infer<typeof MetricsRun>;
+export type MetricsPr = z.infer<typeof MetricsPr>;
 export type CreateWatch = z.input<typeof CreateWatch>;
 export type SetWatchPr = z.input<typeof SetWatchPr>;
 export type SetFullHandoff = z.input<typeof SetFullHandoff>;
