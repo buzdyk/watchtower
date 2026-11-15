@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
-import { ApiRequestError, DRAIN_MS, drainedError, type HandoffAfterDev, type InProgressWatch, type MergeMain, type ReplyRound, type ReplyRoundStatus, Run, UnreadableBodyError, UnreadableRunError, type WaitingChecks, type Wakeup } from "@watchtower/contract";
+import { ApiRequestError, ApiTimeoutError, DRAIN_MS, drainedError, type HandoffAfterDev, type InProgressWatch, type MergeMain, type ReplyRound, type ReplyRoundStatus, Run, RUN_IS_STOPPED, UnreadableBodyError, UnreadableRunError, type WaitingChecks, type Wakeup } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { describe, expect, it, vi } from "vitest";
 import { createCheckout } from "../src/checkout.ts";
@@ -3698,6 +3698,62 @@ describe("handoff runs that the runner queues", () => {
     await runner.idle();
     expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done", runner: RUNNER_ID });
     expect(fake.runs.create).not.toHaveBeenCalled();
+  });
+
+  // The client throws UnreadableRunError and UnreadableBodyError only on a 2xx: the api stored the done (WT-840).
+  it.each([
+    ["UnreadableRunError", () => new UnreadableRunError("run1", { ...run({ status: "done" }), kind: "deploy" }, Run.safeParse({ kind: "deploy" }).error!)],
+    ["UnreadableBodyError", () => new UnreadableBodyError(200, new SyntaxError("Unterminated string in JSON at position 25"))],
+  ])("queue a handoff run when the done of the dev run throws %s: the api stored the done (WT-840)", async (name, unreadable) => {
+    const lines: string[] = [];
+    const { fake, runner, runUpdates } = setup({ queue: [run({ kind: "dev" })], log: (l) => lines.push(l) });
+    afterDev(fake);
+    fake.runs.update.mockImplementation(async (id: string, input: unknown) => {
+      if ((input as { status?: string }).status === "done") throw unreadable();
+      return run({ id });
+    });
+    fake.runs.create.mockResolvedValueOnce(run({ id: "run9", kind: "handoff", status: "queued" }));
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
+    expect(queued(fake)).toEqual([[{ watchId: "w1", kind: "handoff" }]]);
+    const ends = lines.filter((l) => l.startsWith("end run run1"));
+    expect(ends).toHaveLength(1);
+    expect(ends[0]).toContain("the api stored the end, and the reply is not readable");
+    expect(ends[0]).toContain(name === "UnreadableRunError" ? "The run run1 does not parse" : "The API answered 200");
+  });
+
+  it("queue no handoff run when the done of the dev run gets the 409 of a user stop: the run ends failed", async () => {
+    const lines: string[] = [];
+    const { fake, runner } = setup({ queue: [run({ kind: "dev" })], log: (l) => lines.push(l) });
+    afterDev(fake);
+    fake.runs.update.mockImplementation(async (id: string, input: unknown) => {
+      if ((input as { status?: string }).status === "done") throw new ApiRequestError(409, { error: RUN_IS_STOPPED });
+      return run({ id });
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(fake.runs.create).not.toHaveBeenCalled();
+    expect(lines.filter((l) => l.startsWith("end run run1"))).toEqual([]);
+  });
+
+  it.each([
+    ["a 404", () => new ApiRequestError(404, { error: "run run1 not found" })],
+    ["a 503", () => new ApiRequestError(503, { error: "unavailable" })],
+    ["a timeout", () => new ApiTimeoutError(10_000)],
+    ["a network error", () => new TypeError("fetch failed")],
+  ])("queue no handoff run when the done of the dev run gets %s, and log one line", async (_what, failure) => {
+    const lines: string[] = [];
+    const { fake, runner } = setup({ queue: [run({ kind: "dev" })], log: (l) => lines.push(l) });
+    afterDev(fake);
+    fake.runs.update.mockImplementation(async (id: string, input: unknown) => {
+      if ((input as { status?: string }).status === "done") throw failure();
+      return run({ id });
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(fake.runs.create).not.toHaveBeenCalled();
+    expect(lines.filter((l) => l.startsWith("end run run1"))).toHaveLength(1);
   });
 
   it("queue no handoff run with handoffAfterDev manual", async () => {

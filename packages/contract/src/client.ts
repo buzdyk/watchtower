@@ -462,8 +462,9 @@ export function createClient(options: ClientOptions) {
       // review, and shotOnlyDefects is null in an output proof.
       // A body with handedBack gets 409 on a run that is not a handoff run, without a status on a run
       // that is not running, and, with a runner, on a run whose turn is of another runner.
-      update: (runId: string, input: s.UpdateRun) =>
-        call("PATCH", `/runs/${id(runId)}`, s.Run, input),
+      // UnreadableRunError when the run of a 2xx does not parse: the api did the write.
+      update: async (runId: string, input: s.UpdateRun): Promise<s.Run> =>
+        readRunOrThrow(await request("PATCH", `/runs/${id(runId)}`, input)),
       // The bundle version that the running turn of the runner loaded (ADR 0034), before its query starts. 409
       // RUN_IS_NOT_RUNNING when the run is not running, and RUN_TURN_OF_OTHER_RUNNER when its turn is of another
       // runner. 400 for a version that does not exist.
@@ -474,8 +475,9 @@ export function createClient(options: ClientOptions) {
       // ended at a Claude usage limit: the wakeup is usage-limit, due at resumeAt, and the run does not fail. With
       // drained, the agent stopped at a safe point for a drain: the wakeup is drained, and the run does not fail.
       // 409 when the run is not running, or, with a runner, when the turn of the run is of another runner.
-      interrupt: (runId: string, reason: string, more: Omit<s.InterruptRun, "reason"> = {}, options?: RequestOptions) =>
-        call("POST", `/runs/${id(runId)}/interrupt`, s.Run, { reason, ...more } satisfies s.InterruptRun, options),
+      // UnreadableRunError when the run of a 2xx does not parse: the api did the interrupt.
+      interrupt: async (runId: string, reason: string, more: Omit<s.InterruptRun, "reason"> = {}, options?: RequestOptions): Promise<s.Run> =>
+        readRunOrThrow(await request("POST", `/runs/${id(runId)}/interrupt`, { reason, ...more } satisfies s.InterruptRun, options)),
       // The user stops a running, waiting or interrupted run that is not an ops run. The run fails with
       // STOPPED_BY_USER, or STOPPED_BY_OVERSEER for a stop of the overseer (ADR 0040), and gets stoppedAt, its
       // pending wakeups end, and the runner gets a run-stopped wakeup.

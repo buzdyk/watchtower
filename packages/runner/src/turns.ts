@@ -1,4 +1,4 @@
-import { type Client, drainedError, type EpicMember, type HandoffAfterDev, type Run, RunKind, samePr, STOPPED_BY_USER } from "@watchtower/contract";
+import { type Client, drainedError, type EpicMember, type HandoffAfterDev, type Run, RunKind, samePr, STOPPED_BY_USER, UnreadableBodyError, UnreadableRunError } from "@watchtower/contract";
 import { type createAgentTurn, type Outcome, STOPPED, type TurnEnd, type TurnOptions, type Working } from "./agent-turn.ts";
 import { isStopped, message } from "./errors.ts";
 import type { GitHubPort } from "./github.ts";
@@ -182,9 +182,15 @@ export function createTurns({
     const update =
       outcome === "failed" ? { status: outcome, error, runner: runner } : { status: outcome, runner: runner, ...handBack };
     let stoppedNow = false;
+    // The client throws UnreadableRunError and UnreadableBodyError only on a 2xx: the api stored the end, and only its
+    // reply is not readable, for example a run kind that is newer than this runner.
     const stored = await client.runs.update(r.id, update).then(
       () => true,
       (err) => {
+        if (err instanceof UnreadableRunError || err instanceof UnreadableBodyError) {
+          log(`end run ${r.id}: the api stored the end, and the reply is not readable: ${message(err)}`);
+          return true;
+        }
         if (byUser(err)) stoppedNow = true;
         else log(`end run ${r.id}: ${err}`);
         return false;

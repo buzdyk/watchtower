@@ -187,6 +187,29 @@ describe("runs.get", () => {
   });
 });
 
+describe("runs.update and runs.interrupt", () => {
+  it("return the run", async () => {
+    expect(await client(200, run).api.runs.update("run1", { status: "done" })).toEqual(run);
+    expect(await client(200, run).api.runs.interrupt("run1", "stopped")).toEqual(run);
+  });
+
+  it("throw UnreadableRunError with the run ID for a 2xx run of an unknown kind (WT-840)", async () => {
+    const body = { ...run, kind: "deploy", status: "done" };
+    for (const call of [(api: Client) => api.runs.update("run1", { status: "done" }), (api: Client) => api.runs.interrupt("run1", "stopped")]) {
+      const err = await call(client(200, body).api).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(UnreadableRunError);
+      expect((err as UnreadableRunError).runId).toBe("run1");
+      expect((err as UnreadableRunError).raw).toMatchObject({ kind: "deploy" });
+    }
+  });
+
+  it("throw ApiRequestError for a 409", async () => {
+    const err = await client(409, { error: "the run is stopped" }).api.runs.update("run1", { status: "done" }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiRequestError);
+    expect((err as ApiRequestError).status).toBe(409);
+  });
+});
+
 describe("runs.failUnreadable", () => {
   it("fails the run and does not parse the response", async () => {
     const { fetch, api } = client(200, { ...run, kind: "deploy", status: "failed" });
