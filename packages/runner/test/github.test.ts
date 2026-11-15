@@ -643,6 +643,19 @@ describe("prMergeInput", () => {
     expect(repoReads()).toBe(3);
   });
 
+  it("reads the repo again after the clock steps back past the last read, and keeps the new read for an hour", async () => {
+    let time = 10 * 60 * 60_000;
+    const { exec, github } = setupInput({ now: () => time });
+    const repoReads = () => exec.mock.calls.filter(([, args]) => args[0] === "api" && args[1] === "repos/o/r").length;
+    await github.repoInfo({ cwd: "/repo", repo: "o/r" });
+    time = 60_000;
+    await github.repoInfo({ cwd: "/repo", repo: "o/r" });
+    expect(repoReads()).toBe(2);
+    time += 59 * 60_000;
+    await github.repoInfo({ cwd: "/repo", repo: "o/r" });
+    expect(repoReads()).toBe(2);
+  });
+
   it("reads the PR with gh pr view, the runs of GitHub Actions, the commit statuses and the files with REST on all the pages, and the default branch of the repo", async () => {
     const { exec, github } = setupInput();
     expect(await github.prMergeInput({ cwd: "/repo", url })).toEqual({
@@ -675,7 +688,7 @@ describe("prMergeInput", () => {
     const { checks, files, ...pr } = input;
     const round = { id: "r", repo: "o/r", pr: 9, headSha: head, reviewerRunId: "x", coversSha: head, findings: [], createdAt: "2026-10-31T00:00:00.000Z" };
     expect(
-      mergeVerdict({ pr, checks, files, round, ownCommits: [], openQuestions: 0, config: { autoMerge: "rules", holdPaths: [...DEFAULT_TEAM_SETTINGS.mergeHoldPaths] } }),
+      mergeVerdict({ pr, checks, files, round, reviewer: { status: "done", handedBack: false }, ownCommits: [], openQuestions: 0, config: { autoMerge: "rules", holdPaths: [...DEFAULT_TEAM_SETTINGS.mergeHoldPaths] } }),
     ).toEqual({ decision: "hold", reasons: ["the PR touches hold paths: docs/adrs/0001.md"] });
   });
 
@@ -694,7 +707,7 @@ describe("prMergeInput", () => {
     const { checks, files, ...pr } = await github.prMergeInput({ cwd: "/repo", url });
     expect(files).toHaveLength(150);
     expect(files[120]).toBe(".github/workflows/ci.yml");
-    expect(mergeVerdict({ pr, checks, files, round: closedRound, ownCommits: [], openQuestions: 0, config: { autoMerge: "rules", holdPaths: [...DEFAULT_TEAM_SETTINGS.mergeHoldPaths] } })).toEqual({
+    expect(mergeVerdict({ pr, checks, files, round: closedRound, reviewer: { status: "done", handedBack: false }, ownCommits: [], openQuestions: 0, config: { autoMerge: "rules", holdPaths: [...DEFAULT_TEAM_SETTINGS.mergeHoldPaths] } })).toEqual({
       decision: "hold",
       reasons: ["the PR touches hold paths: .github/workflows/ci.yml"],
     });
@@ -737,7 +750,7 @@ describe("prMergeInput", () => {
     const { github } = setupInput({ checks: rest(rollup) });
     const { checks, files, ...pr } = await github.prMergeInput({ cwd: "/repo", url });
     expect(checks).toEqual([{ name: "CI", conclusion: null }]);
-    expect(mergeVerdict({ pr, checks, files, round: closedRound, ownCommits: [], openQuestions: 0, config: { autoMerge: "rules", holdPaths: [] } })).toEqual({
+    expect(mergeVerdict({ pr, checks, files, round: closedRound, reviewer: { status: "done", handedBack: false }, ownCommits: [], openQuestions: 0, config: { autoMerge: "rules", holdPaths: [] } })).toEqual({
       decision: "wait",
       reasons: ["checks pending: CI"],
     });
@@ -756,7 +769,7 @@ describe("prMergeInput", () => {
       { name: "Docs", conclusion: "success" },
       { name: "CI", conclusion: "success" },
     ]);
-    expect(mergeVerdict({ pr, checks, files, round: closedRound, ownCommits: [], openQuestions: 0, config: { autoMerge: "rules", holdPaths: [] } }).decision).not.toBe("merge");
+    expect(mergeVerdict({ pr, checks, files, round: closedRound, reviewer: { status: "done", handedBack: false }, ownCommits: [], openQuestions: 0, config: { autoMerge: "rules", holdPaths: [] } }).decision).not.toBe("merge");
   });
 
   it("keeps a run that is not a pass when the times do not give one newest run", async () => {

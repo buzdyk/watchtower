@@ -16,6 +16,7 @@ import {
   TEST_LEASE,
   wakeup,
   memoryBundleFs,
+  fakeProcesses,
 } from "./fakes.ts";
 
 const WORKTREE = "/repo/.worktrees/wt-12";
@@ -43,6 +44,7 @@ function setup(
   const logs: string[] = [];
   const worktrees = fakeWorktrees(WORKTREE);
   const runner = createRunner({
+    processes: fakeProcesses(),
     team: "WT",
     bundleFs: memoryBundleFs(),
     lease: TEST_LEASE,

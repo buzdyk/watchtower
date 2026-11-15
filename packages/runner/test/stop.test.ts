@@ -94,7 +94,7 @@ describe("stop of a run", () => {
     const killed = [[41, 42], [43, 44]];
     processes.killRun.mockImplementation(async () => {
       events.push("kill");
-      return { killed: killed.shift()!, left: [] };
+      return { killed: killed.shift()!, left: [], children: [] };
     });
     await runner.claim();
     await started.promise;
@@ -450,7 +450,7 @@ describe("stop of a run", () => {
 
   it("of a run with no turn in this runner: kills only, acks, and starts no turn", async () => {
     const { fake, runner, calls, processes, lines } = setup();
-    processes.killRun.mockResolvedValueOnce({ killed: [7, 8, 9], left: [] });
+    processes.killRun.mockResolvedValueOnce({ killed: [7, 8, 9], left: [], children: [] });
     fake.wakeups.pending.mockResolvedValueOnce([stoppedWakeup()]);
     await runner.poll();
     await runner.idle();
@@ -489,7 +489,7 @@ describe("stop of a run", () => {
   it("counts a process once when the first kill leaves it in its exit and the second kill kills it again", async () => {
     const started = deferred();
     const { fake, runner, processes, lines } = setup({ queue: [run({ kind: "dev" })], script: untilAborted([], started) });
-    processes.killRun.mockResolvedValueOnce({ killed: [42], left: [42] }).mockResolvedValueOnce({ killed: [42], left: [] });
+    processes.killRun.mockResolvedValueOnce({ killed: [42], left: [42], children: [] }).mockResolvedValueOnce({ killed: [42], left: [], children: [] });
     await runner.claim();
     await started.promise;
     fake.wakeups.pending.mockResolvedValueOnce([stoppedWakeup()]);
@@ -550,7 +550,7 @@ describe("stop of a run", () => {
 
   it("with processes left after the kills: logs the pids, and the wakeup stays pending until a later poll kills them all", async () => {
     const { fake, runner, processes, lines } = setup();
-    processes.killRun.mockResolvedValueOnce({ killed: [4320], left: [4321, 4322] });
+    processes.killRun.mockResolvedValueOnce({ killed: [4320], left: [4321, 4322], children: [] });
     fake.wakeups.pending.mockResolvedValueOnce([stoppedWakeup()]);
     await runner.poll();
     await runner.idle();
@@ -626,5 +626,74 @@ describe("stop of a run", () => {
     gate.resolve();
     await runner.idle();
     expect(statusWrites()).toEqual([["run2", { status: "done", runner: TEST_LEASE.runner }]]);
+  });
+});
+
+// After the abort of the turn, a tool of the run makes no call (WT-711). The turn gives its signal to the toolset and
+// to the queue of the fetches.
+describe("the tools after a stop of the turn", () => {
+  const STOPPED_TEXT = "The run stopped: Stopped by the user.";
+  const textOf = (res: unknown) => ((res as { content: { text: string }[] }).content[0]!.text);
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+  const aborted = (signal: AbortSignal) => new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve()));
+
+  it("record_extraction after the abort records nothing, and gives the stop as a tool error", async () => {
+    const started = deferred();
+    const results: unknown[] = [];
+    const { fake, runner } = setup({
+      queue: [run({ kind: "dev" })],
+      script: async function* ({ options, call }) {
+        yield init("sdk-1");
+        started.resolve();
+        try {
+          await new Promise((_, reject) => options.abortController!.signal.addEventListener("abort", () => reject(new Error("aborted"))));
+        } finally {
+          results.push(await call("record_extraction", { title: "Retry the sync", body: "It stops.", team: "WT" }));
+        }
+      },
+    });
+    await runner.claim();
+    await started.promise;
+    fake.wakeups.pending.mockResolvedValueOnce([stoppedWakeup()]);
+    await runner.poll();
+    await runner.idle();
+    expect(results).toHaveLength(1);
+    expect((results[0] as { isError?: boolean }).isError).toBe(true);
+    expect(textOf(results[0])).toBe(STOPPED_TEXT);
+    expect(fake.extractions.record).not.toHaveBeenCalled();
+  });
+
+  it("open_pr: a push that waits in the queue of the fetches at the abort makes no call", async () => {
+    const ready = deferred();
+    const held = deferred();
+    const results: unknown[] = [];
+    const { fake, runner, github } = setup({
+      queue: [run({ kind: "dev" })],
+      script: async function* ({ options, call }) {
+        yield init("sdk-1");
+        const stopped = aborted(options.abortController!.signal);
+        // The first push holds the queue. The second open_pr reads the decisions of the run just before its push.
+        const first = call("open_pr", { title: "T", body: "B" });
+        while (github.push.mock.calls.length < 1) await settle();
+        const reads = fake.questions.list.mock.calls.length;
+        const second = call("open_pr", { title: "T", body: "B" });
+        while (fake.questions.list.mock.calls.length <= reads) await settle();
+        await settle();
+        ready.resolve();
+        await stopped;
+        held.resolve();
+        results.push(await first, await second);
+      },
+    });
+    github.push.mockImplementationOnce(() => held.promise);
+    await runner.claim();
+    await ready.promise;
+    fake.wakeups.pending.mockResolvedValueOnce([stoppedWakeup()]);
+    await runner.poll();
+    await runner.idle();
+    expect(results).toHaveLength(2);
+    expect(textOf(results[1])).toBe(STOPPED_TEXT);
+    expect(github.push).toHaveBeenCalledTimes(1);
+    expect(github.openDraftPr).not.toHaveBeenCalled();
   });
 });

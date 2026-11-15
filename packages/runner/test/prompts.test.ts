@@ -650,6 +650,26 @@ describe("review prompt", () => {
     );
   });
 
+  it("names the status of the extraction of a filed answer", async () => {
+    const { fake, client } = fakeClient();
+    const r = review();
+    const b1 = r.findings[0]!;
+    const base = { ...b1.answers[0]!, triage: "file" as const, body: "Later.", fixedIn: null, pinningTest: null };
+    const rows = [
+      [{ linkedIssue: "WT-30", extractionId: null, extractionStatus: null }, "filed as WT-30"],
+      [{ linkedIssue: null, extractionId: "ex1", extractionStatus: "unfiled" }, "filed as extraction ex1"],
+      [{ linkedIssue: "WT-200", extractionId: "ex1", extractionStatus: "filed" }, "filed as WT-200"],
+      [{ linkedIssue: null, extractionId: "ex1", extractionStatus: "dropped" }, "filed as extraction ex1 (dropped)"],
+      [{ linkedIssue: null, extractionId: "ex1", extractionStatus: "fixing" }, "filed as extraction ex1 (fixing)"],
+      [{ linkedIssue: null, extractionId: "ex1", extractionStatus: "fixed" }, "filed as extraction ex1 (fixed)"],
+    ] as const;
+    for (const [answer, refs] of rows) {
+      fake.reviews.get.mockResolvedValueOnce({ ...r, findings: [{ ...b1, answers: [{ ...base, ...answer }] }] });
+      const prompt = await resumePrompt(client, wakeup({ reason: "review-answered", refId: r.id }));
+      expect(prompt.split("\n")).toContain(`Answer (file): Later. [${refs}]`);
+    }
+  });
+
   it("says when no finding waits for a verdict", async () => {
     const { fake, client } = fakeClient();
     const r = review();

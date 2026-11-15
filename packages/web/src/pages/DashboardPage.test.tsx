@@ -29,7 +29,7 @@ describe("dashboard", () => {
     const lines = within(page).getAllByRole("listitem").filter((l) => !runners.contains(l));
     expect(lines).toHaveLength(5);
     expect(await within(lines[0]!).findByText("2 open")).toBeInTheDocument();
-    expect(await within(lines[1]!).findByText("1 open")).toBeInTheDocument();
+    expect(await within(lines[1]!).findByText("1 that waits")).toBeInTheDocument();
     expect(await within(lines[3]!).findByText("3 open")).toBeInTheDocument();
     expect(lines.map((l) => within(l).getByRole("link").getAttribute("href"))).toEqual([
       "/inbox/routing",
@@ -45,7 +45,7 @@ describe("dashboard", () => {
     renderApp(fakeClient());
     const lines = screen.getAllByRole("listitem").filter((l) => l.closest("main"));
     expect(await within(lines[0]!).findByText("0 open")).toBeInTheDocument();
-    expect(within(lines[1]!).getByText("0 open")).toBeInTheDocument();
+    expect(within(lines[1]!).getByText("0 that wait")).toBeInTheDocument();
     expect(await within(lines[2]!).findByText("0 open")).toBeInTheDocument();
     expect(await within(lines[3]!).findByText("0 open")).toBeInTheDocument();
   });
@@ -58,7 +58,7 @@ describe("dashboard", () => {
     expect(await within(lines[2]!).findByRole("alert")).toHaveTextContent("Could not load.");
     expect(await within(lines[3]!).findByRole("alert")).toHaveTextContent("Could not load.");
     expect(lines[0]).not.toHaveTextContent("open");
-    expect(lines[1]).not.toHaveTextContent("open");
+    expect(lines[1]).not.toHaveTextContent("wait");
     expect(lines[2]).not.toHaveTextContent("open");
     expect(lines[3]).not.toHaveTextContent("open");
   });
@@ -97,7 +97,7 @@ describe("the new count on the dashboard", () => {
     const page = screen.getByRole("region", { name: "Dashboard" });
     const lines = within(page).getAllByRole("listitem");
     expect(await within(lines[0]!).findByText("1 open")).toBeInTheDocument();
-    expect(await within(lines[1]!).findByText("1 open")).toBeInTheDocument();
+    expect(await within(lines[1]!).findByText("1 that waits")).toBeInTheDocument();
     const newSightings = within(page).getByRole("status", { name: "New sightings" });
     const newQuestions = within(page).getByRole("status", { name: "New questions" });
     expect(newSightings).toBeEmptyDOMElement();
@@ -110,7 +110,7 @@ describe("the new count on the dashboard", () => {
 
     open = [question(), question({ id: "q2" }), question({ id: "q3" })];
     await reload();
-    expect(await within(newQuestions).findByText("3 open questions, 2 new.")).toBeInTheDocument();
+    expect(await within(newQuestions).findByText("3 questions that wait, 2 new.")).toBeInTheDocument();
 
     const changed = [watchChanges(newSightings), watchChanges(newQuestions)];
     const loads = client.sightings.list.mock.calls.length;

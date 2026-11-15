@@ -4,6 +4,7 @@ import type { FetchQueue } from "./fetch-queue.ts";
 import { periodic } from "./periodic.ts";
 import { masked } from "./run-env.ts";
 import type { TeamClient } from "./team.ts";
+import { waited } from "./waited.ts";
 
 // The reason of a check while a turn runs in the primary checkout. A skip gives it after the blocker of
 // an update, or alone when no blocker stops an update.
@@ -62,9 +63,7 @@ export function createCheckoutJob({
     if (updating.active) return updating.kick().then(() => {});
     // A skip in the background reads the checkout that it found blocked. A new update waits for the next call.
     if (skipping) return Promise.resolve();
-    // A last update in the future means that the clock stepped back. The wait then has passed.
-    const since = now() - lastCheckoutAt;
-    if (!force && since >= 0 && since < checkoutMs) return Promise.resolve();
+    if (!force && !waited(now(), lastCheckoutAt, checkoutMs)) return Promise.resolve();
     if (inRoot.size) {
       checkCheckout(port);
       return Promise.resolve();

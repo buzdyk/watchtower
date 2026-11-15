@@ -33,6 +33,7 @@ function input(over: Partial<Omit<MergeInput, "pr">> & { pr?: Partial<MergeInput
   return {
     checks: [{ name: "test", conclusion: "success" }],
     round: round(),
+    reviewer: { status: "done", handedBack: false },
     ownCommits: [],
     files: ["packages/runner/src/runner.ts"],
     openQuestions: 0,
@@ -159,9 +160,48 @@ describe("mergeVerdict", () => {
     expect(mergeVerdict(input({ round: round({ findings: findings.slice(1) }) })).decision).toBe("merge");
   });
 
-  it("waits on an open question of the watch", () => {
-    expect(mergeVerdict(input({ openQuestions: 1 }))).toEqual({ decision: "wait", reasons: ["the watch has 1 open question"] });
-    expect(mergeVerdict(input({ openQuestions: 2 })).reasons).toEqual(["the watch has 2 open questions"]);
+  it("passes a round whose reviewer run is done with no hand back", () => {
+    expect(mergeVerdict(input({ reviewer: { status: "done", handedBack: false } }))).toEqual({ decision: "merge", reasons: [] });
+  });
+
+  it("adds no reviewer reason without a round, also with no reviewer run", () => {
+    for (const reviewer of [null, { status: "failed" as const, handedBack: false }]) {
+      expect(mergeVerdict(input({ round: null, reviewer }))).toEqual({ decision: "wait", reasons: ["the PR has no review round"] });
+    }
+  });
+
+  // A handoff run that closed the round and then crashed, or that the user stopped: the round is closed at the head.
+  it("holds a round whose reviewer run failed", () => {
+    expect(mergeVerdict(input({ reviewer: { status: "failed", handedBack: false } }))).toEqual({ decision: "hold", reasons: ["the reviewer run of the round failed"] });
+  });
+
+  it("holds a round whose reviewer run handed back the PR (ADR 0039)", () => {
+    expect(mergeVerdict(input({ reviewer: { status: "done", handedBack: true } }))).toEqual({
+      decision: "hold",
+      reasons: ["the reviewer run of the round handed back the PR"],
+    });
+  });
+
+  it("waits on a reviewer run that has not ended", () => {
+    for (const status of ["queued", "running", "waiting", "interrupted"] as const) {
+      expect(mergeVerdict(input({ reviewer: { status, handedBack: false } }))).toEqual({ decision: "wait", reasons: [`the reviewer run of the round is ${status}`] });
+    }
+  });
+
+  it("holds a round whose reviewer run is a run of another watch", () => {
+    expect(mergeVerdict(input({ reviewer: { otherWatch: true } }))).toEqual({ decision: "hold", reasons: ["the reviewer run of the round is a run of another watch"] });
+  });
+
+  it("holds a round whose reviewer run is not known", () => {
+    const cast = <T>(value: unknown) => value as T;
+    for (const reviewer of [null, undefined, { status: "lost", handedBack: false }, { status: "done" }, { status: "done", handedBack: "no" }, { otherWatch: false }, { otherWatch: "yes" }]) {
+      expect(mergeVerdict(input({ reviewer: cast(reviewer) }))).toEqual({ decision: "hold", reasons: ["the reviewer run of the round is not known"] });
+    }
+  });
+
+  it("waits on a question of the watch that waits", () => {
+    expect(mergeVerdict(input({ openQuestions: 1 }))).toEqual({ decision: "wait", reasons: ["the watch has 1 question that waits"] });
+    expect(mergeVerdict(input({ openQuestions: 2 })).reasons).toEqual(["the watch has 2 questions that wait"]);
   });
 
   it("holds a PR that passes each row when autoMerge is never", () => {
@@ -178,8 +218,8 @@ describe("mergeVerdict", () => {
     expect(mergeVerdict(input({ pr: { mergeable: cast("CONFLICTING") } }))).toEqual({ decision: "hold", reasons: ["the PR mergeable value is CONFLICTING, not true"] });
     expect(mergeVerdict(input({ pr: { mergeable: cast("UNKNOWN") } })).decision).not.toBe("merge");
     expect(mergeVerdict(input({ pr: { draft: cast(undefined) } }))).toEqual({ decision: "hold", reasons: ["the PR draft flag is undefined, not false"] });
-    expect(mergeVerdict(input({ openQuestions: cast(undefined) }))).toEqual({ decision: "wait", reasons: ["the open questions of the watch are not known: undefined"] });
-    expect(mergeVerdict(input({ openQuestions: Number.NaN }))).toEqual({ decision: "wait", reasons: ["the open questions of the watch are not known: NaN"] });
+    expect(mergeVerdict(input({ openQuestions: cast(undefined) }))).toEqual({ decision: "wait", reasons: ["the questions of the watch that wait are not known: undefined"] });
+    expect(mergeVerdict(input({ openQuestions: Number.NaN }))).toEqual({ decision: "wait", reasons: ["the questions of the watch that wait are not known: NaN"] });
     expect(mergeVerdict(input({ openQuestions: -1 })).decision).toBe("wait");
     expect(mergeVerdict(input({ pr: { state: cast("open") } }))).toEqual({ decision: "hold", reasons: ["the PR state is open, not OPEN"] });
     expect(mergeVerdict(input({ config: { autoMerge: cast("always"), holdPaths: HOLD_PATHS } }))).toEqual({ decision: "hold", reasons: ["auto_merge is always, not rules"] });
@@ -189,11 +229,11 @@ describe("mergeVerdict", () => {
   it("lists each reason, and a hold reason wins over a wait reason", () => {
     expect(mergeVerdict(input({ pr: { draft: true, mergeable: null }, checks: [{ name: "test", conclusion: null }], openQuestions: 1 }))).toEqual({
       decision: "hold",
-      reasons: ["the PR is a draft", "checks pending: test", "GitHub still computes whether the PR is mergeable", "the watch has 1 open question"],
+      reasons: ["the PR is a draft", "checks pending: test", "GitHub still computes whether the PR is mergeable", "the watch has 1 question that waits"],
     });
     expect(mergeVerdict(input({ round: null, openQuestions: 1 }))).toEqual({
       decision: "wait",
-      reasons: ["the PR has no review round", "the watch has 1 open question"],
+      reasons: ["the PR has no review round", "the watch has 1 question that waits"],
     });
   });
 

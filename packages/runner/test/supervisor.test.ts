@@ -3027,6 +3027,20 @@ describe("the install of the package of the api in a project", () => {
     expect(binLines(s)).toHaveLength(3);
   });
 
+  it("tries a failed install again after the clock steps back past the failure", async () => {
+    let at = Date.parse("2026-11-14T10:00:00.000Z");
+    const s = await project({
+      now: () => at,
+      exec: { fail: { [`watchtower install ${CONTRACT_VERSION}`]: { exitCode: 1, output: "install: the api did not give the package\n" } } },
+    });
+    await tickAndWait(s.supervisor);
+    await tickAndWait(s.supervisor);
+    expect(binLines(s)).toHaveLength(1);
+    at -= 60 * 60_000;
+    await tickAndWait(s.supervisor);
+    expect(binLines(s)).toHaveLength(2);
+  });
+
   it(`exits with ${SUPERVISOR_RESTART_EXIT} also when watchtower runner fails after the install`, async () => {
     const s = await project({ exec: { fail: { "watchtower runner": { exitCode: 1, output: "runner: no pid\n" } } } });
     expect(await s.supervisor.serve(new AbortController().signal)).toBe("restart");

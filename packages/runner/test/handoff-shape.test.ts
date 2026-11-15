@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_TEAM_SETTINGS, HandoffShape } from "@watchtower/contract";
+import { createGitHub } from "../src/github.ts";
 import { branchLineCounts, createHandoffShape, type ShapeThresholds } from "../src/handoff-shape.ts";
 import { type BranchFile, createJev, type HandoffAnswer, handoffFilesText, type JevPort } from "../src/jev.ts";
 import handoff from "../src/jev-handoff.json" with { type: "json" };
@@ -600,5 +601,64 @@ describe("the Jev handoff call", () => {
     expect(handoffFilesText(many).split("\n")[0]).toBe("Branch files: 102 (1 binary, not in the line counts), +101 -101 lines");
     expect(handoffFilesText(many)).not.toContain("logo.png");
     expect(handoffFilesText([{ path: "a.ts", added: 2, removed: 1 }])).toBe("Branch files: 1, +2 -1 lines\n+2 -1 a.ts");
+  });
+});
+
+// The case of WT-833 in real git: a reused worktree whose branch is behind origin/<branch> by a commit of 300 added
+// lines. The pick reads the counts of HEAD, so it gives skim before the fast-forward and full after it.
+describe("the branch before the pick (WT-833)", () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  const gitEnv = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" };
+  const gitIn = (cwd: string) => (...args: string[]) => execFileSync("git", args, { cwd, env: gitEnv, stdio: "pipe" });
+  const lines = (n: number) => Array.from({ length: n }, (_, i) => `export const l${i} = ${i};\n`).join("");
+
+  // origin has main and the branch with two commits: 3 added lines, then 300. The worktree is a clone with the branch
+  // at the first commit, and a fetch that brought the second: its HEAD is behind origin/<branch> by one commit.
+  function behindWorktree(): string {
+    const origin = mkdtempSync(join(tmpdir(), "handoff-ff-origin-"));
+    const worktree = mkdtempSync(join(tmpdir(), "handoff-ff-worktree-"));
+    dirs.push(origin, worktree);
+    const o = gitIn(origin);
+    o("init", "-q", "-b", "main");
+    writeFileSync(join(origin, "a.ts"), "one\n");
+    o("add", ".");
+    o("commit", "-q", "-m", "base");
+    o("checkout", "-q", "-b", "feature");
+    writeFileSync(join(origin, "feat.ts"), lines(3));
+    o("add", ".");
+    o("commit", "-q", "-m", "three lines");
+    const w = gitIn(worktree);
+    w("clone", "-q", "-b", "feature", origin, ".");
+    writeFileSync(join(origin, "big.ts"), lines(300));
+    o("add", ".");
+    o("commit", "-q", "-m", "300 lines");
+    o("checkout", "-q", "main");
+    w("fetch", "-q", "origin");
+    return worktree;
+  }
+
+  const added = ({ files }: { files: BranchFile[] }) => files.reduce((sum, f) => sum + (f.added ?? 0), 0);
+  // Jev is sure of output and unsure of light, so the review is skim at most 50 lines and full above.
+  const pickOf = () => {
+    const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => jevAnswer(0.9, 0.5)) } satisfies JevPort;
+    return createHandoffShape({ jev, reviewPaths: () => [], thresholds: () => ({ output: 0.8, light: 0.8, skimMaxLines: 50 }), log: () => {} });
+  };
+  const pickInput = (worktree: string) => ({ fullHandoff: false, worktree, base: "origin/main", ...ISSUE });
+
+  it("before the fast-forward, the counts miss the 300 lines and the pick gives skim", async () => {
+    const worktree = behindWorktree();
+    expect(added(await branchLineCounts(worktree, "origin/main"))).toBe(3);
+    expect(await pickOf()("run1", pickInput(worktree))).toMatchObject({ review: "skim", reviewReason: "size" });
+  });
+
+  it("fastForward moves the branch to origin/<branch>, then the counts have the 300 lines and the pick gives full", async () => {
+    const worktree = behindWorktree();
+    expect(await createGitHub({ env: gitEnv }).fastForward({ cwd: worktree, branch: "feature" })).toEqual({ ahead: 0, behind: 1 });
+    expect(added(await branchLineCounts(worktree, "origin/main"))).toBe(303);
+    expect(await pickOf()("run1", pickInput(worktree))).toMatchObject({ review: "full", reviewReason: "jev-unsure" });
   });
 });

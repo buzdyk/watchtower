@@ -77,6 +77,11 @@ A run has the kind `merge`. It merges `origin/main` into the branch of the PR of
 - The runner fetches `origin` in the worktree before each turn: before the first turn, and before
   each resume (WT-587). The agent has no token. A fetch before a resume runs in the queue of the
   fetches. When it fails, the turn starts on the refs that it has, and the runner logs the error.
+- On the claim of a merge run, after the fetch, the runner fast-forwards the branch to
+  `origin/<branch>`, as for an answer run
+  ([ADR 0025](0025-answer-runs-draft-the-replies-of-a-review-round.md)). A branch that is only
+  ahead of `origin` keeps its commits. When the two diverged, the run fails and no agent starts
+  (WT-833). Without this step, a merge on an old `HEAD` gives a push that is not a fast-forward.
 - The agent has `Read`, `Glob`, `Grep`, `Edit`, `Write` and `Bash`, the `watchtower` tools,
   and `push_branch` of the handoff tools. It has no `update_pr`, no proof tools, no `Agent`,
   no `Skill`, no `open_pr` and no `hand_back`.

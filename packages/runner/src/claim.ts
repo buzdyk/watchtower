@@ -181,6 +181,17 @@ export function createClaim({
   const skipUnreadable = unreadableSkipper(log, "runner");
   const failUnfailed = (stopped: () => boolean) => failUnreadable(client, unfailed, log, "runner", "claim", stopped);
 
+  // Moves the branch to origin/<branch>. A branch that is only ahead keeps its commits. A diverged branch is an error.
+  async function fastForward(cwd: string, branch: string): Promise<void> {
+    const { ahead, behind } = await github.fastForward({ cwd, branch });
+    if (ahead > 0 && behind > 0) {
+      throw new Error(
+        `${branch} and origin/${branch} diverged: ${ahead} local commits are not on origin, and ` +
+          `origin has ${behind} commits that the branch does not have. Merge or rebase the branch in ${cwd}, then start the run again.`,
+      );
+    }
+  }
+
   // signal: the stop of the run by the user. It and the stop of the runner (abortSetups) end the setup step that awaits:
   // the Linear read, the worktree, the fetch or the checkout update. make worktree and git fetch get the signal of the
   // setup, and the work waits for the exit of their process, so the claim task and idle() wait for it too. No turn
@@ -230,6 +241,11 @@ export function createClaim({
       // Each watch has an issue apart from an ops or a check watch (ADR 0038), and the supervisor claims the ops runs.
       if (!r.issue) throw new Error(`The ${r.kind} run has no issue.`);
       const issue = await step("the Linear read of the issue", linear.getIssue(r.issue));
+      // The API queues a handoff, merge or answer run with no check of the issue, and its store can be one sync old.
+      // The live issue decides, as for a scoping or dev run: a closed issue gets no worktree, no fetch and no turn.
+      if ((r.kind === "handoff" || r.kind === "merge" || r.kind === "answer") && isClosed(issue)) {
+        throw new Error(`${issue.key} is ${issue.status || "closed"}. A ${r.kind} run needs an open issue.`);
+      }
       // Linear derives the branch name from the title, so a new title after the dev run gives another name. The
       // branch of the newest run of the watch that has one wins: the dev run made it, and its PR is on it.
       const watch = await step("the read of the watch", client.watches.get(r.watchId!));
@@ -240,6 +256,9 @@ export function createClaim({
         const cwd = await worktreeOf({ key: issue.key, branch: branch });
         const { url: prUrl, base } = await step("the read of the PR", watchPr(r.watchId!, cwd, branch));
         await fetched(cwd);
+        // The pick and the turn read the files of HEAD (ADR 0031), so the branch moves to origin/<branch> first, also
+        // for a run with a stored shape, as for an answer run (ADR 0025).
+        await step("the fast-forward of the branch", fastForward(cwd, branch));
         // The runner picks the shape once (ADR 0031). A run that has its shape keeps it, and Jev gets no second call.
         let shape = r.handoffShape;
         if (!shape) {
@@ -269,13 +288,7 @@ export function createClaim({
         const cwd = await worktreeOf({ key: issue.key, branch: branch });
         const { url: prUrl } = await step("the read of the PR", watchPr(r.watchId!, cwd, branch));
         await fetched(cwd);
-        const { ahead, behind } = await step("the fast-forward of the branch", github.fastForward({ cwd, branch: branch }));
-        if (ahead > 0 && behind > 0) {
-          throw new Error(
-            `${branch} and origin/${branch} diverged: ${ahead} local commits are not on origin, and ` +
-              `origin has ${behind} commits that the branch does not have. Merge or rebase the branch in ${cwd}, then start the run again.`,
-          );
-        }
+        await step("the fast-forward of the branch", fastForward(cwd, branch));
         const prompt = withUserMessage(answerPrompt(prNumber(prUrl)), r.prompt);
         await start(r, { kind: "answer", prompt, cwd, branch: branch, worktree: cwd, prUrl }, stopBeats);
         return;
@@ -289,6 +302,9 @@ export function createClaim({
         if (baseError) throw new Error(baseError);
         const prUrl = open.url;
         await fetched(cwd);
+        // The turn merges the base onto HEAD and pushes the branch, so the branch moves to origin/<branch> first, as
+        // for an answer run (ADR 0025). A merge on an old HEAD gives a push that is not a fast-forward.
+        await step("the fast-forward of the branch", fastForward(cwd, branch));
         // The runner queues no second merge run on this commit.
         const baseSha = (await step("the read of the base", github.head({ cwd, ref: `origin/${prBase}` }))) ?? undefined;
         const prompt = withUserMessage(mergePrompt(prNumber(prUrl), prBase), r.prompt);

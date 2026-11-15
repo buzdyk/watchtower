@@ -185,6 +185,9 @@ export const Question = z.object({
   recommendation: z.string(),
   context: z.string(),
   status: QuestionStatus,
+  // True while the question waits for an answer: it is open, its run is not stopped and its watch is not done.
+  // Derived: status stays open. An answer to an open question that does not wait is stored, and resumes no run.
+  waits: z.boolean(),
   answer: Answer.nullable(),
   adr: AdrUrl.nullable(),
   createdAt: Timestamp,
@@ -249,11 +252,20 @@ export const UpdateQuestion = z.object({
   adr: AdrUrl.nullable(),
 });
 
+// The query of GET /questions. waits=true: only the questions that wait (Question.waits). A question that waits is
+// open, so the filter needs no status.
+export const QuestionsQuery = Question.pick({ status: true, issue: true, runId: true })
+  .partial()
+  .extend({ waits: z.literal("true").optional() });
+
 // --- Reviews -----------------------------------------------------------------
 
 export const Severity = z.enum(["blocking", "non-blocking"]);
 export const Side = z.enum(["LEFT", "RIGHT"]);
 export const Triage = z.enum(["fix", "answer", "file"]);
+
+// The status of an extraction. See Extractions below.
+export const ExtractionStatus = z.enum(["unfiled", "filed", "dropped", "fixing", "fixed"]);
 
 export const FindingAnswer = z.object({
   id: Id,
@@ -268,6 +280,9 @@ export const FindingAnswer = z.object({
   linkedIssue: IssueKey.nullable(),
   // file: the extraction on the watch that holds the finding as work, when it has no Linear issue yet (WT-141).
   extractionId: Id.nullable(),
+  // The status of the extraction, so that a reviewer sees a dropped or a fixed extraction (WT-878). Null when
+  // extractionId is null.
+  extractionStatus: ExtractionStatus.nullable(),
   authorRunId: Id,
   createdAt: Timestamp,
 });
@@ -517,8 +532,12 @@ export const Wakeup = z.object({
 });
 
 // delivered: false when the runner did not give the user message to the agent: the run has no Agent SDK
-// session, its watch is done, or a later run of the watch exists. The message then waits for a run again.
-export const AckWakeup = z.object({ delivered: z.boolean().default(true) });
+// session, its watch is done, a later run of the watch exists, or the runner refused the turn. The message then
+// waits for a run again. refused: true when the runner refused the turn because the issue of the run is closed or
+// the runner cannot read it (WT-701). Then the api gives the message back only when a later run of the watch can
+// still read it. Else the api withdraws the message, and the extraction of a Fix here message is unfiled again.
+// refused has no effect with delivered true.
+export const AckWakeup = z.object({ delivered: z.boolean().default(true), refused: z.boolean().default(false) });
 
 // --- Suggestions -----------------------------------------------------------
 
@@ -1344,8 +1363,16 @@ export const UpdateRun = z
     // RUN_TURN_OF_OTHER_RUNNER when the turn of the run is of another process, or when the run is interrupted.
     // That change keeps the runner of the turn. Without it: no check.
     runner: z.uuid(),
+    // Only with status failed. Each open question of the run gets this answer, from watchtower, with no wakeup, in the
+    // write that fails the run: no run reads the answer, and the open question does not block Mark done (WT-704).
+    // The API trims the text and refuses a blank text.
+    closeQuestions: z.string().trim().min(1),
   })
   .partial()
+  .refine((input) => input.closeQuestions === undefined || input.status === "failed", {
+    message: "closeQuestions needs status failed",
+    path: ["closeQuestions"],
+  })
   .refine((input) => input.wakeupId === undefined || input.status === "running", {
     message: "wakeupId needs status running",
     path: ["wakeupId"],
@@ -2039,7 +2066,7 @@ export const InProgressWatch = Watch.extend({
   doneRuns: z.number().int().nonnegative(),
   // The newest run. Null for a watch with no run.
   latestRun: Run.nullable(),
-  // The open questions of the runs of the watch.
+  // The questions of the runs of the watch that wait (Question.waits).
   openQuestions: z.number().int().nonnegative(),
   unfiledExtractions: z.number().int().nonnegative(),
   // True while a user message waits for the agent.
@@ -2081,8 +2108,7 @@ export const DoneQuery = z.object({ limit: z.coerce.number().int().min(1).max(DO
 // Work without a ticket that an agent found during a run. The user files it to Linear, drops it, or fixes it here.
 // Scope and Dev file it, then start a watch on the new issue.
 // Fixing: the agent of the latest run fixes it on the branch of the watch. Fixed: the agent pushed the fix.
-// When the fix does not come, the user sets a fixing extraction back to unfiled.
-export const ExtractionStatus = z.enum(["unfiled", "filed", "dropped", "fixing", "fixed"]);
+// When the fix does not come, the user sets a fixing extraction back to unfiled. ExtractionStatus is above FindingAnswer.
 
 // Who took the last action of an extraction: the user, the overseer (ADR 0040), the API on the answer of the Jev
 // hint (WATCHTOWER_EXTRACTION_AUTO), or the runner when the PR of the watch merged (ADR 0016). Only the actions of

@@ -1,13 +1,21 @@
-import { describe, expect, it, vi } from "vitest";
-import { ApiRequestError, type Client, RUN_IS_STOPPED } from "@watchtower/contract";
-import type { createAgentTurn } from "../src/agent-turn.ts";
+import { execFile, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { promisify } from "node:util";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiRequestError, type Client, RUN_IS_STOPPED, STOPPED_BY_USER } from "@watchtower/contract";
+import type { createAgentTurn, TurnEnd } from "../src/agent-turn.ts";
 import type { GitHubPort } from "../src/github.ts";
+import { LEASE_LAPSED } from "../src/lease.ts";
 import type { LinearPort } from "../src/linear.ts";
+import { createProcessPort, type ProcessPort, RUN_ID_ENV } from "../src/processes.ts";
 import { createSlots } from "../src/slots.ts";
 import { createTurns } from "../src/turns.ts";
-import { deferred, fakeGitHub, fakeLinear, run, settled } from "./fakes.ts";
+import { deferred, fakeGitHub, fakeLinear, fakeProcesses, run, settled } from "./fakes.ts";
 
-function turnsOf({ heartbeat = async () => {} }: { heartbeat?: () => Promise<void> } = {}) {
+function turnsOf({
+  heartbeat = async () => {},
+  processes = fakeProcesses(),
+}: { heartbeat?: () => Promise<void>; processes?: ProcessPort } = {}) {
   const client = {
     runs: { heartbeat: vi.fn(heartbeat), update: vi.fn(async () => {}), interrupt: vi.fn(async () => null) },
     drafts: { open: vi.fn(async () => {}) },
@@ -16,7 +24,7 @@ function turnsOf({ heartbeat = async () => {} }: { heartbeat?: () => Promise<voi
     turn: vi.fn(async () => ({ outcome: "done" as const, error: null })),
     dropDocuments: vi.fn(),
   };
-  const halt = vi.fn(async () => ({ killed: [1], left: [] }));
+  const halt = vi.fn(async () => ({ killed: [1], left: [], children: [] }));
   const lines: string[] = [];
   const turns = createTurns({
     client: client as unknown as Client,
@@ -30,9 +38,10 @@ function turnsOf({ heartbeat = async () => {} }: { heartbeat?: () => Promise<voi
     agentTurn: agentTurn as unknown as ReturnType<typeof createAgentTurn>,
     holdUsage: () => {},
     halt,
+    processes,
     log: (line) => lines.push(line),
   });
-  return { turns, client, agentTurn, halt, lines };
+  return { turns, client, agentTurn, halt, processes, lines };
 }
 
 describe("createTurns", () => {
@@ -83,5 +92,180 @@ describe("createTurns", () => {
     stopBeats();
     await settled();
     expect(lines).toContain("stop run run1: the user stopped the run. The runner killed 1 processes of the run.");
+  });
+
+  describe("the sweep at the end of a turn", () => {
+    // The calls in their order: each sweep, each status write and each interrupt.
+    function swept(end: TurnEnd) {
+      const processes = fakeProcesses();
+      const t = turnsOf({ processes });
+      const order: string[] = [];
+      processes.killRun.mockImplementation(async (runId) => (order.push(`killRun ${runId}`), { killed: [], left: [], children: [] }));
+      t.client.runs.update.mockImplementation(async () => void order.push("update"));
+      t.client.runs.interrupt.mockImplementation(async () => (order.push("interrupt"), null));
+      t.agentTurn.turn.mockImplementation(async () => end as never);
+      return { ...t, processes, order };
+    }
+    const working = () => run({ id: "run1", kind: "chat", issue: null });
+
+    it.each([
+      ["done", { outcome: "done", error: null }, "update"],
+      ["failed", { outcome: "failed", error: "boom" }, "update"],
+      ["waiting", { outcome: "waiting", error: null }, "update"],
+      ["interrupted by a drain", { outcome: "interrupted", error: null, drained: "note" }, "interrupt"],
+      ["interrupted by a runner stop", { outcome: "interrupted", error: "The runner stopped before the turn ended." }, "interrupt"],
+      ["interrupted at a usage limit", { outcome: "interrupted", error: "limit", usageLimit: { resumeAt: Date.now() + 60_000, limit: null } }, "interrupt"],
+    ] as const)("kills the processes of the run before the status write when the turn ends %s", async (_name, end, write) => {
+      const { turns, order } = swept(end as TurnEnd);
+      await turns.run(working(), "go", "/repo");
+      expect(order).toEqual(["killRun run1", write]);
+    });
+
+    it("does not sweep when the user stopped the run: halt already killed its processes", async () => {
+      const { turns, processes } = swept({ outcome: "failed", error: STOPPED_BY_USER, stoppedByUser: true });
+      await expect(turns.run(working(), "go", "/repo")).resolves.toBe("failed");
+      expect(processes.killRun).not.toHaveBeenCalled();
+    });
+
+    it("does not sweep when the lease lapsed during the turn: another runner can hold the run", async () => {
+      const { turns, processes, order } = swept({ outcome: "interrupted", error: LEASE_LAPSED, leaseLapsed: true });
+      await turns.run(working(), "go", "/repo");
+      expect(processes.killRun).not.toHaveBeenCalled();
+      expect(order).toEqual(["interrupt"]);
+    });
+
+    // The end of the turn drops the error of the lapse after ask_question or drain_stop: only the flag says so.
+    it.each([
+      ["waiting after ask_question", { outcome: "waiting", error: null, leaseLapsed: true }, "update"],
+      ["interrupted by drain_stop", { outcome: "interrupted", error: null, drained: "note", leaseLapsed: true }, "interrupt"],
+    ] as const)("does not sweep when the lease lapsed during a turn that ends %s", async (_name, end, write) => {
+      const { turns, processes, order } = swept(end as TurnEnd);
+      await turns.run(working(), "go", "/repo");
+      expect(processes.killRun).not.toHaveBeenCalled();
+      expect(order).toEqual([write]);
+    });
+
+    it("logs one line with the killed pids when none are left", async () => {
+      const { turns, processes, lines } = swept({ outcome: "done", error: null });
+      processes.killRun.mockResolvedValue({ killed: [11, 12], left: [], children: [] });
+      await turns.run(working(), "go", "/repo");
+      expect(lines).toEqual(["run run1: the end of the turn killed 2 leftover processes of the run: 11, 12."]);
+    });
+
+    // The Claude Code process of the turn can still be in its exit at the sweep. The sweep kills it, and it does not
+    // count in the line.
+    it("logs no line when the only killed process is the Claude Code process of the turn", async () => {
+      const { turns, processes, lines } = swept({ outcome: "done", error: null });
+      processes.killRun.mockResolvedValue({ killed: [10], left: [], children: [10] });
+      await turns.run(working(), "go", "/repo");
+      expect(processes.killRun).toHaveBeenCalledWith("run1");
+      expect(lines).toEqual([]);
+    });
+
+    it("logs only the other pids when the sweep kills the Claude Code process of the turn and other processes", async () => {
+      const { turns, processes, lines } = swept({ outcome: "done", error: null });
+      processes.killRun.mockResolvedValue({ killed: [10, 11, 12], left: [], children: [10] });
+      await turns.run(working(), "go", "/repo");
+      expect(lines).toEqual(["run run1: the end of the turn killed 2 leftover processes of the run: 11, 12."]);
+    });
+
+    it("does not count the Claude Code process of the turn in the pids that are left", async () => {
+      const { turns, processes, lines } = swept({ outcome: "done", error: null });
+      processes.killRun.mockResolvedValueOnce({ killed: [10, 11], left: [10], children: [10] });
+      await turns.run(working(), "go", "/repo");
+      expect(lines).toEqual(["run run1: the end of the turn killed 1 leftover processes of the run: 11."]);
+
+      processes.killRun.mockResolvedValueOnce({ killed: [10, 11], left: [10, 11], children: [10] });
+      await turns.run(working(), "go", "/repo");
+      expect(lines.at(-1)).toBe(
+        "run run1: processes of the run are left after the end of the turn: 11. The next end of a turn or a stop tries again.",
+      );
+    });
+
+    it("logs no line when the sweep finds no process", async () => {
+      const { turns, processes, lines } = swept({ outcome: "done", error: null });
+      await turns.run(working(), "go", "/repo");
+      expect(processes.killRun).toHaveBeenCalledWith("run1");
+      expect(lines).toEqual([]);
+    });
+
+    it("logs the left pids, and the run gets its status", async () => {
+      const { turns, processes, client, lines } = swept({ outcome: "waiting", error: null });
+      processes.killRun.mockResolvedValue({ killed: [11, 12], left: [12], children: [] });
+      await expect(turns.run(working(), "go", "/repo")).resolves.toBe("waiting");
+      expect(lines).toEqual([
+        "run run1: processes of the run are left after the end of the turn: 12. The next end of a turn or a stop tries again.",
+      ]);
+      expect(client.runs.update).toHaveBeenCalledWith("run1", { status: "waiting", runner: "runner-1" });
+    });
+
+    it("logs the error of a sweep that throws, and the run gets its status", async () => {
+      const { turns, processes, client, lines } = swept({ outcome: "done", error: null });
+      processes.killRun.mockRejectedValue(new Error("EACCES /proc"));
+      await expect(turns.run(working(), "go", "/repo")).resolves.toBe("done");
+      expect(lines).toEqual(["run run1: the sweep of the processes of the run at the end of the turn: EACCES /proc"]);
+      expect(client.runs.update).toHaveBeenCalledWith("run1", { status: "done", runner: "runner-1" });
+    });
+
+    it("kills only the processes of its own run", async () => {
+      const { turns, processes } = swept({ outcome: "done", error: null });
+      await turns.run(working(), "go", "/repo");
+      expect(processes.killRun.mock.calls).toEqual([["run1"]]);
+    });
+  });
+
+  describe.runIf(process.platform === "linux")("the sweep on the real /proc", () => {
+    const exec = promisify(execFile);
+    const port = createProcessPort();
+    const runs: string[] = [];
+    afterEach(async () => {
+      for (const runId of runs.splice(0)) await port.killRun(runId);
+    });
+
+    // Waits until the scan finds the count of processes of the run, with a sleep between two scans: no busy loop.
+    async function until(runId: string, count: number): Promise<number[]> {
+      const scan = createProcessPort({ rounds: 1 });
+      for (let i = 0; i < 100; i++) {
+        const { left } = await scan.killRun(runId);
+        if (left.length === count) return left;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error(`no ${count} processes of ${runId}`);
+    }
+
+    it.each(["done", "waiting"] as const)(
+      "kills the setsid and nohup processes of a turn that ends %s, and no process of another run",
+      async (outcome) => {
+        const runId = randomUUID();
+        const other = randomUUID();
+        runs.push(runId, other);
+        const kept = spawn("sleep", ["600"], { env: { ...process.env, [RUN_ID_ENV]: other }, stdio: "ignore" });
+        await until(other, 1);
+        const { turns, agentTurn, client, lines } = turnsOf({ processes: port });
+        let started: number[] = [];
+        agentTurn.turn.mockImplementation(async () => {
+          // sh exits at once: each sleep leaves the tree of the turn, as the processes of an agent do.
+          await exec("sh", ["-c", "setsid sleep 600 >/dev/null 2>&1 & nohup sleep 600 >/dev/null 2>&1 &"], {
+            env: { ...process.env, [RUN_ID_ENV]: runId },
+          });
+          started = await until(runId, 2);
+          return { outcome, error: null } as never;
+        });
+        let atWrite: number[] | null = null;
+        client.runs.update.mockImplementation(async () => {
+          atWrite = (await createProcessPort({ rounds: 1 }).killRun(runId)).left;
+        });
+
+        await expect(turns.run(run({ id: runId, kind: "chat", issue: null }), "go", "/repo")).resolves.toBe(outcome);
+
+        expect(atWrite).toEqual([]);
+        expect(lines).toEqual([
+          expect.stringMatching(new RegExp(`^run ${runId}: the end of the turn killed 2 leftover processes of the run: `)),
+        ]);
+        expect(lines[0]).toContain(String(started[0]));
+        expect(lines[0]).toContain(String(started[1]));
+        expect(await until(other, 1)).toEqual([kept.pid]);
+      },
+    );
   });
 });

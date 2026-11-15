@@ -166,7 +166,8 @@ export function fakeClient(overrides: {
         if (params.runId) return (overrides.ofRun ?? (() => Promise.resolve([])))(params);
         if (params.issue && overrides.ofIssue) return overrides.ofIssue(params);
         if (params.status === "answered") return answered();
-        if (params.status === "open") return open();
+        // waits=true gives open questions only (QuestionsQuery).
+        if (params.status === "open" || params.waits) return open();
         return overrides.all ? overrides.all() : [...(await open()), ...(await answered())];
       }),
       get: vi.fn<WebClient["questions"]["get"]>(

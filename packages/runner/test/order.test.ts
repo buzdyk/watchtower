@@ -21,6 +21,7 @@ import {
   wakeup,
   type Script,
   memoryBundleFs,
+  fakeProcesses,
 } from "./fakes.ts";
 
 // The cases of the Contract table in the spec of the dev run order (WT-120). WT-12 is the issue of the run.
@@ -96,6 +97,7 @@ function setup({
   );
   const q = fakeQuery(done);
   const runner = createRunner({
+    processes: fakeProcesses(),
     team: "WT",
     bundleFs: memoryBundleFs(),
     lease: TEST_LEASE,
