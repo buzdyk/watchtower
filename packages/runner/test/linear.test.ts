@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createLinear, LinearDeletedIdError, LinearLastingError } from "../src/linear.ts";
+import { createLinear, LinearDeletedIdError, LinearLastingError, LinearWorkspaceError } from "../src/linear.ts";
 
 const node = {
   identifier: "WT-5",
@@ -790,6 +790,40 @@ describe("getIssue", () => {
     const err = await createLinear("lin_api_test").getIssue("WT-7").catch((e: unknown) => e);
     expect(err).toBeInstanceOf(LinearLastingError);
     expect(err).toHaveProperty("message", text);
+  });
+
+  // A bad token or a usage limit is a fault of the whole workspace, not of the issue. It is lasting, and a resume
+  // waits for it (WT-702).
+  it.each([
+    ["a 401 without a body", 401, {}, true],
+    [
+      "a token that Linear does not know",
+      401,
+      { errors: [{ message: "Authentication required, not authenticated", extensions: { type: "authentication error" } }] },
+      true,
+    ],
+    [
+      "an authentication error with no 401",
+      200,
+      { errors: [{ message: "Authentication required", extensions: { type: "authentication error" } }] },
+      true,
+    ],
+    ["a usage limit", 200, { errors: [{ message: "Usage limit exceeded", extensions: { type: "usage limit exceeded" } }] }, true],
+    ["a 403", 403, {}, false],
+    [
+      "an issue that Linear does not have",
+      400,
+      { data: null, errors: [{ message: "Entity not found: Issue", extensions: { type: "invalid input" } }] },
+      false,
+    ],
+  ])("gives a workspace error only for a bad token or a usage limit: %s", async (_name, status, body, workspace) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })),
+    );
+    const err = await createLinear("lin_api_test").getIssue("WT-7").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LinearLastingError);
+    expect(err instanceof LinearWorkspaceError).toBe(workspace);
   });
 
   it("throws an error that is not lasting for a 5xx", async () => {

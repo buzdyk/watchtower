@@ -18,7 +18,7 @@ import { NO_TURN, type Outcome, STOPPED } from "./agent-turn.ts";
 import type { createClaim } from "./claim.ts";
 import { isStopped, message, rawKind } from "./errors.ts";
 import type { GitHubPort } from "./github.ts";
-import { LinearLastingError, type LinearPort } from "./linear.ts";
+import { LinearLastingError, type LinearPort, LinearWorkspaceError } from "./linear.ts";
 import { type Notes, ownerMessages, ownerState } from "./notes.ts";
 import type { KillResult, ProcessPort } from "./processes.ts";
 import { answersPrompt, chatReplyPrompt, resumePrompt } from "./prompts.ts";
@@ -260,11 +260,12 @@ export function createPoll({
           };
         }
       } catch (err) {
-        // A lasting error, for example an issue that Linear purged from the trash or that the token cannot read any
-        // more, never ends: the runner refuses the wakeup, as for a closed issue (WT-702). For another error, no turn
-        // and no ack: a later poll tries the wakeup again, with no time limit, so that a Linear outage does not fail
-        // healthy runs. One log line for each wakeup, not one for each poll.
-        if (!(err instanceof LinearLastingError)) {
+        // A lasting error of the issue, for example an issue that Linear purged from the trash or that the token
+        // cannot read any more, never ends: the runner refuses the wakeup, as for a closed issue (WT-702). For another
+        // error, no turn and no ack: a later poll tries the wakeup again, with no time limit, so that a Linear outage
+        // does not fail healthy runs. A bad token or a usage limit (LinearWorkspaceError) is lasting, but it is a fault
+        // of the whole runner, not of the issue, so it also waits. One log line for each wakeup, not one for each poll.
+        if (!(err instanceof LinearLastingError) || err instanceof LinearWorkspaceError) {
           if (!issueUnread.has(wakeup.id)) {
             issueUnread.add(wakeup.id);
             log(`resume ${r.id}: read ${r.issue} in Linear: ${message(err)}. A later poll tries ${wakeup.reason} ${wakeup.refId} again.`);

@@ -7,7 +7,7 @@ import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it, vi } from "vitest";
 import { ApiRequestError, ApiTimeoutError, type Client, DRAIN_MS, drainedError, Run, RUN_IS_NOT_RUNNING, RUN_IS_RUNNING, RUN_TURN_OF_OTHER_RUNNER, UnreadableRunError, WAKEUP_NOT_PENDING } from "@watchtower/contract";
-import { LinearLastingError } from "../src/linear.ts";
+import { LinearLastingError, LinearWorkspaceError } from "../src/linear.ts";
 import { DRAINED_NOTE_LOST, DRAINED_PROMPT, drainedPrompt, drainRequest, RESTART_PROMPT, USAGE_LIMIT_PROMPT } from "../src/prompts.ts";
 import { ACTIVITY_FLUSH_MS, createRunner, type RunnerDeps, STOP_ACK_TIMEOUT_MS } from "../src/runner.ts";
 import { POST_TIMEOUT_MS } from "../src/post.ts";
@@ -2394,6 +2394,31 @@ describe("a resume on a closed issue", () => {
       await runner.poll();
       await runner.idle();
       expect(calls).toHaveLength(1);
+    });
+
+    // A bad token or a usage limit is a fault of the whole runner, not of the issue. After a restart of the runner, the
+    // wakeup waits for a new token or a new plan, and the run does not fail (WT-702).
+    it.each([
+      ["a bad token", "Linear could not get WT-12: Authentication required, not authenticated"],
+      ["a usage limit", "Linear could not get WT-12: Usage limit exceeded"],
+    ])("keeps a runner-restarted wakeup with no turn and no ack on %s", async (_name, text) => {
+      const { fake, runner, calls, linear, logs, clock } = resumeSetup(kind, "runner-restarted", open);
+      linear.getIssue.mockRejectedValue(new LinearWorkspaceError(text));
+      const again = () => fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "runner-restarted", refId: "run1" })]);
+      for (let i = 0; i < 2; i++) {
+        if (i > 0) {
+          again();
+          await skipPoll(runner, () => (clock.now += POLL_MS));
+          again();
+        }
+        await runner.poll();
+        await runner.idle();
+      }
+      expect(linear.getIssue).toHaveBeenCalledTimes(2);
+      expect(calls).toHaveLength(0);
+      expect(fake.runs.update).not.toHaveBeenCalled();
+      expect(fake.wakeups.ack).not.toHaveBeenCalled();
+      expect(logs.filter((l) => l.includes(`resume run1: read WT-12 in Linear: ${text}.`))).toHaveLength(1);
     });
 
     // Linear purged the issue from the trash, moved it to a private team, or the token cannot read it any more. A retry
