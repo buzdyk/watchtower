@@ -126,6 +126,17 @@ merge of the base has no changes of its own.
   range: `from` is the `coversSha` of the newest round, `to` the head at the pick, and
   `commits` the commits with changes of their own, at most 50. The shape records the range.
   With no such commits or more than 50, or with `Watch.fullHandoff`, the shape has no range.
+- Two cases hide code from the range, so the pick drops it, and the pick and the review read
+  the whole branch. The log gets one line for each drop.
+
+  | Case | Why the range hides code |
+  | -- | -- |
+  | A merge of origin/<base> into the branch has conflicts | Step 0 makes the resolution after the pick, and the range does not show it. |
+  | A commit of the range has more than 2 parents, or 2 parents and a second parent that is not an ancestor of origin/<base> | The remerge diff of such a merge shows only the resolution, not the changes that the merge brings. |
+  | The conflict check or a read of the parents fails | The runner cannot tell. |
+
+  A merge of the base with a resolution by hand keeps the range: its remerge diff shows the
+  resolution.
 - With a range, the pick reads only the own changes of these commits: the diff of a commit
   against its parent, and of a merge commit against the merge of its parents that git makes
   again (`git show --remerge-diff`). Jev, rule 4 and the size rule get these paths and their
@@ -133,6 +144,13 @@ merge of the base has no changes of its own.
   most 100. `files` is null when the pick did not read them.
 - With a range, the first message starts with a range block. The review and the proof read
   only the changes of the commits of the range, and post no finding on other code.
+- The watch page shows the range on the shape line of the run: `from..to` as short SHAs with a
+  link to the compare view, and the count of commits.
+- `scripts/handoff-stats` gives a run with a range rows of its own, the shape with `+range`, in
+  each table of `--shapes` and `--buckets`. Its size band is `range`. The misses of a merged PR
+  (the `merged` column, the extractions and the reverts) count on the last handoff run on the
+  PR before the merge with no range, which reviewed the whole branch. With no such run, they
+  count on the last handoff run before the merge.
 
 ### The Jev handoff call
 
