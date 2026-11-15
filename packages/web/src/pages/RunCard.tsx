@@ -26,10 +26,13 @@ type RunCardProps = {
   run: Run;
   // Gets the failed run after a stop, and the forced run after Start now, so the page shows it before the next load.
   onStopped?: (run: Run) => void;
+  // The PR URL of the watch of the run. The range of a handoff run links to the compare view of its repo. A handoff run
+  // opens no PR, so its own prUrl is always null.
+  prUrl?: string | null;
 };
 
 // The error of an interrupted run is a reason, not a failure: the runner resumes the run. It shows muted.
-export function RunCard({ run, onStopped }: RunCardProps) {
+export function RunCard({ run, onStopped, prUrl = null }: RunCardProps) {
   const kind = run.kind ?? "from status";
   const lineId = useId();
   const errorLine = `${lineId}-error`;
@@ -45,7 +48,7 @@ export function RunCard({ run, onStopped }: RunCardProps) {
       <RunIds run={run} />
       <RunTime run={run} id={timeLine} />
       <UsageLine usage={run.usage} label="Tokens" />
-      <HandoffShapeLine run={run} />
+      <HandoffShapeLine run={run} prUrl={prUrl} />
       <HeldBy run={run} />
       <WaitsForCheck run={run} />
       <RunStackLine run={run} />
@@ -103,8 +106,8 @@ const SHAPE_REASONS: Record<ShapeReason, (shape: HandoffShape) => string> = {
   size: (shape) => `small PR, at most ${shape.skimMaxLines} lines`,
 };
 
-// The shape of a handoff run (ADR 0031). Nothing for a run with no shape.
-export function HandoffShapeLine({ run }: { run: Run }) {
+// The shape of a handoff run (ADR 0031). Nothing for a run with no shape. prUrl is the PR URL of the watch.
+export function HandoffShapeLine({ run, prUrl }: { run: Run; prUrl: string | null }) {
   const shape = run.handoffShape;
   if (!shape) return null;
   return (
@@ -128,14 +131,13 @@ export function HandoffShapeLine({ run }: { run: Run }) {
         sureAt={shape.lightThreshold}
       />
       {shape.model && <span>Jev model {shape.model}</span>}
-      {shape.range && <ShapeRange range={shape.range} prUrl={run.prUrl} />}
+      {shape.range && <ShapeRange range={shape.range} prUrl={prUrl} />}
     </p>
   );
 }
 
 // The range of a handoff run after a merge run (ADR 0031): the review and the proof read only its commits. The short
-// SHAs link to the compare view with two dots, the change from the first SHA to the second. With no GitHub PR, the
-// short SHAs show with no link.
+// SHAs link to the compare view with two dots, the change from the first SHA to the second.
 function ShapeRange({ range, prUrl }: { range: NonNullable<HandoffShape["range"]>; prUrl: string | null }) {
   const repo = prUrl ? githubRepoUrl(prUrl) : null;
   const text = `${range.from.slice(0, 7)}..${range.to.slice(0, 7)}`;
