@@ -463,6 +463,19 @@ check "a failed install: exit 1, no worktree, no branch" \
 out=$(mw NAME=broken 2>&1); rc=$?
 check "the next run after a failure makes the worktree with its own project" \
   '[ $rc -eq 0 ] && [[ $out != *"no change"* ]] && [ "$(env_of "$repo/.worktrees/broken" COMPOSE_PROJECT_NAME)" = watchtower-broken ]'
+# lockchain: the count of the processes that hold a lock fd of make worktree, from the caller up
+# 5 parents. Only the script must hold it: a subshell of $(...) that keeps it is a second one.
+cat >"$tmp/lockchain" <<'STUB'
+#!/bin/sh
+n=0; p=$PPID
+for _ in 1 2 3 4 5; do
+  ls -l "/proc/$p/fd" 2>/dev/null | grep -q 'watchtower-worktree-making/.*@lock' && n=$((n + 1))
+  p=$(awk '/^PPid:/ { print $2 }' "/proc/$p/status" 2>/dev/null)
+  [ -n "$p" ] && [ "$p" -gt 1 ] || break
+done
+echo "$n"
+STUB
+chmod +x "$tmp/lockchain"
 # The undo continues when git worktree prune fails, or remove and prune both fail, and still
 # deletes the branch that it made. A git wrapper makes the named worktree commands fail.
 mkdir -p "$tmp/gitbin"
@@ -495,6 +508,7 @@ if [ "\$1" = -C ]; then
       echo 'error: unable to write file' >&2; exit 1 ;;
     "merge dirty") echo changed >>"\$2/.gitignore"; printf 'error: unable to write file\\n  x.txt\\n' >&2; exit 1 ;;
     "merge silent") exit 1 ;;
+    "merge fds") "$tmp/lockchain" >"\$GIT_STUB_FDS" ;;
   esac
   case "\$3 \${GIT_STUB_FAIL:-}" in "reset reset") exit 1 ;; esac
 fi
@@ -538,6 +552,11 @@ behind_branch ff-silent
 out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_MERGE=silent mw NAME=ff-silent 2>&1); rc=$?
 check "a fast-forward that fails with no message: exit 0, a WARN with no parentheses" \
   '[ $rc -eq 0 ] && [[ $out == *"WARN: the fast-forward of ff-silent to origin/ff-silent failed; the worktree uses the local branch."* ]]'
+# The subshell of the fast-forward does not keep the lock fds: only the script holds a lock fd.
+behind_branch ff-fds
+out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_MERGE=fds GIT_STUB_FDS="$tmp/ff-fds" mw NAME=ff-fds 2>&1); rc=$?
+check "the fast-forward: only the script holds a lock fd, not the subshell of the merge" \
+  '[ $rc -eq 0 ] && [[ $out == *"fast-forwarded ff-fds"* ]] && [ "$(cat "$tmp/ff-fds")" = 1 ]'
 # The reset after the failed fast-forward fails: the run fails, the undo removes the worktree,
 # and the local branch stays.
 behind_branch ff-noreset
@@ -803,6 +822,15 @@ out=$(pm NAME=lock-after-stray 2>&1); rc=$?
 check "a process that pnpm leaves running: the next install does not wait" \
   '[ $rc -eq 0 ] && [[ $out != *"waiting for another pnpm install"* ]]'
 [ -n "$stray" ] && kill "$stray" 2>/dev/null
+# The subshell of the bundle export does not keep the lock fds. A fake bundle export runs
+# lockchain: only the script holds a lock fd.
+mkdir -p "$tmp/fdsrc/packages/api/node_modules/.bin" "$tmp/fdsrc/packages/api/src"
+: >"$tmp/fdsrc/packages/api/src/bundle-export.ts"
+printf '#!/bin/sh\nexec "%s/lockchain"\n' "$tmp" >"$tmp/fdsrc/packages/api/node_modules/.bin/tsx"
+chmod +x "$tmp/fdsrc/packages/api/node_modules/.bin/tsx"
+out=$(WORKTREE_BUNDLE_SRC="$tmp/fdsrc" mw NAME=bundle-fds 2>&1); rc=$?
+check "the bundle export: only the script holds a lock fd, not the subshell of the export" \
+  '[ $rc -eq 0 ] && [[ $out == *"    1 from the primary api"* ]]'
 
 # scripts/install-deps and make install, on their own.
 deps() { (cd "$1" && PATH="$tmp/pnpmbin:$PATH" "$repo/scripts/install-deps" "${@:2}"); }

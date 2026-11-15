@@ -152,12 +152,10 @@ marker=$(making_marker "$NAME")
 # key, so a lock file is never a marker.
 making_lock() { echo "$making_dir/$(making_key "$1")@lock"; }
 
-# The lock of this make: a flock on the lock file of $NAME, from before the checks of $WT to the
-# exit. fd 9 holds it, fd 8 holds the lock of the worktree of $BRANCH (see below). A SIGKILL frees
-# the lock: a marker with a free lock is of a cut make, a marker with a held lock is of a make that
-# runs. The commands that can stay after the script, e.g. a hook of git or a process of pnpm, get
-# no fd 8 and 9 (8>&- 9>&-): they must not keep the lock after a SIGKILL of the script. With no
-# flock on the host, the script does not lock, and does not remove a worktree that has a marker.
+# fd 9 holds the flock of $NAME to the exit, fd 8 the flock of the worktree of $BRANCH. A SIGKILL
+# frees them. A child that can outlive the script gets 8>&- 9>&-, and a $(...) of such a child
+# starts with exec 8>&- 9>&-: else its subshell keeps the fds. With no flock, the script takes no
+# lock and does not remove a worktree with a marker.
 mkdir -p "$making_dir"
 locking=""
 if command -v flock >/dev/null 2>&1; then
@@ -491,7 +489,7 @@ if git show-ref --verify --quiet "refs/heads/$BRANCH"; then
           parent_dir "$REPLY"
         done
       done
-      if ff_out=$(git -C "$WT" merge --ff-only --quiet "refs/remotes/origin/$BRANCH" 2>&1 8>&- 9>&-); then
+      if ff_out=$(exec 8>&- 9>&-; git -C "$WT" merge --ff-only --quiet "refs/remotes/origin/$BRANCH" 2>&1); then
         [[ -z "$ff_out" ]] || printf '%s\n' "$ff_out" >&2
         echo "    fast-forwarded $BRANCH to origin/$BRANCH"
       else
@@ -626,10 +624,10 @@ else
   [[ "$primary_port" =~ ^[0-9]+$ ]] || primary_port=8100
   primary_url="http://localhost:$primary_port"
   bundle_rc=0
-  bundle_out=$(cd "$ROOT/$WT" && WATCHTOWER_API_URL="$primary_url" \
+  bundle_out=$(exec 8>&- 9>&-; cd "$ROOT/$WT" && WATCHTOWER_API_URL="$primary_url" \
     WATCHTOWER_TOKEN="${WATCHTOWER_TOKEN:-$(env_of "$ROOT/.env" WATCHTOWER_TOKEN)}" \
     BUNDLE_ROOT="$ROOT/$WT" BUNDLE_SEED_FILE="$ROOT/$WT/.bundles/wt.json" \
-    timeout -k 5 "${WORKTREE_BUNDLE_TIMEOUT:-30}" "$bundle_tsx" "$bundle_cmd" export 2>&1 8>&- 9>&-) || bundle_rc=$?
+    timeout -k 5 "${WORKTREE_BUNDLE_TIMEOUT:-30}" "$bundle_tsx" "$bundle_cmd" export 2>&1) || bundle_rc=$?
   if [[ $bundle_rc -eq 0 ]]; then
     echo "    $bundle_out from the primary api at $primary_url"
   else
