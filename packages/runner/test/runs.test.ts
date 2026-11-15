@@ -9690,7 +9690,7 @@ describe("search_web", () => {
     await runner.idle();
     const { options, prompt } = calls[0]!;
     expect(options.allowedTools).toEqual(expect.arrayContaining(["mcp__watchtower__search_web", "mcp__watchtower__save_draft"]));
-    expect(webSearch.ask).toHaveBeenCalledWith({ id: "run1", watchId: "w1", chatId: null }, "What is the rate limit of the Linear API?", undefined, expect.any(Function));
+    expect(webSearch.ask).toHaveBeenCalledWith({ id: "run1", watchId: "w1", chatId: null }, "What is the rate limit of the Linear API?", expect.any(AbortSignal), expect.any(Function));
     expect(answer).toEqual({ content: [{ type: "text", text: FENCE }] });
     expect(append(options)).toContain("Call search_web with a question");
     expect(append(options)).toContain("cite the URL of its source");
@@ -9743,7 +9743,7 @@ describe("search_web", () => {
     expect(options.allowedTools).toContain("mcp__watchtower__search_web");
     expect(options.disallowedTools).toEqual(expect.arrayContaining(["WebSearch", "WebFetch"]));
     expect(append(options)).toContain("Call search_web with a question");
-    expect(webSearch.ask).toHaveBeenCalledWith({ id: "run1", watchId: null, chatId: "c1" }, "What is the rate limit of the Linear API?", undefined, expect.any(Function));
+    expect(webSearch.ask).toHaveBeenCalledWith({ id: "run1", watchId: null, chatId: "c1" }, "What is the rate limit of the Linear API?", expect.any(AbortSignal), expect.any(Function));
   });
 
   it("a dev run with Bash has no search_web and no search lines, and the gate denies WebSearch and WebFetch", async () => {
