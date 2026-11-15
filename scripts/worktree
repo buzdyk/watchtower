@@ -46,7 +46,7 @@
 # that gets SIGTERM, SIGINT or SIGHUP, removes the worktree that it added, and the branch that it
 # made, so the next run starts again. The branch stays, with a WARN, when another worktree has it
 # checked out or when it is not on the start commit that the run gave it: then it is of another
-# run.
+# run. When the undo cannot remove the worktree, the worktree and its branch stay, with a WARN.
 #
 # The bin check: a PATH lookup skips an entry that is not an executable file, e.g. a directory.
 # npx (npm exec) and the lifecycle scripts put the node_modules/.bin of each ancestor directory
@@ -177,6 +177,8 @@ made_branch=""
 made_start=""
 # The exit status of git branch in make_branch. Empty while git branch runs.
 branch_rc=0
+# The exit status of git worktree add in add_worktree. Empty while git worktree add runs.
+add_rc=0
 # Each step of the undo continues when a step before it fails.
 undo() {
   local rc=$?
@@ -187,14 +189,21 @@ undo() {
   set +e
   trap - ERR
   # With no added or adding, $WT is not of this run: it can be the worktree of another run.
+  local left=""
   if [[ -n "$added$adding" ]]; then
     echo "scripts/worktree: removing $WT after the failure." >&2
     git worktree remove --force "$WT" >/dev/null 2>&1 || rm -rf "$WT"
     git worktree prune >/dev/null 2>&1 || echo "WARN: git worktree prune failed." >&2
+    # A worktree that stays keeps its branch: with no branch, the next run finds $WT, changes
+    # nothing, and the worktree is on a branch with no commits.
+    if [[ -e "$WT" || -L "$WT" ]]; then
+      left=1
+      echo "WARN: $WT is not removed${made_branch:+, and the branch $BRANCH is not deleted}. Run git worktree remove --force $WT${made_branch:+ and git branch -D $BRANCH}, then run make worktree again." >&2
+    fi
   fi
   # Another run with the same BRANCH can check out the branch, or move it, after git branch of
   # this run. Then the branch is of the other run too, and it stays.
-  if [[ -n "$made_branch" ]]; then
+  if [[ -n "$made_branch" && -z "$left" ]]; then
     local holder tip
     holder=$(worktree_of_branch)
     tip=$(git rev-parse --verify --quiet "refs/heads/$BRANCH")
@@ -216,13 +225,28 @@ undo() {
   fi
 }
 
+# failed_alone <status>: git failed, and no signal stopped it. A fatal error of git exits with
+# 128, and 255 is no signal.
+failed_alone() { [[ $1 -ne 0 && ( $1 -le 128 || $1 -eq 255 ) ]]; }
+
 # on_signal <exit status> <status at the signal>. Bash runs the trap of a signal after git exits.
 # When the signal comes while git branch runs, and git fails with no signal, git made no branch:
-# the branch can be of another run, and the undo must not delete it.
+# the branch can be of another run, and the undo must not delete it. When git branch succeeds,
+# the trap runs before make_branch reads the tip of the branch: on_signal reads it, because a
+# fetch can have moved the start point. When the signal comes while git worktree add runs, and
+# git fails with no signal, git made no worktree: $WT can be of another run, and the undo must
+# not remove it.
 on_signal() {
   trap '' HUP INT TERM
-  local rc=${branch_rc:-$2}
-  if [[ $rc -ne 0 && ( $rc -le 128 || $rc -eq 255 ) ]]; then made_branch=""; fi
+  local tip
+  if [[ -z "$branch_rc" ]]; then
+    if failed_alone "$2"; then
+      made_branch=""
+    elif [[ $2 -eq 0 ]]; then
+      tip=$(git rev-parse --verify --quiet "refs/heads/$BRANCH") && made_start=$tip
+    fi
+  fi
+  if [[ -z "$add_rc" ]] && failed_alone "$2"; then adding=""; fi
   exit "$1"
 }
 
@@ -271,9 +295,12 @@ make_branch() {
 # and the undo must not remove it. The undo still deletes a branch that this run made. A git that
 # a signal stopped exits with 128 + the signal: then the undo removes what git made.
 add_worktree() {
-  local rc=0
+  local rc
+  add_rc=""
   adding=1
-  git worktree add "$@" || rc=$?
+  # One list, as in make_branch.
+  git worktree add "$@" && add_rc=0 || add_rc=$?
+  rc=$add_rc
   [[ $rc -ne 0 ]] || return 0
   signal_stop "$rc"
   adding=""
