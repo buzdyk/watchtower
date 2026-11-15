@@ -58,11 +58,12 @@ module base {
     mergeEnds: int,
     // A dev run or a merge run ended done with this PR, and the runner did not queue its handoff yet.
     handoffDue: bool,
-    // A merge run made the handoff due.
+    // A merge run with changes of its own made the handoff due.
     dueByMerge: bool,
     // The handoff runs of this PR that the runner queued.
     autoHandoffs: int,
-    // The ends of the merge runs of this PR that ended done: each pushes a new head that no round covers.
+    // The ends of the merge runs of this PR that ended done with changes of their own: each pushes a head that no
+    // round covers. A clean merge of main does not count: the merge verdict passes its head (ADR 0031).
     mergePushes: int,
     // --- The composition (process.qnt) ---
     // The clock of the last push to the head of the PR: open_pr of a dev run, push_branch of a handoff run, the end
@@ -100,6 +101,9 @@ module base {
     // when it was queued.
     baseSha: int,
     forPr: int,
+    // A merge run that ended done made commits with changes of their own after the newest round: the fix of a
+    // conflict (ownCommits in packages/runner/src/github.ts). A clean merge of main has none (ADR 0031).
+    ownChanges: bool,
     // --- Segment 4 (implementation) ---
     // The clock at the create of the run. The latest run of a watch gets the chat messages.
     createdAt: int,
@@ -282,7 +286,7 @@ module base {
     devTurnsInReview: Set[int],
   }
 
-  pure val noRun: Run = { status: NoRun, kind: Scoping, inTurn: false, asked: false, turnBy: 0, updatedAt: 0, baseSha: 0, forPr: 0,
+  pure val noRun: Run = { status: NoRun, kind: Scoping, inTurn: false, asked: false, turnBy: 0, updatedAt: 0, baseSha: 0, forPr: 0, ownChanges: false,
     // --- Segment 4 (implementation) ---
     createdAt: 0, heldBy: Set(), base: 0, session: false, dirty: false, ahead: false, prUrl: false, prInto: 0,
     handedBack: false, pushed: Set(), chatBefore: NoRun, turnPr: NoCall, turnHandedBack: false,

@@ -120,7 +120,7 @@ module process {
   def handoffAfterMerge(watch: int): bool = runsOf(watch).exists(r => and {
     at(r).kind == Handoff, at(r).updatedAt >= pr(watch).id,
     isActive(at(r).status) or (at(r).status == Done and runsOf(watch).forall(m =>
-      (at(m).kind == Merge and at(m).status == Done and at(m).forPr == pr(watch).id) implies at(m).createdAt < at(r).createdAt)),
+      (at(m).kind == Merge and at(m).status == Done and at(m).ownChanges and at(m).forPr == pr(watch).id) implies at(m).createdAt < at(r).createdAt)),
   })
   // The last dev run of the watch ended done with a PR.
   def devDoneFor(watch: int): bool = runsOf(watch).exists(r => and {
@@ -408,9 +408,11 @@ module process {
 
   // The end of a turn: a turn that asked, and a chat turn on a waiting run, wait. A dev run takes the outcome of
   // segment 4. A run that holds an open draft waits for the publish, and autoPublish runs. A dev run that ends done
-  // with a PR and did not hand back, and a merge run that ends done, make the handoff of the PR due (handoffDue in
-  // turns.ts). The PR is the PR of open_pr in this turn, else the PR of the run: a chat turn with no open_pr call
-  // also makes it due. The end of a done merge run is its push.
+  // with a PR and did not hand back, and a merge run that ends done with changes of its own, make the handoff of the
+  // PR due (handoffDue in turns.ts). The PR is the PR of open_pr in this turn, else the PR of the run: a chat turn with
+  // no open_pr call also makes it due. The end of a done merge run is its push. A merge with a conflict has the fix
+  // as changes of its own. A clean merge of main has none: the merge verdict passes its head as it is (ownCommits of
+  // mergeVerdict), so the model keeps the head that the round covers, and no handoff is due (ADR 0031).
   action endTurn(p: int, r: int, s: RunStatus, err: bool): bool = {
     val x = at(r)
     val i = issueOf(r)
@@ -429,9 +431,10 @@ module process {
       val y2 = if (auto) setIssue(y, i, z => { ...z, publishing: r }) else y
       val y3 =
         if (x.kind == DevRun and s == Done and (x.turnPr == PrOk or x.prUrl) and not(x.turnHandedBack)) setPr(y2, watch, q => { ...q, handoffDue: true, dueByMerge: false })
-        else if (x.kind == Merge and s == Done and pr(watch).status == PrOpen)
-          setPr(y2, watch, q => { ...q, behind: false, conflicts: false, pushedAt: w.clock, handoffDue: true, dueByMerge: true,
-            mergePushes: q.mergePushes + 1 })
+        else if (x.kind == Merge and s == Done and pr(watch).status == PrOpen and pr(watch).conflicts)
+          setPr(y2.setRun(r, z => { ...z, ownChanges: true }), watch, q => { ...q, behind: false, conflicts: false, pushedAt: w.clock,
+            handoffDue: true, dueByMerge: true, mergePushes: q.mergePushes + 1 })
+        else if (x.kind == Merge and s == Done and pr(watch).status == PrOpen) setPr(y2, watch, q => { ...q, behind: false })
         else y2
       w' = y3.tick(),
     }
@@ -656,6 +659,16 @@ module process {
       queue(setPr(y, watch, q => { ...q, autoHandoffs: q.autoHandoffs + 1 }), r, Handoff) else y).tick(),
   }
 
+  // queueMerge with merge_main always: the PR is behind main, with a conflict or not. With no conflict, the merge is
+  // clean.
+  action queueMergeAlways(watch: int, r: int): bool = all {
+    pr(watch).status == PrOpen, pr(watch).behind,
+    canInsert(watch, Merge),
+    not(runsOf(watch).exists(m => at(m).kind == Merge and runExists(w, m) and at(m).baseSha == w.mainSha)),
+    free(watch, r),
+    w' = queue(w, r, Merge).tick(),
+  }
+
   action queueMerge(watch: int, r: int): bool = all {
     pr(watch).status == PrOpen, pr(watch).behind, pr(watch).conflicts,
     canInsert(watch, Merge),
@@ -832,7 +845,7 @@ module process {
     { nondet e = EXTRACTIONS.oneOf() nondet a = EXT_DECISIONS.union(Set(NoAction)).oneOf() hintExtraction(e, a) },
     { nondet watch = ISSUE_WATCHES.oneOf() nondet d = Set(ByUser, ByOverseer, ByRunner).oneOf() any { mergePr(d, watch), checkMerged(watch), sendReplies(watch) } },
     { nondet i = ISSUES.oneOf() nondet r = RUNS.oneOf() queueDev(i, r) },
-    { nondet watch = ISSUE_WATCHES.oneOf() nondet r = runsOf(watch).oneOf() any { queueHandoff(watch, r), queueMerge(watch, r) } },
+    { nondet watch = ISSUE_WATCHES.oneOf() nondet r = runsOf(watch).oneOf() any { queueHandoff(watch, r), queueMerge(watch, r), queueMergeAlways(watch, r) } },
     { nondet e = EXTRACTIONS.oneOf() any { fileExtraction(e), deferExtraction(e) } },
     { nondet d = Set(ByUser, ByOverseer).oneOf() nondet e = EXTRACTIONS.oneOf() nondet a = EXT_DECISIONS.oneOf() decideExtraction(d, e, a) },
     { nondet d = Set(ByUser, ByOverseer).oneOf() nondet i = ISSUES.oneOf() nondet a = Set(Scope, Dev, Dismiss).oneOf()
@@ -1245,6 +1258,23 @@ module process {
       .then(claim(1, 2)).then(commit(2)).then(openPr(2)).then(endTurn(1, 2, Done, false))
       .then(queueHandoff(2, 6)).then(claim(1, 6)).then(openReview(6)).then(closeReview(6)).then(endTurn(1, 6, Done, false))
       .then(mainMoves(Set(2))).then(queueMerge(2, 7)).then(claim(1, 7)).then(endTurn(1, 7, Done, false))
+
+  // A clean merge of main after the handoff (merge_main always) has no change of its own: no handoff is due, and the
+  // head stays the head that the round covers, so the runner merges it (ADR 0031, #510).
+  run cleanMergeQueuesNoHandoffTest =
+    init
+      .then(createIssue(1, Todo)).then(sync(1)).then(decideSighting(ByUser, 1, Dev, 2, 2))
+      .then(claim(1, 2)).then(commit(2)).then(openPr(2)).then(endTurn(1, 2, Done, false))
+      .then(queueHandoff(2, 6)).then(claim(1, 6)).then(openReview(6)).then(closeReview(6)).then(endTurn(1, 6, Done, false))
+      .then(mainMoves(Set())).then(queueMergeAlways(2, 7)).then(claim(1, 7)).then(endTurn(1, 7, Done, false))
+      .expect(and { inv, not(pr(2).handoffDue), pr(2).mergePushes == 0, not(at(7).ownChanges), roundAtHead(2), canMerge(ByRunner, 2) })
+      .then(mergePr(ByRunner, 2))
+      .expect(and { inv, runnerMergesReviewedHead, runnerMergesAfterHandoff, pr(2).autoHandoffs == 1 })
+
+  // A merge with a conflict after the handoff has the fix as a change of its own: it counts in mergePushes.
+  run conflictMergeQueuesHandoffTest =
+    mergedAfterHandoff
+      .expect(and { inv, at(7).ownChanges, pr(2).mergePushes == 1, pr(2).handoffDue })
 
   // After the merge run, the runner queues a second handoff: the done handoff run reviewed an older head. The runner
   // and the overseer cannot merge before its round closes, and can merge after it.

@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { globRegex, type HandoffShape, REVIEW_PATHS_MAX, type TeamSettings } from "@watchtower/contract";
+import { globRegex, type HandoffShape, REVIEW_PATHS_MAX, type ReviewRange, type TeamSettings } from "@watchtower/contract";
 import type { BranchFile, HandoffAnswer, JevPort } from "./jev.ts";
 import { message } from "./errors.ts";
 import type { ExecFn } from "./worktree.ts";
@@ -35,6 +35,25 @@ export async function branchLineCounts(worktree: string, at: string, exec: ExecF
     files: [...fromFork, ...dropped].filter((f) => differs.has(f.path)).sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
     paths: fromBase.map((f) => f.path).filter((path) => differs.has(path)),
   };
+}
+
+// The own changes of the commits of a range (ReviewRange), as the paths that they change, sorted. The changes of a
+// commit with one parent are its diff against the parent. The changes of a merge are its diff against the merge of
+// its parents that git makes again (--remerge-diff): the resolution of the conflicts and the edits of the merge. A
+// path in more than one commit adds its counts, and a binary change makes its counts null.
+export async function rangeLineCounts(worktree: string, commits: string[], exec: ExecFn = execFileAsync): Promise<BranchRead> {
+  const git = async (args: string[]) => (await exec("git", args, { cwd: worktree, env: process.env, timeout: 10_000 })).stdout;
+  const byPath = new Map<string, BranchFile>();
+  for (const commit of commits) {
+    const out = await git(["show", "-z", "--numstat", "--no-renames", "--remerge-diff", "--format=", commit]);
+    for (const file of parseNumstat(out)) {
+      const seen = byPath.get(file.path);
+      const add = (a: number | null, b: number | null) => (a === null || b === null ? null : a + b);
+      byPath.set(file.path, seen ? { path: file.path, added: add(seen.added, file.added), removed: add(seen.removed, file.removed) } : file);
+    }
+  }
+  const files = [...byPath.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return { files, paths: files.map((f) => f.path) };
 }
 
 // With --no-renames, each record of `git diff -z --numstat` is "added\tremoved\tpath" and ends with a NUL.
@@ -81,22 +100,26 @@ export function smallBranch(files: BranchFile[], maxLines: number): boolean {
 // the call failed. small: the branch passes the size rule. reviewPaths: the paths of the branch that match a full
 // review path, sorted (reviewPathMatches). The size rule applies after rule 3, and only with output proof. Rule 4
 // applies last: with no answer, the pick ends at rule 2 and small and reviewPaths do not change the shape.
-// thresholds: only with an answer, and the shape records them, the limit and the review paths.
+// thresholds: only with an answer, and the shape records them, the limit and the review paths. range: the range of a
+// handoff run after a merge run, and the shape records it. The user override has no range.
 export function pickShape({
   fullHandoff,
   answer,
   small = false,
   reviewPaths = [],
   thresholds,
+  range,
 }: {
   fullHandoff: boolean;
   answer: HandoffAnswer | null;
   small?: boolean;
   reviewPaths?: string[];
   thresholds?: ShapeThresholds;
+  range?: ReviewRange;
 }): HandoffShape {
   if (fullHandoff) return { ...SAFE, proofReason: "user", reviewReason: "user" };
-  if (!answer || !thresholds) return { ...SAFE, proofReason: "no-jev", reviewReason: "no-jev" };
+  const ranged = range ? { range } : {};
+  if (!answer || !thresholds) return { ...SAFE, proofReason: "no-jev", reviewReason: "no-jev", ...ranged };
   const { model, pOutput, pLight } = answer;
   const output = pOutput >= thresholds.output;
   const review =
@@ -117,6 +140,7 @@ export function pickShape({
     lightThreshold: thresholds.light,
     skimMaxLines: thresholds.skimMaxLines,
     reviewPaths: reviewPaths.slice(0, REVIEW_PATHS_MAX),
+    ...ranged,
   };
 }
 
@@ -133,17 +157,20 @@ export type HandoffShapeInput = {
   base: string;
   title: string;
   description: string;
+  // The range of a handoff run after a merge run. With a range, the pick reads only the own changes of its commits.
+  range?: ReviewRange;
 };
 
 // The pick of the shape at the start of a handoff run (ADR 0031). jev: undefined when the runner has no
 // JEV_API_TOKEN, and then the runner reads no branch files. A failed read of the branch files or a failed
 // Jev call logs one line, and the run gets the safe shape: the runner cannot ask Jev without the files,
-// and does not know the full review paths without them.
+// and does not know the full review paths without them. A shape with a range keeps the range, also the safe shape.
 export function createHandoffShape({
   jev,
   reviewPaths,
   thresholds,
   lineCounts = branchLineCounts,
+  rangeCounts = rangeLineCounts,
   log,
 }: {
   jev: JevPort | undefined;
@@ -152,20 +179,22 @@ export function createHandoffShape({
   // outputProofThreshold, lightReviewThreshold and skimMaxLines of the settings of the team: each pick reads them.
   thresholds: () => ShapeThresholds;
   lineCounts?: (worktree: string, at: string) => Promise<BranchRead>;
+  rangeCounts?: (worktree: string, commits: string[]) => Promise<BranchRead>;
   log: (message: string) => void;
 }) {
-  return async (runId: string, { fullHandoff, worktree, base, title, description }: HandoffShapeInput, signal?: AbortSignal): Promise<HandoffShape> => {
+  return async (runId: string, { fullHandoff, worktree, base, title, description, range }: HandoffShapeInput, signal?: AbortSignal): Promise<HandoffShape> => {
     // The user override: no git read and no Jev call.
     if (fullHandoff) return pickShape({ fullHandoff, answer: null });
     // No token: the pick ends at rule 2, so the runner reads no branch files.
-    if (!jev) return pickShape({ fullHandoff, answer: null });
+    if (!jev) return pickShape({ fullHandoff, answer: null, range });
     let files: BranchFile[];
     let paths: string[];
     try {
-      ({ files, paths } = await lineCounts(worktree, base));
+      ({ files, paths } = range ? await rangeCounts(worktree, range.commits) : await lineCounts(worktree, base));
     } catch (err) {
-      log(`run ${runId}: the branch files against ${base}: ${message(err)}. The handoff gets the safe shape.`);
-      return pickShape({ fullHandoff, answer: null });
+      const what = range ? `the files of ${range.from.slice(0, 7)}..${range.to.slice(0, 7)}` : `the branch files against ${base}`;
+      log(`run ${runId}: ${what}: ${message(err)}. The handoff gets the safe shape.`);
+      return pickShape({ fullHandoff, answer: null, range });
     }
     let answer: HandoffAnswer;
     try {
@@ -173,12 +202,12 @@ export function createHandoffShape({
     } catch (err) {
       if (signal?.aborted) throw err;
       log(`run ${runId}: jev handoff: ${message(err)}. The handoff gets the safe shape.`);
-      return pickShape({ fullHandoff, answer: null });
+      return pickShape({ fullHandoff, answer: null, range });
     }
     // Rule 4 reads each path of the branch, also the paths that do not go to Jev.
     const matched = reviewPathMatches([...files.map((f) => f.path), ...paths], reviewPaths());
     const at = thresholds();
-    return pickShape({ fullHandoff, answer, small: smallBranch(files, at.skimMaxLines), reviewPaths: matched, thresholds: at });
+    return pickShape({ fullHandoff, answer, small: smallBranch(files, at.skimMaxLines), reviewPaths: matched, thresholds: at, range });
   };
 }
 
@@ -188,11 +217,13 @@ export function teamHandoffShape({
   jev,
   settings,
   lineCounts,
+  rangeCounts,
   log,
 }: {
   jev: JevPort | undefined;
   settings: () => TeamSettings;
   lineCounts?: (worktree: string, at: string) => Promise<BranchRead>;
+  rangeCounts?: (worktree: string, commits: string[]) => Promise<BranchRead>;
   log: (message: string) => void;
 }) {
   return createHandoffShape({
@@ -203,6 +234,7 @@ export function teamHandoffShape({
       return { output: outputProofThreshold, light: lightReviewThreshold, skimMaxLines };
     },
     lineCounts,
+    rangeCounts,
     log,
   });
 }

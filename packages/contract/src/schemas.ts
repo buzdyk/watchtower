@@ -799,6 +799,19 @@ const OLD_SHAPE_THRESHOLD = 0.8;
 // The limit of the size rule that the read gives a stored shape with a Jev answer and no skimMaxLines key: the fixed
 // limit of the pick before WT-834.
 const OLD_SHAPE_SKIM_MAX_LINES = 50;
+// The most commits that the range of a shape records.
+export const REVIEW_RANGE_COMMITS_MAX = 50;
+// The changes after the newest closed review round (ADR 0031). from: the coversSha of the round. to: the head at the
+// pick. commits: the commits from from to to with changes of their own (ownCommits of MergeInput), the newest first.
+// A clean merge of the base has no changes of its own, so it is not in commits.
+export const ReviewRange = z
+  .object({
+    from: Sha,
+    to: Sha,
+    commits: z.array(Sha).min(1).max(REVIEW_RANGE_COMMITS_MAX),
+  })
+  .refine((range) => range.from !== range.to, { message: "a range has commits after from", path: ["to"] });
+export type ReviewRange = z.infer<typeof ReviewRange>;
 // The shape of a handoff run (ADR 0031). The safe side is shots and full. The refine accepts only a shape that the
 // rules of the pick can give. It does not check the probabilities against the thresholds: HandoffShape does.
 const ShapeFields = z
@@ -822,6 +835,9 @@ const ShapeFields = z
     // The paths of the branch that matched the fullReviewPaths of the settings of the team at the pick (rule 4),
     // sorted, at most REVIEW_PATHS_MAX. [] when none matched. Null when no Jev answer.
     reviewPaths: z.array(z.string().min(1)).max(REVIEW_PATHS_MAX).nullable(),
+    // The range of a handoff run after a merge run (ADR 0031): the review and the pick read only the commits of the
+    // range. No key: the review and the pick read the branch against its base.
+    range: ReviewRange.optional(),
   })
   .superRefine((shape, ctx) => {
     const fail = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
@@ -838,6 +854,8 @@ const ShapeFields = z
         if (shape[key] !== null) fail(key, "a shape with no Jev answer has no Jev model, no probabilities, no thresholds and no size limit");
       }
       if (shape.reviewPaths !== null) fail("reviewPaths", "a shape with no Jev answer has no review paths");
+      // The fullHandoff flag of the watch reviews the whole branch.
+      if (shape.proofReason === "user" && shape.range !== undefined) fail("range", "the user override reviews the whole branch");
       return;
     }
     // Rules 3 and 4: Jev answered.
