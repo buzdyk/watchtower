@@ -50,8 +50,8 @@ const clamp = (n: number) => Math.min(n, MAX_USAGE_TOKENS);
 // A reset (a /clear, a crash with zeroed usage, or a resume with no saved totals) sets all the models back, so when one
 // field of one model is below its baseline, or a model of the baseline is not in the body, all the rows take the body
 // as is. Else each row gets the difference. A late body (at before the baseline, or the same at and a reset)
-// stores zeros and is not a baseline. Each token field of a row is clamped to MAX_USAGE_TOKENS, and the session fields
-// keep the body.
+// stores zeros and is not a baseline. It clamps each token field of a row to MAX_USAGE_TOKENS. The session fields keep
+// the body.
 export async function insertUsage(tx: Store, runId: string, input: CreateUsage): Promise<boolean> {
   const known = await first(
     tx.select({ key: runUsage.key }).from(runUsage).where(and(eq(runUsage.runId, runId), eq(runUsage.key, input.key))).limit(1),
