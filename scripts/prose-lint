@@ -304,11 +304,11 @@ case "${1:-}" in
     # Only the prose and code files: a changed lockfile or YAML file is not prose. A directory
     # gives its prose and code files, as in file mode. A symlink to a directory gives no files:
     # .claude/skills/<name> of make skills links to docs/skills/<name>, and git has neither.
-    # A file with a newline or a tab in the path goes to lint_files, which skips it with a message.
+    # A prose or code file with a newline or a tab in the path goes to lint_files, which skips it
+    # with a message. Another file with such a path is skipped with no message, as in a directory.
     files=()
     for f in "$@"; do
-      if { [ -d "$f" ] && [ ! -L "$f" ]; } \
-        || { [ -f "$f" ] && { [ -n "$(kind_of "$f")" ] || [[ "$f" == *[$'\n\t']* ]]; }; }; then files+=("$f"); fi
+      if { [ -d "$f" ] && [ ! -L "$f" ]; } || { [ -f "$f" ] && [ -n "$(kind_of "$f")" ]; }; then files+=("$f"); fi
     done
     [ ${#files[@]} -gt 0 ] || exit 0
     out=$(lint_files "${files[@]}")

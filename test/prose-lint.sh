@@ -189,6 +189,10 @@ check "--github: such a path gives a message and no warning, the other hits and 
   'out=$(scripts/prose-lint --github "$nl_file" "$tmp/dir/a.md" 2>"$tmp/err"); [ $? = 2 ] && [ "$out" = "$(printf "::warning file=%s,line=1::guard: check, precondition, gate, rejects X, protects Y\n::notice::prose-lint: 1 hit" "$tmp/dir/a.md")" ] && [ "$(cat "$tmp/err")" = "$(nl_msg "$nl_file")" ]'
 check "--github: only such paths give a message, no output and exit 2" \
   'out=$(scripts/prose-lint --github "$tab_file" 2>"$tmp/err"); [ $? = 2 ] && [ -z "$out" ] && [ "$(cat "$tmp/err")" = "$(nl_msg "$tab_file")" ]'
+yml_file="$tmp/nl/h"$'\n'"i.yml"
+printf 'a guard\n' >"$yml_file"
+check "--github: a file that is not prose or code, with a newline in the name, is skipped with no message, exit 1" \
+  'out=$(scripts/prose-lint --github "$yml_file" "$tmp/dir/a.md" 2>"$tmp/err"); [ $? = 1 ] && [ "$out" = "$(printf "::warning file=%s,line=1::guard: check, precondition, gate, rejects X, protects Y\n::notice::prose-lint: 1 hit" "$tmp/dir/a.md")" ] && [ ! -s "$tmp/err" ]'
 
 check "file mode: \"--\" ends the options, and the paths after it are linted" \
   'out=$(scripts/prose-lint -- "$tmp/dir/a.md" 2>"$tmp/err"); [ $? = 1 ] && [ ! -s "$tmp/err" ] && [ "$(cut -d: -f1-3 <<<"$out")" = "$tmp/dir/a.md:1: guard" ]'
