@@ -264,6 +264,17 @@ describe("team settings", () => {
     expect((await write("NS", 1, { ...settings, mergeHoldPaths: [] })).status).toBe(201);
   });
 
+  it("a WT write with autoMerge rules that drops a default hold path gets 400 before the 409 for equal settings", async () => {
+    const { db, call } = await setup();
+    const dropped: TeamSettings = { ...SEED, autoMerge: "rules", mergeHoldPaths: SEED.mergeHoldPaths.filter((p) => p !== "docs/adrs/**") };
+    await db.execute(
+      sql`INSERT INTO team_settings_versions (id, team, number, note, settings, created_at) VALUES (gen_random_uuid(), 'WT', 2, 'old', ${JSON.stringify(dropped)}::jsonb, now())`,
+    );
+    const res = await call("POST", "/teams/WT/settings/versions", { base: 2, note: "", settings: dropped });
+    expect(res.status).toBe(400);
+    expect(issues(res.body)).toEqual([expect.stringMatching(/^settings\.mergeHoldPaths: .*docs\/adrs\/\*\*/)]);
+  });
+
   // ADR 0036, Read: a stored version from before a new key reads with the value of DEFAULT_TEAM_SETTINGS for it, and
   // the read drops a key that the schema does not name.
   it("a stored version with a missing key reads with the default, and an unknown key is dropped", async () => {
