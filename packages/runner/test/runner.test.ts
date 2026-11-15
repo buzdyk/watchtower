@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ApiRequestError, ApiTimeoutError, type Client, DRAIN_MS, drainedError, Run, RUN_IS_NOT_RUNNING, RUN_IS_RUNNING, RUN_TURN_OF_OTHER_RUNNER, UnreadableRunError, WAKEUP_NOT_PENDING } from "@watchtower/contract";
 import { LinearLastingError } from "../src/linear.ts";
 import { DRAINED_NOTE_LOST, DRAINED_PROMPT, drainedPrompt, drainRequest, RESTART_PROMPT, USAGE_LIMIT_PROMPT } from "../src/prompts.ts";
-import { ACTIVITY_FLUSH_MS, createRunner, type RunnerDeps, STOP_ACK_TIMEOUT_MS } from "../src/runner.ts";
+import { ACTIVITY_FLUSH_MS, createRunner, type RunnerDeps, STOP_ACK_TIMEOUT_MS, STOP_JOBS_TIMEOUT_MS } from "../src/runner.ts";
 import { POST_TIMEOUT_MS } from "../src/post.ts";
 import { createWorktrees, type ExecFn } from "../src/worktree.ts";
 import {
@@ -2705,6 +2705,39 @@ describe("answers to more than one question", () => {
       expect(logs).toEqual(["ack question-answered q1: Error: api is down. A later poll or the stop acks it.", ...ackLogs]);
     },
   );
+
+  it("waits for the ack of the stop past the bound of the background jobs, and the jobs do not wait more", async () => {
+    const { calls, answer, poll, fake, runner, logs } = api({}, asked(1));
+    fake.wakeups.ack.mockImplementationOnce(async () => {
+      throw new Error("api is down");
+    });
+    answer("q1");
+    await poll();
+    expect(calls).toHaveLength(1);
+    // The merged check of the pr flow hangs on the api.
+    fake.inProgress.list.mockImplementation(() => new Promise(() => {}));
+    void runner.checkMergedPrs();
+    await vi.waitFor(() => expect(fake.inProgress.list).toHaveBeenCalled());
+    const acked = deferred();
+    fake.wakeups.ack.mockImplementation(async (id: string) => {
+      await acked.promise;
+      return wakeup({ id });
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let ended = false;
+      const stopped = runner.stop().then(() => (ended = true));
+      await vi.advanceTimersByTimeAsync(STOP_JOBS_TIMEOUT_MS);
+      expect(logs).toContain(`stop: the background jobs did not end in 5 s, the stop goes on without them: pr flow`);
+      expect(ended).toBe(false);
+      acked.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      await stopped;
+      expect(fake.wakeups.ack).toHaveBeenLastCalledWith("w-q1", undefined, { timeoutMs: STOP_ACK_TIMEOUT_MS });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("waits STOP_ACK_TIMEOUT_MS at most at the stop for the ack of a poll that does not answer", async () => {
     const { calls, answer, poll, fake, runner } = api({}, asked(1));
