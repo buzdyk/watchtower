@@ -12,9 +12,9 @@ check() {
 }
 
 export GIT_CONFIG_GLOBAL="$tmp/gitconfig" GIT_CONFIG_NOSYSTEM=1
-git config --global user.name test
-git config --global user.email test@example.com
-git config --global init.defaultBranch main
+git config -f "$GIT_CONFIG_GLOBAL" user.name test
+git config -f "$GIT_CONFIG_GLOBAL" user.email test@example.com
+git config -f "$GIT_CONFIG_GLOBAL" init.defaultBranch main
 
 # docker info succeeds. make records the pid file as it finds it, then its arguments.
 mkdir -p "$tmp/bin"

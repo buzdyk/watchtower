@@ -72,8 +72,8 @@ trap 'rm -rf "$step_tmp"' EXIT
 mkdir -p "$step_tmp/bin" "$step_tmp/repo/scripts" "$step_tmp/runner"
 # Git config of the test only: no user config, no global hooks, no commit signing.
 export GIT_CONFIG_GLOBAL="$step_tmp/gitconfig" GIT_CONFIG_NOSYSTEM=1
-git config --global user.name test
-git config --global user.email test@example.com
+git config -f "$GIT_CONFIG_GLOBAL" user.name test
+git config -f "$GIT_CONFIG_GLOBAL" user.email test@example.com
 cat >"$step_tmp/bin/git" <<EOF
 #!/bin/bash
 [ "\$1" = fetch ] && exit 0
@@ -105,5 +105,9 @@ check "the prose-lint step keeps its exit code in the log: no || true" '! grep -
 # install script of pnpm/action-setup calls node.
 check "node is set up before pnpm/action-setup" \
   'node=$(grep -n "^      - uses: actions/setup-node@" .github/workflows/ci.yml | head -n 1 | cut -d: -f1); pnpm=$(grep -n "^      - uses: pnpm/action-setup@" .github/workflows/ci.yml | cut -d: -f1); [ -n "$node" ] && [ -n "$pnpm" ] && [ "$node" -lt "$pnpm" ]'
+
+# A git older than 2.32 ignores GIT_CONFIG_GLOBAL: the --global option of git config in a shell test
+# then writes the ~/.gitconfig of the user. A test writes its git config with -f "$GIT_CONFIG_GLOBAL" (WT-733).
+check "no shell test writes the git config with --global" '! grep -rqE "git config +[-]-global" test/ packages/*/test/'
 
 [ "$fails" = 0 ] || { echo "$fails failed"; exit 1; }
