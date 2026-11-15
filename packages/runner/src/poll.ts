@@ -268,7 +268,9 @@ export function createPoll({
         if (!(err instanceof LinearLastingError) || err instanceof LinearWorkspaceError) {
           if (!issueUnread.has(wakeup.id)) {
             issueUnread.add(wakeup.id);
-            log(`resume ${r.id}: read ${r.issue} in Linear: ${message(err)}. A later poll tries ${wakeup.reason} ${wakeup.refId} again.`);
+            // The log line goes on after the message, so the message has no sentence mark at its end.
+            const cause = message(err).replace(/[.!?]$/, "");
+            log(`resume ${r.id}: read ${r.issue} in Linear: ${cause}. A later poll tries ${wakeup.reason} ${wakeup.refId} again.`);
           }
           return "waiting";
         }

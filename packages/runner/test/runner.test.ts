@@ -2396,6 +2396,18 @@ describe("a resume on a closed issue", () => {
       expect(calls).toHaveLength(1);
     });
 
+    // The log line goes on after the message of the error, so the line drops the sentence mark at its end.
+    it("logs a failed read of the issue with no period at the end of the message", async () => {
+      const { runner, linear, logs } = resumeSetup(kind, "chat-reply", open);
+      linear.getIssue.mockRejectedValue(new Error("Linear could not get WT-12: Service unavailable."));
+      await runner.poll();
+      await runner.idle();
+      expect(logs).toContain(
+        "resume run1: read WT-12 in Linear: Linear could not get WT-12: Service unavailable. A later poll tries chat-reply m1 again.",
+      );
+      expect(logs.filter((l) => l.includes(".."))).toHaveLength(0);
+    });
+
     // A bad token or a usage limit is a fault of the whole runner, not of the issue. After a restart of the runner, the
     // wakeup waits for a new token or a new plan, and the run does not fail (WT-702).
     it.each([
