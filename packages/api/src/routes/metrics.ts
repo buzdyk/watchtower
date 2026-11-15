@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, gte, inArray, isNotNull, lte, ne, sql } from "drizzle-orm";
 import { Hono } from "hono";
-import { METRICS_DEFAULT_DAYS, MetricsQuery, type MetricsPr, type MetricsRun, type RunKind, StoredTeamSettings } from "@watchtower/contract";
+import { METRICS_DEFAULT_DAYS, MetricsQuery, type MetricsPr, type MetricsRun, ModelKind, type RunKind, StoredTeamSettings } from "@watchtower/contract";
 import type { Api } from "../db/index.ts";
 import { bundleVersions, runs, runUsage, teamSettingsVersions, watches } from "../db/schema.ts";
 import { validate } from "../http.ts";
@@ -106,7 +106,9 @@ export function metricsRoutes(db: Api) {
     const byWatch = new Map<string, MetricsRun[]>();
     for (const r of rows) {
       const settingsVersion = r.settingsTeam !== null && r.settingsNumber !== null ? { team: r.settingsTeam, number: r.settingsNumber } : null;
-      const entry = settingsVersion ? runModelsOf(r.settings)[r.kind as keyof ReturnType<typeof runModelsOf>] : undefined;
+      // A kind that is not a model kind (ops, review) does not read run_models, so it has no setting.
+      const kind = ModelKind.safeParse(r.kind);
+      const entry = settingsVersion && kind.success ? runModelsOf(r.settings)[kind.data] : undefined;
       const endedAt = endOf(r.status, r.statusAt);
       const run: MetricsRun = {
         id: r.id,
@@ -121,7 +123,7 @@ export function metricsRoutes(db: Api) {
         resumed: r.resumed,
         bundleVersion: r.bundle !== null && r.number !== null ? { bundle: r.bundle, number: r.number } : null,
         settingsVersion,
-        modelSetting: settingsVersion ? { model: entry?.model ?? null, effort: entry?.effort ?? null } : null,
+        modelSetting: settingsVersion && kind.success ? { model: entry?.model ?? null, effort: entry?.effort ?? null } : null,
         usedModels: r.usedModels,
         usage: toUsage(r.usage),
       };

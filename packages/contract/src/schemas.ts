@@ -2931,7 +2931,8 @@ export const MetricsRun = z.object({
   // The settings version that the turn of the run loaded (Run.settingsVersion). Null for a run from before it.
   settingsVersion: z.object({ team: Team, number: z.number().int().min(1) }).nullable(),
   // The runModels entry of the kind of the run in that version. A null model or effort: the run got the default of the
-  // SDK, also for a kind with no entry. Null when settingsVersion is null.
+  // SDK, also for a kind with no entry. Null when settingsVersion is null, and for a kind that is not a model kind (ops,
+  // review): such a run does not read run_models.
   modelSetting: z.object({ model: z.string().nullable(), effort: Effort.nullable() }).nullable(),
   // The distinct models of the usage rows of the run, in name order. A model that is not the setting is for example
   // the model of a subagent.

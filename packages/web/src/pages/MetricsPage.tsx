@@ -10,6 +10,7 @@ import {
   type Group,
   type GroupBy,
   groupsOf,
+  isModelKind,
   type KeyRow,
   MIXED,
   NONE,
@@ -369,11 +370,12 @@ function keyRows<T>(runs: MetricsRun[], by: GroupBy, of: (runs: MetricsRun[]) =>
 const rowKey = (row: Omit<KeyRow<unknown>, "value">) => `${row.kind}|${row.bundle}|${row.model}|${row.effort}`;
 
 // The key of each kind of the runs of the PR, for example "scoping default default, dev claude-opus-5-5 high", with
-// the mark of the other models of the runs of that key. In mixed, each key also has its bundle version.
+// the mark of the other models of the runs of that key. In mixed, each key also has its bundle version. A kind that is
+// not a model kind (ops, review) has no setting, so it is not in the list.
 function ModelList({ prs }: { prs: PrStats }) {
   return (
     <>
-      {byRunKey(prs.pr.runs, () => null).map((row, i) => (
+      {byRunKey(prs.pr.runs.filter((r) => isModelKind(r.kind)), () => null).map((row, i) => (
         <span key={rowKey(row)}>
           {i > 0 && ", "}
           <OtherModels models={row.otherModels}>

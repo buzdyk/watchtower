@@ -159,9 +159,10 @@ describe("GET /metrics/prs", () => {
     expect(ids.map(fields)).toEqual([
       { kind: "dev", settingsVersion: v(2), modelSetting: { model: "claude-opus-5-5", effort: "high" }, usedModels: ["claude-haiku-5-5", "claude-opus-5-5"] },
       { kind: "handoff", settingsVersion: v(2), modelSetting: { model: null, effort: "low" }, usedModels: ["claude-haiku-5-5"] },
-      // A kind with no entry, and a kind that is not a model kind: the defaults.
+      // A kind with no entry: the defaults.
       { kind: "merge", settingsVersion: v(2), modelSetting: { model: null, effort: null }, usedModels: [] },
-      { kind: "review", settingsVersion: v(2), modelSetting: { model: null, effort: null }, usedModels: [] },
+      // A kind that is not a model kind does not read run_models: no setting, also with a settings version.
+      { kind: "review", settingsVersion: v(2), modelSetting: null, usedModels: [] },
       // Version 1, the seed, has no runModels entry.
       { kind: "dev", settingsVersion: v(1), modelSetting: { model: null, effort: null }, usedModels: [] },
     ]);

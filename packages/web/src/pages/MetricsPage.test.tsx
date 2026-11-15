@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, fireEvent, render, within } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router";
-import { ApiRequestError } from "@watchtower/contract";
+import { ApiRequestError, type MetricsPr } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runnerState } from "../test/fixtures.ts";
 import { App } from "../App.tsx";
@@ -370,5 +370,20 @@ describe("Metrics page: group by", () => {
     ]);
     expect(heads(table(opus, "PRs"))).toEqual(["PR", "Models", "Runs", "Failed", "Tokens", "Cost", "By kind"]);
     expect(rows(table(group(v, /claude-sonnet-5-5/), "PRs"))).toEqual([["WT-8 #8", "dev claude-sonnet-5-5 default", "1", "0", "3K", "$0.75", "dev $0.75"]]);
+  });
+
+  it("shows — for the model and the effort of a kind that is not a model kind, and leaves it out of the models of the PR", async () => {
+    // The supervisor runs an ops run: it has no bundle version, no settings version and no setting.
+    const ops = metricsRun("r82", "2026-11-12T10:30:00.000Z", 1, 5, { kind: "ops", usedModels: ["claude-opus-5-5"] });
+    const prs: MetricsPr[] = [{ ...MODEL_PRS[3]!, runs: [...MODEL_PRS[3]!.runs, ops] }];
+    const v = view(fakeClient({ metricsPrs: () => Promise.resolve(prs) }), `${RANGE}&group=model`);
+    const kinds = await within(page(v)).findByRole("table", { name: /Runs by key/ });
+    expect(rows(kinds).map((r) => r.slice(0, 4))).toEqual([
+      ["wt v1", "dev", "claude-sonnet-5-5", "default"],
+      ["none", "ops", "—", "—"],
+    ]);
+    const models = rows(within(page(v)).getByRole("table", { name: "PRs" }))[0]![1]!;
+    expect(models).toMatch(/dev claude-sonnet-5-5 default$/);
+    expect(models).not.toMatch(/ops/);
   });
 });

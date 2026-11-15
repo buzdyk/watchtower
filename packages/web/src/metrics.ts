@@ -1,4 +1,4 @@
-import type { MetricsPr, MetricsRun, RunKind } from "@watchtower/contract";
+import { MODEL_KINDS, type MetricsPr, type MetricsRun, type RunKind } from "@watchtower/contract";
 
 // The version groups (WT-931). Each run goes in the group of its own bundle version, or in none. The
 // totals of a PR go in the group of the version of all its runs, in mixed when its runs have two versions or more,
@@ -14,12 +14,19 @@ export const versionKey = (run: MetricsRun): string =>
 export type GroupBy = "bundle" | "model";
 export const DEFAULT = "default";
 
+// The model and the effort of a run of a kind that is not a model kind.
+export const NO_SETTING = "—";
+
+// The kinds whose runs read run_models. Not ops and not review: they have no model setting.
+export const isModelKind = (kind: RunKind) => (MODEL_KINDS as readonly RunKind[]).includes(kind);
+
 // The model and the effort of the setting of the run: the runModels entry of its kind in its settings version. A null
-// field, and a run with no settings version (from before it), give "default".
-export const modelSettingOf = (run: MetricsRun) => ({
-  model: run.modelSetting?.model ?? DEFAULT,
-  effort: run.modelSetting?.effort ?? DEFAULT,
-});
+// field, and a run with no settings version (from before it), give "default". A kind that is not a model kind gives
+// NO_SETTING: the run does not read run_models, so "default" is not true for it.
+export const modelSettingOf = (run: MetricsRun) =>
+  isModelKind(run.kind)
+    ? { model: run.modelSetting?.model ?? DEFAULT, effort: run.modelSetting?.effort ?? DEFAULT }
+    : { model: NO_SETTING, effort: NO_SETTING };
 
 // The kind, the model and the effort of the run, for example "dev claude-opus-5-5 high".
 export const kindModelKey = (run: MetricsRun) => {
@@ -32,7 +39,8 @@ export const runKey = (run: MetricsRun, by: GroupBy = "bundle"): string =>
   by === "bundle" ? versionKey(run) : `${versionKey(run)} · ${kindModelKey(run)}`;
 
 // The models of the usage of the run that are not the model of its setting, for example the model of a subagent. A
-// setting with the default model does not name a model, so it gives none.
+// setting with the default model does not name a model, so it gives none. A kind that is not a model kind has no
+// setting (modelSetting null), so it also gives none.
 export const otherModels = (run: MetricsRun): string[] =>
   run.modelSetting?.model ? run.usedModels.filter((m) => m !== run.modelSetting!.model) : [];
 
