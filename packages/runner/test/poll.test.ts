@@ -180,11 +180,14 @@ describe("createPoll", () => {
       expect(actions.file).not.toHaveBeenCalled();
       expect(client.wakeups.ack).not.toHaveBeenCalled();
       expect(processes.killRun).not.toHaveBeenCalled();
+      // The heartbeat check of the first poll answered before the lapse.
+      expect(client.runs.interrupt).toHaveBeenCalledTimes(1);
       // A renew holds the lease again: the next poll does the wakeups.
       lease.gone = false;
       await polling.poll();
       await Promise.all(polling.tasks());
-      expect(client.runs.interrupt).toHaveBeenCalledWith("stale", expect.any(String));
+      expect(client.runs.interrupt).toHaveBeenCalledTimes(2);
+      expect(client.runs.interrupt).toHaveBeenLastCalledWith("stale", expect.any(String));
       expect(processes.killRun).toHaveBeenCalledWith("run1");
       expect(turns.exclusive.mock.calls.map(([id]) => id)).toEqual(["run6", "run2", "run3"]);
       expect(actions.file).toHaveBeenCalledWith(wakeups[3]);
