@@ -590,10 +590,12 @@ describe("the watch rows", () => {
   });
 
   it("give a done watch row the title facts, the kind of the first run, the op and the counts", () => {
-    const facts = { issueTitle: null, issueStatus: null, firstRunKind: "ops", runCount: 1 };
+    const facts = { issueTitle: null, issueStatus: null, firstRunKind: "ops", runCount: 1, doneHow: "run" };
     const row = { kind: "watch", watch: { ...watch, ...facts, ops: { action: "release", status: "done", tag: "release-12" } } };
     expect(DoneRow.parse(row)).toEqual(row);
     expect(DoneRow.safeParse({ kind: "watch", watch }).success).toBe(false);
+    // doneHow is one of the arms of the watch-done event of the feed.
+    expect(DoneRow.safeParse({ ...row, watch: { ...row.watch, doneHow: "reopen" } }).success).toBe(false);
     // The tag of a release has the form release-<number>.
     expect(DoneRow.safeParse({ kind: "watch", watch: { ...watch, ...facts, ops: { action: "release", status: "done", tag: "v1" } } }).success).toBe(false);
   });

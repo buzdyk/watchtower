@@ -2112,6 +2112,10 @@ export const InProgressWatch = Watch.extend({
 // the fields that the list shows, not the description.
 export const DoneIssue = Issue.pick({ key: true, title: true, status: true, prs: true, closedAt: true, updatedAt: true });
 
+// How a watch became done: a merge, the end of its ops or check run, the end of an issue that left its team, a close
+// of Watch Tower with no work left, else Mark done. The same order as the watch-done event of the feed.
+export const DoneHow = z.enum(["merge", "run", "left-team", "no-work", "user"]);
+
 // A done watch, with the same title facts as InProgressWatch, and the facts that its row shows.
 export const DoneWatch = Watch.extend({
   issueTitle: z.string().nullable(),
@@ -2122,6 +2126,7 @@ export const DoneWatch = Watch.extend({
   // other than release, and for a release with no tag. Null for a watch that is not an ops watch.
   ops: z.object({ action: OpsAction, status: RunStatus, tag: ReleaseTag.nullable() }).nullable(),
   runCount: z.number().int().nonnegative(),
+  doneHow: DoneHow,
 });
 
 export const DoneRow = z.discriminatedUnion("kind", [
@@ -2846,6 +2851,7 @@ export type SetFullHandoff = z.input<typeof SetFullHandoff>;
 export type WatchWithRuns = z.infer<typeof WatchWithRuns>;
 export type InProgressWatch = z.infer<typeof InProgressWatch>;
 export type DoneWatch = z.infer<typeof DoneWatch>;
+export type DoneHow = z.infer<typeof DoneHow>;
 export type StartedWatch = z.infer<typeof StartedWatch>;
 export type Chat = z.infer<typeof Chat>;
 export type ChatListItem = z.infer<typeof ChatListItem>;
