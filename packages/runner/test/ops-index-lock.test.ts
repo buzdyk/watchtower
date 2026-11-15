@@ -15,7 +15,7 @@ const STALE =
   "The checkout has a stale `.git/index.lock`, for example of a merge that was killed: no git process of this container runs in the checkout. Check that no git runs on the host too, for example in an IDE or a terminal, then remove it: `rm .git/index.lock`. Then run the pull again.";
 const held = (pids: string) => `The checkout has \`.git/index.lock\` of a git that runs (pids ${pids}). Wait until it ends, then run the pull again. Do not remove the lock.`;
 const unknown = (error: string) =>
-  `The checkout has \`.git/index.lock\`, and the supervisor cannot tell whether a git process runs: ${error}. Check with \`pgrep -a git\`. When none runs, remove it: \`rm .git/index.lock\`.`;
+  `The checkout has \`.git/index.lock\`, and the supervisor cannot tell whether a git process runs: ${error}. Check with \`pgrep -a git\`. Check that no git runs on the host too, for example in an IDE or a terminal. When none runs, remove it: \`rm .git/index.lock\`.`;
 
 // A fake /proc: each process with its comm, its state and its cwd. A cwd of null: the process has no cwd link, as a
 // process whose cwd cannot be read. state: S when none. dirs: the directories to make, each with a .git entry, as a

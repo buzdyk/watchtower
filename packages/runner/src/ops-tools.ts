@@ -186,7 +186,7 @@ export function indexLockBlockers(lock: IndexLock): string[] {
       return [`The checkout has \`.git/index.lock\` of a git that runs (pids ${lock.pids.join(", ")}). Wait until it ends, then run the pull again. Do not remove the lock.`];
     case "unknown":
       return [
-        `The checkout has \`.git/index.lock\`, and the supervisor cannot tell whether a git process runs: ${lock.error}. Check with \`pgrep -a git\`. When none runs, remove it: \`rm .git/index.lock\`.`,
+        `The checkout has \`.git/index.lock\`, and the supervisor cannot tell whether a git process runs: ${lock.error}. Check with \`pgrep -a git\`. Check that no git runs on the host too, for example in an IDE or a terminal. When none runs, remove it: \`rm .git/index.lock\`.`,
       ];
   }
 }
