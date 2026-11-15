@@ -4944,6 +4944,35 @@ describe("restarts", () => {
       expect(current()).toMatchObject({ status: "queued", error: null });
     });
 
+    // An error after the start of the turn is not an error of the setup: a stop of the runner before it does not
+    // change how the work handles it. startRun fails the write before the turn, and the run is failed, not interrupted.
+    it("fails a claimed run when the write of startRun fails after stop, and does not interrupt it", async () => {
+      const { fake, client, run: current } = store(
+        run({ kind: "scoping", status: "running", lastHeartbeatAt: null, claimedAt: new Date().toISOString() }),
+        [],
+      );
+      fake.runs.claim.mockResolvedValueOnce(current());
+      const update = fake.runs.update.getMockImplementation()!;
+      let stopping: Promise<void> | undefined;
+      fake.runs.update.mockImplementation(async (id: string, patch: unknown) => {
+        if (!("cwd" in (patch as object))) return update(id, patch);
+        stopping = a.runner.stop();
+        throw new ApiRequestError(500, { error: "boom" });
+      });
+      const a = runner(client, async function* () {
+        yield init("sdk-1");
+        yield result();
+      });
+      await a.runner.claim();
+      await vi.waitFor(() => expect(stopping).toBeDefined());
+      await stopping;
+      await a.runner.idle();
+      expect(a.calls).toHaveLength(0);
+      expect(fake.runs.interrupt).not.toHaveBeenCalled();
+      expect(fake.runs.update).toHaveBeenCalledWith(current().id, expect.objectContaining({ status: "failed", runner: a.id }));
+      expect(current()).toMatchObject({ status: "failed" });
+    });
+
     // The pinning test of WT-709: make worktree gets the abort of the setup with SETUP_RUNNER_STOP, not
     // STOPPED_BY_USER, and stop() and idle() wait for the exit of make, not only for the abort.
     it("aborts make worktree of a claimed dev run at stop, and stop and idle wait for the exit of make", async () => {
