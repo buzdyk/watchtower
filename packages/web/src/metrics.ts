@@ -1,4 +1,4 @@
-import type { MetricsPr, MetricsRun, RunKind } from "@watchtower/contract";
+import type { MetricsPr, MetricsRun, RunKind, WakeupReason } from "@watchtower/contract";
 
 // The groups of the Metrics page (WT-931). Each run goes in the group of its own bundle version, or in none. The
 // totals of a PR go in the group of the version of all its runs, in mixed when its runs have two versions or more,
@@ -30,21 +30,86 @@ export const tokensOf = (run: MetricsRun) =>
 export const costOf = (run: MetricsRun) => run.usage?.costUsd ?? 0;
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
 
-// The time and the cost of a set of runs. timed: the runs with a span. estimate: a resumed run with a span counts in spanMs, so spanMs includes
-// the waits between its turns.
-export type RunTotals = { runs: number; timed: number; failed: number; slotWaitMs: number; spanMs: number; estimate: boolean; tokens: number; costUsd: number };
+// The label of the reason of a wait between two turns: the reason of the wakeup of the next turn.
+const REASON_LABELS: Record<WakeupReason, string> = {
+  "question-answered": "answer",
+  "review-answered": "review answered",
+  "review-disputed": "review disputed",
+  "file-extraction": "file extraction",
+  "chat-reply": "message",
+  "runner-restarted": "restart",
+  "scoping-complete": "scoping complete",
+  "usage-limit": "usage limit",
+  "send-replies": "send replies",
+  "run-stopped": "stop",
+  drained: "drain",
+};
+export const reasonLabel = (reason: WakeupReason | null) => (reason === null ? "no wakeup" : REASON_LABELS[reason]);
+
+const between = (from: string, to: string) => Math.max(0, Date.parse(to) - Date.parse(from));
+
+// A wait between two turns of a run, by the reason of the next turn.
+export type TurnWait = { reason: string; ms: number };
+
+// The time parts of a run (WT-953). With turns: slotWaitMs is the sum of the waits for a slot of the turns, spanMs the
+// sum of the work of the ended turns, and waits the waits between the turns. With turns null (a run from before the
+// turn log): the slot wait and the span of the run, and estimate when the span of a resumed run includes the waits
+// between its turns. Null: no claim, or no ended turn.
+export type RunTime = { slotWaitMs: number | null; spanMs: number | null; waits: TurnWait[]; estimate: boolean };
+
+export function runTime(run: MetricsRun): RunTime {
+  const turns = run.turns;
+  if (turns === null) return { slotWaitMs: run.slotWaitMs, spanMs: run.spanMs, waits: [], estimate: run.resumed && run.spanMs !== null };
+  const ended = turns.filter((t) => t.endedAt !== null);
+  return {
+    slotWaitMs: turns.length === 0 ? null : sum(turns.map((t) => between(t.queuedAt, t.startedAt))),
+    spanMs: ended.length === 0 ? null : sum(ended.map((t) => between(t.startedAt, t.endedAt!))),
+    waits: turns.slice(1).flatMap((t, i) => {
+      const before = turns[i]!.endedAt;
+      return before === null ? [] : [{ reason: reasonLabel(t.wakeupReason), ms: between(before, t.queuedAt) }];
+    }),
+    estimate: false,
+  };
+}
+
+// The time and the cost of a set of runs. timed: the runs with a span. betweenMs: the waits between the turns of the
+// runs with turns. estimate: a resumed run with no turns and a span counts in spanMs, so spanMs includes the waits
+// between its turns.
+export type RunTotals = {
+  runs: number;
+  timed: number;
+  failed: number;
+  slotWaitMs: number;
+  spanMs: number;
+  betweenMs: number;
+  estimate: boolean;
+  tokens: number;
+  costUsd: number;
+};
 
 export function runTotals(runs: MetricsRun[]): RunTotals {
+  const times = runs.map(runTime);
   return {
     runs: runs.length,
-    timed: runs.filter((r) => r.spanMs !== null).length,
+    timed: times.filter((t) => t.spanMs !== null).length,
     failed: runs.filter((r) => r.status === "failed").length,
-    slotWaitMs: sum(runs.map((r) => r.slotWaitMs ?? 0)),
-    spanMs: sum(runs.map((r) => r.spanMs ?? 0)),
-    estimate: runs.some((r) => r.resumed && r.spanMs !== null),
+    slotWaitMs: sum(times.map((t) => t.slotWaitMs ?? 0)),
+    spanMs: sum(times.map((t) => t.spanMs ?? 0)),
+    betweenMs: sum(times.flatMap((t) => t.waits.map((w) => w.ms))),
+    estimate: times.some((t) => t.estimate),
     tokens: sum(runs.map(tokensOf)),
     costUsd: sum(runs.map(costOf)),
   };
+}
+
+// The waits between the turns of the runs by reason, the reason with the most waits first: the count, and the p50 and
+// the p90 of the waits.
+export function waitsByReason(runs: MetricsRun[]): { reason: string; waits: number; spread: Spread }[] {
+  const reasons = new Map<string, number[]>();
+  for (const w of runs.flatMap((r) => runTime(r).waits)) reasons.set(w.reason, [...(reasons.get(w.reason) ?? []), w.ms]);
+  return [...reasons.entries()]
+    .sort(([a, x], [b, y]) => y.length - x.length || (a < b ? -1 : 1))
+    .map(([reason, values]) => ({ reason, waits: values.length, spread: spread(values) }));
 }
 
 // The run kinds in the order of the work.
@@ -58,8 +123,8 @@ export function byKind<T>(runs: MetricsRun[], of: (runs: MetricsRun[]) => T): { 
   });
 }
 
-// A merged PR with its totals. otherMs: the time to merge that is not a slot wait and not a run span, for example the
-// waits for a person and for the merge. It is 0 when the spans of resumed runs make the sum larger.
+// A merged PR with its totals. otherMs: the time to merge that is not a slot wait, a run span or a wait between turns,
+// for example the waits between the runs and for the merge. It is 0 when the spans of resumed runs make the sum larger.
 export type PrStats = {
   pr: MetricsPr;
   group: string;
@@ -75,7 +140,7 @@ export function prStats(pr: MetricsPr): PrStats {
     pr,
     group: prGroup(pr),
     timeToMergeMs,
-    otherMs: Math.max(0, timeToMergeMs - totals.slotWaitMs - totals.spanMs),
+    otherMs: Math.max(0, timeToMergeMs - totals.slotWaitMs - totals.spanMs - totals.betweenMs),
     totals,
   };
 }
@@ -87,6 +152,7 @@ export type DayRow = {
   timeToMerge: Spread;
   slotWait: Spread;
   span: Spread;
+  between: Spread;
   other: Spread;
   estimate: boolean;
 };
@@ -105,6 +171,7 @@ export function byDay(prs: PrStats[]): DayRow[] {
       timeToMerge: spread(list.map((p) => p.timeToMergeMs)),
       slotWait: spread(list.map((p) => p.totals.slotWaitMs)),
       span: spread(list.map((p) => p.totals.spanMs)),
+      between: spread(list.map((p) => p.totals.betweenMs)),
       other: spread(list.map((p) => p.otherMs)),
       estimate: list.some((p) => p.totals.estimate),
     }));

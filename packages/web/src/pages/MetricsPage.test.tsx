@@ -2,7 +2,7 @@ import { fireEvent, within } from "@testing-library/react";
 import { ApiRequestError } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
 import { fakeClient, setupUser, view, type View } from "../test/render.tsx";
-import { METRICS_PRS } from "../test/metricsFixture.ts";
+import { METRICS_PRS, TURN_PRS } from "../test/metricsFixture.ts";
 import { ESTIMATE_TITLE } from "./MetricsPage.tsx";
 
 const page = (v: View) => v.getByRole("region", { name: "Metrics" });
@@ -36,26 +36,49 @@ describe("Metrics page", () => {
       "none: no bundle version · 1 PR",
     ]);
     const v1 = group(v, /^wt v1/);
-    expect(rows(table(v1, /By day/))).toEqual([["2026-11-14", "2", "2h 0m / 3h 0m", "1m 0s / 6m 0s", "≈5m 0s / 40m 0s", "1h 14m / 2h 54m"]]);
+    expect(rows(table(v1, /By day/))).toEqual([["2026-11-14", "2", "2h 0m / 3h 0m", "1m 0s / 6m 0s", "≈5m 0s / 40m 0s", "0ms / 0ms", "1h 14m / 2h 54m"]]);
     expect(rows(table(v1, /Runs by kind/))).toEqual([
       ["scoping", "3", "2m 0s / 5m 0s", "8m 0s / 10m 0s"],
       ["dev", "1", "1m 0s / 1m 0s", "≈30m 0s / 30m 0s"],
     ]);
     const prRows = rows(table(v1, "PRs"));
     expect(prRows).toEqual([
-      ["WT-4 #4", "3h 0m", "1m 0s", "5m 0s", "2h 54m", "scoping 5m 0s"],
-      ["WT-1 #1", "2h 0m", "6m 0s", "≈40m 0s", "1h 14m", "scoping 10m 0s, dev ≈30m 0s"],
+      ["WT-4 #4", "3h 0m", "1m 0s", "5m 0s", "0ms", "2h 54m", "scoping 5m 0s"],
+      ["WT-1 #1", "2h 0m", "6m 0s", "≈40m 0s", "0ms", "1h 14m", "scoping 10m 0s, dev ≈30m 0s"],
     ]);
     expect(within(table(v1, "PRs")).getAllByTitle(ESTIMATE_TITLE)).toHaveLength(2);
     // The mixed PR has no run in its group: its runs are in wt v1, wt v2 and none.
     const mixed = group(v, /^mixed/);
     expect(within(mixed).queryByRole("table", { name: /Runs by kind/ })).not.toBeInTheDocument();
-    expect(rows(table(mixed, "PRs"))).toEqual([["WT-2 #2", "1h 0m", "5m 0s", "28m 0s", "27m 0s", "scoping 8m 0s, dev 20m 0s, review –"]]);
+    expect(rows(table(mixed, "PRs"))).toEqual([["WT-2 #2", "1h 0m", "5m 0s", "28m 0s", "0ms", "27m 0s", "scoping 8m 0s, dev 20m 0s, review –"]]);
     // The review that failed in the queue has no slot wait and no span.
     expect(rows(table(group(v, /^none/), /Runs by kind/))).toEqual([
       ["dev", "1", "10m 0s / 10m 0s", "40m 0s / 40m 0s"],
       ["review", "1", "– / –", "– / –"],
     ]);
+  });
+
+  it("Time: splits a run with turns into the slot waits, the work and the waits between turns by reason, and keeps the estimate of a run with no turns", async () => {
+    const v = view(fakeClient({ metricsPrs: () => Promise.resolve(TURN_PRS) }), RANGE);
+    const v3 = await within(page(v)).findByRole("region", { name: /^wt v3/ });
+    expect(rows(table(v3, /By day/))).toEqual([["2026-11-12", "1", "4h 0m / 4h 0m", "6m 0s / 6m 0s", "≈1h 10m / 1h 10m", "2h 0m / 2h 0m", "44m 0s / 44m 0s"]]);
+    // The dev run has turns: its slot wait and its work are exact, with no estimate mark. The review run has none.
+    expect(rows(table(v3, /Runs by kind/))).toEqual([
+      ["dev", "1", "5m 0s / 5m 0s", "50m 0s / 50m 0s"],
+      ["review", "1", "1m 0s / 1m 0s", "≈20m 0s / 20m 0s"],
+    ]);
+    expect(rows(table(v3, /Waits between turns by reason/))).toEqual([
+      ["answer", "1", "1h 0m / 1h 0m"],
+      ["usage limit", "1", "1h 0m / 1h 0m"],
+    ]);
+    expect(rows(table(v3, "PRs"))).toEqual([["WT-5 #5", "4h 0m", "6m 0s", "≈1h 10m", "2h 0m", "44m 0s", "dev 50m 0s, review ≈20m 0s"]]);
+    expect(within(table(v3, "PRs")).getAllByTitle(ESTIMATE_TITLE)).toHaveLength(2);
+  });
+
+  it("Time: shows no table of the waits between turns when no run has turns", async () => {
+    const v = view(fakeClient({ metricsPrs: () => Promise.resolve(METRICS_PRS) }), RANGE);
+    await within(page(v)).findByRole("region", { name: /^wt v1/ });
+    expect(within(page(v)).queryByRole("table", { name: /Waits between turns/ })).not.toBeInTheDocument();
   });
 
   it("Cost: shows the tokens and the dollars by kind and by PR, with the failed runs", async ({ signal }) => {

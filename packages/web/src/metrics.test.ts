@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { byDay, groupsOf, percentile, prGroup } from "./metrics.ts";
-import { METRICS_PRS } from "./test/metricsFixture.ts";
+import { byDay, groupsOf, percentile, prGroup, prStats, runTime, waitsByReason } from "./metrics.ts";
+import { METRICS_PRS, TURN_PRS } from "./test/metricsFixture.ts";
 
 const MIN = 60_000;
 const H = 60 * MIN;
@@ -50,6 +50,7 @@ describe("byDay", () => {
         timeToMerge: { p50: 2 * H, p90: 3 * H },
         slotWait: { p50: MIN, p90: 6 * MIN },
         span: { p50: 5 * MIN, p90: 40 * MIN },
+        between: { p50: 0, p90: 0 },
         other: { p50: 74 * MIN, p90: 174 * MIN },
         estimate: true,
       },
@@ -57,6 +58,43 @@ describe("byDay", () => {
     expect(byDay(groupsOf(METRICS_PRS).flatMap((g) => g.prs)).map((d) => [d.day, d.prs])).toEqual([
       ["2026-11-14", 3],
       ["2026-11-13", 1],
+    ]);
+  });
+});
+
+describe("runTime", () => {
+  const [dev, review] = TURN_PRS[0]!.runs;
+
+  it("splits a run with turns into the slot waits, the work of the turns and the waits between turns by reason", () => {
+    expect(runTime(dev!)).toEqual({
+      slotWaitMs: 5 * MIN,
+      spanMs: 50 * MIN,
+      waits: [
+        { reason: "answer", ms: H },
+        { reason: "usage limit", ms: H },
+      ],
+      estimate: false,
+    });
+  });
+
+  it("keeps the slot wait and the span of a run with turns null, an estimate when it resumed", () => {
+    expect(runTime(review!)).toEqual({ slotWaitMs: MIN, spanMs: 20 * MIN, waits: [], estimate: true });
+    expect(runTime({ ...review!, resumed: false }).estimate).toBe(false);
+  });
+
+  it("gives no slot wait for a run with no turn, and no work while the first turn runs", () => {
+    expect(runTime({ ...dev!, turns: [] })).toMatchObject({ slotWaitMs: null, spanMs: null, waits: [] });
+    const open = { ...dev!.turns![0]!, endedAt: null, endStatus: null };
+    expect(runTime({ ...dev!, turns: [open] })).toMatchObject({ slotWaitMs: 2 * MIN, spanMs: null, waits: [] });
+  });
+
+  it("counts the waits between turns out of the other time of the PR", () => {
+    const stats = prStats(TURN_PRS[0]!);
+    expect(stats.totals).toMatchObject({ slotWaitMs: 6 * MIN, spanMs: 70 * MIN, betweenMs: 2 * H, estimate: true });
+    expect(stats.otherMs).toBe(44 * MIN);
+    expect(waitsByReason(TURN_PRS[0]!.runs)).toEqual([
+      { reason: "answer", waits: 1, spread: { p50: H, p90: H } },
+      { reason: "usage limit", waits: 1, spread: { p50: H, p90: H } },
     ]);
   });
 });

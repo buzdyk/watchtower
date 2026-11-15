@@ -3,7 +3,7 @@ import { Link, useSearchParams } from "react-router";
 import { type MetricsPr, METRICS_DEFAULT_DAYS } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { PrLink } from "../components/PrLink.tsx";
-import { byDay, byKind, type Group, groupsOf, MIXED, NONE, type PrStats, runTotals, spread, type Spread } from "../metrics.ts";
+import { byDay, byKind, type Group, groupsOf, MIXED, NONE, type PrStats, runTime, runTotals, spread, type Spread, waitsByReason } from "../metrics.ts";
 import { MAIN_TEAM, pickerTeams, useTeams } from "../runners.tsx";
 import { formatMs } from "../time.ts";
 import { shortTokens } from "../usage.ts";
@@ -27,7 +27,7 @@ function rangeOf(params: URLSearchParams, now = Date.now()) {
   return { from, to };
 }
 
-export const ESTIMATE_TITLE = "An estimate: the span of a resumed run includes the waits between its turns";
+export const ESTIMATE_TITLE = "An estimate: the span of a resumed run from before the turn log includes the waits between its turns";
 
 // The mark of a time that includes the span of a resumed run.
 function Estimate({ on, children }: { on: boolean; children: ReactNode }) {
@@ -208,16 +208,20 @@ function Table({ caption, head, children }: { caption: string; head: string[]; c
 
 function TimeTables({ group }: { group: Group }) {
   const days = byDay(group.prs);
-  const kinds = byKind(group.runs, (runs) => ({
-    runs: runs.length,
-    slotWait: spreadOf(runs.map((r) => r.slotWaitMs)),
-    span: spreadOf(runs.map((r) => r.spanMs)),
-    estimate: runs.some((r) => r.resumed && r.spanMs !== null),
-  }));
+  const kinds = byKind(group.runs, (runs) => {
+    const times = runs.map(runTime);
+    return {
+      runs: runs.length,
+      slotWait: spreadOf(times.map((t) => t.slotWaitMs)),
+      span: spreadOf(times.map((t) => t.spanMs)),
+      estimate: times.some((t) => t.estimate),
+    };
+  });
+  const waits = waitsByReason(group.runs);
   return (
     <>
       {days.length > 0 && (
-        <Table caption="By day of the merge (p50 / p90)" head={["Day", "PRs", "Time to merge", "Slot wait", "Runs", "Other"]}>
+        <Table caption="By day of the merge (p50 / p90)" head={["Day", "PRs", "Time to merge", "Slot wait", "Runs", "Between turns", "Other"]}>
           {days.map((d) => (
             <tr key={d.day}>
               <td>{d.day}</td>
@@ -227,6 +231,7 @@ function TimeTables({ group }: { group: Group }) {
               <td>
                 <Estimate on={d.estimate}>{spreadText(d.span)}</Estimate>
               </td>
+              <td>{spreadText(d.between)}</td>
               <td>{spreadText(d.other)}</td>
             </tr>
           ))}
@@ -246,8 +251,19 @@ function TimeTables({ group }: { group: Group }) {
           ))}
         </Table>
       )}
+      {waits.length > 0 && (
+        <Table caption="Waits between turns by reason (p50 / p90)" head={["Reason", "Waits", "Wait"]}>
+          {waits.map((w) => (
+            <tr key={w.reason}>
+              <td>{w.reason}</td>
+              <td>{w.waits}</td>
+              <td>{spreadText(w.spread)}</td>
+            </tr>
+          ))}
+        </Table>
+      )}
       {group.prs.length > 0 && (
-        <Table caption="PRs" head={["PR", "Time to merge", "Slot wait", "Runs", "Other", "By kind"]}>
+        <Table caption="PRs" head={["PR", "Time to merge", "Slot wait", "Runs", "Between turns", "Other", "By kind"]}>
           {group.prs.map((p) => (
             <tr key={p.pr.watchId}>
               <td>
@@ -258,6 +274,7 @@ function TimeTables({ group }: { group: Group }) {
               <td>
                 <Estimate on={p.totals.estimate}>{formatMs(p.totals.spanMs)}</Estimate>
               </td>
+              <td>{formatMs(p.totals.betweenMs)}</td>
               <td>{formatMs(p.otherMs)}</td>
               <td>
                 <KindList prs={p} cell={(t) => (t.timed === 0 ? "–" : <Estimate on={t.estimate}>{formatMs(t.spanMs)}</Estimate>)} />
