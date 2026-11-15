@@ -274,7 +274,8 @@ export function createPoll({
         issueUnread.delete(wakeup.id);
         const text = message(err);
         refusal = {
-          cause: text,
+          // The log line goes on after the cause, so the cause has no sentence mark at its end.
+          cause: text.replace(/[.!?]$/, ""),
           note: text,
           error: `${/[.!?]$/.test(text) ? text : `${text}.`} A ${kindName} run needs an issue that the runner can read.`,
         };

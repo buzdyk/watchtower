@@ -2418,6 +2418,19 @@ describe("a resume on a closed issue", () => {
       },
     );
 
+    // The log line goes on after the message of the error, so the line drops the period at its end.
+    it("logs the message of the error with no period at its end while the run is running", async () => {
+      const { fake, runner, linear, logs } = resumeSetup(kind, "chat-reply", open);
+      linear.getIssue.mockRejectedValue(new LinearLastingError(`${gone} - Could not find referenced Issue.`));
+      fake.runs.get.mockResolvedValue(stored({ kind: kind.kind, status: "running", ...kind.over }));
+      await runner.poll();
+      await runner.idle();
+      expect(logs).toContain(
+        `chat-reply ${refOf("chat-reply")}: ${gone} - Could not find referenced Issue, and run run1 is running. The runner reads the issue again when it stops running.`,
+      );
+      expect(logs.filter((l) => l.includes(".,"))).toHaveLength(0);
+    });
+
     it("gives no turn to a chat-reply wakeup on an issue that the runner cannot read, keeps the run, acks with delivered false and notes", async () => {
       const { fake, runner, calls, linear } = resumeSetup(kind, "chat-reply", open);
       linear.getIssue.mockRejectedValue(new LinearLastingError(gone));
