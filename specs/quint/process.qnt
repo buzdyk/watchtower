@@ -878,7 +878,7 @@ module process {
   //   moves the issue in Linear (ADR 0024, closedPrInReviewTest).
   // - inReviewNoDevRun and noDevTurnInReview: a Fix here or a user message resumes the done dev run of the PR, and the
   //   issue stays In Review while the run is active (fixHereInReviewTest).
-  // These rules stay out of inv because of a gap:
+  // This rule stays out of inv because of a gap:
   // - inReviewNoQueuedDev: the user queues a dev run while the store still has the issue in Todo
   //   (staleDevQueuedTest). The claim fails the run and starts no turn.
   // inReviewHasPr holds only because the model leaves out the dev run that ends done with a document of its issue and
