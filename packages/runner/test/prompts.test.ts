@@ -806,3 +806,42 @@ describe("ops prompts", () => {
     }
   });
 });
+
+// Load on the host is no way to prove a flaky test (WT-922). The rule is in the runner package, so each run with Bash
+// gets it, also with a bundle that does not have it.
+describe("the rule of no load in the prompts", () => {
+  const lines = [
+    /^Do not prove or reproduce a flaky test by load: no loops of a test suite, no runs of it in parallel, no stress-ng or other load tools\. Load on the host makes it slow for all runs and stacks on it\.$/m,
+    /^Run a test once and read its output\. A flaky test goes to the user as a question or an extraction, with the output of the failed run\.$/m,
+    /^Start a long check once and wait for its exit\. Do not poll its log in a loop\.$/m,
+  ];
+  const runs = {
+    dev: systemAppend(true, true),
+    "dev without Linear": systemAppend(false, true),
+    "dev of another team": systemAppend(true, true, undefined, false, false),
+    handoff: systemAppend(true, true, { pr: 42 }, false, true, false, "/b/x"),
+    "skim handoff": systemAppend(true, true, { pr: 42, shape: { proof: "output", review: "skim" } }),
+    merge: systemAppend(true, true, { pr: 42, merge: true }),
+    answer: systemAppend(true, true, { pr: 42, answer: true }, false, true, false, "/b/x"),
+    check: checkSystemAppend(true),
+    "check with the test tools": checkSystemAppend(true, 7, "/b/x"),
+  };
+
+  it.each(Object.entries(runs))("gives the rule to a %s run", (_kind, append) => {
+    for (const line of lines) expect(append).toMatch(line);
+  });
+
+  it("gives no rule to a chat or a scoping run: they have no Bash", () => {
+    for (const append of [systemAppend(true, false, undefined, true, true, true, "/b/x"), systemAppend(true, true, undefined, false, true, true, "/b/x", false)]) {
+      for (const line of lines) expect(append).not.toMatch(line);
+    }
+  });
+
+  it("tells a handoff and an answer run to pass the rule to each subagent that runs tests", () => {
+    const subagent =
+      /^Tell each subagent that runs tests: do not prove or reproduce a flaky test by load \(no loops of a test suite, no runs of it in parallel, no stress-ng or other load tools\)\. Run a test once, and for a flaky test stop with `QUESTIONS — PR #42 <step>` and put the output of the failed run in its report\.$/m;
+    expect(runs.handoff).toMatch(subagent);
+    expect(runs.answer).toMatch(subagent);
+    for (const append of [runs["skim handoff"], runs.merge, runs.dev]) expect(append).not.toContain("Tell each subagent that runs tests");
+  });
+});

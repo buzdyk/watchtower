@@ -10977,3 +10977,25 @@ describe("search_web", () => {
     for (const name of ["WebSearch", "WebFetch"]) expect(await gateReason(options, name)).toMatchObject({ permissionDecision: "deny" });
   });
 });
+
+// The runner gives the rule of no load to each run with Bash, by the tools of the run (WT-922).
+describe("the rule of no load in a turn", () => {
+  const RULE = "Do not prove or reproduce a flaky test by load";
+  const append = (options: Options) => (options.systemPrompt as { append: string }).append;
+
+  it("gives the rule to a dev run, which has Bash", async () => {
+    const { runner, calls } = setup({ queue: [run({ kind: "dev" })], found: issue({ status: "In Progress" }) });
+    await runner.claim();
+    await runner.idle();
+    expect(calls[0]!.options.tools).toContain("Bash");
+    expect(append(calls[0]!.options)).toContain(RULE);
+  });
+
+  it("gives no rule to a scoping run, which has no Bash", async () => {
+    const { runner, calls } = setup({ found: issue({ status: "Scoping" }), queue: [run()] });
+    await runner.claim();
+    await runner.idle();
+    expect(calls[0]!.options.tools).not.toContain("Bash");
+    expect(append(calls[0]!.options)).not.toContain(RULE);
+  });
+});
