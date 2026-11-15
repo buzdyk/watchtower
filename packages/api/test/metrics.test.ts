@@ -346,6 +346,10 @@ describe("GET /metrics/prs", () => {
       // An open question, and an open question of a stopped run.
       await ask();
       await client.runs.stop(run.id);
+      // A question of a watch that is not merged, with an answer that does not take the recommendation.
+      const other = await agentRun(client, "WT-2");
+      const otherQuestion = await client.questions.create(questionInput(other.id));
+      expect((await answer(otherQuestion.id, { optionKey: "b", text: null })).status).toBe(200);
       await merge(client, run.watchId!, 1, new Date().toISOString());
       expect(await reworkOf(client)).toMatchObject({ questions: 6, notTaken: { user: 3, overseer: 1 } });
     });
