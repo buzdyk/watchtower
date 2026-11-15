@@ -134,6 +134,7 @@ export function question(over: Partial<Question> = {}): Question {
     recommendation: "a",
     context: "",
     status: "answered",
+    waits: false,
     answer: { optionKey: "a", text: "Keep it local.", answeredBy: "greg", answeredAt: now, via: null },
     adr: null,
     createdAt: now,
@@ -1062,7 +1063,7 @@ export function fakeClient() {
     },
     wakeups: {
       pending: vi.fn(async (_params?: { kind?: "ops"; team?: string }): Promise<Wakeup[]> => []),
-      ack: vi.fn(async (_id: string, _input?: { delivered?: boolean }) => ({ ...wakeup() })),
+      ack: vi.fn(async (_id: string, _input?: { delivered?: boolean; refused?: boolean }) => ({ ...wakeup() })),
     },
   };
   // A claim with forced=true goes to forcedClaim. The proxies read fake at each call, so a test can replace a mock.
@@ -1177,7 +1178,7 @@ export function settled(): Promise<void> {
 
 // A stand-in for the /proc port. Each killRun finds no process of the run, unless a test sets its result.
 export function fakeProcesses() {
-  return { killRun: vi.fn(async (_runId: string): Promise<KillResult> => ({ killed: [], left: [] })) };
+  return { killRun: vi.fn(async (_runId: string): Promise<KillResult> => ({ killed: [], left: [], children: [] })) };
 }
 
 // The input of a runner report of the claim, as the runner of the tests sends it: no repo, and the contract version of

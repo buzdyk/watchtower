@@ -46,16 +46,20 @@ type NewCountProps<T> = {
   many: string;
   // The word for the status of the items in the list, as the page shows it. Open when not given.
   status?: string;
+  // The words after the count, for one item and for many, when the status does not go before the noun. The label of
+  // the status keeps `many`.
+  words?: [one: string, many: string];
 };
 
 // A polite status that says the new count of an open list when a load adds an item to it, for example
 // "3 open sightings, 1 new." or "2 unfiled extractions, 1 new.". The status is in the page before the first
 // load, so a screen reader reads it when its text changes.
-export function NewCount<T extends { id: string }>({ list, one, many, status = "open" }: NewCountProps<T>) {
+export function NewCount<T extends { id: string }>({ list, one, many, status = "open", words }: NewCountProps<T>) {
   const { items, count, seq } = useAdded(list, (item) => item.id);
+  const counted = words ? words[count === 1 ? 0 : 1] : `${status} ${count === 1 ? one : many}`;
   return (
     <p className="visually-hidden" role="status" aria-label={`New ${many}`}>
-      {items.length > 0 && <span key={seq}>{`${count} ${status} ${count === 1 ? one : many}, ${items.length} new.`}</span>}
+      {items.length > 0 && <span key={seq}>{`${count} ${counted}, ${items.length} new.`}</span>}
     </p>
   );
 }

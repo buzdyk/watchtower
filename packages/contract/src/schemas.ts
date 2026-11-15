@@ -185,6 +185,9 @@ export const Question = z.object({
   recommendation: z.string(),
   context: z.string(),
   status: QuestionStatus,
+  // True while the question waits for an answer: it is open, its run is not stopped and its watch is not done.
+  // Derived: status stays open. An answer to an open question that does not wait is stored, and resumes no run.
+  waits: z.boolean(),
   answer: Answer.nullable(),
   adr: AdrUrl.nullable(),
   createdAt: Timestamp,
@@ -248,6 +251,12 @@ export const AnswerQuestion = z
 export const UpdateQuestion = z.object({
   adr: AdrUrl.nullable(),
 });
+
+// The query of GET /questions. waits=true: only the questions that wait (Question.waits). A question that waits is
+// open, so the filter needs no status.
+export const QuestionsQuery = Question.pick({ status: true, issue: true, runId: true })
+  .partial()
+  .extend({ waits: z.literal("true").optional() });
 
 // --- Reviews -----------------------------------------------------------------
 
@@ -523,8 +532,12 @@ export const Wakeup = z.object({
 });
 
 // delivered: false when the runner did not give the user message to the agent: the run has no Agent SDK
-// session, its watch is done, or a later run of the watch exists. The message then waits for a run again.
-export const AckWakeup = z.object({ delivered: z.boolean().default(true) });
+// session, its watch is done, a later run of the watch exists, or the runner refused the turn. The message then
+// waits for a run again. refused: true when the runner refused the turn because the issue of the run is closed or
+// the runner cannot read it (WT-701). Then the api gives the message back only when a later run of the watch can
+// still read it. Else the api withdraws the message, and the extraction of a Fix here message is unfiled again.
+// refused has no effect with delivered true.
+export const AckWakeup = z.object({ delivered: z.boolean().default(true), refused: z.boolean().default(false) });
 
 // --- Suggestions -----------------------------------------------------------
 
@@ -2057,7 +2070,7 @@ export const InProgressWatch = Watch.extend({
   doneRuns: z.number().int().nonnegative(),
   // The newest run. Null for a watch with no run.
   latestRun: Run.nullable(),
-  // The open questions of the runs of the watch.
+  // The questions of the runs of the watch that wait (Question.waits).
   openQuestions: z.number().int().nonnegative(),
   unfiledExtractions: z.number().int().nonnegative(),
   // True while a user message waits for the agent.

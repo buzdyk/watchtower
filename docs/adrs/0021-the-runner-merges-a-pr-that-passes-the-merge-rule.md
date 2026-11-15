@@ -28,9 +28,11 @@ No runner tool merges a PR. A handoff run gets `GH_TOKEN`
 
 - The merge rule is one pure function, `mergeVerdict` in `packages/contract/src/merge.ts`. It
   takes the PR, its checks, its newest review round, the reviewer run of that round, the
-  commits after the round with changes of their own, the paths that it touches, the open
-  questions of the watch and the config. It gives `merge`, `wait` or `hold`, and each reason
-  that applies. It does no I/O and calls no model.
+  commits after the round with changes of their own, the paths that it touches, the count of
+  the questions of the watch that wait and the config. It gives `merge`, `wait` or `hold`, and
+  each reason that applies. It does no I/O and calls no model.
+- A question of the watch waits while it is open, its run is not stopped and its watch is not
+  done. An open question of a stopped run does not count.
 - A hold reason wins over a wait reason. The rule gives `merge` only when no reason applies.
 - The rule holds a PR that is not open, a draft, a PR with a base other than the default branch
   of the repo, and a PR that touches a hold path. It holds a PR that touches no files, and a PR
@@ -54,9 +56,9 @@ No runner tool merges a PR. A handoff run gets `GH_TOKEN`
   the hold on the next check. After a stop, a new round of a later handoff run clears the
   hold, or a person merges the PR.
 - The rule waits on a pending check, on GitHub when it computes `mergeable`, on a PR with no
-  review round, on a round that is not closed, and on an open question of the watch.
+  review round, on a round that is not closed, and on a question of the watch that waits.
 - The rule holds on a value of the PR or of `auto_merge` that is not known, and waits on a
-  count of open questions that is not known.
+  count of the questions that wait that is not known.
 - The merge check of the runner process (`packages/runner/src/merge-check.ts`) gathers the input
   of the rule for each open watch with a PR that is not merged and no active run, and stores the
   verdict on the watch. It reads the reviewer run of the newest round from the api. A run of

@@ -1,3 +1,5 @@
+import { waited } from "./waited.ts";
+
 // A background job of the runner: at most one run at a time, at most one start each `every` ms, and a stop that
 // aborts the run and waits for it.
 export type Job<T = void> = {
@@ -32,9 +34,7 @@ export function periodic<T = void>({
   return {
     kick({ force = false } = {}) {
       if (running) return running;
-      // A start in the future means that the clock stepped back. The wait then has passed.
-      const since = now() - lastStart;
-      if (stopped.signal.aborted || (!force && since >= 0 && since < every)) return Promise.resolve(undefined);
+      if (stopped.signal.aborted || (!force && !waited(now(), lastStart, every))) return Promise.resolve(undefined);
       lastStart = now();
       let started: Promise<T>;
       try {

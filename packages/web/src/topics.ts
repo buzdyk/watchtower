@@ -6,7 +6,8 @@ export const READS = {
   issues: ["issues", "issue_blockers"],
   issueTitles: ["issues"],
   syncStatus: ["issue_sync_status"],
-  questions: ["questions", "runs"],
+  // A question waits only while its run is not stopped and its watch is not done (Question.waits).
+  questions: ["questions", "runs", "watches"],
   sightings: ["sightings", "sighting_hints", "issues", "issue_blockers"],
   runs: ["runs", "run_stacks", "run_usage"],
   watches: ["watches"],

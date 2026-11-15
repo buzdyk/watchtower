@@ -58,8 +58,9 @@
 //                 chat-reply wakeup for the latest run when it has a session. Else the message waits, and
 //                 the session of the latest run wakes it (wakeForWaitingMessages).
 //   resume        resume() in poll.ts with the answers of segment 1, and ackStart their acks at the start of the
-//                 turn. A scoping run on an issue and a dev run read the live issue first: closed (isClosed) fails
-//                 the run and acks the answers, with no turn (WT-674). The PATCH that fails the run carries
+//                 turn. A scoping run on an issue and a dev run read the live issue first, before the change to
+//                 running and its 409: closed (isClosed) fails the run and acks the answers, with no turn (WT-674),
+//                 also when the watch is done or another run is active. The PATCH that fails the run carries
 //                 closeQuestions: each open question of the run gets an answer from watchtower, with no wakeup
 //                 (WT-704). The poll starts the restart wakeup of an interrupted run first (resumeCut).
 //   interrupt     POST /runs/:id/interrupt (interruptRun in base.qnt): the runner stops in a turn, or the turn ends
@@ -68,8 +69,11 @@
 //                 question, and gets the answers when the run has no open question. A closed issue refuses it as
 //                 in resume: the run fails, its open questions close, and the runner acks the wakeup (WT-704).
 //   resumeChat    resume() in poll.ts with a chat-reply wakeup, and ackChat its ack at the start of the turn. A
-//                 scoping run on an issue and a dev run read the live issue first: closed (isClosed) acks the
-//                 messages, with no turn, and the run keeps its status (WT-674).
+//                 scoping run on an issue and a dev run read the live issue first, before the change to running and
+//                 its 409: closed (isClosed) gives no turn, and the run keeps its status (WT-674). The ack has
+//                 delivered false and refused true, and the api decides (refuseChatIds in base.qnt, WT-701): a
+//                 later run of the watch that can still read the messages gets them (giveBack). Else the api
+//                 withdraws them, so they do not block Mark done.
 //   markDone      markDone() and doneBlocker() in watches.ts: a message that waits blocks. A waiting scoping run
 //                 that holds its open draft, with no publish and no wakeup that waits (draftWaitRun), does not
 //                 block, and Mark done ends it done.
@@ -353,6 +357,12 @@ module issue {
   // The wakeups of a refused resume. Their ack is delivered, but no turn gave them to the agent.
   pure def refuse(x: World, b: Set[Wakeup]): World = { ...x, refusedOnClosed: x.refusedOnClosed.union(b.map(k => k.id)) }
 
+  // The messages of a refused resume (WT-701). The ack has delivered false and refused true, and the api decides under
+  // its write lock (refuseChatIds): a later run of the watch that can still read the messages gets them, else the api
+  // withdraws them. No run starts on a closed issue, so a message that waits would block Mark done.
+  def refuseChat(r: int, b: Set[Wakeup]): World = refuseChatIds(w, r, b.map(k => k.id))
+
+
   // closeQuestions of PATCH /runs/:id (WT-704): each open question of r gets an answer from watchtower, with no wakeup.
   // The failed run reads no answer, so an open question would block Mark done and have no run to resume.
   pure def closeQuestions(x: World, r: int): World =
@@ -365,20 +375,28 @@ module issue {
       .setRun(r, y => { ...y, status: Failed })
       .closeQuestions(r)
 
-  // resume() with the answers (segment 1). The turn of an answer is not a chat turn. A refused resume fails the run,
-  // then acks the answers. The poll starts the restart wakeup of an interrupted run first: resumeCut.
+
+  // resume() with the answers (segment 1). The turn of an answer is not a chat turn. The read of the issue comes
+  // before the change to running, so a refused resume needs no canResume: it fails the run, then acks the answers.
+  // The poll starts the restart wakeup of an interrupted run first: resumeCut.
   action resume(r: int): bool = {
     val b = S1::batch(r)
+    val x = w.runs.get(r)
     all {
-      S1::canResume(r),
-      w.runs.get(r).status != Interrupted,
+      b.size() > 0,
+      not(hasOpenQuestion(w, r)),
+      x.status != Running,
+      x.status != Interrupted,
+      not(x.stopped),
       if (resumeRefused(r))
         S1::w' = failRefused(w, r, b).tick()
-      else
+      else all {
+        S1::canResume(r),
         S1::w' = { ...w, wakeups: w.wakeups.map(k => if (b.contains(k)) { ...k, given: k.given + 1 } else k) }
-          .setRun(r, x => { ...x, status: Running, inTurn: true, asked: false, keepWaiting: false })
+          .setRun(r, z => { ...z, status: Running, inTurn: true, asked: false, keepWaiting: false })
           .onClosed(r)
           .tick(),
+      },
     }
   }
   action ackStart(r: int): bool = S1::ackStart(r)
@@ -402,19 +420,20 @@ module issue {
   action resumeCut(r: int): bool = {
     val b = cutWakeups(r)
     val watch = runWatch.get(r)
+    val answers = if (hasOpenQuestion(w, r)) Set() else S1::batch(r)
     all {
       b.size() > 0,
       w.runs.get(r).status == Interrupted,
-      not(w.watchDone.get(watch)),
-      activeRuns(w, watch).exclude(Set(r)).size() == 0,
+      // The read of the issue comes before the change to running and its 409, as in resume (WT-701).
       if (resumeRefused(r)) S1::w' = failRefused(w, r, b).tick()
-      else {
-        val answers = if (hasOpenQuestion(w, r)) Set() else S1::batch(r)
+      else all {
+        not(w.watchDone.get(watch)),
+        activeRuns(w, watch).exclude(Set(r)).size() == 0,
         S1::w' = { ...w, wakeups: w.wakeups.map(k =>
             if (b.contains(k)) { ...k, acked: true, given: k.given + 1 } else if (answers.contains(k)) { ...k, given: k.given + 1 } else k) }
           .setRun(r, x => { ...x, status: Running, inTurn: true, asked: hasOpenQuestion(w, r), keepWaiting: false })
           .onClosed(r)
-          .tick()
+          .tick(),
       },
     }
   }
@@ -455,22 +474,26 @@ module issue {
     }
   }
 
+  // The read of the issue comes before the change to running, so a refused resume needs no done check and no check
+  // of the other runs: the run keeps its status, and refuseChat acks the messages.
   action resumeChat(r: int): bool = {
     val b = chatBatch(r)
     val watch = runWatch.get(r)
+    val x = w.runs.get(r)
     all {
       b.size() > 0,
-      Set(Waiting, Done, Failed).contains(w.runs.get(r).status),
-      not(w.watchDone.get(watch)),
-      activeRuns(w, watch).exclude(Set(r)).size() == 0,
-      // A refused resume acks the messages as delivered, and the run keeps its status.
-      if (resumeRefused(r))
-        S1::w' = { ...w, wakeups: w.wakeups.map(k => if (b.contains(k)) { ...k, acked: true } else k) }.refuse(b).tick()
-      else
+      x.status != Running,
+      not(x.stopped),
+      if (resumeRefused(r)) S1::w' = refuseChat(r, b).tick()
+      else all {
+        Set(Waiting, Done, Failed).contains(x.status),
+        not(w.watchDone.get(watch)),
+        activeRuns(w, watch).exclude(Set(r)).size() == 0,
         S1::w' = { ...w, wakeups: w.wakeups.map(k => if (b.contains(k)) { ...k, given: k.given + 1 } else k) }
           .setRun(r, z => { ...z, status: Running, inTurn: true, asked: false, keepWaiting: z.status == Waiting })
           .onClosed(r)
           .tick(),
+      },
     }
   }
 
@@ -563,8 +586,9 @@ module issue {
   // No scoping run starts a turn on an issue that is Done or Canceled in Linear.
   val noScopingOnClosed = w.startsOnClosed.forall(r => w.runs.get(r).kind != Scoping)
 
-  // An answer or a message that the store records as delivered went to a turn, or a resume refused it on a closed
-  // issue (WT-674). deliveredMeansGiven of segment 1 has no closed issue.
+  // An answer or a message that the store records as delivered went to a turn, or a resume refused the answer on a
+  // closed issue (WT-674). The ack of a refused message is not delivered (WT-701). deliveredMeansGiven of segment 1
+  // has no closed issue.
   val deliveredMeansGiven = w.wakeups.forall(k => (k.acked and k.delivered) implies (k.given >= 1 or w.refusedOnClosed.contains(k.id)))
 
   // The overseer decides a sighting only as Jev's hint says.
@@ -576,9 +600,10 @@ module issue {
   // A watch with an issue that is done has no message that waits for its agent.
   val doneWatchHasNoMessage = ISSUE_WATCHES.forall(watch => w.watchDone.get(watch) implies not(messageWaits(watch)))
 
-  // A message that the stop of its run gave back waits again, until a later message wakes it.
+  // A message that the stop of its run or a refused resume gave back waits again, until a later message wakes it. A
+  // message that the api withdrew at a refused resume (refusedOnClosed) does not wait.
   val givenBackWaits = WATCHES.forall(watch => w.wakeups.forall(k => and {
-    k.reason == ChatReply, runWatch.get(k.runId) == watch, k.acked, not(k.delivered),
+    k.reason == ChatReply, runWatch.get(k.runId) == watch, k.acked, not(k.delivered), not(w.refusedOnClosed.contains(k.id)),
     not(w.wakeups.exists(j => j.reason == ChatReply and runWatch.get(j.runId) == watch and j.id > k.id)),
   } implies w.msgWaits.get(watch)))
 
@@ -870,17 +895,21 @@ module issue {
         S1::answerWakeups(1).forall(k => k.acked and k.given == 0), w.startsOnClosed == Set(),
       })
 
-  // The user closes the issue while the scoping run waits for the publish. A message gets no turn: the resume acks
-  // it, and the run keeps its status (WT-674).
+  // The user closes the issue while the scoping run waits for the publish. A message gets no turn, and the run keeps
+  // its status (WT-674). The run is the latest of its watch, so the api withdraws the message: it does not wait, and
+  // Mark done can run (WT-701).
   run scopingChatOnClosedTest =
     init
       .then(createIssue(1, InScoping)).then(sync(1))
       .then(decide(ByUser, 1, Scope, 2, 2)).then(claim(2)).then(endTurn(2, Waiting))
       .then(moveIssue(1, IssueDone)).then(sendMessage(2)).then(resumeChat(2))
       .expect(and {
-        inv, w.runs.get(2).status == Waiting, not(w.runs.get(2).inTurn), not(messageWaits(2)),
-        w.wakeups.forall(k => k.acked and k.delivered and k.given == 0), w.startsOnClosed == Set(),
+        inv, w.runs.get(2).status == Waiting, not(w.runs.get(2).inTurn), not(messageWaits(2)), canMarkDone(2),
+        w.wakeups.forall(k => k.acked and not(k.delivered) and k.given == 0 and w.refusedOnClosed.contains(k.id)),
+        w.startsOnClosed == Set(),
       })
+      .then(markDone(2))
+      .expect(and { inv, w.watchDone.get(2) })
 
   // The same for a dev run: an answer on a closed issue fails the run, and a message leaves the run as it is (WT-674).
   run devResumeOnClosedTest =
@@ -895,9 +924,48 @@ module issue {
       .then(claim(2)).then(endTurn(2, Done))
       .then(moveIssue(1, IssueCanceled)).then(sendMessage(2)).then(resumeChat(2))
       .expect(and {
-        inv, w.runs.get(2).status == Done, not(w.runs.get(2).inTurn),
-        w.wakeups.forall(k => k.acked and k.delivered), w.startsOnClosed == Set(),
+        inv, w.runs.get(2).status == Done, not(w.runs.get(2).inTurn), not(messageWaits(2)), canMarkDone(2),
+        w.wakeups.forall(k => k.acked and not(k.delivered) and w.refusedOnClosed.contains(k.id)), w.startsOnClosed == Set(),
       })
+      .then(markDone(2))
+      .expect(and { inv, w.watchDone.get(2) })
+
+  // A message to the scoping run waits for its resume, and the dev run after the publish starts. The user then closes
+  // the issue. The resume reads the issue before the change to running and its 409 (another run is active), and
+  // refuses the message. The dev run is the latest run of the watch, and it can read the message: the api gives the
+  // message back to the dev run (WT-701). The resume of the dev run after its turn refuses the message again. That run
+  // is the latest, so the api withdraws the message, and Mark done can run.
+  run chatOnClosedLaterRunTest =
+    devPublished
+      .then(sendMessage(2)).then(sync(1)).then(queueDev(1, 6, true)).then(claim(6))
+      .then(moveIssue(1, IssueDone)).then(resumeChat(2))
+      .expect(and {
+        inv, w.runs.get(2).status == Done, w.runs.get(6).status == Running,
+        w.wakeups.exists(k => k.runId == 2 and k.acked and not(k.delivered)), w.wakeups.forall(k => k.runId == 2 implies not(w.refusedOnClosed.contains(k.id))),
+        chatBatch(6).size() == 1, not(w.msgWaits.get(2)), messageWaits(2), not(canMarkDone(2)),
+      })
+      .then(endTurn(6, Done)).then(resumeChat(6))
+      .expect(and { inv, w.runs.get(6).status == Done, not(messageWaits(2)), canMarkDone(2) })
+      .then(markDone(2))
+      .expect(and { inv, w.watchDone.get(2) })
+
+  // A message to the scoping run waits for its resume, and the sync queues the dev run after the publish. The user then
+  // closes the issue, and the claim of the dev run fails with no session. The resume of the scoping run refuses the
+  // message. The dev run is the latest run of the watch, but it cannot read the message, so the api withdraws the
+  // message: it does not wait for good, and Mark done can run (WT-898).
+  run chatOnClosedFailedLaterRunTest =
+    devPublished
+      .then(sendMessage(2)).then(sync(1)).then(queueDev(1, 6, true))
+      .then(moveIssue(1, IssueDone)).then(claim(6))
+      .expect(and { inv, w.runs.get(6).status == Failed, not(w.runs.get(6).session) })
+      .then(resumeChat(2))
+      .expect(and {
+        inv, w.runs.get(2).status == Done, latestRun(2) == 6,
+        w.wakeups.forall(k => k.runId == 2 implies (k.acked and not(k.delivered) and w.refusedOnClosed.contains(k.id))),
+        not(w.msgWaits.get(2)), not(messageWaits(2)), canMarkDone(2),
+      })
+      .then(markDone(2))
+      .expect(and { inv, w.watchDone.get(2) })
 
   // The store has the issue as Done: POST /watches and Start run refuse a scoping run on it (WT-592).
   run scopingOnClosedStoreTest =
