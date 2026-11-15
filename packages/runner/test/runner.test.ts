@@ -2260,12 +2260,12 @@ describe("wakeups", () => {
 // A resume reads the live issue of a scoping run on an issue, a dev, handoff, merge or answer run before the change to
 // running (WT-674, WT-717).
 describe("a resume on a closed issue", () => {
-  const CUT_REASONS = new Set(["runner-restarted", "usage-limit"]);
+  const CUT_REASONS = new Set(["runner-restarted", "usage-limit", "drained"]);
   const kinds = [
     { kind: "scoping" as const, name: "scoping", over: {} },
     { kind: "dev" as const, name: "dev", over: { branch: "greg/wt-12-store-the-runs", worktree: "/wt/WT-12" } },
   ];
-  const answerReasons = ["question-answered", "review-answered", "review-disputed", "runner-restarted", "usage-limit"] as const;
+  const answerReasons = ["question-answered", "review-answered", "review-disputed", "runner-restarted", "usage-limit", "drained"] as const;
   const refOf = (reason: string) => (reason === "chat-reply" ? "m1" : reason === "question-answered" ? "q1" : "run1");
   const closedAt = "2026-11-01T09:00:00.000Z";
   // Done and Canceled are closed by their status. Released is closed only by its closedAt.
