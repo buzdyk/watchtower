@@ -54,6 +54,9 @@ Rejected:
 - With `auto_merge: rules`, the `merge_hold_paths` of `WT` keep each default hold path: a save that
   drops one gets 400. With `auto_merge: never`, and for another team, the save does not check the
   list.
+- A PR that adds a default hold path makes each save of the `WT` settings with `auto_merge: rules`
+  get 400 until its `merge_hold_paths` keep the new path. The api does not check the current
+  version again, so the runner reads it as before.
 - A change to a setting applies to the next decision of the runner, with no PR and no restart.
 - A run cannot change the settings of its team. A PR that changes a check file waits for a
   person, because the check files are hold paths.
