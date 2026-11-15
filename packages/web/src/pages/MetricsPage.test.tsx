@@ -181,18 +181,27 @@ describe("Metrics page", () => {
   it("marks the time and the cost of a PR with a run that is not over as at least the value", async ({ signal }) => {
     const user = setupUser(signal);
     const pr = METRICS_PRS[3]!;
+    // The running run waited 10 min for an answer after its first turn of 3 min, and its second turn runs.
     const running = metricsRun("r32", "2026-11-13T07:00:00.000Z", 2, 0, {
       status: "running",
       endedAt: null,
       spanMs: null,
       usage: usage({ inputTokens: 1000, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, costUsd: 0.3, queries: 1 }),
+      turns: [
+        { n: 1, queuedAt: "2026-11-13T07:00:00.000Z", startedAt: "2026-11-13T07:02:00.000Z", endedAt: "2026-11-13T07:05:00.000Z", endStatus: "waiting", wakeupReason: null },
+        { n: 2, queuedAt: "2026-11-13T07:15:00.000Z", startedAt: "2026-11-13T07:16:00.000Z", endedAt: null, endStatus: null, wakeupReason: "question-answered" },
+      ],
     });
     const v = view(fakeClient({ metricsPrs: () => Promise.resolve([{ ...pr, runs: [...pr.runs, running] }]) }), RANGE);
     const none = await within(page(v)).findByRole("region", { name: /^none/ });
     const timeRow = within(table(none, "PRs")).getAllByRole("row")[1]!;
-    const [, , , runs, , other] = within(timeRow).getAllByRole("cell");
-    expect(runs).toHaveTextContent("≥at least 40m 0s");
+    const [, , , runs, between, other] = within(timeRow).getAllByRole("cell");
+    expect(runs).toHaveTextContent("≥at least 43m 0s");
     expect(within(runs!).getByTitle(PARTIAL_TITLE)).toHaveAttribute("aria-hidden", "true");
+    expect(between).toHaveTextContent("≥at least 10m 0s");
+    expect(within(between!).getByTitle(PARTIAL_TITLE)).toBeInTheDocument();
+    const dayBetween = within(within(table(none, /By day/)).getAllByRole("row")[1]!).getAllByRole("cell")[5]!;
+    expect(dayBetween).toHaveTextContent("≥at least 10m 0s / 10m 0s");
     expect(other).toHaveTextContent(/^≈/);
     await user.click(v.getByRole("tab", { name: "Cost" }));
     const costRow = within(table(group(v, /^none/), "PRs")).getAllByRole("row")[1]!;
