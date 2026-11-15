@@ -298,6 +298,34 @@ describe("stop of a run", () => {
     expect(statusWrites()).toHaveLength(1);
   });
 
+  it.each(["dev", "merge"] as const)(
+    "in the git fetch before the turn of a %s resume: git gets the abort, and the resume ends only after git exits",
+    async (kind) => {
+      const { fake, runner, calls, github, lines, statusWrites } = setup();
+      fake.runs.get.mockResolvedValue(run({ kind, status: "waiting", sdkSessionId: "sdk-1", issue: "WT-12", worktree: "/repo/.worktrees/wt-12", branch: "b" }));
+      const git = untilExit();
+      github.fetch.mockImplementationOnce((input) => git.step(input.signal));
+      fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "w1", reason: "question-answered", refId: "q1" })]);
+      await runner.poll();
+      await vi.waitFor(() => expect(github.fetch).toHaveBeenCalled());
+      fake.wakeups.pending.mockResolvedValueOnce([stoppedWakeup()]);
+      const polled = runner.poll();
+      await vi.waitFor(() => expect(git.seen[0]!.aborted).toBe(true));
+      expect(git.seen[0]!.reason).toBe(STOPPED_BY_USER);
+      const idle = runner.idle();
+      expect(await isSettled(idle)).toBe(false);
+      git.exited.resolve();
+      await polled;
+      await idle;
+      expect(calls).toEqual([]);
+      // The change to running only.
+      expect(statusWrites()).toHaveLength(1);
+      // A stop is not a failed fetch.
+      expect(lines.filter((l) => l.includes("git fetch origin failed"))).toEqual([]);
+      expect(lines).toContain("run run1: the user stopped the run before its turn. The runner starts no turn.");
+    },
+  );
+
   it("during the acks of a turn on a PR that the check did not find: no stop activity, as no agent ran", async () => {
     const { fake, runner, calls, processes } = setup();
     fake.runs.get.mockResolvedValue(run({ kind: "handoff", status: "waiting", sdkSessionId: "sdk-1", worktree: "/wt", branch: null }));

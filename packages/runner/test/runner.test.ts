@@ -1237,7 +1237,7 @@ describe("wakeups", () => {
     const running = fake.runs.update.mock.calls.findIndex(([, set]) => (set as { status?: string }).status === "running");
     expect(fake.runs.update.mock.invocationCallOrder[running]).toBeLessThan(worktrees.ensureWorktree.mock.invocationCallOrder[0]!);
     expect(fake.runs.update).toHaveBeenCalledWith("run1", { worktree: "/repo/.worktrees/wt-12-again" });
-    expect(github.fetch).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12-again" });
+    expect(github.fetch).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12-again", signal: expect.any(AbortSignal) });
     expect(calls).toHaveLength(1);
     expect(calls[0]!.options.cwd).toBe("/repo/.worktrees/wt-12-again");
     expect(logs).toContain("run run1: /repo/.worktrees/wt-12 was gone, make worktree made /repo/.worktrees/wt-12-again");

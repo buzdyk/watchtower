@@ -2740,7 +2740,7 @@ describe("dev runs", () => {
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "w1", reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
     await runner.idle();
-    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/wt" }]]);
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/wt", signal: expect.any(AbortSignal) }]]);
     // The fetch ends before the turn starts: the ack of the wakeup is at the start of the turn.
     expect(github.fetch.mock.invocationCallOrder[0]).toBeLessThan(fake.wakeups.ack.mock.invocationCallOrder[0]!);
     expect(calls).toHaveLength(1);
@@ -5433,7 +5433,7 @@ describe("merge runs", () => {
     pending.resolve();
     await check;
     await runner.idle();
-    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo/.worktrees/wt-12" }]]);
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo/.worktrees/wt-12", signal: expect.any(AbortSignal) }]]);
     // The fetch ends before the turn starts: the ack of the wakeup is at the start of the turn.
     expect(github.fetch.mock.invocationCallOrder[1]).toBeLessThan(fake.wakeups.ack.mock.invocationCallOrder[0]!);
     expect(calls).toHaveLength(1);
