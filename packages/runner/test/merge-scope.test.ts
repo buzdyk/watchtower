@@ -225,6 +225,9 @@ describe("the since of the scope merge (WT-895)", () => {
 
   it("gives null for a done handoff run of an earlier PR of the watch", () => {
     expect(mergeScopeSince([r("h1", "handoff", "done", -5), r("m1", "merge", "done")], [round("h1")], OPENED)).toBeNull();
+  });
+
+  it("with no prOpenedAt, counts each done handoff run", () => {
     expect(mergeScopeSince([r("h1", "handoff", "done", -5), r("m1", "merge", "done")], [round("h1")], null)).toBe(SINCE);
   });
 

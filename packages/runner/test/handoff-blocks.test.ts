@@ -61,7 +61,7 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
     });
   }
 
-  // The scope merge (WT-895): a scope block before the review and before the proof of each value.
+  // The scope merge: a scope block before the review and before the proof of each value.
   describe("the merge scope", () => {
     const since = "a".repeat(40);
     const commits = ["b".repeat(40), "c".repeat(40)];
@@ -77,7 +77,11 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
         const prompt = handoffPrompt(42, scoped);
         expect(prompt).toContain(`review ${shape.review}, scope the merge since ${since}.`);
         // The scope block names since and each commit, and the steps keep their headings.
-        for (const sha of [since, ...commits]) expect(fill(BLOCKS.mergeScopeReview, list)).toContain(sha);
+        const out = handoffBlocks(42, scoped);
+        for (const sha of [since, ...commits]) {
+          expect(out[1]).toContain(sha);
+          expect(out[4]).toContain(sha);
+        }
         expect(steps(prompt).map((s) => s.slice(3, 5))).toEqual(["0.", "1.", "2.", "3.", "4.", "5.", "6."]);
         expect(handoffSkills(scoped)).toEqual(handoffSkills(shape));
       });
@@ -91,6 +95,9 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
       expect(blocks[1]).toContain("post no finding");
       expect(blocks[4]).toBe(fill(BLOCKS.mergeScopeProof, "- no commit"));
       expect(blocks).not.toContain(fill(BLOCKS.mergeScopeReview, "- no commit"));
+      // The review and the proof name since.
+      expect(blocks[1]).toContain(since);
+      expect(blocks[4]).toContain(since);
     });
 
     it("tell the review to read the remerge diff of a merge commit, git show of another commit, and the commits of step 0", () => {
