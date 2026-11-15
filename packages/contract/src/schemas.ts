@@ -1361,7 +1361,8 @@ export const UpdateRun = z
     // running with it makes the turn of the run the turn of this process. A second runner that read the same
     // wakeup is not a retry: it gets 409 RUN_IS_RUNNING. A change to waiting, done or failed with it gets 409
     // RUN_TURN_OF_OTHER_RUNNER when the turn of the run is of another process, or when the run is interrupted.
-    // That change keeps the runner of the turn. Without it: no check.
+    // That change keeps the runner of the turn. Without it: no check of the turn, and a change to done of a dev run
+    // with no PR after the write, or a clear of the PR of a done dev run, gets 409 DEV_RUN_DONE_NEEDS_PR.
     runner: z.uuid(),
     // Only with status failed. Each open question of the run gets this answer, from watchtower, with no wakeup, in the
     // write that fails the run: no run reads the answer, and the open question does not block Mark done (WT-704).
@@ -1435,6 +1436,9 @@ export const RUN_TURN_OF_OTHER_RUNNER = "the turn of the run is of another runne
 // status or an error, a heartbeat, a publish of the draft of the run, a question of the run, or a finding of a
 // review of the run.
 export const RUN_IS_STOPPED = "the run is stopped";
+// The error of the 409 of a PATCH with no runner to done of a dev run with no PR, or that clears the PR of a done dev
+// run. The end of the runner checks for a hand back or a document with no branch work (ADR 0028).
+export const DEV_RUN_DONE_NEEDS_PR = "only the runner ends a dev run with no PR done";
 // The error of the 409 of a PATCH with handoffShape or handedBack on a run that is not a handoff run.
 export const NOT_A_HANDOFF_RUN = "the run is not a handoff run";
 // The error of the 409 of a PATCH with handoffShape on a run that has another shape: the runner sets it once.

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { runs, watches } from "../src/db/schema.ts";
 import { requireNoActiveRun } from "../src/routes/runs.ts";
 import {
+  END_RUNNER,
   agentRun,
   answerInput,
   decisionInput,
@@ -137,7 +138,7 @@ describe("watches", () => {
     await syncTodo(client);
     const dev = await client.runs.create({ watchId: first.watch.id, kind: "dev" });
     const other = await client.watches.create({ issue: "WT-2", prompt: "Explore" });
-    await client.runs.update(dev.id, { status: "done" });
+    await client.runs.update(dev.id, { status: "done", runner: END_RUNNER });
     await client.watches.done(first.watch.id);
     const second = await client.watches.create({ issue: "WT-1" });
 
@@ -1015,7 +1016,7 @@ describe("start a run in a watch", () => {
     expect(got.issueStatus).toBe("Todo");
     expect(got.runs.map((r) => r.kind)).toEqual(["scoping", "dev"]);
     // No message: the prompt is empty, and the run starts from the issue only.
-    await client.runs.update(body.id, { status: "done" });
+    await client.runs.update(body.id, { status: "done", runner: END_RUNNER });
     expect(await client.watches.startRun(watch.id, { kind: "dev" })).toMatchObject({ prompt: "", status: "queued" });
   });
 
