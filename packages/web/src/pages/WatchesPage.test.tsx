@@ -335,17 +335,17 @@ describe("done list", () => {
       }),
       "/watches/done",
     );
-    const [onMerge, reopened, marked, plain] = (await v.findAllByRole("article")) as HTMLElement[];
+    const [onMerge, mergeTimes, marked, plain] = (await v.findAllByRole("article")) as HTMLElement[];
     const header = onMerge!.querySelector(".card-meta") as HTMLElement;
     expect(header).toHaveTextContent(/^WT-1WT-1: .+Linear status Done\d+ runs?Done .+Closed on merge/);
     expect(within(header).getByText("Closed on merge")).toHaveClass("badge-merged");
     expect(onMerge).not.toHaveTextContent("Marked done");
-    for (const card of [reopened, marked, plain]) {
+    for (const card of [mergeTimes, marked, plain]) {
       expect(card).not.toHaveTextContent("Closed on merge");
       expect(within(card!).getByText("Marked done")).toHaveClass("badge-watch-done");
     }
     // A done watch shows no PR merged badge.
-    for (const card of [onMerge, reopened, marked]) expect(card).not.toHaveTextContent("PR merged");
+    for (const card of [onMerge, mergeTimes, marked]) expect(card).not.toHaveTextContent("PR merged");
   });
 
   it("shows on an issue watch card the badge of how the watch became done", async () => {
