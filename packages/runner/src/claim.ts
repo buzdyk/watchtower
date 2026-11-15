@@ -453,7 +453,7 @@ export function createClaim({
     if (stopped()) return;
     const dev = queued.filter((r) => r.kind === "dev" && !r.worktree);
     for (const id of holdLines.keys()) if (!dev.some((r) => r.id === id)) holdLines.delete(id);
-    const check = order.check();
+    const check = order.check(stopped);
     for (const r of dev) {
       try {
         const { heldBy } = await check(r);

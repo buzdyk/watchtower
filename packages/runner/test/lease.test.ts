@@ -341,6 +341,33 @@ describe("a claim call that hangs at the stop", () => {
     expect(reads()).toBe(before);
     expect(a.logs.slice(lines).filter((line) => line.includes("the hold check failed"))).toEqual([]);
   });
+
+  it("makes no other read of the hold check when a read of the check answers after the stop", async () => {
+    const { fake, client } = fakeClient();
+    const a = runnerOn(client, A);
+    const gate = deferred();
+    const queued = [run({ id: "run-q1", issue: "WT-1", kind: "dev", status: "queued", heldBy: [] })];
+    const list = fake.runs.listReadable.getMockImplementation()!;
+    // The read of the earlier runs of WT-1 does not answer until the stop. Then it gives no run.
+    fake.runs.listReadable.mockImplementation((input) => {
+      if (input?.status === "queued") return Promise.resolve({ runs: queued, unreadable: [] });
+      if (input?.issue === "WT-1") return gate.promise.then(() => ({ runs: [], unreadable: [] }));
+      return list(input);
+    });
+    const stop = new AbortController();
+    const exit = serveUntilStop(a.runner, stop.signal);
+    await vi.waitFor(() => expect(fake.runs.listReadable).toHaveBeenCalledWith(expect.objectContaining({ issue: "WT-1" })));
+    await settled();
+
+    stop.abort();
+    expect(await exit).toBe(0);
+    const calls = allCalls(fake);
+    gate.resolve();
+    await settled();
+    expect(allCalls(fake)).toBe(calls);
+    expect(fake.issues.get).not.toHaveBeenCalled();
+    expect(fake.issues.syncStatus).not.toHaveBeenCalled();
+  });
 });
 
 describe("a poll call that hangs at a lost lease", () => {
