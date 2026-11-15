@@ -1,8 +1,8 @@
-import { randomUUID } from "node:crypto";
 import { isClosed, RELEASE_TEST_BRANCH, type Team, type Watch } from "@watchtower/contract";
 import type { GitHubPort } from "./github.ts";
 import type { LinearPort } from "./linear.ts";
 import { isTestPrUrl, prOf } from "./pr-url.ts";
+import { stableIssueId } from "./publish.ts";
 import type { TeamClient } from "./team.ts";
 
 // The test PR of the release checks (ADR 0027): the open PR of RELEASE_TEST_BRANCH in the target repo, with its open
@@ -96,15 +96,17 @@ export function createTestPr({
     return { url, openedAt: new Date(now()).toISOString() };
   }
 
-  // The open issue of the team with the title of the test PR in the store, the newest first, else a new issue.
-  async function testIssue(): Promise<string> {
+  // The open issue of the team with the title of the test PR in the store, the newest first, else a new issue. The id of
+  // the new issue comes from the team, the branch and the PR: the store syncs Linear about each 60 s, so a retry before
+  // the sync gets the issue that Linear made, not a second issue.
+  async function testIssue(pr: number): Promise<string> {
     const issues = await step("the read of the issues", () => client.issues.list());
     const open = issues
       .filter((i) => i.team === team && i.title === TEST_ISSUE_TITLE && !isClosed(i))
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
     if (open) return open.key;
     const key = await step("the Linear issue of the test PR", () =>
-      linear.createIssue({ id: randomUUID(), team, title: TEST_ISSUE_TITLE, description: ISSUE_DESCRIPTION, status: ISSUE_STATUS }),
+      linear.createIssue({ id: stableIssueId(`test-pr:${team}:${RELEASE_TEST_BRANCH}:${pr}`), team, title: TEST_ISSUE_TITLE, description: ISSUE_DESCRIPTION, status: ISSUE_STATUS }),
     );
     log(`test PR: the runner made the Linear issue ${key}`);
     return key;
@@ -135,7 +137,7 @@ export function createTestPr({
       const number = prOf(pr.url).pr;
       const watches = await step("the read of the watches", () => client.watches.list());
       const watched = watches.some((w) => w.doneAt === null && w.issue !== null && isTestPrUrl(w.prUrl, number, repo));
-      if (!watched) await startWatch(await testIssue(), pr);
+      if (!watched) await startWatch(await testIssue(number), pr);
       return { pr: number, repo };
     } catch (err) {
       const error = err instanceof StepError ? err.message : `the setup of the test PR failed: ${String(err)}`;

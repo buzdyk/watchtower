@@ -22,15 +22,21 @@ const SCOPED_FROM = new Set([NEW_STATUS, "Scoping"]);
 // A cancel moves an issue to Canceled only from these statuses. Work that started does not get canceled.
 const CANCEL_FROM = new Set([NEW_STATUS, "Scoping", "Todo"]);
 
-// Linear reads the issue as a UUID v4. A retry of step 1 gets the same id, so Linear makes no second
-// issue when it created the issue and the runner lost the response. The id has no run: a doc ref of the
-// root is one issue in Linear, also after a later run takes the draft.
-export function publishId(root: string, ref: string): string {
-  const hex = createHash("sha256").update(`draft:${root}:${ref}`).digest("hex").slice(0, 32).split("");
+// A UUID v4 from the sha256 of the seed: the same seed gives the same id. Linear reads it as the id of a new issue,
+// and createIssue gives the issue with the id when Linear has one, so a retry makes no second issue.
+export function stableIssueId(seed: string): string {
+  const hex = createHash("sha256").update(seed).digest("hex").slice(0, 32).split("");
   hex[12] = "4";
   hex[16] = ((parseInt(hex[16]!, 16) & 0x3) | 0x8).toString(16);
   const h = hex.join("");
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
+// Linear reads the issue as a UUID v4. A retry of step 1 gets the same id, so Linear makes no second
+// issue when it created the issue and the runner lost the response. The id has no run: a doc ref of the
+// root is one issue in Linear, also after a later run takes the draft.
+export function publishId(root: string, ref: string): string {
+  return stableIssueId(`draft:${root}:${ref}`);
 }
 
 // The epic as Linear has it now: the root first, then its children.

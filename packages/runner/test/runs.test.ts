@@ -7,7 +7,7 @@ import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { describe, expect, it, vi } from "vitest";
 import { createCheckout } from "../src/checkout.ts";
 import { LinearLastingError, type LinearIssue } from "../src/linear.ts";
-import { textHash } from "../src/publish.ts";
+import { stableIssueId, textHash } from "../src/publish.ts";
 import { CONTRACT_STOP, PROJECT_CONTRACT_STOP } from "../src/claim.ts";
 import { fixedSettings } from "../src/config.ts";
 import { createRunner, linearNote, type RunnerDeps } from "../src/runner.ts";
@@ -10782,6 +10782,29 @@ describe("check runs", () => {
       await runner.idle();
       expect(append(calls[0]!.options)).toContain("so you have no test tools: the Linear issue of the test PR failed: Linear: no workflow state In Review");
       expect(fake.watches.create).not.toHaveBeenCalled();
+    });
+
+    // The store syncs Linear about each 60 s: a retry before the sync does not see the issue that the runner made. The id
+    // of the issue comes from the team, the branch and the PR, so Linear gives the same issue, not a second one.
+    it("gives the Linear issue of the test PR the same id at a retry, after the start of the watch failed", async () => {
+      const { fake, runner, calls, github, linear } = setup({ queue: [checkRun()], env, script: passAll, repos, releaseCheckWrites: true });
+      withChecks(fake);
+      withTestPr(github, TEST_URL);
+      fake.issues.list.mockResolvedValue([]);
+      fake.watches.list.mockResolvedValue([]);
+      fake.watches.create.mockRejectedValueOnce(new Error("HTTP 503"));
+      await runner.claim();
+      await runner.idle();
+      expect(append(calls[0]!.options)).toContain("the start of the test watch failed: HTTP 503");
+      fake.runs.claim.mockResolvedValueOnce(checkRun());
+      await runner.claim();
+      await runner.idle();
+      expect(linear.createIssue).toHaveBeenCalledTimes(2);
+      const [first, second] = linear.createIssue.mock.calls.map(([input]) => input.id);
+      expect(first).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+      expect(second).toBe(first);
+      expect(first).toBe(stableIssueId("test-pr:WT:watchtower/release-checks:123"));
+      expect(stableIssueId("test-pr:WT:watchtower/release-checks:124")).not.toBe(first);
     });
 
     // ADR 0036: each check run reads release_check_writes of the store at its turn. The same check run is claimed three
