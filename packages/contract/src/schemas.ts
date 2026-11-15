@@ -2904,7 +2904,9 @@ export const JevExtractionRow = z.object({
 // blocker that a light review misses.
 export const JevOutcome = z.enum(["clean", "found"]);
 // handoff: the handoff runs of the watches of the team created in the range, by the week of createdAt, with the Jev
-// model of the shape and an outcome. A run with no Jev answer (model null) or no outcome is not in it.
+// model of the shape and an outcome. Only a review that Jev picked counts: reviewReason jev or jev-unsure. A run with no
+// Jev answer (model null), with a review that a rule forced (size, review-path, hold-path), or with no outcome is not
+// in it. Only the size rule gives skim, so no row has the skim review.
 export const JevHandoffRow = z.object({
   model: z.string(),
   week: z.string(),

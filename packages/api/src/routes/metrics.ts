@@ -184,7 +184,7 @@ export function metricsRoutes(db: Api) {
     })
     // The hints and the handoff shapes of Jev against the final decision, counted by Jev model and week. One query
     // gives the hints for EXTRACTION_QUESTION of the extractions that the user decided, with the start of their
-    // filing, and one the handoff runs with a Jev answer and an outcome.
+    // filing, and one the handoff runs whose review Jev picked, with an outcome.
     .get("/jev", async (c) => {
       const query = validate(MetricsQuery, c.req.query());
       const { from, to } = rangeOf(query);
@@ -223,11 +223,13 @@ export function metricsRoutes(db: Api) {
             eq(runs.kind, "handoff"),
             isNotNull(runs.handoffOutcome),
             sql`${runs.handoffShape}->>'model' is not null`,
+            // Only a review that Jev picked: a review that a rule forced (size, review-path, hold-path) is not a pick of Jev.
+            sql`${runs.handoffShape}->>'reviewReason' in ('jev', 'jev-unsure')`,
             gte(runs.createdAt, from),
             lte(runs.createdAt, to),
           ),
         );
-      // The where keeps only the rows with a shape with a model and an outcome.
+      // The where keeps only the rows with a shape with a model, a review reason of Jev and an outcome.
       const handoff = countBy(
         handoffs.map((r) => {
           const shape = r.shape as HandoffShape;

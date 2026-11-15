@@ -258,6 +258,7 @@ const shapes = {
   noJev: { proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev", model: null, pOutput: null, pLight: null, outputThreshold: null, lightThreshold: null, skimMaxLines: null, reviewPaths: null },
   outputLight: { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: JEV, ...jev },
   outputSkim: { proof: "output", proofReason: "jev", review: "skim", reviewReason: "size", model: JEV, ...jev, pLight: 0.5 },
+  pathFull: { proof: "output", proofReason: "jev", review: "full", reviewReason: "review-path", model: JEV, ...jev, reviewPaths: ["packages/api/src/db/schema.ts"] },
   shotsFull: { proof: "shots", proofReason: "jev-unsure", review: "full", reviewReason: "jev-unsure", model: JEV, ...jev, pOutput: 0.5, pLight: 0.5 },
 } satisfies Record<string, HandoffShape>;
 const outcomes = {
@@ -357,7 +358,7 @@ describe("GET /metrics/jev", () => {
     const { client, db } = await setup();
     // skim or light with found: the pick was too light.
     await handoff(client, db, "WT-1", "2026-11-10T09:00:00.000Z", shapes.outputLight, outcomes.regrill);
-    await handoff(client, db, "WT-2", "2026-11-10T10:00:00.000Z", shapes.outputSkim, outcomes.defect);
+    await handoff(client, db, "WT-2", "2026-11-10T10:00:00.000Z", shapes.outputLight, outcomes.defect);
     // light with clean, twice.
     await handoff(client, db, "WT-3", "2026-11-11T09:00:00.000Z", shapes.outputLight, outcomes.clean);
     await handoff(client, db, "WT-4", "2026-11-12T09:00:00.000Z", shapes.outputLight, outcomes.clean);
@@ -365,8 +366,7 @@ describe("GET /metrics/jev", () => {
     await handoff(client, db, "WT-5", "2026-11-03T09:00:00.000Z", shapes.shotsFull, outcomes.fullClean);
     expect((await client.metrics.jev(range)).handoff).toEqual([
       { model: JEV, week: WEEK_2, review: "light", proof: "output", outcome: "clean", count: 2 },
-      { model: JEV, week: WEEK_2, review: "light", proof: "output", outcome: "found", count: 1 },
-      { model: JEV, week: WEEK_2, review: "skim", proof: "output", outcome: "found", count: 1 },
+      { model: JEV, week: WEEK_2, review: "light", proof: "output", outcome: "found", count: 2 },
       { model: JEV, week: WEEK_1, review: "full", proof: "shots", outcome: "clean", count: 1 },
     ]);
   });
@@ -375,6 +375,13 @@ describe("GET /metrics/jev", () => {
     const { client, db } = await setup();
     await handoff(client, db, "WT-1", "2026-11-10T09:00:00.000Z", shapes.shotsFull, outcomes.sliceBlocker);
     expect((await client.metrics.jev(range)).handoff).toEqual([{ model: JEV, week: WEEK_2, review: "full", proof: "shots", outcome: "found", count: 1 }]);
+  });
+
+  it("leaves out a review that a rule forced: a full review for review-path, a skim review for size", async () => {
+    const { client, db } = await setup();
+    await handoff(client, db, "WT-1", "2026-11-10T09:00:00.000Z", shapes.pathFull, outcomes.clean);
+    await handoff(client, db, "WT-2", "2026-11-10T09:00:00.000Z", shapes.outputSkim, outcomes.defect);
+    expect((await client.metrics.jev(range)).handoff).toEqual([]);
   });
 
   it("leaves out a handoff run with no Jev answer, with no outcome, out of the range or of another team", async () => {
