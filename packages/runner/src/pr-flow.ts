@@ -225,10 +225,9 @@ export function createPrFlow({
       noConflicts.set(issue, commits);
       return false;
     }
-    // A merge run works on the PR of the watch, whose base is prBase. Another open PR of the branch, or another
-    // base, fails the run at its start. An open PR of another repo with the same number is not the PR of the watch
-    // (ADR 0013). A failed read of the repo name throws: the check logs it and keeps no noOpenPr, so the next
-    // check asks again.
+    // A merge run works on the PR of the watch, whose base is prBase (ADR 0013). Another open PR of the branch, or
+    // another base, fails the run at its start. A failed read of the repo name throws: the check logs it and keeps
+    // no noOpenPr, so the next check asks again.
     const open = await github.findOpenPr({ cwd: root, branch });
     if (!open || !w.prUrl || !(await samePrOfRepo(open.url, w.prUrl))) {
       if (open) log(`merge check ${issue}: the open PR of ${branch} is ${open.url}, not the PR of the watch ${w.prUrl}`);

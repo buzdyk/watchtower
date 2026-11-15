@@ -823,8 +823,7 @@ export function createAgentTurn({
   // branch, for example a PR that a user opened. Throws when the branch has no open PR, or another one.
   // The watch takes the time that the PR opened on GitHub, not the time of the run.
   // After a rename or a move of the repo, gh gives the PR a new URL. The run works on that URL, and the watch
-  // keeps its URL and the time of the open: GitHub redirects the old URL. An open PR of another repo with the same
-  // number is another PR. A failed read of the repo name throws with the gh error.
+  // keeps its URL and the time of the open: GitHub redirects the old URL. A failed read of the repo name throws.
   async function watchPr(watchId: string, cwd: string, branch: string): Promise<OpenPr> {
     const open = await github.findOpenPr({ cwd, branch });
     if (!open) throw new Error(`${branch} has no open PR.`);
