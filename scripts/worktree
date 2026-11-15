@@ -203,6 +203,13 @@ trap 'trap "" HUP INT TERM; exit 129' HUP
 trap 'trap "" HUP INT TERM; exit 130' INT
 trap 'trap "" HUP INT TERM; exit 143' TERM
 
+# Exit with the status when it is 128 + a signal: git that a signal stopped, e.g. SIGTERM, SIGPIPE
+# or SIGQUIT. The undo then removes what git made. A fatal error of git exits with 128, and 255 is
+# no signal.
+signal_stop() {
+  if [[ $1 -gt 128 && $1 -ne 255 ]]; then exit "$1"; fi
+}
+
 # git branch with the arguments, for a new branch $BRANCH. When git fails and no signal stopped
 # it, git made no branch: $BRANCH can be the branch of another run, and the undo must not delete
 # it. A git that a signal stopped exits with 128 + the signal: then the undo deletes the branch.
@@ -211,9 +218,7 @@ make_branch() {
   made_branch=1
   git branch "$@" || rc=$?
   [[ $rc -ne 0 ]] || return 0
-  case $rc in
-    129 | 130 | 143) exit "$rc" ;;
-  esac
+  signal_stop "$rc"
   made_branch=""
   fail "git branch failed (exit $rc)."
 }
@@ -227,9 +232,7 @@ add_worktree() {
   adding=1
   git worktree add "$@" || rc=$?
   [[ $rc -ne 0 ]] || return 0
-  case $rc in
-    129 | 130 | 143) exit "$rc" ;;
-  esac
+  signal_stop "$rc"
   adding=""
   fail "git worktree add failed (exit $rc)."
 }

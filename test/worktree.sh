@@ -933,6 +933,23 @@ check "a SIGTERM during git worktree add -b: the undo removes the worktree and t
   '[ "$started" = yes ] && [ $rc -ne 0 ] && [ ! -e "$repo/.worktrees/termadd" ] && ! git -C "$repo" show-ref --verify --quiet refs/heads/termadd'
 touch "$tmp/git-gate"
 
+# A signal other than HUP, INT or TERM stops git worktree add, e.g. SIGUSR1: git exits with
+# 128 + the signal, and the undo removes the worktree and the branch. A git on PATH runs the real
+# git worktree add, then stops itself with SIGUSR1. Bash ignores SIGQUIT in itself.
+mkdir -p "$tmp/usr1bin"
+cat >"$tmp/usr1bin/git" <<STUB
+#!/bin/bash
+"$real_git" "\$@"; rc=\$?
+if [ "\$1 \$2" = "worktree add" ]; then
+  kill -USR1 \$\$
+fi
+exit \$rc
+STUB
+chmod +x "$tmp/usr1bin/git"
+out=$(PATH="$tmp/usr1bin:$PATH" mw NAME=usr1add 2>&1); rc=$?
+check "a SIGUSR1 stops git worktree add: the undo removes the worktree and the branch" \
+  '[ $rc -ne 0 ] && [[ $out == *"removing .worktrees/usr1add"* ]] && [ ! -e "$repo/.worktrees/usr1add" ] && ! git -C "$repo" show-ref --verify --quiet refs/heads/usr1add'
+
 # Two runs with the same NAME or BRANCH: the other run adds its worktree between the checks of
 # this run and its git worktree add. git worktree add fails, and the undo removes nothing of the
 # other run. A git on PATH makes the other worktree with the real git at the first git branch
