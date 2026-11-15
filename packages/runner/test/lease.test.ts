@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiRequestError, ApiTimeoutError, type Client, type InProgressWatch, LEASE_TTL_MS, Run, RUN_TURN_OF_OTHER_RUNNER, UnreadableRunError } from "@watchtower/contract";
+import { ApiRequestError, ApiTimeoutError, type Client, type DiskSpace, type InProgressWatch, LEASE_TTL_MS, Run, RUN_TURN_OF_OTHER_RUNNER, UnreadableRunError } from "@watchtower/contract";
+import type { CheckoutPort, CheckoutUpdate } from "../src/checkout.ts";
 import type { ChangeStream, StreamEvent } from "../src/events.ts";
 import { createRunner, LEASE_LAPSED, LEASE_RENEW_MS, serveUntilStop } from "../src/runner.ts";
 import { deferred, fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, init, issue, MAIN_SHA, release, result, run, settled, type Script, wakeup, memoryBundleFs } from "./fakes.ts";
@@ -23,7 +24,12 @@ function runnerOn(
   client: Client,
   lease: { runner: string; pid: number },
   script: Script = done,
-  { pollMs = 5, changes, publishCwd }: { pollMs?: number; changes?: ChangeStream; publishCwd?: string } = {},
+  {
+    pollMs = 5,
+    changes,
+    publishCwd,
+    ports,
+  }: { pollMs?: number; changes?: ChangeStream; publishCwd?: string; ports?: Pick<Parameters<typeof createRunner>[0], "disk" | "checkout" | "stacksReport"> } = {},
 ) {
   const logs: string[] = [];
   const linear = fakeLinear();
@@ -41,6 +47,7 @@ function runnerOn(
     changes,
     lease,
     ...(publishCwd && { publishCwd }),
+    ...ports,
     log: (line) => logs.push(line),
   });
   return { runner, logs, linear, github, calls: fq.calls };
@@ -954,6 +961,38 @@ describe("the runner lease", () => {
       await s.end();
     });
 
+    // The lapse starts and ends while the read of the wakeups of a poll is in flight. The poll then does its work:
+    // the lapse does not abort the poll, so a runner that lapses once still resumes runs.
+    it("resumes a run in a poll whose read of the wakeups a lapse starts and ends in", async () => {
+      const s = await servingTurn();
+      const cut = wakeup({ id: "wr2", runId: "run2", reason: "runner-restarted", refId: "run2" });
+      const gate = deferred();
+      s.fake.wakeups.pending.mockImplementationOnce(async () => {
+        await gate.promise;
+        return [cut];
+      });
+      s.fake.wakeups.pending.mockResolvedValue([cut]);
+      s.fake.runs.get.mockImplementation(async (id: string) => run({ id, issue: "WT-13", status: "interrupted", sdkSessionId: "sdk-2" }));
+      // The next work reads the wakeups, and the read waits.
+      const polls = s.fake.wakeups.pending.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(s.fake.wakeups.pending.mock.calls.length).toBe(polls + 1);
+      s.down(true);
+      await vi.advanceTimersByTimeAsync(s.heldAt.at(-1)! + LEASE_TTL_MS - Date.now());
+      expect(s.aborted()).toBe(1);
+      // A renew during the poll holds the lease again, and ends the lapse.
+      s.down(false);
+      await vi.advanceTimersByTimeAsync(LEASE_RENEW_MS);
+      expect(s.a.logs).toContain("lease: a renew holds the runner lease again. The runner claims and resumes runs again.");
+      expect(s.fake.runs.get).not.toHaveBeenCalledWith("run2");
+
+      gate.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(s.fake.runs.get).toHaveBeenCalledWith("run2");
+      await vi.waitFor(() => expect(s.fake.runs.update).toHaveBeenCalledWith("run2", expect.objectContaining({ status: "running" })));
+      await s.end();
+    });
+
     // The read of the live issue of the run ends after the deadline, and the issue is closed (WT-674). The runner
     // does not hold the lease, so it does not fail the run and does not ack the wakeup.
     it("refuses no run in a poll whose read of the issue the deadline passes", async () => {
@@ -1033,6 +1072,83 @@ describe("the runner lease", () => {
       expect(s.aborted()).toBe(2);
       expect(s.fake.runs.interrupt).toHaveBeenCalledWith("run2", LEASE_LAPSED, { runner: A.runner });
       await stopping;
+    });
+
+    // The disk, checkout and stacks jobs of a runner on fake timers. The first check, update and stacks pass of each
+    // job wait for the test. down(true): each take times out (WT-888).
+    async function servingJobs() {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+      const { fake, client } = fakeClient();
+      const take = fake.runner.lease.getMockImplementation()!;
+      const heldAt: number[] = [];
+      let apiDown = false;
+      fake.runner.lease.mockImplementation(async (input, options) => {
+        if (apiDown) throw new ApiTimeoutError(10_000);
+        const asked = Date.now();
+        const result = await take(input, options);
+        if (result.held) heldAt.push(asked);
+        return result;
+      });
+      const disks: DiskSpace[] = [{ path: "/", free: 50, size: 100, error: null }];
+      const checked = deferred();
+      const disk = { minFree: 10, check: vi.fn(async () => disks) };
+      disk.check.mockImplementationOnce(async () => (await checked.promise, disks));
+      const current: CheckoutUpdate = { status: "current", commit: "abc1234" };
+      const updated = deferred();
+      const checkout: CheckoutPort = {
+        base: "main",
+        update: vi.fn(async () => current),
+        blocked: vi.fn(async () => null),
+        skip: vi.fn(async () => current),
+        check: vi.fn(async () => current),
+      };
+      vi.mocked(checkout.update).mockImplementationOnce(async () => (await updated.promise, current));
+      // A pass of the stacks report sends its PUT only while leaseGone gives false, as stack-report.ts does.
+      const passed = deferred();
+      const put = vi.fn();
+      const stacksReport = {
+        report: vi.fn(async (_signal: AbortSignal, leaseGone: () => boolean = () => false) => {
+          if (stacksReport.report.mock.calls.length === 1) await passed.promise;
+          if (!leaseGone()) put();
+        }),
+      };
+      // pollMs below LEASE_RENEW_MS: the first held renew after the lapse also works.
+      const a = runnerOn(client, A, done, { pollMs: 5_000, ports: { disk, checkout, stacksReport } });
+      const stop = new AbortController();
+      const serving = a.runner.serve(stop.signal);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(disk.check).toHaveBeenCalledTimes(1);
+      expect(checkout.update).toHaveBeenCalledTimes(1);
+      expect(stacksReport.report).toHaveBeenCalledTimes(1);
+      const end = async () => {
+        stop.abort();
+        await vi.advanceTimersByTimeAsync(0);
+        await serving;
+        await a.runner.stop();
+      };
+      return { fake, heldAt, disk, checkout, put, end, settle: () => (checked.resolve(), updated.resolve(), passed.resolve()), down: (d: boolean) => (apiDown = d) };
+    }
+
+    it("sends no disk, checkout or stacks report that settles after the deadline, and reports after a renew holds the lease", async () => {
+      const s = await servingJobs();
+      const last = s.heldAt.at(-1)!;
+      s.down(true);
+      await vi.advanceTimersByTimeAsync(last + LEASE_TTL_MS - Date.now());
+      s.settle();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(s.fake.disk.report).not.toHaveBeenCalled();
+      expect(s.fake.checkout.report).not.toHaveBeenCalled();
+      expect(s.put).not.toHaveBeenCalled();
+
+      // A renew that holds the lease ends the lapse: the next check, update and pass report.
+      s.down(false);
+      await vi.advanceTimersByTimeAsync(LEASE_RENEW_MS);
+      expect(s.disk.check.mock.calls.length).toBeGreaterThan(1);
+      expect(s.fake.disk.report).toHaveBeenCalled();
+      expect(vi.mocked(s.checkout.update).mock.calls.length).toBeGreaterThan(1);
+      expect(s.fake.checkout.report).toHaveBeenCalled();
+      expect(s.put).toHaveBeenCalled();
+      await s.end();
     });
 
     // The runner sends its runner in the claim and the end of a turn. The change to running and the heartbeat

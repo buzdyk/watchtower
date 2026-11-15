@@ -269,11 +269,19 @@ export function createRunner({
   const fetchQueue = createFetchQueue(github);
   const { inFetchQueue, fetchOrigin, queuedGithub } = fetchQueue;
   // The update of the primary checkout, its skip, its check during a turn there and its report.
-  const checkoutJob = createCheckoutJob({ client, port: checkout, root: worktrees.root, checkoutMs, queue: fetchQueue, env, now, log });
+  const checkoutJob = createCheckoutJob({ client, port: checkout, root: worktrees.root, checkoutMs, queue: fetchQueue, env, leaseGone: () => leasing.lapsed() || leasing.lost(), now, log });
   // The check of the disks, its report, the hold of the runs and the prune.
-  const diskJob = disk && createDiskJob({ client, port: disk, diskReportMs, now, log });
+  const diskJob = disk && createDiskJob({ client, port: disk, diskReportMs, leaseGone: () => leasing.lapsed() || leasing.lost(), now, log });
   // The sweep and the report of the stacks.
-  const stacksJob = createStacksJob({ stacks, stackSweepMs, stacksReport, stackReportMs, now, log });
+  const stacksJob = createStacksJob({
+    stacks,
+    stackSweepMs,
+    stacksReport,
+    stackReportMs,
+    leaseGone: () => leasing.lapsed() || leasing.lost(),
+    now,
+    log,
+  });
   // The match of the open PR of a branch to the PR of the watch, with one cache of the repo names for the merge check
   // and the turns (same-pr.ts).
   const samePrOfRepo = createSamePrOfRepo({ github, cwd: worktrees.root });
