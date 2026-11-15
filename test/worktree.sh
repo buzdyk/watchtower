@@ -342,7 +342,9 @@ printf 'WATCHTOWER_API_PORT=40001\r\nWATCHTOWER_WEB_PORT=40002\n' >"$repo/.workt
 # NAME=a/b/c: a worktree three levels down. The script does not read node_modules.
 mkdir -p "$repo/.worktrees/a/b/c" "$repo/.worktrees/a/node_modules/pkg"
 printf 'WATCHTOWER_API_PORT=40011\nWATCHTOWER_WEB_PORT=40012\n' >"$repo/.worktrees/a/b/c/.env"
-printf 'WATCHTOWER_API_PORT=40021\n' >"$repo/.worktrees/a/node_modules/pkg/.env"
+# The marker of the node_modules .env is above 65535: the picker (listen(0), a port of the OS
+# range for ephemeral ports, 32768-60999 on Linux) never gives it to a worktree of an earlier check.
+printf 'WATCHTOWER_API_PORT=70021\n' >"$repo/.worktrees/a/node_modules/pkg/.env"
 real_node=$(command -v node)
 printf '#!/bin/sh\necho "$@" >"%s/node-args"\nexec "%s" "$@"\n' "$tmp" "$real_node" >"$tmp/bin/node"
 chmod +x "$tmp/bin/node"
@@ -351,7 +353,7 @@ check "the ports of other worktrees (also with CRLF) are avoided" \
   '[ $rc -eq 0 ] && grep -qw 40001 "$tmp/node-args" && grep -qw 40002 "$tmp/node-args"'
 check "the ports of a worktree three levels down are avoided" \
   'grep -qw 40011 "$tmp/node-args" && grep -qw 40012 "$tmp/node-args"'
-check "a .env in node_modules is not read" '! grep -qw 40021 "$tmp/node-args"'
+check "a .env in node_modules is not read" '! grep -qw 70021 "$tmp/node-args"'
 rm -rf "$repo/.worktrees/idle" "$repo/.worktrees/a"
 
 # scripts/worktree reads a .env as env_of of the Makefile does. Each form of a port line in the
@@ -756,6 +758,27 @@ check "a failed install: exit 1, the line of scripts/worktree names the worktree
   '[ $rc -ne 0 ] && grep -qxF "scripts/worktree: pnpm install --frozen-lockfile failed in .worktrees/lock-fail." <<<"$out"'
 out=$(pm NAME=lock-after-fail 2>&1); rc=$?
 check "a failed install: the next install does not wait" '[ $rc -eq 0 ] && [[ $out != *"waiting for another pnpm install"* ]]'
+# A failed install, then the undo cannot remove the worktree: git worktree remove and rm -rf fail.
+# The worktree stays registered, so the undo keeps its branch: else the next make worktree finds
+# the worktree on a branch with no commits and changes nothing. A git and an rm on PATH fail on
+# the worktree.
+mkdir -p "$tmp/norm"
+cat >"$tmp/norm/git" <<STUB
+#!/bin/bash
+[ "\$1 \$2" = "worktree remove" ] && exit 1
+exec "$real_git" "\$@"
+STUB
+cat >"$tmp/norm/rm" <<STUB
+#!/bin/sh
+[ "\$1" = -rf ] && [ "\$2" = .worktrees/norm ] && exit 1
+exec "$(command -v rm)" "\$@"
+STUB
+chmod +x "$tmp/norm/git" "$tmp/norm/rm"
+out=$(PATH="$tmp/norm:$tmp/failbin:$PATH" WORKTREE_SKIP_INSTALL= mw NAME=norm 2>&1); rc=$?
+check "a failed install, a failed remove of the worktree and a failed rm: exit 1, a WARN that names the worktree, the branch stays" \
+  '[ $rc -ne 0 ] && [[ $out == *"WARN: .worktrees/norm is not removed, and the branch norm is not deleted."* ]] && [ "$(git -C "$repo/.worktrees/norm" symbolic-ref HEAD 2>/dev/null)" = refs/heads/norm ] && git -C "$repo" show-ref --verify --quiet refs/heads/norm && [[ $out != *"deleted the branch norm"* ]]'
+git -C "$repo" worktree remove --force .worktrees/norm 2>/dev/null
+git -C "$repo" branch -D norm >/dev/null 2>&1
 # pnpm does not get the lock fd. A fake pnpm install starts a sleep that stays after pnpm exits,
 # writes the fds of the sleep to a file, and exits 0. The sleep must not hold the lock.
 mkdir -p "$tmp/straybin"
@@ -1067,6 +1090,51 @@ chmod +x "$tmp/brtermbin/git"
 out=$(PATH="$tmp/brtermbin:$PATH" mw NAME=brterm 2>&1); rc=$?
 check "a SIGTERM to the script while git branch fails because another run made the branch: exit not 0, the branch of the other run stays" \
   '[ $rc -ne 0 ] && [ ! -e "$repo/.worktrees/brterm" ] && git -C "$repo" show-ref --verify --quiet refs/heads/brterm'
+
+# A SIGTERM to the script only, right after git branch --track succeeds, when a fetch moved
+# origin/<branch> after the read of the start point: the trap runs before make_branch reads the
+# tip, so on_signal reads it. The undo deletes the branch of this run with no WARN. A git on PATH
+# moves origin/<branch> at git branch --track, runs the real command, sends SIGTERM to the
+# script, then exits 0.
+git -C "$repo" push -q origin origin/main:refs/heads/sigmoved 2>/dev/null
+git -C "$repo" fetch -q origin
+sigmoved=$(git -C "$repo" commit-tree -p origin/main -m sigmoved "$(git -C "$repo" rev-parse 'origin/main^{tree}')")
+mkdir -p "$tmp/sigmovebin"
+cat >"$tmp/sigmovebin/git" <<STUB
+#!/bin/bash
+if [ "\$1 \$2" = "branch --track" ]; then
+  "$real_git" update-ref refs/remotes/origin/sigmoved $sigmoved
+  "$real_git" "\$@" >/dev/null 2>&1 || exit \$?
+  kill -TERM \$PPID
+  exit 0
+fi
+exec "$real_git" "\$@"
+STUB
+chmod +x "$tmp/sigmovebin/git"
+out=$(PATH="$tmp/sigmovebin:$PATH" mw NAME=sigmoved 2>&1); rc=$?
+check "a SIGTERM to the script right after git branch --track, origin/<branch> moved: exit not 0, the branch of this run is deleted, no WARN" \
+  '[ $rc -ne 0 ] && [ ! -e "$repo/.worktrees/sigmoved" ] && ! git -C "$repo" show-ref --verify --quiet refs/heads/sigmoved && [[ $out != *"WARN: the branch sigmoved"* ]]'
+
+# A SIGTERM to the script only, while its git worktree add fails because another run with the same
+# NAME added the worktree first: the worktree is of the other run, and the undo does not remove
+# it. A git on PATH adds the other worktree with the real git at git worktree add, runs the real
+# command, sends SIGTERM to the script, then exits with the status of git.
+mkdir -p "$tmp/addtermbin"
+cat >"$tmp/addtermbin/git" <<STUB
+#!/bin/bash
+if [ "\$1 \$2" = "worktree add" ]; then
+  "$real_git" worktree add --quiet -b addterm-other "\$3" >/dev/null 2>&1
+  echo other >"\$3/other.txt"
+  "$real_git" "\$@"; rc=\$?
+  kill -TERM \$PPID
+  exit \$rc
+fi
+exec "$real_git" "\$@"
+STUB
+chmod +x "$tmp/addtermbin/git"
+out=$(PATH="$tmp/addtermbin:$PATH" mw NAME=addterm 2>&1); rc=$?
+check "a SIGTERM to the script while git worktree add fails because another run added the worktree: exit not 0, the worktree of the other run and its file stay" \
+  '[ $rc -ne 0 ] && [ "$(cat "$repo/.worktrees/addterm/other.txt" 2>/dev/null)" = other ] && [ "$(git -C "$repo/.worktrees/addterm" branch --show-current 2>/dev/null)" = addterm-other ] && [[ $out != *"removing .worktrees/addterm"* ]]'
 
 # A second SIGTERM during the undo, as GNU make sends it to its child after the SIGTERM of the
 # runner: the undo continues to the end. A git on PATH logs the pid of the script at git
