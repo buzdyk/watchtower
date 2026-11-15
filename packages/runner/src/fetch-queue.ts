@@ -28,7 +28,6 @@ export function createFetchQueue(github: GitHubPort) {
     };
   }
 
-  // The github port with push and pushHead in the queue.
   const queuedGithub = queued(github);
 
   return { inFetchQueue, fetchOrigin, queued, queuedGithub };
