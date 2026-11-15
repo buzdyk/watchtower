@@ -2341,13 +2341,13 @@ describe("a resume on a closed issue", () => {
       },
     );
 
-    // An interrupted or waiting run can have an open question. The failed update closes it, so it does not block
-    // Mark done (WT-704). A refused chat-reply keeps it: the run keeps its status.
+    // The refusal comes before the runner reads the questions of the run. The failed update sends closeQuestions, and
+    // the API closes each open question of the run with it, so the question does not block Mark done (WT-704). A
+    // refused chat-reply sends no update: the run keeps its status and its open questions.
     it.each(["runner-restarted", "usage-limit", "review-answered", "review-disputed"])(
-      "closes the open question of the run with the failed update of a refused %s wakeup",
+      "sends closeQuestions with the failed update of a refused %s wakeup",
       async (reason) => {
         const { fake, runner, calls } = resumeSetup(kind, reason, closed[0]!);
-        openQuestion(fake);
         await runner.poll();
         await runner.idle();
         expect(calls).toHaveLength(0);
@@ -2360,9 +2360,8 @@ describe("a resume on a closed issue", () => {
       },
     );
 
-    it("sends no closeQuestions for a refused chat-reply on a run with an open question", async () => {
+    it("sends no closeQuestions for a refused chat-reply wakeup", async () => {
       const { fake, runner, calls } = resumeSetup(kind, "chat-reply", closed[0]!);
-      openQuestion(fake);
       await runner.poll();
       await runner.idle();
       expect(calls).toHaveLength(0);
