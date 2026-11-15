@@ -296,22 +296,22 @@ export async function closeWaits(store: Store, watchId: string) {
     );
 }
 
-// Who closes a watch: the actor and the via of doneBy and doneVia.
+// Who marks a watch done: the actor and the via of doneBy and doneVia.
 export type DoneBy = { actor: Actor; via: Via };
 
 // The watch closes with no PR after the checks of Mark done (doneBlocker), with the close steps of Mark done: the
 // waits close (closeWaits), and a watch with no PR drops its waiting checks (dropChecks). A done watch keeps its
 // doneAt. A blocker keeps the watch open: a later event tries the close again. True when the watch closed.
-// by: the writer of the act that closes the watch (ADR 0040), for example the Drop of the overseer. Without by,
-// doneBy and doneVia are null.
-export async function closeIfNoBlocker(tx: Store, watchId: string, at: string, by?: DoneBy): Promise<boolean> {
+// The close is a close of Watch Tower (ADR 0040): doneBy is watchtower and doneVia is null. The act that comes
+// before it, for example the Drop of the user, keeps its own writer.
+export async function closeIfNoBlocker(tx: Store, watchId: string, at: string): Promise<boolean> {
   const watch = await requireWatch(tx, watchId);
   if (watch.doneAt || (await doneBlocker(tx, watch))) return false;
   await closeWaits(tx, watch.id);
   await dropChecks(tx, watch);
   await tx
     .update(watches)
-    .set({ doneAt: at, doneBy: by?.actor ?? null, doneVia: by?.via ?? null, doneReason: null })
+    .set({ doneAt: at, doneBy: "watchtower", doneVia: null, doneReason: null })
     .where(eq(watches.id, watch.id));
   return true;
 }
@@ -360,9 +360,8 @@ export async function closePublishedParent(tx: Store, watchId: string, at: strin
 
 // An unfiled extraction is a blocker of Mark done. When an extraction is filed or dropped, a watch that closes with
 // no PR tries the close again: a watch with an ops run or a check run, or a parent watch (isPublishedParent). A
-// watch of another kind waits for the merge of its PR or for Mark done. by: the writer of doneBy and doneVia
-// (closeIfNoBlocker).
-export async function closeAfterExtraction(tx: Store, watchId: string | null, by?: DoneBy): Promise<void> {
+// watch of another kind waits for the merge of its PR or for Mark done.
+export async function closeAfterExtraction(tx: Store, watchId: string | null): Promise<void> {
   if (watchId === null) return;
   const opsRun = await first(
     tx
@@ -371,7 +370,7 @@ export async function closeAfterExtraction(tx: Store, watchId: string | null, by
       .where(and(eq(runs.watchId, watchId), inArray(runs.kind, ["ops", "check"])))
       .limit(1),
   );
-  if (opsRun || (await isPublishedParent(tx, watchId))) await closeIfNoBlocker(tx, watchId, now(), by);
+  if (opsRun || (await isPublishedParent(tx, watchId))) await closeIfNoBlocker(tx, watchId, now());
 }
 
 // The waiting scoping run of the watch that waits only for the publish of its draft: the run holds the draft, the
