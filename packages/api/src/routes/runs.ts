@@ -5,6 +5,8 @@ import { alias } from "drizzle-orm/pg-core";
 import { Hono } from "hono";
 import {
   ActivityListQuery,
+  CANCELED_BY_OVERSEER,
+  CANCELED_BY_USER,
   ClaimQuery,
   CreateActivity,
   CreateAgentMessage,
@@ -444,13 +446,14 @@ export async function insertRun(
 // again. Each pending wakeup of the run that starts a turn gets an ack with delivered false: no agent got it. A
 // chat-reply message goes to a later run of the watch, but a Fix here message that waits is withdrawn
 // (withdrawWaitingFixes). The wakeup of a turn that the agent started has an ack from the runner already, so the stop
-// does not change it. The runner gets a run-stopped wakeup.
-// by: who stopped it: the user or the overseer (POST /runs/:id/stop), or watchtower (endWatchesOf). Each stop has one.
+// does not change it. The runner gets a run-stopped wakeup. The stop clears heldBy: only a queued run is held.
+// by: who stopped it: the user or the overseer (POST /runs/:id/stop, POST /runs/:id/cancel), or watchtower
+// (endWatchesOf). Each stop has one.
 export async function stopRun(tx: Store, run: RunRow, error: string, by: { actor: Actor; via: Via }): Promise<RunRow> {
   const at = now();
   const [row] = await tx
     .update(runs)
-    .set({ status: "failed", error, stoppedAt: at, stoppedBy: by.actor, stoppedVia: by.via, turnWakeupId: null, forcedAt: null, updatedAt: at, statusAt: at })
+    .set({ status: "failed", error, stoppedAt: at, stoppedBy: by.actor, stoppedVia: by.via, turnWakeupId: null, forcedAt: null, heldBy: [], updatedAt: at, statusAt: at })
     .where(eq(runs.id, run.id))
     .returning(fields(runs));
   const acked = await tx
@@ -813,6 +816,23 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         if (publish) throw conflict("a publish of the draft waits for the runner");
         const writer = writerOf(c);
         const error = writer.actor === "overseer" ? STOPPED_BY_OVERSEER : STOPPED_BY_USER;
+        return withStack(tx, await stopRun(tx, run, error, writer));
+      });
+      return c.json(row satisfies Run);
+    })
+    // The user or the overseer (writerOf) cancels a queued run: a stop before the claim (stopRun), with the error
+    // CANCELED_BY_OVERSEER for a cancel of the overseer, else CANCELED_BY_USER. The run fails in one write with
+    // stoppedAt, so the claim, which takes only a queued run, does not take it, and Mark done of the watch and Close of
+    // the chat do not count it as active. The global write lock (ADR 0014) puts the cancel and a claim one after the
+    // other: when the claim came first, the run is running and the cancel gets 409. An ops run is the supervisor's: no
+    // cancel, as no stop.
+    .post("/:id/cancel", async (c) => {
+      const row = await db.write(async (tx) => {
+        const run = await requireRun(tx, c.req.param("id"));
+        if (run.kind === "ops") throw conflict("an ops run cannot be canceled");
+        if (run.status !== "queued") throw conflict(`only a queued run can be canceled; the run is ${run.status}`);
+        const writer = writerOf(c);
+        const error = writer.actor === "overseer" ? CANCELED_BY_OVERSEER : CANCELED_BY_USER;
         return withStack(tx, await stopRun(tx, run, error, writer));
       });
       return c.json(row satisfies Run);
