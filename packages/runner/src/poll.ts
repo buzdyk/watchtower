@@ -153,8 +153,9 @@ export function createPoll({
   // the error. count: the throws of the series. since: the end time of the first throw. givingUp: the next poll gives up
   // the wakeup. See resumeEnded and giveUp.
   const throwSeries = new Map<string, { error: string; count: number; since: number; givingUp: boolean }>();
-  // IDs of the wakeups that their resume gave up and acked. The end of the resume reads and clears the entry.
-  const gaveUp = new Set<string>();
+  // IDs of the chat-reply wakeups that their resume gave up and acked. A poll that read the pending list before the
+  // ack skips them, and a poll that does not list them clears the entry. The end of the resume gets no skip.
+  const givenUp = new Set<string>();
   // From the ID of a chat-reply wakeup whose change to running succeeded, to the run that its first such resume read
   // before the change. A give-up of the wakeup puts the run back to that status and error (putBack): a throw after the
   // change leaves the run running with no turn. A later resume does not replace the entry: it reads the run as
@@ -386,7 +387,7 @@ export function createPoll({
         readBefore.delete(wakeups[0]!.id);
         blocked.delete(wakeup.id);
         await client.wakeups.ack(wakeup.id, { delivered: false });
-        gaveUp.add(wakeup.id);
+        givenUp.add(wakeup.id);
         log(`${wakeup.reason} ${wakeup.refId}: ${error} The runner gives the wakeup up.`);
         await notes.postNote(r.id, `Your message did not reach the agent: ${error}`);
         return "failed";
@@ -634,6 +635,7 @@ export function createPoll({
     for (const id of resumeSkips.keys()) if (!ids.has(id)) resumeSkips.delete(id);
     for (const id of throwSeries.keys()) if (!ids.has(id)) throwSeries.delete(id);
     for (const id of chatRunning.keys()) if (!ids.has(id)) chatRunning.delete(id);
+    for (const id of givenUp) if (!ids.has(id)) givenUp.delete(id);
     for (const id of issueUnread) if (!ids.has(id)) issueUnread.delete(id);
     // A runner-restarted, usage-limit or drained wakeup goes before the other wakeups of its run. Its turn completes the
     // turn that the stop or the limit cut, and a later wakeup then resumes the run. Else a chat turn ends the
@@ -696,6 +698,8 @@ export function createPoll({
       if (held || turns.isActive(wakeup.runId) || halting.has(wakeup.runId)) continue;
       if (stillBlocked(wakeup.id, running)) continue;
       if (skippedRuns.has(wakeup.runId)) continue;
+      // The runner gave the wakeup up after this poll read the pending list. The later wakeups of its run go on.
+      if (givenUp.has(wakeup.id)) continue;
       // A wakeup whose resume threw the same error long enough: the runner gives it up, and the later wakeups of its
       // run go on in this poll. When a write of the give-up fails, or the poll stops before the ack, the wakeup stays
       // pending, and the next poll tries again.
@@ -792,16 +796,13 @@ export function createPoll({
     return stop;
   }
 
-  // A resume that started a turn frees a slot. A resume that started no turn or threw gets a skip: the poll skips its
-  // wakeup in the next poll and in each poll less than pollMs after the end, so the free slot goes to the later wakeups
-  // and the claim. A resume that ended at its own 409, with a count of the stream, gets no skip, as a change of the runs
-  // can end the block. It wakes serve: stillBlocked skips it, and the slot goes on. A retry that ends with no turn for
-  // another cause gets the skip, also when blocked has the entry of an earlier resume. A resume that gave its wakeup
-  // up gets no skip.
+  // A resume that started a turn frees a slot. A resume that started no turn or threw gets a skip for pollMs, so the
+  // later wakeups and the claim get the slot. A resume that ended at its own 409, with a count of the stream, gets no
+  // skip and wakes serve. A resume that gave its wakeup up gets no skip: givenUp holds the wakeup back.
   function resumeEnded(wakeup: Wakeup, threw: { err: unknown } | undefined): void {
     const started = turnStarted.delete(wakeup.runId);
     const blockEnd = blockEnds.delete(wakeup.id);
-    if (gaveUp.delete(wakeup.id)) {
+    if (givenUp.has(wakeup.id)) {
       throwSeries.delete(wakeup.id);
       return;
     }
@@ -833,15 +834,9 @@ export function createPoll({
     if (series.count >= GIVE_UP_THROWS && at - series.since >= GIVE_UP_MS) series.givingUp = true;
   }
 
-  // Gives up a wakeup whose resume threw the same error long enough. First the run: a chat-reply wakeup whose change to
-  // running succeeded puts the run back to its status and error from before that change (see chatRunning), and a
-  // chat-reply wakeup that threw before that change leaves the run as it is. Each other wakeup sets its run to failed
-  // with the error, as a run with no session does: a waiting run with no wakeup would wait with no end. A
-  // runner-restarted, usage-limit or drained wakeup that cut a chat turn on a waiting run also sets its run to failed. Then
-  // the ack with delivered false, and after it the note on the run. The api gives the message of a chat-reply wakeup
-  // back, so it goes to the agent with the next message of the user. The error, the note and the log get the mask, as
-  // a git or gh error can hold a secret. True when the ack succeeds. When a write fails, or the poll stops before the
-  // ack, the wakeup stays pending and keeps its series, so the next poll gives it up again with no new count.
+  // Gives up a wakeup whose resume threw the same error long enough: puts the run back or fails it, acks the wakeup
+  // with delivered false, then posts the note. The error gets the mask. True when the ack succeeds. Else the wakeup
+  // keeps its series, and the next poll tries again.
   async function giveUp(wakeup: Wakeup, stopped: () => boolean): Promise<boolean> {
     const series = throwSeries.get(wakeup.id)!;
     const error = masked(series.error, env);
