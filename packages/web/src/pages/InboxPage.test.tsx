@@ -851,7 +851,6 @@ describe("routing", () => {
   describe("a Tab into a clamped description", () => {
     const lines = Array.from({ length: 10 }, (_, i) => `Line ${i + 1}.`).join("\n\n");
 
-    // Tabs from the top of the page until the focus is on the target.
     async function tabTo(user: ReturnType<typeof setupUser>, target: HTMLElement) {
       for (let i = 0; i < 50 && document.activeElement !== target; i++) await user.tab();
       expect(target).toHaveFocus();
