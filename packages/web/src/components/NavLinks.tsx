@@ -118,6 +118,18 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
           <Count value={chats.data?.length ?? 0} variant="plain" />
           {chats.error && <FailedMark />}
         </NavLink>
+        {/* Each open chat by its title, newest first. A long title ends in an ellipsis, and its tooltip has all of it. */}
+        {(chats.data?.length ?? 0) > 0 && (
+          <ul className="nav-links nav-sub nav-chats" aria-label="Open chats">
+            {chats.data!.map((chat) => (
+              <li key={chat.id}>
+                <NavLink to={`/chats/${encodeURIComponent(chat.id)}`} title={chat.title} onClick={onNavigate}>
+                  <span className="nav-chat-title">{chat.title}</span>
+                </NavLink>
+              </li>
+            ))}
+          </ul>
+        )}
       </li>
       {/* The ops page and the settings, not for work on an issue: they go after the work, in a quieter color. */}
       <li className="nav-minor">

@@ -272,6 +272,27 @@ describe("layout", () => {
     expect(await within(side).findByRole("link", { name: /^Chats\s*2\s*open$/ })).toBeInTheDocument();
   });
 
+  it("lists each open chat by its title under Chats, with a link to its page", async () => {
+    let list = [chatListItem({ title: "Logs of the runner crash" }), chatListItem({ id: "c2", title: "Look into the logs" })];
+    const v = view(fakeClient({ chats: async () => list }));
+    const side = v.getByRole("navigation", { name: "Main" });
+    const chats = await within(side).findByRole("list", { name: "Open chats" });
+    expect(within(chats).getAllByRole("link").map((l) => [l.textContent, l.getAttribute("href")])).toEqual([
+      ["Logs of the runner crash", "/chats/c1"],
+      ["Look into the logs", "/chats/c2"],
+    ]);
+    expect(within(chats).getByRole("link", { name: "Logs of the runner crash" })).toHaveAttribute("title", "Logs of the runner crash");
+    // The list is under the Chats link, in its item.
+    expect(chats.closest("li")).toBe(within(side).getByRole("link", { name: /^Chats\b/ }).closest("li"));
+    // A new title shows on a change of the chats, and with no open chat the list goes.
+    list = [chatListItem({ title: "A new title" })];
+    await act(async () => changes.change("chats"));
+    expect(await within(chats).findByRole("link", { name: "A new title" })).toBeInTheDocument();
+    list = [];
+    await act(async () => changes.change("chats"));
+    await waitFor(() => expect(within(side).queryByRole("list", { name: "Open chats" })).not.toBeInTheDocument());
+  });
+
   it("shows no count on a stage with no open watches", async () => {
     const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ latestRun: run({ kind: "dev" }) })] }));
     const side = v.getByRole("navigation", { name: "Main" });

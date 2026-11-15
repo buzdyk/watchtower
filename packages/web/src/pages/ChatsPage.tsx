@@ -4,6 +4,7 @@ import { Link } from "react-router";
 import { ArchiveRestore, X } from "lucide-react";
 import type { ChatListItem } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
+import { ExtractionCount } from "../components/ExtractionCount.tsx";
 import { PageState } from "../components/PageBody.tsx";
 import { StartWatchDialog } from "../components/StartWatchDialog.tsx";
 import { TeamCheckouts } from "../components/RunnerRow.tsx";
@@ -78,7 +79,7 @@ function ChatList({ closed }: { closed: boolean }) {
   );
 }
 
-// One chat: the first line of its prompt, the status of its latest run, its unfiled extractions and its start. An open
+// One chat: its title, the status of its latest run, its filed and total extractions and its start. An open
 // chat has a Close button, and a closed chat has an Open button.
 function ChatRow({ chat, showTeam, onDone }: { chat: ChatListItem; showTeam: boolean; onDone: (button: HTMLButtonElement | null) => void }) {
   return (
@@ -91,9 +92,7 @@ function ChatRow({ chat, showTeam, onDone }: { chat: ChatListItem; showTeam: boo
       </div>
       <p className="card-meta">
         {chat.latestRun && <span className={`badge badge-${chat.latestRun.status}`}>{chat.latestRun.status}</span>}
-        {chat.extractions.total > chat.extractions.filed && (
-          <span className="badge">{chat.extractions.total - chat.extractions.filed} unfiled</span>
-        )}
+        <ExtractionCount extractions={chat.extractions} />
         {showTeam && <span>{chat.team}</span>}
         <span>
           Started <Time at={chat.createdAt} />
