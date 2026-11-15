@@ -9178,6 +9178,20 @@ describe("serve on the changes of the store", () => {
     }
   });
 
+  it("does not work again on the next tick when the clock does not move and nothing changed", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { fake, stream, end } = serving(60 * 60_000, undefined, () => 10 * 60 * 60_000);
+      await stream.open;
+      await vi.waitFor(() => expect(fake.runs.claim).toHaveBeenCalledTimes(1));
+      await vi.advanceTimersByTimeAsync(LEASE_RENEW_MS);
+      expect(fake.runs.claim).toHaveBeenCalledTimes(1);
+      await end();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   // The clock steps back between the end of the work and the wait. The wait then is 0, not LEASE_RENEW_MS.
   it("does not wait for the next tick when the clock steps back right after the last work", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
