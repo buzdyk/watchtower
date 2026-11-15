@@ -104,6 +104,17 @@ describe("createTitles", () => {
   it("drops the quotes around the title", () => {
     expect(titleOf('"Reset the sync cursor"')).toBe("Reset the sync cursor");
     expect(titleOf("  ")).toBe("");
+    expect(titleOf("“Reset”")).toBe("Reset");
+  });
+
+  it("keeps quotes that are not a matched pair around the whole line", () => {
+    expect(titleOf('"Foo" and "Bar"')).toBe('"Foo" and "Bar"');
+    expect(titleOf("'Tis the \"season\"")).toBe("'Tis the \"season\"");
+    expect(titleOf('"Reset”')).toBe('"Reset”');
+  });
+
+  it("ends the first line at a bare carriage return", () => {
+    expect(titleOf("A\rB")).toBe("A");
   });
 
   it("logs an empty answer once, and the chat stays pending for the next round", async () => {

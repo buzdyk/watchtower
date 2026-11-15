@@ -138,9 +138,19 @@ export function createTitles({ client, query, env = process.env, now = () => new
 // The first line of the answer that is not blank, with no quotes around it, cut to MAX_CHAT_TITLE characters. An
 // empty string when the answer has no text.
 export function titleOf(answer: string): string {
-  const line = answer.split(/\r?\n/).find((l) => l.trim() !== "")?.trim() ?? "";
-  const bare = line.replace(/^(["'`“‘])(.*)(["'`”’])$/u, "$2").trim();
-  return bare.slice(0, MAX_CHAT_TITLE).trim();
+  const line = answer.split(/\r\n|\r|\n/).find((l) => l.trim() !== "")?.trim() ?? "";
+  return unquote(line).slice(0, MAX_CHAT_TITLE).trim();
+}
+
+const QUOTE_PAIRS: Record<string, string> = { '"': '"', "'": "'", "`": "`", "“": "”", "‘": "’" };
+
+// The line with no quotes around it: only a matched pair, and only when no quote of the same kind is inside.
+function unquote(line: string): string {
+  const close = QUOTE_PAIRS[line[0] ?? ""];
+  if (close === undefined || line.length < 2 || !line.endsWith(close)) return line;
+  const inner = line.slice(1, -1);
+  if (inner.includes(line[0]!) || inner.includes(close)) return line;
+  return inner.trim();
 }
 
 const TITLE_SYSTEM = [
