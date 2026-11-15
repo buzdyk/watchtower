@@ -1,7 +1,7 @@
-import { Heart, HeartCrack, HeartPulse, Play, Square } from "lucide-react";
+import { Heart, HeartCrack, HeartPulse, Play, Square, X } from "lucide-react";
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { type HandoffShape, type Run, type ShapeReason } from "@watchtower/contract";
+import { type HandoffShape, isCanceled, type Run, type ShapeReason } from "@watchtower/contract";
 import { versionPath } from "../bundles.ts";
 import { useClient } from "../client.tsx";
 import { CopySha, CopyValue } from "../components/CopyButton.tsx";
@@ -24,16 +24,19 @@ const COPIED_MS = 1500;
 
 type RunCardProps = {
   run: Run;
-  // Gets the failed run after a stop, and the forced run after Start now, so the page shows it before the next load.
+  // Gets the failed run after a stop or a cancel, and the forced run after Start now, so the page shows it before the
+  // next load.
   onStopped?: (run: Run) => void;
   // The PR URL of the watch of the run. The range of a handoff run links to the compare view of its repo. A handoff run
   // opens no PR, so its own prUrl is always null.
   prUrl?: string | null;
 };
 
-// The error of an interrupted run is a reason, not a failure: the runner resumes the run. It shows muted.
+// The error of an interrupted run is a reason, not a failure: the runner resumes the run. It shows muted. A run that the
+// user canceled while it was queued shows as canceled, not failed.
 export function RunCard({ run, onStopped, prUrl = null }: RunCardProps) {
   const kind = run.kind ?? "from status";
+  const status = isCanceled(run) ? "canceled" : run.status;
   const lineId = useId();
   const errorLine = `${lineId}-error`;
   const timeLine = `${lineId}-time`;
@@ -42,7 +45,7 @@ export function RunCard({ run, onStopped, prUrl = null }: RunCardProps) {
       <p className="card-meta">
         <IssueLink issue={run.issue} withTitle />
         <span>{kind}</span>
-        <span className={`badge badge-${run.status}`}>{run.status}</span>
+        <span className={`badge badge-${status}`}>{status}</span>
         <RunHeartbeat run={run} />
       </p>
       <RunIds run={run} />
@@ -191,14 +194,42 @@ function ShapeAxis({
   );
 }
 
-// A queued run has no runner yet, and the supervisor owns an ops run.
-const stoppable = (run: Run) =>
-  run.kind !== "ops" && (run.status === "running" || run.status === "waiting" || run.status === "interrupted");
+// The supervisor owns an ops run: no stop and no cancel. A running, waiting or interrupted run can stop. A queued run has
+// no runner yet: it can be canceled (POST /runs/:id/cancel), and a claim that comes first gives the cancel a 409.
+const endAction = (run: Run): "stop" | "cancel" | null =>
+  run.kind === "ops"
+    ? null
+    : run.status === "running" || run.status === "waiting" || run.status === "interrupted"
+      ? "stop"
+      : run.status === "queued"
+        ? "cancel"
+        : null;
 
-// The run fails with "Stopped by the user." and never resumes, so the user confirms first. The API error,
-// such as a 409, shows on the row. After a stop, the focus goes to the error line of the run. A run with no
+// The words of Stop and of Cancel. The dismiss button of the Cancel group is Keep, so that the group has one Cancel.
+const END_WORDS = {
+  stop: {
+    button: "Stop",
+    title: "Stop the run",
+    ask: "Stop this run? It ends failed and never resumes.",
+    sending: "Stopping…",
+    dismiss: "Cancel",
+    failed: "Could not stop the run",
+  },
+  cancel: {
+    button: "Cancel",
+    title: "Cancel the queued run",
+    ask: "Cancel this queued run? It never starts.",
+    sending: "Canceling…",
+    dismiss: "Keep",
+    failed: "Could not cancel the run",
+  },
+} as const;
+
+// Stop of an active run and Cancel of a queued run. A stopped run fails with "Stopped by the user." and never resumes,
+// and a canceled run fails with "Canceled by the user." and never starts, so the user confirms first. The API error,
+// such as a 409, shows on the row. After a stop or a cancel, the focus goes to the error line of the run. A run with no
 // error line gives the focus to its time line. The chat page gives the IDs of its Close button and its title.
-// inline: Stop is an icon button in the row of the agent status, and the confirm group opens in the same row.
+// inline: Stop or Cancel is an icon button in the row of the agent status, and the confirm group opens in the same row.
 export function StopRun({
   run,
   onStopped,
@@ -235,18 +266,19 @@ export function StopRun({
       (document.getElementById(errorLine) ?? document.getElementById(timeLine))?.focus();
   });
 
-  // When the run stops or becomes active again, also by a load, the confirm group closes and the old error goes.
-  // When the run stops with the focus on Stop or in the group, the error line gets the focus.
-  const canStop = stoppable(run);
-  const [wasStoppable, setWasStoppable] = useState(canStop);
-  if (canStop !== wasStoppable) {
-    if (!canStop && stopArea.current?.contains(document.activeElement)) focusNext.current = "error";
-    setWasStoppable(canStop);
+  // When the run stops, starts or becomes active again, also by a load, the confirm group closes and the old error
+  // goes. When the run ends with the focus on the button or in the group, the error line gets the focus.
+  const action = endAction(run);
+  const [wasAction, setWasAction] = useState(action);
+  if (action !== wasAction) {
+    if (!action && stopArea.current?.contains(document.activeElement)) focusNext.current = "error";
+    setWasAction(action);
     setConfirming(false);
     setError(null);
   }
 
-  if (!canStop) return null;
+  if (!action) return null;
+  const words = END_WORDS[action];
 
   const ask = () => {
     setError(null);
@@ -267,7 +299,7 @@ export function StopRun({
     setSending(true);
     setError(null);
     try {
-      const stopped = await client.runs.stop(run.id);
+      const stopped = action === "stop" ? await client.runs.stop(run.id) : await client.runs.cancel(run.id);
       setConfirming(false);
       if (canMoveFocus()) focusNext.current = "error";
       onStopped?.(stopped);
@@ -284,27 +316,31 @@ export function StopRun({
     <div ref={stopArea} className={inline ? "run-stop-inline" : "run-stop"}>
       {confirming ? (
         <div className="watch-confirm" role="group" aria-labelledby={`${id}-confirm`}>
-          <p id={`${id}-confirm`}>Stop this run? It ends failed and never resumes.</p>
+          <p id={`${id}-confirm`}>{words.ask}</p>
           <button ref={confirmButton} type="button" className="primary" disabled={sending} onClick={stop}>
-            {sending ? "Stopping…" : "Confirm"}
+            {sending ? words.sending : "Confirm"}
           </button>
           <button type="button" className="secondary" disabled={sending} onClick={cancel}>
-            Cancel
+            {words.dismiss}
           </button>
         </div>
       ) : inline ? (
-        <button ref={stopButton} type="button" className="icon-button" aria-label="Stop" title="Stop the run" onClick={ask}>
-          {/* Filled with the color of the button, so it follows hover and disabled. */}
-          <Square className="icon" size={14} fill="currentColor" aria-hidden="true" focusable="false" />
+        <button ref={stopButton} type="button" className="icon-button" aria-label={words.button} title={words.title} onClick={ask}>
+          {action === "stop" ? (
+            /* Filled with the color of the button, so it follows hover and disabled. */
+            <Square className="icon" size={14} fill="currentColor" aria-hidden="true" focusable="false" />
+          ) : (
+            <X className="icon" size={14} aria-hidden="true" focusable="false" />
+          )}
         </button>
       ) : (
         <button ref={stopButton} type="button" className="secondary" onClick={ask}>
-          Stop
+          {words.button}
         </button>
       )}
       {error && (
         <p className="state-error" role="alert">
-          Could not stop the run: {error}
+          {words.failed}: {error}
         </p>
       )}
     </div>
