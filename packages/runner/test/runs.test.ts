@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
-import { ApiRequestError, ApiTimeoutError, DRAIN_MS, drainedError, type HandoffAfterDev, type InProgressWatch, type MergeMain, type ReplyRound, type ReplyRoundStatus, Run, RUN_IS_NOT_RUNNING, RUN_IS_STOPPED, UnreadableBodyError, UnreadableRunError, type WaitingChecks, type Wakeup } from "@watchtower/contract";
+import { ApiRequestError, ApiTimeoutError, DRAIN_MS, drainedError, type HandoffAfterDev, type InProgressWatch, type MergeMain, type ReplyRound, type ReplyRoundStatus, RELEASE_TEST_BRANCH, Run, RUN_IS_NOT_RUNNING, RUN_IS_STOPPED, UnreadableBodyError, UnreadableRunError, type WaitingChecks, type Wakeup } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { describe, expect, it, vi } from "vitest";
 import { createCheckout } from "../src/checkout.ts";
@@ -248,13 +248,13 @@ describe("claim", () => {
       expect(fake.runner.report).toHaveBeenLastCalledWith(expect.objectContaining({ openPrs: { count: 2, limit: 3 } }), WT);
     });
 
-    // The watch of the test PR of the release checks has no issue, so it does not count. A PR of a watch with an issue
-    // counts, also with the number of the test PR: it can be a PR of another repo.
-    it("counts a PR of a watch with an issue that has the number of the test PR of the release checks", async () => {
-      const store = await storeSettings({ maxOpenPrs: 2, releaseTestPr: 7 });
+    // The watch of the test PR of the release checks has an issue, and its runs have the branch of the test PR: it does
+    // not count. A PR of another watch counts, also with the number of the test PR: it can be a PR of another repo.
+    it("does not count the watch of the test PR of the release checks", async () => {
+      const store = await storeSettings({ maxOpenPrs: 2, releaseCheckWrites: true });
       const { fake, runner } = setup({ queue: [], settings: store.settings });
       const otherRepo = { ...openPr(1), id: "w7", issue: "WT-7", prUrl: "https://github.com/buzdyk/hapsland/pull/7" } as InProgressWatch;
-      const testPr = { ...openPr(7), id: "w-test", issue: null } as InProgressWatch;
+      const testPr = { ...openPr(7), id: "w-test", issue: "WT-99", latestRun: run({ kind: "handoff", status: "failed", branch: RELEASE_TEST_BRANCH }) } as InProgressWatch;
       fake.inProgress.list.mockResolvedValue([otherRepo, testPr]);
       await runner.claim();
       expect(fake.runner.report).toHaveBeenCalledWith(expect.objectContaining({ openPrs: { count: 1, limit: 2 } }), WT);

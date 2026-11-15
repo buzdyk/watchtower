@@ -1,4 +1,4 @@
-import type { InProgressWatch, Team } from "@watchtower/contract";
+import { type InProgressWatch, RELEASE_TEST_BRANCH, type Team } from "@watchtower/contract";
 
 // The limit of the open PRs of a team (max_open_prs). At the limit, the runner claims no dev run that is not forced.
 // An open PR is a PR of a watch with an issue that is not merged and not closed, or a dev run that runs or is
@@ -10,19 +10,20 @@ const RUNS = new Set(["running", "waiting", "interrupted"]);
 
 // The IDs of the watches of the team that count as open PRs: each watch of the team that is not done and has an issue,
 // with a PR that did not merge and did not close (closed: the merged check saw it closed), or with a dev run that runs
-// or is interrupted as its newest run. A PR that a merge hold path holds for a person counts. The test PR of the release checks
-// (releaseTestPr) does not count: it never merges, and its watch has no issue. watches: the open watches
-// (GET /in-progress).
+// or is interrupted as its newest run. A PR that a merge hold path holds for a person counts. The test PR of the release
+// checks does not count: it never merges. Its watch has an issue, and its runs have the branch RELEASE_TEST_BRANCH
+// (ADR 0027). watches: the open watches (GET /in-progress).
 export function openPrWatches(
   watches: readonly InProgressWatch[],
   { team, closed }: { team: Team; closed: (watchId: string, prUrl: string) => boolean },
 ): Set<string> {
   const openPr = (w: InProgressWatch, prUrl: string) =>
     w.prMergedAt === null && !closed(w.id, prUrl);
+  const testPr = (w: InProgressWatch) => w.latestRun?.branch === RELEASE_TEST_BRANCH;
   const devRuns = (w: InProgressWatch) => w.latestRun?.kind === "dev" && RUNS.has(w.latestRun.status);
   return new Set(
     watches
-      .filter((w) => w.team === team && w.doneAt === null && w.issue !== null && ((w.prUrl !== null && openPr(w, w.prUrl)) || devRuns(w)))
+      .filter((w) => w.team === team && w.doneAt === null && w.issue !== null && !testPr(w) && ((w.prUrl !== null && openPr(w, w.prUrl)) || devRuns(w)))
       .map((w) => w.id),
   );
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { InProgressWatch } from "@watchtower/contract";
+import { type InProgressWatch, RELEASE_TEST_BRANCH } from "@watchtower/contract";
 import { openPrWatches } from "../src/pr-limit.ts";
 import { run, watchWithRuns } from "./fakes.ts";
 
@@ -35,9 +35,15 @@ describe("openPrWatches", () => {
     expect(count([watch("1"), watch("2")], { closed })).toBe(1);
   });
 
-  // The test PR of the release checks never merges. Its watch has no issue.
   it("does not count a watch with no issue", () => {
     expect(count([watch("7"), watch("8", { issue: null })])).toBe(1);
+  });
+
+  // The test PR of the release checks never merges. Its watch has an issue, and its runs have the branch of the test PR.
+  it("does not count the watch of the test PR of the release checks", () => {
+    const test = watch("8", { latestRun: run({ kind: "handoff", status: "failed", branch: RELEASE_TEST_BRANCH }) });
+    const other = watch("9", { latestRun: run({ kind: "handoff", status: "done", branch: "greg/wt-9-x" }) });
+    expect(count([watch("7"), test, other])).toBe(2);
   });
 
   // The poll resumes an interrupted dev run. A failed resume ends the count of the runner, so the read must count it.
