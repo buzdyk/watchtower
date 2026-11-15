@@ -2,7 +2,7 @@ import { act, waitFor, within } from "@testing-library/react";
 import { ApiRequestError, type Chat, type Run } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
 import { activity, ask, chatListItem, chatWithRuns, extraction, feedEvent, message, question, run, search, suggestion } from "../test/fixtures.ts";
-import { fakeClient, setupUser, view, type View } from "../test/render.tsx";
+import { fakeClient, findNoOpenChats, setupUser, view, type View } from "../test/render.tsx";
 
 // A chat is its own entity, not a watch (ADR 0038).
 
@@ -495,7 +495,7 @@ describe("the Chats page", () => {
 
   it("goes from /watches/chats to /chats", async () => {
     const v = view(fakeClient(), "/watches/chats");
-    expect(await v.findByText("No open chats.")).toBeInTheDocument();
+    await findNoOpenChats(v);
   });
 
   it("starts a chat with POST /chats from the start button, and opens its page", async ({ signal }) => {

@@ -7,7 +7,7 @@ import { ChangesProvider } from "./changes.tsx";
 import { ClientProvider } from "./client.tsx";
 import { mockClipboard } from "./test/clipboard.ts";
 import { run, sighting, stacks, stackRow, stackRun, watch } from "./test/fixtures.ts";
-import { changes, fakeClient, reload, setupUser, type View, view } from "./test/render.tsx";
+import { changes, fakeClient, findNoOpenChats, reload, setupUser, type View, view } from "./test/render.tsx";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -562,8 +562,8 @@ describe("the team of a chat", () => {
     run: run({ id: "r9", watchId: null, chatId: "c9", issue: null, kind: "chat" }),
   };
   const open = async (user: ReturnType<typeof setupUser>, v: View) => {
+    await findNoOpenChats(v);
     await user.click(v.getByRole("button", { name: "New chat" }));
-    await v.findByText("No open chats.");
   };
 
   it("has a picker with WT first and picked, and sends the picked team", async ({ signal }) => {
@@ -694,7 +694,7 @@ describe("the team of a sighting and of a watch", () => {
   });
 });
 
-describe.each(["/watches/scoping", "/watches/chats"])("the checkouts on %s", (path) => {
+describe.each(["/watches/scoping"])("the checkouts on %s", (path) => {
   it("shows the checkout of each team, with the team and the repo", async () => {
     const v = view(fakeClient(twoTeams()), path);
     const list = await v.findByRole("list", { name: "Checkouts" });
@@ -738,18 +738,15 @@ describe("the stacks of done watches on the Done page", () => {
   });
 });
 
-describe("a failed load of the teams on Scoping, Chats and Done", () => {
-  it.each(["/watches/scoping", "/watches/chats"])("says on %s that only the checkout of WT shows", async (path) => {
+describe("a failed load of the teams on Scoping and Done", () => {
+  it.each(["/watches/scoping"])("says on %s that only the checkout of WT shows", async (path) => {
     const v = view(fakeClient(twoTeams({ runners: down })), path);
     expect(await v.findByText(/^Could not load the teams/)).toHaveTextContent("Could not load the teams: only the checkout of WT shows.");
     expect(v.getByText(/^Could not load the teams/)).toHaveAttribute("role", "status");
     const list = v.getByRole("list", { name: "Checkouts" });
     expect(within(list).getAllByRole("listitem")).toHaveLength(1);
-    // The list stays right after the title, or after the title line of Chats, as the spacing rule of the page
-    // (.page h1 + .runner-rows, .page-head + .runner-rows) needs.
-    const title = v.getByRole("heading", { level: 1 });
-    const head = title.parentElement!.classList.contains("page-head") ? title.parentElement! : title;
-    expect(head.nextElementSibling).toBe(list);
+    // The list stays right after the title, as the spacing rule of the page (.page h1 + .runner-rows) needs.
+    expect(v.getByRole("heading", { level: 1 }).nextElementSibling).toBe(list);
   });
 
   it("says on the Done page that only the stacks of WT show", async () => {
