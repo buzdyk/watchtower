@@ -172,7 +172,7 @@ async function closeOpsWatch(tx: Store, row: RunRow, at: string) {
 }
 
 // A failed run reads no answer, so each open question of the run gets an answer from watchtower with no wakeup, as at
-// Close of a chat. Else the questions stay open and block Mark done (WT-704, WT-897).
+// Close of a chat. Else the questions stay open and block Mark done (WT-704).
 async function closeRunQuestions(tx: Store, runId: string, answerText: string, at: string) {
   await tx
     .update(questions)

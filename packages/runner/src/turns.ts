@@ -187,8 +187,7 @@ export function createTurns({
     // The end carries this runner: 409 when another runner resumed the run. A handoff run that handed back says so, so
     // the queue of a later handoff does not count it (ADR 0039).
     const handBack = r.kind === "handoff" && handedBack ? { handedBack: true as const } : {};
-    // A failed end with closeQuestions answers the open questions of the run in the same write, as the refused resume
-    // of poll.ts does.
+    // A failed end with closeQuestions answers the open questions of the run in the same write.
     const update =
       outcome === "failed"
         ? { status: outcome, error, runner: runner, ...(closeQuestions !== undefined ? { closeQuestions } : {}) }

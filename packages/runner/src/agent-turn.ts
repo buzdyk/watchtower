@@ -75,8 +75,8 @@ export type TurnEnd = {
   // The note of drain_stop: the agent stopped the turn at a safe point for a drain. The outcome is interrupted, and
   // the interrupt makes a drained wakeup.
   drained?: string;
-  // The answer that each open question of a failed run gets from watchtower, with the failed update (closeQuestions of
-  // PATCH /runs/:id): the PR check refused the turn, and the failed run reads no answer.
+  // The answer that each open question of the run gets from watchtower with the failed update (closeQuestions of
+  // PATCH /runs/:id). The failed run reads no answer.
   closeQuestions?: string;
   // True when the abort deadline of the lease aborted the turn (LEASE_LAPSED), also when the end of the turn drops
   // the error, for example after ask_question or drain_stop, and when the lease is lapsed at the end of the turn, for
