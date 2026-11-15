@@ -201,7 +201,7 @@ describe("run stacks", () => {
     }
 
     it("covers each case with two watches on one worktree", async () => {
-      const { client } = await setup();
+      const { client, db } = await setup();
       // Watch A: a1, then a2 on the same worktree. Each gets a report.
       const a1 = await client.runs.update((await startRun(client, "WT-1")).id, { status: "running", worktree });
       const a1Stack = (await client.runs.putStack(a1.id, report({ project: "a1" }))).stack;
@@ -229,6 +229,10 @@ describe("run stacks", () => {
 
       // A report to an older run stays in the store, and the response of the put gives null.
       expect((await client.runs.putStack(a2.id, report({ project: "late" }))).stack).toBeNull();
+      const { rows } = await db.$client.query<{ project: string }>(`select project from run_stacks where run_id = $1`, [
+        a2.id,
+      ]);
+      expect(rows[0]!.project).toBe("late");
       expect(await stacks(client, [a1.id, a2.id, b1.id])).toEqual([null, null, b1Stack]);
     });
 
