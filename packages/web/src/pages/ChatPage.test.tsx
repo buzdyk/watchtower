@@ -246,6 +246,84 @@ describe("Stop", () => {
     expect(await v.findByRole("button", { name: "Run again" })).toBeInTheDocument();
   });
 
+  it("is an icon button in the one line of the agent status of a running chat, next to the heartbeat icon", async () => {
+    const busy = run({
+      id: "r9",
+      watchId: null,
+      chatId: "c1",
+      issue: null,
+      kind: "chat",
+      status: "running",
+      sdkSessionId: "8a59ae42-5e6f-7a8b-9c0d-1e2f3a4b5c6d",
+      lastHeartbeatAt: new Date().toISOString(),
+    });
+    const v = view(fakeClient({ getChat: async () => chatWithRuns({ runs: [busy] }) }), "/chats/c1");
+    const stop = await v.findByRole("button", { name: "Stop" });
+    const status = v.getByRole("complementary", { name: "Agent status" });
+    // One line: the agent, the status, the heartbeat icon and its age, and Stop, with no status text.
+    const line = status.querySelector(".card-meta")!;
+    expect(status.children).toEqual(expect.objectContaining({ length: 1 }));
+    expect(line).toContainElement(within(status).getByRole("img", { name: /^Healthy, last heartbeat/ }));
+    expect(line).toContainElement(stop);
+    expect(line).toHaveTextContent(/^Agent 8a59ae42running(just now|.+ ago)$/);
+    expect(stop).toHaveAttribute("title", "Stop the run");
+    expect(stop).toHaveTextContent("");
+    expect(stop.querySelector("svg")).toHaveAttribute("width", "14");
+  });
+
+  it("gives Confirm the focus when the group opens in the line, and Stop the focus when it closes", async ({ signal }) => {
+    const user = setupUser(signal);
+    const busy = run({ id: "r9", watchId: null, chatId: "c1", issue: null, kind: "chat", status: "running" });
+    const v = view(fakeClient({ getChat: async () => chatWithRuns({ runs: [busy] }) }), "/chats/c1");
+    await user.click(await v.findByRole("button", { name: "Stop" }));
+    const confirm = v.getByRole("button", { name: "Confirm" });
+    expect(confirm).toHaveFocus();
+    expect(v.getByRole("complementary", { name: "Agent status" })).toContainElement(confirm);
+    await user.click(v.getByRole("button", { name: "Cancel" }));
+    expect(v.getByRole("button", { name: "Stop" })).toHaveFocus();
+  });
+
+  it("gives Stop the focus back and shows the error under the line when the stop fails", async ({ signal }) => {
+    const user = setupUser(signal);
+    const busy = run({ id: "r9", watchId: null, chatId: "c1", issue: null, kind: "chat", status: "running" });
+    const stopRun = async () => {
+      throw new Error("409 the run is not active");
+    };
+    const v = view(fakeClient({ getChat: async () => chatWithRuns({ runs: [busy] }), stopRun }), "/chats/c1");
+    await user.click(await v.findByRole("button", { name: "Stop" }));
+    await user.click(v.getByRole("button", { name: "Confirm" }));
+    const error = await v.findByRole("alert");
+    expect(error).toHaveTextContent("Could not stop the run: 409 the run is not active");
+    expect(v.getByRole("complementary", { name: "Agent status" })).toContainElement(error);
+    expect(v.getByRole("button", { name: "Stop" })).toHaveFocus();
+  });
+
+  // The watch page shows no row for a waiting run, but the chat page does: its Stop is only in the row.
+  it("is in the row of the agent status of a waiting chat run, next to the Heart icon", async () => {
+    const latest = run({
+      id: "r9",
+      watchId: null,
+      chatId: "c1",
+      issue: null,
+      kind: "chat",
+      status: "waiting",
+      lastHeartbeatAt: new Date().toISOString(),
+    });
+    const v = view(fakeClient({ getChat: async () => chatWithRuns({ runs: [latest] }) }), "/chats/c1");
+    const stop = await v.findByRole("button", { name: "Stop" });
+    const status = v.getByRole("complementary", { name: "Agent status" });
+    expect(status).toContainElement(stop);
+    expect(within(status).getByRole("img", { name: /^Waiting for an answer, last heartbeat/ })).toBeInTheDocument();
+    expect(status).toHaveTextContent(/^Agentwaiting.+$/);
+  });
+
+  it.each(["done", "failed"] as const)("shows no row of the agent status for a %s chat run", async (status) => {
+    const latest = run({ id: "r9", watchId: null, chatId: "c1", issue: null, kind: "chat", status });
+    const v = view(fakeClient({ getChat: async () => chatWithRuns({ runs: [latest] }) }), "/chats/c1");
+    expect(await v.findByRole("button", { name: /^(Close|Open)$/ })).toBeInTheDocument();
+    expect(v.queryByRole("complementary", { name: "Agent status" })).not.toBeInTheDocument();
+  });
+
   it.each(["queued", "done", "failed"] as const)("is not there for a %s chat run", async (status) => {
     const latest = run({ id: "r9", watchId: null, chatId: "c1", issue: null, kind: "chat", status });
     const v = view(fakeClient({ getChat: async () => chatWithRuns({ runs: [latest] }) }), "/chats/c1");
@@ -267,6 +345,11 @@ describe("Start now", () => {
     const status = v.getByRole("complementary", { name: "Agent status" });
     expect(status).toContainElement(button);
     expect(status).toContainElement(v.getByText(/^Goes past max_runs:/));
+    // An icon button in the line, with the note as its tooltip and its description.
+    expect(button).toHaveAccessibleDescription(/^Goes past max_runs:/);
+    expect(button.getAttribute("title")).toMatch(/^Start now\. Goes past max_runs:/);
+    expect(button.querySelector("svg")).toHaveAttribute("width", "14");
+    expect(status.querySelector(".card-meta")).toContainElement(button);
     // The reload after the start gets the forced run.
     getChat.mockImplementation(async () => chatWithRuns({ runs: [forced] }));
     await user.click(button);

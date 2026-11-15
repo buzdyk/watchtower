@@ -1,4 +1,4 @@
-import { Heart, HeartCrack, HeartPulse } from "lucide-react";
+import { Heart, HeartCrack, HeartPulse, Play, Square } from "lucide-react";
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { type HandoffShape, type Run, type ShapeReason } from "@watchtower/contract";
@@ -177,16 +177,19 @@ const stoppable = (run: Run) =>
 // The run fails with "Stopped by the user." and never resumes, so the user confirms first. The API error,
 // such as a 409, shows on the row. After a stop, the focus goes to the error line of the run. A run with no
 // error line gives the focus to its time line. The chat page gives the IDs of its Close button and its title.
+// inline: Stop is an icon button in the row of the agent status, and the confirm group opens in the same row.
 export function StopRun({
   run,
   onStopped,
   errorLine,
   timeLine,
+  inline = false,
 }: {
   run: Run;
   onStopped?: (run: Run) => void;
   errorLine: string;
   timeLine: string;
+  inline?: boolean;
 }) {
   const client = useClient();
   const id = useId();
@@ -257,7 +260,7 @@ export function StopRun({
   };
 
   return (
-    <div ref={stopArea} className="run-stop">
+    <div ref={stopArea} className={inline ? "run-stop run-stop-inline" : "run-stop"}>
       {confirming ? (
         <div className="watch-confirm" role="group" aria-labelledby={`${id}-confirm`}>
           <p id={`${id}-confirm`}>Stop this run? It ends failed and never resumes.</p>
@@ -268,6 +271,10 @@ export function StopRun({
             Cancel
           </button>
         </div>
+      ) : inline ? (
+        <button ref={stopButton} type="button" className="icon-button" aria-label="Stop" title="Stop the run" onClick={ask}>
+          <Square className="icon" size={14} aria-hidden="true" focusable="false" />
+        </button>
       ) : (
         <button ref={stopButton} type="button" className="secondary" onClick={ask}>
           Stop
@@ -284,7 +291,8 @@ export function StopRun({
 
 // Start now on a queued run that is not an ops run: the run gets forcedAt, and the runner gives it a free slot of
 // max_runs, else the forced slot. A forced run shows the note with no button. The API error shows below the button.
-export function StartNow({ run, onStarted }: { run: Run; onStarted?: (run: Run) => void }) {
+// inline: Start now is an icon button in the row of the agent status, and its note is the tooltip.
+export function StartNow({ run, onStarted, inline = false }: { run: Run; onStarted?: (run: Run) => void; inline?: boolean }) {
   const client = useClient();
   const id = useId();
   const [sending, setSending] = useState(false);
@@ -335,14 +343,37 @@ export function StartNow({ run, onStarted }: { run: Run; onStarted?: (run: Run) 
       setSending(false);
     }
   };
+  const note = "Goes past max_runs: the run takes the one extra slot of the team.";
   return (
-    <div ref={startArea} className="run-stop">
-      <button ref={startButton} type="button" className="secondary" aria-describedby={`${id}-note`} disabled={sending} onClick={start}>
-        {sending ? "Starting…" : "Start now"}
-      </button>
-      <p id={`${id}-note`} className="run-held">
-        Goes past max_runs: the run takes the one extra slot of the team.
-      </p>
+    <div ref={startArea} className={inline ? "run-stop run-stop-inline" : "run-stop"}>
+      {inline ? (
+        <>
+          <button
+            ref={startButton}
+            type="button"
+            className="icon-button"
+            aria-label={sending ? "Starting…" : "Start now"}
+            title={`Start now. ${note}`}
+            aria-describedby={`${id}-note`}
+            disabled={sending}
+            onClick={start}
+          >
+            <Play className="icon" size={14} aria-hidden="true" focusable="false" />
+          </button>
+          <span id={`${id}-note`} className="visually-hidden">
+            {note}
+          </span>
+        </>
+      ) : (
+        <>
+          <button ref={startButton} type="button" className="secondary" aria-describedby={`${id}-note`} disabled={sending} onClick={start}>
+            {sending ? "Starting…" : "Start now"}
+          </button>
+          <p id={`${id}-note`} className="run-held">
+            {note}
+          </p>
+        </>
+      )}
       {error && (
         <p className="state-error" role="alert">
           Could not start the run now: {error}
@@ -529,10 +560,17 @@ function Heartbeat({ at, waiting }: { at: string; waiting: boolean }) {
 }
 
 // The row is outside the message log, so a screen reader does not announce each new heartbeat age.
-// children: the controls of the run, for example Start now, below the status text in the same row.
-export function AgentWorking({ run, children }: { run: Run | undefined; children?: ReactNode }) {
+// One line: the agent, the status, the heartbeat icon and its age, a short text for a state that the icon does not
+// show, then the controls of the run (children), for example Stop or Start now as icon buttons.
+// withWaiting: the row shows also for a waiting run, as the chat page has its Stop only in this row.
+// With children, the row stays in the page, hidden, for a run that it does not show: Stop then still moves the focus
+// after the run stops.
+export function AgentWorking({ run, withWaiting = false, children }: { run: Run | undefined; withWaiting?: boolean; children?: ReactNode }) {
   const now = useNow();
-  if (!run || (run.status !== "queued" && run.status !== "running" && run.status !== "interrupted")) return null;
+  if (!run) return null;
+  const shown =
+    run.status === "queued" || run.status === "running" || run.status === "interrupted" || (withWaiting && run.status === "waiting");
+  if (!shown && children === undefined) return null;
   const agent = run.sdkSessionId ? (
     <span title={run.sdkSessionId}>
       Agent <code>{run.sdkSessionId.slice(0, 8)}</code>
@@ -540,37 +578,40 @@ export function AgentWorking({ run, children }: { run: Run | undefined; children
   ) : (
     <span>Agent</span>
   );
+  const text =
+    run.status === "queued" && run.waitsForCheck ? (
+      <span className="working-text copy-row">
+        Queued. <WaitsForCheckText wait={run.waitsForCheck} />
+      </span>
+    ) : (
+      workingText(run, now) && <span className="working-text">{workingText(run, now)}</span>
+    );
   return (
-    <aside className="row message message-working" aria-label="Agent status">
-      <p className="card-meta">
-        {agent}
-        <span className={`badge badge-${run.status}`}>{run.status}</span>
-        {run.status === "running" && run.lastHeartbeatAt !== null && (
+    <aside className="row message message-working" aria-label="Agent status" hidden={!shown}>
+      <div className="card-meta">
+        {shown && agent}
+        {shown && <span className={`badge badge-${run.status}`}>{run.status}</span>}
+        {shown && (run.status === "running" || run.status === "waiting") && run.lastHeartbeatAt !== null && (
           <span className="working-heartbeat">
             <RunHeartbeat run={run} />
             <Time at={run.lastHeartbeatAt} />
           </span>
         )}
-      </p>
-      <p className={run.status === "queued" && run.waitsForCheck ? "message-text copy-row" : "message-text"}>
-        {run.status === "queued" && run.waitsForCheck ? (
-          <>
-            Queued. <WaitsForCheckText wait={run.waitsForCheck} />
-          </>
-        ) : (
-          workingText(run, now)
-        )}
-      </p>
-      {children}
+        {shown && text}
+        {children}
+      </div>
     </aside>
   );
 }
 
-function workingText(run: Run, now: number): string {
+// The text for a state that the heartbeat icon does not show. Null for a healthy running run: its icon and the age
+// next to it say all, and so do the Heart icon of a waiting run and a run that the row does not show.
+function workingText(run: Run, now: number): string | null {
+  if (run.status !== "queued" && run.status !== "running" && run.status !== "interrupted") return null;
   if (run.status === "queued") return "Queued. No runner has claimed the run yet.";
   if (run.status === "interrupted") return "Interrupted. The runner resumes the run.";
   if (run.lastHeartbeatAt === null) return "Starting. No heartbeat yet.";
-  return healthy(run.lastHeartbeatAt, now) ? "The agent is at work." : "No heartbeat for more than 2 minutes.";
+  return healthy(run.lastHeartbeatAt, now) ? null : "No heartbeat for more than 2 minutes.";
 }
 
 // The time line of the row. It reads the clock of the page, so the time of a queued or running run grows also when

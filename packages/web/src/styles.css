@@ -1111,8 +1111,20 @@ button.icon-button:disabled {
   margin-bottom: var(--space-4);
 }
 
-.message-working .message-text {
-  color: var(--gray-11);
+.message-working .card-meta {
+  margin: 0;
+}
+
+/* Stop and Start now in the row of the agent status: the button and the confirm group stay in the line, and a note
+   or an error goes under it. */
+.run-stop-inline {
+  display: contents;
+}
+
+.message-working .card-meta > p,
+.run-stop-inline > p {
+  flex-basis: 100%;
+  margin: 0;
 }
 
 .badge {

@@ -112,7 +112,9 @@ describe("list rows", () => {
   });
 
   it("shows the working status of the agent in gray 11, with no dashed border", () => {
-    expect(valueOf(".message-working .message-text", "color")).toBe("var(--gray-11)");
+    // The status text is in the one line of the row, a .card-meta line.
+    expect(valueOf(".card-meta", "color")).toBe("var(--gray-11)");
+    expect(valueOf(".message-working .card-meta", "margin")).toBe("0");
     expect(valueOf(".message-working", "border-style")).toBeUndefined();
   });
 
