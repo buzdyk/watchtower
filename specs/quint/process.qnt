@@ -780,9 +780,14 @@ module process {
 
   action sendMessage(watch: int): bool = all { isOpen(watch), w' = message(w, watch, 0).tick() }
 
-  // The overseer ends a waiting run that has no open question.
-  action endWaiting(r: int): bool = all {
+  // The overseer ends a waiting run that has no open question. The api refuses the done of a dev run with no PR from
+  // outside the runner (DEV_RUN_DONE_NEEDS_PR): the overseer stops such a run.
+  def canEndWaiting(r: int): bool = and {
     at(r).status == Waiting, not(hasOpenQuestion(w, r)),
+    at(r).kind == DevRun implies at(r).prUrl,
+  }
+  action endWaiting(r: int): bool = all {
+    canEndWaiting(r),
     w' = setRun(w, r, x => { ...x, status: Done }).tick(),
   }
 
@@ -967,7 +972,7 @@ module process {
   def failedHandoffs(watch: int): int =
     runsOf(watch).filter(r => at(r).kind == Handoff and at(r).failedOnce and at(r).forPr == pr(watch).id).size()
   val oneHandoffPerPr = ISSUE_WATCHES.forall(x => pr(x).autoHandoffs <= 1 + failedHandoffs(x))
-  // Gap: the overseer ends a waiting dev run done with no PR (overseerEndsDevRunTest). The model fails each other dev
+  // The overseer cannot end a waiting dev run with no PR (overseerCannotEndDevRunTest). The model fails each other dev
   // run that ends with no PR: it leaves out the done end with a document (ADR 0028).
   val devDoneHasPrOrHandBack = RUNS.forall(r => (at(r).kind == DevRun and at(r).status == Done) implies (at(r).prUrl or at(r).handedBack))
 
@@ -991,6 +996,7 @@ module process {
     noFixingAfterMergeDone,
     mergeEndsOnce,
     oneHandoffPerPr,
+    devDoneHasPrOrHandBack,
   }
 
   // --- Witnesses ---------------------------------------------------------------------------------
@@ -1041,7 +1047,7 @@ module process {
       .then(checkMerged(2))
       .expect(and {
         inv, w.watchDone.get(2), pr(2).mergeDone, at(7).status == Done,
-        todoNoOpenQuestion, noRunOnClosed, devDoneHasPrOrHandBack, overseerMergesReviewedHead, answerGivenOnce,
+        todoNoOpenQuestion, noRunOnClosed, overseerMergesReviewedHead, answerGivenOnce,
       })
 
   // The same way with a crash of runner 1 in the turn of the dev run. Runner 2 starts, takes the lease, finds the run
@@ -1161,6 +1167,16 @@ module process {
       .then(endTurn(1, 6, Done, false)).then(queueHandoff(2, 7)).then(claim(1, 7)).then(openReview(7))
       .expect(and { inv, pr(2).roundBy == 7, reviewerIsHandoff })
 
+  // The overseer cannot end a waiting dev run with no PR: the api refuses the done (DEV_RUN_DONE_NEEDS_PR). It stops the
+  // run.
+  run overseerCannotEndDevRunTest =
+    scoped
+      .then(claim(1, 6)).then(ask(6, 2, false)).then(endTurn(1, 6, Waiting, false))
+      .then(answer(ByUser, 2))
+      .expect(and { inv, at(6).status == Waiting, not(at(6).prUrl), not(hasOpenQuestion(w, 6)), not(canEndWaiting(6)) })
+      .then(stop(6))
+      .expect(and { inv, at(6).status != Done })
+
   // --- Gaps: a test that expects the broken rule, and the rule stays out of inv ----------------------
 
   // Gap: Scope on a sighting of an issue in Todo starts a scoping run, and the issue stays in Todo. The run asks, and
@@ -1226,13 +1242,6 @@ module process {
       })
       .then(mergePr(ByOverseer, 2))
       .expect(and { inv, mergeAfterHandoff, not(overseerMergesReviewedHead) })
-
-  // Gap: the overseer ends a waiting dev run (endWaiting of segment 1), and the dev run is done with no PR.
-  run overseerEndsDevRunTest =
-    scoped
-      .then(claim(1, 6)).then(ask(6, 2, false)).then(endTurn(1, 6, Waiting, false))
-      .then(answer(ByUser, 2)).then(endWaiting(6))
-      .expect(and { inv, at(6).status == Done, not(at(6).prUrl), not(devDoneHasPrOrHandBack) })
 
   // Gap of segment 2 (WT-588) in the composition: a failed ack, then a crash. The answer goes to a second turn.
   run crashDoubleAnswerTest =

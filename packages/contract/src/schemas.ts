@@ -1407,6 +1407,9 @@ export const RUN_TURN_OF_OTHER_RUNNER = "the turn of the run is of another runne
 // status or an error, a heartbeat, a publish of the draft of the run, a question of the run, or a finding of a
 // review of the run.
 export const RUN_IS_STOPPED = "the run is stopped";
+// The error of the 409 of a PATCH to done of a dev run with no PR and no runner. Only the runner ends a dev run with no
+// PR done: its end checks for a hand back or a document with no branch work (ADR 0028). The overseer stops the run.
+export const DEV_RUN_DONE_NEEDS_PR = "only the runner ends a dev run with no PR done";
 // The error of the 409 of a PATCH with handoffShape or handedBack on a run that is not a handoff run.
 export const NOT_A_HANDOFF_RUN = "the run is not a handoff run";
 // The error of the 409 of a PATCH with handoffShape on a run that has another shape: the runner sets it once.

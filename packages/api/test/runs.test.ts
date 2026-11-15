@@ -3,12 +3,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ApiRequestError,
   type Client,
+  DEV_RUN_DONE_NEEDS_PR,
   RUN_IS_NOT_RUNNING,
   RUN_IS_RUNNING,
   RUN_TURN_OF_OTHER_RUNNER,
   WAKEUP_NOT_PENDING,
 } from "@watchtower/contract";
-import { agentRun, questionInput, setup, startRun, syncTodo } from "./helpers.ts";
+import { END_RUNNER, agentRun, questionInput, setup, startRun, syncTodo } from "./helpers.ts";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 
@@ -54,7 +55,7 @@ describe("runs", () => {
     const { client } = await setup();
     await syncTodo(client);
     const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "dev" });
-    await client.runs.update(run.id, { status: "done" });
+    await client.runs.update(run.id, { status: "done", runner: END_RUNNER });
     const handoff = await client.runs.create({ watchId: watch.id, kind: "handoff" });
     expect(handoff).toMatchObject({ watchId: watch.id, issue: "WT-1", kind: "handoff", status: "queued" });
   });
@@ -63,7 +64,7 @@ describe("runs", () => {
     const { client } = await setup();
     await syncTodo(client);
     const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "dev" });
-    await client.runs.update(run.id, { status: "done" });
+    await client.runs.update(run.id, { status: "done", runner: END_RUNNER });
     const merge = await client.runs.create({ watchId: watch.id, kind: "merge" });
     expect(merge).toMatchObject({ watchId: watch.id, issue: "WT-1", kind: "merge", status: "queued" });
   });
@@ -72,7 +73,7 @@ describe("runs", () => {
     const { client } = await setup();
     await syncTodo(client);
     const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "dev" });
-    await client.runs.update(run.id, { status: "done" });
+    await client.runs.update(run.id, { status: "done", runner: END_RUNNER });
     const queued = "a".repeat(40);
     const merge = await client.runs.create({ watchId: watch.id, kind: "merge", baseSha: queued });
     expect(merge.baseSha).toBe(queued);
@@ -85,7 +86,7 @@ describe("runs", () => {
     const { call, client } = await setup();
     await syncTodo(client);
     const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "dev" });
-    await client.runs.update(run.id, { status: "done" });
+    await client.runs.update(run.id, { status: "done", runner: END_RUNNER });
     const handoff = await call("POST", "/runs", { watchId: watch.id, kind: "handoff", baseSha: "a".repeat(40) });
     expect(handoff.status).toBe(400);
     expect(handoff.body.issues.map((i: { path: string }) => i.path)).toEqual(["baseSha"]);
@@ -97,7 +98,7 @@ describe("runs", () => {
     const { client } = await setup();
     await syncTodo(client);
     const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "dev" });
-    await client.runs.update(run.id, { status: "done" });
+    await client.runs.update(run.id, { status: "done", runner: END_RUNNER });
     const answer = await client.runs.create({ watchId: watch.id, kind: "answer" });
     expect(answer).toMatchObject({ watchId: watch.id, issue: "WT-1", kind: "answer", status: "queued", prUrl: null });
     expect((await client.watches.get(watch.id)).runs.at(-1)?.kind).toBe("answer");
@@ -518,6 +519,69 @@ describe("runs", () => {
       expect(await call("PATCH", `/runs/${run.id}`, { status: "done" })).toMatchObject({
         status: 200,
         body: { status: "done" },
+      });
+    });
+
+    // Only the runner ends a dev run with no PR done (ADR 0028): a done from outside the runner, for example of the
+    // overseer, gets 409 DEV_RUN_DONE_NEEDS_PR and does not change the run.
+    describe("done of a dev run", () => {
+      // A waiting dev run of WT-1, after the end of a turn of END_RUNNER.
+      async function waitingDev(client: Client) {
+        await syncTodo(client);
+        const { run } = await client.watches.create({ issue: "WT-1", kind: "dev" });
+        await client.runs.update(run.id, { status: "running", runner: END_RUNNER });
+        return client.runs.update(run.id, { status: "waiting", runner: END_RUNNER });
+      }
+
+      it("returns 409 for a dev run with no PR and no runner, with no write", async () => {
+        const { call, client } = await setup();
+        const run = await waitingDev(client);
+        expect(run).toMatchObject({ kind: "dev", status: "waiting", prUrl: null });
+        expect(await call("PATCH", `/runs/${run.id}`, { status: "done" })).toMatchObject({
+          status: 409,
+          body: { error: DEV_RUN_DONE_NEEDS_PR },
+        });
+        expect(await client.runs.get(run.id)).toEqual(run);
+      });
+
+      it("ends a dev run with a PR done with no runner", async () => {
+        const { call, client } = await setup();
+        const run = await waitingDev(client);
+        await client.runs.update(run.id, { prUrl: "https://github.com/acme/app/pull/7" });
+        expect(await call("PATCH", `/runs/${run.id}`, { status: "done" })).toMatchObject({
+          status: 200,
+          body: { status: "done", prUrl: "https://github.com/acme/app/pull/7" },
+        });
+      });
+
+      it("ends a dev run with no PR done with the runner", async () => {
+        const { call, client } = await setup();
+        const run = await waitingDev(client);
+        expect(await call("PATCH", `/runs/${run.id}`, { status: "done", runner: END_RUNNER })).toMatchObject({
+          status: 200,
+          body: { status: "done", prUrl: null },
+        });
+      });
+
+      it("ends a dev run with a PR done with the runner", async () => {
+        const { call, client } = await setup();
+        const run = await waitingDev(client);
+        await client.runs.update(run.id, { prUrl: "https://github.com/acme/app/pull/7" });
+        expect(await call("PATCH", `/runs/${run.id}`, { status: "done", runner: END_RUNNER })).toMatchObject({
+          status: 200,
+          body: { status: "done" },
+        });
+      });
+
+      it("ends a scoping run with no PR done with no runner", async () => {
+        const { call, client } = await setup();
+        const run = await agentRun(client);
+        await client.runs.update(run.id, { status: "waiting" });
+        expect(run).toMatchObject({ kind: "scoping", prUrl: null });
+        expect(await call("PATCH", `/runs/${run.id}`, { status: "done" })).toMatchObject({
+          status: 200,
+          body: { status: "done" },
+        });
       });
     });
 
