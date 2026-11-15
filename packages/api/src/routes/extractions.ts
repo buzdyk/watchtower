@@ -223,7 +223,7 @@ async function fileExtraction(
   await addWakeup(tx, { reason: "file-extraction", runId: extraction.runId, refId: extraction.id, then: then ?? null });
 }
 
-// The drop of the last blocker closes the watch (closeAfterExtraction): a close of Watch Tower (ADR 0040).
+// The drop of the last blocker can close the watch (closeAfterExtraction): a close of Watch Tower (ADR 0040).
 async function dropExtraction(tx: Store, extraction: Extraction, decidedBy: ExtractionDecider, decidedVia: Via = null) {
   await tx
     .update(extractions)
@@ -729,7 +729,7 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
           .set({ status: "filed", issue, error: null, startedWatchId: started?.watch.id ?? null, decidedAt: now() })
           .where(eq(extractions.id, extraction.id))
           .returning(fields(extractions));
-        // The link closes the watch when it ends its last blocker: a close of Watch Tower (ADR 0040). File keeps
+        // The link can close the watch when it ends its last blocker: a close of Watch Tower (ADR 0040). File keeps
         // its writer on the extraction.
         await closeAfterExtraction(tx, extraction.watchId);
         return toExtraction(tx, row!);
