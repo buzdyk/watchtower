@@ -23,14 +23,30 @@ const turnsOf = (db: Db, runId: string) =>
     .where(eq(runTurns.runId, runId))
     .orderBy(asc(runTurns.n));
 
-// The pending wakeup of the run, also one that is not due yet.
-async function wakeupOf(db: Db, runId: string) {
-  const [row] = await db
+// The pending wakeups of the run, also those that are not due yet, the oldest first.
+const pendingOf = (db: Db, runId: string) =>
+  db
     .select()
     .from(wakeups)
-    .where(and(eq(wakeups.runId, runId), isNull(wakeups.ackedAt)));
+    .where(and(eq(wakeups.runId, runId), isNull(wakeups.ackedAt)))
+    .orderBy(asc(wakeups.createdAt), asc(wakeups.seq));
+
+// The pending wakeup of the run, also one that is not due yet.
+async function wakeupOf(db: Db, runId: string) {
+  const [row] = await pendingOf(db, runId);
   return row!;
 }
+
+// A wakeup of the run that the test writes, for a reason with no simple route in the test.
+async function addWakeup(db: Db, runId: string, reason: "chat-reply" | "review-answered") {
+  const [row] = await db
+    .insert(wakeups)
+    .values({ id: randomUUID(), runId, reason, refId: randomUUID(), createdAt: new Date().toISOString() })
+    .returning();
+  return row!;
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // A claimed run of a new watch on WT-1.
 async function claimed(client: Client) {
@@ -107,7 +123,26 @@ describe("the turn log", () => {
     expect(await turnsOf(db, run.id)).toEqual([expect.objectContaining({ n: 1, endedAt: stopped.statusAt, endStatus: "failed" })]);
   });
 
-  it("a chat turn on the run starts no turn", async () => {
+  it("a chat turn on the run starts no turn, and its restart turn none", async () => {
+    const { client, db } = await setup();
+    const run = await claimed(client);
+    await client.runs.update(run.id, { status: "done", runner: RUNNER });
+    const before = await turnsOf(db, run.id);
+    const chatBefore = { status: "done", error: null } as const;
+    const reply = await addWakeup(db, run.id, "chat-reply");
+    await client.runs.update(run.id, { status: "running", error: null, wakeupId: reply.id, chatBefore, runner: RUNNER });
+    await client.wakeups.ack(reply.id);
+    expect(await turnsOf(db, run.id)).toEqual(before);
+    await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER });
+    const restart = await wakeupOf(db, run.id);
+    await client.runs.update(run.id, { status: "running", error: null, wakeupId: restart.id, chatBefore, runner: RUNNER });
+    await client.wakeups.ack(restart.id);
+    expect(await turnsOf(db, run.id)).toEqual(before);
+    await client.runs.update(run.id, { status: "done", chatBefore: null, runner: RUNNER });
+    expect(await turnsOf(db, run.id)).toEqual(before);
+  });
+
+  it("a change to running with chatBefore and no wakeup is a chat turn: it starts no turn", async () => {
     const { client, db } = await setup();
     const run = await claimed(client);
     await client.runs.update(run.id, { status: "done", runner: RUNNER });
@@ -116,6 +151,65 @@ describe("the turn log", () => {
     expect(await turnsOf(db, run.id)).toEqual(before);
     await client.runs.update(run.id, { status: "done", chatBefore: null, runner: RUNNER });
     expect(await turnsOf(db, run.id)).toEqual(before);
+  });
+
+  it("a review-answered turn on a waiting run, with chatBefore, starts a turn with reason review-answered, and its restart turn starts one too", async () => {
+    const { client, db } = await setup();
+    const run = await claimed(client);
+    await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
+    const chatBefore = { status: "waiting", error: null } as const;
+    const review = await addWakeup(db, run.id, "review-answered");
+    const second = await client.runs.update(run.id, { status: "running", error: null, wakeupId: review.id, chatBefore, runner: RUNNER });
+    await client.wakeups.ack(review.id);
+    const interrupted = await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER });
+    const restart = await wakeupOf(db, run.id);
+    const third = await client.runs.update(run.id, { status: "running", error: null, wakeupId: restart.id, chatBefore, runner: RUNNER });
+    await client.wakeups.ack(restart.id);
+    const waiting = await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
+    expect((await turnsOf(db, run.id)).slice(1)).toEqual([
+      { n: 2, queuedAt: review.createdAt, startedAt: second.statusAt, endedAt: interrupted.statusAt, endStatus: "interrupted", wakeupReason: "review-answered" },
+      {
+        n: 3,
+        queuedAt: interrupted.statusAt,
+        startedAt: third.statusAt,
+        endedAt: expect.any(String),
+        endStatus: "waiting",
+        wakeupReason: "runner-restarted",
+      },
+    ]);
+    // The end of the review turn sets the statusAt of the run back to the time before the turn, but the turn ends now.
+    expect(Date.parse((await turnsOf(db, run.id))[2]!.endedAt!)).toBeGreaterThanOrEqual(Date.parse(third.statusAt));
+    expect(waiting.status).toBe("waiting");
+  });
+
+  it("a wakeup that came before the end of the turn before it waits from that end", async () => {
+    const { client, db } = await setup();
+    const run = await claimed(client);
+    const question = await client.questions.create(questionInput(run.id));
+    await client.questions.answer(question.id, { optionKey: "a" });
+    const wakeup = await wakeupOf(db, run.id);
+    await sleep(5);
+    const waiting = await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
+    expect(Date.parse(wakeup.createdAt)).toBeLessThan(Date.parse(waiting.statusAt));
+    await client.runs.update(run.id, { status: "running", wakeupId: wakeup.id, runner: RUNNER });
+    expect((await turnsOf(db, run.id))[1]).toMatchObject({ n: 2, queuedAt: waiting.statusAt, wakeupReason: "question-answered" });
+  });
+
+  it("a turn of two answers waits from the later answer", async () => {
+    const { client, db } = await setup();
+    const run = await claimed(client);
+    const first = await client.questions.create(questionInput(run.id));
+    const second = await client.questions.create(questionInput(run.id));
+    await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
+    await client.questions.answer(first.id, { optionKey: "a" });
+    await sleep(5);
+    await client.questions.answer(second.id, { optionKey: "b" });
+    const [older, newer] = await pendingOf(db, run.id);
+    expect(Date.parse(older!.createdAt)).toBeLessThan(Date.parse(newer!.createdAt));
+    // The runner sends the oldest wakeup of the batch, and acks each one after the change to running.
+    await client.runs.update(run.id, { status: "running", wakeupId: older!.id, runner: RUNNER });
+    for (const w of [older!, newer!]) await client.wakeups.ack(w.id);
+    expect((await turnsOf(db, run.id))[1]).toMatchObject({ n: 2, queuedAt: newer!.createdAt, wakeupReason: "question-answered" });
   });
 
   it("a retry of the same change to running starts no second turn", async () => {

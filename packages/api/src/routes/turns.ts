@@ -1,7 +1,7 @@
-import { and, asc, eq, inArray, isNull, max } from "drizzle-orm";
-import type { MetricsTurn, RunStatus, TurnEndStatus } from "@watchtower/contract";
+import { and, asc, desc, eq, inArray, isNull, lte } from "drizzle-orm";
+import type { MetricsTurn, RunStatus, TurnEndStatus, WakeupReason } from "@watchtower/contract";
 import { first, type Reader, type Store } from "../db/index.ts";
-import { runs, runTurns, wakeups } from "../db/schema.ts";
+import { questions, runs, runTurns, wakeups } from "../db/schema.ts";
 
 // The turn log of the runs (WT-953). The write of each change of status of a run writes its turn in the same
 // transaction: a claim or a change to running starts a turn, and a change to waiting, interrupted, done or failed ends
@@ -9,41 +9,85 @@ import { runs, runTurns, wakeups } from "../db/schema.ts";
 
 type RunTimes = Pick<typeof runs.$inferSelect, "id" | "createdAt" | "claimedAt" | "statusAt">;
 
+type Wakeup = Pick<typeof wakeups.$inferSelect, "reason" | "createdAt" | "dueAt">;
+
 const TURN_ENDS: ReadonlySet<RunStatus> = new Set<TurnEndStatus>(["waiting", "interrupted", "done", "failed"]);
+
+// The wakeups of a cut turn: the runner resumes the session of the turn.
+const CUTS: WakeupReason[] = ["runner-restarted", "drained", "usage-limit"];
 
 const later = (a: string, b: string | null) => (b !== null && Date.parse(b) > Date.parse(a) ? b : a);
 
-async function lastTurn(tx: Store, runId: string): Promise<number> {
-  const row = await first(tx.select({ n: max(runTurns.n) }).from(runTurns).where(eq(runTurns.runId, runId)));
-  return row?.n ?? 0;
+// When the runner can start the turn of the wakeup: its createdAt, or its dueAt when later.
+const dueOf = (w: Wakeup) => later(w.createdAt, w.dueAt);
+
+const wakeupFields = { reason: wakeups.reason, createdAt: wakeups.createdAt, dueAt: wakeups.dueAt };
+
+async function lastTurn(tx: Store, runId: string) {
+  return first(
+    tx
+      .select({ n: runTurns.n, startedAt: runTurns.startedAt, endedAt: runTurns.endedAt, endStatus: runTurns.endStatus })
+      .from(runTurns)
+      .where(eq(runTurns.runId, runId))
+      .orderBy(desc(runTurns.n))
+      .limit(1),
+  );
 }
+
+type Last = Awaited<ReturnType<typeof lastTurn>>;
+
+// A turn waits at the earliest from the end of the turn before it: a wakeup can come while that turn runs.
+const notBefore = (at: string, last: Last) => later(at, last?.endedAt ?? null);
 
 // The claim of the queued run starts a turn. The first turn waits from the createdAt of the run. A run that the
 // runner sent back to the queue after a turn waits from the time of that change (its statusAt).
 export async function startClaimTurn(tx: Store, run: RunTimes, at: string) {
-  const n = (await lastTurn(tx, run.id)) + 1;
+  const n = ((await lastTurn(tx, run.id))?.n ?? 0) + 1;
   await tx.insert(runTurns).values({ runId: run.id, n, queuedAt: n === 1 ? run.createdAt : run.statusAt, startedAt: at, wakeupReason: null });
 }
 
-// A change to running starts a turn. With a wakeup, the turn waits from the createdAt of the wakeup, or from its dueAt
-// when later. With no wakeup, it waits from the last change of status of the run. A claimed run with no turn is from
-// before the log: it gets no turn, so its metrics keep the estimate.
-export async function startTurn(tx: Store, run: RunTimes, at: string, wakeupId: string | undefined) {
+// A change to running with a wakeup starts a turn by the reason of the wakeup. A chat-reply wakeup starts a chat turn,
+// which is not a turn. A cut wakeup starts a turn only when the cut turn is in the log: the last turn ended interrupted
+// at the statusAt of the run. Another wakeup starts a turn. A change with no wakeup starts a turn when it is not a
+// chat turn (chat: the change has chatBefore).
+function startsTurn(wakeup: Wakeup | undefined, chat: boolean, run: RunTimes, last: Last) {
+  if (!wakeup) return !chat;
+  if (wakeup.reason === "chat-reply") return false;
+  if (!CUTS.includes(wakeup.reason)) return true;
+  return last?.endStatus === "interrupted" && last.endedAt !== null && Date.parse(last.endedAt) === Date.parse(run.statusAt);
+}
+
+// When the turn of the wakeup can start. The runner gives one turn the pending answers of the run (poll.ts): a
+// question-answered turn, and a cut turn that does not leave the run waiting (not a chat turn, and no open question).
+// The runner acks them after the change to running. Such a turn waits from the latest of these wakeups, which came no
+// later than the change.
+async function dueOfTurn(tx: Store, runId: string, wakeup: Wakeup, chat: boolean, at: string) {
+  const batch =
+    wakeup.reason === "question-answered" ||
+    (CUTS.includes(wakeup.reason) &&
+      !chat &&
+      !(await first(tx.select({ id: questions.id }).from(questions).where(and(eq(questions.runId, runId), eq(questions.status, "open"))).limit(1))));
+  if (!batch) return dueOf(wakeup);
+  const answers = await tx
+    .select(wakeupFields)
+    .from(wakeups)
+    .where(and(eq(wakeups.runId, runId), eq(wakeups.reason, "question-answered"), isNull(wakeups.ackedAt), lte(wakeups.createdAt, at)));
+  return answers.map(dueOf).reduce(later, dueOf(wakeup));
+}
+
+// A change to running can start a turn (startsTurn). A turn of a wakeup waits from the wakeup (dueOfTurn); its reason
+// is that of the wakeup. With no wakeup, a turn waits from the last change of status of the run. A turn waits at the
+// earliest from the end of the turn before it. A claimed run with no turn is from before the log: it gets no turn, so
+// its metrics keep the estimate.
+export async function startTurn(tx: Store, run: RunTimes, at: string, wakeupId: string | undefined, chat: boolean) {
   const last = await lastTurn(tx, run.id);
-  if (last === 0 && run.claimedAt !== null) return;
+  if (!last && run.claimedAt !== null) return;
   const wakeup =
-    wakeupId === undefined
-      ? undefined
-      : await first(
-          tx
-            .select({ reason: wakeups.reason, createdAt: wakeups.createdAt, dueAt: wakeups.dueAt })
-            .from(wakeups)
-            .where(eq(wakeups.id, wakeupId))
-            .limit(1),
-        );
-  const n = last + 1;
-  const queuedAt = wakeup ? later(wakeup.createdAt, wakeup.dueAt) : n === 1 ? run.createdAt : run.statusAt;
-  await tx.insert(runTurns).values({ runId: run.id, n, queuedAt, startedAt: at, wakeupReason: wakeup?.reason ?? null });
+    wakeupId === undefined ? undefined : await first(tx.select(wakeupFields).from(wakeups).where(eq(wakeups.id, wakeupId)).limit(1));
+  if (!startsTurn(wakeup, chat, run, last)) return;
+  const n = (last?.n ?? 0) + 1;
+  const since = wakeup ? await dueOfTurn(tx, run.id, wakeup, chat, at) : n === 1 ? run.createdAt : run.statusAt;
+  await tx.insert(runTurns).values({ runId: run.id, n, queuedAt: notBefore(since, last), startedAt: at, wakeupReason: wakeup?.reason ?? null });
 }
 
 // A change of status of the run: waiting, interrupted, done or failed ends the open turn with that status. queued

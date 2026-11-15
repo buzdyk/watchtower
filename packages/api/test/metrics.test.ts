@@ -216,7 +216,8 @@ describe("GET /metrics/prs", () => {
     const runOf = (prUrl: string) => prs.find((p) => p.prUrl === prUrl)!.runs[0]!;
     expect(runOf(PR(1)).turns).toEqual([
       { n: 1, queuedAt: logged.createdAt, startedAt: logged.claimedAt, endedAt: interrupted.statusAt, endStatus: "interrupted", wakeupReason: null },
-      { n: 2, queuedAt: wakeup!.createdAt, startedAt: second.statusAt, endedAt: done.statusAt, endStatus: "done", wakeupReason: "drained" },
+      // The interrupt writes the drained wakeup before the end of turn 1: turn 2 waits from that end.
+      { n: 2, queuedAt: interrupted.statusAt, startedAt: second.statusAt, endedAt: done.statusAt, endStatus: "done", wakeupReason: "drained" },
     ]);
     expect(runOf(PR(2))).toMatchObject({ id: old.id, turns: null });
   });
