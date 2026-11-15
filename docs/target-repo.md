@@ -26,6 +26,11 @@ make worktree   required. cwd: the main checkout. Env in: NAME, BRANCH, BASE, WO
                 Non-zero exit: the run fails with stderr. A stack repo writes COMPOSE_PROJECT_NAME, one for each worktree, to the .env of the worktree.
                 Time limit: 10 min (WORKTREE_TIMEOUT_MS). Then the runner kills make and its child processes, the run fails with
                 an error that names the limit, and the next make worktree in the queue starts.
+                A stop of the run, or a stop of the runner during the setup of a claimed run, also kills make and its child
+                processes, as the time limit does: SIGTERM, then SIGKILL 30 s later (WORKTREE_KILL_GRACE_MS). A stop of the
+                runner does not kill the make worktree of a resume. On SIGTERM, make worktree undoes its partial work: it
+                removes the worktree that it added and the branch that it made, and exits. A stop of the runner can cut the
+                undo (docs/runner.md).
 make up         optional, with down. The agent of a run runs it in a worktree, with WATCHTOWER_RUN=1 in its env.
 make down       optional, with up. The sweep runs it in a worktree with WATCHTOWER_RUN=1, no COMPOSE_FILE and no COMPOSE_PROJECT_NAME, for at most 2 min. It stops only the stack.
 make install    optional. The agent runs it when the deps of a worktree are missing.

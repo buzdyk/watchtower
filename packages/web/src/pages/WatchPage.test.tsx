@@ -105,7 +105,7 @@ describe("watch messages", () => {
         }),
     });
     const nav = v.getByRole("navigation", { name: "Main" });
-    expect(await within(nav).findByRole("link", { name: /^Questions\s*1\s*open$/ })).toBeInTheDocument();
+    expect(await within(nav).findByRole("link", { name: /^Questions\s*1\s*that waits$/ })).toBeInTheDocument();
     await openInbox(v);
     await user.click(v.getByRole("radio", { name: /SQLite file/ }));
     await user.click(v.getByRole("button", { name: "Confirm answer" }));
@@ -169,7 +169,7 @@ describe("watch messages", () => {
         }),
     });
     const nav = v.getByRole("navigation", { name: "Main" });
-    expect(await within(nav).findByRole("link", { name: /^Questions\s*1\s*open$/ })).toBeInTheDocument();
+    expect(await within(nav).findByRole("link", { name: /^Questions\s*1\s*that waits$/ })).toBeInTheDocument();
     await openInbox(v);
     await user.click(v.getByRole("radio", { name: /SQLite file/ }));
     await user.click(v.getByRole("button", { name: "Confirm answer" }));
@@ -3518,7 +3518,7 @@ describe("mark a watch done", () => {
     const stoppedAt = "2026-10-20T10:00:00.000Z";
     const { v } = page({
       getWatch: async () => withRuns(run({ status: "failed", error: "Stopped by the user.", stoppedAt })),
-      ofRun: async () => [question()],
+      ofRun: async () => [question({ waits: false })],
     });
     // The open question shows on the page, and stays open.
     await openInbox(v);
@@ -3526,6 +3526,87 @@ describe("mark a watch done", () => {
     await openActions(user, v);
     await waitFor(() => expect(markDone(v)).toBeEnabled());
     expect(markDone(v)).not.toHaveAccessibleDescription();
+  });
+
+  it("shows no answer form and no Inbox count for an open question of a stopped run: it does not wait", async () => {
+    const stoppedAt = "2026-10-20T10:00:00.000Z";
+    const { v } = page({
+      getWatch: async () => withRuns(run({ status: "failed", error: "Stopped by the user.", stoppedAt })),
+      ofRun: async () => [question({ waits: false })],
+    });
+    await openInbox(v);
+    const row = await inbox(v).findByRole("article", { name: "Which store holds agent messages?" });
+    expect(within(row).getByText("The run stopped: no answer is needed.")).toBeInTheDocument();
+    expect(within(row).queryByRole("radio")).not.toBeInTheDocument();
+    expect(within(row).queryByRole("button", { name: "Confirm answer" })).not.toBeInTheDocument();
+    expect(v.getByRole("tab", { name: /^Inbox/ })).toHaveAccessibleName("Inbox");
+  });
+
+  it("shows no answer form for an open question of a done watch", async () => {
+    const { v } = page({
+      getWatch: async () => ({ ...withRuns(run({ status: "done" })), doneAt: "2026-10-21T12:00:00.000Z" }),
+      ofRun: async () => [question({ waits: false })],
+    });
+    await openInbox(v);
+    const row = await inbox(v).findByRole("article", { name: "Which store holds agent messages?" });
+    expect(within(row).getByText("The watch is done: no answer is needed.")).toBeInTheDocument();
+    expect(within(row).queryByRole("radio")).not.toBeInTheDocument();
+    expect(v.getByRole("tab", { name: /^Inbox/ })).toHaveAccessibleName("Inbox");
+  });
+
+  // The page can be older than the waits value: the text names no stop and no done watch that the page does not show.
+  it("shows a neutral text for an open question that does not wait, of a run that is not stopped, on a watch that is not done", async () => {
+    const { v } = page({
+      getWatch: async () => withRuns(run({ status: "waiting", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })),
+      ofRun: async () => [question({ waits: false })],
+    });
+    await openInbox(v);
+    const row = await inbox(v).findByRole("article", { name: "Which store holds agent messages?" });
+    expect(within(row).getByText("No answer is needed.")).toBeInTheDocument();
+    expect(within(row).queryByText(/The watch is done|The run stopped/)).not.toBeInTheDocument();
+    expect(within(row).queryByRole("radio")).not.toBeInTheDocument();
+  });
+
+  // A load swaps the answer form for the text: a screen reader reads the text, and the focus does not drop to the body.
+  // The text mounts with the row, so the live region of the page that is there before the load reads it.
+  it("reads the text in the live region of the page when a load swaps the answer form of the run that stops, and keeps the focus in the row", async ({ signal }) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = setupUser(signal);
+    let stopped = false;
+    const stoppedAt = "2026-10-20T10:00:00.000Z";
+    const { v } = page({
+      getWatch: async () =>
+        withRuns(stopped ? run({ status: "failed", error: "Stopped by the user.", stoppedAt }) : run({ status: "waiting", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })),
+      ofRun: async () => [question({ waits: !stopped })],
+    });
+    await openInbox(v);
+    const row = await inbox(v).findByRole("article", { name: "Which store holds agent messages?" });
+    await user.click(within(row).getByRole("radio", { name: "Linear agent sessions" }));
+    expect(within(row).getByRole("radio", { name: "Linear agent sessions" })).toHaveFocus();
+    const news = v.getByRole("status", { name: "New messages" });
+    expect(news).toBeEmptyDOMElement();
+
+    stopped = true;
+    await reload();
+    await waitFor(() =>
+      expect(news).toHaveTextContent("The run stopped: no answer is needed. Question: Which store holds agent messages?"),
+    );
+    expect(within(row).getByText("The run stopped: no answer is needed.")).toBeInTheDocument();
+    // The live region reads the text once: the row has no status of its own.
+    expect(within(row).queryByRole("status")).not.toBeInTheDocument();
+    expect(within(row).queryByRole("radio")).not.toBeInTheDocument();
+    await waitFor(() => expect(row).toHaveFocus());
+  });
+
+  it("counts a question that waits in the Inbox badge, with its answer form", async () => {
+    const { v } = page({
+      getWatch: async () => withRuns(run({ status: "waiting", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })),
+      ofRun: async () => [question()],
+    });
+    expect(await v.findByRole("tab", { name: /^Inbox\s*1\s*waiting$/ })).toBeInTheDocument();
+    await openInbox(v);
+    const row = await inbox(v).findByRole("article", { name: "Which store holds agent messages?" });
+    expect(within(row).getByRole("button", { name: "Confirm answer" })).toBeInTheDocument();
   });
 
   it("loads the watch after the user answers, so Mark done waits for the run to read the answer", async ({ signal }) => {

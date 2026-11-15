@@ -2560,6 +2560,81 @@ describe("spawnExec", () => {
     }
   });
 
+  // make worktree (WT-709): an abort kills the command as a timeout does, in the session of the caller, and the result
+  // settles when the command exits.
+  it("with inSession, keeps a command with a signal in the session of the caller", async () => {
+    const ids = (pid: number) => execFileSync("ps", ["-o", "sid=,pgid=", "-p", String(pid)], { encoding: "utf8" }).trim().split(/\s+/);
+    const script = `console.log(require("node:child_process").execFileSync("ps", ["-o", "sid=,pgid=", "-p", String(process.pid)], { encoding: "utf8" }).trim())`;
+    const res = await spawnStreams(process.execPath, ["-e", script], { ...opts(), signal: new AbortController().signal, inSession: true });
+    expect(res.output.trim().split(/\s+/)).toEqual(ids(process.pid));
+  });
+
+  it("with inSession, an abort sends SIGTERM to the command and its child processes, and the result settles after the command exits", async () => {
+    const { dir, pids, save } = await scratch();
+    const cleaned = join(dir, "cleaned");
+    const childTermed = join(dir, "child-termed");
+    // The command takes 300 ms to exit after its SIGTERM, as an undo does. The child process writes a file on SIGTERM:
+    // a SIGKILL KILL_GRACE_MS later would not run that handler.
+    const child = `process.on("SIGTERM", () => { require("node:fs").writeFileSync(${JSON.stringify(childTermed)}, ""); process.exit(143); }); ${save} setInterval(() => {}, 1000)`;
+    const command = `process.on("SIGTERM", () => setTimeout(() => { require("node:fs").writeFileSync(${JSON.stringify(cleaned)}, ""); process.exit(143); }, 300)); ${save} ${withChild(child)} setInterval(() => {}, 1000)`;
+    const stop = new AbortController();
+    const res = spawnStreams(process.execPath, ["-e", command], { ...opts(), signal: stop.signal, inSession: true });
+    await until(() => pids().length === 2);
+    const started = Date.now();
+    stop.abort();
+    expect(await isSettled(res)).toBe(false);
+    const out = await res;
+    expect(existsSync(cleaned)).toBe(true);
+    await until(() => existsSync(childTermed));
+    expect(Date.now() - started).toBeLessThan(KILL_GRACE_MS);
+    expect(out.exitCode).toBe(127);
+    expect(out.stderr).toMatch(/The operation was aborted\n$/);
+    await until(() => pids().every((pid) => !alive(pid)));
+  });
+
+  it("with inSession, sends SIGKILL killGrace after the abort to a command that does not exit on SIGTERM", async () => {
+    fakeClock();
+    const { dir, pids, save } = await scratch();
+    const termed = join(dir, "termed");
+    const script = `process.on("SIGTERM", () => require("node:fs").writeFileSync(${JSON.stringify(termed)}, "")); ${save} setInterval(() => {}, 1000)`;
+    const stop = new AbortController();
+    const res = spawnStreams(process.execPath, ["-e", script], { ...opts(), signal: stop.signal, inSession: true, killGrace: 5_000 });
+    await until(() => pids().length === 1);
+    stop.abort();
+    await until(() => existsSync(termed));
+    vi.advanceTimersByTime(4_999);
+    expect(await isSettled(res)).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect((await res).exitCode).toBe(127);
+    await until(() => !alive(pids()[0]!));
+  });
+
+  it("with inSession, a signal that aborted before the call starts no command", async () => {
+    const { pids, save } = await scratch();
+    const stop = new AbortController();
+    stop.abort();
+    const res = await spawnStreams(process.execPath, ["-e", `${save}`], { ...opts(), signal: stop.signal, inSession: true });
+    expect(res.exitCode).toBe(127);
+    await sleep(200);
+    expect(pids()).toEqual([]);
+  });
+
+  it("the timeout waits killGrace before the SIGKILL", async () => {
+    fakeClock();
+    const { dir, pids, save } = await scratch();
+    const termed = join(dir, "termed");
+    const script = `process.on("SIGTERM", () => require("node:fs").writeFileSync(${JSON.stringify(termed)}, "")); ${save} setInterval(() => {}, 1000)`;
+    const res = spawnStreams(process.execPath, ["-e", script], { ...opts(1_000), killGrace: 5_000 });
+    await until(() => pids().length === 1);
+    vi.advanceTimersByTime(1_000);
+    await until(() => existsSync(termed));
+    vi.advanceTimersByTime(4_999);
+    expect(await isSettled(res)).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect((await res).exitCode).toBe(124);
+    await until(() => !alive(pids()[0]!));
+  });
+
   it("gives the exit code and the output of a command that ends before its timeout", async () => {
     const res = await spawnExec(process.execPath, ["-e", "console.log('ok'); process.exit(3)"], { cwd: process.cwd(), env: process.env, timeout: 10_000 });
     expect(res).toEqual({ exitCode: 3, output: "ok\n", stdout: "ok\n", stderr: "" });

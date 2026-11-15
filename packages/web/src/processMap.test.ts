@@ -162,7 +162,7 @@ describe("the live items", () => {
       sightings: [],
     });
     expect(items.run).toEqual([
-      { id: "r1", label: "WT-12", detail: "scoping", to: "/watches/w1", title: "Sync the issues", apiState: "waiting", state: "Waiting", note: "1 open question" },
+      { id: "r1", label: "WT-12", detail: "scoping", to: "/watches/w1", title: "Sync the issues", apiState: "waiting", state: "Waiting", note: "1 question that waits" },
       { id: "r2", label: "WT-14", detail: "scoping", to: "/watches/w2", title: "Not synced from Linear yet", apiState: "done", state: "Done", note: null },
     ]);
   });

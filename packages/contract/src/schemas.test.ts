@@ -182,10 +182,18 @@ describe("Question", () => {
     options: question.options.map((o) => ({ ...o, description: null })),
     context: "",
     status: "open",
+    waits: true,
     answer: null,
     adr: null,
     createdAt: "2026-10-20T10:00:00.000Z",
   };
+
+  // A Question with no waits does not parse: the client does not guess the value.
+  it("has waits", () => {
+    expect(Question.safeParse({ ...stored, waits: false }).success).toBe(true);
+    const { waits: _w, ...old } = stored;
+    expect(Question.safeParse(old).success).toBe(false);
+  });
 
   // Each question has a run: its answer goes to the messages of the watch of the run.
   it("has a run", () => {

@@ -125,7 +125,7 @@ describe("process page", () => {
     ]);
     await user.click(node(v, "Run", "Waiting"));
     // The name for a screen reader has the key, the kind and the note.
-    expect(within(panel(v, "Run", "Waiting")).getByRole("link", { name: "WT-12 · scoping, 1 open question" })).toHaveAttribute("href", "/watches/w1");
+    expect(within(panel(v, "Run", "Waiting")).getByRole("link", { name: "WT-12 · scoping, 1 question that waits" })).toHaveAttribute("href", "/watches/w1");
     await user.click(node(v, "Issue", "InProgress"));
     expect(within(panel(v, "Issue", "InProgress")).getByRole("link", { name: "WT-13" })).toHaveAttribute("href", "/issues/WT-13");
     await user.click(node(v, "Sighting", "Watched"));
