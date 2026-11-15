@@ -367,11 +367,15 @@ export const watches = pgTable(
     startedBy: text("started_by").$type<Actor>(),
     startedVia: text("started_via").$type<Via>(),
     // Who marked the watch done, and the via: Mark done, or the Drop or the File of the last unfiled extraction that
-    // closes the watch (closeIfNoBlocker). Null for a watch from before the columns, for an open watch and for each
-    // other done. The feed gives the actor user to a null done of no merge and no ops or check run. Watch does not
-    // show them.
+    // closes the watch (closeIfNoBlocker), or watchtower with a null via for the end of an issue that left its team
+    // (doneReason). Null for a watch from before the columns, for an open watch and for each other done. The feed gives
+    // the actor user to a null done of no merge and no ops or check run. Watch does not show them.
     doneBy: text("done_by").$type<Actor>(),
     doneVia: text("done_via").$type<Via>(),
+    // Why Watch Tower ended the watch: left-team when its issue left its team (endWatchesOf), with the doneBy
+    // watchtower. Null for each other done, for an open watch, and for an end from before the column that the migration
+    // did not find. Watch does not show it.
+    doneReason: text("done_reason").$type<DoneReason>(),
     // True: each handoff run of the watch gets the full shape (Watch.fullHandoff). False for a watch from before the column.
     fullHandoff: boolean("full_handoff").notNull().default(false),
   },
@@ -382,8 +386,11 @@ export const watches = pgTable(
   ],
 );
 
+// The reason of an end of a watch by Watch Tower (watches.doneReason).
+export type DoneReason = "left-team";
+
 // The columns of Watch.
-export const watchFields = fieldsWithout(watches, "doneBy", "doneVia");
+export const watchFields = fieldsWithout(watches, "doneBy", "doneVia", "doneReason");
 
 // A chat (ADR 0038): a person leads it in the primary checkout of the runner. It has runs of kind chat, messages,
 // extractions, searches and suggestions, and no issue.
@@ -483,12 +490,12 @@ export const runs = pgTable(
     // Run does not show them.
     turnWakeupId: text("turn_wakeup_id"),
     turnRunner: text("turn_runner"),
-    // When the user, the overseer or the api stopped the run. The lock of the stop: no later change of status,
+    // When the user, the overseer or Watch Tower stopped the run. The lock of the stop: no later change of status,
     // heartbeat or wakeup makes the run active again.
     stoppedAt: timestamptz("stopped_at"),
-    // Who stopped the run with POST /runs/:id/stop (the user or the overseer), and the via of the stop. Null for a
-    // run from before the columns, and for a stop of the api: the feed gives such a stop the actor user.
-    // Run does not show them.
+    // Who stopped the run, and the via of the stop: the user or the overseer (POST /runs/:id/stop), or watchtower when
+    // the issue of the watch left its team (endWatchesOf). Null for a run from before the columns: the feed gives such
+    // a stop the actor user. Run does not show them.
     stoppedBy: text("stopped_by").$type<Actor>(),
     stoppedVia: text("stopped_via").$type<Via>(),
     // The bundle version that the turn loaded (ADR 0034). The claim sets it null. The change to running of a
@@ -509,6 +516,8 @@ export const runs = pgTable(
     index("runs_status_idx").on(t.status),
     index("runs_watch_idx").on(t.watchId),
     index("runs_chat_idx").on(t.chatId),
+    // The newest run of a worktree (Run.stack): the highest createdAt, then seq.
+    index("runs_worktree_newest_idx").on(t.worktree, t.createdAt, t.seq),
     oneOwner("runs_one_owner", t),
     // At most one queued, running, waiting or interrupted run for an issue.
     uniqueIndex("runs_active_issue_unique").on(t.issue).where(isActive(t.status)),

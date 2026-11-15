@@ -1053,7 +1053,8 @@ export const Run = z.object({
   statusAt: Timestamp,
   // When the runner claimed the run.
   claimedAt: Timestamp.nullable(),
-  // The last stack report of the run. Null: no report yet.
+  // The last stack report of the run. Null: no report yet, or the run is not the newest run of its worktree (over
+  // all watches and chats, the highest createdAt, then seq). The runner reports only to the newest run (ADR 0010).
   stack: RunStack.nullable(),
   // The action of an ops run. Null for the other kinds.
   opsAction: OpsAction.nullable(),

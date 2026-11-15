@@ -71,12 +71,11 @@ async function deleteWatchedSightingsOf(tx: Store, keys: string[]) {
   await tx.delete(sightings).where(and(inArray(sightings.issue, ending), eq(sightings.status, "watched"), isNotNull(sightings.watchId)));
 }
 
-// The issue of each key left its team (ADR 0033). The open watch of the key ends with doneAt, and its active runs
-// stop with ISSUE_LEFT_TEAM (stopRun). A publish of a draft of the run that waits for the runner fails first with
-// PUBLISH_ISSUE_LEFT_TEAM (failPublishesOf): the runner of the old team cannot write the issue. The watch keeps the
-// key: a move back does not open it again, and reopen gives 409 while the issue has another key. As in Mark done,
-// the waits close (closeWaits), and a watch with no PR drops its waiting checks (dropChecks). The caller deletes the
-// watched sighting of the watch before this call (deleteWatchedSightingsOf).
+// The issue of each key left its team (ADR 0033). Its open watch ends: doneAt, doneBy watchtower, doneReason left-team.
+// Its active runs stop with ISSUE_LEFT_TEAM and the writer watchtower (stopRun), after each publish that waits for the
+// runner fails with PUBLISH_ISSUE_LEFT_TEAM (failPublishesOf). The watch keeps the key: a move back does not open it
+// again, and reopen gives 409 while the issue has another key. As in Mark done, the waits close and a watch with no PR
+// drops its waiting checks. The caller deletes the watched sighting of the watch first (deleteWatchedSightingsOf).
 async function endWatchesOf(tx: Store, keys: string[]) {
   if (!keys.length) return;
   const open = await tx
@@ -88,10 +87,13 @@ async function endWatchesOf(tx: Store, keys: string[]) {
     const all = await tx.select({ id: runs.id }).from(runs).where(eq(runs.watchId, watch.id));
     for (const run of all) await failPublishesOf(tx, run.id, PUBLISH_ISSUE_LEFT_TEAM);
     const busy = await tx.select(fields(runs)).from(runs).where(and(eq(runs.watchId, watch.id), inArray(runs.status, active)));
-    for (const run of busy) await stopRun(tx, run, ISSUE_LEFT_TEAM);
+    for (const run of busy) await stopRun(tx, run, ISSUE_LEFT_TEAM, { actor: "watchtower", via: null });
     await closeWaits(tx, watch.id);
     await dropChecks(tx, watch);
-    await tx.update(watches).set({ doneAt: now(), doneBy: null, doneVia: null }).where(eq(watches.id, watch.id));
+    await tx
+      .update(watches)
+      .set({ doneAt: now(), doneBy: "watchtower", doneVia: null, doneReason: "left-team" })
+      .where(eq(watches.id, watch.id));
   }
 }
 
