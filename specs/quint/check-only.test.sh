@@ -64,4 +64,12 @@ if grep -q '^quint ' "$stub/out"; then
   echo "check.sh test with an unknown name in ONLY ran quint" >&2
   exit 1
 fi
+# The other tests of check.sh run in the same chain of package.json, so they pass with an ONLY of the caller.
+for test in check-steps.test.sh check-fail.test.sh; do
+  if ! ONLY=pr.qnt bash "$test" >"$stub/out" 2>&1; then
+    echo "$test with ONLY=pr.qnt failed:" >&2
+    cat "$stub/out" >&2
+    exit 1
+  fi
+done
 echo "ok: check.sh with ONLY checks the files that it names and the files that import them"
