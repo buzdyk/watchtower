@@ -2329,18 +2329,113 @@ button.link-button.mono {
 }
 
 /* Settings: the team picker, and the values of a version. */
-.settings-teams {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-3);
-  padding: 0;
-  margin: 0 0 var(--space-3);
-  list-style: none;
+.settings-team {
+  margin-bottom: var(--space-3);
 }
 
-.settings-teams a[aria-current="page"] {
+.settings-team .card-meta {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+/* On a wide screen the list of the versions is a column next to the form. */
+.settings-layout {
+  display: grid;
+  gap: 0 var(--space-5);
+}
+
+@media (min-width: 1100px) {
+  .settings-layout {
+    grid-template-columns: minmax(0, 1fr) minmax(16rem, 22rem);
+    align-items: start;
+  }
+}
+
+.settings-main,
+.settings-side {
+  min-width: 0;
+}
+
+/* A group of the form: a box with its heading. */
+.settings-group {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+  max-width: 44rem;
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  margin: 0;
+  border: 1px solid var(--gray-6);
+  border-radius: 8px;
+}
+
+.settings-group > legend {
+  padding: 0 var(--space-1);
+}
+
+.settings-group-title {
+  margin: 0;
+  font-size: var(--text-md);
   font-weight: 600;
   color: var(--gray-12);
+}
+
+.settings-group label {
+  font-weight: 500;
+  color: var(--gray-12);
+}
+
+/* The hint of a field: small and muted, under the control. */
+.field-hint {
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  color: var(--gray-11);
+}
+
+/* A select is as wide as its longest choice. A number field is narrow. */
+.settings-group .field select {
+  justify-self: start;
+  width: auto;
+  max-width: 100%;
+}
+
+.field .field-narrow {
+  justify-self: start;
+  width: 8rem;
+}
+
+/* The note, Save and the changed keys stay at the bottom of the screen. A field that gets the focus scrolls above the
+   save bar, so the bar does not hide it. */
+html:has(.settings-save) {
+  scroll-padding-bottom: 10rem;
+}
+
+.settings-save {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: grid;
+  gap: var(--space-2);
+  max-width: 44rem;
+  padding: var(--space-3) var(--space-4);
+  background: var(--gray-2);
+  border: 1px solid var(--gray-6);
+  border-radius: 8px;
+}
+
+.settings-save .actions {
+  flex-wrap: wrap;
+  align-items: center;
+  margin: 0;
+}
+
+.settings-save .state,
+.settings-save .state-error {
+  margin: 0;
+}
+
+.settings-changed {
+  font-size: var(--text-sm);
+  color: var(--gray-11);
 }
 
 .settings-values {

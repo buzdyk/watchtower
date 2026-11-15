@@ -31,7 +31,7 @@ describe("settings page", () => {
   it("/settings goes to the settings of WT", async () => {
     const v = view(wt(), "/settings");
     expect(await main(v).findByRole("heading", { level: 1, name: "Settings" })).toBeInTheDocument();
-    expect(within(main(v).getByRole("navigation", { name: "Teams" })).getByRole("link", { name: "WT" })).toHaveAttribute("aria-current", "page");
+    expect(within(main(v).getByRole("form", { name: "Team" })).getByRole("combobox", { name: "Team" })).toHaveValue("WT");
     // The runner settings are the first tab of the settings, the bundles the second.
     const tabs = within(main(v).getByRole("navigation", { name: "Settings" })).getAllByRole("link");
     expect(tabs.map((t) => [t.textContent, t.getAttribute("href"), t.getAttribute("aria-current")])).toEqual([
@@ -48,12 +48,86 @@ describe("settings page", () => {
     expect(link.closest(".nav-minor")).not.toBeNull();
   });
 
-  it("the team picker lists the teams of GET /runners", async () => {
+  it("the team picker is a select of the teams of GET /runners, and Open goes to the settings of the picked team", async ({ signal }) => {
+    const user = setupUser(signal);
     const v = view(wt({ runners: async () => [runnerState("WT"), runnerState("NS")] }), "/settings/WT");
-    const teams = main(v).getByRole("navigation", { name: "Teams" });
-    await waitFor(() => expect(within(teams).getAllByRole("link").map((l) => l.textContent)).toEqual(["WT", "NS"]));
-    expect(within(teams).getByRole("link", { name: "NS" })).toHaveAttribute("href", "/settings/NS");
-    expect(within(teams).getByRole("link", { name: "WT" })).toHaveAttribute("aria-current", "page");
+    const picker = within(main(v).getByRole("form", { name: "Team" }));
+    const select = picker.getByRole("combobox", { name: "Team" });
+    await waitFor(() => expect(within(select).getAllByRole("option").map((o) => o.textContent)).toEqual(["WT", "NS"]));
+    expect(select).toHaveValue("WT");
+    expect(picker.getByRole("button", { name: "Open" })).toBeDisabled();
+    // A change of the select does not open the team: Open does.
+    await user.selectOptions(select, "NS");
+    expect(await form(v)).toBeInTheDocument();
+    await user.click(picker.getByRole("button", { name: "Open" }));
+    expect(await form(v, "NS")).toBeInTheDocument();
+    expect(main(v).getByRole("combobox", { name: "Team" })).toHaveValue("NS");
+  });
+
+  it("the form has a group with a heading for Merge, Flow, Review and Capacity, each with its fields", async () => {
+    const v = view(wt(), "/settings/WT");
+    const f = within(await form(v));
+    const groups = f.getAllByRole("group");
+    expect(f.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Merge", "Flow", "Review", "Capacity"]);
+    const labels = (g: HTMLElement) => [...g.querySelectorAll<HTMLInputElement>("select, textarea, input")].map((c) => c.labels?.[0]?.textContent);
+    expect(groups.map((g) => g.querySelector("legend")?.textContent)).toEqual(["Merge", "Flow", "Review", "Capacity"]);
+    expect(groups.map(labels)).toEqual([
+      ["Merge main", "Auto merge", "Merge hold paths"],
+      ["Handoff after dev", "Dev after scoping"],
+      ["Full review paths", "Output proof threshold", "Light review threshold", "Skim size limit"],
+      ["Max runs", "Release test PR"],
+    ]);
+  });
+
+  it("the selects show words for the choices; each hint has the hint class, under the control; the number fields are narrow", async () => {
+    const v = view(wt(), "/settings/WT");
+    const f = within(await form(v));
+    const options = (name: string) => within(f.getByRole("combobox", { name })).getAllByRole("option").map((o) => [o.getAttribute("value"), o.textContent]);
+    expect(options("Merge main")).toEqual([
+      ["never", "Never"],
+      ["conflicts", "When the merge has conflicts"],
+      ["always", "On each new commit of the base"],
+    ]);
+    expect(options("Auto merge")).toEqual([
+      ["never", "Never"],
+      ["rules", "By the merge rule"],
+    ]);
+    for (const name of ["Handoff after dev", "Dev after scoping"])
+      expect(options(name)).toEqual([
+        ["auto", "Automatic"],
+        ["manual", "Manual"],
+      ]);
+    const maxRuns = f.getByRole("textbox", { name: "Max runs" });
+    const hint = document.getElementById(maxRuns.getAttribute("aria-describedby")!)!;
+    expect(hint).toHaveClass("field-hint");
+    expect(maxRuns.compareDocumentPosition(hint) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    for (const name of ["Max runs", "Release test PR", "Output proof threshold", "Light review threshold", "Skim size limit"])
+      expect(f.getByRole("textbox", { name }), name).toHaveClass("field-narrow");
+    expect(f.getByRole("textbox", { name: "Merge hold paths" })).not.toHaveClass("field-narrow");
+  });
+
+  it("the save bar has the note and Save, and shows the count and the labels of the changed keys", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(wt(), "/settings/WT");
+    const el = await form(v);
+    const f = within(el);
+    const bar = el.querySelector<HTMLElement>(".settings-save")!;
+    expect(within(bar).getByRole("button", { name: "Save" })).toBeInTheDocument();
+    expect(within(bar).getByRole("textbox", { name: "Note" })).toBeInTheDocument();
+    expect(bar).toHaveTextContent("No change");
+    await user.selectOptions(f.getByRole("combobox", { name: "Auto merge" }), "never");
+    expect(bar).toHaveTextContent("1 key changed: Auto merge");
+    const maxRuns = f.getByRole("textbox", { name: "Max runs" });
+    await user.clear(maxRuns);
+    // A field with an error is a change.
+    expect(bar).toHaveTextContent("2 keys changed: Auto merge, Max runs");
+    await user.type(maxRuns, "5");
+    expect(bar).toHaveTextContent("1 key changed: Auto merge");
+    // A blank line in a list of globs is not a change: the list has the same globs.
+    await user.type(f.getByRole("textbox", { name: "Merge hold paths" }), "{Enter}");
+    expect(bar).toHaveTextContent("1 key changed: Auto merge");
+    await user.selectOptions(f.getByRole("combobox", { name: "Auto merge" }), "rules");
+    expect(bar).toHaveTextContent("No change");
   });
 
   it("a team with a version: the form shows its values, and the list shows each version with number, note and date", async () => {
@@ -547,16 +621,16 @@ describe("settings version page", () => {
     const changes = await main(v).findByRole("list", { name: "Changed keys" });
     expect(within(changes).getAllByRole("listitem", { name: /./ }).map((i) => i.getAttribute("aria-label"))).toEqual([
       "Merge main",
-      "Handoff after dev",
-      "Dev after scoping",
       "Auto merge",
       "Merge hold paths",
+      "Handoff after dev",
+      "Dev after scoping",
       "Full review paths",
-      "Max runs",
-      "Release test PR",
       "Output proof threshold",
       "Light review threshold",
       "Skim size limit",
+      "Max runs",
+      "Release test PR",
     ]);
     expect(within(changes).queryByText("Old")).not.toBeInTheDocument();
   });

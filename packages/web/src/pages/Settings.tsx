@@ -1,5 +1,5 @@
 import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
-import { Link, NavLink, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import {
   ApiRequestError,
   ApiTimeoutError,
@@ -18,8 +18,10 @@ import { SettingsTabs } from "../components/SettingsTabs.tsx";
 import { Time } from "../components/Time.tsx";
 import { MAIN_TEAM, useTeams, useTeamsFailed } from "../runners.tsx";
 import {
+  CHOICE_LABELS,
   changedKeys,
   holdGlobErrors,
+  SETTING_GROUPS,
   SETTING_KEYS,
   holdGlobs,
   SETTING_LABELS,
@@ -41,7 +43,7 @@ export function SettingsRoute() {
 }
 
 // The runner settings of a team (ADR 0036): a team picker, a form on the current version, and the list of the
-// versions. The form loads once, so a new version while it is open does not change its base: the form tells about the
+// versions in a side column. The form loads once, so a new version while it is open does not change its base: the form tells about the
 // new version, and a save then gets 409.
 function SettingsPage({ team }: { team: string }) {
   const client = useClient();
@@ -65,43 +67,58 @@ function SettingsPage({ team }: { team: string }) {
       </h1>
       <SettingsTabs current="runner" />
       <TeamPicker team={team} />
-      <PageState state={start} empty="">
-        {([current]) => <SettingsForm team={team} start={current ?? null} newest={versions.data?.[0]?.number} onSaved={saved} />}
-      </PageState>
-      <section className="bundle-section" aria-labelledby="settings-versions">
-        <h2 id="settings-versions" className="section-title">
-          Versions
-        </h2>
-        <PageState state={versions} empty="No version yet.">
-          {(list) => <Versions team={team} versions={list} />}
-        </PageState>
-      </section>
+      <div className="settings-layout">
+        <div className="settings-main">
+          <PageState state={start} empty="">
+            {([current]) => <SettingsForm team={team} start={current ?? null} newest={versions.data?.[0]?.number} onSaved={saved} />}
+          </PageState>
+        </div>
+        <section className="bundle-section settings-side" aria-labelledby="settings-versions">
+          <h2 id="settings-versions" className="section-title">
+            Versions
+          </h2>
+          <PageState state={versions} empty="No version yet.">
+            {(list) => <Versions team={team} versions={list} />}
+          </PageState>
+        </section>
+      </div>
     </section>
   );
 }
 
-// The teams of GET /runners (ADR 0033), and the team of the page when the list does not have it.
+// The teams of GET /runners (ADR 0033), and the team of the page when the list does not have it. A select and a button,
+// as the team selects of the Bundles tab: Open goes to the settings of the team. A change of the select does not open
+// the team, so it does not lose the edits of the form by surprise.
 function TeamPicker({ team }: { team: string }) {
   const runners = useTeams();
   const failed = useTeamsFailed();
+  const navigate = useNavigate();
+  const id = useId();
   const teams = runners.includes(team) ? runners : [...runners, team];
+  const [picked, setPicked] = useState(team);
+  const open = (event: FormEvent) => {
+    event.preventDefault();
+    void navigate(settingsPath(picked));
+  };
   return (
-    <nav aria-label="Teams">
-      <ul className="settings-teams">
+    <form className="bundle-team settings-team" aria-label="Team" onSubmit={open}>
+      <label htmlFor={`${id}-team`}>Team</label>
+      <select id={`${id}-team`} value={picked} onChange={(e) => setPicked(e.target.value)}>
         {teams.map((t) => (
-          <li key={t}>
-            <NavLink to={settingsPath(t)} end>
-              {t}
-            </NavLink>
-          </li>
+          <option key={t} value={t}>
+            {t}
+          </option>
         ))}
-      </ul>
+      </select>
+      <button type="submit" className="secondary" disabled={picked === team}>
+        Open
+      </button>
       {failed && (
         <p className="card-meta" role="status">
           Could not load the teams: the list has only {MAIN_TEAM} and the team of this page.
         </p>
       )}
-    </nav>
+    </form>
   );
 }
 
@@ -167,6 +184,8 @@ const settingsOf = (fields: Fields): TeamSettings => ({
 });
 
 const THRESHOLDS = ["outputProofThreshold", "lightReviewThreshold"] as const;
+// The fields of a whole number.
+const NUMBERS = ["maxRuns", "releaseTestPr", "skimMaxLines"] as const;
 // The lists of globs, each a textarea with one glob on each line.
 const GLOB_LISTS = ["mergeHoldPaths", "fullReviewPaths"] as const;
 
@@ -197,6 +216,11 @@ const CHOICES = {
   devAfterScoping: DevAfterScoping.options,
   autoMerge: AutoMerge.options,
 } as const;
+
+const isChoice = (key: SettingKey): key is keyof typeof CHOICES => key in CHOICES;
+const isGlobList = (key: SettingKey): key is (typeof GLOB_LISTS)[number] => (GLOB_LISTS as readonly string[]).includes(key);
+const isThreshold = (key: SettingKey): key is (typeof THRESHOLDS)[number] => (THRESHOLDS as readonly string[]).includes(key);
+const isNumber = (key: SettingKey): key is (typeof NUMBERS)[number] => (NUMBERS as readonly string[]).includes(key);
 
 // The key of an issue of a 400: its path is settings.<key>, or settings.<key>.<index> for a glob of a list.
 const issueKey = (path: string): SettingKey | null => {
@@ -244,6 +268,9 @@ function SettingsForm({
   const draft = valid ? settingsOf(fields) : null;
   // A team with no version saves the defaults as version 1, so only a team with a version can have no change.
   const unchanged = draft !== null && base.number !== null && changedKeys(base.settings, draft).length === 0;
+  // The keys of the form that differ from the base. A field with an error differs: the base has no error.
+  const parsed = changedKeys(base.settings, settingsOf(fields));
+  const edited = SETTING_KEYS.filter((key) => errors[key] !== undefined || parsed.includes(key));
 
   // A disabled control cannot get focus, so the focus waits for the end of the save.
   useEffect(() => {
@@ -336,6 +363,43 @@ function SettingsForm({
       .join(" "),
   });
 
+  // The control of a key: a select with the words of each choice, a textarea of globs, or a narrow field for a number.
+  const input = (key: SettingKey) => {
+    if (isChoice(key))
+      return (
+        <select {...control(key)} value={fields[key]} onChange={(e) => edit(key, e.target.value as Fields[typeof key])}>
+          {CHOICES[key].map((choice) => (
+            <option key={choice} value={choice}>
+              {(CHOICE_LABELS[key] as Record<string, string>)[choice]}
+            </option>
+          ))}
+        </select>
+      );
+    if (isGlobList(key))
+      return (
+        <textarea
+          {...control(key)}
+          className="mono"
+          value={fields[key]}
+          onChange={(e) => edit(key, e.target.value)}
+          rows={Math.max(4, holdGlobs(fields[key]).length + 1)}
+          spellCheck={false}
+        />
+      );
+    if (isThreshold(key) || isNumber(key))
+      return (
+        <input
+          {...control(key)}
+          className="field-narrow"
+          inputMode={isThreshold(key) ? "decimal" : "numeric"}
+          value={fields[key]}
+          onChange={(e) => edit(key, e.target.value)}
+          autoComplete="off"
+        />
+      );
+    return null;
+  };
+
   return (
     <section className="bundle-section" aria-labelledby={`${id}-title`}>
       <h2 id={`${id}-title`} className="section-title">
@@ -366,92 +430,64 @@ function SettingsForm({
           )}
         </span>
       </p>
-      <form className="watch-fields" aria-label={`Settings of team ${team}`} onSubmit={save} noValidate>
-        {(Object.keys(CHOICES) as (keyof typeof CHOICES)[]).map((key) => (
-          <Field key={key} id={`${id}-${key}`} label={SETTING_LABELS[key]} hint={HINTS[key]} error={shown[key]}>
-            <select {...control(key)} value={fields[key]} onChange={(e) => edit(key, e.target.value as Fields[typeof key])}>
-              {CHOICES[key].map((choice) => (
-                <option key={choice} value={choice}>
-                  {choice}
-                </option>
-              ))}
-            </select>
-          </Field>
+      <form className="watch-fields settings-form" aria-label={`Settings of team ${team}`} onSubmit={save} noValidate>
+        {SETTING_GROUPS.map((group) => (
+          <fieldset key={group.title} className="settings-group">
+            <legend>
+              <h3 className="settings-group-title">{group.title}</h3>
+            </legend>
+            {group.keys.map((key) => (
+              <Field
+                key={key}
+                id={`${id}-${key}`}
+                label={SETTING_LABELS[key]}
+                hint={hintOf(team, key)}
+                error={shown[key]}
+                note={key === "releaseTestPr" && team !== MAIN_TEAM ? `Only the ${MAIN_TEAM} runner uses this setting.` : undefined}
+              >
+                {input(key)}
+              </Field>
+            ))}
+          </fieldset>
         ))}
-        {GLOB_LISTS.map((key) => (
-          <Field key={key} id={`${id}-${key}`} label={SETTING_LABELS[key]} hint={hintOf(team, key)} error={shown[key]}>
-            <textarea
-              {...control(key)}
-              className="mono"
-              value={fields[key]}
-              onChange={(e) => edit(key, e.target.value)}
-              rows={Math.max(4, holdGlobs(fields[key]).length + 1)}
-              spellCheck={false}
-            />
-          </Field>
-        ))}
-        <Field id={`${id}-maxRuns`} label={SETTING_LABELS.maxRuns} hint={HINTS.maxRuns} error={shown.maxRuns}>
-          <input {...control("maxRuns")} inputMode="numeric" value={fields.maxRuns} onChange={(e) => edit("maxRuns", e.target.value)} autoComplete="off" />
-        </Field>
-        <Field
-          id={`${id}-releaseTestPr`}
-          label={SETTING_LABELS.releaseTestPr}
-          hint={HINTS.releaseTestPr}
-          error={shown.releaseTestPr}
-          note={team !== MAIN_TEAM ? `Only the ${MAIN_TEAM} runner uses this setting.` : undefined}
-        >
-          <input
-            {...control("releaseTestPr")}
-            inputMode="numeric"
-            value={fields.releaseTestPr}
-            onChange={(e) => edit("releaseTestPr", e.target.value)}
-            autoComplete="off"
-          />
-        </Field>
-        {THRESHOLDS.map((key) => (
-          <Field key={key} id={`${id}-${key}`} label={SETTING_LABELS[key]} hint={HINTS[key]} error={shown[key]}>
-            <input {...control(key)} inputMode="decimal" value={fields[key]} onChange={(e) => edit(key, e.target.value)} autoComplete="off" />
-          </Field>
-        ))}
-        <Field id={`${id}-skimMaxLines`} label={SETTING_LABELS.skimMaxLines} hint={HINTS.skimMaxLines} error={shown.skimMaxLines}>
-          <input
-            {...control("skimMaxLines")}
-            inputMode="numeric"
-            value={fields.skimMaxLines}
-            onChange={(e) => edit("skimMaxLines", e.target.value)}
-            autoComplete="off"
-          />
-        </Field>
-        <div className="field">
-          <label htmlFor={`${id}-note`}>Note</label>
-          <input id={`${id}-note`} value={note} onChange={(e) => setNote(e.target.value)} disabled={sending} autoComplete="off" />
-        </div>
-        {conflict !== null && (
-          <p className="state-error" role="alert">
-            Version {conflict.number} is now the current version of {team}. The form shows its values and keeps your
-            changes. A new Save writes your changes over version {conflict.number}.
-            {conflict.keys.length > 0 &&
-              ` Version ${conflict.number} also changed ${conflict.keys.map((k) => SETTING_LABELS[k]).join(", ")} to a different value: the form keeps your value.`}{" "}
-            {/* In a new tab: the edits stay in this page. */}
-            <Link to={settingsVersionPath(team, conflict.number)} target="_blank" rel="noopener">
-              See v{conflict.number}
-            </Link>
-          </p>
-        )}
-        {error && (
-          <p className="state-error" role="alert">
-            {error}
-          </p>
-        )}
-        {saved !== null && (
-          <p className="state" role="status">
-            {saved}
-          </p>
-        )}
-        <div className="actions">
-          <button type="submit" className="primary" disabled={sending || !valid || unchanged}>
-            {sending ? "Saving…" : "Save"}
-          </button>
+        {/* The save bar stays at the bottom of the screen, so the note, Save and the changed keys show with each field. */}
+        <div className="settings-save">
+          <div className="field">
+            <label htmlFor={`${id}-note`}>Note</label>
+            <input id={`${id}-note`} value={note} onChange={(e) => setNote(e.target.value)} disabled={sending} autoComplete="off" />
+          </div>
+          {conflict !== null && (
+            <p className="state-error" role="alert">
+              Version {conflict.number} is now the current version of {team}. The form shows its values and keeps your
+              changes. A new Save writes your changes over version {conflict.number}.
+              {conflict.keys.length > 0 &&
+                ` Version ${conflict.number} also changed ${conflict.keys.map((k) => SETTING_LABELS[k]).join(", ")} to a different value: the form keeps your value.`}{" "}
+              {/* In a new tab: the edits stay in this page. */}
+              <Link to={settingsVersionPath(team, conflict.number)} target="_blank" rel="noopener">
+                See v{conflict.number}
+              </Link>
+            </p>
+          )}
+          {error && (
+            <p className="state-error" role="alert">
+              {error}
+            </p>
+          )}
+          {saved !== null && (
+            <p className="state" role="status">
+              {saved}
+            </p>
+          )}
+          <div className="actions">
+            <button type="submit" className="primary" disabled={sending || !valid || unchanged}>
+              {sending ? "Saving…" : "Save"}
+            </button>
+            <span className="settings-changed">
+              {edited.length === 0
+                ? "No change"
+                : `${edited.length} ${edited.length === 1 ? "key" : "keys"} changed: ${edited.map((k) => SETTING_LABELS[k]).join(", ")}`}
+            </span>
+          </div>
         </div>
       </form>
     </section>
@@ -474,8 +510,14 @@ function Field({ id, label, hint, error, note, children }: { id: string; label: 
     <div className="field">
       <label htmlFor={id}>{label}</label>
       {children}
-      <span id={`${id}-hint`}>{hint}</span>
-      {note && <span id={`${id}-note`}>{note}</span>}
+      <span id={`${id}-hint`} className="field-hint">
+        {hint}
+      </span>
+      {note && (
+        <span id={`${id}-note`} className="field-hint">
+          {note}
+        </span>
+      )}
       {error && (
         <span id={`${id}-error`} className="field-error">
           {error}
@@ -564,7 +606,7 @@ function VersionBody({ team, v, before, current }: { team: string; v: SettingsVe
           Values
         </h2>
         <dl className="settings-values">
-          {(Object.keys(SETTING_LABELS) as SettingKey[]).map((key) => (
+          {SETTING_KEYS.map((key) => (
             <div key={key}>
               <dt>{SETTING_LABELS[key]}</dt>
               <dd>
