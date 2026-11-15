@@ -255,6 +255,9 @@ export const Severity = z.enum(["blocking", "non-blocking"]);
 export const Side = z.enum(["LEFT", "RIGHT"]);
 export const Triage = z.enum(["fix", "answer", "file"]);
 
+// The status of an extraction. See Extractions below.
+export const ExtractionStatus = z.enum(["unfiled", "filed", "dropped", "fixing", "fixed"]);
+
 export const FindingAnswer = z.object({
   id: Id,
   findingId: Id,
@@ -268,6 +271,9 @@ export const FindingAnswer = z.object({
   linkedIssue: IssueKey.nullable(),
   // file: the extraction on the watch that holds the finding as work, when it has no Linear issue yet (WT-141).
   extractionId: Id.nullable(),
+  // The status of the extraction, so that a reviewer sees a dropped or a fixed extraction (WT-878). Null when
+  // extractionId is null.
+  extractionStatus: ExtractionStatus.nullable(),
   authorRunId: Id,
   createdAt: Timestamp,
 });
@@ -1344,8 +1350,16 @@ export const UpdateRun = z
     // RUN_TURN_OF_OTHER_RUNNER when the turn of the run is of another process, or when the run is interrupted.
     // That change keeps the runner of the turn. Without it: no check.
     runner: z.uuid(),
+    // Only with status failed. Each open question of the run gets this answer, from watchtower, with no wakeup, in the
+    // write that fails the run: no run reads the answer, and the open question does not block Mark done (WT-704).
+    // The API trims the text and refuses a blank text.
+    closeQuestions: z.string().trim().min(1),
   })
   .partial()
+  .refine((input) => input.closeQuestions === undefined || input.status === "failed", {
+    message: "closeQuestions needs status failed",
+    path: ["closeQuestions"],
+  })
   .refine((input) => input.wakeupId === undefined || input.status === "running", {
     message: "wakeupId needs status running",
     path: ["wakeupId"],
@@ -2081,8 +2095,7 @@ export const DoneQuery = z.object({ limit: z.coerce.number().int().min(1).max(DO
 // Work without a ticket that an agent found during a run. The user files it to Linear, drops it, or fixes it here.
 // Scope and Dev file it, then start a watch on the new issue.
 // Fixing: the agent of the latest run fixes it on the branch of the watch. Fixed: the agent pushed the fix.
-// When the fix does not come, the user sets a fixing extraction back to unfiled.
-export const ExtractionStatus = z.enum(["unfiled", "filed", "dropped", "fixing", "fixed"]);
+// When the fix does not come, the user sets a fixing extraction back to unfiled. ExtractionStatus is above FindingAnswer.
 
 // Who took the last action of an extraction: the user, the overseer (ADR 0040), the API on the answer of the Jev
 // hint (WATCHTOWER_EXTRACTION_AUTO), or the runner when the PR of the watch merged (ADR 0016). Only the actions of

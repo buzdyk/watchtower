@@ -167,6 +167,17 @@ export function createClaim({
   const skipUnreadable = unreadableSkipper(log, "runner");
   const failUnfailed = (stopped: () => boolean) => failUnreadable(client, unfailed, log, "runner", "claim", stopped);
 
+  // Moves the branch to origin/<branch>. A branch that is only ahead keeps its commits. A diverged branch is an error.
+  async function fastForward(cwd: string, branch: string): Promise<void> {
+    const { ahead, behind } = await github.fastForward({ cwd, branch });
+    if (ahead > 0 && behind > 0) {
+      throw new Error(
+        `${branch} and origin/${branch} diverged: ${ahead} local commits are not on origin, and ` +
+          `origin has ${behind} commits that the branch does not have. Merge or rebase the branch in ${cwd}, then start the run again.`,
+      );
+    }
+  }
+
   // signal: the stop of the run by the user. It ends the setup step that awaits: the Linear read, the worktree, the
   // fetch or the checkout update. No turn starts, and the work writes no status: the api failed the run.
   async function work(r: Run, stopBeats: () => void, signal: AbortSignal): Promise<void> {
@@ -204,6 +215,9 @@ export function createClaim({
         const cwd = await step(ensureWorktree({ key: issue.key, branch: branch }));
         const { url: prUrl, base } = await step(watchPr(r.watchId!, cwd, branch));
         await step(fetchOrigin(cwd));
+        // The pick and the turn read the files of HEAD (ADR 0031), so the branch moves to origin/<branch> first, also
+        // for a run with a stored shape, as for an answer run (ADR 0025).
+        await step(fastForward(cwd, branch));
         // The runner picks the shape once (ADR 0031). A run that has its shape keeps it, and Jev gets no second call.
         let shape = r.handoffShape;
         if (!shape) {
@@ -233,13 +247,7 @@ export function createClaim({
         const cwd = await step(ensureWorktree({ key: issue.key, branch: branch }));
         const { url: prUrl } = await step(watchPr(r.watchId!, cwd, branch));
         await step(fetchOrigin(cwd));
-        const { ahead, behind } = await step(github.fastForward({ cwd, branch: branch }));
-        if (ahead > 0 && behind > 0) {
-          throw new Error(
-            `${branch} and origin/${branch} diverged: ${ahead} local commits are not on origin, and ` +
-              `origin has ${behind} commits that the branch does not have. Merge or rebase the branch in ${cwd}, then start the run again.`,
-          );
-        }
+        await step(fastForward(cwd, branch));
         const prompt = withUserMessage(answerPrompt(prNumber(prUrl)), r.prompt);
         await startRun(r, { kind: "answer", prompt, cwd, branch: branch, worktree: cwd, prUrl }, stopBeats);
         return;
@@ -253,6 +261,9 @@ export function createClaim({
         if (baseError) throw new Error(baseError);
         const prUrl = open.url;
         await step(fetchOrigin(cwd));
+        // The turn merges the base onto HEAD and pushes the branch, so the branch moves to origin/<branch> first, as
+        // for an answer run (ADR 0025). A merge on an old HEAD gives a push that is not a fast-forward.
+        await step(fastForward(cwd, branch));
         // The runner queues no second merge run on this commit.
         const baseSha = (await step(github.head({ cwd, ref: `origin/${prBase}` }))) ?? undefined;
         const prompt = withUserMessage(mergePrompt(prNumber(prUrl), prBase), r.prompt);
