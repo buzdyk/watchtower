@@ -728,5 +728,19 @@ describe("the bundle version on the run card of the watch page", () => {
     expect(within(other).queryByText(/^Bundle/)).not.toBeInTheDocument();
     expect(within(other).queryByRole("link", { name: /v\d+$/ })).not.toBeInTheDocument();
   });
+
+  it("shows the settings version of the turn with a link to it, and no settings for a run with none", async ({ signal }) => {
+    const user = setupUser(signal);
+    const loaded = run({ id: "r2", kind: "dev", status: "done", settingsVersionId: "sv3", settingsVersion: { team: "WT", number: 3 } });
+    const none = run({ id: "r1", kind: "scoping", status: "done" });
+    const v = view(fakeClient({ getWatch: async () => withRuns(none, loaded) }), "/watches/w1");
+    await user.click(await v.findByRole("tab", { name: /^Runs/ }));
+    const list = await v.findByRole("list", { name: "Runs" });
+    const card = within(list).getByRole("article", { name: "WT-12 dev" });
+    expect(within(card).getByRole("link", { name: "WT v3" })).toHaveAttribute("href", "/settings/WT/versions/3");
+    expect(within(card).getByText(/^Settings/)).toHaveTextContent("Settings WT v3");
+    const other = within(list).getByRole("article", { name: "WT-12 scoping" });
+    expect(within(other).queryByText(/^Settings/)).not.toBeInTheDocument();
+  });
 });
 
