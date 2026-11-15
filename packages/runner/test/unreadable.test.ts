@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { ApiRequestError, type Client, UnreadableRunError } from "@watchtower/contract";
 import { failUnfailed, logOnce, unreadableSkipper } from "../src/unreadable.ts";
+import { deferred } from "./fakes.ts";
 
 function unreadableRun(runId: string | null): UnreadableRunError {
   const parsed = z.object({ id: z.string() }).safeParse({ id: 1 });
@@ -69,5 +70,22 @@ describe("failUnfailed", () => {
     expect(logs).toHaveLength(2);
     expect(logs[0]).toBe("run down: the runner cannot fail the unreadable run. The next claim tries again: Error: 503");
     expect(logs[1]).toMatch(/^run gone: the unreadable run is gone: /);
+  });
+
+  it("starts no PATCH after stopped gives true", async () => {
+    const gate = deferred();
+    let stopped = false;
+    const client = clientOf(() => gate.promise);
+    const unfailed = new Map([
+      ["r1", "e1"],
+      ["r2", "e2"],
+    ]);
+    const failing = failUnfailed(client, unfailed, () => {}, "runner", "claim", () => stopped);
+    await vi.waitFor(() => expect(client.runs.failUnreadable).toHaveBeenCalledTimes(1));
+    stopped = true;
+    gate.resolve();
+    await failing;
+    expect(client.runs.failUnreadable.mock.calls).toEqual([["r1", "e1"]]);
+    expect([...unfailed.keys()]).toEqual(["r2"]);
   });
 });

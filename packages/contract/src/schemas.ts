@@ -1053,7 +1053,8 @@ export const Run = z.object({
   statusAt: Timestamp,
   // When the runner claimed the run.
   claimedAt: Timestamp.nullable(),
-  // The last stack report of the run. Null: no report yet.
+  // The last stack report of the run. Null: no report yet, or the run is not the newest run of its worktree (over
+  // all watches and chats, the highest createdAt, then seq). The runner reports only to the newest run (ADR 0010).
   stack: RunStack.nullable(),
   // The action of an ops run. Null for the other kinds.
   opsAction: OpsAction.nullable(),
@@ -1343,8 +1344,16 @@ export const UpdateRun = z
     // RUN_TURN_OF_OTHER_RUNNER when the turn of the run is of another process, or when the run is interrupted.
     // That change keeps the runner of the turn. Without it: no check.
     runner: z.uuid(),
+    // Only with status failed. Each open question of the run gets this answer, from watchtower, with no wakeup, in the
+    // write that fails the run: no run reads the answer, and the open question does not block Mark done (WT-704).
+    // The API trims the text and refuses a blank text.
+    closeQuestions: z.string().trim().min(1),
   })
   .partial()
+  .refine((input) => input.closeQuestions === undefined || input.status === "failed", {
+    message: "closeQuestions needs status failed",
+    path: ["closeQuestions"],
+  })
   .refine((input) => input.wakeupId === undefined || input.status === "running", {
     message: "wakeupId needs status running",
     path: ["wakeupId"],
