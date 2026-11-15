@@ -45,6 +45,16 @@ describe("PATCH /runs/:id with closeQuestions", () => {
     expect(await client.questions.list({ runId: run.id, status: "open" })).toEqual([]);
   });
 
+  it("leaves the open question of another run open", async () => {
+    const { client, call, run, question } = await interruptedWithQuestion();
+    const other = await agentRun(client, "WT-2");
+    const otherQuestion = await client.questions.create(questionInput(other.id));
+
+    expect((await call("PATCH", `/runs/${run.id}`, { status: "failed", error: "WT-1 is Done.", closeQuestions: note })).status).toBe(200);
+    expect((await client.questions.get(question.id)).status).toBe("answered");
+    expect(await client.questions.get(otherQuestion.id)).toMatchObject({ status: "open", answer: null });
+  });
+
   it("returns 400 for closeQuestions with another status, with no status or with blank text", async () => {
     const { client, call, run, question } = await interruptedWithQuestion();
     for (const body of [{ status: "done", closeQuestions: note }, { status: "waiting", closeQuestions: note }, { closeQuestions: note }]) {
