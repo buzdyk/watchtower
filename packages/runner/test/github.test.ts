@@ -568,15 +568,26 @@ describe("prMergeInput", () => {
   });
 
   // A deleted repo, a repo that the token cannot read, or a wrong owner (WT-691).
-  it("repoInfo gives null on HTTP 404, keeps the null for the hour, and has the time limit of a fetch", async () => {
+  it("repoInfo gives null on HTTP 404, keeps no entry, and has the time limit of a fetch", async () => {
     let time = 0;
     const { exec, github } = setupInput({ repo: new Error("gh: Not Found (HTTP 404)"), now: () => time });
     expect(await github.repoInfo({ cwd: "/repo", repo: "buzdyk/gone" })).toBeNull();
-    time += 59 * 60_000;
+    time += 60_000;
     expect(await github.repoInfo({ cwd: "/repo", repo: "buzdyk/gone" })).toBeNull();
-    expect(exec.mock.calls.filter(([, args]) => args[1] === "repos/buzdyk/gone")).toEqual([
-      ["gh", ["api", "repos/buzdyk/gone", "--jq", "[.full_name, .default_branch]"], { cwd: "/repo", env, timeout: 60_000 }],
-    ]);
+    const read = ["gh", ["api", "repos/buzdyk/gone", "--jq", "[.full_name, .default_branch]"], { cwd: "/repo", env, timeout: 60_000 }];
+    expect(exec.mock.calls.filter(([, args]) => args[1] === "repos/buzdyk/gone")).toEqual([read, read]);
+  });
+
+  // A brief 404 must not stop the merge facts of the repo for the hour.
+  it("reads the repo again in the same hour after a 404, and the merge facts get its default branch", async () => {
+    let time = 0;
+    const { exec, github } = setupInput({ now: () => time });
+    const repoReads = () => exec.mock.calls.filter(([, args]) => args[0] === "api" && args[1] === "repos/o/r").length;
+    exec.mockRejectedValueOnce(Object.assign(new Error("exit 1"), { stderr: "gh: Not Found (HTTP 404)" }));
+    expect(await github.repoInfo({ cwd: "/repo", repo: "o/r" })).toBeNull();
+    time += 60_000;
+    expect((await github.prMergeInput({ cwd: "/repo", url })).defaultBranch).toBe("main");
+    expect(repoReads()).toBe(2);
   });
 
   it("repoInfo throws on another failure of gh, and keeps no entry", async () => {

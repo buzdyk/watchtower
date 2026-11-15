@@ -61,7 +61,7 @@ export type GitHubPort = {
   // move or a rename, so a PR URL with an old name gives the current name (WT-691). fullName is full_name in lower
   // case, for a comparison: GitHub ignores the case of owner/repo. gitHubName is full_name as GitHub gives it, for a
   // URL. Null when GitHub gives 404: the repo is deleted, or the token cannot read it. Another failure of gh throws.
-  // The runner keeps each read for an hour. fresh reads GitHub again and replaces the kept read.
+  // The runner keeps each read that is not null for an hour. fresh reads GitHub again and replaces the kept read.
   repoInfo: (input: { cwd: string; repo: string; fresh?: boolean }) => Promise<RepoInfo | null>;
   // Sets the base branch of the PR.
   retargetPr: (input: { cwd: string; url: string; base: string }) => Promise<void>;
@@ -265,9 +265,10 @@ export function createGitHub({
   // The current name and the default branch of each repo of a URL, and the time of its read. The merge check reads
   // each PR each minute, and the two almost never change: one read each hour keeps the REST calls of the token low. A
   // failed merge clears the entry of its repo, so the next check reads the default branch again. The key is the repo
-  // of the URL in lower case: GitHub ignores the case of owner/repo. A 404 is an entry too (null): it does not change
-  // in an hour either. apiOrNull has the time limit of a fetch: a hung gh does not hold the poll.
-  const repoInfos = new Map<string, { info: RepoInfo | null; at: number }>();
+  // of the URL in lower case: GitHub ignores the case of owner/repo. A 404 is not an entry: it can be brief, and an
+  // entry would stop the merge facts of the repo for the hour. apiOrNull has the time limit of a fetch: a hung gh does
+  // not hold the poll.
+  const repoInfos = new Map<string, { info: RepoInfo; at: number }>();
 
   async function repoInfo(repo: string, cwd: string, fresh = false): Promise<RepoInfo | null> {
     const key = repo.toLowerCase();
@@ -275,7 +276,7 @@ export function createGitHub({
     if (!fresh && cached && now() - cached.at < REPO_INFO_TTL_MS) return cached.info;
     const out = await apiOrNull(`repos/${repo}`, "[.full_name, .default_branch]", cwd);
     if (out === null) {
-      repoInfos.set(key, { info: null, at: now() });
+      repoInfos.delete(key);
       return null;
     }
     let parsed: unknown;
