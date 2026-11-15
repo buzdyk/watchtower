@@ -37,6 +37,8 @@ const jevShape: HandoffShape = {
   skimMaxLines: 120,
   reviewPaths: [],
   maxRounds: 3,
+  codeLines: 40,
+  testLines: 120,
 };
 
 const safeShape: HandoffShape = {
@@ -52,6 +54,8 @@ const safeShape: HandoffShape = {
   skimMaxLines: null,
   reviewPaths: null,
   maxRounds: 0,
+  codeLines: null,
+  testLines: null,
 };
 
 describe("Run.handoffShape", () => {

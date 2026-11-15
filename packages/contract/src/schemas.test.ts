@@ -841,6 +841,8 @@ describe("handoff shapes", () => {
     skimMaxLines: 50,
     reviewPaths: ["packages/runner/src/gate.ts"],
     maxRounds: 2,
+    codeLines: 40,
+    testLines: 120,
   };
 
   const noJev = {
@@ -855,10 +857,12 @@ describe("handoff shapes", () => {
     lightThreshold: null,
     skimMaxLines: null,
     reviewPaths: null,
+    codeLines: null,
+    testLines: null,
     maxRounds: 2,
   };
   // jev takes a threshold equal to its probability, jev-unsure a threshold above it.
-  const jev = { model: "jev-latest@1.14.0", pOutput: 0.5, pLight: 0.5, skimMaxLines: 50, maxRounds: 2 };
+  const jev = { model: "jev-latest@1.14.0", pOutput: 0.5, pLight: 0.5, skimMaxLines: 50, codeLines: 10, testLines: 0, maxRounds: 2 };
   const at = { output: { jev: 0.5, "jev-unsure": 0.6 }, light: { jev: 0.5, "jev-unsure": 0.6, "review-path": 0.1 } } as const;
   // The review paths that go with each review reason: only review-path has a match.
   const pathsOf = (reviewReason: string) => (reviewReason === "review-path" ? ["packages/runner/src/gate.ts"] : []);
@@ -1012,10 +1016,10 @@ describe("handoff shapes", () => {
   // the shape is then a shape that the pick can give, also with pLight below the light threshold.
   it("reads a stored skim shape with no threshold keys with 0.8 on each axis", () => {
     const skim = { proof: "output", proofReason: "jev", review: "skim", reviewReason: "size", model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.56 };
-    const read = { ...skim, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: null, maxRounds: null };
+    const read = { ...skim, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: null, codeLines: null, testLines: null, maxRounds: null };
     expect(StoredHandoffShape.parse(skim)).toEqual(read);
     expect(Run.shape.handoffShape.parse(skim)).toEqual(read);
-    expect(HandoffShape.safeParse({ ...read, reviewPaths: [], maxRounds: 2 }).success).toBe(true);
+    expect(HandoffShape.safeParse({ ...read, reviewPaths: [], codeLines: 30, testLines: 0, maxRounds: 2 }).success).toBe(true);
     expect(HandoffShape.safeParse(skim).success).toBe(false);
   });
 
@@ -1082,6 +1086,23 @@ describe("handoff shapes", () => {
     expect(HandoffShape.safeParse(old).success).toBe(false);
     expect(UpdateRun.safeParse({ handoffShape: old }).success).toBe(false);
     expect(HandoffShape.safeParse({ ...shape, maxRounds: 0 }).success).toBe(true);
+  });
+
+  // A shape from before WT-916 has no line counts: the read gives null. A write with a Jev answer needs them, and a write
+  // with no Jev answer has none.
+  it("reads a stored shape with no codeLines and no testLines key with null, and a write needs them exactly with a Jev answer", () => {
+    const { codeLines: _c, testLines: _t, ...old } = shape;
+    expect(StoredHandoffShape.parse(old)).toEqual({ ...old, codeLines: null, testLines: null });
+    const { codeLines: _nc, testLines: _nt, ...oldNoJev } = noJev;
+    expect(StoredHandoffShape.parse(oldNoJev)).toEqual(noJev);
+    expect(HandoffShape.parse(shape)).toEqual(shape);
+    expect(HandoffShape.safeParse(old).success).toBe(false);
+    expect(HandoffShape.safeParse({ ...shape, codeLines: null }).success).toBe(false);
+    expect(HandoffShape.safeParse({ ...shape, testLines: null }).success).toBe(false);
+    expect(HandoffShape.safeParse({ ...shape, codeLines: -1 }).success).toBe(false);
+    expect(HandoffShape.safeParse({ ...shape, testLines: 1.5 }).success).toBe(false);
+    expect(HandoffShape.safeParse({ ...noJev, codeLines: 40, testLines: 0 }).success).toBe(false);
+    expect(StoredHandoffShape.safeParse({ ...noJev, codeLines: 40, testLines: 0 }).success).toBe(false);
   });
 
   it("UpdateRun takes a shape but not null, and Run takes null", () => {

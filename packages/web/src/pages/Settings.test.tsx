@@ -74,7 +74,7 @@ describe("settings page", () => {
     expect(groups.map(labels)).toEqual([
       ["Merge main", "Auto merge", "Merge hold paths"],
       ["Handoff after dev", "Dev after scoping"],
-      ["Full review paths", "Output proof threshold", "Light review threshold", "Skim size limit", "Max handoff rounds"],
+      ["Full review paths", "Test paths", "Output proof threshold", "Light review threshold", "Skim size limit", "Max handoff rounds"],
       ["Max runs", "Release test PR"],
     ]);
   });
@@ -137,6 +137,7 @@ describe("settings page", () => {
     expect(f.getByRole("combobox", { name: "Merge main" })).toHaveValue("conflicts");
     expect(f.getByRole("textbox", { name: "Merge hold paths" })).toHaveValue(DEFAULT_TEAM_SETTINGS.mergeHoldPaths.join("\n"));
     expect(f.getByRole("textbox", { name: "Full review paths" })).toHaveValue(DEFAULT_TEAM_SETTINGS.fullReviewPaths.join("\n"));
+    expect(f.getByRole("textbox", { name: "Test paths" })).toHaveValue(DEFAULT_TEAM_SETTINGS.testPaths.join("\n"));
     expect(f.getByRole("textbox", { name: "Max runs" })).toHaveValue("5");
     expect(f.getByRole("textbox", { name: "Release test PR" })).toHaveValue("");
     expect(main(v).queryByText("default")).not.toBeInTheDocument();
@@ -486,6 +487,26 @@ describe("settings page", () => {
     expect(writeSettings).toHaveBeenCalledWith("WT", { base: 2, note: "", settings: { ...v2.settings, fullReviewPaths: [] } });
   });
 
+  it("Edit and Save of the test paths sends the globs as a list; its hint tells what it does, and a glob that is not valid disables Save (WT-916)", async ({ signal }) => {
+    const user = setupUser(signal);
+    const settings = { ...v2.settings, testPaths: ["**/test/**", "e2e/**"] };
+    const writeSettings = vi.fn(async () => settingsVersion({ id: "sv3", number: 3, note: "", settings }));
+    const v = view(wt({ writeSettings }), "/settings/WT");
+    const f = within(await form(v));
+    const field = f.getByRole("textbox", { name: "Test paths" });
+    expect(field).toHaveAccessibleDescription(expect.stringContaining("the size rule does not count them"));
+    await user.clear(field);
+    await user.type(field, "{{a,b}");
+    expect(field).toHaveAttribute("aria-invalid", "true");
+    expect(save(v)).toBeDisabled();
+    await user.clear(field);
+    await user.type(field, "**/test/**\n\ne2e/**\n");
+    await user.click(save(v));
+    expect(writeSettings).toHaveBeenCalledWith("WT", { base: 2, note: "", settings });
+    const rows = within(main(v).getByRole("list", { name: "Versions" })).getAllByRole("listitem");
+    expect(rows[0]).toHaveTextContent("Changed: Test paths");
+  });
+
   it("Edit and Save of the thresholds sends them as numbers; the hint of each tells what it does", async ({ signal }) => {
     const user = setupUser(signal);
     const settings = { ...v2.settings, outputProofThreshold: 0.65, lightReviewThreshold: 0.9 };
@@ -497,7 +518,7 @@ describe("settings page", () => {
     expect(output).toHaveValue("0.8");
     expect(light).toHaveValue("0.8");
     expect(output).toHaveAccessibleDescription(expect.stringContaining("gets output proof"));
-    expect(output).toHaveAccessibleDescription(expect.stringContaining("no more changed lines than the skim size limit, when the PR touches no full review path"));
+    expect(output).toHaveAccessibleDescription(expect.stringContaining("no more changed lines in its code files than the skim size limit, when the PR touches no full review path"));
     expect(output).not.toHaveAccessibleDescription(expect.stringMatching(/\d+ changed lines/));
     expect(light).toHaveAccessibleDescription(expect.stringContaining("gets light review"));
     await user.clear(output);
@@ -519,7 +540,7 @@ describe("settings page", () => {
     const field = f.getByRole("textbox", { name: "Skim size limit" });
     expect(field).toHaveValue("50");
     expect(field).toHaveAttribute("inputmode", "numeric");
-    expect(field).toHaveAccessibleDescription(expect.stringContaining("gets skim review when the added and removed lines of its branch are at most this number"));
+    expect(field).toHaveAccessibleDescription(expect.stringContaining("gets skim review when the added and removed lines of the code files of its branch are at most this number"));
     await user.clear(field);
     await user.type(field, "120");
     await user.click(save(v));
@@ -660,6 +681,7 @@ describe("settings version page", () => {
       "Handoff after dev",
       "Dev after scoping",
       "Full review paths",
+      "Test paths",
       "Output proof threshold",
       "Light review threshold",
       "Skim size limit",
