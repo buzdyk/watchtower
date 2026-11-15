@@ -1,6 +1,6 @@
 import type { MetricsPr, MetricsRun, RunKind } from "@watchtower/contract";
 
-// The groups of the Metrics page (WT-931). Each run goes in the group of its own bundle version, or in none. The
+// The version groups (WT-931). Each run goes in the group of its own bundle version, or in none. The
 // totals of a PR go in the group of the version of all its runs, in mixed when its runs have two versions or more,
 // and in none when no run has a version.
 export const MIXED = "mixed";

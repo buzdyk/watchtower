@@ -78,7 +78,7 @@ const plural = (n: number, one: string, more: string) => `${n} ${n === 1 ? one :
 const groupTitle = (key: string) =>
   key === MIXED ? "mixed: runs of two or more versions" : key === NONE ? "none: no bundle version" : key;
 
-// The time to merge and the cost of the merged PRs, grouped by bundle version (WT-931). The api gives the PRs and their
+// The time to merge and the cost of the merged PRs, grouped by bundle version. The api gives the PRs and their
 // runs. The page makes the groups, the days and the p50 and the p90.
 export function MetricsPage() {
   const id = useId();
@@ -165,7 +165,7 @@ export function MetricsPage() {
             Loading…
           </p>
         ) : (
-          // A new body for each range, so that each load is of that range.
+          // A new body for each team and range, so that each load is of that team and range.
           <MetricsBody key={`${team}|${from}|${to}`} team={team} from={from} to={to} tab={tab} />
         )}
       </div>
@@ -221,7 +221,6 @@ function GroupSection({ group, tab }: { group: Group; tab: Tab }) {
   );
 }
 
-// The issue of the PR, with a link to its watch, and the PR.
 function PrCell({ pr }: { pr: MetricsPr }) {
   return (
     <>
