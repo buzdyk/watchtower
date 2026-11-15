@@ -1966,12 +1966,15 @@ export const BundlePath = BundleText.min(1)
 export const BUNDLE_LOADED_DIRS = ["docs/skills/", "docs/agents/", "scripts/"] as const;
 
 // The name of each skill of the paths of a version: a directory of docs/skills/ with a SKILL.md
-// (docs/skills/<name>/SKILL.md), in the order of the paths.
+// (docs/skills/<name>/SKILL.md), in the order of the names. The order of the paths puts grill-pr-review before
+// grill-pr, because "-" comes before "/".
 export const bundleSkills = (paths: string[]): string[] =>
-  paths.flatMap((path) => {
-    const parts = path.split("/");
-    return parts.length === 4 && parts[0] === "docs" && parts[1] === "skills" && parts[3] === "SKILL.md" ? [parts[2]!] : [];
-  });
+  paths
+    .flatMap((path) => {
+      const parts = path.split("/");
+      return parts.length === 4 && parts[0] === "docs" && parts[1] === "skills" && parts[3] === "SKILL.md" ? [parts[2]!] : [];
+    })
+    .toSorted();
 
 // executable: the file has the mode 755 when a run loads it, for example a script.
 export const BundleFile = z.object({ path: BundlePath, content: BundleText, executable: z.boolean() });
@@ -1996,7 +1999,7 @@ export const BundleVersion = z.object({
 export const BundleVersionSummary = BundleVersion.omit({ files: true });
 
 // current: the newest version, null for a bundle with no version. files: the count of the files of current, 0 for a
-// bundle with no version. skills: the names of the skills of current (bundleSkills), in path order, none for a bundle
+// bundle with no version. skills: the names of the skills of current (bundleSkills), in name order, none for a bundle
 // with no version. teams: the teams whose bundle it is.
 export const Bundle = z.object({
   name: BundleName,

@@ -80,7 +80,7 @@ describe("bundles", () => {
     ]);
   });
 
-  it("GET /bundles gives the names of the skills of the current version, in path order: each docs/skills/<name>/SKILL.md", async () => {
+  it("GET /bundles gives the names of the skills of the current version, in name order: each docs/skills/<name>/SKILL.md", async () => {
     const { call } = await setup();
     const skill = (path: string) => ({ path, content: "# Skill\n", executable: false });
     await call("POST", "/bundles", { name: "wt" });
@@ -92,6 +92,9 @@ describe("bundles", () => {
         skill("docs/skills/zed/SKILL.md"),
         skill("docs/skills/adr/SKILL.md"),
         skill("docs/skills/adr/notes.md"),
+        // In path order grill-pr-review comes first: "-" comes before "/".
+        skill("docs/skills/grill-pr-review/SKILL.md"),
+        skill("docs/skills/grill-pr/SKILL.md"),
         skill("docs/skills/a/b/SKILL.md"),
         skill("docs/skills/SKILL.md"),
         skill("other/skills/x/SKILL.md"),
@@ -101,7 +104,7 @@ describe("bundles", () => {
     await call("POST", "/bundles", { name: "light" });
     const res = await call("GET", "/bundles");
     expect(res.body.map((b: Bundle) => [b.name, b.skills])).toEqual([
-      ["wt", ["adr", "zed"]],
+      ["wt", ["adr", "grill-pr", "grill-pr-review", "zed"]],
       ["light", []],
     ]);
   });

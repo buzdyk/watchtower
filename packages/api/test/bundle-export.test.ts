@@ -103,7 +103,7 @@ describe("make skills", () => {
     expect(mode(join(dir, "scripts/open-threads"))).toBe(0o644);
     expect(JSON.parse(readFileSync(join(dir, SKILLS_MANIFEST), "utf8"))).toEqual({
       files: v2Files.map((f) => f.path).filter((p) => p !== "scripts/prose-lint"),
-      links: [".claude/skills/grill-pr", ".claude/skills/commit"],
+      links: [".claude/skills/commit", ".claude/skills/grill-pr"],
     });
     expect(skillsReport(v2, result)).toContain("skills: removed docs/agents/prose.md, which version 2 does not have");
     expect(status(dir)).toBe("");
