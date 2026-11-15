@@ -32,6 +32,9 @@ type PickShape = ReturnType<typeof createHandoffShape>;
 const RUNNER = "6f1c2a52-0d5e-4a43-9b8e-3c1d7f0a2b11";
 const OTHER_RUNNER = "a2b0c9d4-5e6f-4a1b-8c2d-9e0f1a2b3c4d";
 
+// The claim reads the open watches at most once in this time.
+const PR_EVERY_MS = 60_000;
+
 const drainOf = (over: Partial<RunnerDrain> = {}): RunnerDrain => ({
   opsRunId: null,
   runner: RUNNER,
@@ -112,7 +115,7 @@ function claimOf({
     handoffShape,
     beat: () => () => {},
     startRun,
-    ...(maxOpenPrs && { prLimit: { max: maxOpenPrs, releaseTestPr: () => null, closed: () => false } }),
+    ...(maxOpenPrs && { prLimit: { max: maxOpenPrs, releaseTestPr: () => null, closed: () => false, everyMs: PR_EVERY_MS } }),
     now: () => clock.now,
     log: (line) => lines.push(line),
   });
@@ -156,13 +159,14 @@ describe("createClaim", () => {
       end();
     });
 
-    // A merge or a close frees the slot at the next claim: a change of the count or of the setting applies at once.
+    // A merge or a close frees the slot at the next read of the open watches.
     it("claims dev runs again at the next claim under the limit, and logs it once", async () => {
       let watches = opens(2);
-      const { claim, client, lines } = claimOf({ maxOpenPrs: () => 2, inProgress: async () => watches });
+      const { claim, client, lines, clock } = claimOf({ maxOpenPrs: () => 2, inProgress: async () => watches });
       await claim.claim();
       await claim.claim();
       watches = opens(1);
+      clock.now += PR_EVERY_MS;
       await claim.claim();
       await claim.claim();
       const calls = client.runs.claim.mock.calls.map(([q]) => q);
@@ -180,7 +184,7 @@ describe("createClaim", () => {
 
     it("keeps the last count when the read fails, and logs the failure once", async () => {
       let fail = false;
-      const { claim, client, lines } = claimOf({
+      const { claim, client, lines, clock } = claimOf({
         maxOpenPrs: () => 4,
         inProgress: async () => {
           if (fail) throw new Error("api down");
@@ -189,8 +193,10 @@ describe("createClaim", () => {
       });
       await claim.claim();
       fail = true;
+      clock.now += PR_EVERY_MS;
       await claim.claim();
       await claim.claim();
+      expect(client.inProgress.list).toHaveBeenCalledTimes(3);
       expect(client.runs.claim.mock.calls.map(([q]) => q)).toEqual([
         { runner: RUNNER, skipDev: true },
         { runner: RUNNER, skipDev: true },
@@ -214,6 +220,64 @@ describe("createClaim", () => {
       expect(slots.claimed("d1")).toBe(true);
       expect(slots.claimed("d2")).toBe(false);
       expect(lines).toContain("claim: 1 open PR, the limit is 1, so the runner claims no dev run that is not forced.");
+    });
+
+    // GET /in-progress is heavy: the claim reads it at most once each mergeMs.
+    it("reads the open watches once in the claims of one PR_EVERY_MS, and again after it", async () => {
+      const { claim, client, clock } = claimOf({ maxOpenPrs: () => 2, inProgress: async () => opens(2) });
+      for (let i = 0; i < 6; i++) {
+        await claim.claim();
+        clock.now += 5_000;
+      }
+      expect(client.inProgress.list).toHaveBeenCalledTimes(1);
+      expect(client.runs.claim.mock.calls.every(([q]) => q?.skipDev)).toBe(true);
+      clock.now = T0 + PR_EVERY_MS;
+      await claim.claim();
+      expect(client.inProgress.list).toHaveBeenCalledTimes(2);
+    });
+
+    // A dev run opens its PR and ends. The last read is older than the PR: the count keeps the dev run until a read
+    // that starts after its end, and the next claim reads.
+    describe("a dev run of the runner that ends", () => {
+      async function endedDevRun({ fail }: { fail: boolean }) {
+        let watches: InProgressWatch[] = [];
+        let failing = false;
+        const queue = [run({ kind: "dev", id: "d1", issue: "WT-1", watchId: "w1" }), run({ kind: "dev", id: "d2", issue: "WT-2", watchId: "w2" })];
+        const s = claimOf({
+          maxRuns: 3,
+          maxOpenPrs: () => 1,
+          inProgress: async () => {
+            if (failing) throw new Error("api down");
+            return watches;
+          },
+        });
+        s.client.runs.claim.mockImplementation(async (query) => (query?.skipDev ? null : (queue.shift() ?? null)));
+        let end = () => {};
+        s.startRun.mockImplementation(() => new Promise<"done">((resolve) => (end = () => resolve("done"))));
+        await s.claim.claim();
+        expect(s.slots.claimed("d1")).toBe(true);
+        watches = [openPr(1)];
+        failing = fail;
+        await vi.waitFor(() => expect(s.startRun).toHaveBeenCalled());
+        end();
+        await s.slots.claimTask("d1");
+        expect(s.slots.claimed("d1")).toBe(false);
+        await s.claim.claim();
+        return s;
+      }
+
+      it("reads the open watches at the next claim, and counts the PR of the run", async () => {
+        const { client, slots } = await endedDevRun({ fail: false });
+        expect(client.inProgress.list).toHaveBeenCalledTimes(2);
+        expect(client.runs.claim.mock.calls.at(-1)).toEqual([{ runner: RUNNER, skipDev: true }]);
+        expect(slots.claimed("d2")).toBe(false);
+      });
+
+      it("counts the run when the read after its end fails", async () => {
+        const { client, slots } = await endedDevRun({ fail: true });
+        expect(client.runs.claim.mock.calls.at(-1)).toEqual([{ runner: RUNNER, skipDev: true }]);
+        expect(slots.claimed("d2")).toBe(false);
+      });
     });
   });
 

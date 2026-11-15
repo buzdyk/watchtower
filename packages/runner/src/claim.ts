@@ -162,6 +162,9 @@ export function createClaim({
     releaseTestPr: () => number | null;
     // True when the merged check saw the PR of the watch closed with no merge.
     closed: (watchId: string, prUrl: string) => boolean;
+    // The claim reads the open watches at most once each everyMs. The end of a dev run of this runner starts a read at
+    // the next claim.
+    everyMs: number;
   };
   now: () => number;
   log: (message: string) => void;
@@ -198,6 +201,13 @@ export function createClaim({
   // Run ID to the watch ID of each dev run that this runner claimed and that has its work in progress. The claim counts
   // each one at once as an open PR, so the next claim of the same tick sees it.
   const devRuns = new Map<string, string>();
+  // The watch ID of each dev run of this runner that ended after the start of the last read that succeeded. Its PR can
+  // be absent from that read, so the count keeps it until a read that starts after its end.
+  const endedDevRuns = new Set<string>();
+  // The time of the start of the last read of the open watches that succeeded, or null when the next claim reads them.
+  let prsReadAt: number | null = null;
+  // The count of the ends of the dev runs of this runner. A read during which a dev run ended does not stop the next read.
+  let devRunEnds = 0;
   // The open PRs of the team and the limit, or null when the team has no limit.
   let prs: OpenPrs | null = null;
   // The last line of the hold of the dev runs at the limit of the open PRs, or null when the runner does not hold them.
@@ -563,7 +573,7 @@ export function createClaim({
       (signal) =>
         work(claimed, stopBeats, signal)
           .catch((err) => log(`run ${claimed.id}: ${err}`))
-          .finally(() => devRuns.delete(claimed.id)),
+          .finally(() => devRunEnded(claimed.id)),
       stopBeats,
       inForced,
     );
@@ -577,9 +587,18 @@ export function createClaim({
       countPrs();
       return;
     }
+    if (prsReadAt !== null && now() - prsReadAt < prLimit.everyMs) {
+      countPrs();
+      return;
+    }
+    const at = now();
+    const ends = devRunEnds;
+    const ended = [...endedDevRuns];
     try {
       const watches = await client.inProgress.list();
       prWatches = openPrWatches(watches, { team, releaseTestPr: prLimit.releaseTestPr(), closed: prLimit.closed });
+      if (devRunEnds === ends) prsReadAt = at;
+      for (const id of ended) endedDevRuns.delete(id);
     } catch (err) {
       const line = `claim: the runner cannot read the open PRs, so it keeps the last count: ${err}`;
       if (line !== prReadError) log(line);
@@ -591,11 +610,22 @@ export function createClaim({
     countPrs();
   }
 
-  // Counts the open PRs: the watches of the last read, and the dev runs of this runner. The runner logs the start and
-  // the end of the hold of the dev runs, and each change of the count during the hold.
+  // A dev run of this runner ended: it counts until a read that starts after its end, and the next claim reads.
+  function devRunEnded(runId: string): void {
+    const watchId = devRuns.get(runId);
+    if (watchId === undefined) return;
+    devRuns.delete(runId);
+    endedDevRuns.add(watchId);
+    devRunEnds += 1;
+    prsReadAt = null;
+  }
+
+  // Counts the open PRs: the watches of the last read, and the dev runs of this runner that run or that ended after the
+  // start of that read. The runner logs the start and the end of the hold of the dev runs, and each change of the count
+  // during the hold.
   function countPrs(): void {
     const limit = prLimit?.max() ?? null;
-    prs = limit === null ? null : { count: new Set([...prWatches, ...devRuns.values()]).size, limit };
+    prs = limit === null ? null : { count: new Set([...prWatches, ...devRuns.values(), ...endedDevRuns]).size, limit };
     const line = atPrLimit(prs) ? `claim: ${prLimitReason(prs!)}, so the runner claims no dev run that is not forced.` : null;
     if (line !== null && line !== prLine) log(line);
     if (line === null && prLine !== null) log("claim: the open PRs are under the limit, so the runner claims dev runs again.");

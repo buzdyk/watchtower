@@ -401,6 +401,7 @@ export function createRunner({
       max: () => settings.current().maxOpenPrs,
       releaseTestPr: () => settings.current().releaseTestPr,
       closed: prFlow.closedPr,
+      everyMs: mergeMs,
     },
     now,
     log,

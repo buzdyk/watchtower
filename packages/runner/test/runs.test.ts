@@ -190,15 +190,20 @@ describe("claim", () => {
 
     it("claims no dev run at the limit, and claims it after the merge of a PR", async () => {
       const store = await storeSettings({ maxOpenPrs: 2 });
-      const { fake, runner, calls } = setup({ queue: [], settings: store.settings });
+      const clock = { now: Date.now() };
+      const { fake, runner, calls } = setup({ queue: [], settings: store.settings, now: () => clock.now });
       devQueue(fake);
       fake.inProgress.list.mockResolvedValue([openPr(1), openPr(2)]);
       await runner.claim();
       expect(fake.runs.claim).toHaveBeenCalledWith(expect.objectContaining({ skipDev: true }));
       expect(calls).toHaveLength(0);
       expect(fake.runner.report).toHaveBeenCalledWith(expect.objectContaining({ openPrs: { count: 2, limit: 2 } }), WT);
-      // The PR of WT-2 merges: the next claim gives the dev run.
+      // The PR of WT-2 merges: the claim after the next read of the open watches, at most mergeMs later, gives the dev
+      // run.
       fake.inProgress.list.mockResolvedValue([openPr(1), { ...openPr(2), prMergedAt: "2026-11-15T05:00:00.000Z" }]);
+      await runner.claim();
+      expect(calls).toHaveLength(0);
+      clock.now += 60_000;
       await runner.claim();
       await runner.idle();
       expect(calls).toHaveLength(1);
