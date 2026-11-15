@@ -1337,6 +1337,22 @@ mw NAME=holder BRANCH=half-shared >/dev/null 2>&1
 out=$(mw NAME=taker BRANCH=half-shared 2>&1); rc=$?
 check "the branch in a half-made worktree of another name: one WARN, that worktree goes, .worktrees/<name> on the branch" \
   '[ $rc -eq 0 ] && [ "$(printf "%s\n" "$out" | grep -cxF "WARN: worktree: $repo/.worktrees/holder is half-made (a make was cut); removing it and making it again.")" -eq 1 ] && [ ! -e "$repo/.worktrees/holder" ] && [ ! -e "$making/holder" ] && [ "$(git -C "$repo/.worktrees/taker" branch --show-current)" = half-shared ] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$repo/.worktrees/taker" ]'
+# The make of the worktree of $BRANCH fails while this make waits for its lock: its undo removes
+# that worktree and its marker. A flock stub does that undo before the flock of fd 8.
+mw NAME=holder2 BRANCH=half-gone >/dev/null 2>&1
+: >"$making/holder2"
+mkdir -p "$tmp/flockbin"
+cat >"$tmp/flockbin/flock" <<STUB
+#!/bin/sh
+if [ "\$1 \$2" = "-n 8" ]; then
+  git -C "$repo" worktree remove --force "$repo/.worktrees/holder2" && rm -f "$making/holder2"
+fi
+exec "$(command -v flock)" "\$@"
+STUB
+chmod +x "$tmp/flockbin/flock"
+out=$(PATH="$tmp/flockbin:$PATH" mw NAME=taker2 BRANCH=half-gone 2>&1); rc=$?
+check "the make of the worktree of the branch fails during the wait for its lock: exit 0, .worktrees/<name> on the branch" \
+  '[ $rc -eq 0 ] && [ ! -e "$repo/.worktrees/holder2" ] && [ "$(git -C "$repo/.worktrees/taker2" branch --show-current 2>/dev/null)" = half-gone ] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$repo/.worktrees/taker2" ] && [ ! -e "$making/taker2" ]'
 
 # The removal of a half-made worktree fails: git worktree remove and rm fail. The run fails and
 # names the path, and the marker stays. The next run removes the worktree.

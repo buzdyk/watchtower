@@ -247,8 +247,13 @@ if [[ -n "$other" ]]; then
     exec 8>"$(making_lock "$other_rel")" || fail "cannot write the lock file $(making_lock "$other_rel")."
     flock -n 8 ||
       fail "the branch $BRANCH is checked out in $other, and another make worktree makes that worktree now. Wait for its end, then run make worktree again."
-    # That make can end between the read of the marker and the flock: read the marker again.
-    if [[ -f "$other_marker" ]]; then
+    # That make can end between the read of the marker and the flock. When it failed, its undo
+    # removed the worktree: make $WT as new. When it succeeded, it removed the marker.
+    if [[ ! -d "$other" ]]; then
+      git worktree prune ||
+        fail "git worktree prune after the end of the make of $other failed. Run git worktree prune, then make worktree again."
+      other=""
+    elif [[ -f "$other_marker" ]]; then
       remove_half_made "$other" "$other_marker"
       other=""
     fi
