@@ -835,14 +835,18 @@ export function createPoll({
   }
 
   // Gives up a wakeup whose resume threw the same error long enough: puts the run back or fails it, acks the wakeup
-  // with delivered false, then posts the note. The error gets the mask. True when the ack succeeds. Else the wakeup
-  // keeps its series, and the next poll tries again.
+  // with delivered false, then posts the note. A change to running whose response was lost puts the run back too, when
+  // the run reads running. The error gets the mask. True when the ack succeeds. Else the wakeup keeps its series, and
+  // the next poll tries again.
   async function giveUp(wakeup: Wakeup, stopped: () => boolean): Promise<boolean> {
     const series = throwSeries.get(wakeup.id)!;
     const error = masked(series.error, env);
     const reply = wakeup.reason === "chat-reply";
-    const read = chatRunning.get(wakeup.id);
+    const prior = readBefore.get(wakeup.id);
     try {
+      let read = chatRunning.get(wakeup.id);
+      if (reply && !read && prior && (await client.runs.get(wakeup.runId)).status === "running") read = prior;
+      if (stopped()) return false;
       if (!reply) await client.runs.update(wakeup.runId, { status: "failed", error });
       else if (read) await putBack(read);
       if (stopped()) return false;
@@ -853,6 +857,7 @@ export function createPoll({
     }
     throwSeries.delete(wakeup.id);
     chatRunning.delete(wakeup.id);
+    readBefore.delete(wakeup.id);
     const minutes = Math.floor((now() - series.since) / 60_000);
     log(`${wakeup.reason} ${wakeup.refId}: the resume of run ${wakeup.runId} threw ${series.count} times: ${error} The runner gives the wakeup up.`);
     const waits = reply ? " Your message waits, and goes to the agent with your next message." : "";
