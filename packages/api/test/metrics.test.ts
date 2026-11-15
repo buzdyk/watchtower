@@ -226,7 +226,7 @@ describe("GET /metrics/prs", () => {
 
   describe("rework", () => {
     const at = "2026-11-10T09:00:00.000Z";
-    // A run of the watch that ended, with more columns.
+    // A done run of the watch. more overrides the columns.
     async function doneRun(db: Db, watchId: string, kind: RunKind, more: Partial<typeof runs.$inferInsert> = {}) {
       const id = randomUUID();
       await db.insert(runs).values({ id, watchId, issue: "WT-1", kind, status: "done", createdAt: at, updatedAt: at, statusAt: at, ...more });
@@ -343,7 +343,7 @@ describe("GET /metrics/prs", () => {
       // A recorded decision is not a question, also with a pick that is not the first option.
       await client.questions.record(decisionInput(run.id));
       await client.questions.record({ ...decisionInput(run.id), pick: "b" });
-      // An open question, and an open question of a stopped run.
+      // An open question of a run that is then stopped.
       await ask();
       await client.runs.stop(run.id);
       // A question of a watch that is not merged, with an answer that does not take the recommendation.

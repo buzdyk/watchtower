@@ -331,8 +331,8 @@ function CostTables({ group }: { group: Group }) {
   );
 }
 
-// The rework of the PRs of the group: the p50, the p90 and the total of each count, then the counts of each PR. A run
-// with no PR in its group gives no rework.
+// The rework of the PRs of the group. The group shows the p50, the p90 and the total of each count, then the counts of
+// each PR. A group that has only the runs of mixed PRs has no PR: it shows a line in place of the tables.
 function ReworkTables({ group }: { group: Group }) {
   if (group.prs.length === 0) return <p className="state">No PR has the totals in this group.</p>;
   return (
