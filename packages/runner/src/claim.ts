@@ -19,6 +19,7 @@ import { brief, isStopped, message, unparsed } from "./errors.ts";
 import { failUnfailed as failUnreadable, unreadableSkipper } from "./unreadable.ts";
 import type { GitHubPort, OpenPr } from "./github.ts";
 import type { createHandoffShape } from "./handoff-shape.ts";
+import { afterRound, followsMergeRun, reviewRange } from "./review-range.ts";
 import type { RunnerIdentity } from "./identity.ts";
 import type { LinearPort } from "./linear.ts";
 import type { MakeTargets } from "./makefile.ts";
@@ -262,14 +263,25 @@ export function createClaim({
         // The runner picks the shape once (ADR 0031). A run that has its shape keeps it, and Jev gets no second call.
         let shape = r.handoffShape;
         if (!shape) {
-          const input = { fullHandoff: watch.fullHandoff, worktree: cwd, base: `origin/${base}`, title: issue.title, description: issue.description };
+          // After a merge run, the pick and the review read only the commits with changes of their own after the newest
+          // closed round. A failed read logs one line, and the run reads the branch against its base.
+          const range =
+            !watch.fullHandoff && followsMergeRun(watch.runs, r.id)
+              ? await step("the read of the commits after the newest round", afterRound({ rounds: client.reviews.list, github, cwd, prUrl, head: "HEAD", base })).then(reviewRange, (err: unknown) => {
+                  if (setup.aborted || isStopped(err)) throw err;
+                  log(`run ${r.id}: the commits after the newest round: ${message(err)}. The handoff reads the branch against ${base}.`);
+                  return undefined;
+                })
+              : undefined;
+          const input = { fullHandoff: watch.fullHandoff, worktree: cwd, base: `origin/${base}`, title: issue.title, description: issue.description, range };
           const picked = await step("the pick of the handoff shape", handoffShape(r.id, input, setup));
           // The error names the failed write (ADR 0031). A stop stays as it is, so that the catch below sees it.
           await step("the write of the handoff shape", client.runs.update(r.id, { handoffShape: picked, runner })).catch((err: unknown) => {
             if (setup.aborted || isStopped(err)) throw err;
             throw new Error(`the write of the handoff shape failed: ${message(err)}`);
           });
-          log(`run ${r.id}: the handoff shape is ${picked.proof} (${picked.proofReason}) and ${picked.review} (${picked.reviewReason})`);
+          const of = picked.range ? ` of ${picked.range.from.slice(0, 7)}..${picked.range.to.slice(0, 7)}` : "";
+          log(`run ${r.id}: the handoff shape is ${picked.proof} (${picked.proofReason}) and ${picked.review} (${picked.reviewReason})${of}`);
           shape = picked;
         }
         // The shape gives the steps of the first message, and the turn gives the skills and the lines of the shape. The

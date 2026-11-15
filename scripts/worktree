@@ -39,14 +39,38 @@
 #   - else a new branch $BRANCH from $BASE.
 # An existing branch is never put on $BASE again.
 #
-# An existing .worktrees/$NAME is not changed: the script exits 0, or 1 when the bin check fails.
-# When $BRANCH is checked out in a worktree under .worktrees/, the script uses that worktree and
-# does not change it: git allows one worktree for each branch. When $BRANCH is checked out in the
-# primary checkout or in a worktree outside .worktrees/, the script fails. A run that fails, or
-# that gets SIGTERM, SIGINT or SIGHUP, removes the worktree that it added, and the branch that it
-# made, so the next run starts again. The branch stays, with a WARN, when another worktree has it
-# checked out or when it is not on the start commit that the run gave it: then it is of another
-# run. When the undo cannot remove the worktree, the worktree and its branch stay, with a WARN.
+# An existing ready .worktrees/$NAME is not changed: the script exits 0, or 1 when the bin check
+# fails. When $BRANCH is checked out in a ready worktree under .worktrees/, the script uses that
+# worktree and does not change it: git allows one worktree for each branch. When $BRANCH is
+# checked out in the primary checkout or in a worktree outside .worktrees/, the script fails. A
+# run that fails, or that gets SIGTERM, SIGINT or SIGHUP, removes the worktree that it added, the
+# branch that it made and the making marker, so the next run starts again. The branch stays, with
+# a WARN, when another worktree has it checked out or when it is not on the start commit that the
+# run gave it: then it is of another run. When the undo cannot remove the worktree, the worktree,
+# its branch and the making marker stay, with a WARN.
+#
+# The making marker: <git common dir>/watchtower-worktree-making/<key>, an empty file. The key is
+# the path under .worktrees/ with each '/' as ':', e.g. pre:x for NAME=pre/x. The script writes it
+# before the fetch and git worktree add, and removes it as its last step. A SIGKILL can cut the run
+# or its undo, e.g. make runner kills the runner session 10 s after its SIGTERM. Then the worktree
+# stays half-made, with the marker: maybe with no install, no .env or no ports. A worktree with no
+# marker is ready, also a worktree that was made before the marker existed. When the next run finds
+# the marker of .worktrees/$NAME, or of the worktree under .worktrees/ that has $BRANCH checked out,
+# it warns on one line, removes that worktree (git worktree remove -f -f, else rm -rf), runs git
+# worktree prune, and makes .worktrees/$NAME as a new worktree. It keeps the branch. When the
+# removal fails, or another worktree is in that worktree, the run fails and the marker stays. A
+# marker with no worktree, e.g. after a SIGKILL before git worktree add, changes nothing: the run
+# makes the worktree as new. When .worktrees/$NAME is only the parent of worktrees, e.g. of
+# .worktrees/$NAME/x, the run removes the marker and does not change .worktrees/$NAME. When it is
+# not a worktree and has no worktree in it, the run fails with the path and the marker stays.
+#
+# The lock: each run holds a flock on <git common dir>/watchtower-worktree-making/<key>@lock from
+# before its checks to its exit. A second run with the same NAME fails, and does not change the
+# worktree. A run that finds $BRANCH in a worktree with a marker takes the lock of that worktree
+# first. When another run holds it, that worktree is being made: the run fails and does not
+# remove it. A SIGKILL frees the lock, so a marker with a free lock is of a cut make. With no
+# flock on the host, the script takes no lock, and a worktree with a marker makes the run fail
+# with the path: remove it by hand, or install flock.
 #
 # The bin check: a PATH lookup skips an entry that is not an executable file, e.g. a directory.
 # npx (npm exec) and the lifecycle scripts put the node_modules/.bin of each ancestor directory
@@ -118,6 +142,84 @@ ROOT=$(dirname "$common")
 cd "$ROOT"
 WT=".worktrees/$NAME"
 
+# The making marker of a worktree: making_marker <path under .worktrees/>. The key of the path is
+# flat: each '/' becomes ':', which is not in the characters of NAME. Then a marker is never the
+# directory of another marker, e.g. of NAME=pre and NAME=pre/x.
+making_dir="$common/watchtower-worktree-making"
+making_key() { printf '%s\n' "${1//\//:}"; }
+making_marker() { echo "$making_dir/$(making_key "$1")"; }
+marker=$(making_marker "$NAME")
+# making_lock <path under .worktrees/>: the lock file of the make of that worktree. '@' is not in a
+# key, so a lock file is never a marker.
+making_lock() { echo "$making_dir/$(making_key "$1")@lock"; }
+
+# fd 9 holds the flock of $NAME to the exit, fd 8 the flock of the worktree of $BRANCH. A SIGKILL
+# frees them. A child that can outlive the script gets 8>&- 9>&-, and a $(...) of such a child
+# starts with exec 8>&- 9>&-: else its subshell keeps the fds. With no flock, the script takes no
+# lock and does not remove a worktree with a marker.
+mkdir -p "$making_dir"
+locking=""
+if command -v flock >/dev/null 2>&1; then
+  locking=1
+  exec 9>"$(making_lock "$NAME")" || fail "cannot write the lock file $(making_lock "$NAME")."
+  flock -n 9 ||
+    fail "another make worktree of NAME=$NAME runs: it makes $WT. Wait for its end, then run make worktree again."
+fi
+# no_flock <worktree> <its marker>: fail, because with no flock a marker can be of a make that runs.
+no_flock() {
+  fail "$1 has a making marker ($2), and flock is missing: the script cannot tell a cut make from a make that runs, so it does not remove $1. When no make worktree runs for it, remove it by hand (git worktree remove -f -f $1, then rm -f $2), or install flock. Then run make worktree again."
+}
+
+# worktrees_under <dir>: the registered worktrees under the dir, one for each line. git lists the
+# real path. awk reads all of the list, as in worktree_of_branch. An entry with no dir is skipped:
+# e.g. the sweep moved it to .worktrees/.trash and was cut before git worktree prune.
+worktrees_under() {
+  local real w
+  real=$(cd "$1" 2>/dev/null && pwd -P) || return 0
+  git worktree list --porcelain | awk -v p="worktree $real/" 'index($0, p) == 1 { print substr($0, 10) }' |
+    while IFS= read -r w; do [[ ! -e "$w" ]] || printf '%s\n' "$w"; done
+}
+# remove_half_made <worktree> <its marker>: remove a worktree that a cut run left, so that the
+# script makes .worktrees/$NAME again. The branch stays. A SIGKILL during the checkout of git
+# worktree add leaves the worktree locked ("initializing"): -f -f removes a locked worktree. After
+# rm -rf, git worktree unlock lets git worktree prune remove the entry of the worktree. A worktree
+# in it, e.g. .worktrees/s/x in .worktrees/s, is not of the cut make: the run fails, and both stay.
+remove_half_made() {
+  local inner
+  inner=$(worktrees_under "$1")
+  [[ -z "$inner" ]] ||
+    fail "the half-made worktree $1 has other worktrees in it: ${inner//$'\n'/, }. The script does not remove $1, because that removes them too. Move or remove them (git worktree remove), then run make worktree again."
+  echo "WARN: worktree: $1 is half-made (a make was cut); removing it and making it again." >&2
+  git worktree remove -f -f "$1" >/dev/null 2>&1 ||
+    { git worktree unlock "$1" >/dev/null 2>&1; rm -rf "$1" 2>/dev/null; } || true
+  [[ ! -e "$1" && ! -L "$1" ]] ||
+    fail "the removal of the half-made worktree $1 failed. Remove it, then run make worktree again."
+  git worktree prune ||
+    fail "git worktree prune after the removal of the half-made worktree $1 failed. Run git worktree prune, then make worktree again."
+  rm -f "$2"
+}
+
+# registered <dir>: git lists the dir as a worktree. git lists the real path. A dir that is only
+# the parent of other worktrees, e.g. .worktrees/s of .worktrees/s/x, is not a worktree.
+registered() {
+  local real
+  real=$(cd "$1" 2>/dev/null && pwd -P) || return 1
+  git worktree list --porcelain | awk -v w="worktree $real" '$0 == w { found = 1 } END { exit !found }'
+}
+# This run holds the lock of $NAME: no other make makes $WT now, so a marker is of a cut make.
+# The removal is only for a worktree. On a $WT that is only the parent of worktrees, the marker is
+# stale, and goes. Any other $WT can hold files that git does not know, e.g. a cut undo removed
+# its .git: the run fails, and the marker stays.
+if [[ -e "$WT" && -f "$marker" ]]; then
+  if registered "$WT"; then
+    [[ -n "$locking" ]] || no_flock "$WT" "$marker"
+    remove_half_made "$WT" "$marker"
+  elif [[ -n "$(worktrees_under "$WT")" ]]; then
+    [[ -z "$locking" ]] || rm -f "$marker"
+  else
+    fail "$WT has a making marker ($marker), and it is not a worktree: git commands in it use the main checkout. Remove $WT by hand, then run make worktree again."
+  fi
+fi
 if [[ -e "$WT" ]]; then
   check_bins "$ROOT/$WT" "$(reinstall_fix "$ROOT/$WT")"
   echo "$WT exists: no change."
@@ -156,14 +258,35 @@ if [[ -n "$other" ]]; then
   fi
   [[ "$other_real/" == "$worktrees_real/"?* ]] ||
     fail "the branch $BRANCH is checked out in $other, which is not a worktree under .worktrees/. Check out another branch there, then run make worktree again."
+  other_rel="${other_real#"$worktrees_real"/}"
+  other_marker=$(making_marker "$other_rel")
+  if [[ -f "$other_marker" ]]; then
+    [[ -n "$locking" ]] || no_flock "$other" "$other_marker"
+    # A marker with a held lock: another make makes that worktree now.
+    exec 8>"$(making_lock "$other_rel")" || fail "cannot write the lock file $(making_lock "$other_rel")."
+    flock -n 8 ||
+      fail "the branch $BRANCH is checked out in $other, and another make worktree makes that worktree now. Wait for its end, then run make worktree again."
+    # That make can end between the read of the marker and the flock. When it failed, its undo
+    # removed the worktree: make $WT as new. When it succeeded, it removed the marker.
+    if [[ ! -d "$other" ]]; then
+      git worktree prune ||
+        fail "git worktree prune after the end of the make of $other failed. Run git worktree prune, then make worktree again."
+      other=""
+    elif [[ -f "$other_marker" ]]; then
+      remove_half_made "$other" "$other_marker"
+      other=""
+    fi
+  fi
+fi
+if [[ -n "$other" ]]; then
   check_bins "$other" "$(reinstall_fix "$other")"
   echo "The branch $BRANCH is checked out in $other: the script uses that worktree, no change."
   echo "WORKTREE=$other"
   exit 0
 fi
 
-# Remove a worktree that this run added, and a branch that it made, when the run fails.
-# Else the next run finds the worktree, changes nothing, and the worktree has no own .env
+# Remove a worktree that this run added, a branch that it made, and the making marker, when the
+# run fails. Else the next run finds the worktree, changes nothing, and the worktree has no own .env
 # or no dependencies. made_branch is set before git branch, and adding before git worktree add:
 # a signal can stop git after it made the branch or the worktree. Another run with the same NAME
 # or BRANCH can make $WT or the branch after the checks of this run. Then git branch or git
@@ -179,13 +302,14 @@ made_start=""
 branch_rc=0
 # The exit status of git worktree add in add_worktree. Empty while git worktree add runs.
 add_rc=0
+marked=""
 # Each step of the undo continues when a step before it fails.
 undo() {
   local rc=$?
   # A second signal must not stop the undo partway: GNU make sends a SIGTERM to its child after
   # the SIGTERM of the runner.
   trap '' HUP INT TERM
-  [[ $rc -ne 0 && -n "$added$adding$made_branch" ]] || return 0
+  [[ $rc -ne 0 && -n "$added$adding$made_branch$marked" ]] || return 0
   set +e
   trap - ERR
   # With no added or adding, $WT is not of this run: it can be the worktree of another run.
@@ -223,6 +347,8 @@ undo() {
       echo "WARN: the branch $BRANCH is not deleted." >&2
     fi
   fi
+  # The last step: a worktree that stays keeps its marker, so the next run removes it.
+  [[ -z "$marked" || -e "$WT" || -L "$WT" ]] || rm -f "$marker"
 }
 
 # failed_alone <status>: git failed, and no signal stopped it. A fatal error of git exits with
@@ -298,13 +424,17 @@ add_worktree() {
   add_rc=""
   adding=1
   # One list, as in make_branch.
-  git worktree add "$@" && add_rc=0 || add_rc=$?
+  git worktree add "$@" 8>&- 9>&- && add_rc=0 || add_rc=$?
   rc=$add_rc
   [[ $rc -ne 0 ]] || return 0
   signal_stop "$rc"
   adding=""
   fail "git worktree add failed (exit $rc)."
 }
+
+# The making marker, before the fetch and git worktree add. See the header.
+: >"$marker"
+marked=1
 
 if [[ "${WORKTREE_SKIP_FETCH:-}" != 1 ]] && git remote get-url origin >/dev/null 2>&1; then
   # No password prompt, and a time limit: a fetch that waits must not stop the runner.
@@ -315,12 +445,12 @@ if [[ "${WORKTREE_SKIP_FETCH:-}" != 1 ]] && git remote get-url origin >/dev/null
   fetch_rc=0
   fetch_out=
   if fetch_log=$(mktemp 2>/dev/null); then
-    GIT_TERMINAL_PROMPT=0 timeout "${WORKTREE_FETCH_TIMEOUT:-60}" git fetch --quiet origin >"$fetch_log" 2>&1 ||
+    GIT_TERMINAL_PROMPT=0 timeout "${WORKTREE_FETCH_TIMEOUT:-60}" git fetch --quiet origin >"$fetch_log" 2>&1 8>&- 9>&- ||
       fetch_rc=$?
     fetch_out=$(<"$fetch_log")
     rm -f "$fetch_log"
   else
-    GIT_TERMINAL_PROMPT=0 timeout "${WORKTREE_FETCH_TIMEOUT:-60}" git fetch --quiet origin >&2 ||
+    GIT_TERMINAL_PROMPT=0 timeout "${WORKTREE_FETCH_TIMEOUT:-60}" git fetch --quiet origin >&2 8>&- 9>&- ||
       fetch_rc=$?
   fi
   if [[ $fetch_rc -eq 0 ]]; then
@@ -380,7 +510,7 @@ if git show-ref --verify --quiet "refs/heads/$BRANCH"; then
           parent_dir "$REPLY"
         done
       done
-      if ff_out=$(git -C "$WT" merge --ff-only --quiet "refs/remotes/origin/$BRANCH" 2>&1); then
+      if ff_out=$(exec 8>&- 9>&-; git -C "$WT" merge --ff-only --quiet "refs/remotes/origin/$BRANCH" 2>&1); then
         [[ -z "$ff_out" ]] || printf '%s\n' "$ff_out" >&2
         echo "    fast-forwarded $BRANCH to origin/$BRANCH"
       else
@@ -494,7 +624,7 @@ echo "    compose project $PROJECT, api on port $api_port, web on port $web_port
 
 if [[ "${WORKTREE_SKIP_INSTALL:-}" != 1 ]]; then
   # install-deps logs its own failure. The undo removes the worktree and the branch.
-  INSTALL_DEPS_NAME=scripts/worktree "$here/install-deps" "$WT" || exit 1
+  INSTALL_DEPS_NAME=scripts/worktree "$here/install-deps" "$WT" 8>&- 9>&- || exit 1
   check_bins "$ROOT/$WT" "The script removes $WT. Run make worktree again: it runs pnpm install --frozen-lockfile again."
 fi
 
@@ -515,7 +645,7 @@ else
   [[ "$primary_port" =~ ^[0-9]+$ ]] || primary_port=8100
   primary_url="http://localhost:$primary_port"
   bundle_rc=0
-  bundle_out=$(cd "$ROOT/$WT" && WATCHTOWER_API_URL="$primary_url" \
+  bundle_out=$(exec 8>&- 9>&-; cd "$ROOT/$WT" && WATCHTOWER_API_URL="$primary_url" \
     WATCHTOWER_TOKEN="${WATCHTOWER_TOKEN:-$(env_of "$ROOT/.env" WATCHTOWER_TOKEN)}" \
     BUNDLE_ROOT="$ROOT/$WT" BUNDLE_SEED_FILE="$ROOT/$WT/.bundles/wt.json" \
     timeout -k 5 "${WORKTREE_BUNDLE_TIMEOUT:-30}" "$bundle_tsx" "$bundle_cmd" export 2>&1) || bundle_rc=$?
@@ -530,5 +660,8 @@ else
   fi
 fi
 
+# The last step: the worktree is ready.
+rm -f "$marker"
+marked=""
 echo "Worktree ready: $WT (branch $BRANCH)"
 echo "WORKTREE=$ROOT/$WT"
