@@ -353,7 +353,8 @@ describe("Metrics page: group by", () => {
     // The Runs by key table and the PR WT-7.
     expect(marks).toHaveLength(2);
     for (const mark of marks) expect(mark).toHaveAttribute("aria-hidden", "true");
-    expect(within(page(v)).getByText(new RegExp(`\\+: ${OTHER_MODEL_TITLE.toLowerCase()}`))).toBeInTheDocument();
+    expect(OTHER_MODEL_TITLE).toBe("A run also used another model, in a subagent or in an internal call of the SDK");
+    expect(within(page(v)).getByText(/\+: a run also used another model, in a subagent or in an internal call of the SDK\./)).toBeInTheDocument();
     // The sonnet run used only its model.
     expect(within(group(v, /claude-sonnet-5-5/)).queryByTitle(new RegExp(OTHER_MODEL_TITLE))).toBeNull();
   });

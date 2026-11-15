@@ -65,7 +65,8 @@ export const ESTIMATE_TITLE = "An estimate: the span of a resumed run includes t
 export const OTHER_ESTIMATE_TITLE = "An estimate: a run is not over, so this time includes a part of the time of that run";
 export const OTHER_CLAMPED_TITLE = "An estimate: the slot waits and the runs of a PR are longer than its time to merge, so its other time is 0";
 export const PARTIAL_TITLE = "A run is not over: the value is at least this";
-export const OTHER_MODEL_TITLE = "A run used a model that is not the model of its setting, for example in a subagent";
+// Most runs have usage rows of another model, also with no subagent, so the title does not give one cause.
+export const OTHER_MODEL_TITLE = "A run also used another model, in a subagent or in an internal call of the SDK";
 
 // The mark of a time that is an estimate, by default because it includes the span of a resumed run. The glyph shows
 // the mark. A screen reader reads the hidden text.
@@ -114,6 +115,9 @@ function OtherModels({ models, children }: { models: string[]; children: ReactNo
     <>{children}</>
   );
 }
+
+// The text with a lower case first letter, for a title in the note. Not toLowerCase: SDK stays in capitals.
+const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
 
 // The title of the estimate mark of an other time: the reason or the reasons for the mark.
 const otherTitle = (open: boolean, clamped: boolean) =>
@@ -301,7 +305,7 @@ function Groups({ prs, tab, by }: { prs: MetricsPr[]; tab: Tab; by: GroupBy }) {
             merge.{" "}
           </>
         )}
-        {open && <>≥: {PARTIAL_TITLE.toLowerCase()}.</>} {by === "model" && other && <>+: {OTHER_MODEL_TITLE.toLowerCase()}.</>}
+        {open && <>≥: {PARTIAL_TITLE.toLowerCase()}.</>} {by === "model" && other && <>+: {lowerFirst(OTHER_MODEL_TITLE)}.</>}
       </p>
       {groups.map((g) => (
         <GroupSection key={g.key} group={g} tab={tab} by={by} />
