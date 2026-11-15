@@ -148,6 +148,7 @@ describe("findings", () => {
         pinningTest: "test/app.test.ts",
         linkedIssue: null,
         extractionId: null,
+        extractionStatus: null,
         authorRunId: author.id,
         createdAt: expect.any(String),
       },
@@ -177,7 +178,9 @@ describe("findings", () => {
 
     const answered = await call("POST", `/findings/${finding.id}/answers`, input);
     expect(answered.status).toBe(201);
-    expect(answered.body.answers).toEqual([expect.objectContaining({ triage: "file", extractionId: extraction.id, linkedIssue: null })]);
+    expect(answered.body.answers).toEqual([
+      expect.objectContaining({ triage: "file", extractionId: extraction.id, linkedIssue: null, extractionStatus: "unfiled" }),
+    ]);
 
     await client.extractions.file(extraction.id);
     expect((await call("GET", `/findings/${finding.id}`)).body.answers[0].linkedIssue).toBeNull();
@@ -186,6 +189,22 @@ describe("findings", () => {
       expect.objectContaining({ extractionId: extraction.id, linkedIssue: "WT-200" }),
     ]);
     expect((await call("GET", `/reviews/${review.id}`)).body.findings[0].answers[0].linkedIssue).toBe("WT-200");
+  });
+
+  it("gives the status of a dropped extraction on the answer", async () => {
+    const { client, call, review, reviewer, author } = await withReview();
+    const finding = (await call("POST", `/reviews/${review.id}/findings`, findingInput("N1"))).body;
+    const extraction = await client.extractions.record({ runId: reviewer.id, title: "Retry the sync", body: "It stops.", team: "WT" });
+    const input = { triage: "file", body: "Filed as an extraction.", extractionId: extraction.id, authorRunId: author.id };
+    expect((await call("POST", `/findings/${finding.id}/answers`, input)).status).toBe(201);
+    await call("POST", `/findings/${finding.id}/answers`, answerInput(author.id));
+
+    await client.extractions.drop(extraction.id);
+    const answers = (await call("GET", `/reviews/${review.id}`)).body.findings[0].answers;
+    expect(answers).toEqual([
+      expect.objectContaining({ extractionId: extraction.id, linkedIssue: null, extractionStatus: "dropped" }),
+      expect.objectContaining({ extractionId: null, extractionStatus: null }),
+    ]);
   });
 
   it("rejects a filed answer with an unknown extraction, or with no link", async () => {

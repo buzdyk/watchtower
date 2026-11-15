@@ -73,6 +73,18 @@ const work = (fake: ReturnType<typeof fakeClient>["fake"]) =>
   fake.runner.report.mock.calls.length +
   fake.inProgress.list.mock.calls.length;
 
+// The calls of each mock of the fake client, nested in its groups.
+function allCalls(fake: object): number {
+  const seen = new Set<object>();
+  const count = (value: unknown): number => {
+    if (vi.isMockFunction(value)) return value.mock.calls.length;
+    if (value === null || typeof value !== "object" || seen.has(value)) return 0;
+    seen.add(value);
+    return Object.values(value).reduce((n: number, v) => n + count(v), 0);
+  };
+  return count(fake);
+}
+
 // The calls that the work of a wakeup starts with.
 const started = (fake: ReturnType<typeof fakeClient>["fake"], a: ReturnType<typeof runnerOn>) =>
   a.calls.length +
@@ -219,6 +231,200 @@ describe("a poll call that hangs at the stop", () => {
   });
 });
 
+describe("a claim call that hangs at the stop", () => {
+  type Fake = ReturnType<typeof fakeClient>["fake"];
+  it.each([
+    // The poll fails before its read of the pause, so the claim reads the wakeups.
+    ["wakeups.pending", (fake: Fake, hang: Promise<unknown>) =>
+      fake.wakeups.pending.mockRejectedValueOnce(new ApiTimeoutError(30_000)).mockImplementationOnce(() => hang.then(() => []))],
+    ["runs.listReadable", (fake: Fake, hang: Promise<unknown>) => {
+      const list = fake.runs.listReadable.getMockImplementation()!;
+      return fake.runs.listReadable.mockImplementation((input) =>
+        input?.status === "queued" ? hang.then(() => ({ runs: [], unreadable: [] })) : list(input),
+      );
+    }],
+    ["runs.claim", (fake: Fake, hang: Promise<unknown>) => fake.runs.claim.mockImplementationOnce(() => hang.then(() => null))],
+  ])("exits 0 and releases the lease when %s does not answer", async (_call, hangOn) => {
+    const { fake, client, lease } = fakeClient();
+    const a = runnerOn(client, A);
+    const gate = deferred();
+    const hung = hangOn(fake, gate.promise);
+    const stop = new AbortController();
+    const exit = serveUntilStop(a.runner, stop.signal);
+    await vi.waitFor(() => expect(hung).toHaveBeenCalled());
+    await settled();
+
+    stop.abort();
+    expect(await exit).toBe(0);
+    expect(fake.runner.release.mock.calls).toEqual([[{ runner: A.runner }, expect.anything()]]);
+    expect(lease.holder).toBeNull();
+
+    // The call answers after the stop. The claim makes no other call.
+    const calls = allCalls(fake);
+    expect(calls).toBeGreaterThan(work(fake));
+    gate.resolve();
+    await settled();
+    expect(allCalls(fake)).toBe(calls);
+  });
+
+  it("starts no work and makes no call for a run that runs.claim gives after the stop", async () => {
+    const { fake, client } = fakeClient();
+    const a = runnerOn(client, A);
+    const gate = deferred();
+    const hung = fake.runs.claim.mockImplementationOnce(() => gate.promise.then(() => run({ kind: "chat", issue: null })));
+    const stop = new AbortController();
+    const exit = serveUntilStop(a.runner, stop.signal);
+    await vi.waitFor(() => expect(hung).toHaveBeenCalled());
+    await settled();
+
+    stop.abort();
+    expect(await exit).toBe(0);
+    const reports = fake.runner.report.mock.calls.length;
+    const claims = fake.runs.claim.mock.calls.length;
+    const updates = fake.runs.update.mock.calls.length;
+    gate.resolve();
+    await settled();
+    expect(a.calls).toHaveLength(0);
+    expect(fake.runs.heartbeat).not.toHaveBeenCalled();
+    expect(fake.runner.report.mock.calls.length).toBe(reports);
+    expect(fake.runs.claim.mock.calls.length).toBe(claims);
+    expect(fake.runs.update.mock.calls.length).toBe(updates);
+    await a.runner.idle();
+    expect(a.calls).toHaveLength(0);
+  });
+
+  it("fails no unreadable run that runs.claim gives after the stop", async () => {
+    const { fake, client } = fakeClient();
+    const a = runnerOn(client, A);
+    const gate = deferred();
+    const raw = { id: "run-new", kind: "deploy" };
+    const err = new UnreadableRunError("run-new", raw, Run.safeParse(raw).error!);
+    const hung = fake.runs.claim.mockImplementationOnce(() => gate.promise.then(() => Promise.reject(err)));
+    const stop = new AbortController();
+    const exit = serveUntilStop(a.runner, stop.signal);
+    await vi.waitFor(() => expect(hung).toHaveBeenCalled());
+    await settled();
+
+    stop.abort();
+    expect(await exit).toBe(0);
+    // The run stays running: this runner does not fail it, and the heartbeat check of the next runner skips it.
+    gate.resolve();
+    await settled();
+    expect(fake.runs.failUnreadable).not.toHaveBeenCalled();
+  });
+
+  // The check of run-q2 returns before its first read also without the catch of holdQueued. Only the log pins the catch.
+  it("logs no hold check failed line and checks the hold of no other queued run when a read of the hold check fails after the stop", async () => {
+    const { fake, client } = fakeClient();
+    const a = runnerOn(client, A);
+    const gate = deferred();
+    const queued = [
+      run({ id: "run-q1", issue: "WT-1", kind: "dev", status: "queued" }),
+      run({ id: "run-q2", issue: "WT-2", kind: "dev", status: "queued" }),
+    ];
+    const list = fake.runs.listReadable.getMockImplementation()!;
+    // The first read of the hold check of run-q1 does not answer until the stop. Then it fails.
+    fake.runs.listReadable.mockImplementation((input) => {
+      if (input?.status === "queued") return Promise.resolve({ runs: queued, unreadable: [] });
+      if (input?.issue === "WT-1") return gate.promise.then(() => Promise.reject(new Error("socket hang up")));
+      return list(input);
+    });
+    const stop = new AbortController();
+    const exit = serveUntilStop(a.runner, stop.signal);
+    await vi.waitFor(() => expect(fake.runs.listReadable).toHaveBeenCalledWith(expect.objectContaining({ issue: "WT-1" })));
+    await settled();
+
+    stop.abort();
+    expect(await exit).toBe(0);
+    const reads = () =>
+      fake.runs.listReadable.mock.calls.length +
+      fake.issues.syncStatus.mock.calls.length +
+      fake.issues.get.mock.calls.length +
+      a.github.remoteBranches.mock.calls.length;
+    const before = reads();
+    const lines = a.logs.length;
+    gate.resolve();
+    await settled();
+    expect(fake.runs.listReadable).not.toHaveBeenCalledWith(expect.objectContaining({ issue: "WT-2" }));
+    expect(reads()).toBe(before);
+    expect(a.logs.slice(lines).filter((line) => line.includes("the hold check failed"))).toEqual([]);
+  });
+
+  type GitHub = ReturnType<typeof fakeGitHub>;
+  type Gate = ReturnType<typeof deferred>;
+  type List = Parameters<Fake["runs"]["listReadable"]["mockImplementation"]>[0];
+  const own = "wt-1-own";
+  const earlierBranch = "wt-1-earlier";
+  const earlierRuns = { runs: [run({ id: "run-old", issue: "WT-1", kind: "dev", status: "done", branch: earlierBranch })], unreadable: [] };
+  const noRuns = { runs: [], unreadable: [] };
+  const openBlocker = { key: "WT-2", title: null, status: "In Progress", closedAt: null };
+  // Each await of orderOf that another call follows. The read of the case waits for gate. When the read answers after
+  // the stop, the check makes no other call. hangOn gives a check that the read started.
+  it.each<[string, Partial<Run>, (fake: Fake, github: GitHub, gate: Gate, list: List) => () => void]>([
+    ["github.head of the branch of the run", { branch: own }, (_fake, github, gate) => {
+      github.head.mockImplementation(async ({ ref }) => (ref === `refs/heads/${own}` ? gate.promise.then(() => null) : MAIN_SHA));
+      return () => expect(github.head).toHaveBeenCalledWith(expect.objectContaining({ ref: `refs/heads/${own}` }));
+    }],
+    ["github.remoteBranches for the branch of the run", { branch: own }, (_fake, github, gate) => {
+      github.head.mockImplementation(async ({ ref }) => (ref === `refs/heads/${own}` ? null : MAIN_SHA));
+      github.remoteBranches.mockImplementation(() => gate.promise.then(() => []));
+      return () => expect(github.remoteBranches).toHaveBeenCalled();
+    }],
+    ["runs.listReadable of the earlier runs of the issue", {}, (fake, _github, gate, list) => {
+      fake.runs.listReadable.mockImplementation(async (input) => (input?.issue === "WT-1" ? gate.promise.then(() => earlierRuns) : list(input)));
+      return () => expect(fake.runs.listReadable).toHaveBeenCalledWith(expect.objectContaining({ issue: "WT-1" }));
+    }],
+    ["github.head of the branch of the earlier run", {}, (fake, github, gate, list) => {
+      fake.runs.listReadable.mockImplementation(async (input) => (input?.issue === "WT-1" ? earlierRuns : list(input)));
+      github.head.mockImplementation(async ({ ref }) => (ref === `refs/heads/${earlierBranch}` ? gate.promise.then(() => null) : MAIN_SHA));
+      return () => expect(github.head).toHaveBeenCalledWith(expect.objectContaining({ ref: `refs/heads/${earlierBranch}` }));
+    }],
+    ["github.remoteBranches for the branch of the earlier run", {}, (fake, github, gate, list) => {
+      fake.runs.listReadable.mockImplementation(async (input) => (input?.issue === "WT-1" ? earlierRuns : list(input)));
+      github.head.mockImplementation(async ({ ref }) => (ref === `refs/heads/${earlierBranch}` ? null : MAIN_SHA));
+      github.remoteBranches.mockImplementation(() => gate.promise.then(() => []));
+      return () => expect(github.remoteBranches).toHaveBeenCalled();
+    }],
+    ["issues.syncStatus of a held run", { heldBy: ["WT-9"], updatedAt: "2026-10-01T10:00:00.000Z" }, (fake, _github, gate) => {
+      fake.issues.syncStatus.mockImplementation(() => gate.promise.then(() => ({ lastSyncAt: "2026-10-23T10:00:00.000Z" })));
+      return () => expect(fake.issues.syncStatus).toHaveBeenCalled();
+    }],
+    ["issues.get of the issue", {}, (fake, _github, gate) => {
+      const get = fake.issues.get.getMockImplementation()!;
+      fake.issues.get.mockImplementation((key) => gate.promise.then(async () => ({ ...(await get(key)), blockers: [openBlocker] })));
+      return () => expect(fake.issues.get).toHaveBeenCalledWith("WT-1");
+    }],
+    ["runs.listReadable of the runs of an open blocker", {}, (fake, _github, gate, list) => {
+      const get = fake.issues.get.getMockImplementation()!;
+      fake.issues.get.mockImplementation(async (key) => ({ ...(await get(key)), blockers: [openBlocker] }));
+      const blockerRuns = { runs: [run({ id: "run-b", issue: "WT-2", kind: "dev", status: "running", branch: "wt-2" })], unreadable: [] };
+      fake.runs.listReadable.mockImplementation(async (input) =>
+        input?.issue === "WT-2" ? gate.promise.then(() => blockerRuns) : input?.issue === "WT-1" ? noRuns : list(input));
+      return () => expect(fake.runs.listReadable).toHaveBeenCalledWith(expect.objectContaining({ issue: "WT-2" }));
+    }],
+  ])("makes no other call of the hold check when %s answers after the stop", async (_read, over, hangOn) => {
+    const { fake, client } = fakeClient();
+    const a = runnerOn(client, A);
+    const gate = deferred();
+    const queued = [run({ id: "run-q1", issue: "WT-1", kind: "dev", status: "queued", heldBy: [], ...over })];
+    const base = fake.runs.listReadable.getMockImplementation()!;
+    const list: List = (input) => (input?.status === "queued" ? Promise.resolve({ runs: queued, unreadable: [] }) : base(input));
+    fake.runs.listReadable.mockImplementation(list);
+    const hung = hangOn(fake, a.github, gate, list);
+    const stop = new AbortController();
+    const exit = serveUntilStop(a.runner, stop.signal);
+    await vi.waitFor(hung);
+    await settled();
+
+    stop.abort();
+    expect(await exit).toBe(0);
+    const calls = allCalls(fake) + allCalls(a.github);
+    gate.resolve();
+    await settled();
+    expect(allCalls(fake) + allCalls(a.github)).toBe(calls);
+  });
+});
+
 describe("a poll call that hangs at a lost lease", () => {
   afterEach(() => {
     vi.useRealTimers();
@@ -305,6 +511,54 @@ describe("a poll call that hangs at a lost lease", () => {
     s.gate.resolve();
     await vi.advanceTimersByTimeAsync(0);
     expect(s.fake.runs.interrupt).not.toHaveBeenCalled();
+  });
+
+  it("returns lost and exits 1 when runs.claim hangs and a renew gives lost, and the claim makes no other call when runs.claim ends later", async () => {
+    const s = await hangingPoll((fake, hang) => fake.runs.claim.mockImplementationOnce(() => hang.then(() => run({ kind: "chat", issue: null }))));
+    expect(s.fake.runs.claim).toHaveBeenCalledOnce();
+
+    // B takes the lease, and the renew of the claim at 10 s gives lost.
+    s.lease.holder = { ...B, expiresAt: new Date(Date.now() + 60_000).toISOString() };
+    await vi.advanceTimersByTimeAsync(LEASE_RENEW_MS);
+    expect(s.a.logs).toContain("lease: the runner with pid 202 took the runner lease. This runner stops.");
+    // serve returned lost before runs.claim answered.
+    expect(s.code()).toBe(1);
+    expect(s.fake.runner.release).not.toHaveBeenCalled();
+
+    // runs.claim answers after the lost. The claim makes no other call, and the run gets no work and no beats.
+    const calls = allCalls(s.fake);
+    s.gate.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(allCalls(s.fake)).toBe(calls);
+    expect(s.a.calls).toHaveLength(0);
+    expect(s.fake.runs.heartbeat).not.toHaveBeenCalled();
+  });
+
+  it("makes no other call of the claim when runs.claim ends after the lost and before stop()", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+    const { fake, client, lease } = fakeClient();
+    const a = runnerOn(client, A, done, { pollMs: 30_000 });
+    const gate = deferred();
+    fake.runs.claim.mockImplementationOnce(() => gate.promise.then(() => run({ kind: "chat", issue: null })));
+    const stop = new AbortController();
+    let outcome: string | undefined;
+    const serving = a.runner.serve(stop.signal).then((o) => (outcome = o));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.runs.claim).toHaveBeenCalledOnce();
+
+    // B takes the lease, and the renew of the claim at 10 s gives lost. stop.signal does not abort.
+    lease.holder = { ...B, expiresAt: new Date(Date.now() + 60_000).toISOString() };
+    await vi.advanceTimersByTimeAsync(LEASE_RENEW_MS);
+    expect(outcome).toBe("lost");
+    await serving;
+
+    // serve ended, and stop() did not come yet. runs.claim answers with a readable run.
+    const calls = allCalls(fake);
+    gate.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(allCalls(fake)).toBe(calls);
+    expect(a.calls).toHaveLength(0);
+    expect(fake.runs.heartbeat).not.toHaveBeenCalled();
   });
 
   it.each([

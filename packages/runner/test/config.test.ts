@@ -256,6 +256,7 @@ describe("the settings of the team", () => {
         pr: { base: "main", defaultBranch: "main", draft: false, state: "OPEN", headSha: head, mergeable: true },
         checks: [{ name: "test", conclusion: "success" }],
         round,
+        reviewer: { status: "done", handedBack: false },
         ownCommits: [],
         files: ["packages/runner/src/runner.ts", file],
         openQuestions: 0,

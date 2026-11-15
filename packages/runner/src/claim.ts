@@ -83,6 +83,7 @@ export function createClaim({
   identity,
   claimRetryMs,
   leaseGone,
+  runnerStopped = () => false,
   diskHeld,
   updateCheckout,
   fetchOrigin,
@@ -116,6 +117,8 @@ export function createClaim({
   claimRetryMs: number;
   // True after the abort deadline of the lease, or after a lost lease: the runner claims no run.
   leaseGone: () => boolean;
+  // True after stop() of the runner: a claim that ends after it makes no API call and claims no run.
+  runnerStopped?: () => boolean;
   diskHeld: () => Promise<boolean>;
   updateCheckout: (force?: boolean) => Promise<void>;
   fetchOrigin: (cwd: string) => Promise<void>;
@@ -162,7 +165,18 @@ export function createClaim({
   // unreadable run, so the run stays running until failUnfailed fails it. Each claim tries the PATCH again.
   const unfailed = new Map<string, string>();
   const skipUnreadable = unreadableSkipper(log, "runner");
-  const failUnfailed = () => failUnreadable(client, unfailed, log, "runner", "claim");
+  const failUnfailed = (stopped: () => boolean) => failUnreadable(client, unfailed, log, "runner", "claim", stopped);
+
+  // Moves the branch to origin/<branch>. A branch that is only ahead keeps its commits. A diverged branch is an error.
+  async function fastForward(cwd: string, branch: string): Promise<void> {
+    const { ahead, behind } = await github.fastForward({ cwd, branch });
+    if (ahead > 0 && behind > 0) {
+      throw new Error(
+        `${branch} and origin/${branch} diverged: ${ahead} local commits are not on origin, and ` +
+          `origin has ${behind} commits that the branch does not have. Merge or rebase the branch in ${cwd}, then start the run again.`,
+      );
+    }
+  }
 
   // signal: the stop of the run by the user. It ends the setup step that awaits: the Linear read, the worktree, the
   // fetch or the checkout update. No turn starts, and the work writes no status: the api failed the run.
@@ -186,6 +200,11 @@ export function createClaim({
       // Each watch has an issue apart from an ops or a check watch (ADR 0038), and the supervisor claims the ops runs.
       if (!r.issue) throw new Error(`The ${r.kind} run has no issue.`);
       const issue = await step(linear.getIssue(r.issue));
+      // The API queues a handoff, merge or answer run with no check of the issue, and its store can be one sync old.
+      // The live issue decides, as for a scoping or dev run: a closed issue gets no worktree, no fetch and no turn.
+      if ((r.kind === "handoff" || r.kind === "merge" || r.kind === "answer") && isClosed(issue)) {
+        throw new Error(`${issue.key} is ${issue.status || "closed"}. A ${r.kind} run needs an open issue.`);
+      }
       // Linear derives the branch name from the title, so a new title after the dev run gives another name. The
       // branch of the newest run of the watch that has one wins: the dev run made it, and its PR is on it.
       const watch = await step(client.watches.get(r.watchId!));
@@ -196,6 +215,9 @@ export function createClaim({
         const cwd = await step(ensureWorktree({ key: issue.key, branch: branch }));
         const { url: prUrl, base } = await step(watchPr(r.watchId!, cwd, branch));
         await step(fetchOrigin(cwd));
+        // The pick and the turn read the files of HEAD (ADR 0031), so the branch moves to origin/<branch> first, also
+        // for a run with a stored shape, as for an answer run (ADR 0025).
+        await step(fastForward(cwd, branch));
         // The runner picks the shape once (ADR 0031). A run that has its shape keeps it, and Jev gets no second call.
         let shape = r.handoffShape;
         if (!shape) {
@@ -225,13 +247,7 @@ export function createClaim({
         const cwd = await step(ensureWorktree({ key: issue.key, branch: branch }));
         const { url: prUrl } = await step(watchPr(r.watchId!, cwd, branch));
         await step(fetchOrigin(cwd));
-        const { ahead, behind } = await step(github.fastForward({ cwd, branch: branch }));
-        if (ahead > 0 && behind > 0) {
-          throw new Error(
-            `${branch} and origin/${branch} diverged: ${ahead} local commits are not on origin, and ` +
-              `origin has ${behind} commits that the branch does not have. Merge or rebase the branch in ${cwd}, then start the run again.`,
-          );
-        }
+        await step(fastForward(cwd, branch));
         const prompt = withUserMessage(answerPrompt(prNumber(prUrl)), r.prompt);
         await startRun(r, { kind: "answer", prompt, cwd, branch: branch, worktree: cwd, prUrl }, stopBeats);
         return;
@@ -245,6 +261,9 @@ export function createClaim({
         if (baseError) throw new Error(baseError);
         const prUrl = open.url;
         await step(fetchOrigin(cwd));
+        // The turn merges the base onto HEAD and pushes the branch, so the branch moves to origin/<branch> first, as
+        // for an answer run (ADR 0025). A merge on an old HEAD gives a push that is not a fast-forward.
+        await step(fastForward(cwd, branch));
         // The runner queues no second merge run on this commit.
         const baseSha = (await step(github.head({ cwd, ref: `origin/${prBase}` }))) ?? undefined;
         const prompt = withUserMessage(mergePrompt(prNumber(prUrl), prBase), r.prompt);
@@ -321,68 +340,95 @@ export function createClaim({
     return checkPrompt(release?.sha ?? null, withPr);
   }
 
-  async function claim(): Promise<void> {
-    await failUnfailed();
+  // signal: aborts at the signal of serve or at a lost lease. After each await, the claim returns when the signal
+  // aborted or stop() came. Serve does not wait for a claim at the stop or at a lost lease, so the claim can end
+  // after them: then it makes no API call and claims no run. A run that runs.claim gave after them gets no work and
+  // no beats: the heartbeat check of the next runner, or of the runner that holds the lease, interrupts it, and its
+  // poll resumes it.
+  async function claim(signal?: AbortSignal): Promise<void> {
+    const stopped = () => runnerStopped() || signal?.aborted === true;
+    await failUnfailed(stopped);
+    if (stopped()) return;
     // A new runner can claim before its first poll. A poll reads the wakeups before each claim of serve.
-    if (storedPause === undefined) storedPause = pauseOf(await client.wakeups.pending());
+    if (storedPause === undefined) {
+      const pending = await client.wakeups.pending();
+      if (stopped()) return;
+      storedPause = pauseOf(pending);
+    }
     if (drain === undefined) await readDrain();
+    if (stopped()) return;
     const paused = usagePaused();
     const draining = drained();
-    await reportClaim();
+    await reportClaim(stopped);
+    if (stopped()) return;
     // The check of the queue reads only the API and origin, so it runs also when the runner claims no run.
-    await holdQueued();
+    await holdQueued(stopped);
+    if (stopped()) return;
     // The disk check also reports the disks, so it runs also during a pause.
     const diskFull = await diskHeld();
+    if (stopped()) return;
     if (paused || draining || diskFull) return;
     if (claimStop && now() < claimStop.retryAt) return;
     const contract = await apiContract();
+    if (stopped()) return;
     if (contract !== null && contract !== CONTRACT_VERSION) {
-      await stopClaim(contractStop(team));
+      await stopClaim(contractStop(team), stopped);
       return;
     }
     if (claimStop?.reason === contractStop(team) && contract === CONTRACT_VERSION) {
       log("claim: the contract of the api is the contract of this runner. The runner claims runs again.");
       claimStop = null;
-      await reportClaim();
+      await reportClaim(stopped);
+      if (stopped()) return;
     }
-    await claimRuns();
+    await claimRuns(stopped);
+    if (stopped()) return;
     // The claims above can change the turns of the slots. The report shows them now, not at the next claim.
-    await reportClaim();
+    await reportClaim(stopped);
   }
 
   // Claims runs into the free slots of maxRuns, then a forced run into the forced slot.
-  async function claimRuns(): Promise<void> {
+  async function claimRuns(stopped: () => boolean): Promise<void> {
     // The awaits of claim can free a slot. A wakeup that waits for a slot gets it before a queued run. The api gives
     // the forced runs first.
-    while (slots.free() && !slots.waiting() && !leaseGone()) {
-      if (!(await claimOne(false))) return;
+    while (slots.free() && !slots.waiting() && !leaseGone() && !stopped()) {
+      if (!(await claimOne(false, stopped))) return;
     }
     // Each slot of maxRuns is taken, or a wakeup waits for one: a forced run takes the forced slot. The wakeup keeps
     // its wait for a slot of maxRuns.
-    while (slots.forcedFree() && (!slots.free() || slots.waiting()) && !leaseGone()) {
-      if (!(await claimOne(true))) return;
+    while (slots.forcedFree() && (!slots.free() || slots.waiting()) && !leaseGone() && !stopped()) {
+      if (!(await claimOne(true, stopped))) return;
     }
   }
 
   // Claims one run, and starts its work in a slot. inForced: only a forced run, in the forced slot. False when the
   // claim gave no run or stopped: the runner claims no more runs in this tick.
-  async function claimOne(inForced: boolean): Promise<boolean> {
+  async function claimOne(inForced: boolean, stopped: () => boolean): Promise<boolean> {
     let r: Run | null;
     try {
       r = await client.runs.claim(inForced ? { runner: runner, forced: true } : { runner: runner });
     } catch (err) {
+      // After the stop or a lost lease, an unreadable run does not go into unfailed, and this runner does not fail
+      // it. The heartbeat check skips a run that it cannot read, so the run stays running until a runner that reads
+      // it, or the user, ends it.
+      if (stopped()) return false;
       if (err instanceof UnreadableBodyError) {
-        await stopClaim(`The claim response body cannot be read as JSON: ${message(err.cause)}`);
+        await stopClaim(`The claim response body cannot be read as JSON: ${message(err.cause)}`, stopped);
         return false;
       }
       if (!(err instanceof UnreadableRunError)) throw err;
-      await unreadable(err);
+      await unreadable(err, stopped);
       return false;
     }
+    // A run that the claim gave after the stop or a lost lease gets no slot, no beats and no work. It has claimedAt
+    // and no heartbeat, so the heartbeat check of the next runner, or of the runner that holds the lease, interrupts
+    // it.
+    if (stopped()) return false;
     if (claimStop) {
       log("claim: the claim gave a readable run or no run. The runner claims runs again.");
       claimStop = null;
-      await reportClaim();
+      await reportClaim(stopped);
+      if (stopped()) return false;
     }
     if (!r) return false;
     const key = r.issue ?? r.watchId ?? r.chatId!;
@@ -410,24 +456,30 @@ export function createClaim({
   // the claim after this check gets a free run. A check that fails leaves the run as it is, and the next poll checks
   // it again. The check skips a queued run that the runner cannot read: it cannot read its hold. A newer runner
   // holds it, or the claim of this runner fails it.
-  async function holdQueued(): Promise<void> {
+  async function holdQueued(stopped: () => boolean): Promise<void> {
     let queued: Run[];
     try {
       ({ runs: queued } = await client.runs.listReadable({ status: "queued" }));
     } catch (err) {
+      if (stopped()) return;
       log(`hold check: the runner cannot list the queued runs: ${err}`);
       return;
     }
+    if (stopped()) return;
     const dev = queued.filter((r) => r.kind === "dev" && !r.worktree);
     for (const id of holdLines.keys()) if (!dev.some((r) => r.id === id)) holdLines.delete(id);
-    const check = order.check();
+    const check = order.check(stopped);
     for (const r of dev) {
       try {
         const { heldBy } = await check(r);
+        if (stopped()) return;
         if (heldBy.join() === r.heldBy.join()) continue;
         await client.runs.update(r.id, { heldBy });
+        if (stopped()) return;
         holdLine(r.id, heldBy.length ? `waits for ${heldBy.join(", ")}` : "waits for no blocker");
       } catch (err) {
+        // A read that fails after the stop or a lost lease logs no line, and the check of the next run does not start.
+        if (stopped()) return;
         holdLine(r.id, `the hold check failed: ${masked(message(err), env)}`);
       }
     }
@@ -441,9 +493,10 @@ export function createClaim({
 
   // The API set the run running, and this runner cannot read it. The runner fails it by its ID, so that
   // it does not block its watch and its issue. The next tick claims again.
-  async function unreadable(err: UnreadableRunError): Promise<void> {
+  async function unreadable(err: UnreadableRunError, stopped: () => boolean): Promise<void> {
+    if (stopped()) return;
     if (err.runId === null) {
-      await stopClaim(unparsed(err));
+      await stopClaim(unparsed(err), stopped);
       return;
     }
     const raw = err.raw as { kind?: unknown };
@@ -453,7 +506,7 @@ export function createClaim({
         : err.message;
     log(`claim: ${err.message}`);
     unfailed.set(err.runId, error);
-    await failUnfailed();
+    await failUnfailed(stopped);
   }
 
   // The contract version of the api, before each claim. Null: the claim goes on, and a version stop stays until
@@ -466,14 +519,14 @@ export function createClaim({
 
   // The runner stops claiming, and backs off with each stop in a row. A version stop and a stop for an
   // unreadable claim each have their own series.
-  async function stopClaim(reason: string): Promise<void> {
+  async function stopClaim(reason: string, stopped: () => boolean): Promise<void> {
     const stop = contractStop(team);
     if (claimStop && (claimStop.reason === stop) !== (reason === stop)) claimStop = null;
     const delay = claimStop ? Math.min(claimStop.delay * 2, CLAIM_RETRY_MAX_MS) : claimRetryMs;
     const at = now();
     claimStop = { reason: brief(reason), since: claimStop?.since ?? at, retryAt: at + delay, delay };
     log(`claim: ${claimStop.reason}. The runner stops claiming runs until ${new Date(claimStop.retryAt).toISOString()}.`);
-    await reportClaim();
+    await reportClaim(stopped);
   }
 
   // Tells the API the state of the claim, the pause at a usage limit and the turns of the slots, with the repo, the
@@ -481,8 +534,8 @@ export function createClaim({
   // sends the turns at its start and at its end, when they changed.
   // A failed report logs, and the next claim tries again. A runner that lost the lease sends no report: the api does
   // not check the lease, and the report of the holder stays. The state of the claim still changes.
-  async function reportClaim(): Promise<void> {
-    if (leaseGone()) return;
+  async function reportClaim(stopped: () => boolean): Promise<void> {
+    if (leaseGone() || stopped()) return;
     const claimStopReport = claimStop && {
       reason: claimStop.reason,
       since: new Date(claimStop.since).toISOString(),

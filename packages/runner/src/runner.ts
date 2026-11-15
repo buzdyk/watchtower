@@ -323,7 +323,7 @@ export function createRunner({
     query,
     linear,
     github,
-    queuedGithub,
+    queued: fetchQueue.queued,
     samePrOfRepo,
     root: worktrees.root,
     prBase,
@@ -378,6 +378,7 @@ export function createRunner({
     identity,
     claimRetryMs,
     leaseGone: () => leasing.lapsed() || leasing.lost(),
+    runnerStopped: () => runnerStopped,
     diskHeld,
     updateCheckout,
     fetchOrigin,
@@ -517,7 +518,12 @@ export function createRunner({
           // The renews of the poll can fail, and then another runner can hold the lease: this runner does not
           // claim. The next tick renews the lease or stops this runner.
           if (!signal.aborted && !leasing.lost() && leasing.heldAge() < LEASE_CLAIM_AGE_MS) {
-            await claim().catch((err) => log(`claim: ${err}`));
+            // At the signal or a lost lease, serve stops waiting for the claim too, so a claim call that hangs does
+            // not hold the stop. The claim ends in the background, makes no API call and claims no run. A run that a
+            // cut runs.claim set running has claimedAt and no heartbeat: the heartbeat check of the next runner, or
+            // of the runner that holds the lease, interrupts it, and its poll resumes it.
+            const claimed = claim(pollSignal).catch((err) => log(`claim: ${err}`));
+            await abortable(claimed, pollSignal).catch(() => {});
           }
         }, signal);
         workedAt = now();
@@ -576,9 +582,9 @@ export async function serveUntilStop(
   return 0;
 }
 
-// Exits the process with the code of serveUntilStop, also when the code is 0. A poll call can still be in
-// flight after the stop, and its fetch holds the event loop until the timeout of the client. That poll starts
-// no work, so the exit does not wait for it.
+// Exits the process with the code of serveUntilStop, also when the code is 0. A poll or a claim call can still
+// be in flight after the stop, and its fetch holds the event loop until the timeout of the client. That poll or
+// claim starts no work, so the exit does not wait for it.
 export async function serveThenExit(
   runner: Pick<ReturnType<typeof createRunner>, "serve" | "stop" | "release">,
   signal: AbortSignal,
