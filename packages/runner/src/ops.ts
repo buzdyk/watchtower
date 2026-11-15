@@ -664,8 +664,8 @@ export function createOps({
       }
       if (lock.state === "held") return keep("held", lock, `git processes run in the checkout: pids ${lock.pids.join(", ")}`);
       if (lock.state === "unknown") return keep("unknown", lock, lock.error);
-      // No force: a lock that another process removed during the scans is no removal of the supervisor. Then no lock
-      // exists after the merge step, as when the merge step left none.
+      // No force: a lock that goes before its removal, during the scans or just before it, is no removal of the
+      // supervisor. Then no lock exists after the merge step, as when the merge step left none.
       try {
         await rm(path);
         output += `removed ${path}: the index lock that the merge step left when it timed out.\n`;
