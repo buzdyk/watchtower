@@ -72,7 +72,7 @@ async function leaseLogRow(tx: Store, team: Team, { runner, pid }: TakeLease, at
       .select({ runner: runnerLeaseLog.runner, pid: runnerLeaseLog.pid })
       .from(runnerLeaseLog)
       .where(eq(runnerLeaseLog.team, team))
-      .orderBy(desc(runnerLeaseLog.at), desc(runnerLeaseLog.seq))
+      .orderBy(desc(runnerLeaseLog.seq))
       .limit(1),
   );
   const row = await first(

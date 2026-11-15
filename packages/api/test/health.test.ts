@@ -1,8 +1,8 @@
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type Client, HEARTBEAT_GAP_MS, type RunKind } from "@watchtower/contract";
+import { type Client, HEARTBEAT_GAP_MS, LEASE_TTL_MS, type RunKind } from "@watchtower/contract";
 import type { Store } from "../src/db/index.ts";
-import { runs } from "../src/db/schema.ts";
+import { runnerReport, runs } from "../src/db/schema.ts";
 import { errorGroup } from "../src/routes/health.ts";
 import { setup, startRun } from "./helpers.ts";
 
@@ -223,6 +223,36 @@ describe("the runner lease log", () => {
     await client.runner.lease(A, { team: "WT" });
     at(T0 + HEARTBEAT_GAP_MS);
     expect((await client.teams.health("WT")).heartbeatGaps).toEqual([]);
+  });
+
+  it("compares a take with the last row of the log by seq, so a backward step of the clock of the API writes no false restart", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { client } = await setup();
+    at(T0 + 60_000);
+    await client.runner.lease(A, { team: "WT" });
+    await client.runner.release({ runner: A.runner }, { team: "WT" });
+    at(T0);
+    await client.runner.lease(B, { team: "WT" });
+    at(T0 + 10_000);
+    await client.runner.lease(B, { team: "WT" });
+    expect((await client.teams.health("WT")).restarts).toHaveLength(2);
+  });
+
+  it("compares the first take with the lease of runner_report when the team has no row of the log", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { client, db } = await setup();
+    at(T0);
+    await db.insert(runnerReport).values({
+      team: "WT",
+      leaseRunner: A.runner,
+      leasePid: A.pid,
+      leaseExpiresAt: iso(T0 + LEASE_TTL_MS - 5_000),
+      heartbeatAt: iso(T0 - 5_000),
+    });
+    await client.runner.lease(A, { team: "WT" });
+    const health = await client.teams.health("WT");
+    expect(health.restarts).toEqual([]);
+    expect(health.heartbeatGaps).toEqual([]);
   });
 
   it("gives the rows since the query, and since now - 24 h by default", async () => {
