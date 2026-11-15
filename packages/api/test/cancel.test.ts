@@ -130,4 +130,16 @@ describe("POST /runs/:id/cancel", () => {
       detail: CANCELED_BY_USER,
     });
   });
+
+  it("gives the feed a run-failed event of the agent with the text failed, for a run that fails with the cancel error and no stop", async () => {
+    const { client } = await setup();
+    const { run } = await client.watches.create({ issue: "WT-1" });
+    expect((await client.runs.claim({ team: "WT" }))?.id).toBe(run.id);
+    await client.runs.update(run.id, { status: "failed", error: CANCELED_BY_USER });
+    expect((await client.runs.get(run.id)).stoppedAt).toBeNull();
+    const page = await client.feed({});
+    const event = page.events.find((e) => e.id === `run:${run.id}-failed`);
+    expect(event).toMatchObject({ actor: "agent", kind: "run-failed", detail: CANCELED_BY_USER });
+    expect(event?.text).toMatch(/run failed/);
+  });
 });
