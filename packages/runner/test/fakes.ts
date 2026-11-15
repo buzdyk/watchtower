@@ -1177,7 +1177,7 @@ export function settled(): Promise<void> {
 
 // A stand-in for the /proc port. Each killRun finds no process of the run, unless a test sets its result.
 export function fakeProcesses() {
-  return { killRun: vi.fn(async (_runId: string): Promise<KillResult> => ({ killed: [], left: [] })) };
+  return { killRun: vi.fn(async (_runId: string): Promise<KillResult> => ({ killed: [], left: [], children: [] })) };
 }
 
 // The input of a runner report of the claim, as the runner of the tests sends it: no repo, and the contract version of

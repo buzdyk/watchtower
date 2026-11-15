@@ -9,8 +9,9 @@ export const KILL_ROUNDS = 20;
 export const KILL_WAIT_MS = 100;
 
 // killed: the pids of the processes that got a SIGKILL, each pid once. left: the pids of the last scan, when it found
-// processes of the run.
-export type KillResult = { killed: number[]; left: number[] };
+// processes of the run. children: the pids in killed or left whose parent is the runner process. Only the SDK starts a
+// process with the marker, so such a child is the Claude Code process of a turn of the run.
+export type KillResult = { killed: number[]; left: number[]; children: number[] };
 
 export type ProcessPort = {
   // Kills each process whose /proc/<pid>/environ has the marker of the run: SIGKILL, scan again, until a scan
@@ -35,7 +36,8 @@ export function createProcessPort({
   waitMs?: number;
   self?: number;
 } = {}): ProcessPort {
-  async function scan(runId: string): Promise<number[]> {
+  // The pids of the processes of the run. children gets each of them whose parent is self.
+  async function scan(runId: string, children: Set<number>): Promise<number[]> {
     const marker = `${RUN_ID_ENV}=${runId}`;
     const pids = (await readdir(proc)).filter((name) => /^\d+$/.test(name)).map(Number);
     const found: number[] = [];
@@ -43,19 +45,35 @@ export function createProcessPort({
       if (pid === self) continue;
       // The process can end during the scan, and the environ of another uid cannot be read.
       const environ = await readFile(join(proc, String(pid), "environ"), "latin1").catch(() => "");
-      if (environ.split("\0").includes(marker)) found.push(pid);
+      if (!environ.split("\0").includes(marker)) continue;
+      found.push(pid);
+      if ((await parentOf(pid)) === self) children.add(pid);
     }
     return found;
+  }
+
+  // The parent pid of the process, from /proc/<pid>/stat, or null when the process ended. The name of the process,
+  // between the parentheses, can have spaces and parentheses, so the fields start after the last ")".
+  async function parentOf(pid: number): Promise<number | null> {
+    const stat = await readFile(join(proc, String(pid), "stat"), "latin1").catch(() => "");
+    const parent = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
+    return stat && Number.isInteger(parent) ? parent : null;
   }
 
   return {
     async killRun(runId) {
       // A process that is still in its exit at the next scan gets a second SIGKILL, and counts once.
       const killed = new Set<number>();
+      const children = new Set<number>();
+      const result = (left: number[]) => ({
+        killed: [...killed],
+        left,
+        children: [...children].filter((pid) => killed.has(pid) || left.includes(pid)),
+      });
       for (let round = 1; ; round++) {
-        const found = await scan(runId);
-        if (found.length === 0) return { killed: [...killed], left: [] };
-        if (round === rounds) return { killed: [...killed], left: found };
+        const found = await scan(runId, children);
+        if (found.length === 0) return result([]);
+        if (round === rounds) return result(found);
         for (const pid of found) {
           try {
             kill(pid);
