@@ -1591,6 +1591,7 @@ describe("ops page", () => {
       const v = view(fakeClient({ ops: async () => ops(), teamHealth: async () => health({ heartbeatGaps }) }), HEALTH);
       const gaps = within(await within(page(v)).findByRole("list", { name: "Heartbeat gaps" })).getAllByRole("listitem");
       expect(gaps[0]!.textContent).toMatch(/^No heartbeat for 5m \d+s, since /);
+      expect(gaps[0]!.textContent).toMatch(new RegExp(`since ${formatRelative(heartbeatGaps[0]!.from, Date.now())}$`));
       expect(gaps[1]!.textContent).toMatch(/^1m 30s with no heartbeat, until /);
     });
 
