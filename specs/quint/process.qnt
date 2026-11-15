@@ -872,13 +872,15 @@ module process {
   val noRunOnClosed = w.startsOnClosed == Set()
   val noScopingOrDevOnClosed = w.startsOnClosed.forall(r => not(Set(Scoping, DevRun).contains(at(r).kind)))
 
-  // The rule of In Review (ADR 0003): the issue has a PR, open or closed, and no dev run of the issue is queued. A
-  // claim of a new dev run starts no turn while Linear has the issue In Review (claimRefused). The stronger rules
-  // inReviewHasOpenPr and inReviewNoDevRun stay out of inv by design. A person closes the PR on GitHub, and nothing
-  // moves the issue: the user reopens the PR or moves the issue in Linear (ADR 0024, closedPrInReviewTest). A Fix
-  // here or a user message resumes the done dev run of the PR, and the issue stays In Review while the run is active
-  // (noDevTurnInReview, fixHereInReviewTest). Gap: the user queues a dev run while the store still has the issue in
-  // Todo (staleDevQueuedTest).
+  // The rule of In Review (ADR 0003): the issue has a PR, open or closed (inReviewHasPr, in inv). A claim of a new
+  // dev run starts no turn while Linear has the issue In Review (claimRefused). These rules stay out of inv by design:
+  // - inReviewHasOpenPr: a person closes the PR on GitHub, and nothing moves the issue. The user reopens the PR or
+  //   moves the issue in Linear (ADR 0024, closedPrInReviewTest).
+  // - inReviewNoDevRun and noDevTurnInReview: a Fix here or a user message resumes the done dev run of the PR, and the
+  //   issue stays In Review while the run is active (fixHereInReviewTest).
+  // These rules stay out of inv because of a gap:
+  // - inReviewNoQueuedDev: the user queues a dev run while the store still has the issue in Todo
+  //   (staleDevQueuedTest). The claim fails the run and starts no turn.
   // inReviewHasPr holds only because the model leaves out the dev run that ends done with a document of its issue and
   // no PR (ADR 0028, missingPr in agent-turn.ts): that run moves the issue to In Review with no PR.
   val inReviewHasOpenPr = ISSUES.forall(i => iss(i).linear == InReview implies watchesOf(i).exists(x => pr(x).status == PrOpen))
