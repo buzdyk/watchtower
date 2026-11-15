@@ -585,7 +585,7 @@ function RunTime({ run, id }: { run: Run; id: string }) {
 }
 
 // Runs from the claim (or the creation while queued) to now, or to the end once finished: the stop of a stopped run,
-// else the last update.
+// else the last change of status. A later write, such as the clear of cwd in the stack sweep, does not move the end.
 // A waiting run shows no time: no field of the run tells when it started to wait.
 function elapsed(run: Run, now: number): string {
   const from = run.claimedAt ?? run.createdAt;
@@ -599,8 +599,8 @@ function elapsed(run: Run, now: number): string {
     case "interrupted":
       return "Interrupted. The runner resumes it.";
     case "done":
-      return `Ran for ${formatDuration(from, run.updatedAt)}`;
+      return `Ran for ${formatDuration(from, run.statusAt)}`;
     case "failed":
-      return `Failed after ${formatDuration(from, run.stoppedAt ?? run.updatedAt)}`;
+      return `Failed after ${formatDuration(from, run.stoppedAt ?? run.statusAt)}`;
   }
 }

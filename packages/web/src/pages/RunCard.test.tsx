@@ -293,6 +293,7 @@ describe("run card", () => {
         kind: null,
         status: "done",
         claimedAt: "2026-10-20T10:00:00.000Z",
+        statusAt: "2026-10-20T10:42:00.000Z",
         updatedAt: "2026-10-20T10:42:00.000Z",
         prUrl: "https://github.com/buzdyk/watchtower/pull/9",
       }),
@@ -308,6 +309,7 @@ describe("run card", () => {
         status: "failed",
         error: "worktree already exists",
         claimedAt: "2026-10-19T09:00:00.000Z",
+        statusAt: "2026-10-19T09:00:30.000Z",
         updatedAt: "2026-10-19T09:00:30.000Z",
       }),
     );
@@ -328,6 +330,34 @@ describe("run card", () => {
       }),
     );
     expect(within(stopped).getByText("Failed after 5m 0s")).toBeInTheDocument();
+  });
+
+  // The stack sweep clears the cwd of an ended run days later, and each write moves updatedAt. The end of the run is
+  // its last change of status (WT-700).
+  it("ends a done run and a failed run at the last change of status, not at a later write", () => {
+    const done = card(
+      run({
+        id: "d",
+        status: "done",
+        claimedAt: "2026-10-20T10:00:00.000Z",
+        statusAt: "2026-10-20T10:20:00.000Z",
+        updatedAt: "2026-11-03T10:20:00.000Z",
+      }),
+    );
+    expect(within(done).getByText("Ran for 20m 0s")).toBeInTheDocument();
+    cleanup();
+
+    const failed = card(
+      run({
+        id: "f",
+        status: "failed",
+        error: "worktree already exists",
+        claimedAt: "2026-10-20T10:00:00.000Z",
+        statusAt: "2026-10-20T10:20:00.000Z",
+        updatedAt: "2026-11-03T10:20:00.000Z",
+      }),
+    );
+    expect(within(failed).getByText("Failed after 20m 0s")).toBeInTheDocument();
   });
 
   it("shows an interrupted run with an interrupted badge, its reason and no heartbeat icon", () => {
