@@ -99,7 +99,7 @@ export function createMergeCheck({
     const failed = failedMerges.get(w.id);
     // The repo of the PR by its current name (WT-691), read once for the gate of the test PR and for the commits after
     // the round. A URL with an old name of the target is of the target, and a name that is not the target gets a
-    // refresh of the target first (WT-900). A failed read logs, and the PR holds.
+    // refresh of the target first. A failed read logs, and the PR holds.
     let repoNow: RepoNow;
     let nameError: string | null = null;
     try {

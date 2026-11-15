@@ -3,8 +3,8 @@ import { promisify } from "node:util";
 import { githubRepo } from "./ops.ts";
 import type { ExecFn } from "./worktree.ts";
 
-// The promisify runs at the first call, not at the import: ops.ts imports this file, and a test can mock
-// node:child_process without execFile.
+// promisify runs at each call, not at the import: ops.ts imports this file, and a test can mock node:child_process
+// without execFile.
 const execFileAsync: ExecFn = (file, args, options) => promisify(execFile)(file, args, options);
 
 // The time limit of the read of a repo on GitHub, so that a slow network does not hold the start of the runner.
@@ -15,8 +15,8 @@ export const TARGET_REFRESH_MS = 60_000;
 // The GitHub repo of the runner: the origin of WATCHTOWER_REPO, where the runs work. The runner report sends it (ADR
 // 0033). target(): the last name read, owner/repo in lower case, or null when the runner cannot read the origin. why:
 // the reason of a null at startup, for the startup line. refresh(): reads the origin again (readOrigin, not the cache
-// of repoInfo), after a rename of the target while the runner runs (WT-900), and gives the new target. At most one
-// read each TARGET_REFRESH_MS. A failed read keeps the last target.
+// of repoInfo), after a rename of the target while the runner runs, and gives the new target. At most one read each
+// TARGET_REFRESH_MS. A failed read keeps the last target.
 export type RunnerRepos = {
   target(): string | null;
   why?: string;
@@ -135,8 +135,8 @@ export async function currentPrRepo(
 
 // The repo of a PR by its current name (currentPrRepo), and the target that it was compared with. A current name that
 // is not the target gets one refresh of the target, and a second compare with a new target: after a rename of the
-// target while the runner runs, a PR of the target is not another repo. A refresh that fails or waits keeps the last
-// target. Without repos, no target.
+// target while the runner runs, a PR of the target is not another repo (WT-900). A refresh that fails or waits keeps
+// the last target. Without repos, no target.
 export async function targetPrRepo(
   url: string,
   repos: RunnerRepos | undefined,
