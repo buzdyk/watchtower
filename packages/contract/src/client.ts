@@ -224,8 +224,9 @@ export function createClient(options: ClientOptions) {
       create: (input: s.CreateQuestion) => call("POST", "/questions", s.Question, input),
       // A decision the agent took without asking: an answered question, with no wakeup.
       record: (input: s.RecordDecision) => call("POST", "/questions/decisions", s.Question, input),
-      list: (params: { status?: s.QuestionStatus; issue?: string; runId?: string } = {}) =>
-        call("GET", `/questions${query(params)}`, z.array(s.Question)),
+      // waits: only the questions that wait (Question.waits).
+      list: ({ waits, ...params }: { status?: s.QuestionStatus; issue?: string; runId?: string; waits?: true } = {}) =>
+        call("GET", `/questions${query({ ...params, waits: waits && "true" })}`, z.array(s.Question)),
       get: (questionId: string) => call("GET", `/questions/${id(questionId)}`, s.Question),
       answer: (questionId: string, input: s.AnswerQuestion) =>
         call("POST", `/questions/${id(questionId)}/answer`, s.Question, input),

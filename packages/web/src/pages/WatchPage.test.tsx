@@ -3512,7 +3512,7 @@ describe("mark a watch done", () => {
     const stoppedAt = "2026-10-20T10:00:00.000Z";
     const { v } = page({
       getWatch: async () => withRuns(run({ status: "failed", error: "Stopped by the user.", stoppedAt })),
-      ofRun: async () => [question()],
+      ofRun: async () => [question({ waits: false })],
     });
     // The open question shows on the page, and stays open.
     await openInbox(v);
@@ -3520,6 +3520,43 @@ describe("mark a watch done", () => {
     await openActions(user, v);
     await waitFor(() => expect(markDone(v)).toBeEnabled());
     expect(markDone(v)).not.toHaveAccessibleDescription();
+  });
+
+  it("shows no answer form and no Inbox count for an open question of a stopped run: it does not wait", async () => {
+    const stoppedAt = "2026-10-20T10:00:00.000Z";
+    const { v } = page({
+      getWatch: async () => withRuns(run({ status: "failed", error: "Stopped by the user.", stoppedAt })),
+      ofRun: async () => [question({ waits: false })],
+    });
+    await openInbox(v);
+    const row = await inbox(v).findByRole("article", { name: "Which store holds agent messages?" });
+    expect(within(row).getByText("The run stopped: no answer is needed.")).toBeInTheDocument();
+    expect(within(row).queryByRole("radio")).not.toBeInTheDocument();
+    expect(within(row).queryByRole("button", { name: "Confirm answer" })).not.toBeInTheDocument();
+    expect(v.getByRole("tab", { name: /^Inbox/ })).toHaveAccessibleName("Inbox");
+  });
+
+  it("shows no answer form for an open question of a done watch", async () => {
+    const { v } = page({
+      getWatch: async () => ({ ...withRuns(run({ status: "done" })), doneAt: "2026-10-21T12:00:00.000Z" }),
+      ofRun: async () => [question({ waits: false })],
+    });
+    await openInbox(v);
+    const row = await inbox(v).findByRole("article", { name: "Which store holds agent messages?" });
+    expect(within(row).getByText("The watch is done: no answer is needed.")).toBeInTheDocument();
+    expect(within(row).queryByRole("radio")).not.toBeInTheDocument();
+    expect(v.getByRole("tab", { name: /^Inbox/ })).toHaveAccessibleName("Inbox");
+  });
+
+  it("counts a question that waits in the Inbox badge, with its answer form", async () => {
+    const { v } = page({
+      getWatch: async () => withRuns(run({ status: "waiting", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })),
+      ofRun: async () => [question()],
+    });
+    expect(await v.findByRole("tab", { name: /^Inbox\s*1\s*waiting$/ })).toBeInTheDocument();
+    await openInbox(v);
+    const row = await inbox(v).findByRole("article", { name: "Which store holds agent messages?" });
+    expect(within(row).getByRole("button", { name: "Confirm answer" })).toBeInTheDocument();
   });
 
   it("loads the watch after the user answers, so Mark done waits for the run to read the answer", async ({ signal }) => {

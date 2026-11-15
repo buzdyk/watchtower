@@ -134,6 +134,7 @@ export function question(over: Partial<Question> = {}): Question {
     recommendation: "a",
     context: "",
     status: "answered",
+    waits: false,
     answer: { optionKey: "a", text: "Keep it local.", answeredBy: "greg", answeredAt: now, via: null },
     adr: null,
     createdAt: now,

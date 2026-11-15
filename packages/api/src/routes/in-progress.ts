@@ -4,6 +4,7 @@ import type { InProgressWatch } from "@watchtower/contract";
 import { type Api, first } from "../db/index.ts";
 import { extractions, fields, issues, questions, runs, watchFields, watches } from "../db/schema.ts";
 import { messageWaits } from "./messages.ts";
+import { questionWaits } from "./question-waits.ts";
 import { ofWatch } from "./owner.ts";
 import { withStack } from "./runs.ts";
 
@@ -25,12 +26,14 @@ export function inProgressRoutes(db: Api) {
         .where(eq(runs.watchId, watch.id))
         .orderBy(asc(runs.createdAt), asc(runs.seq));
       const latest = list.at(-1);
+      // The questions that wait: the merge rule (ADR 0021) waits on them, and an open question of a stopped run does not count.
       const asked = await first(
         db
           .select({ count: count() })
           .from(questions)
           .innerJoin(runs, eq(runs.id, questions.runId))
-          .where(and(eq(runs.watchId, watch.id), eq(questions.status, "open"))),
+          .leftJoin(watches, eq(watches.id, runs.watchId))
+          .where(and(eq(runs.watchId, watch.id), questionWaits)),
       );
       const unfiled = await first(
         db

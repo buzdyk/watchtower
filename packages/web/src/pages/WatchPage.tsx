@@ -212,8 +212,9 @@ function WatchChat({ watchId }: { watchId: string }) {
   const questions = state.data?.entries.flatMap((e) => (e.kind === "question" ? [e.question] : [])) ?? [];
   const unfiled = extractions.data ? unfiledCount(extractions.data) : 0;
   const open = asks.data ? openCount(asks.data) : 0;
-  // The badge of the Inbox tab: the open questions, the unfiled extractions and the open asks.
-  const waiting = questions.filter((q) => q.status === "open").length + unfiled + open;
+  // The badge of the Inbox tab: the questions that wait, the unfiled extractions and the open asks. The open question
+  // of a stopped run or a done watch does not wait (Question.waits).
+  const waiting = questions.filter((q) => q.waits).length + unfiled + open;
   const tabs: { key: Tab; label: ReactNode }[] = [
     { key: "messages", label: "Messages" },
     {
@@ -507,6 +508,7 @@ function WatchChat({ watchId }: { watchId: string }) {
             <QuestionList
               idPrefix={id}
               questions={questions}
+              stoppedRuns={stopped}
               focusId={focusId}
               box={boxes.box}
               onAnswered={answered}
@@ -1387,21 +1389,30 @@ type QuestionListProps = {
   idPrefix: string;
   // Newest first.
   questions: Question[];
+  // The IDs of the stopped runs of the watch, for the text in place of the answer form.
+  stoppedRuns: ReadonlySet<string>;
   focusId: string | null;
   box: (key: string) => Box;
   onAnswered: (q: Question) => void;
   onGone: (q: Question) => void;
 };
 
-// The questions of the runs of the watch, newest first. An open question has an answer form.
-function QuestionList({ idPrefix, questions, focusId, box, onAnswered, onGone }: QuestionListProps) {
+// The questions of the runs of the watch, newest first. A question that waits has an answer form. An open question
+// that does not wait has a text in place of the form: its answer resumes no run.
+function QuestionList({ idPrefix, questions, stoppedRuns, focusId, box, onAnswered, onGone }: QuestionListProps) {
   if (questions.length === 0) return <p className="state">No questions.</p>;
   return (
     <ol className="stack chat" aria-label="Questions">
       {questions.map((q) => (
         <li key={q.id} {...(q.status === "open" ? { id: `${idPrefix}-question-${q.id}`, tabIndex: -1 } : {})}>
           {q.status === "open" ? (
-            <QuestionCard question={q} onAnswered={onAnswered} onGone={onGone} box={box(boxKey("question", q.id))} />
+            <QuestionCard
+              question={q}
+              onAnswered={onAnswered}
+              onGone={onGone}
+              box={box(boxKey("question", q.id))}
+              noWait={q.waits ? undefined : noWaitText(q, stoppedRuns)}
+            />
           ) : (
             <AnsweredQuestion question={q} focus={q.id === focusId} box={box(boxKey("question", q.id))} />
           )}
@@ -1409,6 +1420,11 @@ function QuestionList({ idPrefix, questions, focusId, box, onAnswered, onGone }:
       ))}
     </ol>
   );
+}
+
+// The text in place of the answer form of an open question that does not wait.
+function noWaitText(q: Question, stoppedRuns: ReadonlySet<string>): string {
+  return stoppedRuns.has(q.runId) ? "The run stopped: no answer is needed." : "The watch is done: no answer is needed.";
 }
 
 // What a screen reader reads when a load brings new entries from the agent: a message, or an open question.

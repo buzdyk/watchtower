@@ -311,9 +311,9 @@ describe("questions", () => {
     expect(await v.findByRole("heading", { level: 1, name: "Questions" })).toBeInTheDocument();
     const cards = await v.findAllByRole("article");
     expect(cards.map((c) => within(c).getByRole("heading").textContent)).toEqual(["Which port?", "Which store holds agent messages?"]);
-    // The questions come only from the shared load of the open questions, the same as the count in the nav.
+    // The questions come only from the shared load of the questions that wait, the same as the count in the nav.
     expect(client.questions.list).toHaveBeenCalledTimes(1);
-    expect(client.questions.list).toHaveBeenCalledWith({ status: "open" });
+    expect(client.questions.list).toHaveBeenCalledWith({ status: "open", waits: true });
   });
 
   it("does not show an auto-resolved question: the agent decided it, and it does not wait for the user", async () => {

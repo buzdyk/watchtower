@@ -24,6 +24,8 @@ type Props = {
   links?: ReactNode;
   // With a box, the row has the eye button and the user can minimize it to one line. The row starts open.
   box?: Box;
+  // The text in place of the answer form, for an open question that does not wait (Question.waits).
+  noWait?: string;
 };
 
 export function QuestionCard(props: Props) {
@@ -46,6 +48,7 @@ function Card({
   open,
   onToggle,
   onShow,
+  noWait,
 }: Props & { open: boolean; onToggle?: () => void; onShow?: () => void }) {
   const Heading = `h${headingLevel}` as const;
   const client = useClient();
@@ -114,66 +117,70 @@ function Card({
           {question.question}
         </Heading>
         {question.context && <p className="context">{question.context}</p>}
-        <form onSubmit={submit}>
-          <fieldset className="options" disabled={sending}>
-            <legend className="visually-hidden">Your answer</legend>
-            {question.options.map((option) => (
-              <label key={option.key} className="option">
+        {noWait !== undefined ? (
+          <p className="state">{noWait}</p>
+        ) : (
+          <form onSubmit={submit}>
+            <fieldset className="options" disabled={sending}>
+              <legend className="visually-hidden">Your answer</legend>
+              {question.options.map((option) => (
+                <label key={option.key} className="option">
+                  <input
+                    type="radio"
+                    name={id}
+                    checked={choice?.kind === "option" && choice.key === option.key}
+                    onChange={() => setChoice({ kind: "option", key: option.key })}
+                    aria-labelledby={`${id}-${option.key}-label`}
+                    aria-describedby={option.description ? `${id}-${option.key}` : undefined}
+                  />
+                  <span className="option-body">
+                    <span id={`${id}-${option.key}-label`} className="option-label">
+                      {option.label}
+                      {option.key === question.recommendation && (
+                        <>
+                          {" "}
+                          <span className="badge badge-accent">Recommended</span>
+                        </>
+                      )}
+                    </span>
+                    {option.description && (
+                      <span id={`${id}-${option.key}`} className="option-description">
+                        {option.description}
+                      </span>
+                    )}
+                  </span>
+                </label>
+              ))}
+              <label className="option">
                 <input
                   type="radio"
                   name={id}
-                  checked={choice?.kind === "option" && choice.key === option.key}
-                  onChange={() => setChoice({ kind: "option", key: option.key })}
-                  aria-labelledby={`${id}-${option.key}-label`}
-                  aria-describedby={option.description ? `${id}-${option.key}` : undefined}
+                  checked={choice?.kind === "text"}
+                  onChange={() => setChoice({ kind: "text" })}
                 />
                 <span className="option-body">
-                  <span id={`${id}-${option.key}-label`} className="option-label">
-                    {option.label}
-                    {option.key === question.recommendation && (
-                      <>
-                        {" "}
-                        <span className="badge badge-accent">Recommended</span>
-                      </>
-                    )}
-                  </span>
-                  {option.description && (
-                    <span id={`${id}-${option.key}`} className="option-description">
-                      {option.description}
-                    </span>
-                  )}
+                  <span className="option-label">Write my own answer</span>
                 </span>
               </label>
-            ))}
-            <label className="option">
-              <input
-                type="radio"
-                name={id}
-                checked={choice?.kind === "text"}
-                onChange={() => setChoice({ kind: "text" })}
-              />
-              <span className="option-body">
-                <span className="option-label">Write my own answer</span>
-              </span>
-            </label>
-            {choice?.kind === "text" && (
-              <label className="free-text">
-                <span className="visually-hidden">Free-text answer</span>
-                <textarea value={text} rows={3} onChange={(e) => setText(e.target.value)} autoFocus />
-              </label>
+              {choice?.kind === "text" && (
+                <label className="free-text">
+                  <span className="visually-hidden">Free-text answer</span>
+                  <textarea value={text} rows={3} onChange={(e) => setText(e.target.value)} autoFocus />
+                </label>
+              )}
+            </fieldset>
+            {error && (
+              <p className="state-error" role="alert">
+                Could not send the answer: {error}
+              </p>
             )}
-          </fieldset>
-          {error && (
-            <p className="state-error" role="alert">
-              Could not send the answer: {error}
-            </p>
-          )}
-          <div className="actions">
-            <button type="submit" className="primary" disabled={!answer || sending}>
-              {sending ? "Sending…" : "Confirm answer"}
-            </button>
-          </div>
-        </form>
+            <div className="actions">
+              <button type="submit" className="primary" disabled={!answer || sending}>
+                {sending ? "Sending…" : "Confirm answer"}
+              </button>
+            </div>
+          </form>
+        )}
       </div>
     </article>
   );

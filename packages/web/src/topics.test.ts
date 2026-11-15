@@ -63,6 +63,12 @@ describe("READS", () => {
     expect(READS.feed).toEqual(expect.arrayContaining(["questions", "runs", "watches"]));
   });
 
+  // GET /questions sets waits from the status of a question, the stop of its run and the done of its watch, so a stop
+  // or a done loads the open questions again and the nav count follows.
+  it("gives questions, runs and watches for the questions", () => {
+    expect(READS.questions).toEqual(expect.arrayContaining(["questions", "runs", "watches"]));
+  });
+
   // GET /releases joins each release to its run for the summary, so the end of a release run loads the list again.
   it("gives releases and runs for the releases", () => {
     expect(READS.releases).toEqual(["releases", "runs"]);

@@ -449,3 +449,85 @@ describe("question writes", () => {
     expect(seen).toEqual([]);
   });
 });
+
+// A question waits while it is open, its run is not stopped and its watch is not done (questionWaits). GET /feed,
+// GET /questions and GET /in-progress use the same rule, and status=open keeps its meaning.
+describe("waits", () => {
+  // One question for each row of the rule: it waits, its run stopped, its watch is done (old data), it is of a chat
+  // (from before ADR 0038), it is answered.
+  async function rows() {
+    const ctx = await setup();
+    const { client, db } = ctx;
+    const live = await agentRun(client, "WT-1");
+    const waits = await client.questions.create(questionInput(live.id));
+    const stoppedRun = await agentRun(client, "WT-2");
+    const ofStopped = await client.questions.create(questionInput(stoppedRun.id));
+    await client.runs.stop(stoppedRun.id);
+    const doneRun = await agentRun(client, "WT-3");
+    const ofDone = await client.questions.create(questionInput(doneRun.id));
+    await db.update(watches).set({ doneAt: new Date().toISOString() }).where(eq(watches.id, doneRun.watchId!));
+    const chatRun = await agentRun(client, null);
+    const { question, recommendation } = questionInput(chatRun.id);
+    const options = [{ key: "a", label: "SQLite", description: null }];
+    await db
+      .insert(questions)
+      .values({ id: "q-chat", runId: chatRun.id, question, options, recommendation, context: "", status: "open", createdAt: new Date().toISOString() });
+    const answeredRun = await agentRun(client, "WT-4");
+    const answered = await client.questions.create(questionInput(answeredRun.id));
+    await client.questions.answer(answered.id, { optionKey: "a" });
+    return { ...ctx, live, waits, ofStopped, ofDone, ofChat: "q-chat", answered, stoppedRun, answeredRun };
+  }
+
+  it("is true only for an open question of a run that is not stopped, on a watch that is not done", async () => {
+    const { client, waits, ofStopped, ofDone, ofChat, answered } = await rows();
+    const byId = new Map((await client.questions.list()).map((q) => [q.id, q]));
+    expect(byId.get(waits.id)).toMatchObject({ status: "open", waits: true });
+    expect(byId.get(ofStopped.id)).toMatchObject({ status: "open", waits: false });
+    expect(byId.get(ofDone.id)).toMatchObject({ status: "open", waits: false });
+    expect(byId.get(ofChat)).toMatchObject({ status: "open", waits: false });
+    expect(byId.get(answered.id)).toMatchObject({ status: "answered", waits: false });
+    expect(await client.questions.get(ofStopped.id)).toMatchObject({ waits: false });
+    expect(waits.waits).toBe(true);
+  });
+
+  it("waits=true lists only the questions that wait, and status=open still lists each open question", async () => {
+    const { call, waits, ofStopped, ofDone, ofChat } = await rows();
+    const ids = async (query: string) => (await call("GET", `/questions${query}`)).body.map((q: { id: string }) => q.id).toSorted();
+    expect(await ids("?waits=true")).toEqual([waits.id]);
+    expect(await ids("?status=open&waits=true")).toEqual([waits.id]);
+    expect(await ids("?status=answered&waits=true")).toEqual([]);
+    expect(await ids("?status=open")).toEqual([waits.id, ofStopped.id, ofDone.id, ofChat].toSorted());
+    expect((await call("GET", "/questions?waits=false")).status).toBe(400);
+  });
+
+  it("the client sends waits=true", async () => {
+    const { client, waits } = await rows();
+    expect((await client.questions.list({ status: "open", waits: true })).map((q) => q.id)).toEqual([waits.id]);
+  });
+
+  it("the feed waiting value agrees with waits for each question", async () => {
+    const { client } = await rows();
+    const events = (await client.feed({ limit: 200 })).events;
+    for (const q of await client.questions.list()) {
+      const asked = events.find((e) => e.id === `question:${q.id}-asked`);
+      expect(asked?.waiting, q.id).toBe(q.waits);
+    }
+  });
+
+  it("the in-progress count of a watch counts only the questions that wait", async () => {
+    const { client, live, stoppedRun, answeredRun } = await rows();
+    const count = async (watchId: string) => (await client.inProgress.list()).find((w) => w.id === watchId)?.openQuestions;
+    expect(await count(live.watchId!)).toBe(1);
+    expect(await count(stoppedRun.watchId!)).toBe(0);
+    expect(await count(answeredRun.watchId!)).toBe(0);
+  });
+
+  it("an answer to an open question that does not wait is stored, as before", async () => {
+    const { call, ofStopped, ofDone } = await rows();
+    for (const id of [ofStopped.id, ofDone.id]) {
+      const { status, body } = await call("POST", `/questions/${id}/answer`, { optionKey: "a" });
+      expect(status).toBe(200);
+      expect(body).toMatchObject({ status: "answered", waits: false });
+    }
+  });
+});
