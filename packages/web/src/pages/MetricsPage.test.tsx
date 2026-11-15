@@ -269,10 +269,10 @@ describe("Metrics page", () => {
     const late = metricsRun("r32", "2026-11-13T11:00:00.000Z", 1, 300);
     const v = view(fakeClient({ metricsPrs: () => Promise.resolve([{ ...pr, runs: [...pr.runs, late] }]) }), RANGE);
     const none = await within(page(v)).findByRole("region", { name: /^none/ });
-    const prOther = within(within(table(none, "PRs")).getAllByRole("row")[1]!).getAllByRole("cell")[4]!;
+    const prOther = within(within(table(none, "PRs")).getAllByRole("row")[1]!).getAllByRole("cell")[5]!;
     expect(prOther).toHaveTextContent(/^≈estimate 0s$/);
     expect(within(prOther).getByTitle(OTHER_CLAMPED_TITLE)).toHaveAttribute("aria-hidden", "true");
-    const dayOther = within(within(table(none, /By day/)).getAllByRole("row")[1]!).getAllByRole("cell")[5]!;
+    const dayOther = within(within(table(none, /By day/)).getAllByRole("row")[1]!).getAllByRole("cell")[6]!;
     expect(dayOther).toHaveTextContent(/^≈estimate 0s \/ 0s$/);
     expect(within(dayOther).getByTitle(OTHER_CLAMPED_TITLE)).toBeInTheDocument();
   });
