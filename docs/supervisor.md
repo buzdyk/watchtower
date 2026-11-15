@@ -18,10 +18,16 @@ The supervisor reports `PUT /supervisor` with its pid and its team each minute. 
 
 The Ops page has one runner row for each team (see [runner.md](runner.md#the-runner-rows-of-the-web-app)). With two teams or more, a Team picker selects the team of the ops, and the URL keeps it (`/ops?team=NS`). No team, or a team that is not in the list of `GET /runners`, opens `WT`. When the URL names a team other than `WT` and `GET /runners` does not load, the page shows that the ops of that team do not show, and no buttons.
 
-The supervisor line, the buttons, the active-op check and the Stacks tab read the picked team only.
+The supervisor line, the buttons, the active-op check, the Stacks tab and the Health tab read the picked team only.
 
-- `WT`: the tabs Releases, Commands and Stacks. Commands has the actions `runner`, `pull` and `up` (Restart the runner, Pull main, Docker up). With no current report, the line says "Supervisor not running: run make supervisor."
-- Another team: the tabs Commands and Stacks, and only the action `runner` (Restart the runner). With no current report, the line says "Supervisor of NS not running: start its devcontainer again.", because the supervisor of a project devcontainer starts with the devcontainer.
+- `WT`: the tabs Releases, Commands, Stacks and Health. Commands has the actions `runner`, `pull` and `up` (Restart the runner, Pull main, Docker up). With no current report, the line says "Supervisor not running: run make supervisor."
+- Another team: the tabs Commands, Stacks and Health, and only the action `runner` (Restart the runner). With no current report, the line says "Supervisor of NS not running: start its devcontainer again.", because the supervisor of a project devcontainer starts with the devcontainer.
+
+The Health tab (`GET /teams/:team/health`) shows the live state of the runner of the team:
+
+- The slots: the max runs and the forced runs of the last runner report, the running and the queued runs by kind, and the wait of the oldest queued run since its last change of status. A queued run that a blocker holds, or that waits for a check run, counts as queued, but its wait does not show. The supervisor runs the ops runs, so they show in the table by kind, but they are not in the active slots and their wait does not show.
+- The runs that failed in the last hour, one group for each error. The api replaces the IDs, the SHAs and the numbers of an error with a placeholder, so errors that differ only in them are one group.
+- The restarts of the runner and the gaps of its heartbeat in the last 24 h. `runner_report` keeps only the last lease, so the api writes a row of `runner_lease_log` at each take of the lease by a new runner or a new pid (a restart), and at each take more than `HEARTBEAT_GAP_MS` (3 times `LEASE_RENEW_MS`, 30 s) after the last heartbeat (a gap). A renew of the same runner and pid on time writes no row. A runner that stops writes no row until the next take, so when the last heartbeat is more than `HEARTBEAT_GAP_MS` ago, the tab shows an open gap first: no heartbeat since that time. The open gap can start before the start of the window.
 
 A report can be old because the api does not answer. So when a refresh of the ops fails and the last report is not current, the line of each team says "The buttons stay off until the supervisor report refreshes." and does not blame the supervisor. After a failed first load, the page shows the error and no supervisor line.
 
