@@ -3,8 +3,7 @@ import { promisify } from "node:util";
 import { githubRepo } from "./ops.ts";
 import type { ExecFn } from "./worktree.ts";
 
-// promisify runs at each call, not at the import: ops.ts imports this file, and a test can mock node:child_process
-// without execFile.
+// promisify at each call: a test that mocks node:child_process without execFile can still import this file.
 const execFileAsync: ExecFn = (file, args, options) => promisify(execFile)(file, args, options);
 
 // The time limit of the read of a repo on GitHub, so that a slow network does not hold the start of the runner.

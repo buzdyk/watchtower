@@ -348,14 +348,13 @@ export function createPrFlow({
     }
   }
 
-  // The line to log for a watch with waiting checks, else null. Only a release of Watch Tower runs a check, so a PR of
-  // another repo by its current name, or of a repo that gives 404, drops its checks. A name that is not the target
-  // first gets a refresh of the target (targetPrRepo): after a rename while the runner runs, the PR is of the target.
-  // A done watch with an old name of the target gets the URL with the current name, as GitHub gives it, so that a
-  // release lists it. The comparison ignores case: a URL with the current name in another case keeps its URL. An open
-  // watch keeps its URL: its review rounds have that name. For a done watch with no known merge, a closed PR drops its
-  // checks, and a merge into the base of its repo, also through a stacked chain, sets prMergedAt. Open watches are the
-  // job of endMergedWatch.
+  // The line to log for a watch with waiting checks, else null. Only a release of Watch Tower runs a check. A PR of
+  // another repo by its current name, after one refresh of the target (targetPrRepo), or of a repo that gives 404,
+  // drops its checks. A done watch with an old name of the target gets the URL with the current name, as GitHub gives
+  // it, so that a release lists it. The comparison ignores case: a URL with the current name in another case keeps its
+  // URL. An open watch keeps its URL: its review rounds have that name. For a done watch with no known merge, a closed
+  // PR drops its checks, and a merge into the base of its repo, also through a stacked chain, sets prMergedAt. Open
+  // watches are the job of endMergedWatch.
   async function pollWaiting({ watchId, prUrl, doneAt, prMergedAt }: WaitingChecks): Promise<string | null> {
     if (!prUrl) return null;
     const name = `watch ${watchId}`;
