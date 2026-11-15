@@ -156,14 +156,10 @@ export async function laterReader(store: Reader, wakeup: { runId: string }, mess
   return latest !== undefined && latest.id !== wakeup.runId && !unreading(latest);
 }
 
-// True while a user message waits for the agent: a chat-reply wakeup has no ack, or a message has no
-// wakeup that waits or that the agent read. In an ops watch, only a chat-reply wakeup with no ack counts: the
-// watch takes no new run to read the other messages (ADR 0017). In a watch whose PR merged, also only a
-// chat-reply wakeup with no ack counts: a handoff run cannot resume with no open PR, so a message that the runner
-// gave back goes to no run, and it must not keep the watch from Mark done. Resume makes it wait again. In a watch
-// whose issue is closed in the store (closedInStore), also only a chat-reply wakeup with no ack counts: no run starts
-// a turn on a closed issue (WT-674, WT-717), so a message that went back to a run with no session waits for no run
-// (WT-898). The message stays: when a sync writes the issue open again, it waits again.
+// True while a user message waits for the agent: a chat-reply wakeup has no ack, or a message has no wakeup that
+// waits or that the agent read. Only a chat-reply wakeup with no ack counts in an ops watch (ADR 0017), after the
+// merge of the PR, or while the store has the issue closed (closedInStore, WT-898): no run reads the other messages
+// then. They stay, and count again after Resume or when a sync writes the issue open.
 export async function messageWaits(store: Reader, owner: Owner): Promise<boolean> {
   const pendingOnly = owner.watchId !== null && ((await isOps(store, owner.watchId)) || (await settled(store, owner.watchId)));
   if (!pendingOnly && (await first(unwokenMessages(store, owner).limit(1)))) return true;

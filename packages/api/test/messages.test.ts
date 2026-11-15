@@ -391,8 +391,7 @@ describe("watch messages", () => {
   });
 });
 
-// No run starts a turn on a closed issue (WT-674, WT-717), so a message that went back to a run with no session waits
-// for no run. While the store has the issue of the watch closed, only a chat-reply wakeup with no ack counts (WT-898).
+// No run starts a turn on a closed issue (WT-674, WT-717), so only a chat-reply wakeup with no ack counts (WT-898).
 describe("messageWaits of a watch whose issue is closed in the store", () => {
   // Writes WT-1 with the status, a newer version than the one before.
   let version = 1;
