@@ -43,6 +43,7 @@ import { isChecksTeam, teamClient } from "./team.ts";
 import { createTurns } from "./turns.ts";
 import { createWakeupActions } from "./wakeup-actions.ts";
 import type { WorktreePort } from "./worktree.ts";
+import { waited } from "./waited.ts";
 
 export { LEASE_LAPSED, LEASE_RENEW_MS } from "./lease.ts";
 export { STOP_ACK_TIMEOUT_MS, STOP_JOBS_TIMEOUT_MS, STOP_RELEASE_TIMEOUT_MS } from "./acks.ts";
@@ -500,7 +501,7 @@ export function createRunner({
       if (held === "lost") return endLost();
       // The clear runs once. A runner that waits for the lease does not clear: the turns of the holder use the root.
       if (held === "held") void bundles.clear();
-      if (held === "held" && !signal.aborted && (changed || now() - workedAt >= pollMs)) {
+      if (held === "held" && !signal.aborted && (changed || waited(now(), workedAt, pollMs))) {
         changed = false;
         void syncIssues();
         void syncing.hint();
@@ -530,7 +531,9 @@ export function createRunner({
         workedAt = now();
         if (leasing.lost()) return endLost();
       }
-      const due = held === "held" ? Math.max(0, workedAt + pollMs - now()) : pollMs;
+      // A last work in the future means that the clock stepped back. The next work is then due at once.
+      const sinceWork = now() - workedAt;
+      const due = held !== "held" ? pollMs : sinceWork < 0 ? 0 : Math.max(0, pollMs - sinceWork);
       await waker.wait(Math.min(LEASE_RENEW_MS, due), signal);
     }
     await streaming;
