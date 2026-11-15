@@ -176,7 +176,8 @@ const checkoutReason = (error: string) => sentence(`git cannot read the checkout
 
 // The blocker line of the lock of the index. The line names the lock by the command that gives its path, as the path
 // is not .git/index.lock in a worktree. A merge fails on the lock with exit 128. The supervisor removes only the lock
-// that its own merge step left when it timed out (lockCleanupLine). Each other lock is a blocker that a person removes.
+// that its own merge step left when it timed out and got SIGKILL (lockCleanupLine). Each other lock is a blocker that
+// a person removes.
 const LOCK = "index lock of the checkout (`git rev-parse --git-path index.lock`)";
 const RM_LOCK = '`rm "$(git rev-parse --git-path index.lock)"` in the checkout';
 export function indexLockBlockers(lock: IndexLock): string[] {
