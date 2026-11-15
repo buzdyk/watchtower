@@ -133,6 +133,40 @@ check "a restart stops the old session, child too" '[ "$(session_count "$first")
 check "a restart starts one new runner" 'alive "$second" && [ "$second" != "$first" ]'
 check "one runner from this pid file" '[ "$(stubs)" -eq 1 ]'
 
+# A start that writes its pid file late: a setsid that waits 1.5 s before it runs setsid. The start of the runner, of
+# the supervisor and of the handover waits for the pid file up to its timeout, and says so when the file does not come.
+mkdir -p "$tmp/slow-setsid"
+printf '#!/bin/sh\nsleep 1.5\nexec %s "$@"\n' "$(command -v setsid)" > "$tmp/slow-setsid/setsid"; chmod +x "$tmp/slow-setsid/setsid"
+# Waits up to 5 s for a started runner: a pid file with a live pid other than $1, and one stub.
+runner_started() {
+  local p
+  for _ in $(seq 50); do
+    p=$(cat "$tmp/runner.pid" 2>/dev/null)
+    [ -n "$p" ] && [ "$p" != "$1" ] && alive "$p" && [ "$(stubs)" -eq 1 ] && return 0
+    sleep 0.1
+  done
+  return 1
+}
+out=$(PATH="$tmp/slow-setsid:$PATH" m runner); runner_started "$second"
+slow=$(cat "$tmp/runner.pid")
+check "runner waits for the pid file of a slow start, and prints its pid" \
+  '[ "$slow" != "$second" ] && alive "$slow" && [[ $out == *"runner: $slow, log in $tmp/runner.log"* ]]' 'echo "pid file: $slow, out: $out"'
+out=$(PATH="$tmp/slow-setsid:$PATH" m runner RUNNER_START_TIMEOUT=1); runner_started "$slow"
+check "runner says that no pid file came after RUNNER_START_TIMEOUT, and prints not the pid of the old runner" \
+  '[[ $out == *"runner: no pid file after 1 s, log in $tmp/runner.log"* ]] && [[ $out != *"runner: $slow,"* ]]' 'echo "out: $out"'
+check "the runner of the late pid file starts, and the old one stops" \
+  '[ "$(cat "$tmp/runner.pid")" != "$slow" ] && alive "$(cat "$tmp/runner.pid")" && [ "$(session_count "$slow")" -eq 0 ] && [ "$(stubs)" -eq 1 ]'
+# start_runner without stop_runner before it: the pid file holds the live pid of a process that is not the runner.
+m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)' >/dev/null
+sleep 60 & stale=$!
+echo "$stale" > "$tmp/runner.pid"
+out=$(PATH="$tmp/slow-setsid:$PATH" m RUNNER_START_TIMEOUT=1 -f Makefile -f - start <<<'start: ; @$(start_runner)')
+runner_started "$stale"
+check "start_runner removes a stale pid file, and prints not its pid when no pid file came after RUNNER_START_TIMEOUT" \
+  '[[ $out == *"runner: no pid file after 1 s, log in $tmp/runner.log"* ]] && [[ $out != *"runner: $stale,"* ]]' 'echo "out: $out"'
+kill "$stale" 2>/dev/null; wait "$stale" 2>/dev/null
+second=$(cat "$tmp/runner.pid")
+
 # The stop without a list (WT-510).
 no_list="runner: no list of the running runs: the api did not answer in 1 s or answered with an error"
 listless() {
@@ -771,8 +805,9 @@ sup_state() {
 }
 # Waits up to 5 s for a started supervisor: a pid file with a live pid, one stub, and no process left in the session $1.
 # make supervisor and make up return before this state: the start writes the pid file before the loop starts the stub,
-# and waits only 1 s for it. The stub forks a subshell with its command line before the exec of its child. So for some
-# ms the pid file can be empty, and the count of stubs 0 or 2. A SIGKILL to the old session also takes some ms.
+# and can end before the pid file is there. The stub forks a subshell with its command line before the exec of its
+# child. So for some ms the pid file can be empty, and the count of stubs 0 or 2. A SIGKILL to the old session also
+# takes some ms.
 sup_started() {
   local p
   for _ in $(seq 50); do
@@ -787,10 +822,7 @@ out=$(m supervisor); sup_started
 sup=$(cat "$tmp/supervisor.pid")
 check "supervisor starts, writes its pid and leads a new session" 'alive "$sup" && [[ $out == *"supervisor: $sup, log in $tmp/supervisor.log"* ]] && [ "$(ps -o sid= -p "$sup" | tr -d " ")" = "$sup" ] && [ "$(sups)" -eq 1 ]' sup_state
 check "the supervisor gets no state of make in its env" '! grep "^stub env " "$tmp/supervisor.log"'
-# A start that writes its pid file late: a setsid that waits 1.5 s before it runs setsid. The start waits for the pid
-# file up to SUPERVISOR_START_TIMEOUT, and says so when the file does not come.
-mkdir -p "$tmp/slow-setsid"
-printf '#!/bin/sh\nsleep 1.5\nexec %s "$@"\n' "$(command -v setsid)" > "$tmp/slow-setsid/setsid"; chmod +x "$tmp/slow-setsid/setsid"
+# A start that writes its pid file late: the slow setsid of the runner checks.
 out=$(PATH="$tmp/slow-setsid:$PATH" m supervisor); sup_started
 slow=$(cat "$tmp/supervisor.pid")
 check "supervisor waits for the pid file of a slow start, and prints its pid" '[ -n "$slow" ] && [[ $out == *"supervisor: $slow, log in $tmp/supervisor.log"* ]]' sup_state
@@ -895,7 +927,7 @@ rm -f "$tmp/supervisor-starts" "$tmp/supervisor-restarted"; : > "$tmp/supervisor
 : > "$tmp/supervisor-hold"
 once="sh test/stub-supervisor.sh $tmp restart-once"
 m supervisor SUPERVISOR="$once" >/dev/null
-# make supervisor waits only 1 s for the pid file. So each read of the pid file after a start without sup_started
+# make supervisor can end before the pid file is there. So each read of the pid file after a start without sup_started
 # waits for it first.
 within3 '[ -s "$tmp/supervisor.pid" ]'
 loop=$(cat "$tmp/supervisor.pid")
@@ -1030,6 +1062,36 @@ done
 out=$(m PROC="$tmp/proc-sup" WAIT_OPS_IDLE="$wait_stub" -f Makefile -f - hand <<<'hand: ; @$(supervisor_pids); $(handover_supervisor)' 2>"$tmp/hand.err")
 check "the handover does not count a supervisor whose environ cannot be read or is empty, and starts nothing" \
   '[ "$out" = "$(printf "201\n202")" ] && [ ! -e "$tmp/supervisor-handover.pid" ] && [ ! -e "$tmp/wait-started" ] && [ ! -s "$tmp/hand.err" ]'
+# A handover that writes its pid file late: the slow setsid. A supervisor outside the loop (203) has an environ without
+# SUPERVISOR_LOOP=1. The wait of the handover fails after 1 s: the handover starts no supervisor, and its pid file stays
+# long enough for the start to read it.
+mkdir -p "$tmp/proc-sup/203"
+ln -s "$checkout/packages/runner" "$tmp/proc-sup/203/cwd"
+printf 'node\0cli.ts\0supervise\0' > "$tmp/proc-sup/203/cmdline"
+printf 'PATH=/bin\0' > "$tmp/proc-sup/203/environ"
+hand() { PATH="$tmp/slow-setsid:$PATH" m PROC="$tmp/proc-sup" WAIT_OPS_IDLE="sleep 1 && false" "$@" -f Makefile -f - hand <<<'hand: ; @$(handover_supervisor)'; }
+# Waits up to 5 s for the end of the handover: its pid file goes away.
+handover_ended() { for _ in $(seq 50); do [ ! -e "$tmp/supervisor-handover.pid" ] && ! pgrep -f "$tmp/supervisor-handover.pid" >/dev/null && return 0; sleep 0.1; done; return 1; }
+: > "$tmp/supervisor.log"
+out=$(hand); h=$(grep -o "^supervisor handover [0-9]*" "$tmp/supervisor.log" | head -n 1 | cut -d" " -f3); handover_ended
+check "the handover start waits for the pid file of a slow start, and prints the pid of the handover" \
+  '[ -n "$h" ] && [[ $out == *"supervisor: not in the loop: 203. The handover $h waits for the end of the ops run"* ]]' 'echo "handover: $h, out: $out"'
+: > "$tmp/supervisor.log"
+out=$(hand SUPERVISOR_START_TIMEOUT=1); handover_ended
+check "the handover start says that no pid file came after SUPERVISOR_START_TIMEOUT" \
+  '[[ $out == *"supervisor: not in the loop: 203. The handover has no pid file after 1 s. Log in $tmp/supervisor.log"* ]] && grep -q "^supervisor handover [0-9]*: waits" "$tmp/supervisor.log"' 'echo "out: $out"'
+# A wait that fails at once, with no slow setsid: the handover can write and remove its pid file between two checks of
+# the start. The start sees the end of the handover, and does not wait for SUPERVISOR_START_TIMEOUT.
+: > "$tmp/supervisor.log"
+t0=$(date +%s%N)
+out=$(m PROC="$tmp/proc-sup" WAIT_OPS_IDLE=false SUPERVISOR_START_TIMEOUT=10 -f Makefile -f - hand \
+  <<<'hand: ; @$(handover_supervisor)')
+ms=$(( ($(date +%s%N) - t0) / 1000000 )); handover_ended
+h=$(grep -o "^supervisor handover [0-9]*: the wait failed" "$tmp/supervisor.log" | head -n 1 | cut -d" " -f3 | tr -d :)
+check "the handover start of a wait that fails at once ends before its timeout, and prints the handover pid" \
+  '[ -n "$h" ] && [ "$ms" -lt 5000 ] && [[ $out == *"supervisor: not in the loop: 203. The handover $h "* ]] &&
+   [[ $out != *"has no pid file"* ]]' \
+  'echo "handover: $h, ms: $ms, out: $out"'
 
 # The drain before the stop of the runner (WT-818). The stub drain records the team, whether the runner of the pid file
 # still runs, and the api.
