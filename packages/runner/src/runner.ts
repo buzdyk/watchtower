@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { LEASE_TTL_MS, type Client, type Team } from "@watchtower/contract";
 import { abortable, sleep } from "./abort.ts";
-import { createAcks } from "./acks.ts";
+import { createAcks, STOP_JOBS_TIMEOUT_MS, STOP_RELEASE_TIMEOUT_MS } from "./acks.ts";
 import { createAgentTurn } from "./agent-turn.ts";
 import { type BundleFs, createBundles } from "./bundle.ts";
 import { createLease, LEASE_LAPSED, LEASE_RENEW_MS, LEASE_TIMEOUT_MS } from "./lease.ts";
@@ -45,7 +45,7 @@ import { createWakeupActions } from "./wakeup-actions.ts";
 import type { WorktreePort } from "./worktree.ts";
 
 export { LEASE_LAPSED, LEASE_RENEW_MS } from "./lease.ts";
-export { STOP_ACK_TIMEOUT_MS } from "./acks.ts";
+export { STOP_ACK_TIMEOUT_MS, STOP_JOBS_TIMEOUT_MS, STOP_RELEASE_TIMEOUT_MS } from "./acks.ts";
 export { ACTIVITY_FLUSH_MS, type Outcome, USAGE_LIMIT_DELAY_MS } from "./agent-turn.ts";
 export { linearNote } from "./turn-messages.ts";
 export { type StartInput } from "./turns.ts";
@@ -248,6 +248,8 @@ export function createRunner({
   let streamed = false;
   // The acks of the delivered wakeups at the first stop(). A later stop() awaits them.
   let stopAcks: Promise<void> | undefined;
+  // The bounded wait for the background jobs, from the first stop(). A later stop() awaits it.
+  let stopJobs: Promise<void> | undefined;
   // Starts a tick of serve at once. serve sets it.
   let wakeServe: () => void = () => {};
   // The slots of maxRuns: the claimed runs and the resume turns, with the stop of each run by the user.
@@ -539,7 +541,7 @@ export function createRunner({
   // Removes the lease after stop(), so that the next runner takes it at once. The lease stays when another
   // runner holds it. A release that fails leaves the lease until it expires.
   async function release(): Promise<void> {
-    await client.runner.release({ runner: lease.runner }, { timeoutMs: LEASE_TIMEOUT_MS }).catch((err) => log(`lease: release: ${err}`));
+    await client.runner.release({ runner: lease.runner }, { timeoutMs: STOP_RELEASE_TIMEOUT_MS }).catch((err) => log(`lease: release: ${err}`));
   }
 
   // The work in progress: the agent turns, publishes and sends of replies, the claimed runs, the filings and the
@@ -550,15 +552,36 @@ export function createRunner({
     while (working().length) await Promise.allSettled(working());
   }
 
+  // Stops the background jobs, and waits for them STOP_JOBS_TIMEOUT_MS at most. A job call that hangs (an api call
+  // with the 30 s timeout of the client, a git or gh command) then does not hold the stop past STOP_TIMEOUT of make
+  // runner. Work of the job in the process ends with the exit of the process. A git or gh command can go on after the
+  // exit, until the SIGKILL of the stop of make at STOP_TIMEOUT (see docs/runner.md). A job that rejects before the
+  // bound rejects the wait.
+  async function stopBackgroundJobs(): Promise<void> {
+    const left = new Set<string>();
+    // Each stop() of a job aborts it at once, before it stops the commands of its ports.
+    const jobs = Object.entries({ sync: syncing, checkout: checkoutJob, "pr flow": prFlow, disk: diskJob, stacks: stacksJob }).flatMap(
+      ([name, job]) => {
+        if (!job) return [];
+        left.add(name);
+        return [job.stop().finally(() => left.delete(name))];
+      },
+    );
+    const timer = new AbortController();
+    const ended = await Promise.race([Promise.all(jobs).then(() => true), sleep(STOP_JOBS_TIMEOUT_MS, timer.signal).then(() => false)]).finally(
+      () => timer.abort(),
+    );
+    if (!ended) log(`stop: jobs still running after ${STOP_JOBS_TIMEOUT_MS} ms: ${[...left].join(", ")}`);
+  }
+
   async function stop(): Promise<void> {
     runnerStopped = true;
     agentTurn.abortAll();
-    // Each stop() aborts its jobs at once, before it stops the commands of its ports.
-    const jobs = [syncing, checkoutJob, prFlow, diskJob, stacksJob].map((j) => j?.stop());
-    // A SIGTERM runs stop() two times. The acks start at the first stop only, so that a failed ack is sent
-    // and logged once.
+    // A SIGTERM runs stop() two times. The wait for the jobs and the acks start at the first stop only, so that
+    // both stops end by the same deadline, and a failed ack or the line of the jobs is sent and logged once.
+    stopJobs ??= stopBackgroundJobs();
     stopAcks ??= acks.ackAtStop(idle);
-    await Promise.all([idle(), ...jobs, stopAcks]);
+    await Promise.all([idle(), stopJobs, stopAcks]);
     // The deadline stays until here: stop() can wait for a first turn, and the lapse must still abort it.
     leasing.clearDeadline();
   }
