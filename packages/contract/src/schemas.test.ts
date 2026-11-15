@@ -20,12 +20,15 @@ import {
   HandoffOutcome,
   HandoffShape,
   StoredHandoffShape,
+  REVIEW_RANGE_COMMITS_MAX,
+  REVIEW_RANGE_FILES_MAX,
   IssueKey,
   OpsState,
   PutPublish,
   PutRelease,
   RecordAsk,
   ReportRunner,
+  RunnerReport,
   RunnerState,
   RecordCheckResult,
   Release,
@@ -587,10 +590,12 @@ describe("the watch rows", () => {
   });
 
   it("give a done watch row the title facts, the kind of the first run, the op and the counts", () => {
-    const facts = { issueTitle: null, issueStatus: null, firstRunKind: "ops", runCount: 1 };
+    const facts = { issueTitle: null, issueStatus: null, firstRunKind: "ops", runCount: 1, doneHow: "run" };
     const row = { kind: "watch", watch: { ...watch, ...facts, ops: { action: "release", status: "done", tag: "release-12" } } };
     expect(DoneRow.parse(row)).toEqual(row);
     expect(DoneRow.safeParse({ kind: "watch", watch }).success).toBe(false);
+    // doneHow is one of the arms of the watch-done event of the feed.
+    expect(DoneRow.safeParse({ ...row, watch: { ...row.watch, doneHow: "reopen" } }).success).toBe(false);
     // The tag of a release has the form release-<number>.
     expect(DoneRow.safeParse({ kind: "watch", watch: { ...watch, ...facts, ops: { action: "release", status: "done", tag: "v1" } } }).success).toBe(false);
   });
@@ -1007,6 +1012,24 @@ describe("handoff shapes", () => {
     expect(HandoffShape.safeParse(skim).success).toBe(false);
   });
 
+  // The range of a handoff run after a merge run (#510 B1).
+  it("takes a range with commits after from, at most REVIEW_RANGE_COMMITS_MAX, on a shape that is not the user override", () => {
+    const range = { from: "a".repeat(40), to: "b".repeat(40), commits: ["b".repeat(40)], files: ["a.ts"] };
+    expect(HandoffShape.parse({ ...shape, range })).toEqual({ ...shape, range });
+    expect(HandoffShape.parse({ ...noJev, range })).toEqual({ ...noJev, range });
+    expect(StoredHandoffShape.parse({ ...shape, range })).toEqual({ ...shape, range });
+    // No key: the review reads the branch against its base.
+    expect("range" in StoredHandoffShape.parse(shape)).toBe(false);
+    expect(HandoffShape.safeParse({ ...noJev, proofReason: "user", reviewReason: "user", range }).success).toBe(false);
+    expect(HandoffShape.safeParse({ ...shape, range: { ...range, to: range.from } }).success).toBe(false);
+    expect(HandoffShape.safeParse({ ...shape, range: { ...range, commits: [] } }).success).toBe(false);
+    expect(HandoffShape.safeParse({ ...shape, range: { ...range, commits: Array(REVIEW_RANGE_COMMITS_MAX + 1).fill(range.to) } }).success).toBe(false);
+    expect(HandoffShape.safeParse({ ...shape, range: { ...range, from: "abc1234" } }).success).toBe(false);
+    // files: null when the pick did not read them, and at most REVIEW_RANGE_FILES_MAX.
+    expect(HandoffShape.parse({ ...noJev, range: { ...range, files: null } })).toEqual({ ...noJev, range: { ...range, files: null } });
+    expect(HandoffShape.safeParse({ ...shape, range: { ...range, files: Array(REVIEW_RANGE_FILES_MAX + 1).fill("a.ts") } }).success).toBe(false);
+  });
+
   // A stored limit stays as it is.
   it("reads a stored shape with no skimMaxLines key with 50 for a Jev answer, and null with none", () => {
     const { skimMaxLines: _m, ...old } = shape;
@@ -1100,6 +1123,18 @@ describe("runner report", () => {
     ]) {
       expect(ReportRunner.safeParse({ ...base, ...over }).success, JSON.stringify(over)).toBe(false);
     }
+  });
+
+  it("gives runner null for a report with no runner, and rejects a runner that is not a UUID (WT-893)", () => {
+    expect(ReportRunner.parse(base).runner).toBeNull();
+    const runner = "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01";
+    expect(ReportRunner.parse({ ...base, runner }).runner).toBe(runner);
+    expect(ReportRunner.parse({ ...base, runner: null }).runner).toBeNull();
+    for (const bad of ["x", "", 1]) expect(ReportRunner.safeParse({ ...base, runner: bad }).success, String(bad)).toBe(false);
+  });
+
+  it("keeps no runner in the stored report (WT-893)", () => {
+    expect(RunnerReport.parse({ ...base, runner: "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01", reportedAt: "2026-10-26T09:00:00.000Z" })).not.toHaveProperty("runner");
   });
 
   it("reads a runner state with no heartbeatAt, from an older api, as heartbeatAt null, and takes null or a time", () => {

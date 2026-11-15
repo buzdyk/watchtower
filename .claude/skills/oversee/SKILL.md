@@ -39,14 +39,18 @@ Work from the root of the checkout, on `main`. Do not edit code here. Code chang
 | A scoping run splits the issue | The children get their own watches. Close the parent watch (`wt POST /watches/:id/done`) when nothing runs on it. |
 | A dev run ends done with a PR | The runner queues the handoff. Start one (`wt POST /watches/:id/runs '{"kind":"handoff"}'`) only when no closed round covers the head (see below), the watch has no active run and no queued handoff, and the PR has no hand back (see below). |
 | A handoff run ends done | The PR has a hand back (see below): do not merge, and start no handoff. Else read the cover of the head (see below). A closed round covers the head: check the PR (not a draft, mergeable, base `main`) and that the watch has no active run, then merge it: `gh pr merge N --merge --match-head-commit <coversSha>`. No closed round covers the head: do not merge. Start a handoff when the watch has no active run and no queued handoff. |
-| The PR conflicts with `main` | `wt POST /watches/:id/runs '{"kind":"merge"}'`. Do not merge when the merge run ends done: it pushed a head that no round covers. The runner queues a handoff after it. Merge only after that handoff ends done, by the row above. When the watch has no active run and no queued handoff, and the PR has no hand back (see below), start the handoff. |
-| A push came after the review (the newest round covers an older head) | Do not merge. When the PR has no hand back (see below), start a handoff, so that a review round covers the head. The merge verdict can show it later as "pushed after review". |
+| The PR conflicts with `main` | `wt POST /watches/:id/runs '{"kind":"merge"}'`. Do not merge when the merge run ends done: it pushed a head that no round covers. When the merge run made commits with changes of their own after the newest round (a conflict fix), the runner queues a handoff after it, which reviews only those commits. Merge only after that handoff ends done, by the row above. When the merge verdict at the head (see below) has the reason "pushed after review", the watch has no active run and no queued handoff, and the PR has no hand back (see below), start the handoff. When the merge was clean, the verdict has no such reason, and the runner queues no handoff: start none. The merge check of the runner merges the head. |
+| A push came after the review (the newest round covers an older head) | Do not merge. Read the merge verdict at the head (see below). When it has no "pushed after review" reason, the commits after the round are only a clean merge of `main`: start no handoff, and the merge check of the runner merges the head. Else, when the PR has no hand back (see below), start a handoff, so that a review round covers the head. |
 | A PR is stacked on another PR | Wait for the base PR. Then `gh pr edit N --base main` and start a merge run, or a handoff when the PR has no hand back (see below). |
 | A watch has no PR and no more work | `wt POST /watches/:id/done`. |
 | A run waits with no open question and no more work | A scoping run: end it with `wt PATCH /runs/:id '{"status":"done"}'`. A dev run: do not end it done. The api refuses the done of a dev run with no PR (409). Stop it with `wt POST /runs/:id/stop`, or send it a message. |
 
 Merge only a head that a closed round covers, only after a handoff run of the PR ended done, and only when the
-watch has no active run. Never merge right after a merge run: its head has changes of its own (ADR 0021). Each merge
+watch has no active run. Never merge right after a merge run: its head can have changes of its own (ADR 0021). A
+head after a clean merge of `main` is for the merge check of the runner: its verdict reads the commits after the
+round, and passes a clean merge (ADR 0031, the range after a merge run). The merge verdict at the head:
+`mergeVerdict` of `wt GET /watches/:id`, with `headSha` the head of the PR. A verdict at an older head, or none, is
+not known yet: wait for the next merge check. Each merge
 names the covered head: `gh pr merge N --merge --match-head-commit <coversSha>`. When GitHub refuses the merge because
 the head moved, a push came after the read: read the cover of the head again.
 

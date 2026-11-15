@@ -1,10 +1,12 @@
 import {
+  ApiRequestError,
   type Client,
   DEV_STATUSES,
   isClosed,
   type Run,
   type RunnerDrain,
   RunKind,
+  RunnerLease,
   SCOPED_STATUS,
   SIGHTING_DEV_STATUSES,
   type Team,
@@ -19,6 +21,7 @@ import { brief, isStopped, message, unparsed } from "./errors.ts";
 import { failUnfailed as failUnreadable, unreadableSkipper } from "./unreadable.ts";
 import type { GitHubPort, OpenPr } from "./github.ts";
 import type { createHandoffShape } from "./handoff-shape.ts";
+import { afterRound, followsMergeRun, reviewRange } from "./review-range.ts";
 import type { RunnerIdentity } from "./identity.ts";
 import type { LinearPort } from "./linear.ts";
 import type { MakeTargets } from "./makefile.ts";
@@ -83,7 +86,7 @@ export function createClaim({
   env,
   runner,
   team = "WT",
-  repo = null,
+  repo = () => null,
   identity,
   claimRetryMs,
   leaseGone,
@@ -114,8 +117,9 @@ export function createClaim({
   runner: string;
   // The team of the runner (ADR 0033). It selects the reason of the contract stop.
   team?: Team;
-  // The GitHub repo of WATCHTOWER_REPO for the runner report. Null when the runner cannot read it.
-  repo?: string | null;
+  // The GitHub repo of WATCHTOWER_REPO for the runner report, read at each report: a pass can read a new name.
+  // Null when the runner cannot read it.
+  repo?: () => string | null;
   // The host and the code version of the runner for the runner report. Without it, the report has neither.
   identity?: RunnerIdentity;
   claimRetryMs: number;
@@ -262,14 +266,25 @@ export function createClaim({
         // The runner picks the shape once (ADR 0031). A run that has its shape keeps it, and Jev gets no second call.
         let shape = r.handoffShape;
         if (!shape) {
-          const input = { fullHandoff: watch.fullHandoff, worktree: cwd, base: `origin/${base}`, title: issue.title, description: issue.description };
+          // After a merge run, the pick and the review read only the commits with changes of their own after the newest
+          // closed round. A failed read logs one line, and the run reads the branch against its base.
+          const range =
+            !watch.fullHandoff && followsMergeRun(watch.runs, r.id)
+              ? await step("the read of the commits after the newest round", afterRound({ rounds: client.reviews.list, github, cwd, prUrl, head: "HEAD", base })).then(reviewRange, (err: unknown) => {
+                  if (setup.aborted || isStopped(err)) throw err;
+                  log(`run ${r.id}: the commits after the newest round: ${message(err)}. The handoff reads the branch against ${base}.`);
+                  return undefined;
+                })
+              : undefined;
+          const input = { fullHandoff: watch.fullHandoff, worktree: cwd, base: `origin/${base}`, title: issue.title, description: issue.description, range };
           const picked = await step("the pick of the handoff shape", handoffShape(r.id, input, setup));
           // The error names the failed write (ADR 0031). A stop stays as it is, so that the catch below sees it.
           await step("the write of the handoff shape", client.runs.update(r.id, { handoffShape: picked, runner })).catch((err: unknown) => {
             if (setup.aborted || isStopped(err)) throw err;
             throw new Error(`the write of the handoff shape failed: ${message(err)}`);
           });
-          log(`run ${r.id}: the handoff shape is ${picked.proof} (${picked.proofReason}) and ${picked.review} (${picked.reviewReason})`);
+          const of = picked.range ? ` of ${picked.range.from.slice(0, 7)}..${picked.range.to.slice(0, 7)}` : "";
+          log(`run ${r.id}: the handoff shape is ${picked.proof} (${picked.proofReason}) and ${picked.review} (${picked.reviewReason})${of}`);
           shape = picked;
         }
         // The shape gives the steps of the first message, and the turn gives the skills and the lines of the shape. The
@@ -586,9 +601,9 @@ export function createClaim({
 
   // Tells the API the state of the claim, the pause at a usage limit and the turns of the slots, with the repo, the
   // contract version, the host and the code version of the runner, when the API does not have it yet. Each claim
-  // sends the turns at its start and at its end, when they changed.
-  // A failed report logs, and the next claim tries again. A runner that lost the lease sends no report: the api does
-  // not check the lease, and the report of the holder stays. The state of the claim still changes.
+  // sends the turns at its start and at its end, when they or the repo changed.
+  // A failed report logs, and the next claim tries again. A 409 log gives the pid of the holder and the end of its
+  // lease. A runner that lost the lease sends no report. The state of the claim still changes.
   async function reportClaim(stopped: () => boolean): Promise<void> {
     if (leaseGone() || stopped()) return;
     const claimStopReport = claimStop && {
@@ -603,20 +618,29 @@ export function createClaim({
       limit: pause.limit,
     };
     const turns = slots.counts();
-    const json = JSON.stringify([claimStopReport, usageLimit, turns]);
+    const target = repo();
+    const json = JSON.stringify([claimStopReport, usageLimit, turns, target]);
     if (json === reportedClaim) return;
     try {
       await client.runner.report({
         claimStop: claimStopReport,
         usageLimit,
-        repo,
+        repo: target,
         contract: CONTRACT_VERSION,
         slots: turns,
         host: identity?.host ?? null,
         code: identity?.code ?? null,
+        runner,
       });
       reportedClaim = json;
     } catch (err) {
+      const holder = err instanceof ApiRequestError && err.status === 409 ? RunnerLease.safeParse(err.raw) : undefined;
+      if (holder?.success) {
+        log(
+          `claim: the runner cannot report the state of its claim. The runner with pid ${holder.data.pid} holds the lease until ${holder.data.expiresAt}, and the api did not store the report. The next claim tries again.`,
+        );
+        return;
+      }
       log(`claim: the runner cannot report the state of its claim. The next claim tries again: ${err}`);
     }
   }

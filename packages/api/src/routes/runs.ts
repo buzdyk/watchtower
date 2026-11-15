@@ -60,6 +60,7 @@ import {
   runs,
   wakeups,
   watches,
+  worktreeName,
 } from "../db/schema.ts";
 import { conflict, HttpError, issueHasActiveRun, notFound, now, readBody, validate, watchHasActiveRun } from "../http.ts";
 import { writerOf } from "../writer.ts";
@@ -159,12 +160,15 @@ async function endOpsWatch(tx: Store, before: RunRow, row: RunRow) {
   // An ops run and a check run are runs of a watch.
   if (row.kind === "check") await endChecks(tx, { ...row, watchId: row.watchId! });
   if (row.opsAction === "release") await failRunningRelease(tx, row.id, row.updatedAt);
-  await closeOpsWatch(tx, row);
+  await closeOpsWatch(tx, row, row.updatedAt);
 }
 
-async function closeOpsWatch(tx: Store, row: RunRow) {
+// The close of the watch by its ops run or check run: doneAt is at, the time of the write that closes the watch, and
+// the doneReason is run-end. The feed reads the reason, not a time of the run: a later write to the run moves its
+// updatedAt, and the end of a chat turn in its chatBefore status sets its statusAt back (WT-896).
+async function closeOpsWatch(tx: Store, row: RunRow, at: string) {
   if (row.watchId === null) return;
-  await closeIfNoBlocker(tx, row.watchId, row.updatedAt);
+  await closeIfNoBlocker(tx, row.watchId, at, "run-end");
 }
 
 // A failed run reads no answer, so each open question of the run gets an answer from watchtower with no wakeup, as at
@@ -193,7 +197,7 @@ export async function closeWatchAfterAck(tx: Store, wakeup: { runId: string; cre
   const row = await first(tx.select(fields(runs)).from(runs).where(eq(runs.id, wakeup.runId)).limit(1));
   if (!row || !isEnded(row.status) || !row.lastHeartbeatAt) return;
   if (Date.parse(row.lastHeartbeatAt) < Date.parse(wakeup.createdAt)) return;
-  if (row.kind === "ops" || row.kind === "check") await closeOpsWatch(tx, row);
+  if (row.kind === "ops" || row.kind === "check") await closeOpsWatch(tx, row, now());
   else if (row.kind === "scoping" && row.status === "done" && row.watchId !== null) await closePublishedParent(tx, row.watchId, now());
 }
 
@@ -267,10 +271,11 @@ export async function toRuns(store: Reader, rows: RunRead[]): Promise<Run[]> {
 // The runner sends the stack report of a worktree to the newest run of the worktree, over all watches and chats
 // (ADR 0010). An older run of the worktree keeps a stale report, so a run gives its report only while it is the newest
 // run of its worktree (Run.stack). The newest run: the highest createdAt, then seq, as in the order of GET /runs.
+// The check compares the worktree names (worktreeName), not the strings (WT-899).
 const newer = alias(runs, "newer_runs");
 
-// True when the run of the row has a worktree, and no run of the worktree is newer. The check is on each row, so the
-// index runs_worktree_newest_idx finds the newer runs, and a read does not scan and sort all the runs.
+// True when the run of the row has a worktree, and no run with the same worktree name is newer. The check is on each
+// row, so the index runs_worktree_name_newest_idx finds the newer runs, and a read does not scan and sort all the runs.
 const isNewestOfWorktree = (store: Reader) =>
   and(
     isNotNull(runs.worktree),
@@ -278,7 +283,7 @@ const isNewestOfWorktree = (store: Reader) =>
       store
         .select({ one: sql`1` })
         .from(newer)
-        .where(and(eq(newer.worktree, runs.worktree), sql`(${newer.createdAt}, ${newer.seq}) > (${runs.createdAt}, ${runs.seq})`)),
+        .where(and(eq(worktreeName(newer.worktree), worktreeName(runs.worktree)), sql`(${newer.createdAt}, ${newer.seq}) > (${runs.createdAt}, ${runs.seq})`)),
     ),
   );
 

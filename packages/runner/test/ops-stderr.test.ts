@@ -128,7 +128,7 @@ describe("gitOutput and git()", () => {
 
   it("the merge-base read of mergedPrs with a warning: the end of the range comes from stdout, so the PR list is read", async () => {
     const exec = fakeExec({ origin: "git@github.com:buzdyk/watchtower.git", warnings: { [MERGE_BASE]: WARNING } });
-    const ops = createOps({ exec: exec.exec, cwd: await tempCheckout(), env });
+    const ops = createOps({ exec: exec.exec, cwd: await tempCheckout(), env, origin: async () => ({ repo: "buzdyk/watchtower", gitHubName: "buzdyk/watchtower" }) });
     await expect(ops.mergedPrs(PREV)).resolves.toEqual({ prs: [], commits: [] });
     expect(exec.lines()).toContain(`git log --date-order --reverse --format=%H%x1f%P%x1f%s%x1f%b%x1e ${PREV}..${"a".repeat(40)}`);
   });

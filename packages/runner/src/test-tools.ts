@@ -3,7 +3,7 @@ import { tool, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk"
 import { Id, type Client, type ReplyRoundStatus, type RunStatus, type Watch } from "@watchtower/contract";
 import { z } from "zod";
 import type { GitHubPort } from "./github.ts";
-import { isTestPrUrl } from "./pr-url.ts";
+import { isTestPrUrl, prOf } from "./pr-url.ts";
 
 // The test tools of a check run (ADR 0027). They write only to the test PR of release_test_pr and its watch: the
 // newest open watch with an issue whose PR is the test PR. The runner writes with its own token, and the agent gets
@@ -12,7 +12,8 @@ export type TestToolContext = {
   client: Client;
   // The number of the test PR in WATCHTOWER_REPO.
   pr: number;
-  // The owner/repo of the origin of WATCHTOWER_REPO in lower case. The PR of the test watch must be in it.
+  // The owner/repo of the origin of WATCHTOWER_REPO in lower case. The PR of the test watch must be in it, by the
+  // current name of its repo.
   repo: string;
   github: GitHubPort;
   // The checkout where gh runs.
@@ -93,12 +94,19 @@ export function createTestTools(
   };
 
   // The test watch: the newest open watch with an issue whose PR is the test PR. A handoff and an answer run need a
-  // watch with an issue (the api gives 400 else). A watch without an issue gets no run of test_start_run and no reply
-  // round, so test_post, test_send_replies and test_wait use the same watch.
+  // watch with an issue (the api gives 400 else), and test_post, test_send_replies and test_wait use the same watch.
+  // A URL with the name of the target comes first. Else a URL with the test PR number and another name gets one
+  // repoInfo read: an open watch keeps the name of its repo at the open (ADR 0024), so an old name of the target is the
+  // test PR. A repo that gives 404 is not the target. Another failed read throws.
   async function testWatch(): Promise<Watch & { prUrl: string }> {
-    const watch = (await client.watches.list()).find((w) => w.doneAt === null && w.issue !== null && isTestPrUrl(w.prUrl, pr, repo));
-    if (!watch) throw new Error(`No open watch with an issue has the test PR #${pr}. ${nothing}`);
-    return watch as Watch & { prUrl: string };
+    const candidates = (await client.watches.list()).filter((w) => w.doneAt === null && w.issue !== null && isTestPrUrl(w.prUrl, pr, null));
+    const exact = candidates.find((w) => isTestPrUrl(w.prUrl, pr, repo));
+    if (exact) return exact as Watch & { prUrl: string };
+    for (const w of candidates) {
+      const info = await github.repoInfo({ cwd, repo: prOf(w.prUrl!).repo });
+      if (info?.fullName === repo) return w as Watch & { prUrl: string };
+    }
+    throw new Error(`No open watch with an issue has the test PR #${pr}. ${nothing}`);
   }
 
   // The gate of each tool that writes: the test watch, and the test PR open on GitHub. Gives the head of the PR.

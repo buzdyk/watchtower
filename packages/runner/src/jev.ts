@@ -32,7 +32,13 @@ export type InjectionAnswer = { model: string; p: number };
 // binary file.
 export type BranchFile = { path: string; added: number | null; removed: number | null };
 // The state of the handoff call (ADR 0031): the issue of the PR and the files of its branch. No diff, no file content.
-export type HandoffInput = { title: string; description: string; files: BranchFile[] };
+// afterMerge: the run reviews again only the changes of its own of a merge after a review round (the range of the
+// shape), and files are only those changes.
+export type HandoffInput = { title: string; description: string; files: BranchFile[]; afterMerge?: boolean };
+
+// The line of the state of a handoff after a merge run, next to the issue.
+export const AFTER_MERGE_STATE =
+  "This handoff run reviews the pull request again after a merge. A review round covers the branch before the merge. The files below are only the changes of the merge itself, for example the fix of a conflict, not the files that the base brought and not the files of the branch that the round covers.";
 // pOutput: the probability that output proof is enough. pLight: the probability that light review is enough.
 export type HandoffAnswer = { model: string; pOutput: number; pLight: number };
 
@@ -120,7 +126,12 @@ export const handoffFilesText = (files: BranchFile[]) => {
   ].join("\n");
 };
 
-export const handoffState = (input: HandoffInput) => [handoff.context, routingState(input), handoffFilesText(input.files)];
+export const handoffState = (input: HandoffInput) => [
+  handoff.context,
+  routingState(input),
+  ...(input.afterMerge ? [AFTER_MERGE_STATE] : []),
+  handoffFilesText(input.files),
+];
 
 // The parts of the injection state, after the context.
 export const injectionText = ({ url, text }: InjectionInput) => `URL: ${url}\n\nPage text:\n${text}`;

@@ -812,6 +812,23 @@ const OLD_SHAPE_THRESHOLD = 0.8;
 // The limit of the size rule that the read gives a stored shape with a Jev answer and no skimMaxLines key: the fixed
 // limit of the pick before WT-834.
 const OLD_SHAPE_SKIM_MAX_LINES = 50;
+// The most commits and the most files that the range of a shape records.
+export const REVIEW_RANGE_COMMITS_MAX = 50;
+export const REVIEW_RANGE_FILES_MAX = 100;
+// The changes after the newest closed review round (ADR 0031). from: the coversSha of the round. to: the head at the
+// pick. commits: the commits from from to to with changes of their own (ownCommits of MergeInput), the newest first.
+// A clean merge of the base has no changes of its own, so it is not in commits. files: the paths that the own changes
+// of the commits change, sorted, at most REVIEW_RANGE_FILES_MAX. Null when the pick did not read them: no Jev token,
+// or a failed read.
+export const ReviewRange = z
+  .object({
+    from: Sha,
+    to: Sha,
+    commits: z.array(Sha).min(1).max(REVIEW_RANGE_COMMITS_MAX),
+    files: z.array(z.string().min(1)).max(REVIEW_RANGE_FILES_MAX).nullable(),
+  })
+  .refine((range) => range.from !== range.to, { message: "a range has commits after from", path: ["to"] });
+export type ReviewRange = z.infer<typeof ReviewRange>;
 // The shape of a handoff run (ADR 0031). The safe side is shots and full. The refine accepts only a shape that the
 // rules of the pick can give. It does not check the probabilities against the thresholds: HandoffShape does.
 const ShapeFields = z
@@ -835,6 +852,9 @@ const ShapeFields = z
     // The paths of the branch that matched the fullReviewPaths of the settings of the team at the pick (rule 4),
     // sorted, at most REVIEW_PATHS_MAX. [] when none matched. Null when no Jev answer.
     reviewPaths: z.array(z.string().min(1)).max(REVIEW_PATHS_MAX).nullable(),
+    // The range of a handoff run after a merge run (ADR 0031): the review and the pick read only the commits of the
+    // range. No key: the review and the pick read the branch against its base.
+    range: ReviewRange.optional(),
   })
   .superRefine((shape, ctx) => {
     const fail = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
@@ -851,6 +871,8 @@ const ShapeFields = z
         if (shape[key] !== null) fail(key, "a shape with no Jev answer has no Jev model, no probabilities, no thresholds and no size limit");
       }
       if (shape.reviewPaths !== null) fail("reviewPaths", "a shape with no Jev answer has no review paths");
+      // The fullHandoff flag of the watch reviews the whole branch.
+      if (shape.proofReason === "user" && shape.range !== undefined) fail("range", "the user override reviews the whole branch");
       return;
     }
     // Rules 3 and 4: Jev answered.
@@ -1179,9 +1201,13 @@ export const SIGHTING_DEV_STATUSES: readonly string[] = ["Backlog", SCOPED_STATU
 // also by the current name of its repo on GitHub. Any other URL makes each handoff, merge and answer run fail.
 // The number <n> has no leading zero.
 // openedAt is the time that the PR opened on GitHub. With no openedAt, the API writes the time of the call.
+// expectedPrUrl is a precondition: the API writes only when the stored PR URL is exactly this URL, in the same
+// statement as the write. Else it writes nothing and gives the stored watch.
+export const GitHubPrUrl = z.string().regex(/^https:\/\/github\.com\/[^/\s?#]+\/[^/\s?#]+\/pull\/[1-9]\d*$/, "not a GitHub pull request URL");
 export const SetWatchPr = z.object({
-  prUrl: z.string().regex(/^https:\/\/github\.com\/[^/\s?#]+\/[^/\s?#]+\/pull\/[1-9]\d*$/, "not a GitHub pull request URL"),
+  prUrl: GitHubPrUrl,
   openedAt: Timestamp.optional(),
+  expectedPrUrl: GitHubPrUrl.optional(),
 });
 
 // The body of POST /watches/:id/full-handoff: sets or clears the fullHandoff flag of the watch.
@@ -1743,10 +1769,13 @@ export const ReportRunner = z.object({
   // The code that runs: the commit of the checkout of the runner code (WT, make runner), or the DIGEST of the runner
   // package (project devcontainer). One of them, or both null. Null from a runner that does not send it.
   code: RunnerCode.nullable().default(null),
+  // The ID of the runner process (TakeLease.runner). The API rejects the report with 409 while another runner holds
+  // a lease that did not expire. Null from a runner that does not send it: the API does not check the lease.
+  runner: z.uuid().nullable().default(null),
 });
 
-// The API sets reportedAt with its own clock.
-export const RunnerReport = ReportRunner.extend({ reportedAt: Timestamp });
+// The API sets reportedAt with its own clock. The stored report does not keep the runner.
+export const RunnerReport = ReportRunner.omit({ runner: true }).extend({ reportedAt: Timestamp });
 
 // The runner lease: one runner process works at a time. A runner works only while it holds the lease.
 // The holder renews it on each tick of its serve loop. A runner that a SIGKILL stopped holds it until
@@ -2083,6 +2112,10 @@ export const InProgressWatch = Watch.extend({
 // the fields that the list shows, not the description.
 export const DoneIssue = Issue.pick({ key: true, title: true, status: true, prs: true, closedAt: true, updatedAt: true });
 
+// How a watch became done: a merge, the end of its ops or check run, the end of an issue that left its team, a close
+// of Watch Tower with no work left, else Mark done. The same order as the watch-done event of the feed.
+export const DoneHow = z.enum(["merge", "run", "left-team", "no-work", "user"]);
+
 // A done watch, with the same title facts as InProgressWatch, and the facts that its row shows.
 export const DoneWatch = Watch.extend({
   issueTitle: z.string().nullable(),
@@ -2093,6 +2126,7 @@ export const DoneWatch = Watch.extend({
   // other than release, and for a release with no tag. Null for a watch that is not an ops watch.
   ops: z.object({ action: OpsAction, status: RunStatus, tag: ReleaseTag.nullable() }).nullable(),
   runCount: z.number().int().nonnegative(),
+  doneHow: DoneHow,
 });
 
 export const DoneRow = z.discriminatedUnion("kind", [
@@ -2817,6 +2851,7 @@ export type SetFullHandoff = z.input<typeof SetFullHandoff>;
 export type WatchWithRuns = z.infer<typeof WatchWithRuns>;
 export type InProgressWatch = z.infer<typeof InProgressWatch>;
 export type DoneWatch = z.infer<typeof DoneWatch>;
+export type DoneHow = z.infer<typeof DoneHow>;
 export type StartedWatch = z.infer<typeof StartedWatch>;
 export type Chat = z.infer<typeof Chat>;
 export type ChatListItem = z.infer<typeof ChatListItem>;

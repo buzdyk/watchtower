@@ -730,7 +730,7 @@ describe("ops page", () => {
   });
 
   it("says why a release has no PRs: none, a first release, the error of the PR list, or no report of the supervisor", async () => {
-    const error = "The release has no PR list: git cannot read the PRs since a1b2c3d4e5f6: fatal: bad revision.";
+    const error = "The release has no PR list: the supervisor cannot read the PRs since a1b2c3d4e5f6: fatal: bad revision.";
     const releases = [
       release({ id: "r6", runId: "op6", status: "running", sha: null, finishedAt: null, prevSha: SHA }),
       release({ id: "r4", runId: "op4", status: "failed", failedStep: "make up", prevSha: null, prsError: "The release has no PR list: the supervisor cannot read the release of the run: 500." }),

@@ -60,7 +60,7 @@ import {
 } from "../src/supervisor.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
 import { assistant, deferred, fakeClient, init, modelUsage, question, release, releaseItem, result, run, serveRuns, settled, wakeup } from "./fakes.ts";
-import { callTool, DIFF, fakeExec, isRead, tempCheckout } from "./ops-fakes.ts";
+import { callTool, DIFF, fakeExec, fakeOrigin, isRead, tempCheckout } from "./ops-fakes.ts";
 
 type Turn = (ctx: {
   options: Options;
@@ -117,7 +117,7 @@ async function setup(
     client: over.wrap ? over.wrap(client) : client,
     query: q.query,
     ops: {
-      ...createOps({ exec: exec.exec, cwd, env: { PATH: "/usr/bin" } }),
+      ...createOps({ exec: exec.exec, cwd, env: { PATH: "/usr/bin" }, origin: fakeOrigin(exec.exec) }),
       ...(over.runnerDigest !== undefined
         ? { runnerPackageDigest: async () => (typeof over.runnerDigest === "function" ? over.runnerDigest() : (over.runnerDigest ?? null)) }
         : {}),

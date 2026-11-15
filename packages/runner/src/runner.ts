@@ -211,22 +211,23 @@ export function createRunner({
   // True when the runs get record_check and the runner runs the checks and the publish (ADR 0033).
   const checks = isChecksTeam(team);
   const search = webSearch ?? createWebSearch({ query, client, env, log, jev });
-  if (repos && repos.target === null) {
+  if (repos && repos.target() === null) {
     // Without the repo, the report has no repo, and the merged-PR poll cannot compare a PR with it.
     const because = repos.why ? ` (${repos.why})` : "";
     const poll = checks ? ", and the poll drops no check of another repo" : "";
-    log(`repo: the runner cannot read the GitHub repo of the origin of WATCHTOWER_REPO${because}, so the runner report has no repo${poll}`);
+    log(`repo: the runner cannot read the GitHub repo of the origin of WATCHTOWER_REPO${because}, so until a later read works the runner report has no repo${poll}`);
   }
   // The test PR of the check runs, in the target repo (ADR 0027), from release_test_pr of the settings. Without the
   // target repo, the gate cannot tell the test PR from a PR of another repo, so a check run gets no test tools.
   const testPr = () => {
     const pr = settings.current().releaseTestPr;
-    return checks && pr !== null && repos?.target ? { pr, repo: repos.target } : null;
+    const target = repos?.target() ?? null;
+    return checks && pr !== null && target ? { pr, repo: target } : null;
   };
   const logTestPr = () => {
     const pr = settings.current().releaseTestPr;
     if (checks && pr !== null && !testPr()) {
-      log(`release_test_pr: the runner cannot read the GitHub repo of the origin of WATCHTOWER_REPO, so no check run gets the test tools of PR #${pr}`);
+      log(`release_test_pr: the runner cannot read the GitHub repo of the origin of WATCHTOWER_REPO, so no check run gets the test tools of PR #${pr} until a later read works`);
     }
   };
   logTestPr();
@@ -378,7 +379,7 @@ export function createRunner({
     env,
     runner: lease.runner,
     team,
-    repo: repos?.target ?? null,
+    repo: () => repos?.target() ?? null,
     identity,
     claimRetryMs,
     leaseGone: () => leasing.lapsed() || leasing.lost(),
