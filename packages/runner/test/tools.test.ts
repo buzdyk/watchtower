@@ -1004,6 +1004,9 @@ describe("search_web", () => {
     const t = toolset("scoping", async (_q: string, signal?: AbortSignal) => (signals.push(signal), FENCE));
     const run = new AbortController();
     await t.tools.find((x) => x.name === "search_web")!.handler({ question: "Q" }, { signal: run.signal });
-    expect(signals).toEqual([run.signal]);
+    expect(signals).toHaveLength(1);
+    expect(signals[0]!.aborted).toBe(false);
+    run.abort();
+    expect(signals[0]!.aborted).toBe(true);
   });
 });

@@ -18,6 +18,7 @@ export function createCheckoutJob({
   checkoutMs,
   queue,
   env,
+  leaseGone,
   now,
   log,
 }: {
@@ -29,6 +30,8 @@ export function createCheckoutJob({
   checkoutMs: number;
   queue: FetchQueue;
   env: NodeJS.ProcessEnv;
+  // True when the runner has no held renew of the lease: then the job sends no report.
+  leaseGone: () => boolean;
   now: () => number;
   log: (message: string) => void;
 }) {
@@ -132,12 +135,13 @@ export function createCheckoutJob({
 
   // The web app shows the last report, so the user sees a checkout that stays old. The reports go
   // one after the other, so the API keeps the newest. The reason is the error text of git or docker, so
-  // it leaves the runner without the secret values, as a run error does.
+  // it leaves the runner without the secret values, as a run error does. In a lapse of the lease, the job sends no
+  // report: another runner can hold the lease. The next update or check reports.
   function reportCheckout(base: string, result: CheckoutUpdate): void {
     const report = toReport(base, result);
     if (report.reason) report.reason = masked(report.reason, env);
     const next: Promise<void> = (reporting ?? Promise.resolve())
-      .then(() => client.checkout.report(report))
+      .then(() => (leaseGone() ? undefined : client.checkout.report(report)))
       .then(
         () => undefined,
         (err) => log(`checkout: report failed: ${err}`),

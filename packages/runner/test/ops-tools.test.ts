@@ -1048,7 +1048,7 @@ describe("the fetch of a pull", () => {
       "git cannot fetch origin main: fatal: unable to access 'https://github.com/x/y/': Could not resolve host: github.com.",
       "The checkout is on feature, not on main.",
     ]);
-    expect(json.checkout).toEqual({ branch: "feature", changedFiles: [], ahead: 0, behind: 2, mergeInProgress: false });
+    expect(json.checkout).toEqual({ branch: "feature", changedFiles: [], ahead: 0, behind: 2, mergeInProgress: false, indexLock: { state: "none" } });
     expect(json.services).toEqual(HEALTHY);
   });
 
