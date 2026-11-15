@@ -470,13 +470,20 @@ module base {
     if (back) giveBack(z, r) else z
   }
 
+  // closeRunQuestions in packages/api/src/routes/runs.ts (WT-704, WT-897): each open question of r gets an answer from
+  // watchtower, with no wakeup. The failed run reads no answer, so an open question would block Mark done and have no
+  // run to resume.
+  pure def closeQuestions(x: World, r: int): World =
+    openQuestions(x, r).fold(x, (y, q) => setQuestion(y, q, z => { ...z, status: Answered, answeredBy: ByWatchtower, answeredAt: x.clock }))
+
   // POST /runs/:id/interrupt from the process by. 409 (no change) when the run is not running, or when it
-  // has a turn of a process other than by. by 0: no process check (the heartbeat check).
+  // has a turn of a process other than by. by 0: no process check (the heartbeat check). The interrupt that fails the
+  // run at LIMIT closes its open questions in the same write (WT-897).
   pure def interruptRun(x: World, r: int, reason: WakeupReason, by: int): World =
     if (x.runs.get(r).status != Running) x
     else if (by != 0 and x.runs.get(r).inTurn and x.runs.get(r).turnBy != by) x
     else if (reason == RunnerRestarted and restartsInARow(x, r) >= LIMIT)
-      setRun(x, r, y => { ...y, status: Failed, inTurn: false, turnBy: 0 }).tick()
+      setRun(x, r, y => { ...y, status: Failed, inTurn: false, turnBy: 0 }).closeQuestions(r).tick()
     else {
       val k = { id: x.clock, reason: reason, runId: r, ref: 0, acked: false, delivered: true, given: 0 }
       { ...setRun(x, r, y => { ...y, status: Interrupted, inTurn: false, turnBy: 0 }), wakeups: x.wakeups.union(Set(k)), usagePause: x.usagePause or reason == UsageLimit }.tick()

@@ -63,7 +63,9 @@
 //                 closeQuestions: each open question of the run gets an answer from watchtower, with no wakeup
 //                 (WT-704). The poll starts the restart wakeup of an interrupted run first (resumeCut).
 //   interrupt     POST /runs/:id/interrupt (interruptRun in base.qnt): the runner stops in a turn, or the turn ends
-//                 at a usage limit. The run is interrupted with a runner-restarted or usage-limit wakeup.
+//                 at a usage limit. The run is interrupted with a runner-restarted or usage-limit wakeup. At LIMIT
+//                 restarts in a row, the runner-restarted interrupt fails the run, and its open questions close
+//                 (closeQuestions in base.qnt, WT-897).
 //   resumeCut     resume() in poll.ts with that wakeup, on the interrupted run: the turn goes on, also with an open
 //                 question, and gets the answers when the run has no open question. A closed issue refuses it as
 //                 in resume: the run fails, its open questions close, and the runner acks the wakeup (WT-704).
@@ -362,11 +364,6 @@ module issue {
   def refuseChat(r: int, b: Set[Wakeup]): World = refuseChatIds(w, r, b.map(k => k.id))
 
 
-  // closeQuestions of PATCH /runs/:id (WT-704): each open question of r gets an answer from watchtower, with no wakeup.
-  // The failed run reads no answer, so an open question would block Mark done and have no run to resume.
-  pure def closeQuestions(x: World, r: int): World =
-    openQuestions(x, r).fold(x, (y, q) => setQuestion(y, q, z => { ...z, status: Answered, answeredBy: ByWatchtower, answeredAt: x.clock }))
-
   // The refused resume of r, in one write: the run fails and its open questions close. Then the runner acks b.
   pure def failRefused(x: World, r: int, b: Set[Wakeup]): World =
     { ...x, wakeups: x.wakeups.map(k => if (b.contains(k)) { ...k, acked: true } else k) }
@@ -400,12 +397,10 @@ module issue {
   }
   action ackStart(r: int): bool = S1::ackStart(r)
 
-  // The runner stops in a turn of r, or the turn ends at a usage limit (reason). The model stays below LIMIT: the
-  // interrupt that fails a run at LIMIT is out of this segment (runner.qnt has it).
+  // The runner stops in a turn of r, or the turn ends at a usage limit (reason).
   action interrupt(r: int, reason: WakeupReason): bool = all {
     w.runs.get(r).inTurn,
     Set(RunnerRestarted, UsageLimit).contains(reason),
-    reason == RunnerRestarted implies restartsInARow(w, r) < LIMIT,
     S1::w' = interruptRun(w, r, reason, 0),
   }
 
@@ -997,6 +992,25 @@ module issue {
       .then(decide(ByUser, 1, Scope, 2, 2)).then(claim(2)).then(ask(2, 1, false)).then(interrupt(2, UsageLimit))
       .then(resumeCut(2)).then(endTurn(2, Waiting))
       .expect(and { inv, w.runs.get(2).status == Waiting, w.questions.get(1).status == Open, pending(w) == Set() })
+
+  // The runner stops in each turn of a scoping run that asked. The interrupt after LIMIT restarts in a row fails the
+  // run, and the same write answers the open question from watchtower, with no wakeup, so Mark done passes (WT-897).
+  run interruptLimitClosesQuestionTest =
+    init
+      .then(createIssue(1, InScoping)).then(sync(1))
+      .then(decide(ByUser, 1, Scope, 2, 2)).then(claim(2)).then(ask(2, 1, false))
+      .then(interrupt(2, RunnerRestarted)).then(resumeCut(2))
+      .then(interrupt(2, RunnerRestarted)).then(resumeCut(2))
+      .then(interrupt(2, RunnerRestarted)).then(resumeCut(2))
+      .expect(and { inv, restartsInARow(w, 2) == LIMIT, w.runs.get(2).inTurn, w.questions.get(1).status == Open })
+      .then(interrupt(2, RunnerRestarted))
+      .expect(and {
+        inv, S1::openQuestionHasActiveRun, w.runs.get(2).status == Failed, not(w.runs.get(2).inTurn),
+        w.questions.get(1).status == Answered, w.questions.get(1).answeredBy == ByWatchtower,
+        S1::answerWakeups(1) == Set(), pending(w) == Set(), canMarkDone(2),
+      })
+      .then(markDone(2))
+      .expect(and { inv, w.watchDone.get(2) })
 
   // The user stops the scoping run that holds the draft: Scoping complete is refused (requireNotStopped).
   run stopDraftTest =
