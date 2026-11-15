@@ -355,7 +355,7 @@ describe("the merge check", () => {
 
   it("holds a push after the review, with no read of git, when GitHub gives 404 for the repo of the PR", async () => {
     const repos = { target: "acme/product" };
-    const { fake, github, runner } = setup([watchRow()], { repos });
+    const { fake, github, runner, lines } = setup([watchRow()], { repos });
     github.repoInfo.mockResolvedValue(null);
     const moved = "d".repeat(40);
     github.prMergeInput.mockResolvedValue({ ...(await github.prMergeInput({ cwd: "/repo", url: prUrl })), headSha: moved });
@@ -364,6 +364,8 @@ describe("the merge check", () => {
     expect(github.fetch).not.toHaveBeenCalled();
     const reason = `pushed after review: ${HEAD_SHA} → ${moved}, and the runner cannot read the commits between`;
     expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "hold", reasons: [reason], headSha: moved });
+    // A 404 is a repo that is not the target, not a failed read of the name.
+    expect(lines.filter((line) => line.includes("cannot read the current name"))).toEqual([]);
   });
 
   it("holds a push after the review, with no read of git, when the runner cannot read the current name of the repo", async () => {
