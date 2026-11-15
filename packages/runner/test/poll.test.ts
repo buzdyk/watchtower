@@ -191,6 +191,28 @@ describe("createPoll", () => {
       expect(client.wakeups.ack.mock.calls.map(([id]) => id).sort()).toEqual(["w1", "w5"]);
     });
 
+    it("starts its work when the lapse ends before the wakeups answer", async () => {
+      const wakeups = each();
+      const { polling, client, processes, actions, turns, acks, lease } = pollOf([]);
+      acks.add(wakeups[4]!);
+      const pending = deferred();
+      client.wakeups.pending.mockImplementation(async () => (await pending.promise, wakeups));
+      turns.exclusive.mockImplementation(async () => {});
+      const polled = polling.poll();
+      await vi.waitFor(() => expect(client.wakeups.pending).toHaveBeenCalled());
+      // A lapse starts and ends while the call is in flight: the lease is held again when the wakeups answer.
+      lease.gone = true;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      lease.gone = false;
+      pending.resolve();
+      await polled;
+      await Promise.all(polling.tasks());
+      expect(processes.killRun).toHaveBeenCalledWith("run1");
+      expect(turns.exclusive.mock.calls.map(([id]) => id)).toEqual(["run6", "run2", "run3"]);
+      expect(actions.file).toHaveBeenCalledWith(wakeups[3]);
+      expect(client.wakeups.ack.mock.calls.map(([id]) => id).sort()).toEqual(["w1", "w5"]);
+    });
+
     describe("a resume whose read answers in a lapse", () => {
       // A runner-restarted wakeup on a run. The resume runs in the turn of the run.
       const restarted = (status: Run["status"]) => {
