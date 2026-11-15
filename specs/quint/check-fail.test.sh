@@ -2,7 +2,11 @@
 # Checks that a failed step of check.sh gives its command and its exit code on stderr, and that check.sh exits with that
 # code. A stub quint first on PATH fails the step that FAIL names with the exit code CODE, so no real quint runs.
 set -euo pipefail
+# The test checks check.sh as a person runs it, also in a run of the runner.
+unset WATCHTOWER_RUN
 cd "$(dirname "$0")"
+# The test checks check.sh with no ONLY.
+unset ONLY
 
 stub=$(mktemp -d)
 trap 'rm -rf "$stub"' EXIT
