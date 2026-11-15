@@ -35,7 +35,8 @@ module base {
   // Who answered a question. The code stores "user" for both a person and the overseer: the
   // overseer answers through the same api. The model keeps them apart. ByRunner: only the merge check
   // of the runner that merges a PR (pr.qnt). It answers no question and decides nothing. ByWatchtower: the api
-  // closes an open question of a run that a refused resume fails (issue.qnt, WT-704). Its answer has no wakeup.
+  // closes an open question of a run that fails and reads no answer: a refused resume (issue.qnt, WT-704), or the
+  // interrupt at LIMIT (interruptRun, WT-897). Its answer has no wakeup.
   type Answerer = Nobody | ByUser | ByOverseer | ByRunner | ByWatchtower
 
   type PrStatus = NoPr | PrOpen | PrMerged | PrClosed
