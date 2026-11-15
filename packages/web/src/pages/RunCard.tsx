@@ -34,7 +34,7 @@ type RunCardProps = {
 };
 
 // The error of an interrupted run is a reason, not a failure: the runner resumes the run. It shows muted. A run that the
-// user canceled while it was queued shows as canceled, not failed.
+// user canceled while it was queued shows as canceled, not failed, and its error shows muted too.
 export function RunCard({ run, onStopped, prUrl = null }: RunCardProps) {
   const kind = run.kind ?? "from status";
   const status = isCanceled(run) ? "canceled" : run.status;
@@ -57,7 +57,7 @@ export function RunCard({ run, onStopped, prUrl = null }: RunCardProps) {
       <WaitsForCheck run={run} />
       <RunStackLine run={run} />
       {run.error && (
-        <p id={errorLine} className={run.status === "interrupted" ? "run-reason" : "run-error"} tabIndex={-1}>
+        <p id={errorLine} className={run.status === "interrupted" || status === "canceled" ? "run-reason" : "run-error"} tabIndex={-1}>
           {run.error}
         </p>
       )}

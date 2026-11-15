@@ -428,6 +428,16 @@ describe("run card", () => {
     expect(error).toHaveClass("run-error");
     expect(error).not.toHaveClass("run-reason");
   });
+
+  // A canceled run never had a turn: its error says who canceled it, so it shows muted like its neutral badge, not in the
+  // danger colour of an error.
+  it("shows the error of a canceled run muted, not as an error", () => {
+    const canceled = card(run({ id: "c", status: "failed", stoppedAt: "2026-10-20T10:01:00.000Z", error: CANCELED_BY_USER }));
+    expect(within(canceled).getByText("canceled")).toHaveClass("badge", "badge-canceled");
+    const reason = within(canceled).getByText(CANCELED_BY_USER);
+    expect(reason).toHaveClass("run-reason");
+    expect(reason).not.toHaveClass("run-error");
+  });
 });
 
 describe("run card copy", () => {
