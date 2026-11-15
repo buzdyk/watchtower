@@ -188,8 +188,6 @@ const HINTS: Record<SettingKey, string> = {
     "A whole number of 0 or more. A handoff run with output proof gets skim review when the added and removed lines of its branch are at most this number, and the PR touches no full review path.",
 };
 
-// The hint of the merge hold paths of WT adds the check of the api: with auto merge rules, a save that drops a default
-// hold path gets 400.
 const MAIN_HOLD_HINT = `${HINTS.mergeHoldPaths} With auto merge rules, the list keeps each default hold path of ${MAIN_TEAM}: a save that drops one gets an error.`;
 const hintOf = (team: string, key: SettingKey) => (key === "mergeHoldPaths" && team === MAIN_TEAM ? MAIN_HOLD_HINT : HINTS[key]);
 

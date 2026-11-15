@@ -108,8 +108,7 @@ export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
   skimMaxLines: 50,
 };
 
-// The hold paths that a WT save with autoMerge "rules" must keep: the default merge_hold_paths (ADR 0036). The api
-// checks only WT: other teams have other target repos.
+// The hold paths that a WT save with autoMerge "rules" must keep: the default merge_hold_paths (ADR 0036).
 export const REQUIRED_HOLD_PATHS: readonly string[] = Object.freeze([...DEFAULT_TEAM_SETTINGS.mergeHoldPaths]);
 
 // A path under a required glob: each ** gives two segments, each * and ? one character.
