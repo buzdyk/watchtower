@@ -29,7 +29,8 @@ make worktree   required. cwd: the main checkout. Env in: NAME, BRANCH, BASE, WO
                 holds a flock on <git common dir>/watchtower-worktree-making/<key>@lock to its exit, so a SIGKILL frees it. A
                 second make worktree of the same NAME, or of the BRANCH of a worktree that a make worktree makes now, fails and
                 changes nothing. With no flock on the host, a worktree with a making marker makes make worktree fail with the path:
-                remove it by hand.
+                remove it by hand. When .worktrees/$NAME has a making marker, is not a worktree and has no worktree in it, make
+                worktree fails with the path, and the marker stays: remove .worktrees/$NAME by hand.
                 stdout: the last WORKTREE=<absolute path> line names the worktree. With no such line, the runner uses .worktrees/$NAME.
                 stderr: WARN: lines are logged, and the run starts.
                 Non-zero exit: the run fails with stderr. A stack repo writes COMPOSE_PROJECT_NAME, one for each worktree, to the .env of the worktree.
