@@ -24,13 +24,18 @@ export type GitHubPort = {
   fastForward: (input: { cwd: string; branch: string }) => Promise<{ ahead: number; behind: number }>;
   // The number of commits on origin/<base> that origin/<branch> does not have.
   behind: (input: { cwd: string; branch: string; base: string }) => Promise<number>;
-  // True when a merge of origin/<base> into origin/<branch> has conflicts. Git makes no commit and changes no file.
-  conflicts: (input: { cwd: string; branch: string; base: string }) => Promise<boolean>;
+  // True when a merge of origin/<base> into head has conflicts. Git makes no commit and changes no file. head is a sha
+  // or a ref, origin/<branch> when not given.
+  conflicts: (input: { cwd: string; branch: string; base: string; head?: string }) => Promise<boolean>;
   // The commits after from, up to to, with changes of their own (ownCommits of MergeInput), the newest first. git walks
   // the first parents from to back to from. A merge passes when its second parent is on origin/<base> and its tree is
   // the tree of a clean merge of its two parents. Each other commit has changes of its own. null when cwd does not
   // have from, to or origin/<base>, or when from is not on the first-parent chain of to, for example after a force push.
   ownCommits: (input: { cwd: string; from: string; to: string; base: string }) => Promise<string[] | null>;
+  // The commits of the list that bring changes that their remerge diff does not show: a commit with more than 2 parents,
+  // or with 2 parents and a second parent that is not an ancestor of origin/<base>. Throws when git cannot read a commit
+  // or origin/<base>.
+  foreignMerges: (input: { cwd: string; commits: string[]; base: string }) => Promise<string[]>;
   // Returns the URL of the PR. Returns the open PR of the branch when there is one, with the time that it opened
   // (createdAt). createdAt is null for a new PR.
   openDraftPr: (input: {
@@ -317,6 +322,18 @@ export function createGitHub({
     return info.defaultBranch;
   }
 
+  // Exit code 1 of git: no. Another failure throws.
+  async function gitYes(args: string[], cwd: string): Promise<boolean> {
+    try {
+      await exec("git", args, { cwd, env });
+      return true;
+    } catch (err) {
+      if ((err as { code?: unknown }).code === 1) return false;
+      const stderr = (err as { stderr?: string }).stderr?.trim();
+      throw new Error(`git ${args[0]} failed: ${stderr || String(err)}`);
+    }
+  }
+
   async function run(
     file: string,
     args: string[],
@@ -446,9 +463,9 @@ export function createGitHub({
       return Number(out.trim());
     },
 
-    async conflicts({ cwd, branch, base }) {
+    async conflicts({ cwd, branch, base, head = `origin/${branch}` }) {
       try {
-        await exec("git", ["merge-tree", "--write-tree", "--quiet", `origin/${base}`, `origin/${branch}`], { cwd, env });
+        await exec("git", ["merge-tree", "--write-tree", "--quiet", `origin/${base}`, head], { cwd, env });
         return false;
       } catch (err) {
         // --quiet: exit code 1 and no output on a conflict. A bad ref also gives exit code 1, with stderr.
@@ -459,17 +476,7 @@ export function createGitHub({
     },
 
     async ownCommits({ cwd, from, to, base }) {
-      // Exit code 1 of git: no. Another failure throws.
-      async function yes(args: string[]): Promise<boolean> {
-        try {
-          await exec("git", args, { cwd, env });
-          return true;
-        } catch (err) {
-          if ((err as { code?: unknown }).code === 1) return false;
-          const stderr = (err as { stderr?: string }).stderr?.trim();
-          throw new Error(`git ${args[0]} failed: ${stderr || String(err)}`);
-        }
-      }
+      const yes = (args: string[]) => gitYes(args, cwd);
       // --quiet: exit code 1 when the repo does not have the commit.
       for (const sha of [from, to]) if (!(await yes(["rev-parse", "--verify", "--quiet", `${sha}^{commit}`]))) return null;
       if (!(await yes(["merge-base", "--is-ancestor", from, to]))) return null;
@@ -507,6 +514,17 @@ export function createGitHub({
         }
         return tree === (await run("git", ["rev-parse", `${commit}^{tree}`], cwd)).trim();
       }
+    },
+
+    async foreignMerges({ cwd, commits, base }) {
+      if (commits.length === 0) return [];
+      const out = await run("git", ["rev-list", "--no-walk=unsorted", "--parents", ...commits], cwd);
+      const foreign: string[] = [];
+      for (const [commit, ...parents] of out.split("\n").filter((line) => line.trim()).map((line) => line.trim().split(/\s+/))) {
+        if (parents.length > 2) foreign.push(commit!);
+        else if (parents.length === 2 && !(await gitYes(["merge-base", "--is-ancestor", parents[1]!, `origin/${base}`], cwd))) foreign.push(commit!);
+      }
+      return foreign;
     },
 
     async findOpenPr({ cwd, branch }) {

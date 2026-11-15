@@ -56,6 +56,7 @@ describe("icon size and stroke", () => {
         "components/IconLinks.tsx",
         "components/NavLinks.tsx",
         "components/RunStatusIcon.tsx",
+        "components/StartWatchDialog.tsx",
         "pages/ChatPage.tsx",
         "pages/ChatsPage.tsx",
         "pages/LiveWork.tsx",

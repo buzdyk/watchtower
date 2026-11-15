@@ -415,7 +415,7 @@ export const chats = pgTable(
     // The extraction or the ask whose Chat started the chat. At most one of the two is set.
     extractionId: text("extraction_id").references((): AnyPgColumn => extractions.id),
     askId: text("ask_id").references((): AnyPgColumn => asks.id),
-    // The summary title of the runner, the model that wrote it and when the api stored it (WT-943). Null before the
+    // The summary title of the runner, the model that wrote it and when the api stored it. Null before the
     // first summary title: the chat then has the first line of its prompt as its title.
     summaryTitle: text("summary_title"),
     summaryTitleModel: text("summary_title_model"),

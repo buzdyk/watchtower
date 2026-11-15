@@ -4,7 +4,7 @@ import type { Client, ExtractionStatus } from "@watchtower/contract";
 import { chats, extractions, runs } from "../src/db/schema.ts";
 import { setup } from "./helpers.ts";
 
-// The summary title of a chat, its refresh, the pending list of the runner and the counts of the extractions (WT-943).
+// The summary title of a chat, its refresh, the pending list of the runner and the counts of the extractions.
 
 const report = (client: Client, team: string) => client.runner.report({ claimStop: null, usageLimit: null }, { team });
 const extraction = { title: "Retry the Linear sync", body: "It stops after one error.", team: "WT" } as const;
@@ -22,6 +22,9 @@ async function titledChat(client: Client, title = "Logs of the runner") {
   await client.chats.setTitle(started.chat.id, { title, model: "claude-haiku-5-5", requestedAt: null });
   return started;
 }
+
+// No half of a surrogate pair stands alone: a lone half is a code point of the category Cs.
+const wellFormed = (text: string) => !/\p{Cs}/u.test(text);
 
 async function titleColumns(db: Awaited<ReturnType<typeof setup>>["db"], id: string) {
   const [row] = await db
@@ -141,14 +144,13 @@ describe("POST /chats/:id/title", () => {
   it("stores the title and clears the request when requestedAt equals titleRequestedAt", async () => {
     const { client, db } = await setup();
     const { chat } = await titledChat(client, "Old title");
-    const first = await titleColumns(db, chat.id);
     await client.chats.refreshTitle(chat.id);
     const [pending] = await client.chats.pendingTitles({ team: "WT" });
     expect(pending!.requestedAt).not.toBeNull();
     await client.chats.setTitle(chat.id, { title: "New title", model: "claude-sonnet-5-5", requestedAt: pending!.requestedAt });
     const after = await titleColumns(db, chat.id);
     expect(after).toMatchObject({ summaryTitle: "New title", summaryTitleModel: "claude-sonnet-5-5", titleRequestedAt: null });
-    expect(new Date(after.summaryTitleAt!).getTime()).toBeGreaterThanOrEqual(new Date(first.summaryTitleAt!).getTime());
+    expect(new Date(after.summaryTitleAt!).getTime()).toBeGreaterThanOrEqual(new Date(pending!.requestedAt!).getTime());
     expect(await client.chats.get(chat.id)).toMatchObject({ title: "New title", titleSource: "summary", titleRefreshing: false });
   });
 
@@ -191,8 +193,10 @@ describe("GET /runner/chat-titles/pending", () => {
   it("lists the requests, oldest first, then the chats with no summary title and a main-agent message, newest first", async () => {
     const { client } = await setup();
     await report(client, "NS");
-    const olderRequest = await titledChat(client, "A");
+    // The chat that the user refreshes last is the older chat, so the order of the requests is not the order of the
+    // chats.
     const newerRequest = await titledChat(client, "B");
+    const olderRequest = await titledChat(client, "A");
     await titledChat(client, "Titled, no request");
     const olderFirst = await chatWithReply(client, "Older");
     const newerFirst = await chatWithReply(client, "Newer");
@@ -200,8 +204,11 @@ describe("GET /runner/chat-titles/pending", () => {
     const subagentOnly = await client.chats.start({ prompt: "Subagent" });
     await client.runs.addMessage(subagentOnly.run.id, { text: "Found it", subagent: { id: "t1", label: "Search" } });
     await client.chats.start({ prompt: "Quiet" });
-    // Another team.
+    // Another team: a first title, and a request.
     await chatWithReply(client, "Other team", "NS");
+    const otherRequest = await chatWithReply(client, "Other team request", "NS");
+    await client.chats.setTitle(otherRequest.chat.id, { title: "Other", model: "m", requestedAt: null });
+    await client.chats.refreshTitle(otherRequest.chat.id);
     await client.chats.refreshTitle(olderRequest.chat.id);
     await new Promise((r) => setTimeout(r, 5));
     await client.chats.refreshTitle(newerRequest.chat.id);
@@ -209,7 +216,7 @@ describe("GET /runner/chat-titles/pending", () => {
     expect(pending.map((p) => p.chatId)).toEqual([olderRequest.chat.id, newerRequest.chat.id, newerFirst.chat.id, olderFirst.chat.id]);
     expect(pending[0]!.requestedAt).not.toBeNull();
     expect(pending[2]!.requestedAt).toBeNull();
-    expect((await client.chats.pendingTitles({ team: "NS" })).map((p) => p.prompt)).toEqual(["Other team"]);
+    expect((await client.chats.pendingTitles({ team: "NS" })).map((p) => p.prompt)).toEqual(["Other team request", "Other team"]);
   });
 
   it("gives at most limit, 10 by default", async () => {
@@ -259,6 +266,24 @@ describe("GET /runner/chat-titles/pending", () => {
     await client.runs.addMessage(huge.run.id, { text: "Reply" });
     const [all] = await client.chats.pendingTitles({ team: "WT", limit: 1 });
     expect(all).toMatchObject({ prompt: "q".repeat(4000), replies: [] });
+  });
+
+  it("does not cut a surrogate pair in two, in the prompt or in a reply", async () => {
+    const { client } = await setup();
+    const prompt = await client.chats.start({ prompt: `${"a".repeat(3999)}😀 end` });
+    await client.runs.addMessage(prompt.run.id, { text: "Reply" });
+    const [inPrompt] = await client.chats.pendingTitles({ team: "WT", limit: 1 });
+    expect(inPrompt!.prompt).toHaveLength(3999);
+    expect(wellFormed(inPrompt!.prompt)).toBe(true);
+    // The dropped half leaves room for one character of the reply.
+    expect(inPrompt!.replies).toEqual(["R"]);
+
+    const reply = await client.chats.start({ prompt: "p".repeat(3000) });
+    await client.runs.addMessage(reply.run.id, { text: `${"r".repeat(999)}😀 end` });
+    await client.runs.addMessage(reply.run.id, { text: "Next" });
+    const [inReply] = await client.chats.pendingTitles({ team: "WT", limit: 1 });
+    expect(inReply!.replies).toEqual(["r".repeat(999), "N"]);
+    expect(wellFormed(inReply!.replies[0]!)).toBe(true);
   });
 
   it("drops a chat from the list once its title is stored", async () => {

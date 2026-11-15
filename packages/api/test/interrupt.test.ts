@@ -248,3 +248,57 @@ describe("interrupt", () => {
     expect((await call("POST", "/runs/nope/interrupt", { reason: REASON })).status).toBe(404);
   });
 });
+
+// The run that fails at INTERRUPT_LIMIT reads no answer: its open questions close in the same write (WT-897).
+describe("interrupt at INTERRUPT_LIMIT with an open question", () => {
+  const CLOSED = "The run failed: Interrupted 3 times in a row. No run reads this answer.";
+
+  async function askedAndRestarted() {
+    const ctx = await setup();
+    const run = await agentRun(ctx.client);
+    const question = await ctx.client.questions.create(questionInput(run.id));
+    for (let i = 0; i < 3; i++) await interruptAndResume(ctx.client, run.id);
+    return { ...ctx, run, question };
+  }
+
+  it("fails the run and answers each open question from watchtower, with no wakeup", async () => {
+    const { client, run, question } = await askedAndRestarted();
+    const failed = await client.runs.interrupt(run.id, REASON);
+    expect(failed).toMatchObject({ status: "failed", error: "Interrupted 3 times in a row." });
+    expect(await client.questions.get(question.id)).toMatchObject({
+      status: "answered",
+      answer: { optionKey: null, text: CLOSED, answeredBy: "watchtower", answeredAt: failed.statusAt },
+    });
+    expect(await client.wakeups.pending({ team: "WT" })).toEqual([]);
+  });
+
+  it("leaves the open question of another run open", async () => {
+    const { client, run } = await askedAndRestarted();
+    const other = await agentRun(client, "WT-2");
+    const otherQuestion = await client.questions.create(questionInput(other.id));
+    await client.runs.interrupt(run.id, REASON);
+    expect(await client.questions.get(otherQuestion.id)).toMatchObject({ status: "open", answer: null });
+  });
+
+  it("lets Mark done pass after the run failed", async () => {
+    const { client, run } = await askedAndRestarted();
+    await client.runs.interrupt(run.id, REASON);
+    expect((await client.watches.done(run.watchId!)).doneAt).not.toBeNull();
+  });
+
+  it("keeps the question open at an interrupt below INTERRUPT_LIMIT", async () => {
+    const { client } = await setup();
+    const run = await agentRun(client);
+    const question = await client.questions.create(questionInput(run.id));
+    expect((await client.runs.interrupt(run.id, REASON)).status).toBe("interrupted");
+    expect(await client.questions.get(question.id)).toMatchObject({ status: "open", answer: null });
+  });
+
+  it("keeps the question open at a usage limit or a drain after INTERRUPT_LIMIT interrupts in a row", async () => {
+    for (const options of [{ resumeAt: RESET }, { drained: true as const }]) {
+      const { client, run, question } = await askedAndRestarted();
+      expect((await client.runs.interrupt(run.id, LIMIT, options)).status).toBe("interrupted");
+      expect(await client.questions.get(question.id)).toMatchObject({ status: "open", answer: null });
+    }
+  });
+});

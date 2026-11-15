@@ -2,7 +2,7 @@ import { act, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, ApiTimeoutError, StartedChat, UnreadableBodyError } from "@watchtower/contract";
 import { chatListItem, run, watch } from "../test/fixtures.ts";
-import { changes, fakeClient, setupUser, type View, view } from "../test/render.tsx";
+import { changes, fakeClient, findNoOpenChats, setupUser, type View, view } from "../test/render.tsx";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -48,7 +48,7 @@ describe("start form", () => {
     const user = setupUser(signal);
     const v = view(fakeClient(), "/chats");
     await openForm(user, v);
-    await v.findByText("No open chats.");
+    await findNoOpenChats(v);
     expect(promptBox(v)).toBeVisible();
     expect(v.queryByRole("textbox", { name: "Issue key" })).not.toBeInTheDocument();
     expect(v.queryByRole("combobox")).not.toBeInTheDocument();
@@ -195,15 +195,64 @@ describe("start a chat", () => {
 });
 
 describe("start popup", () => {
-  it("shows New chat on the title line of /chats and no form", async () => {
-    const v = view(fakeClient(), "/chats");
+  it("shows New chat as the first card of the Open list of /chats, with no form, and no button on the title line", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = fakeClient({ chats: async (params) => (params?.closed ? [] : [chatListItem({ id: "c1", title: "First chat" })]) });
+    const v = view(client, "/chats");
     const title = await v.findByRole("heading", { level: 1, name: "Chats" });
+    const list = await v.findByRole("list", { name: "Open chats" });
     expect(plus(v)).toBeVisible();
-    // The caption is the name of the button.
+    // The caption is the name of the button. The plus icon has no name.
     expect(plus(v)).toHaveTextContent(/^New chat$/);
     expect(plus(v)).not.toHaveAttribute("aria-label");
-    expect(title.nextElementSibling).toBe(plus(v));
+    expect(plus(v)).toHaveClass("start-card");
+    expect(plus(v).querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+    // The card is above the chats.
+    expect(plus(v).compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(title.parentElement?.classList.contains("page-head")).toBe(false);
+    expect(v.getAllByRole("button", { name: "New chat" })).toHaveLength(1);
     expect(v.queryByRole("form", { name: "New chat" })).not.toBeInTheDocument();
+
+    // The Closed filter has no card.
+    await user.click(v.getByRole("button", { name: "Closed" }));
+    expect(await v.findByText("No closed chats.")).toBeInTheDocument();
+    expect(v.queryByRole("button", { name: "New chat" })).not.toBeInTheDocument();
+  });
+
+  it("shows the New chat card while the Open list loads", async () => {
+    const v = view(fakeClient({ chats: () => new Promise(() => {}) }), "/chats");
+    expect(await v.findByText("Loading…")).toBeInTheDocument();
+    expect(plus(v)).toBeVisible();
+  });
+
+  it("shows the New chat card after a failed load of the Open list", async () => {
+    const v = view(fakeClient({ chats: async () => { throw new Error("down"); } }), "/chats");
+    expect(await v.findByRole("alert")).toHaveTextContent("Could not load: down");
+    expect(plus(v)).toBeVisible();
+  });
+
+  it("shows no checkouts and no line about the teams on /chats", async () => {
+    const v = view(fakeClient({ runners: async () => { throw new Error("down"); } }), "/chats");
+    await findNoOpenChats(v);
+    expect(v.queryByRole("list", { name: "Checkouts" })).not.toBeInTheDocument();
+    expect(v.queryByText(/^Could not load the teams/)).not.toBeInTheDocument();
+  });
+
+  it("opens from Enter and Space on the card, and puts the focus back on the card after Close and a click on the backdrop", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(fakeClient(), "/chats");
+    await findNoOpenChats(v);
+    plus(v).focus();
+    await user.keyboard("{Enter}");
+    expect(v.getByRole("dialog", { name: "New chat" })).toBeInTheDocument();
+    await user.click(within(v.getByRole("dialog")).getByRole("button", { name: "Close" }));
+    expect(v.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(plus(v)).toHaveFocus();
+    await user.keyboard(" ");
+    expect(v.getByRole("dialog", { name: "New chat" })).toBeInTheDocument();
+    await user.click(document.querySelector(".modal-backdrop")!);
+    expect(v.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(plus(v)).toHaveFocus();
   });
 
   it("keeps a typed prompt after Close, Escape and a click outside, and empties it when the watch starts", async ({ signal }) => {
@@ -533,7 +582,7 @@ describe("close a chat from the list", () => {
     await waitFor(() => expect(within(v.getByRole("article", { name: "First chat" })).getByRole("link", { name: "First chat" })).toHaveFocus());
 
     await user.click(closeButton(v, "First chat"));
-    expect(await v.findByText("No open chats.")).toBeInTheDocument();
+    await findNoOpenChats(v);
     expect(v.getByRole("heading", { level: 1, name: "Chats" })).toHaveFocus();
   });
 
@@ -728,7 +777,7 @@ describe("open a chat from the list", () => {
   // The page with the Closed filter on.
   async function closedList(user: ReturnType<typeof setupUser>, client: ReturnType<typeof fakeClient>) {
     const v = view(client, "/chats");
-    await v.findByText("No open chats.");
+    await findNoOpenChats(v);
     await user.click(v.getByRole("button", { name: "Closed" }));
     await v.findByRole("list", { name: "Closed chats" });
     return v;
@@ -787,7 +836,7 @@ describe("open a chat from the list", () => {
     await user.click(openButton(v, "Second chat"));
     const openFilter = v.getByRole("button", { name: "Open" });
     await user.click(openFilter);
-    await v.findByText("No open chats.");
+    await findNoOpenChats(v);
     await act(async () => resolve(openedChat("c2")));
 
     expect(openFilter).toHaveFocus();

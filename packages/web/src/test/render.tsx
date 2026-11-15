@@ -1,7 +1,7 @@
-import { act, type BoundFunctions, type queries, render, within } from "@testing-library/react";
+import { act, type BoundFunctions, type queries, render, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
-import { vi } from "vitest";
+import { expect, vi } from "vitest";
 import { ApiRequestError, type Ask, type ChangeTopic, type Extraction, type Question, type Run, type Sighting } from "@watchtower/contract";
 import { App } from "../App.tsx";
 import { type ChangeSignal, type ChangeSource, ChangesProvider } from "../changes.tsx";
@@ -395,6 +395,17 @@ export function renderApp(client: WebClient, path = "/") {
 // BoundFunctions keeps the types of the query callbacks, which ReturnType<typeof within> loses.
 export type View = BoundFunctions<typeof queries>;
 export const view = (client: WebClient, path = "/"): View => within(renderApp(client, path).container);
+
+// The Open list of the Chats page after its load, with no chats: the New chat card shows, and no line says that the
+// list is empty. The card shows also while the list loads, so the wait is for the end of the load.
+export async function findNoOpenChats(v: View) {
+  const page = await v.findByRole("region", { name: "Chats" });
+  await waitFor(() => expect(within(page).queryByText("Loading…")).not.toBeInTheDocument());
+  expect(within(page).getByRole("button", { name: "New chat" })).toBeVisible();
+  expect(within(page).queryByRole("list", { name: "Open chats" })).not.toBeInTheDocument();
+  expect(within(page).queryByRole("alert")).not.toBeInTheDocument();
+  expect(within(page).queryByText("No open chats.")).not.toBeInTheDocument();
+}
 
 // A user for one test. Vitest aborts the signal of a test at its timeout, but the body of the test goes on.
 // User-event waits for the delay before each key and each pointer action, and sends the action when the wait

@@ -1278,7 +1278,7 @@ export const Chat = z.object({
   askId: Id.nullable(),
 });
 
-// The title facts of a chat (WT-943). title: the summary title, else the first line of the prompt of the first run,
+// The title facts of a chat. title: the summary title, else the first line of the prompt of the first run,
 // else "No prompt". titleSource: "summary" when the chat has a summary title, else "prompt". titleRefreshing: a
 // refresh request of the user waits for its title. extractions: filed counts the filed and the fixed ones, total all but
 // the dropped ones.
