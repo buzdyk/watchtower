@@ -472,4 +472,34 @@ describe("doneBy and doneVia after a reopen and after an end that is not Mark do
     expect(events.find((e) => e.id === `watch:${ops.watchId}-done`)).toMatchObject({ actor: "user", via: null });
     expect(events.find((e) => e.id === `watch:${left.watchId}-done`)).toMatchObject({ actor: "watchtower", via: null });
   });
+
+  it("the issue leaves, comes back with the same key, reopen, then Mark done: doneReason null after each, and watch-done is a Mark done of the user", async () => {
+    const { client, db } = await setup();
+    const run = await agentRun(client, "WT-1");
+    await client.issues.remove(["WT-1"]);
+    expect(await reasonOf(db, run.watchId!)).toBe("left-team");
+    await client.issues.upsert([issueInput({ key: "WT-1", updatedAt: "2026-10-03T00:00:00.000Z" })]);
+    await client.watches.reopen(run.watchId!);
+    expect(await reasonOf(db, run.watchId!)).toBeNull();
+    // A value in the open watch: only the write of Mark done clears it.
+    await db.update(watches).set({ doneReason: "left-team" }).where(eq(watches.id, run.watchId!));
+    await client.watches.done(run.watchId!);
+    expect(await reasonOf(db, run.watchId!)).toBeNull();
+    const event = (await feed(client)).find((e) => e.id === `watch:${run.watchId}-done`);
+    expect(event).toMatchObject({ actor: "user", via: null, text: "Mark done." });
+  });
+
+  it("the merge of the PR of an open watch with the doneReason left-team (markMerged): doneReason null", async () => {
+    const { client, db } = await setup();
+    const run = await agentRun(client, "WT-1");
+    const prUrl = "https://github.com/buzdyk/watchtower/pull/1";
+    await client.watches.setPr(run.watchId!, { prUrl });
+    await client.runs.update(run.id, { status: "done" });
+    await db.update(watches).set({ doneReason: "left-team" }).where(eq(watches.id, run.watchId!));
+    await client.watches.merged(run.watchId!, { prUrl, mergedAt: "2026-11-14T00:00:00.000Z" });
+    expect((await client.watches.get(run.watchId!)).doneAt).not.toBeNull();
+    expect(await reasonOf(db, run.watchId!)).toBeNull();
+    const event = (await feed(client)).find((e) => e.id === `watch:${run.watchId}-done`);
+    expect(event).toMatchObject({ actor: "watchtower", text: "Closed on merge." });
+  });
 });
