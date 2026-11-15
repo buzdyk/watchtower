@@ -1,5 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { readFileSync, readlinkSync } from "node:fs";
+import { EventEmitter } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -373,6 +374,26 @@ function procCwd(pid: number): string | undefined {
   }
 }
 
+// The stderr data handler of supervise. It adds each chunk to the stderr. At the first chunk after which the stderr has
+// the start line, it reads the cwd of the process once and calls start. A later chunk only adds to the stderr: a second
+// read of the cwd can find no /proc/<pid>, and a second kill or resolve does nothing useful.
+function watchStartLine(
+  out: EventEmitter,
+  pid: number,
+  readCwd: (pid: number) => string | undefined,
+  start: (stderr: string, cwd: string | undefined) => void,
+): () => string {
+  let stderr = "";
+  let started = false;
+  out.on("data", (chunk) => {
+    stderr += chunk;
+    if (started || !stderr.includes("supervisor: team ")) return;
+    started = true;
+    start(stderr, readCwd(pid));
+  });
+  return () => stderr;
+}
+
 // Runs cli supervise with the env against a closed port, until it exits or writes its start line, and
 // returns its exit code (null when it started), its stderr and its cwd (undefined when it exited before the read). A
 // started supervisor is killed with its process group, so that no supervisor stays up. The cwd is outside the
@@ -391,26 +412,20 @@ function supervise(env: Record<string, string | undefined>): Promise<{ code: num
   );
   const pid = child.pid!;
   groups.add(pid);
-  let stderr = "";
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       killGroup(pid);
-      reject(new Error(`cli supervise neither exited nor started in ${childMs / 1000} s: ${stderr}`));
+      reject(new Error(`cli supervise neither exited nor started in ${childMs / 1000} s: ${stderr()}`));
     }, childMs);
-    let started = false;
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk;
-      if (started || !stderr.includes("supervisor: team ")) return;
-      started = true;
+    const stderr = watchStartLine(child.stderr, pid, procCwd, (text, cwd) => {
       clearTimeout(timer);
-      const cwd = procCwd(pid);
       killGroup(pid);
-      resolve({ code: null, stderr, cwd });
+      resolve({ code: null, stderr: text, cwd });
     });
     child.on("close", (code) => {
       clearTimeout(timer);
       killGroup(pid);
-      resolve({ code, stderr });
+      resolve({ code, stderr: stderr() });
     });
   });
 }
@@ -438,6 +453,22 @@ describe("procCwd", () => {
     child.kill();
     await closed;
     expect(procCwd(pid)).toBeUndefined();
+  });
+});
+
+describe("watchStartLine", () => {
+  it("supervise reads the cwd once when the start line comes in two chunks", () => {
+    const out = new EventEmitter();
+    const readCwd = vi.fn((_pid: number) => "/tmp");
+    const start = vi.fn();
+    const stderr = watchStartLine(out, 42, readCwd, start);
+    out.emit("data", "supervisor: team WT\n");
+    out.emit("data", "supervisor: team WT again\n");
+    expect(readCwd).toHaveBeenCalledTimes(1);
+    expect(readCwd).toHaveBeenCalledWith(42);
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(start).toHaveBeenCalledWith("supervisor: team WT\n", "/tmp");
+    expect(stderr()).toBe("supervisor: team WT\nsupervisor: team WT again\n");
   });
 });
 
