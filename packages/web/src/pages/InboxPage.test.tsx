@@ -1,6 +1,6 @@
 import { CLOCK_MS } from "../useLive.ts";
 import { act, waitFor, within } from "@testing-library/react";
-import { headingFaults, watchAdditions, watchChanges } from "../test/a11y.ts";
+import { headingFaults, mockOverflow, watchAdditions, watchChanges } from "../test/a11y.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -844,6 +844,88 @@ describe("routing", () => {
     await user.click(toggle);
     expect(region).not.toHaveClass("clamped");
     expect(within(card).getByRole("button", { name: "Show less" })).toHaveAttribute("aria-expanded", "true");
+  });
+
+  // The clamp hides the end of a long description. A keyboard user that tabs to a link or a box that scrolls
+  // there sees it (WCAG 2.4.11).
+  describe("a Tab into a clamped description", () => {
+    const lines = Array.from({ length: 10 }, (_, i) => `Line ${i + 1}.`).join("\n\n");
+
+    // Tabs from the top of the page until the focus is on the target.
+    async function tabTo(user: ReturnType<typeof setupUser>, target: HTMLElement) {
+      for (let i = 0; i < 50 && document.activeElement !== target; i++) await user.tab();
+      expect(target).toHaveFocus();
+    }
+
+    it("opens it on a focus on a link, keeps it open while the focus moves in it, and opens it again after Show less", async ({ signal }) => {
+      const user = setupUser(signal);
+      const issueDescription = `${lines}\n\nSee [the plan](https://example.com/plan) and [the notes](https://example.com/notes).`;
+      const v = view(fakeClient({ sightings: async () => [sighting({ issueDescription })] }), "/inbox/routing");
+
+      const card = await v.findByRole("article", { name: "WT-30 New issue" });
+      const region = within(card).getByRole("region", { name: "Description of WT-30" });
+      expect(region).toHaveClass("clamped");
+      const plan = within(region).getByRole("link", { name: "the plan" });
+      await tabTo(user, plan);
+      expect(region).not.toHaveClass("clamped");
+      const toggle = within(card).getByRole("button", { name: "Show less" });
+      expect(toggle).toHaveAttribute("aria-expanded", "true");
+      expect(plan).toHaveFocus();
+
+      // Open: a focus that moves in it changes nothing.
+      await user.tab();
+      expect(within(region).getByRole("link", { name: "the notes" })).toHaveFocus();
+      expect(region).not.toHaveClass("clamped");
+      expect(toggle).toHaveAttribute("aria-expanded", "true");
+
+      // Show less clamps it again, and it stays clamped while the focus is on the toggle.
+      await user.tab();
+      expect(toggle).toHaveFocus();
+      await user.keyboard("{Enter}");
+      expect(region).toHaveClass("clamped");
+      expect(toggle).toHaveTextContent("Show all");
+      expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+      // The next focus that goes into it opens it again.
+      await user.tab({ shift: true });
+      expect(within(region).getByRole("link", { name: "the notes" })).toHaveFocus();
+      expect(region).not.toHaveClass("clamped");
+      expect(toggle).toHaveAttribute("aria-expanded", "true");
+    });
+
+    it.for([
+      ["code block", "```\nconst wide = 1;\n```", "Code"],
+      ["table", "| A | B |\n| - | - |\n| 1 | 2 |", "Table"],
+    ] as const)("opens it on a focus on a %s that scrolls", async ([, block, name], { signal }) => {
+      const layout = mockOverflow({ scrollWidth: 600, clientWidth: 300 });
+      try {
+        const user = setupUser(signal);
+        const v = view(fakeClient({ sightings: async () => [sighting({ issueDescription: `${lines}\n\n${block}` })] }), "/inbox/routing");
+
+        const card = await v.findByRole("article", { name: "WT-30 New issue" });
+        const region = within(card).getByRole("region", { name: "Description of WT-30" });
+        expect(region).toHaveClass("clamped");
+        const box = within(region).getByRole("group", { name });
+        await tabTo(user, box);
+        expect(region).not.toHaveClass("clamped");
+        expect(within(card).getByRole("button", { name: "Show less" })).toHaveAttribute("aria-expanded", "true");
+        expect(box).toHaveFocus();
+      } finally {
+        layout.restore();
+      }
+    });
+
+    it("changes nothing in a short description", async ({ signal }) => {
+      const user = setupUser(signal);
+      const issueDescription = "See [the plan](https://example.com/plan).";
+      const v = view(fakeClient({ sightings: async () => [sighting({ issueDescription })] }), "/inbox/routing");
+
+      const card = await v.findByRole("article", { name: "WT-30 New issue" });
+      const region = within(card).getByRole("region", { name: "Description of WT-30" });
+      await tabTo(user, within(region).getByRole("link", { name: "the plan" }));
+      expect(region).not.toHaveClass("clamped");
+      expect(within(card).queryByRole("button", { name: /Show (all|less)/ })).not.toBeInTheDocument();
+    });
   });
 
   it("keeps the sighting and shows the error when the decision fails", async ({ signal }) => {

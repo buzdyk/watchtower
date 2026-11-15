@@ -137,6 +137,10 @@ export function SightingCard({ sighting, open, focus, onDecided, onKeep, onDraft
           id={`${id}-description`}
           className={`sighting-description${long && !expanded ? " clamped" : ""}`}
           aria-label={`Description of ${sighting.issue}`}
+          // The clamp hides the end of the description, and a link or a box that scrolls there can take the focus
+          // (WCAG 2.4.11). The card does not measure which part is hidden, so a focus in any part opens it.
+          // React's onFocus is a focusin: it bubbles from the element with the focus.
+          onFocus={long ? () => setExpanded(true) : undefined}
         >
           <Markdown text={description} top={sighting.issueTitle ? 3 : 2} />
         </section>
