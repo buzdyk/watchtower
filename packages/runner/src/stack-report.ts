@@ -15,7 +15,8 @@ import { worktreeOf } from "./worktree.ts";
 // a worktree. A repo with no stack (docs/target-repo.md) gets the snapshot, and no report to a run.
 export type StackReportPort = {
   // One pass over the worktrees. An abort of the signal kills the docker command that runs, and sends no more PUT.
-  report: (signal: AbortSignal) => Promise<void>;
+  // While leaseGone gives true (no held renew of the lease), the pass sends no PUT: another runner can hold the lease.
+  report: (signal: AbortSignal, leaseGone?: () => boolean) => Promise<void>;
 };
 
 // The calls of the api that the report needs. runs.listReadable gives the runs newest first.
@@ -136,7 +137,7 @@ export function createStackReport({
   }
 
   async function put(run: Run, key: string, report: PutRunStack, signal: AbortSignal): Promise<void> {
-    if (signal.aborted) return;
+    if (signal.aborted || leaseGone()) return;
     try {
       await client.runs.putStack(run.id, report);
       logged.delete(`put:${key}`);
@@ -166,7 +167,11 @@ export function createStackReport({
     }
   }
 
-  async function report(signal: AbortSignal): Promise<void> {
+  // The leaseGone of the pass that runs.
+  let leaseGone: () => boolean = () => false;
+
+  async function report(signal: AbortSignal, gone: () => boolean = () => false): Promise<void> {
+    leaseGone = gone;
     reads = new Map();
     // The newest run of each worktree name of <repo>/.worktrees/, and the worktree names of <repo>/.worktrees/. With no
     // report to a run, no stack has a run.
@@ -300,7 +305,7 @@ export function createStackReport({
       }
       snapshot = { stacks, error: null };
     }
-    if (signal.aborted) return;
+    if (signal.aborted || leaseGone()) return;
     try {
       await client.stacks.put(snapshot);
       logged.delete("put:stacks");
