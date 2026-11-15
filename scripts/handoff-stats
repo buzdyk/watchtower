@@ -685,8 +685,8 @@ if (shapes) {
   } else {
     // A handoff on a merged PR that has no merge commit in origin/main: its band is unknown, and reverts counts the
     // merged handoff as 0 because the script cannot read a revert of the PR. The note gives the count, so that 0 does
-    // not read as no revert. prOf gives the runs with a band from a merge commit, and mergedOf the merged handoff with no
-    // shape or with a range, whose row also counts reverts.
+    // not read as no revert. prOf gives the runs with a band from a merge commit, and mergedOf the merged handoff with
+    // no shape or with a range, whose row also counts reverts.
     const noMerge = [...new Map([...prOf, ...[...mergedOf].map(([id, { prUrl }]) => [id, prUrl])])]
       .filter(([, prUrl]) => {
         const number = prNumber(prUrl);

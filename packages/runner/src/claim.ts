@@ -276,8 +276,7 @@ export function createClaim({
                   return undefined;
                 })
               : undefined;
-          // A conflict with the base, or a merge of more than the base in the range, hides code from the range. The run
-          // then reads the whole branch, and the log gets one line.
+          // checkRange drops a range that hides code: the run then reads the whole branch.
           if (range) {
             const checked = await step("the check of the range", checkRange({ range, github, cwd, branch, base }));
             if (checked.dropped) log(`run ${r.id}: ${checked.dropped}. The handoff reads the branch against ${base}.`);
