@@ -42,8 +42,8 @@ No runner tool merges a PR. A handoff run gets `GH_TOKEN`
   base, and the checks run again at the new head. So a head that differs from the round only
   by merges of the base does not hold. When the runner cannot read the commits after the
   round, the rule holds, with a reason that says so. Examples are a force push, and a PR of
-  another repo than the checkout of the runner. The rule holds on a blocking finding that is
-  not accepted, and on an open non-blocking finding.
+  another repo than the checkout of the runner, by the current name of the repo. The rule holds
+  on a blocking finding that is not accepted, and on an open non-blocking finding.
 - The rule waits on a pending check, on GitHub when it computes `mergeable`, on a PR with no
   review round, on a round that is not closed, and on an open question of the watch.
 - The rule holds on a value of the PR or of `auto_merge` that is not known, and waits on a
@@ -53,11 +53,11 @@ No runner tool merges a PR. A handoff run gets `GH_TOKEN`
   verdict on the watch. It reads the commits after the round with git in its checkout. When git
   does not find them, or finds a commit with changes of its own, it fetches origin one time for
   each pair of heads and reads them again. It does not read them for a PR of another repo than
-  its checkout: that PR holds after a push after the review. A failed fetch or a failed read
-  of git logs, and the PR holds. After a failed fetch, the next check fetches again. After a
-  failed read of git, the next check reads git again. A closed PR gets a hold. It merges a PR
-  when the rule gives `merge`, only at the head that it read. It uses its own GitHub token. A
-  failed merge stores a hold with the error.
+  its checkout, by the current name of the repo: that PR holds after a push after the review. A
+  failed fetch or a failed read of git logs, and the PR holds. After a failed fetch, the next
+  check fetches again. After a failed read of git, the next check reads git again. A closed PR
+  gets a hold. It merges a PR when the rule gives `merge`, only at the head that it read. It uses
+  its own GitHub token. A failed merge stores a hold with the error.
 - Agents never merge. No runner tool merges, and no run gets a merge tool.
 - The runner settings of the team in the store set the rule
   ([ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md)). The runner reads them

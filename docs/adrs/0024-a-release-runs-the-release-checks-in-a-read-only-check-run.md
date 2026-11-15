@@ -91,7 +91,7 @@ one `waiting` check, open or done. For each of them:
 
 | Case                                                       | Result                                                         |
 | ---------------------------------------------------------- | -------------------------------------------------------------- |
-| The PR is in another repo than Watch Tower, and the runner can read the origin of its cli checkout | Drop with `other-repo`. The runner reads GitHub only for a URL that does not have the target name: one read of the repo gives its current name. When the runner cannot read that origin, the poll does not drop the check for its repo, and the rows below apply. |
+| The PR is in another repo than Watch Tower, and the runner can read the origin of its cli checkout | Drop with `other-repo`. The runner reads GitHub only for a URL that does not have the name of the target repo: one read of the repo gives its current name. When the runner cannot read that origin, the poll does not drop the check for its repo, and the rows below apply. |
 | A done watch, and its PR is `CLOSED`                       | Drop with `closed`.                                            |
 | An open watch, and its PR is `CLOSED`                      | Nothing: the user can reopen the PR.                           |
 | A done watch, and its PR merged into the base, or a stacked PR whose chain landed | `POST /watches/:id/merged` sets `prMergedAt`. The watch stays done. |
