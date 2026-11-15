@@ -51,6 +51,7 @@ import {
   chats,
   checks,
   fields,
+  questions,
   releases,
   type Row,
   runnerReport,
@@ -429,12 +430,12 @@ export async function insertRun(
 // chat-reply message goes to a later run of the watch, but a Fix here message that waits is withdrawn
 // (withdrawWaitingFixes). The wakeup of a turn that the agent started has an ack from the runner already, so the stop
 // does not change it. The runner gets a run-stopped wakeup.
-// by: who stopped it with POST /runs/:id/stop. Null for a stop of the api.
-export async function stopRun(tx: Store, run: RunRow, error: string, by: { actor: Actor; via: Via } | null = null): Promise<RunRow> {
+// by: who stopped it: the user or the overseer (POST /runs/:id/stop), or watchtower (endWatchesOf). Each stop has one.
+export async function stopRun(tx: Store, run: RunRow, error: string, by: { actor: Actor; via: Via }): Promise<RunRow> {
   const at = now();
   const [row] = await tx
     .update(runs)
-    .set({ status: "failed", error, stoppedAt: at, stoppedBy: by?.actor ?? null, stoppedVia: by?.via ?? null, turnWakeupId: null, forcedAt: null, updatedAt: at, statusAt: at })
+    .set({ status: "failed", error, stoppedAt: at, stoppedBy: by.actor, stoppedVia: by.via, turnWakeupId: null, forcedAt: null, updatedAt: at, statusAt: at })
     .where(eq(runs.id, run.id))
     .returning(fields(runs));
   const acked = await tx
@@ -639,7 +640,16 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         // sets bundleVersionId, null when the input has none.
         // Only an ops run has a summary and a follow-up. The API drops them on the other kinds, as it drops each key
         // that it does not know.
-        const { chatBefore = null, bundleVersionId, summary, opsFollowUp, wakeupId: _wakeup, runner: _runner, ...other } = input;
+        const {
+          chatBefore = null,
+          bundleVersionId,
+          summary,
+          opsFollowUp,
+          wakeupId: _wakeup,
+          runner: _runner,
+          closeQuestions,
+          ...other
+        } = input;
         const set = run.kind === "ops" ? { ...other, summary, opsFollowUp } : other;
         const at = now();
         // A chat turn that ends in the status of chatBefore does not change the status for the user: the end of the
@@ -694,6 +704,14 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         // size, so the read checks above stop a second change to running and a change to waiting of a run that
         // is not running. The WHERE is a second protection.
         if (!row) throw conflict(input.status === "waiting" ? RUN_IS_NOT_RUNNING : RUN_IS_RUNNING);
+        // The failed run reads no answer, so its open questions get one from watchtower with no wakeup, as at Close of a
+        // chat. Else they stay open and block Mark done (WT-704).
+        if (closeQuestions !== undefined) {
+          await tx
+            .update(questions)
+            .set({ status: "answered", answerText: closeQuestions, answeredBy: "watchtower", answeredAt: at })
+            .where(and(eq(questions.runId, run.id), eq(questions.status, "open")));
+        }
         // The agent of the run has its first Agent SDK session: it can resume. Each user message of the
         // watch that waits then gets a chat-reply wakeup for the run. The wakeups come before the end of an
         // ops watch, so that its checks of Mark done see them and the watch stays open.

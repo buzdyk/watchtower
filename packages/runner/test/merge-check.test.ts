@@ -71,6 +71,8 @@ function setup(
   // The watch that the check reads again before a merge: the same PR, and no active run.
   fake.watches.get.mockImplementation(async (id) => watchWithRuns({ id, prUrl, runs: [run({ watchId: id, kind: "handoff", status: "done" })] }));
   fake.reviews.list.mockResolvedValue([closedRound()]);
+  // The reviewer run of the round (run2): a done handoff run of the watch.
+  fake.runs.get.mockImplementation(async (id) => run({ id, watchId: "w1", kind: "handoff", status: "done" }));
   const later = () => (now += 60_000);
   return { fake, github, runner, lines, later };
 }
@@ -99,6 +101,69 @@ describe("the merge check", () => {
     expect(lines).toEqual([`merge verdict WT-12: merge at ccccccc`, `merge verdict WT-12: merged ${prUrl} at ccccccc`]);
   });
 
+  // The Quint witness runnerHoldsAfterFailedHandoffTest: a handoff run that closes its round at the head and then
+  // fails, as after a crash.
+  it("holds a PR whose reviewer run of the round failed after it closed the round, and merges after a resume ends it done", async () => {
+    const { fake, github, runner, later } = setup([watchRow({ latestRun: run({ id: "run2", kind: "handoff", status: "failed" }) })]);
+    fake.runs.get.mockResolvedValue(run({ id: "run2", watchId: "w1", kind: "handoff", status: "failed" }));
+    await runner.checkMergeVerdicts();
+    expect(fake.runs.get).toHaveBeenCalledWith("run2");
+    expect(fake.watches.mergeVerdict).toHaveBeenCalledWith("w1", { prUrl, decision: "hold", reasons: ["the reviewer run of the round failed"], headSha: HEAD_SHA });
+    expect(github.mergePr).not.toHaveBeenCalled();
+    // A resume ends the run done: the next check merges.
+    fake.runs.get.mockResolvedValue(run({ id: "run2", watchId: "w1", kind: "handoff", status: "done" }));
+    fake.inProgress.list.mockResolvedValue([watchRow({ mergeVerdict: { decision: "hold", reasons: ["the reviewer run of the round failed"], headSha: HEAD_SHA, at } })]);
+    later();
+    await runner.checkMergeVerdicts();
+    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "merge", reasons: [], headSha: HEAD_SHA });
+    expect(github.mergePr).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl, headSha: HEAD_SHA });
+  });
+
+  // The api refuses a resume of a stopped run: the hold stays.
+  it("holds a PR whose reviewer run of the round the user stopped", async () => {
+    const { fake, github, runner, later } = setup([watchRow({ latestRun: run({ id: "run2", kind: "handoff", status: "failed" }) })]);
+    fake.runs.get.mockResolvedValue(run({ id: "run2", watchId: "w1", kind: "handoff", status: "failed", stoppedAt: at }));
+    const verdict = { prUrl, decision: "hold", reasons: ["the reviewer run of the round failed"], headSha: HEAD_SHA };
+    await runner.checkMergeVerdicts();
+    expect(fake.watches.mergeVerdict).toHaveBeenCalledWith("w1", verdict);
+    later();
+    await runner.checkMergeVerdicts();
+    expect(fake.watches.mergeVerdict).toHaveBeenCalledTimes(2);
+    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", verdict);
+    expect(github.mergePr).not.toHaveBeenCalled();
+  });
+
+  it("holds a PR whose reviewer run handed back the PR", async () => {
+    const { fake, github, runner } = setup([watchRow()]);
+    fake.runs.get.mockResolvedValue(run({ id: "run2", watchId: "w1", kind: "handoff", status: "done", handedBack: true }));
+    await runner.checkMergeVerdicts();
+    const reasons = ["the reviewer run of the round handed back the PR"];
+    expect(fake.watches.mergeVerdict).toHaveBeenCalledWith("w1", { prUrl, decision: "hold", reasons, headSha: HEAD_SHA });
+    expect(github.mergePr).not.toHaveBeenCalled();
+  });
+
+  it("keeps the stored verdict when the check cannot read the reviewer run, and logs one line", async () => {
+    const stored = { decision: "hold" as const, reasons: ["checks pending: test"], headSha: HEAD_SHA, at };
+    const { fake, github, runner, lines, later } = setup([watchRow({ mergeVerdict: stored })]);
+    fake.runs.get.mockRejectedValue(new Error("HTTP 500"));
+    await runner.checkMergeVerdicts();
+    later();
+    await runner.checkMergeVerdicts();
+    expect(fake.runs.get).toHaveBeenCalledTimes(2);
+    expect(fake.watches.mergeVerdict).not.toHaveBeenCalled();
+    expect(github.mergePr).not.toHaveBeenCalled();
+    expect(lines).toEqual(["merge verdict WT-12: Error: the runner cannot read the reviewer run run2 of the round: HTTP 500"]);
+  });
+
+  it("holds a PR whose reviewer run is not a run of the watch", async () => {
+    const { fake, github, runner } = setup([watchRow()]);
+    fake.runs.get.mockResolvedValue(run({ id: "run2", watchId: "w2", kind: "handoff", status: "done" }));
+    await runner.checkMergeVerdicts();
+    const reasons = ["the reviewer run of the round is a run of another watch"];
+    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "hold", reasons, headSha: HEAD_SHA });
+    expect(github.mergePr).not.toHaveBeenCalled();
+  });
+
   it("holds the test PR of release_test_pr, also when the rule gives merge, and names it (ADR 0027)", async () => {
     const repos = { target: "buzdyk/watchtower" };
     const { fake, github, runner, lines } = setup([watchRow()], { releaseTestPr: 9, repos });
@@ -123,6 +188,30 @@ describe("the merge check", () => {
     const { github, runner } = setup([watchRow()], { releaseTestPr: 9, repos });
     await runner.checkMergeVerdicts();
     expect(github.mergePr).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl, headSha: HEAD_SHA });
+  });
+
+  it("holds the test PR whose URL has an old name of the target repo", async () => {
+    const repos = { target: "acme/product" };
+    const { fake, github, runner } = setup([watchRow()], { releaseTestPr: 9, repos });
+    github.repoInfo.mockResolvedValue({ fullName: "acme/product", gitHubName: "acme/product", defaultBranch: "main" });
+    const moved = "d".repeat(40);
+    github.prMergeInput.mockResolvedValue({ ...(await github.prMergeInput({ cwd: "/repo", url: prUrl })), headSha: moved });
+    github.ownCommits.mockResolvedValue([]);
+    await runner.checkMergeVerdicts();
+    expect(github.repoInfo).toHaveBeenCalledTimes(1);
+    const reason = "PR #9 is the test PR of release_test_pr: the runner does not merge it (ADR 0027)";
+    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "hold", reasons: [reason], headSha: moved });
+    expect(github.mergePr).not.toHaveBeenCalled();
+  });
+
+  it("holds a PR at the head of its round when the runner cannot read the current name of its repo", async () => {
+    const repos = { target: "acme/product" };
+    const { fake, github, runner } = setup([watchRow()], { releaseTestPr: 9, repos });
+    github.repoInfo.mockRejectedValue(new Error("gh api failed: HTTP 502"));
+    await runner.checkMergeVerdicts();
+    const reason = `the runner cannot read the current name of the repo of ${prUrl}: gh api failed: HTTP 502`;
+    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "hold", reasons: [reason], headSha: HEAD_SHA });
+    expect(github.mergePr).not.toHaveBeenCalled();
   });
 
   it("merges nothing when the store of the verdict fails", async () => {
@@ -313,6 +402,48 @@ describe("the merge check", () => {
     expect(github.fetch).not.toHaveBeenCalled();
     const reason = `pushed after review: ${HEAD_SHA} → ${moved}, and the runner cannot read the commits between`;
     expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "hold", reasons: [reason], headSha: moved });
+    expect(github.mergePr).not.toHaveBeenCalled();
+  });
+
+  it("reads the commits after the round of a PR whose URL has an old name of root", async () => {
+    const repos = { target: "acme/product" };
+    const { fake, github, runner } = setup([watchRow()], { repos });
+    github.repoInfo.mockResolvedValue({ fullName: "acme/product", gitHubName: "acme/product", defaultBranch: "main" });
+    const moved = "d".repeat(40);
+    github.prMergeInput.mockResolvedValue({ ...(await github.prMergeInput({ cwd: "/repo", url: prUrl })), headSha: moved });
+    github.ownCommits.mockResolvedValue([]);
+    await runner.checkMergeVerdicts();
+    expect(github.repoInfo).toHaveBeenCalledWith({ cwd: "/repo", repo: "buzdyk/watchtower" });
+    expect(github.ownCommits).toHaveBeenCalledWith({ cwd: "/repo", from: HEAD_SHA, to: moved, base: "main" });
+    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "merge", reasons: [], headSha: moved });
+  });
+
+  it("holds a push after the review, with no read of git, when GitHub gives 404 for the repo of the PR", async () => {
+    const repos = { target: "acme/product" };
+    const { fake, github, runner, lines } = setup([watchRow()], { repos });
+    github.repoInfo.mockResolvedValue(null);
+    const moved = "d".repeat(40);
+    github.prMergeInput.mockResolvedValue({ ...(await github.prMergeInput({ cwd: "/repo", url: prUrl })), headSha: moved });
+    await runner.checkMergeVerdicts();
+    expect(github.ownCommits).not.toHaveBeenCalled();
+    expect(github.fetch).not.toHaveBeenCalled();
+    const reason = `pushed after review: ${HEAD_SHA} → ${moved}, and the runner cannot read the commits between`;
+    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "hold", reasons: [reason], headSha: moved });
+    // A 404 is a repo that is not the target, not a failed read of the name.
+    expect(lines.filter((line) => line.includes("cannot read the current name"))).toEqual([]);
+  });
+
+  it("holds a push after the review, with no read of git, when the runner cannot read the current name of the repo", async () => {
+    const repos = { target: "acme/product" };
+    const { fake, github, runner, lines } = setup([watchRow()], { repos });
+    github.repoInfo.mockRejectedValue(new Error("gh api failed: HTTP 502"));
+    const moved = "d".repeat(40);
+    github.prMergeInput.mockResolvedValue({ ...(await github.prMergeInput({ cwd: "/repo", url: prUrl })), headSha: moved });
+    await runner.checkMergeVerdicts();
+    expect(github.ownCommits).not.toHaveBeenCalled();
+    const reason = `pushed after review: ${HEAD_SHA} → ${moved}, and the runner cannot read the commits between`;
+    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "hold", reasons: [reason], headSha: moved });
+    expect(lines).toContain(`merge verdict WT-12: the runner cannot read the current name of the repo of ${prUrl}: gh api failed: HTTP 502`);
     expect(github.mergePr).not.toHaveBeenCalled();
   });
 

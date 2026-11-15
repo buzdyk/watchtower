@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, count, desc, eq, exists, inArray, isNotNull, isNull, ne, notExists, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, exists, gt, inArray, isNotNull, isNull, ne, notExists, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { Hono } from "hono";
 import {
   ActivityListQuery,
@@ -179,7 +180,7 @@ export async function reopenForRun(store: Store, run: { watchId: string | null }
   const watch = await requireWatch(store, run.watchId);
   if (!watch.doneAt) return;
   if (watch.issue && ((await leftTeam(store, watch.issue)) || (await openWatchOf(store, watch.issue)))) return;
-  await store.update(watches).set({ doneAt: null, doneBy: null, doneVia: null }).where(eq(watches.id, watch.id));
+  await store.update(watches).set({ doneAt: null, doneBy: null, doneVia: null, doneReason: null }).where(eq(watches.id, watch.id));
 }
 
 // True while an answer to a question or to the findings of a review waits for its run: the runner did not give it
@@ -202,14 +203,31 @@ export async function answerWaits(store: Reader, watchId: string): Promise<boole
   return answer !== undefined;
 }
 
+// A later round on the same repo and PR as the outer reviews row, in the order of GET /reviews (createdAt, then seq).
+// The repo matches with no regard to letter case, as in GET /reviews.
+function laterRound(store: Store) {
+  const later = alias(reviews, "later_reviews");
+  return store
+    .select({ id: later.id })
+    .from(later)
+    .where(
+      and(
+        sql`lower(${later.repo}) = lower(${reviews.repo})`,
+        eq(later.pr, reviews.pr),
+        or(gt(later.createdAt, reviews.createdAt), and(eq(later.createdAt, reviews.createdAt), gt(later.seq, reviews.seq))),
+      ),
+    );
+}
+
 // The check of Mark done that keeps the watch open, with the text of its 409. Null when all the checks pass.
 // A queued run would start after the end, so it blocks the same as a running, waiting or interrupted run. An open
 // question blocks, because its answer resumes the run. An open question of a stopped run does not block: its answer is
 // stored, and it resumes no run. An open finding in a review of a run of the watch blocks: a finding with no answer, or
 // a finding with a disputed answer. An open finding of a review whose reviewer run is stopped does not block: no
-// verdict comes from that run. A message that waits for the agent blocks, because it resumes the run (messageWaits:
-// after a merge, only a message with a wakeup that waits). An answer that
-// waits for its run blocks, because the resume of a done watch fails. An extraction that the runner files is still
+// verdict comes from that run. An open finding of a round with a later round on the same repo and PR does not block:
+// the later round replaces it, as in the merge check of the runner. A message that waits for the agent blocks, because
+// it resumes the run (messageWaits: after a merge, only a message with a wakeup that waits). An answer that waits for
+// its run blocks, because the resume of a done watch fails. An extraction that the runner files is still
 // unfiled. The unfiled check is last, and the merged-PR check of the runner matches its text with isUnfiledBlock: when
 // it is the block, the runner files the leftover extractions (ADR 0016).
 // skip: a run that does not block.
@@ -237,7 +255,14 @@ export async function doneBlocker(store: Store, watch: Watch, skip?: string): Pr
       .from(findings)
       .innerJoin(reviews, eq(reviews.id, findings.reviewId))
       .innerJoin(runs, eq(runs.id, reviews.reviewerRunId))
-      .where(and(eq(runs.watchId, watch.id), eq(findings.status, "open"), isNull(runs.stoppedAt)))
+      .where(
+        and(
+          eq(runs.watchId, watch.id),
+          eq(findings.status, "open"),
+          isNull(runs.stoppedAt),
+          notExists(laterRound(store)),
+        ),
+      )
       .limit(1),
   );
   if (finding) return "a review of the watch has an open finding";
@@ -271,22 +296,22 @@ export async function closeWaits(store: Store, watchId: string) {
     );
 }
 
-// Who closes a watch: the actor and the via of doneBy and doneVia.
+// Who marks a watch done: the actor and the via of doneBy and doneVia.
 export type DoneBy = { actor: Actor; via: Via };
 
 // The watch closes with no PR after the checks of Mark done (doneBlocker), with the close steps of Mark done: the
 // waits close (closeWaits), and a watch with no PR drops its waiting checks (dropChecks). A done watch keeps its
 // doneAt. A blocker keeps the watch open: a later event tries the close again. True when the watch closed.
-// by: the writer of the act that closes the watch (ADR 0040), for example the Drop of the overseer. Without by,
-// doneBy and doneVia are null.
-export async function closeIfNoBlocker(tx: Store, watchId: string, at: string, by?: DoneBy): Promise<boolean> {
+// The close is a close of Watch Tower (ADR 0040): doneBy is watchtower and doneVia is null. The act that comes
+// before it, for example the Drop of the user, keeps its own writer.
+export async function closeIfNoBlocker(tx: Store, watchId: string, at: string): Promise<boolean> {
   const watch = await requireWatch(tx, watchId);
   if (watch.doneAt || (await doneBlocker(tx, watch))) return false;
   await closeWaits(tx, watch.id);
   await dropChecks(tx, watch);
   await tx
     .update(watches)
-    .set({ doneAt: at, doneBy: by?.actor ?? null, doneVia: by?.via ?? null })
+    .set({ doneAt: at, doneBy: "watchtower", doneVia: null, doneReason: null })
     .where(eq(watches.id, watch.id));
   return true;
 }
@@ -335,9 +360,8 @@ export async function closePublishedParent(tx: Store, watchId: string, at: strin
 
 // An unfiled extraction is a blocker of Mark done. When an extraction is filed or dropped, a watch that closes with
 // no PR tries the close again: a watch with an ops run or a check run, or a parent watch (isPublishedParent). A
-// watch of another kind waits for the merge of its PR or for Mark done. by: the writer of doneBy and doneVia
-// (closeIfNoBlocker).
-export async function closeAfterExtraction(tx: Store, watchId: string | null, by?: DoneBy): Promise<void> {
+// watch of another kind waits for the merge of its PR or for Mark done.
+export async function closeAfterExtraction(tx: Store, watchId: string | null): Promise<void> {
   if (watchId === null) return;
   const opsRun = await first(
     tx
@@ -346,7 +370,7 @@ export async function closeAfterExtraction(tx: Store, watchId: string | null, by
       .where(and(eq(runs.watchId, watchId), inArray(runs.kind, ["ops", "check"])))
       .limit(1),
   );
-  if (opsRun || (await isPublishedParent(tx, watchId))) await closeIfNoBlocker(tx, watchId, now(), by);
+  if (opsRun || (await isPublishedParent(tx, watchId))) await closeIfNoBlocker(tx, watchId, now());
 }
 
 // The waiting scoping run of the watch that waits only for the publish of its draft: the run holds the draft, the
@@ -397,7 +421,7 @@ async function markDone(store: Store, id: string, by: DoneBy): Promise<Watch> {
   await dropChecks(store, watch);
   const [done] = await store
     .update(watches)
-    .set({ doneAt: now(), doneBy: by.actor, doneVia: by.via })
+    .set({ doneAt: now(), doneBy: by.actor, doneVia: by.via, doneReason: null })
     .where(eq(watches.id, watch.id))
     .returning(watchFields);
   return done!;
@@ -422,7 +446,7 @@ async function markMerged(store: Store, id: string, prUrl: string, mergedAt: str
   const at = now();
   const [done] = await store
     .update(watches)
-    .set({ prMergedAt, mergeDoneAt: at, doneAt: at, doneBy: null, doneVia: null })
+    .set({ prMergedAt, mergeDoneAt: at, doneAt: at, doneBy: null, doneVia: null, doneReason: null })
     .where(eq(watches.id, watch.id))
     .returning(watchFields);
   return { watch: done!, blocked: null };
@@ -440,7 +464,7 @@ async function reopen(store: Store, id: string): Promise<Watch> {
   }
   const [row] = await store
     .update(watches)
-    .set({ doneAt: null, doneBy: null, doneVia: null })
+    .set({ doneAt: null, doneBy: null, doneVia: null, doneReason: null })
     .where(eq(watches.id, watch.id)).returning(watchFields);
   return row!;
 }

@@ -332,6 +332,39 @@ describe("claim", () => {
     ]);
   });
 
+  // A handoff, merge or answer run reads the live issue at its claim too (WT-717). The API queues it with no check of
+  // the issue.
+  describe.each(["handoff", "merge", "answer"] as const)("a %s run", (kind) => {
+    const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
+
+    it.each([
+      ["Canceled", issue({ status: "Canceled" }), "WT-12 is Canceled."],
+      ["Done", issue({ status: "Done", closedAt: "2026-10-22T10:00:00.000Z" }), "WT-12 is Done."],
+      ["a close time", issue({ status: "In Review", closedAt: "2026-10-22T10:00:00.000Z" }), "WT-12 is In Review."],
+    ])("fails on an issue that is closed by %s, with no worktree, no fetch and no turn", async (_name, found, is) => {
+      const { fake, runner, calls, worktrees, github, runUpdates } = setup({ queue: [run({ kind })], found });
+      fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
+      await runner.claim();
+      await runner.idle();
+      expect(calls).toEqual([]);
+      expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
+      expect(github.findOpenPr).not.toHaveBeenCalled();
+      expect(github.fetch).not.toHaveBeenCalled();
+      // No handoff shape, and no other write: only the failure.
+      expect(runUpdates()).toEqual([["run1", { status: "failed", error: `${is} A ${kind} run needs an open issue.`, runner: RUNNER_ID }]]);
+    });
+
+    it("starts on an open issue in In Review", async () => {
+      const { fake, runner, calls, worktrees } = setup({ queue: [run({ kind })], found: issue({ status: "In Review" }) });
+      fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
+      await runner.claim();
+      await runner.idle();
+      expect(worktrees.ensureWorktree).toHaveBeenCalled();
+      expect(calls).toHaveLength(1);
+      expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: "failed" }));
+    });
+  });
+
   it.each(["Backlog", "Scoping", "Todo", "In Progress", "In Review"])("starts a scoping run on an open issue in %s", async (status) => {
     const { fake, runner, calls } = setup({ queue: [run({ kind: "scoping" })], found: issue({ status }) });
     await runner.claim();
@@ -4276,10 +4309,10 @@ describe("handoff runs", () => {
     });
     fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl: "https://github.com/old/watchtower/pull/9" }));
     github.findOpenPr.mockResolvedValueOnce({ url: prUrl, base: "main", createdAt: PR_OPENED_AT });
-    github.repoName.mockResolvedValue("buzdyk/watchtower");
+    github.repoInfo.mockResolvedValue({ fullName: "buzdyk/watchtower", gitHubName: "buzdyk/watchtower", defaultBranch: "main" });
     await runner.claim();
     await runner.idle();
-    expect(github.repoName).toHaveBeenCalledWith({ cwd: "/repo", repo: "old/watchtower" });
+    expect(github.repoInfo).toHaveBeenCalledWith({ cwd: "/repo", repo: "old/watchtower" });
     expect(calls[0]!.prompt).toBe(SAFE_PROMPT);
     expect(github.setPrBody).toHaveBeenCalledWith(expect.objectContaining({ url: prUrl }));
     expect(fake.watches.setPr).not.toHaveBeenCalled();
@@ -4294,7 +4327,7 @@ describe("handoff runs", () => {
     github.findOpenPr.mockResolvedValueOnce({ url: other, base: "main", createdAt: PR_OPENED_AT });
     await runner.claim();
     await runner.idle();
-    expect(github.repoName).toHaveBeenCalledWith({ cwd: "/repo", repo: "buzdyk/watchtower" });
+    expect(github.repoInfo).toHaveBeenCalledWith({ cwd: "/repo", repo: "buzdyk/watchtower" });
     expect(calls).toHaveLength(0);
     expect(fake.watches.setPr).not.toHaveBeenCalled();
     expect(runUpdates()).toEqual([
@@ -4306,7 +4339,7 @@ describe("handoff runs", () => {
     const { fake, runner, calls, github, runUpdates } = setup({ queue: [handoffRun()], found: inReview });
     fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl: "https://github.com/old/watchtower/pull/9" }));
     github.findOpenPr.mockResolvedValueOnce({ url: prUrl, base: "main", createdAt: PR_OPENED_AT });
-    github.repoName.mockRejectedValue(new Error("gh api failed: HTTP 502"));
+    github.repoInfo.mockRejectedValue(new Error("gh api failed: HTTP 502"));
     await runner.claim();
     await runner.idle();
     expect(calls).toHaveLength(0);
@@ -5798,16 +5831,16 @@ describe("merge runs that the runner queues", () => {
 
   it("queue a merge run when the repo moved and the open PR of the branch is the PR of the watch", async () => {
     const { fake, runner, github } = behind([watchRow({ prUrl: "https://github.com/old/watchtower/pull/9" })]);
-    github.repoName.mockResolvedValue("buzdyk/watchtower");
+    github.repoInfo.mockResolvedValue({ fullName: "buzdyk/watchtower", gitHubName: "buzdyk/watchtower", defaultBranch: "main" });
     await runner.queueMerges();
-    expect(github.repoName).toHaveBeenCalledWith({ cwd: "/repo", repo: "old/watchtower" });
+    expect(github.repoInfo).toHaveBeenCalledWith({ cwd: "/repo", repo: "old/watchtower" });
     expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge", baseSha: MAIN_SHA });
   });
 
   it("queue a merge run when the open PR of the branch has the repo of the watch in another case", async () => {
     const { fake, runner, github } = behind([watchRow({ prUrl: "https://github.com/old/watchtower/pull/9" })]);
     github.findOpenPr.mockResolvedValue({ url: "https://github.com/Buzdyk/Watchtower/pull/9", base: "main", createdAt: PR_OPENED_AT });
-    github.repoName.mockResolvedValue("buzdyk/watchtower");
+    github.repoInfo.mockResolvedValue({ fullName: "buzdyk/watchtower", gitHubName: "buzdyk/watchtower", defaultBranch: "main" });
     await runner.queueMerges();
     expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge", baseSha: MAIN_SHA });
   });
@@ -5816,46 +5849,49 @@ describe("merge runs that the runner queues", () => {
     const old = "https://github.com/old/watchtower/pull/9";
     const { fake, runner, github, runUpdates } = behind([watchRow({ prUrl: old })], { found: issue({ status: "In Review" }) });
     fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl: old }));
-    github.repoName.mockResolvedValue("buzdyk/watchtower");
+    github.repoInfo.mockResolvedValue({ fullName: "buzdyk/watchtower", gitHubName: "buzdyk/watchtower", defaultBranch: "main" });
     await runner.queueMerges();
     expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge", baseSha: MAIN_SHA });
     fake.runs.claim.mockResolvedValueOnce(run({ kind: "merge" }));
     await runner.claim();
     await runner.idle();
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
-    expect(github.repoName).toHaveBeenCalledTimes(1);
+    expect(github.repoInfo).toHaveBeenCalledTimes(1);
   });
 
   // The rows of the match of the open PR of the branch to the PR of the watch (WT-693).
   it("match the open PR of the same repo and number with no read of the repo name", async () => {
     const { fake, runner, github } = behind([watchRow()]);
     await runner.queueMerges();
-    expect(github.repoName).not.toHaveBeenCalled();
+    expect(github.repoInfo).not.toHaveBeenCalled();
     expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge", baseSha: MAIN_SHA });
   });
 
   it("read the current name of a repo once while it matches the repo of the open PR", async () => {
     const { fake, runner, github, later } = behind([watchRow({ prUrl: "https://github.com/old/watchtower/pull/9" })]);
-    github.repoName.mockResolvedValue("buzdyk/watchtower");
+    github.repoInfo.mockResolvedValue({ fullName: "buzdyk/watchtower", gitHubName: "buzdyk/watchtower", defaultBranch: "main" });
     await runner.queueMerges();
     fake.runs.create.mockClear();
     github.head.mockResolvedValue("e".repeat(40));
     later();
     await runner.queueMerges();
     expect(fake.runs.create).toHaveBeenCalledTimes(1);
-    expect(github.repoName).toHaveBeenCalledTimes(1);
+    expect(github.repoInfo).toHaveBeenCalledTimes(1);
   });
 
   it("read the current name of a repo again when the repo moves a second time", async () => {
     const { fake, runner, github, later } = behind([watchRow({ prUrl: "https://github.com/old/watchtower/pull/9" })]);
-    github.repoName.mockResolvedValueOnce("buzdyk/watchtower").mockResolvedValue("newer/watchtower");
+    github.repoInfo
+      .mockResolvedValueOnce({ fullName: "buzdyk/watchtower", gitHubName: "buzdyk/watchtower", defaultBranch: "main" })
+      .mockResolvedValue({ fullName: "newer/watchtower", gitHubName: "newer/watchtower", defaultBranch: "main" });
     await runner.queueMerges();
     expect(fake.runs.create).toHaveBeenCalledTimes(1);
     github.findOpenPr.mockResolvedValue({ url: "https://github.com/newer/watchtower/pull/9", base: "main", createdAt: PR_OPENED_AT });
     github.head.mockResolvedValue("e".repeat(40));
     later();
     await runner.queueMerges();
-    expect(github.repoName).toHaveBeenCalledTimes(2);
+    expect(github.repoInfo).toHaveBeenCalledTimes(2);
+    expect(github.repoInfo).toHaveBeenLastCalledWith({ cwd: "/repo", repo: "old/watchtower", fresh: true });
     expect(fake.runs.create).toHaveBeenCalledTimes(2);
   });
 
@@ -5865,7 +5901,7 @@ describe("merge runs that the runner queues", () => {
     const { fake, runner, github } = behind([watchRow()], { log: (line) => lines.push(line) });
     github.findOpenPr.mockResolvedValue({ url: other, base: "main", createdAt: PR_OPENED_AT });
     await runner.queueMerges();
-    expect(github.repoName).toHaveBeenCalledWith({ cwd: "/repo", repo: "buzdyk/watchtower" });
+    expect(github.repoInfo).toHaveBeenCalledWith({ cwd: "/repo", repo: "buzdyk/watchtower" });
     expect(fake.runs.create).not.toHaveBeenCalled();
     expect(lines).toEqual([`merge check WT-12: the open PR of ${branch} is ${other}, not the PR of the watch ${prUrl}`]);
   });
@@ -5874,7 +5910,7 @@ describe("merge runs that the runner queues", () => {
     const { fake, runner, github } = behind([watchRow()]);
     github.findOpenPr.mockResolvedValue({ url: "https://github.com/buzdyk/watchtower/pull/10", base: "main", createdAt: PR_OPENED_AT });
     await runner.queueMerges();
-    expect(github.repoName).not.toHaveBeenCalled();
+    expect(github.repoInfo).not.toHaveBeenCalled();
     expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
@@ -5883,7 +5919,9 @@ describe("merge runs that the runner queues", () => {
     const { fake, runner, github, later } = behind([watchRow({ prUrl: "https://github.com/old/watchtower/pull/9" })], {
       log: (line) => lines.push(line),
     });
-    github.repoName.mockRejectedValueOnce(new Error("gh api failed: HTTP 502")).mockResolvedValue("buzdyk/watchtower");
+    github.repoInfo
+      .mockRejectedValueOnce(new Error("gh api failed: HTTP 502"))
+      .mockResolvedValue({ fullName: "buzdyk/watchtower", gitHubName: "buzdyk/watchtower", defaultBranch: "main" });
     await runner.queueMerges();
     expect(fake.runs.create).not.toHaveBeenCalled();
     expect(lines).toContain("merge check WT-12: Error: gh api failed: HTTP 502");
@@ -5891,7 +5929,7 @@ describe("merge runs that the runner queues", () => {
     later();
     await runner.queueMerges();
     expect(github.findOpenPr).toHaveBeenCalledTimes(2);
-    expect(github.repoName).toHaveBeenCalledTimes(2);
+    expect(github.repoInfo).toHaveBeenCalledTimes(2);
     expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge", baseSha: MAIN_SHA });
   });
 
@@ -5902,7 +5940,7 @@ describe("merge runs that the runner queues", () => {
     const { fake, runner, github, later } = behind([watchRow({ prUrl: "https://github.com/old/watchtower/pull/9" })], {
       log: (line) => lines.push(line),
     });
-    github.repoName.mockResolvedValue(null);
+    github.repoInfo.mockResolvedValue(null);
     await runner.queueMerges();
     expect(fake.runs.create).not.toHaveBeenCalled();
     expect(lines).toEqual([
@@ -5911,7 +5949,8 @@ describe("merge runs that the runner queues", () => {
     later();
     await runner.queueMerges();
     expect(github.findOpenPr).toHaveBeenCalledTimes(1);
-    expect(github.repoName).toHaveBeenCalledTimes(1);
+    // The name from the hourly cache, then a fresh read.
+    expect(github.repoInfo.mock.calls).toEqual([[{ cwd: "/repo", repo: "old/watchtower" }], [{ cwd: "/repo", repo: "old/watchtower", fresh: true }]]);
     expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
@@ -6654,7 +6693,7 @@ describe("watches that the merge of their PR ends", () => {
       bases(github, { "greg/wt-11": openPr(8, "main") });
       await runner.checkMergedPrs();
       expect(github.branchPrs).toHaveBeenCalledWith({ cwd: "/repo", branch: "greg/wt-11" });
-      expect(github.defaultBranch).not.toHaveBeenCalled();
+      expect(github.repoInfo).not.toHaveBeenCalled();
       expect(github.retargetPr).not.toHaveBeenCalled();
       expect(fake.watches.merged).not.toHaveBeenCalled();
       expect(lines).toEqual([]);
@@ -6948,7 +6987,7 @@ describe("watches that the merge of their PR ends", () => {
       const { fake, runner, github, lines } = other();
       github.prState.mockResolvedValue({ state: "OPEN", mergedAt: null, base: "main" });
       await runner.checkMergedPrs();
-      expect(github.defaultBranch).toHaveBeenCalledWith({ cwd: "/repo", repo: "buzdyk/watchtower" });
+      expect(github.repoInfo).toHaveBeenCalledWith({ cwd: "/repo", repo: "buzdyk/watchtower" });
       expect(github.branchPrs).not.toHaveBeenCalled();
       expect(github.retargetPr).not.toHaveBeenCalled();
       expect(fake.watches.merged).not.toHaveBeenCalled();
@@ -7023,7 +7062,7 @@ describe("watches that the merge of their PR ends", () => {
       const { fake, runner, github, lines } = other();
       github.prState.mockResolvedValue({ state: "CLOSED", mergedAt: null, base: "greg/wt-11" });
       await runner.checkMergedPrs();
-      expect(github.defaultBranch).not.toHaveBeenCalled();
+      expect(github.repoInfo).not.toHaveBeenCalled();
       expect(github.branchPrs).not.toHaveBeenCalled();
       expect(github.retargetPr).not.toHaveBeenCalled();
       expect(fake.watches.merged).not.toHaveBeenCalled();
@@ -7037,7 +7076,7 @@ describe("watches that the merge of their PR ends", () => {
       github.prState.mockResolvedValueOnce({ state: "OPEN", mergedAt: null, base: "greg/wt-11" });
       chain(github, "OPEN");
       await runner.checkMergedPrs();
-      expect(github.defaultBranch).not.toHaveBeenCalled();
+      expect(github.repoInfo).not.toHaveBeenCalled();
       expect(github.branchPrs.mock.calls).toEqual([[{ cwd: "/repo", branch: "greg/wt-11" }]]);
       expect(github.retargetPr).toHaveBeenCalledWith({ cwd: "/repo", url: target, base: "develop" });
       expect(fake.watches.merged).not.toHaveBeenCalled();
@@ -7049,13 +7088,94 @@ describe("watches that the merge of their PR ends", () => {
       const unread = open([watchRow()], { target: null }, "develop");
       unread.github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "develop" });
       await unread.runner.checkMergedPrs();
-      expect(unread.github.defaultBranch).not.toHaveBeenCalled();
+      expect(unread.github.repoInfo).not.toHaveBeenCalled();
       expect(unread.fake.watches.merged).toHaveBeenCalledWith("w1", { prUrl, mergedAt });
       const notGitHub = other([watchRow({ prUrl: url })]);
       notGitHub.github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "develop" });
       await notGitHub.runner.checkMergedPrs();
-      expect(notGitHub.github.defaultBranch).not.toHaveBeenCalled();
+      expect(notGitHub.github.repoInfo).not.toHaveBeenCalled();
       expect(notGitHub.fake.watches.merged).toHaveBeenCalledWith("w1", { prUrl: url, mergedAt });
+    });
+
+    // A deleted repo, or a repo that the token cannot read: the base of the PR is not known (WT-691).
+    it("not retarget and not end the watch, with one line, when GitHub gives 404 for the repo of the PR", async () => {
+      const { fake, runner, github, lines } = other();
+      github.repoInfo.mockResolvedValue(null);
+      github.prState.mockResolvedValue({ state: "OPEN", mergedAt: null, base: "greg/wt-11" });
+      chain(github, "MERGED");
+      await runner.checkMergedPrs();
+      expect(github.retargetPr).not.toHaveBeenCalled();
+      expect(fake.watches.merged).not.toHaveBeenCalled();
+      expect(lines).toEqual([`merged check WT-12: Error: gh api gave HTTP 404 for the repo of ${prUrl}`]);
+    });
+
+    // The repo of the PR moved: the chain is read in the repo by its current name, and the default branch is the
+    // default branch of that repo (WT-691).
+    it("walk the chain in the repo by its current name, and retarget to its default branch, when the repo of the PR moved", async () => {
+      const { fake, runner, github, lines } = other();
+      github.repoInfo.mockResolvedValue({ fullName: "greg/watchtower", gitHubName: "Greg/Watchtower", defaultBranch: "trunk" });
+      github.prState.mockResolvedValue({ state: "OPEN", mergedAt: null, base: "greg/wt-11" });
+      github.branchPrs.mockImplementation(async ({ branch, repo }) =>
+        branch === "greg/wt-11" && repo === "greg/watchtower"
+          ? [{ url: "https://github.com/greg/watchtower/pull/8", state: "MERGED", mergedAt: landedAt, base: "trunk" }]
+          : [],
+      );
+      await runner.checkMergedPrs();
+      expect(github.repoInfo).toHaveBeenCalledWith({ cwd: "/repo", repo: "buzdyk/watchtower" });
+      expect(github.branchPrs.mock.calls).toEqual([[{ cwd: "/repo", branch: "greg/wt-11", repo: "greg/watchtower" }]]);
+      expect(github.retargetPr).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl, base: "trunk" });
+      expect(fake.watches.merged).not.toHaveBeenCalled();
+      expect(lines).toEqual([`merged check WT-12: the base PR of ${prUrl} landed, so the runner retargets it to trunk`]);
+    });
+
+    // The URL has the name of the target repo before a rename: the PR is of the target repo (WT-691).
+    describe("whose URL has an old name of the target repo", () => {
+      const old = "https://github.com/buzdyk/oldname/pull/4";
+      function renamed() {
+        const ctx = other([watchRow({ prUrl: old })]);
+        ctx.github.repoInfo.mockResolvedValue({ fullName: "buzdyk/hapsland", gitHubName: "buzdyk/hapsland", defaultBranch: "main" });
+        return ctx;
+      }
+
+      it("not retarget an open PR on prBase when a PR from prBase merged into the default branch", async () => {
+        const { fake, runner, github, lines } = renamed();
+        github.prState.mockResolvedValue({ state: "OPEN", mergedAt: null, base: "develop" });
+        github.branchPrs.mockImplementation(async ({ branch }) =>
+          branch === "develop" ? [{ url: "https://github.com/buzdyk/hapsland/pull/2", state: "MERGED", mergedAt: landedAt, base: "main" }] : [],
+        );
+        await runner.checkMergedPrs();
+        expect(github.repoInfo).toHaveBeenCalledWith({ cwd: "/repo", repo: "buzdyk/oldname" });
+        expect(github.retargetPr).not.toHaveBeenCalled();
+        expect(fake.watches.merged).not.toHaveBeenCalled();
+        expect(lines).toEqual([]);
+      });
+
+      it("end the watch of a PR that merged into prBase, and walk the chain in root", async () => {
+        const { fake, runner, github, later } = renamed();
+        github.prState.mockResolvedValueOnce({ state: "MERGED", mergedAt, base: "develop" });
+        await runner.checkMergedPrs();
+        expect(fake.watches.merged).toHaveBeenCalledWith("w1", { prUrl: old, mergedAt });
+        fake.inProgress.list.mockResolvedValue([watchRow({ id: "w2", prUrl: old })]);
+        github.prState.mockResolvedValueOnce({ state: "OPEN", mergedAt: null, base: "greg/wt-11" });
+        chain(github, "OPEN");
+        later();
+        await runner.checkMergedPrs();
+        expect(github.branchPrs.mock.calls).toEqual([[{ cwd: "/repo", branch: "greg/wt-11" }]]);
+        expect(github.retargetPr).toHaveBeenCalledWith({ cwd: "/repo", url: old, base: "develop" });
+      });
+
+      it("not retarget and not end the watch, with one line, when the runner cannot read the current name", async () => {
+        const { fake, runner, github, lines, later } = other([watchRow({ prUrl: old })]);
+        github.repoInfo.mockRejectedValue(new Error("gh api failed: HTTP 502"));
+        github.prState.mockResolvedValue({ state: "OPEN", mergedAt: null, base: "develop" });
+        await runner.checkMergedPrs();
+        later();
+        await runner.checkMergedPrs();
+        expect(github.repoInfo).toHaveBeenCalledTimes(2);
+        expect(github.retargetPr).not.toHaveBeenCalled();
+        expect(fake.watches.merged).not.toHaveBeenCalled();
+        expect(lines).toEqual(["merged check WT-12: Error: gh api failed: HTTP 502"]);
+      });
     });
   });
 
@@ -7072,20 +7192,114 @@ describe("watches that the merge of their PR ends", () => {
       return ctx;
     }
 
-    it("drop the checks of a PR in another repo than the target repo of the WT runner, open or done, with no call to GitHub", async () => {
+    it("drop the checks of a PR in another repo than the target repo of the WT runner, open or done, with a read of the repo name and no read of the PR", async () => {
       const other = "https://github.com/Buzdyk/Hapsland/pull/3";
       const { fake, runner, github, lines } = poll([waiting({ prUrl: other }), waiting({ watchId: "w6", prUrl: other, doneAt: null })], {
         target: "buzdyk/watchtower",
       });
       fake.watches.dropChecks.mockResolvedValueOnce(dropped("other"));
       await runner.checkMergedPrs();
+      expect(github.repoInfo).toHaveBeenCalledWith({ cwd: "/repo", repo: "buzdyk/hapsland" });
       expect(github.prState).not.toHaveBeenCalled();
+      expect(fake.watches.setPr).not.toHaveBeenCalled();
       expect(fake.watches.dropChecks.mock.calls).toEqual([
         ["w5", { prUrl: other, reason: "other-repo" }],
         ["w6", { prUrl: other, reason: "other-repo" }],
       ]);
       expect(fake.watches.merged).not.toHaveBeenCalled();
       expect(lines).toEqual([`merged check watch w5: ${other} is in another repo than Watch Tower, so the runner dropped 1 waiting release check`]);
+    });
+
+    // A deleted repo, a repo that the token cannot read, or a wrong owner: a check of that PR must not wait forever (WT-691).
+    it("drop the checks of a PR whose repo gives 404, with no read of the PR and no new URL", async () => {
+      const gone = "https://github.com/buzdyk/gone/pull/3";
+      const { fake, runner, github } = poll([waiting({ prUrl: gone })]);
+      github.repoInfo.mockResolvedValue(null);
+      await runner.checkMergedPrs();
+      expect(github.repoInfo).toHaveBeenCalledWith({ cwd: "/repo", repo: "buzdyk/gone" });
+      expect(fake.watches.dropChecks).toHaveBeenCalledWith("w5", { prUrl: gone, reason: "other-repo" });
+      expect(fake.watches.setPr).not.toHaveBeenCalled();
+      expect(github.prState).not.toHaveBeenCalled();
+    });
+
+    describe("of a PR whose URL has an old name of the target repo", () => {
+      const old = "https://github.com/Buzdyk/OldName/pull/9";
+      function renamed(items: WaitingChecks[]) {
+        const ctx = poll(items);
+        ctx.github.repoInfo.mockResolvedValue({ fullName: "buzdyk/watchtower", gitHubName: "buzdyk/watchtower", defaultBranch: "develop" });
+        ctx.fake.watches.get.mockImplementation(async (id) => watchWithRuns({ id, prUrl: old, prOpenedAt: PR_OPENED_AT }));
+        return ctx;
+      }
+
+      it("set the URL with the current name, keep prOpenedAt, drop nothing, and then apply the rows of the PR", async () => {
+        const { fake, runner, github, lines } = renamed([waiting({ prUrl: old })]);
+        github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "main" });
+        await runner.checkMergedPrs();
+        expect(github.repoInfo).toHaveBeenCalledWith({ cwd: "/repo", repo: "buzdyk/oldname" });
+        expect(fake.watches.dropChecks).not.toHaveBeenCalled();
+        expect(fake.watches.setPr).toHaveBeenCalledWith("w5", { prUrl, openedAt: PR_OPENED_AT });
+        expect(github.prState).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl });
+        expect(fake.watches.merged).toHaveBeenCalledWith("w5", { prUrl, mergedAt });
+        expect(lines[0]).toBe(`merged check watch w5: the repo of ${old} is now buzdyk/watchtower, so the watch gets the PR URL ${prUrl}`);
+      });
+
+      // The merge check reads the review rounds of an open watch by the repo of its URL. The watch gets the new URL
+      // after it is done.
+      it("set no URL for an open watch, drop nothing, and ask GitHub nothing more", async () => {
+        const { fake, runner, github } = renamed([waiting({ prUrl: old, doneAt: null })]);
+        await runner.checkMergedPrs();
+        expect(fake.watches.setPr).not.toHaveBeenCalled();
+        expect(fake.watches.dropChecks).not.toHaveBeenCalled();
+        expect(github.prState).not.toHaveBeenCalled();
+      });
+
+      it("set the URL with the current name of a done watch whose merge is known, and ask GitHub nothing more", async () => {
+        const { fake, runner, github } = renamed([waiting({ prUrl: old, prMergedAt: mergedAt })]);
+        await runner.checkMergedPrs();
+        expect(fake.watches.setPr).toHaveBeenCalledWith("w5", { prUrl, openedAt: PR_OPENED_AT });
+        expect(github.prState).not.toHaveBeenCalled();
+      });
+
+      it("set no URL when the watch has another PR now", async () => {
+        const { fake, runner } = renamed([waiting({ prUrl: old })]);
+        fake.watches.get.mockImplementation(async (id) => watchWithRuns({ id, prUrl: "https://github.com/buzdyk/watchtower/pull/10" }));
+        await runner.checkMergedPrs();
+        expect(fake.watches.setPr).not.toHaveBeenCalled();
+        expect(fake.watches.dropChecks).not.toHaveBeenCalled();
+        expect(fake.watches.merged).not.toHaveBeenCalled();
+      });
+
+      // GitHub ignores the case of owner/repo, and the URL keeps the case that GitHub gives.
+      it("set the URL with the current name as GitHub gives it, in its case", async () => {
+        const { fake, runner, github } = renamed([waiting({ prUrl: old, prMergedAt: mergedAt })]);
+        github.repoInfo.mockResolvedValue({ fullName: "buzdyk/watchtower", gitHubName: "Buzdyk/WatchTower", defaultBranch: "main" });
+        await runner.checkMergedPrs();
+        expect(fake.watches.setPr).toHaveBeenCalledWith("w5", { prUrl: "https://github.com/Buzdyk/WatchTower/pull/9", openedAt: PR_OPENED_AT });
+        expect(fake.watches.dropChecks).not.toHaveBeenCalled();
+      });
+
+      it("set no URL when the URL has the current name in another case, with no read of GitHub", async () => {
+        const url = "https://github.com/Buzdyk/WatchTower/pull/9";
+        const { fake, runner, github } = renamed([waiting({ prUrl: url, prMergedAt: mergedAt })]);
+        fake.watches.get.mockImplementation(async (id) => watchWithRuns({ id, prUrl: url, prOpenedAt: PR_OPENED_AT }));
+        await runner.checkMergedPrs();
+        expect(github.repoInfo).not.toHaveBeenCalled();
+        expect(fake.watches.setPr).not.toHaveBeenCalled();
+        expect(fake.watches.dropChecks).not.toHaveBeenCalled();
+      });
+
+      it("drop nothing and set no URL, with one line, when the runner cannot read the current name", async () => {
+        const { fake, runner, github, lines, later } = poll([waiting({ prUrl: old })]);
+        github.repoInfo.mockRejectedValue(new Error("gh api failed: HTTP 502"));
+        await runner.checkMergedPrs();
+        later();
+        await runner.checkMergedPrs();
+        expect(github.repoInfo).toHaveBeenCalledTimes(2);
+        expect(fake.watches.dropChecks).not.toHaveBeenCalled();
+        expect(fake.watches.setPr).not.toHaveBeenCalled();
+        expect(fake.watches.merged).not.toHaveBeenCalled();
+        expect(lines).toEqual(["merged check watch w5: Error: gh api failed: HTTP 502"]);
+      });
     });
 
     it("poll no waiting check in the runner of a team other than WT", async () => {
@@ -7155,7 +7369,7 @@ describe("watches that the merge of their PR ends", () => {
       ctx.fake.checks.waiting.mockResolvedValue([waiting()]);
       ctx.github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "develop" });
       await ctx.runner.checkMergedPrs();
-      expect(ctx.github.defaultBranch).not.toHaveBeenCalled();
+      expect(ctx.github.repoInfo).not.toHaveBeenCalled();
       expect(ctx.fake.watches.merged).toHaveBeenCalledWith("w5", { prUrl, mergedAt });
     });
 
@@ -7163,7 +7377,7 @@ describe("watches that the merge of their PR ends", () => {
       const { runner, github } = poll([waiting()]);
       github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "main" });
       await runner.checkMergedPrs();
-      expect(github.defaultBranch).not.toHaveBeenCalled();
+      expect(github.repoInfo).not.toHaveBeenCalled();
     });
 
     it("set nothing for a stacked PR whose chain did not land, and log the reason once", async () => {
@@ -9509,7 +9723,7 @@ describe("search_web", () => {
     await runner.idle();
     const { options, prompt } = calls[0]!;
     expect(options.allowedTools).toEqual(expect.arrayContaining(["mcp__watchtower__search_web", "mcp__watchtower__save_draft"]));
-    expect(webSearch.ask).toHaveBeenCalledWith({ id: "run1", watchId: "w1", chatId: null }, "What is the rate limit of the Linear API?", undefined, expect.any(Function));
+    expect(webSearch.ask).toHaveBeenCalledWith({ id: "run1", watchId: "w1", chatId: null }, "What is the rate limit of the Linear API?", expect.any(AbortSignal), expect.any(Function));
     expect(answer).toEqual({ content: [{ type: "text", text: FENCE }] });
     expect(append(options)).toContain("Call search_web with a question");
     expect(append(options)).toContain("cite the URL of its source");
@@ -9562,7 +9776,7 @@ describe("search_web", () => {
     expect(options.allowedTools).toContain("mcp__watchtower__search_web");
     expect(options.disallowedTools).toEqual(expect.arrayContaining(["WebSearch", "WebFetch"]));
     expect(append(options)).toContain("Call search_web with a question");
-    expect(webSearch.ask).toHaveBeenCalledWith({ id: "run1", watchId: null, chatId: "c1" }, "What is the rate limit of the Linear API?", undefined, expect.any(Function));
+    expect(webSearch.ask).toHaveBeenCalledWith({ id: "run1", watchId: null, chatId: "c1" }, "What is the rate limit of the Linear API?", expect.any(AbortSignal), expect.any(Function));
   });
 
   it("a dev run with Bash has no search_web and no search lines, and the gate denies WebSearch and WebFetch", async () => {
