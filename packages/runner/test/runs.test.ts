@@ -5340,8 +5340,8 @@ describe("handoff runs", () => {
     await runner.claim();
     await runner.idle();
     const { options } = calls[0]!;
-    expect(options.tools).toEqual(["Read", "Glob", "Grep", "Edit", "Write", "Bash", "Agent", "Skill"]);
-    expect(options.skills).toEqual(["wt:grill-pr", "wt:grill-pr-review", "wt:proof-pr"]);
+    expect(options.tools).toEqual(["Read", "Glob", "Grep", "Edit", "Write", "Bash", "Agent", "SendMessage", "Skill"]);
+    expect(options.skills).toEqual(["wt:grill-pr", "wt:proof-pr"]);
     // No agents definition: its skills field would preload the skills into each subagent.
     expect(options.agents).toBeUndefined();
     expect(options.permissionMode).toBe("bypassPermissions");
@@ -5911,7 +5911,7 @@ describe("answer runs", () => {
     await runner.claim();
     await runner.idle();
     const { options } = calls[0]!;
-    expect(options.tools).toEqual(["Read", "Glob", "Grep", "Edit", "Write", "Bash", "Agent", "Skill"]);
+    expect(options.tools).toEqual(["Read", "Glob", "Grep", "Edit", "Write", "Bash", "Agent", "SendMessage", "Skill"]);
     expect(options.skills).toEqual(["wt:answer-pr", "wt:grill-pr"]);
     expect(options.agents).toBeUndefined();
     expect(options.allowedTools).toEqual(
