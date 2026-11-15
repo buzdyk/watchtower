@@ -933,6 +933,37 @@ check "a SIGTERM during git worktree add -b: the undo removes the worktree and t
   '[ "$started" = yes ] && [ $rc -ne 0 ] && [ ! -e "$repo/.worktrees/termadd" ] && ! git -C "$repo" show-ref --verify --quiet refs/heads/termadd'
 touch "$tmp/git-gate"
 
+# A second SIGTERM during the undo, as GNU make sends it to its child after the SIGTERM of the
+# runner: the undo continues to the end. A git on PATH logs the pid of the script at git
+# worktree remove, then waits for a gate file, then runs the real git.
+mkdir -p "$tmp/rmgitbin"
+cat >"$tmp/rmgitbin/git" <<STUB
+#!/bin/bash
+if [ "\$1 \$2" = "worktree remove" ]; then
+  echo "remove \$PPID" >>"$tmp/rm-log"
+  i=0; while [ ! -e "$tmp/rm-gate" ] && [ \$i -lt 100 ]; do sleep 0.1; i=\$((i + 1)); done
+fi
+exec "$real_git" "\$@"
+STUB
+chmod +x "$tmp/rmgitbin/git"
+rm -f "$tmp/install-gate" "$tmp/rm-gate" "$tmp/rm-log"
+: >"$tmp/install-log"
+PATH="$tmp/rmgitbin:$tmp/pnpmbin:$PATH" WORKTREE_SKIP_INSTALL= setsid bash -c 'cd "$1" && exec make --no-print-directory worktree NAME=term2' _ "$repo" \
+  >"$tmp/term2.out" 2>&1 & pterm2=$!
+wait_for "$tmp/install-log" "start term2"
+started=$([ -d "$repo/.worktrees/term2" ] && git -C "$repo" show-ref --verify --quiet refs/heads/term2 && echo yes)
+kill -TERM -- -"$pterm2"
+wait_for "$tmp/rm-log" "remove "
+script_pid=$(sed -n 's/^remove //p' "$tmp/rm-log" | head -1)
+[ -n "$script_pid" ] && kill -TERM "$script_pid" 2>/dev/null
+touch "$tmp/rm-gate"
+wait "$pterm2"
+# make can exit before the script: wait for the script, 10 s at most.
+i=0; while [ -n "$script_pid" ] && kill -0 "$script_pid" 2>/dev/null && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+check "a second SIGTERM during the undo: the undo removes the worktree and the branch" \
+  '[ "$started" = yes ] && [ -n "$script_pid" ] && [ ! -e "$repo/.worktrees/term2" ] && ! git -C "$repo" show-ref --verify --quiet refs/heads/term2'
+touch "$tmp/install-gate"
+
 # The bin check. A fake pnpm install writes a bin in node_modules/.bin at the root and in
 # packages/web, with the mode of PNPM_STUB_BIN_MODE (default 755).
 mkdir -p "$tmp/binbin"

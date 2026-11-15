@@ -171,6 +171,9 @@ made_branch=""
 # Each step of the undo continues when a step before it fails.
 undo() {
   local rc=$?
+  # A second signal must not stop the undo partway: GNU make sends a SIGTERM to its child after
+  # the SIGTERM of the runner.
+  trap '' HUP INT TERM
   [[ $rc -ne 0 && -n "$added$adding$made_branch" ]] || return 0
   set +e
   trap - ERR
@@ -187,9 +190,11 @@ undo() {
 trap undo EXIT
 # A stop of the run sends SIGTERM (docs/runner.md). Bash runs the EXIT trap on the signal, but
 # with $? 0, so the undo would see no failure. The exit status of the signal goes to the undo.
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
+# Each trap ignores the three signals before the exit: a second signal before the undo starts
+# must not skip it.
+trap 'trap "" HUP INT TERM; exit 129' HUP
+trap 'trap "" HUP INT TERM; exit 130' INT
+trap 'trap "" HUP INT TERM; exit 143' TERM
 
 if [[ "${WORKTREE_SKIP_FETCH:-}" != 1 ]] && git remote get-url origin >/dev/null 2>&1; then
   # No password prompt, and a time limit: a fetch that waits must not stop the runner.
