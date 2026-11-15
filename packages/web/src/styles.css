@@ -377,6 +377,8 @@ a {
 
 .nav-links {
   display: grid;
+  /* One column, as wide as the nav: a long chat title cannot make it wider. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
   padding: 0;
   margin: 0;
@@ -396,6 +398,19 @@ a {
 .nav-links > li > a:hover {
   color: var(--gray-12);
   background: var(--gray-4);
+}
+
+/* The open chats under Chats: one line each, indented, and a long title ends in an ellipsis. */
+.nav-chats > li > a {
+  padding-left: var(--space-5);
+  font-size: var(--text-sm);
+}
+
+.nav-chat-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .nav-title {
@@ -440,35 +455,28 @@ a {
   }
 }
 
-/* The title of a page and its start button on one line. */
-.page-head {
+/* The New chat card of the Chats page: a placeholder card above the chats, as wide as the list. A target of at least
+   2rem (32px) high, more than the 24px minimum of WCAG 2.5.8. */
+.start-card {
   display: flex;
+  gap: var(--space-2);
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  margin-bottom: var(--space-5);
-}
-
-.page .page-head h1 {
-  margin: 0;
-}
-
-/* A target of 2rem (32px) high, more than the 24px minimum of WCAG 2.5.8. */
-.start-add {
-  flex: none;
-  min-height: 2rem;
-  padding: 0 var(--space-3);
+  justify-content: center;
+  width: 100%;
+  min-height: 3rem;
+  padding: var(--space-3) var(--space-4);
+  margin-bottom: var(--space-3);
   font: inherit;
   line-height: 1;
   color: var(--gray-11);
   cursor: pointer;
   background: none;
-  border: 1px solid var(--gray-6);
-  border-radius: 8px;
+  border: 1px dashed var(--gray-7);
+  border-radius: var(--radius);
 }
 
-.start-add:hover,
-.start-add[aria-expanded="true"] {
+.start-card:hover,
+.start-card[aria-expanded="true"] {
   color: var(--accent-fg);
   background: var(--accent-muted);
 }
@@ -620,8 +628,7 @@ a {
   list-style: none;
 }
 
-.page h1 + .runner-rows,
-.page-head + .runner-rows {
+.page h1 + .runner-rows {
   margin: 0 0 var(--space-4);
 }
 
@@ -1336,6 +1343,35 @@ button.icon-button:disabled {
 /* The Close or Open button of a chat page keeps its height when the error line beside it wraps on a narrow screen. */
 .chat-actions {
   align-items: flex-start;
+}
+
+/* The title of a chat under its heading, with the Refresh button and its note on the same line. */
+.chat-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.chat-title-text {
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+  color: var(--gray-12);
+}
+
+.chat-title .card-meta {
+  margin: 0;
+}
+
+/* The filed and total extractions of a chat card, after the icon. */
+.extraction-count {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+  font-variant-numeric: tabular-nums;
 }
 
 button.primary {
@@ -2329,18 +2365,113 @@ button.link-button.mono {
 }
 
 /* Settings: the team picker, and the values of a version. */
-.settings-teams {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-3);
-  padding: 0;
-  margin: 0 0 var(--space-3);
-  list-style: none;
+.settings-team {
+  margin-bottom: var(--space-3);
 }
 
-.settings-teams a[aria-current="page"] {
+.settings-team .card-meta {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+/* On a wide screen the list of the versions is a column next to the form. */
+.settings-layout {
+  display: grid;
+  gap: 0 var(--space-5);
+}
+
+@media (min-width: 1100px) {
+  .settings-layout {
+    grid-template-columns: minmax(0, 1fr) minmax(16rem, 22rem);
+    align-items: start;
+  }
+}
+
+.settings-main,
+.settings-side {
+  min-width: 0;
+}
+
+/* A group of the form: a box with its heading. */
+.settings-group {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+  max-width: 44rem;
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  margin: 0;
+  border: 1px solid var(--gray-6);
+  border-radius: 8px;
+}
+
+.settings-group > legend {
+  padding: 0 var(--space-1);
+}
+
+.settings-group-title {
+  margin: 0;
+  font-size: var(--text-md);
   font-weight: 600;
   color: var(--gray-12);
+}
+
+.settings-group label {
+  font-weight: 500;
+  color: var(--gray-12);
+}
+
+/* The hint of a field: small and muted, under the control. */
+.field-hint {
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  color: var(--gray-11);
+}
+
+/* A select is as wide as its longest choice. A number field is narrow. */
+.settings-group .field select {
+  justify-self: start;
+  width: auto;
+  max-width: 100%;
+}
+
+.field .field-narrow {
+  justify-self: start;
+  width: 8rem;
+}
+
+/* The note, Save and the changed keys stay at the bottom of the screen. A field that gets the focus scrolls above the
+   save bar, so the bar does not hide it. */
+html:has(.settings-save) {
+  scroll-padding-bottom: 10rem;
+}
+
+.settings-save {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: grid;
+  gap: var(--space-2);
+  max-width: 44rem;
+  padding: var(--space-3) var(--space-4);
+  background: var(--gray-2);
+  border: 1px solid var(--gray-6);
+  border-radius: 8px;
+}
+
+.settings-save .actions {
+  flex-wrap: wrap;
+  align-items: center;
+  margin: 0;
+}
+
+.settings-save .state,
+.settings-save .state-error {
+  margin: 0;
+}
+
+.settings-changed {
+  font-size: var(--text-sm);
+  color: var(--gray-11);
 }
 
 .settings-values {

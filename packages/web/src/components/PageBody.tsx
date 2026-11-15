@@ -4,7 +4,8 @@ import type { Live } from "../useLive.ts";
 type StateProps<T> = {
   // The page shows the state. It does not change it.
   state: Omit<Live<T[]>, "update">;
-  empty: string;
+  // Null shows no line for an empty list, for example when the page shows a card in its place.
+  empty: string | null;
   children: (items: T[]) => ReactNode;
 };
 
@@ -41,7 +42,7 @@ export function PageState<T>({ state, empty, children }: StateProps<T>) {
           {data ? "Could not refresh. Showing the last data." : `Could not load: ${error.message}`}
         </p>
       )}
-      {data?.length === 0 && <p className="state">{empty}</p>}
+      {data?.length === 0 && empty !== null && <p className="state">{empty}</p>}
       {data && data.length > 0 && children(data)}
     </>
   );

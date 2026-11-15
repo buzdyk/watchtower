@@ -1,20 +1,15 @@
 import { HOLD_GLOB_MESSAGE, INT4_MAX, isHoldGlob, type TeamSettings } from "@watchtower/contract";
 
-// The runner settings of each team (ADR 0036): the keys in the order of the form, with the label of each.
-export const SETTING_KEYS = [
-  "mergeMain",
-  "handoffAfterDev",
-  "devAfterScoping",
-  "autoMerge",
-  "mergeHoldPaths",
-  "fullReviewPaths",
-  "testPaths",
-  "maxRuns",
-  "releaseTestPr",
-  "outputProofThreshold",
-  "lightReviewThreshold",
-  "skimMaxLines",
-] as const satisfies readonly (keyof TeamSettings)[];
+// The runner settings of each team (ADR 0036): the groups of the form, each with its heading and its keys.
+export const SETTING_GROUPS = [
+  { title: "Merge", keys: ["mergeMain", "autoMerge", "mergeHoldPaths"] },
+  { title: "Flow", keys: ["handoffAfterDev", "devAfterScoping"] },
+  { title: "Review", keys: ["fullReviewPaths", "testPaths", "outputProofThreshold", "lightReviewThreshold", "skimMaxLines"] },
+  { title: "Capacity", keys: ["maxRuns", "releaseTestPr"] },
+] as const satisfies readonly { title: string; keys: readonly (keyof TeamSettings)[] }[];
+
+// The keys in the order of the form, with the label of each.
+export const SETTING_KEYS = SETTING_GROUPS.flatMap((group) => group.keys);
 
 export type SettingKey = (typeof SETTING_KEYS)[number];
 
@@ -32,6 +27,14 @@ export const SETTING_LABELS: Record<SettingKey, string> = {
   lightReviewThreshold: "Light review threshold",
   skimMaxLines: "Skim size limit",
 };
+
+// The words of each choice of a select of the form.
+export const CHOICE_LABELS = {
+  mergeMain: { never: "Never", conflicts: "When the merge has conflicts", always: "On each new commit of the base" },
+  handoffAfterDev: { auto: "Automatic", manual: "Manual" },
+  devAfterScoping: { auto: "Automatic", manual: "Manual" },
+  autoMerge: { never: "Never", rules: "By the merge rule" },
+} as const satisfies { [K in "mergeMain" | "handoffAfterDev" | "devAfterScoping" | "autoMerge"]: Record<TeamSettings[K], string> };
 
 export const settingsPath = (team: string) => `/settings/${encodeURIComponent(team)}`;
 export const settingsVersionPath = (team: string, number: number) => `${settingsPath(team)}/versions/${number}`;

@@ -54,7 +54,7 @@ export function MergeVerdict({ watch, running }: { watch: Pick<Watch, "prUrl" | 
 }
 
 // The URL of the GitHub repo of the PR, or null for a PR URL that names no GitHub repo.
-function githubRepoUrl(prUrl: string): string | null {
+export function githubRepoUrl(prUrl: string): string | null {
   return /^(https:\/\/github\.com\/[^/\s]+\/[^/\s]+)\/pull\//.exec(prUrl)?.[1] ?? null;
 }
 

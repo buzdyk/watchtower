@@ -4552,6 +4552,40 @@ describe("handoff shape", () => {
     expect(row).toHaveTextContent("Proof output, Jev was sure, 90% that output proof is enough");
     expect(row).toHaveTextContent("Review skim, small PR, at most 50 lines, 56% that light review is enough");
   });
+
+  it("links the range of a handoff run to the compare view of the PR of the watch (WT-895)", async ({ signal }) => {
+    const user = setupUser(signal);
+    const from = "a".repeat(40);
+    const to = "b".repeat(40);
+    const handoffShape = {
+      proof: "shots" as const,
+      proofReason: "no-jev" as const,
+      review: "full" as const,
+      reviewReason: "no-jev" as const,
+      model: null,
+      pOutput: null,
+      pLight: null,
+      outputThreshold: null,
+      lightThreshold: null,
+      skimMaxLines: null,
+      reviewPaths: null,
+      codeLines: null,
+      testLines: null,
+      range: { from, to, commits: [to], files: ["a.ts"] },
+    };
+    // A handoff run opens no PR: its prUrl is null, and only the watch has the PR.
+    const pr = "https://github.com/buzdyk/watchtower/pull/9";
+    const v = view(
+      fakeClient({ getWatch: async () => ({ ...withRuns(run({ kind: "handoff", status: "done", prUrl: null, handoffShape })), prUrl: pr }) }),
+      "/watches/w1",
+    );
+    await openRuns(user, v);
+    const row = await v.findByRole("article", { name: "WT-12 handoff" });
+    expect(within(row).getByRole("link", { name: "aaaaaaa..bbbbbbb" })).toHaveAttribute(
+      "href",
+      `https://github.com/buzdyk/watchtower/compare/${from}..${to}`,
+    );
+  });
 });
 
 describe("answer review", () => {

@@ -3,6 +3,8 @@ import type { TeamClient } from "../src/team.ts";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import type { ModelUsage, Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type {
+  PendingChatTitle,
+  SetChatTitle,
   Ask,
   BundleFile,
   BundleVersion,
@@ -277,6 +279,10 @@ export function chatWithRuns(over: Partial<ChatWithRuns> = {}): ChatWithRuns {
     closedAt: null,
     extractionId: null,
     askId: null,
+    title: "No prompt",
+    titleSource: "prompt",
+    titleRefreshing: false,
+    extractions: { filed: 0, total: 0 },
     runs: [],
     suggestions: [],
     searches: [],
@@ -361,9 +367,11 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
     // HEAD is at origin/<branch>.
     fastForward: vi.fn(async (_input: { cwd: string; branch: string }) => ({ ahead: 0, behind: 0 })),
     behind: vi.fn(async (_input: { cwd: string; branch: string; base: string }) => 0),
-    conflicts: vi.fn(async (_input: { cwd: string; branch: string; base: string }) => false),
+    conflicts: vi.fn(async (_input: { cwd: string; branch: string; base: string; head?: string }) => false),
     // Each commit after the round is a fix: the head has changes of its own.
     ownCommits: vi.fn(async (input: { cwd: string; from: string; to: string; base: string }): Promise<string[] | null> => [input.to]),
+    // No commit merges more than the base.
+    foreignMerges: vi.fn(async (_input: { cwd: string; commits: string[]; base: string }): Promise<string[]> => []),
     openDraftPr: vi.fn(
       async (_input: { cwd: string; branch: string; base: string; title: string; body: string }) => ({
         url: prUrl,
@@ -822,6 +830,9 @@ export function fakeClient() {
     // The chats (ADR 0038).
     chats: {
       get: vi.fn(async (id: string): Promise<ChatWithRuns> => chatWithRuns({ id })),
+      // No chat waits for a summary title.
+      pendingTitles: vi.fn(async (_params?: { team?: string; limit?: number }): Promise<PendingChatTitle[]> => []),
+      setTitle: vi.fn(async (id: string, _input: SetChatTitle) => chatWithRuns({ id })),
       messages: vi.fn(async (_chatId: string): Promise<Message[]> => []),
       suggest: vi.fn(
         async (chatId: string, input: { runId: string; items: Suggestion["items"] }): Promise<Suggestion> => ({

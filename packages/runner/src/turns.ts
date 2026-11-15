@@ -131,7 +131,7 @@ export function createTurns({
     } finally {
       stop();
     }
-    const { outcome, error, usageLimit, prUrl, handedBack, stoppedBeforeStart, stoppedByUser, drained, leaseLapsed } = ended;
+    const { outcome, error, usageLimit, prUrl, handedBack, stoppedBeforeStart, stoppedByUser, drained, leaseLapsed, closeQuestions } = ended;
     // No status and no interrupt: the api failed the run at the stop, and each such write gets 409 RUN_IS_STOPPED.
     // halt already killed the processes of the run.
     if (stoppedByUser || userStop?.reason === STOPPED_BY_USER) return "failed";
@@ -187,8 +187,11 @@ export function createTurns({
     // The end carries this runner: 409 when another runner resumed the run. A handoff run that handed back says so, so
     // the queue of a later handoff does not count it (ADR 0039).
     const handBack = r.kind === "handoff" && handedBack ? { handedBack: true as const } : {};
+    // A failed end with closeQuestions answers the open questions of the run in the same write.
     const update =
-      outcome === "failed" ? { status: outcome, error, runner: runner } : { status: outcome, runner: runner, ...handBack };
+      outcome === "failed"
+        ? { status: outcome, error, runner: runner, ...(closeQuestions !== undefined ? { closeQuestions } : {}) }
+        : { status: outcome, runner: runner, ...handBack };
     let stoppedNow = false;
     // The client throws UnreadableRunError and UnreadableBodyError only on a 2xx: the api stored the end, and only its
     // reply is not readable, for example a run with a field value that a newer release of the api added.
