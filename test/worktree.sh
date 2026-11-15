@@ -1310,6 +1310,18 @@ out=$(mw NAME=r/x 2>&1); rc=$?
 check "nested NAMEs: a stale marker of NAME=r does not stop NAME=r/x" \
   '[ $rc -eq 0 ] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$repo/.worktrees/r/x" ] && [ ! -e "$making/r:x" ]'
 rm -f "$making/r"
+# A stale marker of NAME=s, and .worktrees/s is only the parent of the worktree s/x: NAME=s does
+# not remove .worktrees/s and the work in s/x.
+: >"$making/s"
+mw NAME=s/x >/dev/null 2>&1
+echo work >"$repo/.worktrees/s/x/work.txt"
+out=$(mw NAME=s BRANCH=s-top 2>&1); rc=$?
+check "a stale marker of a NAME whose dir is only the parent of a worktree: no WARN, the work and the worktree stay, the marker goes" \
+  '[ $rc -eq 0 ] && [[ $out != *WARN* ]] && [[ $out == *".worktrees/s exists: no change."* ]] && [ "$(cat "$repo/.worktrees/s/x/work.txt" 2>/dev/null)" = work ] && git -C "$repo" worktree list --porcelain | grep -qxF "worktree $repo/.worktrees/s/x" && [ ! -e "$making/s" ]'
+# A NAME that echo reads as an option: the key of the marker is the NAME.
+out=$(mw NAME=-e BRANCH=dash-e 2>&1); rc=$?
+check "NAME=-e: exit 0, and no marker stays" \
+  '[ $rc -eq 0 ] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$repo/.worktrees/-e" ] && [ ! -e "$making/-e" ]'
 
 # A worktree made before the marker existed (no marker) is ready: no change.
 git -C "$repo" worktree add -q -b old-wt "$repo/.worktrees/old" main

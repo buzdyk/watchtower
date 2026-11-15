@@ -60,7 +60,8 @@
 # else rm -rf), runs git worktree prune, and makes .worktrees/$NAME as a new worktree. It keeps
 # the branch. When the removal fails, the run fails and the marker stays. A marker with no
 # worktree, e.g. after a SIGKILL before git worktree add, changes nothing: the run makes the
-# worktree as new.
+# worktree as new. When .worktrees/$NAME is not a worktree, e.g. it is only the parent of
+# .worktrees/$NAME/x, the run removes the marker and does not change .worktrees/$NAME.
 #
 # The lock: each run holds a flock on <git common dir>/watchtower-worktree-making/<key>@lock from
 # before its checks to its exit. A second run with the same NAME fails, and does not change the
@@ -144,7 +145,7 @@ WT=".worktrees/$NAME"
 # flat: each '/' becomes ':', which is not in the characters of NAME. Then a marker is never the
 # directory of another marker, e.g. of NAME=pre and NAME=pre/x.
 making_dir="$common/watchtower-worktree-making"
-making_key() { echo "${1//\//:}"; }
+making_key() { printf '%s\n' "${1//\//:}"; }
 making_marker() { echo "$making_dir/$(making_key "$1")"; }
 marker=$(making_marker "$NAME")
 # making_lock <path under .worktrees/>: the lock file of the make of that worktree. '@' is not in a
@@ -185,8 +186,18 @@ remove_half_made() {
   rm -f "$2"
 }
 
+# registered <dir>: git lists the dir as a worktree. git lists the real path. A dir that is only
+# the parent of other worktrees, e.g. .worktrees/s of .worktrees/s/x, is not a worktree.
+registered() {
+  local real
+  real=$(cd "$1" 2>/dev/null && pwd -P) || return 1
+  git worktree list --porcelain | awk -v w="worktree $real" '$0 == w { found = 1 } END { exit !found }'
+}
 # This run holds the lock of $NAME: no other make makes $WT now, so a marker is of a cut make.
-if [[ -e "$WT" && -f "$marker" ]]; then
+# The removal is only for a worktree: a marker of a $WT that is not a worktree is stale, and goes.
+if [[ -e "$WT" && -f "$marker" ]] && ! registered "$WT"; then
+  [[ -z "$locking" ]] || rm -f "$marker"
+elif [[ -e "$WT" && -f "$marker" ]]; then
   [[ -n "$locking" ]] || no_flock "$WT" "$marker"
   remove_half_made "$WT" "$marker"
 fi
