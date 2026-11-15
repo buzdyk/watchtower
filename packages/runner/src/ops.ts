@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { lstat, open, readFile, readlink, rm, rmdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { OpsAction, OpsFollowUp, ReleaseCommit, ReleasePr, RunStackService } from "@watchtower/contract";
+import { envValue } from "./dotenv.ts";
 import { MAKE_STATE } from "./run-env.ts";
 
 // The result of a command: its exit code, and its stdout and stderr in the order that they came.
@@ -343,9 +344,7 @@ export function createOps({
 
   // The project name of .env wins over the shell, as in the Makefile.
   async function project(): Promise<string | null> {
-    const text = await readFile(join(cwd, ".env"), "utf8").catch(() => "");
-    const values = lines(text).flatMap((l) => (l.startsWith("COMPOSE_PROJECT_NAME=") ? [l.slice("COMPOSE_PROJECT_NAME=".length)] : []));
-    return values.at(-1) || null;
+    return envValue(await readFile(join(cwd, ".env"), "utf8").catch(() => ""), "COMPOSE_PROJECT_NAME");
   }
 
   // The arguments of docker compose for the project of the checkout.

@@ -112,6 +112,17 @@ for (const action of ACTIONS) {
       expect(exec.lines()).toContain("docker compose -p wt-main unpause watchtower-web");
     });
 
+    it.each([
+      ["export COMPOSE_PROJECT_NAME=watchtower-wt-5\n", "watchtower-wt-5"],
+      ['COMPOSE_PROJECT_NAME="x"\n', "x"],
+    ])("reads the project of .env as env_of of the Makefile does: %j", async (text, project) => {
+      const { call, exec, cwd } = await opsSetup(action);
+      await writeFile(join(cwd, ".env"), text);
+      await call(OP_EXECUTE);
+      expect(exec.lines()).toContain(`docker compose -p ${project} pause watchtower-web`);
+      expect(exec.lines()).toContain(`docker compose -p ${project} unpause watchtower-web`);
+    });
+
     it("a pause that fails: the merge runs all the same, and the unpause of the watcher that is not paused passes", async () => {
       const { call, exec } = await opsSetup(action, { fail: { "docker compose pause watchtower-api": { exitCode: 1, output: "no such container\n" } } });
       const res = await call(OP_EXECUTE);

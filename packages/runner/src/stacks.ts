@@ -3,6 +3,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { Run, Watch } from "@watchtower/contract";
+import { envValue } from "./dotenv.ts";
 import { message } from "./errors.ts";
 import { readMakeTargets, stackMode } from "./makefile.ts";
 import { commandEnv, composeJson, type Exec, EXEC_OUTPUT_MAX, spawnExec } from "./ops.ts";
@@ -123,17 +124,16 @@ type Runs = { runs: Run[]; doneAt: Map<string, string | null>; names: Map<string
 // Runs fn in the next slot of the serial queue of make worktree, and gives its result.
 export type Serial = <T>(fn: () => Promise<T>) => Promise<T>;
 
-// The project name of a checkout: the last COMPOSE_PROJECT_NAME of its .env, as in the Makefile, else the name that
+// The project name of a checkout: the COMPOSE_PROJECT_NAME of its .env, as in the Makefile, else the name that
 // compose gives the directory.
 export async function composeProject(dir: string): Promise<string> {
   return (await envProject(dir)) ?? basename(dir).toLowerCase().replace(/[^a-z0-9_-]/g, "");
 }
 
-// The last COMPOSE_PROJECT_NAME of the .env of a checkout, or null when the .env does not have one.
+// The COMPOSE_PROJECT_NAME of the .env of a checkout, read as env_of of the Makefile reads it, or null when the .env does
+// not have one.
 export async function envProject(dir: string): Promise<string | null> {
-  const text = await readFile(join(dir, ".env"), "utf8").catch(() => "");
-  const values = text.split("\n").flatMap((l) => (l.startsWith("COMPOSE_PROJECT_NAME=") ? [l.slice("COMPOSE_PROJECT_NAME=".length).trim()] : []));
-  return values.at(-1) || null;
+  return envValue(await readFile(join(dir, ".env"), "utf8").catch(() => ""), "COMPOSE_PROJECT_NAME");
 }
 
 export function createStackSweep({
