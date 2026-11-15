@@ -271,6 +271,47 @@ describe("layout", () => {
     expect(await within(side).findByRole("link", { name: /^Chats\s*2\s*open$/ })).toBeInTheDocument();
   });
 
+  it("lists each open chat by its title under Chats, with a link to its page", async () => {
+    let list = [chatListItem({ title: "Logs of the runner crash" }), chatListItem({ id: "c2", title: "Look into the logs" })];
+    const v = view(fakeClient({ chats: async () => list }));
+    const side = v.getByRole("navigation", { name: "Main" });
+    const chats = await within(side).findByRole("list", { name: "Titles of the open chats" });
+    expect(within(chats).getAllByRole("link").map((l) => [l.textContent, l.getAttribute("href")])).toEqual([
+      ["Logs of the runner crash", "/chats/c1"],
+      ["Look into the logs", "/chats/c2"],
+    ]);
+    expect(within(chats).getByRole("link", { name: "Logs of the runner crash" })).toHaveAttribute("title", "Logs of the runner crash");
+    // The list is under the Chats link, in its item.
+    expect(chats.closest("li")).toBe(within(side).getByRole("link", { name: /^Chats\b/ }).closest("li"));
+    // A new title shows on a change of the chats, and with no open chat the list goes.
+    list = [chatListItem({ title: "A new title" })];
+    await act(async () => changes.change("chats"));
+    expect(await within(chats).findByRole("link", { name: "A new title" })).toBeInTheDocument();
+    list = [];
+    await act(async () => changes.change("chats"));
+    await waitFor(() => expect(within(side).queryByRole("list", { name: "Titles of the open chats" })).not.toBeInTheDocument());
+  });
+
+  it("ends a long chat title in an ellipsis, in a nav column that the title cannot make wider", () => {
+    // jsdom has no layout, so the test reads the rules. A grid column of auto grows to the width of a title on one
+    // line, and the nav then cuts the title with no ellipsis.
+    const { rule } = stylesheet();
+    expect(rule(".nav-links")).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\);/);
+    const title = rule(".nav-chat-title");
+    expect(title).toMatch(/overflow:\s*hidden;/);
+    expect(title).toMatch(/text-overflow:\s*ellipsis;/);
+    expect(title).toMatch(/white-space:\s*nowrap;/);
+  });
+
+  it("gives the sidenav list of the chat titles a name that the list of the Chats page does not have", async () => {
+    const v = view(fakeClient({ chats: async (params) => (params?.closed ? [] : [chatListItem({ title: "First chat" })]) }), "/chats");
+    const side = v.getByRole("navigation", { name: "Main" });
+    expect(await within(side).findByRole("list", { name: "Titles of the open chats" })).toBeInTheDocument();
+    const page = await v.findByRole("region", { name: "Chats" });
+    expect(await within(page).findByRole("list", { name: "Open chats" })).toBeInTheDocument();
+    expect(v.getAllByRole("list", { name: "Open chats" })).toHaveLength(1);
+  });
+
   it("shows no count on a stage with no open watches", async () => {
     const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ latestRun: run({ kind: "dev" }) })] }));
     const side = v.getByRole("navigation", { name: "Main" });

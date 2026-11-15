@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
+import { RefreshCw } from "lucide-react";
 import { Link, useParams } from "react-router";
 import type { Chat, ChatWithRuns, Extraction, Message, Run, Watch } from "@watchtower/contract";
 import { useClient, type WebClient } from "../client.tsx";
@@ -94,6 +95,11 @@ function ChatView({ chatId }: { chatId: string }) {
     chatWrites.current += 1;
     state.update((s) => ({ ...s, chat: { ...s.chat, ...next } }));
   };
+  // The chat of a refresh request replaces the chat at once, so the button is disabled until the new title.
+  const titleRequested = (next: ChatWithRuns) => {
+    chatWrites.current += 1;
+    state.update((s) => ({ ...s, chat: next }));
+  };
   // The new run shows at once, and the button goes away.
   const runStarted = (run: Run) => {
     chatWrites.current += 1;
@@ -159,6 +165,7 @@ function ChatView({ chatId }: { chatId: string }) {
         </div>
         {chat && (
           <>
+            <TitleLine chat={chat} line={`${id}-title`} onRequested={titleRequested} />
             <p className="card-meta">
               <span>
                 Started {chat.startedBy && <>{startedWords(chat.startedBy, chat.startedVia)} </>}
@@ -234,6 +241,74 @@ function ChatView({ chatId }: { chatId: string }) {
         {activity.data && <ActivityList activity={activity.data} runs={chat?.runs} />}
       </div>
     </section>
+  );
+}
+
+// The title of the chat, under the heading. A summary title has a Refresh button: a click asks the runner for a new
+// title. While the request waits, the button is disabled. A chat with the title of its prompt has no button.
+// line: the ID of the title line, which gets the focus when the button is disabled after a click.
+function TitleLine({ chat, line, onRequested }: { chat: ChatWithRuns; line: string; onRequested: (chat: ChatWithRuns) => void }) {
+  const client = useClient();
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const label = "Refresh the title";
+  const refresh = async () => {
+    setSending(true);
+    setError(null);
+    try {
+      const next = await client.chats.refreshTitle(chat.id);
+      const focused = hasFocus(buttonRef.current);
+      flushSync(() => {
+        onRequested(next);
+        setSending(false);
+      });
+      // The button is disabled until the new title, so the title line gets the focus.
+      if (focused) document.getElementById(line)?.focus();
+    } catch (err) {
+      const focused = hasFocus(buttonRef.current);
+      flushSync(() => {
+        setError(err instanceof Error ? err.message : String(err));
+        setSending(false);
+      });
+      // The disabled button lost the focus to no element. The focus goes back to it, but not from an element of the user.
+      if (focused) buttonRef.current?.focus();
+    }
+  };
+  return (
+    <>
+      <div className="chat-title">
+        <p id={line} className="chat-title-text" tabIndex={-1}>
+          {chat.title}
+        </p>
+        {chat.titleSource === "summary" && (
+          <>
+            <button
+              ref={buttonRef}
+              type="button"
+              className="icon-button"
+              aria-label={label}
+              title={chat.titleRefreshing ? "A new title is on its way" : label}
+              aria-describedby={chat.titleRefreshing ? `${line}-waits` : undefined}
+              disabled={sending || chat.titleRefreshing}
+              onClick={refresh}
+            >
+              <RefreshCw className="icon" size={16} aria-hidden="true" focusable="false" />
+            </button>
+            {chat.titleRefreshing && (
+              <span id={`${line}-waits`} className="card-meta">
+                A new title is on its way
+              </span>
+            )}
+          </>
+        )}
+      </div>
+      {error && (
+        <p className="state-error" role="alert">
+          Could not refresh the title: {error}
+        </p>
+      )}
+    </>
   );
 }
 
