@@ -41,6 +41,11 @@ describe("originRepo", () => {
 });
 
 describe("readOrigin", () => {
+  it("gives the name in lower case as repo, and the name as GitHub gives it as gitHubName", async () => {
+    const exec = async (cmd: string) => ({ stdout: cmd === "gh" ? "Acme/Renamed\n" : "https://github.com/acme/old.git", stderr: "" });
+    expect(await readOrigin("/repo", exec as never)).toEqual({ repo: "acme/renamed", gitHubName: "Acme/Renamed" });
+  });
+
   it.each([
     [
       "git fails",

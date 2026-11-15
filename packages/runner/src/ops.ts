@@ -912,15 +912,15 @@ export function createOps({
   }
 
   // The PRs and the commits with no PR of the main line from prevSha to the end of the range (ADR 0023), oldest
-  // first. The URLs are on the GitHub repo of origin by its current name (readOrigin): an origin with an old name gives
-  // the URLs that the poll of waiting checks writes on a done watch (ADR 0024). The end of the range is the newest commit that both HEAD and
-  // origin/main have: HEAD when origin/main has HEAD. So the list has no commit that only HEAD has (GitHub has no
-  // page for it), and no commit of origin/main that the release did not merge into HEAD.
+  // first. The URLs are on the GitHub repo of origin (readOrigin): the URLs with the current name, as the poll writes
+  // them on a done watch (ADR 0024). The end of the range is the newest commit that both HEAD and origin/main have:
+  // HEAD when origin/main has HEAD. So the list has no commit that only HEAD has (GitHub has no page for it), and no
+  // commit of origin/main that the release did not merge into HEAD.
   async function mergedPrs(prevSha: string): Promise<MainLine> {
-    const { repo, why } = await origin(cwd);
-    if (!repo) throw new Error(`the runner cannot read the GitHub repo of the origin of the checkout: ${why}`);
+    const { gitHubName, why } = await origin(cwd);
+    if (!gitHubName) throw new Error(`the runner cannot read the GitHub repo of the origin of the checkout: ${why}`);
     const log = await gitOutput(["log", "--date-order", "--reverse", MAIN_LINE_FORMAT, `${prevSha}..${await rangeEnd()}`], true);
-    return parseMainLine(log, repo);
+    return parseMainLine(log, gitHubName);
   }
 
   // The full sha of the newest commit that both HEAD and origin/main have. Throws on each exit code of git other

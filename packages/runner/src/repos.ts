@@ -23,13 +23,14 @@ export type RunnerRepos = {
   refresh(): Promise<string | null>;
 };
 
-// The repo of the origin of a checkout, or the reason why the runner cannot read it.
-export type OriginRead = { repo: string; why?: never } | { repo: null; why: string };
+// The repo of the origin of a checkout, or the reason why the runner cannot read it. repo: owner/repo in lower case.
+// gitHubName: the same name in the case that GitHub gives it.
+export type OriginRead = { repo: string; gitHubName: string; why?: never } | { repo: null; gitHubName?: never; why: string };
 
-// The GitHub owner/repo of the origin of the checkout at cwd, in lower case. GitHub gives the current name: an origin
-// with the name of a repo before a move or rename still works, because GitHub redirects it, and the PR URLs then have
-// the new name. A reason when git cannot read the origin, the origin is not on GitHub, or gh cannot read the repo. The
-// reason never has the origin URL: it can hold a token.
+// The GitHub owner/repo of the origin of the checkout at cwd, in lower case, and as GitHub gives it (gitHubName).
+// GitHub gives the current name: an origin with the name of a repo before a move or rename still works, because GitHub
+// redirects it, and the PR URLs then have the new name. A reason when git cannot read the origin, the origin is not on
+// GitHub, or gh cannot read the repo. The reason never has the origin URL: it can hold a token.
 export async function readOrigin(cwd: string, exec: ExecFn = execFileAsync): Promise<OriginRead> {
   let url: string;
   try {
@@ -50,8 +51,9 @@ export async function readOrigin(cwd: string, exec: ExecFn = execFileAsync): Pro
   } catch (err) {
     return { repo: null, why: `gh repo view ${origin}: ${errorText(err)}` };
   }
-  const repo = githubRepo(`https://github.com/${name}`)?.toLowerCase();
-  return repo ? { repo } : { repo: null, why: `gh repo view ${origin} gave the name ${JSON.stringify(name)}` };
+  const gitHubName = githubRepo(`https://github.com/${name}`);
+  if (!gitHubName) return { repo: null, why: `gh repo view ${origin} gave the name ${JSON.stringify(name)}` };
+  return { repo: gitHubName.toLowerCase(), gitHubName };
 }
 
 // The GitHub owner/repo of the origin of the checkout at cwd, in lower case, as readOrigin gives it. Null when the

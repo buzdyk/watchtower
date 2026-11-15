@@ -1997,8 +1997,8 @@ describe("mergedPrs: the main line of a release in a git repo", () => {
     merge("feature", "Merge pull request #7 from o/feature", "Feature title");
     const direct = commit("direct");
     expect(await ops.mergedPrs(prev)).toEqual({
-      prs: [{ number: 7, title: "Feature title", url: "https://github.com/acme/renamed/pull/7" }],
-      commits: [{ sha: direct, subject: "direct", url: `https://github.com/acme/renamed/commit/${direct}` }],
+      prs: [{ number: 7, title: "Feature title", url: "https://github.com/Acme/Renamed/pull/7" }],
+      commits: [{ sha: direct, subject: "direct", url: `https://github.com/Acme/Renamed/commit/${direct}` }],
     });
   });
 });
