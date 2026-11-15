@@ -79,7 +79,7 @@ import type { CheckoutPort } from "../src/checkout.ts";
 import type { MakeTargets } from "../src/makefile.ts";
 import type { KillResult } from "../src/processes.ts";
 import { epicMember } from "../src/publish.ts";
-import type { OpenPr, PrMergeInput, PrState } from "../src/github.ts";
+import type { OpenPr, PrMergeInput, PrState, RepoInfo } from "../src/github.ts";
 import type { QueryFn } from "../src/runner.ts";
 import { createToolset, type Toolset } from "../src/tools.ts";
 
@@ -383,7 +383,7 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
     branchPrs: vi.fn(
       async (_input: { cwd: string; branch: string; repo?: string }): Promise<Array<PrState & { url: string; base: string }>> => [],
     ),
-    defaultBranch: vi.fn(async (_input: { cwd: string; repo: string }): Promise<string> => "main"),
+    repoInfo: vi.fn(async ({ repo }: { cwd: string; repo: string }): Promise<RepoInfo> => ({ fullName: repo.toLowerCase(), defaultBranch: "main" })),
     retargetPr: vi.fn(async (_input: { cwd: string; url: string; base: string }) => {}),
     prHead: vi.fn(async (_input: { cwd: string; url: string }): Promise<{ head: string; state: PrState["state"] }> => ({
       head: MAIN_SHA,

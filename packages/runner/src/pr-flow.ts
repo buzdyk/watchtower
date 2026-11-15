@@ -17,7 +17,7 @@ import { createMergeCheck } from "./merge-check.ts";
 import { ACTIVE } from "./order.ts";
 import { periodic } from "./periodic.ts";
 import { createPublishCheck } from "./publish-check.ts";
-import { prRepo, type RunnerRepos } from "./repos.ts";
+import { currentPrRepo, prRepo, type RunnerRepos, withPrRepo } from "./repos.ts";
 import { isChecksTeam } from "./team.ts";
 
 // The most base PRs that the merged check follows from the base of a stacked PR.
@@ -345,13 +345,20 @@ export function createPrFlow({
   }
 
   // The line to log for a watch with waiting checks, else null. Only a release of Watch Tower runs a check, so a PR
-  // outside the target repo drops its checks, with no call to GitHub. For a done watch with no known merge, a closed
-  // PR drops its checks, and a merge into the base of its repo, also through a stacked chain, sets prMergedAt. An open
-  // PR gets nothing. Open watches are the job of endMergedWatch.
+  // outside the target repo drops its checks. A URL with the name of the target gets no call to GitHub. A URL with an
+  // old name of the target gets the URL with the current name (rename), so that a release lists it. For a done watch
+  // with no known merge, a closed PR drops its checks, and a merge into the base of its repo, also through a stacked
+  // chain, sets prMergedAt. An open PR gets nothing. Open watches are the job of endMergedWatch.
   async function pollWaiting({ watchId, prUrl, doneAt, prMergedAt }: WaitingChecks): Promise<string | null> {
     if (!prUrl) return null;
     const name = `watch ${watchId}`;
-    if (repos?.target && prRepo(prUrl) !== repos.target) return drop(watchId, prUrl, "other-repo", name);
+    const current = await currentPrRepo(prUrl, repos?.target, (repo) => github.repoInfo({ cwd: root, repo }));
+    if (current && current.repo !== repos?.target) return drop(watchId, prUrl, "other-repo", name);
+    if (current && prRepo(prUrl) !== current.repo) {
+      const renamed = await rename(watchId, prUrl, current.repo, name);
+      if (!renamed) return null;
+      prUrl = renamed;
+    }
     if (!doneAt || prMergedAt) return null;
     const pr = await github.prState({ cwd: root, url: prUrl });
     if (pr.state === "CLOSED") return drop(watchId, prUrl, "closed", name);
@@ -368,6 +375,17 @@ export function createPrFlow({
     return null;
   }
 
+  // Sets the PR URL of the watch to the URL with the current name of its repo, and gives that URL. The watch keeps
+  // prOpenedAt. Null when the PR of the watch is another URL now: the next poll reads that URL.
+  async function rename(watchId: string, prUrl: string, repo: string, name: string): Promise<string | null> {
+    const { watch } = await client.watches.getReadable(watchId);
+    if (watch.prUrl !== prUrl) return null;
+    const url = withPrRepo(prUrl, repo);
+    await client.watches.setPr(watchId, { prUrl: url, ...(watch.prOpenedAt && { openedAt: watch.prOpenedAt }) });
+    log(`merged check ${name}: the repo of ${prUrl} is now ${repo}, so the watch gets the PR URL ${url}`);
+    return url;
+  }
+
   // Drops the waiting checks of the watch for the reason, with one line for the checks that the API dropped.
   async function drop(watchId: string, prUrl: string, reason: "closed" | "other-repo", name: string): Promise<null> {
     const dropped = await client.watches.dropChecks(watchId, { prUrl, reason });
@@ -378,13 +396,14 @@ export function createPrFlow({
   }
 
   // The base that a PR merges into, and the repo of its chain of base PRs (ADR 0024).
-  // The base of the target repo is prBase, and gh reads the chain in root. A PR of another repo (the repo
-  // of Watch Tower, when the runner targets a product repo) merges into the default branch of its repo, and its
-  // chain is in its repo. A runner that cannot read the target repo, or a URL that is not a GitHub PR, gets prBase.
+  // The base of the target repo is prBase, and gh reads the chain in root. The repo of a PR is its repo by its current
+  // name: a URL with a name of the target before a rename is of the target. A PR of another repo (the repo of Watch
+  // Tower, when the runner targets a product repo) merges into the default branch of its repo, and its chain is in its
+  // repo. A runner that cannot read the target repo, or a URL that is not a GitHub PR, gets prBase.
   async function baseOf(prUrl: string): Promise<{ base: string; repo?: string }> {
-    const repo = prRepo(prUrl);
-    if (!repos?.target || !repo || repo === repos.target) return { base: prBase };
-    return { base: await github.defaultBranch({ cwd: root, repo }), repo };
+    const current = await currentPrRepo(prUrl, repos?.target, (repo) => github.repoInfo({ cwd: root, repo }));
+    if (!current || current.repo === repos?.target) return { base: prBase };
+    return { base: current.defaultBranch!, repo: current.repo };
   }
 
   // Sets the base of an open stacked PR to the base of its repo (baseOf), after its base PR landed. The merge queue

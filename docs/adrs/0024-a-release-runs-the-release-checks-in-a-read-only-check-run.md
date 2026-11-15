@@ -91,7 +91,7 @@ one `waiting` check, open or done. For each of them:
 
 | Case                                                       | Result                                                         |
 | ---------------------------------------------------------- | -------------------------------------------------------------- |
-| The PR is in another repo than Watch Tower, and the runner can read the origin of its cli checkout | Drop with `other-repo`. No call to GitHub. When the runner cannot read that origin, the poll does not drop the check for its repo, and the rows below apply. |
+| The PR is in another repo than Watch Tower, and the runner can read the origin of its cli checkout | Drop with `other-repo`. The runner reads GitHub only for a URL that does not have the target name: one read of the repo gives its current name. When the runner cannot read that origin, the poll does not drop the check for its repo, and the rows below apply. |
 | A done watch, and its PR is `CLOSED`                       | Drop with `closed`.                                            |
 | An open watch, and its PR is `CLOSED`                      | Nothing: the user can reopen the PR.                           |
 | A done watch, and its PR merged into the base, or a stacked PR whose chain landed | `POST /watches/:id/merged` sets `prMergedAt`. The watch stays done. |
@@ -107,8 +107,9 @@ repo, such as the repo of Watch Tower when the runner targets a product repo, is
 that repo. Both polls, of the open watches and of the watches with waiting checks, use this base and
 read the chain of a stacked PR in the repo of the PR (WT-662).
 
-A watch whose PR URL has the name of the repo before a move or a rename gets `other-repo`. No
-release lists that URL, so its checks cannot start.
+A watch whose PR URL has the name of the repo before a move or a rename gets the URL with the current
+name. A later release then lists that URL and starts its checks. When the runner cannot read the
+current name, it drops nothing and writes no URL, and the next poll reads again (WT-691).
 
 Rejected:
 

@@ -316,6 +316,34 @@ describe("the merge check", () => {
     expect(github.mergePr).not.toHaveBeenCalled();
   });
 
+  // The URL has the name of root before a rename of the repo (WT-691).
+  it("reads the commits after the round of a PR whose URL has an old name of root", async () => {
+    const repos = { target: "acme/product" };
+    const { fake, github, runner } = setup([watchRow()], { repos });
+    github.repoInfo.mockResolvedValue({ fullName: "acme/product", defaultBranch: "main" });
+    const moved = "d".repeat(40);
+    github.prMergeInput.mockResolvedValue({ ...(await github.prMergeInput({ cwd: "/repo", url: prUrl })), headSha: moved });
+    github.ownCommits.mockResolvedValue([]);
+    await runner.checkMergeVerdicts();
+    expect(github.repoInfo).toHaveBeenCalledWith({ cwd: "/repo", repo: "buzdyk/watchtower" });
+    expect(github.ownCommits).toHaveBeenCalledWith({ cwd: "/repo", from: HEAD_SHA, to: moved, base: "main" });
+    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "merge", reasons: [], headSha: moved });
+  });
+
+  it("holds a push after the review, with no read of git, when the runner cannot read the current name of the repo", async () => {
+    const repos = { target: "acme/product" };
+    const { fake, github, runner, lines } = setup([watchRow()], { repos });
+    github.repoInfo.mockRejectedValue(new Error("gh api failed: HTTP 502"));
+    const moved = "d".repeat(40);
+    github.prMergeInput.mockResolvedValue({ ...(await github.prMergeInput({ cwd: "/repo", url: prUrl })), headSha: moved });
+    await runner.checkMergeVerdicts();
+    expect(github.ownCommits).not.toHaveBeenCalled();
+    const reason = `pushed after review: ${HEAD_SHA} → ${moved}, and the runner cannot read the commits between`;
+    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "hold", reasons: [reason], headSha: moved });
+    expect(lines).toContain(`merge verdict WT-12: the runner cannot read the current name of the repo of ${prUrl}: gh api failed: HTTP 502`);
+    expect(github.mergePr).not.toHaveBeenCalled();
+  });
+
   it("stores a hold with the error when the merge fails for another reason, and does not try the same head again", async () => {
     const { fake, github, runner, lines, later } = setup([watchRow()]);
     github.mergePr.mockRejectedValueOnce(new Error("gh pr merge failed: Pull request is not mergeable: the base branch policy prohibits the merge."));

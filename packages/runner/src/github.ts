@@ -57,8 +57,9 @@ export type GitHubPort = {
   // Empty when the branch never had a PR. A branch can have more than one PR: a new PR can open from it after its
   // first PR merged.
   branchPrs: (input: { cwd: string; branch: string; repo?: string }) => Promise<Array<PrState & { url: string; base: string }>>;
-  // The default branch of the repo (owner/repo).
-  defaultBranch: (input: { cwd: string; repo: string }) => Promise<string>;
+  // The current name of the repo (owner/repo), full_name in lower case, and its default branch. GitHub redirects the
+  // name of a repo before a move or a rename, so a PR URL with an old name gives the current name (WT-691).
+  repoInfo: (input: { cwd: string; repo: string }) => Promise<RepoInfo>;
   // Sets the base branch of the PR.
   retargetPr: (input: { cwd: string; url: string; base: string }) => Promise<void>;
   // The head commit of the PR on GitHub (headRefOid), and the state of the PR.
@@ -100,6 +101,8 @@ export class HeadMovedError extends Error {
 }
 
 export type PrState = { state: "OPEN" | "CLOSED"; mergedAt: null } | { state: "MERGED"; mergedAt: string };
+
+export type RepoInfo = { fullName: string; defaultBranch: string };
 
 export type OpenPr = { url: string; base: string; createdAt: string };
 
@@ -241,8 +244,8 @@ const REPLY_MUTATION =
 const RESOLVE_MUTATION =
   "mutation($threadId: ID!) { resolveReviewThread(input: { threadId: $threadId }) { thread { isResolved } } }";
 
-// The time that the GitHub port keeps the default branch of a repo.
-const DEFAULT_BRANCH_TTL_MS = 60 * 60_000;
+// The time that the GitHub port keeps the current name and the default branch of a repo.
+const REPO_INFO_TTL_MS = 60 * 60_000;
 
 // What gh api prints when the resource does not exist.
 const NOT_FOUND = /HTTP 404/;
@@ -256,20 +259,29 @@ export function createGitHub({
   exec = execFileAsync,
   now = Date.now,
 }: { env?: NodeJS.ProcessEnv; exec?: ExecFn; now?: () => number } = {}): GitHubPort {
-  // The default branch of each repo, and the time of its read. The merge check reads each PR each minute, and the
-  // default branch almost never changes: one read each hour keeps the REST calls of the token low. A failed merge
-  // clears the entry of its repo, so the next check reads the default branch again. The key is the repo in lower case:
-  // GitHub ignores the case of owner/repo.
-  const defaultBranches = new Map<string, { branch: string; at: number }>();
+  // The current name and the default branch of each repo of a URL, and the time of its read. The merge check reads
+  // each PR each minute, and the two almost never change: one read each hour keeps the REST calls of the token low. A
+  // failed merge clears the entry of its repo, so the next check reads the default branch again. The key is the repo
+  // of the URL in lower case: GitHub ignores the case of owner/repo.
+  const repoInfos = new Map<string, { info: RepoInfo; at: number }>();
 
-  async function defaultBranch(repo: string, cwd: string): Promise<string> {
+  async function repoInfo(repo: string, cwd: string): Promise<RepoInfo> {
     const key = repo.toLowerCase();
-    const cached = defaultBranches.get(key);
-    if (cached && now() - cached.at < DEFAULT_BRANCH_TTL_MS) return cached.branch;
-    const branch = (await run("gh", ["api", `repos/${repo}`, "--jq", ".default_branch"], cwd)).trim();
-    if (!branch) throw new Error(`gh api gave no default branch for ${repo}`);
-    defaultBranches.set(key, { branch, at: now() });
-    return branch;
+    const cached = repoInfos.get(key);
+    if (cached && now() - cached.at < REPO_INFO_TTL_MS) return cached.info;
+    const out = await run("gh", ["api", `repos/${repo}`, "--jq", "[.full_name, .default_branch]"], cwd);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(out);
+    } catch {
+      parsed = null;
+    }
+    const [fullName, defaultBranch] = Array.isArray(parsed) ? (parsed as unknown[]) : [];
+    if (typeof fullName !== "string" || !fullName.includes("/")) throw new Error(`gh api gave the name ${JSON.stringify(fullName)} for ${repo}`);
+    if (typeof defaultBranch !== "string" || !defaultBranch) throw new Error(`gh api gave no default branch for ${repo}`);
+    const info = { fullName: fullName.toLowerCase(), defaultBranch };
+    repoInfos.set(key, { info, at: now() });
+    return info;
   }
 
   async function run(
@@ -525,7 +537,7 @@ export function createGitHub({
         });
     },
 
-    defaultBranch: ({ cwd, repo }) => defaultBranch(repo, cwd),
+    repoInfo: ({ cwd, repo }) => repoInfo(repo, cwd),
 
     async retargetPr({ cwd, url, base }) {
       await run("gh", ["pr", "edit", url, "--base", base], cwd);
@@ -659,7 +671,7 @@ export function createGitHub({
       }
       return {
         base: pr.baseRefName,
-        defaultBranch: await defaultBranch(repo, cwd),
+        defaultBranch: (await repoInfo(repo, cwd)).defaultBranch,
         draft: pr.isDraft,
         state: pr.state,
         headSha: pr.headRefOid,
@@ -674,7 +686,7 @@ export function createGitHub({
         await exec("gh", ["pr", "merge", url, "--merge", "--match-head-commit", headSha], { cwd, env });
       } catch (err) {
         // A base that is no longer the default branch can fail the merge: the next check reads the default branch again.
-        for (const repo of defaultBranches.keys()) if (url.toLowerCase().startsWith(`https://github.com/${repo}/pull/`)) defaultBranches.delete(repo);
+        for (const repo of repoInfos.keys()) if (url.toLowerCase().startsWith(`https://github.com/${repo}/pull/`)) repoInfos.delete(repo);
         const stderr = (err as { stderr?: string }).stderr?.trim();
         const text = stderr || (err instanceof Error ? err.message : String(err));
         if (HEAD_MOVED.test(text)) throw new HeadMovedError(`the head of ${url} is not ${headSha}: ${text}`);

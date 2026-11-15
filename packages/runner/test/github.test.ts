@@ -517,7 +517,7 @@ describe("prMergeInput", () => {
     files = fileLines([["src/a.ts", null]]),
     checks = passed,
     runs = lines(checks.runs),
-    repo = "main\n",
+    repo = '["O/R","main"]\n',
     now = () => 0,
   }: { pr?: string | Error; files?: string | Error; checks?: Rest; runs?: string | Error; repo?: string; now?: () => number } = {}) {
     const exec = vi.fn<ExecFn>(async (file, args) => {
@@ -535,12 +535,24 @@ describe("prMergeInput", () => {
     return { exec, github: createGitHub({ env, exec, now }) };
   }
 
-  it("gives the default branch of a repo from the same hourly read as the merge facts", async () => {
-    const { exec, github } = setupInput();
+  it("gives the current name of a repo in lower case and its default branch from the same hourly read as the merge facts", async () => {
+    let time = 0;
+    const { exec, github } = setupInput({ repo: '["Buzdyk/Hapsland","develop"]\n', now: () => time });
     const repoReads = () => exec.mock.calls.filter(([, args]) => args[0] === "api" && String(args[1]).toLowerCase() === "repos/o/r").length;
-    expect(await github.defaultBranch({ cwd: "/repo", repo: "O/R" })).toBe("main");
-    await github.prMergeInput({ cwd: "/repo", url });
+    expect(await github.repoInfo({ cwd: "/repo", repo: "O/R" })).toEqual({ fullName: "buzdyk/hapsland", defaultBranch: "develop" });
+    time += 59 * 60_000;
+    expect(await github.repoInfo({ cwd: "/repo", repo: "o/r" })).toEqual({ fullName: "buzdyk/hapsland", defaultBranch: "develop" });
+    expect((await github.prMergeInput({ cwd: "/repo", url })).defaultBranch).toBe("develop");
     expect(repoReads()).toBe(1);
+  });
+
+  it("throws when gh api gives no name or no default branch, and keeps no entry", async () => {
+    const { exec, github } = setupInput({ repo: '[null,"main"]\n' });
+    await expect(github.repoInfo({ cwd: "/repo", repo: "o/r" })).rejects.toThrow("gh api gave the name null for o/r");
+    exec.mockResolvedValue({ stdout: "\n", stderr: "" });
+    await expect(github.repoInfo({ cwd: "/repo", repo: "o/r" })).rejects.toThrow("gh api gave the name undefined for o/r");
+    exec.mockResolvedValue({ stdout: '["o/r",""]\n', stderr: "" });
+    await expect(github.repoInfo({ cwd: "/repo", repo: "o/r" })).rejects.toThrow("gh api gave no default branch for o/r");
   });
 
   it("reads the default branch of a repo once each hour, and again after a failed merge", async () => {
@@ -580,7 +592,7 @@ describe("prMergeInput", () => {
       ],
       ["gh", ["api", "--paginate", `repos/o/r/commits/${head}/statuses?per_page=100`, "--jq", ".[] | [.context, .state, .created_at]"], { cwd: "/repo", env }],
       ["gh", ["api", "--paginate", "repos/o/r/pulls/9/files?per_page=100", "--jq", ".[] | [.filename, .previous_filename]"], { cwd: "/repo", env }],
-      ["gh", ["api", "repos/o/r", "--jq", ".default_branch"], { cwd: "/repo", env }],
+      ["gh", ["api", "repos/o/r", "--jq", "[.full_name, .default_branch]"], { cwd: "/repo", env }],
     ]);
   });
 
@@ -604,7 +616,7 @@ describe("prMergeInput", () => {
       if (args[2]?.includes("/actions/runs")) return { stdout: lines(passed.runs), stderr: "" };
       if (args[2]?.includes("/statuses")) return { stdout: "", stderr: "" };
       if (args.some((arg) => arg.includes("/files"))) return { stdout: fileLines(args.includes("--paginate") ? many : many.slice(0, 100)), stderr: "" };
-      return { stdout: "main\n", stderr: "" };
+      return { stdout: '["o/r","main"]\n', stderr: "" };
     });
     const github = createGitHub({ env, exec });
     const { checks, files, ...pr } = await github.prMergeInput({ cwd: "/repo", url });
@@ -713,7 +725,7 @@ describe("prMergeInput", () => {
     for (const over of [{ state: "DRAFT" }, { isDraft: null }, { mergeable: "MAYBE" }, { headRefOid: "abc" }, { baseRefName: "" }]) {
       await expect(setupInput({ pr: view(over) }).github.prMergeInput({ cwd: "/repo", url })).rejects.toThrow("gh pr view gave the");
     }
-    await expect(setupInput({ repo: "\n" }).github.prMergeInput({ cwd: "/repo", url })).rejects.toThrow("gh api gave no default branch for o/r");
+    await expect(setupInput({ repo: '["o/r",""]\n' }).github.prMergeInput({ cwd: "/repo", url })).rejects.toThrow("gh api gave no default branch for o/r");
   });
 });
 

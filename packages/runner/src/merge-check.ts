@@ -2,7 +2,7 @@ import { type AutoMerge, type Client, type InProgressWatch, mergeVerdict, type M
 import { type GitHubPort, HeadMovedError, type PrMergeInput } from "./github.ts";
 import { ACTIVE } from "./order.ts";
 import { isTestPrUrl } from "./pr-url.ts";
-import { prRepo } from "./repos.ts";
+import { currentPrRepo } from "./repos.ts";
 
 // The merge check (ADR 0021): for each open watch with a PR that is not merged and no active run, the runner gathers
 // the input of the merge rule, stores the verdict on the watch and merges on merge. A closed PR gets a hold. Agents
@@ -139,10 +139,18 @@ export function createMergeCheck({
   // So a result that is not empty gets one fetch and a second read, one time for each pair of heads. A PR of another
   // repo than root is not known with no read of git: root does not have its commits, and the rule holds it. A failed
   // read of git or a failed fetch logs, and the rule holds on the result that the check has: a moved head always
-  // gets a verdict. A failed fetch is not counted, so the next check fetches again.
+  // gets a verdict. A failed fetch is not counted, so the next check fetches again. The repo of the PR is its repo by
+  // its current name: a URL with a name of root before a rename is of root. A failed read of that name logs, and the
+  // rule holds.
   async function commitsAfter(watchId: string, name: string, prUrl: string, from: string, pr: PrMergeInput): Promise<string[] | null> {
-    const repo = prRepo(prUrl);
-    if (targetRepo !== null && repo !== null && repo !== targetRepo) return null;
+    let current: { repo: string } | null;
+    try {
+      current = await currentPrRepo(prUrl, targetRepo, (repo) => github.repoInfo({ cwd: root, repo }));
+    } catch (err) {
+      log(`merge verdict ${name}: the runner cannot read the current name of the repo of ${prUrl}: ${err instanceof Error ? err.message : String(err)}`);
+      return null;
+    }
+    if (current && current.repo !== targetRepo) return null;
     const input = { cwd: root, from, to: pr.headSha, base: pr.base };
     const own = await readOwnCommits(name, input);
     const key = `${from} ${pr.headSha}`;
