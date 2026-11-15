@@ -76,7 +76,8 @@ export type TurnEnd = {
   // the interrupt makes a drained wakeup.
   drained?: string;
   // True when the abort deadline of the lease aborted the turn (LEASE_LAPSED), also when the end of the turn drops
-  // the error, for example after ask_question or drain_stop. Another runner can hold the run.
+  // the error, for example after ask_question or drain_stop, and when the lease is lapsed at the end of the turn, for
+  // example after a lapse during the wait for the activity posts. Another runner can hold the run.
   leaseLapsed?: boolean;
 };
 
@@ -650,9 +651,12 @@ export function createAgentTurn({
     if (!flushed) {
       log(`activity ${r.id}: ${activity.pending()} posts not sent after ${ACTIVITY_FLUSH_MS} ms. The run gets its status.`);
     }
-    // Each end of the turn says when the lease lapse aborted it.
+    // Each end of the turn says when the lease lapse aborted it, or when the lease is lapsed at the end. The controller
+    // of the turn left controllers before the wait for the activity posts, so a lapse during that wait does not abort
+    // it. The lease stays lapsed until the next held renew, and a turn that begins during a lapse gets the abort at
+    // once: a lapse at the end thus came in this turn.
     const end = (ended: TurnEnd): TurnEnd =>
-      abortController.signal.reason === LEASE_LAPSED ? { ...ended, leaseLapsed: true } : ended;
+      abortController.signal.reason === LEASE_LAPSED || leaseLapsed() ? { ...ended, leaseLapsed: true } : ended;
     // The user stopped the run: the api failed it. The end of the turn writes nothing to it.
     if (stoppedByUser()) return end({ outcome: "failed", error: STOPPED_BY_USER, stoppedByUser: true });
     if (error === null && !stopped) await afterTurn?.();
