@@ -574,6 +574,70 @@ describe("GET /feed", () => {
       expect(byId(events, `watch:${closed.watchId}-done`)).toMatchObject({ actor: "watchtower", text: "Closed at the end of the run." });
       expect(byId(events, `watch:${marked.watchId}-done`)).toMatchObject({ actor: "user", text: "Mark done." });
     });
+
+    // An ops watch that the end of its run closed. The backfill sees it as the code before it wrote it: done_reason null.
+    const closedOps = async (client: Awaited<ReturnType<typeof setup>>["client"]) => {
+      const { run } = await client.ops.start({ action: "pull", team: "WT" });
+      await client.runs.claim({ kind: "ops", team: "WT" });
+      const ended = await client.runs.update(run.id, { status: "done" });
+      expect((await client.watches.get(run.watchId!)).doneAt).toBe(ended.statusAt);
+      return { run, doneAt: ended.statusAt };
+    };
+
+    it("a close whose run a later write moved gets run-end by the statusAt of the run", async () => {
+      const { client, db } = await setup();
+      const { run, doneAt } = await closedOps(client);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      const moved = await client.runs.update(run.id, { cwd: null });
+      expect(moved.updatedAt).not.toBe(doneAt);
+      expect(moved.statusAt).toBe(doneAt);
+      await db.update(watches).set({ doneReason: null }).where(eq(watches.id, run.watchId!));
+      await db.execute(sql.raw(backfill));
+      expect(await reasonOf(db, run.watchId!)).toBe("run-end");
+    });
+
+    it("a close of a check watch by the end of its check run gets run-end", async () => {
+      const { client, db } = await setup();
+      const source = await agentRun(client, "WT-1");
+      await client.watches.setPr(source.watchId!, { prUrl: PR(7) });
+      await client.checks.record({ runId: source.id, title: "The page loads", body: "GET / gives 200." });
+      const { run } = await client.ops.start({ action: "release", team: "WT" });
+      await client.runs.claim({ kind: "ops", team: "WT" });
+      await client.releases.finish(run.id, { status: "done", sha: SHA, failedStep: null, prs: [{ number: 7, title: "PR 7", url: PR(7) }] });
+      await client.runs.update(run.id, { status: "done" });
+      const check = (await client.runs.claim({ team: "WT" }))!;
+      expect(check.kind).toBe("check");
+      await client.runs.update(check.id, { status: "done" });
+      expect((await client.watches.get(check.watchId!)).doneAt).not.toBeNull();
+      await db.update(watches).set({ doneReason: null }).where(eq(watches.id, check.watchId!));
+      await db.execute(sql.raw(backfill));
+      expect(await reasonOf(db, check.watchId!)).toBe("run-end");
+    });
+
+    it("a close with the time of the merge keeps a null reason", async () => {
+      const { client, db } = await setup();
+      const { run, doneAt } = await closedOps(client);
+      await db.update(watches).set({ doneReason: null, mergeDoneAt: doneAt }).where(eq(watches.id, run.watchId!));
+      await db.execute(sql.raw(backfill));
+      expect(await reasonOf(db, run.watchId!)).toBeNull();
+    });
+
+    it("a close with a reason keeps its reason", async () => {
+      const { client, db } = await setup();
+      const { run } = await closedOps(client);
+      await db.update(watches).set({ doneReason: "left-team" }).where(eq(watches.id, run.watchId!));
+      await db.execute(sql.raw(backfill));
+      expect(await reasonOf(db, run.watchId!)).toBe("left-team");
+    });
+
+    it("a second run of the backfill changes no row", async () => {
+      const { client, db } = await setup();
+      const { run } = await closedOps(client);
+      await db.update(watches).set({ doneReason: null }).where(eq(watches.id, run.watchId!));
+      expect((await db.execute(sql.raw(backfill))).affectedRows).toBe(1);
+      expect((await db.execute(sql.raw(backfill))).affectedRows).toBe(0);
+      expect(await reasonOf(db, run.watchId!)).toBe("run-end");
+    });
   });
 
   it("watch done: watchtower when the end of its check run closed it, and the title Release check", async () => {

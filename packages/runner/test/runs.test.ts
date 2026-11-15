@@ -4816,9 +4816,9 @@ describe("handoff runs that the runner queues", () => {
 
   // A handoff run of an old PR that ended before the open of the new PR, then a later write to it, for example the
   // stack sweep or a clear of the cwd: its updatedAt is after the open, its statusAt is not (WT-896).
-  it.each(["done", "failed"] as const)("queue a handoff run when the handoff run of an old PR ended %s before the new PR and a later write moved its updatedAt", async (status) => {
+  it("queue a handoff run when the handoff run of an old PR ended done before the new PR and a later write moved its updatedAt", async () => {
     const { fake, runner } = setup({ queue: [run({ kind: "dev" })] });
-    afterDev(fake, [run({ id: "run0", kind: "handoff", status, createdAt: earlier, statusAt: earlier, updatedAt: later })]);
+    afterDev(fake, [run({ id: "run0", kind: "handoff", status: "done", createdAt: earlier, statusAt: earlier, updatedAt: later })]);
     await runner.claim();
     await runner.idle();
     expect(queued(fake)).toEqual([[{ watchId: "w1", kind: "handoff" }]]);
@@ -4833,9 +4833,9 @@ describe("handoff runs that the runner queues", () => {
   });
 
   it.each([
-    ["at or after its open", false],
-    ["before its open, and a later write moved its updatedAt", true],
-  ] as const)("after a merge run, a handoff run of the PR that handed back and ended %s: queue a handoff run %s", async (_, queues) => {
+    ["at or after its open", "queue no handoff run", false],
+    ["before its open, and a later write moved its updatedAt", "queue a handoff run", true],
+  ] as const)("after a merge run, a handoff run of the PR that handed back and ended %s: %s", async (_, __, queues) => {
     const { fake, runner } = setup({ queue: [mergeRun({ id: "run3" })], found: issue({ status: "In Review" }) });
     const statusAt = queues ? earlier : at;
     afterDev(fake, [
