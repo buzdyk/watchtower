@@ -27,11 +27,14 @@ export function SettingsTabs({ current }: { current: SettingsTab }) {
 
 // The head of a page of one bundle: the title Settings, the tabs of the settings with Bundles current, and a link back
 // to the list. The title has the look of the h1 of the list, so that the tabs stay at the same position. It is not a
-// heading: the h1 of the page is the name of the bundle.
+// heading: the h1 of the page is the name of the bundle. Screen readers do not read it: the nav of the tabs has the
+// same name.
 export function BundlesBack() {
   return (
     <>
-      <p className="settings-title">Settings</p>
+      <p className="settings-title" aria-hidden="true">
+        Settings
+      </p>
       <SettingsTabs current="bundles" />
       <p className="back-link">
         <Link to={BUNDLES_PATH}>

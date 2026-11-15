@@ -290,6 +290,8 @@ function expectSettingsTitle(v: View) {
   const tabs = main(v).getByRole("navigation", { name: "Settings" });
   const title = main(v).getByText("Settings", { selector: "p" });
   expect(title).toHaveClass("settings-title");
+  // The title is only for the eye: the nav of the tabs has the same name, so a screen reader does not read it twice.
+  expect(title).toHaveAttribute("aria-hidden", "true");
   expect(title.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(main(v).getAllByRole("heading", { level: 1 })).toHaveLength(1);
 }
