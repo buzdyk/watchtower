@@ -3736,6 +3736,28 @@ describe("handoff runs that the runner queues", () => {
     expect(ends[0]).toContain(name === "UnreadableRunError" ? "The run run1 does not parse: chatBefore.status: Invalid option" : "The API answered 200");
   });
 
+  it("queue a handoff run when the done of the merge run throws UnreadableRunError: the api stored the done (WT-840)", async () => {
+    const lines: string[] = [];
+    const { fake, runner, runUpdates, github } = setup({ queue: [mergeRun()], found: issue({ status: "In Review" }), log: (l) => lines.push(l) });
+    // The PR of a merge run is the PR of the watch. The merge run is in unreadable, and the done dev run is in watch.runs.
+    const unreadable = () => unreadableRun(unparsable({ id: "run2", kind: "merge", prUrl: null, createdAt: later, updatedAt: later }));
+    readWith(fake, [run({ kind: "dev", status: "done", prUrl })], [unreadable()]);
+    github.prState.mockResolvedValue({ state: "OPEN", mergedAt: null, base: "main" });
+    fake.runs.update.mockImplementation(async (id: string, input: unknown) => {
+      if ((input as { status?: string }).status === "done") throw unreadable();
+      return run({ id });
+    });
+    fake.runs.create.mockResolvedValueOnce(run({ id: "run9", kind: "handoff", status: "queued" }));
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run2", { status: "done", runner: RUNNER_ID }]);
+    expect(github.prState).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl });
+    expect(queued(fake)).toEqual([[{ watchId: "w1", kind: "handoff" }]]);
+    const ends = lines.filter((l) => l.startsWith("end run run2"));
+    expect(ends).toHaveLength(1);
+    expect(ends[0]).toContain("the api stored the end, and the reply is not readable");
+  });
+
   it("queue no handoff run when another run of the watch does not parse, and log one line (WT-840)", async () => {
     const lines: string[] = [];
     const { fake, runner } = setup({ queue: [run({ kind: "dev" })], log: (l) => lines.push(l) });
