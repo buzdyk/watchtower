@@ -49,6 +49,9 @@ const events = [
   // The api stopped the run when the issue left its team: no row.
   event("run:r3-failed", "run-failed", at(5, 45), { text: "Dev run failed.", detail: "The issue left the team of the watch." }),
   event("extraction:e3-dropped", "extraction-dropped", at(5, 30), { text: "Dropped: three" }),
+  // The Drop of e3 closed a watch: a close of Watch Tower, which the api does not give in the feed of the user. The
+  // script skips it too, so the Drop gives one row.
+  event("watch:w1-done", "watch-done", at(5, 30), { actor: "watchtower", text: "Closed with no work left." }),
   event("extraction:e4-filed", "extraction-filed", at(5, 0), { text: "Filed WT-9: four" }),
   // The overseer answered: the api does not give it in the feed of the user, and the script skips it too. On behalf of
   // the user: the actor user, with the via overseer.
@@ -184,6 +187,8 @@ check "a Fix here message and the extraction-fixed of the same extraction give o
 check "an extraction-fixed with no Fix here message gives a fixed row" \
   '[ "$(count "^fixed feed:extraction-fixed WT-1 ")" = 1 ] && [[ $out == *"Fixed here: two"* ]]'
 check "extraction-dropped is rejected" '[ "$(count "^rejected feed:extraction-dropped WT-1 $pr1$")" = 1 ]'
+check "a Drop of the user and the watch-done of watchtower on the same watch give one rejected row" \
+  '[ "$(count "^rejected feed:extraction-dropped WT-1 ")" = 1 ] && [ "$(count "feed:watch-done WT-1 ")" = 0 ] && [[ $out != *"Closed with no work left."* ]]'
 check "run-failed of the user (a stopped run) is overrode, not a run that the api stopped when its issue left the team" \
   '[ "$(count "^overrode feed:run-failed WT-1 $pr1$")" = 1 ]'
 check "watch-done of the user (Mark done) is overrode" '[ "$(count "^overrode feed:watch-done WT-2 https://github.com/o/r/pull/2$")" = 1 ]'

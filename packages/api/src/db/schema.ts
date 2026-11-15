@@ -366,10 +366,11 @@ export const watches = pgTable(
     // Who started the watch. Null for a watch from before the column: the migration does not fill it in.
     startedBy: text("started_by").$type<Actor>(),
     startedVia: text("started_via").$type<Via>(),
-    // Who marked the watch done, and the via: Mark done, or the Drop or the File of the last unfiled extraction that
-    // closes the watch (closeIfNoBlocker). Null for a watch from before the columns, for an open watch and for each
-    // other done. The feed gives the actor user to a null done of no merge and no ops or check run. Watch does not
-    // show them.
+    // Who marked the watch done, and the via: the writer of Mark done, or watchtower with a null via for a close of
+    // Watch Tower (closeIfNoBlocker): the close after the Drop or the File of the last unfiled extraction, the close of
+    // a published parent, and the close at the end of an ops or check run. Null for a watch from before the columns,
+    // for an open watch and for each other done. The feed gives the actor user to a null done of no merge and no ops
+    // or check run. Watch does not show them.
     doneBy: text("done_by").$type<Actor>(),
     doneVia: text("done_via").$type<Via>(),
     // True: each handoff run of the watch gets the full shape (Watch.fullHandoff). False for a watch from before the column.

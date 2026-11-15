@@ -355,6 +355,22 @@ describe("GET /feed", () => {
     expect(byId(events, `watch:${merged.watchId}-done`)).toMatchObject({ actor: "watchtower", text: "Closed on merge.", prUrl: PR(8) });
   });
 
+  it("watch done: the merge and the end of a run come before done_by watchtower, which is Closed with no work left.", async () => {
+    const { client, db } = await setup();
+    const merged = await agentRun(client, "WT-1");
+    await client.watches.setPr(merged.watchId!, { prUrl: PR(8) });
+    await client.runs.update(merged.id, { status: "done" });
+    await client.watches.merged(merged.watchId!, { prUrl: PR(8), mergedAt: new Date().toISOString() });
+    const other = await agentRun(client, "WT-2");
+    await client.runs.update(other.id, { status: "done" });
+    await client.watches.done(other.watchId!);
+    await db.update(watches).set({ doneBy: "watchtower", doneVia: null }).where(eq(watches.id, merged.watchId!));
+    await db.update(watches).set({ doneBy: "watchtower", doneVia: null }).where(eq(watches.id, other.watchId!));
+    const events = await all(client);
+    expect(byId(events, `watch:${merged.watchId}-done`)).toMatchObject({ actor: "watchtower", via: null, text: "Closed on merge." });
+    expect(byId(events, `watch:${other.watchId}-done`)).toMatchObject({ actor: "watchtower", via: null, text: "Closed with no work left." });
+  });
+
   it("watch done: watchtower when the end of its ops run closed it", async () => {
     const { client } = await setup();
     const { run } = await client.ops.start({ action: "pull", team: "WT" });
