@@ -399,12 +399,9 @@ export function createPrFlow({
     return null;
   }
 
-  // The base that a PR merges into, and the repo of its chain of base PRs (ADR 0024).
-  // The base of the target repo is prBase, and gh reads the chain in root. The repo of a PR is its repo by its current
-  // name: a URL with a name of the target before a rename is of the target. A PR of another repo (the repo of Watch
-  // Tower, when the runner targets a product repo) merges into the default branch of its repo, and its chain is in its
-  // repo. A runner that cannot read the target repo, or a URL that is not a GitHub PR, gets prBase. A 404 of the repo
-  // throws: the base is not known, so the runner does not retarget the PR.
+  // The base that a PR merges into, and the repo of its chain of base PRs (ADR 0024). A PR of the target repo, by its
+  // current name, gets prBase and its chain is read in root. A PR of another repo gets the default branch of its repo
+  // and its chain is read there. No target or a URL that is not a GitHub PR: prBase. A 404 of the repo throws.
   async function baseOf(prUrl: string): Promise<{ base: string; repo?: string }> {
     const current = await currentPrRepo(prUrl, repos?.target, (repo) => github.repoInfo({ cwd: root, repo }));
     if (!current || current.repo === repos?.target) return { base: prBase };
