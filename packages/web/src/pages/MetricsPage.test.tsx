@@ -1,6 +1,6 @@
 import { act, fireEvent, within } from "@testing-library/react";
 import { ApiRequestError } from "@watchtower/contract";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { runnerState } from "../test/fixtures.ts";
 import { fakeClient, setupUser, view, type View } from "../test/render.tsx";
 import { METRICS_PRS, metricsRun } from "../test/metricsFixture.ts";
@@ -16,6 +16,10 @@ const rows = (t: HTMLElement) =>
     .slice(1)
     .map((r) => within(r).getAllByRole("cell").map((c) => c.textContent));
 const RANGE = "/metrics?from=2026-11-01&to=2026-11-15";
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe("Metrics page", () => {
   it("loads the merged PRs of the team for the range of the URL, and links from the nav", async () => {
@@ -141,5 +145,15 @@ describe("Metrics page", () => {
     const cost = within(costRow).getAllByRole("cell")[4]!;
     expect(cost).toHaveTextContent("≥at least $0.30");
     expect(within(cost).getByTitle(PARTIAL_TITLE)).toBeInTheDocument();
+  });
+
+  it("uses the default range for a day in the URL that is not a day of the calendar", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-15T12:00:00.000Z"));
+    const prs = vi.fn(() => Promise.resolve(METRICS_PRS));
+    const v = view(fakeClient({ metricsPrs: prs }), "/metrics?to=2026-13-01");
+    await within(page(v)).findByRole("region", { name: /^wt v1/ });
+    expect(prs).toHaveBeenCalledWith({ team: "WT", from: "2026-10-16T00:00:00.000Z", to: "2026-11-15T23:59:59.999Z" });
+    expect(v.getByLabelText("to (UTC)")).toHaveValue("2026-11-15");
   });
 });

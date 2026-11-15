@@ -19,11 +19,18 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
+// The day of the URL when it is a day of the calendar, for example not 2026-13-01. Else null.
+const dayParam = (params: URLSearchParams, key: string): string | null => {
+  const value = params.get(key) ?? "";
+  const ms = Date.parse(value);
+  return DAY.test(value) && Number.isFinite(ms) && dayOf(ms) === value ? value : null;
+};
+
 // The range is in the URL (?from=2026-11-01&to=2026-11-15), as days in UTC, both included. With no from, the range
 // starts METRICS_DEFAULT_DAYS days before to. With no to, it ends today.
 function rangeOf(params: URLSearchParams, now = Date.now()) {
-  const to = DAY.test(params.get("to") ?? "") ? params.get("to")! : dayOf(now);
-  const from = DAY.test(params.get("from") ?? "") ? params.get("from")! : dayOf(Date.parse(to) - METRICS_DEFAULT_DAYS * DAY_MS);
+  const to = dayParam(params, "to") ?? dayOf(now);
+  const from = dayParam(params, "from") ?? dayOf(Date.parse(to) - METRICS_DEFAULT_DAYS * DAY_MS);
   return { from, to };
 }
 
