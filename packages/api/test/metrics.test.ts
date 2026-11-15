@@ -177,9 +177,16 @@ describe("GET /metrics/prs", () => {
       .where(eq(teamSettingsVersions.id, v1!.id));
     const { run } = await client.watches.create({ issue: "WT-1" });
     await db.update(runs).set({ status: "done", settingsVersionId: v1!.id }).where(eq(runs.id, run.id));
+    // A dev run on version 1: its entry does not parse, so it gets the defaults.
+    await syncTodo(client);
+    const dev = await client.watches.startRun(run.watchId!, { kind: "dev" });
+    await db.update(runs).set({ status: "done", settingsVersionId: v1!.id }).where(eq(runs.id, dev.id));
     await merge(client, run.watchId!, 1, "2026-11-10T10:00:00.000Z");
     const [pr] = await client.metrics.prs(range);
-    expect(pr!.runs[0]).toMatchObject({ kind: "scoping", settingsVersion: { team: "WT", number: 1 }, modelSetting: { model: "claude-opus-5-5", effort: null } });
+    expect(pr!.runs.map((r) => ({ kind: r.kind, settingsVersion: r.settingsVersion, modelSetting: r.modelSetting }))).toEqual([
+      { kind: "scoping", settingsVersion: { team: "WT", number: 1 }, modelSetting: { model: "claude-opus-5-5", effort: null } },
+      { kind: "dev", settingsVersion: { team: "WT", number: 1 }, modelSetting: { model: null, effort: null } },
+    ]);
   });
 
   it("leaves out a PR that is not merged, a new PR after a merge, a merge out of the range and a watch of another team, and puts the newest merge first", async () => {
