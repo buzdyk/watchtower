@@ -480,7 +480,7 @@ export function createClaim({
   // contract version, the host and the code version of the runner, when the API does not have it yet. Each claim
   // sends the turns at its start and at its end, when they changed.
   // A failed report logs, and the next claim tries again. A runner that lost the lease sends no report: the api does
-  // not check the lease, and the report of the holder stays. The state of the claim changes as before.
+  // not check the lease, and the report of the holder stays. The state of the claim still changes.
   async function reportClaim(): Promise<void> {
     if (leaseGone()) return;
     const claimStopReport = claimStop && {

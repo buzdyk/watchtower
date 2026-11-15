@@ -299,8 +299,7 @@ describe("createClaim", () => {
     });
   });
 
-  // The api does not check the lease: a report after the loss of the lease writes over the report of the holder. Each
-  // site that reports the claim sends no report after the loss, and the state of the claim changes as before (WT-837).
+  // Each site that reports the claim sends no report after the loss of the lease. The state of the claim still changes.
   describe("no report after the loss of the lease (WT-837)", () => {
     const stopOf = (reason: string) => expect.objectContaining({ claimStop: expect.objectContaining({ reason }) });
 
@@ -344,7 +343,6 @@ describe("createClaim", () => {
       });
       await claim.claim();
       expect(client.runs.claim).toHaveBeenCalledTimes(2);
-      // The probe case: the old runner sent claimStop null and active 0 over the report of the holder.
       expect(client.runner.report).toHaveBeenCalledTimes(reports);
       expect(lines).toContain("claim: the claim gave a readable run or no run. The runner claims runs again.");
     });
