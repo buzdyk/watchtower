@@ -5812,7 +5812,7 @@ describe("merge runs that the runner queues", () => {
     expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge", baseSha: MAIN_SHA });
   });
 
-  it("read the current name of a repo once for the life of the runner", async () => {
+  it("read the current name of a repo once while it matches the repo of the open PR", async () => {
     const { fake, runner, github, later } = behind([watchRow({ prUrl: "https://github.com/old/watchtower/pull/9" })]);
     github.repoName.mockResolvedValue("buzdyk/watchtower");
     await runner.queueMerges();
@@ -5822,6 +5822,19 @@ describe("merge runs that the runner queues", () => {
     await runner.queueMerges();
     expect(fake.runs.create).toHaveBeenCalledTimes(1);
     expect(github.repoName).toHaveBeenCalledTimes(1);
+  });
+
+  it("read the current name of a repo again when the repo moves a second time", async () => {
+    const { fake, runner, github, later } = behind([watchRow({ prUrl: "https://github.com/old/watchtower/pull/9" })]);
+    github.repoName.mockResolvedValueOnce("buzdyk/watchtower").mockResolvedValue("newer/watchtower");
+    await runner.queueMerges();
+    expect(fake.runs.create).toHaveBeenCalledTimes(1);
+    github.findOpenPr.mockResolvedValue({ url: "https://github.com/newer/watchtower/pull/9", base: "main", createdAt: PR_OPENED_AT });
+    github.head.mockResolvedValue("e".repeat(40));
+    later();
+    await runner.queueMerges();
+    expect(github.repoName).toHaveBeenCalledTimes(2);
+    expect(fake.runs.create).toHaveBeenCalledTimes(2);
   });
 
   it("queue no merge run when the open PR of the branch has the number of the PR of the watch in another repo (ADR 0013)", async () => {

@@ -1,22 +1,23 @@
 import type { GitHubPort } from "./github.ts";
 import { prOf } from "./pr-url.ts";
 
-// True when the open PR of a branch (from findOpenPr, in the target repo) is the PR of the watch: the same number in
-// the same repo. samePr of the contract compares only the number, so a PR of another repo with the same number
-// would match (WT-693). After a rename or a move of the repo, gh gives the new name, and the watch keeps the old
-// one: the old name of the watch goes to GitHub, which gives the current name. One repoName call for each repo for
-// the life of the runner. A failed call throws and is not cached, so the next check asks again.
+// True when the open PR of a branch is the PR of the watch: the same number in the same repo. After a rename or a move,
+// the repo of the watch URL has the old name, and GitHub gives its current name. The cache keeps that name, or null
+// for a 404. A cached value that is not the repo of the open PR gets one more read: the repo can have moved again.
+// A merge check holds a PR that does not match until the commits move. A failed read throws and is not cached.
 export function createSamePrOfRepo({ github, cwd }: { github: Pick<GitHubPort, "repoName">; cwd: string }) {
-  // The lower-case owner/repo of a watch URL to its current owner/repo on GitHub, in lower case.
+  // The lower-case owner/repo of a watch URL to its current owner/repo on GitHub in lower case, or null for a 404.
   const names = new Map<string, Promise<string | null>>();
 
-  function currentName(repo: string): Promise<string | null> {
-    let name = names.get(repo);
-    if (!name) {
-      name = github.repoName({ cwd, repo });
-      names.set(repo, name);
-      name.catch(() => names.delete(repo));
-    }
+  // Reads the name again unless another check replaced the stale promise first.
+  function read(repo: string, stale?: Promise<string | null>): Promise<string | null> {
+    const cached = names.get(repo);
+    if (cached && cached !== stale) return cached;
+    const name = github.repoName({ cwd, repo });
+    names.set(repo, name);
+    name.catch(() => {
+      if (names.get(repo) === name) names.delete(repo);
+    });
     return name;
   }
 
@@ -25,7 +26,9 @@ export function createSamePrOfRepo({ github, cwd }: { github: Pick<GitHubPort, "
     const w = parsed(watch);
     if (!o || !w || o.pr !== w.pr) return false;
     if (o.repo === w.repo) return true;
-    return (await currentName(w.repo)) === o.repo;
+    const cached = names.get(w.repo);
+    if (cached && (await cached) === o.repo) return true;
+    return (await read(w.repo, cached)) === o.repo;
   };
 }
 
