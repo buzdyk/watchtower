@@ -4,6 +4,7 @@ import { createFetchQueue } from "../src/fetch-queue.ts";
 import type { GitHubPort } from "../src/github.ts";
 import type { LinearPort } from "../src/linear.ts";
 import { createPrFlow } from "../src/pr-flow.ts";
+import { createSamePrOfRepo } from "../src/same-pr.ts";
 import { deferred, fakeGitHub, fakeLinear, release, settled } from "./fakes.ts";
 
 function prFlowOf({
@@ -28,6 +29,7 @@ function prFlowOf({
     queue,
     prBase: "main",
     repos: undefined,
+    samePrOfRepo: createSamePrOfRepo({ github: github as unknown as GitHubPort, cwd: "/repo" }),
     mergeMs: 60_000,
     maxMergeRuns: 2,
     settings: () => ({ ...DEFAULT_TEAM_SETTINGS, mergeMain, autoMerge: "never", mergeHoldPaths: [], releaseTestPr: null }),

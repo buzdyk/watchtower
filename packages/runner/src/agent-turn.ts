@@ -17,6 +17,7 @@ import { retryPost } from "./post.ts";
 import { checkSystemAppend, drainRequest, prNumber, skillPrompt, systemAppend } from "./prompts.ts";
 import { masked, secretValues, sessionEnv } from "./run-env.ts";
 import { addSubagents, assistantText, LINEAR_NOTES, linearNote, resultError, subagentOf } from "./turn-messages.ts";
+import type { SamePrOfRepo } from "./same-pr.ts";
 import type { WebSearch } from "./search.ts";
 import type { Slots } from "./slots.ts";
 import { activityLog } from "./tool-activity.ts";
@@ -153,6 +154,7 @@ export function createAgentTurn({
   linear,
   github,
   queuedGithub,
+  samePrOfRepo,
   root,
   prBase,
   env,
@@ -182,6 +184,8 @@ export function createAgentTurn({
   github: GitHubPort;
   // The GitHub port whose pushes wait in the queue of the fetches.
   queuedGithub: GitHubPort;
+  // True when the open PR of a branch is the PR of the watch, by the current repo name and the number (same-pr.ts).
+  samePrOfRepo: SamePrOfRepo;
   // The primary checkout.
   root: string;
   prBase: string;
@@ -819,7 +823,8 @@ export function createAgentTurn({
   // branch, for example a PR that a user opened. Throws when the branch has no open PR, or another one.
   // The watch takes the time that the PR opened on GitHub, not the time of the run.
   // After a rename or a move of the repo, gh gives the PR a new URL. The run works on that URL, and the watch
-  // keeps its URL and the time of the open: GitHub redirects the old URL.
+  // keeps its URL and the time of the open: GitHub redirects the old URL. An open PR of another repo with the same
+  // number is another PR. A failed read of the repo name throws with the gh error.
   async function watchPr(watchId: string, cwd: string, branch: string): Promise<OpenPr> {
     const open = await github.findOpenPr({ cwd, branch });
     if (!open) throw new Error(`${branch} has no open PR.`);
@@ -828,7 +833,7 @@ export function createAgentTurn({
       await client.watches.setPr(watchId, { prUrl: open.url, openedAt: open.createdAt });
       return open;
     }
-    if (!samePr(open.url, prUrl)) throw new Error(`The open PR of ${branch} changed from ${prUrl} to ${open.url}.`);
+    if (!(await samePrOfRepo(open.url, prUrl))) throw new Error(`The open PR of ${branch} changed from ${prUrl} to ${open.url}.`);
     return open;
   }
 

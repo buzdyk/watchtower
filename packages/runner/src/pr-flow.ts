@@ -5,7 +5,6 @@ import {
   isUnfiledBlock,
   type ReplyRound,
   type ReplyRoundStatus,
-  samePr,
   type Team,
   type TeamSettings,
   type WaitingChecks,
@@ -18,6 +17,7 @@ import { ACTIVE } from "./order.ts";
 import { periodic } from "./periodic.ts";
 import { createPublishCheck } from "./publish-check.ts";
 import { prRepo, type RunnerRepos } from "./repos.ts";
+import type { SamePrOfRepo } from "./same-pr.ts";
 import { isChecksTeam } from "./team.ts";
 
 // The most base PRs that the merged check follows from the base of a stacked PR.
@@ -46,6 +46,7 @@ export function createPrFlow({
   queue,
   prBase,
   repos,
+  samePrOfRepo,
   mergeMs,
   maxMergeRuns,
   settings,
@@ -67,6 +68,8 @@ export function createPrFlow({
   queue: FetchQueue;
   prBase: string;
   repos: RunnerRepos | undefined;
+  // True when the open PR of a branch is the PR of the watch, by the current repo name and the number (same-pr.ts).
+  samePrOfRepo: SamePrOfRepo;
   mergeMs: number;
   maxMergeRuns: number;
   // The settings of the team: merge_main, auto_merge, merge_hold_paths and release_test_pr. Each check reads them.
@@ -223,9 +226,11 @@ export function createPrFlow({
       return false;
     }
     // A merge run works on the PR of the watch, whose base is prBase. Another open PR of the branch, or another
-    // base, fails the run at its start.
+    // base, fails the run at its start. An open PR of another repo with the same number is not the PR of the watch
+    // (ADR 0013). A failed read of the repo name throws: the check logs it and keeps no noOpenPr, so the next
+    // check asks again.
     const open = await github.findOpenPr({ cwd: root, branch });
-    if (!open || !w.prUrl || !samePr(open.url, w.prUrl)) {
+    if (!open || !w.prUrl || !(await samePrOfRepo(open.url, w.prUrl))) {
       if (open) log(`merge check ${issue}: the open PR of ${branch} is ${open.url}, not the PR of the watch ${w.prUrl}`);
       // A retarget changes the base of the PR, not which PR is open.
       noOpenPr.set(issue, { commits, base: null });

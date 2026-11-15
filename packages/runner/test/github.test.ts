@@ -717,6 +717,18 @@ describe("prMergeInput", () => {
   });
 });
 
+describe("repoName", () => {
+  it("gives the current owner/repo in lower case, and throws when gh cannot read the repo", async () => {
+    const exec = vi.fn<ExecFn>(async () => ({ stdout: "Buzdyk/Hapsland\n", stderr: "" }));
+    expect(await createGitHub({ env, exec }).repoName({ cwd: "/repo", repo: "old/hapsland" })).toBe("buzdyk/hapsland");
+    expect(exec).toHaveBeenCalledWith("gh", ["api", "repos/old/hapsland", "--jq", ".full_name"], { cwd: "/repo", env });
+    const fails = vi.fn<ExecFn>(async () => {
+      throw Object.assign(new Error("exit 1"), { stderr: "gh: Not Found (HTTP 404)" });
+    });
+    await expect(createGitHub({ env, exec: fails }).repoName({ cwd: "/repo", repo: "old/hapsland" })).rejects.toThrow("gh api failed: gh: Not Found (HTTP 404)");
+  });
+});
+
 describe("mergePr", () => {
   const url = "https://github.com/o/r/pull/9";
   const head = "c".repeat(40);
