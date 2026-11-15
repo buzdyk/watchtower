@@ -620,7 +620,7 @@ describe("claim", () => {
       maxRuns: number,
       queue: Run[] = [],
       log?: (message: string) => void,
-      serve: { pollMs?: number; changes?: ChangeStream; now?: () => number; settings?: RunnerDeps["settings"] } = {},
+      serve: { pollMs?: number; changes?: ChangeStream; now?: () => number; settings?: RunnerDeps["settings"]; env?: NodeJS.ProcessEnv } = {},
     ) {
       const gates = new Map<string, () => void>();
       const s = setup({
@@ -1152,20 +1152,23 @@ describe("claim", () => {
         expect(fake.wakeups.ack.mock.calls.filter(([id]) => id === "wc1")).toHaveLength(2);
       });
 
-      // w1: a runner-restarted wakeup of run1 whose read of the run throws state.error. w2: a later chat-reply wakeup
-      // of run1. throwNext gives w1 one more throw stepMs after the last: the poll after a throw skips the wakeup, and
-      // the poll after that retries it.
-      function throwing(stepMs: number) {
+      // w1: a runner-restarted wakeup of run1 (or the wakeup of first, with the ID w1) whose read of the run throws
+      // state.error. w2: a later chat-reply wakeup of run1. throwNext gives w1 one more throw stepMs after the last: the
+      // poll after a throw skips the wakeup, and the poll after that retries it.
+      function throwing(
+        stepMs: number,
+        { first, env, log }: { first?: Partial<Wakeup>; env?: NodeJS.ProcessEnv; log?: (message: string) => void } = {},
+      ) {
         let clock = 0;
         let started = false;
-        const s = interrupted(1, [], undefined, { pollMs: 1_000, now: () => clock });
+        const s = interrupted(1, [], log, { pollMs: 1_000, now: () => clock, env });
         const get = s.fake.runs.get.getMockImplementation()!;
         const state = { error: "boom" as string | null };
         s.fake.runs.get.mockImplementation(async (id) => {
           if (id === "run1" && state.error !== null) throw new Error(state.error);
           return get(id);
         });
-        const w1 = s.pending[0]!;
+        const w1 = first ? wakeup({ id: "w1", runId: "run1", refId: "run1", ...first }) : s.pending[0]!;
         const w2 = wakeup({ id: "wc2", runId: "run1", reason: "chat-reply", refId: "m2" });
         s.fake.watches.messages.mockResolvedValue([message({ id: "m2", text: "Go on." })]);
         s.fake.wakeups.pending.mockResolvedValue([w1, w2]);
@@ -1200,6 +1203,15 @@ describe("claim", () => {
         await s.throwNext();
         expect(s.at()).toBe(10 * MIN);
         s.state.error = null;
+        // After the failed update, the api gives the run back failed, with the error.
+        const get = s.fake.runs.get.getMockImplementation()!;
+        let failed: { status: "failed"; error: string } | undefined;
+        s.fake.runs.update.mockImplementation(async (id, input) => {
+          const body = input as { status?: string; error?: string };
+          if (id === "run1" && body.status === "failed") failed = { status: "failed", error: body.error! };
+          return run({ id });
+        });
+        s.fake.runs.get.mockImplementation(async (id) => ({ ...(await get(id)), ...(id === "run1" ? failed : undefined) }));
         // The turn of w2 holds, so the test waits for the give-up and not for idle.
         await s.runner.poll();
         await vi.waitFor(() => expect(s.notes()).toHaveLength(1));
@@ -1209,10 +1221,15 @@ describe("claim", () => {
         const failedAt = s.fake.runs.update.mock.calls.findIndex(([, body]) => (body as { status?: string }).status === "failed");
         const ackedAt = s.fake.wakeups.ack.mock.calls.findIndex(([id]) => id === "w1");
         expect(order(s.fake.runs.update, failedAt)).toBeLessThan(order(s.fake.wakeups.ack, ackedAt));
-        expect(s.notes()).toEqual(["The runner gave up the runner-restarted wakeup after 5 throws of its resume: boom"]);
+        expect(s.notes()).toEqual(["The runner gave up on this wakeup after 5 tries over 10 min: boom."]);
         // No new resume of w1: the read of run1 after the give-up is the one of w2, which resumes in the same poll.
         expect(s.reads()).toBe(6);
         await vi.waitFor(() => expect(s.calls.map((c) => c.options.resume)).toEqual(["sdk-run1"]));
+        // The chat turn of w2 keeps the status and the error of the failed run.
+        expect(s.fake.runs.update).toHaveBeenCalledWith(
+          "run1",
+          expect.objectContaining({ status: "running", wakeupId: "wc2", chatBefore: { status: "failed", error: "boom" } }),
+        );
         s.fake.wakeups.pending.mockResolvedValue([]);
         await s.end("sdk-run1");
         await s.runner.idle();
@@ -1227,7 +1244,7 @@ describe("claim", () => {
         expect(s.at()).toBe(10 * MIN);
         await s.poll();
         expect(s.gaveUp()).toBe(true);
-        expect(s.notes()).toEqual(["The runner gave up the runner-restarted wakeup after 6 throws of its resume: boom"]);
+        expect(s.notes()).toEqual(["The runner gave up on this wakeup after 6 tries over 10 min: boom."]);
       });
 
       it("starts the series again at 1 when the resume throws a different error", async () => {
@@ -1293,7 +1310,7 @@ describe("claim", () => {
         await s.runner.poll();
         await vi.waitFor(() => expect(s.notes()).toHaveLength(1));
         expect(s.fake.wakeups.ack.mock.calls.filter(([id]) => id === "w1")).toHaveLength(2);
-        expect(s.notes()).toEqual(["The runner gave up the runner-restarted wakeup after 5 throws of its resume: boom"]);
+        expect(s.notes()).toEqual(["The runner gave up on this wakeup after 5 tries over 10 min: boom."]);
         await vi.waitFor(() => expect(s.calls.map((c) => c.options.resume)).toEqual(["sdk-run1"]));
         s.fake.wakeups.pending.mockResolvedValue([]);
         await s.end("sdk-run1");
@@ -1313,6 +1330,159 @@ describe("claim", () => {
         await s.throwNext();
         await s.poll();
         expect(s.gaveUp()).toBe(true);
+      });
+
+      it("masks the secrets of the runner in the failed update, the note and the log of a give-up", async () => {
+        const lines: string[] = [];
+        const s = throwing(2.5 * MIN, { env: { GH_TOKEN: "gh-secret-123" }, log: (line) => lines.push(line) });
+        s.state.error = "git fetch https://x-access-token:gh-secret-123@github.com/buzdyk/watchtower failed";
+        await s.throws(5);
+        await s.poll();
+        expect(s.gaveUp()).toBe(true);
+        const failed = s.fake.runs.update.mock.calls.filter(([, body]) => (body as { status?: string }).status === "failed");
+        expect(failed).toEqual([["run1", { status: "failed", error: "git fetch https://x-access-token:[redacted]@github.com/buzdyk/watchtower failed" }]]);
+        expect(s.notes()).toEqual(["The runner gave up on this wakeup after 5 tries over 10 min: git fetch https://x-access-token:[redacted]@github.com/buzdyk/watchtower failed."]);
+        expect(lines.some((line) => line.includes("The runner gives the wakeup up."))).toBe(true);
+        expect(JSON.stringify([s.fake.runs.update.mock.calls, s.notes(), lines])).not.toContain("gh-secret-123");
+      });
+
+      it("sets a waiting run to failed before the ack when its question-answered wakeup gives up", async () => {
+        const s = throwing(2.5 * MIN, { first: { reason: "question-answered", refId: "q1" } });
+        await s.throws(5);
+        await s.poll();
+        expect(s.gaveUp()).toBe(true);
+        const failedAt = s.fake.runs.update.mock.calls.findIndex(
+          ([id, body]) => id === "run1" && JSON.stringify(body) === JSON.stringify({ status: "failed", error: "boom" }),
+        );
+        const ackedAt = s.fake.wakeups.ack.mock.calls.findIndex(([id, body]) => id === "w1" && body?.delivered === false);
+        expect(failedAt).toBeGreaterThanOrEqual(0);
+        expect(s.fake.runs.update.mock.invocationCallOrder[failedAt]!).toBeLessThan(s.fake.wakeups.ack.mock.invocationCallOrder[ackedAt]!);
+        expect(s.notes()).toEqual(["The runner gave up on this wakeup after 5 tries over 10 min: boom."]);
+      });
+
+      it("puts the run back to its status and error from before the turn when a chat-reply wakeup that throws after its change to running gives up", async () => {
+        const s = throwing(2.5 * MIN, { first: { reason: "chat-reply", refId: "m1" } });
+        s.state.error = null;
+        s.fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Fix it." }), message({ id: "m2", text: "Go on." })]);
+        // The api: the change to running leaves the run running, and the put-back gives it its status and error again.
+        let state: { status: Run["status"]; error: string | null } = { status: "failed", error: "The agent ended without a PR." };
+        s.fake.runs.update.mockImplementation(async (id, input) => {
+          const body = input as { status?: Run["status"]; error?: string | null };
+          if (id === "run1" && body.status) state = { status: body.status, error: body.error ?? null };
+          return run({ id });
+        });
+        s.fake.runs.get.mockImplementation(async (id) =>
+          s.stored({ id, kind: "dev", sdkSessionId: `sdk-${id}`, branch: "greg/wt-12", worktree: "/repo/.worktrees/wt-12", ...state }),
+        );
+        // The worktree is gone, and make worktree fails: the resume throws after the change to running.
+        s.worktrees.present.mockResolvedValue(false);
+        s.worktrees.ensureWorktree.mockRejectedValue(new Error("make worktree failed"));
+        await s.throws(5);
+        expect(s.fake.runs.update).toHaveBeenCalledWith("run1", expect.objectContaining({ status: "running", wakeupId: "w1" }));
+        await s.poll();
+        expect(s.gaveUp()).toBe(true);
+        const back = { status: "failed", error: "The agent ended without a PR.", runner: RUNNER_ID };
+        const backAt = s.fake.runs.update.mock.calls.findIndex(([id, body]) => id === "run1" && JSON.stringify(body) === JSON.stringify(back));
+        const ackedAt = s.fake.wakeups.ack.mock.calls.findIndex(([id, body]) => id === "w1" && body?.delivered === false);
+        expect(backAt).toBeGreaterThanOrEqual(0);
+        expect(s.fake.runs.update.mock.invocationCallOrder[backAt]!).toBeLessThan(s.fake.wakeups.ack.mock.invocationCallOrder[ackedAt]!);
+        expect(s.notes()).toEqual([
+          "The runner gave up on this wakeup after 5 tries over 10 min: make worktree failed. Your message waits, and goes to the agent with your next message.",
+        ]);
+      });
+
+      it("leaves the run as it is when a chat-reply wakeup that throws before its change to running gives up", async () => {
+        const s = throwing(2.5 * MIN, { first: { reason: "chat-reply", refId: "m1" } });
+        s.state.error = null;
+        s.fake.watches.messages.mockRejectedValue(new Error("down"));
+        await s.throws(5);
+        await s.poll();
+        expect(s.fake.wakeups.ack).toHaveBeenCalledWith("w1", { delivered: false });
+        expect(s.notes()).toEqual([
+          "The runner gave up on this wakeup after 5 tries over 10 min: down. Your message waits, and goes to the agent with your next message.",
+        ]);
+        expect(s.fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: "failed" }));
+        expect(s.fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: "running" }));
+      });
+
+      it("sends no ack when the poll stops during the update of the give-up, and gives up in the next poll", async () => {
+        const s = throwing(2.5 * MIN);
+        await s.throws(5);
+        const stop = new AbortController();
+        s.fake.runs.update.mockImplementation(async (id, input) => {
+          if ((input as { status?: string }).status === "failed") stop.abort();
+          return run({ id });
+        });
+        await s.runner.poll(stop.signal);
+        await s.runner.idle();
+        expect(s.fake.runs.update).toHaveBeenCalledWith("run1", { status: "failed", error: "boom" });
+        expect(s.fake.wakeups.ack.mock.calls.filter(([id]) => id === "w1")).toEqual([]);
+        expect(s.notes()).toEqual([]);
+        await s.poll();
+        expect(s.gaveUp()).toBe(true);
+        expect(s.notes()).toEqual(["The runner gave up on this wakeup after 5 tries over 10 min: boom."]);
+      });
+
+      it("skips a chat-reply wakeup whose message is gone when the ack of its give-up fails, and reads the messages again after pollMs", async () => {
+        let clock = 0;
+        const { fake, runner } = interrupted(1, [], undefined, { pollMs: 1_000, now: () => clock });
+        const w1 = wakeup({ id: "wc1", runId: "run1", reason: "chat-reply", refId: "m1" });
+        fake.wakeups.pending.mockResolvedValue([w1]);
+        fake.wakeups.ack.mockRejectedValueOnce(new ApiRequestError(500, { error: "internal error" }));
+        const acks = () => fake.wakeups.ack.mock.calls.filter(([id]) => id === "wc1").length;
+        const poll = async () => {
+          await runner.poll();
+          await runner.idle();
+        };
+        await poll();
+        expect(acks()).toBe(1);
+        expect(fake.runs.addMessage).not.toHaveBeenCalled();
+        await poll();
+        expect(acks()).toBe(1);
+        clock += 1_000;
+        await poll();
+        expect(acks()).toBe(2);
+        expect(fake.runs.addMessage.mock.calls.map(([, input]) => input.text)).toEqual([
+          "Your message did not reach the agent: No message m1 in watch w1.",
+        ]);
+      });
+
+      it("puts the run back when a retried chat-reply resume, whose first change to running lost its response, finds its message gone", async () => {
+        let clock = 0;
+        const { fake, runner, stored } = interrupted(1, [], undefined, { pollMs: 1_000, now: () => clock });
+        const w1 = wakeup({ id: "wc1", runId: "run1", reason: "chat-reply", refId: "m1" });
+        fake.wakeups.pending.mockResolvedValue([w1]);
+        fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Fix it." })]);
+        // The api applies the change to running, and its response is lost: the run reads running after it.
+        let status: Run["status"] = "waiting";
+        fake.runs.get.mockImplementation(async (id) => stored({ id, kind: "scoping", status, error: null, sdkSessionId: `sdk-${id}` }));
+        fake.runs.update.mockImplementationOnce(async () => {
+          status = "running";
+          throw new Error("socket hang up");
+        });
+        const poll = async () => {
+          await runner.poll();
+          await runner.idle();
+        };
+        await poll();
+        expect(fake.runs.update).toHaveBeenCalledWith("run1", expect.objectContaining({ status: "running", wakeupId: "wc1" }));
+        // The message is gone before the retry. The poll after the throw skips the wakeup, and the poll after that retries it.
+        fake.watches.messages.mockResolvedValue([]);
+        clock += 1_000;
+        await poll();
+        await poll();
+        expect(fake.runs.addMessage).toHaveBeenCalledTimes(1);
+        // A poll that still lists the acked wakeup reads the run as running, and does not put it back again.
+        await poll();
+        const back = () => fake.runs.update.mock.calls.filter(([, body]) => JSON.stringify(body) === JSON.stringify({ status: "waiting", error: null, runner: RUNNER_ID }));
+        expect(back()).toHaveLength(1);
+        const backAt = fake.runs.update.mock.calls.findIndex(([, body]) => (body as { status?: string }).status === "waiting");
+        expect(fake.runs.update.mock.invocationCallOrder[backAt]!).toBeLessThan(fake.wakeups.ack.mock.invocationCallOrder[0]!);
+        expect(fake.wakeups.ack).toHaveBeenCalledWith("wc1", { delivered: false });
+        expect(fake.runs.addMessage.mock.calls.map(([, input]) => input.text)).toEqual([
+          "Your message did not reach the agent: No message m1 in watch w1.",
+          "Your message did not reach the agent: No message m1 in watch w1.",
+        ]);
       });
     });
 
