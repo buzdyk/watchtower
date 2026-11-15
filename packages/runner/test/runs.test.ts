@@ -8514,7 +8514,9 @@ describe("chats", () => {
     const { runner, calls } = setup({ queue: [chat()], env, script: chatDone });
     await runner.claim();
     await runner.idle();
-    expect(calls[0]!.options.strictMcpConfig).toBeUndefined();
+    const options = calls[0]!.options;
+    expect(options.settingSources).toEqual(["user", "project", "local"]);
+    expect(options.strictMcpConfig).toBeUndefined();
   });
 
   it.each(["failed", "needs-auth"])("tells in the Linear note for %s to set LINEAR_TOKEN and rebuild the container", (status) => {
