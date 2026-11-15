@@ -119,10 +119,11 @@ The supervisor removes only the lock that its own merge step left. Four conditio
 the merge step timed out, the git of the merge step still ran at the SIGKILL of the timeout, the
 lock did not exist before the merge step, and the scan finds no git process in the checkout. The
 timeout sends SIGTERM first, and a git that exits on SIGTERM removes its own lock. So a lock after
-that git is of another git, for example a git on the host that the scan does not see. The
-supervisor reads the lock after the pause of the watchers, just before the merge step, and again
-after a merge step that timed out. The removal is the first step of the cleanup after the merge,
-before `git merge --abort` and the cleanup of
+that git is of another git, for example a git on the host that the scan does not see. While the
+only git in the checkout is the git of the merge step, the supervisor scans again, for up to
+`KILL_GRACE_MS`. The supervisor reads the lock after the pause of the watchers, just before the
+merge step, and again after a merge step that timed out. The removal is the first step of the
+cleanup after the merge, before `git merge --abort` and the cleanup of
 [ADR 0035](0035-pull-and-release-merge-origin-main-into-local-commits-and-push-main.md), whether
 HEAD moved or not: git cannot abort or restore while the lock exists. `op_execute` gives the
 result in `lockCleanup`. Each other lock stays: a lock that existed before the merge step, a lock
