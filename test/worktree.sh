@@ -17,9 +17,9 @@ env_of() { sed -n "s/^$2=//p" "$1/.env" | tail -1; }
 
 # Git config of the test only: no user config, no global hooks.
 export GIT_CONFIG_GLOBAL="$tmp/gitconfig" GIT_CONFIG_NOSYSTEM=1
-git config --global user.name test
-git config --global user.email test@example.com
-git config --global init.defaultBranch main
+git config -f "$GIT_CONFIG_GLOBAL" user.name test
+git config -f "$GIT_CONFIG_GLOBAL" user.email test@example.com
+git config -f "$GIT_CONFIG_GLOBAL" init.defaultBranch main
 export WORKTREE_SKIP_INSTALL=1
 unset NAME BRANCH BASE COMPOSE_PROJECT_NAME
 

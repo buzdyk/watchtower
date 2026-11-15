@@ -12,8 +12,8 @@ fails=0
 
 # Git config of the test only: no user config, no global hooks, no commit signing.
 export GIT_CONFIG_GLOBAL="$tmp/gitconfig" GIT_CONFIG_NOSYSTEM=1
-git config --global user.name test
-git config --global user.email test@example.com
+git config -f "$GIT_CONFIG_GLOBAL" user.name test
+git config -f "$GIT_CONFIG_GLOBAL" user.email test@example.com
 
 check() {
   if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { type Client, type CreateUsage, type ModelUsage, UsagePr, UsageTotals } from "@watchtower/contract";
+import { type Client, type CreateUsage, MAX_USAGE_TOKENS, type ModelUsage, UsagePr, UsageTotals } from "@watchtower/contract";
 import { runUsage } from "../src/db/schema.ts";
 import { agentRun, setup, syncTodo } from "./helpers.ts";
 
@@ -261,6 +261,68 @@ describe("POST /runs/:id/usage", () => {
     }
   });
 
+  it("gives 201 for a token field of the body above MAX_USAGE_TOKENS and at most 2^53 - 1", async () => {
+    const { call, client } = await setup();
+    const run = await agentRun(client);
+    for (const field of ["inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens"] as const) {
+      for (const value of [MAX_USAGE_TOKENS + 1, Number.MAX_SAFE_INTEGER]) {
+        expect((await call("POST", `/runs/${run.id}/usage`, usage({ models: { m: model({ [field]: value }) } }))).status).toBe(201);
+      }
+    }
+  });
+
+  it("stores the difference of a session above MAX_USAGE_TOKENS: cacheRead 9e9 then 1.1e10 gives a row of 2e9", async () => {
+    const { call, client, db } = await setup();
+    const run = await agentRun(client);
+    const sessionId = randomUUID();
+    for (const [i, cacheReadInputTokens] of [9e9, 1.1e10].entries()) {
+      const input = usage({ sessionId, at: times[i], models: { m: model({ cacheReadInputTokens }) } });
+      expect((await call("POST", `/runs/${run.id}/usage`, input)).status).toBe(201);
+    }
+    const rows = (await db.select().from(runUsage)).filter((r) => r.at === times[1]);
+    expect(rows.map((r) => [r.cacheReadTokens, r.sessionCacheReadTokens])).toEqual([[2e9, 1.1e10]]);
+    expect((await client.runs.get(run.id)).usage?.cacheReadTokens).toBe(1.1e10);
+  });
+
+  it("clamps each token field of a row that takes the body as is to MAX_USAGE_TOKENS, and keeps the session fields", async () => {
+    const { db, client } = await setup();
+    const run = await agentRun(client);
+    const big = Number.MAX_SAFE_INTEGER;
+    const huge = model({ inputTokens: big, outputTokens: big, cacheReadInputTokens: big, cacheCreationInputTokens: big });
+    const sessionId = randomUUID();
+    // The first body of the session, then a reset: inputTokens goes down.
+    await client.runs.addUsage(run.id, usage({ sessionId, at: times[0], models: { m: huge } }));
+    await client.runs.addUsage(run.id, usage({ sessionId, at: times[1], models: { m: { ...huge, inputTokens: big - 1 } } }));
+    const rows = (await db.select().from(runUsage)).sort((a, b) => a.at.localeCompare(b.at));
+    expect(
+      rows.map((r) => [
+        r.inputTokens,
+        r.outputTokens,
+        r.cacheReadTokens,
+        r.cacheCreationTokens,
+        r.sessionInputTokens,
+        r.sessionOutputTokens,
+        r.sessionCacheReadTokens,
+        r.sessionCacheCreationTokens,
+      ]),
+    ).toEqual([
+      [1e10, 1e10, 1e10, 1e10, big, big, big, big],
+      [1e10, 1e10, 1e10, 1e10, big - 1, big, big, big],
+    ]);
+  });
+
+  it("clamps each token field of a difference row to MAX_USAGE_TOKENS", async () => {
+    const { db, client } = await setup();
+    const run = await agentRun(client);
+    const sessionId = randomUUID();
+    const step = (n: number) => model({ inputTokens: n, outputTokens: n, cacheReadInputTokens: n, cacheCreationInputTokens: n });
+    await client.runs.addUsage(run.id, usage({ sessionId, at: times[0], models: { m: step(1e9) } }));
+    await client.runs.addUsage(run.id, usage({ sessionId, at: times[1], models: { m: step(3e10) } }));
+    const [row] = (await db.select().from(runUsage)).filter((r) => r.at === times[1]);
+    expect([row!.inputTokens, row!.outputTokens, row!.cacheReadTokens, row!.cacheCreationTokens]).toEqual([1e10, 1e10, 1e10, 1e10]);
+    expect(row!.sessionCacheReadTokens).toBe(3e10);
+  });
+
   it("gives 400 for a body with no model, no session, a negative number, a number above its bound, a fraction of a token or an unknown cost basis", async () => {
     const { call, client, db } = await setup();
     const run = await agentRun(client);
@@ -272,7 +334,7 @@ describe("POST /runs/:id/usage", () => {
       usage({ models: { m: model({ cacheCreationInputTokens: -1 }) } }),
       usage({ models: { m: model({ costUsd: -0.01 }) } }),
       usage({ models: { m: model({ inputTokens: 1.5 }) } }),
-      usage({ models: { m: model({ inputTokens: Number.MAX_SAFE_INTEGER }) } }),
+      usage({ models: { m: model({ inputTokens: 2 ** 53 }) } }),
       usage({ models: { m: model({ costUsd: 1e308 }) } }),
       { ...usage(), models: { m: { ...model(), costBasis: "free" } } },
       { ...usage(), source: "chat" },

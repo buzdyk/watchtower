@@ -1,10 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { executeNote, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, SUPERVISOR_RESTART } from "../src/ops-tools.ts";
-import { actionSteps, commandsText, commandText, createOps, type Exec, FETCH_STEP, FF_MERGE_STEP, MERGE_STEP, MERGE_TIMEOUT_MS, PUSH_STEP, PUSH_TIMEOUT_MS, spawnExec, STEP_TIMEOUTS } from "../src/ops.ts";
+import { actionSteps, commandsText, commandText, createOps, pullFollowUp, type Exec, FETCH_STEP, FF_MERGE_STEP, MERGE_STEP, MERGE_TIMEOUT_MS, PUSH_STEP, PUSH_TIMEOUT_MS, spawnExec, STEP_TIMEOUTS } from "../src/ops.ts";
 import { message, releaseItem } from "./fakes.ts";
 import { callTool, CONFLICTS, type ExecState, fakeExec, isRead, opsSetup, RESTORE, stubDocker } from "./ops-fakes.ts";
 
@@ -452,7 +452,8 @@ function stopsInMerge(exec: { exec: ReturnType<typeof vi.fn<Exec>>; state: ExecS
   });
 }
 
-// A bare origin and a clone of it on main with a Makefile whose install exits 0. A second clone pushes to origin.
+// A bare origin and a clone of it on main with a Makefile whose install and runner exit 0. A second clone pushes to
+// origin.
 // Each commit has its own minute, so that the order of the log is fixed.
 async function gitOrigin() {
   const root = await mkdtemp(join(tmpdir(), "ops-merge-"));
@@ -479,7 +480,7 @@ async function gitOrigin() {
   };
   execFileSync("git", ["init", "-q", "--bare", "-b", "main", origin]);
   execFileSync("git", ["clone", "-q", origin, checkout], { env });
-  await writeFile(join(checkout, "Makefile"), "install:\n\t@echo installed\n");
+  await writeFile(join(checkout, "Makefile"), "install:\n\t@echo installed\nrunner:\n\t@echo runner restarted\n");
   await writeFile(join(checkout, "a.txt"), "one\n");
   git(checkout, "add", ".");
   git(checkout, "commit", "-q", "-m", "base");
@@ -566,6 +567,58 @@ describe("a pull with local commits in a git repo", () => {
     expect(exec.mock.calls.map(([file, args]) => [file, ...args].join(" "))).not.toContain(ABORT);
     expect(git(checkout, "rev-parse", "-q", "--verify", "MERGE_HEAD")).toBe(mergeHead);
     expect(docker.every((line) => line.startsWith("docker compose ps "))).toBe(true);
+  });
+});
+
+// A commit that renames a file: git gives the delete of the old path and the add of the new path, so changedFiles of a
+// pull and of a release has both paths, and a move out of packages/runner/src/ still restarts the runner.
+describe("a pull and a release over a commit that renames a file, in a git repo", () => {
+  const CASES = [
+    { from: "packages/runner/src/x.ts", to: "docs/x.ts" },
+    { from: "docs/x.ts", to: "packages/contract/x.ts" },
+  ];
+
+  // The checkout at a commit with the file at from, and origin/main with the rename of the file to to. Gives the sha
+  // of the commit before the rename.
+  async function renamed(from: string, to: string) {
+    const o = await gitOrigin();
+    await mkdir(dirname(join(o.other, from)), { recursive: true });
+    const prev = await o.commit(o.other, from, "export const x = 1;\n");
+    o.git(o.other, "push", "-q", "origin", "main");
+    o.git(o.checkout, "pull", "-q", "--ff-only", "origin", "main");
+    await mkdir(dirname(join(o.other, to)), { recursive: true });
+    o.git(o.other, "mv", from, to);
+    o.git(o.other, "commit", "-q", "-m", `move ${from} to ${to}`);
+    o.git(o.other, "push", "-q", "origin", "main");
+    await o.ops.fetch();
+    return { ...o, prev };
+  }
+
+  for (const { from, to } of CASES) {
+    it(`pull: git mv ${from} ${to} gives both paths, and the follow-up is the restart of the runner`, async () => {
+      const { ops } = await renamed(from, to);
+      const res = await ops.execute("pull", null, 0);
+      expect(res).toMatchObject({ exitCode: 0, failedStep: null, headMoved: true });
+      expect([...res.changedFiles!].sort()).toEqual([from, to].sort());
+      expect(pullFollowUp(res.changedFiles!)).toBe("runner");
+    });
+
+    it(`release: git mv ${from} ${to} gives both paths since the previous release, and runs make runner`, async () => {
+      const { ops, prev } = await renamed(from, to);
+      const res = await ops.execute("release", prev, 0);
+      expect(res).toMatchObject({ exitCode: 0, failedStep: null, prevSha: prev, followUp: "runner" });
+      expect([...res.changedFiles!].sort()).toEqual([from, to].sort());
+      expect(res.outputTail).toContain("runner restarted");
+    });
+  }
+
+  it("pull: a commit with no rename gives its files as before", async () => {
+    const { git, commit, ops, other } = await gitOrigin();
+    await commit(other, "b.txt", "from origin\n");
+    git(other, "push", "-q", "origin", "main");
+    await ops.fetch();
+    const res = await ops.execute("pull", null, 0);
+    expect(res).toMatchObject({ exitCode: 0, failedStep: null, headMoved: true, changedFiles: ["b.txt"] });
   });
 });
 
