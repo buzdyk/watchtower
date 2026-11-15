@@ -682,6 +682,14 @@ describe("wakeups.pending", () => {
     expect((await api.wakeups.pending({ team: "WT" }))[0]!.runKind).toBe("chat");
   });
 
+  it("reads a run kind that it does not know as null, and keeps the wakeup (WT-929)", async () => {
+    const { api } = client(200, [{ ...wakeup, runKind: "deploy" }, { ...wakeup, id: "wk2", runKind: "chat" }]);
+    expect(await api.wakeups.pending({ team: "WT" })).toEqual([
+      { ...wakeup, runKind: null },
+      { ...wakeup, id: "wk2", runKind: "chat" },
+    ]);
+  });
+
   it("skips a wakeup with a reason that it does not know, and keeps the other wakeups", async () => {
     const wk3 = { ...wakeup, id: "wk3", reason: "chat-reply", refId: "m1" };
     const { fetch, api } = client(200, [wakeup, { ...wakeup, id: "wk2", reason: "a-newer-reason" }, wk3]);
