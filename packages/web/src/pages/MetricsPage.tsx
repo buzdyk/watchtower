@@ -35,6 +35,7 @@ function rangeOf(params: URLSearchParams, now = Date.now()) {
 }
 
 export const ESTIMATE_TITLE = "An estimate: the span of a resumed run from before the turn log includes the waits between its turns";
+export const BETWEEN_ESTIMATE_TITLE = "An estimate: this value does not include the waits between the turns of a run from before the turn log";
 export const OTHER_ESTIMATE_TITLE = "An estimate: a run is not over, so this time includes a part of the time of that run";
 export const PARTIAL_TITLE = "A run is not over: the value is at least this";
 
@@ -278,7 +279,17 @@ function TimeTables({ group }: { group: Group }) {
                   <Estimate on={d.estimate}>{spreadText(d.span)}</Estimate>
                 </Partial>
               </td>
-              <td>{d.between.p50 === null ? "–" : <Partial on={d.open}>{spreadText(d.between)}</Partial>}</td>
+              <td>
+                {d.between.p50 === null ? (
+                  "–"
+                ) : (
+                  <Partial on={d.open}>
+                    <Estimate on={d.betweenEstimate} title={BETWEEN_ESTIMATE_TITLE}>
+                      {spreadText(d.between)}
+                    </Estimate>
+                  </Partial>
+                )}
+              </td>
               <td>
                 <Estimate on={d.open} title={OTHER_ESTIMATE_TITLE}>
                   {spreadText(d.other)}
@@ -329,7 +340,17 @@ function TimeTables({ group }: { group: Group }) {
                   <Estimate on={p.totals.estimate}>{formatMs(p.totals.spanMs)}</Estimate>
                 </Partial>
               </td>
-              <td>{p.totals.logged === 0 ? "–" : <Partial on={p.totals.open > 0}>{formatMs(p.totals.betweenMs)}</Partial>}</td>
+              <td>
+                {p.totals.logged === 0 ? (
+                  "–"
+                ) : (
+                  <Partial on={p.totals.open > 0}>
+                    <Estimate on={p.totals.betweenEstimate} title={BETWEEN_ESTIMATE_TITLE}>
+                      {formatMs(p.totals.betweenMs)}
+                    </Estimate>
+                  </Partial>
+                )}
+              </td>
               <td>
                 <Estimate on={p.otherEstimate} title={OTHER_ESTIMATE_TITLE}>
                   {formatMs(p.otherMs)}

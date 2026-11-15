@@ -75,9 +75,10 @@ export function runTime(run: MetricsRun): RunTime {
 // The time and the cost of a set of runs. timed: the runs with a span. logged: the runs with a turn log (turns not
 // null). betweenMs: the waits between the turns of the logged runs; with no logged run, the waits are not known.
 // estimate: a resumed run from before the turn log (turns null) with a span counts in spanMs, so spanMs includes the
-// waits between its turns. open: the runs that are not over (no endedAt). Such a run can get more time and usage, so
-// spanMs, betweenMs, tokens and costUsd are at least the values. queued: the open runs with no claim. Such a run has
-// no slot wait, so slotWaitMs is at least the value.
+// waits between its turns. betweenEstimate: a claimed run from before the turn log (turns null) is in the set with a
+// logged run, so betweenMs does not include the waits between the turns of that run. open: the runs that are not over
+// (no endedAt). Such a run can get more time and usage, so spanMs, betweenMs, tokens and costUsd are at least the
+// values. queued: the open runs with no claim. Such a run has no slot wait, so slotWaitMs is at least the value.
 export type RunTotals = {
   runs: number;
   timed: number;
@@ -89,6 +90,7 @@ export type RunTotals = {
   spanMs: number;
   betweenMs: number;
   estimate: boolean;
+  betweenEstimate: boolean;
   tokens: number;
   costUsd: number;
 };
@@ -107,6 +109,7 @@ export function runTotals(runs: MetricsRun[]): RunTotals {
     spanMs: sum(times.map((t) => t.spanMs ?? 0)),
     betweenMs: sum(times.flatMap((t) => t.waits.map((w) => w.ms))),
     estimate: times.some((t) => t.estimate),
+    betweenEstimate: runs.some((r) => r.turns !== null) && runs.some((r) => r.turns === null),
     tokens: sum(runs.map(tokensOf)),
     costUsd: sum(runs.map(costOf)),
   };
@@ -161,6 +164,7 @@ export function prStats(pr: MetricsPr): PrStats {
 // The p50 and the p90 of the PRs that merged on one day (UTC). open: a PR of the day has a run that is not over, so the
 // span and the waits between turns are at least the values, and the other time is an estimate. queued: a PR of the day has a run with no claim that
 // is not over, so the slot wait is at least the value. between: only the PRs with a logged run, null with none.
+// betweenEstimate: a PR of the day has a betweenEstimate, so the waits between turns are an estimate.
 export type DayRow = {
   day: string;
   prs: number;
@@ -170,6 +174,7 @@ export type DayRow = {
   between: Spread;
   other: Spread;
   estimate: boolean;
+  betweenEstimate: boolean;
   open: boolean;
   queued: boolean;
 };
@@ -191,6 +196,7 @@ export function byDay(prs: PrStats[]): DayRow[] {
       between: spread(list.filter((p) => p.totals.logged > 0).map((p) => p.totals.betweenMs)),
       other: spread(list.map((p) => p.otherMs)),
       estimate: list.some((p) => p.totals.estimate),
+      betweenEstimate: list.some((p) => p.totals.betweenEstimate),
       open: list.some((p) => p.totals.open > 0),
       queued: list.some((p) => p.totals.queued > 0),
     }));
