@@ -117,6 +117,8 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
       expect(three).toContain("This run does at most 2 review rounds after the first review.");
       expect(three).toContain("A round fixes the blocking findings that are open, then re-grills the fixes and gives the verdicts.");
       expect(three).toContain("step 6 records the count as `rounds`");
+      // The fixes of step 2 and their re-grill in step 3 are round 1 (WT-921 B1).
+      expect(three).toContain("The fixes of step 2 and their re-grill in step 3 are round 1.");
       // At the cap: no more fixes, and each open blocker is a question with the three options.
       const atCap = three.slice(three.indexOf("When the run has done 2 rounds, fix no more."));
       expect(atCap.length).toBeGreaterThan(0);
@@ -129,6 +131,19 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
       expect(step(6)).toContain("when the run has done 2 rounds, ask the user first, as the round cap of step 3 says.");
       expect(step(6)).toContain("`rounds` is the number of review rounds after the first review");
       expect(flat).toContain("Step 3 also gives the rounds that the run did, against the cap of 2.");
+    });
+  }
+
+  // A cap of 0: step 2 fixes no blocker, and each blocker of the first review goes to the user (WT-921 B1).
+  for (const { shape } of SHAPES) {
+    it(`tell step 2 of the ${shape.proof} ${shape.review} shape with a cap of 0 to fix no blocking finding and send each to step 4`, () => {
+      const flat = handoffPrompt(42, { ...shape, maxRounds: 0 }).replace(/\s+/g, " ");
+      const two = flat.slice(flat.indexOf("## 2. "), flat.indexOf("## 3. "));
+      expect(two).toContain(
+        "When the round cap of step 3 is 0, step 2 fixes no blocking finding: each goes to step 4 as its own question with `ask_question`, as the round cap of step 3 says.",
+      );
+      const three = flat.slice(flat.indexOf("## 3. "), flat.indexOf("## 4. "));
+      expect(three).toContain("This run does at most 0 review rounds after the first review.");
     });
   }
 

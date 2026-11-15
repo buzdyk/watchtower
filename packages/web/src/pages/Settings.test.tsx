@@ -555,6 +555,7 @@ describe("settings page", () => {
     expect(field).toHaveValue("2");
     expect(field).toHaveAttribute("inputmode", "numeric");
     expect(field).toHaveAccessibleDescription(expect.stringContaining("After the last round, each open blocker goes to you as a question."));
+    expect(field).toHaveAccessibleDescription(expect.stringContaining("With 0, the run fixes no blocker: each blocker of the first review goes to you as a question."));
     for (const bad of ["", "-1", "1.5", "x", "2147483648"]) {
       await user.clear(field);
       if (bad) await user.type(field, bad);
