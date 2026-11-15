@@ -212,6 +212,68 @@ describe("a poll call that hangs at the stop", () => {
   });
 });
 
+describe("a claim call that hangs at the stop", () => {
+  type Fake = ReturnType<typeof fakeClient>["fake"];
+  it.each([
+    // The poll fails before its read of the pause, so the claim reads the wakeups.
+    ["wakeups.pending", (fake: Fake, hang: Promise<unknown>) =>
+      fake.wakeups.pending.mockRejectedValueOnce(new ApiTimeoutError(30_000)).mockImplementationOnce(() => hang.then(() => []))],
+    ["runs.listReadable", (fake: Fake, hang: Promise<unknown>) => {
+      const list = fake.runs.listReadable.getMockImplementation()!;
+      return fake.runs.listReadable.mockImplementation((input) =>
+        input?.status === "queued" ? hang.then(() => ({ runs: [], unreadable: [] })) : list(input),
+      );
+    }],
+    ["runs.claim", (fake: Fake, hang: Promise<unknown>) => fake.runs.claim.mockImplementationOnce(() => hang.then(() => null))],
+  ])("exits 0 and releases the lease when %s does not answer", async (_call, hangOn) => {
+    const { fake, client, lease } = fakeClient();
+    const a = runnerOn(client, A);
+    const gate = deferred();
+    const hung = hangOn(fake, gate.promise);
+    const stop = new AbortController();
+    const exit = serveUntilStop(a.runner, stop.signal);
+    await vi.waitFor(() => expect(hung).toHaveBeenCalled());
+    await settled();
+
+    stop.abort();
+    expect(await exit).toBe(0);
+    expect(fake.runner.release.mock.calls).toEqual([[{ runner: A.runner }, expect.anything()]]);
+    expect(lease.holder).toBeNull();
+
+    // The call answers after the stop. The claim makes no other call.
+    const calls = work(fake) + fake.runs.update.mock.calls.length;
+    gate.resolve();
+    await settled();
+    expect(work(fake) + fake.runs.update.mock.calls.length).toBe(calls);
+  });
+
+  it("starts no work and makes no call for a run that runs.claim gives after the stop", async () => {
+    const { fake, client } = fakeClient();
+    const a = runnerOn(client, A);
+    const gate = deferred();
+    const hung = fake.runs.claim.mockImplementationOnce(() => gate.promise.then(() => run({ kind: "chat", issue: null })));
+    const stop = new AbortController();
+    const exit = serveUntilStop(a.runner, stop.signal);
+    await vi.waitFor(() => expect(hung).toHaveBeenCalled());
+    await settled();
+
+    stop.abort();
+    expect(await exit).toBe(0);
+    const reports = fake.runner.report.mock.calls.length;
+    const claims = fake.runs.claim.mock.calls.length;
+    const updates = fake.runs.update.mock.calls.length;
+    gate.resolve();
+    await settled();
+    expect(a.calls).toHaveLength(0);
+    expect(fake.runs.heartbeat).not.toHaveBeenCalled();
+    expect(fake.runner.report.mock.calls.length).toBe(reports);
+    expect(fake.runs.claim.mock.calls.length).toBe(claims);
+    expect(fake.runs.update.mock.calls.length).toBe(updates);
+    await a.runner.idle();
+    expect(a.calls).toHaveLength(0);
+  });
+});
+
 describe("a poll call that hangs at a lost lease", () => {
   afterEach(() => {
     vi.useRealTimers();
