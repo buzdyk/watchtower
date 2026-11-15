@@ -34,14 +34,16 @@ const shapes = {
 const shape = (proof, review) => shapes[`${proof}/${review}`];
 // The size rule gives skim at any pLight, with output proof.
 const skim = { proof: "output", proofReason: "jev", review: "skim", reviewReason: "size", ...jev(0.9, 0.56) };
-// Rule 4 gives full with the reason review-path and the paths that matched, whatever pLight is (WT-845).
+// Rule 4 gives full with the reason review-path and the paths that matched, whatever pLight is (WT-845). A shape with
+// the threshold keys has the round cap of WT-921, as the runner writes it.
 const reviewPath = (reviewPaths) => ({
   proof: "output", proofReason: "jev", review: "full", reviewReason: "review-path", ...jev(0.3, 0.3),
-  outputThreshold: 0.3, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths, codeLines: 20, testLines: 10,
+  outputThreshold: 0.3, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths, codeLines: 20, testLines: 10, maxRounds: 2,
 });
 // The outcome of a run (ADR 0031): the slice counts only in a full review, a shot-only count only in a shots proof.
-const outcome = (sliceBlocking, sliceNonBlocking, regrillBlocking, proofDefects, shotOnlyDefects) =>
-  ({ sliceBlocking, sliceNonBlocking, regrillBlocking, proofDefects, shotOnlyDefects });
+// With no rounds argument, an outcome from before WT-921, with no rounds key.
+const outcome = (sliceBlocking, sliceNonBlocking, regrillBlocking, proofDefects, shotOnlyDefects, rounds) =>
+  ({ sliceBlocking, sliceNonBlocking, regrillBlocking, proofDefects, shotOnlyDefects, ...(rounds === undefined ? {} : { rounds }) });
 const act = (kind, time, agent = null) => ({ kind, at: time, agent });
 
 // w1: two handoffs with shapes, an answer run after each, and a merged PR. Between h1 and its answer run, a failed
@@ -88,8 +90,9 @@ const baseRuns = [
       handoffShape: {
         proof: "shots", proofReason: "jev-unsure", review: "full", reviewReason: "jev-unsure", ...jev(0.85, 0.6),
         outputThreshold: 0.9, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [], codeLines: 80, testLines: 40,
+        maxRounds: 2,
       },
-      handoffOutcome: outcome(0, 3, 2, 0, 0),
+      handoffOutcome: outcome(0, 3, 2, 0, 0, 2),
     }),
     run("h16", "w11", "handoff", at(5, 10), {
       handoffShape: { ...shape("output", "light"), ...jev(1, 1) },
@@ -167,13 +170,13 @@ const range = { from: "a".repeat(40), to: "b".repeat(40), commits: ["b".repeat(4
 // jevSkim has 30, as the PR #10 of g1.
 const jevLight = {
   proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", ...jev(0.9, 0.9),
-  outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [], codeLines: 100, testLines: 0,
+  outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [], codeLines: 100, testLines: 0, maxRounds: 2,
 };
 const jevSkim = { ...jevLight, review: "skim", reviewReason: "size", pLight: 0.5, codeLines: 30 };
 const rangeRuns = [
-  run("g1", "w40", "handoff", at(5, 10), { handoffShape: { ...jevSkim, range }, usage: usage(1), handoffOutcome: outcome(null, null, 0, 0, null) }),
-  run("g2", "w41", "handoff", at(5, 10), { handoffShape: { ...jevLight, range }, usage: usage(2), handoffOutcome: outcome(null, null, 0, 0, null) }),
-  run("g3", "w42", "handoff", at(5, 10), { handoffShape: jevLight, usage: usage(4), handoffOutcome: outcome(null, null, 1, 0, null) }),
+  run("g1", "w40", "handoff", at(5, 10), { handoffShape: { ...jevSkim, range }, usage: usage(1), handoffOutcome: outcome(null, null, 0, 0, null, 0) }),
+  run("g2", "w41", "handoff", at(5, 10), { handoffShape: { ...jevLight, range }, usage: usage(2), handoffOutcome: outcome(null, null, 0, 0, null, 0) }),
+  run("g3", "w42", "handoff", at(5, 10), { handoffShape: jevLight, usage: usage(4), handoffOutcome: outcome(null, null, 1, 0, null, 1) }),
 ];
 // With the second argument merged-range, only these runs on the merged PR #18 of w43, which a revert on origin/main
 // reverts: a handoff with no range, a handoff with a range after it, then an answer run. An extraction comes after the
@@ -182,7 +185,7 @@ const mergedRangeRuns = [
   run("g4", "w43", "handoff", at(5, 10), {
     handoffShape: { ...jevLight, pLight: 0.5, review: "full", reviewReason: "jev-unsure" },
     usage: usage(1),
-    handoffOutcome: outcome(0, 0, 0, 0, null),
+    handoffOutcome: outcome(0, 0, 0, 0, null, 0),
   }),
   run("g5", "w43", "handoff", at(5, 12), { ...rangeRuns[0], id: "g5", watchId: "w43", createdAt: at(5, 12), claimedAt: at(5, 12) }),
   run("g6", "w43", "answer", at(5, 13)),
@@ -192,7 +195,7 @@ const mergedRangeRuns = [
 // and the merged PR #27 has only a handoff with a range, then an answer run: the misses count on the handoff of PR #27,
 // not on the handoff of the earlier PR. An extraction comes after each merge.
 const rangeFallbackRuns = [
-  run("g7", "w44", "handoff", at(5, 12), { handoffShape: { ...jevLight, range }, usage: usage(1), handoffOutcome: outcome(null, null, 0, 0, null) }),
+  run("g7", "w44", "handoff", at(5, 12), { handoffShape: { ...jevLight, range }, usage: usage(1), handoffOutcome: outcome(null, null, 0, 0, null, 0) }),
   run("g8", "w44", "answer", at(5, 13)),
   run("g9", "w45", "handoff", at(5, 10), { ...mergedRangeRuns[0], id: "g9", watchId: "w45", createdAt: at(5, 10), claimedAt: at(5, 10) }),
   run("g10", "w45", "handoff", at(5, 12), { ...rangeRuns[0], id: "g10", watchId: "w45", createdAt: at(5, 12), claimedAt: at(5, 12) }),
@@ -404,23 +407,25 @@ serve
 unset WATCHTOWER_TOKEN
 
 # contract_bad prints the ids of the fixture runs whose shape or outcome the contract rejects, or "none". A shape with
-# the threshold keys must be a HandoffShape, and one with none a StoredHandoffShape. A shape from before WT-921 has no
-# round cap, so the check gives it one. An outcome must be a StoredHandoffOutcome with the nulls of its shape: an
-# outcome from before WT-921 has no rounds. node strips the TypeScript types. The call runs in packages/contract to find zod.
+# the threshold keys or a maxRounds must be a HandoffShape, as the PATCH of the runner checks it. A shape with none is
+# from before WT-921 and must be a StoredHandoffShape. An outcome with rounds, or of a shape with a maxRounds, must be a
+# HandoffOutcome, and an outcome from before WT-921 a StoredHandoffOutcome. Each outcome has the nulls of its shape.
+# node strips the TypeScript types. The call runs in packages/contract to find zod.
 contract_bad() {
   (cd packages/contract && node --experimental-strip-types --no-warnings --input-type=module -e '
-    const { HandoffShape, StoredHandoffOutcome, StoredHandoffShape } = await import(`${process.cwd()}/src/schemas.ts`);
+    const { HandoffOutcome, HandoffShape, StoredHandoffOutcome, StoredHandoffShape } = await import(`${process.cwd()}/src/schemas.ts`);
     const runs = JSON.parse(await (await import("node:fs/promises")).readFile(process.argv[1], "utf8"));
-    const fits = (s, o) => o === null || (StoredHandoffOutcome.safeParse(o).success
+    const outcomeSchema = (s, o) => (s.maxRounds != null || o.rounds != null ? HandoffOutcome : StoredHandoffOutcome);
+    const fits = (s, o) => o === null || (outcomeSchema(s, o).safeParse(o).success
       && (s.review === "full") === (o.sliceBlocking !== null && o.sliceNonBlocking !== null)
       && (s.review !== "full") === (o.sliceBlocking === null && o.sliceNonBlocking === null)
       && (s.proof === "shots" || o.shotOnlyDefects === null));
-    const schema = (s) => ("outputThreshold" in s || "lightThreshold" in s ? HandoffShape : StoredHandoffShape);
-    console.log(runs.filter(([, s, o]) => !schema(s).safeParse({ maxRounds: 2, ...s }).success || !fits(s, o)).map(([id]) => id).join(" ") || "none");
+    const schema = (s) => ("outputThreshold" in s || "lightThreshold" in s || s.maxRounds != null ? HandoffShape : StoredHandoffShape);
+    console.log(runs.filter(([, s, o]) => !schema(s).safeParse(s).success || !fits(s, o)).map(([id]) => id).join(" ") || "none");
   ' "$tmp/shapes.json" 2>&1)
 }
 bad=$(contract_bad)
-check "each shape of the fixture, with maxRounds 2 when it has no maxRounds key, parses as a shape of the contract, and each outcome as a StoredHandoffOutcome" '[ "$bad" = none ]'
+check "the runs of the base fixture have a StoredHandoffShape and a StoredHandoffOutcome with no maxRounds and no rounds" '[ "$bad" = none ]'
 
 out=$(scripts/handoff-stats --since 2026-11-03 2>&1)
 rc=$?
@@ -490,7 +495,7 @@ serve
 
 serve buckets
 bad=$(contract_bad)
-check "the runs of the buckets fixture have a HandoffShape with their thresholds or a StoredHandoffShape with none, and a HandoffOutcome of the contract" '[ "$bad" = none ]'
+check "the runs of the buckets fixture have a HandoffShape with their thresholds and maxRounds or a StoredHandoffShape with none, and a HandoffOutcome with rounds or a StoredHandoffOutcome with none" '[ "$bad" = none ]'
 out=$(scripts/handoff-stats --since 2026-11-03 --buckets 2>&1)
 rc=$?
 echo "$out"
@@ -609,7 +614,7 @@ git init -q -b main "$repo"
 before13=$(git -C "$repo" rev-parse 'HEAD^{/^Merge pull request #13 }^1')
 serve shapes
 bad=$(contract_bad)
-check "the runs of the shapes fixture have a StoredHandoffShape and a HandoffOutcome of the contract" '[ "$bad" = none ]'
+check "the runs of the shapes fixture have a StoredHandoffShape and a StoredHandoffOutcome with no maxRounds and no rounds" '[ "$bad" = none ]'
 out=$(cd "$repo" && "$root/scripts/handoff-stats" --since 2026-11-03 --shapes 2>&1)
 rc=$?
 echo "$out"
@@ -705,7 +710,7 @@ serve
 # The runs with a range (WT-895) count in rows of their own, so that the rows of the shapes stay on whole branches.
 serve range
 bad=$(contract_bad)
-check "the runs of the range fixture have a HandoffShape with a range and a HandoffOutcome of the contract" '[ "$bad" = none ]'
+check "the runs of the range fixture have a HandoffShape with a range and maxRounds, and a HandoffOutcome with rounds" '[ "$bad" = none ]'
 out=$(cd "$repo" && "$root/scripts/handoff-stats" --since 2026-11-03 --buckets --shapes 2>&1)
 rc=$?
 echo "$out"
@@ -741,7 +746,7 @@ serve
 # (WT-895). An answer run counts on the handoff before it.
 serve merged-range
 bad=$(contract_bad)
-check "the runs of the merged-range fixture have a HandoffShape and a HandoffOutcome of the contract" '[ "$bad" = none ]'
+check "the runs of the merged-range fixture have a HandoffShape with maxRounds and a HandoffOutcome with rounds" '[ "$bad" = none ]'
 out=$(cd "$repo" && "$root/scripts/handoff-stats" --since 2026-11-03 --shapes 2>&1)
 rc=$?
 echo "$out"
@@ -755,7 +760,7 @@ serve
 # With no handoff on the last PR with no range, the misses count on the last handoff before the merge (WT-895).
 serve range-fallback
 bad=$(contract_bad)
-check "the runs of the range-fallback fixture have a HandoffShape and a HandoffOutcome of the contract" '[ "$bad" = none ]'
+check "the runs of the range-fallback fixture have a HandoffShape with maxRounds and a HandoffOutcome with rounds" '[ "$bad" = none ]'
 out=$(cd "$repo" && "$root/scripts/handoff-stats" --since 2026-11-03 --shapes 2>&1)
 rc=$?
 echo "$out"
@@ -772,7 +777,7 @@ serve
 # The size band counts the code lines of the shape, as the size rule of the runner: a test file does not count (WT-916).
 serve code-lines
 bad=$(contract_bad)
-check "the runs of the code-lines fixture have a HandoffShape or a StoredHandoffShape of the contract" '[ "$bad" = none ]'
+check "the runs of the code-lines fixture have a HandoffShape with maxRounds or a StoredHandoffShape with none" '[ "$bad" = none ]'
 out=$(cd "$repo" && "$root/scripts/handoff-stats" --since 2026-11-03 --shapes 2>&1)
 rc=$?
 echo "$out"
