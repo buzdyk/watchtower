@@ -1264,7 +1264,7 @@ out=$(PATH="$tmp/cutbin:$PATH" WORKTREE_SKIP_INSTALL= mw NAME=cut 2>&1); rc=$?
 check "a SIGKILL during the install: the next make worktree installs again and prints WORKTREE= for the same path" \
   '[ $rc -eq 0 ] && grep -qxF "install $cut_wt" "$tmp/cut-log" && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$cut_wt" ] && [[ $out != *"no change"* ]]'
 check "the remake: one WARN line names the half-made worktree, the branch stays, the marker is gone" \
-  '[ "$(printf "%s\n" "$out" | grep -c "^WARN: .worktrees/cut is a half-made worktree: a make worktree was cut before its end. The script removes it and makes .worktrees/cut on the branch cut\.$")" -eq 1 ] && [[ $out == *"==> .worktrees/cut on the local branch cut"* ]] && [ ! -e "$making/cut" ] && [ "$(git -C "$cut_wt" branch --show-current)" = cut ]'
+  '[ "$(printf "%s\n" "$out" | grep -cxF "WARN: worktree: .worktrees/cut is half-made (a make was cut); removing it and making it again.")" -eq 1 ] && [[ $out == *"==> .worktrees/cut on the local branch cut"* ]] && [ ! -e "$making/cut" ] && [ "$(git -C "$cut_wt" branch --show-current)" = cut ]'
 
 # A SIGTERM during the install: the undo removes the worktree, the branch and the marker.
 cut_start "$tmp/term.out" CUT_HANG=1 NAME=term
@@ -1302,7 +1302,7 @@ mw NAME=holder BRANCH=half-shared >/dev/null 2>&1
 : >"$making/holder"
 out=$(mw NAME=taker BRANCH=half-shared 2>&1); rc=$?
 check "the branch in a half-made worktree of another name: one WARN, that worktree goes, .worktrees/<name> on the branch" \
-  '[ $rc -eq 0 ] && [ "$(printf "%s\n" "$out" | grep -c "^WARN: .*/.worktrees/holder is a half-made worktree: .* makes .worktrees/taker on the branch half-shared\.$")" -eq 1 ] && [ ! -e "$repo/.worktrees/holder" ] && [ ! -e "$making/holder" ] && [ "$(git -C "$repo/.worktrees/taker" branch --show-current)" = half-shared ] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$repo/.worktrees/taker" ]'
+  '[ $rc -eq 0 ] && [ "$(printf "%s\n" "$out" | grep -cxF "WARN: worktree: $repo/.worktrees/holder is half-made (a make was cut); removing it and making it again.")" -eq 1 ] && [ ! -e "$repo/.worktrees/holder" ] && [ ! -e "$making/holder" ] && [ "$(git -C "$repo/.worktrees/taker" branch --show-current)" = half-shared ] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$repo/.worktrees/taker" ]'
 
 # The removal of a half-made worktree fails: git worktree remove and rm fail. The run fails and
 # names the path, and the marker stays. The next run removes the worktree.
@@ -1316,7 +1316,7 @@ check "the removal of a half-made worktree fails: exit 1, a message with the pat
   '[ $rc -ne 0 ] && [[ $out == *"scripts/worktree: the removal of the half-made worktree .worktrees/stuck failed."* ]] && [[ $out != *WORKTREE=* ]] && [ -d "$repo/.worktrees/stuck" ] && [ -f "$making/stuck" ]'
 out=$(mw NAME=stuck 2>&1); rc=$?
 check "the removal of a half-made worktree fails: the next run removes it and makes it again" \
-  '[ $rc -eq 0 ] && [[ $out == *"WARN: .worktrees/stuck is a half-made worktree"* ]] && [[ $out != *"no change"* ]] && [ ! -e "$making/stuck" ]'
+  '[ $rc -eq 0 ] && [[ $out == *"WARN: worktree: .worktrees/stuck is half-made (a make was cut); removing it and making it again."* ]] && [[ $out != *"no change"* ]] && [ ! -e "$making/stuck" ]'
 
 # Errors.
 out=$(mw 2>&1); rc=$?

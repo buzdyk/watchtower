@@ -139,7 +139,7 @@ marker=$(making_marker "$NAME")
 # remove_half_made <worktree> <its marker>: remove a worktree that a cut run left, so that the
 # script makes .worktrees/$NAME again. The branch stays.
 remove_half_made() {
-  echo "WARN: $1 is a half-made worktree: a make worktree was cut before its end. The script removes it and makes $WT on the branch $BRANCH." >&2
+  echo "WARN: worktree: $1 is half-made (a make was cut); removing it and making it again." >&2
   git worktree remove --force "$1" >/dev/null 2>&1 || rm -rf "$1" 2>/dev/null || true
   [[ ! -e "$1" && ! -L "$1" ]] ||
     fail "the removal of the half-made worktree $1 failed. Remove it, then run make worktree again."
