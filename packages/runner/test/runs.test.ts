@@ -10736,6 +10736,29 @@ describe("check runs", () => {
       expect(append(calls[1]!.options)).toContain("A write goes only to the test PR #130 and its watch.");
     });
 
+    // The force push replaces the branch that a run of the test watch works on: the runner waits for the end of the run.
+    it("opens no new test PR while the open test watch has an active run, and gives the run in the prompt", async () => {
+      const { fake, runner, calls, github } = setup({ queue: [checkRun()], env, script: passAll, repos, releaseCheckWrites: true });
+      withChecks(fake);
+      withTestPr(github, null);
+      const issue = await fake.issues.get("WT-300");
+      fake.issues.list.mockResolvedValue([{ ...issue, key: "WT-300", title: "Release checks: the test PR", status: "In Review" }]);
+      watched(fake, TEST_URL);
+      fake.watches.get.mockImplementation(async (id) =>
+        watchWithRuns({ id, issue: "WT-300", prUrl: TEST_URL, runs: id === "wt" ? [run({ id: "r7", kind: "handoff", status: "waiting", watchId: "wt" })] : [] }),
+      );
+      await runner.claim();
+      await runner.idle();
+      expect(github.commitFile).not.toHaveBeenCalled();
+      expect(github.pushHead).not.toHaveBeenCalled();
+      expect(github.openDraftPr).not.toHaveBeenCalled();
+      expect(fake.watches.setPr).not.toHaveBeenCalled();
+      expect(calls[0]!.options.allowedTools).toEqual(["Read", "Glob", "Grep", ...mcp([...BASE, "drain_stop"])]);
+      expect(append(calls[0]!.options)).toContain(
+        "so you have no test tools: the open of a new test PR waits: the run r7 of the test watch wt is waiting, and the push of watchtower/release-checks would replace its branch.",
+      );
+    });
+
     it("starts a new watch on the open issue of the test PR when the issue has no open watch", async () => {
       const { fake, runner, github, linear } = setup({ queue: [checkRun()], env, script: passAll, repos, releaseCheckWrites: true });
       withChecks(fake);

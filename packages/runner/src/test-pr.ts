@@ -1,5 +1,6 @@
 import { isClosed, RELEASE_TEST_BRANCH, type Team, type Watch } from "@watchtower/contract";
 import type { GitHubPort } from "./github.ts";
+import { ACTIVE } from "./order.ts";
 import type { LinearPort } from "./linear.ts";
 import { isTestPrUrl, prOf } from "./pr-url.ts";
 import { stableIssueId } from "./publish.ts";
@@ -84,6 +85,7 @@ export function createTestPr({
   async function openPr(): Promise<{ url: string; openedAt?: string }> {
     const open = await step(`the read of the open PR of ${RELEASE_TEST_BRANCH}`, () => github.findOpenPr({ cwd: root, branch: RELEASE_TEST_BRANCH }));
     if (open) return { url: open.url, openedAt: open.createdAt };
+    await noActiveRun();
     await step("the fetch of origin", () => fetchOrigin(root));
     const sha = await step("the commit of the marker file", () =>
       github.commitFile({ cwd: root, base: `origin/${prBase}`, path: TEST_MARKER_PATH, content: MARKER, message: "The test PR of the release checks (ADR 0027)" }),
@@ -96,15 +98,39 @@ export function createTestPr({
     return { url, openedAt: new Date(now()).toISOString() };
   }
 
-  // The open issue of the team with the title of the test PR in the store, the newest first, else a new issue. The id of
-  // the new issue comes from the team, the branch and the PR: the store syncs Linear about each 60 s, so a retry before
-  // the sync gets the issue that Linear made, not a second issue.
-  async function testIssue(pr: number): Promise<string> {
+  // The new test PR goes to the open watch of the test issue (startWatch). A run of that watch that is queued, running,
+  // waiting or interrupted works on the old test PR, and the force push would replace its branch. So the runner opens
+  // no new PR while the watch has such a run: the step fails, and names the run.
+  async function noActiveRun(): Promise<void> {
+    const issue = await openTestIssue();
+    if (!issue) return;
+    const watches = await step("the read of the watches of the issue", () => client.watches.list({ issue }));
+    const open = watches.find((w) => w.doneAt === null);
+    if (!open) return;
+    const { runs } = await step("the read of the test watch", () => client.watches.get(open.id));
+    const busy = runs.find((r) => ACTIVE.includes(r.status));
+    if (busy) {
+      throw new StepError(
+        `the open of a new test PR waits: the run ${busy.id} of the test watch ${open.id} is ${busy.status}, and the push of ${RELEASE_TEST_BRANCH} would replace its branch. The runner opens the PR after the run ends`,
+      );
+    }
+  }
+
+  // The key of the open issue of the team with the title of the test PR in the store, the newest first, or null.
+  async function openTestIssue(): Promise<string | null> {
     const issues = await step("the read of the issues", () => client.issues.list());
     const open = issues
       .filter((i) => i.team === team && i.title === TEST_ISSUE_TITLE && !isClosed(i))
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
-    if (open) return open.key;
+    return open?.key ?? null;
+  }
+
+  // The open issue of the team with the title of the test PR in the store, the newest first, else a new issue. The id of
+  // the new issue comes from the team, the branch and the PR: the store syncs Linear about each 60 s, so a retry before
+  // the sync gets the issue that Linear made, not a second issue.
+  async function testIssue(pr: number): Promise<string> {
+    const open = await openTestIssue();
+    if (open) return open;
     const key = await step("the Linear issue of the test PR", () =>
       linear.createIssue({ id: stableIssueId(`test-pr:${team}:${RELEASE_TEST_BRANCH}:${pr}`), team, title: TEST_ISSUE_TITLE, description: ISSUE_DESCRIPTION, status: ISSUE_STATUS }),
     );
