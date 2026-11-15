@@ -268,9 +268,9 @@ const answersOf = new Map();
 // The merged handoff runs, by their id: the prUrl of the watch and the extraction misses. Only the merged handoff is
 // in it, by the rule of the merged column: the extractions and the reverts count on it.
 const mergedOf = new Map();
-// The prUrl of each counted handoff run with a shape on a merged PR, by its id: each handoff of the watch on its last PR
-// before the merge, not only the last. The size band and the note on a PR with no merge commit read it. A run with no
-// shape is in no size band, so it is not in the note.
+// The prUrl of each counted handoff run with a shape and no range on a merged PR, by its id: each such handoff of the
+// watch on its last PR before the merge, not only the last. The size band and the note on a PR with no merge commit
+// read it. A run with no shape is in no size band, and a run with a range has the band range, so neither is in it.
 const prOf = new Map();
 
 // The misses, one watch at a time.
@@ -685,8 +685,8 @@ if (shapes) {
   } else {
     // A handoff on a merged PR that has no merge commit in origin/main: its band is unknown, and reverts counts the
     // merged handoff as 0 because the script cannot read a revert of the PR. The note gives the count, so that 0 does
-    // not read as no revert. prOf gives the runs with a band, and mergedOf the merged handoff with no shape, whose row
-    // also counts reverts.
+    // not read as no revert. prOf gives the runs with a band from a merge commit, and mergedOf the merged handoff with no
+    // shape or with a range, whose row also counts reverts.
     const noMerge = [...new Map([...prOf, ...[...mergedOf].map(([id, { prUrl }]) => [id, prUrl])])]
       .filter(([, prUrl]) => {
         const number = prNumber(prUrl);
@@ -696,7 +696,7 @@ if (shapes) {
       .sort();
     if (noMerge.length > 0) {
       process.stdout.write(
-        `\n${noMerge.length} handoff run(s) on a merged PR that is not of the repo of origin (${originRepo ?? "origin is not a GitHub URL"}), or with no merge commit in origin/main: the size band of a run with a shape is unknown, and reverts counts the merged handoff of the PR as 0, but its revert is not known. The last commit of origin/main is of ${tipDate}: run git fetch origin main to read newer merges. ${noMerge.join(", ")}\n`,
+        `\n${noMerge.length} handoff run(s) on a merged PR that is not of the repo of origin (${originRepo ?? "origin is not a GitHub URL"}), or with no merge commit in origin/main: the size band of a run with a shape and no range is unknown, and reverts counts the merged handoff of the PR as 0, but its revert is not known. The last commit of origin/main is of ${tipDate}: run git fetch origin main to read newer merges. ${noMerge.join(", ")}\n`,
       );
     }
   }

@@ -605,7 +605,7 @@ check "a PR of an other repo with the number of a PR of origin is unknown, with 
 # nomerge prints the line of the note on the handoffs on a merged PR with no merge commit in origin/main.
 nomerge() { echo "$out" | grep "handoff run(s) on a merged PR that is not of the repo of origin"; }
 check "each handoff on a merged PR of an other repo or with no merge commit in origin/main gets a note, an earlier handoff on the PR too: band unknown, revert not known, fetch" \
-  '[[ $(nomerge) == "4 handoff run(s) on a merged PR that is not of the repo of origin (o/watchtower), or with no merge commit in origin/main: the size band of a run with a shape is unknown, and reverts counts the merged handoff of the PR as 0, but its revert is not known. The last commit of origin/main is of 20"*": run git fetch origin main to read newer merges. s12, s17, s19, s6" ]]'
+  '[[ $(nomerge) == "4 handoff run(s) on a merged PR that is not of the repo of origin (o/watchtower), or with no merge commit in origin/main: the size band of a run with a shape and no range is unknown, and reverts counts the merged handoff of the PR as 0, but its revert is not known. The last commit of origin/main is of 20"*": run git fetch origin main to read newer merges. s12, s17, s19, s6" ]]'
 check "an earlier handoff with no shape on a merged PR with no merge commit in origin/main is in no size band and no reverts, and so not in the note" \
   '[[ $(nomerge) == "4 "* ]] && [[ $(nomerge) != *s18* ]]'
 check "a merged handoff with no shape on a PR with no merge commit in origin/main is in the note: its row counts its reverts as 0" \
@@ -701,7 +701,7 @@ unknown/light* 1" ]'
 serve
 
 # On a merged PR, the misses of the merge count on the last handoff with no range, which reviewed the whole branch
-# (WT-895). An answer run counts on the handoff before it, as before.
+# (WT-895). An answer run counts on the handoff before it.
 serve merged-range
 bad=$(contract_bad)
 check "the runs of the merged-range fixture have a HandoffShape and a HandoffOutcome of the contract" '[ "$bad" = none ]'
@@ -727,6 +727,9 @@ check "with only handoffs with a range before the merge, merged, the answer run 
   '[ "$(row output/light+range | cut -d" " -f2,6,7,8)" = "1 1 1 1" ]'
 check "a handoff with no range on an earlier PR of the watch gets no answer run and no miss of the merged PR" \
   '[ "$(row output/full | cut -d" " -f2,6,7,8)" = "1 0 0 0" ] && [ "$(row output/skim+range | cut -d" " -f2,6,7,8)" = "1 1 1 1" ]'
+check "the note on a PR with no merge commit lists a merged handoff with a range for its revert, and its band is range, not unknown" \
+  '[[ $(nomerge) == "2 handoff run(s) on a merged PR that is not of the repo of origin (o/watchtower), or with no merge commit in origin/main: the size band of a run with a shape and no range is unknown, and reverts counts the merged handoff of the PR as 0, but its revert is not known. "*" g10, g7" ]] && [ "$(table "Size bands:" | grep range/ | cut -d" " -f1,2)" = "range/light* 1
+range/skim* 1" ]'
 serve
 
 out=$(scripts/handoff-stats --since 2026-12-01 2>&1)
