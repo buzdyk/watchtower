@@ -36,7 +36,7 @@ function runnerOn(client: Client, script: Script = done) {
 }
 
 // The lines of the jobs that still run at the bound.
-const jobLines = (logs: string[]) => logs.filter((line) => line.startsWith("stop: the background jobs"));
+const jobLines = (logs: string[]) => logs.filter((line) => line.startsWith("stop: jobs still running"));
 
 const LOST = "lease: the runner with pid 202 took the runner lease. This runner stops.";
 
@@ -95,7 +95,7 @@ describe("the wait of stop() for the background jobs", () => {
     await vi.advanceTimersByTimeAsync(1);
     await s.exit;
     expect(s.code()).toBe(0);
-    expect(jobLines(s.logs)).toEqual([`stop: the background jobs did not end in 5 s, the stop goes on without them: sync`]);
+    expect(jobLines(s.logs)).toEqual([`stop: jobs still running after 5000 ms: sync`]);
     expect(s.fake.runner.release.mock.calls).toEqual([[{ runner: A.runner }, expect.objectContaining({ timeoutMs: STOP_RELEASE_TIMEOUT_MS })]]);
     expect(s.lease.holder).toBeNull();
   });

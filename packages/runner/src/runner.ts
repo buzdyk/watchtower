@@ -571,7 +571,7 @@ export function createRunner({
     const ended = await Promise.race([Promise.all(jobs).then(() => true), sleep(STOP_JOBS_TIMEOUT_MS, timer.signal).then(() => false)]).finally(
       () => timer.abort(),
     );
-    if (!ended) log(`stop: the background jobs did not end in ${STOP_JOBS_TIMEOUT_MS / 1000} s, the stop goes on without them: ${[...left].join(", ")}`);
+    if (!ended) log(`stop: jobs still running after ${STOP_JOBS_TIMEOUT_MS} ms: ${[...left].join(", ")}`);
   }
 
   async function stop(): Promise<void> {

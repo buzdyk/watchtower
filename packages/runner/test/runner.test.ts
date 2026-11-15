@@ -2889,7 +2889,7 @@ describe("answers to more than one question", () => {
       let ended = false;
       const stopped = runner.stop().then(() => (ended = true));
       await vi.advanceTimersByTimeAsync(STOP_JOBS_TIMEOUT_MS);
-      expect(logs).toContain(`stop: the background jobs did not end in 5 s, the stop goes on without them: pr flow`);
+      expect(logs).toContain(`stop: jobs still running after 5000 ms: pr flow`);
       expect(ended).toBe(false);
       acked.resolve();
       await vi.advanceTimersByTimeAsync(0);
