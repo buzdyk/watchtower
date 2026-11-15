@@ -147,6 +147,24 @@ describe("the turn log", () => {
     expect(await turnsOf(db, run.id)).toEqual(before);
   });
 
+  it("the restart of a chat-reply turn on an interrupted run starts no turn", async () => {
+    const { client, db } = await setup();
+    const run = await claimed(client);
+    await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER });
+    await client.wakeups.ack((await wakeupOf(db, run.id)).id);
+    const before = await turnsOf(db, run.id);
+    // The chat-reply turn starts no turn, so its cut is not in the log: the last turn ended before the second interrupt.
+    const reply = await addWakeup(db, run.id, "chat-reply");
+    await client.runs.update(run.id, { status: "running", error: null, wakeupId: reply.id, runner: RUNNER });
+    await client.wakeups.ack(reply.id);
+    await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER });
+    const restart = await wakeupOf(db, run.id);
+    expect(restart.reason).toBe("runner-restarted");
+    await client.runs.update(run.id, { status: "running", error: null, wakeupId: restart.id, runner: RUNNER });
+    expect(before).toEqual([expect.objectContaining({ n: 1, endStatus: "interrupted" })]);
+    expect(await turnsOf(db, run.id)).toEqual(before);
+  });
+
   it("a change to running with chatBefore and no wakeup is a chat turn: it starts no turn", async () => {
     const { client, db } = await setup();
     const run = await claimed(client);
