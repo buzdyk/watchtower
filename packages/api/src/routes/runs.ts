@@ -536,10 +536,12 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
     // check run is running, waiting or interrupted: the check runs share the one test watch (ADR 0027). The claim
     // gives the turn to the runner of the query. Only a run of a watch of the team of the query (ADR 0033). The claim
     // clears the bundle version and the settings version of an earlier turn: the runner of the turn sets the versions
-    // that it loads with a write of bundleVersionId and settingsVersionId alone (ADR 0034, ADR 0036). The forced runs go first, the oldest force first, then the other runs, the
-    // oldest first. forced: only a forced run, for the forced slot of the runner.
+    // that it loads with a write of bundleVersionId and settingsVersionId alone (ADR 0034, ADR 0036). The forced runs
+    // go first, the oldest force first, then the other runs, the oldest first. forced: only a forced run, for the forced
+    // slot of the runner. chat: only a chat run (ADR 0038), which takes no slot of the runner. Without chat, the claim
+    // gives no chat run.
     .post("/claim", async (c) => {
-      const { kind, runner = null, team, forced } = validate(ClaimQuery, c.req.query());
+      const { kind, runner = null, team, forced, chat } = validate(ClaimQuery, c.req.query());
       const run = await db.write(async (tx) => {
         const at = now();
         const checkBusy = await activeCheckRun(tx);
@@ -554,6 +556,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
               ofTeam(team),
               checkBusy ? sql`${runs.kind} is distinct from 'check'` : undefined,
               forced ? isNotNull(runs.forcedAt) : undefined,
+              chat ? eq(runs.kind, "chat") : sql`${runs.kind} is distinct from 'chat'`,
             ),
           )
           .orderBy(sql`${runs.forcedAt} asc nulls last`, asc(runs.createdAt), asc(runs.seq))
