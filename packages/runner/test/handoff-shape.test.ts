@@ -733,6 +733,22 @@ describe("the test files of the pick of the shape", () => {
     testPaths = ["docs/**"];
     expect(await pick("run2", input)).toMatchObject({ review: "full", codeLines: 160, testLines: 0 });
   });
+
+  it("teamHandoffShape reads one version of the settings for a pick, also when a version comes during the Jev call", async () => {
+    const v1 = { ...DEFAULT_TEAM_SETTINGS, testPaths: TESTS, skimMaxLines: 30 };
+    const v2 = { ...DEFAULT_TEAM_SETTINGS, testPaths: [], skimMaxLines: 45 };
+    let current = v1;
+    const handoff = vi.fn(async () => {
+      current = v2;
+      return jevAnswer(0.9, 0.5);
+    });
+    const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff } satisfies JevPort;
+    const lineCounts = async () => ({ files: FIX, paths: FIX.map((f) => f.path) });
+    const pick = teamHandoffShape({ jev, settings: () => current, lineCounts, log: () => {} });
+    // v1: 40 code lines on a limit of 30. v2 alone: 160 code lines on a limit of 45. Neither version gives skim.
+    expect(await pick("run1", input)).toMatchObject({ review: "full", reviewReason: "jev-unsure", skimMaxLines: 30, codeLines: 40, testLines: 120 });
+    expect(handoff).toHaveBeenCalledTimes(1);
+  });
 });
 
 // The case of WT-833 in real git: a reused worktree whose branch is behind origin/<branch> by a commit of 300 added

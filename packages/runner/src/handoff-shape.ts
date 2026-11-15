@@ -215,6 +215,10 @@ export function createHandoffShape({
     if (fullHandoff) return pickShape({ fullHandoff, answer: null });
     // No token: the pick ends at rule 2, so the runner reads no branch files.
     if (!jev) return pickShape({ fullHandoff, answer: null, range: range && { ...range, files: null } });
+    // The pick reads the settings once, before the first await: a version of the settings that comes during the git
+    // read or the Jev call does not mix with the version of the start of the pick.
+    const globs = { test: testPaths(), review: reviewPaths() };
+    const at = thresholds();
     let read: BranchRead;
     try {
       read = await (range ? rangeCounts(worktree, range.commits) : lineCounts(worktree, base));
@@ -223,7 +227,7 @@ export function createHandoffShape({
       log(`run ${runId}: ${what}: ${message(err)}. The handoff gets the safe shape.`);
       return pickShape({ fullHandoff, answer: null, range: range && { ...range, files: null } });
     }
-    const files = markTests(read.files, testPaths());
+    const files = markTests(read.files, globs.test);
     const { paths } = read;
     const ranged = range && { ...range, files: files.map((f) => f.path).slice(0, REVIEW_RANGE_FILES_MAX) };
     let answer: HandoffAnswer;
@@ -235,8 +239,7 @@ export function createHandoffShape({
       return pickShape({ fullHandoff, answer: null, range: ranged });
     }
     // Rule 4 reads each path of the branch, also the paths that do not go to Jev.
-    const matched = reviewPathMatches([...files.map((f) => f.path), ...paths], reviewPaths());
-    const at = thresholds();
+    const matched = reviewPathMatches([...files.map((f) => f.path), ...paths], globs.review);
     return pickShape({
       fullHandoff,
       answer,
@@ -251,7 +254,7 @@ export function createHandoffShape({
 
 // The pick of the shape with the settings of the team: rule 4 reads fullReviewPaths, rule 3 and the size rule read
 // outputProofThreshold, lightReviewThreshold and skimMaxLines, and the size rule and Jev read testPaths. Each pick
-// reads the current settings.
+// reads the current settings once: settings gives one version, and the three reads come with no await between them.
 export function teamHandoffShape({
   jev,
   settings,
