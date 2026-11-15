@@ -377,6 +377,8 @@ a {
 
 .nav-links {
   display: grid;
+  /* One column, as wide as the nav: a long chat title cannot make it wider. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
   padding: 0;
   margin: 0;

@@ -291,6 +291,17 @@ describe("layout", () => {
     await waitFor(() => expect(within(side).queryByRole("list", { name: "Titles of the open chats" })).not.toBeInTheDocument());
   });
 
+  it("ends a long chat title in an ellipsis, in a nav column that the title cannot make wider", () => {
+    // jsdom has no layout, so the test reads the rules. A grid column of auto grows to the width of a title on one
+    // line, and the nav then cuts the title with no ellipsis.
+    const { rule } = stylesheet();
+    expect(rule(".nav-links")).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\);/);
+    const title = rule(".nav-chat-title");
+    expect(title).toMatch(/overflow:\s*hidden;/);
+    expect(title).toMatch(/text-overflow:\s*ellipsis;/);
+    expect(title).toMatch(/white-space:\s*nowrap;/);
+  });
+
   it("gives the sidenav list of the chat titles a name that the list of the Chats page does not have", async () => {
     const v = view(fakeClient({ chats: async (params) => (params?.closed ? [] : [chatListItem({ title: "First chat" })]) }), "/chats");
     const side = v.getByRole("navigation", { name: "Main" });
