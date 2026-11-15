@@ -956,6 +956,13 @@ rm -f "$tmp/race-done"
 out=$(PATH="$tmp/racebin:$PATH" RACE_BRANCH=race-b RACE_PATH=.worktrees/race-b-other mw NAME=race-b 2>&1); rc=$?
 check "another run checks out the same BRANCH first: exit 1, its worktree, its file and the branch stay" \
   '[ $rc -ne 0 ] && [ ! -e "$repo/.worktrees/race-b" ] && [ "$(cat "$repo/.worktrees/race-b-other/other.txt" 2>/dev/null)" = other ] && [ "$(git -C "$repo/.worktrees/race-b-other" branch --show-current 2>/dev/null)" = race-b ] && git -C "$repo" show-ref --verify --quiet refs/heads/race-b'
+# The same race when the branch is on origin only: git branch --track makes the branch.
+git -C "$repo" push -q origin origin/main:refs/heads/race-t 2>/dev/null
+git -C "$repo" fetch -q origin
+rm -f "$tmp/race-done"
+out=$(PATH="$tmp/racebin:$PATH" RACE_BRANCH=race-t-other RACE_PATH=.worktrees/race-t mw NAME=race-t 2>&1); rc=$?
+check "another run adds the same path first, the branch is on origin: exit 1, its worktree and its file stay, the branch of this run is deleted" \
+  '[ $rc -ne 0 ] && [ "$(cat "$repo/.worktrees/race-t/other.txt" 2>/dev/null)" = other ] && [ "$(git -C "$repo/.worktrees/race-t" branch --show-current 2>/dev/null)" = race-t-other ] && ! git -C "$repo" show-ref --verify --quiet refs/heads/race-t && git -C "$repo" show-ref --verify --quiet refs/remotes/origin/race-t'
 
 # A second SIGTERM during the undo, as GNU make sends it to its child after the SIGTERM of the
 # runner: the undo continues to the end. A git on PATH logs the pid of the script at git
