@@ -228,7 +228,7 @@ const titleOf = (prompt: string | undefined) => prompt?.split("\n").find((line) 
 type ChatTitleFacts = Pick<ChatListItem, "title" | "titleSource" | "titleRefreshing" | "extractions">;
 type ChatListFacts = ChatTitleFacts & Pick<ChatListItem, "latestRun">;
 
-// The list facts of each chat by its id (WT-943): the title and its source, the refresh request, the counts of the
+// The list facts of each chat by its id: the title and its source, the refresh request, the counts of the
 // extractions, and the status of the newest run.
 async function listFacts(store: Reader, ids: string[]): Promise<Map<string, ChatListFacts>> {
   if (ids.length === 0) return new Map();
@@ -241,7 +241,6 @@ async function listFacts(store: Reader, ids: string[]): Promise<Map<string, Chat
     .from(runs)
     .where(inArray(runs.chatId, ids))
     .orderBy(asc(runs.createdAt), asc(runs.seq));
-  // filed: filed or fixed. total: all but dropped.
   const counts = await store
     .select({
       chatId: extractions.chatId,
@@ -292,7 +291,7 @@ async function chatWithRuns(store: Reader, chat: Chat): Promise<ChatWithRuns> {
   };
 }
 
-// The summary title columns of a chat.
+// The summary title columns of a chat. 404 when the chat is not there.
 async function titleState(store: Reader, id: string) {
   const row = await first(
     store

@@ -4,7 +4,7 @@ import type { Client, ExtractionStatus } from "@watchtower/contract";
 import { chats, extractions, runs } from "../src/db/schema.ts";
 import { setup } from "./helpers.ts";
 
-// The summary title of a chat, its refresh, the pending list of the runner and the counts of the extractions (WT-943).
+// The summary title of a chat, its refresh, the pending list of the runner and the counts of the extractions.
 
 const report = (client: Client, team: string) => client.runner.report({ claimStop: null, usageLimit: null }, { team });
 const extraction = { title: "Retry the Linear sync", body: "It stops after one error.", team: "WT" } as const;
