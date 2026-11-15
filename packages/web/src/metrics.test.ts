@@ -30,6 +30,19 @@ describe("groupsOf", () => {
     ]);
   });
 
+  it("does not make a PR mixed on an ops run with no bundle version, and keeps the ops run in none", () => {
+    const at = "2026-11-14T15:30:00.000Z";
+    const dev = metricsRun("d", at, 1, 1, { bundleVersion: { bundle: "wt", number: 1 } });
+    // The supervisor runs ops: no bundle version.
+    const ops = metricsRun("o", at, 1, 1, { kind: "ops" });
+    const pr4 = { ...METRICS_PRS[0]!, runs: [dev, ops] };
+    expect(prGroup(pr4)).toBe("wt v1");
+    expect(groupsOf([pr4]).map((g) => [g.key, g.prs.map((p) => p.pr.issue), g.runs.map((r) => r.id)])).toEqual([
+      ["wt v1", ["WT-4"], ["d"]],
+      ["none", [], ["o"]],
+    ]);
+  });
+
   it("puts a PR with no run in none", () => {
     expect(prGroup({ ...METRICS_PRS[0]!, runs: [] })).toBe("none");
   });

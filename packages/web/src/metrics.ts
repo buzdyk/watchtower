@@ -1,8 +1,8 @@
 import { MODEL_KINDS, type MetricsPr, type MetricsRun, type RunKind } from "@watchtower/contract";
 
 // The version groups (WT-931). Each run goes in the group of its own bundle version, or in none. The
-// totals of a PR go in the group of the version of all its runs, in mixed when its runs have two versions or more,
-// and in none when no run has a version.
+// totals of a PR go in the group of the version of all its runs of a model kind (see pairRuns), in mixed when these runs
+// have two versions or more, and in none when they have no version.
 export const MIXED = "mixed";
 export const NONE = "none";
 
@@ -48,17 +48,17 @@ export const otherModels = (run: MetricsRun): string[] =>
 export const NO_SETTINGS = "no settings version";
 export const settingsKey = (run: MetricsRun): string => (run.settingsVersion ? `settings v${run.settingsVersion.number}` : NO_SETTINGS);
 
-// The runs that give the version pair of a PR: the runs of a model kind. A run of another kind (ops, review) does not
-// read run_models, and the runner gives it no bundle version and no settings version, so it does not split the PRs of
-// one pair or make a PR mixed.
+// The runs that give the version of a PR, with bundle and with model: the runs of a model kind. A run of another kind
+// (ops, review) does not read run_models, and the runner gives it no bundle version and no settings version, so it does
+// not split the PRs of one version or make a PR mixed.
 const pairRuns = (pr: MetricsPr) => pr.runs.filter((r) => isModelKind(r.kind));
 
-// The group of the totals of a PR. With bundle: the version of all its runs, else mixed. With model: the version pair
-// of all its runs of a model kind, for example "wt v3 · settings v5", else mixed. A run with no settings version is a
-// pair of its own, so a PR with such a run and a run with a settings version is mixed. In none: a PR with no run, or
-// with no bundle version, and with model also a PR with no run of a model kind.
+// The group of the totals of a PR, from its runs of a model kind. With bundle: the version of all these runs, else
+// mixed. With model: the version pair of all these runs, for example "wt v3 · settings v5", else mixed. A run with no
+// settings version is a pair of its own, so a PR with such a run and a run with a settings version is mixed. In none: a
+// PR with no run of a model kind, or with no bundle version.
 export function prGroup(pr: MetricsPr, by: GroupBy = "bundle"): string {
-  const keyed = by === "bundle" ? pr.runs : pairRuns(pr);
+  const keyed = pairRuns(pr);
   const keys = new Set(keyed.map((r) => (by === "bundle" ? versionKey(r) : `${versionKey(r)} · ${settingsKey(r)}`)));
   if (keys.size > 1) return MIXED;
   const key = [...keys][0];
@@ -224,8 +224,8 @@ export function groupsOf(prs: MetricsPr[], by: GroupBy = "bundle"): Group[] {
   };
   for (const pr of prs) {
     const stats = prStats(pr, by);
-    // The runs of a group of a version have all the same pair.
-    const first = stats.group === MIXED || stats.group === NONE ? undefined : (by === "bundle" ? pr.runs : pairRuns(pr))[0];
+    // The runs of a model kind of a PR in the group of a version have all the same version, and with model the same pair.
+    const first = stats.group === MIXED || stats.group === NONE ? undefined : pairRuns(pr)[0];
     const group = at(stats.group, first?.bundleVersion ?? null, by === "model" ? (first?.settingsVersion?.number ?? null) : null);
     group.prs.push(stats);
     for (const run of pr.runs) {

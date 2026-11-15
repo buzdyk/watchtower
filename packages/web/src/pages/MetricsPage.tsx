@@ -140,9 +140,7 @@ const groupTitle = (group: Group, by: GroupBy) =>
       ? "mixed: runs of two or more versions"
       : "mixed: runs of two or more bundle versions or settings versions"
     : group.key === NONE
-      ? by === "bundle"
-        ? "none: no bundle version"
-        : "none: no bundle version, or no run that reads the run models"
+      ? "none: no bundle version, or no run that reads the run models"
       : by === "bundle"
         ? group.key
         : `${group.key} · ${modelKeys(group.runs)}`;
@@ -289,7 +287,7 @@ function Groups({ prs, tab, by }: { prs: MetricsPr[]; tab: Tab; by: GroupBy }) {
         {by === "bundle" ? (
           <>
             Each run counts in the group of its bundle version. The totals of a PR count in the group of the version of all its runs, or in
-            mixed.{" "}
+            mixed. Ops and review runs do not count for the group of the PR.{" "}
           </>
         ) : (
           <>

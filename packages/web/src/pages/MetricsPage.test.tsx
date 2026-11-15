@@ -69,7 +69,7 @@ describe("Metrics page", () => {
       "wt v2 · 0 PRs",
       "wt v1 · 2 PRs",
       "mixed: runs of two or more versions · 1 PR",
-      "none: no bundle version · 1 PR",
+      "none: no bundle version, or no run that reads the run models · 1 PR",
     ]);
     const v1 = group(v, /^wt v1/);
     expect(rows(table(v1, /By day/))).toEqual([["2026-11-14", "2", "2h 0m / 3h 0m", "1m 0s / 6m 0s", "≈estimate 5m 0s / 40m 0s", "1h 14m / 2h 54m"]]);
