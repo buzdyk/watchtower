@@ -19,6 +19,19 @@ describe("fakeClient", () => {
     expect(fake.runner.endDrain).toHaveBeenCalledTimes(1);
   });
 
+  // The rule of the API: the stored report does not keep the runner, and a report from a runner that does not hold
+  // the lease gets 409 with the holder (WT-893).
+  it("drops the runner from the report and answers 409 to a report from a runner that does not hold the lease", async () => {
+    const { fake } = fakeClient();
+    const A = "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01";
+    const B = "5d1f7c7e-8b0e-4f6e-b3a4-2d8f6a9c4b02";
+    const input = { claimStop: null, usageLimit: null, repo: null, contract: null, runner: A };
+    expect((await fake.runner.report(input)).report).not.toHaveProperty("runner");
+    const { lease } = await fake.runner.lease({ runner: A, pid: 101 });
+    expect((await fake.runner.report(input)).report).not.toHaveProperty("runner");
+    await expect(fake.runner.report({ ...input, runner: B })).rejects.toMatchObject({ status: 409, raw: lease });
+  });
+
   it("removes the drain record on endDrain with its since only", async () => {
     const { fake } = fakeClient();
     const drain = await fake.runner.drain({ opsRunId: null, runner: "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01" });
