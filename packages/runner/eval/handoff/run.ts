@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { DEFAULT_TEAM_SETTINGS } from "@watchtower/contract";
+import { markTests } from "../../src/handoff-shape.ts";
 import { createJev, type JevPort } from "../../src/jev.ts";
 import { type Case, heldCase, parseResults, readCases, report, reportTable, type Result } from "./cases.ts";
 
@@ -17,14 +18,15 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const OUT = join(HERE, "out");
 const RESULTS = join(OUT, "results.jsonl");
 
-// One call for each case, one after the other, with the state that a run sends: the issue and the branch files.
+// One call for each case, one after the other, with the state that a run sends: the issue and the branch files, with
+// the test files of the default testPaths marked.
 // A failed call gives model, pOutput and pLight null and a line on stderr.
 export async function askCases(jev: Pick<JevPort, "handoff">, cases: Case[]): Promise<Result[]> {
   const results: Result[] = [];
   for (const c of cases) {
     const result = { id: c.id, label: c.label, held: heldCase(c) };
     try {
-      const { model, pOutput, pLight } = await jev.handoff({ title: c.title, description: c.description, files: c.files });
+      const { model, pOutput, pLight } = await jev.handoff({ title: c.title, description: c.description, files: markTests(c.files, DEFAULT_TEAM_SETTINGS.testPaths) });
       results.push({ ...result, model, pOutput, pLight });
     } catch (err) {
       process.stderr.write(`${c.id}: ${err instanceof Error ? err.message : err}\n`);

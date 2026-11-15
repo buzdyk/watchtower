@@ -114,6 +114,7 @@ type Fields = {
   autoMerge: TeamSettings["autoMerge"];
   mergeHoldPaths: string;
   fullReviewPaths: string;
+  testPaths: string;
   maxRuns: string;
   releaseTestPr: string;
   outputProofThreshold: string;
@@ -128,6 +129,7 @@ const fieldsOf = (s: TeamSettings): Fields => ({
   autoMerge: s.autoMerge,
   mergeHoldPaths: s.mergeHoldPaths.join("\n"),
   fullReviewPaths: s.fullReviewPaths.join("\n"),
+  testPaths: s.testPaths.join("\n"),
   maxRuns: String(s.maxRuns),
   releaseTestPr: s.releaseTestPr === null ? "" : String(s.releaseTestPr),
   outputProofThreshold: String(s.outputProofThreshold),
@@ -159,6 +161,7 @@ const settingsOf = (fields: Fields): TeamSettings => ({
   autoMerge: fields.autoMerge,
   mergeHoldPaths: holdGlobs(fields.mergeHoldPaths),
   fullReviewPaths: holdGlobs(fields.fullReviewPaths),
+  testPaths: holdGlobs(fields.testPaths),
   maxRuns: wholeNumber(fields.maxRuns, 1)!,
   releaseTestPr: wholeNumber(fields.releaseTestPr, 1),
   outputProofThreshold: threshold(fields.outputProofThreshold),
@@ -168,7 +171,7 @@ const settingsOf = (fields: Fields): TeamSettings => ({
 
 const THRESHOLDS = ["outputProofThreshold", "lightReviewThreshold"] as const;
 // The lists of globs, each a textarea with one glob on each line.
-const GLOB_LISTS = ["mergeHoldPaths", "fullReviewPaths"] as const;
+const GLOB_LISTS = ["mergeHoldPaths", "fullReviewPaths", "testPaths"] as const;
 
 const HINTS: Record<SettingKey, string> = {
   mergeMain: "When the runner queues a merge run on an open PR that is behind its base.",
@@ -178,6 +181,8 @@ const HINTS: Record<SettingKey, string> = {
   mergeHoldPaths: "One glob on each line, from the repo root. The runner does not merge a PR that changes a path of a glob: a person merges it.",
   fullReviewPaths:
     "One glob on each line, from the repo root. A handoff run gets full review when its branch changes a path of a glob, whatever Jev answers. Empty: no path gives full review.",
+  testPaths:
+    "One glob on each line, from the repo root. The lines of a file of a glob are test lines: the size rule does not count them, and Jev gets them apart from the code lines. A path of no glob counts as code. Keep the globs narrow: a glob that matches code takes that code out of the size.",
   maxRuns: "The most agent turns of the runner at a time, besides the forced slot. The --max-runs flag of serve goes over it.",
   releaseTestPr: "The number of the test PR of the release checks. Empty: a check run has no test tools.",
   outputProofThreshold:
@@ -185,7 +190,7 @@ const HINTS: Record<SettingKey, string> = {
   lightReviewThreshold:
     "From 0 to 1. A handoff run gets light review when Jev gives light review a probability at or above it, and the PR touches no full review path, unless the size rule gives skim review.",
   skimMaxLines:
-    "A whole number of 0 or more. A handoff run with output proof gets skim review when the added and removed lines of its branch are at most this number, and the PR touches no full review path.",
+    "A whole number of 0 or more. A handoff run with output proof gets skim review when the added and removed lines of the code files of its branch are at most this number (the lines of the test paths do not count), and the PR touches no full review path.",
 };
 
 const MAIN_HOLD_HINT = `${HINTS.mergeHoldPaths} With auto merge rules, the list keeps each default hold path of ${MAIN_TEAM}: a save that drops one gets an error.`;

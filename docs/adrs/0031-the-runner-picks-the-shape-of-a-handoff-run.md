@@ -2,7 +2,7 @@
 
 [ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md) adds a process profile for each team, and [ADR 0034](0034-the-store-holds-the-instructions-of-the-runs.md) makes it the bundle of the team. The `light` profile is not the `light` review of this ADR. WT-430 picks the steps of the `light` bundle.
 
-[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) holds the threshold of each axis of rule 3, the limit of the size rule and the full review paths of rule 4: the `outputProofThreshold`, the `lightReviewThreshold`, the `skimMaxLines` and the `fullReviewPaths` of the settings of the team. A change of a threshold, of the limit or of the full review paths goes to the settings, not to the contract.
+[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) holds the threshold of each axis of rule 3, the limit and the test paths of the size rule and the full review paths of rule 4: the `outputProofThreshold`, the `lightReviewThreshold`, the `skimMaxLines`, the `testPaths` and the `fullReviewPaths` of the settings of the team. A change of a threshold, of the limit, of the test paths or of the full review paths goes to the settings, not to the contract.
 
 Status: accepted
 Date: 2026-11-10
@@ -48,11 +48,14 @@ change, `shots` and `output` give the same proof.
 answered, the two probabilities `pOutput` and `pLight`, the thresholds `outputThreshold` and
 `lightThreshold` of the pick, the limit `skimMaxLines` of the size rule at the pick, and
 `reviewPaths`: the paths of the branch that matched a full review path (rule 4), sorted, at most
-20, and `[]` when no path matched. With no Jev answer, all seven are null. `Run.handoffShape`
+20, and `[]` when no path matched. It also holds `codeLines` and `testLines`: the added and
+removed lines of the code files and of the test files that the pick read. With no Jev answer,
+all nine are null. `Run.handoffShape`
 stores it. It is null for a run that is not a handoff run, and null until the runner picks the
 shape. A stored shape with a Jev answer and no threshold keys reads 0.8 for each threshold. A
 stored shape with a Jev answer and no `skimMaxLines` key reads 50. A stored shape with no
-`reviewPaths` key reads null. With no Jev answer, the read gives null for these keys.
+`reviewPaths` key reads null, and a stored shape with no `codeLines` and no `testLines` key reads
+null for them. With no Jev answer, the read gives null for these keys.
 
 The reason `hold-path` is rule 4 of the shapes from before WT-845, when rule 4 read the merge hold
 paths. A stored shape keeps it, and the watch page shows it. A write of a new shape with
@@ -77,9 +80,13 @@ the run fails, and the runner picks no shape. These rules apply in this order:
    value with the reason `jev` when its probability is at or above its threshold. Otherwise it
    takes its safe value with the reason `jev-unsure`. The threshold of each axis is a setting of
    the team, 0.8 by default. The shape records the thresholds of its pick.
-   The size rule applies after this rule, before rule 4: when the proof is `output`, each file
-   of the branch has line counts (no binary file), and the added and removed lines of all files
-   are at most the limit, the review is `skim` with the reason `size`. The limit is
+   The size rule applies after this rule, before rule 4: when the proof is `output`, each code
+   file of the branch has line counts (no binary file), and the added and removed lines of the
+   code files are at most the limit, the review is `skim` with the reason `size`. A test file is
+   a file whose path matches a glob of `testPaths`, a setting of the team. Each other file is a
+   code file. The lines of a test file do not count: on 2026-11-15, 65% of the changed lines of
+   48 handoff PRs were in test files. A glob that matches code takes that code out of the size,
+   so the globs stay narrow. The limit is
    `skimMaxLines`, a setting of the team, 50 by default. The shape records the limit of its
    pick, also when the size rule does not give `skim`. The size rule reads the line counts that
    go to Jev. It does not read `pLight`: on 2026-11-14 the
@@ -219,8 +226,9 @@ Rejected:
 - A small PR that the size rule does not pick gets `light` review when Jev is sure, and a small web
   PR also gets `output` proof.
   When Jev is not sure, fails or has no token, the run gets the full process of `/handoff-pr`.
-- A PR with `output` proof, no binary file and at most `skimMaxLines` changed lines gets `skim`
-  review, with no subagent, when it touches no full review path.
+- A PR with `output` proof, no binary code file and at most `skimMaxLines` changed lines in its
+  code files gets `skim` review, with no subagent, when it touches no full review path. Its tests
+  do not count.
 - A PR that touches a full review path at the pick gets `full` review, also when Jev is sure. A
   full review path that a fix adds after the pick does not change the review.
 - A PR that touches a merge hold path and no full review path gets the review of rule 3 and the
@@ -246,4 +254,4 @@ Rejected:
 - Issues: WT-758 (handoff shapes), WT-430 (a limit for each repo), WT-111 (the skills in the
   runner), WT-816 (the outcome record), WT-815 (the thresholds), WT-825 (the `skim` review),
   WT-814 (the thresholds in the team settings), WT-834 (the limit of the size rule in the team
-  settings), WT-845 (the full review paths of rule 4).
+  settings), WT-845 (the full review paths of rule 4), WT-916 (the test files out of the size).

@@ -80,6 +80,8 @@ const SEED: TeamSettings = {
     "packages/runner/src/test-tools.ts",
     "packages/runner/src/pr-url.ts",
   ],
+  // The seed has no testPaths either (WT-916).
+  testPaths: ["**/test/**", "**/tests/**", "**/__tests__/**", "**/spec/**", "**/*.test.*", "**/*.spec.*", "**/*_test.*", "**/test_*.*"],
   maxRuns: 5,
   releaseTestPr: null,
   outputProofThreshold: 0.8,

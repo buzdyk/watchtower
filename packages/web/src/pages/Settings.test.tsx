@@ -63,6 +63,7 @@ describe("settings page", () => {
     expect(f.getByRole("combobox", { name: "Merge main" })).toHaveValue("conflicts");
     expect(f.getByRole("textbox", { name: "Merge hold paths" })).toHaveValue(DEFAULT_TEAM_SETTINGS.mergeHoldPaths.join("\n"));
     expect(f.getByRole("textbox", { name: "Full review paths" })).toHaveValue(DEFAULT_TEAM_SETTINGS.fullReviewPaths.join("\n"));
+    expect(f.getByRole("textbox", { name: "Test paths" })).toHaveValue(DEFAULT_TEAM_SETTINGS.testPaths.join("\n"));
     expect(f.getByRole("textbox", { name: "Max runs" })).toHaveValue("5");
     expect(f.getByRole("textbox", { name: "Release test PR" })).toHaveValue("");
     expect(main(v).queryByText("default")).not.toBeInTheDocument();
@@ -106,7 +107,7 @@ describe("settings page", () => {
     expect(save(v)).toBeDisabled();
   });
 
-  it("Edit and Save sends one POST with base the current number, the note and all eleven keys; on 201 the page shows the new version as current", async ({ signal }) => {
+  it("Edit and Save sends one POST with base the current number, the note and all twelve keys; on 201 the page shows the new version as current", async ({ signal }) => {
     const user = setupUser(signal);
     const v3 = settingsVersion({ id: "sv3", number: 3, note: "Fewer runs", settings: { ...v2.settings, maxRuns: 3, releaseTestPr: 12 } });
     const writeSettings = vi.fn(async () => v3);
@@ -120,7 +121,7 @@ describe("settings page", () => {
     expect(writeSettings).toHaveBeenCalledTimes(1);
     expect(writeSettings).toHaveBeenCalledWith("WT", { base: 2, note: "Fewer runs", settings: { ...v2.settings, maxRuns: 3, releaseTestPr: 12 } });
     expect(Object.keys((writeSettings.mock.calls[0] as unknown[])[1] as object)).toEqual(["base", "note", "settings"]);
-    expect(Object.keys(((writeSettings.mock.calls[0] as unknown[])[1] as { settings: object }).settings)).toHaveLength(11);
+    expect(Object.keys(((writeSettings.mock.calls[0] as unknown[])[1] as { settings: object }).settings)).toHaveLength(12);
     expect(await f.findByRole("status")).toHaveTextContent("Saved version 3.");
     const current = main(v).getByRole("region", { name: "Current settings" });
     expect(within(current).getByText("current")).toHaveClass("badge");
@@ -404,6 +405,26 @@ describe("settings page", () => {
     expect(writeSettings).toHaveBeenCalledWith("WT", { base: 2, note: "", settings: { ...v2.settings, fullReviewPaths: [] } });
   });
 
+  it("Edit and Save of the test paths sends the globs as a list; its hint tells what it does, and a glob that is not valid disables Save (WT-916)", async ({ signal }) => {
+    const user = setupUser(signal);
+    const settings = { ...v2.settings, testPaths: ["**/test/**", "e2e/**"] };
+    const writeSettings = vi.fn(async () => settingsVersion({ id: "sv3", number: 3, note: "", settings }));
+    const v = view(wt({ writeSettings }), "/settings/WT");
+    const f = within(await form(v));
+    const field = f.getByRole("textbox", { name: "Test paths" });
+    expect(field).toHaveAccessibleDescription(expect.stringContaining("the size rule does not count them"));
+    await user.clear(field);
+    await user.type(field, "{{a,b}");
+    expect(field).toHaveAttribute("aria-invalid", "true");
+    expect(save(v)).toBeDisabled();
+    await user.clear(field);
+    await user.type(field, "**/test/**\n\ne2e/**\n");
+    await user.click(save(v));
+    expect(writeSettings).toHaveBeenCalledWith("WT", { base: 2, note: "", settings });
+    const rows = within(main(v).getByRole("list", { name: "Versions" })).getAllByRole("listitem");
+    expect(rows[0]).toHaveTextContent("Changed: Test paths");
+  });
+
   it("Edit and Save of the thresholds sends them as numbers; the hint of each tells what it does", async ({ signal }) => {
     const user = setupUser(signal);
     const settings = { ...v2.settings, outputProofThreshold: 0.65, lightReviewThreshold: 0.9 };
@@ -437,7 +458,7 @@ describe("settings page", () => {
     const field = f.getByRole("textbox", { name: "Skim size limit" });
     expect(field).toHaveValue("50");
     expect(field).toHaveAttribute("inputmode", "numeric");
-    expect(field).toHaveAccessibleDescription(expect.stringContaining("gets skim review when the added and removed lines of its branch are at most this number"));
+    expect(field).toHaveAccessibleDescription(expect.stringContaining("gets skim review when the added and removed lines of the code files of its branch are at most this number"));
     await user.clear(field);
     await user.type(field, "120");
     await user.click(save(v));
@@ -552,6 +573,7 @@ describe("settings version page", () => {
       "Auto merge",
       "Merge hold paths",
       "Full review paths",
+      "Test paths",
       "Max runs",
       "Release test PR",
       "Output proof threshold",

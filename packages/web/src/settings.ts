@@ -8,6 +8,7 @@ export const SETTING_KEYS = [
   "autoMerge",
   "mergeHoldPaths",
   "fullReviewPaths",
+  "testPaths",
   "maxRuns",
   "releaseTestPr",
   "outputProofThreshold",
@@ -24,6 +25,7 @@ export const SETTING_LABELS: Record<SettingKey, string> = {
   autoMerge: "Auto merge",
   mergeHoldPaths: "Merge hold paths",
   fullReviewPaths: "Full review paths",
+  testPaths: "Test paths",
   maxRuns: "Max runs",
   releaseTestPr: "Release test PR",
   outputProofThreshold: "Output proof threshold",
@@ -45,7 +47,7 @@ export const changedKeys = (before: TeamSettings | null, after: TeamSettings): S
 export const valueText = (value: TeamSettings[SettingKey]): string =>
   value === null ? "none" : Array.isArray(value) ? value.join("\n") : String(value);
 
-// The globs of the text of a list of globs (the merge hold paths, the full review paths): one on each line. A blank
+// The globs of the text of a list of globs (the merge hold paths, the full review paths, the test paths): one on each line. A blank
 // line is not a glob.
 export const holdGlobs = (text: string): string[] => text.split("\n").filter((line) => line.trim() !== "");
 
