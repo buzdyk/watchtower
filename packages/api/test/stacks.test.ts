@@ -247,7 +247,37 @@ describe("run stacks", () => {
     });
   });
 
-  // The check of the newest run of a worktree uses the index runs_worktree_newest_idx (WT-722). It does not scan and
+  // The runner finds a worktree by its name, the last segment of the path (ADR 0010). Two strings can name one
+  // directory: a symlink and its target, or the two paths of scripts/worktree. The api groups the runs by the name
+  // (WT-899). Each row: the worktree of run A, then of run B (B is newer), and the runs that give their stack.
+  describe("groups the runs of a worktree by its name", () => {
+    it.each([
+      ["a symlink, then its target", "/repo/.worktrees/wt-5", "/real/repo/.worktrees/wt-5", [false, true]],
+      ["a target, then its symlink", "/real/repo/.worktrees/wt-5", "/repo/.worktrees/wt-5", [false, true]],
+      ["two worktree names", "/repo/.worktrees/wt-5", "/repo/.worktrees/wt-6", [true, true]],
+      ["a worktree, then no worktree", "/repo/.worktrees/wt-5", null, [true, false]],
+      ["the same string", "/repo/.worktrees/wt-5", "/repo/.worktrees/wt-5", [false, true]],
+      ["two repos, one worktree name", "/x/.worktrees/wt-5", "/y/.worktrees/wt-5", [false, true]],
+    ] as const)("%s", async (_, aWorktree, bWorktree, gives) => {
+      const { client } = await setup();
+      const a = await client.runs.update((await startRun(client, "WT-1")).id, { status: "running", worktree: aWorktree });
+      const aStack = (await client.runs.putStack(a.id, report({ project: "a" }))).stack;
+      expect(aStack).toMatchObject({ project: "a" });
+      let b = await startRun(client, "WT-2");
+      let bStack = null;
+      if (bWorktree !== null) {
+        b = await client.runs.update(b.id, { status: "running", worktree: bWorktree });
+        bStack = (await client.runs.putStack(b.id, report({ project: "b" }))).stack;
+        expect(bStack).toMatchObject({ project: "b" });
+      }
+      const expected = [gives[0] ? aStack : null, gives[1] ? bStack : null];
+      expect(await Promise.all([a.id, b.id].map(async (id) => (await client.runs.get(id)).stack))).toEqual(expected);
+      const listed = new Map((await client.runs.list()).map((r) => [r.id, r.stack]));
+      expect([a.id, b.id].map((id) => listed.get(id))).toEqual(expected);
+    });
+  });
+
+  // The check of the newest run of a worktree uses the index runs_worktree_name_newest_idx (WT-722, WT-899). It does not scan and
   // sort all the runs on each read of a run or a watch. The store has 4000 runs over 1000 worktrees, each with a
   // report, and ANALYZE gives the planner their statistics. Thus the plan is the plan of a store that has many runs.
   // The test explains the queries that the routes send, not a copy of them.
@@ -255,10 +285,10 @@ describe("run stacks", () => {
     const sent: { query: string; params: unknown[] }[] = [];
     const { client, db } = await setup({ logger: { logQuery: (query, params) => sent.push({ query, params }) } });
     const { rows: indexes } = await db.$client.query<{ indexdef: string }>(
-      `select indexdef from pg_indexes where tablename = 'runs' and indexname = 'runs_worktree_newest_idx'`,
+      `select indexdef from pg_indexes where tablename = 'runs' and indexname like 'runs_worktree%'`,
     );
     expect(indexes.map((i) => i.indexdef)).toEqual([
-      "CREATE INDEX runs_worktree_newest_idx ON public.runs USING btree (worktree, created_at, seq)",
+      "CREATE INDEX runs_worktree_name_newest_idx ON public.runs USING btree (regexp_replace(worktree, '^.*/'::text, ''::text), created_at, seq)",
     ]);
 
     const run = await worktreeRun(client);
@@ -283,12 +313,12 @@ describe("run stacks", () => {
     sent.length = 0;
     expect((await client.runs.get(run.id)).stack).toEqual(stack);
     expect((await client.watches.get(run.watchId!)).runs.map((r) => r.stack)).toEqual([stack]);
-    const checks = sent.filter(({ query }) => query.includes(`"newer_runs"`) || /"runs"\."worktree" = \$\d/.test(query));
+    const checks = sent.filter(({ query }) => query.includes(`"newer_runs"`) || /regexp_replace\("runs"\."worktree"/.test(query));
     expect(checks).toHaveLength(2);
     for (const { query, params } of checks) {
       const { rows } = await db.$client.query<{ "QUERY PLAN": string }>(`explain ${query}`, params);
       const plan = rows.map((r) => r["QUERY PLAN"]).join("\n");
-      expect(plan).toContain("runs_worktree_newest_idx");
+      expect(plan).toContain("runs_worktree_name_newest_idx");
       expect(plan).not.toMatch(/Seq Scan on runs\b/);
       expect(plan).not.toMatch(/Sort Key: [^\n]*worktree/);
     }

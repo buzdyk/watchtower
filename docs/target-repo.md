@@ -20,12 +20,27 @@ When the Makefile does not read for a reason other than no file, for example a d
 
 ```
 make worktree   required. cwd: the main checkout. Env in: NAME, BRANCH, BASE, WORKTREE_SKIP_FETCH=1 (optional: do not fetch).
-                Makes .worktrees/$NAME, or uses an existing worktree of BRANCH in .worktrees/. Exit 0 on an existing worktree.
+                Makes .worktrees/$NAME, or uses an existing ready worktree of BRANCH in .worktrees/. Exit 0 on an existing ready worktree.
+                On a failure or a SIGTERM, it removes the worktree that it added and the branch that it made. A SIGKILL can cut that
+                undo. A worktree that a cut make left has a making marker (<git common dir>/watchtower-worktree-making/<key>, where
+                <key> is the path under .worktrees/ with each '/' as ':', e.g. pre:x for .worktrees/pre/x). The next make worktree
+                warns on one line, removes that worktree, keeps its branch and makes .worktrees/$NAME. When another worktree is in
+                that worktree, e.g. .worktrees/s/x in .worktrees/s, it fails with the paths and removes nothing. A make worktree
+                holds a flock on <git common dir>/watchtower-worktree-making/<key>@lock to its exit, so a SIGKILL frees it. A
+                second make worktree of the same NAME, or of the BRANCH of a worktree that a make worktree makes now, fails and
+                changes nothing. With no flock on the host, a worktree with a making marker makes make worktree fail with the path:
+                remove it by hand. When .worktrees/$NAME has a making marker, is not a worktree and has no worktree in it, make
+                worktree fails with the path, and the marker stays: remove .worktrees/$NAME by hand.
                 stdout: the last WORKTREE=<absolute path> line names the worktree. With no such line, the runner uses .worktrees/$NAME.
                 stderr: WARN: lines are logged, and the run starts.
                 Non-zero exit: the run fails with stderr. A stack repo writes COMPOSE_PROJECT_NAME, one for each worktree, to the .env of the worktree.
                 Time limit: 10 min (WORKTREE_TIMEOUT_MS). Then the runner kills make and its child processes, the run fails with
                 an error that names the limit, and the next make worktree in the queue starts.
+                A stop of the run, or a stop of the runner during the setup of a claimed run, also kills make and its child
+                processes, as the time limit does: SIGTERM, then SIGKILL 30 s later (WORKTREE_KILL_GRACE_MS). A stop of the
+                runner does not kill the make worktree of a resume. On SIGTERM, make worktree undoes its partial work: it
+                removes the worktree that it added and the branch that it made, and exits. A stop of the runner can cut the
+                undo (docs/runner.md).
 make up         optional, with down. The agent of a run runs it in a worktree, with WATCHTOWER_RUN=1 in its env.
 make down       optional, with up. The sweep runs it in a worktree with WATCHTOWER_RUN=1, no COMPOSE_FILE and no COMPOSE_PROJECT_NAME, for at most 2 min. It stops only the stack.
 make install    optional. The agent runs it when the deps of a worktree are missing.

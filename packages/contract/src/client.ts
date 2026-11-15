@@ -224,8 +224,9 @@ export function createClient(options: ClientOptions) {
       create: (input: s.CreateQuestion) => call("POST", "/questions", s.Question, input),
       // A decision the agent took without asking: an answered question, with no wakeup.
       record: (input: s.RecordDecision) => call("POST", "/questions/decisions", s.Question, input),
-      list: (params: { status?: s.QuestionStatus; issue?: string; runId?: string } = {}) =>
-        call("GET", `/questions${query(params)}`, z.array(s.Question)),
+      // waits: only the questions that wait (Question.waits).
+      list: ({ waits, ...params }: { status?: s.QuestionStatus; issue?: string; runId?: string; waits?: true } = {}) =>
+        call("GET", `/questions${query({ ...params, waits: waits && "true" })}`, z.array(s.Question)),
       get: (questionId: string) => call("GET", `/questions/${id(questionId)}`, s.Question),
       answer: (questionId: string, input: s.AnswerQuestion) =>
         call("POST", `/questions/${id(questionId)}/answer`, s.Question, input),
@@ -476,6 +477,8 @@ export function createClient(options: ClientOptions) {
       // review, and shotOnlyDefects is null in an output proof.
       // A body with handedBack gets 409 on a run that is not a handoff run, without a status on a run
       // that is not running, and, with a runner, on a run whose turn is of another runner.
+      // A change to done of a dev run with no runner gets 409 DEV_RUN_DONE_NEEDS_PR when the run has no PR after the
+      // write: a prUrl in the same body counts. A clear of the PR of a done dev run with no runner gets the same 409.
       // A body with closeQuestions and status failed answers each open question of the run with that text, from
       // watchtower, with no wakeup. 400 with another status or with no status.
       // UnreadableRunError when the run of a 2xx does not parse: the api did the write.
