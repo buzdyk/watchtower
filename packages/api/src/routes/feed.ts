@@ -91,8 +91,8 @@ UNION ALL
 SELECT 'chat:' || c.id || '-closed', 1, c.closed_at, coalesce(c.closed_by, 'user'), c.closed_via, 'chat-closed', NULL, c.id, NULL, NULL, NULL, NULL
 FROM chats c WHERE c.closed_at IS NOT NULL
 UNION ALL
--- How a watch became done: by the end of its issue in its team (done_reason left-team, endWatchesOf), by a merge
--- (merge_done_at = done_at), by the end of its ops or check run (the run ended at done_at), or else by the user or the
+-- How a watch became done: by a merge (merge_done_at = done_at), by the end of its ops or check run (the run ended at
+-- done_at), by the end of its issue in its team (done_reason left-team, endWatchesOf), or else by the user or the
 -- overseer (done_by): Mark done, or the Drop or the File of the last unfiled extraction (closeIfNoBlocker). Each of
 -- the first three has the actor watchtower. A null done_by has the actor user.
 SELECT 'watch:' || d.id || '-done', 1, d.done_at, CASE WHEN d.how = 'user' THEN coalesce(d.done_by, 'user') ELSE 'watchtower' END,
@@ -100,9 +100,9 @@ SELECT 'watch:' || d.id || '-done', 1, d.done_at, CASE WHEN d.how = 'user' THEN 
   NULL, d.how, CASE WHEN d.how = 'merge' THEN d.pr_url END
 FROM (
   SELECT w.id, w.done_at, w.pr_url, w.done_by, w.done_via, CASE
-    WHEN w.done_reason = 'left-team' THEN 'left-team'
     WHEN w.merge_done_at = w.done_at THEN 'merge'
     WHEN EXISTS (SELECT 1 FROM runs o WHERE o.watch_id = w.id AND o.kind IN ('ops', 'check') AND o.updated_at = w.done_at) THEN 'run'
+    WHEN w.done_reason = 'left-team' THEN 'left-team'
     ELSE 'user' END AS how
   FROM watches w WHERE w.done_at IS NOT NULL
 ) d
