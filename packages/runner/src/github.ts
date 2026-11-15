@@ -59,11 +59,9 @@ export type GitHubPort = {
   branchPrs: (input: { cwd: string; branch: string; repo?: string }) => Promise<Array<PrState & { url: string; base: string }>>;
   // The current name of the repo (owner/repo), full_name in lower case, and its default branch. GitHub redirects the
   // name of a repo before a move or a rename, so a PR URL with an old name gives the current name (WT-691). Null when
-  // GitHub gives 404: the repo is deleted, or the token cannot read it. Another failure of gh throws.
-  repoInfo: (input: { cwd: string; repo: string }) => Promise<RepoInfo | null>;
-  // The current owner/repo of the repo (owner/repo), in lower case. GitHub redirects an old name. Null when GitHub
-  // gives 404: the repo is deleted, or the token cannot read it. Another failure of gh throws.
-  repoName: (input: { cwd: string; repo: string }) => Promise<string | null>;
+  // GitHub gives 404: the repo is deleted, or the token cannot read it. Another failure of gh throws. The runner keeps
+  // each read for an hour. fresh reads GitHub again and replaces the kept read.
+  repoInfo: (input: { cwd: string; repo: string; fresh?: boolean }) => Promise<RepoInfo | null>;
   // Sets the base branch of the PR.
   retargetPr: (input: { cwd: string; url: string; base: string }) => Promise<void>;
   // The head commit of the PR on GitHub (headRefOid), and the state of the PR.
@@ -270,10 +268,10 @@ export function createGitHub({
   // in an hour either. apiOrNull has the time limit of a fetch: a hung gh does not hold the poll.
   const repoInfos = new Map<string, { info: RepoInfo | null; at: number }>();
 
-  async function repoInfo(repo: string, cwd: string): Promise<RepoInfo | null> {
+  async function repoInfo(repo: string, cwd: string, fresh = false): Promise<RepoInfo | null> {
     const key = repo.toLowerCase();
     const cached = repoInfos.get(key);
-    if (cached && now() - cached.at < REPO_INFO_TTL_MS) return cached.info;
+    if (!fresh && cached && now() - cached.at < REPO_INFO_TTL_MS) return cached.info;
     const out = await apiOrNull(`repos/${repo}`, "[.full_name, .default_branch]", cwd);
     if (out === null) {
       repoInfos.set(key, { info: null, at: now() });
@@ -553,15 +551,7 @@ export function createGitHub({
         });
     },
 
-    repoInfo: ({ cwd, repo }) => repoInfo(repo, cwd),
-
-    async repoName({ cwd, repo }) {
-      // apiOrNull has the time limit of a fetch: a hung gh does not hold the caller.
-      const name = await apiOrNull(`repos/${repo}`, ".full_name", cwd);
-      if (name === null) return null;
-      if (!name) throw new Error(`gh api gave no name for ${repo}`);
-      return name.toLowerCase();
-    },
+    repoInfo: ({ cwd, repo, fresh }) => repoInfo(repo, cwd, fresh),
 
     async retargetPr({ cwd, url, base }) {
       await run("gh", ["pr", "edit", url, "--base", base], cwd);
