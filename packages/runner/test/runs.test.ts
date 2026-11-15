@@ -4286,7 +4286,7 @@ describe("handoff runs", () => {
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
   });
 
-  // WT-693: the target repo can have an open PR with the number of the PR of the watch in another repo.
+  // The target repo can have an open PR with the number of the PR of the watch in another repo (WT-693).
   it("fail when the open PR of the branch has the number of the PR of the watch in another repo, and start no agent", async () => {
     const other = "https://github.com/buzdyk/hapsland/pull/9";
     const { fake, runner, calls, github, runUpdates } = setup({ queue: [handoffRun()], found: inReview });
@@ -5826,7 +5826,7 @@ describe("merge runs that the runner queues", () => {
     expect(github.repoName).toHaveBeenCalledTimes(1);
   });
 
-  // WT-693: the rows of the match of the open PR of the branch to the PR of the watch.
+  // The rows of the match of the open PR of the branch to the PR of the watch (WT-693).
   it("match the open PR of the same repo and number with no read of the repo name", async () => {
     const { fake, runner, github } = behind([watchRow()]);
     await runner.queueMerges();
