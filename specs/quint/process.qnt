@@ -38,7 +38,7 @@ module process {
   pure val OPS_WATCH = 4
   pure val OPS_RUN = 4
   // The kinds that a person starts in a watch.
-  pure val USER_KINDS = Set(Scoping, Implementation, Answer)
+  pure val USER_KINDS = Set(Scoping, DevRun, Answer)
   // WAITING in sightings.ts, DEV_STATUSES and SIGHTING_DEV_STATUSES in packages/contract/src/schemas.ts.
   pure val WAITING = Set(Backlog, InScoping, Todo)
   pure val DEV_STATUSES = Set(Todo, InProgress)
@@ -96,7 +96,7 @@ module process {
   def outdated(i: int): bool = or {
     isClosed(iss(i).cache),
     RUNS.exists(r => and {
-      issueOf(r) == i, runExists(w, r), at(r).kind == Implementation, at(r).createdAt > at(iss(i).draftRun).createdAt,
+      issueOf(r) == i, runExists(w, r), at(r).kind == DevRun, at(r).createdAt > at(iss(i).draftRun).createdAt,
     }),
   }
   def drafting(r: int): bool = {
@@ -119,8 +119,8 @@ module process {
     at(r).kind == Handoff and at(r).status != NoRun and at(r).updatedAt >= pr(watch).id)
   // The last dev run of the watch ended done with a PR.
   def devDoneFor(watch: int): bool = runsOf(watch).exists(r => and {
-    at(r).kind == Implementation, at(r).status == Done, at(r).prUrl,
-    runsOf(watch).forall(q => (at(q).kind == Implementation and runExists(w, q)) implies at(q).createdAt <= at(r).createdAt),
+    at(r).kind == DevRun, at(r).status == Done, at(r).prUrl,
+    runsOf(watch).forall(q => (at(q).kind == DevRun and runExists(w, q)) implies at(q).createdAt <= at(r).createdAt),
   })
   def handoffDoneFor(watch: int): bool =
     runsOf(watch).exists(r => at(r).kind == Handoff and at(r).status == Done and at(r).forPr == pr(watch).id)
@@ -141,7 +141,7 @@ module process {
   // --- Reads of the extractions (segment 5) ------------------------------------------------------
 
   pure def worktreeIn(x: World, r: int): bool =
-    r != 0 and Set(Implementation, Handoff, Merge).contains(x.runs.get(r).kind) and not(Set(NoRun, Queued).contains(x.runs.get(r).status))
+    r != 0 and Set(DevRun, Handoff, Merge).contains(x.runs.get(r).kind) and not(Set(NoRun, Queued).contains(x.runs.get(r).status))
   def unfiledOf(watch: int): Set[int] = EXTRACTIONS.filter(e => ext(e).watch == watch and ext(e).status == Unfiled)
   def isUnfiled(e: int): bool = ext(e).status == Unfiled and not(ext(e).fileWakeup)
   def fixHereOk(e: int): bool = {
@@ -198,7 +198,7 @@ module process {
       isOpen(watch),
       activeRuns(w, watch).size() == 0,
       activeOfIssue(w, i).size() == 0,
-      kind == Implementation implies (i != 0 and DEV_STATUSES.contains(iss(i).cache)),
+      kind == DevRun implies (i != 0 and DEV_STATUSES.contains(iss(i).cache)),
       kind == Scoping implies (i != 0 and not(isClosed(iss(i).cache))),
       Set(Handoff, Merge, Answer).contains(kind) implies i != 0,
     }
@@ -221,7 +221,7 @@ module process {
     val z = setRun(y, r, v => f({ ...v, status: Running, inTurn: true, asked: false, turnBy: p, session: true }))
       .setProc(p, q => { ...q, turns: q.turns.union(Set(r)), delivered: if (ackOk) q.delivered else q.delivered.union(ids) })
     val z2 = if (i != 0 and isClosed(x.issues.get(i).linear)) { ...z, startsOnClosed: z.startsOnClosed.union(Set(r)) } else z
-    if (i != 0 and x.runs.get(r).kind == Implementation and x.issues.get(i).linear == InReview)
+    if (i != 0 and x.runs.get(r).kind == DevRun and x.issues.get(i).linear == InReview)
       { ...z2, devTurnsInReview: z2.devTurnsInReview.union(Set(r)) }
     else z2
   }
@@ -306,7 +306,7 @@ module process {
   def claimRefused(r: int): bool = {
     val i = issueOf(r)
     or {
-      at(r).kind == Implementation and not(devStatusesOf(r).contains(iss(i).linear)),
+      at(r).kind == DevRun and not(devStatusesOf(r).contains(iss(i).linear)),
       at(r).kind == Scoping and i != 0 and isClosed(iss(i).linear),
       Set(Handoff, Merge, Answer).contains(at(r).kind) and pr(runWatch.get(r)).status != PrOpen,
     }
@@ -322,7 +322,7 @@ module process {
       else {
         val y1 = beginTurn(w, p, r, Set(), true, y => { ...y, keepWaiting: false })
         // The dev run moves the issue to In Progress, and the scoping run opens the draft.
-        val y2 = if (x.kind == Implementation and iss(i).linear != InProgress) setLinear(y1, i, InProgress) else y1
+        val y2 = if (x.kind == DevRun and iss(i).linear != InProgress) setLinear(y1, i, InProgress) else y1
         val y3 = if (x.kind == Scoping and i != 0) setIssue(y2, i, s => { ...s, draftRun: r, published: false }) else y2
         // The session of the latest run wakes the messages that wait.
         val y4 = if (w.msgWaits.get(watch) and latestRun(watch) == r)
@@ -356,7 +356,7 @@ module process {
   // or answer run reads the PR of the watch again (runPr in agent-turn.ts): a PR that is not open starts no turn
   // (TurnError).
   def resumeRefused(r: int): bool = or {
-    issueOf(r) != 0 and Set(Scoping, Implementation).contains(at(r).kind) and isClosed(iss(issueOf(r)).linear),
+    issueOf(r) != 0 and Set(Scoping, DevRun).contains(at(r).kind) and isClosed(iss(issueOf(r)).linear),
     Set(Handoff, Merge, Answer).contains(at(r).kind) and pr(runWatch.get(r)).status != PrOpen,
   }
 
@@ -404,7 +404,7 @@ module process {
     all {
       current(p, r),
       if (x.asked or x.keepWaiting) s == Waiting
-      else if (x.kind == Implementation) s == outcome(x, err)
+      else if (x.kind == DevRun) s == outcome(x, err)
       else if (drafting(r)) Set(Waiting, Failed).contains(s)
       else Set(Done, Failed).contains(s),
       val y = setRun(w, r, z => {
@@ -414,7 +414,7 @@ module process {
       val auto = s == Waiting and not(x.asked) and not(x.keepWaiting) and drafting(r) and turnWakeups(r).size() == 0 and canComplete(i)
       val y2 = if (auto) setIssue(y, i, z => { ...z, publishing: r }) else y
       val y3 =
-        if (x.kind == Implementation and s == Done and (x.turnPr == PrOk or x.prUrl) and not(x.turnHandedBack)) setPr(y2, watch, q => { ...q, handoffDue: true, dueByMerge: false })
+        if (x.kind == DevRun and s == Done and (x.turnPr == PrOk or x.prUrl) and not(x.turnHandedBack)) setPr(y2, watch, q => { ...q, handoffDue: true, dueByMerge: false })
         else if (x.kind == Merge and s == Done and pr(watch).status == PrOpen)
           setPr(y2, watch, q => { ...q, behind: false, conflicts: false, pushedAt: w.clock, handoffDue: true, dueByMerge: true })
         else y2
@@ -438,7 +438,7 @@ module process {
     all { at(r).inTurn, i != 0, iss(i).draftRun == r, draftOpen(i), w' = setIssue(w, i, x => { ...x, spec: true }).tick() }
   }
 
-  def inDevTurn(r: int): bool = at(r).inTurn and at(r).kind == Implementation and not(at(r).turnHandedBack)
+  def inDevTurn(r: int): bool = at(r).inTurn and at(r).kind == DevRun and not(at(r).turnHandedBack)
 
   action commit(r: int): bool = all { inDevTurn(r), not(at(r).ahead), w' = setRun(w, r, x => { ...x, ahead: true }).tick() }
 
@@ -620,7 +620,7 @@ module process {
     val y = setIssue(w, i, z => { ...z, devWatch: 0 })
     all {
       watch != 0,
-      if (iss(i).linear == Todo and canInsert(watch, Implementation)) all { free(watch, r), w' = queue(y, r, Implementation).tick() }
+      if (iss(i).linear == Todo and canInsert(watch, DevRun)) all { free(watch, r), w' = queue(y, r, DevRun).tick() }
       else w' = y.tick(),
     }
   }
@@ -682,7 +682,7 @@ module process {
       else all {
         ISSUE_WATCHES.contains(watch), not(w.watchStarted.get(watch)), free(watch, r),
         // Only the dev run of Dev gets fromSighting.
-        val z = startWatch(y, watch, r, i, if (a == Dev) Implementation else Scoping)
+        val z = startWatch(y, watch, r, i, if (a == Dev) DevRun else Scoping)
         w' = z.setRun(r, x => { ...x, fromSighting: a == Dev }).tick(),
       },
     }
@@ -691,8 +691,8 @@ module process {
   // POST /watches with an issue.
   def canCreateWatch(i: int, kind: RunKind): bool = and {
     iss(i).cache != NoIssue,
-    Set(Scoping, Implementation).contains(kind),
-    kind == Implementation implies DEV_STATUSES.contains(iss(i).cache),
+    Set(Scoping, DevRun).contains(kind),
+    kind == DevRun implies DEV_STATUSES.contains(iss(i).cache),
     kind == Scoping implies not(isClosed(iss(i).cache)),
     openWatchesOf(i).size() == 0,
     activeOfIssue(w, i).size() == 0,
@@ -813,7 +813,7 @@ module process {
     { nondet d = Set(ByUser, ByOverseer).oneOf() nondet e = EXTRACTIONS.oneOf() nondet a = EXT_DECISIONS.oneOf() decideExtraction(d, e, a) },
     { nondet d = Set(ByUser, ByOverseer).oneOf() nondet i = ISSUES.oneOf() nondet a = Set(Scope, Dev, Dismiss).oneOf()
       nondet watch = ISSUE_WATCHES.oneOf() nondet r = runsOf(watch).oneOf() decideSighting(d, i, a, watch, r) },
-    { nondet i = ISSUES.oneOf() nondet kind = Set(Scoping, Implementation).oneOf() nondet watch = ISSUE_WATCHES.oneOf()
+    { nondet i = ISSUES.oneOf() nondet kind = Set(Scoping, DevRun).oneOf() nondet watch = ISSUE_WATCHES.oneOf()
       nondet r = runsOf(watch).oneOf() createWatch(i, kind, watch, r) },
     { nondet d = Set(ByUser, ByOverseer).oneOf() nondet q = QUESTIONS.oneOf() any { answer(d, q), deferQuestion(q) } },
   }
@@ -865,7 +865,7 @@ module process {
   // No run starts a turn for an issue that is Done or Canceled in Linear. Gap: a handoff, merge or answer run reads
   // only the PR (handoffOnClosedTest). The scoping and the dev runs read the issue.
   val noRunOnClosed = w.startsOnClosed == Set()
-  val noScopingOrDevOnClosed = w.startsOnClosed.forall(r => not(Set(Scoping, Implementation).contains(at(r).kind)))
+  val noScopingOrDevOnClosed = w.startsOnClosed.forall(r => not(Set(Scoping, DevRun).contains(at(r).kind)))
 
   // An issue in In Review has an open PR, and no dev run is active for it. Gaps: a person closes the PR on GitHub
   // (closedPrInReviewTest), a Fix here or a user message resumes the dev run of the PR (fixHereInReviewTest), and
@@ -875,10 +875,10 @@ module process {
   // inReviewHasPr holds only because the model leaves out the dev run that ends done with a document of its issue and
   // no PR (ADR 0028, missingPr in agent-turn.ts): that run moves the issue to In Review with no PR.
   val inReviewHasOpenPr = ISSUES.forall(i => iss(i).linear == InReview implies watchesOf(i).exists(x => pr(x).status == PrOpen))
-  val inReviewNoDevRun = ISSUES.forall(i => iss(i).linear == InReview implies activeOfIssue(w, i).forall(r => at(r).kind != Implementation))
+  val inReviewNoDevRun = ISSUES.forall(i => iss(i).linear == InReview implies activeOfIssue(w, i).forall(r => at(r).kind != DevRun))
   val inReviewHasPr = ISSUES.forall(i => iss(i).linear == InReview implies watchesOf(i).exists(x => pr(x).status != NoPr))
   val inReviewNoQueuedDev = ISSUES.forall(i => iss(i).linear == InReview implies
-    activeOfIssue(w, i).forall(r => not(at(r).kind == Implementation and at(r).status == Queued)))
+    activeOfIssue(w, i).forall(r => not(at(r).kind == DevRun and at(r).status == Queued)))
   val noDevTurnInReview = w.devTurnsInReview == Set()
 
   // At most one active run for an issue, and in a watch (oneActivePerWatch of the base).
@@ -961,7 +961,7 @@ module process {
   val oneHandoffPerPr = ISSUE_WATCHES.forall(x => pr(x).autoHandoffs <= 1 + failedHandoffs(x))
   // Gap: the overseer ends a waiting dev run done with no PR (overseerEndsDevRunTest). The model fails each other dev
   // run that ends with no PR: it leaves out the done end with a document (ADR 0028).
-  val devDoneHasPrOrHandBack = RUNS.forall(r => (at(r).kind == Implementation and at(r).status == Done) implies (at(r).prUrl or at(r).handedBack))
+  val devDoneHasPrOrHandBack = RUNS.forall(r => (at(r).kind == DevRun and at(r).status == Done) implies (at(r).prUrl or at(r).handedBack))
 
   val inv = and {
     baseRules(w),
@@ -1018,7 +1018,7 @@ module process {
       .then(publish(1))
       .expect(and { inv, iss(1).linear == Todo, at(2).status == Done, todoNoOpenQuestion })
       .then(sync(1)).then(queueDev(1, 6))
-      .expect(and { at(6).status == Queued, at(6).kind == Implementation })
+      .expect(and { at(6).status == Queued, at(6).kind == DevRun })
       .then(claim(1, 6))
       .expect(iss(1).linear == InProgress)
       .then(commit(6)).then(openPr(6)).then(endTurn(1, 6, Done, false))
@@ -1102,7 +1102,7 @@ module process {
       .then(createIssue(1, Backlog)).then(sync(1))
       .expect(canDecideSighting(ByUser, 1, Dev))
       .then(decideSighting(ByUser, 1, Dev, 2, 2))
-      .expect(and { at(2).kind == Implementation, at(2).fromSighting })
+      .expect(and { at(2).kind == DevRun, at(2).fromSighting })
       .then(claim(1, 2))
       .expect(and { inv, at(2).status == Running, at(2).inTurn, iss(1).linear == InProgress })
 
@@ -1114,7 +1114,7 @@ module process {
       .then(createIssue(1, Backlog)).then(sync(1)).then(decideSighting(ByUser, 1, Scope, 2, 2))
       .expect(not(at(2).fromSighting))
       .then(claim(1, 2)).then(stop(2))
-      .expect(and { inv, iss(1).cache == Backlog, not(canInsert(2, Implementation)), canInsert(2, Scoping) })
+      .expect(and { inv, iss(1).cache == Backlog, not(canInsert(2, DevRun)), canInsert(2, Scoping) })
 
   // The stop of a run that has a chat-reply wakeup gives the message back (giveBackMessage). The run is the latest of
   // its watch, so the message waits, and Mark done stays blocked.
@@ -1233,7 +1233,7 @@ module process {
   run staleDevQueuedTest =
     prOpen
       .expect(iss(1).cache == Todo)
-      .then(startRun(2, 7, Implementation))
+      .then(startRun(2, 7, DevRun))
       .expect(and { inv, not(inReviewNoQueuedDev) })
       .then(claim(1, 7))
       .expect(and { inv, at(7).status == Failed, not(at(7).inTurn), noDevTurnInReview })

@@ -1,9 +1,9 @@
 import type { TeamClient } from "../src/team.ts";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { ApiRequestError, type Client, DRAIN_MS, type RunnerDrain, type HandoffShape, RUN_IS_STOPPED, RUN_TURN_OF_OTHER_RUNNER, type Run, UnreadableRunError, type WatchWithRuns } from "@watchtower/contract";
+import { ApiRequestError, type Client, DRAIN_MS, type RunnerDrain, type HandoffShape, RUN_IS_STOPPED, RUN_TURN_OF_OTHER_RUNNER, type Run, UnreadableBodyError, UnreadableRunError, type WatchWithRuns } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
-import { createClaim } from "../src/claim.ts";
+import { CONTRACT_STOP, createClaim } from "../src/claim.ts";
 import type { RunnerIdentity } from "../src/identity.ts";
 import type { GitHubPort } from "../src/github.ts";
 import { BLOCKS } from "../src/handoff/blocks.ts";
@@ -296,6 +296,79 @@ describe("createClaim", () => {
       expect(slots.counts()).toEqual({ maxRuns: 1, active: 1, forced: 0 });
       for (const end of ends) end();
       await settled();
+    });
+  });
+
+  // Each site that reports the claim sends no report after the loss of the lease. The state of the claim still changes.
+  describe("no report after the loss of the lease (WT-837)", () => {
+    const stopOf = (reason: string) => expect.objectContaining({ claimStop: expect.objectContaining({ reason }) });
+
+    it("sends no report at the start of a claim when the lease is lost before it", async () => {
+      const { claim, client, lease } = claimOf({ claims: [run()] });
+      client.wakeups.pending.mockImplementationOnce(async () => {
+        lease.gone = true;
+        return [];
+      });
+      await claim.claim();
+      expect(client.runner.report).not.toHaveBeenCalled();
+      expect(client.runs.claim).not.toHaveBeenCalled();
+    });
+
+    it("sends no report at the clear of the contract stop", async () => {
+      const { claim, client, clock, lease, lines } = claimOf();
+      client.health.mockResolvedValueOnce({ contract: "other" });
+      await claim.claim();
+      expect(client.runner.report).toHaveBeenLastCalledWith(stopOf(CONTRACT_STOP));
+      const reports = client.runner.report.mock.calls.length;
+      clock.now = T0 + 60_000;
+      client.health.mockImplementationOnce(async () => {
+        lease.gone = true;
+        return { contract: CONTRACT_VERSION };
+      });
+      await claim.claim();
+      expect(client.runner.report).toHaveBeenCalledTimes(reports);
+      expect(lines).toContain("claim: the contract of the api is the contract of this runner. The runner claims runs again.");
+    });
+
+    it("sends no report when a claim stop clears after runs.claim", async () => {
+      const { claim, client, clock, lease, lines } = claimOf();
+      client.runs.claim.mockRejectedValueOnce(new UnreadableBodyError(200, new SyntaxError("x")));
+      await claim.claim();
+      expect(client.runner.report).toHaveBeenLastCalledWith(stopOf("The claim response body cannot be read as JSON: x"));
+      const reports = client.runner.report.mock.calls.length;
+      clock.now = T0 + 60_000;
+      client.runs.claim.mockImplementationOnce(async () => {
+        lease.gone = true;
+        return null;
+      });
+      await claim.claim();
+      expect(client.runs.claim).toHaveBeenCalledTimes(2);
+      expect(client.runner.report).toHaveBeenCalledTimes(reports);
+      expect(lines).toContain("claim: the claim gave a readable run or no run. The runner claims runs again.");
+    });
+
+    it("sends no report at the contract stop", async () => {
+      const { claim, client, lease, lines } = claimOf();
+      client.health.mockImplementationOnce(async () => {
+        lease.gone = true;
+        return { contract: "other" };
+      });
+      await claim.claim();
+      expect(client.runner.report).toHaveBeenCalledTimes(1);
+      expect(client.runner.report).toHaveBeenCalledWith(expect.objectContaining({ claimStop: null }));
+      expect(lines.some((l) => l.startsWith(`claim: ${CONTRACT_STOP}.`))).toBe(true);
+    });
+
+    it("sends no report at the stop for an unreadable claim body", async () => {
+      const { claim, client, lease, lines } = claimOf();
+      client.runs.claim.mockImplementationOnce(async () => {
+        lease.gone = true;
+        throw new UnreadableBodyError(200, new SyntaxError("x"));
+      });
+      await claim.claim();
+      expect(client.runner.report).toHaveBeenCalledTimes(1);
+      expect(client.runner.report).toHaveBeenCalledWith(expect.objectContaining({ claimStop: null }));
+      expect(lines.some((l) => l.startsWith("claim: The claim response body cannot be read as JSON: x."))).toBe(true);
     });
   });
 

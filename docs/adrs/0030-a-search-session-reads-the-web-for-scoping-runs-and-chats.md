@@ -1,6 +1,6 @@
 # 0030. A search session reads the web for scoping runs and chats
 
-[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves `merge_hold_paths` from `watchtower.yaml` to the runner settings of the team in the store.
+[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves `merge_hold_paths` to the runner settings of the team in the store.
 
 Status: accepted
 Date: 2026-11-07
@@ -117,9 +117,11 @@ Rejected:
   the session.
 - A new tool in the search session, or a new run kind with `search_web`, needs a change to this ADR.
 - `packages/runner/src/search.ts` is a hold path of
-  [ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md), in the default list and in
-  `merge_hold_paths` of `watchtower.yaml`. It holds the limits of the search session: the checks
-  of `fetch`, the quote check of `record_findings` and the options with no secret and no settings.
+  [ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md), in the default hold paths.
+  A person who edits the `merge_hold_paths` of a team
+  ([ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md)) keeps it in the list. A save of the
+  settings does not check this. `search.ts` holds the limits of the search session: the checks of
+  `fetch`, the quote check of `record_findings` and the options with no secret and no settings.
   A change there can let the text of a page or a private address through, so a person merges it, as
   with the test tools of [ADR 0027](0027-a-check-run-writes-to-one-test-pr-through-the-runner.md).
 
