@@ -160,7 +160,44 @@ const shapeRuns = [
   run("s14", "w37", "handoff", at(5, 10), { handoffShape: outFull50, usage: usage(1) }),
   run("s15", "w38", "handoff", at(5, 10), { handoffShape: outFull50, usage: usage(1) }),
 ];
-const runs = process.argv[3] === "shapes" ? shapeRuns : baseRuns;
+// With the second argument range (WT-895), only these runs: a run with a range on the merged PR #10, a run with a range
+// of another shape, and a run of the first shape with no range.
+const range = { from: "a".repeat(40), to: "b".repeat(40), commits: ["b".repeat(40)], files: ["a.ts"] };
+const jevLight = {
+  proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", ...jev(0.9, 0.9),
+  outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [],
+};
+const jevSkim = { ...jevLight, review: "skim", reviewReason: "size", pLight: 0.5 };
+const rangeRuns = [
+  run("g1", "w40", "handoff", at(5, 10), { handoffShape: { ...jevSkim, range }, usage: usage(1), handoffOutcome: outcome(null, null, 0, 0, null) }),
+  run("g2", "w41", "handoff", at(5, 10), { handoffShape: { ...jevLight, range }, usage: usage(2), handoffOutcome: outcome(null, null, 0, 0, null) }),
+  run("g3", "w42", "handoff", at(5, 10), { handoffShape: jevLight, usage: usage(4), handoffOutcome: outcome(null, null, 1, 0, null) }),
+];
+// With the second argument merged-range, only these runs on the merged PR #18 of w43, which a revert on origin/main
+// reverts: a handoff with no range, a handoff with a range after it, then an answer run. An extraction comes after the
+// merge.
+const mergedRangeRuns = [
+  run("g4", "w43", "handoff", at(5, 10), {
+    handoffShape: { ...jevLight, pLight: 0.5, review: "full", reviewReason: "jev-unsure" },
+    usage: usage(1),
+    handoffOutcome: outcome(0, 0, 0, 0, null),
+  }),
+  run("g5", "w43", "handoff", at(5, 12), { ...rangeRuns[0], id: "g5", watchId: "w43", createdAt: at(5, 12), claimedAt: at(5, 12) }),
+  run("g6", "w43", "answer", at(5, 13)),
+];
+// With the second argument range-fallback, only these runs. w44: the merged PR #26 has only a handoff with a range,
+// then an answer run: the misses count on that handoff. w45: an earlier PR of the watch has a handoff with no range,
+// and the merged PR #27 has only a handoff with a range, then an answer run: the misses count on the handoff of PR #27,
+// not on the handoff of the earlier PR. An extraction comes after each merge.
+const rangeFallbackRuns = [
+  run("g7", "w44", "handoff", at(5, 12), { handoffShape: { ...jevLight, range }, usage: usage(1), handoffOutcome: outcome(null, null, 0, 0, null) }),
+  run("g8", "w44", "answer", at(5, 13)),
+  run("g9", "w45", "handoff", at(5, 10), { ...mergedRangeRuns[0], id: "g9", watchId: "w45", createdAt: at(5, 10), claimedAt: at(5, 10) }),
+  run("g10", "w45", "handoff", at(5, 12), { ...rangeRuns[0], id: "g10", watchId: "w45", createdAt: at(5, 12), claimedAt: at(5, 12) }),
+  run("g11", "w45", "answer", at(5, 13)),
+];
+const runs = { shapes: shapeRuns, range: rangeRuns, "merged-range": mergedRangeRuns, "range-fallback": rangeFallbackRuns }[process.argv[3]]
+  ?? baseRuns;
 const watches = {
   w1: { id: "w1", prOpenedAt: at(2, 0), prMergedAt: at(5, 0) },
   w2: { id: "w2", prOpenedAt: null, prMergedAt: null },
@@ -189,6 +226,9 @@ Object.assign(watches, {
   w32: merged("w32", 10), w33: merged("w33", 16), w34: merged("w34", 17), w35: merged("w35", 18),
   w36: merged("w36", 21), w37: merged("w37", 22), w38: merged("w38", 23), w39: merged("w39", 25),
   w31: { ...merged("w31", 11), prUrl: "https://github.com/other/watchtower/pull/11" },
+  w40: merged("w40", 10), w41: open("w41"), w42: open("w42"), w43: merged("w43", 18), w44: merged("w44", 26),
+  // PR #27 opens at 11:00 on the 5th, after g9 of the earlier PR.
+  w45: { ...merged("w45", 27), prOpenedAt: at(5, 11) },
   ...Object.fromEntries(Array.from({ length: 7 }, (_, i) => [`wx${i}`, open(`wx${i}`)])),
 });
 // The review rounds, by the run that opened them: the reviewer's seat. h9, h2 and h17 have a blocker. h15 has only a
@@ -196,7 +236,7 @@ Object.assign(watches, {
 // is not in full-seat.
 const finding = (severity) => ({ severity });
 const answered = (severity, ...triages) => ({ severity, answers: triages.map((triage) => ({ triage })) });
-const reviews = process.argv[3] === "shapes" ? [
+const reviews = ["range", "merged-range", "range-fallback"].includes(process.argv[3]) ? [] : process.argv[3] === "shapes" ? [
   // s1: a blocker fixed after an answer was disputed, a non-blocking finding filed, and a non-blocking finding that is
   // not a fault.
   { id: "rv5", reviewerRunId: "s1", findings: [answered("blocking", "answer", "fix"), answered("non-blocking", "file"), answered("non-blocking", "answer")] },
@@ -277,6 +317,11 @@ const extractions = {
   w6: [{ id: "e4", createdAt: at(6, 10) }],
   // After the merge of the PR of s2.
   w21: [{ id: "e5", createdAt: at(6, 10) }],
+  // After the merge of PR #18 of g4 and g5.
+  w43: [{ id: "e6", createdAt: at(6, 10) }],
+  // After the merge of PR #26 of g7, and of PR #27 of g10.
+  w44: [{ id: "e7", createdAt: at(6, 10) }],
+  w45: [{ id: "e8", createdAt: at(6, 10) }],
 };
 // The failed release checks of w1: e3 is on the check watch, e2 is the same extraction as above.
 const checks = { w1: [{ extractionId: "e3" }, { extractionId: "e2" }, { extractionId: null }] };
@@ -560,7 +605,7 @@ check "a PR of an other repo with the number of a PR of origin is unknown, with 
 # nomerge prints the line of the note on the handoffs on a merged PR with no merge commit in origin/main.
 nomerge() { echo "$out" | grep "handoff run(s) on a merged PR that is not of the repo of origin"; }
 check "each handoff on a merged PR of an other repo or with no merge commit in origin/main gets a note, an earlier handoff on the PR too: band unknown, revert not known, fetch" \
-  '[[ $(nomerge) == "4 handoff run(s) on a merged PR that is not of the repo of origin (o/watchtower), or with no merge commit in origin/main: the size band of a run with a shape is unknown, and reverts counts the merged handoff of the PR as 0, but its revert is not known. The last commit of origin/main is of 20"*": run git fetch origin main to read newer merges. s12, s17, s19, s6" ]]'
+  '[[ $(nomerge) == "4 handoff run(s) on a merged PR that is not of the repo of origin (o/watchtower), or with no merge commit in origin/main: the size band of a run with a shape and no range is unknown, and reverts counts the merged handoff of the PR as 0, but its revert is not known. The last commit of origin/main is of 20"*": run git fetch origin main to read newer merges. s12, s17, s19, s6" ]]'
 check "an earlier handoff with no shape on a merged PR with no merge commit in origin/main is in no size band and no reverts, and so not in the note" \
   '[[ $(nomerge) == "4 "* ]] && [[ $(nomerge) != *s18* ]]'
 check "a merged handoff with no shape on a PR with no merge commit in origin/main is in the note: its row counts its reverts as 0" \
@@ -618,6 +663,73 @@ check "outside a checkout, each size band is unknown and a note says so" \
   '[ "$(table "Size bands:" | cut -d" " -f1 | tail -n +2 | tr "\n" " ")" = "unknown/full* unknown/light unknown/skim* " ] && [[ $out == *"git log origin/main failed"* ]]'
 out=$(cd "$repo" && "$root/scripts/handoff-stats" --since 2026-11-03 2>&1)
 check "with no --shapes, no shapes and no size bands tables" '[[ $out != *"Shapes:"* ]] && [[ $out != *"Size bands:"* ]]'
+serve
+
+# The runs with a range (WT-895) count in rows of their own, so that the rows of the shapes stay on whole branches.
+serve range
+bad=$(contract_bad)
+check "the runs of the range fixture have a HandoffShape with a range and a HandoffOutcome of the contract" '[ "$bad" = none ]'
+out=$(cd "$repo" && "$root/scripts/handoff-stats" --since 2026-11-03 --buckets --shapes 2>&1)
+rc=$?
+echo "$out"
+check "--buckets --shapes on the range fixture exits 0" '[ $rc -eq 0 ]'
+check "a run with a range has the row of its shape with +range" '[ "$(shapes)" = "shape none output/light output/light+range output/skim+range " ]'
+check "the pLight table puts a run with a range in a bucket of its own" \
+  '[ "$(table "pLight buckets")" = "pLight full full-slice full-regrill full-seat light light-regrill light-answers skim skim-regrill skim-answers no-outcome
+0.50-0.55+range 0 0 0 0 0 0 0 1 0 0 0
+0.90-0.95 0 0 0 0 1 1 0 0 0 0 0
+0.90-0.95+range 0 0 0 0 1 0 0 0 0 0 0" ]'
+check "the pOutput table puts a run with a range in a bucket of its own" \
+  '[ "$(table "pOutput buckets")" = "pOutput shots shots-only output output-defects no-outcome
+0.90-0.95 0 0 1 0 0
+0.90-0.95+range 0 0 2 0 0" ]'
+check "the review reasons table counts a run with a range in a row of its own" \
+  '[ "$(table "Review reasons")" = "reviewReason handoffs
+jev 1
+jev+range 1
+size+range 1" ]'
+check "the shapes table has the rows of the runs with a range" \
+  '[ "$(table "Shapes:" | cut -d" " -f1,2,3)" = "shape runs cost/run
+output/light* 1 4.00
+output/light+range* 1 2.00
+output/skim+range* 1 1.00" ]'
+check "the size bands table puts a run with a range in the band range, also on a merged PR" \
+  '[ "$(table "Size bands:" | cut -d" " -f1,2)" = "size/review runs
+range/light* 1
+range/skim* 1
+unknown/light* 1" ]'
+serve
+
+# On a merged PR, the misses of the merge count on the last handoff with no range, which reviewed the whole branch
+# (WT-895). An answer run counts on the handoff before it.
+serve merged-range
+bad=$(contract_bad)
+check "the runs of the merged-range fixture have a HandoffShape and a HandoffOutcome of the contract" '[ "$bad" = none ]'
+out=$(cd "$repo" && "$root/scripts/handoff-stats" --since 2026-11-03 --shapes 2>&1)
+rc=$?
+echo "$out"
+check "--shapes on the merged-range fixture exits 0" '[ $rc -eq 0 ]'
+check "merged, the extraction and the revert of a merged PR count on the last handoff with no range, and the answer run on the handoff with a range before it" \
+  '[ "$(row output/full | cut -d" " -f2,6,7,8)" = "1 0 1 1" ] && [ "$(row output/skim+range | cut -d" " -f2,6,7,8)" = "1 1 0 0" ] && [ "$(table "Shapes:" | cut -d" " -f1,2,10,11,12)" = "shape runs answers extractions reverts
+output/full* 1 0 1 1
+output/skim+range* 1 1 0 0" ]'
+serve
+
+# With no handoff on the last PR with no range, the misses count on the last handoff before the merge (WT-895).
+serve range-fallback
+bad=$(contract_bad)
+check "the runs of the range-fallback fixture have a HandoffShape and a HandoffOutcome of the contract" '[ "$bad" = none ]'
+out=$(cd "$repo" && "$root/scripts/handoff-stats" --since 2026-11-03 --shapes 2>&1)
+rc=$?
+echo "$out"
+check "--shapes on the range-fallback fixture exits 0" '[ $rc -eq 0 ]'
+check "with only handoffs with a range before the merge, merged, the answer run and the extraction count on the last of them" \
+  '[ "$(row output/light+range | cut -d" " -f2,6,7,8)" = "1 1 1 1" ]'
+check "a handoff with no range on an earlier PR of the watch gets no answer run and no miss of the merged PR" \
+  '[ "$(row output/full | cut -d" " -f2,6,7,8)" = "1 0 0 0" ] && [ "$(row output/skim+range | cut -d" " -f2,6,7,8)" = "1 1 1 1" ]'
+check "the note on a PR with no merge commit lists a merged handoff with a range for its revert, and its band is range, not unknown" \
+  '[[ $(nomerge) == "2 handoff run(s) on a merged PR that is not of the repo of origin (o/watchtower), or with no merge commit in origin/main: the size band of a run with a shape and no range is unknown, and reverts counts the merged handoff of the PR as 0, but its revert is not known. "*" g10, g7" ]] && [ "$(table "Size bands:" | grep range/ | cut -d" " -f1,2)" = "range/light* 1
+range/skim* 1" ]'
 serve
 
 out=$(scripts/handoff-stats --since 2026-12-01 2>&1)
