@@ -346,7 +346,7 @@ describe("mark done with an open finding in an earlier round", () => {
     const review = await t.client.reviews.create(reviewInput(reviewer));
     await t.client.reviews.addFinding(review.id, { ...findingInput("B1"), severity: "blocking" });
     await t.client.runs.update(reviewer, { status: "done" });
-    return { ...t, author };
+    return { ...t, author, reviewer };
   }
 
   // A later round of a done reviewer run of the watch, with an open finding when finding is set.
@@ -390,7 +390,7 @@ describe("mark done with an open finding in an earlier round", () => {
 
   it("does not block on the finding of the newest round when its reviewer run is stopped", async () => {
     const t = await openRound();
-    await t.db.update(runs).set({ stoppedAt: new Date().toISOString() }).where(eq(runs.kind, "review"));
+    await t.db.update(runs).set({ stoppedAt: new Date().toISOString() }).where(eq(runs.id, t.reviewer));
     expect((await t.client.watches.done(t.author.watchId!)).doneAt).not.toBeNull();
   });
 
