@@ -1298,8 +1298,8 @@ export const spawnExec: Exec = (file, args, options) =>
   }));
 
 // The result of spawnStreams: the result of spawnExec, with stdout and stderr always set, and timedOut when the
-// timeout killed the command. killed: the command still ran at the SIGKILL of the timeout. The line of a timeout or
-// of an error is at the end of stderr too.
+// timeout killed the command. killed: the command still ran at the SIGKILL of a kill, of the timeout or of an abort in
+// the session of the caller. The line of a timeout or of an error is at the end of stderr too.
 export type StreamsResult = ExecResult & { stdout: string; stderr: string; timedOut: boolean; killed: boolean };
 
 // The options of spawnStreams. killGrace: the milliseconds from the SIGTERM to the SIGKILL, KILL_GRACE_MS by default.
