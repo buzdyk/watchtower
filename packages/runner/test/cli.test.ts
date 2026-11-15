@@ -363,10 +363,20 @@ const killGroup = (pid: number) => {
 afterEach(() => groups.forEach(killGroup));
 process.on("exit", () => groups.forEach(killGroup));
 
+// The cwd of a process, or undefined when the process has exited: /proc/<pid> is then gone.
+function procCwd(pid: number): string | undefined {
+  try {
+    return readlinkSync(`/proc/${pid}/cwd`);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw err;
+  }
+}
+
 // Runs cli supervise with the env against a closed port, until it exits or writes its start line, and
-// returns its exit code (null when it started), its stderr and its cwd. A started supervisor is killed with its
-// process group, so that no supervisor stays up. The cwd is outside the checkout: the Makefile counts a
-// "cli.ts supervise" process with the cwd RUNNER_CWD as the supervisor of the checkout.
+// returns its exit code (null when it started), its stderr and its cwd (undefined when it exited before the read). A
+// started supervisor is killed with its process group, so that no supervisor stays up. The cwd is outside the
+// checkout: the Makefile counts a "cli.ts supervise" process with the cwd RUNNER_CWD as the supervisor of the checkout.
 // The team is WT unless the env of the test sets WATCHTOWER_TEAM. An undefined value removes the name from the env.
 function supervise(env: Record<string, string | undefined>): Promise<{ code: number | null; stderr: string; cwd?: string }> {
   const child = spawn(
@@ -387,11 +397,13 @@ function supervise(env: Record<string, string | undefined>): Promise<{ code: num
       killGroup(pid);
       reject(new Error(`cli supervise neither exited nor started in ${childMs / 1000} s: ${stderr}`));
     }, childMs);
+    let started = false;
     child.stderr.on("data", (chunk) => {
       stderr += chunk;
-      if (!stderr.includes("supervisor: team ")) return;
+      if (started || !stderr.includes("supervisor: team ")) return;
+      started = true;
       clearTimeout(timer);
-      const cwd = readlinkSync(`/proc/${pid}/cwd`);
+      const cwd = procCwd(pid);
       killGroup(pid);
       resolve({ code: null, stderr, cwd });
     });
@@ -414,6 +426,18 @@ describe("cliCheckout", () => {
     expect(cliCheckout({ WATCHTOWER_WORKSPACE: "/workspace" })).toBe("/workspace");
     expect(cliCheckout({ WATCHTOWER_WORKSPACE: "/workspace/" })).toBe("/workspace");
     expect(cliCheckout({ WATCHTOWER_WORKSPACE: "" })).toBe(cliCheckout({}));
+  });
+});
+
+describe("procCwd", () => {
+  it("is the cwd of a process, and undefined after the process exits", async () => {
+    const child = spawn("sleep", ["30"], { cwd: tmpdir(), stdio: "ignore" });
+    const pid = child.pid!;
+    expect(procCwd(pid)).toBe(tmpdir());
+    const closed = new Promise((resolve) => child.on("close", resolve));
+    child.kill();
+    await closed;
+    expect(procCwd(pid)).toBeUndefined();
   });
 });
 
