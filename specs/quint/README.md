@@ -34,6 +34,25 @@ flatten its imports with an alias, and its main modules only wrap the machines o
 sudo apt-get update && sudo apt-get install -y openjdk-21-jre-headless
 ```
 
+### One change
+
+`ONLY` checks a selection of the specs: a list of files of `SPECS`, with a comma between them. The check adds
+each file that imports a selected file, directly or through another file, from the `import` lines of the files.
+So `ONLY=pr.qnt` also checks `extractions.qnt` and `process_map.qnt`, and `ONLY=base.qnt` checks all. A name that
+is not a file of `SPECS` fails with the names. The process map export runs only when `process_map.qnt` is in the
+selection. While the work goes on, 200 samples are enough:
+
+```sh
+ONLY=pr.qnt SAMPLES=200 bash specs/quint/check.sh test
+```
+
+`process.qnt` imports only `base.qnt`: it writes the actions of the segments again, and does not import them. When
+a change to a segment changes an action that `process.qnt` composes, add `process.qnt` to `ONLY`.
+
+The rule: the targeted check while the work goes on, and the full `pnpm --filter @watchtower/specs test` once,
+before the push. The full check takes about 10 minutes. Start it once and wait for its exit: do not poll its log in
+a loop.
+
 ## Specs
 
 | File | Main module | What |
