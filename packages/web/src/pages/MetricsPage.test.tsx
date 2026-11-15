@@ -201,8 +201,18 @@ describe("Metrics page", () => {
         { n: 2, queuedAt: "2026-11-13T07:15:00.000Z", startedAt: "2026-11-13T07:16:00.000Z", endedAt: null, endStatus: null, wakeupReason: "question-answered" },
       ],
     });
-    const v = view(fakeClient({ metricsPrs: () => Promise.resolve([{ ...pr, runs: [...pr.runs, running] }]) }), RANGE);
+    // The queued runs wait for a slot.
+    const queued = metricsRun("r33", "2026-11-13T07:30:00.000Z", null, 0, { status: "queued", endedAt: null, turns: [] });
+    const review = { ...queued, id: "r34", kind: "review" as const };
+    const v = view(fakeClient({ metricsPrs: () => Promise.resolve([{ ...pr, runs: [...pr.runs, running, queued, review] }]) }), RANGE);
     const none = await within(page(v)).findByRole("region", { name: /^none/ });
+    // The span of the dev kind includes the ended turn of the running run, and its slot wait has no value of the queued
+    // run. The review kind has no value, so it has no mark.
+    expect(rows(table(none, /Runs by kind/))).toEqual([
+      ["dev", "3", "≥at least 3m 0s / 10m 0s", "≥at least 3m 0s / 40m 0s"],
+      ["review", "1", "– / –", "– / –"],
+    ]);
+    expect(within(table(none, /Runs by kind/)).getAllByTitle(PARTIAL_TITLE)).toHaveLength(2);
     const timeRow = within(table(none, "PRs")).getAllByRole("row")[1]!;
     const [, , , runs, between, other] = within(timeRow).getAllByRole("cell");
     expect(runs).toHaveTextContent("≥at least 43m 0s");

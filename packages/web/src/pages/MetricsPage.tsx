@@ -252,6 +252,9 @@ function Table({ caption, head, children }: { caption: string; head: string[]; c
 
 function TimeTables({ group }: { group: Group }) {
   const days = byDay(group.prs);
+  // open: a run of the kind that is not over has a span from its ended turns, so the span is at least the value. queued: a
+  // run of the kind that is not over has no claim. Its slot wait is not in the values yet, so the slot wait is at least
+  // the value. With no slot wait in the values, the cell shows no mark.
   const kinds = byKind(group.runs, (runs) => {
     const times = runs.map(runTime);
     return {
@@ -259,6 +262,8 @@ function TimeTables({ group }: { group: Group }) {
       slotWait: spreadOf(times.map((t) => t.slotWaitMs)),
       span: spreadOf(times.map((t) => t.spanMs)),
       estimate: times.some((t) => t.estimate),
+      open: runs.some((r, i) => r.endedAt === null && times[i]!.spanMs !== null),
+      queued: runs.some((r) => r.endedAt === null && r.claimedAt === null),
     };
   });
   const waits = waitsByReason(group.runs);
@@ -305,9 +310,13 @@ function TimeTables({ group }: { group: Group }) {
             <tr key={kind}>
               <td>{kind}</td>
               <td>{value.runs}</td>
-              <td>{spreadText(value.slotWait)}</td>
               <td>
-                <Estimate on={value.estimate}>{spreadText(value.span)}</Estimate>
+                <Partial on={value.queued && value.slotWait.p50 !== null}>{spreadText(value.slotWait)}</Partial>
+              </td>
+              <td>
+                <Partial on={value.open}>
+                  <Estimate on={value.estimate}>{spreadText(value.span)}</Estimate>
+                </Partial>
               </td>
             </tr>
           ))}
