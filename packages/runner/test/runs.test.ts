@@ -332,6 +332,39 @@ describe("claim", () => {
     ]);
   });
 
+  // A handoff, merge or answer run reads the live issue at its claim too (WT-717). The API queues it with no check of
+  // the issue.
+  describe.each(["handoff", "merge", "answer"] as const)("a %s run", (kind) => {
+    const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
+
+    it.each([
+      ["Canceled", issue({ status: "Canceled" }), "WT-12 is Canceled."],
+      ["Done", issue({ status: "Done", closedAt: "2026-10-22T10:00:00.000Z" }), "WT-12 is Done."],
+      ["a close time", issue({ status: "In Review", closedAt: "2026-10-22T10:00:00.000Z" }), "WT-12 is In Review."],
+    ])("fails on an issue that is closed by %s, with no worktree, no fetch and no turn", async (_name, found, is) => {
+      const { fake, runner, calls, worktrees, github, runUpdates } = setup({ queue: [run({ kind })], found });
+      fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
+      await runner.claim();
+      await runner.idle();
+      expect(calls).toEqual([]);
+      expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
+      expect(github.findOpenPr).not.toHaveBeenCalled();
+      expect(github.fetch).not.toHaveBeenCalled();
+      // No handoff shape, and no other write: only the failure.
+      expect(runUpdates()).toEqual([["run1", { status: "failed", error: `${is} A ${kind} run needs an open issue.`, runner: RUNNER_ID }]]);
+    });
+
+    it("starts on an open issue in In Review", async () => {
+      const { fake, runner, calls, worktrees } = setup({ queue: [run({ kind })], found: issue({ status: "In Review" }) });
+      fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
+      await runner.claim();
+      await runner.idle();
+      expect(worktrees.ensureWorktree).toHaveBeenCalled();
+      expect(calls).toHaveLength(1);
+      expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: "failed" }));
+    });
+  });
+
   it.each(["Backlog", "Scoping", "Todo", "In Progress", "In Review"])("starts a scoping run on an open issue in %s", async (status) => {
     const { fake, runner, calls } = setup({ queue: [run({ kind: "scoping" })], found: issue({ status }) });
     await runner.claim();

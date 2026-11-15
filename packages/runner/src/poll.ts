@@ -38,6 +38,8 @@ const CUT = new Set<string>(["runner-restarted", "usage-limit", "drained"]);
 // The wakeups of an answer of the user. A review-disputed wakeup is not in the set: it is a verdict of the reviewer
 // run, so its block gets no "Your answer waits" note.
 const ANSWERED = new Set<string>(["question-answered", "review-answered"]);
+// The kinds of run that need an open issue at each resume. A check or a chat run has no issue.
+const ISSUE_KINDS = new Set<string>(["scoping", "dev", "handoff", "merge", "answer"]);
 
 // The block of an answer or chat-reply wakeup whose change to running got a 409. owner and issue: the id of the watch
 // or the chat, and the issue of the run. While a running run has the same watch or the same issue, each change to running
@@ -241,9 +243,9 @@ export function createPoll({
       return "failed";
     }
     // The claim reads the live issue only for the first turn. A wakeup can come after a close of the issue in
-    // Linear, so a scoping run on an issue and a dev run read it again before each turn (WT-674). Other kinds do
-    // not read it.
-    if (r.issue !== null && (r.kind === "scoping" || r.kind === "dev")) {
+    // Linear, so a run of an issue reads it again before each turn: a scoping run on an issue and a dev run
+    // (WT-674), and a handoff, merge or answer run (WT-717). A check or a chat run does not read it.
+    if (r.issue !== null && ISSUE_KINDS.has(r.kind)) {
       let issue: Awaited<ReturnType<typeof linear.getIssue>>;
       try {
         issue = await linear.getIssue(r.issue);
@@ -287,7 +289,7 @@ export function createPoll({
         }
         // The update comes before the acks, as for a run with no session. On a retry after a lost response, the
         // update also ends the running status of the first try.
-        const error = `${issue.key} is ${status}. A ${r.kind === "scoping" ? "scoping" : "dev"} run needs an open issue.`;
+        const error = `${issue.key} is ${status}. A ${r.kind} run needs an open issue.`;
         await client.runs.update(r.id, { status: "failed", error });
         readBefore.delete(wakeups[0]!.id);
         for (const w of wakeups) blocked.delete(w.id);
