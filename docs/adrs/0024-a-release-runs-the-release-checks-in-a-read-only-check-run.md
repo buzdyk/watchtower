@@ -108,11 +108,12 @@ that repo. Both polls, of the open watches and of the watches with waiting check
 read the chain of a stacked PR in the repo of the PR (WT-662).
 
 For a done watch whose PR URL has an old name of the target repo, the poll of the waiting checks writes
-the URL with the current name. A later release then lists that URL and starts its checks. An open
-watch keeps its URL, because its review rounds have that name. After its merge the watch is done, and
-the next poll writes its URL. When GitHub gives 404 for the repo of the URL, the repo is not the
-target, and the poll drops with `other-repo`. When another read of the current name fails, the poll
-drops nothing and writes no URL, and the next poll reads again (WT-691).
+the URL with the current name, in the case that GitHub gives. The poll compares the names in lower case,
+so a URL with the current name in another case keeps its URL. A later release then lists that URL and
+starts its checks. An open watch keeps its URL, because its review rounds have that name. After its
+merge the watch is done, and the next poll writes its URL. When GitHub gives 404 for the repo of the
+URL, the repo is not the target, and the poll drops with `other-repo`. When another read of the current
+name fails, the poll drops nothing and writes no URL, and the next poll reads again (WT-691).
 
 Rejected:
 
