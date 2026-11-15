@@ -45,12 +45,13 @@ describe("PATCH /runs/:id with closeQuestions", () => {
     expect(await client.questions.list({ runId: run.id, status: "open" })).toEqual([]);
   });
 
-  it("returns 400 for closeQuestions with another status or with no status", async () => {
+  it("returns 400 for closeQuestions with another status, with no status or with blank text", async () => {
     const { client, call, run, question } = await interruptedWithQuestion();
     for (const body of [{ status: "done", closeQuestions: note }, { status: "waiting", closeQuestions: note }, { closeQuestions: note }]) {
       expect((await call("PATCH", `/runs/${run.id}`, body)).status).toBe(400);
     }
     expect((await call("PATCH", `/runs/${run.id}`, { status: "failed", closeQuestions: "" })).status).toBe(400);
+    expect((await call("PATCH", `/runs/${run.id}`, { status: "failed", closeQuestions: "   " })).status).toBe(400);
     expect((await client.runs.get(run.id)).status).toBe("interrupted");
     expect((await client.questions.get(question.id)).status).toBe("open");
   });
