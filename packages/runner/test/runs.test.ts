@@ -1636,6 +1636,41 @@ describe("claim", () => {
         expect(lines.some((line) => line.startsWith("give up ") && line.includes("[redacted]"))).toBe(true);
         expect(lines.join("\n")).not.toContain("gh-secret-123");
       });
+
+      it("acks with no put-back a chat-reply wakeup whose message is gone at the retry when another write set its run failed", async () => {
+        const s = chatRunningThrows();
+        await s.throwNext();
+        expect(s.api.status).toBe("running");
+        Object.assign(s.api, { status: "failed", error: "boom" });
+        s.fake.watches.messages.mockResolvedValue([message({ id: "m2", text: "Go on." })]);
+        s.advance(1_000);
+        await s.poll();
+        await s.poll();
+        expect(s.waits()).toEqual([]);
+        expect(s.fake.wakeups.ack).toHaveBeenCalledWith("w1", { delivered: false });
+        expect(s.notes()).toEqual(["Your message did not reach the agent: No message m1 in watch w1."]);
+      });
+
+      it("acks with no put-back a chat-reply wakeup that gives up when the api did not apply its change to running, whose response was lost", async () => {
+        const s = throwing(2.5 * MIN, { first: { reason: "chat-reply", refId: "m1" } });
+        s.state.error = null;
+        s.fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Fix it." }), message({ id: "m2", text: "Go on." })]);
+        // The change to running throws and the api does not apply it: the run always reads waiting, so a change to
+        // waiting gets 409.
+        s.fake.runs.update.mockImplementation(async (id, input) => {
+          const body = input as { status?: Run["status"] };
+          if (body.status === "running") throw new Error("socket hang up");
+          if (id === "run1" && body.status === "waiting") throw new ApiRequestError(409, { error: RUN_IS_NOT_RUNNING });
+          return run({ id });
+        });
+        s.fake.runs.get.mockImplementation(async (id) => s.stored({ id, kind: "scoping", status: "waiting", error: null, sdkSessionId: `sdk-${id}` }));
+        await s.throws(5);
+        await s.poll();
+        expect(s.gaveUp()).toBe(true);
+        expect(s.notes()).toEqual([
+          "The runner gave up on this wakeup after 5 tries over 10 min: socket hang up. Your message waits, and goes to the agent with your next message.",
+        ]);
+      });
     });
 
     // The change to running of run1 gets a 409: another run of its watch is active. The stream sends a change of the
