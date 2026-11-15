@@ -323,6 +323,7 @@ describe("GET /metrics/jev", () => {
     await decided(client, db, run.id, { top: "fix" }, { status: "fixing", at: "2026-11-10T09:00:00.000Z" });
     await decided(client, db, run.id, null, { status: "dropped", at: "2026-11-10T09:00:00.000Z" });
     await decided(client, db, run.id, { top: "drop" }, { status: "dropped", at: "2026-10-10T09:00:00.000Z" });
+    await decided(client, db, run.id, { top: "drop" }, { status: "dropped", at: "2026-11-20T09:00:00.000Z" });
     const other = await decided(client, db, run.id, { top: "drop" }, { status: "dropped", at: "2026-11-10T09:00:00.000Z" });
     await db.update(extractions).set({ team: "NS" }).where(eq(extractions.id, other.id));
     expect((await client.metrics.jev(range)).extraction).toEqual([]);
@@ -374,6 +375,7 @@ describe("GET /metrics/jev", () => {
     await handoff(client, db, "WT-1", "2026-11-10T09:00:00.000Z", shapes.noJev, outcomes.fullClean);
     await handoff(client, db, "WT-2", "2026-11-10T09:00:00.000Z", shapes.outputLight, null);
     await handoff(client, db, "WT-3", "2026-10-10T09:00:00.000Z", shapes.outputLight, outcomes.clean);
+    await handoff(client, db, "WT-5", "2026-11-20T09:00:00.000Z", shapes.outputLight, outcomes.clean);
     const other = await handoff(client, db, "WT-4", "2026-11-10T09:00:00.000Z", shapes.outputLight, outcomes.clean);
     await db.update(watches).set({ team: "NS" }).where(eq(watches.id, other.watchId!));
     expect((await client.metrics.jev(range)).handoff).toEqual([]);
