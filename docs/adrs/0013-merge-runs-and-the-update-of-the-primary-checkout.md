@@ -59,12 +59,14 @@ A run has the kind `merge`. It merges `origin/main` into the branch of the PR of
   PR above it merged into its branch, and the lowest base PR merged into `main`. The runner
   does not retarget the PR while its base branch has an open PR: that PR can add commits that
   the stacked PR builds on. Then the PR gets merge runs as the other PRs do. For a PR in another
-  repo than the target repo, such as the repo of Watch Tower when the runner targets a product
-  repo, the base of the retarget is the default branch of that repo, and the walk of
-  the chain reads that repo (WT-662). Such a PR gets no merge run: the runner reads the
-  open PR of the branch only in the target repo, and queues a merge run only on a PR whose base
-  is `WATCHTOWER_PR_BASE`. The runner matches the open PR to the PR of the watch by the current
-  name of the repo on GitHub and the number (WT-693).
+  repo than the target repo by its current name, such as the repo of Watch Tower
+  when the runner targets a product repo, the base of the retarget is the default branch of that
+  repo, and the walk of the chain reads that repo (WT-662). Such a PR gets no merge run: the
+  runner reads the open PR of the branch only in the target repo, and queues a merge run only on a
+  PR whose base is `WATCHTOWER_PR_BASE`. The runner matches the open PR to the PR of the watch by
+  the current name of the repo on GitHub and the number (WT-693). It gets that name from the same
+  read of the repo as the merge check, which keeps the name for one hour. When the name is not the
+  repo of the open PR, the runner reads GitHub again: the repo can have moved again (WT-691).
 - A branch can have more than one PR: a new PR can open from it after its first PR merged.
   The merged PR that carries the code of a PR above it is the first PR of the branch that
   merged at or after that PR. A PR from a fork does not count.
@@ -75,6 +77,11 @@ A run has the kind `merge`. It merges `origin/main` into the branch of the PR of
 - The runner fetches `origin` in the worktree before each turn: before the first turn, and before
   each resume (WT-587). The agent has no token. A fetch before a resume runs in the queue of the
   fetches. When it fails, the turn starts on the refs that it has, and the runner logs the error.
+- On the claim of a merge run, after the fetch, the runner fast-forwards the branch to
+  `origin/<branch>`, as for an answer run
+  ([ADR 0025](0025-answer-runs-draft-the-replies-of-a-review-round.md)). A branch that is only
+  ahead of `origin` keeps its commits. When the two diverged, the run fails and no agent starts
+  (WT-833). Without this step, a merge on an old `HEAD` gives a push that is not a fast-forward.
 - The agent has `Read`, `Glob`, `Grep`, `Edit`, `Write` and `Bash`, the `watchtower` tools,
   and `push_branch` of the handoff tools. It has no `update_pr`, no proof tools, no `Agent`,
   no `Skill`, no `open_pr` and no `hand_back`.

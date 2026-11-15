@@ -2261,14 +2261,15 @@ describe("wakeups", () => {
 
 });
 
-// A resume reads the live issue of a scoping run on an issue and of a dev run before the change to running (WT-674).
+// A resume reads the live issue of a scoping run on an issue, a dev, handoff, merge or answer run before the change to
+// running (WT-674, WT-717).
 describe("a resume on a closed issue", () => {
-  const CUT_REASONS = new Set(["runner-restarted", "usage-limit"]);
+  const CUT_REASONS = new Set(["runner-restarted", "usage-limit", "drained"]);
   const kinds = [
     { kind: "scoping" as const, name: "scoping", over: {} },
     { kind: "dev" as const, name: "dev", over: { branch: "greg/wt-12-store-the-runs", worktree: "/wt/WT-12" } },
   ];
-  const answerReasons = ["question-answered", "review-answered", "review-disputed", "runner-restarted", "usage-limit"] as const;
+  const answerReasons = ["question-answered", "review-answered", "review-disputed", "runner-restarted", "usage-limit", "drained"] as const;
   const refOf = (reason: string) => (reason === "chat-reply" ? "m1" : reason === "question-answered" ? "q1" : "run1");
   const closedAt = "2026-11-01T09:00:00.000Z";
   // Done and Canceled are closed by their status. Released is closed only by its closedAt.
@@ -2321,14 +2322,21 @@ describe("a resume on a closed issue", () => {
     });
 
     it.each(answerReasons.flatMap((reason) => closed.map((found) => [reason, found.status, found] as const)))(
-      "gives no turn to a %s wakeup on a %s issue, fails the run, then acks",
+      "gives no turn to a %s wakeup on a %s issue, fails the run and closes its open questions, then acks",
       async (reason, status, found) => {
         const { fake, runner, calls } = resumeSetup(kind, reason, found);
         await runner.poll();
         await runner.idle();
         expect(calls).toHaveLength(0);
         expect(fake.runs.update.mock.calls).toEqual([
-          ["run1", { status: "failed", error: `WT-12 is ${status}. A ${kind.name} run needs an open issue.` }],
+          [
+            "run1",
+            {
+              status: "failed",
+              error: `WT-12 is ${status}. A ${kind.name} run needs an open issue.`,
+              closeQuestions: `WT-12 is ${status} in Linear. No run reads this answer.`,
+            },
+          ],
         ]);
         expect(fake.wakeups.ack.mock.calls).toEqual([["w1"]]);
         expect(fake.runs.update.mock.invocationCallOrder[0]!).toBeLessThan(fake.wakeups.ack.mock.invocationCallOrder[0]!);
@@ -2336,6 +2344,21 @@ describe("a resume on a closed issue", () => {
         expect(fake.drafts.complete).not.toHaveBeenCalled();
       },
     );
+
+    // A restart turn reads the open questions of the run before its turn. The refusal comes before that read: the
+    // failed update sends closeQuestions, and the API closes each open question of the run with it (WT-704).
+    it("fails the run with closeQuestions before it reads the questions of the run", async () => {
+      const { fake, runner, calls } = resumeSetup(kind, "runner-restarted", closed[0]!);
+      await runner.poll();
+      await runner.idle();
+      expect(calls).toHaveLength(0);
+      expect(fake.runs.update).toHaveBeenCalledExactlyOnceWith("run1", {
+        status: "failed",
+        error: `WT-12 is Done. A ${kind.name} run needs an open issue.`,
+        closeQuestions: "WT-12 is Done in Linear. No run reads this answer.",
+      });
+      expect(fake.questions.list).not.toHaveBeenCalled();
+    });
 
     // The poll gives both answers to one resume. The update comes before the first ack.
     it("fails the run, then acks each answer of a refused batch", async () => {
@@ -2501,7 +2524,14 @@ describe("a resume on a closed issue", () => {
       await runner.idle();
       expect(calls).toHaveLength(0);
       expect(fake.runs.update.mock.calls).toEqual([
-        ["run1", { status: "failed", error: `${sentence} A ${kind.name} run needs an issue that the runner can read.` }],
+        [
+          "run1",
+          {
+            status: "failed",
+            error: `${sentence} A ${kind.name} run needs an issue that the runner can read.`,
+            closeQuestions: `${sentence} No run reads this answer.`,
+          },
+        ],
       ]);
       expect(fake.wakeups.ack.mock.calls).toEqual([["w1"]]);
       expect(fake.runs.update.mock.invocationCallOrder[0]!).toBeLessThan(fake.wakeups.ack.mock.invocationCallOrder[0]!);
@@ -2563,9 +2593,133 @@ describe("a resume on a closed issue", () => {
     });
   });
 
+  // A handoff, merge or answer run reads the live issue at each resume too (WT-717). Its error names its kind.
+  const prKinds = [
+    { kind: "handoff" as const, over: { branch: "greg/wt-12-store-the-runs", worktree: "/wt/WT-12" } },
+    { kind: "merge" as const, over: { branch: "greg/wt-12-store-the-runs", worktree: "/wt/WT-12" } },
+    { kind: "answer" as const, over: { branch: "greg/wt-12-store-the-runs", worktree: "/wt/WT-12" } },
+  ];
+
+  it.each(prKinds.flatMap((k) => closed.map((found) => [k.kind, found.status, k, found] as const)))(
+    "gives no turn to an interrupted %s run on a %s issue, fails the run, then acks",
+    async (kind, status, k, found) => {
+      const { fake, runner, calls, linear } = setup(async function* () {
+        yield init("sdk-1");
+        yield result();
+      });
+      linear.getIssue.mockResolvedValue(issue(found));
+      fake.runs.get.mockResolvedValue(stored({ kind: k.kind, status: "interrupted", ...k.over }));
+      fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "runner-restarted", refId: "run1" })]);
+      await runner.poll();
+      await runner.idle();
+      expect(linear.getIssue).toHaveBeenCalledWith("WT-12");
+      expect(calls).toHaveLength(0);
+      expect(fake.runs.update.mock.calls).toEqual([
+        [
+          "run1",
+          {
+            status: "failed",
+            error: `WT-12 is ${status}. A ${kind} run needs an open issue.`,
+            closeQuestions: `WT-12 is ${status} in Linear. No run reads this answer.`,
+          },
+        ],
+      ]);
+      expect(fake.wakeups.ack.mock.calls).toEqual([["w1"]]);
+      expect(fake.runs.update.mock.invocationCallOrder[0]!).toBeLessThan(fake.wakeups.ack.mock.invocationCallOrder[0]!);
+      expect(fake.runs.addMessage).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(prKinds.flatMap((k) => closed.map((found) => [k.kind, found.status, k, found] as const)))(
+    "gives no turn to a chat-reply wakeup on a waiting %s run on a %s issue, keeps the run, acks with delivered false and notes",
+    async (_kind, status, k, found) => {
+      const { fake, runner, calls, linear } = setup(async function* () {
+        yield init("sdk-1");
+        yield result();
+      });
+      linear.getIssue.mockResolvedValue(issue(found));
+      fake.runs.get.mockResolvedValue(stored({ kind: k.kind, status: "waiting", ...k.over }));
+      fake.watches.messages.mockResolvedValue([message({ id: "m1" })]);
+      fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+      await runner.poll();
+      await runner.idle();
+      expect(calls).toHaveLength(0);
+      expect(fake.runs.update).not.toHaveBeenCalled();
+      expect(fake.wakeups.ack.mock.calls).toEqual([["w1", { delivered: false }]]);
+      expect(fake.runs.addMessage).toHaveBeenCalledWith(
+        "run1",
+        { text: `Your message did not reach the agent: WT-12 is ${status} in Linear.` },
+        { timeoutMs: POST_TIMEOUT_MS },
+      );
+    },
+  );
+
+  // A lasting error of the read refuses the wakeup of a handoff, merge or answer run as for a closed issue (WT-702).
+  it.each(prKinds)(
+    "gives no turn to an interrupted $kind run on an issue that the runner cannot read, fails the run, then acks",
+    async (k) => {
+      const { fake, runner, calls, linear } = setup(async function* () {
+        yield init("sdk-1");
+        yield result();
+      });
+      const gone = "Linear could not get WT-12: Entity not found: Issue";
+      linear.getIssue.mockRejectedValue(new LinearLastingError(gone));
+      fake.runs.get.mockResolvedValue(stored({ kind: k.kind, status: "interrupted", ...k.over }));
+      fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "runner-restarted", refId: "run1" })]);
+      await runner.poll();
+      await runner.idle();
+      expect(linear.getIssue).toHaveBeenCalledWith("WT-12");
+      expect(calls).toHaveLength(0);
+      expect(fake.runs.update.mock.calls).toEqual([
+        [
+          "run1",
+          {
+            status: "failed",
+            error: `${gone}. A ${k.kind} run needs an issue that the runner can read.`,
+            closeQuestions: `${gone}. No run reads this answer.`,
+          },
+        ],
+      ]);
+      expect(fake.wakeups.ack.mock.calls).toEqual([["w1"]]);
+      expect(fake.runs.update.mock.invocationCallOrder[0]!).toBeLessThan(fake.wakeups.ack.mock.invocationCallOrder[0]!);
+    },
+  );
+
+  // Another error of the read keeps the wakeup of a handoff, merge or answer run: a later poll tries it again.
+  it.each(prKinds)("keeps a runner-restarted wakeup of an interrupted $kind run with no turn and no ack when the read fails", async (k) => {
+    const { fake, runner, calls, linear } = setup(async function* () {
+      yield init("sdk-1");
+      yield result();
+    });
+    linear.getIssue.mockRejectedValue(new Error("Linear could not get WT-12: Service unavailable"));
+    fake.runs.get.mockResolvedValue(stored({ kind: k.kind, status: "interrupted", ...k.over }));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "runner-restarted", refId: "run1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(linear.getIssue).toHaveBeenCalledWith("WT-12");
+    expect(calls).toHaveLength(0);
+    expect(fake.runs.update).not.toHaveBeenCalled();
+    expect(fake.wakeups.ack).not.toHaveBeenCalled();
+  });
+
+  // The change to running shows that the check let the run pass. A handoff, merge or answer run needs more fakes
+  // for its turn.
+  it.each(prKinds)("reads the open issue of a $kind run and resumes it", async (k) => {
+    const { fake, runner, linear } = setup(async function* () {
+      yield init("sdk-1");
+      yield result();
+    });
+    linear.getIssue.mockResolvedValue(issue(open));
+    fake.runs.get.mockResolvedValue(stored({ kind: k.kind, status: "done", ...k.over }));
+    fake.watches.messages.mockResolvedValue([message({ id: "m1" })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(linear.getIssue).toHaveBeenCalledWith("WT-12");
+    expect(fake.runs.update).toHaveBeenCalledWith("run1", expect.objectContaining({ status: "running" }));
+  });
+
   it.each([
-    ["an answer run", { kind: "answer" as const }],
-    ["a merge run", { kind: "merge" as const }],
     ["a check run", { kind: "check" as const }],
     ["a chat run", { kind: "chat" as const }],
   ])("does not read the issue for %s", async (_name, over) => {
@@ -2581,8 +2735,7 @@ describe("a resume on a closed issue", () => {
     await runner.poll();
     await runner.idle();
     expect(fake.runs.update).toHaveBeenCalledWith("run1", expect.objectContaining({ status: "running" }));
-    // An answer or merge run needs more fakes for its turn. The change to running shows that the check let it pass.
-    if (over.kind !== "answer" && over.kind !== "merge") expect(calls).toHaveLength(1);
+    expect(calls).toHaveLength(1);
     expect(linear.getIssue).not.toHaveBeenCalled();
   });
 });

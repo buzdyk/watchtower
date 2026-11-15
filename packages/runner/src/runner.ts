@@ -323,7 +323,7 @@ export function createRunner({
     query,
     linear,
     github,
-    queuedGithub,
+    queued: fetchQueue.queued,
     samePrOfRepo,
     root: worktrees.root,
     prBase,
