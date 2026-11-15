@@ -3281,7 +3281,8 @@ html:has(.settings-save) {
   font-weight: 600;
 }
 
-.metrics-estimate {
+.metrics-estimate,
+.metrics-partial {
   margin-right: 0.15em;
   color: var(--gray-11);
   cursor: help;
