@@ -58,9 +58,11 @@ const UNION = `
 -- A run ended: the kind, the summary or the error, and the duration in ms from claimed_at. The end is status_at, the
 -- time of the last change of status: a later write to the run, for example the clear of its cwd, moves updated_at
 -- and not the end. claimed_at is the time of the first turn, so a run that resumed has no duration. A run resumed
--- when the runner gave a wakeup of a turn to the agent, and that wakeup came after the claim and before the end. The user stopped a run that has stopped_at
--- (POST /runs/:id/stop), so its actor is stopped_by: the user or the overseer. A stop from before stopped_by, and a
--- stop of the api, have the actor user.
+-- when the runner gave a wakeup of a turn to the agent, and that wakeup came after the claim and before the end.
+-- A chat turn that ends in its status before the turn sets status_at back to the first end. Thus its wakeup is not
+-- before the end, and the event stays at the first end, with the duration of the first turn. The user stopped a run
+-- that has stopped_at (POST /runs/:id/stop), so its actor is stopped_by: the user or the overseer. A stop from before
+-- stopped_by, and a stop of the api, have the actor user.
 SELECT 'run:' || r.id || '-' || r.status AS id, 1 AS r, r.status_at AS at,
   CASE WHEN r.stopped_at IS NOT NULL THEN coalesce(r.stopped_by, 'user') ELSE 'agent' END AS actor,
   CASE WHEN r.stopped_at IS NOT NULL THEN r.stopped_via END AS via, 'run-' || r.status AS kind,
