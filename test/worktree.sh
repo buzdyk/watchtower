@@ -1340,6 +1340,16 @@ out=$(mw NAME=stuck 2>&1); rc=$?
 check "the removal of a half-made worktree fails: the next run removes it and makes it again" \
   '[ $rc -eq 0 ] && [[ $out == *"WARN: worktree: .worktrees/stuck is half-made (a make was cut); removing it and making it again."* ]] && [[ $out != *"no change"* ]] && [ ! -e "$making/stuck" ]'
 
+# A SIGKILL during the checkout of git worktree add: git leaves the worktree locked
+# ("initializing"). git worktree remove --force refuses a locked worktree, and git worktree prune
+# keeps its entry.
+mw NAME=initlock >/dev/null 2>&1
+echo initializing >"$repo/.git/worktrees/initlock/locked"
+: >"$making/initlock"
+out=$(mw NAME=initlock 2>&1); rc=$?
+check "a half-made worktree that git locked (initializing): exit 0, it is made again, no lock and no marker stay" \
+  '[ $rc -eq 0 ] && [[ $out == *"WARN: worktree: .worktrees/initlock is half-made"* ]] && [[ $out == *"==> .worktrees/initlock on the local branch initlock"* ]] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$repo/.worktrees/initlock" ] && [ ! -e "$repo/.git/worktrees/initlock/locked" ] && [ ! -e "$making/initlock" ]'
+
 # The lock: a make worktree that runs holds a flock for its NAME. A second make of the same NAME
 # fails and does not change the worktree. After a SIGKILL of the first make, the lock is free and
 # the next make removes the half-made worktree and makes it again.
