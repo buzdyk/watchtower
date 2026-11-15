@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { type Client, type CreateUsage, drainedError, MetricsPr } from "@watchtower/contract";
-import { bundles, bundleVersions, runs, watches } from "../src/db/schema.ts";
+import { bundles, bundleVersions, runs, runTurns, watches } from "../src/db/schema.ts";
 import { agentRun, setup, syncTodo } from "./helpers.ts";
 
 const RUNNER = randomUUID();
@@ -80,6 +80,7 @@ describe("GET /metrics/prs", () => {
             resumed: false,
             bundleVersion: { bundle: "wt", number: 1 },
             usage: { inputTokens: 10, outputTokens: 20, cacheReadTokens: 300, cacheCreationTokens: 40, costUsd: 0.5, queries: 1 },
+            turns: [expect.objectContaining({ n: 1, endStatus: "done", wakeupReason: null })],
           },
           {
             id: dev.id,
@@ -94,6 +95,8 @@ describe("GET /metrics/prs", () => {
             resumed: false,
             bundleVersion: { bundle: "wt", number: 2 },
             usage: null,
+            // The test sets the status done in the store, so the turn stays open.
+            turns: [expect.objectContaining({ n: 1, endedAt: null, endStatus: null })],
           },
         ],
       },
@@ -154,6 +157,7 @@ describe("GET /metrics/prs", () => {
         resumed: false,
         bundleVersion: null,
         usage: expect.objectContaining({ costUsd: 0.25, queries: 1 }),
+        turns: [],
       }),
     ]);
   });
@@ -187,6 +191,31 @@ describe("GET /metrics/prs", () => {
     expect(runOf(PR(1))).toMatchObject({ id: resumed.id, resumed: true });
     expect(runOf(PR(2))).toMatchObject({ id: plain.id, resumed: false });
     expect(runOf(PR(1)).spanMs).not.toBeNull();
+  });
+
+  it("gives the turns of a run in order, and null for a claimed run from before the turn log", async () => {
+    const { client, db } = await setup();
+    await client.watches.create({ issue: "WT-1" });
+    await client.watches.create({ issue: "WT-2" });
+    const logged = (await client.runs.claim({ runner: RUNNER, team: "WT" }))!;
+    const interrupted = await client.runs.interrupt(logged.id, drainedError("Next: open the PR."), { drained: true, runner: RUNNER });
+    const [wakeup] = await client.wakeups.pending({ team: "WT" });
+    const second = await client.runs.update(logged.id, { status: "running", error: null, wakeupId: wakeup!.id, runner: RUNNER });
+    await client.wakeups.ack(wakeup!.id);
+    const done = await client.runs.update(logged.id, { status: "done", runner: RUNNER });
+    const old = (await client.runs.claim({ runner: RUNNER, team: "WT" }))!;
+    await client.runs.update(old.id, { status: "done", runner: RUNNER });
+    await db.delete(runTurns).where(eq(runTurns.runId, old.id));
+    const now = new Date().toISOString();
+    await merge(client, logged.watchId!, 1, now);
+    await merge(client, old.watchId!, 2, now);
+    const prs = await client.metrics.prs({ team: "WT" });
+    const runOf = (prUrl: string) => prs.find((p) => p.prUrl === prUrl)!.runs[0]!;
+    expect(runOf(PR(1)).turns).toEqual([
+      { n: 1, queuedAt: logged.createdAt, startedAt: logged.claimedAt, endedAt: interrupted.statusAt, endStatus: "interrupted", wakeupReason: null },
+      { n: 2, queuedAt: wakeup!.createdAt, startedAt: second.statusAt, endedAt: done.statusAt, endStatus: "done", wakeupReason: "drained" },
+    ]);
+    expect(runOf(PR(2))).toMatchObject({ id: old.id, turns: null });
   });
 
   it("leaves out a run of kind chat", async () => {

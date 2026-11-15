@@ -5,6 +5,7 @@ import type { Api } from "../db/index.ts";
 import { bundleVersions, runs, watches } from "../db/schema.ts";
 import { validate } from "../http.ts";
 import { TURN_REASONS } from "./feed.ts";
+import { turnsOf } from "./turns.ts";
 import { runUsageSums, toUsage } from "./usage.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -89,6 +90,11 @@ export function metricsRoutes(db: Api) {
       )
       .orderBy(asc(runs.createdAt), asc(runs.seq));
 
+    // The turn log (WT-953). A run with no claim has no turn. A claimed run with no turn is from before the log: null.
+    const turns = await turnsOf(
+      db,
+      rows.map((r) => r.id),
+    );
     const byWatch = new Map<string, MetricsRun[]>();
     for (const r of rows) {
       const endedAt = endOf(r.status, r.statusAt);
@@ -105,6 +111,7 @@ export function metricsRoutes(db: Api) {
         resumed: r.resumed,
         bundleVersion: r.bundle !== null && r.number !== null ? { bundle: r.bundle, number: r.number } : null,
         usage: toUsage(r.usage),
+        turns: turns.get(r.id) ?? (r.claimedAt === null ? [] : null),
       };
       const list = byWatch.get(r.watchId!) ?? [];
       list.push(run);
