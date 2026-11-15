@@ -256,6 +256,10 @@ describe("Metrics page", () => {
     const cost = within(costRow).getAllByRole("cell")[4]!;
     expect(cost).toHaveTextContent("≥at least $0.30");
     expect(within(cost).getByTitle(PARTIAL_TITLE)).toBeInTheDocument();
+    const partialNote = `≥: ${PARTIAL_TITLE.toLowerCase()}.`;
+    expect(page(v).querySelector(".metrics-note")).toHaveTextContent(partialNote);
+    await user.click(v.getByRole("tab", { name: "Rework" }));
+    expect(page(v).querySelector(".metrics-note")).not.toHaveTextContent(partialNote);
   });
 
   it("marks the slot wait, the span and the cost of a PR with a run in the queue as at least the value", async ({ signal }) => {

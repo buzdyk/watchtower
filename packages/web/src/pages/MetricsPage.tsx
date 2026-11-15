@@ -226,7 +226,7 @@ function Groups({ prs, tab }: { prs: MetricsPr[]; tab: Tab }) {
             merge.{" "}
           </>
         )}
-        {open && <>≥: {PARTIAL_TITLE.toLowerCase()}.</>}
+        {tab !== "rework" && open && <>≥: {PARTIAL_TITLE.toLowerCase()}.</>}
       </p>
       {groups.map((g) => (
         <GroupSection key={g.key} group={g} tab={tab} />
