@@ -426,6 +426,11 @@ printf 'COMPOSE_PROJECT_NAME=old\nCOMPOSE_PROJECT_NAME="x #y"\n' >"$tmp/runner/.
 out=$(cd "$tmp/runner" && make --no-print-directory worktree NAME=hash 2>&1); rc=$?
 check "the project line [COMPOSE_PROJECT_NAME=\"x #y\"]: the # in the quotes stays" \
   '[ $rc -eq 0 ] && [ "$(env_of "$tmp/runner/.worktrees/hash" COMPOSE_PROJECT_NAME)" = x--y-hash ]'
+# An empty last line of the key with no final newline wins: the project is watchtower-<name>, not x-<name>.
+printf 'COMPOSE_PROJECT_NAME=x\nCOMPOSE_PROJECT_NAME=' >"$tmp/runner/.env"
+out=$(cd "$tmp/runner" && make --no-print-directory worktree NAME=emptylast 2>&1); rc=$?
+check "COMPOSE_PROJECT_NAME=x, then COMPOSE_PROJECT_NAME= with no final newline: the project is watchtower-<name>" \
+  '[ $rc -eq 0 ] && [ "$(env_of "$tmp/runner/.worktrees/emptylast" COMPOSE_PROJECT_NAME)" = watchtower-emptylast ]'
 printf 'WATCHTOWER_TOKEN=secret\n' >"$tmp/runner/.env"
 out=$(cd "$tmp/runner" && make --no-print-directory worktree NAME=noproject 2>&1); rc=$?
 check "a .env with no COMPOSE_PROJECT_NAME: the project is watchtower-<name>" \

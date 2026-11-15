@@ -209,11 +209,11 @@ module run_map {
   run runResumeFailedTest = init.then(createRun(1)).then(claim(1)).then(endTurn(1, Failed))
     .expect(before("resume", 1, Failed, Running)).then(resume(1)).expect(after(1, Running))
   // The stop of a run that is not an ops run. After it, resume is not enabled: the failed run stays failed.
-  run runStopRunningTest = init.then(createRunOf(1, Implementation)).then(claim(1))
+  run runStopRunningTest = init.then(createRunOf(1, DevRun)).then(claim(1))
     .expect(before("stop", 1, Running, Failed)).then(stop(1)).expect(after(1, Failed) and not(B::canResume(1)))
-  run runStopWaitingTest = init.then(createRunOf(1, Implementation)).then(claim(1)).then(endTurn(1, Waiting))
+  run runStopWaitingTest = init.then(createRunOf(1, DevRun)).then(claim(1)).then(endTurn(1, Waiting))
     .expect(before("stop", 1, Waiting, Failed)).then(stop(1)).expect(after(1, Failed) and not(B::canResume(1)))
-  run runStopInterruptedTest = init.then(createRunOf(1, Implementation)).then(claim(1)).then(interrupt(1))
+  run runStopInterruptedTest = init.then(createRunOf(1, DevRun)).then(claim(1)).then(interrupt(1))
     .expect(before("stop", 1, Interrupted, Failed)).then(stop(1)).expect(after(1, Failed) and not(B::canResume(1)))
 }
 
@@ -272,7 +272,7 @@ module issue_map {
     nondet watch = WATCHES.oneOf()
     nondet r = RUNS.oneOf()
     nondet q = QUESTIONS.oneOf()
-    nondet kind = Set(Scoping, Implementation).oneOf()
+    nondet kind = Set(Scoping, DevRun).oneOf()
     // Each status, also the ones that I::step does not pick: the checks of the actions of the segment decide.
     nondet rs = statesOf(RUN_MACHINE).oneOf()
     nondet needsUser = Bool.oneOf()

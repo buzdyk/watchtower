@@ -67,6 +67,38 @@ describe("createLease", () => {
     leasing.clearDeadline();
   });
 
+  it("aborts the lost signal when a take gives lost", async () => {
+    const { leasing } = leaseOf([holds(A), holds(B)]);
+    await leasing.renewLease();
+    expect(leasing.lostSignal.aborted).toBe(false);
+    expect(await leasing.renewLease()).toBe("lost");
+    expect(leasing.lostSignal.aborted).toBe(true);
+    leasing.clearDeadline();
+  });
+
+  it.each([
+    ["held", [holds(A)]],
+    ["waiting", [holds(B)]],
+    ["failed", [new Error("down")]],
+  ] as const)("does not abort the lost signal when a take gives %s", async (take, answers) => {
+    const { leasing } = leaseOf([...answers]);
+    expect(await leasing.renewLease()).toBe(take);
+    expect(await leasing.renewLease()).toBe(take);
+    expect(leasing.lostSignal.aborted).toBe(false);
+    leasing.clearDeadline();
+  });
+
+  it("does not abort the lost signal when the signal of the work aborts", async () => {
+    const { leasing } = leaseOf([holds(A)]);
+    await leasing.renewLease();
+    const stop = new AbortController();
+    const work = leasing.renewDuring(async () => stop.abort(), stop.signal);
+    await work;
+    expect(stop.signal.aborted).toBe(true);
+    expect(leasing.lostSignal.aborted).toBe(false);
+    leasing.clearDeadline();
+  });
+
   it("waits, and is not lost, when another runner held the lease from the start", async () => {
     const { leasing, logs } = leaseOf([holds(B)]);
     expect(await leasing.renewLease()).toBe("waiting");
