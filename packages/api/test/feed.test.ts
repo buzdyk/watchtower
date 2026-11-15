@@ -377,7 +377,12 @@ describe("GET /feed", () => {
     await client.watches.done(other.watchId!);
     await db.update(watches).set({ doneBy: "watchtower", doneVia: null }).where(eq(watches.id, merged.watchId!));
     await db.update(watches).set({ doneBy: "watchtower", doneVia: null }).where(eq(watches.id, other.watchId!));
+    // The end of an ops run closes its watch with the doneBy watchtower.
+    const { run: ops } = await client.ops.start({ action: "pull", team: "WT" });
+    await client.runs.claim({ kind: "ops", team: "WT" });
+    await client.runs.update(ops.id, { status: "done" });
     const events = await all(client);
+    expect(byId(events, `watch:${ops.watchId}-done`)).toMatchObject({ actor: "watchtower", via: null, text: "Closed at the end of the run." });
     expect(byId(events, `watch:${merged.watchId}-done`)).toMatchObject({ actor: "watchtower", via: null, text: "Closed on merge." });
     expect(byId(events, `watch:${other.watchId}-done`)).toMatchObject({ actor: "watchtower", via: null, text: "Closed with no work left." });
   });
