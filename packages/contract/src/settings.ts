@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { globRegex } from "./merge.ts";
 import { Id, INT4_MAX, Team, Timestamp } from "./schemas.ts";
 
 // The runner settings of each team (ADR 0036). Each write makes a new version, and a version does not change.
@@ -106,6 +107,21 @@ export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
   lightReviewThreshold: 0.8,
   skimMaxLines: 50,
 };
+
+// The hold paths that a WT save with autoMerge "rules" must keep: the default merge_hold_paths (ADR 0036). The api
+// checks only WT: other teams have other target repos.
+export const REQUIRED_HOLD_PATHS: readonly string[] = Object.freeze([...DEFAULT_TEAM_SETTINGS.mergeHoldPaths]);
+
+// A path under a required glob: each ** gives two segments, each * and ? one character.
+const samplePath = (glob: string) => glob.replace(/\*\*/g, "x/x").replace(/[*?]/g, "x");
+
+// The required hold paths that no glob of the list matches, in the order of REQUIRED_HOLD_PATHS. A glob keeps an entry
+// when it matches the entry as a path, and a path under it: so the same glob or a wider glob keeps it, and
+// "docs/adrs/*" does not keep "docs/adrs/**".
+export function missingHoldPaths(globs: readonly string[]): string[] {
+  const regexes = globs.map(globRegex);
+  return REQUIRED_HOLD_PATHS.filter((entry) => !regexes.some((re) => re.test(entry) && re.test(samplePath(entry))));
+}
 
 // The error of the 404 of GET /teams/:team/settings for a team with no settings version. It tells this 404 from another
 // 404.

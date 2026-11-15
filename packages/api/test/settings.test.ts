@@ -232,6 +232,38 @@ describe("team settings", () => {
     expect((await call("GET", "/teams/NS/settings")).status).toBe(404);
   });
 
+  // The hold paths of a WT save with autoMerge "rules" keep each default hold path (ADR 0036, Hold paths). The check
+  // runs after the glob shape check and before the 409 checks.
+  it("a WT write with autoMerge rules keeps each default hold path, or gets 400 that names each missing path", async () => {
+    const { call } = await setup();
+    const write = (team: string, base: number | null, s: TeamSettings) => call("POST", `/teams/${team}/settings/versions`, { base, note: "", settings: s });
+    const dropped = SEED.mergeHoldPaths.filter((p) => p !== "docs/adrs/**" && p !== "packages/runner/src/gate.ts");
+    // WT, rules, a list that drops two: 400 on mergeHoldPaths, and no version.
+    const res = await write("WT", 1, { ...SEED, autoMerge: "rules", mergeHoldPaths: dropped });
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({
+      error: "validation failed",
+      issues: [{ path: "settings.mergeHoldPaths", message: expect.stringContaining("docs/adrs/**, packages/runner/src/gate.ts") }],
+    });
+    // Before the 409 on base.
+    expect((await write("WT", 7, { ...SEED, autoMerge: "rules", mergeHoldPaths: dropped })).status).toBe(400);
+    // After the glob shape check: a bad glob gives the issue of the glob only.
+    const bad = await write("WT", 1, { ...SEED, autoMerge: "rules", mergeHoldPaths: ["/docs/**"] });
+    expect(bad.status).toBe(400);
+    expect(issues(bad.body)).toEqual([expect.stringMatching(/^settings\.mergeHoldPaths\.0: /)]);
+    expect((await call("GET", "/teams/WT/settings/versions")).body).toHaveLength(1);
+    // WT, never, a list that drops two: 201.
+    expect((await write("WT", 1, { ...SEED, mergeHoldPaths: dropped })).status).toBe(201);
+    // WT, rules, a list that keeps each path through a wider glob: 201.
+    const wider = [...SEED.mergeHoldPaths.filter((p) => !p.startsWith("packages/runner/src/")), "packages/runner/src/**"];
+    expect((await write("WT", 2, { ...SEED, autoMerge: "rules", mergeHoldPaths: wider })).status).toBe(201);
+    // WT, rules, the default list: 201.
+    expect((await write("WT", 3, { ...SEED, autoMerge: "rules" })).status).toBe(201);
+    // Another team, rules, a list that drops nearly each default hold path: 201.
+    expect((await write("NS", null, { ...settings, autoMerge: "rules" })).status).toBe(201);
+    expect((await write("NS", 1, { ...settings, mergeHoldPaths: [] })).status).toBe(201);
+  });
+
   // ADR 0036, Read: a stored version from before a new key reads with the value of DEFAULT_TEAM_SETTINGS for it, and
   // the read drops a key that the schema does not name.
   it("a stored version with a missing key reads with the default, and an unknown key is dropped", async () => {
