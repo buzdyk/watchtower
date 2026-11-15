@@ -1,6 +1,6 @@
 import { type Client, drainedError, type EpicMember, type HandoffAfterDev, type Run, RunKind, samePr, STOPPED_BY_USER, UnreadableBodyError, UnreadableRunError } from "@watchtower/contract";
 import { type createAgentTurn, type Outcome, STOPPED, type TurnEnd, type TurnOptions, type Working } from "./agent-turn.ts";
-import { isStopped, message, unreadableLine } from "./errors.ts";
+import { isStopped, message, rawKind, unreadableLine } from "./errors.ts";
 import type { GitHubPort } from "./github.ts";
 import type { LinearPort } from "./linear.ts";
 import { haltLine } from "./poll.ts";
@@ -210,12 +210,18 @@ export function createTurns({
   // Queues one handoff run for each PR of the watch. A handoff run with an updatedAt at or after prOpenedAt is for
   // that PR. A merged PR gets none. A failed queue logs one line, and the run stays done. turnPrUrl: the PR that
   // open_pr gave in the turn, also when the write to the run failed. After a merge run, the PR is the PR of the watch.
-  // The watch can have runs that do not parse. The ended run r can be one of them: the api stored its done. Another
-  // run that does not parse can be a handoff run or a dev run, so the runner does not know the state, and queues none.
+  // The watch can have runs that do not parse. The ended run r can be one of them: the api stored its done. Only dev
+  // runs and handoff runs change the decision. Another run that does not parse, of the kind dev or handoff or with no
+  // kind of type string, stops the queue: the runner does not know the state. A run of another kind does not stop it,
+  // also a kind that only a newer release of the api knows.
   async function queueHandoff(r: Working, turnPrUrl: string | undefined): Promise<void> {
     try {
       const { watch, unreadable } = await client.watches.getReadable(r.watchId!);
-      const other = unreadable.find((u) => u.runId !== r.id);
+      const blocks = (u: UnreadableRunError) => {
+        const kind = rawKind(u);
+        return kind === null || kind === "dev" || kind === "handoff";
+      };
+      const other = unreadable.find((u) => u.runId !== r.id && blocks(u));
       if (other) {
         log(`queue a handoff after run ${r.id}: no handoff: ${unreadableLine(other)}`);
         return;
@@ -223,7 +229,7 @@ export function createTurns({
       const afterMerge = r.kind === "merge";
       const prUrl = afterMerge ? watch.prUrl : (turnPrUrl ?? watch.runs.find((x) => x.id === r.id)?.prUrl);
       // The PR of a dev run whose run does not parse is only in turnPrUrl.
-      if (!prUrl && unreadable.length > 0) {
+      if (!prUrl && unreadable.some((u) => u.runId === r.id)) {
         log(`queue a handoff after run ${r.id}: no handoff: the run does not parse, and no PR is known`);
         return;
       }

@@ -3758,18 +3758,38 @@ describe("handoff runs that the runner queues", () => {
     expect(ends[0]).toContain("the api stored the end, and the reply is not readable");
   });
 
-  it("queue no handoff run when another run of the watch does not parse, and log one line (WT-840)", async () => {
+  it.each([
+    ["handoff", { kind: "handoff" }],
+    ["dev", { kind: "dev" }],
+    ["no kind", { kind: undefined }],
+  ])("queue no handoff run when another run of the watch of %s does not parse, and log one line (WT-840)", async (_what, over) => {
     const lines: string[] = [];
     const { fake, runner } = setup({ queue: [run({ kind: "dev" })], log: (l) => lines.push(l) });
-    // run1 is done with the PR. run5 can be a handoff run of the PR: the runner does not know.
-    readWith(fake, [run({ kind: "dev", status: "done", prUrl })], [unreadableRun(unparsable({ id: "run5", kind: "handoff", createdAt: later, updatedAt: later }))]);
+    // run1 is done with the PR. run5 can be a dev run or a handoff run of the PR: the runner does not know the state.
+    readWith(fake, [run({ kind: "dev", status: "done", prUrl })], [unreadableRun(unparsable({ id: "run5", createdAt: later, updatedAt: later, ...over } as Partial<Run>))]);
     await runner.claim();
     await runner.idle();
     expect(fake.runs.create).not.toHaveBeenCalled();
-    expect(lines.filter((l) => l.startsWith("queue a handoff after run run1"))).toEqual([
-      "queue a handoff after run run1: no handoff: The run run5 does not parse: chatBefore.status: Invalid option: expected one of \"done\"|\"failed\"|\"waiting\"",
-    ]);
+    const line = lines.filter((l) => l.startsWith("queue a handoff after run run1"));
+    expect(line).toHaveLength(1);
+    expect(line[0]).toMatch(/^queue a handoff after run run1: no handoff: The run run5 does not parse: /);
+    expect(line[0]).toContain("chatBefore.status: Invalid option");
   });
+
+  it.each([["review"], ["deploy"]])(
+    "queue a handoff run when another run of the watch of the kind %s does not parse: it does not change the decision (WT-840)",
+    async (kind) => {
+      const lines: string[] = [];
+      const { fake, runner } = setup({ queue: [run({ kind: "dev" })], log: (l) => lines.push(l) });
+      // run1 is done with the PR. run5 is not a dev run or a handoff run, also when its kind is not known.
+      readWith(fake, [run({ kind: "dev", status: "done", prUrl })], [unreadableRun(unparsable({ id: "run5", kind, createdAt: later, updatedAt: later } as Partial<Run>))]);
+      fake.runs.create.mockResolvedValueOnce(run({ id: "run9", kind: "handoff", status: "queued" }));
+      await runner.claim();
+      await runner.idle();
+      expect(queued(fake)).toEqual([[{ watchId: "w1", kind: "handoff" }]]);
+      expect(lines.filter((l) => l.includes("no handoff"))).toEqual([]);
+    },
+  );
 
   it("queue no handoff run when the done dev run does not parse and the turn gave no PR, and log one line (WT-840)", async () => {
     const lines: string[] = [];
