@@ -56,6 +56,11 @@ export function metricsRoutes(db: Api) {
         and (${runs.status} not in ('done', 'failed') or k.created_at <= ${runs.statusAt})
     ))`.mapWith(Boolean);
     const usage = runUsageSums(db);
+    // The distinct models of the usage rows of the run, in code point order. The select reads them with the sums, in
+    // one snapshot.
+    const usedModels = sql<string[]>`array(
+      select distinct ${runUsage.model} collate "C" from ${runUsage} where ${runUsage.runId} = ${runs.id} order by 1
+    )`;
     const rows = await db
       .select({
         id: runs.id,
@@ -72,6 +77,7 @@ export function metricsRoutes(db: Api) {
         settingsTeam: teamSettingsVersions.team,
         settingsNumber: teamSettingsVersions.number,
         settings: teamSettingsVersions.settings,
+        usedModels,
         usage: {
           inputTokens: usage.inputTokens,
           outputTokens: usage.outputTokens,
@@ -97,21 +103,6 @@ export function metricsRoutes(db: Api) {
       )
       .orderBy(asc(runs.createdAt), asc(runs.seq));
 
-    // The distinct models of the usage rows of each run, in code point order.
-    const used = new Map<string, string[]>();
-    if (rows.length > 0) {
-      const models = await db
-        .selectDistinct({ runId: runUsage.runId, model: runUsage.model })
-        .from(runUsage)
-        .where(
-          inArray(
-            runUsage.runId,
-            rows.map((r) => r.id),
-          ),
-        )
-      for (const m of models) used.set(m.runId, [...(used.get(m.runId) ?? []), m.model]);
-    }
-
     const byWatch = new Map<string, MetricsRun[]>();
     for (const r of rows) {
       const settingsVersion = r.settingsTeam !== null && r.settingsNumber !== null ? { team: r.settingsTeam, number: r.settingsNumber } : null;
@@ -131,7 +122,7 @@ export function metricsRoutes(db: Api) {
         bundleVersion: r.bundle !== null && r.number !== null ? { bundle: r.bundle, number: r.number } : null,
         settingsVersion,
         modelSetting: settingsVersion ? { model: entry?.model ?? null, effort: entry?.effort ?? null } : null,
-        usedModels: (used.get(r.id) ?? []).sort(),
+        usedModels: r.usedModels,
         usage: toUsage(r.usage),
       };
       const list = byWatch.get(r.watchId!) ?? [];

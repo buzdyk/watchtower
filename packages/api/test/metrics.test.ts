@@ -135,13 +135,17 @@ describe("GET /metrics/prs", () => {
       await db.update(runs).set({ kind: c.kind, status: "done", settingsVersionId: c.version }).where(eq(runs.id, run.id));
       ids.push(run.id);
     }
-    // The dev run used its model and a subagent model; a model shows once.
+    // The dev run used its model and a subagent model; a model shows once, and the models are in code point order, not
+    // in the order of the rows. The handoff run used only the subagent model.
     const twoModels: CreateUsage = {
       ...usage(0.1),
       models: { ...usage(0.1).models, "claude-haiku-5-5": { inputTokens: 1, outputTokens: 1, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUsd: 0.01, costBasis: "list" } },
     };
-    await client.runs.addUsage(ids[0]!, twoModels);
+    const haiku: CreateUsage = { ...usage(0.1), models: { "claude-haiku-5-5": twoModels.models["claude-haiku-5-5"]! } };
     await client.runs.addUsage(ids[0]!, usage(0.2));
+    await client.runs.addUsage(ids[0]!, twoModels);
+    await client.runs.addUsage(ids[0]!, usage(0.3));
+    await client.runs.addUsage(ids[1]!, haiku);
     await merge(client, watchId, 1, "2026-11-10T10:00:00.000Z");
 
     const [pr] = await client.metrics.prs(range);
@@ -154,7 +158,7 @@ describe("GET /metrics/prs", () => {
     expect(fields(scoping.id)).toEqual({ kind: "scoping", settingsVersion: null, modelSetting: null, usedModels: [] });
     expect(ids.map(fields)).toEqual([
       { kind: "dev", settingsVersion: v(2), modelSetting: { model: "claude-opus-5-5", effort: "high" }, usedModels: ["claude-haiku-5-5", "claude-opus-5-5"] },
-      { kind: "handoff", settingsVersion: v(2), modelSetting: { model: null, effort: "low" }, usedModels: [] },
+      { kind: "handoff", settingsVersion: v(2), modelSetting: { model: null, effort: "low" }, usedModels: ["claude-haiku-5-5"] },
       // A kind with no entry, and a kind that is not a model kind: the defaults.
       { kind: "merge", settingsVersion: v(2), modelSetting: { model: null, effort: null }, usedModels: [] },
       { kind: "review", settingsVersion: v(2), modelSetting: { model: null, effort: null }, usedModels: [] },
