@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { SEED_COMMIT } from "../../api/src/bundle-seed.ts";
-import { BLOCKS, handoffBlocks, handoffSkills, type Shape } from "../src/handoff/blocks.ts";
+import { BLOCKS, type CappedShape, fillBlock, handoffBlocks, handoffSkills } from "../src/handoff/blocks.ts";
 import { handoffPrompt, mergePrompt } from "../src/prompts.ts";
 
 // The instruction files are in the store (ADR 0034). The test reads them at the pinned commit of the seed: the
@@ -13,29 +13,29 @@ const RUNNER_TOOLS = atSeed("docs/agents/runner-tools.md");
 // The step headings of a markdown text, for example "## 0. Merge the base".
 const steps = (text: string) => text.match(/^## \d+\. .+$/gm) ?? [];
 
-const SHAPES: { shape: Shape; blocks: string[]; skills: string[] }[] = [
+const SHAPES: { shape: CappedShape; blocks: string[]; skills: string[] }[] = [
   {
-    shape: { proof: "shots", review: "full" },
+    shape: { proof: "shots", review: "full", maxRounds: 2 },
     blocks: [BLOCKS.mergeBase, BLOCKS.fullReview, BLOCKS.outstanding, BLOCKS.shotsProof, BLOCKS.close],
     skills: ["grill-pr", "proof-pr"],
   },
   {
-    shape: { proof: "output", review: "full" },
+    shape: { proof: "output", review: "full", maxRounds: 2 },
     blocks: [BLOCKS.mergeBase, BLOCKS.fullReview, BLOCKS.outstanding, BLOCKS.outputProof, BLOCKS.close],
     skills: ["grill-pr", "proof-pr"],
   },
   {
-    shape: { proof: "shots", review: "light" },
+    shape: { proof: "shots", review: "light", maxRounds: 2 },
     blocks: [BLOCKS.mergeBase, BLOCKS.lightReview, BLOCKS.outstanding, BLOCKS.shotsProof, BLOCKS.close],
     skills: ["grill-pr-review", "proof-pr"],
   },
   {
-    shape: { proof: "output", review: "light" },
+    shape: { proof: "output", review: "light", maxRounds: 2 },
     blocks: [BLOCKS.mergeBase, BLOCKS.lightReview, BLOCKS.outstanding, BLOCKS.outputProof, BLOCKS.close],
     skills: ["grill-pr-review", "proof-pr"],
   },
   {
-    shape: { proof: "output", review: "skim" },
+    shape: { proof: "output", review: "skim", maxRounds: 2 },
     blocks: [BLOCKS.mergeBase, BLOCKS.skimReview, BLOCKS.outstanding, BLOCKS.outputProof, BLOCKS.close],
     skills: ["proof-pr"],
   },
@@ -44,7 +44,7 @@ const SHAPES: { shape: Shape; blocks: string[]; skills: string[] }[] = [
 describe("the blocks of a handoff run (ADR 0031)", () => {
   for (const { shape, blocks, skills } of SHAPES) {
     it(`give the ${shape.proof} ${shape.review} shape its blocks in order, and the skills that they call`, () => {
-      const expected = blocks.map((b) => b.replaceAll("{{pr}}", "42"));
+      const expected = blocks.map((b) => fillBlock(b, 42, 2));
       expect(handoffBlocks(42, shape)).toEqual(expected);
       const prompt = handoffPrompt(42, shape);
       const at = expected.map((b) => prompt.indexOf(b));
@@ -62,8 +62,8 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
   }
 
   it("give each value but the cheap value of an axis the block of its safe value", () => {
-    const unknown = { proof: "screenshots", review: "none" } as never;
-    expect(handoffBlocks(42, unknown)).toEqual(handoffBlocks(42, { proof: "shots", review: "full" }));
+    const unknown = { proof: "screenshots", review: "none", maxRounds: 2 } as never;
+    expect(handoffBlocks(42, unknown)).toEqual(handoffBlocks(42, { proof: "shots", review: "full", maxRounds: 2 }));
     expect(handoffSkills(unknown)).toEqual(["grill-pr", "proof-pr"]);
   });
 
@@ -96,14 +96,73 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
       expect(close).toContain("Only you, the main agent,");
       // A close that fails sends the agent back to fix: it records the new counts before the next close.
       const flat = close.replace(/\s+/g, " ");
-      const again = flat.indexOf("call `record_handoff_outcome` again with the new counts before the next `close_review`");
+      const again = flat.indexOf("call `record_handoff_outcome` again with the new counts and `rounds` before the next `close_review`");
       expect(again).toBeGreaterThan(flat.indexOf("Call `close_review` last"));
     });
   }
 
+  // WT-921: the round cap of the shape. A round fixes the open blockers and re-grills the fixes. With a cap of 2, the
+  // blocker of the first review and the blockers of the re-grills of rounds 1 and 2 make three blockers, and the third
+  // goes to the user as a question.
+  for (const { shape } of SHAPES) {
+    it(`give the ${shape.proof} ${shape.review} shape the round cap of the shape in step 3, and send a blocker after the cap to the user`, () => {
+      const prompt = handoffPrompt(42, { ...shape, maxRounds: 2 });
+      const flat = prompt.replace(/\s+/g, " ");
+      const step = (n: number) => flat.slice(flat.indexOf(`## ${n}. `), n < 6 ? flat.indexOf(`## ${n + 1}. `) : undefined);
+      expect(flat).not.toContain("{{");
+      expect(flat).not.toContain("until a run finds no blocker");
+      expect(flat).toMatch(/^Get PR #42 ready for review: proof \w+, review \w+, at most 2 review rounds after the first review\./);
+      const three = step(3);
+      expect(three).toContain("This run does at most 2 review rounds after the first review.");
+      expect(three).toContain("A round fixes the blocking findings that are open, then re-grills the fixes and gives the verdicts.");
+      expect(three).toContain("step 6 records the count as `rounds`");
+      expect(three).toContain("When step 2 fixes a blocking finding, its fixes and their re-grill in step 3 are round 1. A fix of non-blocking findings alone is no round.");
+      // At the cap: no more fixes, and each open blocker is a question with the three options.
+      expect(three).toContain("When the run has done 2 rounds, fix no more.");
+      const atCap = three.slice(three.indexOf("When the run has done 2 rounds, fix no more."));
+      expect(atCap).toContain("Each blocking finding that is still open goes to step 4 as its own question with `ask_question`, also when it has a recommendation.");
+      expect(atCap).toContain("The options are: fix it in this PR (one more round), file it, or accept it.");
+      expect(atCap).toContain("The context gives the mechanism of the finding and what each round before did about it.");
+      expect(atCap).toContain("Fix it again only when the user picks fix.");
+      // The fixes of all the blockers that the user sent back at the cap are one round, not one round for each (WT-921 N4).
+      expect(atCap).toContain(
+        "The fixes of the blockers that the user sent back are one more round, and a blocker that their re-grill finds goes to the user in the same way.",
+      );
+      // Step 4 and the close of step 6 keep the cap: a fix of a blocker there is a round.
+      expect(step(4)).toContain("The fixes of the blocking findings here are one more round, and the round cap of step 3 applies to them.");
+      expect(step(6)).toContain("The fixes of the blocking findings are one more round: when the run has done 2 rounds");
+      expect(step(6)).toContain("when the run has done 2 rounds, ask the user first, as the round cap of step 3 says.");
+      expect(step(6)).toContain("`rounds` is the number of review rounds after the first review");
+      expect(flat).toContain("Step 3 also gives the rounds that the run did, against the cap of 2.");
+    });
+  }
+
+  // A cap of 0: step 2 fixes no blocker, and each blocker of the first review goes to the user.
+  for (const { shape } of SHAPES) {
+    it(`tell step 2 of the ${shape.proof} ${shape.review} shape with a cap of 0 to fix no blocking finding and send each to step 4`, () => {
+      const flat = handoffPrompt(42, { ...shape, maxRounds: 0 }).replace(/\s+/g, " ");
+      const two = flat.slice(flat.indexOf("## 2. "), flat.indexOf("## 3. "));
+      expect(two).toContain(
+        "When the round cap of step 3 is 0, step 2 fixes no blocking finding: each goes to step 4 as its own question with `ask_question`, as the round cap of step 3 says.",
+      );
+      const three = flat.slice(flat.indexOf("## 3. "), flat.indexOf("## 4. "));
+      expect(three).toContain("This run does at most 0 review rounds after the first review.");
+    });
+  }
+
+  it("give the cap of the shape to each block", () => {
+    for (const maxRounds of [0, 1, 5]) {
+      const prompt = handoffPrompt(42, { proof: "shots", review: "full", maxRounds }).replace(/\s+/g, " ");
+      expect(prompt).toContain(`This run does at most ${maxRounds} review rounds after the first review.`);
+      expect(prompt).toContain(`When the run has done ${maxRounds} rounds, fix no more.`);
+      expect(prompt).toContain(`against the cap of ${maxRounds}.`);
+    }
+    for (const block of [BLOCKS.fullReview, BLOCKS.lightReview, BLOCKS.skimReview]) expect(block).toContain(BLOCKS.roundCap);
+  });
+
   it("give the full shape the steps of /handoff-pr at the seed commit, with step 2 in place of the reviewer's seat", () => {
     expect(steps(SKILL)).toHaveLength(7);
-    const full = steps(handoffPrompt(42, { proof: "shots", review: "full" }));
+    const full = steps(handoffPrompt(42, { proof: "shots", review: "full", maxRounds: 2 }));
     expect(full).toEqual(steps(SKILL).map((step) => (step.startsWith("## 2. ") ? "## 2. Open the round and fix" : step)));
   });
 
@@ -161,14 +220,14 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
   });
 
   it("let a skim review apply the review lens itself, and re-grill with the revert check of each pinning test", () => {
-    const prompt = handoffPrompt(42, { proof: "output", review: "skim" });
+    const prompt = handoffPrompt(42, { proof: "output", review: "skim", maxRounds: 2 });
     expect(prompt).not.toMatch(/`\/grill-pr[ `]|`\/grill-pr-review[ `]/);
     expect(prompt).not.toContain("answer-pr/SKILL.md` §4");
     const skim = BLOCKS.skimReview.replace(/\n\s*/g, " ");
     expect(skim).toContain("Apply `docs/agents/review-lens.md` §3 to the diff.");
     expect(skim).toContain("`docs/agents/review-lens.md` §3, to `git diff <recorded sha>..HEAD`");
     expect(skim).toContain("run the test, which must fail; then restore the fix");
-    expect(prompt).toMatch(/^Get PR #42 ready for review: proof output, review skim\./);
+    expect(prompt).toMatch(/^Get PR #42 ready for review: proof output, review skim, /);
   });
 
   it("tell step 6 that a skim review records null slice counts", () => {
@@ -178,7 +237,7 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
   });
 
   it("let a light review re-grill with the review lens, not with /grill-pr or /answer-pr", () => {
-    for (const review of [BLOCKS.lightReview, handoffPrompt(42, { proof: "output", review: "light" })]) {
+    for (const review of [BLOCKS.lightReview, handoffPrompt(42, { proof: "output", review: "light", maxRounds: 2 })]) {
       expect(review).not.toContain("`/answer-pr` §4");
       expect(review).not.toContain("answer-pr/SKILL.md` §4");
       expect(review).not.toMatch(/`\/grill-pr[ `]/);
@@ -220,7 +279,7 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
   });
 
   it("write the GitHub actions of the steps with the runner tools", () => {
-    const prompt = handoffPrompt(42, { proof: "shots", review: "full" });
+    const prompt = handoffPrompt(42, { proof: "shots", review: "full", maxRounds: 2 });
     expect(prompt).not.toMatch(/gh api -X PATCH|gh pr ready|git push/);
     expect(prompt).toContain("`update_pr({ ready: true })`");
     expect(prompt).toContain("`push_branch()`");
@@ -237,8 +296,8 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
       "Close the round",
     ]);
     const heading = (cell: string) => `## ${cell.trim().split(",")[0]}`;
-    const full = steps(handoffPrompt(42, { proof: "shots", review: "full" }));
-    const light = steps(handoffPrompt(42, { proof: "shots", review: "light" }));
+    const full = steps(handoffPrompt(42, { proof: "shots", review: "full", maxRounds: 2 }));
+    const light = steps(handoffPrompt(42, { proof: "shots", review: "light", maxRounds: 2 }));
     for (const row of rows) {
       const [, , fullCell, lightCell] = row.split("|") as [string, string, string, string];
       // The full review has no reviewer's seat: its step 2 opens the round and posts the findings of step 1.

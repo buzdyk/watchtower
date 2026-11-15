@@ -1,6 +1,6 @@
 import type { MetricsRun } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
-import { byDay, byRunKey, groupsOf, modelKeys, otherModels, percentile, prGroup, prStats, runKey } from "./metrics.ts";
+import { byDay, byRunKey, groupsOf, modelKeys, otherModels, percentile, prGroup, prStats, reworkTotals, runKey } from "./metrics.ts";
 import { METRICS_PRS, MODEL_PRS, metricsRun } from "./test/metricsFixture.ts";
 
 const MIN = 60_000;
@@ -178,6 +178,33 @@ describe("byDay", () => {
       ["2026-11-14", 3],
       ["2026-11-13", 1],
     ]);
+  });
+});
+
+describe("reworkTotals", () => {
+  it("gives the p50, the p90 and the total of each count over the PRs of the group", () => {
+    const v1 = groupsOf(METRICS_PRS).find((g) => g.key === "wt v1")!;
+    const rows = Object.fromEntries(reworkTotals(v1.prs).map(({ label, ...row }) => [label, row]));
+    expect(rows["Review rounds"]).toEqual({ p50: 1, p90: 2, total: 3 });
+    expect(rows["Handoff runs"]).toEqual({ p50: 1, p90: 2, total: 3 });
+    expect(rows["Handoff runs with an outcome"]).toEqual({ p50: 0, p90: 1, total: 1 });
+    expect(rows["Hand-backs"]).toEqual({ p50: 0, p90: 1, total: 1 });
+    expect(rows["Extractions filed"]).toEqual({ p50: 1, p90: 2, total: 3 });
+    expect(rows["Not taken by the overseer"]).toEqual({ p50: 0, p90: 1, total: 1 });
+    // No PR: no PR has a known count.
+    expect(reworkTotals([])[0]).toEqual({ label: "Review rounds", p50: null, p90: null, total: null });
+  });
+
+  it("takes only the PRs with a known count, and gives null when no PR has one", () => {
+    const v1 = groupsOf(METRICS_PRS).find((g) => g.key === "wt v1")!;
+    const rows = Object.fromEntries(reworkTotals(v1.prs).map(({ label, ...row }) => [label, row]));
+    // Only the PR with a handoff outcome counts: WT-4, and not WT-1.
+    expect(rows["Re-grill blockers"]).toEqual({ p50: 1, p90: 1, total: 1 });
+    expect(rows["Proof defects"]).toEqual({ p50: 2, p90: 2, total: 2 });
+    const none = groupsOf(METRICS_PRS).find((g) => g.key === "none")!;
+    const noneRows = Object.fromEntries(reworkTotals(none.prs).map(({ label, ...row }) => [label, row]));
+    expect(noneRows["Re-grill blockers"]).toEqual({ p50: null, p90: null, total: null });
+    expect(noneRows["Proof defects"]).toEqual({ p50: null, p90: null, total: null });
   });
 });
 
