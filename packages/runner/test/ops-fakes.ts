@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import type { OpsAction, RunStackService } from "@watchtower/contract";
 import { vi } from "vitest";
 import { createOpsTools, type OpsToolContext, type OpsToolset } from "../src/ops-tools.ts";
-import { CHANGED_READ, CONFLICTS_READ, createOps, RESTORE as RESTORE_ARGS, type Exec, type ExecResult, FILES_READ, MERGE_BASE_READ, SERVICES, spawnExec, STATUS_READ, UNTRACKED_READ } from "../src/ops.ts";
+import { CHANGED_READ, CONFLICTS_READ, createOps, INDEX_LOCK_READ, RESTORE as RESTORE_ARGS, type Exec, type ExecResult, FILES_READ, MERGE_BASE_READ, SERVICES, spawnExec, STATUS_READ, UNTRACKED_READ } from "../src/ops.ts";
 import { fakeClient, run } from "./fakes.ts";
 
 // The command lines of the file lists of git: the changed tracked files, the files with a conflict, and the start of
@@ -24,6 +24,9 @@ export const UNTRACKED = `git ${UNTRACKED_READ.join(" ")}`;
 export const CHANGED = `git ${CHANGED_READ.join(" ")}`;
 // The start of the restore of tracked files to HEAD after a failed merge, which the paths follow.
 export const RESTORE = `git ${RESTORE_ARGS.join(" ")}`;
+// The read of the path of the index lock. The fake gives .git/index.lock, as git does in a checkout that is not a
+// worktree.
+export const LOCK_PATH = `git ${INDEX_LOCK_READ.join(" ")}`;
 
 export const HEALTHY: RunStackService[] = SERVICES.map((name) => ({
   name,
@@ -143,6 +146,7 @@ export function fakeExec(over: Partial<ExecState> = {}) {
     if (line === STATUS) return out(state.changed.map((f) => ` M ${f}\0`).join(""));
     if (line === "git rev-list --left-right --count HEAD...origin/main") return out(`${state.ahead}\t${state.behind}\n`);
     if (line === "git rev-parse HEAD") return out(`${state.head}\n`);
+    if (line === LOCK_PATH) return out(".git/index.lock\n");
     if (line === "git fetch origin main") {
       Object.assign(state, state.fetched);
       return out("");
@@ -236,6 +240,7 @@ export const READS = [
   "git rev-parse -q --verify MERGE_HEAD",
   CONFLICTS,
   MERGE_BASE,
+  LOCK_PATH,
 ];
 // The pause and the unpause of the watchers around the merge step.
 export const isPause = (line: string) => /^docker compose (-p \S+ )?(pause|unpause) /.test(line);
@@ -261,13 +266,21 @@ export async function tempCheckout(): Promise<string> {
 
 // The ops tools of an ops run of the action of the supervisor of WT, on a fake client and a fake exec, with a clock that sleep moves.
 // retryMs: the wait between two tries of a command of the cleanup.
-export async function opsSetup(action: OpsAction, over: Partial<ExecState> = {}, context: Partial<OpsToolContext> = {}, retryMs = 0) {
+// The last argument: the /proc of the scan for git processes, the pid of the supervisor, and the checkout (cwd), a new
+// temp directory when none.
+export async function opsSetup(
+  action: OpsAction,
+  over: Partial<ExecState> = {},
+  context: Partial<OpsToolContext> = {},
+  retryMs = 0,
+  { cwd: checkout, ...opsOver }: { proc?: string; self?: number; cwd?: string } = {},
+) {
   const { fake, client, lease, drain } = fakeClient();
   const exec = fakeExec(over);
-  const cwd = await tempCheckout();
+  const cwd = checkout ?? (await tempCheckout());
   // The stderr of the supervisor.
   const log = vi.fn<(line: string) => void>();
-  const ops = createOps({ exec: exec.exec, cwd, env: { PATH: "/usr/bin", WATCHTOWER_RUN: "1", HOME: "/home/x" }, retryMs, log });
+  const ops = createOps({ exec: exec.exec, cwd, env: { PATH: "/usr/bin", WATCHTOWER_RUN: "1", HOME: "/home/x" }, retryMs, log, ...opsOver });
   const clock = { at: Date.parse("2026-10-28T10:00:00.000Z") };
   const r = run({ id: "ops1", watchId: "wops", issue: null, kind: "ops", opsAction: action });
   const make = () =>

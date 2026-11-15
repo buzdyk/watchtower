@@ -17,8 +17,9 @@ export type Order = { base: string | null; heldBy: string[] };
 export type OrderPort = {
   // The order of a dev run, at its claim or while it waits in the queue. atClaim: read the blockers from Linear.
   of: (run: Run, options?: { atClaim?: boolean }) => Promise<Order>;
-  // One check of the queue. Its calls read the branches of origin and the time of the last sync once.
-  check: () => (run: Run) => Promise<Order>;
+  // One check of the queue. Its calls read the branches of origin and the time of the last sync once. stopped: after
+  // each await, the check of a run makes no other call when it gives true, and gives the hold that the run has.
+  check: (stopped?: () => boolean) => (run: Run) => Promise<Order>;
   // The base when origin has the branch. Else null: the default base.
   onOrigin: (base: string | null) => Promise<string | null>;
   // The base of the branch of the issue: the base of its newest dev run, when origin has it. Else null.
@@ -136,26 +137,31 @@ export function createOrder({
     return { branch: lastOf(listed)?.branch ?? null, active };
   }
 
-  // True when the primary checkout or origin has the branch.
-  async function branchExists(branch: string, pass: Pass) {
+  // True when the primary checkout or origin has the branch. False after the stop or a lost lease: origin is not read.
+  async function branchExists(branch: string, pass: Pass, stopped: () => boolean) {
     if ((await github.head({ cwd: root, ref: `refs/heads/${branch}` })) !== null) return true;
+    if (stopped()) return false;
     return (await pass.remote()).has(branch);
   }
 
-  async function orderOf(run: Run, atClaim: boolean, pass: Pass): Promise<Order> {
+  async function orderOf(run: Run, atClaim: boolean, pass: Pass, stopped: () => boolean = () => false): Promise<Order> {
     // Only a dev run gets a worktree, so only a dev run has an order. A run with a worktree keeps its base: the
     // claim of a run that went back to the queue after a restart writes the base again (WT-869). When origin does
     // not have that base, the run takes the default base: the blocker merged during the restart, and origin deleted
     // its branch. The worktree keeps its branch. The hold check skips a run with a worktree, so only the claim reads
     // this order.
     if (run.kind !== "dev" || !run.issue) return free;
+    // After the stop or a lost lease, the run keeps its hold, and the caller does not write it.
+    const kept: Order = { base: null, heldBy: run.heldBy };
     if (run.worktree) return { base: await onOrigin(run.base, pass), heldBy: [] };
     // The run has its own branch: an earlier claim of the run stored the branch and the base, and then a restart cut
     // it before make worktree ended. The branch exists when make made it: it starts off that base, and make does not
     // move it. So the run keeps the base, as an earlier dev run of the issue does below, and is not held. The live
     // blockers do not give the base again: a blocker that closed in the meantime would give the default base, and
     // the PR would then carry the commits of the blocker.
-    if (run.branch && (await branchExists(run.branch, pass))) {
+    const ownBranch = !!run.branch && (await branchExists(run.branch, pass, stopped));
+    if (stopped()) return kept;
+    if (ownBranch) {
       return { base: await onOrigin(run.base, pass), heldBy: [] };
     }
     // An earlier dev run of the issue made its branch: the worktree keeps its branch, and the run takes the base
@@ -164,7 +170,10 @@ export function createOrder({
     // before make worktree makes the branch. When make failed before that, the checkout and origin do not have the
     // branch, and the blockers give the order again.
     const earlier = await earlierRun(run.issue, run.id);
-    if (earlier && (await branchExists(earlier.branch, pass))) {
+    if (stopped()) return kept;
+    const earlierBranch = earlier !== null && (await branchExists(earlier.branch, pass, stopped));
+    if (stopped()) return kept;
+    if (earlier && earlierBranch) {
       return { base: await onOrigin(earlier.base, pass), heldBy: [] };
     }
     let found;
@@ -175,9 +184,11 @@ export function createOrder({
       const held = run.heldBy.length > 0;
       if (held) {
         const at = await pass.lastSyncAt();
+        if (stopped()) return kept;
         if (!at || Date.parse(at) <= Date.parse(run.updatedAt)) return { base: null, heldBy: run.heldBy };
       }
       found = await copied(run.issue);
+      if (stopped()) return kept;
       if (!found) return held ? { base: null, heldBy: run.heldBy } : free;
     }
     // A blocker in another team has its code in another repo: it is no base and does not hold the run.
@@ -185,15 +196,16 @@ export function createOrder({
     const open = found.filter((b) => !isClosed(b) && teamOf(b.key) === team);
     if (open.length === 0) return free;
     const blockers = await Promise.all(open.map(async (b) => ({ key: b.key, ...(await blockerRuns(b.key)) })));
+    if (stopped()) return kept;
     if (blockers.every((b) => b.branch === null && !b.active)) return free;
     return pickOrder(blockers, await pass.remote());
   }
 
   return {
     of: (run, { atClaim = false } = {}) => orderOf(run, atClaim, newPass()),
-    check() {
+    check(stopped = () => false) {
       const pass = newPass();
-      return (run) => orderOf(run, false, pass);
+      return (run) => orderOf(run, false, pass, stopped);
     },
     onOrigin: (base) => onOrigin(base, newPass()),
     async issueBase(issue) {
