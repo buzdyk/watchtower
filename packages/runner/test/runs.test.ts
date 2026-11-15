@@ -41,6 +41,7 @@ import {
   message,
   question,
   result,
+  review,
   run,
   RUNNER_ID,
   settled,
@@ -4139,6 +4140,20 @@ describe("handoff runs that the runner queues", () => {
     await runner.idle();
     expect(github.findOpenPr.mock.calls.map(([input]) => input.branch)).toEqual([devBranch]);
     expect(runUpdates()).toContainEqual(["run9", { worktree: "/repo/.worktrees/wt-12", branch: devBranch, cwd: "/repo/.worktrees/wt-12" }]);
+  });
+
+  it("scopes a handoff run after a merge run to the merge: the runner reads the rounds and the own commits, and stores the scope", async () => {
+    const since = "a".repeat(40);
+    const { fake, github, runUpdates, runner } = setup({ queue: [run({ id: "run9", kind: "handoff" })] });
+    afterDev(fake, [run({ id: "h1", kind: "handoff", status: "done", updatedAt: later }), mergeEnded({ id: "m1" })]);
+    fake.reviews.list.mockResolvedValue([{ ...review(), reviewerRunId: "h1", coversSha: since, findings: [] }]);
+    github.ownCommits.mockResolvedValue([]);
+    await runner.claim();
+    await runner.idle();
+    expect(fake.reviews.list).toHaveBeenCalledWith({ repo: "buzdyk/watchtower", pr: 9 });
+    expect(github.ownCommits).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", from: since, to: "HEAD", base: "main" });
+    const stored = (runUpdates().find(([, patch]) => "handoffShape" in (patch as object))![1] as { handoffShape: unknown }).handoffShape;
+    expect(stored).toMatchObject({ proofReason: "merge", reviewReason: "merge", mergeScope: { since, commits: [] } });
   });
 
   it("queue a handoff run when the write of the PR to the run fails after the watch holds it", async () => {
