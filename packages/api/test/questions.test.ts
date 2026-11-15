@@ -503,7 +503,7 @@ describe("waits", () => {
 
   it("the client sends waits=true", async () => {
     const { client, waits } = await rows();
-    expect((await client.questions.list({ status: "open", waits: true })).map((q) => q.id)).toEqual([waits.id]);
+    expect((await client.questions.list({ waits: true })).map((q) => q.id)).toEqual([waits.id]);
   });
 
   it("the feed waiting value agrees with waits for each question", async () => {

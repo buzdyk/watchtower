@@ -10,7 +10,7 @@ const OpenQuestionsContext = createContext<Live<Question[]> | null>(null);
 
 export function OpenQuestionsProvider({ children }: { children: ReactNode }) {
   const client = useClient();
-  const live = useLive(() => client.questions.list({ status: "open", waits: true }), topicsOf("questions"));
+  const live = useLive(() => client.questions.list({ waits: true }), topicsOf("questions"));
   return <OpenQuestionsContext value={live}>{children}</OpenQuestionsContext>;
 }
 
