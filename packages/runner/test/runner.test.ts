@@ -38,6 +38,7 @@ import {
   watchWithRuns,
   type Script,
   memoryBundleFs,
+  fakeProcesses,
 } from "./fakes.ts";
 
 // A claimed scoping run, and how the runner starts its agent.
@@ -79,6 +80,7 @@ function setup(script: Script, heartbeatMs = 60_000, env: NodeJS.ProcessEnv = {}
   // The time for the runner. A test moves it.
   const clock = { now: 0 };
   const runner = createRunner({
+    processes: fakeProcesses(),
     team: "WT",
     bundleFs: memoryBundleFs(),
     lease: TEST_LEASE,
@@ -505,6 +507,7 @@ describe("startRun", () => {
       return [{ name: "get_issue", inputSchema: { type: "object" as const } }];
     };
     const runner = createRunner({
+      processes: fakeProcesses(),
       team: "WT",
       bundleFs: memoryBundleFs(),
       lease: TEST_LEASE,
@@ -739,6 +742,7 @@ describe("startRun", () => {
       yield result();
     });
     const runner = createRunner({
+      processes: fakeProcesses(),
       team: "WT",
       bundleFs: memoryBundleFs(),
       lease: TEST_LEASE,
@@ -3622,6 +3626,7 @@ describe("restarts", () => {
       yield result();
     });
     const runner = createRunner({
+      processes: fakeProcesses(),
       team: "WT",
       bundleFs: memoryBundleFs(),
       client: fake as unknown as Client,
@@ -3700,6 +3705,7 @@ describe("restarts", () => {
     // The time that nextPoll adds to the clock of the runner.
     let shift = 0;
     const r = createRunner({
+      processes: fakeProcesses(),
       team: "WT",
       bundleFs: memoryBundleFs(),
       lease,

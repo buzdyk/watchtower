@@ -38,6 +38,7 @@ import { draft,
   wakeup,
   WT,
   memoryBundleFs,
+  fakeProcesses,
 } from "./fakes.ts";
 
 const MIN_FREE = 5 * GIB;
@@ -495,6 +496,7 @@ function setup(disks: DiskSpace[] | (() => Promise<DiskSpace[]>) | DiskPort) {
     check: vi.fn<DiskPort["check"]>(port.check),
   };
   const runner = createRunner({
+    processes: fakeProcesses(),
     team: "WT",
     bundleFs: memoryBundleFs(),
     lease: TEST_LEASE,

@@ -52,6 +52,7 @@ import {
   WT,
   memoryBundleFs,
   modelUsage,
+  fakeProcesses,
 } from "./fakes.ts";
 
 // The first message of a handoff run that starts with no Jev: the blocks of the safe shape (ADR 0031).
@@ -129,7 +130,9 @@ function setup({
   const linear = fakeLinear(found);
   const worktrees = fakeWorktrees();
   const github = fakeGitHub();
+  const processes = fakeProcesses();
   const runner = createRunner({
+    processes,
     team,
     bundleFs: memoryBundleFs(),
     lease: TEST_LEASE,
@@ -162,10 +165,17 @@ function setup({
   // A stored run that the runner resumes, as the API gives it back.
   const stored = (over: Partial<Run> = {}) => run({ status: "waiting", sdkSessionId: "sdk-1", lastHeartbeatAt: run().createdAt, ...over });
   return {
-    stored, fake, client, runner, calls: q.calls, linear, worktrees, github, runUpdates };
+    stored, fake, client, runner, calls: q.calls, linear, worktrees, github, runUpdates, processes };
 }
 
 describe("claim", () => {
+  it("kills the leftover processes of the run at the end of its turn", async () => {
+    const { runner, processes } = setup();
+    await runner.claim();
+    await runner.idle();
+    expect(processes.killRun).toHaveBeenCalledWith("run1");
+  });
+
   it("works a Todo issue as a dev run in its worktree", async () => {
     const { fake, runner, calls, linear, worktrees, runUpdates } = setup();
     await runner.claim();
@@ -8875,6 +8885,7 @@ describe("serve on the changes of the store", () => {
     const { fake, client } = fakeClient();
     const stream = fakeChanges();
     const runner = createRunner({
+      processes: fakeProcesses(),
       team: "WT",
       bundleFs: memoryBundleFs(),
       lease: TEST_LEASE,
@@ -8967,6 +8978,7 @@ describe("serve on the changes of the store", () => {
     const stream = fakeChanges();
     const calls: string[] = [];
     const runner = createRunner({
+      processes: fakeProcesses(),
       team: "WT",
       bundleFs: memoryBundleFs(),
       lease: TEST_LEASE,
