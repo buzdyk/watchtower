@@ -305,8 +305,9 @@ describe("GET /metrics/jev", () => {
   it("leaves out an unfiled or a fixing extraction, one with no hint, a decision out of the range and another team", async () => {
     const { client, db } = await setup();
     const run = await agentRun(client, "WT-1");
-    await decided(client, db, run.id, { top: "drop" }, { status: "unfiled", at: null });
-    await decided(client, db, run.id, { top: "fix" }, { status: "fixing", at: null });
+    // A decidedAt in the range: only the status leaves them out.
+    await decided(client, db, run.id, { top: "drop" }, { status: "unfiled", at: "2026-11-10T09:00:00.000Z" });
+    await decided(client, db, run.id, { top: "fix" }, { status: "fixing", at: "2026-11-10T09:00:00.000Z" });
     await decided(client, db, run.id, null, { status: "dropped", at: "2026-11-10T09:00:00.000Z" });
     await decided(client, db, run.id, { top: "drop" }, { status: "dropped", at: "2026-10-10T09:00:00.000Z" });
     const other = await decided(client, db, run.id, { top: "drop" }, { status: "dropped", at: "2026-11-10T09:00:00.000Z" });
