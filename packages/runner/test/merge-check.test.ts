@@ -408,7 +408,7 @@ describe("the merge check", () => {
     expect(github.mergePr).not.toHaveBeenCalled();
   });
 
-  // WT-900: the target moved from acme/old to the name of the PR URL while the runner runs.
+  // The target moved from acme/old to the name of the PR URL while the runner runs (WT-900).
   it("reads the target in the pass before it takes a PR as another repo: after a rename, it reads the commits after the round", async () => {
     const repos = fixedRepos("acme/old");
     repos.set("buzdyk/watchtower");
@@ -432,6 +432,29 @@ describe("the merge check", () => {
     const reason = "PR #9 is the test PR of release_test_pr: the runner does not merge it (ADR 0027)";
     expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "hold", reasons: [reason], headSha: HEAD_SHA });
     expect(github.mergePr).not.toHaveBeenCalled();
+  });
+
+  // The merge verdict pass reads the target at its first PR. Then the target moves to vibegarage/watchtower, and the
+  // merged check reads the new name before the pass gets to the test PR, whose URL has the old name (WT-900).
+  it.each([
+    ["buzdyk/watchtower", "PR #9 is the test PR of release_test_pr: the runner does not merge it (ADR 0027)"],
+    [null, "the runner cannot read the target repo, so it does not merge a PR with the number of the test PR #9 of release_test_pr (ADR 0027)"],
+  ])("holds the test PR when another pass reads a new name of the target during the pass (target of the pass %s)", async (first, reason) => {
+    const repos = fixedRepos(first);
+    const other = watchRow({ id: "w8", issue: "WT-8", prUrl: "https://github.com/buzdyk/watchtower/pull/8" });
+    const { fake, github, runner } = setup([other, watchRow()], { releaseTestPr: 9, repos });
+    const input = await github.prMergeInput({ cwd: "/repo", url: prUrl });
+    github.prMergeInput.mockImplementation(async ({ url }) => {
+      if (url === prUrl) {
+        repos.set("vibegarage/watchtower");
+        await repos.pass("merged check").read();
+      }
+      return input;
+    });
+    await runner.checkMergeVerdicts();
+    expect(repos.target()).toBe("vibegarage/watchtower");
+    expect(fake.watches.mergeVerdict).toHaveBeenCalledWith("w1", { prUrl, decision: "hold", reasons: [reason], headSha: HEAD_SHA });
+    expect(github.mergePr).not.toHaveBeenCalledWith(expect.objectContaining({ url: prUrl }));
   });
 
   it.each(["failed", "waited"] as const)(

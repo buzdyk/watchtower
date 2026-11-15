@@ -116,14 +116,16 @@ describe("runnerRepos pass (WT-900)", () => {
     });
     const repos = await runnerRepos({ repo: "/repo", now: () => at, log: (l) => lines.push(l) }, exec);
     const ghReads = () => exec.mock.calls.filter(([cmd]) => cmd === "gh").length;
-    return { repos, lines, ghReads, later: (ms = TARGET_REFRESH_MS) => (at += ms) };
+    return { repos, lines, exec, ghReads, later: (ms = TARGET_REFRESH_MS) => (at += ms) };
   }
 
   it("reads the origin again at the read of a pass, gives ok and the new name, with one line with the old and the new name", async () => {
-    const { repos, lines, ghReads } = await setup("buzdyk/watchtower", "VibeGarage/WatchTower");
+    const { repos, lines, exec } = await setup("buzdyk/watchtower", "VibeGarage/WatchTower");
     const pass = repos.pass("merged check");
-    // The pass reads only at its first read, after its list.
-    expect(ghReads()).toBe(1);
+    // The pass reads only at its first read, after its list: git and gh ran only for the read at startup, also after
+    // the callbacks that wait.
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(exec).toHaveBeenCalledTimes(2);
     expect(await pass.read()).toEqual({ target: "vibegarage/watchtower", read: "ok" });
     expect(repos.target()).toBe("vibegarage/watchtower");
     expect(lines).toEqual(["repo: the GitHub repo of the origin of WATCHTOWER_REPO is now vibegarage/watchtower, not buzdyk/watchtower"]);

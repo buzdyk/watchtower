@@ -8146,7 +8146,7 @@ describe("watches that the merge of their PR ends", () => {
       expect(ctx.github.prState).not.toHaveBeenCalled();
     });
 
-    // WT-900: the target is read again on a mismatch, not only at startup.
+    // Each pass reads the target again after its list, not only at startup (WT-900).
     describe("after a rename of the target while the runner runs", () => {
       const renamedUrl = "https://github.com/VibeGarage/WatchTower/pull/9";
       function moved(items: WaitingChecks[]) {
@@ -10565,7 +10565,7 @@ describe("check runs", () => {
       ]);
     });
 
-    it("gives the test tools of a check run the target of a refresh, not the target at the start of the runner", async () => {
+    it("gives the test tools of a check run the target of a read of a pass, not the target at the start of the runner", async () => {
       const script: Script = async function* ({ call }) {
         yield init("sdk-1");
         await call("test_start_run", { pr: 123, kind: "handoff" });

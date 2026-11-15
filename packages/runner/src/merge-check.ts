@@ -106,23 +106,25 @@ export function createMergeCheck({
     try {
       repoNow = await targetPrRepo(prUrl, pass, (repo) => github.repoInfo({ cwd: root, repo }));
     } catch (err) {
-      repoNow = { current: null, target: repos?.target() ?? null, stale: null };
+      repoNow = { current: null, target: (await pass?.read())?.target ?? null, stale: null };
       nameError = `the runner cannot read the current name of the repo of ${prUrl}: ${err instanceof Error ? err.message : String(err)}`;
       log(`merge verdict ${name}: ${nameError}`);
     }
     // The test PR of release_test_pr gets a hold, also when the rule gives merge (ADR 0027). The gate compares the
-    // current name, so a URL with an old name of the target is the test PR. Without the target repo, the PR can be of
-    // another repo: the reason does not say that it is the test PR. The test PR is read after the read of the target in
-    // the pass, so that it has the new target.
+    // current name, so a URL with an old name of the target is the test PR. testPr gives the last target of the runner,
+    // and another pass can read a new name of the target during this pass. So the gate holds the PR when its repo is
+    // that target or the target of the read of this pass. Without one of the two, the gate holds each PR with the
+    // number of the test PR: the PR can be of another repo, so the reason does not say that it is the test PR.
     const test = testPr();
     const gateUrl = repoNow.current?.repo ? withPrRepo(prUrl, repoNow.current.repo) : prUrl;
+    const testRepos = test ? [test.repo, repoNow.target].filter((repo) => isTestPrUrl(gateUrl, test.pr, repo)) : [];
     const rule = async (): Promise<MergeVerdict> => {
       const v = await ruleVerdict(w, prUrl, name, pr, nameError === null ? repoNow : undefined);
       return nameError !== null && v.decision === "merge" ? { decision: "hold", reasons: [nameError] } : v;
     };
     const verdict =
-      test && isTestPrUrl(gateUrl, test.pr, test.repo)
-        ? { decision: "hold" as const, reasons: [testHold(test)] }
+      test && testRepos.length > 0
+        ? { decision: "hold" as const, reasons: [testHold({ pr: test.pr, repo: testRepos.find((repo) => repo !== null) ?? null })] }
       : repoNow.stale
         ? { decision: "hold" as const, reasons: [staleReason(prUrl, repoNow.stale)] }
       : failed
