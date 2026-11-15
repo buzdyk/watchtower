@@ -269,6 +269,9 @@ describe("Stop", () => {
     expect(stop).toHaveAttribute("title", "Stop the run");
     expect(stop).toHaveTextContent("");
     expect(stop.querySelector("svg")).toHaveAttribute("width", "14");
+    // A filled square in the color of the button, not an outline.
+    expect(stop.querySelector("svg")).toHaveAttribute("fill", "currentColor");
+    expect(stop.querySelector("svg")).toHaveAttribute("stroke-linejoin", "round");
   });
 
   it("gives Confirm the focus when the group opens in the line, and Stop the focus when it closes", async ({ signal }) => {
