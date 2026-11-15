@@ -577,7 +577,7 @@ module process {
   // The merge on GitHub by the user, the overseer or the merge check of the runner. GitHub moves the issue to Done.
   // The merge check of the runner (mergeVerdict): no active run, the newest round closed at the head, and no open
   // question of the watch. The overseer merges after a done handoff run, only when the newest round is closed at the
-  // head: it reads the stored merge verdict (the oversee skill, WT-715).
+  // head: it reads the newest round of the PR live (GET /reviews, the oversee skill).
   def canMerge(d: Answerer, watch: int): bool = and {
     pr(watch).status == PrOpen,
     not(pr(watch).conflicts),
@@ -923,9 +923,9 @@ module process {
 
   // A merge by the overseer comes only after a handoff run of the PR ended done. A person can merge on GitHub at any
   // time. mergeAfterHandoff and overseerMergesReviewedHead are assumptions, not results: they restate the checks of
-  // canMerge for ByOverseer, so they cannot fail. The api stores "user" for the overseer and for a person, so only
-  // the prompt of the overseer keeps to them (ADR 0040). Gap: the merge check of the runner reads the round, not the
-  // run. A handoff run that closes its round and then fails gives a merge with no done handoff run
+  // canMerge for ByOverseer, so they cannot fail. The overseer merges with `gh pr merge`, which the api does not mark
+  // (ADR 0040), so only the prompt of the overseer keeps to them. Gap: the merge check of the runner reads the round,
+  // not the run. A handoff run that closes its round and then fails gives a merge with no done handoff run
   // (runnerMergesAfterFailedHandoffTest).
   val mergeAfterHandoff = ISSUE_WATCHES.forall(x => (pr(x).status == PrMerged and pr(x).mergedBy == ByOverseer) implies pr(x).mergedAfterHandoff)
   val runnerMergesAfterHandoff = ISSUE_WATCHES.forall(x => (pr(x).status == PrMerged and pr(x).mergedBy == ByRunner) implies pr(x).mergedAfterHandoff)
@@ -935,7 +935,7 @@ module process {
   // runnerMergesReviewedHead follows from roundAtHead in canMerge, so it cannot fail: only closeReview sets coversAt,
   // to the pushedAt of that time, and reviewedAt to the clock. Each push sets pushedAt to a new clock, so
   // coversAt == pushedAt gives reviewedAt > pushedAt. The overseer also reads the round at the head, so it does not
-  // merge the head of a merge run after the handoff (overseerWaitsForRoundTest, WT-715).
+  // merge the head of a merge run after the handoff (overseerWaitsForRoundTest).
   val runnerMergesReviewedHead = ISSUE_WATCHES.forall(x => (pr(x).status == PrMerged and pr(x).mergedBy == ByRunner) implies pr(x).mergedAtRound)
   val overseerMergesReviewedHead = ISSUE_WATCHES.forall(x => (pr(x).status == PrMerged and pr(x).mergedBy == ByOverseer) implies pr(x).mergedAtRound)
   // The reviewer of each round of a PR is a handoff run: a dev, scoping, merge or answer run opens no round, so the
@@ -974,7 +974,7 @@ module process {
   // The runner queues one handoff run of a PR, one more after a handoff run of the PR failed, and one more for each
   // merge run of the PR that ended done. queueHandoff in turns.ts does not count a failed handoff run, so the next
   // done turn of the dev run queues the handoff again (handoffAgainAfterFailedHandoffTest). After a merge run, a done
-  // handoff run before it does not count: the merge run pushed a head that no round covers (WT-715). The user can
+  // handoff run before it does not count: the merge run pushed a head that no round covers. The user can
   // start more from the watch page. The rule counts each handoff run of the PR that failed once: a chat message or an
   // answer can resume a failed run later (resumedFailedHandoffTest).
   def failedHandoffs(watch: int): int =
@@ -1239,7 +1239,7 @@ module process {
       .then(mainMoves(Set(2))).then(queueMerge(2, 7)).then(claim(1, 7)).then(endTurn(1, 7, Done, false))
 
   // After the merge run, the runner queues a second handoff: the done handoff run reviewed an older head. The runner
-  // and the overseer cannot merge before its round closes, and can merge after it (WT-715).
+  // and the overseer cannot merge before its round closes, and can merge after it.
   run overseerWaitsForRoundTest =
     mergedAfterHandoff
       .expect(and { inv, pr(2).handoffDue, not(handoffSkipped(2)), not(canMerge(ByRunner, 2)), not(canMerge(ByOverseer, 2)) })
@@ -1254,7 +1254,7 @@ module process {
 
   // The queue after the merge run fails: the user marks the watch done first, so the create gets 409, and then reopens
   // it. The runner waits, and the overseer cannot merge the head of the merge run. It starts the handoff, and merges
-  // after its round closes at the head (WT-715).
+  // after its round closes at the head.
   run overseerStartsHandoffAfterMergeTest =
     mergedAfterHandoff
       .then(markDone(2)).then(queueHandoff(2, 8)).then(reopen(2))

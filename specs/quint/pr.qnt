@@ -27,9 +27,10 @@
 //                   behind main and has a conflict, and no merge run of the watch for this commit of main. At
 //                   most maxMergeRuns merge runs active.
 //   mergePr         the merge on GitHub. The overseer merges only after a handoff run of the PR ends done,
-//                   with no active run, when a closed round covers the head (WT-715). ByRunner: the merge check (packages/runner/src/merge-check.ts and
-//                   mergeVerdict in packages/contract/src/merge.ts) merges an open PR with no conflict of a watch
-//                   that is not done and has no active run, when a closed review round covers the head.
+//                   with no active run, when a closed round covers the head. ByRunner: the merge check
+//                   (packages/runner/src/merge-check.ts and mergeVerdict in packages/contract/src/merge.ts) merges
+//                   an open PR with no conflict of a watch that is not done and has no active run, when a closed
+//                   review round covers the head.
 //   checkMerged     endMergedWatch() (pr-flow.ts) and POST /watches/:id/merged (markMerged in
 //                   packages/api/src/routes/watches.ts): the checks of Mark done, once for each PR.
 module pr {
@@ -147,7 +148,7 @@ module pr {
   // The runner queues the handoff after the dev run, and after a merge run that ends done. A 409 leaves the PR
   // with no handoff until the next merge run ends done. After a merge run, only a handoff run that is still to come,
   // or a done handoff run after the merge run (its round covers the head), counts. The last dev run must have ended
-  // done with the PR, and the PR must be open on GitHub (WT-715).
+  // done with the PR, and the PR must be open on GitHub.
   def handoffSkipped(watch: int): bool = or {
     pr(watch).mergedSeen,
     if (pr(watch).dueByMerge)
@@ -207,8 +208,8 @@ module pr {
   // --- GitHub, the user and the overseer -------------------------------------------------------------
 
   // The runner merges only when the merge rule gives merge: the watch is not done and has no active run, and a
-  // closed round covers the head. The overseer also needs a closed round at the head: it reads the stored merge
-  // verdict (WT-715).
+  // closed round covers the head. The overseer also needs a closed round at the head: it reads the newest round of
+  // the PR live (GET /reviews, the oversee skill).
   def canMerge(d: Answerer, watch: int): bool = and {
     pr(watch).status == PrOpen,
     not(pr(watch).conflicts),
@@ -269,7 +270,7 @@ module pr {
   // --- Rules that must always hold ----------------------------------------------------------------
 
   // In this model, the runner queues one handoff run of a PR, and one more for each merge run that ends done: the
-  // merge run pushes a head that no round covers (WT-715). The user can start more from the watch page.
+  // merge run pushes a head that no round covers. The user can start more from the watch page.
   // The code queues more: after a dev run, a failed handoff run does not count (queueHandoff in turns.ts), so a
   // later done turn of the dev run queues the handoff again. This model leaves out the chat turns of a dev run, and
   // a second dev run of the watch opens a new PR (devDone). process.qnt has the bound of the code: oneHandoffPerPr
@@ -289,7 +290,7 @@ module pr {
   val runnerMergesAfterHandoff = PR_WATCHES.forall(watch => pr(watch).mergedBy == ByRunner implies pr(watch).mergedAfterHandoff)
 
   // The overseer merges only a head that a closed round covers: not the head of a merge run that ends done after the
-  // handoff (WT-715).
+  // handoff.
   val overseerMergesReviewedHead = PR_WATCHES.forall(watch => pr(watch).mergedBy == ByOverseer implies pr(watch).mergedAtRound)
 
   // A merge ends a watch at most once, and only a merge does: a closed PR never.
@@ -343,7 +344,7 @@ module pr {
       .expect(and { inv, w.watchDone.get(2), pr(2).mergeDone, pr(2).mergedBy == ByRunner })
 
   // A merge run that ends done after the handoff pushes a new head: the runner and the overseer wait for the next
-  // handoff, which the runner queues (WT-715).
+  // handoff, which the runner queues.
   run runnerWaitsForRoundTest =
     init
       .then(startDev(2, 2)).then(claim(2)).then(devDone(2, false, false))
@@ -449,7 +450,7 @@ module pr {
       .expect(and { inv, not(handoffLost), w.runs.get(6).kind == Handoff, w.runs.get(6).status == Queued, pr(2).autoHandoffs == 1 })
 
   // A merge run that ends done after the handoff queues a second handoff: the done handoff run reviewed an older
-  // head (WT-715).
+  // head.
   run handoffAfterMergeRunTest =
     init
       .then(startDev(2, 2)).then(claim(2)).then(devDone(2, false, false))
@@ -460,7 +461,7 @@ module pr {
 
   // The queue after the merge run fails: the user marks the watch done before it, so the create gets 409, and then
   // reopens it. The overseer cannot merge the head of the merge run, and starts the handoff. After it ends done, the
-  // overseer merges (WT-715).
+  // overseer merges.
   run overseerStartsHandoffAfterMergeTest =
     init
       .then(startDev(2, 2)).then(claim(2)).then(devDone(2, false, false))
@@ -521,7 +522,7 @@ module pr {
       .then(queueHandoff(2, 6))
       .expect(and { inv, handoffLost, w.runs.get(6).status == NoRun, pr(2).autoHandoffs == 0 })
 
-  // A failed handoff run does not count after a merge run: the runner queues the handoff again (WT-715).
+  // A failed handoff run does not count after a merge run: the runner queues the handoff again.
   run failedHandoffTest =
     init
       .then(startDev(2, 2)).then(claim(2)).then(devDone(2, false, false))
