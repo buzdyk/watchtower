@@ -345,7 +345,7 @@ export function createClaim({
       }
       // As at a stop before a resume turn: the interrupt gives the run a runner-restarted wakeup, and the next runner
       // puts it back in the queue. A 409 RUN_IS_STOPPED is the stop by the user. The line names the step and the
-      // signal that its process got: "abort" for a step with no process of the run.
+      // signal that its process got: "abort" for a step whose process the stop does not signal.
       if (!started && runnerStop.signal.aborted) {
         log(
           `run ${r.id}: the runner stopped during ${at.name} of the setup (${at.signal ?? "abort"}). ` +
