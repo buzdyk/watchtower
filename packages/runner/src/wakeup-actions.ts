@@ -40,7 +40,7 @@ export function createWakeupActions({
   // dev_after_scoping of the settings of the team, at each publish.
   devAfterScoping: () => DevAfterScoping;
   // The worktree of the run, made again when the sweep removed it.
-  liveWorktree: (r: Run, worktree: string) => Promise<string>;
+  liveWorktree: (r: Run, worktree: string) => Promise<{ path: string; made: boolean }>;
   // A sync of the Linear issues. False when it failed or the runner stopped during it.
   syncIssues: (force?: boolean) => Promise<boolean>;
   // True after stop().
@@ -164,7 +164,7 @@ export function createWakeupActions({
     let cwd: string;
     let prHead: string;
     try {
-      cwd = await liveWorktree(r, r.worktree);
+      cwd = (await liveWorktree(r, r.worktree)).path;
       const pr = await github.prHead({ cwd, url: `https://github.com/${round.repo}/pull/${round.pr}` });
       // A push for a merged or closed PR moves its branch or makes it again, and the replies go on a closed PR.
       if (pr.state !== "OPEN") return finish(`The PR is ${pr.state.toLowerCase()}. The send posts and resolves nothing more.`);

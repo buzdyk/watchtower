@@ -1155,8 +1155,9 @@ export const WAITING_STATUSES: readonly string[] = ["Backlog", "Scoping", SCOPED
 export const SIGHTING_DEV_STATUSES: readonly string[] = ["Backlog", SCOPED_STATUS];
 
 // The body of POST /watches/:id/pr: the pull request of the watch. It replaces the PR that the watch had.
-// Only a GitHub pull request URL: the runner compares PRs by their /pull/<n> part, so any other URL makes
-// each handoff, merge and answer run fail. The number <n> has no leading zero.
+// Only a GitHub pull request URL: the runner compares PRs by their /pull/<n> part, and the open PR of a branch
+// also by the current name of its repo on GitHub. Any other URL makes each handoff, merge and answer run fail.
+// The number <n> has no leading zero.
 // openedAt is the time that the PR opened on GitHub. With no openedAt, the API writes the time of the call.
 export const SetWatchPr = z.object({
   prUrl: z.string().regex(/^https:\/\/github\.com\/[^/\s?#]+\/[^/\s?#]+\/pull\/[1-9]\d*$/, "not a GitHub pull request URL"),
