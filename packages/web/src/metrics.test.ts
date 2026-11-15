@@ -108,7 +108,7 @@ describe("runTime", () => {
 });
 
 describe("waitsByReason", () => {
-  it("counts the waits of each reason, the reason with the most waits first, and a turn with no wakeup as no wakeup", () => {
+  it("counts the waits of each reason, the reason with the most waits first, reasons with the same count by name, and a turn with no wakeup as no wakeup", () => {
     const dev = TURN_PRS[0]!.runs[0]!;
     const t = (n: number, queuedAt: string, startedAt: string, endedAt: string, wakeupReason: MetricsTurn["wakeupReason"]): MetricsTurn => ({
       n,
@@ -125,6 +125,12 @@ describe("waitsByReason", () => {
       { reason: "usage limit", waits: 2, spread: { p50: 30 * MIN, p90: H } },
       { reason: "answer", waits: 1, spread: { p50: H, p90: H } },
       { reason: "no wakeup", waits: 1, spread: { p50: 20 * MIN, p90: 20 * MIN } },
+    ]);
+    // A wait for a stop, then a wait for a drain: the same count, so drain comes first.
+    const cut = [t(1, "09:00", "09:00", "09:10", null), t(2, "09:20", "09:20", "09:30", "run-stopped"), t(3, "10:00", "10:00", "10:10", "drained")];
+    expect(waitsByReason([{ ...dev, id: "r54", turns: cut }])).toEqual([
+      { reason: "drain", waits: 1, spread: { p50: 30 * MIN, p90: 30 * MIN } },
+      { reason: "stop", waits: 1, spread: { p50: 10 * MIN, p90: 10 * MIN } },
     ]);
   });
 });
