@@ -189,6 +189,28 @@ describe("handoff shape", () => {
     expect(row).toHaveTextContent("Proof shots, Jev was not sure, 0% that output proof is enough");
   });
 
+  it("shows the range of a shape as short SHAs with a link to the compare view, and the count of commits (WT-895)", () => {
+    const from = "a".repeat(40);
+    const to = "b".repeat(40);
+    const range = { from, to, commits: [to, "c".repeat(40)], files: ["a.ts"] };
+    const row = card(run({ kind: "handoff", issue: "WT-1", prUrl: "https://github.com/o/r/pull/9", handoffShape: shape({ range }) }));
+    expect(row).toHaveTextContent("Range aaaaaaa..bbbbbbb, 2 commits");
+    expect(within(row).getByRole("link", { name: "aaaaaaa..bbbbbbb" })).toHaveAttribute("href", `https://github.com/o/r/compare/${from}..${to}`);
+  });
+
+  it("shows the range with no link for a run with no PR, and one commit in the singular (WT-895)", () => {
+    const range = { from: "a".repeat(40), to: "b".repeat(40), commits: ["b".repeat(40)], files: null };
+    const row = handoff(shape({ range }));
+    expect(row).toHaveTextContent("Range aaaaaaa..bbbbbbb, 1 commit");
+    expect(within(row).queryByRole("link", { name: "aaaaaaa..bbbbbbb" })).toBeNull();
+  });
+
+  it("shows no range for a shape with no range (WT-895)", () => {
+    const row = handoff(shape());
+    expect(row).toHaveTextContent("Proof shots");
+    expect(row).not.toHaveTextContent("Range");
+  });
+
   it("shows no shape for a run with handoffShape null", () => {
     const row = handoff(null);
     expect(row).not.toHaveTextContent("Proof");

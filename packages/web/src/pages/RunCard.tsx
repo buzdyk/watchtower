@@ -5,6 +5,7 @@ import { type HandoffShape, type Run, type ShapeReason } from "@watchtower/contr
 import { versionPath } from "../bundles.ts";
 import { useClient } from "../client.tsx";
 import { CopySha, CopyValue } from "../components/CopyButton.tsx";
+import { githubRepoUrl } from "../components/MergeVerdict.tsx";
 import { WatchIconLink } from "../components/IconLinks.tsx";
 import { UsageLine } from "../components/UsageLine.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
@@ -127,7 +128,23 @@ export function HandoffShapeLine({ run }: { run: Run }) {
         sureAt={shape.lightThreshold}
       />
       {shape.model && <span>Jev model {shape.model}</span>}
+      {shape.range && <ShapeRange range={shape.range} prUrl={run.prUrl} />}
     </p>
+  );
+}
+
+// The range of a handoff run after a merge run (ADR 0031): the review and the proof read only its commits. The short
+// SHAs link to the compare view with two dots, the change from the first SHA to the second. With no GitHub PR, the
+// short SHAs show with no link.
+function ShapeRange({ range, prUrl }: { range: NonNullable<HandoffShape["range"]>; prUrl: string | null }) {
+  const repo = prUrl ? githubRepoUrl(prUrl) : null;
+  const text = `${range.from.slice(0, 7)}..${range.to.slice(0, 7)}`;
+  const count = range.commits.length;
+  return (
+    <span>
+      Range {repo ? <a href={`${repo}/compare/${range.from}..${range.to}`} target="_blank" rel="noreferrer">{text}</a> : text}, {count}{" "}
+      {count === 1 ? "commit" : "commits"}
+    </span>
   );
 }
 
