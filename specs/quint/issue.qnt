@@ -59,7 +59,14 @@
 //   resume        resume() in poll.ts with the answers of segment 1, and ackStart their acks at the start of the
 //                 turn. A scoping run on an issue and a dev run read the live issue first, before the change to
 //                 running and its 409: closed (isClosed) fails the run and acks the answers, with no turn (WT-674),
-//                 also when the watch is done or another run is active.
+//                 also when the watch is done or another run is active. The PATCH that fails the run carries
+//                 closeQuestions: each open question of the run gets an answer from watchtower, with no wakeup
+//                 (WT-704). The poll starts the restart wakeup of an interrupted run first (resumeCut).
+//   interrupt     POST /runs/:id/interrupt (interruptRun in base.qnt): the runner stops in a turn, or the turn ends
+//                 at a usage limit. The run is interrupted with a runner-restarted or usage-limit wakeup.
+//   resumeCut     resume() in poll.ts with that wakeup, on the interrupted run: the turn goes on, also with an open
+//                 question, and gets the answers when the run has no open question. A closed issue refuses it as
+//                 in resume: the run fails, its open questions close, and the runner acks the wakeup (WT-704).
 //   resumeChat    resume() in poll.ts with a chat-reply wakeup, and ackChat its ack at the start of the turn. A
 //                 scoping run on an issue and a dev run read the live issue first, before the change to running and
 //                 its 409: closed (isClosed) gives no turn, and the run keeps its status (WT-674). The ack has
@@ -354,8 +361,23 @@ module issue {
   // withdraws them. No run starts on a closed issue, so a message that waits would block Mark done.
   def refuseChat(r: int, b: Set[Wakeup]): World = refuseChatIds(w, r, b.map(k => k.id))
 
+
+  // closeQuestions of PATCH /runs/:id (WT-704): each open question of r gets an answer from watchtower, with no wakeup.
+  // The failed run reads no answer, so an open question would block Mark done and have no run to resume.
+  pure def closeQuestions(x: World, r: int): World =
+    openQuestions(x, r).fold(x, (y, q) => setQuestion(y, q, z => { ...z, status: Answered, answeredBy: ByWatchtower, answeredAt: x.clock }))
+
+  // The refused resume of r, in one write: the run fails and its open questions close. Then the runner acks b.
+  pure def failRefused(x: World, r: int, b: Set[Wakeup]): World =
+    { ...x, wakeups: x.wakeups.map(k => if (b.contains(k)) { ...k, acked: true } else k) }
+      .refuse(b)
+      .setRun(r, y => { ...y, status: Failed })
+      .closeQuestions(r)
+
+
   // resume() with the answers (segment 1). The turn of an answer is not a chat turn. The read of the issue comes
   // before the change to running, so a refused resume needs no canResume: it fails the run, then acks the answers.
+  // The poll starts the restart wakeup of an interrupted run first: resumeCut.
   action resume(r: int): bool = {
     val b = S1::batch(r)
     val x = w.runs.get(r)
@@ -363,12 +385,10 @@ module issue {
       b.size() > 0,
       not(hasOpenQuestion(w, r)),
       x.status != Running,
+      x.status != Interrupted,
       not(x.stopped),
       if (resumeRefused(r))
-        S1::w' = { ...w, wakeups: w.wakeups.map(k => if (b.contains(k)) { ...k, acked: true } else k) }
-          .refuse(b)
-          .setRun(r, z => { ...z, status: Failed })
-          .tick()
+        S1::w' = failRefused(w, r, b).tick()
       else all {
         S1::canResume(r),
         S1::w' = { ...w, wakeups: w.wakeups.map(k => if (b.contains(k)) { ...k, given: k.given + 1 } else k) }
@@ -379,6 +399,43 @@ module issue {
     }
   }
   action ackStart(r: int): bool = S1::ackStart(r)
+
+  // The runner stops in a turn of r, or the turn ends at a usage limit (reason). The model stays below LIMIT: the
+  // interrupt that fails a run at LIMIT is out of this segment (runner.qnt has it).
+  action interrupt(r: int, reason: WakeupReason): bool = all {
+    w.runs.get(r).inTurn,
+    Set(RunnerRestarted, UsageLimit).contains(reason),
+    reason == RunnerRestarted implies restartsInARow(w, r) < LIMIT,
+    S1::w' = interruptRun(w, r, reason, 0),
+  }
+
+  // The pending restart or usage-limit wakeups of r.
+  def cutWakeups(r: int): Set[Wakeup] =
+    pending(w).filter(k => k.runId == r and (k.reason == RunnerRestarted or k.reason == UsageLimit))
+
+  // resume() with the restart or usage-limit wakeup of the interrupted run. The turn goes on: it waits again after
+  // the turn when the run has an open question, and else it gets the answers that wait. The runner acks the wakeup
+  // at the start of the turn. A refused resume fails the run and closes its open questions, then acks the wakeup.
+  action resumeCut(r: int): bool = {
+    val b = cutWakeups(r)
+    val watch = runWatch.get(r)
+    val answers = if (hasOpenQuestion(w, r)) Set() else S1::batch(r)
+    all {
+      b.size() > 0,
+      w.runs.get(r).status == Interrupted,
+      // The read of the issue comes before the change to running and its 409, as in resume (WT-701).
+      if (resumeRefused(r)) S1::w' = failRefused(w, r, b).tick()
+      else all {
+        not(w.watchDone.get(watch)),
+        activeRuns(w, watch).exclude(Set(r)).size() == 0,
+        S1::w' = { ...w, wakeups: w.wakeups.map(k =>
+            if (b.contains(k)) { ...k, acked: true, given: k.given + 1 } else if (answers.contains(k)) { ...k, given: k.given + 1 } else k) }
+          .setRun(r, x => { ...x, status: Running, inTurn: true, asked: hasOpenQuestion(w, r), keepWaiting: false })
+          .onClosed(r)
+          .tick(),
+      },
+    }
+  }
   action endWaiting(r: int): bool = S1::endWaiting(r)
   // POST /runs/:id/stop (base.qnt, WT-697).
   action stop(r: int): bool = S1::stop(r)
@@ -494,12 +551,14 @@ module issue {
     nondet rs = Set(Waiting, Done, Failed).oneOf()
     nondet needsUser = Bool.oneOf()
     nondet auto = Bool.oneOf()
+    nondet cut = Set(RunnerRestarted, UsageLimit).oneOf()
     any {
       createIssue(i, s), moveIssue(i, s), sync(i), hint(i, h),
       decide(d, i, a, watch, r), createWatch(i, kind, watch, r),
       startRun(watch, r, kind), complete(i), markDone(watch), reopen(watch), sendMessage(watch),
       claim(r), ask(r, q, needsUser), answer(d, q), resume(r), ackStart(r), endWaiting(r),
       saveSpec(r), endTurn(r, rs), resumeChat(r), ackChat(r), publish(i), queueDev(i, r, auto), stop(r),
+      interrupt(r, cut), resumeCut(r),
     }
   }
 
@@ -544,12 +603,14 @@ module issue {
     not(w.wakeups.exists(j => j.reason == ChatReply and runWatch.get(j.runId) == watch and j.id > k.id)),
   } implies w.msgWaits.get(watch)))
 
-  // Each answer has one wakeup, except an answer to a question of a stopped run. Only the stop drops an answer.
+  // Each answer has one wakeup, except an answer to a question of a stopped run, and an answer from watchtower to a
+  // question of a run that a refused resume failed (WT-704). Only the stop drops an answer.
   val noLostAnswer = QUESTIONS.forall(q => {
     val question = w.questions.get(q)
     val stopped = w.runs.get(question.runId).stopped
+    val closed = question.answeredBy == ByWatchtower
     question.status == Answered implies and {
-      S1::answerWakeups(q).size() == 1 or (stopped and S1::answerWakeups(q).size() == 0),
+      S1::answerWakeups(q).size() == 1 or ((stopped or closed) and S1::answerWakeups(q).size() == 0),
       S1::answerWakeups(q).forall(k => (k.acked and not(k.delivered)) implies stopped),
     }
   })
@@ -911,6 +972,31 @@ module issue {
       .expect(and { inv, not(canCreateWatch(1, Scoping)) })
       .then(reopen(2))
       .expect(and { inv, not(canStartRun(2, Scoping)) })
+
+  // The runner stops in the turn of a scoping run that asked, and the user closes the issue. The resume of the restart
+  // wakeup reads Linear and fails the run. The same write answers the open question from watchtower, with no wakeup,
+  // so Mark done passes (WT-704).
+  run scopingRestartOnClosedTest =
+    init
+      .then(createIssue(1, InScoping)).then(sync(1))
+      .then(decide(ByUser, 1, Scope, 2, 2)).then(claim(2)).then(ask(2, 1, false)).then(interrupt(2, RunnerRestarted))
+      .expect(and { inv, w.runs.get(2).status == Interrupted, w.questions.get(1).status == Open, not(canMarkDone(2)) })
+      .then(moveIssue(1, IssueCanceled)).then(resumeCut(2))
+      .expect(and {
+        inv, S1::openQuestionHasActiveRun, w.runs.get(2).status == Failed, not(w.runs.get(2).inTurn),
+        w.questions.get(1).status == Answered, w.questions.get(1).answeredBy == ByWatchtower,
+        S1::answerWakeups(1) == Set(), pending(w) == Set(), w.startsOnClosed == Set(), canMarkDone(2),
+      })
+      .then(markDone(2))
+      .expect(and { inv, w.watchDone.get(2) })
+
+  // On an open issue, the resume of the restart wakeup goes on with the turn, and the run waits for the answer again.
+  run scopingRestartOnOpenTest =
+    init
+      .then(createIssue(1, InScoping)).then(sync(1))
+      .then(decide(ByUser, 1, Scope, 2, 2)).then(claim(2)).then(ask(2, 1, false)).then(interrupt(2, UsageLimit))
+      .then(resumeCut(2)).then(endTurn(2, Waiting))
+      .expect(and { inv, w.runs.get(2).status == Waiting, w.questions.get(1).status == Open, pending(w) == Set() })
 
   // The user stops the scoping run that holds the draft: Scoping complete is refused (requireNotStopped).
   run stopDraftTest =
