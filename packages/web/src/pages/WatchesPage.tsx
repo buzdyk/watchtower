@@ -444,7 +444,7 @@ function InProgressCard({ watch }: { watch: InProgressWatch }) {
         {watch.prUrl && <PrLink url={watch.prUrl} />}
         {watch.prUrl && watch.prMergedAt && <PrMergedBadge />}
         {watch.openQuestions > 0 && (
-          <span className="badge badge-waiting">{plural(watch.openQuestions, "open question", "open questions")}</span>
+          <span className="badge badge-waiting">{plural(watch.openQuestions, "question that waits", "questions that wait")}</span>
         )}
         {watch.unfiledExtractions > 0 && (
           <span className="badge badge-unfiled">

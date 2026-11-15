@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { eq, inArray } from "drizzle-orm";
 import { findings, reviews, runs, watches } from "../src/db/schema.ts";
-import { agentRun, answerInput, findingInput, issueInput, questionInput, reviewInput, setup } from "./helpers.ts";
+import { END_RUNNER, agentRun, answerInput, findingInput, issueInput, questionInput, reviewInput, setup } from "./helpers.ts";
 
 // No route starts a review run yet, so the test writes it to the store, in the watch of the author run.
 async function reviewRun(db: Awaited<ReturnType<typeof setup>>["db"], author: { watchId: string | null; issue: string | null }) {
@@ -66,7 +66,7 @@ describe("done", () => {
     const withIssue = await client.watches.create({ issue: "WT-1" });
     await client.runs.update(withIssue.run.id, { status: "done" });
     const dev = await client.runs.create({ watchId: withIssue.watch.id, kind: "dev" });
-    await client.runs.update(dev.id, { status: "done" });
+    await client.runs.update(dev.id, { status: "done", runner: END_RUNNER });
     await client.watches.done(withIssue.watch.id);
     const other = await client.watches.create({ issue: "WT-2", prompt: "Look at the logs" });
     await client.runs.addMessage(other.run.id, { text: "The runner stops." });
@@ -101,20 +101,18 @@ describe("done", () => {
     const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
     await db.insert(watches).values([
       { ...watch(id(1), "WT-1", at), mergeDoneAt: at, doneBy: "watchtower", doneReason: "left-team" },
-      { ...watch(id(2), null, at), doneBy: "watchtower" },
-      { ...watch(id(3), null, at), doneBy: "watchtower" },
+      { ...watch(id(2), null, at), doneBy: "watchtower", doneReason: "run-end" },
+      // A run-end close of a watch that a merge closed before.
+      { ...watch(id(3), "WT-3", at), mergeDoneAt: earlier, doneBy: "watchtower", doneReason: "run-end" },
       { ...watch(id(4), "WT-4", at), mergeDoneAt: earlier, doneBy: "watchtower", doneReason: "left-team" },
       { ...watch(id(5), "WT-5", at), doneBy: "watchtower" },
       // A Mark done after a reopen of a merged watch, and a done watch from before done_by.
       { ...watch(id(6), "WT-6", at), mergeDoneAt: earlier, doneBy: "user" },
       watch(id(7), "WT-7", at),
     ]);
-    // An ops run that ended at done_at by its status_at, and a check run that ended at done_at by its updated_at.
+    // A run that ended at done_at with no done_reason run-end does not end the watch.
     await db.insert(runs).values([
-      { id: randomUUID(), watchId: id(2), kind: "ops", status: "done", createdAt: earlier, updatedAt: "2026-10-05T00:00:00.000Z", statusAt: at },
-      { id: randomUUID(), watchId: id(3), kind: "check", status: "done", createdAt: earlier, updatedAt: at, statusAt: earlier },
-      // A dev run that ended at done_at does not end the watch.
-      { id: randomUUID(), watchId: id(5), issue: "WT-5", kind: "dev", status: "done", createdAt: earlier, updatedAt: at, statusAt: at },
+      { id: randomUUID(), watchId: id(5), issue: "WT-5", kind: "check", status: "done", createdAt: earlier, updatedAt: at, statusAt: at },
     ]);
 
     const rows = await client.done.list();

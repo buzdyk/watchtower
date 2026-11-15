@@ -160,11 +160,11 @@ function TeamSync({ team }: { team: string }) {
   );
 }
 
-// An open question with the watch of its run. Its messages are on the watch page.
+// A question that waits, with the watch of its run. Its messages are on the watch page.
 type OpenQuestion = { question: Question; watchId: string | null };
 
-// The open questions, newest first. The user answers each one in its row, or on the page of its
-// watch. The list comes from the shared load of the open questions, so the page and the count in the
+// The questions that wait, newest first. The user answers each one in its row, or on the page of its
+// watch. The list comes from the shared load of the questions that wait, so the page and the count in the
 // nav show the same list. The runs give the watch of each question, for the link to the watch page. A
 // failed load of the runs does not fail the page: a question with no loaded run shows no link to a
 // watch. A question answered on the watch page leaves the page on the next load.
@@ -186,13 +186,13 @@ export function QuestionsPage() {
     <PageBody
       title="Questions"
       state={{ ...shared, data: shown }}
-      empty="No open questions."
+      empty="No questions that wait."
       intro={
         <>
           <NotifyButton />
-          <NewCount list={shared.data} one="question" many="questions" />
+          <NewCount list={shared.data} one="question" many="questions" words={["question that waits", "questions that wait"]} />
           {/* The status is in the page before the holds, so a screen reader reads a line when its hold starts.
-              A hold loads the disks of its team only while the team has an open question: with none, no answer of
+              A hold loads the disks of its team only while the team has a question that waits: with none, no answer of
               the team waits. */}
           <div role="status">{shown && <QuestionHolds shown={shown} />}</div>
         </>

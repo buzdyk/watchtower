@@ -185,6 +185,9 @@ export const Question = z.object({
   recommendation: z.string(),
   context: z.string(),
   status: QuestionStatus,
+  // True while the question waits for an answer: it is open, its run is not stopped and its watch is not done.
+  // Derived: status stays open. An answer to an open question that does not wait is stored, and resumes no run.
+  waits: z.boolean(),
   answer: Answer.nullable(),
   adr: AdrUrl.nullable(),
   createdAt: Timestamp,
@@ -248,6 +251,12 @@ export const AnswerQuestion = z
 export const UpdateQuestion = z.object({
   adr: AdrUrl.nullable(),
 });
+
+// The query of GET /questions. waits=true: only the questions that wait (Question.waits). A question that waits is
+// open, so the filter needs no status.
+export const QuestionsQuery = Question.pick({ status: true, issue: true, runId: true })
+  .partial()
+  .extend({ waits: z.literal("true").optional() });
 
 // --- Reviews -----------------------------------------------------------------
 
@@ -803,6 +812,23 @@ const OLD_SHAPE_THRESHOLD = 0.8;
 // The limit of the size rule that the read gives a stored shape with a Jev answer and no skimMaxLines key: the fixed
 // limit of the pick before WT-834.
 const OLD_SHAPE_SKIM_MAX_LINES = 50;
+// The most commits and the most files that the range of a shape records.
+export const REVIEW_RANGE_COMMITS_MAX = 50;
+export const REVIEW_RANGE_FILES_MAX = 100;
+// The changes after the newest closed review round (ADR 0031). from: the coversSha of the round. to: the head at the
+// pick. commits: the commits from from to to with changes of their own (ownCommits of MergeInput), the newest first.
+// A clean merge of the base has no changes of its own, so it is not in commits. files: the paths that the own changes
+// of the commits change, sorted, at most REVIEW_RANGE_FILES_MAX. Null when the pick did not read them: no Jev token,
+// or a failed read.
+export const ReviewRange = z
+  .object({
+    from: Sha,
+    to: Sha,
+    commits: z.array(Sha).min(1).max(REVIEW_RANGE_COMMITS_MAX),
+    files: z.array(z.string().min(1)).max(REVIEW_RANGE_FILES_MAX).nullable(),
+  })
+  .refine((range) => range.from !== range.to, { message: "a range has commits after from", path: ["to"] });
+export type ReviewRange = z.infer<typeof ReviewRange>;
 // The shape of a handoff run (ADR 0031). The safe side is shots and full. The refine accepts only a shape that the
 // rules of the pick can give. It does not check the probabilities against the thresholds: HandoffShape does.
 const ShapeFields = z
@@ -826,6 +852,9 @@ const ShapeFields = z
     // The paths of the branch that matched the fullReviewPaths of the settings of the team at the pick (rule 4),
     // sorted, at most REVIEW_PATHS_MAX. [] when none matched. Null when no Jev answer.
     reviewPaths: z.array(z.string().min(1)).max(REVIEW_PATHS_MAX).nullable(),
+    // The range of a handoff run after a merge run (ADR 0031): the review and the pick read only the commits of the
+    // range. No key: the review and the pick read the branch against its base.
+    range: ReviewRange.optional(),
   })
   .superRefine((shape, ctx) => {
     const fail = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
@@ -842,6 +871,8 @@ const ShapeFields = z
         if (shape[key] !== null) fail(key, "a shape with no Jev answer has no Jev model, no probabilities, no thresholds and no size limit");
       }
       if (shape.reviewPaths !== null) fail("reviewPaths", "a shape with no Jev answer has no review paths");
+      // The fullHandoff flag of the watch reviews the whole branch.
+      if (shape.proofReason === "user" && shape.range !== undefined) fail("range", "the user override reviews the whole branch");
       return;
     }
     // Rules 3 and 4: Jev answered.
@@ -1352,7 +1383,8 @@ export const UpdateRun = z
     // running with it makes the turn of the run the turn of this process. A second runner that read the same
     // wakeup is not a retry: it gets 409 RUN_IS_RUNNING. A change to waiting, done or failed with it gets 409
     // RUN_TURN_OF_OTHER_RUNNER when the turn of the run is of another process, or when the run is interrupted.
-    // That change keeps the runner of the turn. Without it: no check.
+    // That change keeps the runner of the turn. Without it: no check of the turn, and a change to done of a dev run
+    // with no PR after the write, or a clear of the PR of a done dev run, gets 409 DEV_RUN_DONE_NEEDS_PR.
     runner: z.uuid(),
     // Only with status failed. Each open question of the run gets this answer, from watchtower, with no wakeup, in the
     // write that fails the run: no run reads the answer, and the open question does not block Mark done (WT-704).
@@ -1426,6 +1458,9 @@ export const RUN_TURN_OF_OTHER_RUNNER = "the turn of the run is of another runne
 // status or an error, a heartbeat, a publish of the draft of the run, a question of the run, or a finding of a
 // review of the run.
 export const RUN_IS_STOPPED = "the run is stopped";
+// The error of the 409 of a PATCH with no runner to done of a dev run with no PR, or that clears the PR of a done dev
+// run. The end of the runner checks for a hand back or a document with no branch work (ADR 0028).
+export const DEV_RUN_DONE_NEEDS_PR = "only the runner ends a dev run with no PR done";
 // The error of the 409 of a PATCH with handoffShape or handedBack on a run that is not a handoff run.
 export const NOT_A_HANDOFF_RUN = "the run is not a handoff run";
 // The error of the 409 of a PATCH with handoffShape on a run that has another shape: the runner sets it once.
@@ -2057,7 +2092,7 @@ export const InProgressWatch = Watch.extend({
   doneRuns: z.number().int().nonnegative(),
   // The newest run. Null for a watch with no run.
   latestRun: Run.nullable(),
-  // The open questions of the runs of the watch.
+  // The questions of the runs of the watch that wait (Question.waits).
   openQuestions: z.number().int().nonnegative(),
   unfiledExtractions: z.number().int().nonnegative(),
   // True while a user message waits for the agent.

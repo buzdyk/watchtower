@@ -5,6 +5,7 @@ import type { GitHubPort } from "./github.ts";
 import type { LinearPort } from "./linear.ts";
 import { haltLine } from "./poll.ts";
 import { retryPost } from "./post.ts";
+import { afterRound } from "./review-range.ts";
 import type { KillResult, ProcessPort } from "./processes.ts";
 import type { Slots } from "./slots.ts";
 
@@ -234,10 +235,11 @@ export function createTurns({
     }
   }
 
-  // Queues one handoff run for each PR of the watch, and one more after each merge run that ends done. A handoff run
-  // with an updatedAt at or after prOpenedAt is for that PR. A merged PR gets none. A failed queue logs one line, and
-  // the run stays done. turnPrUrl: the PR that open_pr gave in the turn, also when the write to the run failed. After
-  // a merge run, the PR is the PR of the watch.
+  // Queues one handoff run for each PR of the watch, and one more after each merge run that ends done with commits of
+  // its own after the newest closed round. That handoff reviews only those commits (ADR 0031). An active handoff run is
+  // for the PR, and a done one when its statusAt is at or after prOpenedAt. A merged PR gets none. A failed queue logs
+  // one line, and the run stays done. turnPrUrl: the PR that open_pr gave in the turn, also when the write to the run
+  // failed. After a merge run, the PR is the PR of the watch.
   // The watch can have runs that do not parse. The ended run r can be one of them: the api stored its done. Only dev
   // runs and handoff runs change the decision. Another run that does not parse, of the kind dev or handoff or with no
   // kind of type string, stops the queue: the runner does not know the state. A run of another kind does not stop it,
@@ -263,17 +265,18 @@ export function createTurns({
       }
       if (!prUrl || !watch.prUrl || !watch.prOpenedAt || watch.prMergedAt || !samePr(prUrl, watch.prUrl)) return;
       const opened = Date.parse(watch.prOpenedAt);
-      // A handoff run counts when its last update is not before the open of the PR, and it did not fail. A handed-back
-      // run counts only after a merge run, until a later dev run ends done (ADR 0039). After a merge run, a done run
-      // counts only after the last merge run that ended done or is r: each merge run pushes an unreviewed head (ADR
-      // 0021). A turn can end on an older merge run. When r does not parse, its place is not known, and no done run
-      // counts. The runs come in the order of their creation.
+      // An ended handoff run counts by its statusAt: a later write to the old run can move its updatedAt past the open
+      // of a newer PR (WT-896). A handed-back run counts only after a merge run, until a later dev run ends done
+      // (ADR 0039). After a merge run, a done run counts only after the last merge run that ended done or is r: each
+      // merge run pushes an unreviewed head (ADR 0021). A turn can end on an older merge run. When r does not parse,
+      // its place is not known, and no done run counts. The runs come in the order of their creation.
       const devDoneAfter = (i: number) => watch.runs.some((d, j) => j > i && d.kind === "dev" && d.status === "done");
       const mergeAt = watch.runs.some((x) => x.id === r.id)
         ? watch.runs.findLastIndex((x) => x.kind === "merge" && (x.status === "done" || x.id === r.id))
         : -1;
       const counts = (x: Run, i: number) => {
-        if (x.kind !== "handoff" || x.status === "failed" || Date.parse(x.updatedAt) < opened) return false;
+        if (x.kind !== "handoff" || x.status === "failed") return false;
+        if (x.status === "done" && Date.parse(x.statusAt) < opened) return false;
         if (x.handedBack) return afterMerge && !devDoneAfter(i);
         return !afterMerge || x.status !== "done" || (mergeAt >= 0 && i > mergeAt);
       };
@@ -292,6 +295,19 @@ export function createTurns({
           return null;
         });
         if (pr?.state !== "OPEN") return;
+        // Only when the merge run made commits with changes of their own after the newest closed round, the test of the
+        // merge verdict: a clean merge of the base passes the verdict as it is (ADR 0021). A PR with no closed round,
+        // or commits that git cannot read, gets the handoff. A failed read logs one line, and the PR gets the handoff.
+        const after = await afterRound({ rounds: client.reviews.list, github, cwd: r.worktree ?? root, prUrl: watch.prUrl, head: `origin/${r.branch}`, base: pr.base }).catch(
+          (err: unknown) => {
+            log(`queue a handoff after run ${r.id}: the commits after the newest round: ${message(err)}`);
+            return null;
+          },
+        );
+        if (after?.kind === "commits" && after.commits.length === 0) {
+          log(`queue a handoff after run ${r.id}: no handoff: no commit with changes of its own after ${after.from.slice(0, 7)}, the head of the newest round`);
+          return;
+        }
       }
       const queued = await client.runs.create({ watchId: r.watchId!, kind: "handoff" });
       log(`run ${queued.id}: queued a handoff of ${watch.prUrl} after run ${r.id}`);

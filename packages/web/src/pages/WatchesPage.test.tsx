@@ -171,7 +171,7 @@ describe("watches in progress", () => {
     expect(within(card).queryByRole("img")).not.toBeInTheDocument();
   });
 
-  it("shows what the watch waits for: open questions, unfiled extractions and a waiting message", async () => {
+  it("shows what the watch waits for: questions that wait, unfiled extractions and a waiting message", async () => {
     const v = view(
       fakeClient({
         inProgress: async () => [
@@ -182,10 +182,10 @@ describe("watches in progress", () => {
       "/watches",
     );
     const [waiting, idle] = (await v.findAllByRole("article")) as [HTMLElement, HTMLElement];
-    expect(waiting).toHaveTextContent("2 open questions");
+    expect(waiting).toHaveTextContent("2 questions that wait");
     expect(waiting).toHaveTextContent("1 unfiled extraction");
     expect(waiting).toHaveTextContent("message waits for the agent");
-    expect(idle).not.toHaveTextContent(/open question|unfiled|message waits/);
+    expect(idle).not.toHaveTextContent(/question|unfiled|message waits/);
     // The badges are on the header line.
     expect(waiting.querySelectorAll(".card-meta .badge")).toHaveLength(3);
   });
@@ -864,7 +864,7 @@ describe("bulk actions", () => {
     await user.click(within(v.getByRole("navigation", { name: "Main" })).getByRole("link", { name: /^Dev/ }));
     const card = await v.findByRole("article", { name: "WT-1: Sync the issues" });
     expect(within(card).getByText("3 of 4 runs done, latest run queued")).toBeInTheDocument();
-    expect(within(card).getByText("1 open question")).toBeInTheDocument();
+    expect(within(card).getByText("1 question that waits")).toBeInTheDocument();
   });
 
   it("counts the new run of a watch that Start dev moves before a load has it", async ({ signal }) => {
