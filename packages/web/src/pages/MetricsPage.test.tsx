@@ -138,6 +138,35 @@ describe("Metrics page", () => {
     ).toBeVisible();
   });
 
+  it("the arrow keys wrap: ArrowLeft on Time selects Jev, ArrowRight on Jev selects Time, and the focus follows", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(fakeClient({ metricsPrs: () => Promise.resolve(METRICS_PRS), metricsJev: () => Promise.resolve(METRICS_JEV) }), RANGE);
+    await within(page(v)).findByRole("region", { name: /^wt v1/ });
+    const [time, jev] = [v.getByRole("tab", { name: "Time" }), v.getByRole("tab", { name: "Jev" })];
+    time.focus();
+    await user.keyboard("{ArrowLeft}");
+    expect(jev).toHaveAttribute("aria-selected", "true");
+    expect(jev).toHaveFocus();
+    await within(page(v)).findByRole("table", { name: /^Extraction hint/ });
+    await user.keyboard("{ArrowRight}");
+    expect(time).toHaveAttribute("aria-selected", "true");
+    expect(time).toHaveFocus();
+  });
+
+  it("Jev: shows the line of the empty extraction table next to the handoff table", async () => {
+    const v = view(fakeClient({ metricsJev: () => Promise.resolve({ extraction: [], handoff: METRICS_JEV.handoff }) }), `${RANGE}&tab=jev`);
+    expect(await within(page(v)).findByText("No extraction hint with a final decision in this range.")).toBeVisible();
+    expect(table(page(v), /^Handoff shape/)).toBeVisible();
+    expect(within(page(v)).queryByRole("table", { name: /^Extraction hint/ })).toBeNull();
+  });
+
+  it("Jev: shows the line of the empty handoff table next to the extraction table", async () => {
+    const v = view(fakeClient({ metricsJev: () => Promise.resolve({ extraction: METRICS_JEV.extraction, handoff: [] }) }), `${RANGE}&tab=jev`);
+    expect(await within(page(v)).findByText("No handoff run with a Jev answer and an outcome in this range.")).toBeVisible();
+    expect(table(page(v), /^Extraction hint/)).toBeVisible();
+    expect(within(page(v)).queryByRole("table", { name: /^Handoff shape/ })).toBeNull();
+  });
+
   it("Jev: shows a line when Jev has no answer with a final decision in the range", async () => {
     const v = view(fakeClient({}), `${RANGE}&tab=jev`);
     expect(await within(page(v)).findByText("No Jev answer with a final decision in this range.")).toBeVisible();
