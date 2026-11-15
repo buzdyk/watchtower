@@ -961,6 +961,38 @@ describe("the runner lease", () => {
       await s.end();
     });
 
+    // The lapse starts and ends while the read of the wakeups of a poll is in flight. The poll then does its work:
+    // the lapse does not abort the poll, so a runner that lapses once still resumes runs.
+    it("resumes a run in a poll whose read of the wakeups a lapse starts and ends in", async () => {
+      const s = await servingTurn();
+      const cut = wakeup({ id: "wr2", runId: "run2", reason: "runner-restarted", refId: "run2" });
+      const gate = deferred();
+      s.fake.wakeups.pending.mockImplementationOnce(async () => {
+        await gate.promise;
+        return [cut];
+      });
+      s.fake.wakeups.pending.mockResolvedValue([cut]);
+      s.fake.runs.get.mockImplementation(async (id: string) => run({ id, issue: "WT-13", status: "interrupted", sdkSessionId: "sdk-2" }));
+      // The next work reads the wakeups, and the read waits.
+      const polls = s.fake.wakeups.pending.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(s.fake.wakeups.pending.mock.calls.length).toBe(polls + 1);
+      s.down(true);
+      await vi.advanceTimersByTimeAsync(s.heldAt.at(-1)! + LEASE_TTL_MS - Date.now());
+      expect(s.aborted()).toBe(1);
+      // A renew during the poll holds the lease again, and ends the lapse.
+      s.down(false);
+      await vi.advanceTimersByTimeAsync(LEASE_RENEW_MS);
+      expect(s.a.logs).toContain("lease: a renew holds the runner lease again. The runner claims and resumes runs again.");
+      expect(s.fake.runs.get).not.toHaveBeenCalledWith("run2");
+
+      gate.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(s.fake.runs.get).toHaveBeenCalledWith("run2");
+      await vi.waitFor(() => expect(s.fake.runs.update).toHaveBeenCalledWith("run2", expect.objectContaining({ status: "running" })));
+      await s.end();
+    });
+
     // The read of the live issue of the run ends after the deadline, and the issue is closed (WT-674). The runner
     // does not hold the lease, so it does not fail the run and does not ack the wakeup.
     it("refuses no run in a poll whose read of the issue the deadline passes", async () => {
