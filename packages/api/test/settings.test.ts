@@ -232,6 +232,65 @@ describe("team settings", () => {
     expect((await call("GET", "/teams/NS/settings")).status).toBe(404);
   });
 
+  // The hold paths of a WT save with autoMerge "rules" keep each default hold path (ADR 0036, Hold paths). The check
+  // runs after the glob shape check and before the 409 checks.
+  const writer = (call: Awaited<ReturnType<typeof setup>>["call"]) => (team: string, base: number | null, s: TeamSettings) =>
+    call("POST", `/teams/${team}/settings/versions`, { base, note: "", settings: s });
+  const dropped = SEED.mergeHoldPaths.filter((p) => p !== "docs/adrs/**" && p !== "packages/runner/src/gate.ts");
+
+  it("a WT write with autoMerge rules that drops a default hold path gets 400 that names each missing path", async () => {
+    const { call } = await setup();
+    const write = writer(call);
+    // A list that drops two: 400 on mergeHoldPaths, and no version.
+    const res = await write("WT", 1, { ...SEED, autoMerge: "rules", mergeHoldPaths: dropped });
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({
+      error: "validation failed",
+      issues: [{ path: "settings.mergeHoldPaths", message: expect.stringContaining("docs/adrs/**, packages/runner/src/gate.ts") }],
+    });
+    // Before the 409 on base.
+    expect((await write("WT", 7, { ...SEED, autoMerge: "rules", mergeHoldPaths: dropped })).status).toBe(400);
+    // After the glob shape check: a bad glob gives the issue of the glob only.
+    const bad = await write("WT", 1, { ...SEED, autoMerge: "rules", mergeHoldPaths: ["/docs/**"] });
+    expect(bad.status).toBe(400);
+    expect(issues(bad.body)).toEqual([expect.stringMatching(/^settings\.mergeHoldPaths\.0: /)]);
+    expect((await call("GET", "/teams/WT/settings/versions")).body).toHaveLength(1);
+  });
+
+  it("a WT write with autoMerge rules that keeps each default hold path gets 201", async () => {
+    const { call } = await setup();
+    const write = writer(call);
+    // A list that keeps each path through a wider glob.
+    const wider = [...SEED.mergeHoldPaths.filter((p) => !p.startsWith("packages/runner/src/")), "packages/runner/src/**"];
+    expect((await write("WT", 1, { ...SEED, autoMerge: "rules", mergeHoldPaths: wider })).status).toBe(201);
+    // The default list.
+    expect((await write("WT", 2, { ...SEED, autoMerge: "rules" })).status).toBe(201);
+  });
+
+  it("a WT write with autoMerge never does not check the hold paths", async () => {
+    const { call } = await setup();
+    expect((await writer(call)("WT", 1, { ...SEED, mergeHoldPaths: dropped })).status).toBe(201);
+  });
+
+  it("a write of another team does not check the hold paths", async () => {
+    const { call } = await setup();
+    const write = writer(call);
+    // Rules, a list that drops nearly each default hold path, then an empty list.
+    expect((await write("NS", null, { ...settings, autoMerge: "rules" })).status).toBe(201);
+    expect((await write("NS", 1, { ...settings, mergeHoldPaths: [] })).status).toBe(201);
+  });
+
+  it("a WT write with autoMerge rules that drops a default hold path gets 400 before the 409 for equal settings", async () => {
+    const { db, call } = await setup();
+    const dropped: TeamSettings = { ...SEED, autoMerge: "rules", mergeHoldPaths: SEED.mergeHoldPaths.filter((p) => p !== "docs/adrs/**") };
+    await db.execute(
+      sql`INSERT INTO team_settings_versions (id, team, number, note, settings, created_at) VALUES (gen_random_uuid(), 'WT', 2, 'old', ${JSON.stringify(dropped)}::jsonb, now())`,
+    );
+    const res = await call("POST", "/teams/WT/settings/versions", { base: 2, note: "", settings: dropped });
+    expect(res.status).toBe(400);
+    expect(issues(res.body)).toEqual([expect.stringMatching(/^settings\.mergeHoldPaths: .*docs\/adrs\/\*\*/)]);
+  });
+
   // ADR 0036, Read: a stored version from before a new key reads with the value of DEFAULT_TEAM_SETTINGS for it, and
   // the read drops a key that the schema does not name.
   it("a stored version with a missing key reads with the default, and an unknown key is dropped", async () => {
