@@ -257,6 +257,7 @@ describe("run stacks", () => {
       ["two worktree names", "/repo/.worktrees/wt-5", "/repo/.worktrees/wt-6", [true, true]],
       ["a worktree, then no worktree", "/repo/.worktrees/wt-5", null, [true, false]],
       ["the same string", "/repo/.worktrees/wt-5", "/repo/.worktrees/wt-5", [false, true]],
+      ["two repos, one worktree name", "/x/.worktrees/wt-5", "/y/.worktrees/wt-5", [false, true]],
     ] as const)("%s", async (_, aWorktree, bWorktree, gives) => {
       const { client } = await setup();
       const a = await client.runs.update((await startRun(client, "WT-1")).id, { status: "running", worktree: aWorktree });

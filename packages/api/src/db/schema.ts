@@ -435,13 +435,15 @@ const oneOwner = (name: string, t: { watchId: AnyPgColumn; chatId: AnyPgColumn }
 // unique indexes of runs back the checks: one for the issue, one for the watch and one for the chat.
 export const activeRunStatuses: RunStatus[] = ["queued", "running", "waiting", "interrupted"];
 
-// The predicate of the indexes. The hand-written migrations give it as SQL with the statuses as literals, and the drift
-// test compares them with this predicate.
 // The name of the worktree of a run: the last segment of runs.worktree. Two strings can name one directory, for example
-// through a symlink, so the newest run of a worktree is the newest run with the same name, as in the runner (ADR 0010).
-// The index runs_worktree_name_newest_idx and the query use this expression, so Postgres uses the index.
+// through a symlink, so the newest run of a worktree is the newest run with the same name (ADR 0010). The runner also
+// uses the name only when the path is in .worktrees/ of its repo. The api does not do this check: it cannot read the
+// paths of the host. The index runs_worktree_name_newest_idx and the query use this expression, so Postgres uses the
+// index.
 export const worktreeName = (worktree: AnyPgColumn) => sql`regexp_replace(${worktree}, '^.*/', '')`;
 
+// The predicate of the indexes. The hand-written migrations give it as SQL with the statuses as literals, and the drift
+// test compares them with this predicate.
 const isActive = (status: AnyPgColumn) => sql`${status} in (${sql.raw(activeRunStatuses.map((s) => `'${s}'`).join(", "))})`;
 
 export const runs = pgTable(
