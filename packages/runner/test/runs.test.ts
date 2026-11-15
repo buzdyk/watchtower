@@ -10503,6 +10503,23 @@ describe("check runs", () => {
       ]);
     });
 
+    it("gives the test tools of a check run the target of a refresh, not the target at the start of the runner", async () => {
+      const script: Script = async function* ({ call }) {
+        yield init("sdk-1");
+        await call("test_start_run", { pr: 123, kind: "handoff" });
+        yield result();
+      };
+      const renamed = fixedRepos("acme/old");
+      const { fake, runner } = setup({ queue: [checkRun()], env, script, repos: renamed, releaseTestPr: 123 });
+      withChecks(fake);
+      fake.watches.list.mockResolvedValue([watchWithRuns({ id: "wt", prUrl: TEST_URL })]);
+      renamed.set("buzdyk/watchtower");
+      await renamed.refresh();
+      await runner.claim();
+      await runner.idle();
+      expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "wt", kind: "handoff" });
+    });
+
     it("posts a review thread with the github of the runner, starts an answer run, and ends done while that run goes on", async () => {
       const script: Script = async function* ({ call }) {
         yield init("sdk-1");
