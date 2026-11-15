@@ -35,6 +35,7 @@ describe("the settings of the team", () => {
       "auto_merge: rules (store v3)",
       "merge_hold_paths: docs/**, Makefile (store v3)",
       "full_review_paths: src/gate.ts (store v3)",
+      "test_paths: **/test/**, **/tests/**, **/__tests__/**, **/spec/**, **/*.test.*, **/*.spec.*, **/*_test.*, **/test_*.* (store v3)",
       "output_proof_threshold: 0.7 (store v3)",
       "light_review_threshold: 0.8 (store v3)",
       "skim_max_lines: 120 (store v3)",
@@ -54,6 +55,7 @@ describe("the settings of the team", () => {
       "auto_merge: never (default: no settings version)",
       `merge_hold_paths: ${DEFAULT_TEAM_SETTINGS.mergeHoldPaths.join(", ")} (default: no settings version)`,
       `full_review_paths: ${DEFAULT_TEAM_SETTINGS.fullReviewPaths.join(", ")} (default: no settings version)`,
+      `test_paths: ${DEFAULT_TEAM_SETTINGS.testPaths.join(", ")} (default: no settings version)`,
       "output_proof_threshold: 0.8 (default: no settings version)",
       "light_review_threshold: 0.8 (default: no settings version)",
       "skim_max_lines: 50 (default: no settings version)",
@@ -112,11 +114,36 @@ describe("the settings of the team", () => {
     expect(lines).toEqual(["settings: the read failed, so the runner keeps the values of store v2: not found"]);
   });
 
-  it("says none for an empty merge_hold_paths and an empty full_review_paths", async () => {
-    const { settings } = holder(fakeApi(version(1, { mergeHoldPaths: [], fullReviewPaths: [] })));
+  it("says none for an empty merge_hold_paths, an empty full_review_paths and an empty test_paths", async () => {
+    const { settings } = holder(fakeApi(version(1, { mergeHoldPaths: [], fullReviewPaths: [], testPaths: [] })));
     const lines = await settings.start();
     expect(lines).toContain("merge_hold_paths: none (store v1)");
     expect(lines).toContain("full_review_paths: none (store v1)");
+    expect(lines).toContain("test_paths: none (store v1)");
+  });
+
+  it("gives the test_paths of a new version to the next pick of a handoff shape: the count of the code lines and the size rule", async () => {
+    const api = fakeApi(version(1, {}), version(2, { testPaths: ["e2e/**"] }), version(3, { testPaths: ["docs/**"] }));
+    const { settings, lines } = holder(api);
+    await settings.start();
+    const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev@1", pOutput: 0.9, pLight: 0.5 })) };
+    const lineCounts = async () => ({
+      files: [
+        { path: "src/a.ts", added: 30, removed: 10 },
+        { path: "e2e/a.spec.ts", added: 120, removed: 0 },
+      ],
+      paths: ["src/a.ts", "e2e/a.spec.ts"],
+    });
+    const pick = teamHandoffShape({ jev, settings: settings.current, lineCounts, log: () => {} });
+    const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", title: "t", description: "d" };
+    // The default **/*.spec.* matches e2e/a.spec.ts.
+    expect(await pick("run1", input)).toMatchObject({ review: "skim", reviewReason: "size", codeLines: 40, testLines: 120 });
+    await settings.refresh();
+    expect(lines).toEqual(["settings: test_paths: e2e/** (store v2)"]);
+    expect(await pick("run2", input)).toMatchObject({ review: "skim", reviewReason: "size", codeLines: 40, testLines: 120 });
+    // No glob matches e2e/a.spec.ts: its lines count as code, over the limit of the size rule.
+    await settings.refresh();
+    expect(await pick("run3", input)).toMatchObject({ review: "full", reviewReason: "jev-unsure", codeLines: 160, testLines: 0 });
   });
 
   it("gives the full_review_paths of a new version to the next pick of a handoff shape, and logs it", async () => {
@@ -190,7 +217,7 @@ describe("the settings of the team", () => {
     const lineCounts = async () => ({ files: [{ path: "a.ts", added: 70, removed: 10 }], paths: ["a.ts"] });
     const pick = teamHandoffShape({ jev, settings: settings.current, lineCounts, log: () => {} });
     const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", title: "t", description: "d" };
-    expect(await pick("run1", input)).toMatchObject({ review: "full", reviewReason: "jev-unsure", skimMaxLines: 50, reviewPaths: [] });
+    expect(await pick("run1", input)).toMatchObject({ review: "full", reviewReason: "jev-unsure", skimMaxLines: 50, reviewPaths: [], codeLines: 80, testLines: 0 });
     await settings.refresh();
     expect(lines).toEqual(["settings: skim_max_lines: 80 (store v2)"]);
     expect(await pick("run2", input)).toMatchObject({ review: "skim", reviewReason: "size", skimMaxLines: 80 });

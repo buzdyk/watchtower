@@ -47,17 +47,21 @@ export const TeamSettings = z.strictObject({
   // The globs of the paths that give a handoff run the full review (ADR 0031, rule 4): the files that change what a
   // run can do. Each pick reads them. Empty: rule 4 never applies.
   fullReviewPaths: z.array(HoldGlob),
+  // The globs of the test files: the size rule counts only the lines of the other files, and the Jev state of
+  // the handoff call gives the lines of the test files apart. A path that no glob matches counts as code. Each pick
+  // reads them.
+  testPaths: z.array(HoldGlob),
   // The most agent turns of the runner at a time. The --max-runs flag of serve goes over it.
   maxRuns: z.number().int().min(1).max(INT4_MAX),
   // The number of the test PR of the release checks (ADR 0027). Null: a check run has no test tools.
   releaseTestPr: z.number().int().positive().max(INT4_MAX).nullable(),
   // The thresholds of the pick of the shape of a handoff run (ADR 0031, rule 3). At or above it, the pOutput of Jev
   // gives output proof, and the pLight of Jev gives light review, unless the size rule gives skim review: with output
-  // proof, a branch of at most skimMaxLines changed lines gets skim. Each pick reads them.
+  // proof, a branch of at most skimMaxLines changed lines in its code files gets skim. Each pick reads them.
   outputProofThreshold: z.number().min(0).max(1),
   lightReviewThreshold: z.number().min(0).max(1),
-  // The limit of the size rule (ADR 0031): the most added and removed lines of a branch that gets skim review. Each
-  // pick reads it.
+  // The limit of the size rule (ADR 0031): the most added and removed lines of the code files of a branch that gets
+  // skim review. The lines of the test files do not count. Each pick reads it.
   skimMaxLines: z.number().int().min(0).max(INT4_MAX),
   // The model and the effort that the runner passes to query() for each turn of a run of the kind, and for its search
   // session. Each turn reads them.
@@ -116,6 +120,7 @@ export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
     "packages/runner/src/test-tools.ts",
     "packages/runner/src/pr-url.ts",
   ],
+  testPaths: ["**/test/**", "**/tests/**", "**/__tests__/**", "**/spec/**", "**/*.test.*", "**/*.spec.*", "**/*_test.*", "**/test_*.*"],
   maxRuns: 5,
   releaseTestPr: null,
   outputProofThreshold: 0.8,
@@ -160,6 +165,7 @@ export const StoredTeamSettings = z.object({
   autoMerge: AutoMerge.default(DEFAULT_TEAM_SETTINGS.autoMerge),
   mergeHoldPaths: TeamSettings.shape.mergeHoldPaths.default(() => [...DEFAULT_TEAM_SETTINGS.mergeHoldPaths]),
   fullReviewPaths: TeamSettings.shape.fullReviewPaths.default(() => [...DEFAULT_TEAM_SETTINGS.fullReviewPaths]),
+  testPaths: TeamSettings.shape.testPaths.default(() => [...DEFAULT_TEAM_SETTINGS.testPaths]),
   maxRuns: TeamSettings.shape.maxRuns.default(DEFAULT_TEAM_SETTINGS.maxRuns),
   releaseTestPr: TeamSettings.shape.releaseTestPr.default(DEFAULT_TEAM_SETTINGS.releaseTestPr),
   outputProofThreshold: TeamSettings.shape.outputProofThreshold.default(DEFAULT_TEAM_SETTINGS.outputProofThreshold),

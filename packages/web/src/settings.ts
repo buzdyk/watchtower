@@ -4,7 +4,7 @@ import { type Effort, HOLD_GLOB_MESSAGE, INT4_MAX, isHoldGlob, type RunKind, typ
 export const SETTING_GROUPS = [
   { title: "Merge", keys: ["mergeMain", "autoMerge", "mergeHoldPaths"] },
   { title: "Flow", keys: ["handoffAfterDev", "devAfterScoping"] },
-  { title: "Review", keys: ["fullReviewPaths", "outputProofThreshold", "lightReviewThreshold", "skimMaxLines"] },
+  { title: "Review", keys: ["fullReviewPaths", "testPaths", "outputProofThreshold", "lightReviewThreshold", "skimMaxLines"] },
   { title: "Capacity", keys: ["maxRuns", "releaseTestPr"] },
   { title: "Models", keys: ["runModels"] },
 ] as const satisfies readonly { title: string; keys: readonly (keyof TeamSettings)[] }[];
@@ -21,6 +21,7 @@ export const SETTING_LABELS: Record<SettingKey, string> = {
   autoMerge: "Auto merge",
   mergeHoldPaths: "Merge hold paths",
   fullReviewPaths: "Full review paths",
+  testPaths: "Test paths",
   maxRuns: "Max runs",
   releaseTestPr: "Release test PR",
   outputProofThreshold: "Output proof threshold",
@@ -74,7 +75,7 @@ export const valueText = (value: TeamSettings[SettingKey]): string =>
         ? Object.entries(value).map(([kind, entry]) => `${kind}: ${runModelText(entry!)}`).join("\n") || "none"
         : String(value);
 
-// The globs of the text of a list of globs (the merge hold paths, the full review paths): one on each line. A blank
+// The globs of the text of a list of globs (the merge hold paths, the full review paths, the test paths): one on each line. A blank
 // line is not a glob.
 export const holdGlobs = (text: string): string[] => text.split("\n").filter((line) => line.trim() !== "");
 

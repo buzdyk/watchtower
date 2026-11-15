@@ -24,6 +24,7 @@ const NAMES: Record<keyof TeamSettings, string> = {
   autoMerge: "auto_merge",
   mergeHoldPaths: "merge_hold_paths",
   fullReviewPaths: "full_review_paths",
+  testPaths: "test_paths",
   outputProofThreshold: "output_proof_threshold",
   lightReviewThreshold: "light_review_threshold",
   skimMaxLines: "skim_max_lines",
@@ -164,7 +165,7 @@ export function createTeamSettings({
 // The value of the setting as the log gives it.
 function show(key: keyof TeamSettings, settings: TeamSettings): string {
   const value = settings[key];
-  if (key === "mergeHoldPaths" || key === "fullReviewPaths") return (value as string[]).length > 0 ? (value as string[]).join(", ") : "none";
+  if (key === "mergeHoldPaths" || key === "fullReviewPaths" || key === "testPaths") return (value as string[]).length > 0 ? (value as string[]).join(", ") : "none";
   if (key === "releaseTestPr") return value === null ? "none" : `#${value}`;
   if (key === "runModels") {
     const entries = Object.entries(settings.runModels);

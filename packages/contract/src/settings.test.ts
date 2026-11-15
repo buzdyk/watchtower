@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as index from "./index.ts";
+import { globRegex } from "./merge.ts";
 import { DEFAULT_TEAM_SETTINGS, missingHoldPaths, REQUIRED_HOLD_PATHS, SettingsVersion, StoredTeamSettings, TeamSettings, WriteSettingsVersion } from "./settings.ts";
 
 describe("settings.ts", () => {
@@ -66,6 +67,29 @@ describe("settings.ts", () => {
     for (const bad of [["/docs/**"], ["./a.ts"], ["docs/"], ["{a,b}.ts"], [""], [" a.ts"], "docs/**", null]) {
       expect(write({ ...DEFAULT_TEAM_SETTINGS, fullReviewPaths: bad }), JSON.stringify(bad)).toBe(false);
     }
+  });
+
+  it("reads a version with no testPaths key with the default list, and a write needs a list of hold globs (WT-916)", () => {
+    const { testPaths: _t, ...old } = DEFAULT_TEAM_SETTINGS;
+    expect(DEFAULT_TEAM_SETTINGS.testPaths).toEqual(["**/test/**", "**/tests/**", "**/__tests__/**", "**/spec/**", "**/*.test.*", "**/*.spec.*", "**/*_test.*", "**/test_*.*"]);
+    expect(StoredTeamSettings.parse(old).testPaths).toEqual(DEFAULT_TEAM_SETTINGS.testPaths);
+    expect(StoredTeamSettings.parse(old).testPaths).not.toBe(DEFAULT_TEAM_SETTINGS.testPaths);
+    expect(StoredTeamSettings.parse({ ...old, testPaths: ["e2e/**"] }).testPaths).toEqual(["e2e/**"]);
+    const write = (settings: unknown) => WriteSettingsVersion.safeParse({ base: null, note: "", settings }).success;
+    expect(write({ ...DEFAULT_TEAM_SETTINGS, testPaths: [] })).toBe(true);
+    expect(write(old)).toBe(false);
+    for (const bad of [["/test/**"], ["{a,b}.test.ts"], "**/test/**", null]) {
+      expect(write({ ...DEFAULT_TEAM_SETTINGS, testPaths: bad }), JSON.stringify(bad)).toBe(false);
+    }
+  });
+
+  it("the default testPaths match the test files and not the code files, with globRegex as the pick matches them", () => {
+    const regexes = DEFAULT_TEAM_SETTINGS.testPaths.map(globRegex);
+    const test = (path: string) => regexes.some((re) => re.test(path));
+    for (const path of ["test/ci.sh", "packages/runner/test/x.ts", "src/a.test.ts", "tests/b.py", "pkg/c_test.go", "test_d.py"]) {
+      expect(test(path), path).toBe(true);
+    }
+    for (const path of ["src/testing/harness.ts", "packages/runner/src/handoff-shape.ts"]) expect(test(path), path).toBe(false);
   });
 
   it("reads a version with no skimMaxLines key with 50, and a write needs a whole number of 0 or more", () => {
