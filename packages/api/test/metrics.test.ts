@@ -565,6 +565,26 @@ describe("GET /metrics/jev", () => {
     expect((await client.metrics.jev(range)).extraction).toEqual([{ model: JEV_OLD, week: WEEK_2, hint: "drop", final: "drop", count: 1 }]);
   });
 
+  it("puts a Sunday in the week of the Monday before it, gives the first action of a tie, and sorts the models of a week", async () => {
+    const { client, db } = await setup();
+    const run = await agentRun(client, "WT-1");
+    // A Sunday late in the UTC day: the week of the Monday before it.
+    await decided(client, db, run.id, { top: "drop" }, { status: "dropped", at: "2026-11-08T23:30:00.000Z" });
+    // The last millisecond of a Sunday. file and drop have the same probability: file is first in the order of
+    // ExtractionAction.
+    const tie = await decided(client, db, run.id, null, { status: "unfiled", at: null });
+    await client.extractions.addHint(tie.id, { question: EXTRACTION_QUESTION, model: JEV, probabilities: { file: 0.4, drop: 0.4, fix: 0.1, scope: 0.05, dev: 0.05 } });
+    await db.update(extractions).set({ status: "dropped", decidedAt: "2026-11-15T23:59:59.999Z" }).where(eq(extractions.id, tie.id));
+    // A second model in the same week: the lower model string is first.
+    await decided(client, db, run.id, { top: "drop", model: JEV_OLD }, { status: "dropped", at: "2026-11-10T09:00:00.000Z" });
+
+    expect((await client.metrics.jev({ ...range, to: "2026-11-16T00:00:00.000Z" })).extraction).toEqual([
+      { model: JEV_OLD, week: WEEK_2, hint: "drop", final: "drop", count: 1 },
+      { model: JEV, week: WEEK_2, hint: "file", final: "drop", count: 1 },
+      { model: JEV, week: WEEK_1, hint: "drop", final: "drop", count: 1 },
+    ]);
+  });
+
   it("counts each handoff run with a Jev answer and an outcome by model, week, review, proof and outcome", async () => {
     const { client, db } = await setup();
     // skim or light with found: the pick was too light.
