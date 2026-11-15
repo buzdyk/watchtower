@@ -202,6 +202,18 @@ export type CheckoutFacts = GitFacts & { indexLock: IndexLock };
 // The read of the path of the lock. A relative path is relative to the cwd of git, the checkout.
 export const INDEX_LOCK_READ = ["rev-parse", "--git-path", "index.lock"];
 
+// The exit code of a step that timed out: spawnExec gives it after the SIGTERM and the SIGKILL of the timeout.
+export const TIMEOUT_EXIT = 124;
+
+// The removal of the index lock after a merge step that timed out (ADR 0017). removed: the lock did not exist before
+// the merge step, and no git process of this container runs in the checkout, so the git of the merge step left it,
+// and the supervisor removed it. Else the lock stays. existed: the lock existed before the merge step, or the
+// supervisor cannot read whether it existed. held, unknown: the state of the lock after the merge step. rm-failed:
+// the lock is stale, and its removal failed with error. lock: the state of the lock after the merge step.
+export type LockCleanup =
+  | { removed: true }
+  | { removed: false; reason: "existed" | "held" | "unknown" | "rm-failed"; lock: IndexLock; error?: string };
+
 export type ExecuteResult = {
   exitCode: number;
   outputTail: string;
@@ -248,6 +260,10 @@ export type ExecuteResult = {
   // pull and release: the tracked files that keep changes of the failed merge after the restore. Null when git cannot
   // read the changed files after the merge. None when no restore ran, as for restoredFiles.
   changesLeft?: string[] | null;
+  // pull and release: the removal of the index lock after a merge step that timed out. It runs first in the cleanup,
+  // before git merge --abort, the removal of the files and the restore, whether HEAD moved or not. None when the merge
+  // step did not time out, or no lock exists after it.
+  lockCleanup?: LockCleanup;
   // pull and release: the watchers that the supervisor paused for the merge step, and that docker compose unpause
   // did not start again. None when each one runs again.
   stillPaused?: string[];
@@ -362,21 +378,36 @@ export function createOps({
   // reads, so that they do not count in it.
   async function pullCheckout(): Promise<CheckoutFacts> {
     const facts = await checkout();
-    const path = await git(...INDEX_LOCK_READ).then((p) => (isAbsolute(p) ? p : join(cwd, p)), (err: Error) => err);
+    const path = await lockPath().catch((err: Error) => err);
     return { ...facts, indexLock: path instanceof Error ? { state: "unknown", error: path.message } : await indexLock(path) };
   }
 
-  // The state of the lock at path. Throws when the supervisor cannot read whether the lock exists. ENOTDIR: a
-  // directory of the path is a file, so the lock cannot exist.
-  async function indexLock(path: string): Promise<IndexLock> {
-    const exists = await lstat(path).then(
+  // The absolute path of the lock. Throws when git cannot give it.
+  async function lockPath(): Promise<string> {
+    const path = await git(...INDEX_LOCK_READ);
+    return isAbsolute(path) ? path : join(cwd, path);
+  }
+
+  // True when the lock at path exists. Throws when the supervisor cannot read whether it exists. ENOTDIR: a directory
+  // of the path is a file, so the lock cannot exist.
+  async function lockExists(path: string): Promise<boolean> {
+    return lstat(path).then(
       () => true,
       (err: NodeJS.ErrnoException) => {
         if (err.code === "ENOENT" || err.code === "ENOTDIR") return false;
         throw new Error(`cannot read ${path}: ${err.message}`);
       },
     );
-    if (!exists) return { state: "none" };
+  }
+
+  // The state of the lock at path. Throws when the supervisor cannot read whether the lock exists.
+  async function indexLock(path: string): Promise<IndexLock> {
+    if (!(await lockExists(path))) return { state: "none" };
+    return lockHolders();
+  }
+
+  // The state of a lock that exists, from the scan of /proc: stale, held, or unknown when /proc cannot be read.
+  async function lockHolders(): Promise<IndexLock> {
     try {
       const pids = await gitPids();
       return pids.length ? { state: "held", pids } : { state: "stale" };
@@ -507,6 +538,10 @@ export function createOps({
     let stillPaused: string[] = [];
     // True when the timer of PAUSE_TIMER_MS unpaused the watchers before the merge step and its cleanup ended.
     let unpausedEarly = false;
+    // Whether the index lock existed just before the merge step, or the error when the supervisor cannot read it.
+    let lockBefore: { exists: boolean } | { error: string } = { error: "the merge step did not run" };
+    // The removal of the index lock after a merge step that timed out. None when it did not time out, or no lock exists.
+    let lockCleanup: LockCleanup | undefined;
     const steps = async (list: readonly Step[]): Promise<ExecResult & { step: string | null }> => {
       for (const [file, ...args] of list) {
         const step = [file, ...args].join(" ");
@@ -530,6 +565,10 @@ export function createOps({
         if (merging) {
           added = await addedPaths();
           touched = await touchedPaths();
+          lockBefore = await lockPath().then(lockExists).then(
+            (exists) => ({ exists }),
+            (err: Error) => ({ error: err.message }),
+          );
         }
         let result: ExecResult;
         try {
@@ -537,6 +576,9 @@ export function createOps({
           output += `$ ${step}\n${result.output}`;
           if (merging) {
             merged = result.exitCode === 0;
+            // A git that got SIGKILL leaves the index lock, and git merge --abort and git restore fail on it. So
+            // the removal of the lock of the merge step comes first in the cleanup, whether HEAD moved or not.
+            if (result.exitCode === TIMEOUT_EXIT) lockCleanup = await cleanLock();
             // A merge of origin/main into local commits that fails or times out can leave a merge in progress. The
             // supervisor aborts it: HEAD and the work tree go back to where they were (ADR 0035).
             if (step === MERGE_STEP && !merged && mergeOfRun) stopped = await abortMerge();
@@ -566,7 +608,7 @@ export function createOps({
     let end = await steps(pulls ? actionSteps(action, ahead) : OPS_COMMANDS[action]);
     const { changedFiles: mergeFiles, ...facts } = {
       ...(await pulled()),
-      ...(pulls ? { localCommits: ahead, ...stopped, ...cleaned, ...restored } : {}),
+      ...(pulls ? { localCommits: ahead, ...(lockCleanup ? { lockCleanup } : {}), ...stopped, ...cleaned, ...restored } : {}),
       ...(stillPaused.length ? { stillPaused, unpauseCommand: `docker ${(await compose("unpause", ...stillPaused)).join(" ")}` } : {}),
       ...(unpausedEarly ? { unpausedEarly: true as const } : {}),
       ...(mergeNotRun ? { mergeNotRun } : {}),
@@ -585,6 +627,35 @@ export function createOps({
       // The files of a release are the files since prevSha, not the files of the merge.
       ...(action === "release" ? { ...facts, ...release, prevSha, followUp } : { ...facts, ...(mergeFiles ? { changedFiles: mergeFiles } : {}) }),
     };
+
+    // After a merge step that timed out: removes the index lock when the git of the merge step left it. That is so
+    // when the lock did not exist before the merge step, and the scan of /proc finds no git process in the checkout.
+    // Each other lock stays, and the output says why. None when no lock exists.
+    async function cleanLock(): Promise<LockCleanup | undefined> {
+      const keep = (reason: Exclude<LockCleanup, { removed: true }>["reason"], lock: IndexLock, why: string): LockCleanup => {
+        output += `The supervisor did not remove the index lock: ${why}.\n`;
+        return { removed: false, reason, lock };
+      };
+      const path = await lockPath().catch((err: Error) => err);
+      if (path instanceof Error) return keep("unknown", { state: "unknown", error: path.message }, path.message);
+      const exists = await lockExists(path).catch((err: Error) => err);
+      if (exists instanceof Error) return keep("unknown", { state: "unknown", error: exists.message }, exists.message);
+      if (!exists) return undefined;
+      const lock = await lockHolders();
+      if ("error" in lockBefore) return keep("existed", lock, `the supervisor cannot read whether it existed before the merge step: ${lockBefore.error}`);
+      if (lockBefore.exists) return keep("existed", lock, "it existed before the merge step");
+      if (lock.state === "held") return keep("held", lock, `git processes run in the checkout: pids ${lock.pids.join(", ")}`);
+      if (lock.state === "unknown") return keep("unknown", lock, lock.error);
+      try {
+        await rm(path, { force: true });
+        output += `removed ${path}: the index lock that the merge step left when it timed out.\n`;
+        return { removed: true };
+      } catch (err) {
+        const error = (err as Error).message;
+        output += `cannot remove ${path}: ${error}\n`;
+        return { removed: false, reason: "rm-failed", lock, error };
+      }
+    }
 
     // With a merge in progress (MERGE_HEAD), reads the files with a conflict, then runs git merge --abort. Each
     // command goes in the output. No merge in progress: nothing to abort. When git cannot read the files, conflicts is

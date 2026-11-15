@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -74,6 +75,9 @@ export type ExecState = {
   // The tracked files that a merge step of fail leaves changed: it adds them to changed. CHANGED gives them, with
   // added, as the paths of the merge.
   failChanges: string[];
+  // True: a merge step of fail leaves the index lock at .git/index.lock in the cwd, as a git that got SIGKILL does.
+  // While the lock exists, git merge --abort and git restore fail on it, as in git.
+  failLock: boolean;
   // The count of the restores of git restore that fail before one passes. A restore that passes takes its paths
   // out of changed.
   restoreFails: number;
@@ -110,6 +114,7 @@ export function fakeExec(over: Partial<ExecState> = {}) {
     failWrites: [],
     failHead: null,
     failChanges: [],
+    failLock: false,
     restoreFails: 0,
     restoreStuck: [],
     composeLog: [],
@@ -140,8 +145,15 @@ export function fakeExec(over: Partial<ExecState> = {}) {
       }
       if (state.failHead) state.head = state.failHead;
       state.changed = [...state.changed, ...state.failChanges.filter((f) => !state.changed.includes(f))];
+      if (state.failLock) {
+        await mkdir(join(cwd, ".git"), { recursive: true });
+        await writeFile(join(cwd, ".git", "index.lock"), "");
+      }
     }
     if (failed) return failed;
+    if ((line === "git merge --abort" || line.startsWith(`${RESTORE} `)) && existsSync(join(cwd, ".git", "index.lock"))) {
+      return { exitCode: 128, output: `fatal: Unable to create '${join(cwd, ".git", "index.lock")}': File exists.\n` };
+    }
     if (line === "git rev-parse --abbrev-ref HEAD") return out(`${state.branch}\n`);
     if (line === STATUS) return out(state.changed.map((f) => ` M ${f}\0`).join(""));
     if (line === "git rev-list --left-right --count HEAD...origin/main") return out(`${state.ahead}\t${state.behind}\n`);

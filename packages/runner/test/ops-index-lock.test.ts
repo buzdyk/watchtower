@@ -1,13 +1,13 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { existsSync, readFileSync, readlinkSync } from "node:fs";
-import { mkdir, mkdtemp, realpath, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { indexLockBlockers, OP_CHECK, OP_EXECUTE, OP_FINISH } from "../src/ops-tools.ts";
-import { createOps, type Exec, FETCH_STEP, INDEX_LOCK_READ, type IndexLock, spawnExec } from "../src/ops.ts";
+import { indexLockBlockers, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH } from "../src/ops-tools.ts";
+import { createOps, type Exec, FETCH_STEP, FF_MERGE_STEP, INDEX_LOCK_READ, type IndexLock, type LockCleanup, MERGE_STEP, spawnExec } from "../src/ops.ts";
 import { releaseItem } from "./fakes.ts";
-import { type ExecState, fakeExec, isRead, LOCK_PATH, opsSetup } from "./ops-fakes.ts";
+import { ADDED, type ExecState, fakeExec, isRead, LOCK_PATH, opsSetup, stubDocker } from "./ops-fakes.ts";
 
 // A git that got SIGKILL leaves the index lock, and the merge of the next pull fails on it with exit 128. A pull and a
 // release refuse on the lock, and the blocker line tells a stale lock from the lock of a git that runs.
@@ -320,4 +320,238 @@ describe.runIf(process.platform === "linux")("the scan of the real /proc", () =>
     expect(indexLock.state === "held" ? indexLock.pids : []).not.toContain(pid);
     expect(inDir(indexLock, cwd)).toEqual([]);
   });
+});
+
+// The removal of the index lock after a merge step that timed out (WT-891): the supervisor removes the lock only when
+// the lock did not exist before the merge step and no git process of this container runs in the checkout. Each row of
+// the contract, for the --ff-only and the --no-edit merge step of pull and release.
+
+const TIMED_OUT = (step: string) => ({ exitCode: 124, output: `${step} timed out after 60 s\n` });
+const REMOVED = (step: string) => `\`${step}\` timed out and left the index lock of the checkout (\`git rev-parse --git-path index.lock\`), and the supervisor removed it.`;
+const LOCK_FILE = (cwd: string) => join(cwd, ".git", "index.lock");
+
+// A row: whether the merge step times out (else it fails with 128), whether it leaves the lock, the processes of
+// /proc (null: /proc cannot be read), and what happens around it. before: "lock", a lock appears after the checks of
+// op_execute and before the merge step; "read-fails", the read of the path of the lock before the merge step fails.
+// after: "path-fails", the read of the path after the merge step fails; "dir", the lock is a directory that rm
+// cannot remove.
+type CleanupRow = {
+  name: string;
+  timedOut?: boolean;
+  leavesLock: boolean;
+  processes?: ((cwd: string) => FakeProcess[]) | null;
+  before?: "lock" | "read-fails";
+  after?: "path-fails" | "dir";
+  cleanup: ((proc: string) => LockCleanup) | null;
+  line: ((step: string, proc: string) => string) | null;
+};
+const CLEANUP_ROWS: CleanupRow[] = [
+  { name: "a merge step that did not time out", timedOut: false, leavesLock: true, cleanup: null, line: null },
+  { name: "a timeout and no lock", leavesLock: false, cleanup: null, line: null },
+  {
+    name: "a timeout, a lock, no lock before and no git process",
+    leavesLock: true,
+    processes: (cwd) => [{ pid: 42, comm: "git", cwd: "/elsewhere" }, { pid: 43, comm: "sleep", cwd }],
+    cleanup: () => ({ removed: true }),
+    line: (step) => REMOVED(step),
+  },
+  {
+    name: "a timeout and a lock that existed before the merge step",
+    leavesLock: true,
+    before: "lock",
+    cleanup: () => ({ removed: false, reason: "existed", lock: { state: "stale" } }),
+    line: () => STALE,
+  },
+  {
+    name: "a timeout, a lock, and a read of the lock before the merge step that failed",
+    leavesLock: true,
+    before: "read-fails",
+    cleanup: () => ({ removed: false, reason: "existed", lock: { state: "stale" } }),
+    line: () => STALE,
+  },
+  {
+    name: "a timeout, a lock, and a git process in the checkout",
+    leavesLock: true,
+    processes: (cwd) => [{ pid: 51, comm: "git", cwd }],
+    cleanup: () => ({ removed: false, reason: "held", lock: { state: "held", pids: [51] } }),
+    line: () => held("51"),
+  },
+  {
+    name: "a timeout, a lock, and a /proc that cannot be read",
+    leavesLock: true,
+    processes: null,
+    cleanup: (proc) => ({ removed: false, reason: "unknown", lock: { state: "unknown", error: missing(proc) } }),
+    line: (_, proc) => unknown(missing(proc)),
+  },
+  {
+    name: "a timeout, a lock, and a path of the lock that git cannot give",
+    leavesLock: true,
+    after: "path-fails",
+    cleanup: () => ({ removed: false, reason: "unknown", lock: { state: "unknown", error: noPath } }),
+    line: () => unknown(noPath),
+  },
+  {
+    name: "a timeout, a stale lock, and an rm that fails",
+    leavesLock: false,
+    after: "dir",
+    cleanup: () => ({ removed: false, reason: "rm-failed", lock: { state: "stale" }, error: expect.stringContaining("index.lock") as unknown as string }),
+    line: () => `${STALE} The supervisor cannot remove it: `,
+  },
+];
+
+// The tools of an action whose merge step fails as the row says. local: a checkout with a local commit, so the merge
+// step is the merge with --no-edit.
+async function setupCleanup(action: "pull" | "release", row: CleanupRow, local: boolean, over: Partial<ExecState> = {}) {
+  const step = local ? MERGE_STEP : FF_MERGE_STEP;
+  const cwd = await mkdtemp(join(tmpdir(), "ops-"));
+  const processes = row.processes === undefined ? () => [] : row.processes;
+  const proc = processes ? await fakeProc(processes(cwd)) : join(await mkdtemp(join(tmpdir(), "proc-")), "missing");
+  const failure = row.timedOut === false ? { exitCode: 128, output: "fatal: Unable to write new index file\n" } : TIMED_OUT(step);
+  const s = await opsSetup(action, { fail: { [step]: failure }, failLock: row.leavesLock, ...(local ? { ahead: 1 } : {}), ...over }, {}, 0, { proc, self: SELF, cwd });
+  const fake = s.exec.exec.getMockImplementation()!;
+  // The reads of the path of the lock: the first in the checks of op_execute, the second before the merge step, the
+  // third after it.
+  let lockReads = 0;
+  s.exec.exec.mockImplementation(async (file, args, options) => {
+    const line = [file, ...args].join(" ");
+    if (line === LOCK_PATH && ((row.before === "read-fails" && ++lockReads === 2) || (row.after === "path-fails" && ++lockReads === 3))) {
+      return { exitCode: 128, output: `${NOT_A_REPO}\n` };
+    }
+    if (line === LOCK_PATH && row.before !== "read-fails" && row.after !== "path-fails") lockReads++;
+    if (line === ADDED && row.before === "lock") await lock(options.cwd);
+    const out = await fake(file, args, options);
+    if (line === step && row.after === "dir") await mkdir(join(LOCK_FILE(options.cwd), "x"), { recursive: true });
+    return out;
+  });
+  return { ...s, step, proc };
+}
+
+async function finishFailed(call: (name: string, args?: Record<string, unknown>) => Promise<unknown>, action: "pull" | "release") {
+  if (action === "release") await call(OP_HEALTH);
+  await call(OP_FINISH, { status: "failed", summary: "The merge failed." });
+}
+
+describe("the removal of the index lock after a merge step that timed out", () => {
+  for (const action of ["pull", "release"] as const) {
+    for (const local of [false, true]) {
+      const stepName = local ? MERGE_STEP : FF_MERGE_STEP;
+      for (const row of CLEANUP_ROWS) {
+        it(`${action}, ${stepName}, ${row.name}`, async () => {
+          const { call, cwd, tools, step, proc } = await setupCleanup(action, row, local);
+          const { json } = await call(OP_EXECUTE);
+          expect(json).toMatchObject({ failedStep: step, exitCode: row.timedOut === false ? 128 : 124 });
+          if (row.cleanup) expect(json.lockCleanup).toEqual(row.cleanup(proc));
+          else expect(json).not.toHaveProperty("lockCleanup");
+          const removed = row.cleanup?.(proc).removed === true;
+          // The lock goes only on removed: true. A lock that the merge step left, or that existed before, stays.
+          expect(existsSync(LOCK_FILE(cwd))).toBe(!removed && (row.leavesLock || row.before === "lock" || row.after === "dir"));
+          expect(json.outputTail.includes(`removed ${LOCK_FILE(cwd)}`)).toBe(removed);
+          await finishFailed(call, action);
+          const summary = tools.finished()!.summary;
+          if (row.line) {
+            expect(summary).toContain(`\`${step}\` exited with 124.\n\n${row.line(step, proc)}`);
+          } else {
+            expect(summary).not.toContain("index lock");
+          }
+          if (row.after === "dir") expect(json.outputTail).toContain(`cannot remove ${LOCK_FILE(cwd)}: `);
+        });
+      }
+    }
+
+    it(`${action}: after removed: true, git merge --abort and the restore run and pass`, async () => {
+      const file = "packages/api/src/app.ts";
+      const { call, cwd, exec } = await setupCleanup(action, CLEANUP_ROWS[2]!, true, { failChanges: [file] });
+      const fake = exec.exec.getMockImplementation()!;
+      exec.exec.mockImplementation(async (f, args, options) => {
+        const out = await fake(f, args, options);
+        if ([f, ...args].join(" ") === MERGE_STEP) exec.state.mergeInProgress = true;
+        return out;
+      });
+      const { json } = await call(OP_EXECUTE);
+      expect(json).toMatchObject({ lockCleanup: { removed: true }, aborted: true, headMoved: false, restoredFiles: [file], changesLeft: [] });
+      expect(existsSync(LOCK_FILE(cwd))).toBe(false);
+      // The removal comes first in the cleanup: before git merge --abort and the restore.
+      const out: string = json.outputTail;
+      expect(out.indexOf(`removed ${LOCK_FILE(cwd)}`)).toBeGreaterThan(-1);
+      expect(out.indexOf(`removed ${LOCK_FILE(cwd)}`)).toBeLessThan(out.indexOf("$ git merge --abort"));
+      expect(out.indexOf("$ git merge --abort")).toBeLessThan(out.indexOf("$ git --literal-pathspecs restore"));
+      expect(out).not.toContain("Unable to create");
+    });
+
+    it(`${action}: with a lock that stays, git merge --abort and the restore fail on it`, async () => {
+      const file = "packages/api/src/app.ts";
+      const { call, cwd, exec } = await setupCleanup(action, CLEANUP_ROWS[5]!, true, { failChanges: [file] });
+      const fake = exec.exec.getMockImplementation()!;
+      exec.exec.mockImplementation(async (f, args, options) => {
+        const out = await fake(f, args, options);
+        if ([f, ...args].join(" ") === MERGE_STEP) exec.state.mergeInProgress = true;
+        return out;
+      });
+      const { json } = await call(OP_EXECUTE);
+      expect(json).toMatchObject({ lockCleanup: { removed: false, reason: "held" }, aborted: false });
+      expect(existsSync(LOCK_FILE(cwd))).toBe(true);
+      expect(json.outputTail).toContain("Unable to create");
+    });
+
+    it(`${action}: removes the lock also when the merge step moved HEAD before it timed out`, async () => {
+      const { call, cwd } = await setupCleanup(action, CLEANUP_ROWS[2]!, false, { failHead: "b".repeat(40) });
+      const { json } = await call(OP_EXECUTE);
+      expect(json).toMatchObject({ lockCleanup: { removed: true }, headMoved: true });
+      expect(json).not.toHaveProperty("restoredFiles");
+      expect(existsSync(LOCK_FILE(cwd))).toBe(false);
+    });
+  }
+});
+
+// A real git merge that holds the index lock: a merge driver of the repo that sleeps. The exec gives the merge step
+// SIGKILL once the lock exists, as the timeout does to a git that does not end on its SIGTERM, and exits 124. The
+// work tree then has a change of the killed merge to a tracked file. The rest of the commands run the real git.
+describe.runIf(process.platform === "linux")("the removal of the lock of a real git that got SIGKILL", () => {
+  it("removes the lock, then restores the tracked file, and leaves HEAD", async () => {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), "ops-")));
+    const origin = join(dir, "origin");
+    const cwd = join(dir, "checkout");
+    const g = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd, encoding: "utf8" });
+    gitInit(origin);
+    await writeFile(join(origin, "f"), "base\n");
+    await writeFile(join(origin, "g"), "base\n");
+    await writeFile(join(origin, ".gitattributes"), "f merge=slow\n");
+    g(origin, "add", ".");
+    g(origin, "commit", "-q", "-m", "base");
+    execFileSync("git", ["clone", "-q", origin, cwd]);
+    await writeFile(join(origin, "f"), "theirs\n");
+    await writeFile(join(origin, "g"), "theirs\n");
+    g(origin, "commit", "-q", "-am", "theirs");
+    await writeFile(join(cwd, "f"), "ours\n");
+    g(cwd, "commit", "-q", "-am", "ours");
+    const driver = join(dir, "slow-driver");
+    await writeFile(driver, "#!/bin/sh\nexec sleep 30\n");
+    await chmod(driver, 0o755);
+    g(cwd, "config", "merge.slow.driver", driver);
+    g(cwd, "config", "user.name", "t");
+    g(cwd, "config", "user.email", "t@t");
+    const ours = g(cwd, "rev-parse", "HEAD").trim();
+    const lockFile = LOCK_FILE(cwd);
+
+    const killed: Exec = async (file, args, options) => {
+      if ([file, ...args].join(" ") !== MERGE_STEP) return spawnExec(file, args, options);
+      const child = spawn(file, args, { cwd: options.cwd, env: options.env, detached: true, stdio: "ignore" });
+      children.push(child);
+      await until(() => existsSync(lockFile));
+      process.kill(-child.pid!, "SIGKILL");
+      await new Promise((resolve) => child.once("exit", resolve));
+      expect(existsSync(lockFile)).toBe(true);
+      await writeFile(join(cwd, "g"), "half of the merge\n");
+      return { exitCode: 124, output: `${MERGE_STEP} timed out after 60 s\n` };
+    };
+    const { exec } = stubDocker(killed);
+    const ops = createOps({ exec, cwd, env: { PATH: process.env.PATH, HOME: process.env.HOME }, retryMs: 0 });
+    const checkout = await ops.pullCheckout();
+    expect(checkout).toMatchObject({ ahead: 1, behind: 0, indexLock: { state: "none" } });
+    const result = await ops.execute("pull", null, 1);
+    expect(result).toMatchObject({ exitCode: 124, failedStep: MERGE_STEP, lockCleanup: { removed: true }, headMoved: false, restoredFiles: ["g"], changesLeft: [] });
+    expect(existsSync(lockFile)).toBe(false);
+    expect(g(cwd, "rev-parse", "HEAD").trim()).toBe(ours);
+    expect(g(cwd, "status", "--porcelain", "--untracked-files=no")).toBe("");
+  }, 20_000);
 });
