@@ -247,8 +247,7 @@ export function createPoll({
       return "failed";
     }
     // The claim reads the live issue only for the first turn. A wakeup can come after a close of the issue in
-    // Linear, so a run of an issue reads it again before each turn: a scoping run on an issue and a dev run
-    // (WT-674), and a handoff, merge or answer run (WT-717). A check or a chat run does not read it.
+    // Linear, so a run of ISSUE_KINDS reads it again before each turn.
     if (r.issue !== null && ISSUE_KINDS.has(r.kind)) {
       // The cause of a refusal of the wakeup, for the log of a running run, the note of a chat message and the
       // error of a failed run. Undefined when the issue is open.
