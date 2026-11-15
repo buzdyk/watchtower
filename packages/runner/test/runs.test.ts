@@ -59,7 +59,7 @@ import {
 } from "./fakes.ts";
 
 // The first message of a handoff run that starts with no Jev: the blocks of the safe shape (ADR 0031).
-const SAFE_PROMPT = handoffPrompt(9, { proof: "shots", review: "full" });
+const SAFE_PROMPT = handoffPrompt(9, { proof: "shots", review: "full", maxRounds: 2 });
 
 // A dev run ends done only with a PR, so it opens one. A scoping run has no open_pr.
 const done: Script = async function* ({ tools, call }) {
@@ -2561,7 +2561,7 @@ describe("dev runs", () => {
     );
     expect(options.permissionMode).toBe("bypassPermissions");
     expect(options.allowDangerouslySkipPermissions).toBe(true);
-    expect(options.env).toEqual({ PATH: "/bin", HOME: "/home/greg", WATCHTOWER_RUN: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1", VITEST_MAX_WORKERS: "2", WATCHTOWER_RUN_ID: "run1" });
+    expect(options.env).toEqual({ PATH: "/bin", HOME: "/home/greg", WATCHTOWER_RUN: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1", WATCHTOWER_RUN_ID: "run1", VITEST_MAX_WORKERS: "2" });
     const gate = options.hooks!.PreToolUse![0]!;
     expect(gate.matcher).toBeUndefined();
     const decision = await gate.hooks[0]!(
@@ -5163,7 +5163,7 @@ describe("handoff runs", () => {
     // With no Jev, the run gets the safe shape before its turn (ADR 0031).
     expect(runUpdates()[0]).toEqual([
       "run1",
-      { handoffShape: { proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev", model: null, pOutput: null, pLight: null, outputThreshold: null, lightThreshold: null, skimMaxLines: null, reviewPaths: null, codeLines: null, testLines: null }, runner: RUNNER_ID },
+      { handoffShape: { proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev", model: null, pOutput: null, pLight: null, outputThreshold: null, lightThreshold: null, skimMaxLines: null, reviewPaths: null, codeLines: null, testLines: null, maxRounds: 2 }, runner: RUNNER_ID },
     ]);
     expect(runUpdates()[1]).toEqual(["run1", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs", cwd: "/repo/.worktrees/wt-12" }]);
     // The agent ends: the run is done, and the issue stays In Review.
@@ -5193,7 +5193,7 @@ describe("handoff runs", () => {
     expect(github.ownCommits).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", from: covers, to: fix, base: "main" });
     const range = { from: covers, to: fix, commits: [fix], files: null };
     expect(runUpdates()[0]).toEqual(["run9", { handoffShape: expect.objectContaining({ proof: "shots", review: "full", range }), runner: RUNNER_ID }]);
-    expect(calls[0]!.prompt).toBe(handoffPrompt(9, { proof: "shots", review: "full", range }));
+    expect(calls[0]!.prompt).toBe(handoffPrompt(9, { proof: "shots", review: "full", range, maxRounds: 2 }));
     expect(calls[0]!.prompt).toContain(`The newest review round of the PR covers \`${covers}\`.`);
     expect(calls[0]!.prompt.indexOf("## The range of this review")).toBeLessThan(calls[0]!.prompt.indexOf("## 0. Merge the base"));
   });
@@ -5401,7 +5401,7 @@ describe("handoff runs", () => {
   });
 
   it("record the outcome of a handoff run with the runner of the turn (ADR 0031)", async () => {
-    const outcome = { sliceBlocking: 1, sliceNonBlocking: 2, regrillBlocking: 0, proofDefects: 1, shotOnlyDefects: 0 };
+    const outcome = { sliceBlocking: 1, sliceNonBlocking: 2, regrillBlocking: 0, proofDefects: 1, shotOnlyDefects: 0, rounds: 2 };
     const { fake, runner, runUpdates } = setup({
       queue: [handoffRun()],
       found: inReview,
@@ -5450,12 +5450,12 @@ describe("handoff runs", () => {
   });
 
   it("run the steps and get the skills and the lines of the stored shape (ADR 0031)", async () => {
-    const shape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev@1", pOutput: 0.9, pLight: 0.9, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] as string[], codeLines: 40, testLines: 0 } as const;
+    const shape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev@1", pOutput: 0.9, pLight: 0.9, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] as string[], codeLines: 40, testLines: 0, maxRounds: 2 } as const;
     const { fake, runner, calls } = setup({ queue: [handoffRun({ handoffShape: shape })], found: inReview });
     withPr(fake);
     await runner.claim();
     await runner.idle();
-    expect(calls[0]!.prompt).toBe(handoffPrompt(9, { proof: "output", review: "light" }));
+    expect(calls[0]!.prompt).toBe(handoffPrompt(9, { proof: "output", review: "light", maxRounds: 2 }));
     expect(calls[0]!.prompt).toContain("`/proof-pr 9 output`");
     // A light review runs no /grill-pr agent, and the steps replace handoff-pr.
     expect(calls[0]!.options.skills).toEqual(handoffSkills(shape).map(pluginSkill));
@@ -5464,12 +5464,12 @@ describe("handoff runs", () => {
   });
 
   it("run the steps of a skim shape with only proof-pr, and tell the main agent that it holds the two seats (WT-825)", async () => {
-    const shape = { proof: "output", proofReason: "jev", review: "skim", reviewReason: "size", model: "jev@1", pOutput: 0.9, pLight: 0.5, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] as string[], codeLines: 40, testLines: 0 } as const;
+    const shape = { proof: "output", proofReason: "jev", review: "skim", reviewReason: "size", model: "jev@1", pOutput: 0.9, pLight: 0.5, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] as string[], codeLines: 40, testLines: 0, maxRounds: 2 } as const;
     const { fake, runner, calls } = setup({ queue: [handoffRun({ handoffShape: shape })], found: inReview });
     withPr(fake);
     await runner.claim();
     await runner.idle();
-    expect(calls[0]!.prompt).toBe(handoffPrompt(9, { proof: "output", review: "skim" }));
+    expect(calls[0]!.prompt).toBe(handoffPrompt(9, { proof: "output", review: "skim", maxRounds: 2 }));
     expect(calls[0]!.options.skills).toEqual(["wt:proof-pr"]);
     const append = (calls[0]!.options.systemPrompt as { append: string }).append;
     expect(append).toContain("You, the main agent, hold the two seats, and start no subagent.");
@@ -5726,7 +5726,7 @@ describe("handoff runs", () => {
   });
 
   it("keep the skills and the lines of the stored shape on a resume (ADR 0031)", async () => {
-    const shape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev@1", pOutput: 0.9, pLight: 0.9, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] as string[], codeLines: 40, testLines: 0 } as const;
+    const shape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev@1", pOutput: 0.9, pLight: 0.9, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] as string[], codeLines: 40, testLines: 0, maxRounds: 2 } as const;
     const { runner, calls } = resumeHandoff({ handoffShape: shape });
     await runner.poll();
     await runner.idle();
@@ -5738,7 +5738,7 @@ describe("handoff runs", () => {
 
   it("resume a handoff run with the shape that it stored, and ask Jev no second time (ADR 0031)", async () => {
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn() };
-    const handoffShape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.9, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] as string[], codeLines: 40, testLines: 0 } as const;
+    const handoffShape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.9, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] as string[], codeLines: 40, testLines: 0, maxRounds: 2 } as const;
     const { runner, calls, runUpdates } = resumeHandoff({ handoffShape }, "question-answered", jev);
     await runner.poll();
     await runner.idle();
@@ -9482,7 +9482,7 @@ describe("scoping runs", () => {
     ]) {
       expect(options.allowedTools).not.toContain(name);
     }
-    expect(options.env).toEqual({ PATH: "/bin", WATCHTOWER_RUN: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1", VITEST_MAX_WORKERS: "2", WATCHTOWER_RUN_ID: "run1" });
+    expect(options.env).toEqual({ PATH: "/bin", WATCHTOWER_RUN: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1", WATCHTOWER_RUN_ID: "run1", VITEST_MAX_WORKERS: "2" });
   });
 
   it("get the scoping prompt with the steps and the template", async () => {
@@ -9836,7 +9836,7 @@ describe("Linear access", () => {
     const sent = Object.fromEntries(Object.entries(mcpServers!).filter(([, c]) => !("instance" in c)));
     expect(JSON.stringify({ ...rest, mcpServers: sent })).not.toContain("lin-secret");
     expect(options.allowedTools).toContain("mcp__linear");
-    expect(options.env).toEqual({ PATH: "/bin", WATCHTOWER_RUN: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1", VITEST_MAX_WORKERS: "2", WATCHTOWER_RUN_ID: "run1" });
+    expect(options.env).toEqual({ PATH: "/bin", WATCHTOWER_RUN: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1", WATCHTOWER_RUN_ID: "run1", VITEST_MAX_WORKERS: "2" });
     expect(append(options)).toContain("Linear is read-only for you.");
     expect(await read(options, "mcp__linear__get_issue")).toEqual({});
     expect(await read(options, "mcp__linear__save_issue")).toMatchObject({

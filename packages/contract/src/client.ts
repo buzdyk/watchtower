@@ -708,6 +708,10 @@ export function createClient(options: ClientOptions) {
       settingsVersions: (team: s.Team) => call("GET", `/teams/${id(team)}/settings/versions`, z.array(settings.SettingsVersion)),
       settingsVersion: (team: s.Team, number: number) =>
         call("GET", `/teams/${id(team)}/settings/versions/${number}`, settings.SettingsVersion),
+      // The live state of the runner of the team. since: the start of the window of the restarts and the gaps, now - 24 h
+      // when not given.
+      health: (team: s.Team, params: s.HealthQuery = {}, options?: RequestOptions) =>
+        call("GET", `/teams/${id(team)}/health${query(params)}`, s.Health, undefined, options),
     },
     supervisor: {
       // The API keeps only the last report of the supervisor of each team, and stamps the time.
@@ -722,6 +726,9 @@ export function createClient(options: ClientOptions) {
       // The watches of the team with a merged PR in the range, newest merge first, each with all its runs other than
       // chat. from defaults to to - 30 days, to to now. 400 when from is after to.
       prs: (params: s.MetricsQuery) => call("GET", `/metrics/prs${query(params)}`, z.array(s.MetricsPr)),
+      // The hints and the handoff shapes of Jev of the team in the range against the final decision, by Jev model and
+      // week. The same range and the same 400 as prs.
+      jev: (params: s.MetricsQuery) => call("GET", `/metrics/jev${query(params)}`, s.JevAgreement),
     },
     inProgress: {
       // The watches that are not done, newest first, with the facts that the list shows.

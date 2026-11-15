@@ -75,13 +75,14 @@ describe("handoff shape", () => {
     lightThreshold: null,
     skimMaxLines: null,
     reviewPaths: null,
+    maxRounds: 2,
     codeLines: null,
     testLines: null,
     ...overrides,
   });
   const handoff = (handoffShape: HandoffShape | null) => card(run({ kind: "handoff", issue: "WT-1", handoffShape }));
 
-  const jev = { model: "jev-latest@1.14.0", pOutput: 0.91, pLight: 0.42, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [], codeLines: 40, testLines: 0 };
+  const jev = { model: "jev-latest@1.14.0", pOutput: 0.91, pLight: 0.42, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [], codeLines: 40, testLines: 0, maxRounds: 2 };
   const cases: { reason: ShapeReason; shape: HandoffShape; text: string[] }[] = [
     {
       reason: "jev",

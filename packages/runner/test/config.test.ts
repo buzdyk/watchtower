@@ -2,6 +2,7 @@ import { ApiRequestError, DEFAULT_TEAM_SETTINGS, mergeVerdict, NO_SETTINGS_VERSI
 import { describe, expect, it, vi } from "vitest";
 import { createTeamSettings, fixedSettings, maxRunsFlag } from "../src/config.ts";
 import { teamHandoffShape } from "../src/handoff-shape.ts";
+import { handoffPrompt } from "../src/prompts.ts";
 import { deferred, settingsVersion as version } from "./fakes.ts";
 
 // The fake api of the settings: each read gives the next answer, and the last answer after that.
@@ -39,6 +40,7 @@ describe("the settings of the team", () => {
       "output_proof_threshold: 0.7 (store v3)",
       "light_review_threshold: 0.8 (store v3)",
       "skim_max_lines: 120 (store v3)",
+      "max_handoff_rounds: 2 (store v3)",
       "run_models: dev claude-opus-5-5/high, chat default/low (store v3)",
       "release_test_pr: #123 (store v3)",
       "max_open_prs: 4 (store v3)",
@@ -60,6 +62,7 @@ describe("the settings of the team", () => {
       "output_proof_threshold: 0.8 (default: no settings version)",
       "light_review_threshold: 0.8 (default: no settings version)",
       "skim_max_lines: 50 (default: no settings version)",
+      "max_handoff_rounds: 2 (default: no settings version)",
       "run_models: none (default: no settings version)",
       "release_test_pr: none (default: no settings version)",
       "max_open_prs: 4 (default: no settings version)",
@@ -223,6 +226,31 @@ describe("the settings of the team", () => {
     await settings.refresh();
     expect(lines).toEqual(["settings: skim_max_lines: 80 (store v2)"]);
     expect(await pick("run2", input)).toMatchObject({ review: "skim", reviewReason: "size", skimMaxLines: 80 });
+  });
+
+  // WT-921: the shape records the round cap at the pick, and the first message of the run gives it.
+  it("gives the maxHandoffRounds of a new version to the shape and the instructions of the next handoff run", async () => {
+    const api = fakeApi(version(1), version(2, { maxHandoffRounds: 4 }));
+    const { settings, lines } = holder(api);
+    await settings.start();
+    const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev@1", pOutput: 0.9, pLight: 0.9 })) };
+    const lineCounts = async () => ({ files: [{ path: "a.ts", added: 70, removed: 10 }], paths: ["a.ts"] });
+    const pick = teamHandoffShape({ jev, settings: settings.current, lineCounts, log: () => {} });
+    const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", title: "t", description: "d" };
+    const before = await pick("run1", input);
+    expect(before).toMatchObject({ review: "light", maxRounds: 2 });
+    expect(handoffPrompt(42, { ...before, maxRounds: before.maxRounds! })).toContain("This run does at most 2 review rounds after the first review.");
+    await settings.refresh();
+    expect(lines).toEqual(["settings: max_handoff_rounds: 4 (store v2)"]);
+    const after = await pick("run2", input);
+    expect(after).toMatchObject({ review: "light", maxRounds: 4 });
+    const prompt = handoffPrompt(42, { ...after, maxRounds: after.maxRounds! });
+    expect(prompt).toContain("at most 4 review rounds after the first review. Do the steps below in order.");
+    expect(prompt).toContain("This run does at most 4 review rounds after the first review.");
+    expect(prompt).not.toMatch(/\b2 (review )?rounds\b/);
+    // The user override and the safe shape record the cap too.
+    expect(await pick("run3", { ...input, fullHandoff: true })).toMatchObject({ proofReason: "user", maxRounds: 4 });
+    expect(await teamHandoffShape({ jev: undefined, settings: settings.current, log: () => {} })("run4", input)).toMatchObject({ proofReason: "no-jev", maxRounds: 4 });
   });
 
   it("on a read again, logs one line for each changed setting with the new version, and calls the listeners", async () => {

@@ -421,7 +421,7 @@ describe("the team of the Ops page", () => {
     await waitFor(() => expect(picker(v)).not.toBeNull());
     expect(within(picker(v)!).getAllByRole("option").map((o) => o.textContent)).toEqual(["WT", "NS"]);
     expect(picker(v)).toHaveValue("WT");
-    expect(tabs(v)).toEqual(["Releases", "Commands", "Stacks"]);
+    expect(tabs(v)).toEqual(["Releases", "Commands", "Stacks", "Health"]);
     expect(client.ops.get).toHaveBeenCalledWith({ team: "WT" });
     expect(client.ops.get).not.toHaveBeenCalledWith({ team: "NS" });
   });
@@ -441,7 +441,7 @@ describe("the team of the Ops page", () => {
     expect(client.ops.get).toHaveBeenCalledWith({ team: "WT" });
   });
 
-  it("reads the team from the URL, and has only the tabs Commands and Stacks and the button Restart the runner for NS", async ({ signal }) => {
+  it("reads the team from the URL, and has only the tabs Commands, Stacks and Health and the button Restart the runner for NS", async ({ signal }) => {
     const user = setupUser(signal);
     const client = fakeClient(
       twoTeams({
@@ -453,7 +453,7 @@ describe("the team of the Ops page", () => {
     const v = view(client, "/ops?team=NS");
     const list = await v.findByRole("list", { name: "Ops actions" });
     expect(picker(v)).toHaveValue("NS");
-    expect(tabs(v)).toEqual(["Commands", "Stacks"]);
+    expect(tabs(v)).toEqual(["Commands", "Stacks", "Health"]);
     expect(within(list).getAllByRole("button").map((b) => b.textContent)).toEqual(["Restart the runner"]);
     expect(client.ops.get).toHaveBeenCalledWith({ team: "NS" });
     expect(client.ops.get).not.toHaveBeenCalledWith({ team: "WT" });
@@ -539,7 +539,7 @@ describe("the team of the Ops page", () => {
   it("opens the Commands tab of NS for a Releases tab in the URL", async () => {
     const v = view(fakeClient(twoTeams({ ops: async () => ops })), "/ops?team=NS&tab=releases");
     expect(await v.findByRole("list", { name: "Ops actions" })).toBeInTheDocument();
-    expect(tabs(v)).toEqual(["Commands", "Stacks"]);
+    expect(tabs(v)).toEqual(["Commands", "Stacks", "Health"]);
     expect(v.getByRole("tab", { name: "Commands" })).toHaveAttribute("aria-selected", "true");
   });
 

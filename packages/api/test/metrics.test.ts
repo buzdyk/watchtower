@@ -1,9 +1,24 @@
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { type Client, type CreateUsage, drainedError, MetricsPr } from "@watchtower/contract";
-import { bundles, bundleVersions, runs, wakeups, watches } from "../src/db/schema.ts";
-import { agentRun, setup, syncTodo } from "./helpers.ts";
+import {
+  type Client,
+  type CreateUsage,
+  drainedError,
+  EXTRACTION_QUESTION,
+  type ExtractionAction,
+  type ExtractionDecider,
+  type ExtractionStatus,
+  type FileThen,
+  type HandoffOutcome,
+  type HandoffShape,
+  JevAgreement,
+  MetricsPr,
+  type RunKind,
+  WRITER_HEADERS,
+} from "@watchtower/contract";
+import { bundles, bundleVersions, extractionHints, extractions, findings, reviews, runs, wakeups, watches } from "../src/db/schema.ts";
+import { agentRun, decisionInput, findingInput, questionInput, setup, syncTodo, TOKEN } from "./helpers.ts";
 
 const RUNNER = randomUUID();
 const PR = (n: number) => `https://github.com/buzdyk/watchtower/pull/${n}`;
@@ -96,6 +111,20 @@ describe("GET /metrics/prs", () => {
             usage: null,
           },
         ],
+        rework: {
+          rounds: 0,
+          blockingFindings: 0,
+          regrillBlocking: null,
+          proofDefects: null,
+          handoffRuns: 0,
+          outcomes: 0,
+          mergeRuns: 0,
+          answerRuns: 0,
+          handBacks: 0,
+          extractions: { recorded: 0, filed: 0, dropped: 0, fixed: 0 },
+          questions: 0,
+          notTaken: { user: 0, overseer: 0 },
+        },
       },
     ]);
     expect(body.map((row: unknown) => MetricsPr.parse(row))).toEqual(body);
@@ -242,5 +271,375 @@ describe("GET /metrics/prs", () => {
     expect((await call("GET", "/metrics/prs?team=WT&from=yesterday")).status).toBe(400);
     expect((await call("GET", "/metrics/prs?team=WT&to=2026-13-01T00:00:00.000Z")).status).toBe(400);
     expect((await call("GET", "/metrics/prs")).status).toBe(400);
+  });
+
+  describe("rework", () => {
+    const at = "2026-11-10T09:00:00.000Z";
+    // A done run of the watch. more overrides the columns.
+    async function doneRun(db: Db, watchId: string, kind: RunKind, more: Partial<typeof runs.$inferInsert> = {}) {
+      const id = randomUUID();
+      await db.insert(runs).values({ id, watchId, issue: "WT-1", kind, status: "done", createdAt: at, updatedAt: at, statusAt: at, ...more });
+      return id;
+    }
+    // A review round on repo#pr, with the findings of the labels.
+    async function round(db: Db, reviewerRunId: string, repo: string, pr: number, labels: string[]) {
+      const id = randomUUID();
+      await db.insert(reviews).values({ id, repo, pr, headSha: "abc1234", reviewerRunId, createdAt: at });
+      for (const label of labels) {
+        const { severity, ...f } = findingInput(label);
+        await db.insert(findings).values({ id: randomUUID(), reviewId: id, ...f, severity: severity as "blocking", side: "RIGHT", createdAt: at });
+      }
+    }
+    const reworkOf = async (client: Client) => (await client.metrics.prs({ team: "WT" }))[0]!.rework;
+
+    it("counts the rounds and the blocking findings of the PR, also a round from before the current PR URL, and not a round of another PR", async () => {
+      const { client, db } = await setup();
+      const { run } = await client.watches.create({ issue: "WT-1" });
+      const watchId = run.watchId!;
+      const handoff = await doneRun(db, watchId, "handoff");
+      await round(db, handoff, "buzdyk/watchtower", 1, ["B1", "B2", "N1"]);
+      // The same PR, with the repo in other letter case.
+      await round(db, handoff, "Buzdyk/WatchTower", 1, ["B1", "N1"]);
+      await round(db, handoff, "buzdyk/watchtower", 2, ["B1"]);
+      await round(db, handoff, "buzdyk/other", 1, ["B1"]);
+      // The watch had PR 2 before its PR 1: the rounds of PR 2 are of another PR.
+      await client.watches.setPr(watchId, { prUrl: PR(2) });
+      await merge(client, watchId, 1, new Date().toISOString());
+      expect(await reworkOf(client)).toMatchObject({ rounds: 2, blockingFindings: 3 });
+    });
+
+    it("gives no rounds for a PR number above the range of a Postgres integer", async () => {
+      const { call, client } = await setup();
+      const { run } = await client.watches.create({ issue: "WT-1" });
+      const prUrl = "https://github.com/buzdyk/watchtower/pull/3000000000";
+      await client.watches.setPr(run.watchId!, { prUrl });
+      await client.watches.merged(run.watchId!, { prUrl, mergedAt: new Date().toISOString() });
+      const { status, body } = await call("GET", "/metrics/prs?team=WT");
+      expect(status).toBe(200);
+      expect(body[0].rework.rounds).toBe(0);
+    });
+
+    it("counts a round of the PR from a run of another watch", async () => {
+      const { client, db } = await setup();
+      const { run } = await client.watches.create({ issue: "WT-1" });
+      const other = (await client.watches.create({ issue: "WT-2" })).run;
+      await round(db, await doneRun(db, other.watchId!, "handoff"), "buzdyk/watchtower", 1, ["B1"]);
+      await merge(client, run.watchId!, 1, new Date().toISOString());
+      expect(await reworkOf(client)).toMatchObject({ rounds: 1, blockingFindings: 1 });
+    });
+
+    it("counts each handoff, merge and answer run, the hand-backs, and the sums of the handoff outcomes", async () => {
+      const { client, db } = await setup();
+      const { run } = await client.watches.create({ issue: "WT-1" });
+      const watchId = run.watchId!;
+      const outcome = (regrillBlocking: number, proofDefects: number) => ({
+        sliceBlocking: null,
+        sliceNonBlocking: null,
+        regrillBlocking,
+        proofDefects,
+        shotOnlyDefects: null,
+      });
+      await doneRun(db, watchId, "handoff", { handoffOutcome: outcome(2, 1), handedBack: true });
+      // The second handoff run of the PR.
+      await doneRun(db, watchId, "handoff", { handoffOutcome: outcome(1, 3) });
+      await doneRun(db, watchId, "handoff", { status: "failed" });
+      await doneRun(db, watchId, "merge");
+      await doneRun(db, watchId, "answer");
+      await doneRun(db, watchId, "answer");
+      await merge(client, watchId, 1, new Date().toISOString());
+      expect(await reworkOf(client)).toMatchObject({
+        handoffRuns: 3,
+        outcomes: 2,
+        mergeRuns: 1,
+        answerRuns: 2,
+        handBacks: 1,
+        regrillBlocking: 3,
+        proofDefects: 4,
+      });
+    });
+
+    it("gives null sums of the handoff outcomes for a PR whose handoff runs have no outcome", async () => {
+      const { client, db } = await setup();
+      const { run } = await client.watches.create({ issue: "WT-1" });
+      await doneRun(db, run.watchId!, "handoff", { handedBack: true });
+      await merge(client, run.watchId!, 1, new Date().toISOString());
+      expect(await reworkOf(client)).toMatchObject({ handoffRuns: 1, outcomes: 0, regrillBlocking: null, proofDefects: null });
+    });
+
+    it("counts the extractions of the watch by status", async () => {
+      const { client, db } = await setup();
+      const { run } = await client.watches.create({ issue: "WT-1" });
+      const watchId = run.watchId!;
+      const other = (await client.watches.create({ issue: "WT-2" })).run;
+      const extraction = (watch: string, runId: string, status: "unfiled" | "filed" | "dropped" | "fixing" | "fixed") =>
+        db.insert(extractions).values({ id: randomUUID(), watchId: watch, runId, title: "T", body: "", team: "WT", status, createdAt: at });
+      for (const status of ["unfiled", "filed", "filed", "dropped", "fixing", "fixed"] as const) await extraction(watchId, run.id, status);
+      await extraction(other.watchId!, other.id, "filed");
+      await merge(client, watchId, 1, new Date().toISOString());
+      expect((await reworkOf(client)).extractions).toEqual({ recorded: 6, filed: 2, dropped: 1, fixed: 1 });
+    });
+
+    it("counts the questions and the answers that did not take the recommendation, by user or overseer, and not a recorded decision", async () => {
+      const { app, client } = await setup();
+      const run = await agentRun(client, "WT-1");
+      const ask = () => client.questions.create(questionInput(run.id));
+      const answer = (id: string, body: object, headers: Record<string, string> = {}) =>
+        app.request(`/questions/${id}/answer`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json", ...headers },
+          body: JSON.stringify(body),
+        });
+      // Taken: the key of the recommendation.
+      expect((await answer((await ask()).id, { optionKey: "a", text: null })).status).toBe(200);
+      // Not taken by the user: another key, and a free-text answer only.
+      expect((await answer((await ask()).id, { optionKey: "b", text: null })).status).toBe(200);
+      expect((await answer((await ask()).id, { optionKey: null, text: "Neither." })).status).toBe(200);
+      // Not taken by the overseer, and by the overseer on behalf of the user, which is the user (ADR 0040).
+      expect((await answer((await ask()).id, { optionKey: "b", text: null }, { [WRITER_HEADERS.actor]: "overseer" })).status).toBe(200);
+      const onBehalf = { [WRITER_HEADERS.actor]: "overseer", [WRITER_HEADERS.onBehalf]: "user" };
+      expect((await answer((await ask()).id, { optionKey: "b", text: null }, onBehalf)).status).toBe(200);
+      // A recorded decision is not a question, also with a pick that is not the first option.
+      await client.questions.record(decisionInput(run.id));
+      await client.questions.record({ ...decisionInput(run.id), pick: "b" });
+      // An open question of a run that is then stopped.
+      await ask();
+      await client.runs.stop(run.id);
+      // A question of a watch that is not merged, with an answer that does not take the recommendation.
+      const other = await agentRun(client, "WT-2");
+      const otherQuestion = await client.questions.create(questionInput(other.id));
+      expect((await answer(otherQuestion.id, { optionKey: "b", text: null })).status).toBe(200);
+      await merge(client, run.watchId!, 1, new Date().toISOString());
+      expect(await reworkOf(client)).toMatchObject({ questions: 6, notTaken: { user: 3, overseer: 1 } });
+    });
+
+    it("a question that a failed run closes counts in questions and not in notTaken", async () => {
+      const { client } = await setup();
+      const run = await agentRun(client, "WT-1");
+      await client.questions.create(questionInput(run.id));
+      // The run fails: watchtower answers the open question with no option key.
+      await client.runs.update(run.id, { status: "failed", error: "The run crashed.", closeQuestions: "The run failed." });
+      await merge(client, run.watchId!, 1, new Date().toISOString());
+      expect(await reworkOf(client)).toMatchObject({ questions: 1, notTaken: { user: 0, overseer: 0 } });
+    });
+  });
+});
+
+const JEV = "jev-latest@1.14.0";
+const JEV_OLD = "jev-latest@1.13.0";
+// Mondays of the weeks of the tests.
+const WEEK_1 = "2026-11-02";
+const WEEK_2 = "2026-11-09";
+
+// The probabilities of a hint whose top action is top.
+const sure = (top: ExtractionAction) => ({ file: 0.05, drop: 0.05, fix: 0.05, scope: 0.05, dev: 0.05, [top]: 0.8 });
+
+// An extraction of the run with a hint of Jev, then the final status at decidedAt. then: the start after a filing.
+// by: the decider, the user when not given.
+async function decided(
+  client: Client,
+  db: Db,
+  runId: string,
+  hint: { top: ExtractionAction; model?: string } | null,
+  final: { status: ExtractionStatus; at: string | null; then?: FileThen; by?: ExtractionDecider },
+) {
+  const e = await client.extractions.record({ runId, title: "Retry the sync", body: "It stops.", team: "WT" });
+  if (hint) await client.extractions.addHint(e.id, { question: EXTRACTION_QUESTION, model: hint.model ?? JEV, probabilities: sure(hint.top) });
+  await db.update(extractions).set({ status: final.status, decidedAt: final.at, decidedBy: final.by ?? "user" }).where(eq(extractions.id, e.id));
+  if (final.then) {
+    const at = final.at ?? "2026-11-10T09:00:00.000Z";
+    await db.insert(wakeups).values({ id: randomUUID(), runId, reason: "file-extraction", refId: e.id, createdAt: at, ackedAt: at, then: final.then });
+  }
+  return e;
+}
+
+const jev = { pOutput: 0.92, pLight: 0.85, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [], codeLines: 30, testLines: 10 };
+const shapes = {
+  noJev: { proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev", model: null, pOutput: null, pLight: null, outputThreshold: null, lightThreshold: null, skimMaxLines: null, reviewPaths: null, codeLines: null, testLines: null },
+  outputLight: { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: JEV, ...jev },
+  outputSkim: { proof: "output", proofReason: "jev", review: "skim", reviewReason: "size", model: JEV, ...jev, pLight: 0.5 },
+  pathFull: { proof: "output", proofReason: "jev", review: "full", reviewReason: "review-path", model: JEV, ...jev, reviewPaths: ["packages/api/src/db/schema.ts"] },
+  shotsFull: { proof: "shots", proofReason: "jev-unsure", review: "full", reviewReason: "jev-unsure", model: JEV, ...jev, pOutput: 0.5, pLight: 0.5 },
+} satisfies Record<string, HandoffShape>;
+const outcomes = {
+  clean: { sliceBlocking: null, sliceNonBlocking: null, regrillBlocking: 0, proofDefects: 0, shotOnlyDefects: null },
+  regrill: { sliceBlocking: null, sliceNonBlocking: null, regrillBlocking: 1, proofDefects: 0, shotOnlyDefects: null },
+  defect: { sliceBlocking: null, sliceNonBlocking: null, regrillBlocking: 0, proofDefects: 2, shotOnlyDefects: null },
+  fullClean: { sliceBlocking: 0, sliceNonBlocking: 1, regrillBlocking: 0, proofDefects: 0, shotOnlyDefects: 0 },
+  sliceBlocker: { sliceBlocking: 3, sliceNonBlocking: 1, regrillBlocking: 0, proofDefects: 0, shotOnlyDefects: 0 },
+} satisfies Record<string, HandoffOutcome>;
+
+// A handoff run on a new watch of the issue, created at createdAt, with the shape and the outcome.
+async function handoff(client: Client, db: Db, issue: string, createdAt: string, shape: HandoffShape | null, outcome: HandoffOutcome | null) {
+  const { run } = await client.watches.create({ issue, kind: "handoff" });
+  await db.update(runs).set({ createdAt, handoffShape: shape, handoffOutcome: outcome }).where(eq(runs.id, run.id));
+  return run;
+}
+
+describe("GET /metrics/jev", () => {
+  it("counts the top action of each hint against the final action, by Jev model and week, the newest week first", async () => {
+    const { call, client, db } = await setup();
+    const run = await agentRun(client, "WT-1");
+    // Matches: the top action is the final action.
+    await decided(client, db, run.id, { top: "drop" }, { status: "dropped", at: "2026-11-10T09:00:00.000Z" });
+    await decided(client, db, run.id, { top: "drop" }, { status: "dropped", at: "2026-11-11T09:00:00.000Z" });
+    await decided(client, db, run.id, { top: "fix" }, { status: "fixed", at: "2026-11-10T09:00:00.000Z" });
+    await decided(client, db, run.id, { top: "file" }, { status: "filed", at: "2026-11-10T09:00:00.000Z" });
+    await decided(client, db, run.id, { top: "scope" }, { status: "filed", at: "2026-11-10T09:00:00.000Z", then: "scope" });
+    // Misses: the user did another action.
+    await decided(client, db, run.id, { top: "file" }, { status: "filed", at: "2026-11-10T09:00:00.000Z", then: "dev" });
+    await decided(client, db, run.id, { top: "drop", model: JEV_OLD }, { status: "fixed", at: "2026-11-03T09:00:00.000Z" });
+
+    const { status, body } = await call("GET", "/metrics/jev?team=WT&from=2026-11-01T00:00:00.000Z&to=2026-11-15T00:00:00.000Z");
+    expect(status).toBe(200);
+    expect(body.extraction).toEqual([
+      { model: JEV, week: WEEK_2, hint: "drop", final: "drop", count: 2 },
+      { model: JEV, week: WEEK_2, hint: "file", final: "dev", count: 1 },
+      { model: JEV, week: WEEK_2, hint: "file", final: "file", count: 1 },
+      { model: JEV, week: WEEK_2, hint: "fix", final: "fix", count: 1 },
+      { model: JEV, week: WEEK_2, hint: "scope", final: "scope", count: 1 },
+      { model: JEV_OLD, week: WEEK_1, hint: "drop", final: "fix", count: 1 },
+    ]);
+    expect(JevAgreement.parse(body)).toEqual(body);
+    expect(await client.metrics.jev(range)).toEqual(body);
+  });
+
+  it("a plain File after a failed Scope filing counts as file", async () => {
+    const { client, db } = await setup();
+    const run = await agentRun(client, "WT-1");
+    const e = await decided(client, db, run.id, { top: "scope" }, { status: "unfiled", at: null });
+    await client.extractions.file(e.id, { then: "scope" });
+    const scope = (await client.wakeups.pending({ team: "WT" })).find((w) => w.refId === e.id)!;
+    await client.extractions.fail(e.id, { wakeupId: scope.id, error: "Linear is down." });
+    await client.extractions.file(e.id);
+    await client.extractions.link(e.id, { issue: "WT-200" });
+    await db.update(extractions).set({ decidedAt: "2026-11-10T09:00:00.000Z" }).where(eq(extractions.id, e.id));
+    expect((await client.metrics.jev(range)).extraction).toEqual([{ model: JEV, week: WEEK_2, hint: "scope", final: "file", count: 1 }]);
+  });
+
+  it("leaves out an unfiled or a fixing extraction, one with no hint, a decision out of the range and another team", async () => {
+    const { client, db } = await setup();
+    const run = await agentRun(client, "WT-1");
+    // A decidedAt in the range: only the status leaves them out.
+    await decided(client, db, run.id, { top: "drop" }, { status: "unfiled", at: "2026-11-10T09:00:00.000Z" });
+    await decided(client, db, run.id, { top: "fix" }, { status: "fixing", at: "2026-11-10T09:00:00.000Z" });
+    await decided(client, db, run.id, null, { status: "dropped", at: "2026-11-10T09:00:00.000Z" });
+    await decided(client, db, run.id, { top: "drop" }, { status: "dropped", at: "2026-10-10T09:00:00.000Z" });
+    await decided(client, db, run.id, { top: "drop" }, { status: "dropped", at: "2026-11-20T09:00:00.000Z" });
+    const other = await decided(client, db, run.id, { top: "drop" }, { status: "dropped", at: "2026-11-10T09:00:00.000Z" });
+    await db.update(extractions).set({ team: "NS" }).where(eq(extractions.id, other.id));
+    expect((await client.metrics.jev(range)).extraction).toEqual([]);
+    expect((await client.metrics.jev({ ...range, team: "NS" })).extraction).toEqual([{ model: JEV, week: WEEK_2, hint: "drop", final: "drop", count: 1 }]);
+  });
+
+  it("leaves out a decision that the user did not make: an action of Jev, of the overseer, or a leftover of the merge", async () => {
+    const { client, db } = await setup({ extractionAuto: true });
+    const run = await agentRun(client, "WT-1");
+    // With auto, the api drops the extraction for the answer drop of the hint: a decision of Jev.
+    const auto = await client.extractions.record({ runId: run.id, title: "Retry the sync", body: "It stops.", team: "WT" });
+    await client.extractions.addHint(auto.id, { question: EXTRACTION_QUESTION, model: JEV, probabilities: { ...sure("drop"), drop: 0.97 } });
+    expect(await client.extractions.get(auto.id)).toMatchObject({ status: "dropped", decidedBy: "jev" });
+    await db.update(extractions).set({ decidedAt: "2026-11-10T09:00:00.000Z" }).where(eq(extractions.id, auto.id));
+    await decided(client, db, run.id, { top: "file" }, { status: "filed", at: "2026-11-10T09:00:00.000Z", by: "watchtower" });
+    await decided(client, db, run.id, { top: "drop" }, { status: "dropped", at: "2026-11-10T09:00:00.000Z", by: "overseer" });
+    expect((await client.metrics.jev(range)).extraction).toEqual([]);
+  });
+
+  it("counts an extraction one time: only its newest hint, not the older hint for another question", async () => {
+    const { client, db } = await setup();
+    const run = await agentRun(client, "WT-1");
+    const e = await decided(client, db, run.id, { top: "drop" }, { status: "unfiled", at: null });
+    await client.extractions.addHint(e.id, { question: "extraction@v2", model: JEV, probabilities: sure("file") });
+    // The v2 hint is the newest: its top action file counts, not the drop of the v1 hint.
+    await db.update(extractionHints).set({ createdAt: "2026-11-09T09:00:00.000Z" }).where(and(eq(extractionHints.extractionId, e.id), eq(extractionHints.question, EXTRACTION_QUESTION)));
+    await db.update(extractionHints).set({ createdAt: "2026-11-09T10:00:00.000Z" }).where(and(eq(extractionHints.extractionId, e.id), eq(extractionHints.question, "extraction@v2")));
+    await db.update(extractions).set({ status: "dropped", decidedAt: "2026-11-10T09:00:00.000Z" }).where(eq(extractions.id, e.id));
+    expect((await client.metrics.jev(range)).extraction).toEqual([{ model: JEV, week: WEEK_2, hint: "file", final: "drop", count: 1 }]);
+  });
+
+  it("counts an extraction with only a hint for an old question", async () => {
+    const { client, db } = await setup();
+    const run = await agentRun(client, "WT-1");
+    const e = await decided(client, db, run.id, null, { status: "unfiled", at: null });
+    await client.extractions.addHint(e.id, { question: "extraction@v0", model: JEV_OLD, probabilities: sure("drop") });
+    await db.update(extractions).set({ status: "dropped", decidedAt: "2026-11-10T09:00:00.000Z" }).where(eq(extractions.id, e.id));
+    expect((await client.metrics.jev(range)).extraction).toEqual([{ model: JEV_OLD, week: WEEK_2, hint: "drop", final: "drop", count: 1 }]);
+  });
+
+  it("puts a Sunday in the week of the Monday before it, gives the first action of a tie, and sorts the models of a week", async () => {
+    const { client, db } = await setup();
+    const run = await agentRun(client, "WT-1");
+    // A Sunday late in the UTC day: the week of the Monday before it.
+    await decided(client, db, run.id, { top: "drop" }, { status: "dropped", at: "2026-11-08T23:30:00.000Z" });
+    // The last millisecond of a Sunday. file and drop have the same probability: file is first in the order of
+    // ExtractionAction.
+    const tie = await decided(client, db, run.id, null, { status: "unfiled", at: null });
+    await client.extractions.addHint(tie.id, { question: EXTRACTION_QUESTION, model: JEV, probabilities: { file: 0.4, drop: 0.4, fix: 0.1, scope: 0.05, dev: 0.05 } });
+    await db.update(extractions).set({ status: "dropped", decidedAt: "2026-11-15T23:59:59.999Z" }).where(eq(extractions.id, tie.id));
+    // A second model in the same week: the lower model string is first.
+    await decided(client, db, run.id, { top: "drop", model: JEV_OLD }, { status: "dropped", at: "2026-11-10T09:00:00.000Z" });
+
+    expect((await client.metrics.jev({ ...range, to: "2026-11-16T00:00:00.000Z" })).extraction).toEqual([
+      { model: JEV_OLD, week: WEEK_2, hint: "drop", final: "drop", count: 1 },
+      { model: JEV, week: WEEK_2, hint: "file", final: "drop", count: 1 },
+      { model: JEV, week: WEEK_1, hint: "drop", final: "drop", count: 1 },
+    ]);
+  });
+
+  it("counts each handoff run with a Jev answer and an outcome by model, week, review, proof and outcome", async () => {
+    const { client, db } = await setup();
+    // skim or light with found: the pick was too light.
+    await handoff(client, db, "WT-1", "2026-11-10T09:00:00.000Z", shapes.outputLight, outcomes.regrill);
+    await handoff(client, db, "WT-2", "2026-11-10T10:00:00.000Z", shapes.outputLight, outcomes.defect);
+    // light with clean, twice.
+    await handoff(client, db, "WT-3", "2026-11-11T09:00:00.000Z", shapes.outputLight, outcomes.clean);
+    await handoff(client, db, "WT-4", "2026-11-12T09:00:00.000Z", shapes.outputLight, outcomes.clean);
+    // full with clean: more care than needed.
+    await handoff(client, db, "WT-5", "2026-11-03T09:00:00.000Z", shapes.shotsFull, outcomes.fullClean);
+    expect((await client.metrics.jev(range)).handoff).toEqual([
+      { model: JEV, week: WEEK_2, review: "light", proof: "output", outcome: "clean", count: 2 },
+      { model: JEV, week: WEEK_2, review: "light", proof: "output", outcome: "found", count: 2 },
+      { model: JEV, week: WEEK_1, review: "full", proof: "shots", outcome: "clean", count: 1 },
+    ]);
+  });
+
+  it("a full run with a slice-grill blocker and no re-grill blocker or defect is found (ADR 0031)", async () => {
+    const { client, db } = await setup();
+    await handoff(client, db, "WT-1", "2026-11-10T09:00:00.000Z", shapes.shotsFull, outcomes.sliceBlocker);
+    expect((await client.metrics.jev(range)).handoff).toEqual([{ model: JEV, week: WEEK_2, review: "full", proof: "shots", outcome: "found", count: 1 }]);
+  });
+
+  it("leaves out a review that a rule forced: a full review for review-path, a skim review for size", async () => {
+    const { client, db } = await setup();
+    await handoff(client, db, "WT-1", "2026-11-10T09:00:00.000Z", shapes.pathFull, outcomes.clean);
+    await handoff(client, db, "WT-2", "2026-11-10T09:00:00.000Z", shapes.outputSkim, outcomes.defect);
+    expect((await client.metrics.jev(range)).handoff).toEqual([]);
+  });
+
+  it("leaves out a handoff run with no Jev answer, with no outcome, out of the range or of another team", async () => {
+    const { client, db } = await setup();
+    await handoff(client, db, "WT-1", "2026-11-10T09:00:00.000Z", shapes.noJev, outcomes.fullClean);
+    await handoff(client, db, "WT-2", "2026-11-10T09:00:00.000Z", shapes.outputLight, null);
+    await handoff(client, db, "WT-3", "2026-10-10T09:00:00.000Z", shapes.outputLight, outcomes.clean);
+    await handoff(client, db, "WT-5", "2026-11-20T09:00:00.000Z", shapes.outputLight, outcomes.clean);
+    const other = await handoff(client, db, "WT-4", "2026-11-10T09:00:00.000Z", shapes.outputLight, outcomes.clean);
+    await db.update(watches).set({ team: "NS" }).where(eq(watches.id, other.watchId!));
+    expect((await client.metrics.jev(range)).handoff).toEqual([]);
+    expect((await client.metrics.jev({ ...range, team: "NS" })).handoff).toHaveLength(1);
+  });
+
+  it("an output proof shows no shot-only defect: the outcome PATCH refuses one", async () => {
+    const { client } = await setup();
+    const { run } = await client.watches.create({ issue: "WT-1", kind: "handoff" });
+    await client.runs.claim({ runner: RUNNER, team: "WT" });
+    await client.runs.update(run.id, { handoffShape: shapes.outputLight, runner: RUNNER });
+    const outcome = { ...outcomes.defect, shotOnlyDefects: 1 };
+    await expect(client.runs.update(run.id, { handoffOutcome: outcome, runner: RUNNER })).rejects.toMatchObject({ status: 400 });
+    expect((await client.metrics.jev({ team: "WT" })).handoff).toEqual([]);
+  });
+
+  it("gives 400 for from after to, or no team", async () => {
+    const { call } = await setup();
+    expect((await call("GET", "/metrics/jev?team=WT&from=2026-11-15T00:00:00.000Z&to=2026-11-01T00:00:00.000Z")).status).toBe(400);
+    expect((await call("GET", "/metrics/jev")).status).toBe(400);
   });
 });
