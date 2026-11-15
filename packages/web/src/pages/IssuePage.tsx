@@ -44,10 +44,12 @@ export function IssuePage({ issue }: { issue: string }) {
     return { open, answered: newestFirst(answered), runs, watches, watchOf };
   }, topicsOf("questions", "runs", "watches"));
   const { data, error, loading } = state;
-  // The first load selects the tab: Questions when the issue has an open question. A later load does
-  // not change the tab.
+  // The open questions that wait (Question.waits): the count of the Questions tab. The tab lists each open question.
+  const waiting = data?.open.filter((q) => q.waits).length ?? 0;
+  // The first load selects the tab: Questions when a question of the issue waits. A later load does not change the
+  // tab.
   const [tab, setTab] = useState<Tab | null>(null);
-  if (tab === null && data) setTab(data.open.length > 0 ? "questions" : "watches");
+  if (tab === null && data) setTab(waiting > 0 ? "questions" : "watches");
 
   // The watch list gives the newest watch first.
   const current = data?.watches.find((w) => !w.doneAt) ?? null;
@@ -58,7 +60,7 @@ export function IssuePage({ issue }: { issue: string }) {
       label: (
         <>
           Questions
-          <Count value={data?.open.length ?? 0} />
+          <Count value={waiting} />
         </>
       ),
     },
@@ -176,14 +178,15 @@ function WatchLink({ watchId, children }: { watchId: string; children: ReactNode
   return <Link to={`/watches/${encodeURIComponent(watchId)}`}>{children}</Link>;
 }
 
-// The user answers the question on the page of its watch. The page shows no answer form.
+// The user answers a question that waits on the page of its watch. The page shows no answer form. An open question
+// that does not wait links to its watch with no call to answer.
 function OpenQuestion({ question, watchId }: { question: Question; watchId: string | undefined }) {
   return (
     <article className="row" aria-label={question.question}>
       <h2 className="card-title">{question.question}</h2>
       {watchId && (
         <p className="run-links">
-          <WatchLink watchId={watchId}>Answer in the watch</WatchLink>
+          <WatchLink watchId={watchId}>{question.waits ? "Answer in the watch" : "Open the watch"}</WatchLink>
         </p>
       )}
     </article>
