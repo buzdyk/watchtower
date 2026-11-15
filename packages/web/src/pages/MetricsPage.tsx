@@ -100,7 +100,7 @@ export function MetricsPage() {
           </div>
         )}
         <div className="field">
-          <label htmlFor={`${id}-from`}>{tab === "jev" ? "Decided from" : "Merged from"}</label>
+          <label htmlFor={`${id}-from`}>{tab === "jev" ? "From" : "Merged from"}</label>
           <input id={`${id}-from`} type="date" value={from} max={to} onChange={(e) => e.target.value && set("from", e.target.value)} />
         </div>
         <div className="field">

@@ -110,7 +110,7 @@ describe("Metrics page", () => {
     expect(v.getByRole("tab", { name: "Jev" })).toHaveAttribute("aria-selected", "true");
     const hints = await within(page(v)).findByRole("table", { name: "Extraction hint: 5 of 6 match" });
     expect(jev).toHaveBeenCalledWith({ team: "WT", from: "2026-11-01T00:00:00.000Z", to: "2026-11-15T23:59:59.999Z" });
-    expect(v.getByLabelText("Decided from")).toHaveValue("2026-11-01");
+    expect(v.getByLabelText("From")).toHaveValue("2026-11-01");
     expect(rows(hints)).toEqual([
       ["2026-11-09", "jev-latest@1.14.0", "drop", "drop", "match", "3"],
       ["2026-11-09", "jev-latest@1.14.0", "file", "dev", "miss", "1"],
@@ -122,6 +122,13 @@ describe("Metrics page", () => {
       ["2026-11-02", "jev-latest@1.13.0", "full", "shots", "clean", "more care than needed", "2"],
       ["2026-11-02", "jev-latest@1.13.0", "full", "shots", "found", "match", "1"],
     ]);
+  });
+
+  it("Jev: the date field reads From: the handoff table filters on the time of the run, not of a decision", async () => {
+    const v = view(fakeClient({ metricsJev: () => Promise.resolve(METRICS_JEV) }), `${RANGE}&tab=jev`);
+    await within(page(v)).findByRole("table", { name: /^Extraction hint/ });
+    expect(v.getByLabelText("From")).toHaveValue("2026-11-01");
+    expect(v.queryByLabelText("Decided from")).toBeNull();
   });
 
   it("Jev: shows a line when Jev has no answer with a final decision in the range", async () => {
