@@ -1,7 +1,7 @@
 import type { TeamClient } from "../src/team.ts";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { ApiRequestError, type Client, DRAIN_MS, type OpenPrs, type RunnerDrain, type HandoffShape, RUN_IS_STOPPED, RUN_TURN_OF_OTHER_RUNNER, type Run, UnreadableBodyError, UnreadableRunError, type WatchWithRuns } from "@watchtower/contract";
+import { ApiRequestError, type Client, DRAIN_MS, type InProgressWatch, type RunnerDrain, type HandoffShape, RUN_IS_STOPPED, RUN_TURN_OF_OTHER_RUNNER, type Run, UnreadableBodyError, UnreadableRunError, type WatchWithRuns } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { CONTRACT_STOP, createClaim } from "../src/claim.ts";
 import type { RunnerIdentity } from "../src/identity.ts";
@@ -51,7 +51,10 @@ function claimOf({
   lease = { gone: false },
   identity = undefined as RunnerIdentity | undefined,
   github = fakeGitHub(),
-  openPrs = undefined as (() => Promise<OpenPrs | null>) | undefined,
+  // max_open_prs, read at each claim. Undefined: the claim has no limit of the open PRs.
+  maxOpenPrs = undefined as (() => number | null) | undefined,
+  // The open watches of GET /in-progress.
+  inProgress = (async () => []) as () => Promise<InProgressWatch[]>,
 } = {}) {
   const client = {
     watches: { get: vi.fn(async () => watch) },
@@ -61,6 +64,7 @@ function claimOf({
       get: vi.fn(async (): Promise<{ drain: RunnerDrain | null }> => ({ drain })),
     },
     wakeups: { pending: vi.fn(async () => []) },
+    inProgress: { list: vi.fn(inProgress) },
     runs: {
       listReadable: vi.fn(async () => ({ runs: [], unreadable: [] })),
       claim: vi.fn(async (_query?: { runner?: string; forced?: true; skipDev?: true }) => {
@@ -108,7 +112,7 @@ function claimOf({
     handoffShape,
     beat: () => () => {},
     startRun,
-    ...(openPrs && { openPrs }),
+    ...(maxOpenPrs && { prLimit: { max: maxOpenPrs, releaseTestPr: () => null, closed: () => false } }),
     now: () => clock.now,
     log: (line) => lines.push(line),
   });
@@ -116,10 +120,15 @@ function claimOf({
 }
 
 describe("createClaim", () => {
-  // The limit of the open PRs of the team (max_open_prs, WT-924).
+  // The limit of the open PRs of the team (max_open_prs).
   describe("the limit of the open PRs", () => {
+    // An open watch of the team with an open PR.
+    const openPr = (n: number) =>
+      ({ id: `w${n}`, issue: `WT-${n}`, team: "WT", doneAt: null, prUrl: `https://github.com/buzdyk/watchtower/pull/${n}`, prMergedAt: null, latestRun: null }) as unknown as InProgressWatch;
+    const opens = (n: number) => Array.from({ length: n }, (_, i) => openPr(i + 1));
+
     it("claims with skipDev at the limit, logs why, and reports the count and the limit", async () => {
-      const { claim, client, lines } = claimOf({ openPrs: async () => ({ count: 2, limit: 2 }) });
+      const { claim, client, lines } = claimOf({ maxOpenPrs: () => 2, inProgress: async () => opens(2) });
       await claim.claim();
       expect(client.runs.claim.mock.calls[0]).toEqual([{ runner: RUNNER, skipDev: true }]);
       expect(lines).toContain("claim: 2 open PRs, the limit is 2, so the runner claims no dev run that is not forced.");
@@ -127,8 +136,8 @@ describe("createClaim", () => {
     });
 
     it("claims with no skipDev under the limit, and with no limit", async () => {
-      for (const open of [{ count: 1, limit: 2 }, null]) {
-        const { claim, client } = claimOf({ openPrs: async () => open });
+      for (const [limit, open] of [[2, { count: 1, limit: 2 }], [null, null]] as const) {
+        const { claim, client } = claimOf({ maxOpenPrs: () => limit, inProgress: async () => opens(1) });
         await claim.claim();
         expect(client.runs.claim.mock.calls[0]).toEqual([{ runner: RUNNER }]);
         expect(client.runner.report).toHaveBeenCalledWith(expect.objectContaining({ openPrs: open }));
@@ -138,7 +147,7 @@ describe("createClaim", () => {
     // A forced run does not wait for the limit: the claim of the forced slot has no skipDev.
     it("claims a forced run in the forced slot with no skipDev at the limit", async () => {
       const forced = run({ kind: "dev", forcedAt: iso(T0) });
-      const { claim, client, slots } = claimOf({ claims: [forced], maxRuns: 1, openPrs: async () => ({ count: 3, limit: 2 }) });
+      const { claim, client, slots } = claimOf({ claims: [forced], maxRuns: 1, maxOpenPrs: () => 2, inProgress: async () => opens(3) });
       let end = () => {};
       slots.claim("WT-100", "busy", () => new Promise<void>((resolve) => (end = resolve)), () => {});
       await claim.claim();
@@ -149,11 +158,11 @@ describe("createClaim", () => {
 
     // A merge or a close frees the slot at the next claim: a change of the count or of the setting applies at once.
     it("claims dev runs again at the next claim under the limit, and logs it once", async () => {
-      let open: OpenPrs | null = { count: 2, limit: 2 };
-      const { claim, client, lines } = claimOf({ openPrs: async () => open });
+      let watches = opens(2);
+      const { claim, client, lines } = claimOf({ maxOpenPrs: () => 2, inProgress: async () => watches });
       await claim.claim();
       await claim.claim();
-      open = { count: 1, limit: 2 };
+      watches = opens(1);
       await claim.claim();
       await claim.claim();
       const calls = client.runs.claim.mock.calls.map(([q]) => q);
@@ -172,9 +181,10 @@ describe("createClaim", () => {
     it("keeps the last count when the read fails, and logs the failure once", async () => {
       let fail = false;
       const { claim, client, lines } = claimOf({
-        openPrs: async () => {
+        maxOpenPrs: () => 4,
+        inProgress: async () => {
           if (fail) throw new Error("api down");
-          return { count: 4, limit: 4 };
+          return opens(4);
         },
       });
       await claim.claim();
@@ -189,6 +199,21 @@ describe("createClaim", () => {
       expect(lines.filter((l) => l.includes("cannot read the open PRs"))).toEqual([
         "claim: the runner cannot read the open PRs, so it keeps the last count: Error: api down",
       ]);
+    });
+
+    // A dev run that runs has no PR yet, and opens one at its end: each dev run that the claim gives counts at once, so
+    // the next claim of the same tick skips the dev runs at the limit.
+    it("counts each dev run that it claims, so the next claim of the tick sends skipDev at the limit", async () => {
+      const queue = [run({ kind: "dev", id: "d1", issue: "WT-1", watchId: "w1" }), run({ kind: "dev", id: "d2", issue: "WT-2", watchId: "w2" }), run({ kind: "dev", id: "d3", issue: "WT-3", watchId: "w3" })];
+      const { claim, client, slots, lines, startRun } = claimOf({ maxRuns: 3, maxOpenPrs: () => 1, inProgress: async () => [] });
+      client.runs.claim.mockImplementation(async (query) => (query?.skipDev ? null : (queue.shift() ?? null)));
+      // The turn of each claimed run lasts to the end of the test.
+      startRun.mockImplementation(() => new Promise<"done">(() => {}));
+      await claim.claim();
+      expect(client.runs.claim.mock.calls.map(([q]) => q)).toEqual([{ runner: RUNNER }, { runner: RUNNER, skipDev: true }]);
+      expect(slots.claimed("d1")).toBe(true);
+      expect(slots.claimed("d2")).toBe(false);
+      expect(lines).toContain("claim: 1 open PR, the limit is 1, so the runner claims no dev run that is not forced.");
     });
   });
 

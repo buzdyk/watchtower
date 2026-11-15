@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { InProgressWatch } from "@watchtower/contract";
-import { countOpenPrs } from "../src/pr-limit.ts";
-import { watchWithRuns } from "./fakes.ts";
+import { openPrWatches } from "../src/pr-limit.ts";
+import { run, watchWithRuns } from "./fakes.ts";
 
 const PR = (n: number) => `https://github.com/buzdyk/watchtower/pull/${n}`;
 
@@ -11,9 +11,9 @@ function watch(id: string, over: Partial<InProgressWatch> = {}): InProgressWatch
 }
 
 const count = (watches: InProgressWatch[], { releaseTestPr = null as number | null, closed = new Set<string>() } = {}) =>
-  countOpenPrs(watches, { team: "WT", releaseTestPr, closed: (id, url) => closed.has(`${id} ${url}`) });
+  openPrWatches(watches, { team: "WT", releaseTestPr, closed: (id, url) => closed.has(`${id} ${url}`) }).size;
 
-describe("countOpenPrs", () => {
+describe("openPrWatches", () => {
   it("counts each open watch of the team with a PR that did not merge", () => {
     expect(count([watch("1"), watch("2")])).toBe(2);
   });
@@ -39,5 +39,15 @@ describe("countOpenPrs", () => {
   it("does not count the test PR of the release checks, or a watch with no issue", () => {
     expect(count([watch("7"), watch("8", { issue: null })], { releaseTestPr: 7 })).toBe(0);
     expect(count([watch("7")], { releaseTestPr: null })).toBe(1);
+  });
+
+  // A dev run that runs opens a PR at its end: it counts as an open PR before its PR exists.
+  it("counts a watch with a dev run that runs and no PR, once with a PR, and not with a dev run that ended", () => {
+    expect(count([watch("1", { prUrl: null, latestRun: run({ kind: "dev", status: "running" }) })])).toBe(1);
+    expect(count([watch("1", { prUrl: null, latestRun: run({ kind: "dev", status: "waiting" }) })])).toBe(1);
+    expect(count([watch("1", { latestRun: run({ kind: "dev", status: "running" }) })])).toBe(1);
+    expect(count([watch("1", { prUrl: null, latestRun: run({ kind: "dev", status: "done" }) })])).toBe(0);
+    expect(count([watch("1", { prUrl: null, latestRun: run({ kind: "dev", status: "queued" }) })])).toBe(0);
+    expect(count([watch("1", { prUrl: null, latestRun: run({ kind: "scoping", status: "running" }) })])).toBe(0);
   });
 });

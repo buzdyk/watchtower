@@ -40,6 +40,7 @@ import {
   withUserMessage,
 } from "./prompts.ts";
 import { epicMember } from "./publish.ts";
+import { openPrWatches } from "./pr-limit.ts";
 import { masked } from "./run-env.ts";
 import { type Outcome, STOPPED } from "./agent-turn.ts";
 import type { StartInput } from "./turns.ts";
@@ -104,7 +105,7 @@ export function createClaim({
   handoffShape,
   beat,
   startRun,
-  openPrs = async () => null,
+  prLimit,
   now,
   log,
 }: {
@@ -153,9 +154,15 @@ export function createClaim({
   beat: (runId: string) => () => void;
   // Starts the agent of a claimed run.
   startRun: (claimed: Run, input: StartInput, stopBeats?: () => void) => Promise<Outcome>;
-  // The open PRs of the team and the limit of max_open_prs (WT-924), read before each claim. Null: no limit. Throws
-  // when the read fails. Without it, the team has no limit.
-  openPrs?: () => Promise<OpenPrs | null>;
+  // The limit of the open PRs of the team (pr-limit.ts). Without it, the team has no limit.
+  prLimit?: {
+    // max_open_prs of the settings of the team, read at each claim. Null: no limit.
+    max: () => number | null;
+    // The number of the test PR of the release checks, or null.
+    releaseTestPr: () => number | null;
+    // True when the merged check saw the PR of the watch closed with no merge.
+    closed: (watchId: string, prUrl: string) => boolean;
+  };
   now: () => number;
   log: (message: string) => void;
 }) {
@@ -185,8 +192,13 @@ export function createClaim({
   let loggedDrain: string | null = null;
   // True after a read of the drain record that failed. The runner logs the failure once, until a read succeeds.
   let drainUnread = false;
-  // The open PRs of the team from the last read that succeeded, or null when the team has no limit. A read that fails
-  // keeps the last value.
+  // The IDs of the watches that count as open PRs, from the last read of the open watches that succeeded. A read that
+  // fails keeps the last value.
+  let prWatches = new Set<string>();
+  // Run ID to the watch ID of each dev run that this runner claimed and that has its work in progress. The claim counts
+  // each one at once as an open PR, so the next claim of the same tick sees it.
+  const devRuns = new Map<string, string>();
+  // The open PRs of the team and the limit, or null when the team has no limit.
   let prs: OpenPrs | null = null;
   // The last line of the hold of the dev runs at the limit of the open PRs, or null when the runner does not hold them.
   let prLine: string | null = null;
@@ -541,23 +553,49 @@ export function createClaim({
     // must not find the run stale. The turn of startRun takes these beats and stops them at its end, before the flush.
     const stopBeats = beat(r.id);
     const claimed = r;
-    slots.claim(key, r.id, (signal) => work(claimed, stopBeats, signal).catch((err) => log(`run ${claimed.id}: ${err}`)), stopBeats, inForced);
+    if (r.kind === "dev") {
+      devRuns.set(r.id, r.watchId ?? r.id);
+      countPrs();
+    }
+    slots.claim(
+      key,
+      r.id,
+      (signal) =>
+        work(claimed, stopBeats, signal)
+          .catch((err) => log(`run ${claimed.id}: ${err}`))
+          .finally(() => devRuns.delete(claimed.id)),
+      stopBeats,
+      inForced,
+    );
     return true;
   }
 
-  // Reads the open PRs of the team and the limit (WT-924). A failed read keeps the last value, and logs once until a
-  // read succeeds. The runner logs the start and the end of the hold of the dev runs, and each change of the count
-  // during the hold.
+  // Reads the open PRs of the team (pr-limit.ts) when the team has a limit. A failed read keeps the last value, and
+  // logs once until a read succeeds.
   async function readOpenPrs(): Promise<void> {
+    if (prLimit?.max() == null) {
+      countPrs();
+      return;
+    }
     try {
-      prs = await openPrs();
+      const watches = await client.inProgress.list();
+      prWatches = openPrWatches(watches, { team, releaseTestPr: prLimit.releaseTestPr(), closed: prLimit.closed });
     } catch (err) {
       const line = `claim: the runner cannot read the open PRs, so it keeps the last count: ${err}`;
       if (line !== prReadError) log(line);
       prReadError = line;
+      countPrs();
       return;
     }
     prReadError = null;
+    countPrs();
+  }
+
+  // Counts the open PRs: the watches of the last read, and the dev runs of this runner. The runner logs the start and
+  // the end of the hold of the dev runs, and each change of the count during the hold.
+  function countPrs(): void {
+    const limit = prLimit?.max() ?? null;
+    prs = limit === null ? null : { count: new Set([...prWatches, ...devRuns.values()]).size, limit };
     const line = atPrLimit(prs) ? `claim: ${prLimitReason(prs!)}, so the runner claims no dev run that is not forced.` : null;
     if (line !== null && line !== prLine) log(line);
     if (line === null && prLine !== null) log("claim: the open PRs are under the limit, so the runner claims dev runs again.");
