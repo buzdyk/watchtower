@@ -302,6 +302,19 @@ describe("GET /metrics/jev", () => {
     expect(await client.metrics.jev(range)).toEqual(body);
   });
 
+  it("a plain File after a failed Scope filing counts as file", async () => {
+    const { client, db } = await setup();
+    const run = await agentRun(client, "WT-1");
+    const e = await decided(client, db, run.id, { top: "scope" }, { status: "unfiled", at: null });
+    await client.extractions.file(e.id, { then: "scope" });
+    const scope = (await client.wakeups.pending({ team: "WT" })).find((w) => w.refId === e.id)!;
+    await client.extractions.fail(e.id, { wakeupId: scope.id, error: "Linear is down." });
+    await client.extractions.file(e.id);
+    await client.extractions.link(e.id, { issue: "WT-200" });
+    await db.update(extractions).set({ decidedAt: "2026-11-10T09:00:00.000Z" }).where(eq(extractions.id, e.id));
+    expect((await client.metrics.jev(range)).extraction).toEqual([{ model: JEV, week: WEEK_2, hint: "scope", final: "file", count: 1 }]);
+  });
+
   it("leaves out an unfiled or a fixing extraction, one with no hint, a decision out of the range and another team", async () => {
     const { client, db } = await setup();
     const run = await agentRun(client, "WT-1");
