@@ -65,6 +65,7 @@ import type {
   Triage,
   UsageSource,
   Verdict,
+  TurnEndStatus,
   WakeupReason,
 } from "@watchtower/contract";
 
@@ -592,6 +593,35 @@ export const runUsage = pgTable(
     late: boolean("late").notNull().default(false),
   },
   (t) => [primaryKey({ columns: [t.runId, t.key, t.model] })],
+);
+
+// The turns of each run: one row for each claim and each change to running of the run that starts a turn (turns.ts),
+// not a chat turn. The next change of status ends the turn: endedAt and endStatus. The write of the change of status
+// writes the row in the same transaction. A run from before the table has no rows.
+export const runTurns = pgTable(
+  "run_turns",
+  {
+    seq,
+    runId: text("run_id")
+      .notNull()
+      .references(() => runs.id),
+    // 1 for the first turn of the run.
+    n: integer("n").notNull(),
+    // When the turn could start, not before the end of the turn before it. Turn 1: the createdAt of the run. A turn of a
+    // wakeup, also the claim of a run that a cut sent back to the queue: the createdAt of the wakeup, or its dueAt when
+    // later; for a turn of answers, of the latest answer. Else: the statusAt of the run before the turn.
+    queuedAt: timestamptz("queued_at").notNull(),
+    startedAt: timestamptz("started_at").notNull(),
+    endedAt: timestamptz("ended_at"),
+    endStatus: text("end_status").$type<TurnEndStatus>(),
+    // The reason of the wakeup that started the turn. Null for turn 1, and for a turn with no wakeup.
+    wakeupReason: text("wakeup_reason").$type<WakeupReason>(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.runId, t.n] }),
+    // At most one open turn for a run.
+    uniqueIndex("run_turns_open_unique").on(t.runId).where(sql`${t.endedAt} is null`),
+  ],
 );
 
 // A Linear document that a run created or updated. One row for each run and document. action is the action of the

@@ -1,10 +1,10 @@
-import type { JevAgreement, MetricsPr, MetricsRework, MetricsRun } from "@watchtower/contract";
+import type { JevAgreement, MetricsPr, MetricsRework, MetricsRun, MetricsTurn } from "@watchtower/contract";
 import { usage } from "./fixtures.ts";
 
 const MIN = 60_000;
 const at = (iso: string, plusMs: number) => new Date(Date.parse(iso) + plusMs).toISOString();
 
-// A run created at createdAt, with a claim after waitMin and an end after spanMin more. waitMin null: no claim.
+// A run with no turns (turns null) created at createdAt, with a claim after waitMin and an end after spanMin more. waitMin null: no claim.
 export function metricsRun(
   id: string,
   createdAt: string,
@@ -27,6 +27,7 @@ export function metricsRun(
     resumed: false,
     bundleVersion: null,
     usage: null,
+    turns: null,
     ...over,
   };
 }
@@ -98,6 +99,36 @@ export const METRICS_PRS: MetricsPr[] = [
     metricsRun("r12", "2026-11-14T10:15:00.000Z", 1, 30, { bundleVersion: v1, resumed: true, usage: cost(1.5) }),
   ], { rounds: 1, handoffRuns: 1, mergeRuns: 1, extractions: { recorded: 1, filed: 1, dropped: 0, fixed: 0 }, questions: 1 }),
   pr(3, "2026-11-13T06:00:00.000Z", "2026-11-13T10:00:00.000Z", [metricsRun("r31", "2026-11-13T06:00:00.000Z", 10, 40)]),
+];
+
+// A turn that waits from queuedAt, starts after waitMin and ends after workMin more.
+const turn = (n: number, queuedAt: string, waitMin: number, workMin: number, endStatus: MetricsTurn["endStatus"], wakeupReason: MetricsTurn["wakeupReason"]): MetricsTurn => ({
+  n,
+  queuedAt,
+  startedAt: at(queuedAt, waitMin * MIN),
+  endedAt: at(queuedAt, (waitMin + workMin) * MIN),
+  endStatus,
+  wakeupReason,
+});
+
+const v3 = { bundle: "wt", number: 3 };
+
+// The PR of the turn tests, on wt v3: 4 h to merge. Its dev run has three turns: slot waits 2, 1 and 2 min, work 30, 10 and 10 min, a wait of
+// 60 min for an answer and a wait of 60 min for a usage limit. Its review run is from before the turn log, resumed:
+// slot wait 1 min, span 20 min, an estimate. Other: 240 - 6 - 70 - 120 = 44 min.
+export const TURN_PRS: MetricsPr[] = [
+  pr(5, "2026-11-12T09:00:00.000Z", "2026-11-12T13:00:00.000Z", [
+    metricsRun("r51", "2026-11-12T09:00:00.000Z", 2, 173, {
+      bundleVersion: v3,
+      resumed: true,
+      turns: [
+        turn(1, "2026-11-12T09:00:00.000Z", 2, 30, "waiting", null),
+        turn(2, "2026-11-12T10:32:00.000Z", 1, 10, "interrupted", "question-answered"),
+        turn(3, "2026-11-12T11:43:00.000Z", 2, 10, "done", "usage-limit"),
+      ],
+    }),
+    metricsRun("r52", "2026-11-12T12:00:00.000Z", 1, 20, { kind: "review", bundleVersion: v3, resumed: true }),
+  ]),
 ];
 
 // Two weeks of hints and handoff shapes of two Jev models.

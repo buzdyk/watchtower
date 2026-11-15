@@ -3,7 +3,7 @@ import { Link, useSearchParams } from "react-router";
 import { type JevAgreement, type JevHandoffRow, type MetricsPr, METRICS_DEFAULT_DAYS } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { PrLink } from "../components/PrLink.tsx";
-import { byDay, byKind, type Group, groupsOf, MIXED, NONE, type PrStats, reworkTotals, runTotals, spread, type Spread } from "../metrics.ts";
+import { byDay, byKind, type Group, groupsOf, MIXED, NONE, type PrStats, reworkTotals, runTime, runTotals, slotOpen, spread, type Spread, waitsByReason } from "../metrics.ts";
 import { MAIN_TEAM, pickerTeams, useRunners, useTeams } from "../runners.tsx";
 import { formatMs } from "../time.ts";
 import { shortTokens } from "../usage.ts";
@@ -40,9 +40,11 @@ function rangeOf(params: URLSearchParams, now = Date.now()) {
   return { from, to };
 }
 
-export const ESTIMATE_TITLE = "An estimate: the span of a resumed run includes the waits between its turns";
+export const ESTIMATE_TITLE = "An estimate: the span of a resumed run from before the turn log includes the waits between its turns";
+const BETWEEN_ESTIMATE = "this value does not include the waits between the turns of a run from before the turn log";
+export const BETWEEN_ESTIMATE_TITLE = `An estimate: ${BETWEEN_ESTIMATE}`;
 export const OTHER_ESTIMATE_TITLE = "An estimate: a run is not over, so this time includes a part of the time of that run";
-export const OTHER_CLAMPED_TITLE = "An estimate: the slot waits and the runs of a PR are longer than its time to merge, so its other time is 0";
+export const OTHER_CLAMPED_TITLE = "An estimate: the slot waits, the runs and the waits between turns of a PR are longer than its time to merge, so its other time is 0";
 export const PARTIAL_TITLE = "A run is not over: the value is at least this";
 
 // The mark of a time that is an estimate, by default because it includes the span of a resumed run. The glyph shows
@@ -218,6 +220,7 @@ function Groups({ prs, tab }: { prs: MetricsPr[]; tab: Exclude<Tab, "jev"> }) {
   const groups = groupsOf(prs);
   const open = prs.some((pr) => pr.runs.some((r) => r.endedAt === null));
   const otherEstimate = groups.some((g) => g.prs.some((p) => p.otherEstimate));
+  const betweenEstimate = groups.some((g) => g.prs.some((p) => p.totals.betweenEstimate));
   return (
     <>
       <p className="metrics-note">
@@ -225,10 +228,11 @@ function Groups({ prs, tab }: { prs: MetricsPr[]; tab: Exclude<Tab, "jev"> }) {
         the group of the version of all its runs, or in mixed. {tab === "time" && <>≈: {ESTIMATE_TITLE.toLowerCase()}.</>}{" "}
         {tab === "time" && otherEstimate && (
           <>
-            ≈ on Other: an estimate when a run is not over, or when the slot waits and the runs of a PR are longer than its time to
-            merge.{" "}
+            ≈ on Other: an estimate when a run is not over, or when the slot waits, the runs and the waits between turns of a PR are
+            longer than its time to merge.{" "}
           </>
         )}
+        {tab === "time" && betweenEstimate && <>≈ on Between turns: {BETWEEN_ESTIMATE}. </>}
         {tab !== "rework" && open && <>≥: {PARTIAL_TITLE.toLowerCase()}.</>}
       </p>
       {groups.map((g) => (
@@ -280,28 +284,48 @@ function Table({ caption, head, children }: { caption: string; head: string[]; c
 
 function TimeTables({ group }: { group: Group }) {
   const days = byDay(group.prs);
-  const kinds = byKind(group.runs, (runs) => ({
-    runs: runs.length,
-    slotWait: spreadOf(runs.map((r) => r.slotWaitMs)),
-    span: spreadOf(runs.map((r) => r.spanMs)),
-    estimate: runs.some((r) => r.resumed && r.spanMs !== null),
-  }));
+  // open: a run of the kind that is not over has a span from its ended turns, so the span is at least the value.
+  // slotOpen: a run of the kind is slotOpen, so the slot wait is at least the value. With no slot wait in the values,
+  // the cell shows no mark.
+  const kinds = byKind(group.runs, (runs) => {
+    const times = runs.map(runTime);
+    return {
+      runs: runs.length,
+      slotWait: spreadOf(times.map((t) => t.slotWaitMs)),
+      span: spreadOf(times.map((t) => t.spanMs)),
+      estimate: times.some((t) => t.estimate),
+      open: runs.some((r, i) => r.endedAt === null && times[i]!.spanMs !== null),
+      slotOpen: runs.some(slotOpen),
+    };
+  });
+  const waits = waitsByReason(group.runs);
   return (
     <>
       {days.length > 0 && (
-        <Table caption="By day of the merge (UTC, p50 / p90)" head={["Day", "PRs", "Time to merge", "Slot wait", "Runs", "Other"]}>
+        <Table caption="By day of the merge (UTC, p50 / p90)" head={["Day", "PRs", "Time to merge", "Slot wait", "Runs", "Between turns", "Other"]}>
           {days.map((d) => (
             <tr key={d.day}>
               <td>{d.day}</td>
               <td>{d.prs}</td>
               <td>{spreadText(d.timeToMerge)}</td>
               <td>
-                <Partial on={d.queued}>{spreadText(d.slotWait)}</Partial>
+                <Partial on={d.slotOpen}>{spreadText(d.slotWait)}</Partial>
               </td>
               <td>
                 <Partial on={d.open}>
                   <Estimate on={d.estimate}>{spreadText(d.span)}</Estimate>
                 </Partial>
+              </td>
+              <td>
+                {d.between.p50 === null ? (
+                  "–"
+                ) : (
+                  <Partial on={d.open}>
+                    <Estimate on={d.betweenEstimate} title={BETWEEN_ESTIMATE_TITLE}>
+                      {spreadText(d.between)}
+                    </Estimate>
+                  </Partial>
+                )}
               </td>
               <td>
                 <Estimate on={d.otherEstimate} title={otherTitle(d.open, d.otherClamped)}>
@@ -318,16 +342,31 @@ function TimeTables({ group }: { group: Group }) {
             <tr key={kind}>
               <td>{kind}</td>
               <td>{value.runs}</td>
-              <td>{spreadText(value.slotWait)}</td>
               <td>
-                <Estimate on={value.estimate}>{spreadText(value.span)}</Estimate>
+                <Partial on={value.slotOpen && value.slotWait.p50 !== null}>{spreadText(value.slotWait)}</Partial>
+              </td>
+              <td>
+                <Partial on={value.open}>
+                  <Estimate on={value.estimate}>{spreadText(value.span)}</Estimate>
+                </Partial>
               </td>
             </tr>
           ))}
         </Table>
       )}
+      {waits.length > 0 && (
+        <Table caption="Waits between turns by reason (p50 / p90)" head={["Reason", "Waits", "Wait"]}>
+          {waits.map((w) => (
+            <tr key={w.reason}>
+              <td>{w.reason}</td>
+              <td>{w.waits}</td>
+              <td>{spreadText(w.spread)}</td>
+            </tr>
+          ))}
+        </Table>
+      )}
       {group.prs.length > 0 && (
-        <Table caption="PRs" head={["PR", "Time to merge", "Slot wait", "Runs", "Other", "By kind"]}>
+        <Table caption="PRs" head={["PR", "Time to merge", "Slot wait", "Runs", "Between turns", "Other", "By kind"]}>
           {group.prs.map((p) => (
             <tr key={p.pr.watchId}>
               <td>
@@ -335,12 +374,23 @@ function TimeTables({ group }: { group: Group }) {
               </td>
               <td>{duration(p.timeToMergeMs)}</td>
               <td>
-                <Partial on={p.totals.queued > 0}>{duration(p.totals.slotWaitMs)}</Partial>
+                <Partial on={p.totals.slotOpen > 0}>{duration(p.totals.slotWaitMs)}</Partial>
               </td>
               <td>
                 <Partial on={p.totals.open > 0}>
                   <Estimate on={p.totals.estimate}>{duration(p.totals.spanMs)}</Estimate>
                 </Partial>
+              </td>
+              <td>
+                {p.totals.logged === 0 ? (
+                  "–"
+                ) : (
+                  <Partial on={p.totals.open > 0}>
+                    <Estimate on={p.totals.betweenEstimate} title={BETWEEN_ESTIMATE_TITLE}>
+                      {duration(p.totals.betweenMs)}
+                    </Estimate>
+                  </Partial>
+                )}
               </td>
               <td>
                 <Estimate on={p.otherEstimate} title={otherTitle(p.totals.open > 0, p.otherClamped)}>
@@ -369,8 +419,8 @@ function TimeTables({ group }: { group: Group }) {
   );
 }
 
-// The p50 and the p90 of the values that are known. A run that is not over has no span, or no slot wait while it is in
-// the queue, so it is not in these values.
+// The p50 and the p90 of the values that are known. A run with no claim has no slot wait, and a run with no ended turn
+// has no span: such a run is not in these values.
 const spreadOf = (values: (number | null)[]) => spread(values.filter((v): v is number => v !== null));
 
 // The totals of each kind of the runs of the PR, for example "dev 30m 0s, review 5m 0s".
