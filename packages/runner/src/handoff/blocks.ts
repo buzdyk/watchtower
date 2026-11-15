@@ -10,7 +10,6 @@ import { DEFAULT_TEAM_SETTINGS, type HandoffShape } from "@watchtower/contract";
 // maxRounds: the round cap of the shape. Null or no key, for a shape from before WT-921: the default maxHandoffRounds.
 export type Shape = Pick<HandoffShape, "proof" | "review" | "range"> & { maxRounds?: number | null };
 
-// The round cap of a shape.
 export const roundCap = (shape: Shape): number => shape.maxRounds ?? DEFAULT_TEAM_SETTINGS.maxHandoffRounds;
 
 const read = (name: string) => readFileSync(new URL(`./${name}.md`, import.meta.url), "utf8").trim();
