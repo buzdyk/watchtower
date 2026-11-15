@@ -44,7 +44,7 @@ round. The proof axis changes the proof only for a PR with a web change. For a P
 change, `shots` and `output` give the same proof.
 
 `HandoffShape` in `packages/contract` holds the value of each axis and the reason for each value:
-`jev`, `jev-unsure`, `no-jev`, `review-path`, `user` or `size`. It also holds the Jev model that
+`jev`, `jev-unsure`, `no-jev`, `review-path`, `user`, `size` or `merge`. It also holds the Jev model that
 answered, the two probabilities `pOutput` and `pLight`, the thresholds `outputThreshold` and
 `lightThreshold` of the pick, the limit `skimMaxLines` of the size rule at the pick, and
 `reviewPaths`: the paths of the branch that matched a full review path (rule 4), sorted, at most
@@ -52,7 +52,9 @@ answered, the two probabilities `pOutput` and `pLight`, the thresholds `outputTh
 stores it. It is null for a run that is not a handoff run, and null until the runner picks the
 shape. A stored shape with a Jev answer and no threshold keys reads 0.8 for each threshold. A
 stored shape with a Jev answer and no `skimMaxLines` key reads 50. A stored shape with no
-`reviewPaths` key reads null. With no Jev answer, the read gives null for these keys.
+`reviewPaths` key reads null. With no Jev answer, the read gives null for these keys. The shape
+also holds `mergeScope`, the scope of the run (see The scope merge). A stored shape with no
+`mergeScope` key reads null.
 
 The reason `hold-path` is rule 4 of the shapes from before WT-845, when rule 4 read the merge hold
 paths. A stored shape keeps it, and the watch page shows it. A write of a new shape with
@@ -64,7 +66,7 @@ The runner picks the shape at the start of a handoff run, and sets `handoffShape
 each claim of a handoff run, also when the run has a stored shape, the runner first
 fast-forwards the branch to `origin/<branch>`, as for an answer run
 ([ADR 0025](0025-answer-runs-draft-the-replies-of-a-review-round.md)). When the two diverged,
-the run fails, and the runner picks no shape. These rules apply in this order:
+the run fails, and the runner picks no shape. The scope of the run applies first (see The scope merge). Then these rules apply in this order:
 
 1. User override: when `Watch.fullHandoff` is true, the shape is `shots` and `full`, each with
    the reason `user`. The runner does not call Jev. `POST /watches/:id/full-handoff` sets the
@@ -104,6 +106,51 @@ the run fails, and the runner picks no shape. These rules apply in this order:
    ADR 0021 still holds that PR for a person. On 2026-11-14, 23 of 35 shaped handoff runs got
    `full` with the reason `hold-path` when rule 4 read the merge hold paths, most for
    `docs/adrs/**`, `packages/contract/src/client.ts` and the migrations (WT-845).
+
+### The scope merge
+
+A handoff run after merge runs gets the scope `merge`: its review and its proof work only on the
+delta, not on the whole branch (WT-895). `mergeScope` holds `since`, the full sha that the closed
+round of the last done handoff run of the PR covers, and `commits`: the commits after `since`, up
+to the head at the pick, with changes of their own, the oldest first. These are the `ownCommits`
+of the merge rule of [ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md). A
+clean merge of the base has no changes of its own. Null: the scope is the whole branch.
+
+The runner finds the scope at the pick, before the rules above:
+
+| Case | `mergeScope` | Shape |
+| -- | -- | -- |
+| `Watch.fullHandoff` is true | null | rule 1 |
+| No done handoff run of the PR with a closed round, or a run of a kind other than merge ended done after it, or no merge run ended done after it | null | rules 2 to 4 on the whole branch |
+| Only merge runs ended done after the last done handoff run, and the own commits are not empty | `{ since, commits }` | rules 2 to 4 on the delta |
+| The same, and the own commits are empty | `{ since, commits: [] }` | `output` and `skim`, each with the reason `merge`. No Jev call |
+| The same, and git cannot read the own commits or the delta, or there are more than 50 own commits | null | rules 2 to 4 on the whole branch. The runner logs one line |
+
+The runs of the watch come in the order of their creation, and a handoff run is of the PR when its
+last update is not before the time that the watch got the PR. A failed read of the review rounds
+also gives null and one log line.
+
+The delta of a commit: for a merge commit, its diff against the tree of the clean merge of its two
+parents (`git merge-tree --write-tree`, also with conflicts), as `git show --remerge-diff` shows
+it: the conflict markers of the automatic merge, then the resolution. For each other commit, its
+diff against its parent. The runner sums the line counts of each path over the commits. On the
+delta, Jev gets the files of the delta, the size rule counts their lines, and rule 4 reads their
+paths. The reason `merge` goes only with a scope that has no commit, and such a scope always has
+the reason `merge`.
+
+The first message of a run with a scope has one more block before the review of each value: it
+names `since` and each commit. The review reads `git show --remerge-diff <sha>` for a merge commit
+and `git show <sha>` for another commit, plus the commits that step 0 adds, and not the rest of
+the branch. With no commit, the review opens the round at the head and closes it with no finding.
+One more block before the proof of each value: the proof proves only the delta. Steps 4 and 6 do
+not change: the round opens at the head and covers the new head.
+
+Rejected:
+
+- The whole branch after each merge run: the round of the last handoff run already covers it, and
+  the delta is the only new code.
+- The diff from `since` to the head: it holds the code of the base that a clean merge brings, which
+  the PR does not change.
 
 When the runner cannot store `handoffShape`, the run does not start. It fails with an error that
 names the failed write, and a new start of the run picks again. So the stored shape is always
@@ -174,6 +221,9 @@ by its `pOutput`, and counts the outcomes of each bucket. The `pLight` table has
 in no bucket. A run with no outcome counts only in the `no-outcome` column of its bucket. Two more
 tables give the count of the runs for each review reason, `review-path` and `hold-path`
 included, and the count of the runs for each path of `reviewPaths`.
+A run with a merge scope counts in rows of its own: the shape with `+merge`, the bucket with
+`+merge`, the review reason with `+merge` and the size band `merge`. So the thresholds keep their
+calibration on whole branches.
 `scripts/handoff-stats --shapes` gives the cost of each shape, and of each size band and review,
 against the faults that it found (the findings with a last answer of `fix` or `file`, and the
 slice and re-grill blockers) and the faults that it missed (the answer runs, the extractions and
@@ -209,6 +259,9 @@ Rejected:
   the settings of the team.
 - A change to the steps of `/handoff-pr` goes to the instruction blocks in the runner too.
 - Answer runs and merge runs keep their process.
+- A handoff run after merge runs reviews and proves only the delta since the last done handoff
+  run. A merge run that brings only clean merges of the base gives a `skim` review with no Jev call.
+  The watch page shows the scope and `since` with the shape.
 
 ## Related
 
@@ -219,4 +272,5 @@ Rejected:
 - Issues: WT-758 (handoff shapes), WT-430 (a limit for each repo), WT-111 (the skills in the
   runner), WT-816 (the outcome record), WT-815 (the thresholds), WT-825 (the `skim` review),
   WT-814 (the thresholds in the team settings), WT-834 (the limit of the size rule in the team
-  settings), WT-845 (the full review paths of rule 4).
+  settings), WT-845 (the full review paths of rule 4), WT-715 (the handoff run after a merge run),
+  WT-895 (the scope merge).
