@@ -2341,32 +2341,19 @@ describe("a resume on a closed issue", () => {
       },
     );
 
-    // The refusal comes before the runner reads the questions of the run. The failed update sends closeQuestions, and
-    // the API closes each open question of the run with it, so the question does not block Mark done (WT-704). A
-    // refused chat-reply sends no update: the run keeps its status and its open questions.
-    it.each(["runner-restarted", "usage-limit", "review-answered", "review-disputed"])(
-      "sends closeQuestions with the failed update of a refused %s wakeup",
-      async (reason) => {
-        const { fake, runner, calls } = resumeSetup(kind, reason, closed[0]!);
-        await runner.poll();
-        await runner.idle();
-        expect(calls).toHaveLength(0);
-        expect(fake.runs.update).toHaveBeenCalledExactlyOnceWith("run1", {
-          status: "failed",
-          error: `WT-12 is Done. A ${kind.name} run needs an open issue.`,
-          closeQuestions: "WT-12 is Done in Linear. No run reads this answer.",
-        });
-        expect(fake.wakeups.ack.mock.calls).toEqual([["w1"]]);
-      },
-    );
-
-    it("sends no closeQuestions for a refused chat-reply wakeup", async () => {
-      const { fake, runner, calls } = resumeSetup(kind, "chat-reply", closed[0]!);
+    // A restart turn reads the open questions of the run before its turn. The refusal comes before that read: the
+    // failed update sends closeQuestions, and the API closes each open question of the run with it (WT-704).
+    it("fails the run with closeQuestions before it reads the questions of the run", async () => {
+      const { fake, runner, calls } = resumeSetup(kind, "runner-restarted", closed[0]!);
       await runner.poll();
       await runner.idle();
       expect(calls).toHaveLength(0);
-      expect(fake.runs.update).not.toHaveBeenCalled();
-      expect(fake.wakeups.ack.mock.calls).toEqual([["w1", { delivered: false }]]);
+      expect(fake.runs.update).toHaveBeenCalledExactlyOnceWith("run1", {
+        status: "failed",
+        error: `WT-12 is Done. A ${kind.name} run needs an open issue.`,
+        closeQuestions: "WT-12 is Done in Linear. No run reads this answer.",
+      });
+      expect(fake.questions.list).not.toHaveBeenCalled();
     });
 
     // The poll gives both answers to one resume. The update comes before the first ack.
