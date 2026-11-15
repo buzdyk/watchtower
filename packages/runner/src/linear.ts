@@ -16,14 +16,20 @@ export class LinearLastingError extends Error {}
 // second issue with that id. Only a new id can create the issue.
 export class LinearDeletedIdError extends LinearLastingError {}
 
+// A lasting error of the whole workspace, not of one issue: Linear does not know the token, or the workspace
+// is over a limit of its plan. A new token or a new plan ends it.
+export class LinearWorkspaceError extends LinearLastingError {}
+
 // The SDK gives AuthenticationLinearError to each 4xx without a GraphQL error, other than 403 and 429.
 // A proxy can send such a 4xx, for example a 408, and a retry can fix it. So that class is lasting only
-// with a GraphQL error from Linear or a 401.
-const lasting = (err: unknown) =>
+// with a GraphQL error from Linear or a 401. With GraphQL errors, the SDK takes the class from the type of
+// the first error, so the GraphQL error is an "authentication error".
+const workspaceWide = (err: unknown) =>
   (err instanceof AuthenticationLinearError && (err.errors?.[0] !== undefined || err.status === 401)) ||
-  err instanceof ForbiddenLinearError ||
-  err instanceof InvalidInputLinearError ||
   err instanceof UsageLimitExceededLinearError;
+
+const lasting = (err: unknown) =>
+  workspaceWide(err) || err instanceof ForbiddenLinearError || err instanceof InvalidInputLinearError;
 
 export type LinearIssue = {
   key: string;
@@ -558,6 +564,7 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
       return (await client.rawRequest<T, Record<string, unknown>>(query, variables)).data;
     } catch (err) {
       const text = `Linear could not ${what}: ${err instanceof Error ? err.message : err}`;
+      if (workspaceWide(err)) throw new LinearWorkspaceError(text);
       throw lasting(err) ? new LinearLastingError(text) : new Error(text);
     }
   }

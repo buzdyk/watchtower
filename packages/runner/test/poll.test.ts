@@ -1,6 +1,6 @@
 import type { TeamClient } from "../src/team.ts";
 import { describe, expect, it, vi } from "vitest";
-import type { Client, Run, Wakeup } from "@watchtower/contract";
+import { ApiRequestError, type Client, RUN_IS_RUNNING, type Run, type Wakeup } from "@watchtower/contract";
 import { createAcks } from "../src/acks.ts";
 import type { GitHubPort } from "../src/github.ts";
 import type { LinearPort } from "../src/linear.ts";
@@ -10,17 +10,23 @@ import { createSlots } from "../src/slots.ts";
 import type { Turns } from "../src/turns.ts";
 import { deferred, fakeGitHub, fakeLinear, fakeProcesses, run, wakeup } from "./fakes.ts";
 
+// lease.gone: the runner has no held renew of the lease (a lapse).
 function pollOf(pending: Wakeup[], { drained = false, maxRuns = 2, runs = [] as Run[] } = {}) {
+  const lease = { gone: false };
   const client = {
     runs: {
-      listReadable: vi.fn(async () => ({ runs: [], unreadable: [] })),
+      listReadable: vi.fn(async (): Promise<{ runs: Run[]; unreadable: [] }> => ({ runs: [], unreadable: [] })),
+      interrupt: vi.fn(async () => {}),
+      update: vi.fn(async (_id: string, _patch: unknown) => {}),
       get: vi.fn(async (id: string) => {
         const found = runs.find((r) => r.id === id);
         if (!found) throw new Error(`run ${id} not found`);
         return found;
       }),
     },
-    wakeups: { pending: vi.fn(async () => pending), ack: vi.fn(async () => {}) },
+    wakeups: { pending: vi.fn(async () => pending), ack: vi.fn(async (_id: string, _options?: unknown) => {}) },
+    questions: { list: vi.fn(async () => []) },
+    watches: { get: vi.fn(async (_id: string) => ({ runs: [] as { id: string }[], doneAt: null as string | null })) },
   };
   const processes = fakeProcesses();
   const turns = { isActive: () => false, activeTask: () => undefined, exclusive: vi.fn(), run: vi.fn(), beat: vi.fn() };
@@ -30,6 +36,7 @@ function pollOf(pending: Wakeup[], { drained = false, maxRuns = 2, runs = [] as 
   // The drain record of the store, and the drain that the last readDrain read.
   const drain = { record: drained, read: drained };
   const slots = createSlots({ maxRuns, wake: () => {} });
+  const acks = createAcks({ client: client as unknown as TeamClient, log });
   const polling = createPoll({
     client: client as unknown as TeamClient,
     linear: fakeLinear() as unknown as LinearPort,
@@ -43,20 +50,20 @@ function pollOf(pending: Wakeup[], { drained = false, maxRuns = 2, runs = [] as 
     slots,
     turns: turns as unknown as Turns,
     actions,
-    acks: createAcks({ client: client as unknown as TeamClient, log }),
+    acks,
     notes: createNotes({ client: client as unknown as TeamClient, log }),
     claiming: { readPause: () => {}, usagePaused: () => false, readDrain: async () => { drain.read = drain.record; }, drained: () => drain.read, skipUnreadable: () => {}, unfailed: () => false },
     liveWorktree: async (_r, worktree) => ({ path: worktree, made: false }),
     inFetchQueue: (task) => task(),
     diskHeld: async () => false,
-    leaseGone: () => false,
+    leaseGone: () => lease.gone,
     runnerStopped: () => false,
     runsSeen: () => null,
     wake: () => {},
     now: Date.now,
     log,
   });
-  return { polling, client, processes, actions, turns, drain, lines, slots };
+  return { polling, client, processes, actions, turns, drain, lines, slots, acks, lease };
 }
 
 describe("createPoll", () => {
@@ -107,6 +114,178 @@ describe("createPoll", () => {
     await expect(first).resolves.toEqual({ killed: [7], left: [] });
     expect(processes.killRun).toHaveBeenCalledTimes(1);
     expect(polling.tasks()).toEqual([]);
+  });
+
+  describe("a lapse of the lease (WT-888)", () => {
+    // A wakeup of each kind of work of the poll.
+    const each = () => [
+      wakeup({ id: "w1", reason: "run-stopped", runId: "run1" }),
+      wakeup({ id: "w2", reason: "scoping-complete", runId: "run2" }),
+      wakeup({ id: "w3", reason: "send-replies", runId: "run3" }),
+      wakeup({ id: "w4", reason: "file-extraction", refId: "x1" }),
+      wakeup({ id: "w5", reason: "chat-reply", runId: "run5" }),
+      wakeup({ id: "w6", reason: "runner-restarted", runId: "run6" }),
+    ];
+    // An hour ago: older than STALE_BEATS heartbeats.
+    const stale = () => run({ id: "stale", claimedAt: new Date(Date.now() - 3_600_000).toISOString() });
+
+    it("starts no publish, send, filing, ack, stop or turn when the wakeups answer in a lapse", async () => {
+      const wakeups = each();
+      const { polling, client, processes, actions, turns, acks, lease } = pollOf([]);
+      acks.add(wakeups[4]!);
+      const pending = deferred();
+      client.wakeups.pending.mockImplementation(async () => (await pending.promise, wakeups));
+      const polled = polling.poll();
+      await vi.waitFor(() => expect(client.wakeups.pending).toHaveBeenCalled());
+      lease.gone = true;
+      pending.resolve();
+      await polled;
+      await Promise.all(polling.tasks());
+      expect(turns.exclusive).not.toHaveBeenCalled();
+      expect(actions.file).not.toHaveBeenCalled();
+      expect(client.wakeups.ack).not.toHaveBeenCalled();
+      expect(processes.killRun).not.toHaveBeenCalled();
+    });
+
+    it("interrupts no stale run when the runs answer in a lapse", async () => {
+      const { polling, client, lease } = pollOf([]);
+      const listed = deferred();
+      client.runs.listReadable.mockImplementation(async () => (await listed.promise, { runs: [stale()], unreadable: [] }));
+      const polled = polling.poll();
+      await vi.waitFor(() => expect(client.runs.listReadable).toHaveBeenCalled());
+      lease.gone = true;
+      listed.resolve();
+      await polled;
+      expect(client.runs.interrupt).not.toHaveBeenCalled();
+      expect(client.wakeups.pending).not.toHaveBeenCalled();
+    });
+
+    it("does the pending wakeups at the next poll after a renew ends the lapse", async () => {
+      const wakeups = each();
+      const { polling, client, processes, actions, turns, acks, lease } = pollOf([]);
+      acks.add(wakeups[4]!);
+      client.runs.listReadable.mockImplementation(async () => ({ runs: [stale()], unreadable: [] }));
+      const pending = deferred();
+      client.wakeups.pending.mockImplementationOnce(async () => (await pending.promise, wakeups));
+      client.wakeups.pending.mockImplementation(async () => wakeups);
+      turns.exclusive.mockImplementation(async () => {});
+      // The first poll: the wakeups answer in a lapse, so the poll does none of them.
+      const first = polling.poll();
+      await vi.waitFor(() => expect(client.wakeups.pending).toHaveBeenCalled());
+      lease.gone = true;
+      pending.resolve();
+      await first;
+      await Promise.all(polling.tasks());
+      expect(turns.exclusive).not.toHaveBeenCalled();
+      expect(actions.file).not.toHaveBeenCalled();
+      expect(client.wakeups.ack).not.toHaveBeenCalled();
+      expect(processes.killRun).not.toHaveBeenCalled();
+      // The heartbeat check of the first poll answered before the lapse.
+      expect(client.runs.interrupt).toHaveBeenCalledTimes(1);
+      // A renew holds the lease again: the next poll does the wakeups.
+      lease.gone = false;
+      await polling.poll();
+      await Promise.all(polling.tasks());
+      expect(client.runs.interrupt).toHaveBeenCalledTimes(2);
+      expect(client.runs.interrupt).toHaveBeenLastCalledWith("stale", expect.any(String));
+      expect(processes.killRun).toHaveBeenCalledWith("run1");
+      expect(turns.exclusive.mock.calls.map(([id]) => id)).toEqual(["run6", "run2", "run3"]);
+      expect(actions.file).toHaveBeenCalledWith(wakeups[3]);
+      expect(client.wakeups.ack.mock.calls.map(([id]) => id).sort()).toEqual(["w1", "w5"]);
+    });
+
+    it("starts its work when the lapse ends before the wakeups answer", async () => {
+      const wakeups = each();
+      const { polling, client, processes, actions, turns, acks, lease } = pollOf([]);
+      acks.add(wakeups[4]!);
+      const pending = deferred();
+      client.wakeups.pending.mockImplementation(async () => (await pending.promise, wakeups));
+      turns.exclusive.mockImplementation(async () => {});
+      const polled = polling.poll();
+      await vi.waitFor(() => expect(client.wakeups.pending).toHaveBeenCalled());
+      // A lapse starts and ends while the call is in flight: the lease is held again when the wakeups answer.
+      lease.gone = true;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      lease.gone = false;
+      pending.resolve();
+      await polled;
+      await Promise.all(polling.tasks());
+      expect(processes.killRun).toHaveBeenCalledWith("run1");
+      expect(turns.exclusive.mock.calls.map(([id]) => id)).toEqual(["run6", "run2", "run3"]);
+      expect(actions.file).toHaveBeenCalledWith(wakeups[3]);
+      expect(client.wakeups.ack.mock.calls.map(([id]) => id).sort()).toEqual(["w1", "w5"]);
+    });
+
+    describe("a resume whose read answers in a lapse", () => {
+      // A runner-restarted wakeup on a run. The resume runs in the turn of the run.
+      const restarted = (status: Run["status"]) => {
+        const w = wakeup({ id: "w6", reason: "runner-restarted", runId: "run6" });
+        const r = run({ id: "run6", issue: null, status, sdkSessionId: null });
+        const setup = pollOf([w], { runs: [r] });
+        setup.turns.exclusive.mockImplementation((_id: string, fn: () => Promise<unknown>) => fn());
+        // The end of the resume: the poll does not await it.
+        const resumed = () => Promise.allSettled(setup.turns.exclusive.mock.results.map((result) => result.value));
+        return { ...setup, w, r, resumed };
+      };
+
+      it("acks no wakeup and writes no run when the run answers in a lapse", async () => {
+        const { polling, client, lease, r, resumed } = restarted("waiting");
+        const got = deferred();
+        client.runs.get.mockImplementation(async () => (await got.promise, r));
+        await polling.poll();
+        await vi.waitFor(() => expect(client.runs.get).toHaveBeenCalled());
+        lease.gone = true;
+        got.resolve();
+        await resumed();
+        expect(client.wakeups.ack).not.toHaveBeenCalled();
+        expect(client.runs.update).not.toHaveBeenCalled();
+      });
+
+      it("reads no run and writes nothing when the pending answers of the resume answer in a lapse", async () => {
+        const { polling, client, lease, w, resumed } = restarted("interrupted");
+        const pending = deferred();
+        client.wakeups.pending.mockImplementationOnce(async () => [w]);
+        client.wakeups.pending.mockImplementationOnce(async () => (await pending.promise, [w]));
+        await polling.poll();
+        await vi.waitFor(() => expect(client.wakeups.pending).toHaveBeenCalledTimes(2));
+        lease.gone = true;
+        pending.resolve();
+        await resumed();
+        expect(client.runs.get).not.toHaveBeenCalled();
+        expect(client.wakeups.ack).not.toHaveBeenCalled();
+        expect(client.runs.update).not.toHaveBeenCalled();
+      });
+
+      it("acks no wakeup when the 409 of the change to running answers in a lapse", async () => {
+        const { polling, client, lease, r, resumed } = restarted("interrupted");
+        client.runs.get.mockImplementation(async () => ({ ...r, sdkSessionId: "s1" }));
+        const updated = deferred();
+        client.runs.update.mockImplementation(async () => {
+          await updated.promise;
+          throw new ApiRequestError(409, { error: RUN_IS_RUNNING });
+        });
+        await polling.poll();
+        await vi.waitFor(() => expect(client.runs.update).toHaveBeenCalled());
+        lease.gone = true;
+        updated.resolve();
+        await resumed();
+        expect(client.wakeups.ack).not.toHaveBeenCalled();
+      });
+
+      it("acks no wakeup when the watch of a 409 answers in a lapse", async () => {
+        const { polling, client, lease, r, resumed } = restarted("interrupted");
+        client.runs.get.mockImplementation(async () => ({ ...r, sdkSessionId: "s1" }));
+        client.runs.update.mockRejectedValue(new ApiRequestError(409, { error: "the watch is done" }));
+        const read = deferred();
+        client.watches.get.mockImplementation(async () => (await read.promise, { runs: [{ id: r.id }], doneAt: new Date().toISOString() }));
+        await polling.poll();
+        await vi.waitFor(() => expect(client.watches.get).toHaveBeenCalled());
+        lease.gone = true;
+        read.resolve();
+        await resumed();
+        expect(client.wakeups.ack).not.toHaveBeenCalled();
+      });
+    });
   });
 
   it("says when processes of a stopped run are left", () => {

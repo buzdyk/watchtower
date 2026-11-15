@@ -182,6 +182,118 @@ describe("run stacks", () => {
     expect(await client.runs.interrupt(run.id, "The runner stopped.")).toMatchObject({ status: "failed", stack });
   });
 
+  // The runner reports to the newest run of a worktree, over all watches (ADR 0010). An older run keeps its last
+  // report in the store, and the api gives it null (Run.stack).
+  describe("gives the stack only on the newest run of its worktree", () => {
+    const worktree = "/repo/.worktrees/shared";
+    // The stack of each run, by GET /runs/:id, GET /runs and GET /watches/:id.
+    async function stacks(client: Client, ids: string[]) {
+      const byId = await Promise.all(ids.map(async (id) => (await client.runs.get(id)).stack));
+      const listed = new Map((await client.runs.list()).map((r) => [r.id, r.stack]));
+      const watched = new Map<string, unknown>();
+      for (const id of ids) {
+        const { watchId } = await client.runs.get(id);
+        for (const r of (await client.watches.get(watchId!)).runs) watched.set(r.id, r.stack);
+      }
+      expect(ids.map((id) => listed.get(id))).toEqual(byId);
+      expect(ids.map((id) => watched.get(id))).toEqual(byId);
+      return byId;
+    }
+
+    it("covers each case with two watches on one worktree", async () => {
+      const { client, db } = await setup();
+      // Watch A: a1, then a2 on the same worktree. Each gets a report.
+      const a1 = await client.runs.update((await startRun(client, "WT-1")).id, { status: "running", worktree });
+      const a1Stack = (await client.runs.putStack(a1.id, report({ project: "a1" }))).stack;
+      expect(a1Stack).toMatchObject({ project: "a1" });
+      await client.runs.update(a1.id, { status: "done" });
+      const a2 = await client.runs.update((await client.runs.create({ watchId: a1.watchId!, kind: "scoping" })).id, {
+        status: "running",
+        worktree,
+      });
+      // The newest run of its worktree, no report yet: null. The older run with a report: null.
+      expect(await stacks(client, [a1.id, a2.id])).toEqual([null, null]);
+      const a2Stack = (await client.runs.putStack(a2.id, report({ project: "a2" }))).stack;
+      expect(a2Stack).toMatchObject({ project: "a2" });
+      expect(await stacks(client, [a1.id, a2.id])).toEqual([null, a2Stack]);
+      await client.runs.update(a2.id, { status: "done" });
+      await client.watches.done(a1.watchId!);
+
+      // Watch B starts on the worktree of done watch A. A run with no worktree gets null.
+      const none = await startRun(client, "WT-3");
+      const b1 = await client.runs.update((await startRun(client, "WT-2")).id, { status: "running", worktree });
+      expect(await stacks(client, [none.id, a1.id, a2.id, b1.id])).toEqual([null, null, null, null]);
+      const b1Stack = (await client.runs.putStack(b1.id, report({ project: "b1" }))).stack;
+      expect(b1Stack).toMatchObject({ project: "b1" });
+      expect(await stacks(client, [none.id, a1.id, a2.id, b1.id])).toEqual([null, null, null, b1Stack]);
+
+      // A report to an older run stays in the store, and the response of the put gives null.
+      expect((await client.runs.putStack(a2.id, report({ project: "late" }))).stack).toBeNull();
+      const { rows } = await db.$client.query<{ project: string }>(`select project from run_stacks where run_id = $1`, [
+        a2.id,
+      ]);
+      expect(rows[0]!.project).toBe("late");
+      expect(await stacks(client, [a1.id, a2.id, b1.id])).toEqual([null, null, b1Stack]);
+    });
+
+    it("orders runs with the same createdAt by seq", async () => {
+      const { client, db } = await setup();
+      const a = await client.runs.update((await startRun(client, "WT-1")).id, { status: "running", worktree });
+      const b = await client.runs.update((await startRun(client, "WT-2")).id, { status: "running", worktree });
+      await client.runs.putStack(a.id, report());
+      const bStack = (await client.runs.putStack(b.id, report())).stack;
+      await db.$client.query(`update runs set created_at = $1 where id in ($2, $3)`, ["2026-10-01T00:00:00.000Z", a.id, b.id]);
+      expect(await stacks(client, [a.id, b.id])).toEqual([null, bStack]);
+    });
+  });
+
+  // The check of the newest run of a worktree uses the index runs_worktree_newest_idx (WT-722). It does not scan and
+  // sort all the runs on each read of a run or a watch. The store has 4000 runs over 1000 worktrees, each with a
+  // report, and ANALYZE gives the planner their statistics. Thus the plan is the plan of a store that has many runs.
+  // The test explains the queries that the routes send, not a copy of them.
+  it("finds the newest run of a worktree through the index, with no scan and sort of all the runs", async () => {
+    const sent: { query: string; params: unknown[] }[] = [];
+    const { client, db } = await setup({ logger: { logQuery: (query, params) => sent.push({ query, params }) } });
+    const { rows: indexes } = await db.$client.query<{ indexdef: string }>(
+      `select indexdef from pg_indexes where tablename = 'runs' and indexname = 'runs_worktree_newest_idx'`,
+    );
+    expect(indexes.map((i) => i.indexdef)).toEqual([
+      "CREATE INDEX runs_worktree_newest_idx ON public.runs USING btree (worktree, created_at, seq)",
+    ]);
+
+    const run = await worktreeRun(client);
+    const stack = (await client.runs.putStack(run.id, report())).stack;
+    const other = await startRun(client, "WT-2");
+    await client.runs.update(other.id, { status: "done" });
+    await db.$client.query(
+      `insert into runs (id, watch_id, issue, prompt, status, worktree, created_at, updated_at, status_at)
+       select gen_random_uuid()::text, $1, 'WT-2', '', 'done', '/repo/.worktrees/w' || (i % 1000),
+              t, t, t
+       from generate_series(1, 4000) i, lateral (select '2026-10-01T00:00:00Z'::timestamptz + i * interval '1 second' t) c`,
+      [other.watchId],
+    );
+    await db.$client.query(
+      `insert into run_stacks (run_id, project, services, reported_at)
+       select id, 'p', '[]'::jsonb, created_at from runs where watch_id = $1 and worktree is not null`,
+      [other.watchId],
+    );
+    await db.$client.query(`analyze`);
+
+    // The read of a run (withStack) and the read of a watch (selectRuns), with the newest-run check of each.
+    sent.length = 0;
+    expect((await client.runs.get(run.id)).stack).toEqual(stack);
+    expect((await client.watches.get(run.watchId!)).runs.map((r) => r.stack)).toEqual([stack]);
+    const checks = sent.filter(({ query }) => query.includes(`"newer_runs"`) || /"runs"\."worktree" = \$\d/.test(query));
+    expect(checks).toHaveLength(2);
+    for (const { query, params } of checks) {
+      const { rows } = await db.$client.query<{ "QUERY PLAN": string }>(`explain ${query}`, params);
+      const plan = rows.map((r) => r["QUERY PLAN"]).join("\n");
+      expect(plan).toContain("runs_worktree_newest_idx");
+      expect(plan).not.toMatch(/Seq Scan on runs\b/);
+      expect(plan).not.toMatch(/Sort Key: [^\n]*worktree/);
+    }
+  });
+
   // Postgres takes at most 65535 parameters in one statement.
   // The test inserts 65535 runs, and two routes each send a body of 65536 runs. In a full run on a
   // loaded host, this can take more than 60 s.
