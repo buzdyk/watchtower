@@ -2397,7 +2397,7 @@ a.secondary {
 
 @media (min-width: 900px) {
   .bundle-editor {
-    grid-template-columns: minmax(14rem, 1fr) minmax(0, 3fr);
+    grid-template-columns: minmax(18rem, 1fr) minmax(0, 3fr);
     align-items: start;
   }
 }
