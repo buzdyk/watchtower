@@ -454,7 +454,7 @@ describe("question writes", () => {
 // A question waits while it is open, its run is not stopped and its watch is not done (questionWaits). GET /feed,
 // GET /questions and GET /in-progress use the same rule, and status=open keeps its meaning.
 describe("waits", () => {
-  // One question for each row of the rule: it waits, its run stopped, its watch is done (old data), it is of a chat
+  // One question for each row of the rule: it waits, its run stopped, its watch is done, it is of a chat
   // (from before ADR 0038), it is answered.
   async function rows() {
     const ctx = await setup();

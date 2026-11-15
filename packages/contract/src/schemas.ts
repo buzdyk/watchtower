@@ -185,8 +185,8 @@ export const Question = z.object({
   recommendation: z.string(),
   context: z.string(),
   status: QuestionStatus,
-  // True while the question waits for an answer: it is open, its run is not stopped and its watch is not done. An
-  // answer to an open question that does not wait resumes no run. Derived: status stays open.
+  // True while the question waits for an answer: it is open, its run is not stopped and its watch is not done.
+  // Derived: status stays open.
   waits: z.boolean(),
   answer: Answer.nullable(),
   adr: AdrUrl.nullable(),

@@ -1395,7 +1395,7 @@ type QuestionListProps = {
 };
 
 // The questions of the runs of the watch, newest first. A question that waits has an answer form. An open question
-// that does not wait has a text in place of the form: its answer resumes no run.
+// that does not wait has a text in place of the form.
 function QuestionList({ idPrefix, questions, stoppedRuns, watchDone, focusId, box, onAnswered, onGone }: QuestionListProps) {
   if (questions.length === 0) return <p className="state">No questions.</p>;
   return (
