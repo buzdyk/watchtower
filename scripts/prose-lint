@@ -34,6 +34,9 @@
 # File mode and --github exit 1 if anything was flagged, and exit 2 if the comments of
 # a file cannot be extracted or a file cannot be read. For each file that it cannot read,
 # prose-lint prints "prose-lint: PATH: not readable" on stderr and lints the other files.
+# A path with a newline or a tab breaks the lines of the output, so it is not linted:
+# prose-lint prints "prose-lint: PATH: newline or tab in the name, not linted" on stderr,
+# lints the other files and exits 2.
 # --github skips a path that does not exist and prints no message: CI gives it the files
 # that the PR adds or changes (git diff --diff-filter=d), and no deleted files. --base exits 2
 # if SHA is not a commit or git diff fails. The hook does not refuse a write that it cannot check:
@@ -74,17 +77,18 @@ extract() {
   esac
 }
 
-# targets PATH... → one file for each line. A directory gives its prose and code files.
+# targets PATH... → the files, NUL-separated, so that a newline in a name stays in the name.
+# A directory gives its prose and code files.
 targets() {
   local target f
   for target in "$@"; do
     if [ -d "$target" ]; then
-      find -H "$target" -type f -not -path '*/node_modules/*' -not -path '*/.git/*' \
-        | while IFS= read -r f; do [ -n "$(kind_of "$f")" ] && printf '%s\n' "$f"; done
+      find -H "$target" -type f -not -path '*/node_modules/*' -not -path '*/.git/*' -print0 \
+        | while IFS= read -r -d '' f; do [ -n "$(kind_of "$f")" ] && printf '%s\0' "$f"; done
     else
-      printf '%s\n' "$target"
+      printf '%s\0' "$target"
     fi
-  done | sort -u
+  done | sort -zu
 }
 
 # apply_edits PATH < tool call JSON → the file on disk with the edits of the Edit or
@@ -117,15 +121,21 @@ apply_edits() {
 # lint_files PATH... → TSV "file<TAB>line<TAB>label<TAB>fragment<TAB>hint"
 # The text of file number N goes to $work/N, so that each rule runs one grep for all
 # the files. If the comments of a file cannot be extracted, lint_files creates
-# $work/failed and prints no hits: the caller exits 2. If a file cannot be read, lint_files
-# creates $work/unreadable and lints the other files: the caller prints the hits and exits 2.
+# $work/failed and prints no hits: the caller exits 2. If a file cannot be read, or its path
+# has a newline or a tab, lint_files creates $work/skipped and lints the other files: the
+# caller prints the hits and exits 2.
 lint_files() {
   local f kind n=0 prose=() code=()
   : > "$work/names"
-  while IFS= read -r f; do
+  while IFS= read -r -d '' f; do
+    if [[ "$f" == *[$'\n\t']* ]]; then
+      printf 'prose-lint: %s: newline or tab in the name, not linted\n' "$f" >&2
+      : > "$work/skipped"
+      continue
+    fi
     if [ ! -r "$f" ]; then
       printf 'prose-lint: %s: not readable\n' "$f" >&2
-      : > "$work/unreadable"
+      : > "$work/skipped"
       continue
     fi
     n=$((n + 1))
@@ -294,9 +304,11 @@ case "${1:-}" in
     # Only the prose and code files: a changed lockfile or YAML file is not prose. A directory
     # gives its prose and code files, as in file mode. A symlink to a directory gives no files:
     # .claude/skills/<name> of make skills links to docs/skills/<name>, and git has neither.
+    # A file with a newline or a tab in the path goes to lint_files, which skips it with a message.
     files=()
     for f in "$@"; do
-      if { [ -d "$f" ] && [ ! -L "$f" ]; } || { [ -f "$f" ] && [ -n "$(kind_of "$f")" ]; }; then files+=("$f"); fi
+      if { [ -d "$f" ] && [ ! -L "$f" ]; } \
+        || { [ -f "$f" ] && { [ -n "$(kind_of "$f")" ] || [[ "$f" == *[$'\n\t']* ]]; }; }; then files+=("$f"); fi
     done
     [ ${#files[@]} -gt 0 ] || exit 0
     out=$(lint_files "${files[@]}")
@@ -341,7 +353,7 @@ case "${1:-}" in
         { for (i = 1; i <= n[$1]; i++) if ($2 >= lo[$1, i] && $2 <= hi[$1, i]) { print; next } }' \
         "$work/ranges" - <<<"$out")
     fi
-    if [ -z "$out" ]; then [ ! -e "$work/unreadable" ] || exit 2; exit 0; fi
+    if [ -z "$out" ]; then [ ! -e "$work/skipped" ] || exit 2; exit 0; fi
     # A GitHub annotation: "%" and CR in the message, and also "," and ":" in a
     # property, are escaped. The notice gives the number of hits that are kept.
     awk -F'\t' '
@@ -349,7 +361,7 @@ case "${1:-}" in
       function prop(s) { s = esc(s); gsub(/:/, "%3A", s); gsub(/,/, "%2C", s); return s }
       { printf "::warning file=%s,line=%s::%s: %s\n", prop($1), $2, esc($3), esc($5 != "" ? $5 : "\"" $4 "\"") }
       END { printf "::notice::prose-lint: %d %s\n", NR, (NR == 1 ? "hit" : "hits") }' <<<"$out"
-    [ ! -e "$work/unreadable" ] || exit 2
+    [ ! -e "$work/skipped" ] || exit 2
     exit 1 ;;
 
   *)
@@ -361,7 +373,7 @@ case "${1:-}" in
     out=$(lint_files "$@" | awk -F'\t' '{ printf "%s:%s: %s: \"%s\"%s\n", $1, $2, $3, $4, ($5 != "" ? "  -> " $5 : "") }')
     [ ! -e "$work/failed" ] || exit 2
     [ -z "$out" ] || printf '%s\n' "$out"
-    [ ! -e "$work/unreadable" ] || exit 2
+    [ ! -e "$work/skipped" ] || exit 2
     [ -z "$out" ] && exit 0
     exit 1 ;;
 esac

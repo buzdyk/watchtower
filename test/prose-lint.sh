@@ -174,6 +174,22 @@ check "file mode: a missing path gives exit 2 and a message" \
   'scripts/prose-lint "$tmp/gone.md" >"$tmp/out" 2>"$tmp/err"; [ $? = 2 ] && [ ! -s "$tmp/out" ] && grep -qx "prose-lint: $tmp/gone.md: not readable" "$tmp/err"'
 check "file mode: a missing path next to a file with a hit still reports the hit, and gives exit 2" \
   'scripts/prose-lint "$tmp/gone.md" "$tmp/dir/a.md" >"$tmp/out" 2>"$tmp/err"; [ $? = 2 ] && [ "$(cut -d: -f1-3 "$tmp/out")" = "$tmp/dir/a.md:1: guard" ] && grep -qx "prose-lint: $tmp/gone.md: not readable" "$tmp/err"'
+# A newline or a tab in a path breaks the lines of the output: the path is skipped with a message.
+mkdir -p "$tmp/nl/dir"
+nl_file="$tmp/nl/a"$'\n'"b.md" tab_file="$tmp/nl/c"$'\t'"d.md" dir_file="$tmp/nl/dir/e"$'\n'"f.md"
+for f in "$nl_file" "$tab_file" "$dir_file" "$tmp/nl/dir/g.md"; do printf 'a guard\n' >"$f"; done
+nl_msg() { printf 'prose-lint: %s: newline or tab in the name, not linted' "$1"; }
+check "file mode: a path with a newline or a tab gives a message, the other files are linted, exit 2" \
+  'scripts/prose-lint "$nl_file" "$tab_file" "$tmp/dir/a.md" >"$tmp/out" 2>"$tmp/err"; [ $? = 2 ] && [ "$(cut -d: -f1-3 "$tmp/out")" = "$tmp/dir/a.md:1: guard" ] && [ "$(cat "$tmp/err")" = "$(nl_msg "$nl_file"; echo; nl_msg "$tab_file")" ]'
+check "file mode: a directory with such a file gives a message for it, the other files are linted, exit 2" \
+  'scripts/prose-lint "$tmp/nl/dir" >"$tmp/out" 2>"$tmp/err"; [ $? = 2 ] && [ "$(cut -d: -f1-3 "$tmp/out")" = "$tmp/nl/dir/g.md:1: guard" ] && [ "$(cat "$tmp/err")" = "$(nl_msg "$dir_file")" ]'
+check "file mode: only such paths give a message, no output and exit 2" \
+  'scripts/prose-lint "$nl_file" "$tab_file" >"$tmp/out" 2>"$tmp/err"; [ $? = 2 ] && [ ! -s "$tmp/out" ] && [ "$(cat "$tmp/err")" = "$(nl_msg "$nl_file"; echo; nl_msg "$tab_file")" ]'
+check "--github: such a path gives a message and no warning, the other hits and the notice are printed, exit 2" \
+  'out=$(scripts/prose-lint --github "$nl_file" "$tmp/dir/a.md" 2>"$tmp/err"); [ $? = 2 ] && [ "$out" = "$(printf "::warning file=%s,line=1::guard: check, precondition, gate, rejects X, protects Y\n::notice::prose-lint: 1 hit" "$tmp/dir/a.md")" ] && [ "$(cat "$tmp/err")" = "$(nl_msg "$nl_file")" ]'
+check "--github: only such paths give a message, no output and exit 2" \
+  'out=$(scripts/prose-lint --github "$tab_file" 2>"$tmp/err"); [ $? = 2 ] && [ -z "$out" ] && [ "$(cat "$tmp/err")" = "$(nl_msg "$tab_file")" ]'
+
 check "file mode: \"--\" ends the options, and the paths after it are linted" \
   'out=$(scripts/prose-lint -- "$tmp/dir/a.md" 2>"$tmp/err"); [ $? = 1 ] && [ ! -s "$tmp/err" ] && [ "$(cut -d: -f1-3 <<<"$out")" = "$tmp/dir/a.md:1: guard" ]'
 check "file mode: \"--\" and no path prints the usage and exits 2" \
@@ -352,6 +368,20 @@ printf 'changed\n' >"$tmp/gl/a1.md"
 gr gl add . && gr gl commit -q -m pr
 check "--github --base: a path is not a glob: a[1].md does not get the changed lines of a1.md" \
   'out=$(gh_in gl "a[1].md"); [ $? = 0 ] && [ -z "$out" ]'
+
+# A repo where the PR adds a hit to a.md and adds a file with a newline in its name.
+mkdir -p "$tmp/nlb"
+gr nlb init -q
+printf 'plain\n' >"$tmp/nlb/a.md"
+gr nlb add . && gr nlb commit -q -m base
+printf 'plain\na guard\n' >"$tmp/nlb/a.md"
+printf 'a guard\n' >"$tmp/nlb/x"$'\n'"y.md"
+gr nlb add . && gr nlb commit -q -m pr
+nlb_file="x"$'\n'"y.md"
+check "--github --base: such a path gives a message and no warning, the other hits and the notice are printed, exit 2" \
+  'out=$(gh_in nlb a.md "$nlb_file" 2>"$tmp/err"); [ $? = 2 ] && [ "$out" = "$(printf "::warning file=a.md,line=2::guard: check, precondition, gate, rejects X, protects Y\n::notice::prose-lint: 1 hit")" ] && [ "$(cat "$tmp/err")" = "$(nl_msg "$nlb_file")" ]'
+check "--github --base: only such paths give a message, no output and exit 2" \
+  'out=$(gh_in nlb "$nlb_file" 2>"$tmp/err"); [ $? = 2 ] && [ -z "$out" ] && [ "$(cat "$tmp/err")" = "$(nl_msg "$nlb_file")" ]'
 
 # A copy of the script with a rule that has no hint, so the message is the fragment.
 mkdir -p "$tmp/esc/scripts/prose-lint.d"
