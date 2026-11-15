@@ -50,7 +50,8 @@
 //                 (ADR 0020): after a sync, a dev run in the watch of the scoping run for an issue in Todo. A
 //                 refused run (409) is dropped.
 //   endWaiting    the overseer ends a waiting run with no open question (PATCH /runs/:id), for example a
-//                 scoping run that closed its issue with no spec.
+//                 scoping run that closed its issue with no spec. The api refuses the done of a dev run with no PR
+//                 (DEV_RUN_DONE_NEEDS_PR). The segment has no PR, so the overseer ends no dev run.
 //   stop          POST /runs/:id/stop (stopRun in base.qnt, WT-697). Scoping complete refuses the draft of a
 //                 stopped run (requireNotStopped in packages/api/src/routes/drafts.ts).
 //   sendMessage   POST /watches/:id/messages, addUserMessage() in packages/api/src/routes/messages.ts: a
@@ -436,7 +437,10 @@ module issue {
       },
     }
   }
-  action endWaiting(r: int): bool = S1::endWaiting(r)
+  // The overseer ends a waiting run, as in segment 1, but not a dev run with no PR (DEV_RUN_DONE_NEEDS_PR). This
+  // def is only the clause of the PR: S1::endWaiting checks the status and the open questions.
+  def endWaitingHasPr(r: int): bool = w.runs.get(r).kind == DevRun implies w.runs.get(r).prUrl
+  action endWaiting(r: int): bool = all { endWaitingHasPr(r), S1::endWaiting(r) }
   // POST /runs/:id/stop (base.qnt, WT-697).
   action stop(r: int): bool = S1::stop(r)
 
@@ -1005,4 +1009,18 @@ module issue {
       .then(decide(ByUser, 1, Scope, 2, 2)).then(claim(2)).then(saveSpec(2))
       .then(stop(2))
       .expect(and { inv, w.runs.get(2).stopped, draftOpen(1), iss(1).spec, not(canComplete(1)) })
+
+  // The overseer cannot end a waiting dev run with no PR: the api refuses the done (DEV_RUN_DONE_NEEDS_PR). It stops the
+  // run.
+  run overseerCannotEndDevRunTest =
+    init
+      .then(createIssue(1, Todo)).then(sync(1)).then(decide(ByUser, 1, Dev, 2, 2))
+      .then(claim(2)).then(ask(2, 1, false)).then(endTurn(2, Waiting))
+      .then(answer(ByUser, 1))
+      .expect(and {
+        inv, w.runs.get(2).kind == DevRun, w.runs.get(2).status == Waiting, not(w.runs.get(2).prUrl),
+        not(hasOpenQuestion(w, 2)), not(endWaitingHasPr(2)),
+      })
+      .then(stop(2))
+      .expect(and { inv, w.runs.get(2).stopped, w.runs.get(2).status == Failed })
 }

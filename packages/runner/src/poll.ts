@@ -110,9 +110,11 @@ export function createPoll({
   notes: Notes;
   claiming: Pick<ReturnType<typeof createClaim>, "readPause" | "usagePaused" | "readDrain" | "drained" | "skipUnreadable" | "unfailed">;
   // The worktree of the run, made again when the sweep removed it.
-  liveWorktree: (r: Run, worktree: string) => Promise<{ path: string; made: boolean }>;
-  // Runs the task in the queue of the fetches and pushes of the runner.
-  inFetchQueue: <T>(task: () => Promise<T>) => Promise<T>;
+  // signal: the stop of the run. The call rejects after make worktree exits. made: true when make worktree made it again.
+  liveWorktree: (r: Run, worktree: string, signal?: AbortSignal) => Promise<{ path: string; made: boolean }>;
+  // Runs the task in the queue of the fetches and pushes of the runner. An abort of the signal while the task waits
+  // rejects at once, and the task does not start.
+  inFetchQueue: <T>(task: () => Promise<T>, signal?: AbortSignal) => Promise<T>;
   // True when a disk has less free space than the limit.
   diskHeld: () => Promise<boolean>;
   // True after the abort deadline of the lease, or after a lost lease.
@@ -529,8 +531,8 @@ export function createPoll({
         ({ prompt, afterTurn } = await step(actions.withChangedIssues(r.issue!, r.id, prompt)));
       }
       // The run is running now. liveWorktree waits for the slot of the sweep that runs, and makes the worktree again
-      // when the sweep removed it (WT-635).
-      const live = r.worktree ? await step(liveWorktree(r, r.worktree)) : null;
+      // when the sweep removed it (WT-635). It gets the signal, not step: a stop ends the resume after make exits.
+      const live = r.worktree ? await liveWorktree(r, r.worktree, signal) : null;
       const worktree = live?.path ?? null;
       const cwd = worktree ?? root;
       // The directory of the turn, for the command on the run card that resumes the session in a terminal. Only
@@ -541,8 +543,8 @@ export function createPoll({
       }
       // The agent of a dev run or a merge run has no GitHub token (ADR 0012, ADR 0013), so the runner
       // fetches origin before each resume of these runs. The first turn gets fresh refs from the fetch of
-      // ensureWorktree.
-      if ((r.kind === "dev" || r.kind === "merge") && worktree) await step(fetchBeforeTurn(r.id, cwd));
+      // ensureWorktree. It gets the signal, not step: a stop ends the resume after git exits.
+      if ((r.kind === "dev" || r.kind === "merge") && worktree) await fetchBeforeTurn(r.id, cwd, signal);
       // The prompt has each wakeup, so a failed ack does not fail the turn: a later poll acks the wakeup and
       // starts no turn. The acks come before the answer logs, so that a resume that runs again does not log
       // an answer again.
@@ -807,7 +809,11 @@ export function createPoll({
       await Promise.allSettled(tasks);
       const second = await processes.killRun(runId);
       // A process that the first call killed can still be in its exit at the second call: it counts once.
-      return { killed: [...new Set([...first.killed, ...second.killed])], left: second.left };
+      return {
+        killed: [...new Set([...first.killed, ...second.killed])],
+        left: second.left,
+        children: [...new Set([...first.children, ...second.children])],
+      };
     })().finally(() => halting.delete(runId));
     halting.set(runId, stop);
     return stop;
@@ -941,13 +947,15 @@ export function createPoll({
   }
 
   // A fetch that fails does not stop the turn: the agent works on the refs that it has. After stop(), the turn
-  // aborts at its start, so it gets no fetch, also when its fetch waits in the queue.
-  async function fetchBeforeTurn(runId: string, cwd: string): Promise<void> {
+  // aborts at its start, so it gets no fetch, also when its fetch waits in the queue. signal: the stop of the run. An
+  // abort sends SIGTERM to git, and the call rejects with the reason after git exits.
+  async function fetchBeforeTurn(runId: string, cwd: string, signal: AbortSignal): Promise<void> {
     try {
       await inFetchQueue(async () => {
-        if (!runnerStopped()) await github.fetch({ cwd });
-      });
+        if (!runnerStopped()) await github.fetch({ cwd, signal });
+      }, signal);
     } catch (err) {
+      if (signal.aborted) throw signal.reason;
       log(`run ${runId}: git fetch origin failed: ${masked(message(err), env)}. The turn starts on the refs that it has.`);
     }
   }

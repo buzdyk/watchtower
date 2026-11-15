@@ -94,7 +94,7 @@ describe("stop of a run", () => {
     const killed = [[41, 42], [43, 44]];
     processes.killRun.mockImplementation(async () => {
       events.push("kill");
-      return { killed: killed.shift()!, left: [] };
+      return { killed: killed.shift()!, left: [], children: [] };
     });
     await runner.claim();
     await started.promise;
@@ -204,6 +204,127 @@ describe("stop of a run", () => {
     expect(statusWrites()).toHaveLength(1);
     expect(fake.wakeups.ack.mock.calls).toEqual([["stop-run1"]]);
   });
+
+  // WT-709: make worktree and git fetch get the stop of the run, and the work waits for the exit of their process, not
+  // only for the abort. The fake step records its signal, and ends only when the test lets its process exit.
+  function untilExit() {
+    const exited = deferred();
+    const seen: AbortSignal[] = [];
+    const step = async (signal: AbortSignal | undefined): Promise<never> => {
+      seen.push(signal!);
+      await new Promise((resolve) => signal!.addEventListener("abort", resolve, { once: true }));
+      await exited.promise;
+      throw signal!.reason;
+    };
+    return { exited, seen, step };
+  }
+
+  // True when the promise has settled.
+  async function isSettled(promise: Promise<unknown>): Promise<boolean> {
+    let done = false;
+    void promise.then(() => (done = true));
+    await settled();
+    return done;
+  }
+
+  it.each(["handoff", "answer", "merge", "dev"] as const)(
+    "in make worktree of a claimed %s run: make gets the abort, and the work ends only after make exits",
+    async (kind) => {
+      const { fake, runner, calls, worktrees, github, lines, statusWrites } = setup({ queue: [run({ kind })] });
+      const make = untilExit();
+      worktrees.ensureWorktree.mockImplementationOnce((input) => make.step(input.signal));
+      await runner.claim();
+      await vi.waitFor(() => expect(worktrees.ensureWorktree).toHaveBeenCalled());
+      fake.wakeups.pending.mockResolvedValueOnce([stoppedWakeup()]);
+      const polled = runner.poll();
+      await vi.waitFor(() => expect(make.seen[0]!.aborted).toBe(true));
+      expect(make.seen[0]!.reason).toBe(STOPPED_BY_USER);
+      const idle = runner.idle();
+      expect(await isSettled(idle)).toBe(false);
+      make.exited.resolve();
+      await polled;
+      await idle;
+      expect(calls).toEqual([]);
+      expect(statusWrites()).toEqual([]);
+      expect(github.fetch.mock.calls.map(([input]) => input.cwd)).toEqual(["/repo"]);
+      expect(lines).toContain("run run1: the user stopped the run before its turn. The runner starts no turn.");
+    },
+  );
+
+  it.each(["handoff", "answer", "merge"] as const)(
+    "in the git fetch in the worktree of a claimed %s run: git gets the abort, and the work ends only after git exits",
+    async (kind) => {
+      const { fake, runner, calls, github, statusWrites } = setup({ queue: [run({ kind })] });
+      const git = untilExit();
+      // The first fetch is in the root, before make worktree. The second is in the worktree.
+      github.fetch.mockResolvedValueOnce(undefined).mockImplementationOnce((input) => git.step(input.signal));
+      await runner.claim();
+      await vi.waitFor(() => expect(github.fetch).toHaveBeenCalledTimes(2));
+      fake.wakeups.pending.mockResolvedValueOnce([stoppedWakeup()]);
+      const polled = runner.poll();
+      await vi.waitFor(() => expect(git.seen[0]!.aborted).toBe(true));
+      const idle = runner.idle();
+      expect(await isSettled(idle)).toBe(false);
+      git.exited.resolve();
+      await polled;
+      await idle;
+      expect(github.fetch.mock.calls[1]![0].cwd).toBe("/repo/.worktrees/wt-12");
+      expect(calls).toEqual([]);
+      expect(statusWrites()).toEqual([]);
+    },
+  );
+
+  it("in the make worktree of a resume (liveWorktree): make gets the abort, and the resume ends only after make exits", async () => {
+    const { fake, runner, calls, worktrees, statusWrites } = setup();
+    fake.runs.get.mockResolvedValue(run({ status: "waiting", sdkSessionId: "sdk-1", issue: "WT-12", worktree: "/repo/.worktrees/wt-12", branch: "b" }));
+    // The sweep removed the worktree: the resume makes it again.
+    worktrees.present.mockResolvedValue(false);
+    const make = untilExit();
+    worktrees.ensureWorktree.mockImplementationOnce((input) => make.step(input.signal));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "w1", reason: "question-answered", refId: "q1" })]);
+    await runner.poll();
+    await vi.waitFor(() => expect(worktrees.ensureWorktree).toHaveBeenCalled());
+    fake.wakeups.pending.mockResolvedValueOnce([stoppedWakeup()]);
+    const polled = runner.poll();
+    await vi.waitFor(() => expect(make.seen[0]!.aborted).toBe(true));
+    expect(make.seen[0]!.reason).toBe(STOPPED_BY_USER);
+    const idle = runner.idle();
+    expect(await isSettled(idle)).toBe(false);
+    make.exited.resolve();
+    await polled;
+    await idle;
+    expect(calls).toEqual([]);
+    // The change to running only.
+    expect(statusWrites()).toHaveLength(1);
+  });
+
+  it.each(["dev", "merge"] as const)(
+    "in the git fetch before the turn of a %s resume: git gets the abort, and the resume ends only after git exits",
+    async (kind) => {
+      const { fake, runner, calls, github, lines, statusWrites } = setup();
+      fake.runs.get.mockResolvedValue(run({ kind, status: "waiting", sdkSessionId: "sdk-1", issue: "WT-12", worktree: "/repo/.worktrees/wt-12", branch: "b" }));
+      const git = untilExit();
+      github.fetch.mockImplementationOnce((input) => git.step(input.signal));
+      fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "w1", reason: "question-answered", refId: "q1" })]);
+      await runner.poll();
+      await vi.waitFor(() => expect(github.fetch).toHaveBeenCalled());
+      fake.wakeups.pending.mockResolvedValueOnce([stoppedWakeup()]);
+      const polled = runner.poll();
+      await vi.waitFor(() => expect(git.seen[0]!.aborted).toBe(true));
+      expect(git.seen[0]!.reason).toBe(STOPPED_BY_USER);
+      const idle = runner.idle();
+      expect(await isSettled(idle)).toBe(false);
+      git.exited.resolve();
+      await polled;
+      await idle;
+      expect(calls).toEqual([]);
+      // The change to running only.
+      expect(statusWrites()).toHaveLength(1);
+      // A stop is not a failed fetch.
+      expect(lines.filter((l) => l.includes("git fetch origin failed"))).toEqual([]);
+      expect(lines).toContain("run run1: the user stopped the run before its turn. The runner starts no turn.");
+    },
+  );
 
   it("during the acks of a turn on a PR that the check did not find: no stop activity, as no agent ran", async () => {
     const { fake, runner, calls, processes } = setup();
@@ -329,7 +450,7 @@ describe("stop of a run", () => {
 
   it("of a run with no turn in this runner: kills only, acks, and starts no turn", async () => {
     const { fake, runner, calls, processes, lines } = setup();
-    processes.killRun.mockResolvedValueOnce({ killed: [7, 8, 9], left: [] });
+    processes.killRun.mockResolvedValueOnce({ killed: [7, 8, 9], left: [], children: [] });
     fake.wakeups.pending.mockResolvedValueOnce([stoppedWakeup()]);
     await runner.poll();
     await runner.idle();
@@ -368,7 +489,7 @@ describe("stop of a run", () => {
   it("counts a process once when the first kill leaves it in its exit and the second kill kills it again", async () => {
     const started = deferred();
     const { fake, runner, processes, lines } = setup({ queue: [run({ kind: "dev" })], script: untilAborted([], started) });
-    processes.killRun.mockResolvedValueOnce({ killed: [42], left: [42] }).mockResolvedValueOnce({ killed: [42], left: [] });
+    processes.killRun.mockResolvedValueOnce({ killed: [42], left: [42], children: [] }).mockResolvedValueOnce({ killed: [42], left: [], children: [] });
     await runner.claim();
     await started.promise;
     fake.wakeups.pending.mockResolvedValueOnce([stoppedWakeup()]);
@@ -429,7 +550,7 @@ describe("stop of a run", () => {
 
   it("with processes left after the kills: logs the pids, and the wakeup stays pending until a later poll kills them all", async () => {
     const { fake, runner, processes, lines } = setup();
-    processes.killRun.mockResolvedValueOnce({ killed: [4320], left: [4321, 4322] });
+    processes.killRun.mockResolvedValueOnce({ killed: [4320], left: [4321, 4322], children: [] });
     fake.wakeups.pending.mockResolvedValueOnce([stoppedWakeup()]);
     await runner.poll();
     await runner.idle();

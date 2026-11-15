@@ -100,18 +100,18 @@ describe("createPoll", () => {
     await Promise.all(polling.tasks());
     expect(processes.killRun).toHaveBeenCalledWith("run1");
     expect(client.wakeups.ack).toHaveBeenCalledWith("w1");
-    expect(lines).toContain(haltLine("run1", { killed: [], left: [] }));
+    expect(lines).toContain(haltLine("run1", { killed: [], left: [], children: [] }));
   });
 
   it("shares a stop of a run that is in progress", async () => {
     const { polling, processes } = pollOf([]);
     const gate = deferred();
-    processes.killRun.mockImplementation(async () => (await gate.promise, { killed: [7], left: [] }));
+    processes.killRun.mockImplementation(async () => (await gate.promise, { killed: [7], left: [], children: [] }));
     const first = polling.halt("run1");
     expect(polling.halt("run1")).toBe(first);
     expect(polling.tasks()).toHaveLength(1);
     gate.resolve();
-    await expect(first).resolves.toEqual({ killed: [7], left: [] });
+    await expect(first).resolves.toEqual({ killed: [7], left: [], children: [] });
     expect(processes.killRun).toHaveBeenCalledTimes(1);
     expect(polling.tasks()).toEqual([]);
   });
@@ -289,7 +289,7 @@ describe("createPoll", () => {
   });
 
   it("says when processes of a stopped run are left", () => {
-    expect(haltLine("run1", { killed: [1], left: [2, 3] })).toBe(
+    expect(haltLine("run1", { killed: [1], left: [2, 3], children: [] })).toBe(
       "stop run run1: processes of the run are left after the kills: 2, 3. The next poll tries again.",
     );
   });

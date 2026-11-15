@@ -5,7 +5,7 @@ import type { GitHubPort } from "./github.ts";
 import type { LinearPort } from "./linear.ts";
 import { haltLine } from "./poll.ts";
 import { retryPost } from "./post.ts";
-import type { KillResult } from "./processes.ts";
+import type { KillResult, ProcessPort } from "./processes.ts";
 import type { Slots } from "./slots.ts";
 
 export type StartInput = {
@@ -43,6 +43,7 @@ export function createTurns({
   agentTurn,
   holdUsage,
   halt,
+  processes,
   log,
 }: {
   client: Client;
@@ -61,6 +62,8 @@ export function createTurns({
   holdUsage: (resumeAt: number, limit: string | null) => void;
   // Stops the work on the run in this runner (poll.ts).
   halt: (runId: string) => Promise<KillResult>;
+  // Kills the processes of the run that are left at the end of each turn, by the env marker of the run.
+  processes: ProcessPort;
   log: (message: string) => void;
 }) {
   const active = new Map<string, Promise<Outcome>>();
@@ -127,9 +130,13 @@ export function createTurns({
     } finally {
       stop();
     }
-    const { outcome, error, usageLimit, prUrl, handedBack, stoppedBeforeStart, stoppedByUser, drained } = ended;
+    const { outcome, error, usageLimit, prUrl, handedBack, stoppedBeforeStart, stoppedByUser, drained, leaseLapsed } = ended;
     // No status and no interrupt: the api failed the run at the stop, and each such write gets 409 RUN_IS_STOPPED.
+    // halt already killed the processes of the run.
     if (stoppedByUser || userStop?.reason === STOPPED_BY_USER) return "failed";
+    // No process of the run outlives its turn: a waiting run can wait for days. After a lapse of the lease, another
+    // runner can hold the run: only the end of a later turn of the run on this host kills the leftovers.
+    if (!leaseLapsed) await sweep(r.id);
     // PATCH cannot set interrupted, so an interrupted run is interrupted again: its new runner-restarted wakeup
     // ends at the CUT check. When the PATCH fails, the run stays running, and the heartbeat check of the next
     // runner interrupts it.
@@ -207,9 +214,30 @@ export function createTurns({
     return outcome;
   }
 
-  // Queues one handoff run for each PR of the watch. A handoff run with an updatedAt at or after prOpenedAt is for
-  // that PR. A merged PR gets none. A failed queue logs one line, and the run stays done. turnPrUrl: the PR that
-  // open_pr gave in the turn, also when the write to the run failed. After a merge run, the PR is the PR of the watch.
+  // Kills the processes of the run that the turn left, for example a dev server that the agent started with nohup or
+  // setsid. The Claude Code process of the turn can still be in its exit: the sweep kills it, and it does not count in
+  // the line, so that a line names only the leftovers of the agent. A failed or partial sweep logs one line, and the
+  // run gets its status: the next end of a turn or a stop tries again.
+  async function sweep(runId: string): Promise<void> {
+    try {
+      const result = await processes.killRun(runId);
+      const leftover = (pid: number) => !result.children.includes(pid);
+      const killed = result.killed.filter(leftover);
+      const left = result.left.filter(leftover);
+      if (left.length > 0) {
+        log(`run ${runId}: processes of the run are left after the end of the turn: ${left.join(", ")}. The next end of a turn or a stop tries again.`);
+      } else if (killed.length > 0) {
+        log(`run ${runId}: the end of the turn killed ${killed.length} leftover processes of the run: ${killed.join(", ")}.`);
+      }
+    } catch (err) {
+      log(`run ${runId}: the sweep of the processes of the run at the end of the turn: ${message(err)}`);
+    }
+  }
+
+  // Queues one handoff run for each PR of the watch, and one more after each merge run that ends done. A handoff run
+  // with an updatedAt at or after prOpenedAt is for that PR. A merged PR gets none. A failed queue logs one line, and
+  // the run stays done. turnPrUrl: the PR that open_pr gave in the turn, also when the write to the run failed. After
+  // a merge run, the PR is the PR of the watch.
   // The watch can have runs that do not parse. The ended run r can be one of them: the api stored its done. Only dev
   // runs and handoff runs change the decision. Another run that does not parse, of the kind dev or handoff or with no
   // kind of type string, stops the queue: the runner does not know the state. A run of another kind does not stop it,
@@ -235,15 +263,20 @@ export function createTurns({
       }
       if (!prUrl || !watch.prUrl || !watch.prOpenedAt || watch.prMergedAt || !samePr(prUrl, watch.prUrl)) return;
       const opened = Date.parse(watch.prOpenedAt);
-      // A handoff run counts when its last update is not before the open of the PR. After a dev run, a failed handoff
-      // run does not count. A handoff run that handed back counts only after a merge run, until a later dev run ends
-      // done (ADR 0039). The runs of the watch come in the order of their creation.
+      // A handoff run counts when its last update is not before the open of the PR, and it did not fail. A handed-back
+      // run counts only after a merge run, until a later dev run ends done (ADR 0039). After a merge run, a done run
+      // counts only after the last merge run that ended done or is r: each merge run pushes an unreviewed head (ADR
+      // 0021). A turn can end on an older merge run. When r does not parse, its place is not known, and no done run
+      // counts. The runs come in the order of their creation.
       const devDoneAfter = (i: number) => watch.runs.some((d, j) => j > i && d.kind === "dev" && d.status === "done");
-      const counts = (x: Run, i: number) =>
-        x.kind === "handoff" &&
-        (!x.handedBack || (afterMerge && !devDoneAfter(i))) &&
-        (afterMerge || x.status !== "failed") &&
-        Date.parse(x.updatedAt) >= opened;
+      const mergeAt = watch.runs.some((x) => x.id === r.id)
+        ? watch.runs.findLastIndex((x) => x.kind === "merge" && (x.status === "done" || x.id === r.id))
+        : -1;
+      const counts = (x: Run, i: number) => {
+        if (x.kind !== "handoff" || x.status === "failed" || Date.parse(x.updatedAt) < opened) return false;
+        if (x.handedBack) return afterMerge && !devDoneAfter(i);
+        return !afterMerge || x.status !== "done" || (mergeAt >= 0 && i > mergeAt);
+      };
       if (watch.runs.some(counts)) return;
       // After a merge run, only when the last dev run ended done with the PR. The run data stores no hand back of a dev
       // run: the Scoping check below finds a dev run that handed back.

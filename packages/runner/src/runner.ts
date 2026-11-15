@@ -144,7 +144,8 @@ export type RunnerDeps = {
   log?: (message: string) => void;
   // The ID and the pid of this runner process for the runner lease. The ID is new for each process.
   lease?: { runner: string; pid: number };
-  // Kills the processes of a run that the user stopped, by the env marker of the run. Without it, the port on /proc.
+  // Kills the processes of a run that the user stopped, and the processes that a turn leaves, by the env marker of the
+  // run. Without it, the port on /proc.
   processes?: ProcessPort;
   // The bundle root: the plugin directory of each turn goes in it, and the runner removes each directory that is left in
   // it when it first holds the lease. Without it, a new directory under the OS temp directory for this runner.
@@ -363,6 +364,7 @@ export function createRunner({
     agentTurn,
     holdUsage: (until, limit) => claiming.holdUsage(until, limit),
     halt: (runId) => polling.halt(runId),
+    processes,
     log,
   });
   const claiming = createClaim({
@@ -580,6 +582,9 @@ export function createRunner({
   async function stop(): Promise<void> {
     runnerStopped = true;
     agentTurn.abortAll();
+    // make worktree gets its SIGTERM now, not only the SIGKILL of the session from make runner after STOP_TIMEOUT: its
+    // undo can then run. idle() waits for the exit of make.
+    claiming.abortSetups();
     // A SIGTERM runs stop() two times. The wait for the jobs and the acks start at the first stop only, so that
     // both stops end by the same deadline, and a failed ack or the line of the jobs is sent and logged once.
     stopJobs ??= stopBackgroundJobs();
