@@ -91,7 +91,9 @@ function ChatRow({ chat, showTeam, onDone }: { chat: ChatListItem; showTeam: boo
       </div>
       <p className="card-meta">
         {chat.latestRun && <span className={`badge badge-${chat.latestRun.status}`}>{chat.latestRun.status}</span>}
-        {chat.unfiled > 0 && <span className="badge">{chat.unfiled} unfiled</span>}
+        {chat.extractions.total > chat.extractions.filed && (
+          <span className="badge">{chat.extractions.total - chat.extractions.filed} unfiled</span>
+        )}
         {showTeam && <span>{chat.team}</span>}
         <span>
           Started <Time at={chat.createdAt} />

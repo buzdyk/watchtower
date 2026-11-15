@@ -108,7 +108,7 @@ const states: Record<State, Overrides> = {
     getIssue: async () => issue({ key: "WT-12" }),
   },
   data: {
-    chats: async () => [chatListItem({ unfiled: 2 })],
+    chats: async () => [chatListItem({ extractions: { filed: 0, total: 2 } })],
     // The latest run failed before a session and a message waits, so the chat shows Run again.
     getChat: async () =>
       chatWithRuns({

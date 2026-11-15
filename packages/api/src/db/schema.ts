@@ -415,6 +415,13 @@ export const chats = pgTable(
     // The extraction or the ask whose Chat started the chat. At most one of the two is set.
     extractionId: text("extraction_id").references((): AnyPgColumn => extractions.id),
     askId: text("ask_id").references((): AnyPgColumn => asks.id),
+    // The summary title of the runner, the model that wrote it and when the api stored it (WT-943). Null before the
+    // first summary title: the chat then has the first line of its prompt as its title.
+    summaryTitle: text("summary_title"),
+    summaryTitleModel: text("summary_title_model"),
+    summaryTitleAt: timestamptz("summary_title_at"),
+    // When the user asked for a new summary title. Null when no request waits. The title of the runner clears it.
+    titleRequestedAt: timestamptz("title_requested_at"),
   },
   (t) => [
     // An item has one chat at most.
@@ -424,8 +431,8 @@ export const chats = pgTable(
   ],
 );
 
-// The columns of Chat.
-export const chatFields = fieldsWithout(chats, "closedBy", "closedVia");
+// The columns of Chat. The summary title columns give the title facts of ChatListItem and ChatWithRuns.
+export const chatFields = fieldsWithout(chats, "closedBy", "closedVia", "summaryTitle", "summaryTitleModel", "summaryTitleAt", "titleRequestedAt");
 
 // The check of a row of a watch or a chat: exactly one of watch_id and chat_id is set (ADR 0038).
 const oneOwner = (name: string, t: { watchId: AnyPgColumn; chatId: AnyPgColumn }) =>

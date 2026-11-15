@@ -29,7 +29,13 @@ const startedChat = (prompt = "") => ({
 
 // The page of the new chat.
 function onChatPage(client: ReturnType<typeof fakeClient>) {
-  client.chats.get.mockResolvedValue({ ...startedChat().chat, runs: [], suggestions: [], searches: [], messageWaits: false, latestRunUnstarted: false });
+  client.chats.get.mockResolvedValue({
+    ...startedChat().chat,
+    title: "No prompt",
+    titleSource: "prompt",
+    titleRefreshing: false,
+    extractions: { filed: 0, total: 0 },
+    runs: [], suggestions: [], searches: [], messageWaits: false, latestRunUnstarted: false });
 }
 
 // The page of the new watch.

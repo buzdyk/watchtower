@@ -278,6 +278,16 @@ export function createClient(options: ClientOptions) {
       close: (chatId: string) => call("POST", `/chats/${id(chatId)}/close`, s.Chat),
       // Opens a closed chat again. An open chat stays as it is.
       open: (chatId: string) => call("POST", `/chats/${id(chatId)}/open`, s.Chat),
+      // The user asks for a new summary title: 202 with the chat. 409 while a request waits, and before the first
+      // summary title. A closed chat also takes it.
+      refreshTitle: (chatId: string) => call("POST", `/chats/${id(chatId)}/title/refresh`, s.ChatWithRuns),
+      // The runner gives the summary title of the chat. 409 when requestedAt is not the request of the chat: a newer
+      // request waits, or a title is there.
+      setTitle: (chatId: string, input: s.SetChatTitle) => call("POST", `/chats/${id(chatId)}/title`, s.Chat, input),
+      // The chats of the team that wait for a summary title: the refresh requests, oldest first, then the chats with no
+      // summary title and a message of the main agent, newest first. At most limit, 10 by default.
+      pendingTitles: ({ team, limit }: TeamOption & { limit?: number }) =>
+        call("GET", `/runner/chat-titles/pending${query({ team, limit })}`, z.array(s.PendingChatTitle)),
     },
     watches: {
       // Starts the watch and its first run. 409 when the issue has a watch that is not done or an active run,
