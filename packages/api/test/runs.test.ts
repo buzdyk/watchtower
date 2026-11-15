@@ -592,6 +592,41 @@ describe("runs", () => {
         });
       });
 
+      it("returns 409 for a clear of the PR of a done dev run with no runner, with no write", async () => {
+        const { call, client } = await setup();
+        const waiting = await waitingDev(client);
+        await client.runs.update(waiting.id, { prUrl: "https://github.com/acme/app/pull/7" });
+        const run = await client.runs.update(waiting.id, { status: "done" });
+        expect(run).toMatchObject({ status: "done", prUrl: "https://github.com/acme/app/pull/7" });
+        expect(await call("PATCH", `/runs/${run.id}`, { prUrl: null })).toMatchObject({
+          status: 409,
+          body: { error: DEV_RUN_DONE_NEEDS_PR },
+        });
+        expect(await client.runs.get(run.id)).toEqual(run);
+      });
+
+      it("clears the PR of a done dev run with the runner", async () => {
+        const { call, client } = await setup();
+        const waiting = await waitingDev(client);
+        await client.runs.update(waiting.id, { prUrl: "https://github.com/acme/app/pull/7" });
+        const run = await client.runs.update(waiting.id, { status: "done" });
+        expect(await call("PATCH", `/runs/${run.id}`, { prUrl: null, runner: END_RUNNER })).toMatchObject({
+          status: 200,
+          body: { status: "done", prUrl: null },
+        });
+      });
+
+      it("writes a done dev run with no PR with no runner when the write keeps the PR null", async () => {
+        const { call, client } = await setup();
+        const waiting = await waitingDev(client);
+        const run = await client.runs.update(waiting.id, { status: "done", runner: END_RUNNER });
+        expect(run).toMatchObject({ status: "done", prUrl: null });
+        expect(await call("PATCH", `/runs/${run.id}`, { prUrl: null, sdkSessionId: "sdk-1" })).toMatchObject({
+          status: 200,
+          body: { status: "done", prUrl: null, sdkSessionId: "sdk-1" },
+        });
+      });
+
       it("ends a scoping run with no PR done with no runner", async () => {
         const { call, client } = await setup();
         const run = await agentRun(client);
