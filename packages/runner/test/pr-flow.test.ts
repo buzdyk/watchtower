@@ -13,6 +13,7 @@ function prFlowOf({
   mergeMain = "always" as MergeMain,
   publishCwd = undefined as string | undefined,
   leaseGone = (): boolean => false,
+  now = Date.now,
 } = {}) {
   const client = {
     inProgress: { list: vi.fn(async () => []) },
@@ -36,7 +37,7 @@ function prFlowOf({
     publishCwd,
     stopped: () => stopped,
     leaseGone,
-    now: Date.now,
+    now,
     log: () => {},
   });
   return { flow, client, github, stop: () => ((stopped = true), flow.stop()) };
@@ -124,5 +125,31 @@ describe("createPrFlow", () => {
     await flow.checkMergedPrs();
     expect(flow.closedPr("w1", url)).toBe(true);
     expect(flow.closedPr("w1", "https://github.com/buzdyk/watchtower/pull/10")).toBe(false);
+  });
+
+  // A PR that opens again after a close counts again. A watch that leaves the open watches drops its closed PR.
+  it("forgets the closed PR when the merged check sees it open again, or the watch is gone", async () => {
+    // The merged check runs at most once each mergeMs.
+    const clock = { now: Date.now() };
+    const { flow, client, github } = prFlowOf({ now: () => clock.now });
+    const check = async () => {
+      clock.now += 60_000;
+      await flow.checkMergedPrs();
+    };
+    const url = "https://github.com/buzdyk/watchtower/pull/9";
+    const watch = { id: "w1", issue: "WT-12", team: "WT", prUrl: url, prMergedAt: null, mergeDoneAt: null };
+    client.inProgress.list.mockImplementation(async () => [watch] as never);
+    github.prState.mockResolvedValueOnce({ state: "CLOSED", mergedAt: null, base: "main" });
+    await check();
+    expect(flow.closedPr("w1", url)).toBe(true);
+    github.prState.mockResolvedValueOnce({ state: "OPEN", mergedAt: null, base: "main" });
+    await check();
+    expect(flow.closedPr("w1", url)).toBe(false);
+    github.prState.mockResolvedValueOnce({ state: "CLOSED", mergedAt: null, base: "main" });
+    await check();
+    expect(flow.closedPr("w1", url)).toBe(true);
+    client.inProgress.list.mockImplementation(async () => [] as never);
+    await check();
+    expect(flow.closedPr("w1", url)).toBe(false);
   });
 });
