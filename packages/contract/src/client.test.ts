@@ -557,7 +557,6 @@ describe("watches.getReadable", () => {
     expect(unreadable).toHaveLength(1);
     expect(unreadable[0]).toBeInstanceOf(UnreadableRunError);
     expect(unreadable[0]!.runId).toBe("run2");
-    // get throws for the same watch.
     await expect(client(200, { ...watch, runs }).api.watches.get("w1")).rejects.toThrow();
   });
 
