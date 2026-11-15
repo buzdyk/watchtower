@@ -34,7 +34,7 @@ import {
   chatListItem,
   chatWithRuns,
 } from "../test/fixtures.ts";
-import { fakeClient, renderApp } from "../test/render.tsx";
+import { fakeClient, findNoOpenChats, renderApp } from "../test/render.tsx";
 import { STACK_REPORT_LIMIT_MS } from "./RunCard.tsx";
 
 type Overrides = NonNullable<Parameters<typeof fakeClient>[0]>;
@@ -269,7 +269,7 @@ const pages: Record<string, Shows> = {
   "/watches/scoping": { empty: text("No watches in scoping."), data: article(/./), error: alert },
   "/watches/dev": { empty: text("No watches in dev."), data: article(/./), error: alert },
   "/watches/handoff": { empty: text("No watches in handoff."), data: article(/./), error: alert },
-  "/chats": { empty: text("No open chats."), data: article(/./), error: alert },
+  "/chats": { empty: () => findNoOpenChats(within(main())), data: article(/./), error: alert },
   "/chats/c1": { empty: text("No messages yet."), data: article("Agent message"), error: alert },
   "/watches/done": {
     empty: text("Nothing is done yet."),

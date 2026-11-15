@@ -5,7 +5,9 @@
 // shape, for example the runs from before the shapes. A handoff run is in the window when the runner claimed it
 // and it was created at or after --since. Only a handoff run that ended (done or failed) and whose agent started (it
 // has an sdkSessionId) counts. A note under the table gives the count of the others. An answer run counts only when
-// its agent started. Columns:
+// its agent started. A run with a range (ADR 0031) reviewed only the commits after a merge run: it gets a row of its
+// own, the shape with +range, for example output/light+range, so that the rows of the shapes stay on whole branches.
+// Columns:
 //
 //   handoffs   the count of handoff runs that ended and whose agent started.
 //   hours/h    the run hours for each handoff with activity: the time between the activities of the run,
@@ -21,7 +23,8 @@
 //   answers    the misses: the answer runs on the same PR after the handoff and before the next handoff of the
 //              watch.
 //   merged     the handoff runs that can have extraction misses: on a watch with a merged PR, the last handoff of
-//              the watch before the merge, on that PR.
+//              the watch before the merge, on that PR, with no range. When each such handoff has a range, the last
+//              handoff before the merge.
 //   extractions  the misses: the extractions tied to the PR after its merge. These are the extractions of the
 //              watch, and the extractions of the failed release checks of the watch, which are on the check watch.
 //              They count on the merged handoff of the watch.
@@ -29,7 +32,7 @@
 // With --buckets, two more tables calibrate the thresholds of ADR 0031. Each counted handoff run goes in a bucket of
 // 0.05 by its pLight, and again by its pOutput: 0.80-0.85 holds 0.80 and up to but not 0.85, and 0.95-1.00 holds 1. A
 // run with a null probability (the reasons user and no-jev) or with no shape is in no bucket: a note gives the count.
-// Columns of the pLight table:
+// A run with a range goes in a bucket of its own, for example 0.90-0.95+range. Columns of the pLight table:
 //
 //   full       the runs with a full review and an outcome. A run with no outcome counts only in no-outcome.
 //   full-slice  of them, the runs whose outcome has a slice-grill blocker (sliceBlocking > 0). The blocker was fixed
@@ -52,11 +55,11 @@
 //   output-defects  of them, the runs whose proof showed a defect (proofDefects > 0).
 //   no-outcome  the runs of the bucket with no handoffOutcome.
 //
-// With --buckets, two more tables show what gives the full review (WT-845). The review reasons table gives the count
-// of the counted handoff runs for each reviewReason of their shape, in name order: review-path is rule 4, which reads
-// the full review paths, and hold-path is rule 4 of a shape from before WT-845, which read the merge hold paths. The
-// review paths table gives, for each path in the reviewPaths of a shape, the count of the runs that it matched, the
-// most first. A run can match more than one path.
+// With --buckets, two more tables show what gives the full review (WT-845). The review reasons table gives the count of
+// the counted handoff runs for each reviewReason of their shape, in name order: review-path is rule 4, which reads the
+// full review paths, and hold-path is rule 4 of a shape from before WT-845, which read the merge hold paths. A run with
+// a range counts in a row of its own, for example jev+range. The review paths table gives, for each path in the
+// reviewPaths of a shape, the count of the runs that it matched, the most first. A run can match more than one path.
 //
 // A watch can get a new PR. The api gives only the time that the watch got its last PR (prOpenedAt). A handoff and an
 // answer run are on the same PR when both are before that time or both are at or after it. Thus the script cannot
@@ -88,20 +91,20 @@
 //   reverts    the merged handoffs whose PR has a revert on origin/main: a commit whose message says
 //              "Reverts <owner>/<repo>#N" in any letter case, a commit whose message says "This reverts commit <sha>"
 //              of the merge commit of the PR (git revert -m 1), or a merge of a branch revert-N-…. As the extractions,
-//              a revert counts on the merged handoff only, not on an earlier handoff on the same PR.
+//              a revert counts on the merged handoff only, not on another handoff on the same PR.
 //
 // The size bands: ≤skim, at most the skimMaxLines of the shape (only a shape with a size limit), ≤200, ≤500 and >500
-// changed lines, and unknown: the run is not on a merged PR (a handoff of the watch on its last PR, before the merge),
-// the PR is not of the repo of origin, or its merge commit is not in git log origin/main. Each handoff on a merged PR
-// gets its band, not only the merged handoff. The names of the repo compare in lower case, as in GitHub. The script
-// does no fetch: run git fetch origin main first. A note gives the count of the runs on a merged PR with an unknown
-// band, and the date of the last commit of origin/main. reverts counts the merged handoff of such a PR as 0, but its
-// revert is not known. The changed lines are the added and the removed lines of git diff -z --numstat --no-renames
-// <merge>^1 <merge>, in the checkout of the current directory, as the size rule of the runner counts them: a rename
-// is a delete and an add. A PR with a binary file is not in ≤skim, as the size rule, and its text lines give its
-// band. The merge commit is "Merge pull request #N from …", or else a squash on the first-parent history of
-// origin/main whose subject ends "(#N)". The script reads no GitHub api. A row with fewer than 10 runs gets a * and a
-// note: too few runs for a change of a threshold.
+// changed lines, range: a run with a range, which reviewed only its commits, and unknown: the run is not on a merged PR
+// (a handoff of the watch on its last PR, before the merge), the PR is not of the repo of origin, or its merge commit
+// is not in git log origin/main. Each handoff on a merged PR gets its band, not only the merged handoff. The names of
+// the repo compare in lower case, as in GitHub. The script does no fetch: run git fetch origin main first. A note gives
+// the count of the runs on a merged PR with an unknown band, and the date of the last commit of origin/main. reverts
+// counts the merged handoff of such a PR as 0, but its revert is not known. The changed lines are the added and the
+// removed lines of git diff -z --numstat --no-renames <merge>^1 <merge>, in the checkout of the current directory, as
+// the size rule of the runner counts them: a rename is a delete and an add. A PR with a binary file is not in ≤skim, as
+// the size rule, and its text lines give its band. The merge commit is "Merge pull request #N from …", or else a squash
+// on the first-parent history of origin/main whose subject ends "(#N)". The script reads no GitHub api. A row with
+// fewer than 10 runs gets a * and a note: too few runs for a change of a threshold.
 //
 // Usage:
 //   scripts/handoff-stats [--since <date>] [--buckets] [--shapes]
@@ -218,8 +221,12 @@ function activeMs(activities) {
   return { ms, longGap };
 }
 
-// "none" for a run with no shape. An api from before the shapes gives no handoffShape field.
-const shapeOf = (run) => (run.handoffShape ? `${run.handoffShape.proof}/${run.handoffShape.review}` : "none");
+// A run with a range. An api from before WT-715 gives no range key.
+const ranged = (run) => Boolean(run.handoffShape?.range);
+// "none" for a run with no shape. An api from before the shapes gives no handoffShape field. A run with a range gets
+// +range.
+const shapeOf = (run) =>
+  run.handoffShape ? `${run.handoffShape.proof}/${run.handoffShape.review}${ranged(run) ? "+range" : ""}` : "none";
 
 // The statuses of a run that ended. The other statuses can still change the counts and the shape.
 const ENDED = new Set(["done", "failed"]);
@@ -258,12 +265,12 @@ for (const run of handoffs) {
 
 // The answer runs of each counted handoff run, by its id, for the light-answers and skim-answers columns.
 const answersOf = new Map();
-// The merged handoff runs, by their id: the prUrl of the watch and the extraction misses. Only the last handoff before
-// the merge is in it: the extractions and the reverts count on it.
+// The merged handoff runs, by their id: the prUrl of the watch and the extraction misses. Only the merged handoff is
+// in it, by the rule of the merged column: the extractions and the reverts count on it.
 const mergedOf = new Map();
-// The prUrl of each counted handoff run with a shape on a merged PR, by its id: each handoff of the watch on its last PR
-// before the merge, not only the last. The size band and the note on a PR with no merge commit read it. A run with no
-// shape is in no size band, so it is not in the note.
+// The prUrl of each counted handoff run with a shape and no range on a merged PR, by its id: each such handoff of the
+// watch on its last PR before the merge, not only the last. The size band and the note on a PR with no merge commit
+// read it. A run with no shape is in no size band, and a run with a range has the band range, so neither is in it.
 const prOf = new Map();
 
 // The misses, one watch at a time.
@@ -274,11 +281,17 @@ for (const [watchId, ofWatch] of byWatch) {
   // A handoff that the runner did not claim, or whose agent did not start, did not run: it gets no answer runs and no
   // extractions.
   const allHandoffs = watchRuns.filter((r) => r.kind === "handoff" && r.claimedAt !== null && started(r));
-  const handoffBefore = (at) => allHandoffs.filter((h) => time(h.createdAt) < at).at(-1);
   const counted = new Set(ofWatch.map((r) => r.id));
   // The time that the watch got its last PR. A run before it is on an earlier PR.
   const prOpenedAt = watch.prOpenedAt ? time(watch.prOpenedAt) : -Infinity;
   const onLastPr = (run) => time(run.createdAt) >= prOpenedAt;
+  // The last handoff before at. With whole, the last such handoff on the last PR with no range, when there is one: a
+  // run with a range reviewed only the commits after a merge run, so the misses of a merged PR count on the last
+  // review of the whole branch.
+  const handoffBefore = (at, whole = false) => {
+    const before = allHandoffs.filter((h) => time(h.createdAt) < at);
+    return (whole ? before.findLast((h) => !ranged(h) && onLastPr(h)) : undefined) ?? before.at(-1);
+  };
 
   for (const answer of watchRuns.filter((r) => r.kind === "answer" && started(r))) {
     const handoff = handoffBefore(time(answer.createdAt));
@@ -292,9 +305,10 @@ for (const [watchId, ofWatch] of byWatch) {
   if (watch.prMergedAt) {
     const mergedAt = time(watch.prMergedAt);
     for (const run of ofWatch) {
-      if (run.handoffShape && onLastPr(run) && time(run.createdAt) < mergedAt) prOf.set(run.id, watch.prUrl);
+      // A run with a range has the band range: it reads no merge commit.
+      if (run.handoffShape && !ranged(run) && onLastPr(run) && time(run.createdAt) < mergedAt) prOf.set(run.id, watch.prUrl);
     }
-    const handoff = handoffBefore(mergedAt);
+    const handoff = handoffBefore(mergedAt, true);
     if (handoff && counted.has(handoff.id) && onLastPr(handoff)) {
       rows.get(shapeOf(handoff)).merged++;
       const extractions = new Map();
@@ -384,7 +398,7 @@ if (buckets) {
     for (const run of handoffs) {
       const p = run.handoffShape?.[key];
       if (p === null || p === undefined) continue;
-      const bucket = bucketOf(p);
+      const bucket = `${bucketOf(p)}${ranged(run) ? "+range" : ""}`;
       if (!byBucket.has(bucket)) byBucket.set(bucket, columns.map(() => 0));
       const counts = byBucket.get(bucket);
       columns.forEach(([, test], i) => {
@@ -434,7 +448,11 @@ if (buckets) {
     return [header, ...[...counts.entries()].sort(order).map(([key, count]) => [key, String(count)])];
   };
   const byName = ([a], [b]) => (a < b ? -1 : a > b ? 1 : 0);
-  const reasons = countTable(["reviewReason", "handoffs"], (run) => (run.handoffShape ? [run.handoffShape.reviewReason] : []), byName);
+  const reasons = countTable(
+    ["reviewReason", "handoffs"],
+    (run) => (run.handoffShape ? [`${run.handoffShape.reviewReason}${ranged(run) ? "+range" : ""}`] : []),
+    byName,
+  );
   const paths = countTable(["reviewPath", "handoffs"], (run) => run.handoffShape?.reviewPaths ?? [], (a, b) => b[1] - a[1] || byName(a, b));
   for (const [title, lines] of [
     ["Review reasons: what picked the review", reasons],
@@ -537,6 +555,7 @@ if (shapes) {
   // The size band of a run: its merged PR, by its changed lines. Each handoff on the PR gets the band, not only the
   // merged handoff. The skim band applies only to a shape with a size limit.
   const bandOf = (run) => {
+    if (ranged(run)) return "range";
     const changed = changedLines(prNumber(prOf.get(run.id)));
     if (changed === null) return "unknown";
     const { lines, binary } = changed;
@@ -602,8 +621,8 @@ if (shapes) {
         s.usageBlockers += blockers;
       }
       s.answers += answersOf.get(run.id) ?? 0;
-      // The extractions and the reverts are misses of the merged handoff only, as in the main table: an earlier
-      // handoff on the same PR did not give the PR to the merge, and the revert of a PR counts one time.
+      // The extractions and the reverts are misses of the merged handoff only, as in the main table: the revert of a
+      // PR counts one time.
       const merged = mergedOf.get(run.id);
       if (merged) {
         s.extractions += merged.extractions;
@@ -638,7 +657,7 @@ if (shapes) {
     noAnswer += (findingsOf.get(run.id) ?? []).filter((f) => triageOf(f) === null).length;
   }
   const byShape = shapeTable(shapeOf, (a, b) => (a === "none" ? -1 : b === "none" ? 1 : a < b ? -1 : a > b ? 1 : 0));
-  const BANDS = ["≤skim", "≤200", "≤500", ">500", "unknown"];
+  const BANDS = ["≤skim", "≤200", "≤500", ">500", "range", "unknown"];
   const REVIEWS = ["full", "light", "skim"];
   const rank = (key) => {
     const [band, review] = key.split("/");
@@ -666,8 +685,8 @@ if (shapes) {
   } else {
     // A handoff on a merged PR that has no merge commit in origin/main: its band is unknown, and reverts counts the
     // merged handoff as 0 because the script cannot read a revert of the PR. The note gives the count, so that 0 does
-    // not read as no revert. prOf gives the runs with a band, and mergedOf the merged handoff with no shape, whose row
-    // also counts reverts.
+    // not read as no revert. prOf gives the runs with a band from a merge commit, and mergedOf the merged handoff with
+    // no shape or with a range, whose row also counts reverts.
     const noMerge = [...new Map([...prOf, ...[...mergedOf].map(([id, { prUrl }]) => [id, prUrl])])]
       .filter(([, prUrl]) => {
         const number = prNumber(prUrl);
@@ -677,7 +696,7 @@ if (shapes) {
       .sort();
     if (noMerge.length > 0) {
       process.stdout.write(
-        `\n${noMerge.length} handoff run(s) on a merged PR that is not of the repo of origin (${originRepo ?? "origin is not a GitHub URL"}), or with no merge commit in origin/main: the size band of a run with a shape is unknown, and reverts counts the merged handoff of the PR as 0, but its revert is not known. The last commit of origin/main is of ${tipDate}: run git fetch origin main to read newer merges. ${noMerge.join(", ")}\n`,
+        `\n${noMerge.length} handoff run(s) on a merged PR that is not of the repo of origin (${originRepo ?? "origin is not a GitHub URL"}), or with no merge commit in origin/main: the size band of a run with a shape and no range is unknown, and reverts counts the merged handoff of the PR as 0, but its revert is not known. The last commit of origin/main is of ${tipDate}: run git fetch origin main to read newer merges. ${noMerge.join(", ")}\n`,
       );
     }
   }

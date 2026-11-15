@@ -6,26 +6,21 @@ import type { ChatListItem } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { PageState } from "../components/PageBody.tsx";
 import { StartWatchDialog } from "../components/StartWatchDialog.tsx";
-import { TeamCheckouts } from "../components/RunnerRow.tsx";
 import { Time } from "../components/Time.tsx";
 import { useTeams } from "../runners.tsx";
 import { topicsOf } from "../topics.ts";
 import { useLive } from "../useLive.ts";
 
-// The chats (ADR 0038), newest first: the open ones, or the closed ones. A chat reads the primary checkout of the
-// runner of its team, so the page shows the state of each checkout. The filters are outside the keyed list, so a
-// filter button keeps the focus when the list changes.
+// The chats (ADR 0038), newest first: the open ones, or the closed ones. The filters are outside the keyed list, so a
+// filter button keeps the focus when the list changes. On Open, the New chat card is the first card, in every state of
+// the list, and the page has no line for an empty list.
 export function ChatsPage() {
   const [closed, setClosed] = useState(false);
   return (
     <section className="page" aria-labelledby="page-title">
-      <div className="page-head">
-        <h1 id="page-title" tabIndex={-1}>
-          Chats
-        </h1>
-        <StartWatchDialog />
-      </div>
-      {!closed && <TeamCheckouts />}
+      <h1 id="page-title" tabIndex={-1}>
+        Chats
+      </h1>
       <div className="filters" role="group" aria-label="Chats">
         <button type="button" className="filter" aria-pressed={!closed} onClick={() => setClosed(false)}>
           Open
@@ -34,6 +29,7 @@ export function ChatsPage() {
           Closed
         </button>
       </div>
+      {!closed && <StartWatchDialog />}
       {/* A new list for each filter, so the chats of the other filter do not show. */}
       <ChatList key={String(closed)} closed={closed} />
     </section>
@@ -64,7 +60,7 @@ function ChatList({ closed }: { closed: boolean }) {
     if (focused) (next?.querySelector<HTMLElement>(".row-title a") ?? document.getElementById("page-title"))?.focus();
   };
   return (
-    <PageState state={state} empty={closed ? "No closed chats." : "No open chats."}>
+    <PageState state={state} empty={closed ? "No closed chats." : null}>
       {(rows) => (
         <ul className="stack" aria-label={closed ? "Closed chats" : "Open chats"}>
           {rows.map((chat) => (

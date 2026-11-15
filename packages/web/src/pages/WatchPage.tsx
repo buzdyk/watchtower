@@ -486,6 +486,7 @@ function WatchChat({ watchId }: { watchId: string }) {
         {state.data && (
           <RunList
             runs={state.data.watch.runs}
+            prUrl={prUrl}
             rounds={rounds.data ?? []}
             onRound={(round) => rounds.update((list) => list.map((r) => (r.id === round.id ? round : r)))}
             onStopped={runStopped}
@@ -722,6 +723,8 @@ function WatchPr({ prUrl, onSet }: { prUrl: string | null; onSet: (url: string) 
 
 type RunListProps = {
   runs: Run[];
+  // The PR URL of the watch: the range of a handoff run links to the compare view of its repo.
+  prUrl: string | null;
   rounds: ReplyRound[];
   onRound: (round: ReplyRound) => void;
   onStopped: (run: Run) => void;
@@ -729,7 +732,7 @@ type RunListProps = {
 
 // The runs of the watch, newest first. Under an answer run, the newest reply round of the run. The api gives the stack
 // only on the newest run of a worktree, over all watches (Run.stack).
-function RunList({ runs, rounds, onRound, onStopped }: RunListProps) {
+function RunList({ runs, prUrl, rounds, onRound, onStopped }: RunListProps) {
   if (runs.length === 0) return <p className="state">No runs yet.</p>;
   const running = runs.some(isActive);
   return (
@@ -739,7 +742,7 @@ function RunList({ runs, rounds, onRound, onStopped }: RunListProps) {
         const round = rounds.find((x) => x.runId === r.id);
         return (
           <li key={r.id} className="run-item">
-            <RunCard run={r} onStopped={onStopped} />
+            <RunCard run={r} onStopped={onStopped} prUrl={prUrl} />
             {round && <RepliesPanel round={round} running={running} onChange={onRound} />}
           </li>
         );
