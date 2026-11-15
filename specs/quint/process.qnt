@@ -1354,9 +1354,9 @@ module process {
       .then(resume(1, 7, true))
       .expect(and { inv, at(7).status == Running, at(7).failedOnce, pr(2).autoHandoffs == 2 })
 
-  // The handoff run closes its round at the head, then its turn fails, as after a crash or a stop. The merge check of
-  // the runner does not merge: the reviewer run of the round failed. The user can still merge. A chat turn resumes the
-  // run and ends it done: the next merge check merges.
+  // The handoff run closes its round at the head, then its turn fails, as after a crash. The merge check of the runner
+  // does not merge: the reviewer run of the round failed. The user can still merge. A chat turn resumes the run and
+  // ends it done: the next merge check merges.
   run runnerHoldsAfterFailedHandoffTest =
     prOpen
       .then(queueHandoff(2, 7)).then(claim(1, 7)).then(openReview(7)).then(closeReview(7)).then(endTurn(1, 7, Failed, false))
