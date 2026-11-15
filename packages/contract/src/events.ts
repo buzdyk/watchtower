@@ -31,6 +31,7 @@ export const CHANGE_TOPICS = [
   "run_stacks",
   "run_turns",
   "run_usage",
+  "runner_lease_log",
   "runner_report",
   "runs",
   "searches",

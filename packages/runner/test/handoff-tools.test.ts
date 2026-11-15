@@ -333,7 +333,7 @@ describe("contentType", () => {
 });
 
 describe("record_handoff_outcome (ADR 0031)", () => {
-  const outcome = { sliceBlocking: 1, sliceNonBlocking: 2, regrillBlocking: 0, proofDefects: 1, shotOnlyDefects: null };
+  const outcome = { sliceBlocking: 1, sliceNonBlocking: 2, regrillBlocking: 0, proofDefects: 1, shotOnlyDefects: null, rounds: 1 };
 
   it("is only in a handoff toolset: not in a merge, an answer or a dev run", () => {
     expect(setup().names).toContain("record_handoff_outcome");
@@ -359,6 +359,17 @@ describe("record_handoff_outcome (ADR 0031)", () => {
     const res = await call("record_handoff_outcome", { ...outcome, proofDefects: 0, shotOnlyDefects: 1 });
     expect(res.isError).toBe(true);
     expect(client.runs.update).not.toHaveBeenCalled();
+  });
+
+  // WT-921: the rounds of the run, for the compare of WT-877.
+  it("needs the rounds of the run, and sends nothing without them", async () => {
+    const { client, call } = setup();
+    const { rounds: _r, ...noRounds } = outcome;
+    expect((await call("record_handoff_outcome", noRounds)).isError).toBe(true);
+    expect((await call("record_handoff_outcome", { ...outcome, rounds: -1 })).isError).toBe(true);
+    expect(client.runs.update).not.toHaveBeenCalled();
+    const { description } = setup().toolset.tools.find((t) => t.name === "record_handoff_outcome")!;
+    expect(description).toContain("rounds: the review rounds after the first review that the run did");
   });
 
   it("returns a 409 of the api as a tool error", async () => {

@@ -106,6 +106,19 @@ describe("settings.ts", () => {
     }
   });
 
+  it("reads a version with no maxHandoffRounds key with 2, and a write needs a whole number of 0 or more", () => {
+    const { maxHandoffRounds: _r, ...old } = DEFAULT_TEAM_SETTINGS;
+    expect(DEFAULT_TEAM_SETTINGS.maxHandoffRounds).toBe(2);
+    expect(StoredTeamSettings.parse(old).maxHandoffRounds).toBe(2);
+    expect(StoredTeamSettings.parse({ ...old, maxHandoffRounds: 5 }).maxHandoffRounds).toBe(5);
+    const write = (settings: unknown) => WriteSettingsVersion.safeParse({ base: null, note: "", settings }).success;
+    expect(write({ ...DEFAULT_TEAM_SETTINGS, maxHandoffRounds: 0 })).toBe(true);
+    expect(write(old)).toBe(false);
+    for (const bad of [-1, 1.5, 2_147_483_648, "2", null]) {
+      expect(write({ ...DEFAULT_TEAM_SETTINGS, maxHandoffRounds: bad }), String(bad)).toBe(false);
+    }
+  });
+
   it("reads a version with no runModels key with {}, and a write needs a known kind, a model or null, and an Effort or null", () => {
     const { runModels: _r, ...old } = DEFAULT_TEAM_SETTINGS;
     expect(DEFAULT_TEAM_SETTINGS.runModels).toEqual({});

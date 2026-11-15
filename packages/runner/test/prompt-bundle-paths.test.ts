@@ -54,7 +54,7 @@ function promptTexts(): string[] {
       checkSystemAppend(true, 12, bundle),
     ]),
     ...KINDS.map((kind) => issuePrompt(kind, issue())),
-    ...SHAPES.map((shape) => handoffPrompt(12, shape)),
+    ...SHAPES.map((shape) => handoffPrompt(12, { ...shape, maxRounds: 2 })),
     answerPrompt(12),
     mergePrompt(12, "main"),
     opsSystemPrompt(),

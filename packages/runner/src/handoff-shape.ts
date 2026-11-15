@@ -118,7 +118,8 @@ export function smallBranch(files: HandoffFile[], maxLines: number): boolean {
 // applies last: with no answer, the pick ends at rule 2 and small and reviewPaths do not change the shape.
 // thresholds: only with an answer, and the shape records them, the limit and the review paths. lines: the code lines
 // and the test lines of the files that the pick read, and the shape records them with an answer. range: the range of a
-// handoff run after a merge run, and the shape records it. The user override has no range.
+// handoff run after a merge run, and the shape records it. The user override has no range. maxRounds: the
+// maxHandoffRounds of the settings, and each shape records it.
 export function pickShape({
   fullHandoff,
   answer,
@@ -127,18 +128,20 @@ export function pickShape({
   thresholds,
   lines = { code: 0, test: 0 },
   range,
+  maxRounds,
 }: {
   fullHandoff: boolean;
   answer: HandoffAnswer | null;
+  maxRounds: number;
   small?: boolean;
   reviewPaths?: string[];
   thresholds?: ShapeThresholds;
   lines?: BranchLines;
   range?: ReviewRange;
 }): HandoffShape {
-  if (fullHandoff) return { ...SAFE, proofReason: "user", reviewReason: "user" };
+  if (fullHandoff) return { ...SAFE, proofReason: "user", reviewReason: "user", maxRounds };
   const ranged = range ? { range } : {};
-  if (!answer || !thresholds) return { ...SAFE, proofReason: "no-jev", reviewReason: "no-jev", ...ranged };
+  if (!answer || !thresholds) return { ...SAFE, proofReason: "no-jev", reviewReason: "no-jev", maxRounds, ...ranged };
   const { model, pOutput, pLight } = answer;
   const output = pOutput >= thresholds.output;
   const review =
@@ -159,6 +162,7 @@ export function pickShape({
     lightThreshold: thresholds.light,
     skimMaxLines: thresholds.skimMaxLines,
     reviewPaths: reviewPaths.slice(0, REVIEW_PATHS_MAX),
+    maxRounds,
     codeLines: lines.code,
     testLines: lines.test,
     ...ranged,
@@ -195,6 +199,7 @@ export function createHandoffShape({
   reviewPaths,
   testPaths,
   thresholds,
+  maxRounds,
   lineCounts = branchLineCounts,
   rangeCounts = rangeLineCounts,
   log,
@@ -206,26 +211,29 @@ export function createHandoffShape({
   testPaths: () => string[];
   // outputProofThreshold, lightReviewThreshold and skimMaxLines of the settings of the team: each pick reads them.
   thresholds: () => ShapeThresholds;
+  // maxHandoffRounds of the settings of the team: each pick reads it, also for the safe shape.
+  maxRounds: () => number;
   lineCounts?: (worktree: string, at: string) => Promise<BranchRead>;
   rangeCounts?: (worktree: string, commits: string[]) => Promise<BranchRead>;
   log: (message: string) => void;
 }) {
   return async (runId: string, { fullHandoff, worktree, base, title, description, range }: HandoffShapeInput, signal?: AbortSignal): Promise<HandoffShape> => {
     // The user override: no git read and no Jev call.
-    if (fullHandoff) return pickShape({ fullHandoff, answer: null });
+    if (fullHandoff) return pickShape({ fullHandoff, answer: null, maxRounds: maxRounds() });
     // No token: the pick ends at rule 2, so the runner reads no branch files.
-    if (!jev) return pickShape({ fullHandoff, answer: null, range: range && { ...range, files: null } });
+    if (!jev) return pickShape({ fullHandoff, answer: null, maxRounds: maxRounds(), range: range && { ...range, files: null } });
     // The pick reads the settings once, before the first await: a version of the settings that comes during the git
     // read or the Jev call does not mix with the version of the start of the pick.
     const globs = { test: testPaths(), review: reviewPaths() };
     const at = thresholds();
+    const cap = maxRounds();
     let read: BranchRead;
     try {
       read = await (range ? rangeCounts(worktree, range.commits) : lineCounts(worktree, base));
     } catch (err) {
       const what = range ? `the files of ${range.from.slice(0, 7)}..${range.to.slice(0, 7)}` : `the branch files against ${base}`;
       log(`run ${runId}: ${what}: ${message(err)}. The handoff gets the safe shape.`);
-      return pickShape({ fullHandoff, answer: null, range: range && { ...range, files: null } });
+      return pickShape({ fullHandoff, answer: null, maxRounds: cap, range: range && { ...range, files: null } });
     }
     const files = markTests(read.files, globs.test);
     const { paths } = read;
@@ -236,7 +244,7 @@ export function createHandoffShape({
     } catch (err) {
       if (signal?.aborted) throw err;
       log(`run ${runId}: jev handoff: ${message(err)}. The handoff gets the safe shape.`);
-      return pickShape({ fullHandoff, answer: null, range: ranged });
+      return pickShape({ fullHandoff, answer: null, maxRounds: cap, range: ranged });
     }
     // Rule 4 reads each path of the branch, also the paths that do not go to Jev.
     const matched = reviewPathMatches([...files.map((f) => f.path), ...paths], globs.review);
@@ -248,13 +256,15 @@ export function createHandoffShape({
       thresholds: at,
       lines: branchLines(files),
       range: ranged,
+      maxRounds: cap,
     });
   };
 }
 
 // The pick of the shape with the settings of the team: rule 4 reads fullReviewPaths, rule 3 and the size rule read
-// outputProofThreshold, lightReviewThreshold and skimMaxLines, and the size rule and Jev read testPaths. Each pick
-// reads the current settings once: settings gives one version, and the three reads come with no await between them.
+// outputProofThreshold, lightReviewThreshold and skimMaxLines, the size rule and Jev read testPaths, and the shape
+// records maxHandoffRounds. Each pick reads the current settings once: settings gives one version, and the four reads
+// come with no await between them.
 export function teamHandoffShape({
   jev,
   settings,
@@ -276,6 +286,7 @@ export function teamHandoffShape({
       const { outputProofThreshold, lightReviewThreshold, skimMaxLines } = settings();
       return { output: outputProofThreshold, light: lightReviewThreshold, skimMaxLines };
     },
+    maxRounds: () => settings().maxHandoffRounds,
     lineCounts,
     rangeCounts,
     log,

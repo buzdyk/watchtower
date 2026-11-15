@@ -1,6 +1,6 @@
 import { useId, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
-import { type MetricsPr, METRICS_DEFAULT_DAYS } from "@watchtower/contract";
+import { type JevAgreement, type JevHandoffRow, type MetricsPr, METRICS_DEFAULT_DAYS } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { PrLink } from "../components/PrLink.tsx";
 import { byDay, byKind, type Group, groupsOf, MIXED, NONE, type PrStats, reworkTotals, runTime, runTotals, slotOpen, spread, type Spread, waitsByReason } from "../metrics.ts";
@@ -13,6 +13,7 @@ const TABS = [
   { key: "time", label: "Time" },
   { key: "cost", label: "Cost" },
   { key: "rework", label: "Rework" },
+  { key: "jev", label: "Jev" },
 ] as const;
 type Tab = (typeof TABS)[number]["key"];
 
@@ -146,7 +147,7 @@ export function MetricsPage() {
           </div>
         )}
         <div className="field">
-          <label htmlFor={`${id}-from`}>Merged from (UTC)</label>
+          <label htmlFor={`${id}-from`}>{tab === "jev" ? "From (UTC)" : "Merged from (UTC)"}</label>
           <input id={`${id}-from`} type="date" value={from} max={to} onChange={(e) => e.target.value && set("from", e.target.value)} />
         </div>
         <div className="field">
@@ -185,8 +186,10 @@ export function MetricsPage() {
           <p className="state state-error" role="alert">
             The from day is after the to day.
           </p>
-        ) : (
+        ) : tab === "jev" ? (
           // A new body for each team and range, so that each load is of that team and range.
+          <JevBody key={`${team}|${from}|${to}`} team={team} from={from} to={to} />
+        ) : (
           <MetricsBody key={`${team}|${from}|${to}`} team={team} from={from} to={to} tab={tab} />
         )}
       </div>
@@ -194,7 +197,7 @@ export function MetricsPage() {
   );
 }
 
-function MetricsBody({ team, from, to, tab }: { team: string; from: string; to: string; tab: Tab }) {
+function MetricsBody({ team, from, to, tab }: { team: string; from: string; to: string; tab: Exclude<Tab, "jev"> }) {
   const client = useClient();
   const live = useLive(() => client.metrics.prs({ team, from: `${from}T00:00:00.000Z`, to: `${to}T23:59:59.999Z` }));
   if (live.error && !live.data)
@@ -212,7 +215,7 @@ function MetricsBody({ team, from, to, tab }: { team: string; from: string; to: 
   return <Groups prs={live.data} tab={tab} />;
 }
 
-function Groups({ prs, tab }: { prs: MetricsPr[]; tab: Tab }) {
+function Groups({ prs, tab }: { prs: MetricsPr[]; tab: Exclude<Tab, "jev"> }) {
   if (prs.length === 0) return <p className="state">No PR merged in this range.</p>;
   const groups = groupsOf(prs);
   const open = prs.some((pr) => pr.runs.some((r) => r.endedAt === null));
@@ -239,7 +242,7 @@ function Groups({ prs, tab }: { prs: MetricsPr[]; tab: Tab }) {
   );
 }
 
-function GroupSection({ group, tab }: { group: Group; tab: Tab }) {
+function GroupSection({ group, tab }: { group: Group; tab: Exclude<Tab, "jev"> }) {
   const id = useId();
   return (
     <section className="metrics-group" aria-labelledby={`${id}-title`}>
@@ -546,6 +549,90 @@ function ReworkTables({ group }: { group: Group }) {
           );
         })}
       </Table>
+    </>
+  );
+}
+
+// The result of a handoff shape against what the handoff run found (ADR 0031): a skim or a light review that found a
+// blocker or a defect was too light, and a full review that found none took more care than needed.
+export function handoffResult(row: Pick<JevHandoffRow, "review" | "outcome">) {
+  if (row.review !== "full" && row.outcome === "found") return "miss: too light";
+  if (row.review === "full" && row.outcome === "clean") return "more care than needed";
+  return "match";
+}
+
+// The share of the count of the rows that pass, for example "3 of 4 match".
+const share = <T extends { count: number }>(rows: T[], pass: (row: T) => boolean) => {
+  const total = rows.reduce((sum, r) => sum + r.count, 0);
+  return `${rows.filter(pass).reduce((sum, r) => sum + r.count, 0)} of ${total}`;
+};
+
+function JevBody({ team, from, to }: { team: string; from: string; to: string }) {
+  const client = useClient();
+  const live = useLive(() => client.metrics.jev({ team, from: `${from}T00:00:00.000Z`, to: `${to}T23:59:59.999Z` }));
+  if (live.error && !live.data)
+    return (
+      <p className="state state-error" role="alert">
+        Could not load the metrics: {live.error.message}
+      </p>
+    );
+  if (!live.data)
+    return (
+      <p className="state" role="status">
+        Loading…
+      </p>
+    );
+  return <JevTables agreement={live.data} />;
+}
+
+// The picks of Jev against the final decision, by Jev model and week (WT-931). The weeks start on Monday, in UTC.
+function JevTables({ agreement: { extraction, handoff } }: { agreement: JevAgreement }) {
+  if (extraction.length === 0 && handoff.length === 0) return <p className="state">No Jev answer with a final decision in this range.</p>;
+  return (
+    <>
+      <p className="metrics-note">
+        Extraction hint: the top action of the hint against the final action, by the week of the decision. Only the decisions
+        of the user count. Handoff shape: the review and the proof of the pick against what the handoff run found, by the week
+        of the run. Only the reviews that Jev picked count, not the reviews that a rule forced. The weeks start on Monday, in
+        UTC. The first and the last week count only the days in the range.
+      </p>
+      {extraction.length > 0 && (
+        <Table
+          caption={`Extraction hint: ${share(extraction, (r) => r.hint === r.final)} match`}
+          head={["Week", "Model", "Hint", "Final", "Result", "Count"]}
+        >
+          {extraction.map((r) => (
+            <tr key={`${r.week}|${r.model}|${r.hint}|${r.final}`}>
+              <td>{r.week}</td>
+              <td>{r.model}</td>
+              <td>{r.hint}</td>
+              <td>{r.final}</td>
+              <td>{r.hint === r.final ? "match" : "miss"}</td>
+              <td>{r.count}</td>
+            </tr>
+          ))}
+        </Table>
+      )}
+      {extraction.length === 0 && <p className="state">No extraction hint with a final decision in this range.</p>}
+      {handoff.length > 0 && (
+        <Table
+          caption={`Handoff shape: ${share(handoff, (r) => handoffResult(r) === "miss: too light")} too light`}
+          head={["Week", "Model", "Review", "Proof", "Outcome", "Result", "Count"]}
+        >
+          {handoff.map((r) => (
+            <tr key={`${r.week}|${r.model}|${r.review}|${r.proof}|${r.outcome}`}>
+              <td>{r.week}</td>
+              <td>{r.model}</td>
+              <td>{r.review}</td>
+              <td>{r.proof}</td>
+              <td>{r.outcome}</td>
+              <td>{handoffResult(r)}</td>
+              <td>{r.count}</td>
+            </tr>
+          ))}
+        </Table>
+      )}
+      {handoff.length === 0 && <p className="state">No handoff run with a review that Jev picked and an outcome in this range.</p>}
     </>
   );
 }

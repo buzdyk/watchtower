@@ -43,6 +43,8 @@ export const READS = {
   checkout: ["checkout_report"],
   disk: ["disk_report"],
   runner: ["runner_report"],
+  // The slots and the failures read the runs, and the slots the report. The restarts and the gaps read the lease log.
+  health: ["runs", "runner_report", "runner_lease_log"],
   ops: ["runs", "run_usage", "supervisor_report"],
   // The list gives each release the summary of its run.
   releases: ["releases", "runs"],

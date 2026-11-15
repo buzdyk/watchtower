@@ -63,8 +63,8 @@ const SEED: TeamSettings = {
     "packages/runner/test/bundles.test.ts",
     "packages/runner/test/settings.test.ts",
   ],
-  // The seed has no fullReviewPaths, no testPaths, no threshold keys and no skimMaxLines: the read gives the defaults
-  // (ADR 0036, Read).
+  // The seed has no fullReviewPaths, no testPaths, no threshold keys, no skimMaxLines and no maxHandoffRounds: the read
+  // gives the defaults (ADR 0036, Read).
   fullReviewPaths: [
     "packages/runner/src/gate.ts",
     "packages/contract/src/merge.ts",
@@ -86,6 +86,7 @@ const SEED: TeamSettings = {
   outputProofThreshold: 0.8,
   lightReviewThreshold: 0.8,
   skimMaxLines: 50,
+  maxHandoffRounds: 2,
   // The seed has no runModels: the read gives {} (ADR 0036, Read).
   runModels: {},
 };

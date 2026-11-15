@@ -9,7 +9,7 @@ import { App } from "../App.tsx";
 import { ChangesProvider } from "../changes.tsx";
 import { ClientProvider, type WebClient } from "../client.tsx";
 import { changes, fakeClient, setupUser, view, type View } from "../test/render.tsx";
-import { METRICS_PRS, metricsRun, TURN_PRS } from "../test/metricsFixture.ts";
+import { METRICS_JEV, METRICS_PRS, metricsRun, TURN_PRS } from "../test/metricsFixture.ts";
 import { usage } from "../test/fixtures.ts";
 import { BETWEEN_ESTIMATE_TITLE, ESTIMATE_TITLE, OTHER_CLAMPED_TITLE, PARTIAL_TITLE } from "./MetricsPage.tsx";
 
@@ -214,7 +214,7 @@ describe("Metrics page", () => {
     expect(v.getByRole("tab", { name: "Rework" })).toHaveAttribute("aria-selected", "true");
     expect(v.getByRole("tab", { name: "Rework" })).toHaveFocus();
     await user.keyboard("{ArrowRight}");
-    expect(v.getByRole("tab", { name: "Time" })).toHaveAttribute("aria-selected", "true");
+    expect(v.getByRole("tab", { name: "Jev" })).toHaveAttribute("aria-selected", "true");
     await user.keyboard("{ArrowLeft}");
     expect(v.getByRole("tab", { name: "Rework" })).toHaveAttribute("aria-selected", "true");
   });
@@ -249,6 +249,87 @@ describe("Metrics page", () => {
   it("shows a line when no PR merged in the range", async () => {
     const v = view(fakeClient({}), RANGE);
     expect(await within(page(v)).findByText("No PR merged in this range.")).toBeVisible();
+  });
+
+  it("Jev: shows the extraction hints and the handoff shapes against the final decision, by model and week", async ({ signal }) => {
+    const user = setupUser(signal);
+    const jev = vi.fn(() => Promise.resolve(METRICS_JEV));
+    const v = view(fakeClient({ metricsPrs: () => Promise.resolve(METRICS_PRS), metricsJev: jev }), RANGE);
+    await within(page(v)).findByRole("region", { name: /^wt v1/ });
+    await user.click(v.getByRole("tab", { name: "Jev" }));
+    expect(v.getByRole("tab", { name: "Jev" })).toHaveAttribute("aria-selected", "true");
+    const hints = await within(page(v)).findByRole("table", { name: "Extraction hint: 5 of 6 match" });
+    expect(jev).toHaveBeenCalledWith({ team: "WT", from: "2026-11-01T00:00:00.000Z", to: "2026-11-15T23:59:59.999Z" });
+    expect(v.getByLabelText("From (UTC)")).toHaveValue("2026-11-01");
+    expect(rows(hints)).toEqual([
+      ["2026-11-09", "jev-latest@1.14.0", "drop", "drop", "match", "3"],
+      ["2026-11-09", "jev-latest@1.14.0", "file", "dev", "miss", "1"],
+      ["2026-11-02", "jev-latest@1.13.0", "fix", "fix", "match", "2"],
+    ]);
+    expect(rows(table(page(v), "Handoff shape: 1 of 8 too light"))).toEqual([
+      ["2026-11-09", "jev-latest@1.14.0", "light", "output", "clean", "match", "4"],
+      ["2026-11-09", "jev-latest@1.14.0", "light", "output", "found", "miss: too light", "1"],
+      ["2026-11-02", "jev-latest@1.13.0", "full", "shots", "clean", "more care than needed", "2"],
+      ["2026-11-02", "jev-latest@1.13.0", "full", "shots", "found", "match", "1"],
+    ]);
+  });
+
+  it("Jev: the note tells that only the decisions of the user count", async () => {
+    const v = view(fakeClient({ metricsJev: () => Promise.resolve(METRICS_JEV) }), `${RANGE}&tab=jev`);
+    expect(await within(page(v)).findByText(/Only the decisions of the user count\./)).toBeVisible();
+  });
+
+  it("Jev: the note tells that only the reviews that Jev picked count", async () => {
+    const v = view(fakeClient({ metricsJev: () => Promise.resolve(METRICS_JEV) }), `${RANGE}&tab=jev`);
+    expect(await within(page(v)).findByText(/Only the reviews that Jev picked count, not the reviews that a rule forced\./)).toBeVisible();
+  });
+
+  it("Jev: the date field reads From: the handoff table filters on the time of the run, not of a decision", async () => {
+    const v = view(fakeClient({ metricsJev: () => Promise.resolve(METRICS_JEV) }), `${RANGE}&tab=jev`);
+    await within(page(v)).findByRole("table", { name: /^Extraction hint/ });
+    expect(v.getByLabelText("From (UTC)")).toHaveValue("2026-11-01");
+    expect(v.queryByLabelText("Decided from")).toBeNull();
+  });
+
+  it("Jev: the note tells that the weeks start on Monday in UTC, and that the first and the last week are part weeks", async () => {
+    const v = view(fakeClient({ metricsJev: () => Promise.resolve(METRICS_JEV) }), `${RANGE}&tab=jev`);
+    expect(
+      await within(page(v)).findByText(/The weeks start on Monday, in UTC\. The first and the last week count only the days in the range\./),
+    ).toBeVisible();
+  });
+
+  it("the arrow keys wrap: ArrowLeft on Time selects Jev, ArrowRight on Jev selects Time, and the focus follows", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(fakeClient({ metricsPrs: () => Promise.resolve(METRICS_PRS), metricsJev: () => Promise.resolve(METRICS_JEV) }), RANGE);
+    await within(page(v)).findByRole("region", { name: /^wt v1/ });
+    const [time, jev] = [v.getByRole("tab", { name: "Time" }), v.getByRole("tab", { name: "Jev" })];
+    time.focus();
+    await user.keyboard("{ArrowLeft}");
+    expect(jev).toHaveAttribute("aria-selected", "true");
+    expect(jev).toHaveFocus();
+    await within(page(v)).findByRole("table", { name: /^Extraction hint/ });
+    await user.keyboard("{ArrowRight}");
+    expect(time).toHaveAttribute("aria-selected", "true");
+    expect(time).toHaveFocus();
+  });
+
+  it("Jev: shows the line of the empty extraction table next to the handoff table", async () => {
+    const v = view(fakeClient({ metricsJev: () => Promise.resolve({ extraction: [], handoff: METRICS_JEV.handoff }) }), `${RANGE}&tab=jev`);
+    expect(await within(page(v)).findByText("No extraction hint with a final decision in this range.")).toBeVisible();
+    expect(table(page(v), /^Handoff shape/)).toBeVisible();
+    expect(within(page(v)).queryByRole("table", { name: /^Extraction hint/ })).toBeNull();
+  });
+
+  it("Jev: shows the line of the empty handoff table next to the extraction table", async () => {
+    const v = view(fakeClient({ metricsJev: () => Promise.resolve({ extraction: METRICS_JEV.extraction, handoff: [] }) }), `${RANGE}&tab=jev`);
+    expect(await within(page(v)).findByText("No handoff run with a review that Jev picked and an outcome in this range.")).toBeVisible();
+    expect(table(page(v), /^Extraction hint/)).toBeVisible();
+    expect(within(page(v)).queryByRole("table", { name: /^Handoff shape/ })).toBeNull();
+  });
+
+  it("Jev: shows a line when Jev has no answer with a final decision in the range", async () => {
+    const v = view(fakeClient({}), `${RANGE}&tab=jev`);
+    expect(await within(page(v)).findByText("No Jev answer with a final decision in this range.")).toBeVisible();
   });
 
   it("shows no metrics when the URL has NS and the runners do not load, and does not load the metrics of WT", async () => {
