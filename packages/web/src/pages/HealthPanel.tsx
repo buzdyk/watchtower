@@ -96,7 +96,7 @@ function Failures({ groups }: { groups: Health["failedLastHour"] }) {
       {groups.length === 0 ? (
         <p className="state">No run failed in the last hour.</p>
       ) : (
-        <ul className="stack health-failures" aria-label="Failures by error">
+        <ul className="stack stack-loose health-failures" aria-label="Failures by error">
           {groups.map((group) => (
             <li key={group.error}>
               <p>
