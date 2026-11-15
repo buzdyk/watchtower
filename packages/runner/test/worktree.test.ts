@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { createWorktrees, repoRoot, type ExecFn, WORKTREE_KILL_GRACE_MS, WORKTREE_TIMEOUT_MS } from "../src/worktree.ts";
+import { deferred } from "./fakes.ts";
 
 // A temp repo whose Makefile has the targets of a repo in stack mode.
 function tempRepo(makefile = "worktree:\nup:\ndown:\n"): string {
@@ -346,14 +347,6 @@ describe("ensureWorktree", () => {
   });
 });
 
-// The contract of a target repo (docs/target-repo.md), with fake Makefiles.
-// A promise and the function that resolves it.
-function deferred<T = void>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((r) => (resolve = r));
-  return { promise, resolve };
-}
-
 // True when the promise has settled, after the pending I/O and microtasks.
 async function isSettled(promise: Promise<unknown>): Promise<boolean> {
   let done = false;
@@ -438,13 +431,12 @@ describe("ensureWorktree with the signal of the stop of the run", () => {
     }
   });
 
-  // The default exec: make and its child processes get SIGTERM, in the session of the runner, and the call rejects
-  // after make exits.
-  it("kills a real make worktree and its child processes at a stop, in the session of the runner, and rejects after make exits", async () => {
+  it("kills a real make worktree and its child processes at a stop, in the session of the runner, waits WORKTREE_KILL_GRACE_MS for its undo, and rejects after make exits", { timeout: 15_000 }, async () => {
+    // The undo takes 3 s: longer than KILL_GRACE_MS, so the SIGKILL of the default grace would cut it.
     const recipe = [
       "worktree:",
       "\tps -o sid= -p $$$$ > sid.txt",
-      "\tsleep 30 & echo $$! > child.pid; trap 'sleep 0.3; echo undone > undo.txt; exit 143' TERM; wait",
+      "\tsleep 30 & echo $$! > child.pid; trap 'sleep 3; echo undone > undo.txt; exit 143' TERM; wait",
       "up:",
       "down:",
       "",
@@ -468,6 +460,7 @@ describe("ensureWorktree with the signal of the stop of the run", () => {
   });
 });
 
+// The contract of a target repo (docs/target-repo.md), with fake Makefiles.
 describe("ensureWorktree and the targets of the repo", () => {
   it("runs make worktree in a repo with worktree only", async () => {
     const repo = tempRepo("worktree:\n\tscripts/worktree\n");

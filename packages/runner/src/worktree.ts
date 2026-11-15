@@ -32,9 +32,7 @@ export type WorktreePort = {
   // worktree. When the primary checkout or a worktree outside .worktrees/ has it, throws. base: the ref that a
   // new branch starts from, by default origin/<base> of the runner. An existing branch keeps its base.
   // fetched: the caller fetched origin, so make gets WORKTREE_SKIP_FETCH=1 and does not fetch. signal: the stop of the
-  // run. An abort while the make waits in the queue rejects at once, and the make does not start. An abort while the
-  // make runs kills make and its child processes, and the call rejects after make exits: the slot of the queue frees
-  // only then.
+  // run. An abort skips a make that waits, and kills a make that runs: the call rejects after make exits.
   ensureWorktree: (input: { key: string; branch: string; base?: string; fetched?: boolean; signal?: AbortSignal }) => Promise<string>;
   // Runs fn in the next slot of the serial queue of make worktree, and gives its result. The sweep of the stacks
   // reads the runs again and runs make down and the removal of a worktree in one slot (ADR 0022).
