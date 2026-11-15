@@ -31,17 +31,22 @@ When it is off, a check run has the tools of ADR 0024 only.
 At each turn of a check run with `release_check_writes` on, the runner finds the test PR. When the
 branch has no open PR, the runner opens it, in these steps:
 
-1. It makes one commit on `origin/<base>` that adds the marker file `.watchtower/release-checks.md`.
+1. When the open watch of the open Linear issue of the team with the title "Release checks: the
+   test PR" has an active run, the step fails and names the run. The push would replace the branch
+   that the run works on.
+2. It makes one commit on `origin/<base>` that adds the marker file `.watchtower/release-checks.md`.
    The commit uses a temporary index, so no file and no branch of the primary checkout changes.
-2. It pushes the commit to the branch with force. No PR of the branch is open, so the push replaces
+3. It pushes the commit to the branch with force. No PR of the branch is open, so the push replaces
    the branch of an old test PR.
-3. It opens a draft PR of the branch into the base.
-4. When no open watch with an issue has the PR, it takes the open Linear issue of the team with the
-   title "Release checks: the test PR" from the store, or makes a new one in "In Review". The open
-   watch of the issue takes the PR (`POST /watches/:id/pr`). When the issue has no open watch, the
-   runner starts one: `POST /watches` with the branch of the test PR and `stopFirstRun`. The first
-   run of the watch holds the branch, and the api stops it in the same write, so the watch has no
-   active run. A handoff or an answer run of the watch then works on the test PR.
+4. It opens a draft PR of the branch into the base.
+
+Then, with a PR that it found or a PR that it opened, the runner checks the watch of the test PR.
+When no open watch with an issue has the PR, it takes the open Linear issue of the team with the
+title "Release checks: the test PR" from the store, or makes a new one in "In Review". The open
+watch of the issue takes the PR (`POST /watches/:id/pr`). When the issue has no open watch, the
+runner starts one: `POST /watches` with the branch of the test PR and `stopFirstRun`. The first run
+of the watch holds the branch, and the api stops it in the same write, so the watch has no active
+run. A handoff or an answer run of the watch then works on the test PR.
 
 The turn then has the test tools with the number of the PR. When a step fails, the turn has no
 test tools, and the prompt gives the step and its error: a check that needs a write ends
