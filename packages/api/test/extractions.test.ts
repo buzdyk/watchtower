@@ -581,6 +581,18 @@ describe("fix here", () => {
     expect(await userMessages(client, run.watchId!)).toEqual([]);
   });
 
+  // The runner refuses the message on a closed issue, so Fix here would only unfile the extraction again (WT-701).
+  it.each(["Done", "Canceled"])("refuses Fix here when the issue of the watch is %s in the store", async (status) => {
+    const { call, client, run, e } = await inWorktree();
+    await client.issues.upsert([issueInput({ key: "WT-1", status })]);
+    expect(await call("POST", `/extractions/${e.id}/fix-here`)).toEqual({
+      status: 409,
+      body: { error: "issue WT-1 is closed: file the extraction" },
+    });
+    expect(await client.extractions.get(e.id)).toMatchObject({ status: "unfiled" });
+    expect(await userMessages(client, run.watchId!)).toEqual([]);
+  });
+
   it("refuses Fix here when the latest run of the watch is stopped: no agent reads the message", async () => {
     const { call, client, run, e } = await inWorktree();
     await client.runs.update(run.id, { status: "waiting" });
