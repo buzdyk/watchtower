@@ -66,6 +66,18 @@ const work = (fake: ReturnType<typeof fakeClient>["fake"]) =>
   fake.runner.report.mock.calls.length +
   fake.inProgress.list.mock.calls.length;
 
+// The calls of each mock of the fake client, nested in its groups.
+function allCalls(fake: object): number {
+  const seen = new Set<object>();
+  const count = (value: unknown): number => {
+    if (vi.isMockFunction(value)) return value.mock.calls.length;
+    if (value === null || typeof value !== "object" || seen.has(value)) return 0;
+    seen.add(value);
+    return Object.values(value).reduce((n: number, v) => n + count(v), 0);
+  };
+  return count(fake);
+}
+
 // The calls that the work of a wakeup starts with.
 const started = (fake: ReturnType<typeof fakeClient>["fake"], a: ReturnType<typeof runnerOn>) =>
   a.calls.length +
@@ -241,10 +253,11 @@ describe("a claim call that hangs at the stop", () => {
     expect(lease.holder).toBeNull();
 
     // The call answers after the stop. The claim makes no other call.
-    const calls = work(fake) + fake.runs.update.mock.calls.length;
+    const calls = allCalls(fake);
+    expect(calls).toBeGreaterThan(work(fake));
     gate.resolve();
     await settled();
-    expect(work(fake) + fake.runs.update.mock.calls.length).toBe(calls);
+    expect(allCalls(fake)).toBe(calls);
   });
 
   it("starts no work and makes no call for a run that runs.claim gives after the stop", async () => {
