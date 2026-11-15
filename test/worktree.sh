@@ -1442,6 +1442,29 @@ out=$(mw NAME=live-hb BRANCH=live-sb 2>&1); rc=$?
 check "a make of the same BRANCH under another NAME after a SIGKILL of the first make: that worktree goes, .worktrees/<name> on the branch" \
   '[ $rc -eq 0 ] && [[ $out == *"WARN: worktree: $live_ha is half-made (a make was cut); removing it and making it again."* ]] && [ ! -e "$live_ha" ] && [ ! -e "$making/live-ha" ] && [ "$(git -C "$repo/.worktrees/live-hb" branch --show-current)" = live-sb ] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$repo/.worktrees/live-hb" ]'
 
+# No flock on the host: the script cannot tell a cut make from a make that runs, so a worktree
+# with a marker makes the run fail with its path, and the worktree stays. noflock is a PATH of
+# links to the commands of PATH, with no flock.
+mkdir -p "$tmp/noflock"
+IFS=: read -ra path_dirs <<<"$PATH"
+for d in "${path_dirs[@]}"; do
+  for f in "$d"/*; do
+    n=${f##*/}
+    [ -e "$f" ] && [ "$n" != flock ] && [ ! -e "$tmp/noflock/$n" ] && ln -s "$f" "$tmp/noflock/$n"
+  done
+done
+mw NAME=nofl >/dev/null 2>&1
+: >"$making/nofl"
+out=$(PATH="$tmp/noflock" mw NAME=nofl 2>&1); rc=$?
+check "no flock, a worktree with a marker: exit 1, a message with the path, the worktree and the marker stay" \
+  '[ $rc -ne 0 ] && [[ $out == *"scripts/worktree: .worktrees/nofl has a making marker ($making/nofl), and flock is missing"* ]] && [[ $out != *WARN* ]] && [ -d "$repo/.worktrees/nofl" ] && [ -f "$making/nofl" ]'
+mw NAME=nofl-h BRANCH=nofl-b >/dev/null 2>&1
+: >"$making/nofl-h"
+out=$(PATH="$tmp/noflock" mw NAME=nofl-t BRANCH=nofl-b 2>&1); rc=$?
+check "no flock, the branch in a worktree with a marker: exit 1, a message with the path, that worktree stays" \
+  '[ $rc -ne 0 ] && [[ $out == *"scripts/worktree: $repo/.worktrees/nofl-h has a making marker ($making/nofl-h), and flock is missing"* ]] && [[ $out != *WARN* ]] && [ -d "$repo/.worktrees/nofl-h" ] && [ -f "$making/nofl-h" ] && [ ! -e "$repo/.worktrees/nofl-t" ]'
+rm -f "$making/nofl" "$making/nofl-h"
+
 # Errors.
 out=$(mw 2>&1); rc=$?
 check "no NAME: exit 1 with a message" '[ $rc -ne 0 ] && [[ $out == *"NAME is required"* ]]'
