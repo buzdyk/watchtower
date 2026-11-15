@@ -143,7 +143,7 @@ export function createMergeCheck({
   // its current name: a URL with a name of root before a rename is of root. A failed read of that name logs, and the
   // rule holds.
   async function commitsAfter(watchId: string, name: string, prUrl: string, from: string, pr: PrMergeInput): Promise<string[] | null> {
-    let current: { repo: string } | null;
+    let current: { repo: string | null } | null;
     try {
       current = await currentPrRepo(prUrl, targetRepo, (repo) => github.repoInfo({ cwd: root, repo }));
     } catch (err) {

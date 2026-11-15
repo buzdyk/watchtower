@@ -7058,6 +7058,18 @@ describe("watches that the merge of their PR ends", () => {
       expect(notGitHub.fake.watches.merged).toHaveBeenCalledWith("w1", { prUrl: url, mergedAt });
     });
 
+    // A deleted repo, or a repo that the token cannot read: the base of the PR is not known (WT-691).
+    it("not retarget and not end the watch, with one line, when GitHub gives 404 for the repo of the PR", async () => {
+      const { fake, runner, github, lines } = other();
+      github.repoInfo.mockResolvedValue(null);
+      github.prState.mockResolvedValue({ state: "OPEN", mergedAt: null, base: "greg/wt-11" });
+      chain(github, "MERGED");
+      await runner.checkMergedPrs();
+      expect(github.retargetPr).not.toHaveBeenCalled();
+      expect(fake.watches.merged).not.toHaveBeenCalled();
+      expect(lines).toEqual([`merged check WT-12: Error: gh api gave HTTP 404 for the repo of ${prUrl}`]);
+    });
+
     // The URL has the name of the target repo before a rename: the PR is of the target repo (WT-691).
     describe("whose URL has an old name of the target repo", () => {
       const old = "https://github.com/buzdyk/oldname/pull/4";
@@ -7138,6 +7150,18 @@ describe("watches that the merge of their PR ends", () => {
       ]);
       expect(fake.watches.merged).not.toHaveBeenCalled();
       expect(lines).toEqual([`merged check watch w5: ${other} is in another repo than Watch Tower, so the runner dropped 1 waiting release check`]);
+    });
+
+    // A deleted repo, a repo that the token cannot read, or a wrong owner: a check of that PR must not wait forever (WT-691).
+    it("drop the checks of a PR whose repo gives 404, with no read of the PR and no new URL", async () => {
+      const gone = "https://github.com/buzdyk/gone/pull/3";
+      const { fake, runner, github } = poll([waiting({ prUrl: gone })]);
+      github.repoInfo.mockResolvedValue(null);
+      await runner.checkMergedPrs();
+      expect(github.repoInfo).toHaveBeenCalledWith({ cwd: "/repo", repo: "buzdyk/gone" });
+      expect(fake.watches.dropChecks).toHaveBeenCalledWith("w5", { prUrl: gone, reason: "other-repo" });
+      expect(fake.watches.setPr).not.toHaveBeenCalled();
+      expect(github.prState).not.toHaveBeenCalled();
     });
 
     describe("of a PR whose URL has an old name of the target repo", () => {

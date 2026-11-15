@@ -108,8 +108,10 @@ that repo. Both polls, of the open watches and of the watches with waiting check
 read the chain of a stacked PR in the repo of the PR (WT-662).
 
 A watch whose PR URL has the name of the repo before a move or a rename gets the URL with the current
-name. A later release then lists that URL and starts its checks. When the runner cannot read the
-current name, it drops nothing and writes no URL, and the next poll reads again (WT-691).
+name. A later release then lists that URL and starts its checks. When GitHub gives 404 for the
+repo of the URL, the repo is not the target, and the poll drops with `other-repo`. When another read
+of the current name fails, the poll drops nothing and writes no URL, and the next poll reads again
+(WT-691).
 
 Rejected:
 

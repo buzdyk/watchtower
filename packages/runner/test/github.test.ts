@@ -519,7 +519,7 @@ describe("prMergeInput", () => {
     runs = lines(checks.runs),
     repo = '["O/R","main"]\n',
     now = () => 0,
-  }: { pr?: string | Error; files?: string | Error; checks?: Rest; runs?: string | Error; repo?: string; now?: () => number } = {}) {
+  }: { pr?: string | Error; files?: string | Error; checks?: Rest; runs?: string | Error; repo?: string | Error; now?: () => number } = {}) {
     const exec = vi.fn<ExecFn>(async (file, args) => {
       if (args[1] === "merge") throw Object.assign(new Error("exit 1"), { stderr: "Pull request is not mergeable: the base branch policy prohibits the merge." });
       const path = args[2] ?? "";
@@ -553,6 +553,30 @@ describe("prMergeInput", () => {
     await expect(github.repoInfo({ cwd: "/repo", repo: "o/r" })).rejects.toThrow("gh api gave the name undefined for o/r");
     exec.mockResolvedValue({ stdout: '["o/r",""]\n', stderr: "" });
     await expect(github.repoInfo({ cwd: "/repo", repo: "o/r" })).rejects.toThrow("gh api gave no default branch for o/r");
+  });
+
+  // A deleted repo, a repo that the token cannot read, or a wrong owner (WT-691).
+  it("repoInfo gives null on HTTP 404, keeps the null for the hour, and has the time limit of a fetch", async () => {
+    let time = 0;
+    const { exec, github } = setupInput({ repo: new Error("gh: Not Found (HTTP 404)"), now: () => time });
+    expect(await github.repoInfo({ cwd: "/repo", repo: "buzdyk/gone" })).toBeNull();
+    time += 59 * 60_000;
+    expect(await github.repoInfo({ cwd: "/repo", repo: "buzdyk/gone" })).toBeNull();
+    expect(exec.mock.calls.filter(([, args]) => args[1] === "repos/buzdyk/gone")).toEqual([
+      ["gh", ["api", "repos/buzdyk/gone", "--jq", "[.full_name, .default_branch]"], { cwd: "/repo", env, timeout: 60_000 }],
+    ]);
+  });
+
+  it("repoInfo throws on another failure of gh, and keeps no entry", async () => {
+    const { exec, github } = setupInput({ repo: new Error("gh: Bad Gateway (HTTP 502)") });
+    await expect(github.repoInfo({ cwd: "/repo", repo: "o/r" })).rejects.toThrow("gh api failed: gh: Bad Gateway (HTTP 502)");
+    await expect(github.repoInfo({ cwd: "/repo", repo: "o/r" })).rejects.toThrow("gh api failed");
+    expect(exec.mock.calls.filter(([, args]) => args[1] === "repos/o/r")).toHaveLength(2);
+  });
+
+  it("fails the merge facts when GitHub gives 404 for the repo of the PR", async () => {
+    const { github } = setupInput({ repo: new Error("gh: Not Found (HTTP 404)") });
+    await expect(github.prMergeInput({ cwd: "/repo", url })).rejects.toThrow("gh api gave HTTP 404 for the repo o/r");
   });
 
   it("reads the default branch of a repo once each hour, and again after a failed merge", async () => {
@@ -592,7 +616,7 @@ describe("prMergeInput", () => {
       ],
       ["gh", ["api", "--paginate", `repos/o/r/commits/${head}/statuses?per_page=100`, "--jq", ".[] | [.context, .state, .created_at]"], { cwd: "/repo", env }],
       ["gh", ["api", "--paginate", "repos/o/r/pulls/9/files?per_page=100", "--jq", ".[] | [.filename, .previous_filename]"], { cwd: "/repo", env }],
-      ["gh", ["api", "repos/o/r", "--jq", "[.full_name, .default_branch]"], { cwd: "/repo", env }],
+      ["gh", ["api", "repos/o/r", "--jq", "[.full_name, .default_branch]"], { cwd: "/repo", env, timeout: 60_000 }],
     ]);
   });
 

@@ -358,7 +358,7 @@ export function createPrFlow({
     const name = `watch ${watchId}`;
     const current = await currentPrRepo(prUrl, repos?.target, (repo) => github.repoInfo({ cwd: root, repo }));
     if (current && current.repo !== repos?.target) return drop(watchId, prUrl, "other-repo", name);
-    if (current && prRepo(prUrl) !== current.repo) {
+    if (current?.repo && prRepo(prUrl) !== current.repo) {
       const renamed = await rename(watchId, prUrl, current.repo, name);
       if (!renamed) return null;
       prUrl = renamed;
@@ -403,10 +403,12 @@ export function createPrFlow({
   // The base of the target repo is prBase, and gh reads the chain in root. The repo of a PR is its repo by its current
   // name: a URL with a name of the target before a rename is of the target. A PR of another repo (the repo of Watch
   // Tower, when the runner targets a product repo) merges into the default branch of its repo, and its chain is in its
-  // repo. A runner that cannot read the target repo, or a URL that is not a GitHub PR, gets prBase.
+  // repo. A runner that cannot read the target repo, or a URL that is not a GitHub PR, gets prBase. A 404 of the repo
+  // throws: the base is not known, so the runner does not retarget the PR.
   async function baseOf(prUrl: string): Promise<{ base: string; repo?: string }> {
     const current = await currentPrRepo(prUrl, repos?.target, (repo) => github.repoInfo({ cwd: root, repo }));
     if (!current || current.repo === repos?.target) return { base: prBase };
+    if (current.repo === null) throw new Error(`gh api gave HTTP 404 for the repo of ${prUrl}`);
     return { base: current.defaultBranch!, repo: current.repo };
   }
 

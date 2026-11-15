@@ -58,8 +58,9 @@ export type GitHubPort = {
   // first PR merged.
   branchPrs: (input: { cwd: string; branch: string; repo?: string }) => Promise<Array<PrState & { url: string; base: string }>>;
   // The current name of the repo (owner/repo), full_name in lower case, and its default branch. GitHub redirects the
-  // name of a repo before a move or a rename, so a PR URL with an old name gives the current name (WT-691).
-  repoInfo: (input: { cwd: string; repo: string }) => Promise<RepoInfo>;
+  // name of a repo before a move or a rename, so a PR URL with an old name gives the current name (WT-691). Null when
+  // GitHub gives 404: the repo is deleted, or the token cannot read it. Another failure of gh throws.
+  repoInfo: (input: { cwd: string; repo: string }) => Promise<RepoInfo | null>;
   // The current owner/repo of the repo (owner/repo), in lower case. GitHub redirects an old name. Null when GitHub
   // gives 404: the repo is deleted, or the token cannot read it. Another failure of gh throws.
   repoName: (input: { cwd: string; repo: string }) => Promise<string | null>;
@@ -265,14 +266,19 @@ export function createGitHub({
   // The current name and the default branch of each repo of a URL, and the time of its read. The merge check reads
   // each PR each minute, and the two almost never change: one read each hour keeps the REST calls of the token low. A
   // failed merge clears the entry of its repo, so the next check reads the default branch again. The key is the repo
-  // of the URL in lower case: GitHub ignores the case of owner/repo.
-  const repoInfos = new Map<string, { info: RepoInfo; at: number }>();
+  // of the URL in lower case: GitHub ignores the case of owner/repo. A 404 is an entry too (null): it does not change
+  // in an hour either. apiOrNull has the time limit of a fetch: a hung gh does not hold the poll.
+  const repoInfos = new Map<string, { info: RepoInfo | null; at: number }>();
 
-  async function repoInfo(repo: string, cwd: string): Promise<RepoInfo> {
+  async function repoInfo(repo: string, cwd: string): Promise<RepoInfo | null> {
     const key = repo.toLowerCase();
     const cached = repoInfos.get(key);
     if (cached && now() - cached.at < REPO_INFO_TTL_MS) return cached.info;
-    const out = await run("gh", ["api", `repos/${repo}`, "--jq", "[.full_name, .default_branch]"], cwd);
+    const out = await apiOrNull(`repos/${repo}`, "[.full_name, .default_branch]", cwd);
+    if (out === null) {
+      repoInfos.set(key, { info: null, at: now() });
+      return null;
+    }
     let parsed: unknown;
     try {
       parsed = JSON.parse(out);
@@ -285,6 +291,13 @@ export function createGitHub({
     const info = { fullName: fullName.toLowerCase(), defaultBranch };
     repoInfos.set(key, { info, at: now() });
     return info;
+  }
+
+  // The default branch of the repo of a PR. The PR exists, so a 404 of its repo is an error.
+  async function defaultBranch(repo: string, cwd: string): Promise<string> {
+    const info = await repoInfo(repo, cwd);
+    if (!info) throw new Error(`gh api gave HTTP 404 for the repo ${repo}`);
+    return info.defaultBranch;
   }
 
   async function run(
@@ -682,7 +695,7 @@ export function createGitHub({
       }
       return {
         base: pr.baseRefName,
-        defaultBranch: (await repoInfo(repo, cwd)).defaultBranch,
+        defaultBranch: await defaultBranch(repo, cwd),
         draft: pr.isDraft,
         state: pr.state,
         headSha: pr.headRefOid,
