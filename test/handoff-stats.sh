@@ -196,7 +196,20 @@ const rangeFallbackRuns = [
   run("g10", "w45", "handoff", at(5, 12), { ...rangeRuns[0], id: "g10", watchId: "w45", createdAt: at(5, 12), claimedAt: at(5, 12) }),
   run("g11", "w45", "answer", at(5, 13)),
 ];
-const runs = { shapes: shapeRuns, range: rangeRuns, "merged-range": mergedRangeRuns, "range-fallback": rangeFallbackRuns }[process.argv[3]]
+// With the second argument code-lines (WT-916), only these runs, on the merged PRs #28 to #31 of the git fixture. c1: #28
+// has 40 lines in src/a.ts and 120 lines in src/a.test.ts, and the shape counts 40 code lines: ≤skim on a limit of 50.
+// c2: #29 has 10 lines in src/b.ts and a binary test file, and the size rule gave skim: ≤skim. c3: #30 has 10 lines in
+// src/c.ts and a binary code file, and the size rule did not give skim: ≤200. c4: #31 has 10 lines in src/d.ts and 300
+// lines in src/d.test.ts, and a shape with no codeLines: the band counts all 310 lines, ≤500.
+const codeLinesRuns = [
+  run("c1", "w46", "handoff", at(5, 10), { handoffShape: { ...jevSkim, codeLines: 40, testLines: 120 }, usage: usage(1) }),
+  run("c2", "w47", "handoff", at(5, 10), { handoffShape: { ...jevSkim, codeLines: 10, testLines: 0 }, usage: usage(1) }),
+  run("c3", "w48", "handoff", at(5, 10), { handoffShape: { ...jevLight, codeLines: 10, testLines: 0 }, usage: usage(1) }),
+  run("c4", "w49", "handoff", at(5, 10), { handoffShape: light50, usage: usage(1) }),
+];
+const runs = {
+  shapes: shapeRuns, range: rangeRuns, "merged-range": mergedRangeRuns, "range-fallback": rangeFallbackRuns, "code-lines": codeLinesRuns,
+}[process.argv[3]]
   ?? baseRuns;
 const watches = {
   w1: { id: "w1", prOpenedAt: at(2, 0), prMergedAt: at(5, 0) },
@@ -229,6 +242,7 @@ Object.assign(watches, {
   w40: merged("w40", 10), w41: open("w41"), w42: open("w42"), w43: merged("w43", 18), w44: merged("w44", 26),
   // PR #27 opens at 11:00 on the 5th, after g9 of the earlier PR.
   w45: { ...merged("w45", 27), prOpenedAt: at(5, 11) },
+  w46: merged("w46", 28), w47: merged("w47", 29), w48: merged("w48", 30), w49: merged("w49", 31),
   ...Object.fromEntries(Array.from({ length: 7 }, (_, i) => [`wx${i}`, open(`wx${i}`)])),
 });
 // The review rounds, by the run that opened them: the reviewer's seat. h9, h2 and h17 have a blocker. h15 has only a
@@ -236,7 +250,7 @@ Object.assign(watches, {
 // is not in full-seat.
 const finding = (severity) => ({ severity });
 const answered = (severity, ...triages) => ({ severity, answers: triages.map((triage) => ({ triage })) });
-const reviews = ["range", "merged-range", "range-fallback"].includes(process.argv[3]) ? [] : process.argv[3] === "shapes" ? [
+const reviews = ["range", "merged-range", "range-fallback", "code-lines"].includes(process.argv[3]) ? [] : process.argv[3] === "shapes" ? [
   // s1: a blocker fixed after an answer was disputed, a non-blocking finding filed, and a non-blocking finding that is
   // not a fault.
   { id: "rv5", reviewerRunId: "s1", findings: [answered("blocking", "answer", "fix"), answered("non-blocking", "file"), answered("non-blocking", "answer")] },
@@ -565,6 +579,22 @@ git init -q -b main "$repo"
   git checkout -q -b b24 && seq 1 400 >f24 && git add f24 && git commit -q -m "follow-up (#10)"
   git revert --no-edit HEAD >/dev/null && git checkout -q main
   git merge -q --no-ff b24 -m "Merge pull request #24 from o/b24"
+  # code NUMBER FILE LINES [FILE LINES]… merges a branch that adds each FILE: of LINES lines, or binary with -.
+  code() {
+    local number=$1
+    shift
+    git checkout -q -b "b$number" && mkdir -p src
+    while [ $# -gt 0 ]; do
+      if [ "$2" = - ]; then printf '\0\1\2' >"$1"; else seq 1 "$2" >"$1"; fi
+      git add "$1" && shift 2
+    done
+    git commit -q -m "change $number" && git checkout -q main
+    git merge -q --no-ff "b$number" -m "Merge pull request #$number from o/b$number"
+  }
+  code 28 src/a.ts 40 src/a.test.ts 120
+  code 29 src/b.ts 10 src/b.test.png -
+  code 30 src/c.ts 10 src/c.png -
+  code 31 src/d.ts 10 src/d.test.ts 300
   git remote add origin https://github.com/o/watchtower.git
   git update-ref refs/remotes/origin/main HEAD
 )
@@ -730,6 +760,23 @@ check "a handoff with no range on an earlier PR of the watch gets no answer run 
 check "the note on a PR with no merge commit lists a merged handoff with a range for its revert, and its band is range, not unknown" \
   '[[ $(nomerge) == "2 handoff run(s) on a merged PR that is not of the repo of origin (o/watchtower), or with no merge commit in origin/main: the size band of a run with a shape and no range is unknown, and reverts counts the merged handoff of the PR as 0, but its revert is not known. "*" g10, g7" ]] && [ "$(table "Size bands:" | grep range/ | cut -d" " -f1,2)" = "range/light* 1
 range/skim* 1" ]'
+serve
+
+# The size band counts the code lines of the shape, as the size rule of the runner: a test file does not count (WT-916).
+serve code-lines
+bad=$(contract_bad)
+check "the runs of the code-lines fixture have a HandoffShape or a StoredHandoffShape of the contract" '[ "$bad" = none ]'
+out=$(cd "$repo" && "$root/scripts/handoff-stats" --since 2026-11-03 --shapes 2>&1)
+rc=$?
+echo "$out"
+check "--shapes on the code-lines fixture exits 0" '[ $rc -eq 0 ]'
+check "a skim run of 40 code lines and 120 test lines on a limit of 50 is ≤skim, not ≤200" \
+  '[ "$(table "Size bands:" | grep "^≤skim/skim" | cut -d" " -f1,2)" = "≤skim/skim* 2" ] && [ -z "$(table "Size bands:" | grep "^≤200/skim")" ]'
+check "a binary test file does not keep a run out of ≤skim, a binary code file does, and a shape with no codeLines counts all the lines of the PR" \
+  '[ "$(table "Size bands:" | cut -d" " -f1,2)" = "size/review runs
+≤skim/skim* 2
+≤200/light* 1
+≤500/light* 1" ]'
 serve
 
 out=$(scripts/handoff-stats --since 2026-12-01 2>&1)
