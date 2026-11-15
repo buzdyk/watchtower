@@ -6,7 +6,7 @@ import { api, type Db } from "./db/index.ts";
 import { HttpError, uniqueConflict } from "./http.ts";
 import { askRoutes } from "./routes/asks.ts";
 import { bundleRoutes, teamRoutes } from "./routes/bundles.ts";
-import { chatRoutes } from "./routes/chats.ts";
+import { chatRoutes, chatTitleRoutes } from "./routes/chats.ts";
 import { settingsRoutes } from "./routes/settings.ts";
 import { checkRoutes } from "./routes/checks.ts";
 import { checkoutRoutes } from "./routes/checkout.ts";
@@ -100,6 +100,7 @@ export function createApp({ db: store, changes, token, activityRetentionDays, ev
   app.route("/disk", diskRoutes(db));
   app.route("/stacks", stackRoutes(db));
   app.route("/runner", runnerRoutes(db));
+  app.route("/runner/chat-titles", chatTitleRoutes(db));
   app.route("/runners", runnersRoutes(db));
   app.route("/runner-package", runnerPackageRoutes({ contract: CONTRACT_VERSION, dir: runnerPackageDir }));
   app.route("/ops", opsRoutes(db));

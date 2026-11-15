@@ -59,9 +59,10 @@ export function handoffBlocks(pr: number, shape: Shape): string[] {
 }
 
 // The skills that the blocks of a shape call. The instructions come from the first message, so the session does not
-// list handoff-pr. A light review runs no /grill-pr agent. A skim review runs no grill skill: the main agent applies
-// the review lens itself.
+// list handoff-pr. A light review runs no /grill-pr agent. A full review runs no /grill-pr-review agent: the
+// findings of its /grill-pr agents are the findings of the round. A skim review runs no grill skill: the main agent
+// applies the review lens itself.
 export function handoffSkills(shape: Shape): string[] {
   if (shape.review === "skim") return ["proof-pr"];
-  return [...(shape.review === "light" ? [] : ["grill-pr"]), "grill-pr-review", "proof-pr"];
+  return shape.review === "light" ? ["grill-pr-review", "proof-pr"] : ["grill-pr", "proof-pr"];
 }

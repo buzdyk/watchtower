@@ -29,7 +29,13 @@ const startedChat = (prompt = "") => ({
 
 // The page of the new chat.
 function onChatPage(client: ReturnType<typeof fakeClient>) {
-  client.chats.get.mockResolvedValue({ ...startedChat().chat, runs: [], suggestions: [], searches: [], messageWaits: false, latestRunUnstarted: false });
+  client.chats.get.mockResolvedValue({
+    ...startedChat().chat,
+    title: "No prompt",
+    titleSource: "prompt",
+    titleRefreshing: false,
+    extractions: { filed: 0, total: 0 },
+    runs: [], suggestions: [], searches: [], messageWaits: false, latestRunUnstarted: false });
 }
 
 // The page of the new watch.
@@ -194,6 +200,7 @@ describe("start popup", () => {
     const client = fakeClient({ chats: async (params) => (params?.closed ? [] : [chatListItem({ id: "c1", title: "First chat" })]) });
     const v = view(client, "/chats");
     const title = await v.findByRole("heading", { level: 1, name: "Chats" });
+    // The sidenav list of the chat titles has its own name, so this list is the list of the page.
     const list = await v.findByRole("list", { name: "Open chats" });
     expect(plus(v)).toBeVisible();
     // The caption is the name of the button. The plus icon has no name.

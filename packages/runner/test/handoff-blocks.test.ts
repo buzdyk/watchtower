@@ -18,12 +18,12 @@ const SHAPES: { shape: Shape; blocks: string[]; skills: string[] }[] = [
   {
     shape: { proof: "shots", review: "full" },
     blocks: [BLOCKS.mergeBase, BLOCKS.fullReview, BLOCKS.outstanding, BLOCKS.shotsProof, BLOCKS.close],
-    skills: ["grill-pr", "grill-pr-review", "proof-pr"],
+    skills: ["grill-pr", "proof-pr"],
   },
   {
     shape: { proof: "output", review: "full" },
     blocks: [BLOCKS.mergeBase, BLOCKS.fullReview, BLOCKS.outstanding, BLOCKS.outputProof, BLOCKS.close],
-    skills: ["grill-pr", "grill-pr-review", "proof-pr"],
+    skills: ["grill-pr", "proof-pr"],
   },
   {
     shape: { proof: "shots", review: "light" },
@@ -65,7 +65,7 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
   it("give each value but the cheap value of an axis the block of its safe value", () => {
     const unknown = { proof: "screenshots", review: "none" } as never;
     expect(handoffBlocks(42, unknown)).toEqual(handoffBlocks(42, { proof: "shots", review: "full" }));
-    expect(handoffSkills(unknown)).toEqual(["grill-pr", "grill-pr-review", "proof-pr"]);
+    expect(handoffSkills(unknown)).toEqual(["grill-pr", "proof-pr"]);
   });
 
   for (const { shape } of SHAPES) {
@@ -145,9 +145,15 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
     for (const block of [BLOCKS.fullReview, BLOCKS.lightReview, BLOCKS.skimReview]) expect(block).toContain(BLOCKS.roundCap);
   });
 
-  it("give the full shape the steps of /handoff-pr at the seed commit, with the same headings in the same order", () => {
+  it("give the full shape the steps of /handoff-pr at the seed commit, with step 2 in place of the reviewer's seat", () => {
     expect(steps(SKILL)).toHaveLength(7);
-    expect(steps(handoffPrompt(42, { proof: "shots", review: "full" }))).toEqual(steps(SKILL));
+    const full = steps(handoffPrompt(42, { proof: "shots", review: "full" }));
+    expect(full).toEqual(steps(SKILL).map((step) => (step.startsWith("## 2. ") ? "## 2. Open the round and fix" : step)));
+  });
+
+  it("give the full review no reviewer agent: the main agent opens the round with the findings of step 1", () => {
+    expect(BLOCKS.fullReview).toContain("This review has no reviewer's seat");
+    expect(BLOCKS.fullReview).not.toMatch(/`\/grill-pr-review[ `]/);
   });
 
   it("give the full review the slice agents of step 1 of /handoff-pr at the seed commit", () => {
@@ -184,7 +190,8 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
     // The seats: one reviewer agent posts, the main agent answers, and a new reviewer agent gives the verdicts.
     expect(BLOCKS.lightReview).toContain("One reviewer agent runs `/grill-pr-review`");
     expect(BLOCKS.lightReview).toContain("You, the main agent, hold the seat of the author.");
-    expect(BLOCKS.lightReview).toContain("A new reviewer agent, not the agent of step 1,");
+    expect(BLOCKS.lightReview).toContain("The reviewer agent of step 1 gives the verdicts");
+    expect(BLOCKS.lightReview).toContain("`SendMessage`");
   });
 
   it("give both seats of a skim review to the main agent, with no subagent", () => {
@@ -278,7 +285,9 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
     const light = steps(handoffPrompt(42, { proof: "shots", review: "light" }));
     for (const row of rows) {
       const [, , fullCell, lightCell] = row.split("|") as [string, string, string, string];
-      expect(full).toContain(heading(fullCell));
+      // The full review has no reviewer's seat: its step 2 opens the round and posts the findings of step 1.
+      const fullHeading = heading(fullCell) === "## 2. Reviewer's seat" ? "## 2. Open the round and fix" : heading(fullCell);
+      expect(full).toContain(fullHeading);
       expect(steps(SKILL)).toContain(heading(fullCell));
       expect(light).toContain(heading(lightCell));
     }

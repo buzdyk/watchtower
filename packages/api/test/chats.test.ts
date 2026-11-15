@@ -96,16 +96,17 @@ describe("the watch routes refuse a chat", () => {
 });
 
 describe("GET /chats", () => {
-  it("lists the open chats newest first, with the title, the status of the latest run and the unfiled count", async () => {
+  it("lists the open chats newest first, with the title facts and the status of the latest run", async () => {
     const { client } = await setup();
     const first = await client.chats.start({ prompt: "\nWrite an ADR\nabout chats" });
     const second = await client.chats.start({ prompt: "Look into the logs" });
     await client.runs.update(first.run.id, { status: "running" });
     await client.extractions.record({ runId: first.run.id, ...extraction });
     await client.runs.update(first.run.id, { status: "done" });
+    const facts = { titleSource: "prompt", titleRefreshing: false };
     expect(await client.chats.list()).toEqual([
-      { ...second.chat, title: "Look into the logs", latestRun: { status: "queued" }, unfiled: 0 },
-      { ...first.chat, title: "Write an ADR", latestRun: { status: "done" }, unfiled: 1 },
+      { ...second.chat, ...facts, title: "Look into the logs", latestRun: { status: "queued" }, extractions: { filed: 0, total: 0 } },
+      { ...first.chat, ...facts, title: "Write an ADR", latestRun: { status: "done" }, extractions: { filed: 0, total: 1 } },
     ]);
   });
 

@@ -111,7 +111,7 @@ const withChecks = (fake: ReturnType<typeof setup>["fake"]) => {
 const KINDS: { name: string; run: () => Run; found?: ReturnType<typeof issue>; skills: string[]; prepare?: (fake: ReturnType<typeof setup>["fake"]) => void }[] = [
   { name: "scoping", run: () => run({ kind: "scoping" }), skills: WT_SKILLS },
   { name: "dev", run: () => run({ kind: "dev" }), skills: WT_SKILLS },
-  { name: "handoff", run: () => run({ kind: "handoff" }), found: inReview, skills: ["wt:grill-pr", "wt:grill-pr-review", "wt:proof-pr"] },
+  { name: "handoff", run: () => run({ kind: "handoff" }), found: inReview, skills: ["wt:grill-pr", "wt:proof-pr"] },
   { name: "merge", run: () => run({ kind: "merge" }), found: inReview, skills: WT_SKILLS },
   { name: "answer", run: () => run({ kind: "answer" }), found: inReview, skills: ["wt:answer-pr", "wt:grill-pr"] },
   { name: "chat", run: () => run({ issue: null, kind: "chat", prompt: "What changed?" }), skills: WT_SKILLS },

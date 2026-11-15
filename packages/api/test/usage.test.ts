@@ -75,8 +75,9 @@ describe("POST /runs/:id/usage", () => {
     const run = await agentRun(client);
     await client.runs.addUsage(run.id, usage());
     await client.runs.addUsage(run.id, usage({ source: "search" }));
-    expect(await client.runs.addUsage(run.id, usage({ source: "ops" }))).toEqual(totals(3));
-    expect((await client.runs.get(run.id)).usage).toEqual(totals(3));
+    await client.runs.addUsage(run.id, usage({ source: "ops" }));
+    expect(await client.runs.addUsage(run.id, usage({ source: "title" }))).toEqual(totals(4));
+    expect((await client.runs.get(run.id)).usage).toEqual(totals(4));
   });
 
   it("gives 200 for the same run and key again, adds no row, and keeps the totals", async () => {
