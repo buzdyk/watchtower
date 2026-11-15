@@ -13,7 +13,7 @@ import { migrationName } from "../src/db/new.ts";
 import * as schema from "../src/db/schema.ts";
 import { activeRunStatuses } from "../src/db/schema.ts";
 import { finishRelease, releaseRoutes } from "../src/routes/releases.ts";
-import { chatRoutes } from "../src/routes/chats.ts";
+import { chatRoutes, chatTitleRoutes } from "../src/routes/chats.ts";
 import { runRoutes } from "../src/routes/runs.ts";
 import { sightingRoutes } from "../src/routes/sightings.ts";
 import { watchRoutes } from "../src/routes/watches.ts";
@@ -1425,5 +1425,29 @@ describe("migrations", { timeout: 60_000 }, () => {
       statuses.map((id) => [id, true]),
     );
     expect(read.find((r: { id: string }) => r.id === "done").statusAt).toBe("2026-01-02T00:00:00.000Z");
+  });
+
+  it("give each past chat no summary title and no request: the reads show the prompt title, and the runner lists it", async () => {
+    const db = emptyDb();
+    await migrate(db, migrationsUpTo("20261115095525_runs_worktree_name_newest"), silent);
+    const at = "2026-01-01T00:00:00.000Z";
+    for (const id of ["open", "closed"]) {
+      await db.execute(sql`INSERT INTO chats (id, team, created_at, closed_at) VALUES (${id}, 'WT', ${at}, ${id === "closed" ? at : null})`);
+      await db.execute(
+        sql`INSERT INTO runs (id, chat_id, kind, prompt, status, created_at, updated_at, status_at) VALUES (${id}, ${id}, 'chat', ${`Chat ${id}`}, 'done', ${at}, ${at}, ${at})`,
+      );
+      await db.execute(
+        sql`INSERT INTO messages (id, chat_id, author, run_id, text, created_at) VALUES (${id}, ${id}, 'agent', ${id}, 'On it', ${at})`,
+      );
+    }
+    await migrate(db, migrationsFolder, silent);
+    const after = await rows(db, sql`SELECT id, summary_title, summary_title_model, summary_title_at, title_requested_at FROM chats ORDER BY id`);
+    expect(after).toEqual(
+      ["closed", "open"].map((id) => ({ id, summary_title: null, summary_title_model: null, summary_title_at: null, title_requested_at: null })),
+    );
+    const read = await (await chatRoutes(api(db)).request("/open")).json();
+    expect(read).toMatchObject({ title: "Chat open", titleSource: "prompt", titleRefreshing: false, extractions: { filed: 0, total: 0 } });
+    const pending = await (await chatTitleRoutes(api(db)).request("/pending?team=WT")).json();
+    expect(pending.map((p: { chatId: string }) => p.chatId).sort()).toEqual(["closed", "open"]);
   });
 });

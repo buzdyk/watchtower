@@ -725,8 +725,9 @@ export const Watch = z.object({
 // The token usage and the estimated cost of the Agent SDK queries of the runs. The store keeps each row with no
 // retention limit, not in activity.
 
-// The query of the runner that gave the usage: a turn of a run, a search of the web, or an ops query.
-export const UsageSource = z.enum(["turn", "search", "ops"]);
+// The query of the runner that gave the usage: a turn of a run, a search of the web, an ops query, or a summary title
+// of a chat.
+export const UsageSource = z.enum(["turn", "search", "ops", "title"]);
 // The price table of costUsd, from the SDK. list: the list prices of Claude Code. managed: the rates of the managed
 // settings of the organization. unknown: no price matched the model, so costUsd is a guess.
 export const CostBasis = z.enum(["list", "managed", "unknown"]);
@@ -1277,12 +1278,21 @@ export const Chat = z.object({
   askId: Id.nullable(),
 });
 
-// One item of GET /chats. title: the first line of the prompt of the first run, else "No prompt". latestRun: the
-// status of the newest run, null with no run. unfiled: the count of the unfiled extractions.
-export const ChatListItem = Chat.extend({
+// The title facts of a chat. title: the summary title, else the first line of the prompt of the first run,
+// else "No prompt". titleSource: "summary" when the chat has a summary title, else "prompt". titleRefreshing: a
+// refresh request of the user waits for its title. extractions: filed counts the filed and the fixed ones, total all but
+// the dropped ones.
+const ChatTitleFacts = {
   title: z.string(),
+  titleSource: z.enum(["summary", "prompt"]),
+  titleRefreshing: z.boolean(),
+  extractions: z.object({ filed: z.number().int().min(0), total: z.number().int().min(0) }),
+};
+
+// One item of GET /chats: the title facts, and latestRun: the status of the newest run, null with no run.
+export const ChatListItem = Chat.extend({
+  ...ChatTitleFacts,
   latestRun: z.object({ status: RunStatus }).nullable(),
-  unfiled: z.number().int().min(0),
 });
 
 // The query of GET /chats: the closed chats, or the open ones. Without it: the open ones.
@@ -1294,6 +1304,7 @@ export const ChatListQuery = z.object({
 });
 
 export const ChatWithRuns = Chat.extend({
+  ...ChatTitleFacts,
   // Oldest first.
   runs: z.array(Run),
   // The issue lists of the agent. Oldest first.
@@ -1319,6 +1330,46 @@ export const StartedChat = z.object({ chat: Chat, run: Run });
 // The answer of Chat on an extraction or an ask (POST /extractions/:id/chat, POST /asks/:id/chat). 201 with a new
 // chat and its first run, or 200 with the chat that the item has, and no run. An item has one chat at most.
 export const ChatOfItem = z.object({ chat: Chat, run: Run.nullable() });
+
+// A summary title: trimmed, 1 to 120 characters, one line.
+export const MAX_CHAT_TITLE = 120;
+export const ChatTitleText = z
+  .string()
+  .trim()
+  .min(1)
+  .max(MAX_CHAT_TITLE)
+  .refine((t) => !/[\r\n]/.test(t), "one line");
+
+// The body of POST /chats/:id/title: the runner gives the summary title of the chat and the model that wrote it.
+// requestedAt: the titleRequestedAt of the pending item, null for the first title. The api stores the title only when
+// requestedAt matches the chat (PendingChatTitle), else 409.
+export const SetChatTitle = z.object({
+  title: ChatTitleText,
+  model: z.string().trim().min(1),
+  requestedAt: Timestamp.nullable(),
+});
+
+// The query of GET /runner/chat-titles/pending.
+export const MAX_PENDING_CHAT_TITLES = 50;
+export const PendingChatTitlesQuery = z.object({
+  team: Team,
+  limit: z.coerce.number().int().min(1).max(MAX_PENDING_CHAT_TITLES).default(10),
+});
+
+// The text of a pending chat title: the prompt and the replies have at most this many characters in all.
+export const MAX_PENDING_CHAT_TITLE_TEXT = 4000;
+
+// A chat that waits for a summary title (GET /runner/chat-titles/pending). runId: the latest run of the chat, for the
+// usage of the title query. requestedAt: the refresh request of the user, null for the first title. prompt: the prompt of
+// the first run. replies: at most the first 3 messages of the main agent, oldest first. The prompt and the replies have at
+// most MAX_PENDING_CHAT_TITLE_TEXT characters in all: a reply with no room left is not in the list.
+export const PendingChatTitle = z.object({
+  chatId: Id,
+  runId: Id,
+  requestedAt: Timestamp.nullable(),
+  prompt: z.string(),
+  replies: z.array(z.string()),
+});
 
 // The body of POST /chats/:id/runs: a new chat run in the chat. The prompt is the first message to the agent.
 export const StartChatRun = z.object({ prompt: z.string().trim().min(1) });
@@ -2859,6 +2910,9 @@ export type ChatListQuery = z.input<typeof ChatListQuery>;
 export type ChatWithRuns = z.infer<typeof ChatWithRuns>;
 export type CreateChat = z.input<typeof CreateChat>;
 export type StartedChat = z.infer<typeof StartedChat>;
+export type SetChatTitle = z.input<typeof SetChatTitle>;
+export type PendingChatTitlesQuery = z.input<typeof PendingChatTitlesQuery>;
+export type PendingChatTitle = z.infer<typeof PendingChatTitle>;
 export type ChatOfItem = z.infer<typeof ChatOfItem>;
 export type StartChatRun = z.input<typeof StartChatRun>;
 export type MergeDecision = z.infer<typeof MergeDecision>;
