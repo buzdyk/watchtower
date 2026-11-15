@@ -16,7 +16,7 @@ import {
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { runnerReport } from "../db/schema.ts";
-import { HttpError, now, readBody, teamOf, validate } from "../http.ts";
+import { HttpError, readBody, teamOf, validate } from "../http.ts";
 import { activeOpsRun } from "./runs.ts";
 
 type LeaseRow = { leaseRunner: string | null; leasePid: number | null; leaseExpiresAt: string | null };
@@ -104,9 +104,14 @@ export function runnerRoutes(db: Api) {
   return (
     new Hono()
       // The API stamps the time with its own clock, as it does for the report of the checkout.
+      // A report that names its runner is one conditional upsert, with the condition of the take of the lease: the
+      // report replaces the last one when no runner holds the lease, when it expired or has no expiry, or when the
+      // runner of the report holds it. Else the update changes no row, and the API answers 409 with the holder. The
+      // upsert and the read of the holder run in one write (ADR 0014). A report with no runner (an older runner)
+      // has no check.
       .put("/", async (c) => {
         const team = teamOf(c);
-        const { claimStop, usageLimit, repo, contract, slots, host, code } = await readBody(c, ReportRunner);
+        const { claimStop, usageLimit, repo, contract, slots, host, code, runner } = await readBody(c, ReportRunner);
         const row = {
           claimStopReason: claimStop?.reason ?? null,
           claimStopSince: claimStop?.since ?? null,
@@ -122,15 +127,32 @@ export function runnerRoutes(db: Api) {
           host,
           codeCommit: code?.commit ?? null,
           codeDigest: code?.digest ?? null,
-          reportedAt: now(),
         };
-        await db.write((tx) =>
-          tx
-            .insert(runnerReport)
-            .values({ team, ...row })
-            .onConflictDoUpdate({ target: runnerReport.team, set: row }),
-        );
-        return c.json(await state(team));
+        // The lease can expire between the upsert and the check of the holder. Then the report runs again.
+        for (;;) {
+          const at = new Date();
+          const set = { ...row, reportedAt: at.toISOString() };
+          const setWhere =
+            runner === null
+              ? undefined
+              : sql`${runnerReport.leaseRunner} is null or ${runnerReport.leaseExpiresAt} is null or ${runnerReport.leaseExpiresAt} <= ${at.toISOString()} or ${runnerReport.leaseRunner} = ${runner}`;
+          const { written, holder } = await db.write(async (tx) => {
+            const written = await first(
+              tx
+                .insert(runnerReport)
+                .values({ team, ...set })
+                .onConflictDoUpdate({ target: runnerReport.team, set, setWhere })
+                .returning({ team: runnerReport.team }),
+            );
+            if (written) return { written, holder: undefined };
+            return {
+              written,
+              holder: await first(tx.select(leaseColumns).from(runnerReport).where(eq(runnerReport.team, team)).limit(1)),
+            };
+          });
+          if (written) return c.json(await state(team));
+          if (holder?.leaseRunner && Date.parse(holder.leaseExpiresAt!) > Date.now()) return c.json(leaseOf(holder), 409);
+        }
       })
       .get("/", async (c) => c.json(await state(teamOf(c))))
       // One conditional upsert: the caller takes the lease when no runner holds it, when it expired or has no

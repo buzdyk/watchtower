@@ -532,8 +532,9 @@ export function createClaim({
   // Tells the API the state of the claim, the pause at a usage limit and the turns of the slots, with the repo, the
   // contract version, the host and the code version of the runner, when the API does not have it yet. Each claim
   // sends the turns at its start and at its end, when they changed.
-  // A failed report logs, and the next claim tries again. A runner that lost the lease sends no report: the api does
-  // not check the lease, and the report of the holder stays. The state of the claim still changes.
+  // The report names the runner of the lease: the api rejects it with 409 while another runner holds the lease.
+  // A failed report logs, and the next claim tries again. A runner that lost the lease sends no report, so the
+  // report of the holder stays. The state of the claim still changes.
   async function reportClaim(stopped: () => boolean): Promise<void> {
     if (leaseGone() || stopped()) return;
     const claimStopReport = claimStop && {
@@ -559,6 +560,7 @@ export function createClaim({
         slots: turns,
         host: identity?.host ?? null,
         code: identity?.code ?? null,
+        runner,
       });
       reportedClaim = json;
     } catch (err) {

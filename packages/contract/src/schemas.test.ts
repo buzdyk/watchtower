@@ -26,6 +26,7 @@ import {
   PutRelease,
   RecordAsk,
   ReportRunner,
+  RunnerReport,
   RunnerState,
   RecordCheckResult,
   Release,
@@ -1092,6 +1093,18 @@ describe("runner report", () => {
     ]) {
       expect(ReportRunner.safeParse({ ...base, ...over }).success, JSON.stringify(over)).toBe(false);
     }
+  });
+
+  it("gives runner null for a report with no runner, and rejects a runner that is not a UUID (WT-893)", () => {
+    expect(ReportRunner.parse(base).runner).toBeNull();
+    const runner = "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01";
+    expect(ReportRunner.parse({ ...base, runner }).runner).toBe(runner);
+    expect(ReportRunner.parse({ ...base, runner: null }).runner).toBeNull();
+    for (const bad of ["x", "", 1]) expect(ReportRunner.safeParse({ ...base, runner: bad }).success, String(bad)).toBe(false);
+  });
+
+  it("keeps no runner in the stored report (WT-893)", () => {
+    expect(RunnerReport.parse({ ...base, runner: "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01", reportedAt: "2026-10-26T09:00:00.000Z" })).not.toHaveProperty("runner");
   });
 
   it("reads a runner state with no heartbeatAt, from an older api, as heartbeatAt null, and takes null or a time", () => {

@@ -298,6 +298,108 @@ describe("the runner lease", () => {
   });
 });
 
+describe("the lease check of the runner report (WT-893)", () => {
+  // The stored report and its reportedAt do not change on a 409.
+  const unchanged = async (client: Client, before: RunnerState) => expect(await client.runner.get({ team: "WT" })).toEqual(before);
+
+  it("stores the report of the holder of a lease that did not expire", async () => {
+    const { call, client } = await setup();
+    await client.runner.lease(A, { team: "WT" });
+    const res = await call("PUT", "/runner?team=WT", { ...stopped, runner: A.runner });
+    expect(res.status).toBe(200);
+    expect((res.body as RunnerState).report).toEqual({ ...stopped, ...none, reportedAt: expect.any(String) });
+    expect(await client.runner.get({ team: "WT" })).toEqual(res.body);
+  });
+
+  it("answers 409 with the holder to another runner while the lease did not expire, and keeps the row", async () => {
+    const { call, client } = await setup();
+    const { lease } = await client.runner.lease(A, { team: "WT" });
+    await client.runner.report({ ...stopped, runner: A.runner }, { team: "WT" });
+    const before = await client.runner.get({ team: "WT" });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(await call("PUT", "/runner?team=WT", { ...paused, runner: B.runner })).toEqual({ status: 409, body: lease });
+    await unchanged(client, before);
+    await expect(client.runner.report({ ...paused, runner: B.runner }, { team: "WT" })).rejects.toMatchObject({ status: 409 });
+    await unchanged(client, before);
+  });
+
+  it("stores the report of a runner when no runner holds the lease, the lease expired, or it has no expiry", async () => {
+    const { call, client, db } = await setup();
+    // A row with no lease: a report made it.
+    await client.runner.report(stopped, { team: "WT" });
+    expect((await call("PUT", "/runner?team=WT", { ...paused, runner: B.runner })).status).toBe(200);
+    // A lease that expired.
+    await client.runner.lease(A, { team: "WT" });
+    await db.update(runnerReport).set({ leaseExpiresAt: new Date(Date.now() - 1).toISOString() });
+    const expired = await call("PUT", "/runner?team=WT", { ...stopped, runner: B.runner });
+    expect(expired.status).toBe(200);
+    expect((expired.body as RunnerState).report?.claimStop).toEqual(stopped.claimStop);
+    // A lease with a holder and no expiry.
+    await db.update(runnerReport).set({ leaseExpiresAt: null });
+    const noExpiry = await call("PUT", "/runner?team=WT", { ...paused, runner: B.runner });
+    expect(noExpiry.status).toBe(200);
+    expect((noExpiry.body as RunnerState).report?.usageLimit).toEqual(paused.usageLimit);
+    // A release leaves no holder.
+    await client.runner.lease(A, { team: "WT" });
+    await client.runner.release(A, { team: "WT" });
+    expect((await call("PUT", "/runner?team=WT", { ...stopped, runner: B.runner })).status).toBe(200);
+  });
+
+  it("makes the row of a team with no row", async () => {
+    const { call, client } = await setup();
+    const res = await call("PUT", "/runner?team=WT", { ...stopped, runner: B.runner });
+    expect(res.status).toBe(200);
+    expect((res.body as RunnerState).report).toEqual({ ...stopped, ...none, reportedAt: expect.any(String) });
+    expect(await client.runner.get({ team: "WT" })).toEqual(res.body);
+  });
+
+  it("does not check the lease for a report with no runner or a null runner, as from an older runner", async () => {
+    const { call, client } = await setup();
+    const { lease } = await client.runner.lease(A, { team: "WT" });
+    const res = await call("PUT", "/runner?team=WT", stopped);
+    expect(res.status).toBe(200);
+    expect((res.body as RunnerState).lease).toEqual(lease);
+    expect((await call("PUT", "/runner?team=WT", { ...paused, runner: null })).status).toBe(200);
+    expect((await client.runner.get({ team: "WT" })).report?.usageLimit).toEqual(paused.usageLimit);
+  });
+
+  it("does not keep the runner in the stored report", async () => {
+    const { client } = await setup();
+    const { report } = await client.runner.report({ ...stopped, runner: A.runner }, { team: "WT" });
+    expect(report).not.toHaveProperty("runner");
+  });
+
+  it("answers 400 to a runner that is not a UUID, and keeps the last report", async () => {
+    const { call, client } = await setup();
+    await client.runner.report(stopped, { team: "WT" });
+    const before = await client.runner.get({ team: "WT" });
+    for (const runner of ["x", 1, ""]) expect((await call("PUT", "/runner?team=WT", { ...paused, runner })).status).toBe(400);
+    await unchanged(client, before);
+  });
+
+  it("stores the report when the lease expires between the write of the report and the check of the holder", async () => {
+    const { call, client, db } = await setup();
+    const { lease } = await client.runner.lease(A, { team: "WT" });
+    const expiresAt = Date.parse(lease.expiresAt);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(expiresAt - 1_000);
+    const transaction = db.transaction.bind(db);
+    vi.spyOn(db, "transaction").mockImplementationOnce((async (...args: Parameters<typeof db.transaction>) => {
+      const result = await transaction(...args);
+      vi.setSystemTime(expiresAt + 1);
+      return result;
+    }) as typeof db.transaction);
+    const res = await call("PUT", "/runner?team=WT", { ...stopped, runner: B.runner });
+    expect(res.status).toBe(200);
+    expect((res.body as RunnerState).report?.reportedAt).toBe(new Date(expiresAt + 1).toISOString());
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+});
+
 const C = { runner: "9a3c6e1d-4b2f-4e8a-8c7d-1f2e3d4c5b03", pid: 303 };
 const repo = "buzdyk/novel-site";
 const contract = "a".repeat(64);

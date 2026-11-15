@@ -490,6 +490,20 @@ describe("the change triggers", () => {
   });
 });
 
+describe("the runner report on GET /events (WT-893)", () => {
+  const A = { runner: "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01", pid: 101 };
+  const B = "5d1f7c7e-8b0e-4f6e-b3a4-2d8f6a9c4b02";
+  const report = { claimStop: null, usageLimit: null };
+
+  it("sends a runner_report change for the report of the holder, and none for a 409", async () => {
+    const { app, db, client } = await setup();
+    await client.runner.lease(A, { team: "WT" });
+    expect(await topicsOf(app, db, () => client.runner.report({ ...report, runner: A.runner }, { team: "WT" }))).toContain("runner_report");
+    const rejected = () => client.runner.report({ ...report, runner: B }, { team: "WT" }).catch((err) => err);
+    expect(await topicsOf(app, db, rejected)).toEqual(["issue_sync"]);
+  });
+});
+
 describe("the drain record of the runner on GET /events", () => {
   const runner = "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01";
 
