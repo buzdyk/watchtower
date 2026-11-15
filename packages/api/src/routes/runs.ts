@@ -461,7 +461,7 @@ export async function insertRun(
     .insert(runs)
     .values({ id: randomUUID(), ...run, kind, prompt, baseSha, fromSighting, status: "queued", createdAt: at, updatedAt: at, statusAt: at })
     .returning(fields(runs));
-  // A new run has no stack report, no bundle version and no usage row.
+  // A new run has no stack report, no bundle version, no settings version and no usage row.
   return toRun({ run: row!, stack: null, version: null, settings: null, usage: null }, null);
 }
 

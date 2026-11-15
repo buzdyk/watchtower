@@ -60,7 +60,7 @@ async function insertChatRun(store: Store, chat: Chat, prompt: string): Promise<
     .insert(runs)
     .values({ id: randomUUID(), ...run, kind: "chat", prompt, status: "queued", createdAt: at, updatedAt: at, statusAt: at })
     .returning(fields(runs));
-  // A new run has no stack report and no bundle version.
+  // A new run has no stack report, no bundle version and no settings version.
   return toRun({ run: row!, stack: null, version: null, settings: null, usage: null }, null);
 }
 
