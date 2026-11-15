@@ -6,7 +6,7 @@ export type WebClient = {
   health: Client["health"];
   questions: Pick<Client["questions"], "list" | "get" | "answer" | "update">;
   runs: Pick<Client["runs"], "create" | "list" | "get" | "stop" | "startNow">;
-  chats: Pick<Client["chats"], "start" | "list" | "get" | "messages" | "send" | "extractions" | "activity" | "startRun" | "close" | "open">;
+  chats: Pick<Client["chats"], "start" | "list" | "get" | "messages" | "send" | "extractions" | "activity" | "startRun" | "close" | "open" | "refreshTitle">;
   watches: Pick<Client["watches"], "create" | "list" | "get" | "extractions" | "asks" | "checks" | "documents" | "done" | "reopen" | "setPr" | "setFullHandoff" | "messages" | "addMessage" | "activity" | "startRun" | "replyRounds">;
   extractions: Pick<Client["extractions"], "list" | "get" | "file" | "drop" | "chat" | "fixHere" | "unfix">;
   asks: Pick<Client["asks"], "list" | "get" | "done" | "dismiss" | "chat">;

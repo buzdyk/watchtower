@@ -130,7 +130,8 @@ A change to a skill or a binding goes into the store as a new bundle version
   runner during the release. Merge such a PR only when no run of any team is running, right before a
   release.
 - Never prove or reproduce a flaky test by generating load: no `stress-ng`, no loops of the suite, no
-  parallel runs. Check `ps` for them when a flaky-test issue is in flight.
+  parallel runs. Each run with Bash gets this rule from the runner package (`systemAppend` in
+  `packages/runner/src/prompts.ts`). Check `ps` for them when a flaky-test issue is in flight.
 - Do not start new work that the user did not ask for. When the user says to drain, start nothing new
   and let the runs in flight finish.
 - Write-ups about progress go to Linear documents of the Watch Tower project, not to artifacts.
