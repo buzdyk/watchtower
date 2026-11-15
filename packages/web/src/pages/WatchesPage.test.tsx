@@ -4,7 +4,7 @@ import { ApiRequestError, DONE_LIMIT, type DoneIssue, type DoneRow } from "@watc
 import { doneWatch, inProgressWatch, issue, run, stackRow, stackRun, stacks, watch } from "../test/fixtures.ts";
 import { STACK_REPORT_LIMIT_MS } from "./RunCard.tsx";
 import { formatDate, formatRelative } from "../time.ts";
-import { changes, fakeClient, renderApp, setupUser, type View, view } from "../test/render.tsx";
+import { changes, fakeClient, findNoOpenChats, renderApp, setupUser, type View, view } from "../test/render.tsx";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -251,10 +251,12 @@ describe("watches in progress", () => {
       expect(await within(page).findByText(/^Checkout behind/)).toHaveTextContent(behind);
     });
 
-    it("shows the state of the checkout on the Chats page", async () => {
-      const v = view(fakeClient({ checkout }), "/chats");
-      const page = v.getByRole("region", { name: "Chats" });
-      expect(await within(page).findByText(/^Checkout behind/)).toHaveTextContent(behind);
+    it("does not show the checkout on the Chats page", async () => {
+      const client = fakeClient({ checkout });
+      const v = view(client, "/chats");
+      await findNoOpenChats(v);
+      expect(v.queryByText(/Checkout/)).not.toBeInTheDocument();
+      expect(client.checkout.get).not.toHaveBeenCalled();
     });
 
     it("does not show the checkout on the Dev and Handoff pages, which run in worktrees", async () => {
