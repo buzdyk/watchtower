@@ -178,6 +178,30 @@ describe("Metrics page", () => {
     expect(within(cost).getByTitle(PARTIAL_TITLE)).toBeInTheDocument();
   });
 
+  it("marks the slot wait, the span and the cost of a PR with a run in the queue as at least the value", async ({ signal }) => {
+    const user = setupUser(signal);
+    const pr = METRICS_PRS[3]!;
+    const queued = metricsRun("r32", "2026-11-13T07:00:00.000Z", null, 0, {
+      status: "queued",
+      endedAt: null,
+      usage: usage({ inputTokens: 1000, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, costUsd: 0.3, queries: 1 }),
+    });
+    const v = view(fakeClient({ metricsPrs: () => Promise.resolve([{ ...pr, runs: [...pr.runs, queued] }]) }), RANGE);
+    const none = await within(page(v)).findByRole("region", { name: /^none/ });
+    const prCells = within(within(table(none, "PRs")).getAllByRole("row")[1]!).getAllByRole("cell");
+    expect(prCells[2]).toHaveTextContent("≥at least 10m 0s");
+    expect(within(prCells[2]!).getByTitle(PARTIAL_TITLE)).toHaveAttribute("aria-hidden", "true");
+    expect(prCells[3]).toHaveTextContent("≥at least 40m 0s");
+    const dayCells = within(within(table(none, /By day/)).getAllByRole("row")[1]!).getAllByRole("cell");
+    expect(dayCells[3]).toHaveTextContent("≥at least 10m 0s / 10m 0s");
+    expect(within(dayCells[3]!).getByTitle(PARTIAL_TITLE)).toBeInTheDocument();
+    expect(dayCells[4]).toHaveTextContent("≥at least 40m 0s / 40m 0s");
+    await user.click(v.getByRole("tab", { name: "Cost" }));
+    const kinds = table(group(v, /^none/), /Runs by kind/);
+    expect(kinds).toHaveAccessibleName("Runs by kind: at least $0.30 in total");
+    expect(rows(kinds)).toEqual([["dev", "2", "0", "≥at least 1K", "≥at least $0.30"]]);
+  });
+
   it("marks the other time as an estimate when the runs are longer than the time to merge", async () => {
     const pr = METRICS_PRS[3]!;
     const late = metricsRun("r32", "2026-11-13T11:00:00.000Z", 1, 300);
