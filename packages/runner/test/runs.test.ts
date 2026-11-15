@@ -176,6 +176,7 @@ describe("claim", () => {
       branch: "greg/wt-12-store-the-runs",
       fetched: true,
       signal: expect.any(AbortSignal),
+      onStep: expect.any(Function),
     });
     expect(linear.setStatus).toHaveBeenCalledWith("WT-12", "In Progress");
     expect(fake.runs.heartbeat).toHaveBeenCalledWith("run1");
@@ -4175,7 +4176,7 @@ describe("handoff runs", () => {
     withPr(fake);
     await runner.claim();
     await runner.idle();
-    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true, signal: expect.any(AbortSignal) });
+    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true, signal: expect.any(AbortSignal), onStep: expect.any(Function) });
     expect(github.findOpenPr).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" });
     expect(calls[0]!.prompt).toBe(SAFE_PROMPT);
     expect(calls[0]!.options.cwd).toBe("/repo/.worktrees/wt-12");
@@ -4811,7 +4812,7 @@ describe("answer runs", () => {
     withPr(fake);
     await runner.claim();
     await runner.idle();
-    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true, signal: expect.any(AbortSignal) });
+    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true, signal: expect.any(AbortSignal), onStep: expect.any(Function) });
     expect(github.findOpenPr).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" });
     expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo", signal: expect.any(AbortSignal) }], [{ cwd: "/repo/.worktrees/wt-12", signal: expect.any(AbortSignal) }]]);
     expect(github.fetch.mock.invocationCallOrder[1]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[0]!);
@@ -5159,7 +5160,7 @@ describe("merge runs", () => {
     fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
     await runner.claim();
     await runner.idle();
-    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true, signal: expect.any(AbortSignal) });
+    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true, signal: expect.any(AbortSignal), onStep: expect.any(Function) });
     // The first fetch is the one in the root, before make worktree.
     expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo", signal: expect.any(AbortSignal) }], [{ cwd: "/repo/.worktrees/wt-12", signal: expect.any(AbortSignal) }]]);
     expect(github.fetch.mock.invocationCallOrder[1]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[0]!);
@@ -7448,7 +7449,7 @@ describe("the primary checkout", () => {
     expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo", signal: expect.any(AbortSignal) }]]);
     expect(checkout.update.mock.invocationCallOrder[0]).toBeLessThan(github.fetch.mock.invocationCallOrder[0]!);
     expect(github.fetch.mock.invocationCallOrder[0]).toBeLessThan(worktrees.ensureWorktree.mock.invocationCallOrder[0]!);
-    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true, signal: expect.any(AbortSignal) });
+    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true, signal: expect.any(AbortSignal), onStep: expect.any(Function) });
     expect(calls).toHaveLength(1);
   });
 
@@ -7459,7 +7460,7 @@ describe("the primary checkout", () => {
     await runner.claim();
     await runner.idle();
     expect(log).toHaveBeenCalledWith("make worktree NAME=wt-12: WARN: git fetch origin failed: git fetch failed: cannot lock ref [redacted]");
-    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true, signal: expect.any(AbortSignal) });
+    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true, signal: expect.any(AbortSignal), onStep: expect.any(Function) });
     expect(calls).toHaveLength(1);
     expect(runUpdates().filter(([, u]) => (u as { status?: string }).status === "failed")).toEqual([]);
   });
