@@ -100,6 +100,18 @@ check "the handoff-ended row does not merge after a hand back" \
 # Each reason text that SKILL.md quotes is in the source that writes it: the merge rule or the merge check.
 check "SKILL.md never merges the test PR of release_test_pr" \
   'grep -qE "^Never merge the test PR of \`release_test_pr\`" "$skill/SKILL.md"'
+# The test PR: the overseer reads release_test_pr live from the runner settings of the team (ADR 0036), not only from
+# the merge verdict, which can be null right after a handoff ends done. The route and the key are in the api and the
+# contract, and wt reads the route.
+testpr=$(grep -E "^Never merge the test PR of" -A6 "$skill/SKILL.md" | tr "\n" " ")
+check "the test PR rule reads releaseTestPr from the settings route of the team (wt GET /teams/WT/settings)" \
+  'echo "$testpr" | grep -qF "\`wt GET /teams/WT/settings\`" && echo "$testpr" | grep -qF "\`settings.releaseTestPr\`" && echo "$testpr" | grep -qF "Do not merge a PR of the team with that number"'
+check "the api serves GET /teams/:team/settings with settings.releaseTestPr" \
+  'grep -qF "app.route(\"/teams\", settingsRoutes(db))" packages/api/src/app.ts && grep -qF ".get(\"/:team/settings\"," packages/api/src/routes/settings.ts && grep -qF "settings: StoredTeamSettings," packages/contract/src/settings.ts && grep -qE "^  releaseTestPr: z\.number\(\)" packages/contract/src/settings.ts'
+: >"$tmp/log"
+(cd "$tmp/checkout" && . "$skill/api.sh" && wt GET /teams/WT/settings >/dev/null)
+check "wt reads the settings of the team with the header line of the overseer" \
+  'grep -qx "GET /teams/WT/settings actor=overseer onbehalf=- auth=Bearer tok" "$tmp/log"'
 for reason in "pushed after review" "of release_test_pr" "is the test PR of release_test_pr: the runner does not merge it (ADR 0027)"; do
   check "SKILL.md quotes the reason \"$reason\", and the source writes it" \
     'tr "\n" " " <"$skill/SKILL.md" | grep -qF "\"$reason" && cat packages/contract/src/merge.ts packages/runner/src/merge-check.ts | grep -qF "$reason"'

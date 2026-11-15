@@ -60,9 +60,13 @@ is not closed (`coversSha` null), or it covers an older head. Do not read the co
 the merge check skips a watch with an active run, and it runs only once a minute. So right after a handoff ends done,
 the verdict can be null or at an older head.
 
-Never merge the test PR of `release_test_pr` (ADR 0027), also when a closed round covers its head. The merge verdict
-holds it with a reason that contains "of release_test_pr", for example "is the test PR of release_test_pr: the
-runner does not merge it (ADR 0027)".
+Never merge the test PR of `release_test_pr` (ADR 0027), also when a closed round covers its head. Before each merge,
+read the runner settings of the team live: `wt GET /teams/WT/settings` (ADR 0036). Its `settings.releaseTestPr` is a
+PR number, or null when the team has no test PR. The setting holds only the number: the test PR is the PR with that
+number in the target repo of the runner of the team. Do not merge a PR of the team with that number. Do not read the
+test PR only from the stored merge verdict: right after a handoff ends done, the verdict can be null. A verdict with a
+reason that contains "of release_test_pr" is a second signal: also then do not merge. An example of the reason: "is
+the test PR of release_test_pr: the runner does not merge it (ADR 0027)".
 
 Merge at once. Do not wait for remote CI: the handoff runs the tests. GitHub gives `mergeable` UNKNOWN for some
 seconds after a merge: wait and read it again.
