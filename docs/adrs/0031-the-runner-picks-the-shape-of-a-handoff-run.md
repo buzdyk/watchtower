@@ -2,7 +2,7 @@
 
 [ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md) adds a process profile for each team, and [ADR 0034](0034-the-store-holds-the-instructions-of-the-runs.md) makes it the bundle of the team. The `light` profile is not the `light` review of this ADR. WT-430 picks the steps of the `light` bundle.
 
-[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) holds the threshold of each axis of rule 3, the limit of the size rule and the full review paths of rule 4: the `outputProofThreshold`, the `lightReviewThreshold`, the `skimMaxLines` and the `fullReviewPaths` of the settings of the team. A change of a threshold, of the limit or of the full review paths goes to the settings, not to the contract.
+[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) holds the threshold of each axis of rule 3, the limit of the size rule and the full review paths of rule 4: the `outputProofThreshold`, the `lightReviewThreshold`, the `skimMaxLines` and the `fullReviewPaths` of the settings of the team. It also holds the round cap of the review, `maxHandoffRounds`. A change of a threshold, of the limit, of the full review paths or of the round cap goes to the settings, not to the contract.
 
 Status: accepted
 Date: 2026-11-10
@@ -48,11 +48,14 @@ change, `shots` and `output` give the same proof.
 answered, the two probabilities `pOutput` and `pLight`, the thresholds `outputThreshold` and
 `lightThreshold` of the pick, the limit `skimMaxLines` of the size rule at the pick, and
 `reviewPaths`: the paths of the branch that matched a full review path (rule 4), sorted, at most
-20, and `[]` when no path matched. With no Jev answer, all seven are null. `Run.handoffShape`
+20, and `[]` when no path matched. With no Jev answer, all seven are null. It also holds
+`maxRounds`, the `maxHandoffRounds` of the settings at the pick, also with no Jev answer.
+`Run.handoffShape`
 stores it. It is null for a run that is not a handoff run, and null until the runner picks the
 shape. A stored shape with a Jev answer and no threshold keys reads 0.8 for each threshold. A
 stored shape with a Jev answer and no `skimMaxLines` key reads 50. A stored shape with no
-`reviewPaths` key reads null. With no Jev answer, the read gives null for these keys.
+`reviewPaths` key reads null. With no Jev answer, the read gives null for these keys. A stored
+shape with no `maxRounds` key reads null, and its blocks get the default cap, 2.
 
 The reason `hold-path` is rule 4 of the shapes from before WT-845, when rule 4 read the merge hold
 paths. A stored shape keeps it, and the watch page shows it. A write of a new shape with
@@ -183,6 +186,19 @@ the skills that the blocks of its shape call. It does not list `handoff-pr`. A `
 lists only `proof-pr`, and the system prompt of a `skim` run says that the main agent holds the
 two seats.
 
+### The round cap
+
+Code with a race can give a new blocker after each fix, so a review that re-grills until it finds
+no blocker can go on with no end. The `maxRounds` of the shape caps the review rounds of a
+handoff run after its first review. A round fixes the open blocking findings, then re-grills the
+fixes and gives the verdicts. The first message of the run gives the cap: the runner writes it
+into step 3 of each review block, into step 4 and into step 6. After the last round, the run
+fixes no more. Each blocking finding that is still open goes to the user with `ask_question`,
+with the options to fix it in this PR (one more round), to file it or to accept it. The context
+of the question gives the mechanism of the finding and the rounds before it. The run fixes it
+again only when the user picks fix. The cap applies to the rounds of one run, not to the handoff
+runs of one PR.
+
 A handoff run that started with `/handoff-pr <PR number>`, before the runner picked shapes, has no
 shape. The runner does not pick a shape for it, and on each resume its session keeps the skill
 list of ADR 0009, `handoff-pr` included.
@@ -215,6 +231,7 @@ The record holds only the counts that the other records do not have:
 | `regrillBlocking` | The new blockers that the re-grills of steps 3 to 6 found in the fixes, the sum of each pass. In a `skim` review, the re-grills of the main agent. |
 | `proofDefects` | The defects that the step 5 proof showed. |
 | `shotOnlyDefects` | Of them, the defects that only a screenshot or a video showed. Null when the proof took no shot, and in an `output` proof. |
+| `rounds` | The review rounds after the first review that the run did, the rounds that the user added at the cap included. A stored record with no `rounds` key reads null. |
 
 The review round of the run holds the findings of the reviewer's seat, and
 `scripts/handoff-stats` gives the later misses: the answer runs and the extractions after the
@@ -258,6 +275,9 @@ Rejected:
   full review path. A change of a threshold, of `skimMaxLines` or of `fullReviewPaths` goes to
   the settings of the team.
 - A change to the steps of `/handoff-pr` goes to the instruction blocks in the runner too.
+- A handoff run does at most `maxHandoffRounds` review rounds after its first review, unless the
+  user picks fix for a blocker at the cap. The shape records the cap, and the outcome record the
+  rounds that the run did.
 - Answer runs and merge runs keep their process.
 - A handoff run after a merge run costs only the review of the conflict fixes. A clean merge of
   the base costs no handoff run.
@@ -271,4 +291,4 @@ Rejected:
 - Issues: WT-758 (handoff shapes), WT-430 (a limit for each repo), WT-111 (the skills in the
   runner), WT-816 (the outcome record), WT-815 (the thresholds), WT-825 (the `skim` review),
   WT-814 (the thresholds in the team settings), WT-834 (the limit of the size rule in the team
-  settings), WT-845 (the full review paths of rule 4).
+  settings), WT-845 (the full review paths of rule 4), WT-921 (the round cap).
