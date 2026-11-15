@@ -386,6 +386,13 @@ module base {
     ISSUES.forall(i => w.issues.get(i).publishing != r),
   }
 
+  // The checks of POST /runs/:id/cancel (packages/api/src/routes/runs.ts): a queued run that is not an ops run. The
+  // cancel is a stop before the claim (stopRun). A claim that came first makes the run running, so the cancel is refused.
+  pure def canCancel(w: World, r: int): bool = and {
+    w.runs.get(r).status == Queued,
+    w.runs.get(r).kind != Ops,
+  }
+
   // A stopped run gets no wakeup that starts a turn (addWakeup in packages/api/src/routes/wakeups.ts).
   pure def canWake(w: World, r: int): bool = runExists(w, r) and not(w.runs.get(r).stopped)
 
@@ -672,6 +679,12 @@ module base_machine {
     w' = stopRun(w, r).tick(),
   }
 
+  // POST /runs/:id/cancel.
+  action cancel(r: int): bool = all {
+    canCancel(w, r),
+    w' = stopRun(w, r).tick(),
+  }
+
   action markDone(watch: int): bool = all {
     not(w.watchDone.get(watch)),
     not(doneBlocked(w, watch)),
@@ -683,7 +696,7 @@ module base_machine {
     nondet watch = WATCHES.oneOf()
     nondet s = Set(Waiting, Done, Failed).oneOf()
     nondet reason = Set(QuestionAnswered, ChatReply, RunnerRestarted, UsageLimit).oneOf()
-    any { createRun(r), claim(r), endTurn(r, s), interrupt(r), resume(r), markDone(watch), wake(r, reason), stop(r) }
+    any { createRun(r), claim(r), endTurn(r, s), interrupt(r), resume(r), markDone(watch), wake(r, reason), stop(r), cancel(r) }
   }
 
   val inv = baseRules(w)
@@ -747,6 +760,33 @@ module base_machine {
         not(w.msgWaits.get(2)),
         inv,
       })
+
+  // Witness: the cancel fails a queued run with no turn. The claim takes only a queued run, so it does not take it. No
+  // wakeup starts it, and Mark done of its watch goes on.
+  run runCancelTest =
+    init
+      .then(createRunOf(1, Handoff))
+      .expect(canCancel(w, 1))
+      .then(cancel(1))
+      .expect(and {
+        w.runs.get(1).status == Failed,
+        w.runs.get(1).stopped,
+        not(w.runs.get(1).inTurn),
+        not(canCancel(w, 1)),
+        not(canResume(1)),
+        not(canWake(w, 1)),
+        activeRuns(w, runWatch.get(1)).size() == 0,
+        not(doneBlocked(w, runWatch.get(1))),
+        inv,
+      })
+      .then(markDone(runWatch.get(1)))
+      .expect(w.watchDone.get(runWatch.get(1)) and inv)
+
+  // Witness: a claim that comes first wins: the cancel of the running run is refused.
+  run runCancelAfterClaimTest = init.then(createRunOf(1, DevRun)).then(claim(1)).expect(not(canCancel(w, 1)))
+
+  // Witness: no cancel of an ops run.
+  run runCancelOpsTest = init.then(createRunOf(1, Ops)).expect(not(canCancel(w, 1)))
 
   // Witness: no stop of an ops run.
   run runStopOpsTest = init.then(createRunOf(1, Ops)).then(claim(1)).expect(not(canStop(w, 1)))

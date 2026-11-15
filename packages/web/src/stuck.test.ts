@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { CANCELED_BY_USER } from "@watchtower/contract";
 import { inProgressWatch, run } from "./test/fixtures.ts";
 import { MACHINES, type Machine, type MachineId } from "./processMap.ts";
 import { HEARTBEAT_LIMIT_MS, liveRows, marksOf, QUEUED_LIMIT_MS, WAITING_LIMIT_MS } from "./stuck.ts";
@@ -18,6 +19,11 @@ describe("marksOf", () => {
 
   it("marks a failed run", () => {
     expect(marksOf(inProgressWatch({ latestRun: run({ status: "failed" }) }), NOW)).toEqual([{ kind: "failed", text: "Failed" }]);
+  });
+
+  it("gives no Failed mark to a canceled run", () => {
+    const canceled = run({ status: "failed", error: CANCELED_BY_USER, stoppedAt: "2026-10-20T10:00:00.000Z" });
+    expect(marksOf(inProgressWatch({ latestRun: canceled }), NOW)).toEqual([]);
   });
 
   it("marks a running run with a heartbeat older than the limit, not one at the limit", () => {

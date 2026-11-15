@@ -9,7 +9,7 @@
 //                  extraction-fixed, or a message that starts
 //                  Fix the extraction "…" here (extraction ID: <id>).     fixed, one row for each extraction ID
 //                  extraction-dropped                                     rejected
-//                  run-failed (the user stopped the run)                  overrode
+//                  run-failed (the user stopped or canceled the run)      overrode
 //                  watch-done (Mark done)                                 overrode
 //                  any other message                                      overrode
 //                The close of a watch after the Drop or the File of its last unfiled extraction, or after the publish

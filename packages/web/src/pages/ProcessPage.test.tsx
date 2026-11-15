@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, cleanup, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { CANCELED_BY_USER } from "@watchtower/contract";
 import { CLOCK_MS, FALLBACK_LOAD_MS } from "../useLive.ts";
 import { HEARTBEAT_LIMIT_MS } from "../stuck.ts";
 import { inProgressWatch, issue, run, runnerState, sighting } from "../test/fixtures.ts";
@@ -516,6 +517,25 @@ describe("process page", () => {
       const table = await within(page(v)).findByRole("table");
       const prCell = () => within(table).getAllByRole("row")[1]!.querySelector("td[data-label='PR']")!;
       expect(prCell().textContent).toBe("Merged · 1h 0m");
+    });
+
+    it("shows canceled, not failed, in Newest run for a canceled run, and failed for a run that failed", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-10-25T12:00:00Z"));
+      const canceled = run({ id: "r1", kind: "dev", status: "failed", error: CANCELED_BY_USER, stoppedAt: ago(MIN), statusAt: ago(MIN) });
+      const failed = run({ id: "r2", kind: "dev", status: "failed", error: "no slot", stoppedAt: null, statusAt: ago(2 * MIN) });
+      const v = view(
+        fakeClient({ inProgress: async () => [inProgressWatch({ id: "w1", issue: "WT-1", latestRun: canceled }), inProgressWatch({ id: "w2", issue: "WT-2", latestRun: failed })] }),
+        "/process",
+      );
+      const table = await within(page(v)).findByRole("table");
+      const runCell = (key: string) =>
+        within(table)
+          .getAllByRole("row")
+          .find((r) => r.querySelector("a")?.textContent === key)!
+          .querySelector("td[data-label='Newest run']")!.textContent;
+      expect(runCell("WT-1")).toBe("dev · canceled · 1m 0s ");
+      expect(runCell("WT-2")).toBe("dev · failed · 2m 0s ");
     });
 
     it("filters by team, only with more than one team", async ({ signal }) => {

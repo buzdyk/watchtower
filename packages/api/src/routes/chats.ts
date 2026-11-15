@@ -229,7 +229,7 @@ type ChatTitleFacts = Pick<ChatListItem, "title" | "titleSource" | "titleRefresh
 type ChatListFacts = ChatTitleFacts & Pick<ChatListItem, "latestRun">;
 
 // The list facts of each chat by its id: the title and its source, the refresh request, the counts of the
-// extractions, and the status of the newest run.
+// extractions, and the status, the stop and the error of the newest run.
 async function listFacts(store: Reader, ids: string[]): Promise<Map<string, ChatListFacts>> {
   if (ids.length === 0) return new Map();
   const titleRows = await store
@@ -237,7 +237,7 @@ async function listFacts(store: Reader, ids: string[]): Promise<Map<string, Chat
     .from(chats)
     .where(inArray(chats.id, ids));
   const runRows = await store
-    .select({ chatId: runs.chatId, prompt: runs.prompt, status: runs.status })
+    .select({ chatId: runs.chatId, prompt: runs.prompt, status: runs.status, stoppedAt: runs.stoppedAt, error: runs.error })
     .from(runs)
     .where(inArray(runs.chatId, ids))
     .orderBy(asc(runs.createdAt), asc(runs.seq));
@@ -262,14 +262,14 @@ async function listFacts(store: Reader, ids: string[]): Promise<Map<string, Chat
           titleSource: row.summaryTitle === null ? "prompt" : "summary",
           titleRefreshing: row.titleRequestedAt !== null,
           extractions: { filed: n?.filed ?? 0, total: n?.total ?? 0 },
-          latestRun: latest ? { status: latest.status } : null,
+          latestRun: latest ? { status: latest.status, stoppedAt: latest.stoppedAt, error: latest.error } : null,
         },
       ];
     }),
   );
 }
 
-// The list facts of each chat: the title facts and the status of the newest run.
+// The list facts of each chat: the title facts and the status, the stop and the error of the newest run.
 async function toListItems(store: Reader, rows: Chat[]): Promise<ChatListItem[]> {
   const facts = await listFacts(store, rows.map((r) => r.id));
   return rows.map((chat) => ({ ...chat, ...facts.get(chat.id)! }));
