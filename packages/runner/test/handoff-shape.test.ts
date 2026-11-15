@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_TEAM_SETTINGS, HandoffShape } from "@watchtower/contract";
 import { createGitHub } from "../src/github.ts";
-import { branchLineCounts, createHandoffShape, pickShape, rangeLineCounts, type ShapeThresholds } from "../src/handoff-shape.ts";
+import { branchLineCounts, createHandoffShape, pickShape, rangeLineCounts, type ShapeThresholds, teamHandoffShape } from "../src/handoff-shape.ts";
 import { afterRound, reviewRange } from "../src/review-range.ts";
 import { AFTER_MERGE_STATE, type BranchFile, createJev, type HandoffAnswer, handoffFilesText, handoffState, type JevPort } from "../src/jev.ts";
 import handoff from "../src/jev-handoff.json" with { type: "json" };
@@ -275,6 +275,23 @@ describe("the pick of the shape of a handoff run (the first Contract table of WT
     expect(await pick("run1", input)).toMatchObject({ proofReason: "jev-unsure", reviewReason: "jev-unsure", outputThreshold: 0.8, lightThreshold: 0.8 });
     thresholds = { output: 0.6, light: 0.65, skimMaxLines: 50 };
     expect(await pick("run1", input)).toMatchObject({ proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", outputThreshold: 0.6, lightThreshold: 0.65 });
+  });
+
+  // WT-921 N1: a settings version that comes during the Jev call gives the shape its cap and its thresholds both.
+  it("a settings version that comes during the Jev call gives the shape the cap and the skimMaxLines of that version", async () => {
+    let settings = { ...DEFAULT_TEAM_SETTINGS, maxHandoffRounds: 2, skimMaxLines: 50 };
+    const jev = {
+      routing: vi.fn(),
+      extraction: vi.fn(),
+      injection: vi.fn(),
+      handoff: vi.fn(async () => {
+        settings = { ...settings, maxHandoffRounds: 4, skimMaxLines: 80 };
+        return jevAnswer(0.9, 0.9);
+      }),
+    } satisfies JevPort;
+    const lineCounts = async () => ({ files: FILES, paths: FILES.map((f) => f.path) });
+    const pick = teamHandoffShape({ jev, settings: () => settings, lineCounts, log: () => {} });
+    expect(await pick("run1", input)).toMatchObject({ maxRounds: 4, skimMaxLines: 80 });
   });
 
   it("a full review path with a Jev answer records the light threshold, and full with the reason review-path", async () => {

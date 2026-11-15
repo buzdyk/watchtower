@@ -194,11 +194,11 @@ export function createHandoffShape({
   log: (message: string) => void;
 }) {
   return async (runId: string, { fullHandoff, worktree, base, title, description, range }: HandoffShapeInput, signal?: AbortSignal): Promise<HandoffShape> => {
-    const cap = maxRounds();
+    // Each return reads the cap with no await before it, so a shape holds one version of the settings.
     // The user override: no git read and no Jev call.
-    if (fullHandoff) return pickShape({ fullHandoff, answer: null, maxRounds: cap });
+    if (fullHandoff) return pickShape({ fullHandoff, answer: null, maxRounds: maxRounds() });
     // No token: the pick ends at rule 2, so the runner reads no branch files.
-    if (!jev) return pickShape({ fullHandoff, answer: null, maxRounds: cap, range: range && { ...range, files: null } });
+    if (!jev) return pickShape({ fullHandoff, answer: null, maxRounds: maxRounds(), range: range && { ...range, files: null } });
     let files: BranchFile[];
     let paths: string[];
     try {
@@ -206,7 +206,7 @@ export function createHandoffShape({
     } catch (err) {
       const what = range ? `the files of ${range.from.slice(0, 7)}..${range.to.slice(0, 7)}` : `the branch files against ${base}`;
       log(`run ${runId}: ${what}: ${message(err)}. The handoff gets the safe shape.`);
-      return pickShape({ fullHandoff, answer: null, maxRounds: cap, range: range && { ...range, files: null } });
+      return pickShape({ fullHandoff, answer: null, maxRounds: maxRounds(), range: range && { ...range, files: null } });
     }
     const read = range && { ...range, files: files.map((f) => f.path).slice(0, REVIEW_RANGE_FILES_MAX) };
     let answer: HandoffAnswer;
@@ -215,11 +215,12 @@ export function createHandoffShape({
     } catch (err) {
       if (signal?.aborted) throw err;
       log(`run ${runId}: jev handoff: ${message(err)}. The handoff gets the safe shape.`);
-      return pickShape({ fullHandoff, answer: null, maxRounds: cap, range: read });
+      return pickShape({ fullHandoff, answer: null, maxRounds: maxRounds(), range: read });
     }
     // Rule 4 reads each path of the branch, also the paths that do not go to Jev.
     const matched = reviewPathMatches([...files.map((f) => f.path), ...paths], reviewPaths());
     const at = thresholds();
+    const cap = maxRounds();
     return pickShape({ fullHandoff, answer, small: smallBranch(files, at.skimMaxLines), reviewPaths: matched, thresholds: at, range: read, maxRounds: cap });
   };
 }
