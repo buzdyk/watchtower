@@ -351,7 +351,7 @@ type CleanupRow = {
   after?: "path-fails" | "lstat-fails" | "dir" | "appears";
   exitCode?: number;
   exits?: number;
-  // The lock goes with the git of the merge step, after the wait of exits: another process removed it.
+  // The lock goes with the git of the merge step, after the wait of exits.
   lockGoes?: boolean;
   sleeps?: number;
   cleanup: ((proc: string) => LockCleanup) | null;

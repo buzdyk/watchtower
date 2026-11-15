@@ -672,7 +672,7 @@ export function createOps({
         return { removed: true };
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-          output += `${path} went before its removal: another process removed it.\n`;
+          output += `${path} went before its removal.\n`;
           return undefined;
         }
         const error = (err as Error).message;
