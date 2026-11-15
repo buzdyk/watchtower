@@ -716,7 +716,6 @@ describe("createClaim", () => {
         return out;
       };
 
-      // Same commit, only behind, only ahead: fastForward runs before the pick, and the run starts.
       for (const moved of [{ ahead: 0, behind: 0 }, { ahead: 0, behind: 2 }, { ahead: 3, behind: 0 }]) {
         it(`fast-forwards the branch before the pick and starts the run: ${moved.ahead} ahead, ${moved.behind} behind`, async () => {
           const claimed = run({ kind: "handoff", handoffShape: null });
@@ -753,8 +752,8 @@ describe("createClaim", () => {
         });
       }
 
-      // The case of PR #429: the local branch is behind the PR head by 300 added lines. The pick reads the counts of
-      // HEAD, so a pick before the fast-forward gives skim.
+      // The pick reads the line counts of HEAD. A pick before the fast-forward reads a HEAD 300 added lines short, and
+      // gives skim.
       it("gives no skim review to a branch that is behind origin by 300 added lines", async () => {
         const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.5 })) } satisfies JevPort;
         const head = { added: 3 };
