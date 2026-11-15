@@ -374,10 +374,10 @@ function JevTables({ agreement: { extraction, handoff } }: { agreement: JevAgree
   return (
     <>
       <p className="metrics-note">
-        Extraction hint: the top action of the hint against the final action, by the week of the decision. Handoff shape: the review
-        and the proof of the pick against what the handoff run found, by the week of the run. Only the reviews that Jev picked
-        count, not the reviews that a rule forced. The weeks start on Monday, in UTC. The
-        first and the last week count only the days in the range.
+        Extraction hint: the top action of the hint against the final action, by the week of the decision. Only the decisions
+        of the user count. Handoff shape: the review and the proof of the pick against what the handoff run found, by the week
+        of the run. Only the reviews that Jev picked count, not the reviews that a rule forced. The weeks start on Monday, in
+        UTC. The first and the last week count only the days in the range.
       </p>
       {extraction.length > 0 && (
         <Table

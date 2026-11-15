@@ -124,6 +124,11 @@ describe("Metrics page", () => {
     ]);
   });
 
+  it("Jev: the note tells that only the decisions of the user count", async () => {
+    const v = view(fakeClient({ metricsJev: () => Promise.resolve(METRICS_JEV) }), `${RANGE}&tab=jev`);
+    expect(await within(page(v)).findByText(/Only the decisions of the user count\./)).toBeVisible();
+  });
+
   it("Jev: the note tells that only the reviews that Jev picked count", async () => {
     const v = view(fakeClient({ metricsJev: () => Promise.resolve(METRICS_JEV) }), `${RANGE}&tab=jev`);
     expect(await within(page(v)).findByText(/Only the reviews that Jev picked count, not the reviews that a rule forced\./)).toBeVisible();
