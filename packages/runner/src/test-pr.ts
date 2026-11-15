@@ -1,7 +1,7 @@
 import { isClosed, RELEASE_TEST_BRANCH, type Team, type Watch } from "@watchtower/contract";
 import type { GitHubPort } from "./github.ts";
 import { ACTIVE } from "./order.ts";
-import type { LinearPort } from "./linear.ts";
+import { LinearDeletedIdError, type LinearPort } from "./linear.ts";
 import { isTestPrUrl, prOf } from "./pr-url.ts";
 import { stableIssueId } from "./publish.ts";
 import type { TeamClient } from "./team.ts";
@@ -36,6 +36,10 @@ const ISSUE_DESCRIPTION = [
   "",
   "The runner made it, and starts its watch. The runs that a check run starts on the test PR write to this issue. Keep it open.",
 ].join("\n");
+
+// The ids that the runner tries for a new issue of the test PR, as long as each gives a closed, archived or deleted
+// issue.
+const TEST_ISSUE_TRIES = 10;
 
 // The Linear status of a new issue of the test PR: open, and not a status that starts a scoping or a dev run.
 const ISSUE_STATUS = "In Review";
@@ -126,16 +130,37 @@ export function createTestPr({
   }
 
   // The open issue of the team with the title of the test PR in the store, the newest first, else a new issue. The id of
-  // the new issue comes from the team, the branch and the PR: the store syncs Linear about each 60 s, so a retry before
-  // the sync gets the issue that Linear made, not a second issue.
+  // the new issue comes from the team, the branch, the PR and a try number: the store syncs Linear about each 60 s, so a
+  // retry before the sync gets the issue that Linear made, not a second issue. createIssue gives back the issue with the
+  // id also when it is closed, archived or deleted: a person can close the test issue while the PR stays open. Such an
+  // issue takes no handoff run (claim), so the runner tries the id of the next try number. The tries of a retry give the
+  // same ids, so a retry also skips the closed issues and gets the same new issue.
   async function testIssue(pr: number): Promise<string> {
     const open = await openTestIssue();
     if (open) return open;
-    const key = await step("the Linear issue of the test PR", () =>
-      linear.createIssue({ id: stableIssueId(`test-pr:${team}:${RELEASE_TEST_BRANCH}:${pr}`), team, title: TEST_ISSUE_TITLE, description: ISSUE_DESCRIPTION, status: ISSUE_STATUS }),
-    );
-    log(`test PR: the runner made the Linear issue ${key}`);
-    return key;
+    for (let n = 0; n < TEST_ISSUE_TRIES; n++) {
+      const id = stableIssueId(`test-pr:${team}:${RELEASE_TEST_BRANCH}:${pr}${n ? `:${n}` : ""}`);
+      const key = await step("the Linear issue of the test PR", async () => {
+        try {
+          return await linear.createIssue({ id, team, title: TEST_ISSUE_TITLE, description: ISSUE_DESCRIPTION, status: ISSUE_STATUS });
+        } catch (err) {
+          if (err instanceof LinearDeletedIdError) return null;
+          throw err;
+        }
+      });
+      if (key === null) {
+        log(`test PR: the Linear issue with the id ${id} is deleted, so the runner makes another issue`);
+        continue;
+      }
+      const issue = await step(`the Linear read of ${key}`, () => linear.getIssue(key));
+      if (issue.archived || isClosed(issue)) {
+        log(`test PR: the Linear issue ${key} is ${issue.archived ? "archived" : issue.status || "closed"}, so the runner makes another issue`);
+        continue;
+      }
+      log(`test PR: the runner made the Linear issue ${key}`);
+      return key;
+    }
+    throw new StepError(`the Linear issue of the test PR failed: the issues of ${TEST_ISSUE_TRIES} tries are closed, archived or deleted`);
   }
 
   // The open watch of the issue takes the PR. Else a new watch: its first run holds the branch of the test PR and

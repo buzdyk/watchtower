@@ -6,7 +6,7 @@ import { ApiRequestError, ApiTimeoutError, DRAIN_MS, drainedError, type HandoffA
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { describe, expect, it, vi } from "vitest";
 import { createCheckout } from "../src/checkout.ts";
-import { LinearLastingError, type LinearIssue } from "../src/linear.ts";
+import { LinearDeletedIdError, LinearLastingError, type LinearIssue } from "../src/linear.ts";
 import { stableIssueId, textHash } from "../src/publish.ts";
 import { CONTRACT_STOP, PROJECT_CONTRACT_STOP } from "../src/claim.ts";
 import { fixedSettings } from "../src/config.ts";
@@ -10828,6 +10828,42 @@ describe("check runs", () => {
       expect(second).toBe(first);
       expect(first).toBe(stableIssueId("test-pr:WT:watchtower/release-checks:123"));
       expect(stableIssueId("test-pr:WT:watchtower/release-checks:124")).not.toBe(first);
+    });
+
+    // A person closed or deleted the test issue while the PR stays open. Linear gives back the issue with the id also
+    // when it is closed, and refuses the id of a deleted one. The runner tries the id of the next try number, and the
+    // watch starts on the new issue.
+    it.each([
+      [
+        "closed",
+        (linear: ReturnType<typeof setup>["linear"]) =>
+          linear.getIssue.mockImplementation(async (key: string) => ({ ...issue({ key }), status: key === "WT-200" ? "Done" : "In Review", closedAt: key === "WT-200" ? "2026-11-01T00:00:00.000Z" : null })),
+        "test PR: the Linear issue WT-200 is Done, so the runner makes another issue",
+      ],
+      [
+        "deleted",
+        (linear: ReturnType<typeof setup>["linear"]) =>
+          linear.createIssue.mockRejectedValueOnce(new LinearDeletedIdError('Linear could not create the issue "Release checks: the test PR": WT-199 has this id and is deleted.')),
+        `test PR: the Linear issue with the id ${stableIssueId("test-pr:WT:watchtower/release-checks:123")} is deleted, so the runner makes another issue`,
+      ],
+    ])("makes the Linear issue of the test PR again with another id when the issue with the id is %s, and starts the watch on the new issue", async (_state, gone, line) => {
+      const lines: string[] = [];
+      const { fake, runner, calls, github, linear } = setup({ queue: [checkRun()], env, script: passAll, repos, releaseCheckWrites: true, log: (l) => lines.push(l) });
+      withChecks(fake);
+      withTestPr(github, TEST_URL);
+      fake.issues.list.mockResolvedValue([]);
+      fake.watches.list.mockResolvedValue([]);
+      gone(linear);
+      await runner.claim();
+      await runner.idle();
+      const ids = linear.createIssue.mock.calls.map(([input]) => input.id);
+      expect(ids).toEqual([stableIssueId("test-pr:WT:watchtower/release-checks:123"), stableIssueId("test-pr:WT:watchtower/release-checks:123:1")]);
+      const made = linear.created.get(ids[1]!)!;
+      expect(fake.watches.create).toHaveBeenCalledTimes(1);
+      expect(fake.watches.create).toHaveBeenCalledWith(expect.objectContaining({ issue: made, branch: BRANCH }));
+      expect(lines).toContain(line);
+      expect(lines).toContain(`test PR: the runner made the Linear issue ${made}`);
+      expect(append(calls[0]!.options)).toContain("A write goes only to the test PR #123 and its watch.");
     });
 
     // ADR 0036: each check run reads release_check_writes of the store at its turn. The same check run is claimed three
