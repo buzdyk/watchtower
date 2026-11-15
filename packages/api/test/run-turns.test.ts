@@ -217,6 +217,21 @@ describe("the turn log", () => {
     expect((await turnsOf(db, run.id))[1]).toMatchObject({ n: 2, queuedAt: newer!.createdAt, wakeupReason: "question-answered" });
   });
 
+  it("a cut turn that is not a chat turn gets the pending answers: it waits from the later answer or end of the turn before it", async () => {
+    const { client, db } = await setup();
+    const run = await claimed(client);
+    const question = await client.questions.create(questionInput(run.id));
+    const interrupted = await client.runs.interrupt(run.id, "Drained.", { drained: true, runner: RUNNER });
+    const drained = await wakeupOf(db, run.id);
+    await sleep(5);
+    await client.questions.answer(question.id, { optionKey: "a" });
+    const answer = (await pendingOf(db, run.id)).find((w) => w.reason === "question-answered")!;
+    expect(Date.parse(answer.createdAt)).toBeGreaterThan(Date.parse(interrupted.statusAt));
+    await client.runs.update(run.id, { status: "running", error: null, wakeupId: drained.id, runner: RUNNER });
+    const due = Date.parse(answer.createdAt) > Date.parse(interrupted.statusAt) ? answer.createdAt : interrupted.statusAt;
+    expect((await turnsOf(db, run.id))[1]).toMatchObject({ n: 2, queuedAt: due, wakeupReason: "drained" });
+  });
+
   it("a retry of the same change to running starts no second turn", async () => {
     const { client, db } = await setup();
     const run = await claimed(client);
