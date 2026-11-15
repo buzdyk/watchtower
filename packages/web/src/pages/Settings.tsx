@@ -205,7 +205,7 @@ const HINTS: Record<SettingKey, string> = {
   maxRuns: "The most agent turns of the runner at a time, besides the forced slot. The --max-runs flag of serve goes over it.",
   releaseTestPr: "The number of the test PR of the release checks. Empty: a check run has no test tools.",
   outputProofThreshold:
-    "From 0 to 1. A handoff run gets output proof, with no screenshots, when Jev gives output proof a probability at or above it. With output proof, the size rule gives skim review to a branch with no more changed lines than the skim size limit, when the PR touches no full review path.",
+    "From 0 to 1. A handoff run gets output proof, with no screenshots, when Jev gives output proof a probability at or above it. With output proof, the size rule gives skim review to a branch with no more changed lines in its code files than the skim size limit, when the PR touches no full review path.",
   lightReviewThreshold:
     "From 0 to 1. A handoff run gets light review when Jev gives light review a probability at or above it, and the PR touches no full review path, unless the size rule gives skim review.",
   skimMaxLines:
@@ -233,7 +233,7 @@ const issueKey = (path: string): SettingKey | null => {
   return root === "settings" && key && key in SETTING_LABELS ? (key as SettingKey) : null;
 };
 
-// One Save sends the note and all eleven keys as one new version, with base the number of the current version. newest
+// One Save sends the note and all twelve keys as one new version, with base the number of the current version. newest
 // is the number of the newest version of the list, which loads again on a new version.
 function SettingsForm({
   team,

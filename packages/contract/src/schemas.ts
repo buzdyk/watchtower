@@ -853,8 +853,8 @@ const ShapeFields = z
     // The paths of the branch that matched the fullReviewPaths of the settings of the team at the pick (rule 4),
     // sorted, at most REVIEW_PATHS_MAX. [] when none matched. Null when no Jev answer.
     reviewPaths: z.array(z.string().min(1)).max(REVIEW_PATHS_MAX).nullable(),
-    // The added and removed lines of the files that the pick read (WT-916): of the files that match no testPaths glob of
-    // the settings of the team at the pick, and of the files that match one. A binary file has no lines. Null when no
+    // The added and removed lines of the files that the pick read: of the files that match no testPaths glob of the
+    // settings of the team at the pick, and of the files that match one. A binary file has no lines. Null when no
     // Jev answer.
     codeLines: z.number().int().min(0).nullable(),
     testLines: z.number().int().min(0).nullable(),
@@ -936,8 +936,9 @@ export const HandoffShape = ShapeFields.superRefine((shape, ctx) => {
 });
 // The shape of a stored run. A shape from before the thresholds or the size limit has no key for them: the read gives
 // OLD_SHAPE_THRESHOLD and OLD_SHAPE_SKIM_MAX_LINES with a Jev answer, and null with none. A shape from before WT-845
-// has no reviewPaths key, and a shape from before WT-916 has no codeLines and no testLines key: the read gives null. The read does not check rules 3 and 4, so that a stored shape does not
-// make its run unreadable. A write uses HandoffShape.
+// has no reviewPaths key, and a shape from before WT-916 has no codeLines and no testLines key: the read gives null.
+// The read does not check rules 3 and 4, so that a stored shape does not make its run unreadable. A write uses
+// HandoffShape.
 export const StoredHandoffShape = z.preprocess((value) => {
   if (typeof value !== "object" || value === null) return value;
   const shape = value as Record<string, unknown>;

@@ -518,7 +518,7 @@ describe("settings page", () => {
     expect(output).toHaveValue("0.8");
     expect(light).toHaveValue("0.8");
     expect(output).toHaveAccessibleDescription(expect.stringContaining("gets output proof"));
-    expect(output).toHaveAccessibleDescription(expect.stringContaining("no more changed lines than the skim size limit, when the PR touches no full review path"));
+    expect(output).toHaveAccessibleDescription(expect.stringContaining("no more changed lines in its code files than the skim size limit, when the PR touches no full review path"));
     expect(output).not.toHaveAccessibleDescription(expect.stringMatching(/\d+ changed lines/));
     expect(light).toHaveAccessibleDescription(expect.stringContaining("gets light review"));
     await user.clear(output);

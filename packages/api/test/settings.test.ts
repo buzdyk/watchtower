@@ -63,8 +63,8 @@ const SEED: TeamSettings = {
     "packages/runner/test/bundles.test.ts",
     "packages/runner/test/settings.test.ts",
   ],
-  // The seed has no fullReviewPaths, no threshold keys and no skimMaxLines: the read gives the defaults (ADR 0036,
-  // Read).
+  // The seed has no fullReviewPaths, no testPaths, no threshold keys and no skimMaxLines: the read gives the defaults
+  // (ADR 0036, Read).
   fullReviewPaths: [
     "packages/runner/src/gate.ts",
     "packages/contract/src/merge.ts",
@@ -80,7 +80,6 @@ const SEED: TeamSettings = {
     "packages/runner/src/test-tools.ts",
     "packages/runner/src/pr-url.ts",
   ],
-  // The seed has no testPaths either (WT-916).
   testPaths: ["**/test/**", "**/tests/**", "**/__tests__/**", "**/spec/**", "**/*.test.*", "**/*.spec.*", "**/*_test.*", "**/test_*.*"],
   maxRuns: 5,
   releaseTestPr: null,

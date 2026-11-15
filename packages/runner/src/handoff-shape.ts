@@ -101,7 +101,7 @@ export function branchLines(files: HandoffFile[]): BranchLines {
 }
 
 // The size rule of ADR 0031: each code file of the branch has line counts (no binary file), and the added and removed
-// lines of the code files are at most maxLines. A test file does not count (WT-916).
+// lines of the code files are at most maxLines. A test file does not count.
 export function smallBranch(files: HandoffFile[], maxLines: number): boolean {
   let lines = 0;
   for (const { added, removed, test } of files) {

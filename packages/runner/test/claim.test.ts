@@ -649,7 +649,6 @@ describe("createClaim", () => {
       expect(input.prompt).not.toContain(BLOCKS.shotsProof.replaceAll("{{pr}}", "9"));
     });
 
-    // WT-916: the stored shape has the code lines and the test lines that the pick used, for the comparison of WT-877.
     it("stores the code lines and the test lines of the pick in the handoff_shape of the run", async () => {
       const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.5 })) } satisfies JevPort;
       const files = [

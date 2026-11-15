@@ -40,7 +40,7 @@ function setup({
   files = FILES,
   jev = true,
   reviewPaths = () => REVIEW_PATHS,
-  // No test globs: the cases before WT-916 count each file as code. The cases of WT-916 give the globs.
+  // No test globs by default: each file counts as code.
   testPaths = () => [],
   thresholds = () => THRESHOLDS,
 }: {
@@ -648,7 +648,6 @@ describe("the Jev handoff call", () => {
   });
 });
 
-// WT-916: the lines of the test files do not count as size, and Jev gets them apart from the code lines.
 describe("the test files of the pick of the shape", () => {
   const TESTS = DEFAULT_TEAM_SETTINGS.testPaths;
   // 40 code lines and 120 test lines: 160 lines in all.

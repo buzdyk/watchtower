@@ -35,7 +35,7 @@ export const TeamSettings = z.strictObject({
   // The globs of the paths that give a handoff run the full review (ADR 0031, rule 4): the files that change what a
   // run can do. Each pick reads them. Empty: rule 4 never applies.
   fullReviewPaths: z.array(HoldGlob),
-  // The globs of the test files (WT-916): the size rule counts only the lines of the other files, and the Jev state of
+  // The globs of the test files: the size rule counts only the lines of the other files, and the Jev state of
   // the handoff call gives the lines of the test files apart. A path that no glob matches counts as code. Each pick
   // reads them.
   testPaths: z.array(HoldGlob),
@@ -45,11 +45,11 @@ export const TeamSettings = z.strictObject({
   releaseTestPr: z.number().int().positive().max(INT4_MAX).nullable(),
   // The thresholds of the pick of the shape of a handoff run (ADR 0031, rule 3). At or above it, the pOutput of Jev
   // gives output proof, and the pLight of Jev gives light review, unless the size rule gives skim review: with output
-  // proof, a branch of at most skimMaxLines changed lines gets skim. Each pick reads them.
+  // proof, a branch of at most skimMaxLines changed lines in its code files gets skim. Each pick reads them.
   outputProofThreshold: z.number().min(0).max(1),
   lightReviewThreshold: z.number().min(0).max(1),
-  // The limit of the size rule (ADR 0031): the most added and removed lines of a branch that gets skim review. Each
-  // pick reads it.
+  // The limit of the size rule (ADR 0031): the most added and removed lines of the code files of a branch that gets
+  // skim review. The lines of the test files do not count. Each pick reads it.
   skimMaxLines: z.number().int().min(0).max(INT4_MAX),
 });
 

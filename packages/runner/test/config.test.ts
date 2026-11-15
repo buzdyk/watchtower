@@ -106,7 +106,6 @@ describe("the settings of the team", () => {
     expect(lines).toContain("test_paths: none (store v1)");
   });
 
-  // WT-916: a save of the settings page makes a new version, and the next pick counts the lines with its test_paths.
   it("gives the test_paths of a new version to the next pick of a handoff shape: the count of the code lines and the size rule", async () => {
     const api = fakeApi(version(1, {}), version(2, { testPaths: ["e2e/**"] }), version(3, { testPaths: ["docs/**"] }));
     const { settings, lines } = holder(api);

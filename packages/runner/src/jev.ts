@@ -31,7 +31,7 @@ export type InjectionAnswer = { model: string; p: number };
 // A file that the branch of a PR changes, with its count of added and removed lines. The counts are null for a
 // binary file.
 export type BranchFile = { path: string; added: number | null; removed: number | null };
-// A file of the branch, and test: its path matches a testPaths glob of the settings of the team (WT-916).
+// A file of the branch, and test: its path matches a testPaths glob of the settings of the team.
 export type HandoffFile = BranchFile & { test: boolean };
 // The state of the handoff call (ADR 0031): the issue of the PR and the files of its branch. No diff, no file content.
 // afterMerge: the run reviews again only the changes of its own of a merge after a review round (the range of the
@@ -124,11 +124,9 @@ export const lineTotals = (files: HandoffFile[]) => {
   return totals;
 };
 
-// The files of a handoff, at most BRANCH_FILES of them, after a line with the totals over all the files, also the
-// files after the cut. The totals give the lines of the code files and the lines of the test files apart, and the
-// line of a test file starts with "test", so Jev does not read the tests of a change as a large change (WT-916). A
-// binary file has no line counts: the totals line gives the count of binary files, so Jev does not read the line
-// counts as the counts of all the files.
+// The files of a handoff, at most BRANCH_FILES, after a totals line over all the files. The totals give the code lines
+// and the test lines apart, and the line of a test file starts with "test". A binary file has no line counts: the
+// totals line counts the binary files.
 export const handoffFilesText = (files: HandoffFile[]) => {
   if (files.length === 0) return "No branch files.";
   const binary = (f: BranchFile) => f.added === null || f.removed === null;
