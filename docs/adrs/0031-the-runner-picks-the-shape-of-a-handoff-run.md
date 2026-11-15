@@ -50,9 +50,8 @@ answered, the two probabilities `pOutput` and `pLight`, the thresholds `outputTh
 `reviewPaths`: the paths of the branch that matched a full review path (rule 4), sorted, at most
 20, and `[]` when no path matched. With no Jev answer, all seven are null. It also holds
 `maxRounds`, the `maxHandoffRounds` of the settings at the pick, also with no Jev answer.
-`Run.handoffShape`
-stores it. It is null for a run that is not a handoff run, and null until the runner picks the
-shape. A stored shape with a Jev answer and no threshold keys reads 0.8 for each threshold. A
+`Run.handoffShape` stores the shape. It is null for a run that is not a handoff run, and null
+until the runner picks the shape. A stored shape with a Jev answer and no threshold keys reads 0.8 for each threshold. A
 stored shape with a Jev answer and no `skimMaxLines` key reads 50. A stored shape with no
 `reviewPaths` key reads null. With no Jev answer, the read gives null for these keys. A stored
 shape with no `maxRounds` key reads null, and its blocks get the default cap, 2.
@@ -186,20 +185,6 @@ the skills that the blocks of its shape call. It does not list `handoff-pr`. A `
 lists only `proof-pr`, and the system prompt of a `skim` run says that the main agent holds the
 two seats.
 
-### The round cap
-
-Code with a race can give a new blocker after each fix, so a review that re-grills until it finds
-no blocker can go on with no end. The `maxRounds` of the shape caps the review rounds of a
-handoff run after its first review. A round fixes the open blocking findings, then re-grills the
-fixes and gives the verdicts. The fixes of step 2 and their re-grill in step 3 are round 1. The
-first message of the run gives the cap: the runner writes it into step 3 of each review block and
-into step 6, and step 2 and step 4 apply the cap of step 3. After the last round, the run fixes
-no more. With a cap of 0, the run fixes no blocking finding in step 2. Each blocking finding that is still open goes to the user with `ask_question`,
-with the options to fix it in this PR (one more round), to file it or to accept it. The context
-of the question gives the mechanism of the finding and the rounds before it. The run fixes it
-again only when the user picks fix. The cap applies to the rounds of one run, not to the handoff
-runs of one PR.
-
 A handoff run that started with `/handoff-pr <PR number>`, before the runner picked shapes, has no
 shape. The runner does not pick a shape for it, and on each resume its session keeps the skill
 list of ADR 0009, `handoff-pr` included.
@@ -215,6 +200,21 @@ Rejected:
 - The diff or the file content in the Jev call: Jev can keep the text that it gets
   ([ADR 0015](0015-the-text-that-goes-to-jev.md)), and the paths with their line counts are
   enough to judge the size and the kind of a PR.
+
+### The round cap
+
+Code with a race can give a new blocker after each fix, so a review that re-grills until it finds
+no blocker can go on with no end. The `maxRounds` of the shape caps the review rounds of a
+handoff run after its first review. A round fixes the open blocking findings, then re-grills the
+fixes and gives the verdicts. The fixes of step 2 and their re-grill in step 3 are round 1. The
+first message of the run gives the cap: the runner writes it into step 3 of each review block and
+into step 6, and step 2 and step 4 apply the cap of step 3. After the last round, the run fixes
+no more. With a cap of 0, the run fixes no blocking finding in step 2. Each blocking finding
+that is still open goes to the user with `ask_question`, with the options to fix it in this PR
+(one more round), to file it or to accept it. The context of the question gives the mechanism of
+the finding and the rounds before it. The run fixes it
+again only when the user picks fix. The cap applies to the rounds of one run, not to the handoff
+runs of one PR.
 
 ### The outcome record
 
