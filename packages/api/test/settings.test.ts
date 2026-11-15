@@ -234,11 +234,14 @@ describe("team settings", () => {
 
   // The hold paths of a WT save with autoMerge "rules" keep each default hold path (ADR 0036, Hold paths). The check
   // runs after the glob shape check and before the 409 checks.
-  it("a WT write with autoMerge rules keeps each default hold path, or gets 400 that names each missing path", async () => {
+  const writer = (call: Awaited<ReturnType<typeof setup>>["call"]) => (team: string, base: number | null, s: TeamSettings) =>
+    call("POST", `/teams/${team}/settings/versions`, { base, note: "", settings: s });
+  const dropped = SEED.mergeHoldPaths.filter((p) => p !== "docs/adrs/**" && p !== "packages/runner/src/gate.ts");
+
+  it("a WT write with autoMerge rules that drops a default hold path gets 400 that names each missing path", async () => {
     const { call } = await setup();
-    const write = (team: string, base: number | null, s: TeamSettings) => call("POST", `/teams/${team}/settings/versions`, { base, note: "", settings: s });
-    const dropped = SEED.mergeHoldPaths.filter((p) => p !== "docs/adrs/**" && p !== "packages/runner/src/gate.ts");
-    // WT, rules, a list that drops two: 400 on mergeHoldPaths, and no version.
+    const write = writer(call);
+    // A list that drops two: 400 on mergeHoldPaths, and no version.
     const res = await write("WT", 1, { ...SEED, autoMerge: "rules", mergeHoldPaths: dropped });
     expect(res.status).toBe(400);
     expect(res.body).toEqual({
@@ -252,14 +255,27 @@ describe("team settings", () => {
     expect(bad.status).toBe(400);
     expect(issues(bad.body)).toEqual([expect.stringMatching(/^settings\.mergeHoldPaths\.0: /)]);
     expect((await call("GET", "/teams/WT/settings/versions")).body).toHaveLength(1);
-    // WT, never, a list that drops two: 201.
-    expect((await write("WT", 1, { ...SEED, mergeHoldPaths: dropped })).status).toBe(201);
-    // WT, rules, a list that keeps each path through a wider glob: 201.
+  });
+
+  it("a WT write with autoMerge rules that keeps each default hold path gets 201", async () => {
+    const { call } = await setup();
+    const write = writer(call);
+    // A list that keeps each path through a wider glob.
     const wider = [...SEED.mergeHoldPaths.filter((p) => !p.startsWith("packages/runner/src/")), "packages/runner/src/**"];
-    expect((await write("WT", 2, { ...SEED, autoMerge: "rules", mergeHoldPaths: wider })).status).toBe(201);
-    // WT, rules, the default list: 201.
-    expect((await write("WT", 3, { ...SEED, autoMerge: "rules" })).status).toBe(201);
-    // Another team, rules, a list that drops nearly each default hold path: 201.
+    expect((await write("WT", 1, { ...SEED, autoMerge: "rules", mergeHoldPaths: wider })).status).toBe(201);
+    // The default list.
+    expect((await write("WT", 2, { ...SEED, autoMerge: "rules" })).status).toBe(201);
+  });
+
+  it("a WT write with autoMerge never does not check the hold paths", async () => {
+    const { call } = await setup();
+    expect((await writer(call)("WT", 1, { ...SEED, mergeHoldPaths: dropped })).status).toBe(201);
+  });
+
+  it("a write of another team does not check the hold paths", async () => {
+    const { call } = await setup();
+    const write = writer(call);
+    // Rules, a list that drops nearly each default hold path, then an empty list.
     expect((await write("NS", null, { ...settings, autoMerge: "rules" })).status).toBe(201);
     expect((await write("NS", 1, { ...settings, mergeHoldPaths: [] })).status).toBe(201);
   });
