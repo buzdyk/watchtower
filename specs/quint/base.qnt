@@ -35,7 +35,8 @@ module base {
   // Who answered a question. The code stores "user" for both a person and the overseer: the
   // overseer answers through the same api. The model keeps them apart. ByRunner: only the merge check
   // of the runner that merges a PR (pr.qnt). It answers no question and decides nothing. ByWatchtower: the api
-  // closes an open question of a run that a refused resume fails (issue.qnt, WT-704). Its answer has no wakeup.
+  // closes an open question of a run that fails and reads no answer: a refused resume (issue.qnt, WT-704), or the
+  // interrupt at LIMIT (interruptRun, WT-897). Its answer has no wakeup.
   type Answerer = Nobody | ByUser | ByOverseer | ByRunner | ByWatchtower
 
   type PrStatus = NoPr | PrOpen | PrMerged | PrClosed
@@ -472,13 +473,20 @@ module base {
     if (back) giveBack(z, r) else z
   }
 
+  // closeRunQuestions in packages/api/src/routes/runs.ts (WT-704): each open question of r gets an answer from
+  // watchtower, with no wakeup. The failed run reads no answer, so an open question would block Mark done and have no
+  // run to resume.
+  pure def closeQuestions(x: World, r: int): World =
+    openQuestions(x, r).fold(x, (y, q) => setQuestion(y, q, z => { ...z, status: Answered, answeredBy: ByWatchtower, answeredAt: x.clock }))
+
   // POST /runs/:id/interrupt from the process by. 409 (no change) when the run is not running, or when it
-  // has a turn of a process other than by. by 0: no process check (the heartbeat check).
+  // has a turn of a process other than by. by 0: no process check (the heartbeat check). The interrupt that fails the
+  // run at LIMIT closes its open questions in the same write.
   pure def interruptRun(x: World, r: int, reason: WakeupReason, by: int): World =
     if (x.runs.get(r).status != Running) x
     else if (by != 0 and x.runs.get(r).inTurn and x.runs.get(r).turnBy != by) x
     else if (reason == RunnerRestarted and restartsInARow(x, r) >= LIMIT)
-      setRun(x, r, y => { ...y, status: Failed, inTurn: false, turnBy: 0 }).tick()
+      setRun(x, r, y => { ...y, status: Failed, inTurn: false, turnBy: 0 }).closeQuestions(r).tick()
     else {
       val k = { id: x.clock, reason: reason, runId: r, ref: 0, acked: false, delivered: true, given: 0 }
       { ...setRun(x, r, y => { ...y, status: Interrupted, inTurn: false, turnBy: 0 }), wakeups: x.wakeups.union(Set(k)), usagePause: x.usagePause or reason == UsageLimit }.tick()

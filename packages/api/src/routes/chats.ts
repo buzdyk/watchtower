@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, count, desc, eq, inArray, isNotNull, isNull, notInArray } from "drizzle-orm";
+import { and, asc, count, desc, eq, exists, inArray, isNotNull, isNull, ne, notInArray, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   ActivityListQuery,
@@ -14,8 +14,12 @@ import {
   CreateMessage,
   CreateSuggestion,
   type Extraction,
+  MAX_PENDING_CHAT_TITLE_TEXT,
   type Message,
+  type PendingChatTitle,
+  PendingChatTitlesQuery,
   type Run,
+  SetChatTitle,
   StartChatRun,
   type StartedChat,
   type Suggestion,
@@ -24,7 +28,7 @@ import {
   type WakeupReason,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
-import { chatFields, chats, extractions, fields, issues, questions, runs, wakeups, watches } from "../db/schema.ts";
+import { chatFields, chats, extractions, fields, issues, messages, questions, runs, wakeups, watches } from "../db/schema.ts";
 import { conflict, notFound, now, readBody, validate } from "../http.ts";
 import { startedBy, type Writer, writerOf } from "../writer.ts";
 import { ACTIVITY_RETENTION_DAYS, listWatchActivity } from "./activity.ts";
@@ -221,29 +225,197 @@ async function openChat(store: Store, id: string): Promise<Chat> {
 // The first line of the prompt of the first run, else "No prompt".
 const titleOf = (prompt: string | undefined) => prompt?.split("\n").find((line) => line.trim())?.trim() || "No prompt";
 
-// The list facts of each chat: the title, the status of the newest run and the count of unfiled extractions.
-async function toListItems(store: Reader, rows: Chat[]): Promise<ChatListItem[]> {
-  if (rows.length === 0) return [];
-  const ids = rows.map((r) => r.id);
+type ChatTitleFacts = Pick<ChatListItem, "title" | "titleSource" | "titleRefreshing" | "extractions">;
+type ChatListFacts = ChatTitleFacts & Pick<ChatListItem, "latestRun">;
+
+// The list facts of each chat by its id: the title and its source, the refresh request, the counts of the
+// extractions, and the status of the newest run.
+async function listFacts(store: Reader, ids: string[]): Promise<Map<string, ChatListFacts>> {
+  if (ids.length === 0) return new Map();
+  const titleRows = await store
+    .select({ id: chats.id, summaryTitle: chats.summaryTitle, titleRequestedAt: chats.titleRequestedAt })
+    .from(chats)
+    .where(inArray(chats.id, ids));
   const runRows = await store
     .select({ chatId: runs.chatId, prompt: runs.prompt, status: runs.status })
     .from(runs)
     .where(inArray(runs.chatId, ids))
     .orderBy(asc(runs.createdAt), asc(runs.seq));
-  const unfiled = await store
-    .select({ chatId: extractions.chatId, n: count() })
+  const counts = await store
+    .select({
+      chatId: extractions.chatId,
+      filed: sql<number>`count(*) filter (where ${inArray(extractions.status, ["filed", "fixed"])})`.mapWith(Number),
+      total: count(),
+    })
     .from(extractions)
-    .where(and(inArray(extractions.chatId, ids), eq(extractions.status, "unfiled")))
+    .where(and(inArray(extractions.chatId, ids), ne(extractions.status, "dropped")))
     .groupBy(extractions.chatId);
-  return rows.map((chat) => {
-    const of = runRows.filter((r) => r.chatId === chat.id);
-    const latest = of.at(-1);
-    return {
-      ...chat,
-      title: titleOf(of[0]?.prompt),
-      latestRun: latest ? { status: latest.status } : null,
-      unfiled: unfiled.find((u) => u.chatId === chat.id)?.n ?? 0,
-    };
+  return new Map(
+    titleRows.map((row) => {
+      const of = runRows.filter((r) => r.chatId === row.id);
+      const latest = of.at(-1);
+      const n = counts.find((c) => c.chatId === row.id);
+      return [
+        row.id,
+        {
+          title: row.summaryTitle ?? titleOf(of[0]?.prompt),
+          titleSource: row.summaryTitle === null ? "prompt" : "summary",
+          titleRefreshing: row.titleRequestedAt !== null,
+          extractions: { filed: n?.filed ?? 0, total: n?.total ?? 0 },
+          latestRun: latest ? { status: latest.status } : null,
+        },
+      ];
+    }),
+  );
+}
+
+// The list facts of each chat: the title facts and the status of the newest run.
+async function toListItems(store: Reader, rows: Chat[]): Promise<ChatListItem[]> {
+  const facts = await listFacts(store, rows.map((r) => r.id));
+  return rows.map((chat) => ({ ...chat, ...facts.get(chat.id)! }));
+}
+
+// The chat with its title facts, runs, suggestions, searches and waits.
+async function chatWithRuns(store: Reader, chat: Chat): Promise<ChatWithRuns> {
+  const owner = ofChat(chat.id);
+  const { latestRun: _, ...titleFacts } = (await listFacts(store, [chat.id])).get(chat.id)!;
+  const list = await selectRuns(store).where(eq(runs.chatId, chat.id)).orderBy(asc(runs.createdAt), asc(runs.seq));
+  return {
+    ...chat,
+    ...titleFacts,
+    runs: await toRuns(store, list),
+    suggestions: await listSuggestions(store, owner),
+    searches: await listSearches(store, owner),
+    messageWaits: await messageWaits(store, owner),
+    latestRunUnstarted: await latestRunUnstarted(store, owner),
+  };
+}
+
+// The summary title columns of a chat. 404 when the chat is not there.
+async function titleState(store: Reader, id: string) {
+  const row = await first(
+    store
+      .select({ summaryTitle: chats.summaryTitle, titleRequestedAt: chats.titleRequestedAt })
+      .from(chats)
+      .where(eq(chats.id, id))
+      .limit(1),
+  );
+  if (!row) throw notFound("chat");
+  return row;
+}
+
+// The user asks for a new summary title. The runner lists the request in the pending titles. A closed chat also takes
+// it: the title job starts no run.
+async function refreshTitle(store: Store, id: string): Promise<Chat> {
+  const chat = await requireChat(store, id);
+  const state = await titleState(store, chat.id);
+  if (state.titleRequestedAt !== null) throw conflict("a title request waits");
+  if (state.summaryTitle === null) throw conflict("the first title is not there yet");
+  await store.update(chats).set({ titleRequestedAt: now() }).where(eq(chats.id, chat.id));
+  return chat;
+}
+
+// The same instant: the store and the runner can give one instant in two text forms.
+const sameAt = (a: string, b: string) => new Date(a).getTime() === new Date(b).getTime();
+
+// The runner gives the summary title. requestedAt is the request that the title answers: the request of the chat, or
+// null for the first title of a chat with no summary title. Any other requestedAt is late, and the title is not stored.
+async function setTitle(store: Store, id: string, input: SetChatTitle): Promise<Chat> {
+  const chat = await requireChat(store, id);
+  const state = await titleState(store, chat.id);
+  const answers =
+    input.requestedAt === null
+      ? state.summaryTitle === null && state.titleRequestedAt === null
+      : state.titleRequestedAt !== null && sameAt(input.requestedAt, state.titleRequestedAt);
+  if (!answers) throw conflict("a newer request waits, or a title is there");
+  const [row] = await store
+    .update(chats)
+    .set({ summaryTitle: input.title, summaryTitleModel: input.model, summaryTitleAt: now(), titleRequestedAt: null })
+    .where(eq(chats.id, chat.id))
+    .returning(chatFields);
+  return row!;
+}
+
+// The messages of the main agent that a pending title reads.
+const PENDING_REPLIES = 3;
+
+// The chats of the team that wait for a summary title: the chats with a request, oldest request first, then the chats
+// with no summary title and a message of the main agent, newest first. At most limit. A chat with no run is not
+// listed: the usage of the title needs a run.
+export async function pendingChatTitles(store: Reader, team: Team, limit: number): Promise<PendingChatTitle[]> {
+  const hasRun = exists(store.select({ id: runs.id }).from(runs).where(eq(runs.chatId, chats.id)));
+  const requested = await store
+    .select({ id: chats.id, requestedAt: chats.titleRequestedAt })
+    .from(chats)
+    .where(and(eq(chats.team, team), isNotNull(chats.titleRequestedAt), hasRun))
+    .orderBy(asc(chats.titleRequestedAt), asc(chats.seq))
+    .limit(limit);
+  const firsts =
+    requested.length < limit
+      ? await store
+          .select({ id: chats.id, requestedAt: chats.titleRequestedAt })
+          .from(chats)
+          .where(
+            and(
+              eq(chats.team, team),
+              isNull(chats.summaryTitle),
+              isNull(chats.titleRequestedAt),
+              hasRun,
+              exists(
+                store
+                  .select({ id: messages.id })
+                  .from(messages)
+                  .where(and(eq(messages.chatId, chats.id), eq(messages.author, "agent"), isNull(messages.subagentId))),
+              ),
+            ),
+          )
+          .orderBy(desc(chats.createdAt), desc(chats.seq))
+          .limit(limit - requested.length)
+      : [];
+  const out: PendingChatTitle[] = [];
+  for (const chat of [...requested, ...firsts]) {
+    const runRows = await store
+      .select({ id: runs.id, prompt: runs.prompt })
+      .from(runs)
+      .where(eq(runs.chatId, chat.id))
+      .orderBy(asc(runs.createdAt), asc(runs.seq));
+    const replies = await store
+      .select({ text: messages.text })
+      .from(messages)
+      .where(and(eq(messages.chatId, chat.id), eq(messages.author, "agent"), isNull(messages.subagentId)))
+      .orderBy(asc(messages.createdAt), asc(messages.seq))
+      .limit(PENDING_REPLIES);
+    out.push({ chatId: chat.id, runId: runRows.at(-1)!.id, requestedAt: chat.requestedAt, ...titleText(runRows[0]!.prompt, replies.map((r) => r.text)) });
+  }
+  return out;
+}
+
+// The prompt and the replies, cut to MAX_PENDING_CHAT_TITLE_TEXT characters in all, in that order. A reply with no
+// room left is not in the list. A cut does not split a surrogate pair: the high half goes, so the text stays well
+// formed. A reply that the cut makes empty is not in the list.
+function titleText(prompt: string, replies: string[]): { prompt: string; replies: string[] } {
+  let left = MAX_PENDING_CHAT_TITLE_TEXT;
+  const take = (text: string) => {
+    let part = text.slice(0, left);
+    if (part.length < text.length && /[\uD800-\uDBFF]$/.test(part)) part = part.slice(0, -1);
+    left -= part.length;
+    return part;
+  };
+  const first = take(prompt);
+  const rest: string[] = [];
+  for (const reply of replies) {
+    if (left === 0) break;
+    const part = take(reply);
+    if (part) rest.push(part);
+  }
+  return { prompt: first, replies: rest };
+}
+
+// GET /runner/chat-titles/pending: the chats of the team that wait for a summary title, for the title job of the runner.
+export function chatTitleRoutes(db: Api) {
+  return new Hono().get("/pending", async (c) => {
+    const { team, limit } = validate(PendingChatTitlesQuery, c.req.query());
+    return c.json((await pendingChatTitles(db, team, limit)) satisfies PendingChatTitle[]);
   });
 }
 
@@ -272,16 +444,18 @@ export function chatRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION
     })
     .get("/:id", async (c) => {
       const chat = await requireChat(db, c.req.param("id"));
-      const owner = ofChat(chat.id);
-      const list = await selectRuns(db).where(eq(runs.chatId, chat.id)).orderBy(asc(runs.createdAt), asc(runs.seq));
-      return c.json({
-        ...chat,
-        runs: await toRuns(db, list),
-        suggestions: await listSuggestions(db, owner),
-        searches: await listSearches(db, owner),
-        messageWaits: await messageWaits(db, owner),
-        latestRunUnstarted: await latestRunUnstarted(db, owner),
-      } satisfies ChatWithRuns);
+      return c.json((await chatWithRuns(db, chat)) satisfies ChatWithRuns);
+    })
+    // The user asks for a new summary title: 202, the runner writes it later. The write changes the chats topic.
+    .post("/:id/title/refresh", async (c) => {
+      const chat = await db.write((tx) => refreshTitle(tx, c.req.param("id")));
+      return c.json((await chatWithRuns(db, chat)) satisfies ChatWithRuns, 202);
+    })
+    // The summary title of the runner. The write changes the chats topic.
+    .post("/:id/title", async (c) => {
+      const input = await readBody(c, SetChatTitle);
+      const chat = await db.write((tx) => setTitle(tx, c.req.param("id"), input));
+      return c.json(chat satisfies Chat);
     })
     // A new run for a message that no agent reads: the run gets the message when its agent gets a session. A
     // closed chat gets no run.

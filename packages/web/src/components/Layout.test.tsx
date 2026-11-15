@@ -46,24 +46,22 @@ describe("layout", () => {
     expect(css).toMatch(/\.sidebar\s*\{[^}]*height:\s*100vh;[^}]*overflow-y:\s*auto;/);
     // The nav has no start button, so it has no rules for one.
     expect(css).not.toMatch(/\.nav-add|\.nav-link-row/);
-    // The start button of the Chats page is a target of 2rem high, more than the 24px minimum of WCAG 2.5.8. Its caption
-    // gives its width.
-    expect(rule(".start-add")).toMatch(/min-height:\s*2rem;/);
+    // The New chat card of the Chats page is a target of at least 2rem high, more than the 24px minimum of WCAG 2.5.8.
+    const height = rule(".start-card")?.match(/min-height:\s*([\d.]+)rem;/);
+    expect(Number(height?.[1])).toBeGreaterThanOrEqual(2);
+    expect(rule(".start-card")).toMatch(/border:\s*1px dashed /);
     // The icon buttons of the rows are a target of 24px, the minimum of WCAG 2.5.8.
     expect(rule("button.icon-button")).toMatch(/min-width:\s*24px;[^}]*min-height:\s*24px;/);
     // The Close or Open button of a chat page keeps its height when the error line beside it wraps.
     expect(rule(".chat-actions")).toMatch(/align-items:\s*flex-start;/);
   });
 
-  it("puts the title of a page and its start button on one line, with the space of a plain title under them", () => {
+  it("has no title line with a start button", () => {
     // jsdom has no layout, so the test checks the rules.
-    const { css, rule } = stylesheet();
-    expect(rule(".page-head")).toMatch(/display:\s*flex;/);
-    // The start button stays on the title line on a narrow screen.
-    expect(rule(".page-head")).not.toMatch(/flex-wrap:\s*wrap/);
-    expect(rule(".page .page-head h1")).toMatch(/margin:\s*0;/);
-    // The runner rows have the same space under a title line as under a plain title.
-    expect(css).toMatch(/\.page h1 \+ \.runner-rows,\s*\.page-head \+ \.runner-rows\s*\{/);
+    const { css } = stylesheet();
+    expect(css).not.toMatch(/\.page-head|\.start-add/);
+    // The runner rows have their space under a title.
+    expect(css).toMatch(/\.page h1 \+ \.runner-rows\s*\{/);
   });
 
   it("opens and closes More with a click, and keeps it open on a page of More", async ({ signal }) => {
@@ -270,6 +268,47 @@ describe("layout", () => {
     list = [chatListItem(), chatListItem({ id: "c2" })];
     await act(async () => changes.change("chats"));
     expect(await within(side).findByRole("link", { name: /^Chats\s*2\s*open$/ })).toBeInTheDocument();
+  });
+
+  it("lists each open chat by its title under Chats, with a link to its page", async () => {
+    let list = [chatListItem({ title: "Logs of the runner crash" }), chatListItem({ id: "c2", title: "Look into the logs" })];
+    const v = view(fakeClient({ chats: async () => list }));
+    const side = v.getByRole("navigation", { name: "Main" });
+    const chats = await within(side).findByRole("list", { name: "Titles of the open chats" });
+    expect(within(chats).getAllByRole("link").map((l) => [l.textContent, l.getAttribute("href")])).toEqual([
+      ["Logs of the runner crash", "/chats/c1"],
+      ["Look into the logs", "/chats/c2"],
+    ]);
+    expect(within(chats).getByRole("link", { name: "Logs of the runner crash" })).toHaveAttribute("title", "Logs of the runner crash");
+    // The list is under the Chats link, in its item.
+    expect(chats.closest("li")).toBe(within(side).getByRole("link", { name: /^Chats\b/ }).closest("li"));
+    // A new title shows on a change of the chats, and with no open chat the list goes.
+    list = [chatListItem({ title: "A new title" })];
+    await act(async () => changes.change("chats"));
+    expect(await within(chats).findByRole("link", { name: "A new title" })).toBeInTheDocument();
+    list = [];
+    await act(async () => changes.change("chats"));
+    await waitFor(() => expect(within(side).queryByRole("list", { name: "Titles of the open chats" })).not.toBeInTheDocument());
+  });
+
+  it("ends a long chat title in an ellipsis, in a nav column that the title cannot make wider", () => {
+    // jsdom has no layout, so the test reads the rules. A grid column of auto grows to the width of a title on one
+    // line, and the nav then cuts the title with no ellipsis.
+    const { rule } = stylesheet();
+    expect(rule(".nav-links")).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\);/);
+    const title = rule(".nav-chat-title");
+    expect(title).toMatch(/overflow:\s*hidden;/);
+    expect(title).toMatch(/text-overflow:\s*ellipsis;/);
+    expect(title).toMatch(/white-space:\s*nowrap;/);
+  });
+
+  it("gives the sidenav list of the chat titles a name that the list of the Chats page does not have", async () => {
+    const v = view(fakeClient({ chats: async (params) => (params?.closed ? [] : [chatListItem({ title: "First chat" })]) }), "/chats");
+    const side = v.getByRole("navigation", { name: "Main" });
+    expect(await within(side).findByRole("list", { name: "Titles of the open chats" })).toBeInTheDocument();
+    const page = await v.findByRole("region", { name: "Chats" });
+    expect(await within(page).findByRole("list", { name: "Open chats" })).toBeInTheDocument();
+    expect(v.getAllByRole("list", { name: "Open chats" })).toHaveLength(1);
   });
 
   it("shows no count on a stage with no open watches", async () => {
