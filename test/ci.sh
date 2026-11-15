@@ -108,6 +108,6 @@ check "node is set up before pnpm/action-setup" \
 
 # A git older than 2.32 ignores GIT_CONFIG_GLOBAL: the --global option of git config in a shell test
 # then writes the ~/.gitconfig of the user. A test writes its git config with -f "$GIT_CONFIG_GLOBAL" (WT-733).
-check "no shell test writes the git config with --global" '! grep -rqE "git config +[-]-global" test/'
+check "no shell test writes the git config with --global" '! grep -rqE "git config +[-]-global" test/ packages/*/test/'
 
 [ "$fails" = 0 ] || { echo "$fails failed"; exit 1; }
