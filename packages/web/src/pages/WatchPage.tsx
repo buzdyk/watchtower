@@ -724,13 +724,11 @@ type RunListProps = {
   onStopped: (run: Run) => void;
 };
 
-// The runs of the watch, newest first. Under an answer run, the newest reply round of the run. Only the newest run
-// of a worktree shows the stack: the runner reports the stack to that run only (ADR 0010).
+// The runs of the watch, newest first. Under an answer run, the newest reply round of the run. The api gives the stack
+// only on the newest run of a worktree, over all watches (Run.stack).
 function RunList({ runs, rounds, onRound, onStopped }: RunListProps) {
   if (runs.length === 0) return <p className="state">No runs yet.</p>;
   const running = runs.some(isActive);
-  // The runs are oldest first, as GET /watches/:id gives them (by createdAt), so the last run of a worktree wins.
-  const newestOfWorktree = new Map(runs.map((r) => [r.worktree, r.id]));
   return (
     <ul className="stack" aria-label="Runs">
       {runs.toReversed().map((r) => {
@@ -738,11 +736,7 @@ function RunList({ runs, rounds, onRound, onStopped }: RunListProps) {
         const round = rounds.find((x) => x.runId === r.id);
         return (
           <li key={r.id} className="run-item">
-            <RunCard
-              run={r}
-              onStopped={onStopped}
-              showStack={r.worktree === null || newestOfWorktree.get(r.worktree) === r.id}
-            />
+            <RunCard run={r} onStopped={onStopped} />
             {round && <RepliesPanel round={round} running={running} onChange={onRound} />}
           </li>
         );

@@ -24,6 +24,10 @@ One open chat at a time blocks scoping work that runs in parallel.
   write tools.
 - A chat still works in `worktrees.root`, loads the user, project and local settings, and has the MCP
   servers of `.mcp.json`. The `linear` server of a chat still sends `LINEAR_TOKEN`.
+- A chat loads the MCP servers of the settings, of plugins and of the claude.ai connectors. The runner does
+  not set `strictMcpConfig` on a chat. A person leads a chat and uses the servers of their own settings.
+  The built-in tools keep the checkout read-only. When one of these servers has a tool that writes files or
+  runs commands, the person who adds the server is responsible for it.
 - A chat gets no `GH_TOKEN`. With no `Bash`, a chat has no use for `gh` or git.
 - A chat does not commit and does not push.
 - More than one chat can be open. The api starts a chat and opens a done chat again with no check for
@@ -33,14 +37,14 @@ Rejected:
 
 - A worktree for each chat. It keeps write access, and each chat adds a checkout.
 - `Bash` with deny rules for writes. A deny list does not make a shell read-only.
+- `strictMcpConfig` on a chat. It removes the servers of the person.
 
 ## Consequences
 
 - The person commits docs, ADRs and other changes on `main` by hand, or through a watch with an issue.
 - A chat can still write to Linear through the `linear` server, when the person asks.
-- The runner does not limit the MCP servers that the settings load. The servers of the user settings, of
-  plugins and of the claude.ai connectors also reach a chat. A tool of these servers that writes files or
-  runs commands gives a chat that write.
+- A tool that writes files or runs commands, on one of the MCP servers that a chat loads (see Decision),
+  gives a chat that write.
 - A scoping run reads only the changes that a person or a merge made in the checkout, not the changes of a
   chat.
 - The web app shows Chats as its own item of the nav, after the stages. The start button is on the title line of

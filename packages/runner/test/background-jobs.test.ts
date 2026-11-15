@@ -30,11 +30,11 @@ function checkoutPort(overrides: Partial<CheckoutPort> = {}): CheckoutPort {
   };
 }
 
-function checkoutJobOf(port: CheckoutPort, report = vi.fn(async () => {})) {
+function checkoutJobOf(port: CheckoutPort, report = vi.fn(async () => {}), leaseGone = () => false) {
   const github = { fetch: vi.fn(async () => {}) } as unknown as GitHubPort;
   const client = { checkout: { report } } as unknown as TeamClient;
   const queue = createFetchQueue(github);
-  const job = createCheckoutJob({ client, port, root: "/repo", checkoutMs: 60_000, queue, env: {}, now: Date.now, log: () => {} });
+  const job = createCheckoutJob({ client, port, root: "/repo", checkoutMs: 60_000, queue, env: {}, leaseGone, now: Date.now, log: () => {} });
   return { job, report, queue };
 }
 
@@ -111,6 +111,20 @@ describe("createCheckoutJob", () => {
     await updating;
     expect(job.running()).toBeUndefined();
     await job.stop();
+  });
+
+  it("sends no report of an update that settles in a lapse of the lease", async () => {
+    let gone = false;
+    const update = deferred<CheckoutUpdate>();
+    const port = checkoutPort({ update: vi.fn(() => update.promise) });
+    const { job, report } = checkoutJobOf(port, vi.fn(async () => {}), () => gone);
+    const updating = job.updateCheckout(true);
+    await vi.waitFor(() => expect(port.update).toHaveBeenCalled());
+    gone = true;
+    update.resolve(CURRENT);
+    await updating;
+    await job.stop();
+    expect(report).not.toHaveBeenCalled();
   });
 
   it("stop() waits for the skip and its report, and no update starts after it", async () => {
@@ -190,7 +204,7 @@ describe("createDiskJob", () => {
     let free = 1;
     const port = { minFree: 10, check: vi.fn(async () => disks(free)), stop: vi.fn() };
     const client = { disk: { report: vi.fn(async () => {}) } } as unknown as TeamClient;
-    const job = createDiskJob({ client, port, diskReportMs: 60_000, now: Date.now, log: () => {} });
+    const job = createDiskJob({ client, port, diskReportMs: 60_000, leaseGone: () => false, now: Date.now, log: () => {} });
     expect(await job.held()).toBe(true);
     free = 50;
     expect(await job.held()).toBe(false);
@@ -199,11 +213,39 @@ describe("createDiskJob", () => {
     expect(await job.held()).toBe(true);
   });
 
+  it("sends no report of a check that settles in a lapse of the lease, and reports on the next check after it", async () => {
+    let gone = false;
+    const check = deferred<DiskSpace[]>();
+    const port = { minFree: 10, check: vi.fn(() => check.promise) };
+    const report = vi.fn(async () => {});
+    const client = { disk: { report } } as unknown as TeamClient;
+    // Counts each report that the job sends while gone is true.
+    let reportsInLapse = 0;
+    const leaseGone = vi.fn(() => gone);
+    report.mockImplementation(async () => {
+      if (gone) reportsInLapse++;
+    });
+    const job = createDiskJob({ client, port, diskReportMs: 60_000, leaseGone, now: Date.now, log: () => {} });
+    const held = job.held();
+    gone = true;
+    check.resolve(disks(50));
+    expect(await held).toBe(false);
+    await vi.waitFor(() => expect(leaseGone).toHaveBeenCalled());
+    expect(report).not.toHaveBeenCalled();
+    // The state did not change, and diskReportMs did not pass: the next check reports as after a failed report.
+    gone = false;
+    port.check.mockImplementation(async () => disks(50));
+    await job.held();
+    await job.stop();
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(reportsInLapse).toBe(0);
+  });
+
   it("stop() waits for the report in flight", async () => {
     const report = deferred();
     const port = { minFree: 10, check: vi.fn(async () => disks(50)) };
     const client = { disk: { report: vi.fn(() => report.promise) } } as unknown as TeamClient;
-    const job = createDiskJob({ client, port, diskReportMs: 60_000, now: Date.now, log: () => {} });
+    const job = createDiskJob({ client, port, diskReportMs: 60_000, leaseGone: () => false, now: Date.now, log: () => {} });
     await job.held();
     let stopped = false;
     const stopping = job.stop().then(() => (stopped = true));
@@ -263,7 +305,7 @@ describe("createStacksJob", () => {
     const sweep = deferred();
     const stacks = { sweep: vi.fn(() => sweep.promise), stop: vi.fn(), slot: () => undefined };
     const stacksReport = { report: vi.fn((signal: AbortSignal) => new Promise<void>((resolve) => signal.addEventListener("abort", () => report.promise.then(resolve)))) };
-    const job = createStacksJob({ stacks, stackSweepMs: 60_000, stacksReport, stackReportMs: 30_000, now: Date.now, log: () => {} });
+    const job = createStacksJob({ stacks, stackSweepMs: 60_000, stacksReport, stackReportMs: 30_000, leaseGone: () => false, now: Date.now, log: () => {} });
     job.kick();
     job.kick();
     expect(stacks.sweep).toHaveBeenCalledTimes(1);
@@ -280,8 +322,20 @@ describe("createStacksJob", () => {
     await stopping;
   });
 
+  it("gives the report its leaseGone", async () => {
+    let gone = false;
+    const stacksReport = { report: vi.fn(async (_signal: AbortSignal, _leaseGone?: () => boolean) => {}) };
+    const job = createStacksJob({ stacks: undefined, stackSweepMs: 1, stacksReport, stackReportMs: 30_000, leaseGone: () => gone, now: Date.now, log: () => {} });
+    job.kick();
+    await job.stop();
+    const leaseGone = stacksReport.report.mock.calls[0]![1]!;
+    expect(leaseGone()).toBe(false);
+    gone = true;
+    expect(leaseGone()).toBe(true);
+  });
+
   it("does nothing without the ports", async () => {
-    const job = createStacksJob({ stacks: undefined, stackSweepMs: 1, stacksReport: undefined, stackReportMs: 1, now: Date.now, log: () => {} });
+    const job = createStacksJob({ stacks: undefined, stackSweepMs: 1, stacksReport: undefined, stackReportMs: 1, leaseGone: () => false, now: Date.now, log: () => {} });
     job.kick();
     await job.stop();
   });
