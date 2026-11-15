@@ -80,6 +80,26 @@ describe("bundles", () => {
     ]);
   });
 
+  it("GET /bundles counts the files of the newest version only, and the count reads only the ids of the newest versions", async () => {
+    const sent: { query: string; params: unknown[] }[] = [];
+    const { call } = await setup({ logger: { logQuery: (query, params) => sent.push({ query, params }) } });
+    const more = [...files, { path: "docs/agents/prose.md", content: "# Prose\n", executable: false }];
+    await call("POST", "/bundles", { name: "wt" });
+    await call("POST", "/bundles/wt/versions", { base: null, note: "", files: [files[0]] });
+    await call("POST", "/bundles/wt/versions", { base: 1, note: "", files: more });
+    await call("POST", "/bundles/wt/versions", { base: 2, note: "", files });
+    await twoVersions(call, "light");
+    sent.length = 0;
+    const res = await call("GET", "/bundles");
+    expect(res.body.map((b: Bundle) => [b.name, b.current?.number, b.files])).toEqual([
+      ["wt", 3, 2],
+      ["light", 2, 1],
+    ]);
+    const counted = sent.filter((q) => /count\(/i.test(q.query) && q.query.includes('"bundle_files"'));
+    expect(counted).toHaveLength(1);
+    expect(counted[0]!.params.toSorted()).toEqual(res.body.map((b: Bundle) => b.current!.id).toSorted());
+  });
+
   it("POST /bundles with a name that exists gives 409", async () => {
     const { call } = await setup();
     await call("POST", "/bundles", { name: "wt" });

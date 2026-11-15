@@ -69,6 +69,8 @@ async function withFiles(store: Reader, version: BundleVersionSummary): Promise<
 // and its teams.
 async function toBundles(store: Reader, names: string[]): Promise<Bundle[]> {
   if (names.length === 0) return [];
+  // DISTINCT ON keeps one row for each bundle: the first in the order, the version with the highest number. The count
+  // of the files reads only the ids of these versions.
   const currents = await store
     .selectDistinctOn([bundleVersions.bundle], summary)
     .from(bundleVersions)
