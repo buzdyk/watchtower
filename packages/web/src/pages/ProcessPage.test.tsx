@@ -85,8 +85,10 @@ describe("process page", () => {
   });
 
   it("shows no open PRs when no team has a limit", async () => {
-    const v = view(fakeClient({ runners: async () => [runnerState("WT")] }), "/process");
+    const runners = vi.fn(async () => [runnerState("WT", { report: { ...openPrsReport(0, 1), openPrs: null }, lease: held })]);
+    const v = view(fakeClient({ runners }), "/process");
     await within(page(v)).findByRole("heading", { name: "Process" });
+    await vi.waitFor(() => expect(runners).toHaveBeenCalled());
     await act(async () => {});
     expect(within(page(v)).queryByRole("list", { name: "Open PRs" })).not.toBeInTheDocument();
   });
