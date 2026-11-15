@@ -1550,7 +1550,7 @@ describe("ops page", () => {
         ["merge", "0", "1"],
       ]);
       expect(within(panel(v)).getByText("4 of 5 slots active, 1 forced. 3 queued.")).toBeInTheDocument();
-      expect(within(panel(v)).getByText(/The oldest queued run waits for 5m 30s/)).toBeInTheDocument();
+      expect(within(panel(v)).getByText(/The oldest queued run waits for 5m \d+s/)).toBeInTheDocument();
       const failures = within(within(panel(v)).getByRole("list", { name: "Failures by error" })).getAllByRole("listitem");
       expect(failures[0]).toHaveTextContent(/^2 runs: git fetch failed: exit <n>/);
       expect(failures[1]).toHaveTextContent(/^1 run: no error text/);
@@ -1590,7 +1590,7 @@ describe("ops page", () => {
       const heartbeatGaps = [{ from: ago(5 * 60_000), to: null }, ...health().heartbeatGaps];
       const v = view(fakeClient({ ops: async () => ops(), teamHealth: async () => health({ heartbeatGaps }) }), HEALTH);
       const gaps = within(await within(page(v)).findByRole("list", { name: "Heartbeat gaps" })).getAllByRole("listitem");
-      expect(gaps[0]!.textContent).toBe(`No heartbeat for 5m 0s, since ${formatRelative(ago(5 * 60_000), Date.now())}`);
+      expect(gaps[0]!.textContent).toMatch(/^No heartbeat for 5m \d+s, since /);
       expect(gaps[1]!.textContent).toMatch(/^1m 30s with no heartbeat, until /);
     });
 

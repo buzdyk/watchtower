@@ -1903,7 +1903,7 @@ export const HealthQuery = z.object({ since: Timestamp.optional() });
 // running and the queued runs by kind, and oldestQueuedAt: the oldest statusAt of a queued run that is not ops, that no
 // blocker holds and that waits for no check run, else null. failedLastHour: one group for each error, IDs, SHAs and
 // numbers as a placeholder, newest first. restarts and heartbeatGaps: since the start, newest first. A gap with to
-// null is open: the last heartbeat is more than HEARTBEAT_GAP_MS ago. It comes first.
+// null is open: the last heartbeat is more than HEARTBEAT_GAP_MS ago. It comes first, and it can start before since.
 export const Health = z.object({
   slots: z.object({
     maxRuns: z.number().int().nonnegative().nullable(),
