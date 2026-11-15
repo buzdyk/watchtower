@@ -291,7 +291,7 @@ function Groups({ prs, tab, by }: { prs: MetricsPr[]; tab: Tab; by: GroupBy }) {
           </>
         ) : (
           <>
-            The key of a run is its bundle version, its kind, and the model and the effort of its kind in its settings version (default for a
+            The key of a run is its bundle version, its settings version, its kind, and the model and the effort of its kind in that settings version (default for a
             run from before the settings version, — for ops and review, which do not read the run models). A PR and its runs count in the
             group of the bundle version and the settings version of its runs, or in mixed when its runs have two. Ops and review runs do not
             count for the group of the PR.{" "}
@@ -353,13 +353,15 @@ function Table({ caption, head, children }: { caption: string; head: string[]; c
   );
 }
 
-// The key columns of a table of runs: the kind, and with model also the bundle version, the model and the effort.
-const keyHead = (by: GroupBy) => (by === "model" ? ["Bundle", "Kind", "Model", "Effort"] : ["Kind"]);
+// The key columns of a table of runs: the kind, and with model also the bundle version, the settings version, the
+// model and the effort.
+const keyHead = (by: GroupBy) => (by === "model" ? ["Bundle", "Settings", "Kind", "Model", "Effort"] : ["Kind"]);
 
 function KeyCells({ row, by }: { row: Omit<KeyRow<unknown>, "value">; by: GroupBy }) {
   return by === "model" ? (
     <>
       <td>{row.bundle}</td>
+      <td>{row.settings}</td>
       <td>{row.kind}</td>
       <td>
         <OtherModels models={row.otherModels}>{row.model}</OtherModels>
@@ -375,12 +377,13 @@ function KeyCells({ row, by }: { row: Omit<KeyRow<unknown>, "value">; by: GroupB
 function keyRows<T>(runs: MetricsRun[], by: GroupBy, of: (runs: MetricsRun[]) => T): KeyRow<T>[] {
   return by === "model"
     ? byRunKey(runs, of)
-    : byKind(runs, of).map(({ kind, value }) => ({ kind, bundle: "", model: "", effort: "", otherModels: [], value }));
+    : byKind(runs, of).map(({ kind, value }) => ({ kind, bundle: "", settings: "", model: "", effort: "", otherModels: [], value }));
 }
-const rowKey = (row: Omit<KeyRow<unknown>, "value">) => `${row.kind}|${row.bundle}|${row.model}|${row.effort}`;
+const rowKey = (row: Omit<KeyRow<unknown>, "value">) => `${row.kind}|${row.bundle}|${row.settings}|${row.model}|${row.effort}`;
 
 // The key of each kind of the runs of the PR, for example "scoping default default, dev claude-opus-5-5 high", with
-// the mark of the other models of the runs of that key. In mixed, each key also has its bundle version. A kind that is
+// the mark of the other models of the runs of that key. In mixed, each key also has its bundle version and its settings
+// version, for example "wt v1 · settings v5 · dev claude-opus-5-5 high", which show why the PR is mixed. A kind that is
 // not a model kind (ops, review) has no setting, so it is not in the list.
 function ModelList({ prs }: { prs: PrStats }) {
   return (
@@ -389,7 +392,7 @@ function ModelList({ prs }: { prs: PrStats }) {
         <span key={rowKey(row)}>
           {i > 0 && ", "}
           <OtherModels models={row.otherModels}>
-            {prs.group === MIXED && `${row.bundle} · `}
+            {prs.group === MIXED && `${row.bundle} · ${row.settings} · `}
             {row.kind} {row.model} {row.effort}
           </OtherModels>
         </span>

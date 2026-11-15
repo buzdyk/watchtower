@@ -327,11 +327,11 @@ describe("Metrics page: group by", () => {
     ]);
     const opus = group(v, OPUS);
     const kinds = table(opus, /Runs by key/);
-    expect(heads(kinds)).toEqual(["Bundle", "Kind", "Model", "Effort", "Runs", "Slot wait", "Span"]);
+    expect(heads(kinds)).toEqual(["Bundle", "Settings", "Kind", "Model", "Effort", "Runs", "Slot wait", "Span"]);
     // Settings version 2 has no entry for scoping: default model and effort.
     expect(rows(kinds)).toEqual([
-      ["wt v1", "scoping", "default", "default", "2", "1m 0s / 2m 0s", "5m 0s / 10m 0s"],
-      ["wt v1", "dev", "claude-opus-5-5 + also used claude-haiku-5-5", "high", "3", "1m 0s / 2m 0s", "20m 0s / 30m 0s"],
+      ["wt v1", "settings v2", "scoping", "default", "default", "2", "1m 0s / 2m 0s", "5m 0s / 10m 0s"],
+      ["wt v1", "settings v2", "dev", "claude-opus-5-5 + also used claude-haiku-5-5", "high", "3", "1m 0s / 2m 0s", "20m 0s / 30m 0s"],
     ]);
     expect(rows(table(opus, "PRs"))).toEqual([
       ["WT-7 #7", "scoping default default, dev claude-opus-5-5 high + also used claude-haiku-5-5", "2h 0m", "3m 0s", "50m 0s", "1h 7m", "scoping 10m 0s, dev ×2 40m 0s"],
@@ -339,11 +339,29 @@ describe("Metrics page: group by", () => {
     ]);
     // The runs of a mixed PR are in mixed, with each key.
     const mixed = group(v, /^mixed/);
-    expect(rows(table(mixed, /Runs by key/)).map((r) => r.slice(0, 5))).toEqual([
-      ["wt v1", "dev", "claude-opus-5-5", "high", "1"],
-      ["wt v1", "dev", "claude-opus-5-5", "low", "1"],
+    expect(rows(table(mixed, /Runs by key/)).map((r) => r.slice(0, 6))).toEqual([
+      ["wt v1", "settings v2", "dev", "claude-opus-5-5", "high", "1"],
+      ["wt v1", "settings v3", "dev", "claude-opus-5-5", "low", "1"],
     ]);
-    expect(rows(table(mixed, "PRs"))[0]![1]).toBe("wt v1 · dev claude-opus-5-5 high, wt v1 · dev claude-opus-5-5 low");
+    expect(rows(table(mixed, "PRs"))[0]![1]).toBe("wt v1 · settings v2 · dev claude-opus-5-5 high, wt v1 · settings v3 · dev claude-opus-5-5 low");
+  });
+
+  it("shows the settings version of each key of a PR that is mixed on two settings versions with the same setting", async () => {
+    const at = "2026-11-14T09:00:00.000Z";
+    const dev = (id: string, number: number) =>
+      metricsRun(id, at, 1, 10, {
+        bundleVersion: { bundle: "wt", number: 1 },
+        settingsVersion: { team: "WT", number },
+        modelSetting: { model: "claude-opus-5-5", effort: "high" },
+      });
+    const prs: MetricsPr[] = [{ ...MODEL_PRS[1]!, runs: [dev("a", 2), dev("b", 5)] }];
+    const v = view(fakeClient({ metricsPrs: () => Promise.resolve(prs) }), `${RANGE}&group=model`);
+    const mixed = await within(page(v)).findByRole("region", { name: /^mixed/ });
+    expect(rows(table(mixed, /Runs by key/)).map((r) => r.slice(0, 6))).toEqual([
+      ["wt v1", "settings v2", "dev", "claude-opus-5-5", "high", "1"],
+      ["wt v1", "settings v5", "dev", "claude-opus-5-5", "high", "1"],
+    ]);
+    expect(rows(table(mixed, "PRs"))[0]![1]).toBe("wt v1 · settings v2 · dev claude-opus-5-5 high, wt v1 · settings v5 · dev claude-opus-5-5 high");
   });
 
   it("marks a key whose runs used a model that is not the model of the setting, and explains the mark", async () => {
@@ -373,8 +391,8 @@ describe("Metrics page: group by", () => {
     const opus = group(v, OPUS);
     expect(table(opus, /Runs by key/)).toHaveAccessibleName("Runs by key: $6.75 in total");
     expect(rows(table(opus, /Runs by key/))).toEqual([
-      ["wt v1", "scoping", "default", "default", "2", "0", "6K", "$0.75"],
-      ["wt v1", "dev", "claude-opus-5-5 + also used claude-haiku-5-5", "high", "3", "0", "9K", "$6.00"],
+      ["wt v1", "settings v2", "scoping", "default", "default", "2", "0", "6K", "$0.75"],
+      ["wt v1", "settings v2", "dev", "claude-opus-5-5 + also used claude-haiku-5-5", "high", "3", "0", "9K", "$6.00"],
     ]);
     expect(heads(table(opus, "PRs"))).toEqual(["PR", "Models", "Runs", "Failed", "Tokens", "Cost", "By kind"]);
     expect(rows(table(group(v, /claude-sonnet-5-5/), "PRs"))).toEqual([["WT-8 #8", "dev claude-sonnet-5-5 default", "1", "0", "3K", "$0.75", "dev $0.75"]]);
@@ -386,9 +404,9 @@ describe("Metrics page: group by", () => {
     const prs: MetricsPr[] = [{ ...MODEL_PRS[3]!, runs: [...MODEL_PRS[3]!.runs, ops] }];
     const v = view(fakeClient({ metricsPrs: () => Promise.resolve(prs) }), `${RANGE}&group=model`);
     const kinds = await within(page(v)).findByRole("table", { name: /Runs by key/ });
-    expect(rows(kinds).map((r) => r.slice(0, 4))).toEqual([
-      ["wt v1", "dev", "claude-sonnet-5-5", "default"],
-      ["none", "ops", "—", "—"],
+    expect(rows(kinds).map((r) => r.slice(0, 5))).toEqual([
+      ["wt v1", "settings v4", "dev", "claude-sonnet-5-5", "default"],
+      ["none", "—", "ops", "—", "—"],
     ]);
     const models = rows(within(page(v)).getByRole("table", { name: "PRs" }))[0]![1]!;
     expect(models).toMatch(/dev claude-sonnet-5-5 default$/);

@@ -244,19 +244,29 @@ export function groupsOf(prs: MetricsPr[], by: GroupBy = "bundle"): Group[] {
   });
 }
 
-// The runs by key in the order of the work: by kind, then by bundle version, model and effort. bundle: the version
-// key of the runs. otherModels: the models of their usage that are not the model of the setting.
-export type KeyRow<T> = { kind: RunKind; bundle: string; model: string; effort: string; otherModels: string[]; value: T };
+// The settings version of a run in a key row: settingsKey for a model kind, NO_SETTING for another kind, which does not
+// read run_models.
+const keySettings = (run: MetricsRun) => (isModelKind(run.kind) ? settingsKey(run) : NO_SETTING);
+
+// The runs by key in the order of the work: by kind, then by bundle version, model, effort and settings version.
+// bundle: the version key of the runs. settings: their settings version, so that two settings versions with the same
+// model and effort give two rows that a person can tell apart, for example in mixed. otherModels: the models of their
+// usage that are not the model of the setting.
+export type KeyRow<T> = { kind: RunKind; bundle: string; settings: string; model: string; effort: string; otherModels: string[]; value: T };
 
 export function byRunKey<T>(runs: MetricsRun[], of: (runs: MetricsRun[]) => T): KeyRow<T>[] {
   return byKind(runs, (list) => list).flatMap(({ kind, value: list }) => {
     const keys = new Map<string, MetricsRun[]>();
-    for (const run of list) keys.set(runKey(run, "model"), [...(keys.get(runKey(run, "model")) ?? []), run]);
+    for (const run of list) {
+      const key = `${runKey(run, "model")} · ${keySettings(run)}`;
+      keys.set(key, [...(keys.get(key) ?? []), run]);
+    }
     return [...keys.entries()]
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
       .map(([, group]) => ({
         kind,
         bundle: versionKey(group[0]!),
+        settings: keySettings(group[0]!),
         ...modelSettingOf(group[0]!),
         otherModels: [...new Set(group.flatMap(otherModels))].sort(),
         value: of(group),

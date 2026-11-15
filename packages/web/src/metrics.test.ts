@@ -149,9 +149,9 @@ describe("group by model", () => {
 
   it("splits the runs by key in the order of the work, with the other models of each key", () => {
     expect(byRunKey(pr6!.runs.concat(pr7!.runs), (runs) => runs.map((r) => r.id))).toEqual([
-      { kind: "scoping", bundle: "wt v1", model: "default", effort: "default", otherModels: [], value: ["r71"] },
-      { kind: "dev", bundle: "wt v1", model: "claude-opus-5-5", effort: "high", otherModels: ["claude-haiku-5-5"], value: ["r61", "r72", "r73"] },
-      { kind: "dev", bundle: "wt v1", model: "claude-opus-5-5", effort: "low", otherModels: [], value: ["r62"] },
+      { kind: "scoping", bundle: "wt v1", settings: "settings v2", model: "default", effort: "default", otherModels: [], value: ["r71"] },
+      { kind: "dev", bundle: "wt v1", settings: "settings v2", model: "claude-opus-5-5", effort: "high", otherModels: ["claude-haiku-5-5"], value: ["r61", "r72", "r73"] },
+      { kind: "dev", bundle: "wt v1", settings: "settings v3", model: "claude-opus-5-5", effort: "low", otherModels: [], value: ["r62"] },
     ]);
   });
 });
