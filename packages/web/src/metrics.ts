@@ -31,14 +31,29 @@ export const costOf = (run: MetricsRun) => run.usage?.costUsd ?? 0;
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
 
 // The time and the cost of a set of runs. timed: the runs with a span. estimate: a resumed run with a span counts in spanMs, so spanMs includes
-// the waits between its turns.
-export type RunTotals = { runs: number; timed: number; failed: number; slotWaitMs: number; spanMs: number; estimate: boolean; tokens: number; costUsd: number };
+// the waits between its turns. open: the runs that are not over (no endedAt). Such a run has no span and can get more usage, so spanMs, tokens
+// and costUsd are at least the values. queued: the open runs with no claim. Such a run has no slot wait, so slotWaitMs is at least the value.
+export type RunTotals = {
+  runs: number;
+  timed: number;
+  failed: number;
+  open: number;
+  queued: number;
+  slotWaitMs: number;
+  spanMs: number;
+  estimate: boolean;
+  tokens: number;
+  costUsd: number;
+};
 
 export function runTotals(runs: MetricsRun[]): RunTotals {
+  const open = runs.filter((r) => r.endedAt === null);
   return {
     runs: runs.length,
     timed: runs.filter((r) => r.spanMs !== null).length,
     failed: runs.filter((r) => r.status === "failed").length,
+    open: open.length,
+    queued: open.filter((r) => r.claimedAt === null).length,
     slotWaitMs: sum(runs.map((r) => r.slotWaitMs ?? 0)),
     spanMs: sum(runs.map((r) => r.spanMs ?? 0)),
     estimate: runs.some((r) => r.resumed && r.spanMs !== null),
@@ -59,12 +74,14 @@ export function byKind<T>(runs: MetricsRun[], of: (runs: MetricsRun[]) => T): { 
 }
 
 // A merged PR with its totals. otherMs: the time to merge that is not a slot wait and not a run span, for example the
-// waits for a person and for the merge. It is 0 when the spans of resumed runs make the sum larger.
+// waits for a person and for the merge. It is 0 when the spans of resumed runs make the sum larger. otherEstimate: a run
+// is not over, so otherMs includes a part of its time.
 export type PrStats = {
   pr: MetricsPr;
   group: string;
   timeToMergeMs: number;
   otherMs: number;
+  otherEstimate: boolean;
   totals: RunTotals;
 };
 
@@ -76,11 +93,14 @@ export function prStats(pr: MetricsPr): PrStats {
     group: prGroup(pr),
     timeToMergeMs,
     otherMs: Math.max(0, timeToMergeMs - totals.slotWaitMs - totals.spanMs),
+    otherEstimate: totals.open > 0,
     totals,
   };
 }
 
-// The p50 and the p90 of the PRs that merged on one day (UTC).
+// The p50 and the p90 of the PRs that merged on one day (UTC). open: a PR of the day has a run that is not over, so the
+// span is at least the value and the other time is an estimate. queued: a PR of the day has a run with no claim that
+// is not over, so the slot wait is at least the value.
 export type DayRow = {
   day: string;
   prs: number;
@@ -89,6 +109,8 @@ export type DayRow = {
   span: Spread;
   other: Spread;
   estimate: boolean;
+  open: boolean;
+  queued: boolean;
 };
 
 export function byDay(prs: PrStats[]): DayRow[] {
@@ -107,6 +129,8 @@ export function byDay(prs: PrStats[]): DayRow[] {
       span: spread(list.map((p) => p.totals.spanMs)),
       other: spread(list.map((p) => p.otherMs)),
       estimate: list.some((p) => p.totals.estimate),
+      open: list.some((p) => p.totals.open > 0),
+      queued: list.some((p) => p.totals.queued > 0),
     }));
 }
 

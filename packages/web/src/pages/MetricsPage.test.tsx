@@ -3,8 +3,9 @@ import { ApiRequestError } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
 import { runnerState } from "../test/fixtures.ts";
 import { fakeClient, setupUser, view, type View } from "../test/render.tsx";
-import { METRICS_PRS } from "../test/metricsFixture.ts";
-import { ESTIMATE_TITLE } from "./MetricsPage.tsx";
+import { METRICS_PRS, metricsRun } from "../test/metricsFixture.ts";
+import { usage } from "../test/fixtures.ts";
+import { ESTIMATE_TITLE, PARTIAL_TITLE } from "./MetricsPage.tsx";
 
 const page = (v: View) => v.getByRole("region", { name: "Metrics" });
 const group = (v: View, name: RegExp) => within(page(v)).getByRole("region", { name });
@@ -116,5 +117,28 @@ describe("Metrics page", () => {
     await within(page(v)).findByRole("region", { name: /^wt v1/ });
     expect(prs).toHaveBeenCalledWith({ team: "NS", from: "2026-11-01T00:00:00.000Z", to: "2026-11-15T23:59:59.999Z" });
     expect(prs).not.toHaveBeenCalledWith(expect.objectContaining({ team: "WT" }));
+  });
+
+  it("marks the time and the cost of a PR with a run that is not over as at least the value", async ({ signal }) => {
+    const user = setupUser(signal);
+    const pr = METRICS_PRS[3]!;
+    const running = metricsRun("r32", "2026-11-13T07:00:00.000Z", 2, 0, {
+      status: "running",
+      endedAt: null,
+      spanMs: null,
+      usage: usage({ inputTokens: 1000, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, costUsd: 0.3, queries: 1 }),
+    });
+    const v = view(fakeClient({ metricsPrs: () => Promise.resolve([{ ...pr, runs: [...pr.runs, running] }]) }), RANGE);
+    const none = await within(page(v)).findByRole("region", { name: /^none/ });
+    const timeRow = within(table(none, "PRs")).getAllByRole("row")[1]!;
+    const [, , , runs, other] = within(timeRow).getAllByRole("cell");
+    expect(runs).toHaveTextContent("≥at least 40m 0s");
+    expect(within(runs!).getByTitle(PARTIAL_TITLE)).toHaveAttribute("aria-hidden", "true");
+    expect(other).toHaveTextContent(/^≈/);
+    await user.click(v.getByRole("tab", { name: "Cost" }));
+    const costRow = within(table(group(v, /^none/), "PRs")).getAllByRole("row")[1]!;
+    const cost = within(costRow).getAllByRole("cell")[4]!;
+    expect(cost).toHaveTextContent("≥at least $0.30");
+    expect(within(cost).getByTitle(PARTIAL_TITLE)).toBeInTheDocument();
   });
 });
