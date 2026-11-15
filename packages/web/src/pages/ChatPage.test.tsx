@@ -203,7 +203,7 @@ describe("Cancel", () => {
     const client = fakeClient({ getChat, cancelRun: async () => canceled });
     const v = view(client, "/chats/c1");
     expect(await v.findByRole("button", { name: "Close" })).toBeDisabled();
-    const cancel = v.getByRole("button", { name: "Cancel" });
+    const cancel = v.getByRole("button", { name: "Cancel run" });
     expect(v.getByRole("complementary", { name: "Agent status" })).toContainElement(cancel);
     expect(cancel).toHaveAttribute("title", "Cancel the queued run");
     expect(v.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
@@ -213,7 +213,7 @@ describe("Cancel", () => {
     expect(client.runs.cancel).toHaveBeenCalledWith("r9");
     await waitFor(() => expect(v.getByRole("button", { name: "Close" })).toBeEnabled());
     expect(v.getByRole("button", { name: "Close" })).toHaveFocus();
-    expect(v.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
+    expect(v.queryByRole("button", { name: "Cancel run" })).not.toBeInTheDocument();
   });
 });
 

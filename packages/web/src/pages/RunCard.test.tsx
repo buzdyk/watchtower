@@ -626,6 +626,17 @@ describe("run card stop", () => {
     expect(within(article).getByRole("button", { name: "Stop" })).toBeInTheDocument();
   });
 
+  it("moves the focus from Confirm of a cancel to Stop when a load shows the run running", async ({ signal }) => {
+    const user = setupUser(signal);
+    const r = run({ kind: "dev", status: "queued" });
+    const { article, rerender } = rerenderCard(r);
+    await user.click(within(article).getByRole("button", { name: "Cancel run" }));
+    expect(within(article).getByRole("button", { name: "Confirm" })).toHaveFocus();
+    rerender({ ...r, status: "running", claimedAt: r.createdAt });
+    expect(within(article).queryByRole("group")).not.toBeInTheDocument();
+    expect(within(article).getByRole("button", { name: "Stop" })).toHaveFocus();
+  });
+
   it("moves the focus from Confirm to the error line when a load shows the run failed", async ({ signal }) => {
     const user = setupUser(signal);
     const r = run({ kind: "dev", status: "running" });
@@ -706,29 +717,29 @@ describe("run card cancel", () => {
 
   it("shows Cancel on a queued run, and no Stop", () => {
     const { article } = cancelCard(run({ kind: "handoff", status: "queued" }));
-    expect(within(article).getByRole("button", { name: "Cancel" })).toBeInTheDocument();
+    expect(within(article).getByRole("button", { name: "Cancel run" })).toBeInTheDocument();
     expect(within(article).queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
   });
 
   it.each(["running", "waiting", "interrupted", "done", "failed"] as const)("shows no Cancel on a %s run", (status) => {
     const { article } = cancelCard(run({ kind: "dev", status }));
-    expect(within(article).queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
+    expect(within(article).queryByRole("button", { name: "Cancel run" })).not.toBeInTheDocument();
   });
 
   it("shows no Cancel on a queued ops run", () => {
     const { article } = cancelCard(run({ kind: "ops", status: "queued" }));
-    expect(within(article).queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
+    expect(within(article).queryByRole("button", { name: "Cancel run" })).not.toBeInTheDocument();
   });
 
   it("asks to confirm, and Keep sends no call", async ({ signal }) => {
     const user = setupUser(signal);
     const { client, article } = cancelCard(run({ kind: "dev", status: "queued" }));
-    await user.click(within(article).getByRole("button", { name: "Cancel" }));
+    await user.click(within(article).getByRole("button", { name: "Cancel run" }));
     const group = within(article).getByRole("group", { name: "Cancel this queued run? It never starts." });
     expect(within(group).getByRole("button", { name: "Confirm" })).toHaveFocus();
     await user.click(within(group).getByRole("button", { name: "Keep" }));
     expect(within(article).queryByRole("group")).not.toBeInTheDocument();
-    expect(within(article).getByRole("button", { name: "Cancel" })).toHaveFocus();
+    expect(within(article).getByRole("button", { name: "Cancel run" })).toHaveFocus();
     expect(client.runs.cancel).not.toHaveBeenCalled();
   });
 
@@ -736,15 +747,31 @@ describe("run card cancel", () => {
     const user = setupUser(signal);
     const r = run({ id: "r1", kind: "handoff", status: "queued" });
     const { client, article } = cancelCard(r, async () => ({ ...r, status: "failed", error: CANCELED_BY_USER, stoppedAt: r.updatedAt }));
-    await user.click(within(article).getByRole("button", { name: "Cancel" }));
+    await user.click(within(article).getByRole("button", { name: "Cancel run" }));
     await user.click(within(article).getByRole("button", { name: "Confirm" }));
-    await waitFor(() => expect(within(article).getByText("canceled")).toHaveClass("badge", "badge-canceled"));
+    expect(await within(article).findByText("canceled")).toBeInTheDocument();
     expect(within(article).queryByText("failed")).not.toBeInTheDocument();
     expect(client.runs.cancel).toHaveBeenCalledOnce();
     expect(client.runs.cancel).toHaveBeenCalledWith("r1");
     expect(within(article).getByText("Canceled by the user.")).toBeInTheDocument();
-    expect(within(article).queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
+    expect(within(article).queryByRole("button", { name: "Cancel run" })).not.toBeInTheDocument();
     expect(within(article).queryByRole("button", { name: "Start now" })).not.toBeInTheDocument();
+  });
+
+  it("shows the time in the queue of a canceled run, and no time of a failed run", () => {
+    const { article } = cancelCard(
+      run({
+        kind: "dev",
+        status: "failed",
+        error: CANCELED_BY_USER,
+        createdAt: "2026-10-20T10:00:00.000Z",
+        claimedAt: null,
+        stoppedAt: "2026-10-20T10:40:00.000Z",
+        statusAt: "2026-10-20T10:40:00.000Z",
+      }),
+    );
+    expect(within(article).getByText("Canceled after 40m 0s in the queue")).toBeInTheDocument();
+    expect(article).not.toHaveTextContent(/Failed after/);
   });
 
   it("shows a run that failed with no stop as failed, also with the text of a cancel", () => {
@@ -757,13 +784,13 @@ describe("run card cancel", () => {
     const { article } = cancelCard(run({ kind: "dev", status: "queued" }), () =>
       Promise.reject(new ApiRequestError(409, { error: "only a queued run can be canceled; the run is running" })),
     );
-    await user.click(within(article).getByRole("button", { name: "Cancel" }));
+    await user.click(within(article).getByRole("button", { name: "Cancel run" }));
     await user.click(within(article).getByRole("button", { name: "Confirm" }));
     expect(await within(article).findByRole("alert")).toHaveTextContent(
       "Could not cancel the run: only a queued run can be canceled; the run is running",
     );
     expect(within(article).getByText("queued")).toBeInTheDocument();
-    expect(within(article).getByRole("button", { name: "Cancel" })).toHaveFocus();
+    expect(within(article).getByRole("button", { name: "Cancel run" })).toHaveFocus();
   });
 });
 

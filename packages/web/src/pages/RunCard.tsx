@@ -214,7 +214,8 @@ const endAction = (run: Run): "stop" | "cancel" | null =>
         ? "cancel"
         : null;
 
-// The words of Stop and of Cancel. The dismiss button of the Cancel group is Keep, so that the group has one Cancel.
+// The words of Stop and of Cancel. The button of a cancel is Cancel run and the dismiss button of its group is Keep, so
+// that the name does not repeat the Cancel of a form on the same page.
 const END_WORDS = {
   stop: {
     button: "Stop",
@@ -225,7 +226,7 @@ const END_WORDS = {
     failed: "Could not stop the run",
   },
   cancel: {
-    button: "Cancel",
+    button: "Cancel run",
     title: "Cancel the queued run",
     ask: "Cancel this queued run? It never starts.",
     sending: "Canceling…",
@@ -276,11 +277,12 @@ export function StopRun({
   });
 
   // When the run stops, starts or becomes active again, also by a load, the confirm group closes and the old error
-  // goes. When the run ends with the focus on the button or in the group, the error line gets the focus.
+  // goes. When the focus is on the button or in the group, it goes to the error line of a run that ended, and to the
+  // new button of a run that can still end, for example to Stop when a claim starts a queued run.
   const action = endAction(run);
   const [wasAction, setWasAction] = useState(action);
   if (action !== wasAction) {
-    if (!action && stopArea.current?.contains(document.activeElement)) focusNext.current = "error";
+    if (stopArea.current?.contains(document.activeElement)) focusNext.current = action ? "button" : "error";
     setWasAction(action);
     setConfirming(false);
     setError(null);
@@ -694,8 +696,10 @@ function RunTime({ run, id }: { run: Run; id: string }) {
 
 // Runs from the claim (or the creation while queued) to now, or to the end once finished: the stop of a stopped run,
 // else the last change of status. A later write to the run does not move the end.
-// A waiting run shows no time: no field of the run tells when it started to wait.
+// A waiting run shows no time: no field of the run tells when it started to wait. A canceled run never started: its time
+// is the time in the queue, from the creation to the cancel.
 function elapsed(run: Run, now: number): string {
+  if (isCanceled(run)) return `Canceled after ${formatDuration(run.createdAt, run.stoppedAt ?? run.statusAt)} in the queue`;
   const from = run.claimedAt ?? run.createdAt;
   switch (run.status) {
     case "queued":
