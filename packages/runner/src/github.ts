@@ -531,7 +531,7 @@ export function createGitHub({
     defaultBranch: ({ cwd, repo }) => defaultBranch(repo, cwd),
 
     async repoName({ cwd, repo }) {
-      // apiOrNull has the time limit of a fetch: a merge check and the start of a run wait for gh.
+      // apiOrNull has the time limit of a fetch: a hung gh does not hold the caller.
       const name = await apiOrNull(`repos/${repo}`, ".full_name", cwd);
       if (name === null) return null;
       if (!name) throw new Error(`gh api gave no name for ${repo}`);

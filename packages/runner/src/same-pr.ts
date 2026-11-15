@@ -4,7 +4,7 @@ import { prOf } from "./pr-url.ts";
 // True when the open PR of a branch is the PR of the watch: the same number in the same repo. After a rename or a move,
 // the repo of the watch URL has the old name, and GitHub gives its current name. The cache keeps that name, or null
 // for a 404. A cached value that is not the repo of the open PR gets one more read: the repo can have moved again.
-// A merge check holds a PR that does not match until the commits move. A failed read throws and is not cached.
+// A failed read throws and is not cached.
 export function createSamePrOfRepo({ github, cwd }: { github: Pick<GitHubPort, "repoName">; cwd: string }) {
   // The lower-case owner/repo of a watch URL to its current owner/repo on GitHub in lower case, or null for a 404.
   const names = new Map<string, Promise<string | null>>();
