@@ -224,7 +224,7 @@ export function createTurns({
       const prUrl = afterMerge ? watch.prUrl : (turnPrUrl ?? watch.runs.find((x) => x.id === r.id)?.prUrl);
       // The PR of a dev run whose run does not parse is only in turnPrUrl.
       if (!prUrl && unreadable.length > 0) {
-        log(`queue a handoff after run ${r.id}: no handoff: the run does not parse, and the turn gave no PR`);
+        log(`queue a handoff after run ${r.id}: no handoff: the run does not parse, and no PR is known`);
         return;
       }
       if (!prUrl || !watch.prUrl || !watch.prOpenedAt || watch.prMergedAt || !samePr(prUrl, watch.prUrl)) return;

@@ -3789,7 +3789,7 @@ describe("handoff runs that the runner queues", () => {
     await runner.idle();
     expect(fake.runs.create).not.toHaveBeenCalled();
     expect(lines.filter((l) => l.startsWith("queue a handoff after run run1"))).toEqual([
-      "queue a handoff after run run1: no handoff: the run does not parse, and the turn gave no PR",
+      "queue a handoff after run run1: no handoff: the run does not parse, and no PR is known",
     ]);
   });
 
