@@ -50,6 +50,7 @@ function claimOf({
   heldBy = [] as string[],
   lease = { gone: false },
   identity = undefined as RunnerIdentity | undefined,
+  github = fakeGitHub(),
 } = {}) {
   const client = {
     watches: { get: vi.fn(async () => watch) },
@@ -79,13 +80,14 @@ function claimOf({
     slotsClaim(...args);
   };
   const startRun = vi.fn(async () => "done" as const);
+  const fetchOrigin = vi.fn(async (_cwd: string) => {});
   const handoffShape = vi.fn(pick);
   const lines: string[] = [];
   const clock = { now: T0 };
   const claim = createClaim({
     client: client as unknown as TeamClient,
     linear: fakeLinear() as unknown as LinearPort,
-    github: fakeGitHub() as unknown as GitHubPort,
+    github: github as unknown as GitHubPort,
     order: { check: () => async () => ({ heldBy: [] }), of: async () => ({ base: null, heldBy }) } as unknown as ReturnType<typeof createOrder>,
     slots,
     root: "/repo",
@@ -97,7 +99,7 @@ function claimOf({
     leaseGone: () => lease.gone,
     diskHeld: async () => diskFull,
     updateCheckout: async () => {},
-    fetchOrigin: async () => {},
+    fetchOrigin,
     ensureWorktree: async () => "/repo/.worktrees/wt-12",
     targets: async () => STACK_TARGETS,
     watchPr: async () => ({ url: "https://github.com/buzdyk/watchtower/pull/9", base: "main", createdAt: iso(T0) }) as never,
@@ -108,7 +110,7 @@ function claimOf({
     now: () => clock.now,
     log: (line) => lines.push(line),
   });
-  return { claim, client, slots, claimedIds, startRun, handoffShape, lines, clock, lease };
+  return { claim, client, slots, claimedIds, startRun, handoffShape, lines, clock, lease, github, fetchOrigin };
 }
 
 describe("createClaim", () => {
@@ -699,11 +701,101 @@ describe("createClaim", () => {
       expect(out.lines).toContain(`run ${claimed.id}: the user stopped the run before its turn. The runner starts no turn.`);
     });
 
+    describe("the branch before the pick (WT-833)", () => {
+      const WORKTREE = "/repo/.worktrees/wt-12";
+      const BRANCH = "greg/wt-12-store-the-runs";
+      // The 300-line case of the issue is pinned with real git in handoff-shape.test.ts. These fakes pin the order and the
+      // diverged row.
+      const claimMoved = async (claimed: Run, moved: { ahead: number; behind: number }) => {
+        const github = fakeGitHub();
+        github.fastForward.mockResolvedValueOnce(moved);
+        const out = claimOf({ claims: [claimed], github });
+        await out.claim.claim();
+        await Promise.all(out.slots.claimTasks());
+        await settled();
+        return out;
+      };
+
+      for (const moved of [{ ahead: 0, behind: 0 }, { ahead: 0, behind: 2 }, { ahead: 3, behind: 0 }]) {
+        it(`fast-forwards the branch before the pick and starts the run: ${moved.ahead} ahead, ${moved.behind} behind`, async () => {
+          const claimed = run({ kind: "handoff", handoffShape: null });
+          const { github, handoffShape, startRun, fetchOrigin } = await claimMoved(claimed, moved);
+          expect(github.fastForward).toHaveBeenCalledWith({ cwd: WORKTREE, branch: BRANCH });
+          expect(fetchOrigin.mock.invocationCallOrder[0]!).toBeLessThan(github.fastForward.mock.invocationCallOrder[0]!);
+          expect(github.fastForward.mock.invocationCallOrder[0]!).toBeLessThan(handoffShape.mock.invocationCallOrder[0]!);
+          expect(startRun).toHaveBeenCalledOnce();
+        });
+      }
+
+      it("fast-forwards the branch also when the run has a stored shape", async () => {
+        const claimed = run({ kind: "handoff", handoffShape: SHAPE });
+        const { github, handoffShape, startRun } = await claimMoved(claimed, { ahead: 0, behind: 2 });
+        expect(github.fastForward).toHaveBeenCalledWith({ cwd: WORKTREE, branch: BRANCH });
+        expect(github.fastForward.mock.invocationCallOrder[0]!).toBeLessThan(startRun.mock.invocationCallOrder[0]!);
+        expect(handoffShape).not.toHaveBeenCalled();
+      });
+
+      for (const shape of [null, SHAPE]) {
+        it(`fails a diverged branch with the error of the answer path: no pick, no shape write, no turn (stored shape: ${shape !== null})`, async () => {
+          const claimed = run({ kind: "handoff", handoffShape: shape });
+          const { client, handoffShape, startRun } = await claimMoved(claimed, { ahead: 1, behind: 2 });
+          expect(handoffShape).not.toHaveBeenCalled();
+          expect(startRun).not.toHaveBeenCalled();
+          expect(client.runs.update).not.toHaveBeenCalledWith(claimed.id, expect.objectContaining({ handoffShape: expect.anything() }));
+          expect(client.runs.update).toHaveBeenCalledWith(claimed.id, {
+            status: "failed",
+            error:
+              `${BRANCH} and origin/${BRANCH} diverged: 1 local commits are not on origin, and ` +
+              `origin has 2 commits that the branch does not have. Merge or rebase the branch in ${WORKTREE}, then start the run again.`,
+            runner: RUNNER,
+          });
+        });
+      }
+    });
+
     it("picks no shape for an answer or a merge run", async () => {
       for (const kind of ["answer", "merge"] as const) {
         const { handoffShape } = await claimRun(run({ kind }));
         expect(handoffShape).not.toHaveBeenCalled();
       }
+    });
+  });
+
+  describe("the branch before the merge turn (WT-833)", () => {
+    const WORKTREE = "/repo/.worktrees/wt-12";
+    const BRANCH = "greg/wt-12-store-the-runs";
+    const claimMoved = async (claimed: Run, moved: { ahead: number; behind: number }) => {
+      const github = fakeGitHub();
+      github.fastForward.mockResolvedValueOnce(moved);
+      const out = claimOf({ claims: [claimed], github });
+      await out.claim.claim();
+      await Promise.all(out.slots.claimTasks());
+      await settled();
+      return out;
+    };
+
+    for (const moved of [{ ahead: 0, behind: 0 }, { ahead: 0, behind: 2 }, { ahead: 3, behind: 0 }]) {
+      it(`fast-forwards the branch after the fetch and before the turn: ${moved.ahead} ahead, ${moved.behind} behind`, async () => {
+        const claimed = run({ kind: "merge" });
+        const { github, startRun, fetchOrigin } = await claimMoved(claimed, moved);
+        expect(github.fastForward).toHaveBeenCalledWith({ cwd: WORKTREE, branch: BRANCH });
+        expect(fetchOrigin.mock.invocationCallOrder[0]!).toBeLessThan(github.fastForward.mock.invocationCallOrder[0]!);
+        expect(github.fastForward.mock.invocationCallOrder[0]!).toBeLessThan(startRun.mock.invocationCallOrder[0]!);
+        expect(startRun).toHaveBeenCalledOnce();
+      });
+    }
+
+    it("fails a diverged branch with the error of the answer path: no turn", async () => {
+      const claimed = run({ kind: "merge" });
+      const { client, startRun } = await claimMoved(claimed, { ahead: 1, behind: 2 });
+      expect(startRun).not.toHaveBeenCalled();
+      expect(client.runs.update).toHaveBeenCalledWith(claimed.id, {
+        status: "failed",
+        error:
+          `${BRANCH} and origin/${BRANCH} diverged: 1 local commits are not on origin, and ` +
+          `origin has 2 commits that the branch does not have. Merge or rebase the branch in ${WORKTREE}, then start the run again.`,
+        runner: RUNNER,
+      });
     });
   });
 });

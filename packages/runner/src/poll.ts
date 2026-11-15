@@ -42,6 +42,9 @@ const ANSWERED = new Set<string>(["question-answered", "review-answered"]);
 // gets no more resumes.
 const GIVE_UP_THROWS = 5;
 const GIVE_UP_MS = 10 * 60_000;
+// The kinds of run that need an open issue at each resume. A check, chat or ops run has no issue, and the runner
+// starts no review run.
+const ISSUE_KINDS = new Set<string>(["scoping", "dev", "handoff", "merge", "answer"]);
 
 // The block of an answer or chat-reply wakeup whose change to running got a 409. owner and issue: the id of the watch
 // or the chat, and the issue of the run. While a running run has the same watch or the same issue, each change to running
@@ -266,10 +269,8 @@ export function createPoll({
       return "failed";
     }
     // The claim reads the live issue only for the first turn. A wakeup can come after a close of the issue in
-    // Linear, so a scoping run on an issue and a dev run read it again before each turn (WT-674). Other kinds do
-    // not read it.
-    if (r.issue !== null && (r.kind === "scoping" || r.kind === "dev")) {
-      const kindName = r.kind === "scoping" ? "scoping" : "dev";
+    // Linear, so a run of ISSUE_KINDS reads it again before each turn.
+    if (r.issue !== null && ISSUE_KINDS.has(r.kind)) {
       // The cause of a refusal of the wakeup, for the log of a running run, the note of a chat message and the
       // error of a failed run. Undefined when the issue is open.
       let refusal: { cause: string; note: string; error: string } | undefined;
@@ -281,7 +282,7 @@ export function createPoll({
           refusal = {
             cause: `${issue.key} is ${status}`,
             note: `${issue.key} is ${status} in Linear.`,
-            error: `${issue.key} is ${status}. A ${kindName} run needs an open issue.`,
+            error: `${issue.key} is ${status}. A ${r.kind} run needs an open issue.`,
           };
         }
       } catch (err) {
@@ -305,7 +306,7 @@ export function createPoll({
           // The log line goes on after the cause, so the cause has no sentence mark at its end.
           cause: text.replace(/[.!?]$/, ""),
           note: text,
-          error: `${/[.!?]$/.test(text) ? text : `${text}.`} A ${kindName} run needs an issue that the runner can read.`,
+          error: `${/[.!?]$/.test(text) ? text : `${text}.`} A ${r.kind} run needs an issue that the runner can read.`,
         };
       }
       // The read can last up to the Linear timeout, so the lease can lapse during it. Then the runner writes nothing, as before the
@@ -337,8 +338,10 @@ export function createPoll({
           return "failed";
         }
         // The update comes before the acks, as for a run with no session. On a retry after a lost response, the
-        // update also ends the running status of the first try.
-        await client.runs.update(r.id, { status: "failed", error: refusal.error });
+        // update also ends the running status of the first try. The same write answers each open question of the
+        // run, with no wakeup: the failed run reads no answer, and an open question would block Mark done (WT-704).
+        const closeQuestions = `${/[.!?]$/.test(refusal.note) ? refusal.note : `${refusal.note}.`} No run reads this answer.`;
+        await client.runs.update(r.id, { status: "failed", error: refusal.error, closeQuestions });
         readBefore.delete(wakeups[0]!.id);
         for (const w of wakeups) blocked.delete(w.id);
         for (const w of wakeups) await client.wakeups.ack(w.id);

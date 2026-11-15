@@ -153,7 +153,7 @@ export function createAgentTurn({
   query,
   linear,
   github,
-  queuedGithub,
+  queued,
   samePrOfRepo,
   root,
   prBase,
@@ -182,8 +182,8 @@ export function createAgentTurn({
   query: (params: { prompt: string; options: Options }) => AsyncIterable<SDKMessage>;
   linear: LinearPort;
   github: GitHubPort;
-  // The GitHub port whose pushes wait in the queue of the fetches.
-  queuedGithub: GitHubPort;
+  // The port with its pushes in the queue of the fetches, and with the check of the signal of the turn (fetch-queue.ts).
+  queued: (port: GitHubPort, signal?: AbortSignal) => GitHubPort;
   // True when the open PR of a branch is the PR of the watch, by the current repo name and the number (same-pr.ts).
   samePrOfRepo: SamePrOfRepo;
   // The primary checkout.
@@ -235,14 +235,14 @@ export function createAgentTurn({
   // The issue tools need a dev, a handoff, a merge or an answer run with a branch and a worktree. The PR of
   // a dev run goes into the base of the run: the branch of its blocker for a stacked run, else prBase. When
   // origin does not have that branch at open_pr, the PR goes into prBase.
-  function workFor(r: Run): Parameters<typeof toolset>[0]["work"] {
+  function workFor(r: Run, signal: AbortSignal): Parameters<typeof toolset>[0]["work"] {
     if (r.kind !== "dev" && r.kind !== "handoff" && r.kind !== "merge" && r.kind !== "answer") return undefined;
     if (!r.branch || !r.worktree) return undefined;
     return {
       // A run with a branch is a run of a watch.
       run: { id: r.id, watchId: r.watchId!, branch: r.branch, worktree: r.worktree, createdAt: r.createdAt, runner },
       linear,
-      github: queuedGithub,
+      github: queued(github, signal),
       base: () => prBaseOf(r),
       created: createdOf(r.id),
     };
@@ -349,12 +349,14 @@ export function createAgentTurn({
     const tools = toolset({
       client,
       runId: r.id,
+      // A tool makes no call after the abort of the turn: a stop by the user, a lapsed lease or a stop of the runner.
+      signal: abortController.signal,
       draining,
       chatId: r.chatId,
       issue: r.issue,
       readsLinear: withLinear || chatRun,
       linear,
-      work: workFor(r),
+      work: workFor(r, abortController.signal),
       ...(handoff ? { handoff: { prUrl: handoff.prUrl, merge: handoff.merge, answer: handoff.answer } } : {}),
       secrets: secretValues(env),
       mask: (text) => masked(text, env),

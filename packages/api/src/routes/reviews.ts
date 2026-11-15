@@ -34,7 +34,7 @@ export function reviewRoutes(db: Api) {
       const row = await db.write(async (tx) => {
         // A chat run has no review tools (ADR 0038).
         const reviewer = requireWatchRun(await requireRun(tx, input.reviewerRunId), "review");
-        // Only a handoff run reviews: the merge check reads the newest round of the PR, not who opened it.
+        // Only a handoff run reviews: the merge check reads the status and the watch of the reviewer run, not its kind.
         if (reviewer.kind !== "handoff") throw forbidden("only a handoff run opens a review round");
         const [row] = await tx
           .insert(reviews)
