@@ -527,6 +527,33 @@ describe("a poll call that hangs at a lost lease", () => {
     expect(s.fake.runs.heartbeat).not.toHaveBeenCalled();
   });
 
+  it("makes no other call of the claim when runs.claim ends after the lost and before stop()", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+    const { fake, client, lease } = fakeClient();
+    const a = runnerOn(client, A, done, { pollMs: 30_000 });
+    const gate = deferred();
+    fake.runs.claim.mockImplementationOnce(() => gate.promise.then(() => run({ kind: "chat", issue: null })));
+    const stop = new AbortController();
+    let outcome: string | undefined;
+    const serving = a.runner.serve(stop.signal).then((o) => (outcome = o));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.runs.claim).toHaveBeenCalledOnce();
+
+    // B takes the lease, and the renew of the claim at 10 s gives lost. stop.signal does not abort.
+    lease.holder = { ...B, expiresAt: new Date(Date.now() + 60_000).toISOString() };
+    await vi.advanceTimersByTimeAsync(LEASE_RENEW_MS);
+    expect(outcome).toBe("lost");
+    await serving;
+
+    // serve ended, and stop() did not come yet. runs.claim answers with a readable run.
+    const calls = allCalls(fake);
+    gate.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(allCalls(fake)).toBe(calls);
+    expect(a.calls).toHaveLength(0);
+    expect(fake.runs.heartbeat).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["held", () => {}],
     ["failed", (fake: ReturnType<typeof fakeClient>["fake"]) => fake.runner.lease.mockRejectedValueOnce(new ApiTimeoutError(10_000))],
