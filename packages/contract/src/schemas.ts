@@ -983,6 +983,9 @@ export const HandoffOutcome = z
 // it, when a release that brings the PR of a waiting check, or that starts after
 // its merge, becomes done. It only reads.
 export const RunKind = z.enum(["scoping", "dev", "review", "handoff", "merge", "answer", "chat", "ops", "check"]);
+// The reasoning effort of a run: the effort option of query() in the Agent SDK. The runModels of the team settings
+// give it for each kind.
+export const Effort = z.enum(["low", "medium", "high", "xhigh", "max"]);
 // The kinds that the web app, the CLI and the runner start in a watch. Not ops and not check: only the api makes
 // them. Not chat: a chat starts at POST /chats (ADR 0038).
 export const StartKind = z.enum(["scoping", "dev", "handoff", "merge", "answer"]);
@@ -2898,6 +2901,14 @@ export const MetricsRun = z.object({
   spanMs: z.number().int().nullable(),
   resumed: z.boolean(),
   bundleVersion: z.object({ bundle: BundleName, number: z.number().int().min(1) }).nullable(),
+  // The settings version that the turn of the run loaded (Run.settingsVersion). Null for a run from before it.
+  settingsVersion: z.object({ team: Team, number: z.number().int().min(1) }).nullable(),
+  // The runModels entry of the kind of the run in that version. A null model or effort: the run got the default of the
+  // SDK, also for a kind with no entry. Null when settingsVersion is null.
+  modelSetting: z.object({ model: z.string().nullable(), effort: Effort.nullable() }).nullable(),
+  // The distinct models of the usage rows of the run, in name order. A model that is not the setting is for example
+  // the model of a subagent.
+  usedModels: z.array(z.string()),
   usage: UsageTotals.nullable(),
 });
 
@@ -2969,6 +2980,7 @@ export type FeedEvent = z.infer<typeof FeedEvent>;
 export type FeedQuery = z.input<typeof FeedQuery>;
 export type FeedPage = z.infer<typeof FeedPage>;
 export type MetricsQuery = z.input<typeof MetricsQuery>;
+export type Effort = z.infer<typeof Effort>;
 export type MetricsRun = z.infer<typeof MetricsRun>;
 export type MetricsPr = z.infer<typeof MetricsPr>;
 export type CreateWatch = z.input<typeof CreateWatch>;

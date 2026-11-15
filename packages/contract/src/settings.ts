@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { globRegex } from "./merge.ts";
-import { Id, INT4_MAX, RunKind, Team, Timestamp } from "./schemas.ts";
+import { Effort, Id, INT4_MAX, RunKind, Team, Timestamp } from "./schemas.ts";
 
 // The runner settings of each team (ADR 0036). Each write makes a new version, and a version does not change.
 
@@ -14,8 +14,6 @@ export const DevAfterScoping = z.enum(["auto", "manual"]);
 // Whether the runner merges a PR that passes the merge rule (ADR 0021).
 export const AutoMerge = z.enum(["never", "rules"]);
 
-// The reasoning effort of a run: the effort option of query() in the Agent SDK.
-export const Effort = z.enum(["low", "medium", "high", "xhigh", "max"]);
 // The run kinds whose turns read run_models. Not ops: the supervisor runs it, and it does not read run_models. Not
 // review: the runner does not start a review run.
 export const ModelKind = RunKind.extract(["scoping", "dev", "handoff", "merge", "answer", "chat", "check"]);
@@ -215,7 +213,6 @@ export type MergeMain = z.infer<typeof MergeMain>;
 export type HandoffAfterDev = z.infer<typeof HandoffAfterDev>;
 export type DevAfterScoping = z.infer<typeof DevAfterScoping>;
 export type AutoMerge = z.infer<typeof AutoMerge>;
-export type Effort = z.infer<typeof Effort>;
 export type ModelKind = z.infer<typeof ModelKind>;
 export type RunModel = z.infer<typeof RunModel>;
 export type RunModels = z.infer<typeof RunModels>;
