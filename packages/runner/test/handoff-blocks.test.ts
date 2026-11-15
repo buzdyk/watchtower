@@ -127,8 +127,13 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
       expect(atCap).toContain("The options are: fix it in this PR (one more round), file it, or accept it.");
       expect(atCap).toContain("The context gives the mechanism of the finding and what each round before did about it.");
       expect(atCap).toContain("Fix it again only when the user picks fix.");
+      // The fixes of all the blockers that the user sent back at the cap are one round, not one round for each (WT-921 N4).
+      expect(atCap).toContain(
+        "The fixes of the blockers that the user sent back are one more round, and a blocker that their re-grill finds goes to the user in the same way.",
+      );
       // Step 4 and the close of step 6 keep the cap: a fix of a blocker there is a round.
-      expect(step(4)).toContain("A fix of a blocking finding here is one more round, and the round cap of step 3 applies to it.");
+      expect(step(4)).toContain("The fixes of the blocking findings here are one more round, and the round cap of step 3 applies to them.");
+      expect(step(6)).toContain("The fixes of the blocking findings are one more round: when the run has done 2 rounds");
       expect(step(6)).toContain("when the run has done 2 rounds, ask the user first, as the round cap of step 3 says.");
       expect(step(6)).toContain("`rounds` is the number of review rounds after the first review");
       expect(flat).toContain("Step 3 also gives the rounds that the run did, against the cap of 2.");

@@ -966,7 +966,7 @@ const OutcomeFields = z.object({
   // Of proofDefects, the ones that only a screenshot or a video showed. Null when the proof took no shot.
   shotOnlyDefects: z.number().int().min(0).nullable(),
   // The review rounds that the run did after its first review: each fix of open blockers and re-grill of the fixes.
-  // The maxRounds of the shape caps it, plus one round for each blocker that the user sent back to fix at the cap.
+  // The maxRounds of the shape caps it, plus the rounds that the user added at the cap.
   rounds: z.number().int().min(0),
 });
 const shotsInProof = <T extends { shotOnlyDefects: number | null; proofDefects: number }>(o: T) =>
