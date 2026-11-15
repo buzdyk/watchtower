@@ -195,7 +195,22 @@ const mergedScopeRuns = [
   run("g5", "w43", "handoff", at(5, 12), { ...mergeRuns[0], id: "g5", watchId: "w43", createdAt: at(5, 12), claimedAt: at(5, 12) }),
   run("g6", "w43", "answer", at(5, 13)),
 ];
-const runs = { shapes: shapeRuns, merge: mergeRuns, "merged-scope": mergedScopeRuns }[process.argv[3]] ?? baseRuns;
+// With the second argument scope-fallback, only these runs. w44: the merged PR #26 has only a handoff with a merge scope
+// and own commits, then an answer run: the misses count on that handoff. w45: an earlier PR of the watch has a handoff
+// with no merge scope, and the merged PR #27 has only a handoff with a merge scope and no own commit, then an answer
+// run: the misses count on the handoff of PR #27, not on the handoff of the earlier PR. An extraction comes after each
+// merge.
+const scopeFallbackRuns = [
+  run("g7", "w44", "handoff", at(5, 12), {
+    handoffShape: { ...jevLight, mergeScope: scope(["b".repeat(40)]) }, usage: usage(1), handoffOutcome: outcome(null, null, 0, 0, null),
+  }),
+  run("g8", "w44", "answer", at(5, 13)),
+  run("g9", "w45", "handoff", at(5, 10), { ...mergedScopeRuns[0], id: "g9", watchId: "w45", createdAt: at(5, 10), claimedAt: at(5, 10) }),
+  run("g10", "w45", "handoff", at(5, 12), { ...mergeRuns[0], id: "g10", watchId: "w45", createdAt: at(5, 12), claimedAt: at(5, 12) }),
+  run("g11", "w45", "answer", at(5, 13)),
+];
+const runs = { shapes: shapeRuns, merge: mergeRuns, "merged-scope": mergedScopeRuns, "scope-fallback": scopeFallbackRuns }[process.argv[3]]
+  ?? baseRuns;
 const watches = {
   w1: { id: "w1", prOpenedAt: at(2, 0), prMergedAt: at(5, 0) },
   w2: { id: "w2", prOpenedAt: null, prMergedAt: null },
@@ -224,7 +239,9 @@ Object.assign(watches, {
   w32: merged("w32", 10), w33: merged("w33", 16), w34: merged("w34", 17), w35: merged("w35", 18),
   w36: merged("w36", 21), w37: merged("w37", 22), w38: merged("w38", 23), w39: merged("w39", 25),
   w31: { ...merged("w31", 11), prUrl: "https://github.com/other/watchtower/pull/11" },
-  w40: merged("w40", 10), w41: open("w41"), w42: open("w42"), w43: merged("w43", 18),
+  w40: merged("w40", 10), w41: open("w41"), w42: open("w42"), w43: merged("w43", 18), w44: merged("w44", 26),
+  // PR #27 opens at 11:00 on the 5th, after g9 of the earlier PR.
+  w45: { ...merged("w45", 27), prOpenedAt: at(5, 11) },
   ...Object.fromEntries(Array.from({ length: 7 }, (_, i) => [`wx${i}`, open(`wx${i}`)])),
 });
 // The review rounds, by the run that opened them: the reviewer's seat. h9, h2 and h17 have a blocker. h15 has only a
@@ -232,7 +249,7 @@ Object.assign(watches, {
 // is not in full-seat.
 const finding = (severity) => ({ severity });
 const answered = (severity, ...triages) => ({ severity, answers: triages.map((triage) => ({ triage })) });
-const reviews = ["merge", "merged-scope"].includes(process.argv[3]) ? [] : process.argv[3] === "shapes" ? [
+const reviews = ["merge", "merged-scope", "scope-fallback"].includes(process.argv[3]) ? [] : process.argv[3] === "shapes" ? [
   // s1: a blocker fixed after an answer was disputed, a non-blocking finding filed, and a non-blocking finding that is
   // not a fault.
   { id: "rv5", reviewerRunId: "s1", findings: [answered("blocking", "answer", "fix"), answered("non-blocking", "file"), answered("non-blocking", "answer")] },
@@ -315,6 +332,9 @@ const extractions = {
   w21: [{ id: "e5", createdAt: at(6, 10) }],
   // After the merge of PR #18 of g4 and g5.
   w43: [{ id: "e6", createdAt: at(6, 10) }],
+  // After the merge of PR #26 of g7, and of PR #27 of g10.
+  w44: [{ id: "e7", createdAt: at(6, 10) }],
+  w45: [{ id: "e8", createdAt: at(6, 10) }],
 };
 // The failed release checks of w1: e3 is on the check watch, e2 is the same extraction as above.
 const checks = { w1: [{ extractionId: "e3" }, { extractionId: "e2" }, { extractionId: null }] };
@@ -704,6 +724,20 @@ check "merged, the answer run, the extraction and the revert of a merged PR coun
   '[ "$(row output/full | cut -d" " -f2,6,7,8)" = "1 1 1 1" ] && [ "$(row output/skim+merge | cut -d" " -f2,6,7,8)" = "1 0 0 0" ] && [ "$(table "Shapes:" | cut -d" " -f1,2,10,11,12)" = "shape runs answers extractions reverts
 output/full* 1 1 1 1
 output/skim+merge* 1 0 0 0" ]'
+serve
+
+# With no handoff on the last PR with no merge scope, the misses count on the last handoff on the last PR (WT-895).
+serve scope-fallback
+bad=$(contract_bad)
+check "the runs of the scope-fallback fixture have a HandoffShape and a HandoffOutcome of the contract" '[ "$bad" = none ]'
+out=$(cd "$repo" && "$root/scripts/handoff-stats" --since 2026-11-03 --shapes 2>&1)
+rc=$?
+echo "$out"
+check "--shapes on the scope-fallback fixture exits 0" '[ $rc -eq 0 ]'
+check "with only handoffs with a merge scope before the merge, merged, the answer run and the extraction count on the last of them" \
+  '[ "$(row output/light+merge | cut -d" " -f2,6,7,8)" = "1 1 1 1" ]'
+check "a handoff with no merge scope on an earlier PR of the watch gets no answer run and no miss of the merged PR" \
+  '[ "$(row output/full | cut -d" " -f2,6,7,8)" = "1 0 0 0" ] && [ "$(row output/skim+merge | cut -d" " -f2,6,7,8)" = "1 1 1 1" ]'
 serve
 
 out=$(scripts/handoff-stats --since 2026-12-01 2>&1)

@@ -234,6 +234,11 @@ export type OwnCommits = (input: { worktree: string; from: string; base: string 
 // branch, for example main.
 export type HeadConflicts = (input: { worktree: string; base: string }) => Promise<boolean>;
 
+// The ports of the scope merge. ownCommits needs headConflicts: a scope without the conflict check could hide the
+// resolution of a conflict of HEAD with origin/<base>. Without ownCommits, no run gets a scope. Without headConflicts
+// at run time, the pick fails closed: no scope.
+export type ScopePorts = { ownCommits: OwnCommits; headConflicts: HeadConflicts } | { ownCommits?: undefined; headConflicts?: HeadConflicts };
+
 // The pick of the shape at the start of a handoff run (ADR 0031). jev: undefined when the runner has no
 // JEV_API_TOKEN, and then the runner reads no branch files. A failed read of the branch files or a failed
 // Jev call logs one line, and the run gets the safe shape: the runner cannot ask Jev without the files,
@@ -254,19 +259,15 @@ export function createHandoffShape({
   // outputProofThreshold, lightReviewThreshold and skimMaxLines of the settings of the team: each pick reads them.
   thresholds: () => ShapeThresholds;
   lineCounts?: (worktree: string, at: string) => Promise<BranchRead>;
-  // The commits of the scope merge. Without it, no run gets a scope.
-  ownCommits?: OwnCommits;
   deltaCounts?: (worktree: string, commits: string[], base: string) => Promise<BranchFile[]>;
-  // The check of a scope with no own commit. Without it, no such scope gets the check.
-  headConflicts?: HeadConflicts;
   log: (message: string) => void;
-}) {
+} & ScopePorts) {
   // The scope merge of the run, with the files of its delta, or null for the whole branch. A failed read of the
-  // own commits or of the delta, or more own commits than a scope records, logs one line and gives null. A scope with
-  // no own commit gets null and one log line when origin/<prBase> has a change that conflicts with HEAD, or when the
-  // check fails: step 0 of the run resolves that conflict, and the empty delta does not show the resolution.
+  // own commits or of the delta, or more own commits than a scope records, logs one line and gives null. Each scope
+  // gets null and one log line when origin/<prBase> has a change that conflicts with HEAD, or when the check fails:
+  // step 0 of the run resolves that conflict, and the delta of the own commits does not show the resolution.
   async function readScope(runId: string, { worktree, base, prBase, since }: HandoffShapeInput): Promise<{ scope: MergeScope; files: BranchFile[] } | null> {
-    if (since === null || !ownCommits) return null;
+    if (since === null || !ownCommits || !headConflicts) return null;
     const whole = "The handoff reviews the whole branch.";
     let own: string[] | null;
     try {
@@ -283,21 +284,20 @@ export function createHandoffShape({
       log(`run ${runId}: ${own.length} own commits since ${since}, more than ${MERGE_SCOPE_COMMITS_MAX}. ${whole}`);
       return null;
     }
-    const commits = own.toReversed();
-    if (commits.length === 0) {
-      let conflicts: boolean;
-      try {
-        conflicts = (await headConflicts?.({ worktree, base: prBase })) ?? false;
-      } catch (err) {
-        log(`run ${runId}: the conflict check of HEAD against origin/${prBase}: ${message(err)}. ${whole}`);
-        return null;
-      }
-      if (conflicts) {
-        log(`run ${runId}: no own commit since ${since}, but origin/${prBase} conflicts with HEAD. ${whole}`);
-        return null;
-      }
-      return { scope: { since, commits }, files: [] };
+    let conflicts: boolean;
+    try {
+      conflicts = await headConflicts({ worktree, base: prBase });
+    } catch (err) {
+      log(`run ${runId}: the conflict check of HEAD against origin/${prBase}: ${message(err)}. ${whole}`);
+      return null;
     }
+    if (conflicts) {
+      const count = own.length === 0 ? "no own commit" : own.length === 1 ? "1 own commit" : `${own.length} own commits`;
+      log(`run ${runId}: ${count} since ${since}, but origin/${prBase} conflicts with HEAD. ${whole}`);
+      return null;
+    }
+    const commits = own.toReversed();
+    if (commits.length === 0) return { scope: { since, commits }, files: [] };
     try {
       return { scope: { since, commits }, files: await deltaCounts(worktree, commits, base) };
     } catch (err) {
@@ -350,19 +350,16 @@ export function teamHandoffShape({
   jev,
   settings,
   lineCounts,
-  ownCommits,
   deltaCounts,
-  headConflicts,
   log,
+  ...scope
 }: {
   jev: JevPort | undefined;
   settings: () => TeamSettings;
   lineCounts?: (worktree: string, at: string) => Promise<BranchRead>;
-  ownCommits?: OwnCommits;
   deltaCounts?: (worktree: string, commits: string[], base: string) => Promise<BranchFile[]>;
-  headConflicts?: HeadConflicts;
   log: (message: string) => void;
-}) {
+} & ScopePorts) {
   return createHandoffShape({
     jev,
     reviewPaths: () => settings().fullReviewPaths,
@@ -371,9 +368,8 @@ export function teamHandoffShape({
       return { output: outputProofThreshold, light: lightReviewThreshold, skimMaxLines };
     },
     lineCounts,
-    ownCommits,
     deltaCounts,
-    headConflicts,
     log,
+    ...scope,
   });
 }

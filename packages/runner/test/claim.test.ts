@@ -711,7 +711,8 @@ describe("createClaim", () => {
         const ownCommits = vi.fn(async () => OWN.toReversed());
         const deltaCounts = vi.fn(async () => [{ path: "packages/runner/src/claim.ts", added: 60, removed: 1 }]);
         const lineCounts = vi.fn(async () => ({ files: [], paths: [] }));
-        const pick = createHandoffShape({ jev, reviewPaths: () => [], thresholds: () => ({ output: 0.8, light: 0.8, skimMaxLines: 50 }), lineCounts, ownCommits, deltaCounts, log: () => {} });
+        const headConflicts = vi.fn(async () => false);
+        const pick = createHandoffShape({ jev, reviewPaths: () => [], thresholds: () => ({ output: 0.8, light: 0.8, skimMaxLines: 50 }), lineCounts, ownCommits, deltaCounts, headConflicts, log: () => {} });
         const { claimed, out } = claimScoped({ pick });
         await start(out);
         expect(ownCommits).toHaveBeenCalledWith({ worktree: "/repo/.worktrees/wt-12", from: SINCE, base: "main" });
