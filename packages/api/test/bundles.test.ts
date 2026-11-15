@@ -55,8 +55,8 @@ describe("bundles", () => {
     const { call } = await setup();
     const res = await call("POST", "/bundles", { name: "wt" });
     expect(res.status).toBe(201);
-    expect(res.body).toEqual({ name: "wt", current: null, teams: [] });
-    expect((await call("GET", "/bundles")).body).toEqual([{ name: "wt", current: null, teams: [] }]);
+    expect(res.body).toEqual({ name: "wt", current: null, files: 0, skills: [], teams: [] });
+    expect((await call("GET", "/bundles")).body).toEqual([{ name: "wt", current: null, files: 0, skills: [], teams: [] }]);
   });
 
   it("GET /bundles lists the bundles in the order of their create, with no seq", async () => {
@@ -67,6 +67,66 @@ describe("bundles", () => {
     expect(res.body.map((b: { name: string }) => b.name)).toEqual(["wt", "light", "a"]);
     expect(Object.keys(res.body[1])).not.toContain("seq");
     expect(Object.keys(res.body[1].current)).not.toContain("seq");
+  });
+
+  it("GET /bundles gives the count of the files of the current version of each bundle", async () => {
+    const { call } = await setup();
+    await twoVersions(call);
+    await call("POST", "/bundles", { name: "light" });
+    const res = await call("GET", "/bundles");
+    expect(res.body.map((b: { name: string; files: number }) => [b.name, b.files])).toEqual([
+      ["wt", 1],
+      ["light", 0],
+    ]);
+  });
+
+  it("GET /bundles gives the names of the skills of the current version, in name order: each docs/skills/<name>/SKILL.md", async () => {
+    const { call } = await setup();
+    const skill = (path: string) => ({ path, content: "# Skill\n", executable: false });
+    await call("POST", "/bundles", { name: "wt" });
+    await call("POST", "/bundles/wt/versions", { base: null, note: "", files: [skill("docs/skills/old/SKILL.md")] });
+    await call("POST", "/bundles/wt/versions", {
+      base: 1,
+      note: "",
+      files: [
+        skill("docs/skills/zed/SKILL.md"),
+        skill("docs/skills/adr/SKILL.md"),
+        skill("docs/skills/adr/notes.md"),
+        // In path order grill-pr-review comes first: "-" comes before "/".
+        skill("docs/skills/grill-pr-review/SKILL.md"),
+        skill("docs/skills/grill-pr/SKILL.md"),
+        skill("docs/skills/a/b/SKILL.md"),
+        skill("docs/skills/SKILL.md"),
+        skill("other/skills/x/SKILL.md"),
+        skill("docs/agents/prose.md"),
+      ],
+    });
+    await call("POST", "/bundles", { name: "light" });
+    const res = await call("GET", "/bundles");
+    expect(res.body.map((b: Bundle) => [b.name, b.skills])).toEqual([
+      ["wt", ["adr", "grill-pr", "grill-pr-review", "zed"]],
+      ["light", []],
+    ]);
+  });
+
+  it("GET /bundles counts the files of the newest version only, and the count reads only the ids of the newest versions", async () => {
+    const sent: { query: string; params: unknown[] }[] = [];
+    const { call } = await setup({ logger: { logQuery: (query, params) => sent.push({ query, params }) } });
+    const more = [...files, { path: "docs/agents/prose.md", content: "# Prose\n", executable: false }];
+    await call("POST", "/bundles", { name: "wt" });
+    await call("POST", "/bundles/wt/versions", { base: null, note: "", files: [files[0]] });
+    await call("POST", "/bundles/wt/versions", { base: 1, note: "", files: more });
+    await call("POST", "/bundles/wt/versions", { base: 2, note: "", files });
+    await twoVersions(call, "light");
+    sent.length = 0;
+    const res = await call("GET", "/bundles");
+    expect(res.body.map((b: Bundle) => [b.name, b.current?.number, b.files])).toEqual([
+      ["wt", 3, 2],
+      ["light", 2, 1],
+    ]);
+    const counted = sent.filter((q) => /count\(/i.test(q.query) && q.query.includes('"bundle_files"'));
+    expect(counted).toHaveLength(1);
+    expect(counted[0]!.params.toSorted()).toEqual(res.body.map((b: Bundle) => b.current!.id).toSorted());
   });
 
   it("POST /bundles with a name that exists gives 409", async () => {
@@ -90,7 +150,7 @@ describe("bundles", () => {
     expect(res.body).toMatchObject({ bundle: "wt", number: 1, note: "first", files });
     expect((await call("GET", "/bundles/wt/versions/1")).body).toEqual(res.body);
     const { files: _, ...summary } = res.body;
-    expect((await call("GET", "/bundles")).body).toEqual([{ name: "wt", current: summary, teams: [] }]);
+    expect((await call("GET", "/bundles")).body).toEqual([{ name: "wt", current: summary, files: 2, skills: ["adr"], teams: [] }]);
   });
 
   it("a write with base = the number of the current version gives 201 and version base + 1 with exactly the given files", async () => {
@@ -291,7 +351,7 @@ describe("the bundle of a team", () => {
     const { call } = await setup();
     expect((await call("GET", "/teams/WT/bundle")).status).toBe(404);
     await call("POST", "/bundles", { name: "wt" });
-    expect((await call("PUT", "/teams/WT/bundle", { bundle: "wt" })).body).toEqual({ name: "wt", current: null, teams: ["WT"] });
+    expect((await call("PUT", "/teams/WT/bundle", { bundle: "wt" })).body).toEqual({ name: "wt", current: null, files: 0, skills: [], teams: ["WT"] });
     expect((await call("GET", "/teams/WT/bundle")).status).toBe(404);
   });
 
@@ -492,11 +552,11 @@ describe("the bundle clients", () => {
     const { app } = await setup();
     const client = createClient(clientOptions(app));
     const writer = writerOf(app);
-    expect(await writer.create({ name: "wt" })).toEqual({ name: "wt", current: null, teams: [] });
+    expect(await writer.create({ name: "wt" })).toEqual({ name: "wt", current: null, files: 0, skills: [], teams: [] });
     const v1 = await writer.write("wt", { base: null, note: "first", files });
     expect(await writer.setTeam("WT", { bundle: "wt" })).toMatchObject({ teams: ["WT"] });
     const { files: _, ...summary } = v1;
-    expect(await client.bundles.list()).toEqual([{ name: "wt", current: summary, teams: ["WT"] }]);
+    expect(await client.bundles.list()).toEqual([{ name: "wt", current: summary, files: 2, skills: ["adr"], teams: ["WT"] }]);
     expect(await client.bundles.versions("wt")).toHaveLength(1);
     expect(await client.bundles.version("wt", 1)).toEqual(v1);
     expect(await client.teams.bundle("WT")).toEqual(v1);
@@ -746,7 +806,7 @@ describe("bundle:seed", () => {
     await writer.create({ name: "wt" });
     await writer.write("wt", { base: null, note: "other seed", files });
     const dir = repo();
-    const stale = [{ name: "wt", current: null, teams: [] }];
+    const stale = [{ name: "wt", current: null, files: 0, skills: [], teams: [] }];
     expect(await seedBundle({ client: staleFirstList(client, stale), writer, read: () => readSeedFiles(dir, "origin/main") })).toBe("exists");
     expect(await client.bundles.versions("wt")).toHaveLength(1);
     expect(await client.teams.bundle("WT")).toMatchObject({ bundle: "wt", number: 1, note: "other seed" });

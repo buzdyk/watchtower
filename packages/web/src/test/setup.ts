@@ -6,6 +6,23 @@ import { afterEach } from "vitest";
 // goes past the 1 s default.
 configure({ asyncUtilTimeout: 5_000 });
 
+// jsdom has no matchMedia and no scrollIntoView. The stubs: no media query matches, and a scroll does nothing. A test
+// can replace them with vi.spyOn.
+if (typeof window !== "undefined") {
+  window.matchMedia ??= (query: string) =>
+    ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }) satisfies MediaQueryList;
+  Element.prototype.scrollIntoView ??= () => {};
+}
+
 afterEach(() => {
   cleanup();
   // The chat keeps the minimized boxes in the store, so each test starts with an empty store.
