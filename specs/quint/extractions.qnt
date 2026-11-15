@@ -84,7 +84,7 @@ module extractions {
   pure def worktreeIn(x: World, r: int): bool =
     if (r == 0) false
     else and {
-      Set(Implementation, Handoff, Merge).contains(x.runs.get(r).kind),
+      Set(DevRun, Handoff, Merge).contains(x.runs.get(r).kind),
       not(Set(NoRun, Queued).contains(x.runs.get(r).status)),
     }
   def latest(watch: int): int = w.latestRun.get(watch)
@@ -208,7 +208,7 @@ module extractions {
       ...z, status: Filed, issue: e, error: false,
       startedWatch: if (start) ISSUE_WATCH.get(e) else 0, starts: if (start) z.starts + 1 else z.starts,
     })
-    if (start) queueLatest(y, ISSUE_RUN.get(e), if (x.fileThen == ThenScope) Scoping else Implementation) else y
+    if (start) queueLatest(y, ISSUE_RUN.get(e), if (x.fileThen == ThenScope) Scoping else DevRun) else y
   }
 
   // unfixIt: unfiled again, and a chat-reply wakeup of its message with no ack is withdrawn (withdrawFixMessage).
@@ -234,7 +234,7 @@ module extractions {
   action startDev(r: int): bool = all {
     S3::free(SOURCE, r),
     S3::quiet(SOURCE),
-    S3::w' = queueLatest(w, r, Implementation).tick(),
+    S3::w' = queueLatest(w, r, DevRun).tick(),
   }
 
   // The user starts an answer run on the open PR (S3::startAnswer). It is the latest run of the watch.
@@ -347,7 +347,7 @@ module extractions {
   action userStartsWatch(e: int): bool = all {
     ext(e).inLinear,
     canStartOn(e),
-    S3::w' = queueLatest(w, ISSUE_RUN.get(e), Implementation).tick(),
+    S3::w' = queueLatest(w, ISSUE_RUN.get(e), DevRun).tick(),
   }
 
   // --- The PR and the end of the watch -----------------------------------------------------------
@@ -482,7 +482,7 @@ module extractions {
       .then(ackFile(1))
       .expect(and {
         inv, ext(1).status == Filed, ext(1).issue == 1, ext(1).startedWatch == 3,
-        w.runs.get(3).status == Queued, w.runs.get(3).kind == Implementation, canMarkDone(2),
+        w.runs.get(3).status == Queued, w.runs.get(3).kind == DevRun, canMarkDone(2),
       })
 
   // A merge files the leftover extractions and ends the watch.

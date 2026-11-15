@@ -121,7 +121,7 @@ module issue {
     RUNS.exists(r => and {
       issueOf(r) == i,
       runExists(w, r),
-      w.runs.get(r).kind == Implementation,
+      w.runs.get(r).kind == DevRun,
       w.runs.get(r).createdAt > w.runs.get(iss(i).draftRun).createdAt,
     }),
   }
@@ -200,7 +200,7 @@ module issue {
         ISSUE_WATCHES.contains(watch),
         not(w.watchStarted.get(watch)),
         free(watch, r),
-        val z = startWatch(y, watch, r, i, if (a == Dev) Implementation else Scoping)
+        val z = startWatch(y, watch, r, i, if (a == Dev) DevRun else Scoping)
         S1::w' = z.setRun(r, x => { ...x, fromSighting: a == Dev }).tick(),
       },
     }
@@ -208,8 +208,8 @@ module issue {
 
   // POST /watches with an issue, for example Start dev run on the issue page.
   def canCreateWatch(i: int, kind: RunKind): bool = and {
-    Set(Scoping, Implementation).contains(kind),
-    kind == Implementation implies DEV_STATUSES.contains(iss(i).cache),
+    Set(Scoping, DevRun).contains(kind),
+    kind == DevRun implies DEV_STATUSES.contains(iss(i).cache),
     kind == Scoping implies not(isClosed(iss(i).cache)),
     openWatchesOf(i).size() == 0,
   }
@@ -223,8 +223,8 @@ module issue {
 
   def canStartRun(watch: int, kind: RunKind): bool = and {
     isOpen(watch),
-    Set(Scoping, Implementation).contains(kind),
-    kind == Implementation implies DEV_STATUSES.contains(iss(w.watchIssue.get(watch)).cache),
+    Set(Scoping, DevRun).contains(kind),
+    kind == DevRun implies DEV_STATUSES.contains(iss(w.watchIssue.get(watch)).cache),
     kind == Scoping implies not(isClosed(iss(w.watchIssue.get(watch)).cache)),
     activeRuns(w, watch).size() == 0,
   }
@@ -305,7 +305,7 @@ module issue {
   // session of the run wakes the messages that wait, when the run is the latest of its watch.
   // fromSighting picks the statuses of the dev run.
   def devStatusesOf(r: int): Set[IssueStatus] = if (w.runs.get(r).fromSighting) SIGHTING_DEV_RUN_STATUSES else DEV_STATUSES
-  def devRefused(r: int): bool = w.runs.get(r).kind == Implementation and not(devStatusesOf(r).contains(iss(issueOf(r)).linear))
+  def devRefused(r: int): bool = w.runs.get(r).kind == DevRun and not(devStatusesOf(r).contains(iss(issueOf(r)).linear))
   def scopingRefused(r: int): bool = w.runs.get(r).kind == Scoping and issueOf(r) != 0 and isClosed(iss(issueOf(r)).linear)
   action claim(r: int): bool = {
     val x = w.runs.get(r)
@@ -316,7 +316,7 @@ module issue {
       if (devRefused(r) or scopingRefused(r)) S1::w' = setRun(w, r, y => { ...y, status: Failed }).tick()
       else {
         val y1 = setRun(w, r, y => { ...y, status: Running, inTurn: true, asked: false, session: true, keepWaiting: false })
-        val y2 = if (x.kind == Implementation and iss(i).linear != InProgress) setIssue(y1, i, s => { ...s, linear: InProgress }) else y1
+        val y2 = if (x.kind == DevRun and iss(i).linear != InProgress) setIssue(y1, i, s => { ...s, linear: InProgress }) else y1
         val y3 = if (x.kind == Scoping and i != 0) setIssue(y2, i, s => { ...s, draftRun: r, published: false }) else y2
         val y4 = if (i != 0 and isClosed(iss(i).linear)) { ...y3, startsOnClosed: y3.startsOnClosed.union(Set(r)) } else y3
         val y5 = if (w.msgWaits.get(watch) and latestRun(watch) == r)
@@ -334,7 +334,7 @@ module issue {
   // refuses the turn. Other kinds do not read it.
   def resumeRefused(r: int): bool = {
     val k = w.runs.get(r).kind
-    issueOf(r) != 0 and (k == Scoping or k == Implementation) and isClosed(iss(issueOf(r)).linear)
+    issueOf(r) != 0 and (k == Scoping or k == DevRun) and isClosed(iss(issueOf(r)).linear)
   }
   // A turn that starts while the issue is closed in Linear.
   def onClosed(x: World, r: int): World = {
@@ -454,9 +454,9 @@ module issue {
     val y = setIssue(w, i, z => { ...z, devWatch: 0 })
     all {
       watch != 0,
-      if (auto and iss(i).linear == Todo and canStartRun(watch, Implementation)) all {
+      if (auto and iss(i).linear == Todo and canStartRun(watch, DevRun)) all {
         free(watch, r),
-        S1::w' = queue(y, r, Implementation).tick(),
+        S1::w' = queue(y, r, DevRun).tick(),
       }
       else S1::w' = y.tick(),
     }
@@ -471,7 +471,7 @@ module issue {
     nondet watch = WATCHES.oneOf()
     nondet r = RUNS.oneOf()
     nondet q = QUESTIONS.oneOf()
-    nondet kind = Set(Scoping, Implementation).oneOf()
+    nondet kind = Set(Scoping, DevRun).oneOf()
     nondet rs = Set(Waiting, Done, Failed).oneOf()
     nondet needsUser = Bool.oneOf()
     nondet auto = Bool.oneOf()
@@ -499,7 +499,7 @@ module issue {
   val noMoveWithOpen = ISSUES.forall(i => not(iss(i).movedWithOpen))
 
   // No dev run starts a turn on an issue that is Done or Canceled in Linear.
-  val noDevOnClosed = w.startsOnClosed.forall(r => w.runs.get(r).kind != Implementation)
+  val noDevOnClosed = w.startsOnClosed.forall(r => w.runs.get(r).kind != DevRun)
 
   // No scoping run starts a turn on an issue that is Done or Canceled in Linear.
   val noScopingOnClosed = w.startsOnClosed.forall(r => w.runs.get(r).kind != Scoping)
@@ -584,7 +584,7 @@ module issue {
   // With dev_after_scoping auto, the dev run goes in the watch of the scoping run after a sync.
   run devAfterScopingTest =
     devPublished.then(sync(1)).then(queueDev(1, 6, true))
-      .expect(and { inv, w.runs.get(6).status == Queued, w.runs.get(6).kind == Implementation, iss(1).devWatch == 0 })
+      .expect(and { inv, w.runs.get(6).status == Queued, w.runs.get(6).kind == DevRun, iss(1).devWatch == 0 })
 
   // With manual, no run.
   run devAfterScopingManualTest =
@@ -608,7 +608,7 @@ module issue {
     init
       .then(createIssue(1, Todo)).then(sync(1)).then(hint(1, HintDev))
       .then(decide(ByOverseer, 1, Dev, 2, 2)).then(claim(2))
-      .expect(and { inv, w.runs.get(2).status == Running, w.runs.get(2).kind == Implementation, iss(1).linear == InProgress })
+      .expect(and { inv, w.runs.get(2).status == Running, w.runs.get(2).kind == DevRun, iss(1).linear == InProgress })
 
   // A dev decision needs Backlog or Todo in the store. The store has the issue in Scoping, so Dev is refused until the
   // sync of Todo.
@@ -629,7 +629,7 @@ module issue {
       .then(createIssue(1, Backlog)).then(sync(1))
       .expect(canDecide(ByUser, 1, Dev))
       .then(decide(ByUser, 1, Dev, 2, 2))
-      .expect(and { w.runs.get(2).kind == Implementation, w.runs.get(2).fromSighting })
+      .expect(and { w.runs.get(2).kind == DevRun, w.runs.get(2).fromSighting })
       .then(claim(2))
       .expect(and { inv, w.runs.get(2).status == Running, iss(1).linear == InProgress })
 
@@ -638,8 +638,8 @@ module issue {
   run devNotFromSightingOnBacklogTest =
     init
       .then(createIssue(1, Backlog)).then(sync(1))
-      .expect(not(canCreateWatch(1, Implementation)))
-      .then(moveIssue(1, Todo)).then(sync(1)).then(createWatch(1, Implementation, 2, 2))
+      .expect(not(canCreateWatch(1, DevRun)))
+      .then(moveIssue(1, Todo)).then(sync(1)).then(createWatch(1, DevRun, 2, 2))
       .expect(not(w.runs.get(2).fromSighting))
       .then(moveIssue(1, Backlog)).then(claim(2))
       .expect(and { inv, w.runs.get(2).status == Failed, iss(1).linear == Backlog })
