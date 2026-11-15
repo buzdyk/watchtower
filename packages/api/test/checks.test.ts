@@ -412,7 +412,7 @@ describe("release checks", () => {
     expect(res.body.error).toBe("a check watch takes no other run, not a scoping run");
   });
 
-  // The check runs share the one test watch of release_test_pr (ADR 0027): one check run at a time.
+  // The check runs share the one test watch of the test PR (ADR 0027): one check run at a time.
   it("the claim skips a queued check run while another check run is running, waiting or interrupted, and gives it after the end", async () => {
     const { client } = await setup();
     for (const n of [7, 8]) {

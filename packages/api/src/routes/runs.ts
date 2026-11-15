@@ -419,13 +419,14 @@ export async function requireRunFits(store: Store, watch: Watch, kind: StartKind
   if (watch.issue === null) throw badKind(`${aRun(kind)} needs a watch with an issue`);
 }
 
-// Queues a run in the watch. The run takes the issue of the watch. A done watch gets no run.
+// Queues a run in the watch. The run takes the issue of the watch. A done watch gets no run. branch: the branch of the
+// run, for the first run of a watch with a branch (CreateWatch).
 export async function insertRun(
   store: Store,
   watch: Watch,
   kind: StartKind,
   prompt: string,
-  { baseSha = null, fromSighting }: { baseSha?: string | null; fromSighting: boolean },
+  { baseSha = null, branch = null, fromSighting }: { baseSha?: string | null; branch?: string | null; fromSighting: boolean },
 ): Promise<Run> {
   requireNotDone(watch);
   await requireRunFits(store, watch, kind);
@@ -434,7 +435,7 @@ export async function insertRun(
   const at = now();
   const [row] = await store
     .insert(runs)
-    .values({ id: randomUUID(), ...run, kind, prompt, baseSha, fromSighting, status: "queued", createdAt: at, updatedAt: at, statusAt: at })
+    .values({ id: randomUUID(), ...run, kind, prompt, baseSha, branch, fromSighting, status: "queued", createdAt: at, updatedAt: at, statusAt: at })
     .returning(fields(runs));
   // A new run has no stack report, no bundle version and no usage row.
   return toRun({ run: row!, stack: null, version: null, usage: null }, null);

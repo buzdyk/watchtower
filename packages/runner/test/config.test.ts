@@ -27,7 +27,7 @@ function holder(api: ReturnType<typeof fakeApi>, maxRuns?: number) {
 
 describe("the settings of the team", () => {
   it("at the start, uses the version of the team and gives each setting with store vN as its source", async () => {
-    const { settings } = holder(fakeApi(version(3, { mergeMain: "always", autoMerge: "rules", mergeHoldPaths: ["docs/**", "Makefile"], fullReviewPaths: ["src/gate.ts"], outputProofThreshold: 0.7, skimMaxLines: 120, releaseTestPr: 123, maxRuns: 3 })));
+    const { settings } = holder(fakeApi(version(3, { mergeMain: "always", autoMerge: "rules", mergeHoldPaths: ["docs/**", "Makefile"], fullReviewPaths: ["src/gate.ts"], outputProofThreshold: 0.7, skimMaxLines: 120, releaseCheckWrites: true, maxRuns: 3 })));
     expect(await settings.start()).toEqual([
       "merge_main: always (store v3)",
       "handoff_after_dev: auto (store v3)",
@@ -38,10 +38,10 @@ describe("the settings of the team", () => {
       "output_proof_threshold: 0.7 (store v3)",
       "light_review_threshold: 0.8 (store v3)",
       "skim_max_lines: 120 (store v3)",
-      "release_test_pr: #123 (store v3)",
+      "release_check_writes: true (store v3)",
       "max_runs: 3 (store v3)",
     ]);
-    expect(settings.current()).toMatchObject({ mergeMain: "always", autoMerge: "rules", releaseTestPr: 123, maxRuns: 3 });
+    expect(settings.current()).toMatchObject({ mergeMain: "always", autoMerge: "rules", releaseCheckWrites: true, maxRuns: 3 });
   });
 
   it("at the start, uses DEFAULT_TEAM_SETTINGS when the team has no version (404)", async () => {
@@ -56,7 +56,7 @@ describe("the settings of the team", () => {
       "output_proof_threshold: 0.8 (default: no settings version)",
       "light_review_threshold: 0.8 (default: no settings version)",
       "skim_max_lines: 50 (default: no settings version)",
-      "release_test_pr: none (default: no settings version)",
+      "release_check_writes: false (default: no settings version)",
       "max_runs: 5 (default: no settings version)",
     ]);
     expect(settings.current()).toEqual(DEFAULT_TEAM_SETTINGS);

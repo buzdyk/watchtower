@@ -390,6 +390,42 @@ describe("createGitHub", () => {
     });
   });
 
+  // The branch of the test PR of the release checks (ADR 0027): the runner owns it, and replaces it.
+  it("pushes the sha with --force when force is set", async () => {
+    const { exec, github } = setup(new Error("none"));
+    const sha = "b".repeat(40);
+    await github.pushHead({ cwd: "/wt", branch: "watchtower/release-checks", sha, force: true });
+    expect(exec).toHaveBeenCalledWith("git", ["push", "--force", "origin", `${sha}:refs/heads/watchtower/release-checks`], {
+      cwd: "/wt",
+      env: { ...env, GIT_TERMINAL_PROMPT: "0" },
+      timeout: 120_000,
+    });
+  });
+
+  it("makes a commit of one file on the base in a real repo, with no change to the worktree, the index or a branch", async () => {
+    const repo = mkdtempSync(join(tmpdir(), "runner-commit-file-"));
+    const gitEnv = { ...process.env, GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.com", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.com" };
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, env: gitEnv, stdio: "pipe" }).toString().trim();
+    git("init", "--quiet", "--initial-branch=main");
+    writeFileSync(join(repo, "a.ts"), "a\n");
+    git("add", "a.ts");
+    git("commit", "--quiet", "-m", "first");
+    git("update-ref", "refs/remotes/origin/main", "main");
+    // Work of a person in the checkout: a staged file and a changed file.
+    writeFileSync(join(repo, "staged.ts"), "s\n");
+    git("add", "staged.ts");
+    writeFileSync(join(repo, "a.ts"), "a changed\n");
+    const before = { status: git("status", "--porcelain"), refs: git("for-each-ref"), head: git("rev-parse", "HEAD") };
+    const github = createGitHub({ env: gitEnv });
+    const sha = await github.commitFile({ cwd: repo, base: "origin/main", path: ".watchtower/release-checks.md", content: "# Marker\n", message: "The marker" });
+    expect(git("rev-parse", `${sha}^`)).toBe(git("rev-parse", "origin/main"));
+    expect(git("show", `${sha}:.watchtower/release-checks.md`)).toBe("# Marker");
+    expect(git("show", `${sha}:a.ts`)).toBe("a");
+    expect(git("ls-tree", "-r", "--name-only", sha).split("\n")).toEqual([".watchtower/release-checks.md", "a.ts"]);
+    expect(git("log", "-1", "--format=%an <%ae>|%s", sha)).toBe("Watch Tower <watchtower@users.noreply.github.com>|The marker");
+    expect({ status: git("status", "--porcelain"), refs: git("for-each-ref"), head: git("rev-parse", "HEAD") }).toEqual(before);
+  });
+
   it("sets the body of the PR and marks it ready with gh", async () => {
     const { exec, github } = setup(new Error("none"));
     const url = "https://github.com/o/r/pull/4";
@@ -603,6 +639,7 @@ describe("prMergeInput", () => {
       isDraft: false,
       mergeable: "MERGEABLE",
       headRefOid: head,
+      headRefName: "feature/x",
       baseRefName: "main",
       changedFiles: 1,
       ...over,
@@ -748,12 +785,13 @@ describe("prMergeInput", () => {
       draft: false,
       state: "OPEN",
       headSha: head,
+      headBranch: "feature/x",
       mergeable: true,
       checks: [{ name: "test", conclusion: "success" }],
       files: ["src/a.ts"],
     });
     expect(exec.mock.calls.map(([file, args, options]) => [file, args, options])).toEqual([
-      ["gh", ["pr", "view", url, "--json", "state,isDraft,mergeable,headRefOid,baseRefName,changedFiles"], { cwd: "/repo", env }],
+      ["gh", ["pr", "view", url, "--json", "state,isDraft,mergeable,headRefOid,headRefName,baseRefName,changedFiles"], { cwd: "/repo", env }],
       [
         "gh",
         ["api", "--paginate", `repos/o/r/actions/runs?head_sha=${head}&per_page=100`, "--jq", ".workflow_runs[] | [.name, .status, .conclusion, .run_started_at]"],
@@ -769,7 +807,7 @@ describe("prMergeInput", () => {
     const { github } = setupInput({ files: fileLines([["docs/old-adrs/0001.md", "docs/adrs/0001.md"]]) });
     const input = await github.prMergeInput({ cwd: "/repo", url });
     expect(input.files).toEqual(["docs/old-adrs/0001.md", "docs/adrs/0001.md"]);
-    const { checks, files, ...pr } = input;
+    const { checks, files, headBranch: _branch, ...pr } = input;
     const round = { id: "r", repo: "o/r", pr: 9, headSha: head, reviewerRunId: "x", coversSha: head, findings: [], createdAt: "2026-10-31T00:00:00.000Z" };
     expect(
       mergeVerdict({ pr, checks, files, round, reviewer: { status: "done", handedBack: false }, ownCommits: [], openQuestions: 0, config: { autoMerge: "rules", holdPaths: [...DEFAULT_TEAM_SETTINGS.mergeHoldPaths] } }),
@@ -891,7 +929,7 @@ describe("prMergeInput", () => {
   });
 
   it("fails on a value of the PR that it does not know", async () => {
-    for (const over of [{ state: "DRAFT" }, { isDraft: null }, { mergeable: "MAYBE" }, { headRefOid: "abc" }, { baseRefName: "" }]) {
+    for (const over of [{ state: "DRAFT" }, { isDraft: null }, { mergeable: "MAYBE" }, { headRefOid: "abc" }, { headRefName: "" }, { baseRefName: "" }]) {
       await expect(setupInput({ pr: view(over) }).github.prMergeInput({ cwd: "/repo", url })).rejects.toThrow("gh pr view gave the");
     }
     await expect(setupInput({ repo: '["o/r",""]\n' }).github.prMergeInput({ cwd: "/repo", url })).rejects.toThrow("gh api gave no default branch for o/r");

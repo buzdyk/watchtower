@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq, type SQL } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { TEST_WATCH_FIRST_RUN } from "@watchtower/contract";
 import { runs, watchFields, watches } from "../src/db/schema.ts";
 import { requireNoActiveRun } from "../src/routes/runs.ts";
 import {
@@ -76,6 +77,27 @@ describe("watches", () => {
     for (const query of ["issues=", "issues=WT-1,", "issues=WT-1,nope"]) {
       expect((await call("GET", `/watches?${query}`)).status, query).toBe(400);
     }
+  });
+
+  // The watch of the test PR of the release checks (ADR 0027): the runner starts it with the branch of the test PR, and
+  // its first run stops in the same write, so no claim takes it and the watch has no active run.
+  it("starts a watch whose first run holds the branch and is stopped, so the watch has no active run and takes a new run", async () => {
+    const { call, client } = await setup();
+    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "handoff", branch: "watchtower/release-checks", stopFirstRun: true, startedBy: "watchtower" });
+    expect(watch).toMatchObject({ issue: "WT-1", doneAt: null, startedBy: "watchtower" });
+    expect(run).toMatchObject({ kind: "handoff", branch: "watchtower/release-checks", status: "failed", error: TEST_WATCH_FIRST_RUN });
+    expect(run.stoppedAt).not.toBeNull();
+    expect((await client.watches.get(watch.id)).runs.map((r) => r.branch)).toEqual(["watchtower/release-checks"]);
+    const next = await client.runs.create({ watchId: watch.id, kind: "handoff" });
+    expect(next).toMatchObject({ status: "queued", branch: null });
+
+    // A branch with no stop queues the run with the branch.
+    const queued = await client.watches.create({ issue: "WT-2", kind: "handoff", branch: "feature/x" });
+    expect(queued.run).toMatchObject({ status: "queued", branch: "feature/x", stoppedAt: null });
+
+    const bad = await call("POST", "/watches", { issue: "WT-3", kind: "handoff", stopFirstRun: true });
+    expect(bad.status).toBe(400);
+    expect(bad.body.issues).toEqual([{ path: "stopFirstRun", message: "only a watch with a branch stops its first run" }]);
   });
 
   // Postgres does not store U+0000.

@@ -1118,7 +1118,8 @@ export const Run = z.object({
   // The runner then accepts the live status in SIGHTING_DEV_STATUSES also. False for each other run.
   fromSighting: z.boolean(),
   // When the user or the overseer stopped the run (POST /runs/:id/stop), or the api stopped it (the issue left its
-  // team). A stopped run is failed, and no later write makes it active again. Null: no one stopped the run.
+  // team, or the start of the watch of the test PR with stopFirstRun). A stopped run is failed, and no later write
+  // makes it active again. Null: no one stopped the run.
   stoppedAt: Timestamp.nullable(),
   // The bundle version that the turn of the run loaded (ADR 0034). The claim sets it null. The runner sets it
   // with the change to running of a turn, or alone on the running run of its turn after a claim. Null: the turn
@@ -1170,6 +1171,17 @@ export const CreateWatch = z
     // The team of the watch. With an issue: the prefix of its key, and another team gives 400. Without it: the team
     // of the issue, else WT. A team other than WT with no runner report gives 400, also for a watch with an issue.
     team: Team.optional(),
+    // The branch of the first run. A handoff, a merge or an answer run of the watch then works on the open PR of this
+    // branch, not of the branch of the issue. The runner sets it for the watch of the test PR of the release checks
+    // (ADR 0027).
+    branch: z.string().trim().min(1).optional(),
+    // True: the API stops the first run in the same write, so that the watch is open with no active run. Only with
+    // branch: the stopped run holds the branch of the watch.
+    stopFirstRun: z.boolean().optional(),
+  })
+  .refine((w) => !w.stopFirstRun || w.branch !== undefined, {
+    message: "only a watch with a branch stops its first run",
+    path: ["stopFirstRun"],
   })
   .refine((w) => w.team === undefined || w.issue === null || w.issue.startsWith(`${w.team}-`), {
     message: "the team of a watch with an issue is the team of the issue",
@@ -1527,6 +1539,9 @@ export const HANDOFF_SHAPE_NOT_SET = "the run has no handoff shape";
 export const STOPPED_BY_USER = "Stopped by the user.";
 // The error of a run that the overseer stopped for itself (ADR 0040).
 export const STOPPED_BY_OVERSEER = "Stopped by the overseer.";
+// The error of the first run of the watch of the test PR (ADR 0027): the runner starts the watch with stopFirstRun, so
+// that the run only holds the branch of the watch.
+export const TEST_WATCH_FIRST_RUN = "The runner started the watch of the test PR of the release checks. This run only holds the branch of the watch.";
 // The error of the active run of a watch whose issue left its team (ADR 0033): the issue moved to another team, or
 // Linear deleted it. The run stops as in a stop of the user, and the watch ends.
 export const ISSUE_LEFT_TEAM = "The issue left the team of the watch.";

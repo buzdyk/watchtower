@@ -26,7 +26,7 @@ const NAMES: Record<keyof TeamSettings, string> = {
   outputProofThreshold: "output_proof_threshold",
   lightReviewThreshold: "light_review_threshold",
   skimMaxLines: "skim_max_lines",
-  releaseTestPr: "release_test_pr",
+  releaseCheckWrites: "release_check_writes",
   maxRuns: "max_runs",
 };
 const KEYS = Object.keys(NAMES) as (keyof TeamSettings)[];
@@ -157,6 +157,5 @@ export function createTeamSettings({
 function show(key: keyof TeamSettings, settings: TeamSettings): string {
   const value = settings[key];
   if (key === "mergeHoldPaths" || key === "fullReviewPaths") return (value as string[]).length > 0 ? (value as string[]).join(", ") : "none";
-  if (key === "releaseTestPr") return value === null ? "none" : `#${value}`;
   return String(value);
 }

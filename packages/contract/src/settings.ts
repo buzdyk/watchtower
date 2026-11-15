@@ -14,6 +14,10 @@ export const DevAfterScoping = z.enum(["auto", "manual"]);
 // Whether the runner merges a PR that passes the merge rule (ADR 0021).
 export const AutoMerge = z.enum(["never", "rules"]);
 
+// The branch of the test PR of the release checks in the target repo (ADR 0027). The runner owns it: it pushes the
+// branch and opens the PR when the branch has no open PR. The merge check never merges a PR of this branch.
+export const RELEASE_TEST_BRANCH = "watchtower/release-checks";
+
 // The message of a glob that the merge check does not support.
 export const HOLD_GLOB_MESSAGE = "a glob with **, * and ? only, in a path from the repo root";
 
@@ -37,8 +41,9 @@ export const TeamSettings = z.strictObject({
   fullReviewPaths: z.array(HoldGlob),
   // The most agent turns of the runner at a time. The --max-runs flag of serve goes over it.
   maxRuns: z.number().int().min(1).max(INT4_MAX),
-  // The number of the test PR of the release checks (ADR 0027). Null: a check run has no test tools.
-  releaseTestPr: z.number().int().positive().max(INT4_MAX).nullable(),
+  // True: a check run gets the test tools, which write only to the test PR of the release checks, the open PR of
+  // RELEASE_TEST_BRANCH, and its watch (ADR 0027). False: a check run only reads.
+  releaseCheckWrites: z.boolean(),
   // The thresholds of the pick of the shape of a handoff run (ADR 0031, rule 3). At or above it, the pOutput of Jev
   // gives output proof, and the pLight of Jev gives light review, unless the size rule gives skim review: with output
   // proof, a branch of at most skimMaxLines changed lines gets skim. Each pick reads them.
@@ -102,7 +107,7 @@ export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
     "packages/runner/src/pr-url.ts",
   ],
   maxRuns: 5,
-  releaseTestPr: null,
+  releaseCheckWrites: false,
   outputProofThreshold: 0.8,
   lightReviewThreshold: 0.8,
   skimMaxLines: 50,
@@ -145,7 +150,7 @@ export const StoredTeamSettings = z.object({
   mergeHoldPaths: TeamSettings.shape.mergeHoldPaths.default(() => [...DEFAULT_TEAM_SETTINGS.mergeHoldPaths]),
   fullReviewPaths: TeamSettings.shape.fullReviewPaths.default(() => [...DEFAULT_TEAM_SETTINGS.fullReviewPaths]),
   maxRuns: TeamSettings.shape.maxRuns.default(DEFAULT_TEAM_SETTINGS.maxRuns),
-  releaseTestPr: TeamSettings.shape.releaseTestPr.default(DEFAULT_TEAM_SETTINGS.releaseTestPr),
+  releaseCheckWrites: TeamSettings.shape.releaseCheckWrites.default(DEFAULT_TEAM_SETTINGS.releaseCheckWrites),
   outputProofThreshold: TeamSettings.shape.outputProofThreshold.default(DEFAULT_TEAM_SETTINGS.outputProofThreshold),
   lightReviewThreshold: TeamSettings.shape.lightReviewThreshold.default(DEFAULT_TEAM_SETTINGS.lightReviewThreshold),
   skimMaxLines: TeamSettings.shape.skimMaxLines.default(DEFAULT_TEAM_SETTINGS.skimMaxLines),

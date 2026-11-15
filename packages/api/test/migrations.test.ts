@@ -1450,4 +1450,37 @@ describe("migrations", { timeout: 60_000 }, () => {
     const pending = await (await chatTitleRoutes(api(db)).request("/pending?team=WT")).json();
     expect(pending.map((p: { chatId: string }) => p.chatId).sort()).toEqual(["closed", "open"]);
   });
+  // WT-926: the team settings name no test PR number. A team whose current version has a releaseTestPr gets a new
+  // version with releaseCheckWrites on, and the migration logs it. An older version keeps its value: a version does not
+  // change (ADR 0036).
+  it("give each team whose current settings version has a releaseTestPr a new version with releaseCheckWrites on, and log it", async () => {
+    const db = emptyDb();
+    await migrate(db, migrationsUpTo("20261115142026_chat_summary_title"), silent);
+    await db.execute(sql`DELETE FROM team_settings_versions`);
+    const at = "2026-01-01T00:00:00.000Z";
+    const versions: Array<[string, string, number, Record<string, unknown>]> = [
+      ["wt1", "WT", 1, { maxRuns: 5, releaseTestPr: null }],
+      ["wt2", "WT", 2, { maxRuns: 3, releaseTestPr: 123 }],
+      ["ns1", "NS", 1, { maxRuns: 4, releaseTestPr: 7 }],
+      ["ns2", "NS", 2, { maxRuns: 4, releaseTestPr: null }],
+      ["xx1", "XX", 1, { maxRuns: 2 }],
+    ];
+    for (const [id, team, number, settings] of versions) {
+      await db.execute(
+        sql`INSERT INTO team_settings_versions (id, team, number, note, settings, created_at) VALUES (${id}, ${team}, ${number}, '', ${JSON.stringify(settings)}::jsonb, ${at})`,
+      );
+    }
+    const logged: string[] = [];
+    await migrate(db, migrationsFolder, (line) => logged.push(line));
+    const after = await rows(db, sql`SELECT team, number, note, settings FROM team_settings_versions ORDER BY team, number`);
+    expect(after).toEqual([
+      { team: "NS", number: 1, note: "", settings: { maxRuns: 4, releaseTestPr: 7 } },
+      { team: "NS", number: 2, note: "", settings: { maxRuns: 4, releaseTestPr: null } },
+      { team: "WT", number: 1, note: "", settings: { maxRuns: 5, releaseTestPr: null } },
+      { team: "WT", number: 2, note: "", settings: { maxRuns: 3, releaseTestPr: 123 } },
+      { team: "WT", number: 3, note: "WT-926: releaseCheckWrites on, from the test PR #123", settings: { maxRuns: 3, releaseCheckWrites: true } },
+      { team: "XX", number: 1, note: "", settings: { maxRuns: 2 } },
+    ]);
+    expect(logged).toContain("migration: team settings WT v3: WT-926: releaseCheckWrites on, from the test PR #123. Close the old test PR by hand, or keep it.");
+  });
 });

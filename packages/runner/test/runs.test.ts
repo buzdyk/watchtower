@@ -88,7 +88,7 @@ function setup({
   shared,
   repos,
   identity,
-  releaseTestPr,
+  releaseCheckWrites,
   webSearch,
   pollMs,
   changes,
@@ -117,7 +117,7 @@ function setup({
   shared?: Pick<ReturnType<typeof fakeClient>, "fake" | "client">;
   repos?: RunnerDeps["repos"];
   identity?: RunnerDeps["identity"];
-  releaseTestPr?: number | null;
+  releaseCheckWrites?: boolean;
   webSearch?: RunnerDeps["webSearch"];
   pollMs?: number;
   changes?: ChangeStream;
@@ -152,7 +152,7 @@ function setup({
     checkoutMs,
     maxMergeRuns,
     // The settings of the team: the given values over the defaults, or a holder that a test gives.
-    settings: settings ?? fixedSettings({ maxRuns, mergeMain, handoffAfterDev, releaseTestPr }),
+    settings: settings ?? fixedSettings({ maxRuns, mergeMain, handoffAfterDev, releaseCheckWrites }),
     prBase,
     now,
     heartbeatMs,
@@ -10568,16 +10568,27 @@ describe("check runs", () => {
     expect(append(calls[0]!.options)).toContain("Do not call record_ask for it");
   });
 
-  // ADR 0027: with release_test_pr, a check run also writes to the test PR and its watch, through the runner.
-  describe("with release_test_pr", () => {
+  // ADR 0027: with release_check_writes, a check run also writes to the test PR, the open PR of the branch
+  // watchtower/release-checks, and its watch, through the runner. The runner opens the PR, its issue and its watch when
+  // the branch has no open PR.
+  describe("with release_check_writes", () => {
     const repos = fixedRepos("buzdyk/watchtower");
+    const BRANCH = "watchtower/release-checks";
     const TEST_URL = "https://github.com/buzdyk/watchtower/pull/123";
+    const NEW_URL = "https://github.com/buzdyk/watchtower/pull/130";
     const TEST_TOOL_NAMES = ["test_start_run", "test_post", "test_send_replies", "test_wait"];
     const BASE = ["ask_question", "record_extraction", "record_ask", "record_check_result", "live_get"];
     const mcp = (names: string[]) => names.map((t) => `mcp__watchtower__${t}`);
+    const opened = (url: string) => ({ url, base: "main", createdAt: "2026-11-01T00:00:00.000Z" });
+    // The GitHub of a target repo whose test branch has the open PR at url, or none.
+    const withTestPr = (github: ReturnType<typeof setup>["github"], url: string | null) =>
+      github.findOpenPr.mockImplementation(async ({ branch }) => (branch === BRANCH ? (url ? opened(url) : null) : opened("https://github.com/buzdyk/watchtower/pull/9")));
+    // The store: the open watch wt of the issue WT-300, with the PR at url.
+    const watched = (fake: ReturnType<typeof setup>["fake"], url: string) =>
+      fake.watches.list.mockResolvedValue([watchWithRuns({ id: "wt", issue: "WT-300", prUrl: url })]);
 
-    it("gives the check run only the tools of WT-631, and no test lines, when release_test_pr is not set", async () => {
-      const { fake, runner, calls } = setup({ queue: [checkRun()], env, script: passAll, repos, releaseTestPr: null });
+    it("gives the check run only the tools of WT-631, no test lines and no GitHub read of the branch, when release_check_writes is off", async () => {
+      const { fake, runner, calls, github } = setup({ queue: [checkRun()], env, script: passAll, repos, releaseCheckWrites: false });
       withChecks(fake);
       await runner.claim();
       await runner.idle();
@@ -10586,11 +10597,14 @@ describe("check runs", () => {
       expect(append(options)).toContain("and it only reads.");
       expect(append(options)).toContain("for example because it needs a write or a browser.");
       expect(append(options)).not.toContain("test_post");
+      expect(github.findOpenPr).not.toHaveBeenCalledWith(expect.objectContaining({ branch: BRANCH }));
     });
 
-    it("gives the check run the four test tools, the lines of the test PR, and still no token and no Bash", async () => {
-      const { fake, runner, calls } = setup({ queue: [checkRun()], env, script: passAll, repos, releaseTestPr: 123 });
+    it("gives the check run the four test tools of the open PR of the branch, the lines of the test PR, and still no token and no Bash", async () => {
+      const { fake, runner, calls, github } = setup({ queue: [checkRun()], env, script: passAll, repos, releaseCheckWrites: true });
       withChecks(fake);
+      withTestPr(github, TEST_URL);
+      watched(fake, TEST_URL);
       await runner.claim();
       await runner.idle();
       const { options } = calls[0]!;
@@ -10609,21 +10623,157 @@ describe("check runs", () => {
       expect(append(options)).toContain("The check did not fail: record needs-user with the reason, not failed.");
       expect(append(options)).toContain("When test_wait gives status waiting, the run waits for the user: record needs-user.");
       expect(append(options)).not.toContain("and it only reads.");
+      // The PR and its watch are there: the runner opens nothing.
+      expect(github.pushHead).not.toHaveBeenCalled();
+      expect(github.openDraftPr).not.toHaveBeenCalled();
+      expect(fake.watches.create).not.toHaveBeenCalled();
+      expect(fake.watches.setPr).not.toHaveBeenCalled();
     });
 
-    // ADR 0036: each check run reads release_test_pr of the store at its turn. The same check run is claimed three
-    // times, so that each has the checks of withChecks.
-    it("gives the next check run the test tools of a new release_test_pr of the store, and none after it is unset", async () => {
-      const store = await storeSettings({ releaseTestPr: null });
-      const { fake, runner, calls } = setup({ queue: [checkRun()], env, script: passAll, repos, settings: store.settings });
+    // Done when (WT-926): with release_check_writes on and no test PR, the check run opens the PR, the issue and the
+    // watch, then writes to that PR.
+    it("opens the PR of the branch, the Linear issue and the watch when the branch has no open PR, then writes to that PR", async () => {
+      const script: Script = async function* ({ call }) {
+        yield init("sdk-1");
+        await call("test_post", { pr: 130, body: "A comment." });
+        await call("test_start_run", { pr: 130, kind: "handoff" });
+        yield result();
+      };
+      const lines: string[] = [];
+      const { fake, runner, calls, github, linear } = setup({ queue: [checkRun()], env, script, repos, releaseCheckWrites: true, log: (l) => lines.push(l) });
       withChecks(fake);
+      withTestPr(github, null);
+      github.openDraftPr.mockImplementation(async () => {
+        withTestPr(github, NEW_URL);
+        return { url: NEW_URL, createdAt: null };
+      });
+      // The new watch of the issue has the new PR after the setPr of the runner.
+      const create = fake.watches.create.getMockImplementation()!;
+      fake.watches.create.mockImplementation(async (input) => {
+        fake.watches.list.mockImplementation(async (params) => (params?.issue ? [] : [watchWithRuns({ id: `w-${input.issue}`, issue: input.issue ?? null, prUrl: NEW_URL })]));
+        return create(input);
+      });
+      fake.runs.create.mockResolvedValue(run({ id: "r9", watchId: "w-WT-200" }));
       await runner.claim();
       await runner.idle();
-      await store.write({ releaseTestPr: 123 });
+      expect(github.fetch).toHaveBeenCalledWith({ cwd: "/repo" });
+      expect(github.commitFile).toHaveBeenCalledWith({
+        cwd: "/repo",
+        base: "origin/main",
+        path: ".watchtower/release-checks.md",
+        content: expect.stringContaining("Watch Tower owns the branch `watchtower/release-checks`"),
+        message: "The test PR of the release checks (ADR 0027)",
+      });
+      expect(github.pushHead).toHaveBeenCalledWith({ cwd: "/repo", branch: BRANCH, sha: "e".repeat(40), force: true });
+      expect(github.openDraftPr).toHaveBeenCalledWith(expect.objectContaining({ cwd: "/repo", branch: BRANCH, base: "main" }));
+      expect(linear.createIssue).toHaveBeenCalledWith(expect.objectContaining({ team: "WT", title: "Release checks: the test PR", status: "In Review" }));
+      expect(fake.watches.create).toHaveBeenCalledWith({ issue: "WT-200", kind: "handoff", branch: BRANCH, stopFirstRun: true, startedBy: "watchtower" });
+      expect(fake.watches.setPr).toHaveBeenCalledWith("w-WT-200", { prUrl: NEW_URL, openedAt: expect.any(String) });
+      expect(calls[0]!.options.allowedTools).toEqual(["Read", "Glob", "Grep", ...mcp([...BASE, ...TEST_TOOL_NAMES, "drain_stop"])]);
+      expect(append(calls[0]!.options)).toContain("A write goes only to the test PR #130 and its watch.");
+      expect(github.commentPr).toHaveBeenCalledWith({ cwd: "/repo", url: NEW_URL, body: "A comment." });
+      expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w-WT-200", kind: "handoff" });
+      expect(lines).toEqual(expect.arrayContaining([
+        `test PR: the runner opened ${NEW_URL} on ${BRANCH}`,
+        "test PR: the runner made the Linear issue WT-200",
+        "test PR: the runner started the watch w-WT-200 on WT-200",
+      ]));
+    });
+
+    // Done when (WT-926): with the test PR closed, the next check run opens a new one. The open issue of the test PR in
+    // the store and its open watch take the new PR: no new issue, no new watch.
+    it("opens a new test PR at the next check run after the test PR closed, on the open issue and watch of the old one", async () => {
+      const { fake, runner, calls, github, linear } = setup({ queue: [checkRun()], env, script: passAll, repos, releaseCheckWrites: true });
+      withChecks(fake);
+      withTestPr(github, TEST_URL);
+      watched(fake, TEST_URL);
+      await runner.claim();
+      await runner.idle();
+      expect(github.openDraftPr).not.toHaveBeenCalled();
+      // A person closes the test PR: the branch has no open PR.
+      withTestPr(github, null);
+      github.openDraftPr.mockImplementation(async () => ({ url: NEW_URL, createdAt: null }));
+      const issue = await fake.issues.get("WT-300");
+      fake.issues.list.mockResolvedValue([
+        { ...issue, key: "WT-299", title: "Release checks: the test PR", status: "Done", closedAt: issue.updatedAt },
+        { ...issue, key: "WT-300", title: "Release checks: the test PR", status: "In Review" },
+        { ...issue, key: "NS-1", team: "NS", title: "Release checks: the test PR", status: "In Review" },
+      ]);
       fake.runs.claim.mockResolvedValueOnce(checkRun());
       await runner.claim();
       await runner.idle();
-      await store.write({ releaseTestPr: null });
+      expect(github.pushHead).toHaveBeenCalledTimes(1);
+      expect(github.openDraftPr).toHaveBeenCalledTimes(1);
+      expect(linear.createIssue).not.toHaveBeenCalled();
+      expect(fake.watches.list).toHaveBeenCalledWith({ issue: "WT-300" });
+      expect(fake.watches.create).not.toHaveBeenCalled();
+      expect(fake.watches.setPr).toHaveBeenCalledWith("wt", { prUrl: NEW_URL, openedAt: expect.any(String) });
+      expect(append(calls[1]!.options)).toContain("A write goes only to the test PR #130 and its watch.");
+    });
+
+    it("starts a new watch on the open issue of the test PR when the issue has no open watch", async () => {
+      const { fake, runner, github, linear } = setup({ queue: [checkRun()], env, script: passAll, repos, releaseCheckWrites: true });
+      withChecks(fake);
+      withTestPr(github, TEST_URL);
+      const issue = await fake.issues.get("WT-300");
+      fake.issues.list.mockResolvedValue([{ ...issue, key: "WT-300", title: "Release checks: the test PR", status: "In Review" }]);
+      fake.watches.list.mockImplementation(async (params) =>
+        params?.issue ? [watchWithRuns({ id: "old", issue: "WT-300", prUrl: TEST_URL, doneAt: "2026-11-02T00:00:00.000Z" })] : [],
+      );
+      await runner.claim();
+      await runner.idle();
+      expect(github.openDraftPr).not.toHaveBeenCalled();
+      expect(linear.createIssue).not.toHaveBeenCalled();
+      expect(fake.watches.create).toHaveBeenCalledWith({ issue: "WT-300", kind: "handoff", branch: BRANCH, stopFirstRun: true, startedBy: "watchtower" });
+      expect(fake.watches.setPr).toHaveBeenCalledWith("w-WT-300", { prUrl: TEST_URL, openedAt: "2026-11-01T00:00:00.000Z" });
+    });
+
+    // A failure of a step: the check run has no test tools, and its prompt gives the step and the error, so a check that
+    // needs a write ends needs-user with them.
+    it.each([
+      ["the push", (github: ReturnType<typeof setup>["github"]) => github.pushHead.mockRejectedValue(new Error("git push failed: rejected")), `the push of watchtower/release-checks failed: git push failed: rejected`],
+      ["the open of the PR", (github: ReturnType<typeof setup>["github"]) => github.openDraftPr.mockRejectedValue(new Error("gh pr create failed: HTTP 403")), "the open of the test PR failed: gh pr create failed: HTTP 403"],
+    ])("gives no test tools, and the step and the error in the prompt, when %s fails", async (_step, fail, error) => {
+      const lines: string[] = [];
+      const { fake, runner, calls, github } = setup({ queue: [checkRun()], env, script: passAll, repos, releaseCheckWrites: true, log: (l) => lines.push(l) });
+      withChecks(fake);
+      withTestPr(github, null);
+      fail(github);
+      await runner.claim();
+      await runner.idle();
+      expect(calls[0]!.options.allowedTools).toEqual(["Read", "Glob", "Grep", ...mcp([...BASE, "drain_stop"])]);
+      expect(append(calls[0]!.options)).toContain(`The runner could not find or open the test PR of the release checks, so you have no test tools: ${error}`);
+      expect(append(calls[0]!.options)).toContain("Record needs-user for each check that needs a write, with this step and this error in the result.");
+      expect(fake.watches.create).not.toHaveBeenCalled();
+      expect(lines).toContain(`test PR: ${error}`);
+    });
+
+    it("gives the step of the Linear issue and its error when Linear refuses the issue, and starts no watch", async () => {
+      const { fake, runner, calls, github, linear } = setup({ queue: [checkRun()], env, script: passAll, repos, releaseCheckWrites: true });
+      withChecks(fake);
+      withTestPr(github, TEST_URL);
+      linear.createIssue.mockRejectedValue(new Error("Linear: no workflow state In Review"));
+      await runner.claim();
+      await runner.idle();
+      expect(append(calls[0]!.options)).toContain("so you have no test tools: the Linear issue of the test PR failed: Linear: no workflow state In Review");
+      expect(fake.watches.create).not.toHaveBeenCalled();
+    });
+
+    // ADR 0036: each check run reads release_check_writes of the store at its turn. The same check run is claimed three
+    // times, so that each has the checks of withChecks.
+    it("gives the next check run the test tools after release_check_writes of the store turns on, and none after it turns off", async () => {
+      const store = await storeSettings({ releaseCheckWrites: false });
+      const { fake, runner, calls, github } = setup({ queue: [checkRun()], env, script: passAll, repos, settings: store.settings });
+      withChecks(fake);
+      withTestPr(github, TEST_URL);
+      watched(fake, TEST_URL);
+      await runner.claim();
+      await runner.idle();
+      await store.write({ releaseCheckWrites: true });
+      fake.runs.claim.mockResolvedValueOnce(checkRun());
+      await runner.claim();
+      await runner.idle();
+      await store.write({ releaseCheckWrites: false });
       fake.runs.claim.mockResolvedValueOnce(checkRun());
       await runner.claim();
       await runner.idle();
@@ -10635,42 +10785,46 @@ describe("check runs", () => {
       expect(append(calls[1]!.options)).toContain("A write goes only to the test PR #123 and its watch.");
     });
 
-    it("gives no other run the test tools", async () => {
-      const { runner, calls } = setup({ env, repos, releaseTestPr: 123 });
+    it("gives no other run the test tools, and opens no test PR for it", async () => {
+      const { runner, calls, github } = setup({ env, repos, releaseCheckWrites: true });
       await runner.claim();
       await runner.idle();
       for (const name of mcp(TEST_TOOL_NAMES)) expect(calls[0]!.options.allowedTools).not.toContain(name);
       expect(append(calls[0]!.options)).not.toContain("test PR");
+      expect(github.findOpenPr).not.toHaveBeenCalledWith(expect.objectContaining({ branch: BRANCH }));
+      expect(github.commitFile).not.toHaveBeenCalled();
     });
 
-    it("gives no test tools, with one log line, when the runner cannot read the target repo", async () => {
+    it("gives no test tools, with one log line and the reason in the prompt, when the runner cannot read the target repo", async () => {
       const lines: string[] = [];
-      const { fake, runner, calls } = setup({
+      const { fake, runner, calls, github } = setup({
         queue: [checkRun()],
         env,
         script: passAll,
         repos: fixedRepos(null),
-        releaseTestPr: 123,
+        releaseCheckWrites: true,
         log: (l) => lines.push(l),
       });
       withChecks(fake);
       await runner.claim();
       await runner.idle();
       expect(calls[0]!.options.allowedTools).toEqual(["Read", "Glob", "Grep", ...mcp([...BASE, "drain_stop"])]);
-      expect(lines.filter((l) => l.startsWith("release_test_pr"))).toEqual([
-        "release_test_pr: the runner cannot read the GitHub repo of the origin of WATCHTOWER_REPO, so no check run gets the test tools of PR #123 until a later read works",
+      expect(append(calls[0]!.options)).toContain("so you have no test tools: the runner cannot read the GitHub repo of the origin of WATCHTOWER_REPO");
+      expect(github.pushHead).not.toHaveBeenCalled();
+      expect(lines.filter((l) => l.startsWith("release_check_writes"))).toEqual([
+        "release_check_writes: the runner cannot read the GitHub repo of the origin of WATCHTOWER_REPO, so no check run gets the test tools until a later read works",
       ]);
     });
 
-    // ADR 0036: a new release_test_pr of the store logs again, with no restart.
-    it("logs the line of the test tools when release_test_pr of the store changes and the runner cannot read the target repo", async () => {
+    // ADR 0036: a new release_check_writes of the store logs again, with no restart.
+    it("logs the line of the test tools when release_check_writes of the store turns on and the runner cannot read the target repo", async () => {
       const lines: string[] = [];
-      const store = await storeSettings({ releaseTestPr: null });
+      const store = await storeSettings({ releaseCheckWrites: false });
       setup({ env, repos: fixedRepos(null), settings: store.settings, log: (l) => lines.push(l) });
-      expect(lines.filter((l) => l.startsWith("release_test_pr"))).toEqual([]);
-      await store.write({ releaseTestPr: 123 });
-      expect(lines.filter((l) => l.startsWith("release_test_pr"))).toEqual([
-        "release_test_pr: the runner cannot read the GitHub repo of the origin of WATCHTOWER_REPO, so no check run gets the test tools of PR #123 until a later read works",
+      expect(lines.filter((l) => l.startsWith("release_check_writes"))).toEqual([]);
+      await store.write({ releaseCheckWrites: true });
+      expect(lines.filter((l) => l.startsWith("release_check_writes"))).toEqual([
+        "release_check_writes: the runner cannot read the GitHub repo of the origin of WATCHTOWER_REPO, so no check run gets the test tools until a later read works",
       ]);
     });
 
@@ -10681,9 +10835,10 @@ describe("check runs", () => {
         yield result();
       };
       const renamed = fixedRepos("acme/old");
-      const { fake, runner } = setup({ queue: [checkRun()], env, script, repos: renamed, releaseTestPr: 123 });
+      const { fake, runner, github } = setup({ queue: [checkRun()], env, script, repos: renamed, releaseCheckWrites: true });
       withChecks(fake);
-      fake.watches.list.mockResolvedValue([watchWithRuns({ id: "wt", prUrl: TEST_URL })]);
+      withTestPr(github, TEST_URL);
+      watched(fake, TEST_URL);
       renamed.set("buzdyk/watchtower");
       await renamed.pass("test").read();
       await runner.claim();
@@ -10699,9 +10854,10 @@ describe("check runs", () => {
         await call("record_check_result", { checkId: "c1", result: "passed", body: "The answer run started." });
         yield result();
       };
-      const { fake, runner, github, runUpdates } = setup({ queue: [checkRun()], env, script, repos, releaseTestPr: 123 });
+      const { fake, runner, github, runUpdates } = setup({ queue: [checkRun()], env, script, repos, releaseCheckWrites: true });
       withChecks(fake);
-      fake.watches.list.mockResolvedValue([watchWithRuns({ id: "wt", prUrl: TEST_URL })]);
+      withTestPr(github, TEST_URL);
+      watched(fake, TEST_URL);
       await runner.claim();
       await runner.idle();
       expect(github.prHead).toHaveBeenCalledWith({ cwd: "/repo", url: TEST_URL });
@@ -10712,15 +10868,31 @@ describe("check runs", () => {
       expect(runUpdates().filter(([id]) => id !== "cr1")).toEqual([]);
     });
 
+    it("refuses a write to another PR than the open PR of the branch", async () => {
+      const script: Script = async function* ({ call }) {
+        yield init("sdk-1");
+        await call("test_post", { pr: 9, body: "A comment." });
+        yield result();
+      };
+      const { fake, runner, github } = setup({ queue: [checkRun()], env, script, repos, releaseCheckWrites: true });
+      withChecks(fake);
+      withTestPr(github, TEST_URL);
+      watched(fake, TEST_URL);
+      await runner.claim();
+      await runner.idle();
+      expect(github.commentPr).not.toHaveBeenCalled();
+    });
+
     it("masks a secret in the body of a test_post", async () => {
       const script: Script = async function* ({ call }) {
         yield init("sdk-1");
         await call("test_post", { pr: 123, body: "token gh-secret-123" });
         yield result();
       };
-      const { fake, runner, github } = setup({ queue: [checkRun()], env, script, repos, releaseTestPr: 123 });
+      const { fake, runner, github } = setup({ queue: [checkRun()], env, script, repos, releaseCheckWrites: true });
       withChecks(fake);
-      fake.watches.list.mockResolvedValue([watchWithRuns({ id: "wt", prUrl: TEST_URL })]);
+      withTestPr(github, TEST_URL);
+      watched(fake, TEST_URL);
       await runner.claim();
       await runner.idle();
       expect(github.commentPr).toHaveBeenCalledWith({ cwd: "/repo", url: TEST_URL, body: "token [redacted]" });
@@ -10839,7 +11011,7 @@ describe("check runs", () => {
     });
 
     it("gives a check run no test tools in the runner of another team", async () => {
-      const { fake, runner, calls } = setup({ queue: [checkRun()], env, team: "NS", repos: fixedRepos("buzdyk/watchtower"), releaseTestPr: 123 });
+      const { fake, runner, calls } = setup({ queue: [checkRun()], env, team: "NS", repos: fixedRepos("buzdyk/watchtower"), releaseCheckWrites: true });
       withChecks(fake);
       await runner.claim();
       await runner.idle();

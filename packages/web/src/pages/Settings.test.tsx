@@ -64,18 +64,19 @@ describe("settings page", () => {
     expect(main(v).getByRole("combobox", { name: "Team" })).toHaveValue("NS");
   });
 
-  it("the form has a group with a heading for Merge, Flow, Review and Capacity, each with its fields", async () => {
+  it("the form has a group with a heading for Merge, Flow, Review, Capacity and Release checks, each with its fields", async () => {
     const v = view(wt(), "/settings/WT");
     const f = within(await form(v));
     const groups = f.getAllByRole("group");
-    expect(f.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Merge", "Flow", "Review", "Capacity"]);
+    expect(f.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Merge", "Flow", "Review", "Capacity", "Release checks"]);
     const labels = (g: HTMLElement) => [...g.querySelectorAll<HTMLInputElement>("select, textarea, input")].map((c) => c.labels?.[0]?.textContent);
-    expect(groups.map((g) => g.querySelector("legend")?.textContent)).toEqual(["Merge", "Flow", "Review", "Capacity"]);
+    expect(groups.map((g) => g.querySelector("legend")?.textContent)).toEqual(["Merge", "Flow", "Review", "Capacity", "Release checks"]);
     expect(groups.map(labels)).toEqual([
       ["Merge main", "Auto merge", "Merge hold paths"],
       ["Handoff after dev", "Dev after scoping"],
       ["Full review paths", "Output proof threshold", "Light review threshold", "Skim size limit"],
-      ["Max runs", "Release test PR"],
+      ["Max runs"],
+      ["Check run writes"],
     ]);
   });
 
@@ -92,6 +93,10 @@ describe("settings page", () => {
       ["never", "Never"],
       ["rules", "By the merge rule"],
     ]);
+    expect(options("Check run writes")).toEqual([
+      ["off", "Off: a check run only reads"],
+      ["on", "On: a check run writes to the test PR"],
+    ]);
     for (const name of ["Handoff after dev", "Dev after scoping"])
       expect(options(name)).toEqual([
         ["auto", "Automatic"],
@@ -101,7 +106,7 @@ describe("settings page", () => {
     const hint = document.getElementById(maxRuns.getAttribute("aria-describedby")!)!;
     expect(hint).toHaveClass("field-hint");
     expect(maxRuns.compareDocumentPosition(hint) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    for (const name of ["Max runs", "Release test PR", "Output proof threshold", "Light review threshold", "Skim size limit"])
+    for (const name of ["Max runs", "Output proof threshold", "Light review threshold", "Skim size limit"])
       expect(f.getByRole("textbox", { name }), name).toHaveClass("field-narrow");
     expect(f.getByRole("textbox", { name: "Merge hold paths" })).not.toHaveClass("field-narrow");
   });
@@ -138,7 +143,7 @@ describe("settings page", () => {
     expect(f.getByRole("textbox", { name: "Merge hold paths" })).toHaveValue(DEFAULT_TEAM_SETTINGS.mergeHoldPaths.join("\n"));
     expect(f.getByRole("textbox", { name: "Full review paths" })).toHaveValue(DEFAULT_TEAM_SETTINGS.fullReviewPaths.join("\n"));
     expect(f.getByRole("textbox", { name: "Max runs" })).toHaveValue("5");
-    expect(f.getByRole("textbox", { name: "Release test PR" })).toHaveValue("");
+    expect(f.getByRole("combobox", { name: "Check run writes" })).toHaveValue("off");
     expect(main(v).queryByText("default")).not.toBeInTheDocument();
     const list = await main(v).findByRole("list", { name: "Versions" });
     const rows = within(list).getAllByRole("listitem");
@@ -190,17 +195,17 @@ describe("settings page", () => {
 
   it("Edit and Save sends one POST with base the current number, the note and all eleven keys; on 201 the page shows the new version as current", async ({ signal }) => {
     const user = setupUser(signal);
-    const v3 = settingsVersion({ id: "sv3", number: 3, note: "Fewer runs", settings: { ...v2.settings, maxRuns: 3, releaseTestPr: 12 } });
+    const v3 = settingsVersion({ id: "sv3", number: 3, note: "Fewer runs", settings: { ...v2.settings, maxRuns: 3, releaseCheckWrites: true } });
     const writeSettings = vi.fn(async () => v3);
     const v = view(wt({ writeSettings }), "/settings/WT");
     const f = within(await form(v));
     await user.clear(f.getByRole("textbox", { name: "Max runs" }));
     await user.type(f.getByRole("textbox", { name: "Max runs" }), "3");
-    await user.type(f.getByRole("textbox", { name: "Release test PR" }), "12");
+    await user.selectOptions(f.getByRole("combobox", { name: "Check run writes" }), "on");
     await user.type(f.getByRole("textbox", { name: "Note" }), "Fewer runs");
     await user.click(save(v));
     expect(writeSettings).toHaveBeenCalledTimes(1);
-    expect(writeSettings).toHaveBeenCalledWith("WT", { base: 2, note: "Fewer runs", settings: { ...v2.settings, maxRuns: 3, releaseTestPr: 12 } });
+    expect(writeSettings).toHaveBeenCalledWith("WT", { base: 2, note: "Fewer runs", settings: { ...v2.settings, maxRuns: 3, releaseCheckWrites: true } });
     expect(Object.keys((writeSettings.mock.calls[0] as unknown[])[1] as object)).toEqual(["base", "note", "settings"]);
     expect(Object.keys(((writeSettings.mock.calls[0] as unknown[])[1] as { settings: object }).settings)).toHaveLength(11);
     expect(await f.findByRole("status")).toHaveTextContent("Saved version 3.");
@@ -212,7 +217,7 @@ describe("settings page", () => {
     const rows = within(main(v).getByRole("list", { name: "Versions" })).getAllByRole("listitem");
     expect(rows).toHaveLength(3);
     expect(rows[0]).toHaveTextContent(/^v3current/);
-    expect(rows[0]).toHaveTextContent("Changed: Max runs, Release test PR");
+    expect(rows[0]).toHaveTextContent("Changed: Max runs, Check run writes");
   });
 
   it("a new version from another writer: the form tells that it is now the current version and links it", async () => {
@@ -364,17 +369,17 @@ describe("settings page", () => {
     const writeSettings = vi.fn(async (): Promise<SettingsVersion> => {
       throw new ApiRequestError(400, {
         error: "validation failed",
-        issues: [{ path: "settings.releaseTestPr", message: "Too big: expected number to be <=2147483647" }],
+        issues: [{ path: "settings.skimMaxLines", message: "Too big: expected number to be <=2147483647" }],
       });
     });
     const v = view(wt({ writeSettings }), "/settings/WT");
     const f = within(await form(v));
-    await user.type(f.getByRole("textbox", { name: "Release test PR" }), "42");
+    await user.type(f.getByRole("textbox", { name: "Skim size limit" }), "42");
     await user.click(save(v));
-    const field = f.getByRole("textbox", { name: "Release test PR" });
+    const field = f.getByRole("textbox", { name: "Skim size limit" });
     await waitFor(() => expect(field).toHaveAttribute("aria-invalid", "true"));
     expect(field).toHaveAccessibleDescription(expect.stringContaining("Too big: expected number to be <=2147483647"));
-    expect(field).toHaveValue("42");
+    expect(field).toHaveValue("5042");
     await waitFor(() => expect(field).toHaveFocus());
     expect(f.getByRole("textbox", { name: "Max runs" })).not.toHaveAttribute("aria-invalid");
     expect(main(v).queryByRole("alert")).not.toBeInTheDocument();
@@ -386,14 +391,14 @@ describe("settings page", () => {
       throw new ApiRequestError(400, {
         error: "validation failed",
         issues: [
-          { path: "settings.releaseTestPr", message: "Too big" },
+          { path: "settings.releaseCheckWrites", message: "Invalid input" },
           { path: "settings.maxRuns", message: "Too big" },
         ],
       });
     });
     const v = view(wt({ writeSettings }), "/settings/WT");
     const f = within(await form(v));
-    await user.type(f.getByRole("textbox", { name: "Release test PR" }), "42");
+    await user.selectOptions(f.getByRole("combobox", { name: "Check run writes" }), "on");
     await user.click(save(v));
     await waitFor(() => expect(f.getByRole("textbox", { name: "Max runs" })).toHaveFocus());
   });
@@ -596,11 +601,12 @@ describe("settings page", () => {
     expect(field).toHaveAccessibleDescription(expect.stringContaining("The --max-runs flag of serve goes over it."));
   });
 
-  it("releaseTestPr of a team that is not WT has the note that only the WT runner uses it", async () => {
+  it("releaseCheckWrites of a team that is not WT has the note that only the WT runner uses it; the hint names the branch", async () => {
     const ns = view(fakeClient(), "/settings/NS");
-    const nsField = within(await form(ns, "NS")).getByRole("textbox", { name: "Release test PR" });
+    const nsField = within(await form(ns, "NS")).getByRole("combobox", { name: "Check run writes" });
     expect(nsField).toHaveAccessibleDescription(expect.stringContaining("Only the WT runner uses this setting."));
-    const wtField = within(await form(view(wt(), "/settings/WT"))).getByRole("textbox", { name: "Release test PR" });
+    const wtField = within(await form(view(wt(), "/settings/WT"))).getByRole("combobox", { name: "Check run writes" });
+    expect(wtField).toHaveAccessibleDescription(expect.stringContaining("the open PR of the branch watchtower/release-checks"));
     expect(wtField).not.toHaveAccessibleDescription(expect.stringContaining("Only the WT runner"));
   });
 });
@@ -617,7 +623,7 @@ describe("settings version page", () => {
     expect(meta).toHaveTextContent(/^current.*Merge by the rules$/);
     const values = main(v).getByRole("region", { name: "Values" });
     expect(values).toHaveTextContent("Max runs5");
-    expect(values).toHaveTextContent("Release test PRnone");
+    expect(values).toHaveTextContent("Check run writesoff");
     expect(values).toHaveTextContent("Output proof threshold0.8");
     expect(values).toHaveTextContent("Light review threshold0.8");
     expect(values).toHaveTextContent("Skim size limit50");
@@ -638,7 +644,7 @@ describe("settings version page", () => {
       "Light review threshold",
       "Skim size limit",
       "Max runs",
-      "Release test PR",
+      "Check run writes",
     ]);
     expect(within(changes).queryByText("Old")).not.toBeInTheDocument();
   });

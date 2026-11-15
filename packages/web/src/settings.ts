@@ -5,7 +5,8 @@ export const SETTING_GROUPS = [
   { title: "Merge", keys: ["mergeMain", "autoMerge", "mergeHoldPaths"] },
   { title: "Flow", keys: ["handoffAfterDev", "devAfterScoping"] },
   { title: "Review", keys: ["fullReviewPaths", "outputProofThreshold", "lightReviewThreshold", "skimMaxLines"] },
-  { title: "Capacity", keys: ["maxRuns", "releaseTestPr"] },
+  { title: "Capacity", keys: ["maxRuns"] },
+  { title: "Release checks", keys: ["releaseCheckWrites"] },
 ] as const satisfies readonly { title: string; keys: readonly (keyof TeamSettings)[] }[];
 
 // The keys in the order of the form, with the label of each.
@@ -21,7 +22,7 @@ export const SETTING_LABELS: Record<SettingKey, string> = {
   mergeHoldPaths: "Merge hold paths",
   fullReviewPaths: "Full review paths",
   maxRuns: "Max runs",
-  releaseTestPr: "Release test PR",
+  releaseCheckWrites: "Check run writes",
   outputProofThreshold: "Output proof threshold",
   lightReviewThreshold: "Light review threshold",
   skimMaxLines: "Skim size limit",
@@ -33,7 +34,10 @@ export const CHOICE_LABELS = {
   handoffAfterDev: { auto: "Automatic", manual: "Manual" },
   devAfterScoping: { auto: "Automatic", manual: "Manual" },
   autoMerge: { never: "Never", rules: "By the merge rule" },
-} as const satisfies { [K in "mergeMain" | "handoffAfterDev" | "devAfterScoping" | "autoMerge"]: Record<TeamSettings[K], string> };
+  releaseCheckWrites: { off: "Off: a check run only reads", on: "On: a check run writes to the test PR" },
+} as const satisfies { [K in "mergeMain" | "handoffAfterDev" | "devAfterScoping" | "autoMerge"]: Record<TeamSettings[K], string> } & {
+  releaseCheckWrites: Record<"off" | "on", string>;
+};
 
 export const settingsPath = (team: string) => `/settings/${encodeURIComponent(team)}`;
 export const settingsVersionPath = (team: string, number: number) => `${settingsPath(team)}/versions/${number}`;
@@ -47,7 +51,7 @@ export const changedKeys = (before: TeamSettings | null, after: TeamSettings): S
 
 // The value of a key as text. A list gives one item on each line.
 export const valueText = (value: TeamSettings[SettingKey]): string =>
-  value === null ? "none" : Array.isArray(value) ? value.join("\n") : String(value);
+  typeof value === "boolean" ? (value ? "on" : "off") : Array.isArray(value) ? value.join("\n") : String(value);
 
 // The globs of the text of a list of globs (the merge hold paths, the full review paths): one on each line. A blank
 // line is not a glob.
