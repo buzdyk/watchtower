@@ -80,6 +80,7 @@ import { addReplyRound } from "./reply-rounds.ts";
 import { clearDrain } from "./runner.ts";
 import { listRunDocuments, putRunDocument } from "./run-documents.ts";
 import { insertUsage, runUsageSums, runUsageTotals, toUsage } from "./usage.ts";
+import { endTurn, startClaimTurn, startTurn } from "./turns.ts";
 import { addWakeup } from "./wakeups.ts";
 import {
   closeIfNoBlocker,
@@ -483,6 +484,7 @@ export async function stopRun(tx: Store, run: RunRow, error: string, by: { actor
     .set({ status: "failed", error, stoppedAt: at, stoppedBy: by.actor, stoppedVia: by.via, turnWakeupId: null, forcedAt: null, heldBy: [], updatedAt: at, statusAt: at })
     .where(eq(runs.id, run.id))
     .returning(fields(runs));
+  await endTurn(tx, run.id, "failed", at);
   const acked = await tx
     .update(wakeups)
     .set({ ackedAt: at, delivered: false })
@@ -550,28 +552,35 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
       const run = await db.write(async (tx) => {
         const at = now();
         const checkBusy = await activeCheckRun(tx);
-        const oldest = tx
-          .select({ id: runs.id })
-          .from(runs)
-          .where(
-            and(
-              eq(runs.status, "queued"),
-              sql`${runs.heldBy} = '[]'::jsonb`,
-              ofClaimer(kind),
-              ofTeam(team),
-              checkBusy ? sql`${runs.kind} is distinct from 'check'` : undefined,
-              forced ? isNotNull(runs.forcedAt) : undefined,
-              chat ? eq(runs.kind, "chat") : sql`${runs.kind} is distinct from 'chat'`,
-            ),
-          )
-          .orderBy(sql`${runs.forcedAt} asc nulls last`, asc(runs.createdAt), asc(runs.seq))
-          .limit(1);
+        const oldest = await first(
+          tx
+            .select({ id: runs.id, statusAt: runs.statusAt })
+            .from(runs)
+            .where(
+              and(
+                eq(runs.status, "queued"),
+                sql`${runs.heldBy} = '[]'::jsonb`,
+                ofClaimer(kind),
+                ofTeam(team),
+                checkBusy ? sql`${runs.kind} is distinct from 'check'` : undefined,
+                forced ? isNotNull(runs.forcedAt) : undefined,
+                chat ? eq(runs.kind, "chat") : sql`${runs.kind} is distinct from 'chat'`,
+              ),
+            )
+            .orderBy(sql`${runs.forcedAt} asc nulls last`, asc(runs.createdAt), asc(runs.seq))
+            .limit(1),
+        );
+        if (!oldest) return undefined;
         const [row] = await tx
           .update(runs)
           .set({ status: "running", claimedAt: at, updatedAt: at, statusAt: at, turnWakeupId: null, turnRunner: runner, bundleVersionId: null, settingsVersionId: null })
-          .where(and(eq(runs.id, oldest), eq(runs.status, "queued")))
+          .where(and(eq(runs.id, oldest.id), eq(runs.status, "queued")))
           .returning(fields(runs));
-        return row && withStack(tx, row);
+        if (!row) return undefined;
+        // startClaimTurn reads the statusAt from before the claim: a later turn with no cut wakeup waits from the time the
+        // run went back to the queue.
+        await startClaimTurn(tx, { ...row, statusAt: oldest.statusAt }, at);
+        return withStack(tx, row);
       });
       if (!run) return c.body(null, 204);
       return c.json(run satisfies Run);
@@ -772,6 +781,9 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         // size, so the read checks above stop a second change to running and a change to waiting of a run that
         // is not running. The WHERE is a second protection.
         if (!row) throw conflict(input.status === "waiting" ? RUN_IS_NOT_RUNNING : RUN_IS_RUNNING);
+        // The retry of a change to running returned above, so it starts no second turn.
+        if (input.status === "running") await startTurn(tx, run, at, wakeupId, chatBefore !== null);
+        else if (input.status) await endTurn(tx, run.id, input.status, at);
         if (closeQuestions !== undefined) await closeRunQuestions(tx, run.id, closeQuestions, at);
         // The agent of the run has its first Agent SDK session: it can resume. Each user message of the
         // watch that waits then gets a chat-reply wakeup for the run. The wakeups come before the end of an
@@ -807,6 +819,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
             .set({ status: "failed", error, forcedAt: null, updatedAt: at, statusAt: at })
             .where(eq(runs.id, run.id))
             .returning(fields(runs));
+          await endTurn(tx, run.id, "failed", at);
           // The open questions close in the same write, before the checks of Mark done of an ops watch.
           await closeRunQuestions(tx, run.id, `The run failed: ${error} No run reads this answer.`, at);
           if (!row!.sdkSessionId) await withdrawWaitingFixes(tx, row!);
@@ -825,6 +838,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
           .set({ status: "interrupted", error: reason, updatedAt: at, statusAt: at })
           .where(eq(runs.id, run.id))
           .returning(fields(runs));
+        await endTurn(tx, run.id, "interrupted", at);
         return withStack(tx, row!);
       });
       return c.json(row satisfies Run);
