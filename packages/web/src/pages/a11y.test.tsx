@@ -36,7 +36,7 @@ import {
 } from "../test/fixtures.ts";
 import { fakeClient, findNoOpenChats, renderApp } from "../test/render.tsx";
 import { STACK_REPORT_LIMIT_MS } from "./RunCard.tsx";
-import { METRICS_PRS } from "../test/metricsFixture.ts";
+import { METRICS_JEV, METRICS_PRS } from "../test/metricsFixture.ts";
 
 type Overrides = NonNullable<Parameters<typeof fakeClient>[0]>;
 type State = "empty" | "data" | "error";
@@ -225,6 +225,7 @@ const states: Record<State, Overrides> = {
       next: "c2",
     }),
     metricsPrs: async () => METRICS_PRS,
+    metricsJev: async () => METRICS_JEV,
   },
   error: {
     chats: down,
@@ -265,6 +266,7 @@ const states: Record<State, Overrides> = {
     teamHealth: down,
     feed: down,
     metricsPrs: down,
+    metricsJev: down,
     bundles: down,
     bundleVersions: down,
     bundleVersion: down,
@@ -344,6 +346,11 @@ const pages: Record<string, Shows> = {
   "/metrics?tab=rework": {
     empty: text("No PR merged in this range."),
     data: () => within(main()).findAllByRole("table", { name: "Rework of the PRs" }),
+    error: alert,
+  },
+  "/metrics?tab=jev": {
+    empty: text("No Jev answer with a final decision in this range."),
+    data: () => within(main()).findAllByRole("table", { name: /^(Extraction hint|Handoff shape): / }),
     error: alert,
   },
   "/settings/WT": { empty: text("No version yet."), data: () => within(main()).findByRole("list", { name: "Versions" }), error: alert },

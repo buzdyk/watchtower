@@ -145,6 +145,8 @@ export function fakeClient(overrides: {
   feed?: WebClient["feed"];
   // The merged PRs of GET /metrics/prs. Defaults to none.
   metricsPrs?: WebClient["metrics"]["prs"];
+  // The Jev agreement of GET /metrics/jev. Defaults to no rows.
+  metricsJev?: WebClient["metrics"]["jev"];
   // The bundles, in name order. Defaults to none.
   bundles?: WebClient["bundles"]["list"];
   // The versions of a bundle, newest first. Defaults to none.
@@ -359,7 +361,10 @@ export function fakeClient(overrides: {
     },
     teamHealth: vi.fn<WebClient["teamHealth"]>(overrides.teamHealth ?? (() => new Promise(() => {}))),
     feed: vi.fn<WebClient["feed"]>(overrides.feed ?? (() => Promise.resolve({ events: [], next: null }))),
-    metrics: { prs: vi.fn<WebClient["metrics"]["prs"]>(overrides.metricsPrs ?? (() => Promise.resolve([]))) },
+    metrics: {
+      prs: vi.fn<WebClient["metrics"]["prs"]>(overrides.metricsPrs ?? (() => Promise.resolve([]))),
+      jev: vi.fn<WebClient["metrics"]["jev"]>(overrides.metricsJev ?? (() => Promise.resolve({ extraction: [], handoff: [] }))),
+    },
     bundles: {
       list: vi.fn<WebClient["bundles"]["list"]>(overrides.bundles ?? (() => Promise.resolve([]))),
       versions: vi.fn<WebClient["bundles"]["versions"]>(overrides.bundleVersions ?? (() => Promise.resolve([]))),

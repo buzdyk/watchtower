@@ -37,7 +37,7 @@ export type WebClient = {
     write: SettingsWriter["write"];
   };
   feed: Client["feed"];
-  metrics: Pick<Client["metrics"], "prs">;
+  metrics: Pick<Client["metrics"], "prs" | "jev">;
 };
 
 const ClientContext = createContext<WebClient | null>(null);
