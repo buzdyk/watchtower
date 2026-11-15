@@ -562,7 +562,7 @@ function Heartbeat({ at, waiting }: { at: string; waiting: boolean }) {
 // The row is outside the message log, so a screen reader does not announce each new heartbeat age.
 // One line: the agent, the status, the heartbeat icon and its age, a short text for a state that the icon does not
 // show, then the controls of the run (children), for example Stop or Start now as icon buttons.
-// withWaiting: the row shows also for a waiting run, as the chat page has its Stop only in this row.
+// withWaiting: the row shows also for a waiting run.
 // With children, the row stays in the page, hidden, for a run that it does not show: Stop then still moves the focus
 // after the run stops.
 export function AgentWorking({ run, withWaiting = false, children }: { run: Run | undefined; withWaiting?: boolean; children?: ReactNode }) {
@@ -604,8 +604,8 @@ export function AgentWorking({ run, withWaiting = false, children }: { run: Run 
   );
 }
 
-// The text for a state that the heartbeat icon does not show. Null for a healthy running run: its icon and the age
-// next to it say all, and so do the Heart icon of a waiting run and a run that the row does not show.
+// The text for a state that the heartbeat icon does not show. Null for a healthy running run and a waiting run,
+// because the icon gives their state, and for a status that the row does not show.
 function workingText(run: Run, now: number): string | null {
   if (run.status !== "queued" && run.status !== "running" && run.status !== "interrupted") return null;
   if (run.status === "queued") return "Queued. No runner has claimed the run yet.";

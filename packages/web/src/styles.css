@@ -1106,7 +1106,6 @@ button.icon-button:disabled {
   align-items: center;
 }
 
-/* Gray text, so the status does not read as a message. */
 .message-working {
   margin-bottom: var(--space-4);
 }
