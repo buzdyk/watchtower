@@ -364,6 +364,8 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
     conflicts: vi.fn(async (_input: { cwd: string; branch: string; base: string }) => false),
     // Each commit after the round is a fix: the head has changes of its own.
     ownCommits: vi.fn(async (input: { cwd: string; from: string; to: string; base: string }): Promise<string[] | null> => [input.to]),
+    // No commit merges more than the base.
+    foreignMerges: vi.fn(async (_input: { cwd: string; commits: string[]; base: string }): Promise<string[]> => []),
     openDraftPr: vi.fn(
       async (_input: { cwd: string; branch: string; base: string; title: string; body: string }) => ({
         url: prUrl,

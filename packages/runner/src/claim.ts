@@ -21,7 +21,7 @@ import { brief, isStopped, message, unparsed } from "./errors.ts";
 import { failUnfailed as failUnreadable, unreadableSkipper } from "./unreadable.ts";
 import type { GitHubPort, OpenPr } from "./github.ts";
 import type { createHandoffShape } from "./handoff-shape.ts";
-import { afterRound, followsMergeRun, reviewRange } from "./review-range.ts";
+import { afterRound, checkRange, followsMergeRun, reviewRange } from "./review-range.ts";
 import type { RunnerIdentity } from "./identity.ts";
 import type { LinearPort } from "./linear.ts";
 import type { MakeTargets } from "./makefile.ts";
@@ -268,7 +268,7 @@ export function createClaim({
         if (!shape) {
           // After a merge run, the pick and the review read only the commits with changes of their own after the newest
           // closed round. A failed read logs one line, and the run reads the branch against its base.
-          const range =
+          let range =
             !watch.fullHandoff && followsMergeRun(watch.runs, r.id)
               ? await step("the read of the commits after the newest round", afterRound({ rounds: client.reviews.list, github, cwd, prUrl, head: "HEAD", base })).then(reviewRange, (err: unknown) => {
                   if (setup.aborted || isStopped(err)) throw err;
@@ -276,6 +276,13 @@ export function createClaim({
                   return undefined;
                 })
               : undefined;
+          // A conflict with the base, or a merge of more than the base in the range, hides code from the range. The run
+          // then reads the whole branch, and the log gets one line.
+          if (range) {
+            const checked = await step("the check of the range", checkRange({ range, github, cwd, branch, base }));
+            if (checked.dropped) log(`run ${r.id}: ${checked.dropped}. The handoff reads the branch against ${base}.`);
+            range = checked.range;
+          }
           const input = { fullHandoff: watch.fullHandoff, worktree: cwd, base: `origin/${base}`, title: issue.title, description: issue.description, range };
           const picked = await step("the pick of the handoff shape", handoffShape(r.id, input, setup));
           // The error names the failed write (ADR 0031). A stop stays as it is, so that the catch below sees it.

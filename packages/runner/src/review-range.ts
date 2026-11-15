@@ -48,6 +48,44 @@ export function reviewRange(after: AfterRound): RangeInput | undefined {
   return { from: after.from, to: after.to, commits: after.commits };
 }
 
+// The range of a handoff run after the checks of the pick (ADR 0031). The range hides code from the review in two cases,
+// so the run reads the whole branch: a merge of origin/<base> into the branch has conflicts, so that step 0 makes a
+// resolution that the range does not show, or a commit of the range merges more than the base, so that its remerge diff
+// shows only the resolution. A failed check also drops the range. dropped: why the run reads the whole branch, for the
+// log line.
+export async function checkRange({
+  range,
+  github,
+  cwd,
+  branch,
+  base,
+}: {
+  range: RangeInput;
+  github: Pick<GitHubPort, "conflicts" | "foreignMerges">;
+  cwd: string;
+  branch: string;
+  base: string;
+}): Promise<{ range: RangeInput; dropped?: undefined } | { range?: undefined; dropped: string }> {
+  let conflicts: boolean;
+  try {
+    conflicts = await github.conflicts({ cwd, branch, base });
+  } catch (err) {
+    return { dropped: `the conflict check of origin/${base} with origin/${branch} failed: ${err instanceof Error ? err.message : String(err)}` };
+  }
+  if (conflicts) return { dropped: `a merge of origin/${base} into origin/${branch} has conflicts` };
+  let foreign: string[];
+  try {
+    foreign = await github.foreignMerges({ cwd, commits: range.commits, base });
+  } catch (err) {
+    return { dropped: `the read of the merge parents failed: ${err instanceof Error ? err.message : String(err)}` };
+  }
+  if (foreign.length > 0) {
+    const shas = foreign.map((sha) => sha.slice(0, 7)).join(", ");
+    return { dropped: `${shas} ${foreign.length === 1 ? "merges" : "merge"} more than origin/${base}` };
+  }
+  return { range };
+}
+
 // True when the handoff run follows a merge run: of the dev and merge runs of the watch that the API created before
 // it, the last is a merge run that ended done. The runs come in the order of their creation.
 export function followsMergeRun(runs: Run[], runId: string): boolean {
