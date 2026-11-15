@@ -1151,6 +1151,12 @@ export const Run = z.object({
   bundleVersionId: Id.nullable(),
   // The bundle and the number of bundleVersionId, for the watch page. Null when bundleVersionId is null.
   bundleVersion: z.object({ bundle: BundleName, number: z.number().int().min(1) }).nullable(),
+  // The version of the runner settings of the team that the turn of the run loaded (ADR 0036): it gives the model and
+  // the effort of the turn. The claim sets it null. The runner sets it as it sets bundleVersionId. Null: the turn
+  // loaded no settings version, so it used DEFAULT_TEAM_SETTINGS, or no turn recorded one.
+  settingsVersionId: Id.nullable(),
+  // The team and the number of settingsVersionId, for the run card. Null when settingsVersionId is null.
+  settingsVersion: z.object({ team: Team, number: z.number().int().min(1) }).nullable(),
   // The shape of a handoff run (ADR 0031). Null for a run that is not a handoff run, and null until the runner
   // picks the shape.
   handoffShape: StoredHandoffShape.nullable(),
@@ -1459,6 +1465,9 @@ export const UpdateRun = z
     // without it sets it null. Without a status, with runner: only on a running run, from the runner of its
     // turn, for the turn that a claim started. The API refuses a version that does not exist.
     bundleVersionId: Id.nullable(),
+    // The settings version that the turn loaded (ADR 0036), with the same rules as bundleVersionId: a change to running
+    // without it sets it null. The API refuses a version that does not exist.
+    settingsVersionId: Id.nullable(),
     // The process that sends the change: the runner of its lease, or the ID of the supervisor. A change to
     // running with it makes the turn of the run the turn of this process. A second runner that read the same
     // wakeup is not a retry: it gets 409 RUN_IS_RUNNING. A change to waiting, done or failed with it gets 409
@@ -1484,6 +1493,11 @@ export const UpdateRun = z
     (input) =>
       input.bundleVersionId === undefined || input.status === "running" || (input.status === undefined && input.runner !== undefined),
     { message: "bundleVersionId needs status running, or no status and a runner", path: ["bundleVersionId"] },
+  )
+  .refine(
+    (input) =>
+      input.settingsVersionId === undefined || input.status === "running" || (input.status === undefined && input.runner !== undefined),
+    { message: "settingsVersionId needs status running, or no status and a runner", path: ["settingsVersionId"] },
   );
 
 // The runner stopped before the turn of a running run ended. reason: why, for the error of the run.
@@ -1810,11 +1824,13 @@ export const UsageLimit = z.object({
   limit: z.string().min(1).nullable(),
 });
 
-// The agent turns of the runner. active counts the turns in the forced slot too, so it can be over maxRuns.
+// The agent turns of the runner. active counts the turns of the watch runs, also those in the forced slot, so it can be
+// over maxRuns. chats counts the turns of the chat runs (ADR 0038): they take no slot of maxRuns.
 export const RunnerSlots = z.object({
   maxRuns: z.number().int().min(0),
   active: z.number().int().min(0),
   forced: z.number().int().min(0),
+  chats: z.number().int().min(0).default(0),
 });
 
 // The code version of the runner: the 40-hex commit of its git checkout, and the 64-hex DIGEST of its runner package.
@@ -1915,12 +1931,18 @@ export const RunnerPackageQuery = z.object({ contract: ContractVersion });
 // watches of the team, and their wakeups (ADR 0033). A file-extraction wakeup goes by the team of its extraction,
 // not of its watch. The query must have the team. forced: only a forced run (Run.forcedAt), for the forced slot of
 // the runner. Without it, the claim gives the forced runs first. GET /wakeups does not read it. The query string
-// carries it as forced=true.
+// carries it as forced=true. chat: only a run of kind chat (ADR 0038), for the chat claim of the runner: a chat run
+// takes no slot of maxRuns. Without it, the claim gives no chat run. GET /wakeups does not read it. The query string
+// carries it as chat=true.
 export const ClaimQuery = z.object({
   kind: z.literal("ops").optional(),
   runner: z.uuid().optional(),
   team: Team,
   forced: z
+    .union([z.literal(true), z.literal("true")])
+    .transform(() => true as const)
+    .optional(),
+  chat: z
     .union([z.literal(true), z.literal("true")])
     .transform(() => true as const)
     .optional(),
@@ -1977,6 +1999,17 @@ export const BundlePath = BundleText.min(1)
 // stays in the store: the runner and make skills skip it.
 export const BUNDLE_LOADED_DIRS = ["docs/skills/", "docs/agents/", "scripts/"] as const;
 
+// The name of each skill of the paths of a version: a directory of docs/skills/ with a SKILL.md
+// (docs/skills/<name>/SKILL.md), in the order of the names. The order of the paths puts grill-pr-review before
+// grill-pr, because "-" comes before "/".
+export const bundleSkills = (paths: string[]): string[] =>
+  paths
+    .flatMap((path) => {
+      const parts = path.split("/");
+      return parts.length === 4 && parts[0] === "docs" && parts[1] === "skills" && parts[3] === "SKILL.md" ? [parts[2]!] : [];
+    })
+    .toSorted();
+
 // executable: the file has the mode 755 when a run loads it, for example a script.
 export const BundleFile = z.object({ path: BundlePath, content: BundleText, executable: z.boolean() });
 
@@ -1999,8 +2032,16 @@ export const BundleVersion = z.object({
 
 export const BundleVersionSummary = BundleVersion.omit({ files: true });
 
-// current: the newest version, null for a bundle with no version. teams: the teams whose bundle it is.
-export const Bundle = z.object({ name: BundleName, current: BundleVersionSummary.nullable(), teams: z.array(Team) });
+// current: the newest version, null for a bundle with no version. files: the count of the files of current, 0 for a
+// bundle with no version. skills: the names of the skills of current (bundleSkills), in name order, none for a bundle
+// with no version. teams: the teams whose bundle it is.
+export const Bundle = z.object({
+  name: BundleName,
+  current: BundleVersionSummary.nullable(),
+  files: z.number().int().min(0),
+  skills: z.array(z.string()),
+  teams: z.array(Team),
+});
 
 export const CreateBundle = z.object({ name: BundleName });
 

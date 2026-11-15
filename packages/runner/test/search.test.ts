@@ -144,6 +144,15 @@ describe("the search session", () => {
     expect(relative(tempRoot, options.cwd!)).toMatch(/^watchtower-search-/);
     expect(relative(process.cwd(), options.cwd!).startsWith("..")).toBe(true);
     expect(existsSync(options.cwd!)).toBe(false);
+    // A run with no model and no effort: the session gets the SDK defaults.
+    expect("model" in options).toBe(false);
+    expect("effort" in options).toBe(false);
+  });
+
+  it("gets the model and the effort of the run (run_models)", async () => {
+    const { search, sessions } = harness(goodAgent, {}, { [DOCS]: html(DOCS_HTML) });
+    await search.ask({ ...RUN1, model: "claude-haiku-5-5", effort: "low" }, QUESTION);
+    expect(sessions[0]!).toMatchObject({ model: "claude-haiku-5-5", effort: "low" });
   });
 
   it("denies WebFetch, each other built-in tool and each tool of another server", async () => {

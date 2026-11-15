@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } f
 import { Link } from "react-router";
 import { type HandoffShape, type Run, type ShapeReason } from "@watchtower/contract";
 import { versionPath } from "../bundles.ts";
+import { settingsVersionPath } from "../settings.ts";
 import { useClient } from "../client.tsx";
 import { CopySha, CopyValue } from "../components/CopyButton.tsx";
 import { githubRepoUrl } from "../components/MergeVerdict.tsx";
@@ -87,6 +88,14 @@ function RunIds({ run }: { run: Run }) {
           Bundle{" "}
           <Link to={versionPath(run.bundleVersion.bundle, run.bundleVersion.number)}>
             {run.bundleVersion.bundle} v{run.bundleVersion.number}
+          </Link>
+        </span>
+      )}
+      {run.settingsVersion && (
+        <span>
+          Settings{" "}
+          <Link to={settingsVersionPath(run.settingsVersion.team, run.settingsVersion.number)}>
+            {run.settingsVersion.team} v{run.settingsVersion.number}
           </Link>
         </span>
       )}

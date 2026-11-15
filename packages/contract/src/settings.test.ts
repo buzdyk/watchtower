@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as index from "./index.ts";
 import { globRegex } from "./merge.ts";
-import { DEFAULT_TEAM_SETTINGS, missingHoldPaths, REQUIRED_HOLD_PATHS, SettingsVersion, StoredTeamSettings, TeamSettings, WriteSettingsVersion } from "./settings.ts";
+import { DEFAULT_TEAM_SETTINGS, MODEL_KINDS, missingHoldPaths, REQUIRED_HOLD_PATHS, SettingsVersion, StoredTeamSettings, TeamSettings, WriteSettingsVersion } from "./settings.ts";
 
 describe("settings.ts", () => {
   // ADR 0036 names this file as the source of DEFAULT_TEAM_SETTINGS.
@@ -117,6 +117,75 @@ describe("settings.ts", () => {
     for (const bad of [-1, 1.5, 2_147_483_648, "2", null]) {
       expect(write({ ...DEFAULT_TEAM_SETTINGS, maxHandoffRounds: bad }), String(bad)).toBe(false);
     }
+  });
+
+  it("reads a version with no runModels key with {}, and a write needs a known kind, a model or null, and an Effort or null", () => {
+    const { runModels: _r, ...old } = DEFAULT_TEAM_SETTINGS;
+    expect(DEFAULT_TEAM_SETTINGS.runModels).toEqual({});
+    expect(StoredTeamSettings.parse(old).runModels).toEqual({});
+    expect(StoredTeamSettings.parse(old).runModels).not.toBe(DEFAULT_TEAM_SETTINGS.runModels);
+    const stored = { dev: { model: "claude-opus-5-5", effort: "high" } };
+    expect(StoredTeamSettings.parse({ ...old, runModels: stored }).runModels).toEqual(stored);
+    const write = (settings: unknown) => WriteSettingsVersion.safeParse({ base: null, note: "", settings }).success;
+    expect(write(old)).toBe(false);
+    expect(write({ ...DEFAULT_TEAM_SETTINGS, runModels: {} })).toBe(true);
+    expect(write({ ...DEFAULT_TEAM_SETTINGS, runModels: stored })).toBe(true);
+    expect(write({ ...DEFAULT_TEAM_SETTINGS, runModels: { scoping: { model: null, effort: "max" }, chat: { model: "claude-haiku-5-5", effort: null } } })).toBe(true);
+    for (const effort of ["low", "medium", "high", "xhigh", "max"]) {
+      expect(write({ ...DEFAULT_TEAM_SETTINGS, runModels: { dev: { model: null, effort } } }), effort).toBe(true);
+    }
+    for (const bad of [
+      { dev: { model: null, effort: "huge" } },
+      { dev: { model: null, effort: 3 } },
+      { dev: { model: "", effort: null } },
+      { dev: { model: "claude-opus-5-5" } },
+      { dev: { model: null, effort: null, extra: 1 } },
+      { nope: { model: null, effort: "low" } },
+      { dev: null },
+      [],
+      null,
+    ]) {
+      expect(write({ ...DEFAULT_TEAM_SETTINGS, runModels: bad }), JSON.stringify(bad)).toBe(false);
+    }
+  });
+
+  // WT-954: the model kinds are the kinds whose turns read run_models. The supervisor does not read run_models, and
+  // the runner does not start a review run.
+  it("a write refuses an entry of ops or review, and the index exports MODEL_KINDS", () => {
+    expect(MODEL_KINDS).toEqual(["scoping", "dev", "handoff", "merge", "answer", "chat", "check"]);
+    expect(index.MODEL_KINDS).toBe(MODEL_KINDS);
+    const write = (settings: unknown) => WriteSettingsVersion.safeParse({ base: null, note: "", settings });
+    for (const kind of ["ops", "review"]) {
+      const res = write({ ...DEFAULT_TEAM_SETTINGS, runModels: { [kind]: { model: "claude-haiku-5-5", effort: null } } });
+      expect(res.success, kind).toBe(false);
+      expect(res.error!.issues.map((i) => i.path.join("."))).toEqual(["settings.runModels"]);
+    }
+    for (const kind of MODEL_KINDS) {
+      expect(write({ ...DEFAULT_TEAM_SETTINGS, runModels: { [kind]: { model: "claude-haiku-5-5", effort: null } } }).success, kind).toBe(true);
+    }
+  });
+
+  // WT-954: an entry with no model and no effort is the same as no entry, so a write refuses it. A write trims the model.
+  it("a write refuses an entry with two nulls or a blank model, and trims the model", () => {
+    const write = (runModels: unknown) => WriteSettingsVersion.safeParse({ base: null, note: "", settings: { ...DEFAULT_TEAM_SETTINGS, runModels } });
+    expect(write({ dev: { model: null, effort: null } }).error!.issues.map((i) => i.path.join("."))).toEqual(["settings.runModels.dev"]);
+    expect(write({ dev: { model: "   ", effort: "low" } }).error!.issues.map((i) => i.path.join("."))).toEqual(["settings.runModels.dev.model"]);
+    expect(write({ dev: { model: " m ", effort: null } }).data!.settings.runModels).toEqual({ dev: { model: "m", effort: null } });
+  });
+
+  // ADR 0036, Read: a read drops a key that the schema does not name. In runModels, the read drops the entry of a kind
+  // that is not a model kind, and an entry that a write refuses, so an old version still reads.
+  it("a read drops a stored entry of an unknown kind, of ops, or with two nulls, and keeps the other entries", () => {
+    const dev = { model: "y", effort: null };
+    expect(StoredTeamSettings.parse({ runModels: { gone: { model: "x", effort: null }, dev } }).runModels).toEqual({ dev });
+    expect(
+      StoredTeamSettings.parse({
+        runModels: { ops: { model: "x", effort: null }, chat: { model: null, effort: null }, check: { model: "", effort: "low" }, merge: "x", dev },
+      }).runModels,
+    ).toEqual({ dev });
+    const version = { id: "v", team: "WT", number: 1, note: "", createdAt: "2026-11-14T00:00:00.000Z" };
+    expect(SettingsVersion.parse({ ...version, settings: { runModels: { review: { model: "x", effort: null }, dev } } }).settings.runModels).toEqual({ dev });
+    expect(StoredTeamSettings.safeParse({ runModels: null }).success).toBe(false);
   });
 
   it("REQUIRED_HOLD_PATHS is the default merge_hold_paths, and the index exports it", () => {
