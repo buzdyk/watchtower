@@ -57,7 +57,7 @@ and no threshold keys reads 0.8 for each threshold. A stored shape with a Jev an
 `skimMaxLines` key reads 50. A stored shape with no `reviewPaths` key reads null, and a stored
 shape with no `codeLines` and no `testLines` key reads null for them. With no Jev answer, the
 read gives null for these keys. A stored shape with no `maxRounds` key reads null. When the claim of
-the run keeps that shape, the first message gets the `max_handoff_rounds` of the current settings,
+the run keeps that shape, the first message gets the `maxHandoffRounds` of the current settings,
 the claim logs it, and the stored shape keeps null.
 
 The reason `hold-path` is rule 4 of the shapes from before WT-845, when rule 4 read the merge hold
