@@ -3,7 +3,7 @@ import { fixedSettings } from "../src/config.ts";
 import { describe, expect, it } from "vitest";
 import { HeadMovedError } from "../src/github.ts";
 import { createRunner, type RunnerDeps } from "../src/runner.ts";
-import { fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, HEAD_SHA, review, run, type Script, storeSettings, watchWithRuns, memoryBundleFs } from "./fakes.ts";
+import { fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, HEAD_SHA, review, run, type Script, storeSettings, watchWithRuns, memoryBundleFs, fakeProcesses } from "./fakes.ts";
 
 const idle: Script = async function* () {};
 const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
@@ -54,6 +54,7 @@ function setup(
   const github = fakeGitHub(prUrl);
   const q = fakeQuery(idle);
   const runner = createRunner({
+    processes: fakeProcesses(),
     team,
     bundleFs: memoryBundleFs(),
     client,

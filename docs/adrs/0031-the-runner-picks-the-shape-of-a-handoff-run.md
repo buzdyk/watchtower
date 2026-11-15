@@ -60,8 +60,11 @@ paths. A stored shape keeps it, and the watch page shows it. A write of a new sh
 
 ### The pick
 
-The runner picks the shape at the start of a handoff run, and sets `handoffShape` once. These
-rules apply in this order:
+The runner picks the shape at the start of a handoff run, and sets `handoffShape` once. On
+each claim of a handoff run, also when the run has a stored shape, the runner first
+fast-forwards the branch to `origin/<branch>`, as for an answer run
+([ADR 0025](0025-answer-runs-draft-the-replies-of-a-review-round.md)). When the two diverged,
+the run fails, and the runner picks no shape. These rules apply in this order:
 
 1. User override: when `Watch.fullHandoff` is true, the shape is `shots` and `full`, each with
    the reason `user`. The runner does not call Jev. `POST /watches/:id/full-handoff` sets the

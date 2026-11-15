@@ -92,12 +92,10 @@ UNION ALL
 SELECT 'chat:' || c.id || '-closed', 1, c.closed_at, coalesce(c.closed_by, 'user'), c.closed_via, 'chat-closed', NULL, c.id, NULL, NULL, NULL, NULL
 FROM chats c WHERE c.closed_at IS NOT NULL
 UNION ALL
--- How a watch became done: by a merge (merge_done_at = done_at), by the end of its ops or check run (the run ended at
--- done_at), by the end of its issue in its team (done_reason left-team, endWatchesOf), or else by the user or the
--- overseer (done_by): Mark done, or the Drop or the File of the last unfiled extraction (closeIfNoBlocker). Each of
--- the first three has the actor watchtower. A null done_by has the actor user. A run end writes done_at = updated_at.
--- A later write with no status moves updated_at, and a chat turn that ends in its earlier status sets status_at back:
--- thus the arm matches either key.
+-- How a watch became done, in the order of the arms: a merge, the end of its ops or check run (done_at is the
+-- updated_at or the status_at of the run: a later write can move one), the end of an issue that left its team, a close
+-- of Watch Tower with no work left (done_by watchtower), else Mark done of done_by. The first four have the actor
+-- watchtower. A null done_by has the actor user.
 SELECT 'watch:' || d.id || '-done', 1, d.done_at, CASE WHEN d.how = 'user' THEN coalesce(d.done_by, 'user') ELSE 'watchtower' END,
   CASE WHEN d.how = 'user' THEN d.done_via END, 'watch-done', d.id, NULL, NULL,
   NULL, d.how, CASE WHEN d.how = 'merge' THEN d.pr_url END
@@ -106,6 +104,7 @@ FROM (
     WHEN w.merge_done_at = w.done_at THEN 'merge'
     WHEN EXISTS (SELECT 1 FROM runs o WHERE o.watch_id = w.id AND o.kind IN ('ops', 'check') AND w.done_at IN (o.updated_at, o.status_at)) THEN 'run'
     WHEN w.done_reason = 'left-team' THEN 'left-team'
+    WHEN w.done_by = 'watchtower' THEN 'no-work'
     ELSE 'user' END AS how
   FROM watches w WHERE w.done_at IS NOT NULL
 ) d
@@ -288,8 +287,10 @@ function textOf(row: FeedRow, first: { kind: RunKind | null; opsAction: OpsActio
     case "pr-opened":
       return "Opened a pull request.";
     case "watch-done":
+      if (row.extra === "merge") return "Closed on merge.";
+      if (row.extra === "run") return "Closed at the end of the run.";
       if (row.extra === "left-team") return "Closed: the issue left its team.";
-      return row.extra === "merge" ? "Closed on merge." : row.extra === "run" ? "Closed at the end of the run." : "Mark done.";
+      return row.extra === "no-work" ? "Closed with no work left." : "Mark done.";
     case "chat-started":
       return "Started the chat.";
     case "chat-closed":

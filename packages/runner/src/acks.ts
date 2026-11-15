@@ -2,10 +2,21 @@ import type { Client, Wakeup } from "@watchtower/contract";
 
 // The longest wait for each ack of a delivered wakeup, in the poll and at the stop. It is half of STOP_TIMEOUT of make runner
 // (10 s), so that the release of the lease after the acks can get time before the SIGKILL. This is best effort:
-// the acks after the turns can wait STOP_ACK_TIMEOUT_MS again, and the release can wait LEASE_TIMEOUT_MS.
+// the acks after the turns can wait STOP_ACK_TIMEOUT_MS again, and the release can wait STOP_RELEASE_TIMEOUT_MS.
 // A SIGKILL before an ack ends is a crash: the next runner can give that wakeup a turn. A SIGKILL before the
 // release leaves the lease until it expires.
 export const STOP_ACK_TIMEOUT_MS = 5_000;
+
+// The longest wait of stop() for the background jobs, from the start of the stop. The stop acks run in the same
+// window. Work of a job that is still in flight then ends with the exit of the process. A git or gh command of the
+// job can go on after the exit, until the SIGKILL of the stop of make at STOP_TIMEOUT (WT-695, see docs/runner.md).
+export const STOP_JOBS_TIMEOUT_MS = 5_000;
+
+// The timeout of the release of the lease after the stop. It replaces LEASE_TIMEOUT_MS (10 s) for the release only,
+// so that the jobs, the acks and the release fit inside STOP_TIMEOUT of make runner (10 s). That is true only with no
+// work of idle() in flight (a turn, the work of a claimed run, a publish, a send of replies, a filing, a stop of a
+// run) and no lease call in flight: a take or a renew at the SIGTERM can add up to LEASE_TIMEOUT_MS before the release.
+export const STOP_RELEASE_TIMEOUT_MS = 3_000;
 
 // The acks of the delivered wakeups: the wakeups whose turn started, and whose ack failed. This module is the one
 // owner of delivered. The other modules change it only through its functions.
