@@ -205,6 +205,10 @@ describe("handoff shape", () => {
     expect(row).toHaveTextContent("Review full, Jev was not sure");
     expect(within(row).getByText(/Scope merge since/)).toHaveTextContent("Scope merge since aaaaaaa, 2 own commits");
     expect(within(row).getByText(/Scope merge since/)).toHaveAttribute("title", commits.join("\n"));
+    // The full since is in the title of its short form, and its button copies it. The full commits are in the text.
+    expect(within(row).getByTitle("a".repeat(40))).toHaveTextContent("aaaaaaa");
+    expect(within(row).getByRole("button", { name: "Copy the since SHA of the scope" })).toBeInTheDocument();
+    for (const sha of commits) expect(within(row).getByText(new RegExp(sha))).toHaveClass("visually-hidden");
     cleanup();
     expect(handoff(shape({ mergeScope: { since: "a".repeat(40), commits: commits.slice(0, 1) } }))).toHaveTextContent("1 own commit");
     cleanup();
