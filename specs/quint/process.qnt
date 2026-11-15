@@ -9,9 +9,9 @@
 // here resumes the latest run of the watch.
 // Leaves out: of segment 2, the lost link (partitionStep): a crash and a stop cut the turns here. Of segment 3, the
 // limit of the merge runs and the findings of a review round: a handoff turn opens and closes a round. main moves at
-// most twice. The push of a merge run comes at its done
-// end, and each send of the replies of an answer run pushes. Of segment 4, the blockers, the hold and the stack: no
-// issue of the model has a blocker. Edits: commit gives the branch a commit with no changes left. The push gate.
+// most twice. The push of a merge run comes at its done end, and each send of the replies of an answer run pushes.
+// Of segment 4, the blockers, the hold and the stack: no issue of the model has a blocker. Edits: commit gives the
+// branch a commit with no changes left. The push gate.
 // Of segment 5, Scope and Dev of an extraction, the auto actions of Jev, the unfix of the user, and a filing that
 // fails: the runner files an extraction in one step. The merge check unfixes as unfixMerged does. agentFixed is one
 // step for the GitHub read of fix_extraction and its api call, as in extractions.qnt. Of segment 6, the publish steps one by one.
