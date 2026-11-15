@@ -264,7 +264,7 @@ describe("run card", () => {
 
     it("shows why a queued dev run waits at the limit", async () => {
       const queued = await cardWithRunners(run({ kind: "dev", issue: "WT-12" }), atLimit);
-      expect(queued).toHaveTextContent("Waiting for an open PR to merge: 2 open PRs, the limit is 2.");
+      expect(queued).toHaveTextContent("Waiting for an open PR to merge or close: 2 open PRs, the limit is 2. A dev run that runs and has no PR yet counts as an open PR.");
     });
 
     it("shows nothing under the limit, for a forced or a held run, for another kind, or for another team", async () => {

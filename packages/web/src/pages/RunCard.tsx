@@ -427,7 +427,11 @@ export function WaitsForPrs({ run }: { run: Run }) {
   const team = run.issue ? teamOfIssue(run.issue) : null;
   const open = useOpenPrs().find((t) => t.team === team)?.open;
   if (run.status !== "queued" || run.kind !== "dev" || run.forcedAt || run.heldBy.length > 0 || !open || !atPrLimit(open)) return null;
-  return <p className="run-held">Waiting for an open PR to merge: {prLimitReason(open)}.</p>;
+  return (
+    <p className="run-held">
+      Waiting for an open PR to merge or close: {prLimitReason(open)}. A dev run that runs and has no PR yet counts as an open PR.
+    </p>
+  );
 }
 
 // The command that resumes the Agent SDK session of the run in a terminal of the devcontainer. The SDK stores the

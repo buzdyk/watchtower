@@ -101,7 +101,7 @@ function OpenPrs() {
     <ul className="process-open-prs" aria-label="Open PRs">
       {teams.map(({ team, open }) => (
         <li key={team}>
-          {team}: {prLimitReason(open)}.{atPrLimit(open) && " The runner starts no new dev run until a PR merges or closes."}
+          {team}: {prLimitReason(open)}.{atPrLimit(open) && " The runner starts no new dev run until a PR merges or closes, or a dev run ends with no PR."}
         </li>
       ))}
     </ul>

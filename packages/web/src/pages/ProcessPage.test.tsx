@@ -67,7 +67,7 @@ describe("process page", () => {
     const list = await within(page(v)).findByRole("list", { name: "Open PRs" });
     expect(within(list).getAllByRole("listitem").map((l) => l.textContent)).toEqual([
       "NS: 1 open PR, the limit is 4.",
-      "WT: 2 open PRs, the limit is 2. The runner starts no new dev run until a PR merges or closes.",
+      "WT: 2 open PRs, the limit is 2. The runner starts no new dev run until a PR merges or closes, or a dev run ends with no PR.",
     ]);
   });
 
