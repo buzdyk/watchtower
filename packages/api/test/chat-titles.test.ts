@@ -284,6 +284,14 @@ describe("GET /runner/chat-titles/pending", () => {
     const [inReply] = await client.chats.pendingTitles({ team: "WT", limit: 1 });
     expect(inReply!.replies).toEqual(["r".repeat(999), "N"]);
     expect(wellFormed(inReply!.replies[0]!)).toBe(true);
+
+    // One character of room is left: the cut drops the high half of the pair, so the reply gives no text and the
+    // room stays for the next reply. An empty reply is not in the list.
+    const empty = await client.chats.start({ prompt: "p".repeat(3999) });
+    await client.runs.addMessage(empty.run.id, { text: "😀 first" });
+    await client.runs.addMessage(empty.run.id, { text: "Next" });
+    const [noRoom] = await client.chats.pendingTitles({ team: "WT", limit: 1 });
+    expect(noRoom!.replies).toEqual(["N"]);
   });
 
   it("drops a chat from the list once its title is stored", async () => {
