@@ -117,6 +117,76 @@ describe("Metrics page", () => {
     ]);
   });
 
+  it("Rework: shows the p50, the p90 and the total of each count of the group, and the counts of each PR", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(fakeClient({ metricsPrs: () => Promise.resolve(METRICS_PRS) }), RANGE);
+    await within(page(v)).findByRole("region", { name: /^wt v1/ });
+    await user.click(v.getByRole("tab", { name: "Rework" }));
+    expect(v.getByRole("tab", { name: "Rework" })).toHaveAttribute("aria-selected", "true");
+    const v1 = group(v, /^wt v1/);
+    expect(rows(table(v1, "Rework of the PRs"))).toEqual([
+      ["Review rounds", "1", "2", "3"],
+      ["Blocking findings", "0", "3", "3"],
+      ["Re-grill blockers", "1", "1", "1"],
+      ["Proof defects", "2", "2", "2"],
+      ["Handoff runs", "1", "2", "3"],
+      ["Handoff runs with an outcome", "0", "1", "1"],
+      ["Hand-backs", "0", "1", "1"],
+      ["Answer runs", "0", "1", "1"],
+      ["Merge runs", "1", "1", "2"],
+      ["Extractions", "1", "4", "5"],
+      ["Extractions filed", "1", "2", "3"],
+      ["Extractions dropped", "0", "1", "1"],
+      ["Extractions fixed", "0", "1", "1"],
+      ["Questions", "1", "3", "4"],
+      ["Not taken by the user", "0", "1", "1"],
+      ["Not taken by the overseer", "0", "1", "1"],
+    ]);
+    // The PRs table has short headers. Its caption gives the order of the breakdowns.
+    const prs = table(v1, "PRs. Extractions: filed / dropped / fixed. Not taken: user / overseer.");
+    expect(within(prs).getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
+      "PR",
+      "Rounds",
+      "Blocking",
+      "Re-grill",
+      "Proof",
+      "Handoff",
+      "Outcomes",
+      "Hand-backs",
+      "Answer",
+      "Merge",
+      "Extractions",
+      "Questions",
+      "Not taken",
+    ]);
+    expect(rows(prs)).toEqual([
+      ["WT-4 #4", "2", "3", "1", "2", "2", "1", "1", "1", "1", "4 (2 / 1 / 1)", "3", "1 / 1"],
+      // A PR with no handoff outcome shows "–" for its re-grill blockers and proof defects.
+      ["WT-1 #1", "1", "0", "–", "–", "1", "0", "0", "0", "1", "1 (1 / 0 / 0)", "1", "0 / 0"],
+    ]);
+    // wt v2 has a run and no PR, so no rework.
+    expect(within(group(v, /^wt v2/)).queryByRole("table")).not.toBeInTheDocument();
+    expect(within(group(v, /^wt v2/)).getByText("No PR has the totals in this group.")).toBeVisible();
+    const none = rows(table(group(v, /^none/), "Rework of the PRs"));
+    expect(none[0]).toEqual(["Review rounds", "0", "0", "0"]);
+    expect(none[2]).toEqual(["Re-grill blockers", "–", "–", "–"]);
+    expect(none[3]).toEqual(["Proof defects", "–", "–", "–"]);
+  });
+
+  it("moves between the tabs with the arrow keys", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(fakeClient({ metricsPrs: () => Promise.resolve(METRICS_PRS) }), RANGE);
+    await within(page(v)).findByRole("region", { name: /^wt v1/ });
+    await user.click(v.getByRole("tab", { name: "Cost" }));
+    await user.keyboard("{ArrowRight}");
+    expect(v.getByRole("tab", { name: "Rework" })).toHaveAttribute("aria-selected", "true");
+    expect(v.getByRole("tab", { name: "Rework" })).toHaveFocus();
+    await user.keyboard("{ArrowRight}");
+    expect(v.getByRole("tab", { name: "Time" })).toHaveAttribute("aria-selected", "true");
+    await user.keyboard("{ArrowLeft}");
+    expect(v.getByRole("tab", { name: "Rework" })).toHaveAttribute("aria-selected", "true");
+  });
+
   it("loads again for a new range", async () => {
     const prs = vi.fn(() => Promise.resolve(METRICS_PRS));
     const v = view(fakeClient({ metricsPrs: prs }), RANGE);
@@ -186,6 +256,10 @@ describe("Metrics page", () => {
     const cost = within(costRow).getAllByRole("cell")[4]!;
     expect(cost).toHaveTextContent("≥at least $0.30");
     expect(within(cost).getByTitle(PARTIAL_TITLE)).toBeInTheDocument();
+    const partialNote = `≥: ${PARTIAL_TITLE.toLowerCase()}.`;
+    expect(page(v).querySelector(".metrics-note")).toHaveTextContent(partialNote);
+    await user.click(v.getByRole("tab", { name: "Rework" }));
+    expect(page(v).querySelector(".metrics-note")).not.toHaveTextContent(partialNote);
   });
 
   it("marks the slot wait, the span and the cost of a PR with a run in the queue as at least the value", async ({ signal }) => {

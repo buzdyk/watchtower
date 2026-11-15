@@ -1,4 +1,4 @@
-import type { MetricsPr, MetricsRun, RunKind } from "@watchtower/contract";
+import type { MetricsPr, MetricsRework, MetricsRun, RunKind } from "@watchtower/contract";
 
 // The version groups (WT-931). Each run goes in the group of its own bundle version, or in none. The
 // totals of a PR go in the group of the version of all its runs, in mixed when its runs have two versions or more,
@@ -169,3 +169,33 @@ export function groupsOf(prs: MetricsPr[]): Group[] {
     return ra.bundle === rb.bundle ? rb.number - ra.number : ra.bundle < rb.bundle ? -1 : 1;
   });
 }
+
+// The rework counts of a PR, in the order of the Rework tab. Null: the count of the PR is not known.
+export const REWORK_COUNTS: { label: string; of: (r: MetricsRework) => number | null }[] = [
+  { label: "Review rounds", of: (r) => r.rounds },
+  { label: "Blocking findings", of: (r) => r.blockingFindings },
+  { label: "Re-grill blockers", of: (r) => r.regrillBlocking },
+  { label: "Proof defects", of: (r) => r.proofDefects },
+  { label: "Handoff runs", of: (r) => r.handoffRuns },
+  { label: "Handoff runs with an outcome", of: (r) => r.outcomes },
+  { label: "Hand-backs", of: (r) => r.handBacks },
+  { label: "Answer runs", of: (r) => r.answerRuns },
+  { label: "Merge runs", of: (r) => r.mergeRuns },
+  { label: "Extractions", of: (r) => r.extractions.recorded },
+  { label: "Extractions filed", of: (r) => r.extractions.filed },
+  { label: "Extractions dropped", of: (r) => r.extractions.dropped },
+  { label: "Extractions fixed", of: (r) => r.extractions.fixed },
+  { label: "Questions", of: (r) => r.questions },
+  { label: "Not taken by the user", of: (r) => r.notTaken.user },
+  { label: "Not taken by the overseer", of: (r) => r.notTaken.overseer },
+];
+
+// The p50, the p90 and the total of each rework count over the PRs of a group with a known count. Null when no PR has a
+// known count.
+export type ReworkRow = Spread & { label: string; total: number | null };
+
+export const reworkTotals = (prs: PrStats[]): ReworkRow[] =>
+  REWORK_COUNTS.map(({ label, of }) => {
+    const values = prs.map((p) => of(p.pr.rework)).filter((v) => v !== null);
+    return { label, ...spread(values), total: values.length === 0 ? null : sum(values) };
+  });

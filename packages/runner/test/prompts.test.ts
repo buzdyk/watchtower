@@ -159,8 +159,8 @@ describe("suggest_issues in the prompts", () => {
 
 describe("handoff prompts", () => {
   it("start the run with the steps of its shape on the PR, not with /handoff-pr (ADR 0031)", () => {
-    const prompt = handoffPrompt(prNumber("https://github.com/buzdyk/watchtower/pull/42"), { proof: "shots", review: "full" });
-    expect(prompt).toMatch(/^Get PR #42 ready for review: proof shots, review full\. Do the steps below in order\./);
+    const prompt = handoffPrompt(prNumber("https://github.com/buzdyk/watchtower/pull/42"), { proof: "shots", review: "full", maxRounds: 2 });
+    expect(prompt).toMatch(/^Get PR #42 ready for review: proof shots, review full, at most 2 review rounds after the first review\. Do the steps below in order\./);
     expect(prompt).not.toContain("/handoff-pr");
     expect(prompt).not.toContain("{{pr}}");
     expect(prompt).toContain("scripts/open-threads 42");

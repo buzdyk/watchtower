@@ -1,9 +1,18 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { CANCELED_BY_OVERSEER, CANCELED_BY_USER, type Client, type CreateUsage, drainedError, MetricsPr } from "@watchtower/contract";
-import { bundles, bundleVersions, runs, wakeups, watches } from "../src/db/schema.ts";
-import { agentRun, setup, syncTodo } from "./helpers.ts";
+import {
+  CANCELED_BY_OVERSEER,
+  CANCELED_BY_USER,
+  type Client,
+  type CreateUsage,
+  drainedError,
+  MetricsPr,
+  type RunKind,
+  WRITER_HEADERS,
+} from "@watchtower/contract";
+import { bundles, bundleVersions, extractions, findings, reviews, runs, wakeups, watches } from "../src/db/schema.ts";
+import { agentRun, decisionInput, findingInput, questionInput, setup, syncTodo, TOKEN } from "./helpers.ts";
 
 const RUNNER = randomUUID();
 const PR = (n: number) => `https://github.com/buzdyk/watchtower/pull/${n}`;
@@ -96,6 +105,20 @@ describe("GET /metrics/prs", () => {
             usage: null,
           },
         ],
+        rework: {
+          rounds: 0,
+          blockingFindings: 0,
+          regrillBlocking: null,
+          proofDefects: null,
+          handoffRuns: 0,
+          outcomes: 0,
+          mergeRuns: 0,
+          answerRuns: 0,
+          handBacks: 0,
+          extractions: { recorded: 0, filed: 0, dropped: 0, fixed: 0 },
+          questions: 0,
+          notTaken: { user: 0, overseer: 0 },
+        },
       },
     ]);
     expect(body.map((row: unknown) => MetricsPr.parse(row))).toEqual(body);
@@ -261,5 +284,155 @@ describe("GET /metrics/prs", () => {
     expect((await call("GET", "/metrics/prs?team=WT&from=yesterday")).status).toBe(400);
     expect((await call("GET", "/metrics/prs?team=WT&to=2026-13-01T00:00:00.000Z")).status).toBe(400);
     expect((await call("GET", "/metrics/prs")).status).toBe(400);
+  });
+
+  describe("rework", () => {
+    const at = "2026-11-10T09:00:00.000Z";
+    // A done run of the watch. more overrides the columns.
+    async function doneRun(db: Db, watchId: string, kind: RunKind, more: Partial<typeof runs.$inferInsert> = {}) {
+      const id = randomUUID();
+      await db.insert(runs).values({ id, watchId, issue: "WT-1", kind, status: "done", createdAt: at, updatedAt: at, statusAt: at, ...more });
+      return id;
+    }
+    // A review round on repo#pr, with the findings of the labels.
+    async function round(db: Db, reviewerRunId: string, repo: string, pr: number, labels: string[]) {
+      const id = randomUUID();
+      await db.insert(reviews).values({ id, repo, pr, headSha: "abc1234", reviewerRunId, createdAt: at });
+      for (const label of labels) {
+        const { severity, ...f } = findingInput(label);
+        await db.insert(findings).values({ id: randomUUID(), reviewId: id, ...f, severity: severity as "blocking", side: "RIGHT", createdAt: at });
+      }
+    }
+    const reworkOf = async (client: Client) => (await client.metrics.prs({ team: "WT" }))[0]!.rework;
+
+    it("counts the rounds and the blocking findings of the PR, also a round from before the current PR URL, and not a round of another PR", async () => {
+      const { client, db } = await setup();
+      const { run } = await client.watches.create({ issue: "WT-1" });
+      const watchId = run.watchId!;
+      const handoff = await doneRun(db, watchId, "handoff");
+      await round(db, handoff, "buzdyk/watchtower", 1, ["B1", "B2", "N1"]);
+      // The same PR, with the repo in other letter case.
+      await round(db, handoff, "Buzdyk/WatchTower", 1, ["B1", "N1"]);
+      await round(db, handoff, "buzdyk/watchtower", 2, ["B1"]);
+      await round(db, handoff, "buzdyk/other", 1, ["B1"]);
+      // The watch had PR 2 before its PR 1: the rounds of PR 2 are of another PR.
+      await client.watches.setPr(watchId, { prUrl: PR(2) });
+      await merge(client, watchId, 1, new Date().toISOString());
+      expect(await reworkOf(client)).toMatchObject({ rounds: 2, blockingFindings: 3 });
+    });
+
+    it("gives no rounds for a PR number above the range of a Postgres integer", async () => {
+      const { call, client } = await setup();
+      const { run } = await client.watches.create({ issue: "WT-1" });
+      const prUrl = "https://github.com/buzdyk/watchtower/pull/3000000000";
+      await client.watches.setPr(run.watchId!, { prUrl });
+      await client.watches.merged(run.watchId!, { prUrl, mergedAt: new Date().toISOString() });
+      const { status, body } = await call("GET", "/metrics/prs?team=WT");
+      expect(status).toBe(200);
+      expect(body[0].rework.rounds).toBe(0);
+    });
+
+    it("counts a round of the PR from a run of another watch", async () => {
+      const { client, db } = await setup();
+      const { run } = await client.watches.create({ issue: "WT-1" });
+      const other = (await client.watches.create({ issue: "WT-2" })).run;
+      await round(db, await doneRun(db, other.watchId!, "handoff"), "buzdyk/watchtower", 1, ["B1"]);
+      await merge(client, run.watchId!, 1, new Date().toISOString());
+      expect(await reworkOf(client)).toMatchObject({ rounds: 1, blockingFindings: 1 });
+    });
+
+    it("counts each handoff, merge and answer run, the hand-backs, and the sums of the handoff outcomes", async () => {
+      const { client, db } = await setup();
+      const { run } = await client.watches.create({ issue: "WT-1" });
+      const watchId = run.watchId!;
+      const outcome = (regrillBlocking: number, proofDefects: number) => ({
+        sliceBlocking: null,
+        sliceNonBlocking: null,
+        regrillBlocking,
+        proofDefects,
+        shotOnlyDefects: null,
+      });
+      await doneRun(db, watchId, "handoff", { handoffOutcome: outcome(2, 1), handedBack: true });
+      // The second handoff run of the PR.
+      await doneRun(db, watchId, "handoff", { handoffOutcome: outcome(1, 3) });
+      await doneRun(db, watchId, "handoff", { status: "failed" });
+      await doneRun(db, watchId, "merge");
+      await doneRun(db, watchId, "answer");
+      await doneRun(db, watchId, "answer");
+      await merge(client, watchId, 1, new Date().toISOString());
+      expect(await reworkOf(client)).toMatchObject({
+        handoffRuns: 3,
+        outcomes: 2,
+        mergeRuns: 1,
+        answerRuns: 2,
+        handBacks: 1,
+        regrillBlocking: 3,
+        proofDefects: 4,
+      });
+    });
+
+    it("gives null sums of the handoff outcomes for a PR whose handoff runs have no outcome", async () => {
+      const { client, db } = await setup();
+      const { run } = await client.watches.create({ issue: "WT-1" });
+      await doneRun(db, run.watchId!, "handoff", { handedBack: true });
+      await merge(client, run.watchId!, 1, new Date().toISOString());
+      expect(await reworkOf(client)).toMatchObject({ handoffRuns: 1, outcomes: 0, regrillBlocking: null, proofDefects: null });
+    });
+
+    it("counts the extractions of the watch by status", async () => {
+      const { client, db } = await setup();
+      const { run } = await client.watches.create({ issue: "WT-1" });
+      const watchId = run.watchId!;
+      const other = (await client.watches.create({ issue: "WT-2" })).run;
+      const extraction = (watch: string, runId: string, status: "unfiled" | "filed" | "dropped" | "fixing" | "fixed") =>
+        db.insert(extractions).values({ id: randomUUID(), watchId: watch, runId, title: "T", body: "", team: "WT", status, createdAt: at });
+      for (const status of ["unfiled", "filed", "filed", "dropped", "fixing", "fixed"] as const) await extraction(watchId, run.id, status);
+      await extraction(other.watchId!, other.id, "filed");
+      await merge(client, watchId, 1, new Date().toISOString());
+      expect((await reworkOf(client)).extractions).toEqual({ recorded: 6, filed: 2, dropped: 1, fixed: 1 });
+    });
+
+    it("counts the questions and the answers that did not take the recommendation, by user or overseer, and not a recorded decision", async () => {
+      const { app, client } = await setup();
+      const run = await agentRun(client, "WT-1");
+      const ask = () => client.questions.create(questionInput(run.id));
+      const answer = (id: string, body: object, headers: Record<string, string> = {}) =>
+        app.request(`/questions/${id}/answer`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json", ...headers },
+          body: JSON.stringify(body),
+        });
+      // Taken: the key of the recommendation.
+      expect((await answer((await ask()).id, { optionKey: "a", text: null })).status).toBe(200);
+      // Not taken by the user: another key, and a free-text answer only.
+      expect((await answer((await ask()).id, { optionKey: "b", text: null })).status).toBe(200);
+      expect((await answer((await ask()).id, { optionKey: null, text: "Neither." })).status).toBe(200);
+      // Not taken by the overseer, and by the overseer on behalf of the user, which is the user (ADR 0040).
+      expect((await answer((await ask()).id, { optionKey: "b", text: null }, { [WRITER_HEADERS.actor]: "overseer" })).status).toBe(200);
+      const onBehalf = { [WRITER_HEADERS.actor]: "overseer", [WRITER_HEADERS.onBehalf]: "user" };
+      expect((await answer((await ask()).id, { optionKey: "b", text: null }, onBehalf)).status).toBe(200);
+      // A recorded decision is not a question, also with a pick that is not the first option.
+      await client.questions.record(decisionInput(run.id));
+      await client.questions.record({ ...decisionInput(run.id), pick: "b" });
+      // An open question of a run that is then stopped.
+      await ask();
+      await client.runs.stop(run.id);
+      // A question of a watch that is not merged, with an answer that does not take the recommendation.
+      const other = await agentRun(client, "WT-2");
+      const otherQuestion = await client.questions.create(questionInput(other.id));
+      expect((await answer(otherQuestion.id, { optionKey: "b", text: null })).status).toBe(200);
+      await merge(client, run.watchId!, 1, new Date().toISOString());
+      expect(await reworkOf(client)).toMatchObject({ questions: 6, notTaken: { user: 3, overseer: 1 } });
+    });
+
+    it("a question that a failed run closes counts in questions and not in notTaken", async () => {
+      const { client } = await setup();
+      const run = await agentRun(client, "WT-1");
+      await client.questions.create(questionInput(run.id));
+      // The run fails: watchtower answers the open question with no option key.
+      await client.runs.update(run.id, { status: "failed", error: "The run crashed.", closeQuestions: "The run failed." });
+      await merge(client, run.watchId!, 1, new Date().toISOString());
+      expect(await reworkOf(client)).toMatchObject({ questions: 1, notTaken: { user: 0, overseer: 0 } });
+    });
   });
 });

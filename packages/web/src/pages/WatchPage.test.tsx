@@ -4519,6 +4519,7 @@ describe("handoff shape", () => {
       lightThreshold: null,
       skimMaxLines: null,
       reviewPaths: null,
+      maxRounds: 2,
       codeLines: null,
       testLines: null,
     };
@@ -4543,6 +4544,7 @@ describe("handoff shape", () => {
       lightThreshold: 0.8,
       skimMaxLines: 50,
       reviewPaths: [],
+      maxRounds: 2,
       codeLines: 40,
       testLines: 120,
     };
@@ -4569,6 +4571,7 @@ describe("handoff shape", () => {
       lightThreshold: null,
       skimMaxLines: null,
       reviewPaths: null,
+      maxRounds: 2,
       codeLines: null,
       testLines: null,
       range: { from, to, commits: [to], files: ["a.ts"] },

@@ -79,7 +79,7 @@ describe("settings page", () => {
     expect(groups.slice(0, 4).map(labels)).toEqual([
       ["Merge main", "Auto merge", "Merge hold paths"],
       ["Handoff after dev", "Dev after scoping"],
-      ["Full review paths", "Test paths", "Output proof threshold", "Light review threshold", "Skim size limit"],
+      ["Full review paths", "Test paths", "Output proof threshold", "Light review threshold", "Skim size limit", "Max handoff rounds"],
       ["Max runs", "Release test PR"],
     ]);
     // Models: a table with a model and an effort for each run kind of the runner.
@@ -168,7 +168,7 @@ describe("settings page", () => {
     const hint = document.getElementById(maxRuns.getAttribute("aria-describedby")!)!;
     expect(hint).toHaveClass("field-hint");
     expect(maxRuns.compareDocumentPosition(hint) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    for (const name of ["Max runs", "Release test PR", "Output proof threshold", "Light review threshold", "Skim size limit"])
+    for (const name of ["Max runs", "Release test PR", "Output proof threshold", "Light review threshold", "Skim size limit", "Max handoff rounds"])
       expect(f.getByRole("textbox", { name }), name).toHaveClass("field-narrow");
     expect(f.getByRole("textbox", { name: "Merge hold paths" })).not.toHaveClass("field-narrow");
   });
@@ -256,7 +256,7 @@ describe("settings page", () => {
     expect(save(v)).toBeDisabled();
   });
 
-  it("Edit and Save sends one POST with base the current number, the note and all thirteen keys; on 201 the page shows the new version as current", async ({ signal }) => {
+  it("Edit and Save sends one POST with base the current number, the note and all fourteen keys; on 201 the page shows the new version as current", async ({ signal }) => {
     const user = setupUser(signal);
     const v3 = settingsVersion({ id: "sv3", number: 3, note: "Fewer runs", settings: { ...v2.settings, maxRuns: 3, releaseTestPr: 12 } });
     const writeSettings = vi.fn(async () => v3);
@@ -270,7 +270,7 @@ describe("settings page", () => {
     expect(writeSettings).toHaveBeenCalledTimes(1);
     expect(writeSettings).toHaveBeenCalledWith("WT", { base: 2, note: "Fewer runs", settings: { ...v2.settings, maxRuns: 3, releaseTestPr: 12 } });
     expect(Object.keys((writeSettings.mock.calls[0] as unknown[])[1] as object)).toEqual(["base", "note", "settings"]);
-    expect(Object.keys(((writeSettings.mock.calls[0] as unknown[])[1] as { settings: object }).settings)).toHaveLength(13);
+    expect(Object.keys(((writeSettings.mock.calls[0] as unknown[])[1] as { settings: object }).settings)).toHaveLength(14);
     expect(await f.findByRole("status")).toHaveTextContent("Saved version 3.");
     const current = main(v).getByRole("region", { name: "Current settings" });
     expect(within(current).getByText("current")).toHaveClass("badge");
@@ -635,6 +635,32 @@ describe("settings page", () => {
     expect(writeSettings).toHaveBeenCalledWith("WT", { base: 2, note: "", settings: { ...v2.settings, skimMaxLines: 0 } });
   });
 
+  it("Edit and Save of the max handoff rounds sends it as a whole number, 0 included; its hint tells what it does (WT-921)", async ({ signal }) => {
+    const user = setupUser(signal);
+    const writeSettings = vi.fn(async () => settingsVersion({ id: "sv3", number: 3, note: "", settings: { ...v2.settings, maxHandoffRounds: 0 } }));
+    const v = view(wt({ writeSettings }), "/settings/WT");
+    const field = within(await form(v)).getByRole("textbox", { name: "Max handoff rounds" });
+    expect(field).toHaveValue("2");
+    expect(field).toHaveAttribute("inputmode", "numeric");
+    expect(field).toHaveAccessibleDescription(expect.stringContaining("when the run fixes a blocker of the first review, those fixes are round 1. A fix of non-blocking findings alone is no round."));
+    expect(field).toHaveAccessibleDescription(expect.stringContaining("After the last round, each open blocker goes to you as a question."));
+    expect(field).toHaveAccessibleDescription(expect.stringContaining("With 0, the run fixes no blocker: each blocker of the first review goes to you as a question."));
+    for (const bad of ["", "-1", "1.5", "x", "2147483648"]) {
+      await user.clear(field);
+      if (bad) await user.type(field, bad);
+      expect(field, bad).toHaveAttribute("aria-invalid", "true");
+      expect(field).toHaveAccessibleDescription(expect.stringContaining("Give a whole number of 0 or more."));
+      expect(save(v)).toBeDisabled();
+    }
+    await user.clear(field);
+    await user.type(field, "0");
+    expect(field).not.toHaveAttribute("aria-invalid");
+    await user.click(save(v));
+    expect(writeSettings).toHaveBeenCalledWith("WT", { base: 2, note: "", settings: { ...v2.settings, maxHandoffRounds: 0 } });
+    const rows = within(main(v).getByRole("list", { name: "Versions" })).getAllByRole("listitem");
+    expect(rows[0]).toHaveTextContent("Changed: Max handoff rounds");
+  });
+
   it("a threshold out of 0 to 1, empty or not a number is marked, and Save is disabled", async ({ signal }) => {
     const user = setupUser(signal);
     const v = view(wt(), "/settings/WT");
@@ -727,6 +753,7 @@ describe("settings version page", () => {
       "Output proof threshold",
       "Light review threshold",
       "Skim size limit",
+      "Max handoff rounds",
       "Max runs",
       "Release test PR",
       "Run models",

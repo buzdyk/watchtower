@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { ApiRequestError, DEFAULT_TEAM_SETTINGS, type DoneRow, type OpsState, type ReleaseListItem } from "@watchtower/contract";
+import { ApiRequestError, DEFAULT_TEAM_SETTINGS, type DoneRow, type Health, type OpsState, type ReleaseListItem } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { axeViolations, headingFaults } from "../test/a11y.ts";
 import {
@@ -101,12 +101,23 @@ const release = (): ReleaseListItem => ({
   summary: "Released a1b2c3d.",
 });
 
+// The health of a team with no runner report and no run, and of a team with runs, failures, restarts and gaps.
+const noRuns = { scoping: 0, dev: 0, review: 0, handoff: 0, merge: 0, answer: 0, chat: 0, ops: 0, check: 0 };
+const health = (overrides: Partial<Health> = {}): Health => ({
+  slots: { maxRuns: null, forced: null, active: noRuns, queued: noRuns, oldestQueuedAt: null },
+  failedLastHour: [],
+  restarts: [],
+  heartbeatGaps: [],
+  ...overrides,
+});
+
 // Each state of the pages: no items, items, and loads that fail.
 const states: Record<State, Overrides> = {
   empty: {
     getWatch: async () => withRuns([]),
     getChat: async () => chatWithRuns({ runs: [] }),
     getIssue: async () => issue({ key: "WT-12" }),
+    teamHealth: async () => health(),
   },
   data: {
     chats: async () => [chatListItem({ extractions: { filed: 0, total: 2 } })],
@@ -154,6 +165,19 @@ const states: Record<State, Overrides> = {
     done: async () => doneRows(),
     ops: async () => opsState(),
     releases: async () => [release()],
+    teamHealth: async () =>
+      health({
+        slots: { maxRuns: 4, forced: 0, active: { ...noRuns, dev: 2 }, queued: { ...noRuns, review: 1 }, oldestQueuedAt: "2026-10-21T09:50:00.000Z" },
+        failedLastHour: [
+          { error: "git fetch failed: exit <n>", count: 2, runIds: ["r1", "r2"] },
+          { error: "", count: 1, runIds: ["r3"] },
+        ],
+        restarts: [{ at: "2026-10-21T09:00:00.000Z", runner: "0a1b2c3d-0000-4000-8000-000000000001", pid: 4242 }],
+        heartbeatGaps: [
+          { from: "2026-10-21T09:58:00.000Z", to: null },
+          { from: "2026-10-21T08:58:00.000Z", to: "2026-10-21T09:00:00.000Z" },
+        ],
+      }),
     // A stack of a run, a stack of a done watch still up, and a stack with no run and a service that is not healthy.
     stacks: async () =>
       stacks({
@@ -238,6 +262,7 @@ const states: Record<State, Overrides> = {
     ops: down,
     releases: down,
     stacks: down,
+    teamHealth: down,
     feed: down,
     metricsPrs: down,
     bundles: down,
@@ -268,6 +293,7 @@ const pages: Record<string, Shows> = {
   "/process": { empty: () => within(main()).findByRole("region", { name: /^Run base/ }), data: () => within(main()).findAllByRole("link", { name: /WT-12/ }), error: alert },
   "/ops": { empty: text("No release yet."), data: () => within(main()).findByRole("list", { name: "Releases" }), error: alert },
   "/ops?tab=stacks": { empty: text("No stack report yet."), data: () => within(main()).findByRole("list", { name: "Worktree stacks" }), error: alert },
+  "/ops?tab=health": { empty: text("No run is active or queued."), data: () => within(main()).findByRole("table", { name: "Runs by kind" }), error: alert },
   "/ops?tab=commands": { empty: () => within(main()).findByRole("list", { name: "Ops actions" }), data: () => within(main()).findByRole("list", { name: "Ops actions" }), error: alert },
   "/watches/scoping": { empty: text("No watches in scoping."), data: article(/./), error: alert },
   "/watches/dev": { empty: text("No watches in dev."), data: article(/./), error: alert },
@@ -309,7 +335,17 @@ const pages: Record<string, Shows> = {
   "/settings/bundles/wt/diff": { empty: alert, data: alert, error: alert },
   "/settings/bundles/wt/diff?from=1&to=2": { empty: alert, data: () => within(main()).findByRole("list", { name: "Changed files" }), error: alert },
   "/metrics": { empty: text("No PR merged in this range."), data: () => within(main()).findAllByRole("table"), error: alert },
-  "/metrics?tab=cost": { empty: text("No PR merged in this range."), data: () => within(main()).findAllByRole("table"), error: alert },
+  // The caption of each data check is only on that tab: the tables of the Time tab do not satisfy it.
+  "/metrics?tab=cost": {
+    empty: text("No PR merged in this range."),
+    data: () => within(main()).findAllByRole("table", { name: /^Runs by kind: .* in total$/ }),
+    error: alert,
+  },
+  "/metrics?tab=rework": {
+    empty: text("No PR merged in this range."),
+    data: () => within(main()).findAllByRole("table", { name: "Rework of the PRs" }),
+    error: alert,
+  },
   "/settings/WT": { empty: text("No version yet."), data: () => within(main()).findByRole("list", { name: "Versions" }), error: alert },
   "/settings/NS": { empty: text("No version yet."), data: () => within(main()).findByRole("list", { name: "Versions" }), error: alert },
   "/settings/WT/versions/2": { empty: alert, data: () => within(main()).findByRole("list", { name: "Changed keys" }), error: alert },
