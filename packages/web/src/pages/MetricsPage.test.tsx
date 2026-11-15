@@ -1,8 +1,12 @@
-import { act, fireEvent, within } from "@testing-library/react";
+import { act, fireEvent, render, within } from "@testing-library/react";
+import { MemoryRouter, useLocation } from "react-router";
 import { ApiRequestError } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runnerState } from "../test/fixtures.ts";
-import { fakeClient, setupUser, view, type View } from "../test/render.tsx";
+import { App } from "../App.tsx";
+import { ChangesProvider } from "../changes.tsx";
+import { ClientProvider, type WebClient } from "../client.tsx";
+import { changes, fakeClient, setupUser, view, type View } from "../test/render.tsx";
 import { METRICS_PRS, metricsRun } from "../test/metricsFixture.ts";
 import { usage } from "../test/fixtures.ts";
 import { ESTIMATE_TITLE, PARTIAL_TITLE } from "./MetricsPage.tsx";
@@ -16,6 +20,29 @@ const rows = (t: HTMLElement) =>
     .slice(1)
     .map((r) => within(r).getAllByRole("cell").map((c) => c.textContent));
 const RANGE = "/metrics?from=2026-11-01&to=2026-11-15";
+
+// The page at path, and the path and the search of the URL after each change.
+function viewAt(client: WebClient, path: string) {
+  const at = { current: "" };
+  const Probe = () => {
+    const location = useLocation();
+    at.current = location.pathname + location.search;
+    return null;
+  };
+  const v = within(
+    render(
+      <ClientProvider client={client}>
+        <ChangesProvider source={changes}>
+          <MemoryRouter initialEntries={[path]}>
+            <App />
+            <Probe />
+          </MemoryRouter>
+        </ChangesProvider>
+      </ClientProvider>,
+    ).container,
+  );
+  return { v, at };
+}
 
 afterEach(() => {
   vi.useRealTimers();
@@ -159,5 +186,36 @@ describe("Metrics page", () => {
     await within(page(v)).findByRole("region", { name: /^wt v1/ });
     expect(prs).toHaveBeenCalledWith({ team: "WT", from: "2026-10-16T00:00:00.000Z", to: "2026-11-15T23:59:59.999Z" });
     expect(v.getByLabelText("to (UTC)")).toHaveValue("2026-11-15");
+  });
+
+  it("loads the metrics of the picked team, and puts the team in the URL", async ({ signal }) => {
+    const user = setupUser(signal);
+    const prs = vi.fn(() => Promise.resolve(METRICS_PRS));
+    const { v, at } = viewAt(fakeClient({ metricsPrs: prs, runners: async () => [runnerState("NS"), runnerState("WT")] }), RANGE);
+    const picker = await v.findByLabelText("Team");
+    expect(picker).toHaveValue("WT");
+    await user.selectOptions(picker, "NS");
+    await vi.waitFor(() => expect(prs).toHaveBeenLastCalledWith({ team: "NS", from: "2026-11-01T00:00:00.000Z", to: "2026-11-15T23:59:59.999Z" }));
+    expect(new URLSearchParams(at.current.split("?")[1]).get("team")).toBe("NS");
+  });
+
+  it("loads the last 30 days up to today with no range in the URL", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-15T12:00:00.000Z"));
+    const prs = vi.fn(() => Promise.resolve(METRICS_PRS));
+    const v = view(fakeClient({ metricsPrs: prs }), "/metrics");
+    await within(page(v)).findByRole("region", { name: /^wt v1/ });
+    expect(prs).toHaveBeenCalledWith({ team: "WT", from: "2026-10-16T00:00:00.000Z", to: "2026-11-15T23:59:59.999Z" });
+  });
+
+  it("selects the Cost tab with ArrowRight on the Time tab, and puts the tab in the URL", async ({ signal }) => {
+    const user = setupUser(signal);
+    const { v, at } = viewAt(fakeClient({ metricsPrs: () => Promise.resolve(METRICS_PRS) }), RANGE);
+    await within(page(v)).findByRole("region", { name: /^wt v1/ });
+    await user.click(v.getByRole("tab", { name: "Time" }));
+    await user.keyboard("{ArrowRight}");
+    expect(v.getByRole("tab", { name: "Cost" })).toHaveAttribute("aria-selected", "true");
+    expect(v.getByRole("tab", { name: "Cost" })).toHaveFocus();
+    expect(new URLSearchParams(at.current.split("?")[1]).get("tab")).toBe("cost");
   });
 });
