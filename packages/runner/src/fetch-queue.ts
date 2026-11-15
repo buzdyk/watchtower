@@ -1,4 +1,4 @@
-import { guarded, queued, type SetupStep } from "./abort.ts";
+import { guarded, queued as queuedWork, type SetupStep } from "./abort.ts";
 import type { GitHubPort } from "./github.ts";
 
 // Work that writes the refs of the repo runs one at a time, in one queue: the worktrees share the refs, and two
@@ -9,7 +9,7 @@ export function createFetchQueue(github: GitHubPort) {
   // Runs the work after the work in the queue. A work that fails does not stop the next one. An abort of the signal
   // while the work waits rejects at once, and the work does not start (queued).
   function inFetchQueue<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
-    const { run, result } = queued(fetching, work, signal);
+    const { run, result } = queuedWork(fetching, work, signal);
     fetching = run.catch(() => {});
     return result;
   }
