@@ -120,7 +120,7 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
         </NavLink>
         {/* Each open chat by its title, newest first. A long title ends in an ellipsis, and its tooltip has all of it. */}
         {(chats.data?.length ?? 0) > 0 && (
-          <ul className="nav-links nav-sub nav-chats" aria-label="Open chats">
+          <ul className="nav-links nav-sub nav-chats" aria-label="Titles of the open chats">
             {chats.data!.map((chat) => (
               <li key={chat.id}>
                 <NavLink to={`/chats/${encodeURIComponent(chat.id)}`} title={chat.title} onClick={onNavigate}>

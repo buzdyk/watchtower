@@ -274,7 +274,7 @@ describe("layout", () => {
     let list = [chatListItem({ title: "Logs of the runner crash" }), chatListItem({ id: "c2", title: "Look into the logs" })];
     const v = view(fakeClient({ chats: async () => list }));
     const side = v.getByRole("navigation", { name: "Main" });
-    const chats = await within(side).findByRole("list", { name: "Open chats" });
+    const chats = await within(side).findByRole("list", { name: "Titles of the open chats" });
     expect(within(chats).getAllByRole("link").map((l) => [l.textContent, l.getAttribute("href")])).toEqual([
       ["Logs of the runner crash", "/chats/c1"],
       ["Look into the logs", "/chats/c2"],
@@ -288,7 +288,16 @@ describe("layout", () => {
     expect(await within(chats).findByRole("link", { name: "A new title" })).toBeInTheDocument();
     list = [];
     await act(async () => changes.change("chats"));
-    await waitFor(() => expect(within(side).queryByRole("list", { name: "Open chats" })).not.toBeInTheDocument());
+    await waitFor(() => expect(within(side).queryByRole("list", { name: "Titles of the open chats" })).not.toBeInTheDocument());
+  });
+
+  it("gives the sidenav list of the chat titles a name that the list of the Chats page does not have", async () => {
+    const v = view(fakeClient({ chats: async (params) => (params?.closed ? [] : [chatListItem({ title: "First chat" })]) }), "/chats");
+    const side = v.getByRole("navigation", { name: "Main" });
+    expect(await within(side).findByRole("list", { name: "Titles of the open chats" })).toBeInTheDocument();
+    const page = await v.findByRole("region", { name: "Chats" });
+    expect(await within(page).findByRole("list", { name: "Open chats" })).toBeInTheDocument();
+    expect(v.getAllByRole("list", { name: "Open chats" })).toHaveLength(1);
   });
 
   it("shows no count on a stage with no open watches", async () => {
