@@ -183,7 +183,19 @@ const mergeRuns = [
     handoffShape: { ...jevLight, mergeScope: null }, usage: usage(4), handoffOutcome: outcome(null, null, 1, 0, null),
   }),
 ];
-const runs = process.argv[3] === "shapes" ? shapeRuns : process.argv[3] === "merge" ? mergeRuns : baseRuns;
+// With the second argument merged-scope, only these runs on the merged PR #18 of w43, which a revert on origin/main
+// reverts: a handoff with no merge scope, a handoff with a merge scope and no own commit after it, then an answer run.
+// An extraction comes after the merge.
+const mergedScopeRuns = [
+  run("g4", "w43", "handoff", at(5, 10), {
+    handoffShape: { ...jevLight, pLight: 0.5, review: "full", reviewReason: "jev-unsure", mergeScope: null },
+    usage: usage(1),
+    handoffOutcome: outcome(0, 0, 0, 0, null),
+  }),
+  run("g5", "w43", "handoff", at(5, 12), { ...mergeRuns[0], id: "g5", watchId: "w43", createdAt: at(5, 12), claimedAt: at(5, 12) }),
+  run("g6", "w43", "answer", at(5, 13)),
+];
+const runs = { shapes: shapeRuns, merge: mergeRuns, "merged-scope": mergedScopeRuns }[process.argv[3]] ?? baseRuns;
 const watches = {
   w1: { id: "w1", prOpenedAt: at(2, 0), prMergedAt: at(5, 0) },
   w2: { id: "w2", prOpenedAt: null, prMergedAt: null },
@@ -212,7 +224,7 @@ Object.assign(watches, {
   w32: merged("w32", 10), w33: merged("w33", 16), w34: merged("w34", 17), w35: merged("w35", 18),
   w36: merged("w36", 21), w37: merged("w37", 22), w38: merged("w38", 23), w39: merged("w39", 25),
   w31: { ...merged("w31", 11), prUrl: "https://github.com/other/watchtower/pull/11" },
-  w40: merged("w40", 10), w41: open("w41"), w42: open("w42"),
+  w40: merged("w40", 10), w41: open("w41"), w42: open("w42"), w43: merged("w43", 18),
   ...Object.fromEntries(Array.from({ length: 7 }, (_, i) => [`wx${i}`, open(`wx${i}`)])),
 });
 // The review rounds, by the run that opened them: the reviewer's seat. h9, h2 and h17 have a blocker. h15 has only a
@@ -220,7 +232,7 @@ Object.assign(watches, {
 // is not in full-seat.
 const finding = (severity) => ({ severity });
 const answered = (severity, ...triages) => ({ severity, answers: triages.map((triage) => ({ triage })) });
-const reviews = process.argv[3] === "merge" ? [] : process.argv[3] === "shapes" ? [
+const reviews = ["merge", "merged-scope"].includes(process.argv[3]) ? [] : process.argv[3] === "shapes" ? [
   // s1: a blocker fixed after an answer was disputed, a non-blocking finding filed, and a non-blocking finding that is
   // not a fault.
   { id: "rv5", reviewerRunId: "s1", findings: [answered("blocking", "answer", "fix"), answered("non-blocking", "file"), answered("non-blocking", "answer")] },
@@ -301,6 +313,8 @@ const extractions = {
   w6: [{ id: "e4", createdAt: at(6, 10) }],
   // After the merge of the PR of s2.
   w21: [{ id: "e5", createdAt: at(6, 10) }],
+  // After the merge of PR #18 of g4 and g5.
+  w43: [{ id: "e6", createdAt: at(6, 10) }],
 };
 // The failed release checks of w1: e3 is on the check watch, e2 is the same extraction as above.
 const checks = { w1: [{ extractionId: "e3" }, { extractionId: "e2" }, { extractionId: null }] };
@@ -676,6 +690,20 @@ check "the size bands table puts a run with a merge scope in the band merge, als
 merge/light* 1
 merge/skim* 1
 unknown/light* 1" ]'
+serve
+
+# On a merged PR, the misses count on the last handoff with no merge scope, which reviewed the whole branch (WT-895).
+serve merged-scope
+bad=$(contract_bad)
+check "the runs of the merged-scope fixture have a HandoffShape and a HandoffOutcome of the contract" '[ "$bad" = none ]'
+out=$(cd "$repo" && "$root/scripts/handoff-stats" --since 2026-11-03 --shapes 2>&1)
+rc=$?
+echo "$out"
+check "--shapes on the merged-scope fixture exits 0" '[ $rc -eq 0 ]'
+check "merged, the answer run, the extraction and the revert of a merged PR count on the last handoff with no merge scope, not on the later handoff with a merge scope" \
+  '[ "$(row output/full | cut -d" " -f2,6,7,8)" = "1 1 1 1" ] && [ "$(row output/skim+merge | cut -d" " -f2,6,7,8)" = "1 0 0 0" ] && [ "$(table "Shapes:" | cut -d" " -f1,2,10,11,12)" = "shape runs answers extractions reverts
+output/full* 1 1 1 1
+output/skim+merge* 1 0 0 0" ]'
 serve
 
 out=$(scripts/handoff-stats --since 2026-12-01 2>&1)

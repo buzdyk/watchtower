@@ -20,9 +20,11 @@
 //   subagents/h  the subagent-start activities for each handoff with activity.
 //   tools/h    the tool activities for each handoff with activity, of the main agent and of the subagents.
 //   answers    the misses: the answer runs on the same PR after the handoff and before the next handoff of the
-//              watch.
+//              watch. On a merged PR, a handoff with a merge scope reviewed only the delta: it does not end that
+//              span, and the answer runs after it count on the last handoff before it with no merge scope.
 //   merged     the handoff runs that can have extraction misses: on a watch with a merged PR, the last handoff of
-//              the watch before the merge, on that PR.
+//              the watch before the merge, on that PR, with no merge scope. When each such handoff has a merge
+//              scope, the last handoff before the merge.
 //   extractions  the misses: the extractions tied to the PR after its merge. These are the extractions of the
 //              watch, and the extractions of the failed release checks of the watch, which are on the check watch.
 //              They count on the merged handoff of the watch.
@@ -266,8 +268,8 @@ for (const run of handoffs) {
 
 // The answer runs of each counted handoff run, by its id, for the light-answers and skim-answers columns.
 const answersOf = new Map();
-// The merged handoff runs, by their id: the prUrl of the watch and the extraction misses. Only the last handoff before
-// the merge is in it: the extractions and the reverts count on it.
+// The merged handoff runs, by their id: the prUrl of the watch and the extraction misses. Only the merged handoff is
+// in it, by the rule of the merged column: the extractions and the reverts count on it.
 const mergedOf = new Map();
 // The prUrl of each counted handoff run with a shape on a merged PR, by its id: each handoff of the watch on its last PR
 // before the merge, not only the last. The size band and the note on a PR with no merge commit read it. A run with no
@@ -282,14 +284,19 @@ for (const [watchId, ofWatch] of byWatch) {
   // A handoff that the runner did not claim, or whose agent did not start, did not run: it gets no answer runs and no
   // extractions.
   const allHandoffs = watchRuns.filter((r) => r.kind === "handoff" && r.claimedAt !== null && started(r));
-  const handoffBefore = (at) => allHandoffs.filter((h) => time(h.createdAt) < at).at(-1);
   const counted = new Set(ofWatch.map((r) => r.id));
   // The time that the watch got its last PR. A run before it is on an earlier PR.
   const prOpenedAt = watch.prOpenedAt ? time(watch.prOpenedAt) : -Infinity;
   const onLastPr = (run) => time(run.createdAt) >= prOpenedAt;
+  // The last handoff before at. With unscoped, the last such handoff on the last PR with no merge scope, when there is
+  // one: a run with a merge scope reviewed only the delta, so the misses of a merged PR count on the last whole review.
+  const handoffBefore = (at, unscoped = false) => {
+    const before = allHandoffs.filter((h) => time(h.createdAt) < at);
+    return (unscoped ? before.findLast((h) => !scoped(h) && onLastPr(h)) : undefined) ?? before.at(-1);
+  };
 
   for (const answer of watchRuns.filter((r) => r.kind === "answer" && started(r))) {
-    const handoff = handoffBefore(time(answer.createdAt));
+    const handoff = handoffBefore(time(answer.createdAt), Boolean(watch.prMergedAt) && onLastPr(answer));
     if (handoff && counted.has(handoff.id) && onLastPr(handoff) === onLastPr(answer)) {
       rows.get(shapeOf(handoff)).answers++;
       answersOf.set(handoff.id, (answersOf.get(handoff.id) ?? 0) + 1);
@@ -303,7 +310,7 @@ for (const [watchId, ofWatch] of byWatch) {
       // A run with a merge scope has the band merge: it reads no merge commit.
       if (run.handoffShape && !scoped(run) && onLastPr(run) && time(run.createdAt) < mergedAt) prOf.set(run.id, watch.prUrl);
     }
-    const handoff = handoffBefore(mergedAt);
+    const handoff = handoffBefore(mergedAt, true);
     if (handoff && counted.has(handoff.id) && onLastPr(handoff)) {
       rows.get(shapeOf(handoff)).merged++;
       const extractions = new Map();
