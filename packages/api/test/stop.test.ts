@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { ApiRequestError, RUN_IS_STOPPED, STOPPED_BY_USER, type Client, type Run } from "@watchtower/contract";
 import { runs, wakeups, watches } from "../src/db/schema.ts";
-import { agentRun, answerInput, findingInput, questionInput, reviewInput, setup, syncTodo } from "./helpers.ts";
+import { agentRun, answerInput, asHandoff, findingInput, questionInput, reviewInput, setup, syncTodo } from "./helpers.ts";
 
 const REASON = "The runner stopped before the turn ended.";
 const RESET = "2026-10-28T15:00:00.000Z";
@@ -322,7 +322,7 @@ describe("a stopped run", () => {
 
   it("refuses a finding of its review round with RUN_IS_STOPPED", async () => {
     const t = await setup();
-    const reviewer = await runIn(t.client, "running");
+    const reviewer = await asHandoff(t.db, await runIn(t.client, "running"));
     const review = (await t.call("POST", "/reviews", reviewInput(reviewer.id))).body;
     await t.client.runs.stop(reviewer.id);
     expect(await t.call("POST", `/reviews/${review.id}/findings`, findingInput("B1"))).toEqual({ status: 409, body: { error: RUN_IS_STOPPED } });
@@ -337,7 +337,7 @@ describe("a stopped run", () => {
     const reviewer = randomUUID();
     await t.db
       .insert(runs)
-      .values({ id: reviewer, watchId: author.watchId, issue: "WT-1", kind: "review", status: "running", createdAt: at, updatedAt: at, statusAt: at });
+      .values({ id: reviewer, watchId: author.watchId, issue: "WT-1", kind: "handoff", status: "running", createdAt: at, updatedAt: at, statusAt: at });
     const review = (await t.call("POST", "/reviews", reviewInput(reviewer))).body;
     const b1 = (await t.call("POST", `/reviews/${review.id}/findings`, findingInput("B1"))).body;
     const n1 = (await t.call("POST", `/reviews/${review.id}/findings`, findingInput("N1"))).body;
@@ -376,7 +376,7 @@ describe("a stopped run", () => {
 
   it("does not block Mark done with an open finding of its review round", async () => {
     const t = await setup();
-    const reviewer = await runIn(t.client, "running");
+    const reviewer = await asHandoff(t.db, await runIn(t.client, "running"));
     const review = (await t.call("POST", "/reviews", reviewInput(reviewer.id))).body;
     expect((await t.call("POST", `/reviews/${review.id}/findings`, findingInput("B1"))).status).toBe(201);
     await t.client.runs.stop(reviewer.id);

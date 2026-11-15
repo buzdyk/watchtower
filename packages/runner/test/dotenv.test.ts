@@ -43,6 +43,10 @@ describe("envValue", () => {
     expect(envValue("", "KEY")).toBeNull();
   });
 
+  it("gives null for an empty last KEY= with no final newline", () => {
+    expect(envValue("KEY=1\nKEY=", "KEY")).toBeNull();
+  });
+
   it("reads a key with a regex character as text", () => {
     expect(envValue("AXB=1\nA.B=2\n", "A.B")).toBe("2");
     expect(envValue("AXB=1\n", "A.B")).toBeNull();
