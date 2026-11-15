@@ -77,20 +77,17 @@ export function runTime(run: MetricsRun): RunTime {
   };
 }
 
-// The time and the cost of a set of runs. timed: the runs with a span. logged: the runs with a turn log (turns not
-// null). betweenMs: the waits between the turns of the logged runs; with no logged run, the waits are not known.
-// estimate: a resumed run from before the turn log (turns null) with a span counts in spanMs, so spanMs includes the
-// waits between its turns. betweenEstimate: a run from before the turn log (turns null) that resumed or is open is in
-// the set with a logged run, so betweenMs does not include the waits between the turns of that run. open: the runs that are not over
-// (no endedAt). Such a run can get more time and usage, so spanMs, betweenMs, tokens and costUsd are at least the
-// values. queued: the open runs with no claim. Such a run has no slot wait, so slotWaitMs is at least the value.
+// The time and the cost of a set of runs. timed: the runs with a span. logged: the runs with turns; with none, betweenMs
+// is not known. estimate: spanMs includes the waits of a resumed run with turns null. betweenEstimate: betweenMs does not
+// include the waits of a run with turns null that resumed or is open. open: the runs with no endedAt, so spanMs,
+// betweenMs, tokens and costUsd are at least the values. slotOpen: the open runs that can get more slot wait (slotOpen).
 export type RunTotals = {
   runs: number;
   timed: number;
   logged: number;
   failed: number;
   open: number;
-  queued: number;
+  slotOpen: number;
   slotWaitMs: number;
   spanMs: number;
   betweenMs: number;
@@ -99,6 +96,10 @@ export type RunTotals = {
   tokens: number;
   costUsd: number;
 };
+
+// An open run with no claim has no slot wait yet, and the next turn of an open logged run adds its slot wait. A claimed
+// run with turns null has the slot wait of its claim only: the span includes its later waits (estimate).
+export const slotOpen = (run: MetricsRun) => run.endedAt === null && (run.claimedAt === null || run.turns !== null);
 
 export function runTotals(runs: MetricsRun[]): RunTotals {
   const times = runs.map(runTime);
@@ -109,7 +110,7 @@ export function runTotals(runs: MetricsRun[]): RunTotals {
     logged: runs.filter((r) => r.turns !== null).length,
     failed: runs.filter((r) => r.status === "failed").length,
     open: open.length,
-    queued: open.filter((r) => r.claimedAt === null).length,
+    slotOpen: runs.filter(slotOpen).length,
     slotWaitMs: sum(times.map((t) => t.slotWaitMs ?? 0)),
     spanMs: sum(times.map((t) => t.spanMs ?? 0)),
     betweenMs: sum(times.flatMap((t) => t.waits.map((w) => w.ms))),
@@ -171,8 +172,8 @@ export function prStats(pr: MetricsPr): PrStats {
 }
 
 // The p50 and the p90 of the PRs that merged on one day (UTC). open: a PR of the day has a run that is not over, so the
-// span and the waits between turns are at least the values. queued: a PR of the day has a run with no claim that is
-// not over, so the slot wait is at least the value. between: only the PRs with a logged run, null with none.
+// span and the waits between turns are at least the values. slotOpen: a PR of the day has a slotOpen run, so the slot
+// wait is at least the value. between: only the PRs with a logged run, null with none.
 // betweenEstimate: a PR of the day has a betweenEstimate, so the waits between turns are an estimate. otherEstimate and
 // otherClamped: a PR of the day has that flag, so the other time is an estimate.
 export type DayRow = {
@@ -186,7 +187,7 @@ export type DayRow = {
   estimate: boolean;
   betweenEstimate: boolean;
   open: boolean;
-  queued: boolean;
+  slotOpen: boolean;
   otherEstimate: boolean;
   otherClamped: boolean;
 };
@@ -210,7 +211,7 @@ export function byDay(prs: PrStats[]): DayRow[] {
       estimate: list.some((p) => p.totals.estimate),
       betweenEstimate: list.some((p) => p.totals.betweenEstimate),
       open: list.some((p) => p.totals.open > 0),
-      queued: list.some((p) => p.totals.queued > 0),
+      slotOpen: list.some((p) => p.totals.slotOpen > 0),
       otherEstimate: list.some((p) => p.otherEstimate),
       otherClamped: list.some((p) => p.otherClamped),
     }));

@@ -56,7 +56,7 @@ describe("byDay", () => {
         estimate: true,
         betweenEstimate: false,
         open: false,
-        queued: false,
+        slotOpen: false,
         otherEstimate: false,
         otherClamped: false,
       },
@@ -205,11 +205,11 @@ describe("prStats", () => {
     const queued = metricsRun("r14", "2026-11-14T11:30:00.000Z", null, 0, { status: "queued", endedAt: null });
     const pr1 = METRICS_PRS[2]!;
     const stats = prStats({ ...pr1, runs: [...pr1.runs, running] });
-    expect(stats.totals).toMatchObject({ runs: 3, timed: 2, open: 1, queued: 0, spanMs: 40 * MIN });
+    expect(stats.totals).toMatchObject({ runs: 3, timed: 2, open: 1, slotOpen: 0, spanMs: 40 * MIN });
     expect(stats.otherEstimate).toBe(true);
-    expect(prStats(pr1)).toMatchObject({ otherEstimate: false, totals: { open: 0, queued: 0 } });
+    expect(prStats(pr1)).toMatchObject({ otherEstimate: false, totals: { open: 0, slotOpen: 0 } });
     const day = byDay([prStats({ ...pr1, runs: [...pr1.runs, running, queued] })])[0]!;
-    expect(day).toMatchObject({ open: true, queued: true });
+    expect(day).toMatchObject({ open: true, slotOpen: true });
   });
 
   it("marks the other time as an estimate, and not as a plain 0, when the runs are longer than the time to merge", () => {

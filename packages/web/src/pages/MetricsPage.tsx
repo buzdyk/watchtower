@@ -3,7 +3,7 @@ import { Link, useSearchParams } from "react-router";
 import { type MetricsPr, METRICS_DEFAULT_DAYS } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { PrLink } from "../components/PrLink.tsx";
-import { byDay, byKind, type Group, groupsOf, MIXED, NONE, type PrStats, reworkTotals, runTime, runTotals, spread, type Spread, waitsByReason } from "../metrics.ts";
+import { byDay, byKind, type Group, groupsOf, MIXED, NONE, type PrStats, reworkTotals, runTime, runTotals, slotOpen, spread, type Spread, waitsByReason } from "../metrics.ts";
 import { MAIN_TEAM, pickerTeams, useRunners, useTeams } from "../runners.tsx";
 import { formatMs } from "../time.ts";
 import { shortTokens } from "../usage.ts";
@@ -278,9 +278,9 @@ function Table({ caption, head, children }: { caption: string; head: string[]; c
 
 function TimeTables({ group }: { group: Group }) {
   const days = byDay(group.prs);
-  // open: a run of the kind that is not over has a span from its ended turns, so the span is at least the value. queued: a
-  // run of the kind that is not over has no claim. Its slot wait is not in the values yet, so the slot wait is at least
-  // the value. With no slot wait in the values, the cell shows no mark.
+  // open: a run of the kind that is not over has a span from its ended turns, so the span is at least the value.
+  // slotOpen: a run of the kind is slotOpen, so the slot wait is at least the value. With no slot wait in the values,
+  // the cell shows no mark.
   const kinds = byKind(group.runs, (runs) => {
     const times = runs.map(runTime);
     return {
@@ -289,7 +289,7 @@ function TimeTables({ group }: { group: Group }) {
       span: spreadOf(times.map((t) => t.spanMs)),
       estimate: times.some((t) => t.estimate),
       open: runs.some((r, i) => r.endedAt === null && times[i]!.spanMs !== null),
-      queued: runs.some((r) => r.endedAt === null && r.claimedAt === null),
+      slotOpen: runs.some(slotOpen),
     };
   });
   const waits = waitsByReason(group.runs);
@@ -303,7 +303,7 @@ function TimeTables({ group }: { group: Group }) {
               <td>{d.prs}</td>
               <td>{spreadText(d.timeToMerge)}</td>
               <td>
-                <Partial on={d.queued}>{spreadText(d.slotWait)}</Partial>
+                <Partial on={d.slotOpen}>{spreadText(d.slotWait)}</Partial>
               </td>
               <td>
                 <Partial on={d.open}>
@@ -337,7 +337,7 @@ function TimeTables({ group }: { group: Group }) {
               <td>{kind}</td>
               <td>{value.runs}</td>
               <td>
-                <Partial on={value.queued && value.slotWait.p50 !== null}>{spreadText(value.slotWait)}</Partial>
+                <Partial on={value.slotOpen && value.slotWait.p50 !== null}>{spreadText(value.slotWait)}</Partial>
               </td>
               <td>
                 <Partial on={value.open}>
@@ -368,7 +368,7 @@ function TimeTables({ group }: { group: Group }) {
               </td>
               <td>{duration(p.timeToMergeMs)}</td>
               <td>
-                <Partial on={p.totals.queued > 0}>{duration(p.totals.slotWaitMs)}</Partial>
+                <Partial on={p.totals.slotOpen > 0}>{duration(p.totals.slotWaitMs)}</Partial>
               </td>
               <td>
                 <Partial on={p.totals.open > 0}>

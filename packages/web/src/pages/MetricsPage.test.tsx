@@ -339,6 +339,26 @@ describe("Metrics page", () => {
     expect(rows(kinds)).toEqual([["dev", "2", "0", "≥at least 1K", "≥at least $0.30"]]);
   });
 
+  it("marks the slot wait of a PR with an open logged run as at least the value: its next turn adds a slot wait", async () => {
+    const pr = METRICS_PRS[3]!;
+    const waiting = metricsRun("r35", "2026-11-13T07:00:00.000Z", 2, 0, {
+      status: "waiting",
+      endedAt: null,
+      spanMs: null,
+      turns: [
+        { n: 1, queuedAt: "2026-11-13T07:00:00.000Z", startedAt: "2026-11-13T07:02:00.000Z", endedAt: "2026-11-13T07:05:00.000Z", endStatus: "waiting", wakeupReason: null },
+      ],
+    });
+    const v = view(fakeClient({ metricsPrs: () => Promise.resolve([{ ...pr, runs: [waiting] }]) }), RANGE);
+    const none = await within(page(v)).findByRole("region", { name: /^none/ });
+    const prSlot = within(within(table(none, "PRs")).getAllByRole("row")[1]!).getAllByRole("cell")[2]!;
+    expect(prSlot).toHaveTextContent(/^≥at least 2m 0s$/);
+    expect(within(prSlot).getByTitle(PARTIAL_TITLE)).toHaveAttribute("aria-hidden", "true");
+    const daySlot = within(within(table(none, /By day/)).getAllByRole("row")[1]!).getAllByRole("cell")[3]!;
+    expect(daySlot).toHaveTextContent(/^≥at least 2m 0s \/ 2m 0s$/);
+    expect(rows(table(none, /Runs by kind/))[0]![2]).toBe("≥at least 2m 0s / 2m 0s");
+  });
+
   it("marks the other time as an estimate when the runs are longer than the time to merge, and shows the zero time as 0s", async () => {
     const pr = METRICS_PRS[3]!;
     const late = metricsRun("r32", "2026-11-13T11:00:00.000Z", 1, 300);
