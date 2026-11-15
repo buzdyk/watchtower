@@ -94,11 +94,11 @@ describe("the turn log", () => {
     const second = await client.runs.update(run.id, { status: "running", error: null, wakeupId: wakeup.id, runner: RUNNER });
     await client.wakeups.ack(wakeup.id);
     const failed = await client.runs.update(run.id, { status: "failed", error: "boom", runner: RUNNER });
-    const due = Date.parse(resumeAt) > Date.parse(interrupted.statusAt) ? resumeAt : interrupted.statusAt;
+    expect(Date.parse(resumeAt)).toBeGreaterThan(Date.parse(interrupted.statusAt));
     const turns = await turnsOf(db, run.id);
     expect(turns).toEqual([
       { n: 1, queuedAt: run.createdAt, startedAt: run.claimedAt, endedAt: interrupted.statusAt, endStatus: "interrupted", wakeupReason: null },
-      { n: 2, queuedAt: due, startedAt: second.statusAt, endedAt: failed.statusAt, endStatus: "failed", wakeupReason: "usage-limit" },
+      { n: 2, queuedAt: resumeAt, startedAt: second.statusAt, endedAt: failed.statusAt, endStatus: "failed", wakeupReason: "usage-limit" },
     ]);
     expect(Date.parse(turns[1]!.startedAt)).toBeGreaterThanOrEqual(Date.parse(turns[1]!.queuedAt));
   });
@@ -336,10 +336,10 @@ describe("the turn log", () => {
     await client.runs.update(run.id, { status: "queued", error: null });
     await client.wakeups.ack(wakeup.id);
     const again = (await client.runs.claim({ runner: RUNNER, team: "WT" }))!;
-    const due = Date.parse(resumeAt) > Date.parse(interrupted.statusAt) ? resumeAt : interrupted.statusAt;
+    expect(Date.parse(resumeAt)).toBeGreaterThan(Date.parse(interrupted.statusAt));
     expect(await turnsOf(db, run.id)).toEqual([
       { n: 1, queuedAt: run.createdAt, startedAt: run.claimedAt, endedAt: interrupted.statusAt, endStatus: "interrupted", wakeupReason: null },
-      { n: 2, queuedAt: due, startedAt: again.claimedAt, endedAt: null, endStatus: null, wakeupReason: "usage-limit" },
+      { n: 2, queuedAt: resumeAt, startedAt: again.claimedAt, endedAt: null, endStatus: null, wakeupReason: "usage-limit" },
     ]);
   });
 
