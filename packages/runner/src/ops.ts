@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
-import { lstat, open, readFile, readlink, rm, rmdir, stat } from "node:fs/promises";
+import { lstat, open, readdir, readFile, readlink, realpath, rm, rmdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { OpsAction, OpsFollowUp, ReleaseCommit, ReleasePr, RunStackService } from "@watchtower/contract";
 import { envValue } from "./dotenv.ts";
@@ -187,7 +187,18 @@ const PUSH_ENV = { GIT_TERMINAL_PROMPT: "0" };
 
 // mergeInProgress: MERGE_HEAD exists, for example the merge of a person that is not committed yet. A merge with its
 // conflicts resolved has no changed tracked files in git status, so changedFiles does not show it.
-export type CheckoutFacts = { branch: string; changedFiles: string[]; ahead: number; behind: number; mergeInProgress: boolean };
+export type GitFacts = { branch: string; changedFiles: string[]; ahead: number; behind: number; mergeInProgress: boolean };
+
+// The lock of the index of the checkout, .git/index.lock. A git that gets SIGKILL, as a step that times out does
+// (WT-580), leaves it, and the next merge then fails with exit 128. stale: no git process runs in the checkout. held:
+// these git processes run in the checkout, or have a cwd that cannot be read. unknown: the scan of /proc failed.
+export type IndexLock = { state: "none" } | { state: "stale" } | { state: "held"; pids: number[] } | { state: "unknown"; error: string };
+
+// The facts of a pull and a release: runner and up do not read the lock.
+export type CheckoutFacts = GitFacts & { indexLock: IndexLock };
+
+// The path of the lock in the checkout.
+export const INDEX_LOCK = join(".git", "index.lock");
 
 export type ExecuteResult = {
   exitCode: number;
@@ -300,12 +311,17 @@ export function createOps({
   env = process.env,
   retryMs = RETRY_MS,
   log = console.error,
+  proc = "/proc",
+  self = process.pid,
 }: {
   exec: Exec;
   cwd: string;
   env?: NodeJS.ProcessEnv;
   retryMs?: number;
   log?: (line: string) => void;
+  // The /proc of the scan for the git processes of the checkout, and the pid of the supervisor, which the scan skips.
+  proc?: string;
+  self?: number;
 }) {
   const options = { cwd, env: opsEnv(env) };
   const run = (file: string, ...args: string[]) => exec(file, args, options);
@@ -333,11 +349,53 @@ export function createOps({
     if (exitCode !== 0) throw new Error(tail(output.trim(), 500) || `git exited with ${exitCode}`);
   }
 
-  async function checkout(): Promise<CheckoutFacts> {
+  async function checkout(): Promise<GitFacts> {
     const branch = await git("rev-parse", "--abbrev-ref", "HEAD");
     const changedFiles = parseStatus(await gitOutput(STATUS_READ, true));
     const [ahead = 0, behind = 0] = (await git("rev-list", "--left-right", "--count", "HEAD...origin/main")).split(/\s+/).map(Number);
     return { branch, changedFiles, ahead, behind, mergeInProgress: await mergeHead() };
+  }
+
+  // The facts of a pull and a release: checkout(), then the lock. The lock read comes after the git reads of
+  // checkout(), so that they do not count in the scan.
+  async function pullCheckout(): Promise<CheckoutFacts> {
+    const facts = await checkout();
+    return { ...facts, indexLock: await indexLock() };
+  }
+
+  // The state of .git/index.lock. Throws when the supervisor cannot read whether the lock exists.
+  async function indexLock(): Promise<IndexLock> {
+    const exists = await lstat(join(cwd, INDEX_LOCK)).then(
+      () => true,
+      (err: NodeJS.ErrnoException) => {
+        if (err.code === "ENOENT" || err.code === "ENOTDIR") return false;
+        throw new Error(`cannot read ${INDEX_LOCK}: ${err.message}`);
+      },
+    );
+    if (!exists) return { state: "none" };
+    try {
+      const pids = await gitPids();
+      return pids.length ? { state: "held", pids } : { state: "stale" };
+    } catch (err) {
+      return { state: "unknown", error: (err as Error).message };
+    }
+  }
+
+  // The pids of the processes with comm git whose cwd is the checkout or a path in it, other than the supervisor. A
+  // git process whose cwd cannot be read counts too: it can run in the checkout. A process that ends during the scan
+  // has no comm, and the scan skips it. Throws when /proc cannot be read.
+  async function gitPids(): Promise<number[]> {
+    const root = await realpath(cwd).catch(() => cwd);
+    const pids = (await readdir(proc)).filter((name) => /^\d+$/.test(name)).map(Number).sort((a, b) => a - b);
+    const found: number[] = [];
+    for (const pid of pids) {
+      if (pid === self) continue;
+      const comm = await readFile(join(proc, String(pid), "comm"), "utf8").catch(() => null);
+      if (comm?.trim() !== "git") continue;
+      const dir = await readlink(join(proc, String(pid), "cwd")).catch(() => null);
+      if (dir === null || dir === root || dir.startsWith(`${root}/`)) found.push(pid);
+    }
+    return found;
   }
 
   // True when MERGE_HEAD exists. git rev-parse -q --verify exits 1 when it does not exist. Throws on each other exit
@@ -853,6 +911,7 @@ export function createOps({
   return {
     fetch,
     checkout,
+    pullCheckout,
     services,
     runnerPid,
     runnerPackageDigest,

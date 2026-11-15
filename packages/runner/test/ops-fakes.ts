@@ -261,13 +261,21 @@ export async function tempCheckout(): Promise<string> {
 
 // The ops tools of an ops run of the action of the supervisor of WT, on a fake client and a fake exec, with a clock that sleep moves.
 // retryMs: the wait between two tries of a command of the cleanup.
-export async function opsSetup(action: OpsAction, over: Partial<ExecState> = {}, context: Partial<OpsToolContext> = {}, retryMs = 0) {
+// opsOver: the /proc of the scan for git processes, the pid of the supervisor, and the checkout, a new temp directory
+// when none.
+export async function opsSetup(
+  action: OpsAction,
+  over: Partial<ExecState> = {},
+  context: Partial<OpsToolContext> = {},
+  retryMs = 0,
+  { cwd: checkout, ...opsOver }: { proc?: string; self?: number; cwd?: string } = {},
+) {
   const { fake, client, lease, drain } = fakeClient();
   const exec = fakeExec(over);
-  const cwd = await tempCheckout();
+  const cwd = checkout ?? (await tempCheckout());
   // The stderr of the supervisor.
   const log = vi.fn<(line: string) => void>();
-  const ops = createOps({ exec: exec.exec, cwd, env: { PATH: "/usr/bin", WATCHTOWER_RUN: "1", HOME: "/home/x" }, retryMs, log });
+  const ops = createOps({ exec: exec.exec, cwd, env: { PATH: "/usr/bin", WATCHTOWER_RUN: "1", HOME: "/home/x" }, retryMs, log, ...opsOver });
   const clock = { at: Date.parse("2026-10-28T10:00:00.000Z") };
   const r = run({ id: "ops1", watchId: "wops", issue: null, kind: "ops", opsAction: action });
   const make = () =>

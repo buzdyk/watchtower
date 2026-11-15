@@ -13,6 +13,8 @@ import {
   PAUSE_TIMER_MS,
   PUSH_STEP,
   type CheckoutFacts,
+  type GitFacts,
+  type IndexLock,
   type ExecuteResult,
   type MainLine,
   type OpsPort,
@@ -171,6 +173,24 @@ const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
 const fetchReason = (error: string) => sentence(`git cannot fetch origin main: ${error}`);
 const checkoutReason = (error: string) => sentence(`git cannot read the checkout: ${error}`);
 
+// The blocker line of .git/index.lock: a merge fails on it with exit 128. The supervisor never removes the lock.
+export function indexLockBlockers(lock: IndexLock): string[] {
+  switch (lock.state) {
+    case "none":
+      return [];
+    case "stale":
+      return [
+        "The checkout has a stale `.git/index.lock`, for example of a merge that was killed. Check that no git process runs (`pgrep -a git`), then remove it: `rm .git/index.lock`. Then run the pull again.",
+      ];
+    case "held":
+      return [`The checkout has \`.git/index.lock\` of a git that runs (pids ${lock.pids.join(", ")}). Wait until it ends, then run the pull again. Do not remove the lock.`];
+    case "unknown":
+      return [
+        `The checkout has \`.git/index.lock\`, and the supervisor cannot tell whether a git process runs: ${lock.error}. Check with \`pgrep -a git\`. When none runs, remove it: \`rm .git/index.lock\`.`,
+      ];
+  }
+}
+
 // How a drain of op_execute ended. failed: the drain threw, and the restart ran at once.
 type OpsDrainEnd = DrainEnd | { end: "failed"; error: string };
 
@@ -313,13 +333,14 @@ export function createOpsTools({
   const refusalLabel = (x: RunningRun) =>
     `${x.id ?? "a run without an ID"} (${x.kind ?? "no kind"}, ${x.issue ?? "no issue"}${x.unreadable ? ", unreadable" : ""}${drainNote(x.drainWaits)})`;
 
-  // Why the pull must not run: another branch, changed tracked files, or a merge in progress. Commits that
-  // origin/main does not have are no blocker: the pull merges origin/main into them and pushes main (ADR 0035).
+  // Why the pull must not run: another branch, changed tracked files, a merge in progress, or .git/index.lock. Commits
+  // that origin/main does not have are no blocker: the pull merges origin/main into them and pushes main (ADR 0035).
   const pulls = action === "pull" || action === "release";
   const pullBlockers = (c: CheckoutFacts): string[] => [
     ...(c.branch !== "main" ? [`The checkout is on ${c.branch}, not on main.`] : []),
     ...(c.changedFiles.length ? [`The checkout has changes to tracked files: ${c.changedFiles.join(", ")}.`] : []),
     ...(c.mergeInProgress ? ["The checkout has a merge in progress."] : []),
+    ...indexLockBlockers(c.indexLock),
   ];
 
   // The newest answer to a question of this run when it is GO_ON or DRAIN, else null. A newer answer STOP thus
@@ -417,20 +438,21 @@ export function createOpsTools({
   const check = projectRunner ? projectCheck : tool(
     OP_CHECK,
     pulls
-      ? `Fetch origin main, then read the state for the ${action} action: the running runs, the branch, the changed tracked files, the commits ahead of and behind origin/main, the compose services and the runner pid. It changes no file. command is the command that op_execute runs for this checkout.`
+      ? `Fetch origin main, then read the state for the ${action} action: the running runs, the branch, the changed tracked files, the commits ahead of and behind origin/main, .git/index.lock, the compose services and the runner pid. It changes no file. command is the command that op_execute runs for this checkout.`
       : `Read the state for the ${action} action: the running runs, the branch, the changed tracked files, the commits ahead of and behind origin/main, the compose services and the runner pid. It changes nothing.`,
     {},
     async () => {
       const running = await runningRuns();
       // A pull counts the commits ahead against the origin/main of now, not of the last fetch.
       const fetchError = pulls ? await ops.fetch().then(() => null, (err: Error) => err.message) : null;
-      const checkout = await ops.checkout().catch((err: Error) => ({ error: err.message }));
+      // Only a pull and a release read .git/index.lock.
+      const checkout: GitFacts | { error: string } = await (pulls ? ops.pullCheckout() : ops.checkout()).catch((err: Error) => ({ error: err.message }));
       const services = await ops.services().catch((err: Error) => ({ error: err.message }));
       const blockers =
         pulls
           ? [
               ...(fetchError !== null ? [fetchReason(fetchError)] : []),
-              ...("error" in checkout ? [checkoutReason(checkout.error)] : pullBlockers(checkout)),
+              ...("error" in checkout ? [checkoutReason(checkout.error)] : pullBlockers(checkout as CheckoutFacts)),
             ]
           : [];
       lastCheck = { blockers };
@@ -488,7 +510,7 @@ export function createOpsTools({
             lastCheck = { blockers: [fetchReason(fetchError)] };
             return refuse(`${name} does not run: ${fetchReason(fetchError)} Nothing ran.`);
           }
-          const checkout = await ops.checkout().catch((err: Error) => err);
+          const checkout = await ops.pullCheckout().catch((err: Error) => err);
           if (checkout instanceof Error) {
             lastCheck = { blockers: [checkoutReason(checkout.message)] };
             return refuse(`${name} does not run: ${checkoutReason(checkout.message)} Nothing ran.`);
