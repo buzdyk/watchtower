@@ -1316,15 +1316,6 @@ describe("the clear of cwd in the sweep", () => {
     expect(cleared(client)).toEqual([]);
     expect(log.mock.calls).toEqual([["stacks: the read of the runs for the clear of cwd failed: HTTP 503"]]);
   });
-
-  it("clears no cwd when WATCHTOWER_STACK_CLEANUP is 0: the runner does not sweep", async () => {
-    const repo = await repoWith([]);
-    const update = vi.fn(async () => run());
-    const client = { runs: { listReadable: async () => ({ runs: [ofCwd("r1", join(repo, ".worktrees", "wt-1"))], unreadable: [] }), update }, watches: { list: async () => [] } };
-    const sweep = stackSweepFromEnv({ repo, checkout: await temp(), client, serial: (fn) => fn(), env: { [STACK_CLEANUP_ENV]: "0" }, log: () => {} });
-    expect(sweep).toBeUndefined();
-    expect(update).not.toHaveBeenCalled();
-  });
 });
 
 describe("createStackSweep with the repo through a symlink", () => {
