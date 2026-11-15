@@ -3,7 +3,8 @@ import { agentRun, questionInput, setup } from "./helpers.ts";
 
 const note = "WT-1 is Done in Linear. No run reads this answer.";
 
-// The refused resume of a run on a closed issue fails the run and closes its open questions in one write (WT-704).
+// The runner refuses the resume of a run on a closed issue, or on an issue that it cannot read (a lasting error of
+// Linear). The refusal fails the run and closes its open questions in one write (WT-704).
 describe("PATCH /runs/:id with closeQuestions", () => {
   async function interruptedWithQuestion() {
     const ctx = await setup();
