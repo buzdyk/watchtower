@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { globRegex } from "./merge.ts";
-import { Id, INT4_MAX, Team, Timestamp } from "./schemas.ts";
+import { Id, INT4_MAX, RunKind, Team, Timestamp } from "./schemas.ts";
 
 // The runner settings of each team (ADR 0036). Each write makes a new version, and a version does not change.
 
@@ -13,6 +13,18 @@ export const HandoffAfterDev = z.enum(["auto", "manual"]);
 export const DevAfterScoping = z.enum(["auto", "manual"]);
 // Whether the runner merges a PR that passes the merge rule (ADR 0021).
 export const AutoMerge = z.enum(["never", "rules"]);
+
+// The reasoning effort of a run: the effort option of query() in the Agent SDK.
+export const Effort = z.enum(["low", "medium", "high", "xhigh", "max"]);
+// The model and the effort of the runs of one kind. Null: the runner does not pass that option, so the run gets the
+// default of the SDK. The model is the model option of query(): the SDK checks the name, and a turn with a model that
+// it rejects fails with the error of the SDK.
+export const RunModel = z.strictObject({
+  model: z.string().min(1).nullable(),
+  effort: Effort.nullable(),
+});
+// The model and the effort of each run kind. A kind with no entry gets the defaults of the SDK.
+export const RunModels = z.partialRecord(RunKind, RunModel);
 
 // The message of a glob that the merge check does not support.
 export const HOLD_GLOB_MESSAGE = "a glob with **, * and ? only, in a path from the repo root";
@@ -47,6 +59,9 @@ export const TeamSettings = z.strictObject({
   // The limit of the size rule (ADR 0031): the most added and removed lines of a branch that gets skim review. Each
   // pick reads it.
   skimMaxLines: z.number().int().min(0).max(INT4_MAX),
+  // The model and the effort that the runner passes to query() for each turn of a run of the kind, and for its search
+  // session. Each turn reads them.
+  runModels: RunModels,
 });
 
 // The settings of a team with no settings version. The hold paths are the default hold paths of ADR 0036, and the full
@@ -106,6 +121,7 @@ export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
   outputProofThreshold: 0.8,
   lightReviewThreshold: 0.8,
   skimMaxLines: 50,
+  runModels: {},
 };
 
 // The hold paths that a WT save with autoMerge "rules" must keep: the default merge_hold_paths (ADR 0036).
@@ -149,6 +165,7 @@ export const StoredTeamSettings = z.object({
   outputProofThreshold: TeamSettings.shape.outputProofThreshold.default(DEFAULT_TEAM_SETTINGS.outputProofThreshold),
   lightReviewThreshold: TeamSettings.shape.lightReviewThreshold.default(DEFAULT_TEAM_SETTINGS.lightReviewThreshold),
   skimMaxLines: TeamSettings.shape.skimMaxLines.default(DEFAULT_TEAM_SETTINGS.skimMaxLines),
+  runModels: TeamSettings.shape.runModels.default(() => ({ ...DEFAULT_TEAM_SETTINGS.runModels })),
 });
 
 // number: 1 for the first version of the settings of the team, then 2, 3...
@@ -173,6 +190,9 @@ export type MergeMain = z.infer<typeof MergeMain>;
 export type HandoffAfterDev = z.infer<typeof HandoffAfterDev>;
 export type DevAfterScoping = z.infer<typeof DevAfterScoping>;
 export type AutoMerge = z.infer<typeof AutoMerge>;
+export type Effort = z.infer<typeof Effort>;
+export type RunModel = z.infer<typeof RunModel>;
+export type RunModels = z.infer<typeof RunModels>;
 export type TeamSettings = z.infer<typeof TeamSettings>;
 export type SettingsVersion = z.infer<typeof SettingsVersion>;
 export type WriteSettingsVersion = z.input<typeof WriteSettingsVersion>;

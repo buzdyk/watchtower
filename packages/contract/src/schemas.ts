@@ -1126,6 +1126,12 @@ export const Run = z.object({
   bundleVersionId: Id.nullable(),
   // The bundle and the number of bundleVersionId, for the watch page. Null when bundleVersionId is null.
   bundleVersion: z.object({ bundle: BundleName, number: z.number().int().min(1) }).nullable(),
+  // The version of the runner settings of the team that the turn of the run loaded (ADR 0036): it gives the model and
+  // the effort of the turn. The claim sets it null. The runner sets it as it sets bundleVersionId. Null: the turn
+  // loaded no settings version, so it used DEFAULT_TEAM_SETTINGS, or no turn recorded one.
+  settingsVersionId: Id.nullable(),
+  // The team and the number of settingsVersionId, for the run card. Null when settingsVersionId is null.
+  settingsVersion: z.object({ team: Team, number: z.number().int().min(1) }).nullable(),
   // The shape of a handoff run (ADR 0031). Null for a run that is not a handoff run, and null until the runner
   // picks the shape.
   handoffShape: StoredHandoffShape.nullable(),
@@ -1434,6 +1440,9 @@ export const UpdateRun = z
     // without it sets it null. Without a status, with runner: only on a running run, from the runner of its
     // turn, for the turn that a claim started. The API refuses a version that does not exist.
     bundleVersionId: Id.nullable(),
+    // The settings version that the turn loaded (ADR 0036), with the same rules as bundleVersionId: a change to running
+    // without it sets it null. The API refuses a version that does not exist.
+    settingsVersionId: Id.nullable(),
     // The process that sends the change: the runner of its lease, or the ID of the supervisor. A change to
     // running with it makes the turn of the run the turn of this process. A second runner that read the same
     // wakeup is not a retry: it gets 409 RUN_IS_RUNNING. A change to waiting, done or failed with it gets 409
@@ -1459,6 +1468,11 @@ export const UpdateRun = z
     (input) =>
       input.bundleVersionId === undefined || input.status === "running" || (input.status === undefined && input.runner !== undefined),
     { message: "bundleVersionId needs status running, or no status and a runner", path: ["bundleVersionId"] },
+  )
+  .refine(
+    (input) =>
+      input.settingsVersionId === undefined || input.status === "running" || (input.status === undefined && input.runner !== undefined),
+    { message: "settingsVersionId needs status running, or no status and a runner", path: ["settingsVersionId"] },
   );
 
 // The runner stopped before the turn of a running run ended. reason: why, for the error of the run.

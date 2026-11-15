@@ -82,6 +82,36 @@ describe("settings.ts", () => {
     }
   });
 
+  it("reads a version with no runModels key with {}, and a write needs a known kind, a model or null, and an Effort or null", () => {
+    const { runModels: _r, ...old } = DEFAULT_TEAM_SETTINGS;
+    expect(DEFAULT_TEAM_SETTINGS.runModels).toEqual({});
+    expect(StoredTeamSettings.parse(old).runModels).toEqual({});
+    expect(StoredTeamSettings.parse(old).runModels).not.toBe(DEFAULT_TEAM_SETTINGS.runModels);
+    const stored = { dev: { model: "claude-opus-5-5", effort: "high" } };
+    expect(StoredTeamSettings.parse({ ...old, runModels: stored }).runModels).toEqual(stored);
+    const write = (settings: unknown) => WriteSettingsVersion.safeParse({ base: null, note: "", settings }).success;
+    expect(write(old)).toBe(false);
+    expect(write({ ...DEFAULT_TEAM_SETTINGS, runModels: {} })).toBe(true);
+    expect(write({ ...DEFAULT_TEAM_SETTINGS, runModels: stored })).toBe(true);
+    expect(write({ ...DEFAULT_TEAM_SETTINGS, runModels: { scoping: { model: null, effort: "max" }, chat: { model: "claude-haiku-5-5", effort: null } } })).toBe(true);
+    for (const effort of ["low", "medium", "high", "xhigh", "max"]) {
+      expect(write({ ...DEFAULT_TEAM_SETTINGS, runModels: { dev: { model: null, effort } } }), effort).toBe(true);
+    }
+    for (const bad of [
+      { dev: { model: null, effort: "huge" } },
+      { dev: { model: null, effort: 3 } },
+      { dev: { model: "", effort: null } },
+      { dev: { model: "claude-opus-5-5" } },
+      { dev: { model: null, effort: null, extra: 1 } },
+      { nope: { model: null, effort: null } },
+      { dev: null },
+      [],
+      null,
+    ]) {
+      expect(write({ ...DEFAULT_TEAM_SETTINGS, runModels: bad }), JSON.stringify(bad)).toBe(false);
+    }
+  });
+
   it("REQUIRED_HOLD_PATHS is the default merge_hold_paths, and the index exports it", () => {
     expect(REQUIRED_HOLD_PATHS).toEqual(DEFAULT_TEAM_SETTINGS.mergeHoldPaths);
     expect(index.REQUIRED_HOLD_PATHS).toBe(REQUIRED_HOLD_PATHS);
