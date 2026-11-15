@@ -192,7 +192,8 @@ export const NO_SETTINGS_VERSION_ERROR = "settings of the team not found";
 
 // The settings of a stored version (ADR 0036, Read). A version does not change, so a version from before a new key
 // has no value for it: the read gives the value of DEFAULT_TEAM_SETTINGS. The read drops a key that the schema does not
-// name. A write uses the strict TeamSettings. StoredTeamSettings reads a whole version: this object reads one key.
+// name. A write uses the strict TeamSettings. StoredTeamSettings is a preprocess with no shape: read one key through
+// the shape of this object.
 export const StoredTeamSettingsObject = z.object({
   mergeMain: MergeMain.default(DEFAULT_TEAM_SETTINGS.mergeMain),
   handoffAfterDev: HandoffAfterDev.default(DEFAULT_TEAM_SETTINGS.handoffAfterDev),
