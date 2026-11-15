@@ -381,12 +381,14 @@ export function createPrFlow({
   }
 
   // Sets the PR URL of the watch to the URL with the current name of its repo, and gives that URL. The watch keeps
-  // prOpenedAt. Null when the PR of the watch is another URL now: the next poll reads that URL.
+  // prOpenedAt. Null when the PR of the watch is another URL now: the next poll reads that URL. The API writes only
+  // while the stored URL is still prUrl (expectedPrUrl), so a PR that a turn sets after the read stays.
   async function rename(watchId: string, prUrl: string, repo: string, name: string): Promise<string | null> {
     const { watch } = await client.watches.getReadable(watchId);
     if (watch.prUrl !== prUrl) return null;
     const url = withPrRepo(prUrl, repo);
-    await client.watches.setPr(watchId, { prUrl: url, ...(watch.prOpenedAt && { openedAt: watch.prOpenedAt }) });
+    const set = await client.watches.setPr(watchId, { prUrl: url, ...(watch.prOpenedAt && { openedAt: watch.prOpenedAt }), expectedPrUrl: prUrl });
+    if (set.prUrl !== url) return null;
     log(`merged check ${name}: the repo of ${prUrl} is now ${repo}, so the watch gets the PR URL ${url}`);
     return url;
   }

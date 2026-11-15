@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { eq, type SQL } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { runs, watches } from "../src/db/schema.ts";
+import { runs, watchFields, watches } from "../src/db/schema.ts";
 import { requireNoActiveRun } from "../src/routes/runs.ts";
 import {
   END_RUNNER,
@@ -987,6 +987,102 @@ describe("set the PR of a watch", () => {
     expect(res.status).toBe(400);
     expect(JSON.stringify(res.body)).toContain("not a GitHub pull request URL");
     expect(await client.watches.get(watch.id)).toMatchObject({ prUrl: pr });
+  });
+});
+
+// The rename of the runner sends expectedPrUrl: the API writes only while the stored PR URL is that URL (WT-901).
+describe("set the PR of a watch with an expected PR URL", () => {
+  const pr = "https://github.com/buzdyk/watchtower/pull/9";
+  const renamed = "https://github.com/buzdyk/tower/pull/9";
+  const other = "https://github.com/buzdyk/watchtower/pull/11";
+  const mergedAt = "2026-10-27T10:00:00.000Z";
+  const headSha = "c".repeat(40);
+
+  // A done watch with the PR pr, its merge and a merge verdict.
+  async function merged() {
+    const t = await setup();
+    const run = await agentRun(t.client, "WT-1");
+    await t.client.watches.setPr(run.watchId!, { prUrl: pr, openedAt: "2026-10-26T10:00:00.000Z" });
+    await t.client.watches.mergeVerdict(run.watchId!, { prUrl: pr, decision: "merge", reasons: [], headSha });
+    await t.client.runs.update(run.id, { status: "done" });
+    const { watch } = await t.client.watches.merged(run.watchId!, { prUrl: pr, mergedAt });
+    expect(watch).toMatchObject({ prUrl: pr, prMergedAt: mergedAt, mergeVerdict: { decision: "merge" } });
+    expect(watch.mergeDoneAt).not.toBeNull();
+    return { ...t, watch };
+  }
+
+  it("writes the new URL of the same PR and keeps the merge fields when the expected URL is the stored URL", async () => {
+    const { client, watch } = await merged();
+    const set = await client.watches.setPr(watch.id, { prUrl: renamed, openedAt: "2026-10-26T10:00:00.000Z", expectedPrUrl: pr });
+    expect(set).toEqual({ ...watch, prUrl: renamed });
+    expect(await client.watches.get(watch.id)).toMatchObject({ prUrl: renamed });
+  });
+
+  it("writes a new PR and clears the merge fields when the expected URL is the stored URL", async () => {
+    const { client, watch } = await merged();
+    const set = await client.watches.setPr(watch.id, { prUrl: other, openedAt: "2026-10-28T10:00:00.000Z", expectedPrUrl: pr });
+    expect(set).toMatchObject({ prUrl: other, prOpenedAt: "2026-10-28T10:00:00.000Z", prMergedAt: null, mergeDoneAt: null, mergeVerdict: null });
+  });
+
+  // The pin of WT-901: an expected URL that is not the stored URL writes nothing and keeps the merge of the stored PR.
+  it("writes nothing and keeps prMergedAt, mergeDoneAt and mergeVerdict when the expected URL is not the stored URL", async () => {
+    const { client, watch } = await merged();
+    expect(await client.watches.setPr(watch.id, { prUrl: other, expectedPrUrl: renamed })).toEqual(watch);
+    expect(await client.watches.setPr(watch.id, { prUrl: renamed, expectedPrUrl: other })).toEqual(watch);
+    expect(await client.watches.get(watch.id)).toMatchObject(watch);
+  });
+
+  it("compares the expected URL as an exact string", async () => {
+    const { client, watch } = await merged();
+    const upper = "https://github.com/Buzdyk/WatchTower/pull/9";
+    expect(await client.watches.setPr(watch.id, { prUrl: renamed, expectedPrUrl: upper })).toEqual(watch);
+  });
+
+  it("writes nothing to a watch with no PR", async () => {
+    const { client } = await setup();
+    const { watch } = await client.watches.create({ issue: "WT-1" });
+    expect(await client.watches.setPr(watch.id, { prUrl: pr, expectedPrUrl: other })).toEqual(watch);
+    expect(await client.watches.get(watch.id)).toMatchObject({ prUrl: null, prOpenedAt: null });
+  });
+
+  // A write that does not take the write lock sets PR 11 after the read of setPr and before its update: the update
+  // matches no row, and the call gives the watch with PR 11.
+  it("writes nothing when the stored URL changes between the read and the update, and gives the watch as it is now", async () => {
+    const { client, db, watch } = await merged();
+    const transaction = db.transaction.bind(db);
+    vi.spyOn(db, "transaction").mockImplementationOnce(((fn: (tx: typeof db) => Promise<unknown>) =>
+      transaction(async (tx) => {
+        const rival = (table: typeof watches) => ({
+          set: (values: object) => ({
+            where: (cond: SQL | undefined) => ({
+              returning: async (fields: typeof watchFields) => {
+                await tx.update(watches).set({ prUrl: other, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null }).where(eq(watches.id, watch.id));
+                return tx.update(table).set(values).where(cond).returning(fields);
+              },
+            }),
+          }),
+        });
+        const proxy = new Proxy(tx, {
+          get: (t, key) => (key === "update" ? rival : typeof Reflect.get(t, key) === "function" ? Reflect.get(t, key).bind(t) : Reflect.get(t, key)),
+        });
+        return fn(proxy as never);
+      })) as never);
+    const set = await client.watches.setPr(watch.id, { prUrl: renamed, expectedPrUrl: pr });
+    expect(set).toMatchObject({ prUrl: other, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null });
+    expect(await client.watches.get(watch.id)).toMatchObject(set);
+  });
+
+  it("rejects an expected URL that is not a GitHub PR URL with a 400, and writes nothing", async () => {
+    const { call, client, watch } = await merged();
+    const res = await call("POST", `/watches/${watch.id}/pr`, { prUrl: renamed, expectedPrUrl: "https://github.com/buzdyk/watchtower" });
+    expect(res.status).toBe(400);
+    expect(JSON.stringify(res.body)).toContain("not a GitHub pull request URL");
+    expect(await client.watches.get(watch.id)).toMatchObject(watch);
+  });
+
+  it("returns 404 for an unknown watch", async () => {
+    const { call } = await setup();
+    expect((await call("POST", "/watches/nope/pr", { prUrl: renamed, expectedPrUrl: pr })).status).toBe(404);
   });
 });
 
