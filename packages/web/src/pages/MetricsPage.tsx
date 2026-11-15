@@ -38,13 +38,15 @@ export const ESTIMATE_TITLE = "An estimate: the span of a resumed run includes t
 export const OTHER_ESTIMATE_TITLE = "An estimate: a run is not over, so this time includes a part of the time of that run";
 export const PARTIAL_TITLE = "A run is not over: the value is at least this";
 
-// The mark of a time that includes the span of a resumed run, or by default.
+// The mark of a time that is an estimate, by default because it includes the span of a resumed run. The glyph shows
+// the mark. A screen reader reads the hidden text.
 function Estimate({ on, title = ESTIMATE_TITLE, children }: { on: boolean; title?: string; children: ReactNode }) {
   return on ? (
     <>
-      <span className="metrics-estimate" title={title} aria-label="estimate">
+      <span className="metrics-estimate" title={title} aria-hidden="true">
         ≈
       </span>
+      <span className="visually-hidden">estimate </span>
       {children}
     </>
   ) : (
