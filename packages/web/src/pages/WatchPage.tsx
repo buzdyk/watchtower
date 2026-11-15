@@ -509,6 +509,7 @@ function WatchChat({ watchId }: { watchId: string }) {
               idPrefix={id}
               questions={questions}
               stoppedRuns={stopped}
+              watchDone={Boolean(state.data.watch.doneAt)}
               focusId={focusId}
               box={boxes.box}
               onAnswered={answered}
@@ -1385,6 +1386,8 @@ type QuestionListProps = {
   questions: Question[];
   // The IDs of the stopped runs of the watch, for the text in place of the answer form.
   stoppedRuns: ReadonlySet<string>;
+  // The watch is done, for the same text.
+  watchDone: boolean;
   focusId: string | null;
   box: (key: string) => Box;
   onAnswered: (q: Question) => void;
@@ -1393,7 +1396,7 @@ type QuestionListProps = {
 
 // The questions of the runs of the watch, newest first. A question that waits has an answer form. An open question
 // that does not wait has a text in place of the form: its answer resumes no run.
-function QuestionList({ idPrefix, questions, stoppedRuns, focusId, box, onAnswered, onGone }: QuestionListProps) {
+function QuestionList({ idPrefix, questions, stoppedRuns, watchDone, focusId, box, onAnswered, onGone }: QuestionListProps) {
   if (questions.length === 0) return <p className="state">No questions.</p>;
   return (
     <ol className="stack chat" aria-label="Questions">
@@ -1405,7 +1408,7 @@ function QuestionList({ idPrefix, questions, stoppedRuns, focusId, box, onAnswer
               onAnswered={onAnswered}
               onGone={onGone}
               box={box(boxKey("question", q.id))}
-              noWait={q.waits ? undefined : noWaitText(q, stoppedRuns)}
+              noWait={q.waits ? undefined : noWaitText(q, stoppedRuns, watchDone)}
             />
           ) : (
             <AnsweredQuestion question={q} focus={q.id === focusId} box={box(boxKey("question", q.id))} />
@@ -1416,9 +1419,12 @@ function QuestionList({ idPrefix, questions, stoppedRuns, focusId, box, onAnswer
   );
 }
 
-// The text in place of the answer form of an open question that does not wait.
-function noWaitText(q: Question, stoppedRuns: ReadonlySet<string>): string {
-  return stoppedRuns.has(q.runId) ? "The run stopped: no answer is needed." : "The watch is done: no answer is needed.";
+// The text in place of the answer form of an open question that does not wait. The text names only a fact that the
+// page has: the page can be older than the waits value of the question.
+function noWaitText(q: Question, stoppedRuns: ReadonlySet<string>, watchDone: boolean): string {
+  if (stoppedRuns.has(q.runId)) return "The run stopped: no answer is needed.";
+  if (watchDone) return "The watch is done: no answer is needed.";
+  return "No answer is needed.";
 }
 
 // What a screen reader reads when a load brings new entries from the agent: a message, or an open question.

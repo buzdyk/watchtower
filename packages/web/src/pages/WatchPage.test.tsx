@@ -3554,6 +3554,19 @@ describe("mark a watch done", () => {
     expect(v.getByRole("tab", { name: /^Inbox/ })).toHaveAccessibleName("Inbox");
   });
 
+  // The page can be older than the waits value: the text names no stop and no done watch that the page does not show.
+  it("shows a neutral text for an open question that does not wait, of a run that is not stopped, on a watch that is not done", async () => {
+    const { v } = page({
+      getWatch: async () => withRuns(run({ status: "waiting", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })),
+      ofRun: async () => [question({ waits: false })],
+    });
+    await openInbox(v);
+    const row = await inbox(v).findByRole("article", { name: "Which store holds agent messages?" });
+    expect(within(row).getByText("No answer is needed.")).toBeInTheDocument();
+    expect(within(row).queryByText(/The watch is done|The run stopped/)).not.toBeInTheDocument();
+    expect(within(row).queryByRole("radio")).not.toBeInTheDocument();
+  });
+
   it("counts a question that waits in the Inbox badge, with its answer form", async () => {
     const { v } = page({
       getWatch: async () => withRuns(run({ status: "waiting", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })),
