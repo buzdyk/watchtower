@@ -763,6 +763,46 @@ describe("getIssue", () => {
     await expect(createLinear("lin_api_test").getIssue("WT-7")).rejects.toThrow("Linear sent no issue WT-7.");
   });
 
+  // Linear answers an issue that it does not have, for example one purged from the trash, with a GraphQL error of the
+  // type "invalid input", and a token that cannot read the issue with a 403. A retry does not fix them (WT-702).
+  it.each([
+    [
+      "an issue that Linear does not have",
+      400,
+      {
+        data: null,
+        errors: [
+          {
+            message: "Entity not found: Issue",
+            path: ["issue"],
+            extensions: { type: "invalid input", code: "INPUT_ERROR", userPresentableMessage: "Could not find referenced Issue." },
+          },
+        ],
+      },
+      "Linear could not get WT-7: Entity not found: Issue - Could not find referenced Issue.",
+    ],
+    ["a 403", 403, {}, "Linear could not get WT-7: GraphQL Error (Code: 403)"],
+  ])("throws a lasting error for %s", async (_name, status, body, text) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })),
+    );
+    const err = await createLinear("lin_api_test").getIssue("WT-7").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LinearLastingError);
+    expect(err).toHaveProperty("message", text);
+  });
+
+  it("throws an error that is not lasting for a 5xx", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("Bad Gateway", { status: 502, headers: { "Content-Type": "text/plain" } })),
+    );
+    const err = await createLinear("lin_api_test").getIssue("WT-7").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(LinearLastingError);
+    expect(err).toHaveProperty("message", expect.stringContaining("Linear could not get WT-7: "));
+  });
+
   it("stops the request when the timeout passes", async () => {
     stubStalled();
     await expect(createLinear("lin_api_test", { timeout: 10 }).getIssue("WT-7")).rejects.toThrow(

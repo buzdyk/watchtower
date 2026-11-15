@@ -18,7 +18,7 @@ import { NO_TURN, type Outcome, STOPPED } from "./agent-turn.ts";
 import type { createClaim } from "./claim.ts";
 import { isStopped, message, rawKind } from "./errors.ts";
 import type { GitHubPort } from "./github.ts";
-import type { LinearPort } from "./linear.ts";
+import { LinearLastingError, type LinearPort } from "./linear.ts";
 import { type Notes, ownerMessages, ownerState } from "./notes.ts";
 import type { KillResult, ProcessPort } from "./processes.ts";
 import { answersPrompt, chatReplyPrompt, resumePrompt } from "./prompts.ts";
@@ -244,23 +244,45 @@ export function createPoll({
     // Linear, so a scoping run on an issue and a dev run read it again before each turn (WT-674). Other kinds do
     // not read it.
     if (r.issue !== null && (r.kind === "scoping" || r.kind === "dev")) {
-      let issue: Awaited<ReturnType<typeof linear.getIssue>>;
+      const kindName = r.kind === "scoping" ? "scoping" : "dev";
+      // The cause of a refusal of the wakeup, for the log of a running run, the note of a chat message and the
+      // error of a failed run. Undefined when the issue is open.
+      let refusal: { cause: string; note: string; error: string } | undefined;
       try {
-        issue = await linear.getIssue(r.issue);
+        const issue = await linear.getIssue(r.issue);
         issueUnread.delete(wakeup.id);
-      } catch (err) {
-        // No turn and no ack: a later poll tries the wakeup again. One log line for each wakeup, not one for each poll.
-        if (!issueUnread.has(wakeup.id)) {
-          issueUnread.add(wakeup.id);
-          log(`resume ${r.id}: read ${r.issue} in Linear: ${message(err)}. A later poll tries ${wakeup.reason} ${wakeup.refId} again.`);
+        if (isClosed(issue)) {
+          const status = issue.status || "closed";
+          refusal = {
+            cause: `${issue.key} is ${status}`,
+            note: `${issue.key} is ${status} in Linear.`,
+            error: `${issue.key} is ${status}. A ${kindName} run needs an open issue.`,
+          };
         }
-        return "waiting";
+      } catch (err) {
+        // A lasting error, for example an issue that Linear purged from the trash or that the token cannot read any
+        // more, never ends: the runner refuses the wakeup, as for a closed issue (WT-702). For another error, no turn
+        // and no ack: a later poll tries the wakeup again, with no time limit, so that a Linear outage does not fail
+        // healthy runs. One log line for each wakeup, not one for each poll.
+        if (!(err instanceof LinearLastingError)) {
+          if (!issueUnread.has(wakeup.id)) {
+            issueUnread.add(wakeup.id);
+            log(`resume ${r.id}: read ${r.issue} in Linear: ${message(err)}. A later poll tries ${wakeup.reason} ${wakeup.refId} again.`);
+          }
+          return "waiting";
+        }
+        issueUnread.delete(wakeup.id);
+        const text = message(err);
+        refusal = {
+          cause: text,
+          note: text,
+          error: `${/[.!?]$/.test(text) ? text : `${text}.`} A ${kindName} run needs an issue that the runner can read.`,
+        };
       }
       // The read can last up to the Linear timeout, so the lease can lapse during it. Then the runner writes nothing, as before the
       // change to running below: the wakeup stays pending.
       if (leaseGone()) return "waiting";
-      if (isClosed(issue)) {
-        const status = issue.status || "closed";
+      if (refusal) {
         // The run has a turn of another wakeup, or the heartbeat check interrupts it. As after a 409 RUN_IS_RUNNING
         // below, nothing is written or acked, and a later resume reads the issue again. A retry after a lost response
         // has the status of its first read. It gets here only when that read was also running.
@@ -269,7 +291,7 @@ export function createPoll({
             const block = blocked.get(w.id);
             blocked.set(w.id, { owner: ownerKey(r), issue: r.issue, seen, noted: block?.noted ?? false });
             if (block) continue;
-            log(`${w.reason} ${w.refId}: ${issue.key} is ${status}, and run ${r.id} is running. The runner reads the issue again when it stops running.`);
+            log(`${w.reason} ${w.refId}: ${refusal.cause}, and run ${r.id} is running. The runner reads the issue again when it stops running.`);
           }
           return "waiting";
         }
@@ -282,13 +304,12 @@ export function createPoll({
           readBefore.delete(wakeups[0]!.id);
           for (const w of wakeups) blocked.delete(w.id);
           await client.wakeups.ack(wakeup.id, { delivered: false });
-          await notes.postNote(r.id, `Your message did not reach the agent: ${issue.key} is ${status} in Linear.`);
+          await notes.postNote(r.id, `Your message did not reach the agent: ${refusal.note}`);
           return "failed";
         }
         // The update comes before the acks, as for a run with no session. On a retry after a lost response, the
         // update also ends the running status of the first try.
-        const error = `${issue.key} is ${status}. A ${r.kind === "scoping" ? "scoping" : "dev"} run needs an open issue.`;
-        await client.runs.update(r.id, { status: "failed", error });
+        await client.runs.update(r.id, { status: "failed", error: refusal.error });
         readBefore.delete(wakeups[0]!.id);
         for (const w of wakeups) blocked.delete(w.id);
         for (const w of wakeups) await client.wakeups.ack(w.id);

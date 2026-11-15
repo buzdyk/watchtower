@@ -2357,6 +2357,78 @@ describe("a resume on a closed issue", () => {
       expect(calls).toHaveLength(1);
     });
 
+    // Linear purged the issue from the trash, moved it to a private team, or the token cannot read it any more. A retry
+    // does not fix the read, so the runner refuses the wakeup, as for a closed issue (WT-702).
+    const gone = "Linear could not get WT-12: Entity not found: Issue";
+
+    it.each(["chat-reply", "question-answered", "review-answered", "review-disputed"])(
+      "writes nothing and acks nothing for a %s wakeup on an issue that the runner cannot read while the run is running",
+      async (reason) => {
+        const { fake, runner, calls, linear, logs } = resumeSetup(kind, reason, open);
+        linear.getIssue.mockRejectedValue(new LinearLastingError(gone));
+        fake.runs.get.mockResolvedValue(stored({ kind: kind.kind, status: "running", ...kind.over }));
+        await runner.poll();
+        await runner.idle();
+        expect(calls).toHaveLength(0);
+        expect(fake.runs.update).not.toHaveBeenCalled();
+        expect(fake.wakeups.ack).not.toHaveBeenCalled();
+        expect(fake.runs.addMessage).not.toHaveBeenCalled();
+        expect(logs).toContain(
+          `${reason} ${refOf(reason)}: ${gone}, and run run1 is running. The runner reads the issue again when it stops running.`,
+        );
+      },
+    );
+
+    it("gives no turn to a chat-reply wakeup on an issue that the runner cannot read, keeps the run, acks with delivered false and notes", async () => {
+      const { fake, runner, calls, linear } = resumeSetup(kind, "chat-reply", open);
+      linear.getIssue.mockRejectedValue(new LinearLastingError(gone));
+      await runner.poll();
+      await runner.idle();
+      expect(calls).toHaveLength(0);
+      expect(fake.runs.update).not.toHaveBeenCalled();
+      expect(fake.wakeups.ack.mock.calls).toEqual([["w1", { delivered: false }]]);
+      expect(fake.runs.addMessage).toHaveBeenCalledWith(
+        "run1",
+        { text: `Your message did not reach the agent: ${gone}` },
+        { timeoutMs: POST_TIMEOUT_MS },
+      );
+      expect(fake.drafts.complete).not.toHaveBeenCalled();
+    });
+
+    // The message of the error ends the sentence with a period when it has none.
+    it.each(
+      answerReasons.flatMap((reason) => [
+        [reason, gone, `${gone}.`] as const,
+        [reason, `${gone} - Could not find referenced Issue.`, `${gone} - Could not find referenced Issue.`] as const,
+      ]),
+    )("gives no turn to a %s wakeup on an issue that the runner cannot read (%s), fails the run, then acks", async (reason, text, sentence) => {
+      const { fake, runner, calls, linear } = resumeSetup(kind, reason, open);
+      linear.getIssue.mockRejectedValue(new LinearLastingError(text));
+      await runner.poll();
+      await runner.idle();
+      expect(calls).toHaveLength(0);
+      expect(fake.runs.update.mock.calls).toEqual([
+        ["run1", { status: "failed", error: `${sentence} A ${kind.name} run needs an issue that the runner can read.` }],
+      ]);
+      expect(fake.wakeups.ack.mock.calls).toEqual([["w1"]]);
+      expect(fake.runs.update.mock.invocationCallOrder[0]!).toBeLessThan(fake.wakeups.ack.mock.invocationCallOrder[0]!);
+      expect(fake.runs.addMessage).not.toHaveBeenCalled();
+      expect(fake.drafts.complete).not.toHaveBeenCalled();
+    });
+
+    it("fails the run, then acks each answer of a batch on an issue that the runner cannot read", async () => {
+      const { fake, runner, calls, linear } = resumeSetup(kind, "question-answered", open);
+      linear.getIssue.mockRejectedValue(new LinearLastingError(gone));
+      fake.wakeups.pending.mockReset();
+      fake.wakeups.pending.mockResolvedValue([wakeup({ id: "w1", refId: "q1" }), wakeup({ id: "w2", refId: "q2" })]);
+      await runner.poll();
+      await runner.idle();
+      expect(calls).toHaveLength(0);
+      expect(fake.runs.update).toHaveBeenCalledExactlyOnceWith("run1", expect.objectContaining({ status: "failed" }));
+      expect(fake.wakeups.ack.mock.calls).toEqual([["w1"], ["w2"]]);
+      expect(fake.runs.update.mock.invocationCallOrder[0]!).toBeLessThan(fake.wakeups.ack.mock.invocationCallOrder[0]!);
+    });
+
     // A read that succeeds ends the log mark of the wakeup, and so does a poll that has no such wakeup.
     it("logs a failed read of the issue again after a read that succeeds", async () => {
       const { fake, runner, calls, linear, logs, clock } = resumeSetup(kind, "chat-reply", open);
@@ -4163,6 +4235,31 @@ describe("restarts", () => {
       expect(fake.wakeups.ack).toHaveBeenCalledWith("w1", { delivered: false });
       expect(pending).toEqual([]);
       expect(fake.runs.addMessage.mock.calls.filter(([, m]) => /did not reach the agent/.test(m.text))).toHaveLength(1);
+    });
+
+    // As above, but the retry cannot read the issue: Linear purged it, or the token lost its access (WT-702).
+    it("puts a done run back to done when the retry of a chat turn whose response was lost cannot read the issue", async () => {
+      const { fake, client, pending, run: current } = store(stored({ status: "done", error: null }), [
+        wakeup({ reason: "chat-reply", refId: "m1" }),
+      ]);
+      fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "One more thing." })]);
+      loseFirstResponse(fake);
+      const linear = fakeLinear();
+      linear.getIssue.mockResolvedValueOnce(issue({ status: "In Progress" }));
+      linear.getIssue.mockRejectedValue(new LinearLastingError("Linear could not get WT-12: Entity not found: Issue"));
+      const a = runner(client, oneResult, { linear });
+
+      await a.runner.poll();
+      await a.runner.idle();
+      expect(current().status).toBe("running");
+      await a.nextPoll();
+      await a.runner.poll();
+      await a.runner.idle();
+      expect(a.calls).toHaveLength(0);
+      expect(current()).toMatchObject({ status: "done", error: null });
+      expect(fake.wakeups.ack).toHaveBeenCalledWith("w1", { delivered: false });
+      expect(pending).toEqual([]);
+      expect(fake.runs.addMessage.mock.calls.filter(([, m]) => /did not reach the agent: Linear could not get WT-12/.test(m.text))).toHaveLength(1);
     });
 
     // The put back fails once. The poll after the skip still has the read of the first try, and puts the run back.
