@@ -131,6 +131,8 @@ Out: a watch, a run or a PR over two or more repos.
   [0027](0027-a-check-run-writes-to-one-test-pr-through-the-runner.md),
   [0031](0031-the-runner-picks-the-shape-of-a-handoff-run.md) (handoff shapes),
   [0032](0032-the-runner-reports-each-worktree-stack-of-the-host-in-a-read-only-snapshot.md)
-  (worktree stacks).
+  (worktree stacks),
+  [0034](0034-the-store-holds-the-instructions-of-the-runs.md) (process profile),
+  [0036](0036-the-store-holds-the-runner-settings-of-each-team.md) (runner settings).
 - Issues: WT-424 (epic), WT-425 (ADR), WT-426, WT-427, WT-428, WT-429, WT-430, WT-431, WT-432,
   WT-436.
