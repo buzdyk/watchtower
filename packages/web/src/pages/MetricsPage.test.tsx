@@ -99,7 +99,7 @@ describe("Metrics page", () => {
     );
   });
 
-  it("shows the error of the api, and a line for no merged PR", async () => {
+  it("shows the error of the api", async () => {
     const failed = view(
       fakeClient({ metricsPrs: () => Promise.reject(new ApiRequestError(400, { error: "validation failed" })) }),
       RANGE,

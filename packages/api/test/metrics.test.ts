@@ -130,8 +130,11 @@ describe("GET /metrics/prs", () => {
     const { client } = await setup();
     const recent = (await client.watches.create({ issue: "WT-1" })).run;
     const old = (await client.watches.create({ issue: "WT-2" })).run;
+    const future = (await client.watches.create({ issue: "WT-3" })).run;
     await merge(client, recent.watchId!, 1, new Date(Date.now() - 29 * 86_400_000).toISOString());
     await merge(client, old.watchId!, 2, new Date(Date.now() - 31 * 86_400_000).toISOString());
+    // A merge after now is out of the range.
+    await merge(client, future.watchId!, 3, new Date(Date.now() + 86_400_000).toISOString());
     expect((await client.metrics.prs({ team: "WT" })).map((p) => p.prUrl)).toEqual([PR(1)]);
   });
 
