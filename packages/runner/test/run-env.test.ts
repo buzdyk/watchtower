@@ -34,7 +34,7 @@ describe("sessionEnv", () => {
   });
 
   it("gives a chat no GH_TOKEN or LINEAR_TOKEN when the runner env has none", () => {
-    expect(sessionEnv({ PATH: "/bin" }, "chat")).toEqual({ PATH: "/bin", WATCHTOWER_RUN: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" });
+    expect(sessionEnv({ PATH: "/bin" }, "chat")).toEqual({ PATH: "/bin", WATCHTOWER_RUN: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1", VITEST_MAX_WORKERS: "2" });
   });
 
   it("gives the session the marker of its run, and never the marker of the runner env", () => {
@@ -48,11 +48,15 @@ describe("sessionEnv", () => {
   });
 
   it("disables the background tasks when the runner env does not set it", () => {
-    expect(sessionEnv({ PATH: "/bin" }, "dev")).toEqual({ PATH: "/bin", WATCHTOWER_RUN: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" });
+    expect(sessionEnv({ PATH: "/bin" }, "dev")).toEqual({ PATH: "/bin", WATCHTOWER_RUN: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1", VITEST_MAX_WORKERS: "2" });
   });
 
   it.each(["0", ""])("disables the background tasks when the runner env sets it to %j", (value) => {
     expect(sessionEnv({ CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: value }, "dev").CLAUDE_CODE_DISABLE_BACKGROUND_TASKS).toBe("1");
+  });
+
+  it.each(["8", ""])("caps the vitest workers at 2 when the runner env sets it to %j", (value) => {
+    expect(sessionEnv({ VITEST_MAX_WORKERS: value }, "dev").VITEST_MAX_WORKERS).toBe("2");
   });
 
   // The names of the state of make, written out: the cases do not come from the list under test.
