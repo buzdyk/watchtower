@@ -13,8 +13,11 @@ ENV_FILE ?= .env
 # = or : with spaces around it is between the key and the value, and spaces and a CR at the end are
 # not part of the value. A quoted value ends at its closing quote: the rest of the line is not part of
 # it, and a # in the quotes stays. In a value without quotes, a comment starts at a space and #.
-# Escapes and ${OTHER} are not parsed.
-env_of = $(shell sed -n -E 's/^[[:space:]]*(export[[:space:]]+)?$(2)[[:space:]]*[=:][[:space:]]*//p' '$(1)' 2>/dev/null | tail -n 1 | \
+# Escapes and ${OTHER} are not parsed. The echo gives the input of sed a final newline: without it,
+# an empty last KEY= with no final newline gives no line, and tail -n 1 takes the line before it.
+# scripts/worktree (env_of) and packages/runner/src/dotenv.ts (envValue) are copies: keep the three
+# the same. test/make.sh and packages/runner/test/dotenv.test.ts have the cases.
+env_of = $(shell { cat '$(1)'; echo; } 2>/dev/null | sed -n -E 's/^[[:space:]]*(export[[:space:]]+)?$(2)[[:space:]]*[=:][[:space:]]*//p' | tail -n 1 | \
 	sed -E "s/[[:space:]]+$$//; /^[\"']/!s/ \#.*//; s/[[:space:]]+$$//; s/^\"([^\"]*)\".*|^'([^']*)'.*/\1\2/")
 env = $(call env_of,$(ENV_FILE),$(1))
 # make host-check reads the host service URLs from this file when the shell has none.

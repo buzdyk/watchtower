@@ -453,6 +453,17 @@ env_value "KEY= # c is # c" '# c' 'KEY= # c'
 env_value "KEY=10100 # api and a CR is 10100" 10100 $'KEY=10100 # api\r'
 env_value "KEY=\"10100\", a CR and # api is 10100" 10100 $'KEY="10100"\r# api'
 env_value "KEY=10100 # api, a CR and OTHER=1 is 10100" 10100 $'KEY=10100 # api\rOTHER=1'
+# env_value_raw <name> <expected> <text>: the text is the file, with no final newline.
+env_value_raw() {
+  name=$1 want=$2
+  printf '%s' "$3" > "$tmp/env-of"
+  got=$(make -s -f Makefile -f - WORKTREE= print <<<'print: ; $(info [$(call env_of,$(ENV_OF),KEY)])@:' ENV_OF="$tmp/env-of")
+  check "env_of, no final newline: $name" '[ "$got" = "[$want]" ]'
+}
+env_value_raw "KEY=1 then KEY= is empty" '' $'KEY=1\nKEY='
+env_value_raw "KEY=1 then KEY= and a space is empty" '' $'KEY=1\nKEY= '
+env_value_raw "KEY=1 then KEY=2 is 2" 2 $'KEY=1\nKEY=2'
+env_value_raw "KEY=1 is 1" 1 'KEY=1'
 got=$(make -s -f Makefile -f - WORKTREE= print <<<'print: ; $(info [$(call env_of,$(ENV_OF),KEY)])@:' ENV_OF="$tmp/no-such-env")
 check "env_of: a missing file gives an empty value" '[ "$got" = "[]" ]'
 
