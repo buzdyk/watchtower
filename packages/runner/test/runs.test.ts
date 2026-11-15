@@ -5860,6 +5860,26 @@ describe("merge runs that the runner queues", () => {
     expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge", baseSha: MAIN_SHA });
   });
 
+  // A deleted repo, or a repo that the token cannot read: no PR of the watch is open. The check holds until the
+  // commits move, as for an open PR of another repo.
+  it("queue no merge run when GitHub gives 404 for the repo of the watch, and hold the check until the commits move", async () => {
+    const lines: string[] = [];
+    const { fake, runner, github, later } = behind([watchRow({ prUrl: "https://github.com/old/watchtower/pull/9" })], {
+      log: (line) => lines.push(line),
+    });
+    github.repoName.mockResolvedValue(null);
+    await runner.queueMerges();
+    expect(fake.runs.create).not.toHaveBeenCalled();
+    expect(lines).toEqual([
+      `merge check WT-12: the open PR of ${branch} is ${prUrl}, not the PR of the watch https://github.com/old/watchtower/pull/9`,
+    ]);
+    later();
+    await runner.queueMerges();
+    expect(github.findOpenPr).toHaveBeenCalledTimes(1);
+    expect(github.repoName).toHaveBeenCalledTimes(1);
+    expect(fake.runs.create).not.toHaveBeenCalled();
+  });
+
   it("queue no merge run when the branch has no open PR", async () => {
     const { fake, runner, github } = behind([watchRow()]);
     github.findOpenPr.mockResolvedValue(null);

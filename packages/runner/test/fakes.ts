@@ -385,7 +385,7 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
     ),
     defaultBranch: vi.fn(async (_input: { cwd: string; repo: string }): Promise<string> => "main"),
     // The repo kept its name.
-    repoName: vi.fn(async (input: { cwd: string; repo: string }): Promise<string> => input.repo.toLowerCase()),
+    repoName: vi.fn(async (input: { cwd: string; repo: string }): Promise<string | null> => input.repo.toLowerCase()),
     retargetPr: vi.fn(async (_input: { cwd: string; url: string; base: string }) => {}),
     prHead: vi.fn(async (_input: { cwd: string; url: string }): Promise<{ head: string; state: PrState["state"] }> => ({
       head: MAIN_SHA,

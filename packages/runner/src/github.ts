@@ -59,9 +59,9 @@ export type GitHubPort = {
   branchPrs: (input: { cwd: string; branch: string; repo?: string }) => Promise<Array<PrState & { url: string; base: string }>>;
   // The default branch of the repo (owner/repo).
   defaultBranch: (input: { cwd: string; repo: string }) => Promise<string>;
-  // The current owner/repo of the repo (owner/repo), in lower case. GitHub redirects an old name. Throws when gh
-  // cannot read the repo.
-  repoName: (input: { cwd: string; repo: string }) => Promise<string>;
+  // The current owner/repo of the repo (owner/repo), in lower case. GitHub redirects an old name. Null when GitHub
+  // gives 404: the repo is deleted, or the token cannot read it. Another failure of gh throws.
+  repoName: (input: { cwd: string; repo: string }) => Promise<string | null>;
   // Sets the base branch of the PR.
   retargetPr: (input: { cwd: string; url: string; base: string }) => Promise<void>;
   // The head commit of the PR on GitHub (headRefOid), and the state of the PR.
@@ -531,8 +531,9 @@ export function createGitHub({
     defaultBranch: ({ cwd, repo }) => defaultBranch(repo, cwd),
 
     async repoName({ cwd, repo }) {
-      // A time limit, as in a fetch: a merge check and the start of a run wait for gh.
-      const name = (await run("gh", ["api", `repos/${repo}`, "--jq", ".full_name"], cwd, { timeout: FETCH_TIMEOUT_MS })).trim();
+      // apiOrNull has the time limit of a fetch: a merge check and the start of a run wait for gh.
+      const name = await apiOrNull(`repos/${repo}`, ".full_name", cwd);
+      if (name === null) return null;
       if (!name) throw new Error(`gh api gave no name for ${repo}`);
       return name.toLowerCase();
     },

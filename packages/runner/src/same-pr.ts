@@ -8,9 +8,9 @@ import { prOf } from "./pr-url.ts";
 // the life of the runner. A failed call throws and is not cached, so the next check asks again.
 export function createSamePrOfRepo({ github, cwd }: { github: Pick<GitHubPort, "repoName">; cwd: string }) {
   // The lower-case owner/repo of a watch URL to its current owner/repo on GitHub, in lower case.
-  const names = new Map<string, Promise<string>>();
+  const names = new Map<string, Promise<string | null>>();
 
-  function currentName(repo: string): Promise<string> {
+  function currentName(repo: string): Promise<string | null> {
     let name = names.get(repo);
     if (!name) {
       name = github.repoName({ cwd, repo });

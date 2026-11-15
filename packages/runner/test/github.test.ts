@@ -718,15 +718,31 @@ describe("prMergeInput", () => {
 });
 
 describe("repoName", () => {
-  it("gives the current owner/repo in lower case, and throws when gh cannot read the repo", async () => {
+  it("gives the current owner/repo in lower case", async () => {
     const exec = vi.fn<ExecFn>(async () => ({ stdout: "Buzdyk/Hapsland\n", stderr: "" }));
     expect(await createGitHub({ env, exec }).repoName({ cwd: "/repo", repo: "old/hapsland" })).toBe("buzdyk/hapsland");
     // A time limit, as in a fetch: a hung gh holds the merge check and the start of a run.
     expect(exec).toHaveBeenCalledWith("gh", ["api", "repos/old/hapsland", "--jq", ".full_name"], { cwd: "/repo", env, timeout: 60_000 });
-    const fails = vi.fn<ExecFn>(async () => {
+  });
+
+  // A deleted repo, or a repo that the token cannot read: no PR of the watch is open, as when gh finds no PR.
+  it("gives null when GitHub gives 404", async () => {
+    const exec = vi.fn<ExecFn>(async () => {
       throw Object.assign(new Error("exit 1"), { stderr: "gh: Not Found (HTTP 404)" });
     });
-    await expect(createGitHub({ env, exec: fails }).repoName({ cwd: "/repo", repo: "old/hapsland" })).rejects.toThrow("gh api failed: gh: Not Found (HTTP 404)");
+    expect(await createGitHub({ env, exec }).repoName({ cwd: "/repo", repo: "old/hapsland" })).toBeNull();
+  });
+
+  it("throws when gh api gives no name", async () => {
+    const exec = vi.fn<ExecFn>(async () => ({ stdout: "\n", stderr: "" }));
+    await expect(createGitHub({ env, exec }).repoName({ cwd: "/repo", repo: "old/hapsland" })).rejects.toThrow("gh api gave no name for old/hapsland");
+  });
+
+  it("throws on another failure of gh", async () => {
+    const exec = vi.fn<ExecFn>(async () => {
+      throw Object.assign(new Error("exit 1"), { stderr: "gh: Bad Gateway (HTTP 502)" });
+    });
+    await expect(createGitHub({ env, exec }).repoName({ cwd: "/repo", repo: "old/hapsland" })).rejects.toThrow("gh api failed: gh: Bad Gateway (HTTP 502)");
   });
 });
 
