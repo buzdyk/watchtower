@@ -153,7 +153,7 @@ describe("issue page tabs", () => {
   it("has the tabs Watches, Questions and Answers, and no Runs list", async () => {
     const v = view(issueClient(), "/issues/WT-86");
     const tabs = within(await v.findByRole("tablist", { name: "Issue" })).getAllByRole("tab");
-    expect(tabs.map((t) => t.textContent)).toEqual(["Watches", "Questions 1 open", "Answers"]);
+    expect(tabs.map((t) => t.textContent)).toEqual(["Watches", "Questions 1 that waits", "Answers"]);
     expect(v.queryByRole("region", { name: "Runs" })).not.toBeInTheDocument();
     expect(v.queryByRole("article", { name: /scoping/ })).not.toBeInTheDocument();
     expect(v.queryByText(/runs on this issue/)).not.toBeInTheDocument();
@@ -195,7 +195,7 @@ describe("issue page tabs", () => {
     open = true;
     await reload();
     const questions = v.getByRole("tab", { name: /^Questions/ });
-    await waitFor(() => expect(questions).toHaveTextContent(/^Questions 1 open$/));
+    await waitFor(() => expect(questions).toHaveTextContent(/^Questions 1 that waits$/));
     expect(questions).toHaveAttribute("aria-selected", "false");
     expect(v.getByRole("tab", { name: "Watches" })).toHaveAttribute("aria-selected", "true");
   });

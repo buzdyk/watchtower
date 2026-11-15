@@ -60,7 +60,7 @@ export function IssuePage({ issue }: { issue: string }) {
       label: (
         <>
           Questions
-          <Count value={waiting} />
+          <Count value={waiting} word={waiting === 1 ? "that waits" : "that wait"} />
         </>
       ),
     },
