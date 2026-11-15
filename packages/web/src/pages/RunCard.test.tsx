@@ -838,6 +838,46 @@ describe("agent status card", () => {
     expect(within(card()).getByRole("link", { name: "Open the watch of the check run" })).toHaveAttribute("href", "/watches/w0");
   });
 
+  // max_open_prs: the Messages tab of a watch says why its queued dev run waits, as the run card does.
+  describe("at the limit of the open PRs", () => {
+    const report = { claimStop: null, usageLimit: null, repo: null, contract: null, slots: null, host: null, code: null, openPrs: { count: 2, limit: 2 }, reportedAt: minutesAgo(0) };
+    const held = { runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: new Date(Date.now() + 60_000).toISOString() };
+    const statusWith = async (r: Run, runners: RunnerState[]) => {
+      const client = fakeClient({ runners: async () => runners });
+      render(
+        <ClientProvider client={client}>
+          <RunnersProvider>
+            <AgentWorking run={r} />
+          </RunnersProvider>
+        </ClientProvider>,
+      );
+      await waitFor(() => expect(client.runners.list).toHaveBeenCalled());
+    };
+
+    it("says why a queued dev run waits", async () => {
+      await statusWith(run({ kind: "dev", issue: "WT-12" }), [runnerState("WT", { report, lease: held })]);
+      await waitFor(() =>
+        expect(card()).toHaveTextContent(
+          "Queued. Waiting for an open PR to merge or close: 2 open PRs, the limit is 2. A dev run that runs and has no PR yet counts as an open PR.",
+        ),
+      );
+      expect(card()).not.toHaveTextContent("No runner has claimed");
+    });
+
+    it("says that no runner has claimed the run when no runner holds the lease, or for a forced run", async () => {
+      const cases: [Run, RunnerState[]][] = [
+        [run({ kind: "dev", issue: "WT-12" }), [runnerState("WT", { report, lease: { ...held, expiresAt: minutesAgo(1) } })]],
+        [run({ kind: "dev", issue: "WT-12", forcedAt: minutesAgo(1) }), [runnerState("WT", { report, lease: held })]],
+      ];
+      for (const [r, runners] of cases) {
+        await statusWith(r, runners);
+        expect(card()).toHaveTextContent("Queued. No runner has claimed the run yet.");
+        expect(card()).not.toHaveTextContent("Waiting for an open PR");
+        cleanup();
+      }
+    });
+  });
+
   it("says that the runner resumes an interrupted run", () => {
     render(<AgentWorking run={run({ status: "interrupted" })} />);
     expect(card()).toHaveTextContent("Interrupted. The runner resumes the run.");
