@@ -50,6 +50,7 @@ function claimOf({
   heldBy = [] as string[],
   lease = { gone: false },
   identity = undefined as RunnerIdentity | undefined,
+  github = fakeGitHub(),
 } = {}) {
   const client = {
     watches: { get: vi.fn(async () => watch) },
@@ -85,7 +86,7 @@ function claimOf({
   const claim = createClaim({
     client: client as unknown as TeamClient,
     linear: fakeLinear() as unknown as LinearPort,
-    github: fakeGitHub() as unknown as GitHubPort,
+    github: github as unknown as GitHubPort,
     order: { check: () => async () => ({ heldBy: [] }), of: async () => ({ base: null, heldBy }) } as unknown as ReturnType<typeof createOrder>,
     slots,
     root: "/repo",
@@ -108,7 +109,7 @@ function claimOf({
     now: () => clock.now,
     log: (line) => lines.push(line),
   });
-  return { claim, client, slots, claimedIds, startRun, handoffShape, lines, clock, lease };
+  return { claim, client, slots, claimedIds, startRun, handoffShape, lines, clock, lease, github };
 }
 
 describe("createClaim", () => {
@@ -697,6 +698,80 @@ describe("createClaim", () => {
       expect(out.startRun).not.toHaveBeenCalled();
       expect(out.client.runs.update).not.toHaveBeenCalledWith(claimed.id, expect.objectContaining({ status: "failed" }));
       expect(out.lines).toContain(`run ${claimed.id}: the user stopped the run before its turn. The runner starts no turn.`);
+    });
+
+    describe("the branch before the pick (WT-833)", () => {
+      const WORKTREE = "/repo/.worktrees/wt-12";
+      const BRANCH = "greg/wt-12-store-the-runs";
+      const claimMoved = async (claimed: Run, moved: { ahead: number; behind: number }, pick?: PickShape) => {
+        const github = fakeGitHub();
+        github.fastForward.mockResolvedValueOnce(moved);
+        const out = claimOf({ claims: [claimed], github, ...(pick ? { pick } : {}) });
+        await out.claim.claim();
+        await Promise.all(out.slots.claimTasks());
+        await settled();
+        return out;
+      };
+
+      // Same commit, only behind, only ahead: fastForward runs before the pick, and the run starts.
+      for (const moved of [{ ahead: 0, behind: 0 }, { ahead: 0, behind: 2 }, { ahead: 3, behind: 0 }]) {
+        it(`fast-forwards the branch before the pick and starts the run: ${moved.ahead} ahead, ${moved.behind} behind`, async () => {
+          const claimed = run({ kind: "handoff", handoffShape: null });
+          const { github, handoffShape, startRun } = await claimMoved(claimed, moved);
+          expect(github.fastForward).toHaveBeenCalledWith({ cwd: WORKTREE, branch: BRANCH });
+          expect(github.fastForward.mock.invocationCallOrder[0]!).toBeLessThan(handoffShape.mock.invocationCallOrder[0]!);
+          expect(startRun).toHaveBeenCalledOnce();
+        });
+      }
+
+      it("fast-forwards the branch also when the run has a stored shape", async () => {
+        const claimed = run({ kind: "handoff", handoffShape: SHAPE });
+        const { github, handoffShape, startRun } = await claimMoved(claimed, { ahead: 0, behind: 2 });
+        expect(github.fastForward).toHaveBeenCalledWith({ cwd: WORKTREE, branch: BRANCH });
+        expect(github.fastForward.mock.invocationCallOrder[0]!).toBeLessThan(startRun.mock.invocationCallOrder[0]!);
+        expect(handoffShape).not.toHaveBeenCalled();
+      });
+
+      for (const shape of [null, SHAPE]) {
+        it(`fails a diverged branch with the error of the answer path: no pick, no shape write, no turn (stored shape: ${shape !== null})`, async () => {
+          const claimed = run({ kind: "handoff", handoffShape: shape });
+          const { client, handoffShape, startRun } = await claimMoved(claimed, { ahead: 1, behind: 2 });
+          expect(handoffShape).not.toHaveBeenCalled();
+          expect(startRun).not.toHaveBeenCalled();
+          expect(client.runs.update).not.toHaveBeenCalledWith(claimed.id, expect.objectContaining({ handoffShape: expect.anything() }));
+          expect(client.runs.update).toHaveBeenCalledWith(claimed.id, {
+            status: "failed",
+            error:
+              `${BRANCH} and origin/${BRANCH} diverged: 1 local commits are not on origin, and ` +
+              `origin has 2 commits that the branch does not have. Merge or rebase the branch in ${WORKTREE}, then start the run again.`,
+            runner: RUNNER,
+          });
+        });
+      }
+
+      // The case of PR #429: the local branch is behind the PR head by 300 added lines. The pick reads the counts of
+      // HEAD, so a pick before the fast-forward gives skim.
+      it("gives no skim review to a branch that is behind origin by 300 added lines", async () => {
+        const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.5 })) } satisfies JevPort;
+        const head = { added: 3 };
+        const lineCounts = async () => ({ files: [{ path: "packages/runner/src/claim.ts", added: head.added, removed: 1 }], paths: ["packages/runner/src/claim.ts"] });
+        const pick = createHandoffShape({ jev, reviewPaths: () => [], thresholds: () => ({ output: 0.8, light: 0.8, skimMaxLines: 50 }), lineCounts, log: () => {} });
+        const github = fakeGitHub();
+        github.fastForward.mockImplementationOnce(async () => {
+          head.added += 300;
+          return { ahead: 0, behind: 1 };
+        });
+        const claimed = run({ kind: "handoff", handoffShape: null });
+        const out = claimOf({ claims: [claimed], github, pick });
+        await out.claim.claim();
+        await Promise.all(out.slots.claimTasks());
+        await settled();
+        const stored = out.client.runs.update.mock.calls.find(([, patch]) => "handoffShape" in patch)![1].handoffShape as HandoffShape;
+        expect(stored).toMatchObject({ review: "full", reviewReason: "jev-unsure" });
+        expect(stored.review).not.toBe("skim");
+        const [, input] = out.startRun.mock.calls[0]! as unknown as [Run, { prompt: string }];
+        expect(input.prompt).not.toContain(BLOCKS.skimReview.replaceAll("{{pr}}", "9"));
+      });
     });
 
     it("picks no shape for an answer or a merge run", async () => {
