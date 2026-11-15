@@ -78,6 +78,9 @@ export type ExecState = {
   restoreStuck: string[];
   // Each pause and unpause of docker compose, as "pause <service>" or "unpause <service>".
   composeLog: string[];
+  // A warning on stderr, by a command line or by the start of one that arguments follow: the command gives its
+  // result with the warning on stderr, its result on stdout, and both in output.
+  warnings: Record<string, string>;
 };
 
 // A stand-in for the commands. It records each command line with its cwd and env.
@@ -107,6 +110,7 @@ export function fakeExec(over: Partial<ExecState> = {}) {
     restoreFails: 0,
     restoreStuck: [],
     composeLog: [],
+    warnings: {},
     ...over,
   };
   const calls: { line: string; cwd: string; env: NodeJS.ProcessEnv }[] = [];
@@ -115,9 +119,15 @@ export function fakeExec(over: Partial<ExecState> = {}) {
   // The count of the merge commits of git merge --no-edit origin/main.
   let merges = 0;
   const out = (output: string): ExecResult => ({ exitCode: 0, output });
-  const exec = vi.fn<Exec>(async (file, args, { cwd, env }) => {
+  const exec = vi.fn<Exec>(async (file, args, options) => {
     const line = [file, ...args].join(" ");
-    calls.push({ line, cwd, env });
+    calls.push({ line, cwd: options.cwd, env: options.env });
+    const result = await answer(file, args, options);
+    const warning = Object.entries(state.warnings).find(([key]) => line === key || line.startsWith(`${key} `))?.[1];
+    return warning === undefined ? result : { exitCode: result.exitCode, output: `${warning}${result.output}`, stdout: result.output, stderr: warning };
+  });
+  const answer: Exec = async (file, args, { cwd, env }) => {
+    const line = [file, ...args].join(" ");
     if (line === "git push origin main") state.pushEnv.push(env);
     const failed = state.fail[line];
     if (failed && (line === "git merge --ff-only origin/main" || line === "git merge --no-edit origin/main")) {
@@ -212,7 +222,7 @@ export function fakeExec(over: Partial<ExecState> = {}) {
     // The bin of the runner package: the steps of runner in a project.
     if (line.startsWith("watchtower install ") || line === "watchtower runner") return out(`${line}: ok\n`);
     return { exitCode: 127, output: `fake exec: no command ${line}\n` };
-  });
+  };
   return { exec, calls, state, lines: () => calls.map((c) => c.line) };
 }
 
