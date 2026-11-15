@@ -298,8 +298,8 @@ describe("the pick of the shape of a handoff run (the first Contract table of WT
     expect(await pick("run1", input)).toMatchObject({ proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", outputThreshold: 0.6, lightThreshold: 0.65 });
   });
 
-  // WT-921 N1: the cap and the thresholds of a shape come from one version of the settings. The pick reads the settings
-  // before the first await (WT-916), so a version that comes during the Jev call changes neither.
+  // The cap and the thresholds of a shape come from one version of the settings. The pick reads the settings before the
+  // first await, the read of the git counts, so a version that comes during the Jev call changes neither.
   it("a settings version that comes during the Jev call changes neither the cap nor the skimMaxLines of the shape", async () => {
     let settings = { ...DEFAULT_TEAM_SETTINGS, maxHandoffRounds: 2, skimMaxLines: 50 };
     const jev = {

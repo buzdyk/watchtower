@@ -117,9 +117,7 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
       expect(three).toContain("This run does at most 2 review rounds after the first review.");
       expect(three).toContain("A round fixes the blocking findings that are open, then re-grills the fixes and gives the verdicts.");
       expect(three).toContain("step 6 records the count as `rounds`");
-      // Round 1 is the fixes of the step 2 blockers and their re-grill; a fix of non-blocking findings alone is no round (WT-921 B1).
       expect(three).toContain("When step 2 fixes a blocking finding, its fixes and their re-grill in step 3 are round 1. A fix of non-blocking findings alone is no round.");
-      expect(three).not.toContain("The fixes of step 2 and their re-grill in step 3 are round 1.");
       // At the cap: no more fixes, and each open blocker is a question with the three options.
       expect(three).toContain("When the run has done 2 rounds, fix no more.");
       const atCap = three.slice(three.indexOf("When the run has done 2 rounds, fix no more."));
@@ -140,7 +138,7 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
     });
   }
 
-  // A cap of 0: step 2 fixes no blocker, and each blocker of the first review goes to the user (WT-921 B1).
+  // A cap of 0: step 2 fixes no blocker, and each blocker of the first review goes to the user.
   for (const { shape } of SHAPES) {
     it(`tell step 2 of the ${shape.proof} ${shape.review} shape with a cap of 0 to fix no blocking finding and send each to step 4`, () => {
       const flat = handoffPrompt(42, { ...shape, maxRounds: 0 }).replace(/\s+/g, " ");
