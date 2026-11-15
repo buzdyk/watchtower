@@ -65,6 +65,9 @@ describe("runs.claim", () => {
     const forced = client(204);
     await forced.api.runs.claim({ runner: "6f1c2a52-0d5e-4a43-9b8e-3c1d7f0a2b11", team: "WT", forced: true });
     expect(forced.fetch.mock.calls[0]![0]).toBe("http://api/runs/claim?runner=6f1c2a52-0d5e-4a43-9b8e-3c1d7f0a2b11&team=WT&forced=true");
+    const chat = client(204);
+    await chat.api.runs.claim({ runner: "6f1c2a52-0d5e-4a43-9b8e-3c1d7f0a2b11", team: "WT", chat: true });
+    expect(chat.fetch.mock.calls[0]![0]).toBe("http://api/runs/claim?runner=6f1c2a52-0d5e-4a43-9b8e-3c1d7f0a2b11&team=WT&chat=true");
   });
 
   it("parses statusAt, and a run without a statusAt that is a time does not parse", async () => {
@@ -664,10 +667,16 @@ describe("wakeups.pending", () => {
     createdAt: "2026-10-26T10:00:00.000Z",
   };
 
+  it("reads the kind of the run of a wakeup (WT-929)", async () => {
+    const { api } = client(200, [{ ...wakeup, runKind: "chat" }]);
+    expect((await api.wakeups.pending({ team: "WT" }))[0]!.runKind).toBe("chat");
+  });
+
   it("skips a wakeup with a reason that it does not know, and keeps the other wakeups", async () => {
     const wk3 = { ...wakeup, id: "wk3", reason: "chat-reply", refId: "m1" };
     const { fetch, api } = client(200, [wakeup, { ...wakeup, id: "wk2", reason: "a-newer-reason" }, wk3]);
-    expect(await api.wakeups.pending({ kind: "ops", team: "WT" })).toEqual([wakeup, wk3]);
+    // A wakeup without runKind, from an api from before it (WT-929), reads as null.
+    expect(await api.wakeups.pending({ kind: "ops", team: "WT" })).toEqual([{ ...wakeup, runKind: null }, { ...wk3, runKind: null }]);
     expect(fetch.mock.calls[0]![0]).toBe("http://api/wakeups?kind=ops&team=WT");
   });
 });

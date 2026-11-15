@@ -40,8 +40,15 @@ const drainOf = (over: Partial<RunnerDrain> = {}): RunnerDrain => ({
   ...over,
 });
 
+// The claims of a slot: the claims without chat, the chat claims out. A run of kind chat in claims stands for a run of
+// a watch whose setup reads nothing: the fake gives each answer as it is.
+const slotClaims = (client: { runs: { claim: { mock: { calls: unknown[][] } } } }) =>
+  client.runs.claim.mock.calls.filter(([query]) => !(query as { chat?: true } | undefined)?.chat);
+
+// claims: the answers of the claims without chat, in order. chatClaims: the answers of the claims with chat=true.
 function claimOf({
   claims = [] as (Run | null | Error)[],
+  chatClaims = [] as (Run | null | Error)[],
   maxRuns = 2,
   watch = watchWithRuns() as WatchWithRuns,
   pick = (async () => SHAPE) as PickShape,
@@ -62,8 +69,8 @@ function claimOf({
     wakeups: { pending: vi.fn(async () => []) },
     runs: {
       listReadable: vi.fn(async () => ({ runs: [], unreadable: [] })),
-      claim: vi.fn(async () => {
-        const next = claims.shift() ?? null;
+      claim: vi.fn(async (query: { chat?: true } = {}) => {
+        const next = (query.chat ? chatClaims : claims).shift() ?? null;
         if (next instanceof Error) throw next;
         return next;
       }),
@@ -116,9 +123,9 @@ function claimOf({
 describe("createClaim", () => {
   it("claims a run and starts its turn through startRun", async () => {
     const claimed = run({ kind: "chat", issue: null });
-    const { claim, claimedIds, client, slots, startRun } = claimOf({ claims: [claimed] });
+    const { claim, claimedIds, client, slots, startRun } = claimOf({ chatClaims: [claimed] });
     await claim.claim();
-    expect(client.runs.claim).toHaveBeenCalledTimes(2);
+    expect(client.runs.claim.mock.calls).toEqual([[{ runner: RUNNER, chat: true }], [{ runner: RUNNER, chat: true }], [{ runner: RUNNER }]]);
     expect(claimedIds).toContain(claimed.id);
     await Promise.all(slots.claimTasks());
     expect(startRun).toHaveBeenCalledWith(claimed, expect.objectContaining({ kind: "chat", cwd: "/repo" }), expect.any(Function));
@@ -136,9 +143,9 @@ describe("createClaim", () => {
     slots.claim("WT-100", "busy-0", () => new Promise<void>((resolve) => (endBusy = resolve)), () => {});
     slots.wait();
     await claim.claim();
-    expect(client.runs.claim.mock.calls).toEqual([[{ runner: RUNNER, forced: true }]]);
+    expect(slotClaims(client)).toEqual([[{ runner: RUNNER, forced: true }]]);
     expect(slots.claimed(forced.id)).toBe(true);
-    expect(slots.counts()).toEqual({ maxRuns: 2, active: 2, forced: 1 });
+    expect(slots.counts()).toEqual({ maxRuns: 2, active: 2, forced: 1, chats: 0 });
     // The slot of maxRuns stays free for the wakeup.
     expect(slots.free()).toBe(true);
     expect(slots.waiting()).toBe(true);
@@ -166,14 +173,14 @@ describe("createClaim", () => {
       const ends = fill(slots, 2);
       expect(slots.free()).toBe(false);
       await claim.claim();
-      expect(client.runs.claim.mock.calls).toEqual([[{ runner: RUNNER, forced: true }]]);
+      expect(slotClaims(client)).toEqual([[{ runner: RUNNER, forced: true }]]);
       expect(slots.claimed(forced.id)).toBe(true);
-      expect(slots.counts()).toEqual({ maxRuns: 2, active: 3, forced: 1 });
+      expect(slots.counts()).toEqual({ maxRuns: 2, active: 3, forced: 1, chats: 0 });
       expect(lines).toContain(`run ${forced.id}: the run is forced, and takes the forced slot: max_runs is 2.`);
       endForced();
       await Promise.all([slots.claimTask(forced.id)]);
       expect(startRun).toHaveBeenCalledWith(forced, expect.anything(), expect.any(Function));
-      expect(slots.counts()).toEqual({ maxRuns: 2, active: 2, forced: 0 });
+      expect(slots.counts()).toEqual({ maxRuns: 2, active: 2, forced: 0, chats: 0 });
       for (const end of ends) end();
       await settled();
     });
@@ -188,7 +195,7 @@ describe("createClaim", () => {
       expect(slots.forcedFree()).toBe(false);
       client.runs.claim.mockClear();
       await claim.claim();
-      expect(client.runs.claim).not.toHaveBeenCalled();
+      expect(slotClaims(client)).toEqual([]);
       endFirst();
       for (const end of ends) end();
       await Promise.all(slots.claimTasks());
@@ -201,7 +208,7 @@ describe("createClaim", () => {
       let endForced = () => {};
       startRun.mockImplementationOnce(() => new Promise((resolve) => (endForced = () => resolve("done"))));
       await claim.claim();
-      expect(client.runs.claim.mock.calls[0]).toEqual([{ runner: RUNNER }]);
+      expect(slotClaims(client)[0]).toEqual([{ runner: RUNNER }]);
       expect(slots.counts()).toMatchObject({ active: 1, forced: 0 });
       endForced();
       await Promise.all(slots.claimTasks());
@@ -235,8 +242,8 @@ describe("createClaim", () => {
       await claim.claim();
       // The claim reports the turns at its start and at its end.
       expect((client.runner.report.mock.calls as unknown as [{ slots: unknown }][]).map(([report]) => report.slots)).toEqual([
-        { maxRuns: 1, active: 1, forced: 0 },
-        { maxRuns: 1, active: 2, forced: 1 },
+        { maxRuns: 1, active: 1, forced: 0, chats: 0 },
+        { maxRuns: 1, active: 2, forced: 1, chats: 0 },
       ]);
       // The turns did not change: no report.
       await claim.claim();
@@ -245,7 +252,7 @@ describe("createClaim", () => {
       await slots.claimTask(forced.id);
       await settled();
       await claim.claim();
-      expect(client.runner.report).toHaveBeenLastCalledWith(expect.objectContaining({ slots: { maxRuns: 1, active: 1, forced: 0 } }));
+      expect(client.runner.report).toHaveBeenLastCalledWith(expect.objectContaining({ slots: { maxRuns: 1, active: 1, forced: 0, chats: 0 } }));
       for (const end of ends) end();
       await Promise.all(slots.claimTasks());
       await settled();
@@ -263,7 +270,7 @@ describe("createClaim", () => {
       expect(claimedIds).toEqual([claimed.id]);
       // Only the report of the start of the claim, before the loss of the lease.
       expect(client.runner.report).toHaveBeenCalledTimes(1);
-      expect(client.runner.report).toHaveBeenCalledWith(expect.objectContaining({ slots: { maxRuns: 2, active: 0, forced: 0 } }));
+      expect(client.runner.report).toHaveBeenCalledWith(expect.objectContaining({ slots: { maxRuns: 2, active: 0, forced: 0, chats: 0 } }));
       await Promise.all(slots.claimTasks());
       await settled();
     });
@@ -275,7 +282,7 @@ describe("createClaim", () => {
       startRun.mockImplementationOnce(() => new Promise((resolve) => (endForced = () => resolve("done"))));
       const ends = fill(slots, 1);
       await claim.claim();
-      expect(client.runner.report).toHaveBeenLastCalledWith(expect.objectContaining({ slots: { maxRuns: 1, active: 2, forced: 1 } }));
+      expect(client.runner.report).toHaveBeenLastCalledWith(expect.objectContaining({ slots: { maxRuns: 1, active: 2, forced: 1, chats: 0 } }));
       endForced();
       for (const end of ends) end();
       await Promise.all(slots.claimTasks());
@@ -295,9 +302,97 @@ describe("createClaim", () => {
       expect(lines.some((l) => l.includes("waits for WT-11"))).toBe(true);
       expect(startRun).not.toHaveBeenCalled();
       expect(slots.forcedFree()).toBe(true);
-      expect(slots.counts()).toEqual({ maxRuns: 1, active: 1, forced: 0 });
+      expect(slots.counts()).toEqual({ maxRuns: 1, active: 1, forced: 0, chats: 0 });
       for (const end of ends) end();
       await settled();
+    });
+  });
+
+  // A chat run takes no slot of maxRuns: a person waits for its reply (WT-929).
+  describe("the chat runs (WT-929)", () => {
+    const fill = (slots: ReturnType<typeof createSlots>, n: number) => {
+      const ends: (() => void)[] = [];
+      for (let i = 0; i < n; i++) {
+        slots.claim(`WT-${100 + i}`, `busy-${i}`, () => new Promise<void>((resolve) => ends.push(resolve)), () => {});
+      }
+      return ends;
+    };
+
+    it("claims each queued chat run in the same tick while the watch turns take each slot of maxRuns and the forced slot", async () => {
+      const first = run({ id: "chat-run-1", kind: "chat", chatId: "chat-1" });
+      const second = run({ id: "chat-run-2", kind: "chat", chatId: "chat-2" });
+      const { claim, client, slots, startRun } = claimOf({ chatClaims: [first, second], maxRuns: 2 });
+      const turnEnds: (() => void)[] = [];
+      startRun.mockImplementation(() => new Promise((resolve) => turnEnds.push(() => resolve("done"))));
+      const ends = fill(slots, 2);
+      slots.claim("WT-200", "forced-0", () => new Promise<void>((resolve) => ends.push(resolve)), () => {}, "forced");
+      slots.wait();
+      await claim.claim();
+      expect(client.runs.claim.mock.calls).toEqual([
+        [{ runner: RUNNER, chat: true }],
+        [{ runner: RUNNER, chat: true }],
+        [{ runner: RUNNER, chat: true }],
+      ]);
+      expect(slots.claimed(first.id)).toBe(true);
+      expect(slots.claimed(second.id)).toBe(true);
+      expect(slots.counts()).toEqual({ maxRuns: 2, active: 3, forced: 1, chats: 2 });
+      expect(client.runner.report).toHaveBeenLastCalledWith(expect.objectContaining({ slots: { maxRuns: 2, active: 3, forced: 1, chats: 2 } }));
+      await settled();
+      for (const end of turnEnds) end();
+      await Promise.all([slots.claimTask(first.id), slots.claimTask(second.id)]);
+      expect(slots.counts()).toEqual({ maxRuns: 2, active: 3, forced: 1, chats: 0 });
+      expect(slots.free()).toBe(false);
+      for (const end of ends) end();
+      await settled();
+    });
+
+    it("claims the chat runs before the runs of the slots", async () => {
+      const chat = run({ kind: "chat" });
+      const { claim, client, slots } = claimOf({ chatClaims: [chat], maxRuns: 1 });
+      await claim.claim();
+      expect(client.runs.claim.mock.calls).toEqual([[{ runner: RUNNER, chat: true }], [{ runner: RUNNER, chat: true }], [{ runner: RUNNER }]]);
+      await Promise.all(slots.claimTasks());
+      await settled();
+    });
+
+    it("claims no chat run during a usage-limit pause, a drain or a disk hold", async () => {
+      const chatRun = () => run({ kind: "chat" });
+      const drained = claimOf({ chatClaims: [chatRun()], drain: drainOf() });
+      await drained.claim.claim();
+      expect(drained.client.runs.claim).not.toHaveBeenCalled();
+      const paused = claimOf({ chatClaims: [chatRun()] });
+      paused.claim.readPause([wakeup({ reason: "usage-limit", createdAt: iso(T0 - 60_000), dueAt: iso(T0 + 60 * 60_000) })]);
+      await paused.claim.claim();
+      expect(paused.client.runs.claim).not.toHaveBeenCalled();
+      const disk = claimOf({ chatClaims: [chatRun()], diskFull: true });
+      await disk.claim.claim();
+      expect(disk.client.runs.claim).not.toHaveBeenCalled();
+    });
+
+    it("keeps the stop of a claim of a slot and its series when the chat claim gives no run", async () => {
+      const { claim, client, clock, lines } = claimOf({ claims: [unreadableRun(null), unreadableRun(null)] });
+      await claim.claim();
+      clock.now = T0 + 60_000;
+      await claim.claim();
+      expect(lines).not.toContain("claim: the claim gave a readable run or no run. The runner claims runs again.");
+      // The second stop in a row doubles the wait.
+      expect(client.runner.report).toHaveBeenLastCalledWith(
+        expect.objectContaining({ claimStop: expect.objectContaining({ since: iso(T0), retryAt: iso(T0 + 3 * 60_000) }) }),
+      );
+    });
+
+    it("clears the stop of the chat claim when the chat claim gives no run", async () => {
+      const { claim, clock, lines } = claimOf({ chatClaims: [new UnreadableBodyError(200, new Error("bad json"))] });
+      await claim.claim();
+      clock.now = T0 + 60_000;
+      await claim.claim();
+      expect(lines).toContain("claim: the claim gave a readable run or no run. The runner claims runs again.");
+    });
+
+    it("stops the claims of the tick when the chat claim cannot read the body", async () => {
+      const { claim, client } = claimOf({ chatClaims: [new UnreadableBodyError(200, new Error("bad json"))], claims: [run()] });
+      await claim.claim();
+      expect(client.runs.claim.mock.calls).toEqual([[{ runner: RUNNER, chat: true }]]);
     });
   });
 
@@ -570,11 +665,11 @@ describe("createClaim", () => {
     const { claim, client, slots, clock } = claimOf({ claims: [unreadableRun(null), claimed] });
     await claim.claim();
     await claim.claim();
-    expect(client.runs.claim).toHaveBeenCalledOnce();
+    expect(slotClaims(client)).toHaveLength(1);
     expect(client.runner.report).toHaveBeenLastCalledWith(expect.objectContaining({ claimStop: expect.objectContaining({ retryAt: iso(T0 + 60_000) }) }));
     clock.now = T0 + 60_000;
     await claim.claim();
-    expect(client.runs.claim).toHaveBeenCalledTimes(3);
+    expect(slotClaims(client)).toHaveLength(3);
     expect(slots.claimed(claimed.id)).toBe(true);
     expect(client.runner.report).toHaveBeenLastCalledWith(claimReport({ claimStop: null, usageLimit: null }));
     await Promise.all(slots.claimTasks());

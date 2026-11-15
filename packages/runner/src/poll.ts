@@ -149,6 +149,8 @@ export function createPoll({
   // Wakeup ID to true when its run is forced (Run.forcedAt), from one read of the run while no slot of maxRuns was free.
   // Only a queued run gets the force, and the end of the run clears it, so the answer holds while the wakeup is pending.
   const forcedRuns = new Map<string, boolean>();
+  // Run IDs of the resume turns of the chat runs. Their end frees no slot of maxRuns.
+  const chatResumes = new Set<string>();
   // Run IDs of the resumes that changed the run to running, so that the turn of the agent started. The end of the
   // resume reads and clears the entry.
   const turnStarted = new Set<string>();
@@ -737,12 +739,15 @@ export function createPoll({
       // The check awaits. Another caller of poll can start the run in that time.
       if (wakeup.reason === "question-answered" && ((await asking(wakeup)) || turns.isActive(wakeup.runId))) continue;
       if (stopped()) return;
+      // A turn of a chat run (ADR 0038) takes no slot: it resumes at once, also when no slot is free or an earlier
+      // wakeup waits for one. A chat-reply turn on a watch run takes a slot: that run can write code and push.
+      const chat = wakeup.runKind === "chat";
       // No free slot, or an earlier wakeup waits for one: the wakeup stays pending, and a later poll tries it again.
       // The order of the wakeups thus holds, and a restart wakeup goes first. The poll runs before the claim, and
       // slots.wait() stops the claim of a run that is not forced, so the resumes take the free slots first. A
       // forced run takes the forced slot when it is free: the read of the run awaits, so the poll checks the slot and
       // the stop again after it.
-      const noSlot = waiting || !slots.free();
+      const noSlot = !chat && (waiting || !slots.free());
       const inForced = noSlot && slots.forcedFree() && (await forced(wakeup));
       if (stopped()) return;
       if (noSlot && !(inForced && slots.forcedFree())) {
@@ -758,7 +763,8 @@ export function createPoll({
       const runId = wakeup.runId;
       resumeSkips.delete(wakeup.id);
       if (inForced) log(`${wakeup.reason} ${wakeup.refId}: run ${runId} is forced, and takes the forced slot: max_runs is ${slots.maxRuns()}.`);
-      slots.resumeStarted(runId, inForced);
+      slots.resumeStarted(runId, chat ? "chat" : inForced ? "forced" : "maxRuns");
+      if (chat) chatResumes.add(runId);
       let threw: { err: unknown } | undefined;
       turns.exclusive(runId, () => resume(wakeup))
         .catch((err) => {
@@ -767,7 +773,7 @@ export function createPoll({
         })
         .finally(() => {
           slots.resumeEnded(runId);
-          resumeEnded(wakeup, threw);
+          resumeEnded(wakeup, threw, chatResumes.delete(runId));
         });
     }
   }
@@ -821,8 +827,9 @@ export function createPoll({
 
   // A resume that started a turn frees a slot. A resume that started no turn or threw gets a skip for pollMs, so the
   // later wakeups and the claim get the slot. A resume that ended at its own 409, with a count of the stream, gets no
-  // skip and wakes serve. A resume that gave its wakeup up gets no skip: givenUp holds the wakeup back.
-  function resumeEnded(wakeup: Wakeup, threw: { err: unknown } | undefined): void {
+  // skip and wakes serve. A resume that gave its wakeup up gets no skip: givenUp holds the wakeup back. chat: the
+  // resume was a turn of a chat run, which frees no slot of maxRuns.
+  function resumeEnded(wakeup: Wakeup, threw: { err: unknown } | undefined, chat: boolean): void {
     const started = turnStarted.delete(wakeup.runId);
     const blockEnd = blockEnds.delete(wakeup.id);
     if (givenUp.has(wakeup.id)) {
@@ -833,7 +840,7 @@ export function createPoll({
     else throwSeries.delete(wakeup.id);
     if (started && !threw) {
       chatRunning.delete(wakeup.id);
-      slots.slotFreed();
+      if (!chat) slots.slotFreed();
       return;
     }
     if (!threw && blockEnd && (blocked.get(wakeup.id)?.seen ?? null) !== null) {

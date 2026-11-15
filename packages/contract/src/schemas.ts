@@ -529,6 +529,10 @@ export const Wakeup = z.object({
   // When the runner can resume the run. Null: due at once. Only a usage-limit wakeup sets it.
   dueAt: Timestamp.nullable(),
   createdAt: Timestamp,
+  // The kind of the run (Run.kind). The turn of a chat run takes no slot of maxRuns of the runner (WT-929). Null for a
+  // run from before the kind was stored, and from an api from before this field: the turn takes a slot. Lazy: RunKind
+  // comes after Wakeup in this file.
+  runKind: z.lazy(() => RunKind).nullable().default(null),
 });
 
 // delivered: false when the runner did not give the user message to the agent: the run has no Agent SDK
@@ -1785,11 +1789,13 @@ export const UsageLimit = z.object({
   limit: z.string().min(1).nullable(),
 });
 
-// The agent turns of the runner. active counts the turns in the forced slot too, so it can be over maxRuns.
+// The agent turns of the runner. active counts the turns of the watch runs, also those in the forced slot, so it can be
+// over maxRuns. chats counts the turns of the chat runs (ADR 0038): they take no slot of maxRuns.
 export const RunnerSlots = z.object({
   maxRuns: z.number().int().min(0),
   active: z.number().int().min(0),
   forced: z.number().int().min(0),
+  chats: z.number().int().min(0).default(0),
 });
 
 // The code version of the runner: the 40-hex commit of its git checkout, and the 64-hex DIGEST of its runner package.
@@ -1890,12 +1896,18 @@ export const RunnerPackageQuery = z.object({ contract: ContractVersion });
 // watches of the team, and their wakeups (ADR 0033). A file-extraction wakeup goes by the team of its extraction,
 // not of its watch. The query must have the team. forced: only a forced run (Run.forcedAt), for the forced slot of
 // the runner. Without it, the claim gives the forced runs first. GET /wakeups does not read it. The query string
-// carries it as forced=true.
+// carries it as forced=true. chat: only a run of kind chat (ADR 0038), for the chat claim of the runner: a chat run
+// takes no slot of maxRuns. Without it, the claim gives no chat run. GET /wakeups does not read it. The query string
+// carries it as chat=true.
 export const ClaimQuery = z.object({
   kind: z.literal("ops").optional(),
   runner: z.uuid().optional(),
   team: Team,
   forced: z
+    .union([z.literal(true), z.literal("true")])
+    .transform(() => true as const)
+    .optional(),
+  chat: z
     .union([z.literal(true), z.literal("true")])
     .transform(() => true as const)
     .optional(),

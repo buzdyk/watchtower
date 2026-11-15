@@ -724,6 +724,36 @@ describe("claim", () => {
       await runner.idle();
     });
 
+    // A chat run takes no slot of max_runs: a person waits for its reply (WT-929).
+    it("with max_runs turns of watch runs, claims a queued chat run in the same tick and resumes a chat-reply wakeup of a chat run at once", async () => {
+      const s = interrupted(2);
+      const { fake, runner, calls, gates, pending, end } = s;
+      const readRun = fake.runs.get.getMockImplementation()!;
+      fake.runs.get.mockImplementation(async (id) =>
+        id === "chat-run-2" ? s.stored({ id, kind: "chat", issue: null, watchId: null, chatId: "c2", status: "done", sdkSessionId: "sdk-chat-run-2" }) : readRun(id),
+      );
+      await runner.poll();
+      await vi.waitFor(() => expect(gates.size).toBe(2));
+      // run1 and run2 take each slot of max_runs: run3 waits.
+      expect(calls.map((c) => c.options.resume)).toEqual(["sdk-run1", "sdk-run2"]);
+      fake.runs.chatClaim.mockResolvedValueOnce(run({ id: "chat-run-1", kind: "chat", chatId: "c1", prompt: "Look" }));
+      await runner.claim();
+      await vi.waitFor(() => expect(gates.has("claimed")).toBe(true));
+      expect(fake.runs.chatClaim).toHaveBeenCalledTimes(2);
+      // No slot of max_runs is free: no claim of a slot. The forced slot is free, so the claim asks for a forced run.
+      expect(fake.runs.claim).not.toHaveBeenCalled();
+      // A chat-reply wakeup of a chat run resumes at once, after the wakeup of run3 that waits for a slot.
+      fake.chats.messages.mockResolvedValue([message({ id: "m1", watchId: null, chatId: "c2", text: "Go on." })]);
+      const reply = wakeup({ id: "wc", runId: "chat-run-2", reason: "chat-reply", refId: "m1", runKind: "chat" });
+      fake.wakeups.pending.mockResolvedValue([pending[2]!, reply]);
+      await runner.poll();
+      await vi.waitFor(() => expect(gates.has("sdk-chat-run-2")).toBe(true));
+      expect(calls.map((c) => c.options.resume)).toEqual(["sdk-run1", "sdk-run2", undefined, "sdk-chat-run-2"]);
+      fake.wakeups.pending.mockResolvedValue([]);
+      for (const id of ["sdk-run1", "sdk-run2", "claimed", "sdk-chat-run-2"]) await end(id);
+      await runner.idle();
+    });
+
     // ADR 0036: max_runs of the store applies to the next claim and resume, with no restart.
     it("with a higher max_runs of the store, claims up to the new count at once", async () => {
       const store = await storeSettings({ maxRuns: 1 });
@@ -2304,7 +2334,8 @@ describe("claim", () => {
       await runner.claim();
       clock = 60_000;
       fake.health.mockImplementationOnce(health);
-      fake.runs.claim.mockRejectedValueOnce(new Error("claim: ECONNREFUSED"));
+      // The chat claim is the first claim of the tick (WT-929).
+      fake.runs.chatClaim.mockRejectedValueOnce(new Error("claim: ECONNREFUSED"));
       await expect(runner.claim()).rejects.toThrow("claim: ECONNREFUSED");
       expect(log).not.toHaveBeenCalledWith(expect.stringContaining("The runner claims runs again."));
       expect(fake.runner.report.mock.calls.map(([r]) => r.claimStop?.reason ?? null)).toEqual([null, CONTRACT_STOP]);
@@ -10745,7 +10776,7 @@ describe("check runs", () => {
       expect(fake.runs.claim).toHaveBeenCalledWith(expect.objectContaining({ team: "NS" }));
       expect(fake.wakeups.pending).toHaveBeenCalledWith({ team: "NS" });
       expect(fake.runner.report).toHaveBeenCalledWith(
-        { claimStop: null, usageLimit: null, repo: "buzdyk/hapsland", contract: CONTRACT_VERSION, slots: { maxRuns: 5, active: 0, forced: 0 }, ...identity, runner: TEST_LEASE.runner },
+        { claimStop: null, usageLimit: null, repo: "buzdyk/hapsland", contract: CONTRACT_VERSION, slots: { maxRuns: 5, active: 0, forced: 0, chats: 0 }, ...identity, runner: TEST_LEASE.runner },
         { team: "NS" },
       );
       expect(fake.runner.release).toHaveBeenCalledWith({ runner: TEST_LEASE.runner }, expect.objectContaining({ team: "NS" }));

@@ -216,6 +216,7 @@ describe("questions", () => {
         then: null,
         dueAt: null,
         createdAt: expect.any(String),
+        runKind: run.kind,
       },
     ]);
 

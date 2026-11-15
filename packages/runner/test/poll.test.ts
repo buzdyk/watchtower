@@ -11,7 +11,7 @@ import type { Turns } from "../src/turns.ts";
 import { deferred, fakeGitHub, fakeLinear, fakeProcesses, run, wakeup } from "./fakes.ts";
 
 // lease.gone: the runner has no held renew of the lease (a lapse).
-function pollOf(pending: Wakeup[], { drained = false, maxRuns = 2, runs = [] as Run[] } = {}) {
+function pollOf(pending: Wakeup[], { drained = false, usage = false, maxRuns = 2, runs = [] as Run[] } = {}) {
   const lease = { gone: false };
   const client = {
     runs: {
@@ -52,7 +52,7 @@ function pollOf(pending: Wakeup[], { drained = false, maxRuns = 2, runs = [] as 
     actions,
     acks,
     notes: createNotes({ client: client as unknown as TeamClient, log }),
-    claiming: { readPause: () => {}, usagePaused: () => false, readDrain: async () => { drain.read = drain.record; }, drained: () => drain.read, skipUnreadable: () => {}, unfailed: () => false },
+    claiming: { readPause: () => {}, usagePaused: () => usage, readDrain: async () => { drain.read = drain.record; }, drained: () => drain.read, skipUnreadable: () => {}, unfailed: () => false },
     liveWorktree: async (_r, worktree) => ({ path: worktree, made: false }),
     inFetchQueue: (task) => task(),
     diskHeld: async () => false,
@@ -294,6 +294,72 @@ describe("createPoll", () => {
     );
   });
 
+  // A turn of a chat run takes no slot of maxRuns: a person waits for its reply (WT-929).
+  describe("the chat runs (WT-929)", () => {
+    const holdTurns = (turns: { exclusive: ReturnType<typeof vi.fn> }) => turns.exclusive.mockImplementation(() => new Promise(() => {}));
+    const chatRun = () => run({ id: "chat-run", kind: "chat" });
+
+    for (const reason of ["chat-reply", "runner-restarted", "usage-limit"] as const) {
+      it(`resumes a ${reason} wakeup of a chat run at once while the watch turns take each slot, with no slot wait`, async () => {
+        const earlier = wakeup({ id: "w1", reason: "runner-restarted", runId: "run1", runKind: "dev" });
+        const w = wakeup({ id: "w2", reason, runId: "chat-run", runKind: "chat" });
+        const { polling, turns, slots, lines } = pollOf([earlier, w], { maxRuns: 1, runs: [run({ id: "run1" }), chatRun()] });
+        holdTurns(turns);
+        slots.resumeStarted("busy");
+        slots.resumeStarted("other-forced", "forced");
+        await polling.poll();
+        expect(turns.exclusive.mock.calls.map(([id]) => id)).toEqual(["chat-run"]);
+        expect(slots.counts()).toEqual({ maxRuns: 1, active: 2, forced: 1, chats: 1 });
+        expect(lines).not.toContain(`${reason} ${w.refId}: run chat-run waits for a free slot: max_runs is 1.`);
+        // The earlier wakeup of a watch run waits for a slot, and the chat turn did not take it.
+        expect(slots.waiting()).toBe(true);
+        expect(slots.free()).toBe(false);
+      });
+    }
+
+    it("sets no slot wait for a wakeup of a chat run when no slot is free", async () => {
+      const w = wakeup({ id: "w1", reason: "chat-reply", runId: "chat-run", runKind: "chat" });
+      const { polling, turns, slots } = pollOf([w], { maxRuns: 1, runs: [chatRun()] });
+      holdTurns(turns);
+      slots.resumeStarted("busy");
+      await polling.poll();
+      expect(turns.exclusive).toHaveBeenCalledWith("chat-run", expect.any(Function));
+      expect(slots.waiting()).toBe(false);
+    });
+
+    it("leaves a chat-reply wakeup of a watch run waiting for a slot of maxRuns", async () => {
+      const w = wakeup({ id: "w1", reason: "chat-reply", runId: "run1", runKind: "dev" });
+      const { polling, turns, slots, lines } = pollOf([w], { maxRuns: 1, runs: [run({ id: "run1", kind: "dev" })] });
+      slots.resumeStarted("busy");
+      await polling.poll();
+      expect(turns.exclusive).not.toHaveBeenCalled();
+      expect(slots.waiting()).toBe(true);
+      expect(lines).toContain(`chat-reply ${w.refId}: run run1 waits for a free slot: max_runs is 1.`);
+    });
+
+    it("frees no slot of maxRuns at the end of a chat turn", async () => {
+      const w = wakeup({ id: "w1", reason: "chat-reply", runId: "chat-run", runKind: "chat" });
+      const { polling, turns, slots } = pollOf([w], { maxRuns: 1, runs: [chatRun()] });
+      const turn = deferred();
+      turns.exclusive.mockImplementation(() => turn.promise);
+      slots.resumeStarted("busy");
+      await polling.poll();
+      expect(slots.counts()).toEqual({ maxRuns: 1, active: 1, forced: 0, chats: 1 });
+      turn.resolve();
+      await vi.waitFor(() => expect(slots.counts()).toEqual({ maxRuns: 1, active: 1, forced: 0, chats: 0 }));
+      expect(slots.free()).toBe(false);
+    });
+
+    it("resumes no chat run during a usage-limit pause or a drain", async () => {
+      const w = wakeup({ id: "w1", reason: "chat-reply", runId: "chat-run", runKind: "chat" });
+      for (const options of [{ usage: true }, { drained: true }]) {
+        const { polling, turns } = pollOf([w], { ...options, runs: [chatRun()] });
+        await polling.poll();
+        expect(turns.exclusive).not.toHaveBeenCalled();
+      }
+    });
+  });
+
   describe("the forced slot (WT-817)", () => {
     const FORCED_AT = "2026-11-14T09:00:00.000Z";
     // A resume turn that does not end in the test, so that it keeps its slot.
@@ -306,7 +372,7 @@ describe("createPoll", () => {
       holdTurns(turns);
       await polling.poll();
       expect(turns.exclusive).toHaveBeenCalledWith("run1", expect.any(Function));
-      expect(slots.counts()).toEqual({ maxRuns: 1, active: 1, forced: 0 });
+      expect(slots.counts()).toEqual({ maxRuns: 1, active: 1, forced: 0, chats: 0 });
       // A slot of maxRuns was free, so the poll did not read the run.
       expect(client.runs.get).not.toHaveBeenCalled();
     });
@@ -318,7 +384,7 @@ describe("createPoll", () => {
       slots.resumeStarted("busy");
       await polling.poll();
       expect(turns.exclusive).toHaveBeenCalledWith("run1", expect.any(Function));
-      expect(slots.counts()).toEqual({ maxRuns: 1, active: 2, forced: 1 });
+      expect(slots.counts()).toEqual({ maxRuns: 1, active: 2, forced: 1, chats: 0 });
       expect(slots.waiting()).toBe(false);
       expect(lines).toContain(`runner-restarted ${w.refId}: run run1 is forced, and takes the forced slot: max_runs is 1.`);
     });
@@ -327,7 +393,7 @@ describe("createPoll", () => {
       const w = wakeup({ id: "w1", reason: "runner-restarted", runId: "run1" });
       const { polling, turns, slots, lines } = pollOf([w], { maxRuns: 1, runs: [run({ id: "run1", forcedAt: FORCED_AT })] });
       slots.resumeStarted("busy");
-      slots.resumeStarted("other-forced", true);
+      slots.resumeStarted("other-forced", "forced");
       await polling.poll();
       expect(turns.exclusive).not.toHaveBeenCalled();
       expect(slots.waiting()).toBe(true);
