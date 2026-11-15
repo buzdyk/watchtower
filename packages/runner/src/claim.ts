@@ -189,6 +189,11 @@ export function createClaim({
       // Each watch has an issue apart from an ops or a check watch (ADR 0038), and the supervisor claims the ops runs.
       if (!r.issue) throw new Error(`The ${r.kind} run has no issue.`);
       const issue = await step(linear.getIssue(r.issue));
+      // The API queues a handoff, merge or answer run with no check of the issue, and its store can be one sync old.
+      // The live issue decides, as for a scoping or dev run: a closed issue gets no worktree, no fetch and no turn.
+      if ((r.kind === "handoff" || r.kind === "merge" || r.kind === "answer") && isClosed(issue)) {
+        throw new Error(`${issue.key} is ${issue.status || "closed"}. A ${r.kind} run needs an open issue.`);
+      }
       // Linear derives the branch name from the title, so a new title after the dev run gives another name. The
       // branch of the newest run of the watch that has one wins: the dev run made it, and its PR is on it.
       const watch = await step(client.watches.get(r.watchId!));
