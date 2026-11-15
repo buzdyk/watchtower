@@ -908,14 +908,14 @@ check "a SIGHUP during the install: the undo removes the worktree and the branch
   '[ "$started" = yes ] && [ $rc -ne 0 ] && [ ! -e "$repo/.worktrees/hup" ] && ! git -C "$repo" show-ref --verify --quiet refs/heads/hup'
 touch "$tmp/install-gate"
 
-# A SIGTERM while git worktree add -b runs: git made the branch, and the worktree can be there.
-# A git on PATH runs the real git worktree add, then waits for a gate file.
+# A SIGTERM while git worktree add runs for a new branch: the script made the branch, and the
+# worktree can be there. A git on PATH runs the real git worktree add, then waits for a gate file.
 real_git=$(command -v git)
 mkdir -p "$tmp/gitbin"
 cat >"$tmp/gitbin/git" <<STUB
 #!/bin/bash
 "$real_git" "\$@"; rc=\$?
-if [ "\$1 \$2" = "worktree add" ] && [[ " \$* " == *" -b "* ]]; then
+if [ "\$1 \$2" = "worktree add" ]; then
   echo added >>"$tmp/git-log"
   i=0; while [ ! -e "$tmp/git-gate" ] && [ \$i -lt 100 ]; do sleep 0.1; i=\$((i + 1)); done
 fi
@@ -935,11 +935,12 @@ touch "$tmp/git-gate"
 
 # Two runs with the same NAME or BRANCH: the other run adds its worktree between the checks of
 # this run and its git worktree add. git worktree add fails, and the undo removes nothing of the
-# other run. A git on PATH makes the other worktree with the real git, then runs the real add.
+# other run. A git on PATH makes the other worktree with the real git at the first git branch
+# --track or --no-track, or git worktree add, of the script, then runs the real command.
 mkdir -p "$tmp/racebin"
 cat >"$tmp/racebin/git" <<STUB
 #!/bin/bash
-if [ "\$1 \$2" = "worktree add" ] && [ ! -e "$tmp/race-done" ]; then
+if [[ "\$1 \$2" == "worktree add" || "\$1 \$2" == "branch --track" || "\$1 \$2" == "branch --no-track" ]] && [ ! -e "$tmp/race-done" ]; then
   : >"$tmp/race-done"
   "$real_git" worktree add --quiet -b "\$RACE_BRANCH" "\$RACE_PATH" >/dev/null 2>&1
   echo other >"\$RACE_PATH/other.txt"
@@ -950,7 +951,7 @@ chmod +x "$tmp/racebin/git"
 rm -f "$tmp/race-done"
 out=$(PATH="$tmp/racebin:$PATH" RACE_BRANCH=race-other RACE_PATH=.worktrees/race-a mw NAME=race-a 2>&1); rc=$?
 check "another run adds the same path first: exit 1, its worktree, its file and its branch stay" \
-  '[ $rc -ne 0 ] && [ "$(cat "$repo/.worktrees/race-a/other.txt" 2>/dev/null)" = other ] && [ "$(git -C "$repo/.worktrees/race-a" branch --show-current 2>/dev/null)" = race-other ] && git -C "$repo" show-ref --verify --quiet refs/heads/race-other'
+  '[ $rc -ne 0 ] && [ "$(cat "$repo/.worktrees/race-a/other.txt" 2>/dev/null)" = other ] && [ "$(git -C "$repo/.worktrees/race-a" branch --show-current 2>/dev/null)" = race-other ] && git -C "$repo" show-ref --verify --quiet refs/heads/race-other && ! git -C "$repo" show-ref --verify --quiet refs/heads/race-a'
 rm -f "$tmp/race-done"
 out=$(PATH="$tmp/racebin:$PATH" RACE_BRANCH=race-b RACE_PATH=.worktrees/race-b-other mw NAME=race-b 2>&1); rc=$?
 check "another run checks out the same BRANCH first: exit 1, its worktree, its file and the branch stay" \

@@ -162,10 +162,12 @@ fi
 
 # Remove a worktree that this run added, and a branch that it made, when the run fails.
 # Else the next run finds the worktree, changes nothing, and the worktree has no own .env
-# or no dependencies. adding and made_branch are set before git worktree add: a signal can
-# stop git after it made the worktree or the branch. Another run with the same NAME or BRANCH
-# can make $WT or the branch after the checks of this run. Then git worktree add fails and the
-# worktree or the branch is of the other run, so add_worktree clears adding and made_branch.
+# or no dependencies. made_branch is set before git branch, and adding before git worktree add:
+# a signal can stop git after it made the branch or the worktree. Another run with the same NAME
+# or BRANCH can make $WT or the branch after the checks of this run. Then git branch or git
+# worktree add fails and the branch or the worktree is of the other run, so make_branch clears
+# made_branch and add_worktree clears adding. The undo then still deletes the branch that this
+# run made.
 added=""
 adding=""
 made_branch=""
@@ -178,14 +180,18 @@ undo() {
   [[ $rc -ne 0 && -n "$added$adding$made_branch" ]] || return 0
   set +e
   trap - ERR
-  echo "scripts/worktree: removing $WT after the failure." >&2
-  git worktree remove --force "$WT" >/dev/null 2>&1 || rm -rf "$WT"
-  git worktree prune >/dev/null 2>&1 || echo "WARN: git worktree prune failed." >&2
+  # With no added or adding, $WT is not of this run: it can be the worktree of another run.
+  if [[ -n "$added$adding" ]]; then
+    echo "scripts/worktree: removing $WT after the failure." >&2
+    git worktree remove --force "$WT" >/dev/null 2>&1 || rm -rf "$WT"
+    git worktree prune >/dev/null 2>&1 || echo "WARN: git worktree prune failed." >&2
+  fi
   # git branch -D refuses a branch that a registered worktree uses. update-ref deletes it then.
   if [[ -n "$made_branch" ]]; then
     git branch -D "$BRANCH" >/dev/null 2>&1 ||
       git update-ref -d "refs/heads/$BRANCH" ||
       echo "WARN: the branch $BRANCH is not deleted." >&2
+    [[ -n "$added$adding" ]] || echo "scripts/worktree: deleted the branch $BRANCH after the failure." >&2
   fi
 }
 trap undo EXIT
@@ -197,18 +203,34 @@ trap 'trap "" HUP INT TERM; exit 129' HUP
 trap 'trap "" HUP INT TERM; exit 130' INT
 trap 'trap "" HUP INT TERM; exit 143' TERM
 
-# git worktree add with the arguments. When git fails and no signal stopped it, git made nothing,
-# and the undo must not remove the worktree or the branch of another run. A git that a signal
-# stopped exits with 128 + the signal: then the undo removes what git made.
+# git branch with the arguments, for a new branch $BRANCH. When git fails and no signal stopped
+# it, git made no branch: $BRANCH can be the branch of another run, and the undo must not delete
+# it. A git that a signal stopped exits with 128 + the signal: then the undo deletes the branch.
+make_branch() {
+  local rc=0
+  made_branch=1
+  git branch "$@" || rc=$?
+  [[ $rc -ne 0 ]] || return 0
+  case $rc in
+    129 | 130 | 143) exit "$rc" ;;
+  esac
+  made_branch=""
+  fail "git branch failed (exit $rc)."
+}
+
+# git worktree add with the arguments, with no -b: make_branch makes a new branch first. When git
+# fails and no signal stopped it, git made no worktree: $WT can be the worktree of another run,
+# and the undo must not remove it. The undo still deletes a branch that this run made. A git that
+# a signal stopped exits with 128 + the signal: then the undo removes what git made.
 add_worktree() {
   local rc=0
+  adding=1
   git worktree add "$@" || rc=$?
   [[ $rc -ne 0 ]] || return 0
   case $rc in
     129 | 130 | 143) exit "$rc" ;;
   esac
   adding=""
-  made_branch=""
   fail "git worktree add failed (exit $rc)."
 }
 
@@ -249,7 +271,6 @@ if git show-ref --verify --quiet "refs/heads/$BRANCH"; then
   # git worktree add first: it refuses a branch that another worktree uses, also in a rebase,
   # where git worktree list shows that worktree as detached. Then no other worktree has the
   # branch that the fast-forward moves.
-  adding=1
   add_worktree "$WT" "$BRANCH"
   added=1
   # After a prune, the local branch can be behind origin. A session on old commits makes a
@@ -320,17 +341,15 @@ if git show-ref --verify --quiet "refs/heads/$BRANCH"; then
   fi
 elif git show-ref --verify --quiet "refs/remotes/origin/$BRANCH"; then
   echo "==> $WT on the branch $BRANCH from origin/$BRANCH"
-  adding=1
-  made_branch=1
-  add_worktree --track -b "$BRANCH" "$WT" "origin/$BRANCH"
+  make_branch --track "$BRANCH" "origin/$BRANCH"
+  add_worktree "$WT" "$BRANCH"
 else
   git rev-parse --verify --quiet "$BASE^{commit}" >/dev/null || fail "BASE '$BASE' is not a commit."
   echo "==> $WT on the new branch $BRANCH from $BASE"
   # --no-track: the new branch does not track BASE (origin/main), so a plain `git push` or
   # `git pull` does not go to main.
-  adding=1
-  made_branch=1
-  add_worktree --no-track -b "$BRANCH" "$WT" "$BASE"
+  make_branch --no-track "$BRANCH" "$BASE"
+  add_worktree "$WT" "$BRANCH"
 fi
 added=1
 
