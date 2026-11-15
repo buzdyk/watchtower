@@ -368,13 +368,13 @@ export const watches = pgTable(
     startedVia: text("started_via").$type<Via>(),
     // Who marked the watch done, and the via: Mark done, or the Drop or the File of the last unfiled extraction that
     // closes the watch (closeIfNoBlocker), or watchtower with a null via for the end of an issue that left its team
-    // (doneReason). Null for a watch from before the columns, for an open watch and for each other done. The feed gives the actor user to a null done of no merge and no ops or check run. Watch does not
-    // show them.
+    // (doneReason). Null for a watch from before the columns, for an open watch and for each other done. The feed gives
+    // the actor user to a null done of no merge and no ops or check run. Watch does not show them.
     doneBy: text("done_by").$type<Actor>(),
     doneVia: text("done_via").$type<Via>(),
     // Why Watch Tower ended the watch: left-team when its issue left its team (endWatchesOf), with the doneBy
-    // watchtower. Null for each other done, for an open watch, and for an end from before the column that the
-    // migration did not find. Each other write of doneAt writes null. Watch does not show it.
+    // watchtower. Null for each other done, for an open watch, and for an end from before the column that the migration
+    // did not find. Watch does not show it.
     doneReason: text("done_reason").$type<DoneReason>(),
     // True: each handoff run of the watch gets the full shape (Watch.fullHandoff). False for a watch from before the column.
     fullHandoff: boolean("full_handoff").notNull().default(false),
@@ -490,12 +490,12 @@ export const runs = pgTable(
     // Run does not show them.
     turnWakeupId: text("turn_wakeup_id"),
     turnRunner: text("turn_runner"),
-    // When the user, the overseer or the api stopped the run. The lock of the stop: no later change of status,
+    // When the user, the overseer or Watch Tower stopped the run. The lock of the stop: no later change of status,
     // heartbeat or wakeup makes the run active again.
     stoppedAt: timestamptz("stopped_at"),
-    // Who stopped the run with POST /runs/:id/stop (the user or the overseer), and the via of the stop. Null for a
-    // run from before the columns, and for a stop of the api: the feed gives such a stop the actor user.
-    // Run does not show them.
+    // Who stopped the run, and the via of the stop: the user or the overseer (POST /runs/:id/stop), or watchtower when
+    // the issue of the watch left its team (endWatchesOf). Null for a run from before the columns: the feed gives such
+    // a stop the actor user. Run does not show them.
     stoppedBy: text("stopped_by").$type<Actor>(),
     stoppedVia: text("stopped_via").$type<Via>(),
     // The bundle version that the turn loaded (ADR 0034). The claim sets it null. The change to running of a

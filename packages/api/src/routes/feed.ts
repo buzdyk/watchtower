@@ -62,8 +62,7 @@ const UNION = `
 -- A chat turn that ends in its status before the turn sets status_at back to the end before the turn. Thus its wakeup
 -- is not before the end, and the event stays at that end. A run that has stopped_at stopped, and its actor is
 -- stopped_by: the user or the overseer (POST /runs/:id/stop), or Watch Tower when the issue of the watch left its
--- team (endWatchesOf). A stop from before stopped_by has the actor user, except the stops of an issue that left its
--- team: the migration of done_reason gave them the actor watchtower.
+-- team (endWatchesOf). A stop from before stopped_by has the actor user.
 SELECT 'run:' || r.id || '-' || r.status AS id, 1 AS r, r.status_at AS at,
   CASE WHEN r.stopped_at IS NOT NULL THEN coalesce(r.stopped_by, 'user') ELSE 'agent' END AS actor,
   CASE WHEN r.stopped_at IS NOT NULL THEN r.stopped_via END AS via, 'run-' || r.status AS kind,

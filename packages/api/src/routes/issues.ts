@@ -73,11 +73,11 @@ async function deleteWatchedSightingsOf(tx: Store, keys: string[]) {
 
 // The issue of each key left its team (ADR 0033). The open watch of the key ends with doneAt and the doneReason
 // left-team, and its active runs stop with ISSUE_LEFT_TEAM (stopRun). Watch Tower is the writer of both (doneBy,
-// stoppedBy), so the feed does not give this end to the user. A publish of a draft of the run that waits for the runner fails first with
-// PUBLISH_ISSUE_LEFT_TEAM (failPublishesOf): the runner of the old team cannot write the issue. The watch keeps the
-// key: a move back does not open it again, and reopen gives 409 while the issue has another key. As in Mark done,
-// the waits close (closeWaits), and a watch with no PR drops its waiting checks (dropChecks). The caller deletes the
-// watched sighting of the watch before this call (deleteWatchedSightingsOf).
+// stoppedBy), so the feed does not give this end to the user. A publish of a draft of the run that waits for the runner
+// fails first with PUBLISH_ISSUE_LEFT_TEAM (failPublishesOf): the runner of the old team cannot write the issue. The
+// watch keeps the key: a move back does not open it again, and reopen gives 409 while the issue has another key. As in
+// Mark done, the waits close (closeWaits), and a watch with no PR drops its waiting checks (dropChecks). The caller
+// deletes the watched sighting of the watch before this call (deleteWatchedSightingsOf).
 async function endWatchesOf(tx: Store, keys: string[]) {
   if (!keys.length) return;
   const open = await tx
