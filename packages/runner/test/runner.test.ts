@@ -2614,6 +2614,47 @@ describe("a resume on a closed issue", () => {
     },
   );
 
+  // A lasting error of the read refuses the wakeup of a handoff, merge or answer run as for a closed issue (WT-702).
+  it.each(prKinds)(
+    "gives no turn to an interrupted $kind run on an issue that the runner cannot read, fails the run, then acks",
+    async (k) => {
+      const { fake, runner, calls, linear } = setup(async function* () {
+        yield init("sdk-1");
+        yield result();
+      });
+      const gone = "Linear could not get WT-12: Entity not found: Issue";
+      linear.getIssue.mockRejectedValue(new LinearLastingError(gone));
+      fake.runs.get.mockResolvedValue(stored({ kind: k.kind, status: "interrupted", ...k.over }));
+      fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "runner-restarted", refId: "run1" })]);
+      await runner.poll();
+      await runner.idle();
+      expect(linear.getIssue).toHaveBeenCalledWith("WT-12");
+      expect(calls).toHaveLength(0);
+      expect(fake.runs.update.mock.calls).toEqual([
+        ["run1", { status: "failed", error: `${gone}. A ${k.kind} run needs an issue that the runner can read.` }],
+      ]);
+      expect(fake.wakeups.ack.mock.calls).toEqual([["w1"]]);
+      expect(fake.runs.update.mock.invocationCallOrder[0]!).toBeLessThan(fake.wakeups.ack.mock.invocationCallOrder[0]!);
+    },
+  );
+
+  // Another error of the read keeps the wakeup of a handoff, merge or answer run: a later poll tries it again.
+  it.each(prKinds)("keeps a runner-restarted wakeup of an interrupted $kind run with no turn and no ack when the read fails", async (k) => {
+    const { fake, runner, calls, linear } = setup(async function* () {
+      yield init("sdk-1");
+      yield result();
+    });
+    linear.getIssue.mockRejectedValue(new Error("Linear could not get WT-12: Service unavailable"));
+    fake.runs.get.mockResolvedValue(stored({ kind: k.kind, status: "interrupted", ...k.over }));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "runner-restarted", refId: "run1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(linear.getIssue).toHaveBeenCalledWith("WT-12");
+    expect(calls).toHaveLength(0);
+    expect(fake.runs.update).not.toHaveBeenCalled();
+    expect(fake.wakeups.ack).not.toHaveBeenCalled();
+  });
+
   // The change to running shows that the check let the run pass. A handoff, merge or answer run needs more fakes
   // for its turn.
   it.each(prKinds)("reads the open issue of a $kind run and resumes it", async (k) => {
