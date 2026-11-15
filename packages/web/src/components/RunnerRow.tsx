@@ -25,13 +25,15 @@ export function RepoOf({ team }: { team: string }) {
   return report.repo ? <code>{report.repo}</code> : <span>repo unknown</span>;
 }
 
-// The agent turns of the runner of the team from its last report: the active turns of max_runs, and the turns in the
-// forced slot, which can take the count over max_runs. Nothing for a report with no slots, from an older runner.
+// The agent turns of the runner of the team from its last report: the active turns of max_runs, the turns in the
+// forced slot, which can take the count over max_runs, and the chat turns, which take no slot (WT-929). Nothing for a
+// report with no slots, from an older runner.
 function TurnsOf({ slots }: { slots: RunnerReport["slots"] | undefined }) {
   if (!slots) return null;
   return (
     <span>
       {slots.active} of {slots.maxRuns} turns{slots.forced > 0 && ` (${slots.forced} forced)`}
+      {slots.chats > 0 && `, ${slots.chats} ${slots.chats === 1 ? "chat" : "chats"}`}
     </span>
   );
 }
