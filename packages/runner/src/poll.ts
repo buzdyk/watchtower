@@ -286,9 +286,11 @@ export function createPoll({
           return "failed";
         }
         // The update comes before the acks, as for a run with no session. On a retry after a lost response, the
-        // update also ends the running status of the first try.
+        // update also ends the running status of the first try. The same write answers each open question of the
+        // run, with no wakeup: the failed run reads no answer, and an open question would block Mark done (WT-704).
         const error = `${issue.key} is ${status}. A ${r.kind === "scoping" ? "scoping" : "dev"} run needs an open issue.`;
-        await client.runs.update(r.id, { status: "failed", error });
+        const closeQuestions = `${issue.key} is ${status} in Linear. No run reads this answer.`;
+        await client.runs.update(r.id, { status: "failed", error, closeQuestions });
         readBefore.delete(wakeups[0]!.id);
         for (const w of wakeups) blocked.delete(w.id);
         for (const w of wakeups) await client.wakeups.ack(w.id);

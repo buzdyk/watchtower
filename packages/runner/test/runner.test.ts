@@ -2317,14 +2317,21 @@ describe("a resume on a closed issue", () => {
     });
 
     it.each(answerReasons.flatMap((reason) => closed.map((found) => [reason, found.status, found] as const)))(
-      "gives no turn to a %s wakeup on a %s issue, fails the run, then acks",
+      "gives no turn to a %s wakeup on a %s issue, fails the run and closes its open questions, then acks",
       async (reason, status, found) => {
         const { fake, runner, calls } = resumeSetup(kind, reason, found);
         await runner.poll();
         await runner.idle();
         expect(calls).toHaveLength(0);
         expect(fake.runs.update.mock.calls).toEqual([
-          ["run1", { status: "failed", error: `WT-12 is ${status}. A ${kind.name} run needs an open issue.` }],
+          [
+            "run1",
+            {
+              status: "failed",
+              error: `WT-12 is ${status}. A ${kind.name} run needs an open issue.`,
+              closeQuestions: `WT-12 is ${status} in Linear. No run reads this answer.`,
+            },
+          ],
         ]);
         expect(fake.wakeups.ack.mock.calls).toEqual([["w1"]]);
         expect(fake.runs.update.mock.invocationCallOrder[0]!).toBeLessThan(fake.wakeups.ack.mock.invocationCallOrder[0]!);
@@ -2332,6 +2339,35 @@ describe("a resume on a closed issue", () => {
         expect(fake.drafts.complete).not.toHaveBeenCalled();
       },
     );
+
+    // An interrupted or waiting run can have an open question. The failed update closes it, so it does not block
+    // Mark done (WT-704). A refused chat-reply keeps it: the run keeps its status.
+    it.each(["runner-restarted", "usage-limit", "review-answered", "review-disputed"])(
+      "closes the open question of the run with the failed update of a refused %s wakeup",
+      async (reason) => {
+        const { fake, runner, calls } = resumeSetup(kind, reason, closed[0]!);
+        openQuestion(fake);
+        await runner.poll();
+        await runner.idle();
+        expect(calls).toHaveLength(0);
+        expect(fake.runs.update).toHaveBeenCalledExactlyOnceWith("run1", {
+          status: "failed",
+          error: `WT-12 is Done. A ${kind.name} run needs an open issue.`,
+          closeQuestions: "WT-12 is Done in Linear. No run reads this answer.",
+        });
+        expect(fake.wakeups.ack.mock.calls).toEqual([["w1"]]);
+      },
+    );
+
+    it("sends no closeQuestions for a refused chat-reply on a run with an open question", async () => {
+      const { fake, runner, calls } = resumeSetup(kind, "chat-reply", closed[0]!);
+      openQuestion(fake);
+      await runner.poll();
+      await runner.idle();
+      expect(calls).toHaveLength(0);
+      expect(fake.runs.update).not.toHaveBeenCalled();
+      expect(fake.wakeups.ack.mock.calls).toEqual([["w1", { delivered: false }]]);
+    });
 
     // The poll gives both answers to one resume. The update comes before the first ack.
     it("fails the run, then acks each answer of a refused batch", async () => {
