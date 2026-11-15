@@ -2941,6 +2941,12 @@ html:has(.bundle-save-bar) {
   color: var(--gray-11);
 }
 
+.process-open-prs {
+  margin: 0 0 var(--space-4);
+  padding: 0;
+  list-style: none;
+}
+
 .process-machine {
   margin-top: var(--space-4);
 }
@@ -3375,6 +3381,34 @@ html:has(.bundle-save-bar) {
   font-weight: 600;
 }
 
+/* The Health tab of the Ops page: the runs by kind, the failures by error, the restarts and the heartbeat gaps. */
+.ops-health h3 {
+  margin: var(--space-4) 0 var(--space-2);
+  font-size: var(--text-md);
+}
+
+.health-slots :is(th, td) {
+  padding: var(--space-1) var(--space-3) var(--space-1) 0;
+  text-align: left;
+}
+
+.health-slots td {
+  font-variant-numeric: tabular-nums;
+}
+
+.health-failures p {
+  margin: 0;
+}
+
+.health-failures code {
+  overflow-wrap: anywhere;
+}
+
+.health-list {
+  margin: 0;
+  padding-left: var(--space-5);
+}
+
 /* The Metrics page: the filters in one row, and one section for each group. The tables scroll to the side on a narrow
    screen. */
 .metrics-filters {
@@ -3437,4 +3471,16 @@ html:has(.bundle-save-bar) {
   margin-right: 0.15em;
   color: var(--gray-11);
   cursor: help;
+}
+
+.metrics-other-model {
+  color: var(--attention-fg);
+  font-weight: 600;
+  cursor: help;
+}
+
+/* The names of the other models of a key, after the mark. */
+.metrics-other-models {
+  color: var(--gray-11);
+  font-size: var(--text-xs);
 }

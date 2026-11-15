@@ -391,7 +391,7 @@ describe("startRun", () => {
       yield result();
     }, 60_000, env);
     expect(await runner.startRun(claimed, start)).toBe("done");
-    expect(calls[0]!.options.env).toEqual({ HOME: "/home/agent", WATCHTOWER_RUN: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1", VITEST_MAX_WORKERS: "2", WATCHTOWER_RUN_ID: claimed.id });
+    expect(calls[0]!.options.env).toEqual({ HOME: "/home/agent", WATCHTOWER_RUN: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1", WATCHTOWER_RUN_ID: claimed.id, VITEST_MAX_WORKERS: "2" });
   });
 
   it("masks the runner secrets in the error when the query throws", async () => {

@@ -139,10 +139,12 @@ type Fields = {
   fullReviewPaths: string;
   testPaths: string;
   maxRuns: string;
+  maxOpenPrs: string;
   releaseCheckWrites: "off" | "on";
   outputProofThreshold: string;
   lightReviewThreshold: string;
   skimMaxLines: string;
+  maxHandoffRounds: string;
   // The text of the model and the effort of each kind of the Run models table. "": the SDK default.
   runModels: Record<ModelKind, { model: string; effort: Effort | "" }>;
 };
@@ -158,10 +160,12 @@ const fieldsOf = (s: TeamSettings): Fields => ({
   fullReviewPaths: s.fullReviewPaths.join("\n"),
   testPaths: s.testPaths.join("\n"),
   maxRuns: String(s.maxRuns),
+  maxOpenPrs: s.maxOpenPrs === null ? "" : String(s.maxOpenPrs),
   releaseCheckWrites: s.releaseCheckWrites ? "on" : "off",
   outputProofThreshold: String(s.outputProofThreshold),
   lightReviewThreshold: String(s.lightReviewThreshold),
   skimMaxLines: String(s.skimMaxLines),
+  maxHandoffRounds: String(s.maxHandoffRounds),
   runModels: Object.fromEntries(
     MODEL_KINDS.map((kind) => [kind, { model: s.runModels[kind]?.model ?? "", effort: s.runModels[kind]?.effort ?? "" }]),
   ) as Fields["runModels"],
@@ -186,8 +190,11 @@ function fieldErrors(fields: Fields): Partial<Record<SettingKey, string>> {
   }
   const maxRuns = wholeNumber(fields.maxRuns, 1);
   if (maxRuns === null || Number.isNaN(maxRuns)) errors.maxRuns = "Give a whole number of 1 or more.";
+  if (Number.isNaN(wholeNumber(fields.maxOpenPrs, 1))) errors.maxOpenPrs = "Give a whole number of 1 or more, or leave it empty.";
   const skimMaxLines = wholeNumber(fields.skimMaxLines, 0);
   if (skimMaxLines === null || Number.isNaN(skimMaxLines)) errors.skimMaxLines = "Give a whole number of 0 or more.";
+  const maxHandoffRounds = wholeNumber(fields.maxHandoffRounds, 0);
+  if (maxHandoffRounds === null || Number.isNaN(maxHandoffRounds)) errors.maxHandoffRounds = "Give a whole number of 0 or more.";
   for (const key of THRESHOLDS) if (Number.isNaN(threshold(fields[key]))) errors[key] = "Give a number from 0 to 1.";
   return errors;
 }
@@ -202,16 +209,18 @@ const settingsOf = (fields: Fields): TeamSettings => ({
   fullReviewPaths: holdGlobs(fields.fullReviewPaths),
   testPaths: holdGlobs(fields.testPaths),
   maxRuns: wholeNumber(fields.maxRuns, 1)!,
+  maxOpenPrs: wholeNumber(fields.maxOpenPrs, 1),
   releaseCheckWrites: fields.releaseCheckWrites === "on",
   outputProofThreshold: threshold(fields.outputProofThreshold),
   lightReviewThreshold: threshold(fields.lightReviewThreshold),
   skimMaxLines: wholeNumber(fields.skimMaxLines, 0)!,
+  maxHandoffRounds: wholeNumber(fields.maxHandoffRounds, 0)!,
   runModels: runModelsOf(fields.runModels),
 });
 
 const THRESHOLDS = ["outputProofThreshold", "lightReviewThreshold"] as const;
 // The fields of a whole number.
-const NUMBERS = ["maxRuns", "skimMaxLines"] as const;
+const NUMBERS = ["maxRuns", "maxOpenPrs", "skimMaxLines", "maxHandoffRounds"] as const;
 // The lists of globs, each a textarea with one glob on each line.
 const GLOB_LISTS = ["mergeHoldPaths", "fullReviewPaths", "testPaths"] as const;
 
@@ -226,6 +235,8 @@ const HINTS: Record<SettingKey, string> = {
   testPaths:
     "One glob on each line, from the repo root. The lines of a file of a glob are test lines: the size rule does not count them, and Jev gets them apart from the code lines. A path of no glob counts as code. Keep the globs narrow: a glob that matches code takes that code out of the size.",
   maxRuns: "The most agent turns of the runner at a time, besides the forced slot and the chat turns. The --max-runs flag of serve goes over it.",
+  maxOpenPrs:
+    "The most open PRs of the team: the PRs that are not merged and not closed, and the dev runs that run or are interrupted and have no PR yet. At the limit, the runner starts no new dev run: the open PRs get the runs for their handoffs and merges. A dev run that a person forces does not wait. Empty: no limit.",
   releaseCheckWrites: `On: a check run gets the test tools. They write only to the test PR, the open PR of the branch ${RELEASE_TEST_BRANCH}. The runner opens the PR, its issue and its watch when there is none, and never merges it. Off: a check run only reads.`,
   outputProofThreshold:
     "From 0 to 1. A handoff run gets output proof, with no screenshots, when Jev gives output proof a probability at or above it. With output proof, the size rule gives skim review to a branch with no more changed lines in its code files than the skim size limit, when the PR touches no full review path.",
@@ -233,6 +244,8 @@ const HINTS: Record<SettingKey, string> = {
     "From 0 to 1. A handoff run gets light review when Jev gives light review a probability at or above it, and the PR touches no full review path, unless the size rule gives skim review.",
   skimMaxLines:
     "A whole number of 0 or more. A handoff run with output proof gets skim review when the added and removed lines of the code files of its branch are at most this number (the lines of the test paths do not count), and the PR touches no full review path.",
+  maxHandoffRounds:
+    "A whole number of 0 or more. The most review rounds of a handoff run after its first review: each round fixes the open blockers and reviews the fixes again, and when the run fixes a blocker of the first review, those fixes are round 1. A fix of non-blocking findings alone is no round. After the last round, each open blocker goes to you as a question. With 0, the run fixes no blocker: each blocker of the first review goes to you as a question.",
   runModels:
     "The model and the effort of each turn of a run of the kind, and of its search session. An empty model or the default effort: the default of the Agent SDK. A model that the SDK does not know fails the turn. A change applies to the next turn.",
 };
@@ -259,7 +272,7 @@ const issueKey = (path: string): SettingKey | null => {
   return root === "settings" && key && key in SETTING_LABELS ? (key as SettingKey) : null;
 };
 
-// One Save sends the note and all thirteen keys as one new version, with base the number of the current version. newest
+// One Save sends the note and each key of the settings as one new version, with base the number of the current version. newest
 // is the number of the newest version of the list, which loads again on a new version.
 function SettingsForm({
   team,

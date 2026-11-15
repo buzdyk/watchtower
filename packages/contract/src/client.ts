@@ -460,11 +460,12 @@ export function createClient(options: ClientOptions) {
       // not parse. UnreadableBodyError when the body is not JSON. Without kind: never an ops run (the runner).
       // kind ops: only an ops run (the supervisor). runner: the turn of the claimed run is of this process. team:
       // only a run of a watch of the team. forced: only a forced run, for the forced slot of the runner. Without it,
-      // the forced runs come first. chat: only a chat run. Without it, never a chat run.
-      claim: async ({ forced, chat, ...params }: s.ClaimQuery): Promise<s.Run | null> => {
+      // the forced runs come first. chat: only a chat run. Without it, never a chat run. skipDev: no dev run that is
+      // not forced.
+      claim: async ({ forced, chat, skipDev, ...params }: s.ClaimQuery): Promise<s.Run | null> => {
         const json = await request(
           "POST",
-          `/runs/claim${query({ ...params, forced: forced ? "true" : undefined, chat: chat ? "true" : undefined })}`,
+          `/runs/claim${query({ ...params, forced: forced ? "true" : undefined, chat: chat ? "true" : undefined, skipDev: skipDev ? "true" : undefined })}`,
         );
         if (json === undefined) return null;
         return readRunOrThrow(json);
@@ -521,6 +522,10 @@ export function createClient(options: ClientOptions) {
       // pending wakeups end, and the runner gets a run-stopped wakeup.
       // 409 for another status, an ops run, or while a publish of the draft of the run waits for the runner.
       stop: (runId: string) => call("POST", `/runs/${id(runId)}/stop`, s.Run),
+      // The user cancels a queued run that is not an ops run. The run fails with CANCELED_BY_USER, or
+      // CANCELED_BY_OVERSEER for a cancel of the overseer (ADR 0040), and gets stoppedAt: no claim takes it. Its pending
+      // wakeups end. 409 for another status, for example when a claim came first, and for an ops run.
+      cancel: (runId: string) => call("POST", `/runs/${id(runId)}/cancel`, s.Run),
       // The user starts a queued run now, past max_runs: the run gets forcedAt, and the runner gives it a free slot or
       // its one forced slot. A forced run stays forced: a second call gives the run as it is. 409 for a run that is not
       // queued, and for an ops run.
@@ -707,6 +712,10 @@ export function createClient(options: ClientOptions) {
       settingsVersions: (team: s.Team) => call("GET", `/teams/${id(team)}/settings/versions`, z.array(settings.SettingsVersion)),
       settingsVersion: (team: s.Team, number: number) =>
         call("GET", `/teams/${id(team)}/settings/versions/${number}`, settings.SettingsVersion),
+      // The live state of the runner of the team. since: the start of the window of the restarts and the gaps, now - 24 h
+      // when not given.
+      health: (team: s.Team, params: s.HealthQuery = {}, options?: RequestOptions) =>
+        call("GET", `/teams/${id(team)}/health${query(params)}`, s.Health, undefined, options),
     },
     supervisor: {
       // The API keeps only the last report of the supervisor of each team, and stamps the time.
@@ -719,8 +728,11 @@ export function createClient(options: ClientOptions) {
     },
     metrics: {
       // The watches of the team with a merged PR in the range, newest merge first, each with all its runs other than
-      // chat. from defaults to to - 30 days, to to now. 400 when from is after to.
+      // chat and other than a canceled run. from defaults to to - 30 days, to to now. 400 when from is after to.
       prs: (params: s.MetricsQuery) => call("GET", `/metrics/prs${query(params)}`, z.array(s.MetricsPr)),
+      // The hints and the handoff shapes of Jev of the team in the range against the final decision, by Jev model and
+      // week. The same range and the same 400 as prs.
+      jev: (params: s.MetricsQuery) => call("GET", `/metrics/jev${query(params)}`, s.JevAgreement),
     },
     inProgress: {
       // The watches that are not done, newest first, with the facts that the list shows.
@@ -772,7 +784,7 @@ export function createClient(options: ClientOptions) {
       // Also the wakeups that are not due yet, each with its dueAt. Without kind: no wakeup of an ops run (the
       // runner). kind ops: only the wakeups of ops runs (the supervisor). Read one wakeup at a time: a wakeup that
       // does not parse, such as a reason of a newer api, is not in the list, and the other wakeups are.
-      pending: async (params: Omit<s.ClaimQuery, "forced" | "chat">): Promise<s.Wakeup[]> => {
+      pending: async (params: Omit<s.ClaimQuery, "forced" | "chat" | "skipDev">): Promise<s.Wakeup[]> => {
         const rows = z.array(z.unknown()).parse(await request("GET", `/wakeups${query(params)}`));
         return rows.flatMap((row) => {
           const w = s.Wakeup.safeParse(row);

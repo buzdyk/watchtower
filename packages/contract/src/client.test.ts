@@ -452,6 +452,12 @@ describe("runs.addUsage and usage.prs", () => {
       ["http://api/metrics/prs?team=WT&from=2026-11-01T00%3A00%3A00.000Z", "GET"],
     ]);
   });
+
+  it("gets the Jev agreement with the team and the range in the query", async () => {
+    const { fetch, api } = client(200, { extraction: [], handoff: [] });
+    expect(await api.metrics.jev({ team: "WT", to: "2026-11-15T00:00:00.000Z" })).toEqual({ extraction: [], handoff: [] });
+    expect(fetch.mock.calls.map((c) => [c[0], c[1]?.method])).toEqual([["http://api/metrics/jev?team=WT&to=2026-11-15T00%3A00%3A00.000Z", "GET"]]);
+  });
 });
 
 describe("releases.finish and releases.publish", () => {

@@ -2,6 +2,8 @@ import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   type Actor,
+  CANCELED_BY_OVERSEER,
+  CANCELED_BY_USER,
   type FeedEvent,
   type FeedEventKind,
   type FeedPage,
@@ -63,9 +65,9 @@ const UNION = `
 -- when the runner gave a wakeup of a turn to the agent, and that wakeup came after the claim and before the end.
 -- A chat turn that ends in its status before the turn sets status_at back to the end before the turn. Thus its wakeup
 -- is not before the end, and the event stays at that end. A run that has stopped_at stopped, and its actor is
--- stopped_by: the user or the overseer (POST /runs/:id/stop), or Watch Tower when the issue of the watch left its
--- team (endWatchesOf) or when POST /watches stops the first run (stopFirstRun). A stop from before stopped_by has the
--- actor user.
+-- stopped_by: the user or the overseer (POST /runs/:id/stop or POST /runs/:id/cancel), or Watch Tower when the issue of
+-- the watch left its team (endWatchesOf) or when POST /watches stops the first run (stopFirstRun). A stop from before
+-- stopped_by has the actor user.
 SELECT 'run:' || r.id || '-' || r.status AS id, 1 AS r, r.status_at AS at,
   CASE WHEN r.stopped_at IS NOT NULL THEN coalesce(r.stopped_by, 'user') ELSE 'agent' END AS actor,
   CASE WHEN r.stopped_at IS NOT NULL THEN r.stopped_via END AS via, 'run-' || r.status AS kind,
@@ -275,6 +277,9 @@ function textOf(row: FeedRow, first: { kind: RunKind | null; opsAction: OpsActio
     case "run-done":
       return `${capital(kind)} run done${took}.`;
     case "run-failed":
+      // A run that the user or the overseer canceled while it was queued (POST /runs/:id/cancel): its actor is the
+      // writer of the cancel, and it has no claim, so no duration.
+      if (row.actor !== "agent" && (row.detail === CANCELED_BY_USER || row.detail === CANCELED_BY_OVERSEER)) return `${capital(kind)} run canceled.`;
       return `${capital(kind)} run failed${took}.`;
     case "watch-started":
       if (first?.kind === "ops" && first.opsAction) return `Started the ops action ${first.opsAction}.`;

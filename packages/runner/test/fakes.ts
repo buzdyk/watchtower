@@ -680,7 +680,7 @@ export function fakeClient() {
         unreadable: [] as UnreadableRunError[],
       })),
       get: vi.fn(async (id: string): Promise<Run> => run({ id })),
-      claim: vi.fn(async (_query?: { runner?: string; kind?: "ops" }): Promise<Run | null> => null),
+      claim: vi.fn(async (_query?: { runner?: string; kind?: "ops"; skipDev?: true }): Promise<Run | null> => null),
       // The claims with forced=true (WT-817): the client sends them here, not to claim, so the queue of claim is the
       // queue of the slots of maxRuns.
       forcedClaim: vi.fn(async (_query?: { runner?: string }): Promise<Run | null> => null),
@@ -1096,7 +1096,7 @@ export function fakeClient() {
   const runs = new Proxy(fake.runs, {
     get: (target, key, receiver) =>
       key === "claim"
-        ? ({ forced, chat, ...query }: { forced?: true; chat?: true; runner?: string; kind?: "ops" } = {}) =>
+        ? ({ forced, chat, ...query }: { forced?: true; chat?: true; runner?: string; kind?: "ops"; skipDev?: true } = {}) =>
             forced ? target.forcedClaim(query) : chat ? target.chatClaim(query) : target.claim(query)
         : Reflect.get(target, key, receiver),
   });
@@ -1209,7 +1209,7 @@ export function fakeProcesses() {
 
 // The input of a runner report of the claim, as the runner of the tests sends it: no repo, and the contract version of
 // the runner (ADR 0033).
-export const claimReport = (report: Pick<ReportRunner, "claimStop" | "usageLimit">) => ({ ...report, repo: null, contract: CONTRACT_VERSION, host: null, code: null, runner: expect.any(String), slots: { maxRuns: expect.any(Number), active: expect.any(Number), forced: expect.any(Number), chats: expect.any(Number) } });
+export const claimReport = (report: Pick<ReportRunner, "claimStop" | "usageLimit">) => ({ ...report, openPrs: expect.toBeOneOf([null, expect.any(Object)]), repo: null, contract: CONTRACT_VERSION, host: null, code: null, runner: expect.any(String), slots: { maxRuns: expect.any(Number), active: expect.any(Number), forced: expect.any(Number), chats: expect.any(Number) } });
 
 // The team option of each call of the runner of WT to a route of one team (teamClient).
 export const WT = { team: "WT" } as const;

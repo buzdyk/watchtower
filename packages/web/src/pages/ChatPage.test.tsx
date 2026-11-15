@@ -194,6 +194,29 @@ describe("the chat page", () => {
   });
 });
 
+describe("Cancel", () => {
+  it("cancels a queued chat run with POST /runs/:id/cancel, and Close is then enabled and gets the focus", async ({ signal }) => {
+    const user = setupUser(signal);
+    const queued = run({ id: "r9", watchId: null, chatId: "c1", issue: null, kind: "chat", status: "queued" });
+    const canceled = { ...queued, status: "failed" as const, error: "Canceled by the user.", stoppedAt: queued.updatedAt };
+    const getChat = vi.fn(async () => chatWithRuns({ runs: [queued] }));
+    const client = fakeClient({ getChat, cancelRun: async () => canceled });
+    const v = view(client, "/chats/c1");
+    expect(await v.findByRole("button", { name: "Close" })).toBeDisabled();
+    const cancel = v.getByRole("button", { name: "Cancel run" });
+    expect(v.getByRole("complementary", { name: "Agent status" })).toContainElement(cancel);
+    expect(cancel).toHaveAttribute("title", "Cancel the queued run");
+    expect(v.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
+    await user.click(cancel);
+    getChat.mockImplementation(async () => chatWithRuns({ runs: [canceled] }));
+    await user.click(v.getByRole("button", { name: "Confirm" }));
+    expect(client.runs.cancel).toHaveBeenCalledWith("r9");
+    await waitFor(() => expect(v.getByRole("button", { name: "Close" })).toBeEnabled());
+    expect(v.getByRole("button", { name: "Close" })).toHaveFocus();
+    expect(v.queryByRole("button", { name: "Cancel run" })).not.toBeInTheDocument();
+  });
+});
+
 describe("Stop", () => {
   it.for(["running", "interrupted"] as const)(
     "stops a %s chat run with POST /runs/:id/stop, and Close is then enabled and gets the focus",
@@ -483,8 +506,8 @@ describe("the Chats page", () => {
     const client = fakeClient({
       chats: async (params) =>
         params?.closed
-          ? [chatListItem({ id: "c2", title: "Old chat", closedAt: "2026-10-20T11:00:00.000Z", latestRun: { status: "done" } })]
-          : [chatListItem({ extractions: { filed: 1, total: 3 }, latestRun: { status: "waiting" } })],
+          ? [chatListItem({ id: "c2", title: "Old chat", closedAt: "2026-10-20T11:00:00.000Z", latestRun: { status: "done", stoppedAt: null, error: null } })]
+          : [chatListItem({ extractions: { filed: 1, total: 3 }, latestRun: { status: "waiting", stoppedAt: null, error: null } })],
     });
     const v = view(client, "/");
     // The count of Chats in the nav loads the open chats too. Clear its call, so the assertion below pins the call of the page.

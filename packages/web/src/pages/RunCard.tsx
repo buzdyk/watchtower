@@ -1,7 +1,15 @@
-import { Heart, HeartCrack, HeartPulse, Play, Square } from "lucide-react";
+import { Heart, HeartCrack, HeartPulse, Play, Square, X } from "lucide-react";
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { type HandoffShape, type Run, type ShapeReason } from "@watchtower/contract";
+import {
+  atPrLimit,
+  type HandoffShape,
+  isCanceled,
+  type OpenPrs,
+  prLimitReason,
+  type Run,
+  type ShapeReason,
+} from "@watchtower/contract";
 import { versionPath } from "../bundles.ts";
 import { settingsVersionPath } from "../settings.ts";
 import { useClient } from "../client.tsx";
@@ -15,6 +23,7 @@ import { formatDate, formatDuration, formatRelative } from "../time.ts";
 import { Time } from "../components/Time.tsx";
 import { useNow } from "../useLive.ts";
 import { healthy } from "../stuck.ts";
+import { teamOfIssue, useOpenPrs } from "../runners.tsx";
 
 // The runner reports the stack of a worktree each 30 s (WT-158). After three missed reports, the web app does not
 // trust the last one: the state of the stack is unknown.
@@ -25,16 +34,19 @@ const COPIED_MS = 1500;
 
 type RunCardProps = {
   run: Run;
-  // Gets the failed run after a stop, and the forced run after Start now, so the page shows it before the next load.
+  // Gets the failed run after a stop or a cancel, and the forced run after Start now, so the page shows it before the
+  // next load.
   onStopped?: (run: Run) => void;
   // The PR URL of the watch of the run. The range of a handoff run links to the compare view of its repo. A handoff run
   // opens no PR, so its own prUrl is always null.
   prUrl?: string | null;
 };
 
-// The error of an interrupted run is a reason, not a failure: the runner resumes the run. It shows muted.
+// The error of an interrupted run is a reason, not a failure: the runner resumes the run. It shows muted. A run that the
+// user canceled while it was queued shows as canceled, not failed, and its error shows muted too.
 export function RunCard({ run, onStopped, prUrl = null }: RunCardProps) {
   const kind = run.kind ?? "from status";
+  const status = isCanceled(run) ? "canceled" : run.status;
   const lineId = useId();
   const errorLine = `${lineId}-error`;
   const timeLine = `${lineId}-time`;
@@ -43,7 +55,7 @@ export function RunCard({ run, onStopped, prUrl = null }: RunCardProps) {
       <p className="card-meta">
         <IssueLink issue={run.issue} withTitle />
         <span>{kind}</span>
-        <span className={`badge badge-${run.status}`}>{run.status}</span>
+        <span className={`badge badge-${status}`}>{status}</span>
         <RunHeartbeat run={run} />
       </p>
       <RunIds run={run} />
@@ -51,10 +63,11 @@ export function RunCard({ run, onStopped, prUrl = null }: RunCardProps) {
       <UsageLine usage={run.usage} label="Tokens" />
       <HandoffShapeLine run={run} prUrl={prUrl} />
       <HeldBy run={run} />
+      <WaitsForPrs run={run} />
       <WaitsForCheck run={run} />
       <RunStackLine run={run} />
       {run.error && (
-        <p id={errorLine} className={run.status === "interrupted" ? "run-reason" : "run-error"} tabIndex={-1}>
+        <p id={errorLine} className={run.status === "interrupted" || status === "canceled" ? "run-reason" : "run-error"} tabIndex={-1}>
           {run.error}
         </p>
       )}
@@ -200,14 +213,43 @@ function ShapeAxis({
   );
 }
 
-// A queued run has no runner yet, and the supervisor owns an ops run.
-const stoppable = (run: Run) =>
-  run.kind !== "ops" && (run.status === "running" || run.status === "waiting" || run.status === "interrupted");
+// The supervisor owns an ops run: no stop and no cancel. A running, waiting or interrupted run can stop. A queued run has
+// no runner yet: it can be canceled (POST /runs/:id/cancel), and a claim that comes first gives the cancel a 409.
+const endAction = (run: Run): "stop" | "cancel" | null =>
+  run.kind === "ops"
+    ? null
+    : run.status === "running" || run.status === "waiting" || run.status === "interrupted"
+      ? "stop"
+      : run.status === "queued"
+        ? "cancel"
+        : null;
 
-// The run fails with "Stopped by the user." and never resumes, so the user confirms first. The API error,
-// such as a 409, shows on the row. After a stop, the focus goes to the error line of the run. A run with no
+// The words of Stop and of Cancel. The button of a cancel is Cancel run and the dismiss button of its group is Keep, so
+// that the name does not repeat the Cancel of a form on the same page.
+const END_WORDS = {
+  stop: {
+    button: "Stop",
+    title: "Stop the run",
+    ask: "Stop this run? It ends failed and never resumes.",
+    sending: "Stopping…",
+    dismiss: "Cancel",
+    failed: "Could not stop the run",
+  },
+  cancel: {
+    button: "Cancel run",
+    title: "Cancel the queued run",
+    ask: "Cancel this queued run? It never starts.",
+    sending: "Canceling…",
+    dismiss: "Keep",
+    failed: "Could not cancel the run",
+  },
+} as const;
+
+// Stop of an active run and Cancel of a queued run. A stopped run fails with "Stopped by the user." and never resumes,
+// and a canceled run fails with "Canceled by the user." and never starts, so the user confirms first. The API error,
+// such as a 409, shows on the row. After a stop or a cancel, the focus goes to the error line of the run. A run with no
 // error line gives the focus to its time line. The chat page gives the IDs of its Close button and its title.
-// inline: Stop is an icon button in the row of the agent status, and the confirm group opens in the same row.
+// inline: Stop or Cancel is an icon button in the row of the agent status, and the confirm group opens in the same row.
 export function StopRun({
   run,
   onStopped,
@@ -244,18 +286,20 @@ export function StopRun({
       (document.getElementById(errorLine) ?? document.getElementById(timeLine))?.focus();
   });
 
-  // When the run stops or becomes active again, also by a load, the confirm group closes and the old error goes.
-  // When the run stops with the focus on Stop or in the group, the error line gets the focus.
-  const canStop = stoppable(run);
-  const [wasStoppable, setWasStoppable] = useState(canStop);
-  if (canStop !== wasStoppable) {
-    if (!canStop && stopArea.current?.contains(document.activeElement)) focusNext.current = "error";
-    setWasStoppable(canStop);
+  // When the run stops, starts or becomes active again, also by a load, the confirm group closes and the old error
+  // goes. When the focus is on the button or in the group, it goes to the error line of a run that ended, and to the
+  // new button of a run that can still end, for example to Stop when a claim starts a queued run.
+  const action = endAction(run);
+  const [wasAction, setWasAction] = useState(action);
+  if (action !== wasAction) {
+    if (stopArea.current?.contains(document.activeElement)) focusNext.current = action ? "button" : "error";
+    setWasAction(action);
     setConfirming(false);
     setError(null);
   }
 
-  if (!canStop) return null;
+  if (!action) return null;
+  const words = END_WORDS[action];
 
   const ask = () => {
     setError(null);
@@ -276,7 +320,7 @@ export function StopRun({
     setSending(true);
     setError(null);
     try {
-      const stopped = await client.runs.stop(run.id);
+      const stopped = action === "stop" ? await client.runs.stop(run.id) : await client.runs.cancel(run.id);
       setConfirming(false);
       if (canMoveFocus()) focusNext.current = "error";
       onStopped?.(stopped);
@@ -293,27 +337,31 @@ export function StopRun({
     <div ref={stopArea} className={inline ? "run-stop-inline" : "run-stop"}>
       {confirming ? (
         <div className="watch-confirm" role="group" aria-labelledby={`${id}-confirm`}>
-          <p id={`${id}-confirm`}>Stop this run? It ends failed and never resumes.</p>
+          <p id={`${id}-confirm`}>{words.ask}</p>
           <button ref={confirmButton} type="button" className="primary" disabled={sending} onClick={stop}>
-            {sending ? "Stopping…" : "Confirm"}
+            {sending ? words.sending : "Confirm"}
           </button>
           <button type="button" className="secondary" disabled={sending} onClick={cancel}>
-            Cancel
+            {words.dismiss}
           </button>
         </div>
       ) : inline ? (
-        <button ref={stopButton} type="button" className="icon-button" aria-label="Stop" title="Stop the run" onClick={ask}>
-          {/* Filled with the color of the button, so it follows hover and disabled. */}
-          <Square className="icon" size={14} fill="currentColor" aria-hidden="true" focusable="false" />
+        <button ref={stopButton} type="button" className="icon-button" aria-label={words.button} title={words.title} onClick={ask}>
+          {action === "stop" ? (
+            /* Filled with the color of the button, so it follows hover and disabled. */
+            <Square className="icon" size={14} fill="currentColor" aria-hidden="true" focusable="false" />
+          ) : (
+            <X className="icon" size={14} aria-hidden="true" focusable="false" />
+          )}
         </button>
       ) : (
         <button ref={stopButton} type="button" className="secondary" onClick={ask}>
-          Stop
+          {words.button}
         </button>
       )}
       {error && (
         <p className="state-error" role="alert">
-          Could not stop the run: {error}
+          {words.failed}: {error}
         </p>
       )}
     </div>
@@ -430,6 +478,27 @@ export function HeldBy({ run }: { run: Run }) {
     </p>
   );
 }
+
+// Why a queued dev run waits at the limit of the open PRs of its team (max_open_prs), from the report of the runner of
+// the team while it holds the lease: "3 open PRs, the limit is 3". A forced run does not wait for the limit, and a
+// held run shows its blockers. The runner claims the run when the count goes under the limit.
+export function WaitsForPrs({ run }: { run: Run }) {
+  const open = usePrLimitWait(run);
+  if (!open) return null;
+  return <p className="run-held">{prLimitText(open)}</p>;
+}
+
+// The open PRs of the team of a queued dev run that waits at the limit, or null when the run does not wait for it.
+function usePrLimitWait(run: Run | undefined): OpenPrs | null {
+  const teams = useOpenPrs();
+  if (!run || run.status !== "queued" || run.kind !== "dev" || run.forcedAt || run.heldBy.length > 0 || !run.issue) return null;
+  const team = teamOfIssue(run.issue);
+  const open = teams.find((t) => t.team === team)?.open;
+  return open && atPrLimit(open) ? open : null;
+}
+
+const prLimitText = (open: OpenPrs) =>
+  `Waiting for an open PR to merge or close: ${prLimitReason(open)}. A dev run that runs or is interrupted and has no PR yet counts as an open PR.`;
 
 // The command that resumes the Agent SDK session of the run in a terminal of the devcontainer. The SDK stores the
 // session under ~/.claude/projects/ in a folder for the directory of the run, so the command starts in cwd. The API
@@ -598,6 +667,7 @@ function Heartbeat({ at, waiting }: { at: string; waiting: boolean }) {
 // after the run stops.
 export function AgentWorking({ run, withWaiting = false, children }: { run: Run | undefined; withWaiting?: boolean; children?: ReactNode }) {
   const now = useNow();
+  const prLimit = usePrLimitWait(run);
   if (!run) return null;
   const shown =
     run.status === "queued" || run.status === "running" || run.status === "interrupted" || (withWaiting && run.status === "waiting");
@@ -614,6 +684,8 @@ export function AgentWorking({ run, withWaiting = false, children }: { run: Run 
       <span className="working-text copy-row">
         Queued. <WaitsForCheckText wait={run.waitsForCheck} />
       </span>
+    ) : prLimit ? (
+      <span className="working-text">Queued. {prLimitText(prLimit)}</span>
     ) : (
       workingText(run, now) && <span className="working-text">{workingText(run, now)}</span>
     );
@@ -658,8 +730,10 @@ function RunTime({ run, id }: { run: Run; id: string }) {
 
 // Runs from the claim (or the creation while queued) to now, or to the end once finished: the stop of a stopped run,
 // else the last change of status. A later write to the run does not move the end.
-// A waiting run shows no time: no field of the run tells when it started to wait.
+// A waiting run shows no time: no field of the run tells when it started to wait. A canceled run never started: its time
+// is the time in the queue, from the creation to the cancel.
 function elapsed(run: Run, now: number): string {
+  if (isCanceled(run)) return `Canceled after ${formatDuration(run.createdAt, run.stoppedAt ?? run.statusAt)} in the queue`;
   const from = run.claimedAt ?? run.createdAt;
   switch (run.status) {
     case "queued":

@@ -27,8 +27,8 @@ write of the user, and its via `overseer` keeps the trace.
 The writes that the feed gives the actor `user` record the actor and the via of the writer: the answer of a
 question, File, Drop and Fix here of an extraction (the Fix here message has the actor of its extraction), a
 message to a watch or a chat, the start of a watch or a chat, Mark done (`doneBy` and `doneVia`), the stop of a
-run, and the close of a chat. The feed takes the actor and the via from these columns, and `FeedEvent.via` gives
-the via.
+run, the cancel of a queued run, and the close of a chat. The feed takes the actor and the via from these columns,
+and `FeedEvent.via` gives the via.
 
 The close of a watch that follows from another act is a close of Watch Tower: `doneBy` is `watchtower` and
 `doneVia` is null. These closes are the close after the Drop or the File of the last unfiled extraction, the close
@@ -50,7 +50,9 @@ whose `doneAt` is at most a minute after the stop of such a run gets `doneBy` `w
 `left-team`. A past end that stopped no run keeps the actor `user`.
 
 A run that the overseer stops fails with the error "Stopped by the overseer." (`STOPPED_BY_OVERSEER`). A stop of
-the user, and a stop on behalf of the user, keep the error "Stopped by the user." (`STOPPED_BY_USER`).
+the user, and a stop on behalf of the user, keep the error "Stopped by the user." (`STOPPED_BY_USER`). A queued run
+that the overseer cancels fails with the error "Canceled by the overseer." (`CANCELED_BY_OVERSEER`). A cancel of the
+user, and a cancel on behalf of the user, keep the error "Canceled by the user." (`CANCELED_BY_USER`).
 
 A request with either header cannot write the settings of a team: `POST /teams/:team/settings/versions` gives
 403 ([ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md), Edit row).

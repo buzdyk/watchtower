@@ -4519,6 +4519,7 @@ describe("handoff shape", () => {
       lightThreshold: null,
       skimMaxLines: null,
       reviewPaths: null,
+      maxRounds: 2,
       codeLines: null,
       testLines: null,
     };
@@ -4543,6 +4544,7 @@ describe("handoff shape", () => {
       lightThreshold: 0.8,
       skimMaxLines: 50,
       reviewPaths: [],
+      maxRounds: 2,
       codeLines: 40,
       testLines: 120,
     };
@@ -4569,6 +4571,7 @@ describe("handoff shape", () => {
       lightThreshold: null,
       skimMaxLines: null,
       reviewPaths: null,
+      maxRounds: 2,
       codeLines: null,
       testLines: null,
       range: { from, to, commits: [to], files: ["a.ts"] },
@@ -4888,6 +4891,17 @@ describe("set the PR of the watch", () => {
   const header = async (v: View, title: string) => (await v.findByRole("heading", { level: 1, name: title })).closest("header")!;
   const title = (base: { issue?: null }) => ("issue" in base ? "Watch" : "WT-12");
   const form = (v: View) => actions(v).getByRole("form", { name: "Set the PR" });
+
+  // The run card of a queued run and the open form are on the page together: each button has its own name.
+  it("has one Cancel, the one of the form, and Cancel run in the card of a queued run", async ({ signal }) => {
+    const user = setupUser(signal);
+    const { v } = page({ ...withRuns(run({ status: "queued" })) });
+    await openActions(user, v);
+    await user.click(await actions(v).findByRole("button", { name: "Set PR" }));
+    expect(v.getAllByRole("button", { name: "Cancel", hidden: true })).toEqual([within(form(v)).getByRole("button", { name: "Cancel" })]);
+    const card = v.getByRole("article", { name: "WT-12 scoping", hidden: true });
+    expect(within(card).getByRole("button", { name: "Cancel run", hidden: true })).toBeInTheDocument();
+  });
 
   describe.each(headers)("in %s", (_, base) => {
     it("shows Set PR in the Actions tab when the watch has no PR, and Change PR with the link in the header when it has one", async ({ signal }) => {

@@ -4,8 +4,8 @@ import { type Effort, HOLD_GLOB_MESSAGE, INT4_MAX, isHoldGlob, MODEL_KINDS, type
 export const SETTING_GROUPS = [
   { title: "Merge", keys: ["mergeMain", "autoMerge", "mergeHoldPaths"] },
   { title: "Flow", keys: ["handoffAfterDev", "devAfterScoping"] },
-  { title: "Review", keys: ["fullReviewPaths", "testPaths", "outputProofThreshold", "lightReviewThreshold", "skimMaxLines"] },
-  { title: "Capacity", keys: ["maxRuns"] },
+  { title: "Review", keys: ["fullReviewPaths", "testPaths", "outputProofThreshold", "lightReviewThreshold", "skimMaxLines", "maxHandoffRounds"] },
+  { title: "Capacity", keys: ["maxRuns", "maxOpenPrs"] },
   { title: "Release checks", keys: ["releaseCheckWrites"] },
   { title: "Models", keys: ["runModels"] },
 ] as const satisfies readonly { title: string; keys: readonly (keyof TeamSettings)[] }[];
@@ -24,10 +24,12 @@ export const SETTING_LABELS: Record<SettingKey, string> = {
   fullReviewPaths: "Full review paths",
   testPaths: "Test paths",
   maxRuns: "Max runs",
+  maxOpenPrs: "Max open PRs",
   releaseCheckWrites: "Check run writes",
   outputProofThreshold: "Output proof threshold",
   lightReviewThreshold: "Light review threshold",
   skimMaxLines: "Skim size limit",
+  maxHandoffRounds: "Max handoff rounds",
   runModels: "Run models",
 };
 

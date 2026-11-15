@@ -32,8 +32,10 @@ const NAMES: Record<keyof TeamSettings, string> = {
   outputProofThreshold: "output_proof_threshold",
   lightReviewThreshold: "light_review_threshold",
   skimMaxLines: "skim_max_lines",
+  maxHandoffRounds: "max_handoff_rounds",
   runModels: "run_models",
   releaseCheckWrites: "release_check_writes",
+  maxOpenPrs: "max_open_prs",
   maxRuns: "max_runs",
 };
 const KEYS = Object.keys(NAMES) as (keyof TeamSettings)[];
@@ -170,6 +172,7 @@ export function createTeamSettings({
 function show(key: keyof TeamSettings, settings: TeamSettings): string {
   const value = settings[key];
   if (key === "mergeHoldPaths" || key === "fullReviewPaths" || key === "testPaths") return (value as string[]).length > 0 ? (value as string[]).join(", ") : "none";
+  if (key === "maxOpenPrs") return value === null ? "no limit" : String(value);
   if (key === "runModels") {
     // In the order of MODEL_KINDS, not in the order of the store.
     const entries = MODEL_KINDS.flatMap((kind) => (settings.runModels[kind] ? [[kind, settings.runModels[kind]] as const] : []));

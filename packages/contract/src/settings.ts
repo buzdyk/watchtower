@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { globRegex } from "./merge.ts";
-import { Id, INT4_MAX, RunKind, Team, Timestamp } from "./schemas.ts";
+import { Effort, Id, INT4_MAX, RunKind, Team, Timestamp } from "./schemas.ts";
 
 // The runner settings of each team (ADR 0036). Each write makes a new version, and a version does not change.
 
@@ -18,8 +18,6 @@ export const AutoMerge = z.enum(["never", "rules"]);
 // branch and opens the PR when the branch has no open PR. The merge check never merges a PR of this branch.
 export const RELEASE_TEST_BRANCH = "watchtower/release-checks";
 
-// The reasoning effort of a run: the effort option of query() in the Agent SDK.
-export const Effort = z.enum(["low", "medium", "high", "xhigh", "max"]);
 // The run kinds whose turns read run_models. Not ops: the supervisor runs it, and it does not read run_models. Not
 // review: the runner does not start a review run.
 export const ModelKind = RunKind.extract(["scoping", "dev", "handoff", "merge", "answer", "chat", "check"]);
@@ -77,6 +75,10 @@ export const TeamSettings = z.strictObject({
   // The most agent turns of the runner at a time, besides the forced slot and the chat turns. The --max-runs flag of
   // serve goes over it.
   maxRuns: z.number().int().min(1).max(INT4_MAX),
+  // The most open PRs of the team (WT-924): the PRs that are not merged and not closed, and the dev runs that run and
+  // have no PR yet. At the limit, the runner claims no dev run that is not forced: the open PRs get the slots for their
+  // handoffs and merges. Null: no limit.
+  maxOpenPrs: z.number().int().min(1).max(INT4_MAX).nullable(),
   // True: a check run gets the test tools, which write only to the test PR of the release checks, the open PR of
   // RELEASE_TEST_BRANCH, and its watch (ADR 0027). False: a check run only reads.
   releaseCheckWrites: z.boolean(),
@@ -88,6 +90,10 @@ export const TeamSettings = z.strictObject({
   // The limit of the size rule (ADR 0031): the most added and removed lines of the code files of a branch that gets
   // skim review. The lines of the test files do not count. Each pick reads it.
   skimMaxLines: z.number().int().min(0).max(INT4_MAX),
+  // The most review rounds of a handoff run after its first review (ADR 0031): a round fixes the open blockers and
+  // re-grills the fixes. After the last round, each blocker that is still open goes to the user as a question. Each
+  // pick of a shape reads it.
+  maxHandoffRounds: z.number().int().min(0).max(INT4_MAX),
   // The model and the effort that the runner passes to query() for each turn of a run of the kind, and for its search
   // session. Each turn reads them.
   runModels: RunModels,
@@ -149,10 +155,12 @@ export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
   ],
   testPaths: ["**/test/**", "**/tests/**", "**/__tests__/**", "**/spec/**", "**/*.test.*", "**/*.spec.*", "**/*_test.*", "**/test_*.*"],
   maxRuns: 5,
+  maxOpenPrs: 4,
   releaseCheckWrites: false,
   outputProofThreshold: 0.8,
   lightReviewThreshold: 0.8,
   skimMaxLines: 50,
+  maxHandoffRounds: 2,
   runModels: {},
 };
 
@@ -194,10 +202,12 @@ const StoredTeamSettingsObject = z.object({
   fullReviewPaths: TeamSettings.shape.fullReviewPaths.default(() => [...DEFAULT_TEAM_SETTINGS.fullReviewPaths]),
   testPaths: TeamSettings.shape.testPaths.default(() => [...DEFAULT_TEAM_SETTINGS.testPaths]),
   maxRuns: TeamSettings.shape.maxRuns.default(DEFAULT_TEAM_SETTINGS.maxRuns),
+  maxOpenPrs: TeamSettings.shape.maxOpenPrs.default(DEFAULT_TEAM_SETTINGS.maxOpenPrs),
   releaseCheckWrites: TeamSettings.shape.releaseCheckWrites.default(DEFAULT_TEAM_SETTINGS.releaseCheckWrites),
   outputProofThreshold: TeamSettings.shape.outputProofThreshold.default(DEFAULT_TEAM_SETTINGS.outputProofThreshold),
   lightReviewThreshold: TeamSettings.shape.lightReviewThreshold.default(DEFAULT_TEAM_SETTINGS.lightReviewThreshold),
   skimMaxLines: TeamSettings.shape.skimMaxLines.default(DEFAULT_TEAM_SETTINGS.skimMaxLines),
+  maxHandoffRounds: TeamSettings.shape.maxHandoffRounds.default(DEFAULT_TEAM_SETTINGS.maxHandoffRounds),
   runModels: StoredRunModels.default(() => ({ ...DEFAULT_TEAM_SETTINGS.runModels })),
 });
 
@@ -231,7 +241,6 @@ export type MergeMain = z.infer<typeof MergeMain>;
 export type HandoffAfterDev = z.infer<typeof HandoffAfterDev>;
 export type DevAfterScoping = z.infer<typeof DevAfterScoping>;
 export type AutoMerge = z.infer<typeof AutoMerge>;
-export type Effort = z.infer<typeof Effort>;
 export type ModelKind = z.infer<typeof ModelKind>;
 export type RunModel = z.infer<typeof RunModel>;
 export type RunModels = z.infer<typeof RunModels>;

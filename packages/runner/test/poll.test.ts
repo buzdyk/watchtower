@@ -41,6 +41,18 @@ function pollOf(
   const drain = { record: drained, read: drained };
   const slots = createSlots({ maxRuns, wake: slotWake });
   const acks = createAcks({ client: client as unknown as TeamClient, log });
+  const claiming = {
+    readPause: () => {},
+    usagePaused: () => usage,
+    readDrain: async () => {
+      drain.read = drain.record;
+    },
+    drained: () => drain.read,
+    skipUnreadable: () => {},
+    unfailed: () => false,
+    devRunResumed: vi.fn((_r: Run) => {}),
+    devRunEnded: vi.fn((_runId: string) => {}),
+  };
   const polling = createPoll({
     client: client as unknown as TeamClient,
     linear: fakeLinear() as unknown as LinearPort,
@@ -56,7 +68,7 @@ function pollOf(
     actions,
     acks,
     notes: createNotes({ client: client as unknown as TeamClient, log }),
-    claiming: { readPause: () => {}, usagePaused: () => usage, readDrain: async () => { drain.read = drain.record; }, drained: () => drain.read, skipUnreadable: () => {}, unfailed: () => false },
+    claiming,
     liveWorktree: async (_r, worktree) => ({ path: worktree, made: false }),
     inFetchQueue: (task) => task(),
     diskHeld: async () => disk,
@@ -67,7 +79,7 @@ function pollOf(
     now: Date.now,
     log,
   });
-  return { polling, client, processes, actions, turns, drain, lines, slots, acks, lease };
+  return { polling, client, processes, actions, turns, drain, lines, slots, acks, lease, claiming };
 }
 
 describe("createPoll", () => {
@@ -105,6 +117,18 @@ describe("createPoll", () => {
     expect(processes.killRun).toHaveBeenCalledWith("run1");
     expect(client.wakeups.ack).toHaveBeenCalledWith("w1");
     expect(lines).toContain(haltLine("run1", { killed: [], left: [], children: [] }));
+  });
+
+  // The count of the open PRs counts a resumed dev run from the read of the run to the end of the resume.
+  it("gives the claim the run of a resume when it reads the run, and the end of the resume", async () => {
+    const w = wakeup({ id: "w6", reason: "runner-restarted", runId: "run6" });
+    const r = run({ id: "run6", kind: "dev", status: "waiting" });
+    const { polling, turns, claiming } = pollOf([w], { runs: [r] });
+    turns.exclusive.mockImplementation((_id: string, fn: () => Promise<unknown>) => fn());
+    await polling.poll();
+    await Promise.allSettled(turns.exclusive.mock.results.map((result) => result.value));
+    await vi.waitFor(() => expect(claiming.devRunEnded).toHaveBeenCalledWith("run6"));
+    expect(claiming.devRunResumed).toHaveBeenCalledWith(expect.objectContaining({ id: "run6", kind: "dev" }));
   });
 
   it("shares a stop of a run that is in progress", async () => {

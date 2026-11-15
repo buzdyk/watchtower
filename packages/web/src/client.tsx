@@ -5,7 +5,7 @@ import type { BundleWriter, Client, SettingsWriter } from "@watchtower/contract"
 export type WebClient = {
   health: Client["health"];
   questions: Pick<Client["questions"], "list" | "get" | "answer" | "update">;
-  runs: Pick<Client["runs"], "create" | "list" | "get" | "stop" | "startNow">;
+  runs: Pick<Client["runs"], "create" | "list" | "get" | "stop" | "cancel" | "startNow">;
   chats: Pick<Client["chats"], "start" | "list" | "get" | "messages" | "send" | "extractions" | "activity" | "startRun" | "close" | "open" | "refreshTitle">;
   watches: Pick<Client["watches"], "create" | "list" | "get" | "extractions" | "asks" | "checks" | "documents" | "done" | "reopen" | "setPr" | "setFullHandoff" | "messages" | "addMessage" | "activity" | "startRun" | "replyRounds">;
   extractions: Pick<Client["extractions"], "list" | "get" | "file" | "drop" | "chat" | "fixHere" | "unfix">;
@@ -24,6 +24,8 @@ export type WebClient = {
   ops: Pick<Client["ops"], "start" | "get">;
   releases: Pick<Client["releases"], "list">;
   stacks: Pick<Client["stacks"], "get">;
+  // GET /teams/:team/health: the live state of the runner of a team. Not GET /health of the api.
+  teamHealth: Client["teams"]["health"];
   // The reads of the bundles, and the writes of createBundleWriter: only a person writes a bundle (ADR 0034).
   bundles: Pick<Client["bundles"], "list" | "versions" | "version"> & Pick<BundleWriter, "create" | "write" | "setTeam">;
   // The reads of the runner settings of each team, and the write of createSettingsWriter: only a person writes the
@@ -35,7 +37,7 @@ export type WebClient = {
     write: SettingsWriter["write"];
   };
   feed: Client["feed"];
-  metrics: Pick<Client["metrics"], "prs">;
+  metrics: Pick<Client["metrics"], "prs" | "jev">;
 };
 
 const ClientContext = createContext<WebClient | null>(null);

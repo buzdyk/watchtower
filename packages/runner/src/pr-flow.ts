@@ -128,6 +128,8 @@ export function createPrFlow({
   const mergedLines = new Map<string, string>();
   // The same for each watch of the poll of waiting checks.
   const waitingLines = new Map<string, string>();
+  // The PR URL of each open watch whose PR closed with no merge at the last merged check.
+  const closedPrs = new Map<string, string>();
   // Runs the merge rule on the PRs of the open watches in the background, at most once each mergeMs, stores each
   // verdict and merges on merge (merge-check.ts).
   const checkingVerdicts = periodic({ name: "merge verdict", every: mergeMs, run: () => mergeCheck.check(), now, log });
@@ -269,6 +271,7 @@ export function createPrFlow({
     const watches = await ownWatches();
     const ids = new Set(watches.map((w) => w.id));
     for (const id of mergedLines.keys()) if (!ids.has(id)) mergedLines.delete(id);
+    for (const id of closedPrs.keys()) if (!ids.has(id)) closedPrs.delete(id);
     for (const w of watches) {
       if (stopped()) return;
       if (!w.prUrl || w.mergeDoneAt) continue;
@@ -294,7 +297,11 @@ export function createPrFlow({
     let mergedAt = w.prMergedAt;
     if (!mergedAt) {
       const pr = await github.prState({ cwd: root, url: prUrl });
-      if (pr.state === "CLOSED") return null;
+      if (pr.state === "CLOSED") {
+        closedPrs.set(w.id, prUrl);
+        return null;
+      }
+      closedPrs.delete(w.id);
       const at = await baseOf(prUrl, pass);
       if (pr.state === "OPEN" && pr.base === at.base) {
         // GitHub can retarget a stacked PR when it deletes the branch of the merged base PR. The entry of a merge
@@ -526,6 +533,8 @@ export function createPrFlow({
     checkMergedPrs,
     checkMergeVerdicts,
     checkPublishes,
+    // True when the last merged check saw the PR of the watch closed with no merge.
+    closedPr: (watchId: string, prUrl: string) => closedPrs.get(watchId) === prUrl,
     // Aborts the checks, and waits for them.
     async stop(): Promise<void> {
       await Promise.all([queueing.stop(), endingMerged.stop(), checkingVerdicts.stop(), publishing?.stop()]);
