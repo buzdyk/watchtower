@@ -451,6 +451,8 @@ env_value "KEY=\"a # b\" keeps the # in the quotes" 'a # b' 'KEY="a # b"'
 env_value "KEY=10100# api keeps the # without a space" '10100# api' 'KEY=10100# api'
 env_value "KEY= # c is # c" '# c' 'KEY= # c'
 env_value "KEY=10100 # api and a CR is 10100" 10100 $'KEY=10100 # api\r'
+env_value "KEY=\"10100\", a CR and # api is 10100" 10100 $'KEY="10100"\r# api'
+env_value "KEY=10100 # api, a CR and OTHER=1 is 10100" 10100 $'KEY=10100 # api\rOTHER=1'
 got=$(make -s -f Makefile -f - WORKTREE= print <<<'print: ; $(info [$(call env_of,$(ENV_OF),KEY)])@:' ENV_OF="$tmp/no-such-env")
 check "env_of: a missing file gives an empty value" '[ "$got" = "[]" ]'
 

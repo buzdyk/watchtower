@@ -388,6 +388,28 @@ describe("createStackSweep", () => {
     ]);
   });
 
+  it("keeps the project of a .env with export or a quoted value, as env_of of the Makefile reads it", async () => {
+    const repo = await repoWith(["wt-1", "wt-2"]);
+    const runner = await repoWith([]);
+    await writeFile(join(repo, ".env"), "export COMPOSE_PROJECT_NAME=watchtower-wt-5\n");
+    await writeFile(join(runner, ".env"), 'COMPOSE_PROJECT_NAME="x"\n');
+    await writeFile(join(repo, ".worktrees", "wt-1", ".env"), "COMPOSE_PROJECT_NAME=watchtower-wt-5\n");
+    await writeFile(join(repo, ".worktrees", "wt-2", ".env"), "COMPOSE_PROJECT_NAME=x\n");
+    const runs = ["wt-1", "wt-2"].map((n) => run({ id: n, watchId: "w1", status: "done", worktree: join(repo, ".worktrees", n) }));
+    const ls = [
+      { Name: "watchtower-wt-5", Status: "running(4)", ConfigFiles: join(repo, ".worktrees", "wt-1", "compose.yaml") },
+      { Name: "x", Status: "running(4)", ConfigFiles: join(repo, ".worktrees", "wt-2", "compose.yaml") },
+    ];
+    const { exec, downs } = fakeExec({}, ls);
+    const { sweep, log } = sweepWith(repo, runs, [watch("w1", DONE)], exec, [repo, runner]);
+    await sweep.sweep();
+    expect(downs()).toEqual([]);
+    expect(log.mock.calls.map(([m]) => m)).toEqual([
+      expect.stringContaining(`${join(repo, ".worktrees", "wt-1")} has the project watchtower-wt-5`),
+      expect.stringContaining(`${join(repo, ".worktrees", "wt-2")} has the project x`),
+    ]);
+  });
+
   it("runs make down on a stack that is already down, once until a new run of the worktree", async () => {
     const repo = await repoWith(["wt-1"]);
     const dir = join(repo, ".worktrees", "wt-1");

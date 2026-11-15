@@ -255,6 +255,18 @@ describe("the report of the stacks", () => {
     expect(puts).toEqual([{ runId: "r1", report: { project: "wt-a", services: [{ name: "web", state: "running", health: null }], error: null, worktreeRunnerPid: null } }]);
   });
 
+  it("reads the project of the .env as env_of of the Makefile does: export and quotes", async () => {
+    const repo = await repoWith(["a", "b"]);
+    await writeFile(join(wt(repo, "a"), ".env"), "COMPOSE_PROJECT_NAME=other\nexport COMPOSE_PROJECT_NAME=watchtower-wt-5\n");
+    await writeFile(join(wt(repo, "b"), ".env"), 'COMPOSE_PROJECT_NAME="x"\n');
+    const { exec } = fakeExec();
+    const runs = [run({ id: "r1", worktree: wt(repo, "a") }), run({ id: "r2", worktree: wt(repo, "b") })];
+    const { pass, puts } = reportWith(repo, runs, exec);
+    await pass();
+    expect(psLines(exec).sort()).toEqual([psLine("watchtower-wt-5"), psLine("x")]);
+    expect(puts.map((p) => p.report.project).sort()).toEqual(["watchtower-wt-5", "x"]);
+  });
+
   it("reports no worktree with the project of the repo or of the checkout of the cli, and logs it once", async () => {
     const repo = await repoWith(["a", "b"]);
     const checkout = await temp();
