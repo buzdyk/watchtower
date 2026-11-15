@@ -272,7 +272,9 @@ module base {
     // The runs whose claim or resume started a turn while Linear had their issue Done or Canceled.
     startsOnClosed: Set[int],
     // The wakeups that a resume acked with no turn, as Linear had the issue of the run Done or Canceled. In
-    // process.qnt also as the PR of a handoff, merge or answer run was not open.
+    // process.qnt also as the PR of a handoff, merge or answer run was not open. An answer has a delivered ack. A
+    // chat-reply wakeup of a closed issue has an ack with delivered false, and it is here only when the api withdrew
+    // its message (refuseChatIds). A chat-reply wakeup of a PR that is not open has a delivered ack.
     refusedOnClosed: Set[int],
     // --- The composition (process.qnt) ---
     // The dev runs that started a turn (a claim or a resume) while Linear had their issue In Review.
@@ -435,6 +437,25 @@ module base {
       { ...w, msgWaits: w.msgWaits.set(watch, false),
         wakeups: w.wakeups.union(Set({ id: w.clock, reason: ChatReply, runId: latest, ref: 0, acked: false, delivered: true, given: 0 })) }
     else { ...w, msgWaits: w.msgWaits.set(watch, true) }
+  }
+
+  // An agent of the run can still read a user message: the run is not stopped, and it has a session or it is not done
+  // or failed (laterReader in packages/api/src/routes/messages.ts).
+  pure def canRead(w: World, r: int): bool =
+    runExists(w, r) and not(w.runs.get(r).stopped) and (w.runs.get(r).session or not(Set(Done, Failed).contains(w.runs.get(r).status)))
+
+  // The ack of the chat-reply wakeups ids of r that a resume refused on a closed issue, with delivered false and refused
+  // true (refuseMessage in packages/api/src/routes/extractions.ts, WT-701). The api decides under its write lock. When
+  // the latest run of the watch is a later run that can still read the message (canRead), the message goes back to it
+  // (giveBack). Else the api withdraws the message: it does not wait, and the ids go into refusedOnClosed. The api
+  // also sets the extraction of a Fix here message back to unfiled. Segment 5 (extractions.qnt) has Fix here and no
+  // closed issue, so the model leaves out that step.
+  pure def refuseChatIds(w: World, r: int, ids: Set[int]): World = {
+    val y = { ...w, wakeups: w.wakeups.map(k => if (ids.contains(k.id)) { ...k, acked: true, delivered: false } else k) }
+    val latest = latestRunOf(w, runWatch.get(r))
+    if (ids.size() == 0) w
+    else if (latest != 0 and latest != r and canRead(w, latest)) giveBack(y, r)
+    else { ...y, refusedOnClosed: y.refusedOnClosed.union(ids) }
   }
 
   // POST /runs/:id/stop, in one write: the run fails with stoppedAt, its turn ends, and each pending wakeup of the
