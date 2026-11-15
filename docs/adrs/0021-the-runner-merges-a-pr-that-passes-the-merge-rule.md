@@ -51,8 +51,8 @@ No runner tool merges a PR. A handoff run gets `GH_TOKEN`
   It waits while the reviewer run is `queued`, `running`, `waiting` or `interrupted`. It holds
   when the reviewer run is a run of another watch, and when the reviewer run is not known.
 - Only a run that the user did not stop can resume. A resume that ends the run `done` clears
-  the hold on the next check. After a stop, a new round of a later handoff run, or a person,
-  clears the hold.
+  the hold on the next check. After a stop, a new round of a later handoff run clears the
+  hold, or a person merges the PR.
 - The rule waits on a pending check, on GitHub when it computes `mergeable`, on a PR with no
   review round, on a round that is not closed, and on an open question of the watch.
 - The rule holds on a value of the PR or of `auto_merge` that is not known, and waits on a
