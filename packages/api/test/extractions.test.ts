@@ -1286,6 +1286,21 @@ describe("fix here", () => {
       expect((await chatReplies(client)).map((w) => w.runId)).toEqual([r2.id]);
     });
 
+    // A stopped run does not resume, also with a session, so no run reads the message.
+    it("withdraws a user message when the user stopped the later run, also with a session", async () => {
+      const { client, run } = await inWorktree();
+      await client.runs.update(run.id, { status: "done" });
+      await client.watches.addMessage(run.watchId!, { text: "Fix the typo." });
+      const [wakeup] = await chatReplies(client);
+      const r2 = await client.watches.startRun(run.watchId!, { kind: "scoping", prompt: "Scope more." });
+      await client.runs.update(r2.id, { status: "running", sdkSessionId: "sdk-2" });
+      await client.runs.stop(r2.id);
+      await client.wakeups.ack(wakeup!.id, { delivered: false, refused: true });
+      expect((await userMessages(client, run.watchId!)).find((m) => m.text === "Fix the typo.")!.withdrawnAt).not.toBeNull();
+      expect(await chatReplies(client)).toEqual([]);
+      expect(await waits(client, run.watchId!)).toBe(false);
+    });
+
     // WT-898: the claim of the later run failed with no session, so no run reads the message.
     it("withdraws a user message when the later run failed with no session, so the message does not block Mark done", async () => {
       const { call, client, run } = await inWorktree();
