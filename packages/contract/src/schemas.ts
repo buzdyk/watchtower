@@ -712,12 +712,14 @@ export const UsageSource = z.enum(["turn", "search", "ops"]);
 // settings of the organization. unknown: no price matched the model, so costUsd is a guess.
 export const CostBasis = z.enum(["list", "managed", "unknown"]);
 
-// The bounds of one model of a body. A sum of up to 900,000 rows stays below 2^53, so a read of the totals gives an
-// exact integer, and UsageTotals parses it.
+// The bound of each token field of one stored row: the api clamps the row to it. A sum of up to 900,000 rows stays
+// below 2^53, so a read of the totals gives an exact integer, and UsageTotals parses it.
 export const MAX_USAGE_TOKENS = 1e10;
+// The bound of costUsd of one model of a body.
 export const MAX_USAGE_COST_USD = 1e6;
 
-const tokens = z.number().int().min(0).max(MAX_USAGE_TOKENS);
+// A token field of a body: a total of the session, so a long session can go above MAX_USAGE_TOKENS.
+const tokens = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 
 export const ModelUsage = z.object({
   inputTokens: tokens,
@@ -734,7 +736,8 @@ export const ModelUsage = z.object({
 // difference to the newest body of the session that is not late, in the order of at. A field below that body, or a
 // model of that body that is not in the body, is a reset: the api stores the body as is. A body with an at before that
 // body, or with the same at and a reset, is late: it adds a query and no tokens. key: the runner makes it for each
-// query, so a retry of the same query adds no row. sessionId: the SDK session of the query.
+// query, so a retry of the same query adds no row. sessionId: the SDK session of the query. The api clamps each token
+// field of a stored row to MAX_USAGE_TOKENS, and keeps the session totals of the body as they are.
 export const CreateUsage = z.object({
   key: Id,
   sessionId: Id,

@@ -1,6 +1,6 @@
 import { and, desc, eq, isNotNull, type SQL, sql } from "drizzle-orm";
 import { Hono } from "hono";
-import type { CreateUsage, UsagePr, UsageTotals } from "@watchtower/contract";
+import { type CreateUsage, MAX_USAGE_TOKENS, type UsagePr, type UsageTotals } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { runs, runUsage, watches } from "../db/schema.ts";
@@ -41,6 +41,8 @@ export async function watchUsageTotals(store: Reader, watchId: string): Promise<
   return toUsage(row ?? null);
 }
 
+const clamp = (n: number) => Math.min(n, MAX_USAGE_TOKENS);
+
 // Stores the usage of one query of the run: one row for each model. False when the run already has the key: a retry
 // adds no row, also when its models differ. The run exists: the caller read it.
 // Each row keeps the session totals of the body. The baseline is the newest body (by at, then seq) of the same run and
@@ -48,7 +50,8 @@ export async function watchUsageTotals(store: Reader, watchId: string): Promise<
 // A reset (a /clear, a crash with zeroed usage, or a resume with no saved totals) sets all the models back, so when one
 // field of one model is below its baseline, or a model of the baseline is not in the body, all the rows take the body
 // as is. Else each row gets the difference. A late body (at before the baseline, or the same at and a reset)
-// stores zeros and is not a baseline.
+// stores zeros and is not a baseline. Each token field of a row is clamped to MAX_USAGE_TOKENS, and the session fields
+// keep the body.
 export async function insertUsage(tx: Store, runId: string, input: CreateUsage): Promise<boolean> {
   const known = await first(
     tx.select({ key: runUsage.key }).from(runUsage).where(and(eq(runUsage.runId, runId), eq(runUsage.key, input.key))).limit(1),
@@ -119,7 +122,11 @@ export async function insertUsage(tx: Store, runId: string, input: CreateUsage):
         sessionId: input.sessionId,
         model,
         source: input.source,
-        ...values,
+        inputTokens: clamp(values.inputTokens),
+        outputTokens: clamp(values.outputTokens),
+        cacheReadTokens: clamp(values.cacheReadTokens),
+        cacheCreationTokens: clamp(values.cacheCreationTokens),
+        costUsd: values.costUsd,
         costBasis: m.costBasis,
         at: input.at,
         sessionInputTokens: now.inputTokens,
