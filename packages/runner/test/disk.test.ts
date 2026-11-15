@@ -668,6 +668,15 @@ describe("the disks of the runner", () => {
     expect(fake.disk.report).toHaveBeenCalledTimes(2);
   });
 
+  it("reports the same state once when the clock does not move between two checks", async () => {
+    const { fake, runner, clock } = setup(roomy);
+    clock.now = 100_000;
+    await runner.claim();
+    await runner.claim();
+    await runner.stop();
+    expect(fake.disk.report).toHaveBeenCalledTimes(1);
+  });
+
   it("logs the report error and goes on", async () => {
     const { fake, runner, logs } = setup(roomy);
     fake.disk.report.mockRejectedValueOnce(new Error("api down"));
