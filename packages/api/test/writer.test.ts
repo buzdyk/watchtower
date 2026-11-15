@@ -358,9 +358,8 @@ describe("the headers of the overseer", () => {
 });
 
 // Mark done, and the Drop or the File that closes a watch (closeIfNoBlocker), write doneBy and doneVia. A reopen
-// clears them, and each other end of a watch writes null, so the feed gives that end the actor user (WT-865). The end
-// of an issue that leaves its team (endWatchesOf) writes watchtower and the doneReason left-team (WT-864), and each
-// other write of doneAt writes doneReason null.
+// clears them. The end of an issue that leaves its team (endWatchesOf) writes watchtower and the doneReason left-team.
+// Each other end writes null, so the feed gives it the actor user. Each other write of doneAt writes doneReason null.
 describe("doneBy and doneVia after a reopen and after an end that is not Mark done", () => {
   async function doneOf(db: Setup["db"], id: string) {
     const [row] = await db.select({ doneBy: watches.doneBy, doneVia: watches.doneVia }).from(watches).where(eq(watches.id, id));
