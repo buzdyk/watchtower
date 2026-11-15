@@ -259,6 +259,18 @@ describe("Metrics page", () => {
     expect(v.queryByLabelText("Decided from")).toBeNull();
   });
 
+  it("Jev: has no Group by field, and Time shows it again", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(
+      fakeClient({ metricsJev: () => Promise.resolve(METRICS_JEV), metricsPrs: () => Promise.resolve(METRICS_PRS) }),
+      `${RANGE}&tab=jev&group=model`,
+    );
+    await within(page(v)).findByRole("table", { name: /^Extraction hint/ });
+    expect(v.queryByLabelText("Group by")).toBeNull();
+    await user.click(v.getByRole("tab", { name: "Time" }));
+    expect(v.getByLabelText("Group by")).toHaveValue("model");
+  });
+
   it("Jev: the note tells that the weeks start on Monday in UTC, and that the first and the last week are part weeks", async () => {
     const v = view(fakeClient({ metricsJev: () => Promise.resolve(METRICS_JEV) }), `${RANGE}&tab=jev`);
     expect(

@@ -209,16 +209,19 @@ export function MetricsPage() {
           <label htmlFor={`${id}-to`}>to (UTC)</label>
           <input id={`${id}-to`} type="date" value={to} min={from} onChange={(e) => e.target.value && set("to", e.target.value)} />
         </div>
-        <div className="field">
-          <label htmlFor={`${id}-group`}>Group by</label>
-          <select id={`${id}-group`} value={by} onChange={(e) => set("group", e.target.value === "model" ? "model" : null)}>
-            {GROUP_BY.map((g) => (
-              <option key={g.key} value={g.key}>
-                {g.label}
-              </option>
-            ))}
-          </select>
-        </div>
+        {/* Jev has no groups. */}
+        {tab !== "jev" && (
+          <div className="field">
+            <label htmlFor={`${id}-group`}>Group by</label>
+            <select id={`${id}-group`} value={by} onChange={(e) => set("group", e.target.value === "model" ? "model" : null)}>
+              {GROUP_BY.map((g) => (
+                <option key={g.key} value={g.key}>
+                  {g.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
       </div>
       <div className="tabs" role="tablist" aria-label="Metrics" onKeyDown={onKeyDown}>
         {TABS.map((t) => (
