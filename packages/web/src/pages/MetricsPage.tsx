@@ -349,7 +349,7 @@ function ReworkTables({ group }: { group: Group }) {
         ))}
       </Table>
       <Table
-        caption="PRs"
+        caption="PRs. Extractions: filed / dropped / fixed. Not taken: user / overseer."
         head={[
           "PR",
           "Rounds",
