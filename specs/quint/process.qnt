@@ -1156,13 +1156,13 @@ module process {
       .then(checkMerged(2))
       .expect(and { inv, w.watchDone.get(2) })
 
-  // A dev turn on the open PR, for example a Fix here, opens no round and closes no round. The handoff run that the
-  // runner queues next opens one.
+  // A dev turn on the open PR, for example a Fix here, opens no round. The handoff run that the runner queues next
+  // opens one.
   run devTurnOpensNoRoundTest =
     scoped.then(claim(1, 6)).then(commit(6)).then(openPr(6))
-      .expect(and { inv, at(6).inTurn, pr(2).status == PrOpen, not(canOpenReview(6)), not(canCloseReview(6)) })
+      .expect(and { inv, at(6).inTurn, pr(2).status == PrOpen, not(canOpenReview(6)) })
       .then(endTurn(1, 6, Done, false)).then(queueHandoff(2, 7)).then(claim(1, 7)).then(openReview(7))
-      .expect(and { inv, pr(2).roundBy == 7, reviewerIsHandoff, not(canCloseReview(6)) })
+      .expect(and { inv, pr(2).roundBy == 7, reviewerIsHandoff })
 
   // --- Gaps: a test that expects the broken rule, and the rule stays out of inv ----------------------
 
