@@ -387,8 +387,8 @@ function TimeTables({ group }: { group: Group }) {
   );
 }
 
-// The p50 and the p90 of the values that are known. A run that is not over has no span, or no slot wait while it is in
-// the queue, so it is not in these values.
+// The p50 and the p90 of the values that are known. A run with no claim has no slot wait, and a run with no ended turn
+// has no span: such a run is not in these values.
 const spreadOf = (values: (number | null)[]) => spread(values.filter((v): v is number => v !== null));
 
 // The totals of each kind of the runs of the PR, for example "dev 30m 0s, review 5m 0s".
