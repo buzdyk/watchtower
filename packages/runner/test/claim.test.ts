@@ -315,7 +315,9 @@ describe("createClaim", () => {
       const holder = { runner: OTHER_RUNNER, pid: 7, expiresAt: iso(T0 + 60_000) };
       client.runner.report.mockRejectedValueOnce(new ApiRequestError(409, null, holder));
       await expect(claim.claim()).resolves.toBeUndefined();
-      expect(lines.filter((l) => l.startsWith("claim: the runner cannot report the state of its claim."))).toHaveLength(1);
+      const failed = lines.filter((l) => l.startsWith("claim: the runner cannot report the state of its claim."));
+      expect(failed).toHaveLength(1);
+      expect(failed[0]).toContain(`The runner with pid ${holder.pid} holds the lease until ${holder.expiresAt}`);
       expect(client.runs.claim).toHaveBeenCalled();
     });
   });
