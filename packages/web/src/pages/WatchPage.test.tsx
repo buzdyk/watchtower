@@ -433,24 +433,30 @@ describe("watch messages", () => {
     expect(await within(list).findByText(/^Stack down, reported/)).toBeInTheDocument();
   });
 
-  it("shows the stack only on the newest run of a worktree: the runner reports to that run only", async ({ signal }) => {
+  // The api gives the stack only on the newest run of a worktree, over all watches (Run.stack). The page shows the
+  // stack of each run that the api gives a report for, with no check of its own.
+  it("shows the stack line only on the runs that the api gives a report for", async ({ signal }) => {
     const user = setupUser(signal);
-    const report = (reportedAt: string) => ({
-      project: "wt-12",
+    const report = (project: string) => ({
+      project,
       services: [{ name: "api", state: "running", health: null }],
       worktreeRunnerPid: null,
       error: null,
-      reportedAt,
+      reportedAt: new Date().toISOString(),
     });
-    const older = run({ id: "r1", kind: "dev", status: "done", worktree: "wt-12", stack: report("2026-10-20T09:00:00.000Z") });
-    const newer = run({ ...started, id: "r2", kind: "answer", worktree: "wt-12", stack: report(new Date().toISOString()) });
-    const v = view(fakeClient({ getWatch: async () => withRuns(older, newer) }), "/watches/w1");
+    // r1 and r3 have a report in the api. The api gives it on r1, and null on r3: a run of another watch on wt-13 is
+    // newer. r2 is on the worktree of r1, and the api gives its report too.
+    const r1 = run({ id: "r1", kind: "dev", status: "done", worktree: "wt-12", stack: report("wt-12") });
+    const r2 = run({ id: "r2", kind: "review", status: "done", worktree: "wt-12", stack: report("wt-12") });
+    const r3 = run({ ...started, id: "r3", kind: "answer", status: "done", worktree: "wt-13", stack: null });
+    const v = view(fakeClient({ getWatch: async () => withRuns(r1, r2, r3) }), "/watches/w1");
     await openRuns(user, v);
     const list = v.getByRole("list", { name: "Runs" });
-    const newerCard = await within(list).findByRole("article", { name: "WT-12 answer" });
-    expect(newerCard).toHaveTextContent(/Stack up, reported/);
-    const olderCard = within(list).getByRole("article", { name: "WT-12 dev" });
-    expect(olderCard).not.toHaveTextContent(/stack/i);
+    const card = (name: string) => within(list).getByRole("article", { name });
+    await within(list).findByRole("article", { name: "WT-12 answer" });
+    expect(card("WT-12 dev")).toHaveTextContent(/Stack up, reported/);
+    expect(card("WT-12 review")).toHaveTextContent(/Stack up, reported/);
+    expect(card("WT-12 answer")).not.toHaveTextContent(/stack/i);
     expect(v.queryByText(/Stack unknown/)).not.toBeInTheDocument();
   });
 
