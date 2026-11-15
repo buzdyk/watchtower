@@ -531,6 +531,7 @@ export function createAgentTurn({
                     checks,
                     scoping,
                     bundle.dir,
+                    implementing,
                   ),
             },
             hooks: {
