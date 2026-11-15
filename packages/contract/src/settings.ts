@@ -16,8 +16,8 @@ export const AutoMerge = z.enum(["never", "rules"]);
 
 // The reasoning effort of a run: the effort option of query() in the Agent SDK.
 export const Effort = z.enum(["low", "medium", "high", "xhigh", "max"]);
-// The run kinds whose turns read run_models, in the order of the Run models table of the web app. Not ops: the
-// supervisor runs it, and it does not read run_models. Not review: the runner does not start a review run.
+// The run kinds whose turns read run_models. Not ops: the supervisor runs it, and it does not read run_models. Not
+// review: the runner does not start a review run.
 export const ModelKind = RunKind.extract(["scoping", "dev", "handoff", "merge", "answer", "chat", "check"]);
 export const MODEL_KINDS = ModelKind.options;
 // The model and the effort of the runs of one kind. Null: the runner does not pass that option, so the run gets the
