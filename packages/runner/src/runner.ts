@@ -541,7 +541,8 @@ export function createRunner({
 
   // Stops the background jobs, and waits for them STOP_JOBS_TIMEOUT_MS at most. A job call that hangs (an api call
   // with the 30 s timeout of the client, a git or gh command) then does not hold the stop past STOP_TIMEOUT of make
-  // runner: the job ends with the exit of the process, as with a SIGKILL. A job that rejects rejects the wait.
+  // runner. Work of the job in the process ends with the exit of the process. A git or gh command can go on after the
+  // exit, until the stop of make ends the session. A job that rejects before the bound rejects the wait.
   async function stopBackgroundJobs(): Promise<void> {
     const left = new Set<string>();
     // Each stop() of a job aborts it at once, before it stops the commands of its ports.

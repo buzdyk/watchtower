@@ -181,8 +181,8 @@ describe("the wait of stop() for the background jobs", () => {
 });
 
 describe("STOP_TIMEOUT of the Makefile", () => {
-  // With no turn in flight, the jobs and the acks run in parallel, then the release runs. A SIGKILL before the end of
-  // the release leaves the lease until it expires, and the next runner waits for it.
+  // With no work of idle() and no lease call in flight, the jobs and the acks run in parallel, then the release runs.
+  // A SIGKILL before the end of the release leaves the lease until it expires, and the next runner waits for it.
   it("is more than the bound of the jobs or the acks, plus the timeout of the release", () => {
     const match = readFileSync(MAKEFILE, "utf8").match(/^STOP_TIMEOUT \?= (\d+)$/m);
     if (!match) throw new Error('The Makefile has no line "STOP_TIMEOUT ?= <seconds>".');
