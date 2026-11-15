@@ -26,7 +26,7 @@ export function createRunWorktree({
   // and the user can reopen the watch after that. Then make worktree makes it again from the branch, and the run gets
   // the new path, which is the same path when make worktree finds no other worktree of the branch. The check waits for
   // the slot of the sweep that runs and for a make worktree of that worktree, not for a make worktree of other
-  // worktrees. made: true when make worktree made the worktree again, so the turn writes its cwd again (WT-700).
+  // worktrees. made: true when make worktree made the worktree again.
   // make worktree makes a worktree only in .worktrees/ of the repo of the runner. A gone worktree in another directory
   // is of another repo, for example before a change of WATCHTOWER_REPO: the call fails, and makes no worktree.
   async function liveWorktree(r: Run, worktree: string): Promise<{ path: string; made: boolean }> {
