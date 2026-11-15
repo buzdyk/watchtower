@@ -131,12 +131,17 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
           </ul>
         )}
       </li>
-      {/* The ops page and the settings, not for work on an issue: they go after the work, in a quieter color. */}
+      {/* The ops page, the metrics and the settings, not for work on an issue: they go after the work, in a quieter color. */}
       <li className="nav-minor">
         <ul className="nav-links">
           <li>
             <NavLink to="/ops" onClick={onNavigate}>
               Ops
+            </NavLink>
+          </li>
+          <li>
+            <NavLink to="/metrics" onClick={onNavigate}>
+              Metrics
             </NavLink>
           </li>
           <li>

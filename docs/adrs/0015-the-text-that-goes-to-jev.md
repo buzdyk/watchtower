@@ -1,6 +1,6 @@
 # 0015. The text that goes to Jev
 
-[ADR 0031](0031-the-runner-picks-the-shape-of-a-handoff-run.md) adds the Jev call `handoff`: it sends the title and the description of the issue, and the paths of the branch files with their added and removed line counts.
+[ADR 0031](0031-the-runner-picks-the-shape-of-a-handoff-run.md) adds the Jev call `handoff`: it sends the title and the description of the issue, and the paths of the branch files with their added and removed line counts. A file whose path matches a glob of `testPaths`, a setting of the team, is a test file: its line starts with `test`, and the totals give the lines of the code files and the lines of the test files apart.
 
 Status: accepted
 Date: 2026-10-28

@@ -2501,6 +2501,35 @@ html:has(.settings-save) {
   list-style: none;
 }
 
+.settings-models {
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.settings-models th {
+  text-align: left;
+  font-weight: normal;
+  color: var(--gray-11);
+  padding: var(--space-1) var(--space-2) var(--space-1) 0;
+}
+
+.settings-models td {
+  padding: var(--space-1) var(--space-2) var(--space-1) 0;
+}
+
+/* On a phone the model field is 9rem wide at least, so the table fits a 390px screen and the page does not scroll to
+   the side. A wider screen gives it 12rem. */
+.settings-models input {
+  width: 100%;
+  min-width: 9rem;
+}
+
+@media (min-width: 768px) {
+  .settings-models input {
+    min-width: 12rem;
+  }
+}
+
 .bundle-file-row,
 .bundle-team {
   display: flex;
@@ -3224,4 +3253,68 @@ html:has(.settings-save) {
 
 .card-line-title {
   font-weight: 600;
+}
+
+/* The Metrics page: the filters in one row, and one section for each group. The tables scroll to the side on a narrow
+   screen. */
+.metrics-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: end;
+  margin-bottom: var(--space-4);
+}
+
+.metrics-note {
+  color: var(--gray-11);
+}
+
+.metrics-group {
+  margin-top: var(--space-5);
+}
+
+.metrics-count {
+  font-weight: 400;
+  color: var(--gray-11);
+}
+
+.metrics-table {
+  /* The box clips the hidden text of a mark, which has position: absolute. Else the page scrolls to the side. */
+  position: relative;
+  max-width: 100%;
+  margin-bottom: var(--space-4);
+  overflow-x: auto;
+}
+
+.metrics-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.metrics-table caption {
+  margin-bottom: var(--space-1);
+  color: var(--gray-11);
+  text-align: left;
+}
+
+.metrics-table :is(th, td) {
+  padding: var(--space-1) var(--space-2);
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--gray-6);
+  /* A time such as 1h 41m / 7h 11m stays on one line: the table scrolls to the side. */
+  white-space: nowrap;
+}
+
+.metrics-table th {
+  color: var(--gray-11);
+  font-weight: 600;
+}
+
+.metrics-estimate,
+.metrics-partial {
+  margin-right: 0.15em;
+  color: var(--gray-11);
+  cursor: help;
 }

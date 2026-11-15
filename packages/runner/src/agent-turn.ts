@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { HookCallback, Options, SDKMessage, SDKRateLimitInfo } from "@anthropic-ai/claude-agent-sdk";
 import { ApiRequestError, type ChatBefore, type Client, type Run, type RunKind, samePr, STOPPED_BY_USER, type Team } from "@watchtower/contract";
 import { type Bundles, NoBundleError, pluginSkill, type TurnBundle } from "./bundle.ts";
+import { modelOptions, type RunnerSettings } from "./config.ts";
 import { message } from "./errors.ts";
 import { LINEAR_SERVER, pushGate } from "./gate.ts";
 import { handoffSkills } from "./handoff/blocks.ts";
@@ -172,6 +173,7 @@ export function createAgentTurn({
   toolset,
   checks,
   testPr,
+  settings,
   search,
   bundles,
   runner,
@@ -208,6 +210,8 @@ export function createAgentTurn({
   // The test PR of the check runs (ADR 0027): found or opened, the error of the step that failed, or null when the check
   // runs only read. Each turn of a check run calls it, after releaseCheckWrites of the settings.
   testPr: () => Promise<TestPrResult | null>;
+  // The runner settings of the team (ADR 0036). Each turn reads run_models and the id of the settings version.
+  settings: Pick<RunnerSettings, "current" | "versionId">;
   search: WebSearch;
   // The bundle of the team of the runner: each turn loads it (ADR 0034).
   bundles: Bundles;
@@ -305,6 +309,10 @@ export function createAgentTurn({
     // and no test tools.
     const testSetup = checkRun ? await testPr() : null;
     const test = testSetup && "pr" in testSetup ? testSetup : null;
+    // One settings version for the whole turn: the model and the effort of the kind of the run (run_models), for the
+    // query and for the search session. The turn records the id with its bundle version.
+    const settingsVersionId = settings.versionId();
+    const models = modelOptions(settings.current().runModels, r.kind);
     // A merge run works on its PR as a handoff run does, with only push_branch (ADR 0013). An answer run works on
     // its PR with save_replies, and pushes nothing (ADR 0025).
     const onPr = r.kind === "handoff" || r.kind === "merge" || r.kind === "answer";
@@ -382,7 +390,7 @@ export function createAgentTurn({
       // Only a scoping run that holds the draft of its issue gets the draft tools. Each query call is a new turn.
       ...(drafting ? { scoping: { turn: randomUUID() } } : {}),
       // A scoping run and a chat search the web through a search session (ADR 0030).
-      ...(scoping || chatRun ? { search: (question: string, signal?: AbortSignal) => search.ask({ id: r.id, watchId: r.watchId, chatId: r.chatId }, question, signal, (usage, sessionId) => activity.usage("search", usage, sessionId)) } : {}),
+      ...(scoping || chatRun ? { search: (question: string, signal?: AbortSignal) => search.ask({ id: r.id, watchId: r.watchId, chatId: r.chatId, ...models }, question, signal, (usage, sessionId) => activity.usage("search", usage, sessionId)) } : {}),
     });
 
     let sdkSessionId = r.sdkSessionId;
@@ -439,12 +447,12 @@ export function createAgentTurn({
         if (missing) throw new NoBundleError(`No instruction bundle for team ${bundles.team}: version ${number} has no skill ${missing}.`);
         // A stop during the load: the turn does not record the version and does not start.
         if (abortController.signal.aborted) throw new Error(STOPPED);
-        await retryPost((o) => client.runs.setBundle(r.id, { bundleVersionId: versionId, runner }, o));
+        await retryPost((o) => client.runs.setBundle(r.id, { bundleVersionId: versionId, settingsVersionId, runner }, o));
       } catch (err) {
         if (abortController.signal.aborted) throw new Error(STOPPED);
         started = true;
         await onStart?.(false);
-        throw new TurnError(err instanceof NoBundleError ? err.message : `The runner could not record the bundle version of the turn: ${message(err)}`);
+        throw new TurnError(err instanceof NoBundleError ? err.message : `The runner could not record the bundle version and the settings version of the turn: ${message(err)}`);
       }
       // The skills of the session, by their names in the plugin. The skill gate denies the other skills, also in a
       // subagent.
@@ -465,6 +473,7 @@ export function createAgentTurn({
             cwd,
             abortController,
             env: sessionEnv(env, r.kind, r.id),
+            ...models,
             // The user, project and local settings: AGENTS.md, the skills, the hooks, the deny rules and
             // the MCP servers of .mcp.json. The runner adds only its own server.
             settingSources: CHAT_SETTINGS,
@@ -502,6 +511,7 @@ export function createAgentTurn({
             cwd,
             abortController,
             env: sessionEnv(env, r.kind, r.id),
+            ...models,
             mcpServers: {
               [SERVER]: runServer(tools.tools),
               ...(linearServer ? { [LINEAR_SERVER]: linearServer } : {}),
