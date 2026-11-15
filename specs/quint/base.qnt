@@ -425,22 +425,27 @@ module base {
   pure def latestRunOf(w: World, watch: int): int =
     runsOf(watch).fold(0, (a, r) => if (runExists(w, r) and (a == 0 or w.runs.get(r).createdAt > w.runs.get(a).createdAt)) r else a)
 
+  // The give back of a message of r whose chat-reply wakeup got an ack with delivered false (giveBackMessage in
+  // packages/api/src/routes/messages.ts): the latest run of the watch gets a chat-reply wakeup when it is another run
+  // with a session that is not stopped, else the message waits.
+  pure def giveBack(w: World, r: int): World = {
+    val watch = runWatch.get(r)
+    val latest = latestRunOf(w, watch)
+    if (latest != 0 and latest != r and w.runs.get(latest).session and canWake(w, latest))
+      { ...w, msgWaits: w.msgWaits.set(watch, false),
+        wakeups: w.wakeups.union(Set({ id: w.clock, reason: ChatReply, runId: latest, ref: 0, acked: false, delivered: true, given: 0 })) }
+    else { ...w, msgWaits: w.msgWaits.set(watch, true) }
+  }
+
   // POST /runs/:id/stop, in one write: the run fails with stoppedAt, its turn ends, and each pending wakeup of the
   // run gets an ack with delivered false, because no agent got it. The model has only turn wakeups, so the stop
   // acks each one. It leaves out the run-stopped wakeup of the runner. The stop gives back the message of each
-  // chat-reply that it acks (giveBackMessage in packages/api/src/routes/messages.ts): the latest run of the watch
-  // gets a chat-reply wakeup when it is another run with a session that is not stopped, else the message waits.
+  // chat-reply that it acks (giveBack).
   pure def stopRun(w: World, r: int): World = {
     val y = setRun(w, r, x => { ...x, status: Failed, inTurn: false, turnBy: 0, stopped: true })
     val back = y.wakeups.exists(k => k.runId == r and not(k.acked) and k.reason == ChatReply)
     val z = { ...y, wakeups: y.wakeups.map(k => if (k.runId == r and not(k.acked)) { ...k, acked: true, delivered: false } else k) }
-    val watch = runWatch.get(r)
-    val latest = latestRunOf(z, watch)
-    if (not(back)) z
-    else if (latest != 0 and latest != r and z.runs.get(latest).session and canWake(z, latest))
-      { ...z, msgWaits: z.msgWaits.set(watch, false),
-        wakeups: z.wakeups.union(Set({ id: w.clock, reason: ChatReply, runId: latest, ref: 0, acked: false, delivered: true, given: 0 })) }
-    else { ...z, msgWaits: z.msgWaits.set(watch, true) }
+    if (back) giveBack(z, r) else z
   }
 
   // POST /runs/:id/interrupt from the process by. 409 (no change) when the run is not running, or when it

@@ -2301,8 +2301,11 @@ describe("a resume on a closed issue", () => {
       expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
     });
 
-    it.each(closed)("gives no turn to a chat-reply wakeup on a $status issue, keeps the run, acks with delivered false and notes", async (found) => {
+    // A later run of the watch reads the message: the ack has delivered false, and the api gives the message back to
+    // that run (WT-701).
+    it.each(closed)("gives no turn to a chat-reply wakeup on a $status issue when a later run exists, keeps the run, acks with delivered false and notes", async (found) => {
       const { fake, runner, calls } = resumeSetup(kind, "chat-reply", found);
+      fake.watches.get.mockResolvedValue(watchWithRuns({ runs: [stored({ id: "run1" }), stored({ id: "run2", status: "running" })] }));
       await runner.poll();
       await runner.idle();
       expect(calls).toHaveLength(0);
@@ -2314,6 +2317,36 @@ describe("a resume on a closed issue", () => {
         { timeoutMs: POST_TIMEOUT_MS },
       );
       expect(fake.drafts.complete).not.toHaveBeenCalled();
+    });
+
+    // No run starts on a closed issue, so a message that the api gives back waits for good and blocks Mark done. The
+    // ack of the latest run is delivered (WT-701).
+    it.each(closed)("gives no turn to a chat-reply wakeup on a $status issue when the run is the latest, keeps the run, acks as delivered and notes", async (found) => {
+      const { fake, runner, calls } = resumeSetup(kind, "chat-reply", found);
+      fake.watches.get.mockResolvedValue(watchWithRuns({ runs: [stored({ id: "run0" }), stored({ id: "run1" })] }));
+      await runner.poll();
+      await runner.idle();
+      expect(calls).toHaveLength(0);
+      expect(fake.runs.update).not.toHaveBeenCalled();
+      expect(fake.wakeups.ack.mock.calls).toEqual([["w1"]]);
+      expect(fake.runs.addMessage).toHaveBeenCalledWith(
+        "run1",
+        { text: `Your message did not reach the agent: WT-12 is ${found.status} in Linear.` },
+        { timeoutMs: POST_TIMEOUT_MS },
+      );
+      expect(fake.drafts.complete).not.toHaveBeenCalled();
+    });
+
+    // The read of the watch comes before each write, so a failed read writes nothing, and a later poll tries again.
+    it("writes nothing and acks nothing for a chat-reply wakeup on a closed issue when the read of the watch fails", async () => {
+      const { fake, runner, calls } = resumeSetup(kind, "chat-reply", closed[0]!);
+      fake.watches.get.mockRejectedValue(new TypeError("fetch failed"));
+      await runner.poll();
+      await runner.idle();
+      expect(calls).toHaveLength(0);
+      expect(fake.runs.update).not.toHaveBeenCalled();
+      expect(fake.wakeups.ack).not.toHaveBeenCalled();
+      expect(fake.runs.addMessage).not.toHaveBeenCalled();
     });
 
     it.each(answerReasons.flatMap((reason) => closed.map((found) => [reason, found.status, found] as const)))(
@@ -4199,7 +4232,8 @@ describe("restarts", () => {
       await a.runner.idle();
       expect(a.calls).toHaveLength(0);
       expect(current()).toMatchObject({ status: "done", error: null });
-      expect(fake.wakeups.ack).toHaveBeenCalledWith("w1", { delivered: false });
+      // The run is the latest of its watch, so the ack is delivered (WT-701).
+      expect(fake.wakeups.ack.mock.calls).toEqual([["w1"]]);
       expect(pending).toEqual([]);
       expect(fake.runs.addMessage.mock.calls.filter(([, m]) => /did not reach the agent/.test(m.text))).toHaveLength(1);
     });

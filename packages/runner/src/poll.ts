@@ -274,14 +274,20 @@ export function createPoll({
           return "waiting";
         }
         // The run keeps its status and its error. The agent does not read the message, and the note tells the user.
+        // The message goes back only when a later run of the watch or the chat exists, as after a 409 below: that run
+        // reads it. Else no run reads it, as no run starts on a closed issue, and a message that waits blocks Mark
+        // done (WT-701). Then the ack is delivered.
         if (wakeup.reason === "chat-reply") {
+          // Before the writes: when the read fails, nothing is written, and the next poll tries again.
+          const owner = await ownerState(client, r);
+          const later = (owner.runs.at(-1)?.id ?? r.id) !== r.id;
           // A retry after a lost response: the change to running of the first try applied. The run gets its status
           // and its error back, as at a stop before the turn.
           if (retried) await putBack(r);
           // After the writes: when a write fails, the next poll still has the read of the first try.
           readBefore.delete(wakeups[0]!.id);
           for (const w of wakeups) blocked.delete(w.id);
-          await client.wakeups.ack(wakeup.id, { delivered: false });
+          await (later ? client.wakeups.ack(wakeup.id, { delivered: false }) : client.wakeups.ack(wakeup.id));
           await notes.postNote(r.id, `Your message did not reach the agent: ${issue.key} is ${status} in Linear.`);
           return "failed";
         }
