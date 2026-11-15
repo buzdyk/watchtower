@@ -16,7 +16,7 @@ import { createMergeCheck } from "./merge-check.ts";
 import { ACTIVE } from "./order.ts";
 import { periodic } from "./periodic.ts";
 import { createPublishCheck } from "./publish-check.ts";
-import { currentPrRepo, prRepo, type RunnerRepos, withPrRepo } from "./repos.ts";
+import { prRepo, type RunnerRepos, staleReason, type TargetPass, targetPrRepo, withPrRepo } from "./repos.ts";
 import type { SamePrOfRepo } from "./same-pr.ts";
 import { isChecksTeam } from "./team.ts";
 
@@ -109,13 +109,17 @@ export function createPrFlow({
   const noConflicts = new Map<string, string>();
   // Checks the PRs of the open watches for a merge in the background, at most once each mergeMs, and ends the
   // watch of a merged PR. Then the WT runner polls the watches with waiting checks. mergeMain does not turn it off.
+  // Each of the two passes reads the target once, after its list (RunnerRepos).
   const endingMerged = periodic({
     name: "merged check",
     every: mergeMs,
-    run: () =>
-      endMergedWatches()
+    run: () => {
+      const merged = repos?.pass("merged check");
+      const waiting = checks ? repos?.pass("waiting checks") : undefined;
+      return endMergedWatches(merged)
         .catch((err) => log(`merged check: ${err}`))
-        .then(() => (checks ? pollWaitingChecks().catch((err) => log(`merged check of waiting checks: ${err}`)) : undefined)),
+        .then(() => (checks ? pollWaitingChecks(waiting).catch((err) => log(`merged check of waiting checks: ${err}`)) : undefined));
+    },
     now,
     log,
   });
@@ -137,9 +141,9 @@ export function createPrFlow({
     // Without the target repo, the check holds each PR with the number of the test PR: a hold is the safe side.
     testPr: () => {
       const pr = settings().releaseTestPr;
-      return pr === null ? null : { pr, repo: repos?.target ?? null };
+      return pr === null ? null : { pr, repo: repos?.target() ?? null };
     },
-    targetRepo: repos?.target ?? null,
+    repos,
     fetchOrigin: queue.fetchOrigin,
     stopped,
     log,
@@ -266,7 +270,7 @@ export function createPrFlow({
 
   // Each open watch with a PR, also a watch without an issue. The merge marks a watch done once: a watch with
   // mergeDoneAt that the user reopened stays open. A failure for one watch logs, and the next check tries again.
-  async function endMergedWatches(): Promise<void> {
+  async function endMergedWatches(pass: TargetPass | undefined): Promise<void> {
     const watches = await ownWatches();
     const ids = new Set(watches.map((w) => w.id));
     for (const id of mergedLines.keys()) if (!ids.has(id)) mergedLines.delete(id);
@@ -276,7 +280,7 @@ export function createPrFlow({
       const name = w.issue ?? `watch ${w.id}`;
       let line: string | null;
       try {
-        line = await endMergedWatch(w, w.prUrl, name);
+        line = await endMergedWatch(w, w.prUrl, name, pass);
       } catch (err) {
         line = `merged check ${name}: ${err}`;
       }
@@ -291,12 +295,12 @@ export function createPrFlow({
   // A stacked PR has the branch of another PR as its base. Its merge ends the watch only when its
   // code is on the base of its repo (baseOf): each base PR of the chain merged at or after the PR above it merged
   // into its branch, and the lowest base PR merged into the base. An open stacked PR whose base PR landed gets that base.
-  async function endMergedWatch(w: InProgressWatch, prUrl: string, name: string): Promise<string | null> {
+  async function endMergedWatch(w: InProgressWatch, prUrl: string, name: string, pass: TargetPass | undefined): Promise<string | null> {
     let mergedAt = w.prMergedAt;
     if (!mergedAt) {
       const pr = await github.prState({ cwd: root, url: prUrl });
       if (pr.state === "CLOSED") return null;
-      const at = await baseOf(prUrl);
+      const at = await baseOf(prUrl, pass);
       if (pr.state === "OPEN" && pr.base === at.base) {
         // GitHub can retarget a stacked PR when it deletes the branch of the merged base PR. The entry of a merge
         // check that saw the old base then stays, because the commits do not move. Without the entry, the next
@@ -329,7 +333,7 @@ export function createPrFlow({
   }
 
   // The watches with a PR and waiting checks (ADR 0024). A failure for one watch logs, and the next check tries again.
-  async function pollWaitingChecks(): Promise<void> {
+  async function pollWaitingChecks(pass: TargetPass | undefined): Promise<void> {
     if (stopped()) return;
     const items = await client.checks.waiting();
     const ids = new Set(items.map((w) => w.watchId));
@@ -338,7 +342,7 @@ export function createPrFlow({
       if (stopped()) return;
       let line: string | null;
       try {
-        line = await pollWaiting(w);
+        line = await pollWaiting(w, pass);
       } catch (err) {
         line = `merged check watch ${w.watchId}: ${err}`;
       }
@@ -348,17 +352,17 @@ export function createPrFlow({
     }
   }
 
-  // The line to log for a watch with waiting checks, else null. Only a release of Watch Tower runs a check, so a PR of
-  // another repo by its current name, or of a repo that gives 404, drops its checks. A done watch with an old name of
-  // the target gets the URL with the current name, as GitHub gives it, so that a release lists it. The comparison
-  // ignores case: a URL with the current name in another case keeps its URL. An open watch keeps its URL: its review
-  // rounds have that name. For a done watch with no known merge, a closed PR drops its checks, and a merge into the
-  // base of its repo, also through a stacked chain, sets prMergedAt. Open watches are the job of endMergedWatch.
-  async function pollWaiting({ watchId, prUrl, doneAt, prMergedAt }: WaitingChecks): Promise<string | null> {
+  // The line to log for a watch with waiting checks, else null. Only a release of Watch Tower runs a check. A PR of
+  // another repo by its current name or of a repo that gives 404 drops its checks, after a read of the target in the
+  // pass. A stale PR (targetPrRepo) waits for the next pass. A done watch with an old name of the target gets the URL
+  // with the current name, as GitHub gives it, so that a release lists it. An open watch keeps its URL. For a done
+  // watch with no known merge, a closed PR drops its checks, and a merge (also through a chain) sets prMergedAt.
+  async function pollWaiting({ watchId, prUrl, doneAt, prMergedAt }: WaitingChecks, pass: TargetPass | undefined): Promise<string | null> {
     if (!prUrl) return null;
     const name = `watch ${watchId}`;
-    const current = await currentPrRepo(prUrl, repos?.target, (repo) => github.repoInfo({ cwd: root, repo }));
-    if (current && current.repo !== repos?.target) return drop(watchId, prUrl, "other-repo", name);
+    const { current, target, stale } = await targetPrRepo(prUrl, pass, (repo) => github.repoInfo({ cwd: root, repo }));
+    if (stale) return `merged check ${name}: ${staleReason(prUrl, stale)}, so its checks wait for the next check`;
+    if (current && current.repo !== target) return drop(watchId, prUrl, "other-repo", name);
     if (doneAt && current?.repo && prRepo(prUrl) !== current.repo) {
       const renamed = await rename(watchId, prUrl, current.gitHubName ?? current.repo, name);
       if (!renamed) return null;
@@ -369,7 +373,7 @@ export function createPrFlow({
     if (pr.state === "CLOSED") return drop(watchId, prUrl, "closed", name);
     if (pr.state !== "MERGED") return null;
     let mergedAt = pr.mergedAt;
-    const at = await baseOf(prUrl);
+    const at = await baseOf(prUrl, pass);
     if (pr.base !== at.base) {
       const chain = await landing(pr.base, { url: prUrl, mergedAt: pr.mergedAt }, at);
       if (!chain.landed) return chain.line && `merged check ${name}: ${prUrl} merged into ${pr.base}, but its release checks wait: ${chain.line}`;
@@ -403,11 +407,13 @@ export function createPrFlow({
   }
 
   // The base that a PR merges into, and the repo of its chain of base PRs (ADR 0024). A PR of the target repo, by its
-  // current name, gets prBase and its chain is read in root. A PR of another repo gets the default branch of its repo
-  // and its chain is read there. No target or a URL that is not a GitHub PR: prBase. A 404 of the repo throws.
-  async function baseOf(prUrl: string): Promise<{ base: string; repo?: string }> {
-    const current = await currentPrRepo(prUrl, repos?.target, (repo) => github.repoInfo({ cwd: root, repo }));
-    if (!current || current.repo === repos?.target) return { base: prBase };
+  // current name and the read of the target in the pass (targetPrRepo), gets prBase and its chain is read in root. A
+  // PR of another repo gets the default branch of its repo and its chain is read there. No target or a URL that is not
+  // a GitHub PR: prBase. A 404 of the repo or a stale PR throws, and the next check tries again.
+  async function baseOf(prUrl: string, pass: TargetPass | undefined): Promise<{ base: string; repo?: string }> {
+    const { current, target, stale } = await targetPrRepo(prUrl, pass, (repo) => github.repoInfo({ cwd: root, repo }));
+    if (stale) throw new Error(staleReason(prUrl, stale));
+    if (!current || current.repo === target) return { base: prBase };
     if (current.repo === null) throw new Error(`gh api gave HTTP 404 for the repo of ${prUrl}`);
     return { base: current.defaultBranch!, repo: current.repo };
   }

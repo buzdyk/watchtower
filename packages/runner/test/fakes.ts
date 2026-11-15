@@ -1,3 +1,4 @@
+import type { RunnerRepos, TargetPass, TargetRead } from "../src/repos.ts";
 import type { TeamClient } from "../src/team.ts";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import type { ModelUsage, Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
@@ -1259,4 +1260,37 @@ export async function storeSettings(first: Partial<TeamSettings> = {}) {
       error = err;
     },
   };
+}
+
+// A RunnerRepos with a target that the test sets. The read of a pass gives the next target of set, else the target,
+// with no read of git or gh. mode("failed") or mode("waited") makes each read of a pass fail or wait, with the last
+// target. read counts the reads: one at most for each pass.
+export function fixedRepos(target: string | null, why?: string) {
+  let current = target;
+  let next: string | null = null;
+  let outcome: TargetRead["read"] = "ok";
+  const read = vi.fn(async (): Promise<TargetRead> => {
+    if (outcome !== "ok") return { target: current, read: outcome };
+    if (next !== null) current = next;
+    next = null;
+    return { target: current, read: "ok" };
+  });
+  const repos = {
+    target: () => current,
+    ...(why && { why }),
+    pass: vi.fn((_name: string): TargetPass => {
+      let once: Promise<TargetRead> | undefined;
+      return { read: () => (once ??= read()) };
+    }),
+    read,
+    // The name that the next read reads, as after a rename of the repo on GitHub.
+    set: (name: string) => {
+      next = name;
+    },
+    // How each later read of a pass ends.
+    mode: (m: TargetRead["read"]) => {
+      outcome = m;
+    },
+  };
+  return repos satisfies RunnerRepos;
 }

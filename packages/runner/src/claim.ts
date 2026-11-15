@@ -86,7 +86,7 @@ export function createClaim({
   env,
   runner,
   team = "WT",
-  repo = null,
+  repo = () => null,
   identity,
   claimRetryMs,
   leaseGone,
@@ -117,8 +117,9 @@ export function createClaim({
   runner: string;
   // The team of the runner (ADR 0033). It selects the reason of the contract stop.
   team?: Team;
-  // The GitHub repo of WATCHTOWER_REPO for the runner report. Null when the runner cannot read it.
-  repo?: string | null;
+  // The GitHub repo of WATCHTOWER_REPO for the runner report, read at each report: a pass can read a new name.
+  // Null when the runner cannot read it.
+  repo?: () => string | null;
   // The host and the code version of the runner for the runner report. Without it, the report has neither.
   identity?: RunnerIdentity;
   claimRetryMs: number;
@@ -600,7 +601,7 @@ export function createClaim({
 
   // Tells the API the state of the claim, the pause at a usage limit and the turns of the slots, with the repo, the
   // contract version, the host and the code version of the runner, when the API does not have it yet. Each claim
-  // sends the turns at its start and at its end, when they changed.
+  // sends the turns at its start and at its end, when they or the repo changed.
   // A failed report logs, and the next claim tries again. A 409 log gives the pid of the holder and the end of its
   // lease. A runner that lost the lease sends no report. The state of the claim still changes.
   async function reportClaim(stopped: () => boolean): Promise<void> {
@@ -617,13 +618,14 @@ export function createClaim({
       limit: pause.limit,
     };
     const turns = slots.counts();
-    const json = JSON.stringify([claimStopReport, usageLimit, turns]);
+    const target = repo();
+    const json = JSON.stringify([claimStopReport, usageLimit, turns, target]);
     if (json === reportedClaim) return;
     try {
       await client.runner.report({
         claimStop: claimStopReport,
         usageLimit,
-        repo,
+        repo: target,
         contract: CONTRACT_VERSION,
         slots: turns,
         host: identity?.host ?? null,

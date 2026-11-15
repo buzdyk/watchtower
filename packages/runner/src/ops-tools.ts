@@ -748,7 +748,7 @@ export function createOpsTools({
       try {
         line = await ops.mergedPrs(prevSha);
       } catch (err) {
-        error = sentence(`The release has no PR list: git cannot read the PRs since ${prevSha.slice(0, 12)}: ${(err as Error).message}`);
+        error = sentence(`The release has no PR list: the supervisor cannot read the PRs since ${prevSha.slice(0, 12)}: ${(err as Error).message}`);
       }
     }
     const errors = error ? [error] : [];

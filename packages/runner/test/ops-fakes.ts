@@ -6,6 +6,7 @@ import type { OpsAction, RunStackService } from "@watchtower/contract";
 import { vi } from "vitest";
 import { createOpsTools, type OpsToolContext, type OpsToolset } from "../src/ops-tools.ts";
 import { CHANGED_READ, CONFLICTS_READ, createOps, INDEX_LOCK_READ, RESTORE as RESTORE_ARGS, type Exec, type ExecResult, FILES_READ, MERGE_BASE_READ, SERVICES, spawnExec, STATUS_READ, UNTRACKED_READ } from "../src/ops.ts";
+import { readOrigin } from "../src/repos.ts";
 import { fakeClient, run } from "./fakes.ts";
 
 // The command lines of the file lists of git: the changed tracked files, the files with a conflict, and the start of
@@ -296,7 +297,7 @@ export async function opsSetup(
   const cwd = checkout ?? (await tempCheckout());
   // The stderr of the supervisor.
   const log = vi.fn<(line: string) => void>();
-  const ops = createOps({ exec: exec.exec, cwd, env: { PATH: "/usr/bin", WATCHTOWER_RUN: "1", HOME: "/home/x" }, retryMs, log, ...opsOver });
+  const ops = createOps({ exec: exec.exec, cwd, env: { PATH: "/usr/bin", WATCHTOWER_RUN: "1", HOME: "/home/x" }, retryMs, log, origin: fakeOrigin(exec.exec), ...opsOver });
   const clock = { at: Date.parse("2026-10-28T10:00:00.000Z") };
   const r = run({ id: "ops1", watchId: "wops", issue: null, kind: "ops", opsAction: action });
   const make = () =>
@@ -332,4 +333,13 @@ export async function callTool(tools: OpsToolset, name: string, args: Record<str
     json = null;
   }
   return { error: res.isError === true, text, json };
+}
+
+// The readOrigin of createOps on a fake exec: git remote get-url origin goes to exec, and gh repo view gives the name
+// of the origin, as for a repo with no rename.
+export function fakeOrigin(exec: Exec) {
+  return (cwd: string) =>
+    readOrigin(cwd, async (file, args, options) =>
+      file === "gh" ? { stdout: `${args[2]}\n`, stderr: "" } : { stdout: (await exec(file, args, options)).output, stderr: "" },
+    );
 }

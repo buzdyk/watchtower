@@ -27,6 +27,8 @@ The runner sends its team on each route that keeps one state for each team, or t
 
 Only the runner of `WT` records release checks (`record_check`), gives a check run its test tools, polls the waiting checks and runs the publish check. A runner of another team does none of these, also in the Watch Tower repo.
 
+The runner reads the GitHub repo of the origin of `WATCHTOWER_REPO` at its start, and again in each pass of the merged-PR check, of the poll of the waiting checks and of the merge verdict, after the pass lists its watches and at most once a minute for each of the three (`pass` of `RunnerRepos` in `src/repos.ts`). So after a rename or a move of that repo, or after a failed read at the start, the runner report, the test tools of a check run and the checks get the current name. A pass with a PR whose current name is not the target compares it only after a read of that pass that worked. When the read of the pass failed or waits for its minute, the poll keeps the waiting checks of that PR, the merged-PR check does not end or retarget its watch, and the merge verdict holds it with the reason, until a later pass reads (WT-900).
+
 `cli run` with no issue starts a chat in the team of `WATCHTOWER_TEAM`, when it is set. A run on an issue goes to the team of the issue.
 
 ### The runner rows of the web app

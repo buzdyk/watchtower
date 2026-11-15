@@ -4,6 +4,7 @@ import { lstat, open, readdir, readFile, readlink, realpath, rm, rmdir, stat } f
 import { dirname, isAbsolute, join } from "node:path";
 import type { OpsAction, OpsFollowUp, ReleaseCommit, ReleasePr, RunStackService } from "@watchtower/contract";
 import { envValue } from "./dotenv.ts";
+import { type OriginRead, readOrigin } from "./repos.ts";
 import { MAKE_STATE } from "./run-env.ts";
 
 // The result of a command: its exit code, and its stdout and stderr in the order that they came. stdout and stderr:
@@ -333,6 +334,7 @@ export function createOps({
   log = console.error,
   proc = "/proc",
   self = process.pid,
+  origin = readOrigin,
   sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
 }: {
   exec: Exec;
@@ -343,6 +345,8 @@ export function createOps({
   // The /proc of the scan for the git processes of the checkout, and the pid of the supervisor, which the scan skips.
   proc?: string;
   self?: number;
+  // The GitHub repo of the origin of the checkout by its current name (readOrigin), for the URLs of mergedPrs.
+  origin?: (cwd: string) => Promise<OriginRead>;
   // The wait between two scans of /proc for the git of a merge step that got SIGKILL (LOCK_SCAN_MS).
   sleep?: (ms: number) => Promise<void>;
 }) {
@@ -1003,14 +1007,15 @@ export function createOps({
   }
 
   // The PRs and the commits with no PR of the main line from prevSha to the end of the range (ADR 0023), oldest
-  // first. The URLs are on the GitHub repo of origin. The end of the range is the newest commit that both HEAD and
-  // origin/main have: HEAD when origin/main has HEAD. So the list has no commit that only HEAD has (GitHub has no
-  // page for it), and no commit of origin/main that the release did not merge into HEAD.
+  // first. The URLs are on the GitHub repo of origin (readOrigin): the URLs with the current name, as the poll writes
+  // them on a done watch (ADR 0024). The end of the range is the newest commit that both HEAD and origin/main have:
+  // HEAD when origin/main has HEAD. So the list has no commit that only HEAD has (GitHub has no page for it), and no
+  // commit of origin/main that the release did not merge into HEAD.
   async function mergedPrs(prevSha: string): Promise<MainLine> {
-    const repo = githubRepo(await git("remote", "get-url", "origin"));
-    if (!repo) throw new Error("the origin of the checkout is not a GitHub repo");
+    const { gitHubName, why } = await origin(cwd);
+    if (!gitHubName) throw new Error(`the supervisor cannot read the GitHub repo of the origin of the checkout: ${why}`);
     const log = await gitOutput(["log", "--date-order", "--reverse", MAIN_LINE_FORMAT, `${prevSha}..${await rangeEnd()}`], true);
-    return parseMainLine(log, repo);
+    return parseMainLine(log, gitHubName);
   }
 
   // The full sha of the newest commit that both HEAD and origin/main have. Throws on each exit code of git other
