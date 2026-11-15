@@ -462,7 +462,7 @@ export function createClaim({
         if (stopped()) return;
         holdLine(r.id, heldBy.length ? `waits for ${heldBy.join(", ")}` : "waits for no blocker");
       } catch (err) {
-        // A read that fails after the stop logs no line, and the check of the next run does not start.
+        // A read that fails after the stop or a lost lease logs no line, and the check of the next run does not start.
         if (stopped()) return;
         holdLine(r.id, `the hold check failed: ${masked(message(err), env)}`);
       }

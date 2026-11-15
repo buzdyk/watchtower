@@ -137,7 +137,7 @@ export function createOrder({
     return { branch: lastOf(listed)?.branch ?? null, active };
   }
 
-  // True when the primary checkout or origin has the branch. False after the stop: origin is not read.
+  // True when the primary checkout or origin has the branch. False after the stop or a lost lease: origin is not read.
   async function branchExists(branch: string, pass: Pass, stopped: () => boolean) {
     if ((await github.head({ cwd: root, ref: `refs/heads/${branch}` })) !== null) return true;
     if (stopped()) return false;
@@ -151,7 +151,7 @@ export function createOrder({
     // its branch. The worktree keeps its branch. The hold check skips a run with a worktree, so only the claim reads
     // this order.
     if (run.kind !== "dev" || !run.issue) return free;
-    // After the stop, the run keeps its hold, and the caller does not write it.
+    // After the stop or a lost lease, the run keeps its hold, and the caller does not write it.
     const kept: Order = { base: null, heldBy: run.heldBy };
     if (run.worktree) return { base: await onOrigin(run.base, pass), heldBy: [] };
     // The run has its own branch: an earlier claim of the run stored the branch and the base, and then a restart cut
