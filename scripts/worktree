@@ -50,18 +50,17 @@
 # its branch and the making marker stay, with a WARN.
 #
 # The making marker: <git common dir>/watchtower-worktree-making/<key>, an empty file. The key is
-# the path under .worktrees/ with each '/' as ':', e.g. pre:x for NAME=pre/x. The script
-# writes it before the fetch and git worktree add, and removes it as its last step. A SIGKILL can
-# cut the run or its undo, e.g. make runner kills the runner session 10 s after its SIGTERM. Then
-# the worktree stays half-made, with the marker: maybe with no install, no .env or no ports. A
-# worktree with no marker is ready, also a worktree that was made before the marker existed. When
-# the next run finds the marker of .worktrees/$NAME, or of the worktree under .worktrees/ that has
-# $BRANCH checked out, it warns on one line, removes that worktree (git worktree remove -f -f,
-# else rm -rf), runs git worktree prune, and makes .worktrees/$NAME as a new worktree. It keeps
-# the branch. When the removal fails, or another worktree is in that worktree, the run fails and
-# the marker stays. A marker with no
-# worktree, e.g. after a SIGKILL before git worktree add, changes nothing: the run makes the
-# worktree as new. When .worktrees/$NAME is only the parent of worktrees, e.g. of
+# the path under .worktrees/ with each '/' as ':', e.g. pre:x for NAME=pre/x. The script writes it
+# before the fetch and git worktree add, and removes it as its last step. A SIGKILL can cut the run
+# or its undo, e.g. make runner kills the runner session 10 s after its SIGTERM. Then the worktree
+# stays half-made, with the marker: maybe with no install, no .env or no ports. A worktree with no
+# marker is ready, also a worktree that was made before the marker existed. When the next run finds
+# the marker of .worktrees/$NAME, or of the worktree under .worktrees/ that has $BRANCH checked out,
+# it warns on one line, removes that worktree (git worktree remove -f -f, else rm -rf), runs git
+# worktree prune, and makes .worktrees/$NAME as a new worktree. It keeps the branch. When the
+# removal fails, or another worktree is in that worktree, the run fails and the marker stays. A
+# marker with no worktree, e.g. after a SIGKILL before git worktree add, changes nothing: the run
+# makes the worktree as new. When .worktrees/$NAME is only the parent of worktrees, e.g. of
 # .worktrees/$NAME/x, the run removes the marker and does not change .worktrees/$NAME. When it is
 # not a worktree and has no worktree in it, the run fails with the path and the marker stays.
 #
