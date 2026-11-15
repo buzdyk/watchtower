@@ -203,7 +203,13 @@ export function createToolset(context: ToolContext): Toolset {
     ...context,
     client: guard(context.client),
     linear: context.linear && guard(context.linear),
-    work: context.work && { ...context.work, linear: guard(context.work.linear), github: guard(context.work.github) },
+    // base reads the branches of origin in a run (agent-turn.ts prBaseOf).
+    work: context.work && {
+      ...context.work,
+      linear: guard(context.work.linear),
+      github: guard(context.work.github),
+      base: guard({ base: context.work.base }).base,
+    },
     test: context.test && { ...context.test, github: guard(context.test.github) },
     prCheck: context.prCheck && { ...context.prCheck, github: guard(context.prCheck.github) },
   };
