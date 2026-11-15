@@ -10,8 +10,7 @@ import { migrate } from "../src/db/migrate.ts";
 import { pgliteDb } from "./pglite.ts";
 
 export const TOKEN = "test-token";
-// The runner of a test that ends a dev run with no PR done: only the runner does that (DEV_RUN_DONE_NEEDS_PR). A run
-// with no runner of its turn takes each runner.
+// A runner id for a test write as the runner of the turn. A run with no runner of its turn accepts each runner id.
 export const END_RUNNER = "00000000-0000-4000-8000-0000000000ff";
 
 // One migrated database for each test file. Each setup() gets a clone of it: a fresh database, faster than

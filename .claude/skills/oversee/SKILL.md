@@ -43,7 +43,7 @@ Work from the root of the checkout, on `main`. Do not edit code here. Code chang
 | A push came after the review (verdict at an older head) | Start a handoff first, so that a review round covers the head. |
 | A PR is stacked on another PR | Wait for the base PR. Then `gh pr edit N --base main` and start a merge run or a handoff. |
 | A watch has no PR and no more work | `wt POST /watches/:id/done`. |
-| A run waits with no open question and no more work | A scoping run: end it with `wt PATCH /runs/:id '{"status":"done"}'`. A dev run: do not end it done, because the api refuses a dev run with no PR (409). Stop it with `wt POST /runs/:id/stop`, or send it a message. |
+| A run waits with no open question and no more work | A scoping run: end it with `wt PATCH /runs/:id '{"status":"done"}'`. A dev run: do not end it done. The api refuses the done of a dev run with no PR (409). Stop it with `wt POST /runs/:id/stop`, or send it a message. |
 
 Merge as soon as a handoff ends done. Do not wait for remote CI: the handoff runs the tests. GitHub
 gives `mergeable` UNKNOWN for some seconds after a merge: wait and read it again.
