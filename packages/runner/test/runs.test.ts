@@ -7076,6 +7076,25 @@ describe("watches that the merge of their PR ends", () => {
       expect(lines).toEqual([`merged check WT-12: Error: gh api gave HTTP 404 for the repo of ${prUrl}`]);
     });
 
+    // The repo of the PR moved: the chain is read in the repo by its current name, and the default branch is the
+    // default branch of that repo (WT-691).
+    it("walk the chain in the repo by its current name, and retarget to its default branch, when the repo of the PR moved", async () => {
+      const { fake, runner, github, lines } = other();
+      github.repoInfo.mockResolvedValue({ fullName: "greg/watchtower", gitHubName: "Greg/Watchtower", defaultBranch: "trunk" });
+      github.prState.mockResolvedValue({ state: "OPEN", mergedAt: null, base: "greg/wt-11" });
+      github.branchPrs.mockImplementation(async ({ branch, repo }) =>
+        branch === "greg/wt-11" && repo === "greg/watchtower"
+          ? [{ url: "https://github.com/greg/watchtower/pull/8", state: "MERGED", mergedAt: landedAt, base: "trunk" }]
+          : [],
+      );
+      await runner.checkMergedPrs();
+      expect(github.repoInfo).toHaveBeenCalledWith({ cwd: "/repo", repo: "buzdyk/watchtower" });
+      expect(github.branchPrs.mock.calls).toEqual([[{ cwd: "/repo", branch: "greg/wt-11", repo: "greg/watchtower" }]]);
+      expect(github.retargetPr).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl, base: "trunk" });
+      expect(fake.watches.merged).not.toHaveBeenCalled();
+      expect(lines).toEqual([`merged check WT-12: the base PR of ${prUrl} landed, so the runner retargets it to trunk`]);
+    });
+
     // The URL has the name of the target repo before a rename: the PR is of the target repo (WT-691).
     describe("whose URL has an old name of the target repo", () => {
       const old = "https://github.com/buzdyk/oldname/pull/4";
