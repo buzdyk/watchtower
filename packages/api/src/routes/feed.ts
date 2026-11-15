@@ -60,9 +60,9 @@ const UNION = `
 -- and not the end. claimed_at is the time of the first turn, so a run that resumed has no duration. A run resumed
 -- when the runner gave a wakeup of a turn to the agent, and that wakeup came after the claim and before the end.
 -- A chat turn that ends in its status before the turn sets status_at back to the end before the turn. Thus its wakeup
--- is not before the end, and the event stays at that end. The user stopped a run that has stopped_at
--- (POST /runs/:id/stop), so its actor is stopped_by: the user or the overseer. A stop from before stopped_by, and a
--- stop of the api, have the actor user.
+-- is not before the end, and the event stays at that end. A run that has stopped_at stopped, and its actor is
+-- stopped_by: the user or the overseer (POST /runs/:id/stop), or Watch Tower when the issue of the watch left its
+-- team (endWatchesOf). A stop from before stopped_by has the actor user.
 SELECT 'run:' || r.id || '-' || r.status AS id, 1 AS r, r.status_at AS at,
   CASE WHEN r.stopped_at IS NOT NULL THEN coalesce(r.stopped_by, 'user') ELSE 'agent' END AS actor,
   CASE WHEN r.stopped_at IS NOT NULL THEN r.stopped_via END AS via, 'run-' || r.status AS kind,
@@ -91,16 +91,20 @@ UNION ALL
 SELECT 'chat:' || c.id || '-closed', 1, c.closed_at, coalesce(c.closed_by, 'user'), c.closed_via, 'chat-closed', NULL, c.id, NULL, NULL, NULL, NULL
 FROM chats c WHERE c.closed_at IS NOT NULL
 UNION ALL
--- How a watch became done: by a merge (merge_done_at = done_at), by the end of its ops or check run (the run ended
--- at done_at), or else by the user or the overseer (done_by): Mark done, or the Drop or the File of the last unfiled
--- extraction (closeIfNoBlocker). A null done_by has the actor user.
+-- How a watch became done: by a merge (merge_done_at = done_at), by the end of its ops or check run (the run ended at
+-- done_at), by the end of its issue in its team (done_reason left-team, endWatchesOf), or else by the user or the
+-- overseer (done_by): Mark done, or the Drop or the File of the last unfiled extraction (closeIfNoBlocker). Each of
+-- the first three has the actor watchtower. A null done_by has the actor user. A run end writes done_at = updated_at.
+-- A later write with no status moves updated_at, and a chat turn that ends in its earlier status sets status_at back:
+-- thus the arm matches either key.
 SELECT 'watch:' || d.id || '-done', 1, d.done_at, CASE WHEN d.how = 'user' THEN coalesce(d.done_by, 'user') ELSE 'watchtower' END,
   CASE WHEN d.how = 'user' THEN d.done_via END, 'watch-done', d.id, NULL, NULL,
   NULL, d.how, CASE WHEN d.how = 'merge' THEN d.pr_url END
 FROM (
   SELECT w.id, w.done_at, w.pr_url, w.done_by, w.done_via, CASE
     WHEN w.merge_done_at = w.done_at THEN 'merge'
-    WHEN EXISTS (SELECT 1 FROM runs o WHERE o.watch_id = w.id AND o.kind IN ('ops', 'check') AND o.updated_at = w.done_at) THEN 'run'
+    WHEN EXISTS (SELECT 1 FROM runs o WHERE o.watch_id = w.id AND o.kind IN ('ops', 'check') AND w.done_at IN (o.updated_at, o.status_at)) THEN 'run'
+    WHEN w.done_reason = 'left-team' THEN 'left-team'
     ELSE 'user' END AS how
   FROM watches w WHERE w.done_at IS NOT NULL
 ) d
@@ -284,6 +288,7 @@ function textOf(row: FeedRow, first: { kind: RunKind | null; opsAction: OpsActio
     case "pr-opened":
       return "Opened a pull request.";
     case "watch-done":
+      if (row.extra === "left-team") return "Closed: the issue left its team.";
       return row.extra === "merge" ? "Closed on merge." : row.extra === "run" ? "Closed at the end of the run." : "Mark done.";
     case "chat-started":
       return "Started the chat.";

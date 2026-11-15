@@ -28,15 +28,18 @@ export function unreadableSkipper(
 
 // Fails each unreadable run in unfailed (run ID to the error). A run stays there until its PATCH succeeds or
 // answers 404: a 404 means that the run is gone, so nothing is left to fail. A failed PATCH does not stop the
-// others. who names the process and next the step that tries again, for the log.
+// others. who names the process and next the step that tries again, for the log. After stopped gives true, no
+// PATCH starts.
 export async function failUnfailed(
   client: Client,
   unfailed: Map<string, string>,
   log: (line: string) => void,
   who: string,
   next: string,
+  stopped: () => boolean = () => false,
 ): Promise<void> {
   for (const [runId, error] of unfailed) {
+    if (stopped()) return;
     try {
       await client.runs.failUnreadable(runId, error);
       unfailed.delete(runId);
