@@ -51,10 +51,10 @@ answered, the two probabilities `pOutput` and `pLight`, the thresholds `outputTh
 20, and `[]` when no path matched. With no Jev answer, all seven are null. It also holds
 `maxRounds`, the `maxHandoffRounds` of the settings at the pick, also with no Jev answer.
 `Run.handoffShape` stores the shape. It is null for a run that is not a handoff run, and null
-until the runner picks the shape. A stored shape with a Jev answer and no threshold keys reads 0.8 for each threshold. A
-stored shape with a Jev answer and no `skimMaxLines` key reads 50. A stored shape with no
-`reviewPaths` key reads null. With no Jev answer, the read gives null for these keys. A stored
-shape with no `maxRounds` key reads null, and its blocks get the default cap, 2.
+until the runner picks the shape. A stored shape with a Jev answer and no threshold keys reads 0.8
+for each threshold. A stored shape with a Jev answer and no `skimMaxLines` key reads 50. A stored
+shape with no `reviewPaths` key reads null. With no Jev answer, the read gives null for these
+keys. A stored shape with no `maxRounds` key reads null, and its blocks get the default cap, 2.
 
 The reason `hold-path` is rule 4 of the shapes from before WT-845, when rule 4 read the merge hold
 paths. A stored shape keeps it, and the watch page shows it. A write of a new shape with
