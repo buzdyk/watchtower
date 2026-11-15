@@ -5,6 +5,7 @@ import type { GitHubPort } from "./github.ts";
 import type { LinearPort } from "./linear.ts";
 import { haltLine } from "./poll.ts";
 import { retryPost } from "./post.ts";
+import { afterRound } from "./review-range.ts";
 import type { KillResult, ProcessPort } from "./processes.ts";
 import type { Slots } from "./slots.ts";
 
@@ -234,7 +235,8 @@ export function createTurns({
     }
   }
 
-  // Queues one handoff run for each PR of the watch, and one more after each merge run that ends done. A handoff run
+  // Queues one handoff run for each PR of the watch, and one more after each merge run that ends done with commits of
+  // its own after the newest closed round. That handoff reviews only those commits (ADR 0031). A handoff run
   // with an updatedAt at or after prOpenedAt is for that PR. A merged PR gets none. A failed queue logs one line, and
   // the run stays done. turnPrUrl: the PR that open_pr gave in the turn, also when the write to the run failed. After
   // a merge run, the PR is the PR of the watch.
@@ -292,6 +294,19 @@ export function createTurns({
           return null;
         });
         if (pr?.state !== "OPEN") return;
+        // Only when the merge run made commits with changes of their own after the newest closed round, the test of the
+        // merge verdict: a clean merge of the base passes the verdict as it is (ADR 0021). A PR with no closed round,
+        // or commits that git cannot read, gets the handoff. A failed read logs one line, and the PR gets the handoff.
+        const after = await afterRound({ rounds: client.reviews.list, github, cwd: r.worktree ?? root, prUrl: watch.prUrl, head: `origin/${r.branch}`, base: pr.base }).catch(
+          (err: unknown) => {
+            log(`queue a handoff after run ${r.id}: the commits after the newest round: ${message(err)}`);
+            return null;
+          },
+        );
+        if (after?.kind === "commits" && after.commits.length === 0) {
+          log(`queue a handoff after run ${r.id}: no handoff: no commit with changes of its own after ${after.from.slice(0, 7)}, the head of the newest round`);
+          return;
+        }
       }
       const queued = await client.runs.create({ watchId: r.watchId!, kind: "handoff" });
       log(`run ${queued.id}: queued a handoff of ${watch.prUrl} after run ${r.id}`);

@@ -20,6 +20,9 @@
 //                   The model leaves the hand back out. The last dev run must have ended done with the PR, and prState
 //                   (github.ts) must give the PR open. A 409 of the create (another run is active) logs a line, and
 //                   the next merge run that ends done tries again.
+//                   After a merge run, only when the commits after the coversSha of the newest round have changes of
+//                   their own (ownCommits, ADR 0031): a clean merge of main queues no handoff. The model has only
+//                   merge_main: conflicts, so each merge run that ends done has the fix of a conflict.
 //   startHandoff    "Start handoff" on the watch page, or POST /watches/:id/runs {"kind":"handoff"}. The overseer
 //                   starts one when the PR has no handoff run, or when no closed round covers the head.
 //   startAnswer     "Answer review" on the watch page, or POST /runs {"kind":"answer"} (ADR 0025). The run
