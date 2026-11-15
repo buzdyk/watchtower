@@ -198,9 +198,14 @@ undo() {
     local holder tip
     holder=$(worktree_of_branch)
     tip=$(git rev-parse --verify --quiet "refs/heads/$BRANCH")
-    if [[ -n "$holder" && "$holder" != "$ROOT/$WT" ]]; then
+    # $WT is the worktree of this run only when this run added it. Else another run with the same
+    # NAME can have added $WT on the branch.
+    if [[ -n "$holder" && ( -z "$added$adding" || "$holder" != "$ROOT/$WT" ) ]]; then
       echo "WARN: the branch $BRANCH is not deleted: it is checked out in $holder." >&2
-    elif [[ -n "$tip" && "$tip" != "$made_start" ]]; then
+    elif [[ -z "$tip" ]]; then
+      # No branch: a signal stopped git before it made the branch. update-ref -d exits 0 then.
+      :
+    elif [[ "$tip" != "$made_start" ]]; then
       echo "WARN: the branch $BRANCH is not deleted: it is not on $made_start, its start commit." >&2
     # git branch -D refuses a branch that a registered worktree uses. update-ref deletes it then.
     elif git branch -D "$BRANCH" >/dev/null 2>&1 || git update-ref -d "refs/heads/$BRANCH"; then
@@ -242,14 +247,20 @@ signal_stop() {
 # it. A git that a signal stopped exits with 128 + the signal: then the undo deletes the branch.
 # The last argument is the start point.
 make_branch() {
-  local rc
-  made_start=$(git rev-parse --verify --quiet "${!#}^{commit}") || made_start=""
+  local rc start
+  start=$(git rev-parse --verify --quiet "${!#}^{commit}") || start=""
+  made_start=$start
   branch_rc=""
   made_branch=1
   # One list: a signal right after git exits still sees the status of git in $?.
   git branch "$@" && branch_rc=0 || branch_rc=$?
   rc=$branch_rc
-  [[ $rc -ne 0 ]] || return 0
+  if [[ $rc -eq 0 ]]; then
+    # The tip of the new branch: a fetch can move origin/$BRANCH between the read above and git
+    # branch. When the read fails, made_start keeps the start point of the read above.
+    made_start=$(git rev-parse --verify --quiet "refs/heads/$BRANCH") || made_start=$start
+    return 0
+  fi
   signal_stop "$rc"
   made_branch=""
   fail "git branch failed (exit $rc)."

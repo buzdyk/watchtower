@@ -1000,6 +1000,54 @@ out=$(PATH="$tmp/sharebin:$PATH" RACE_BRANCH=shared RACE_PATH=.worktrees/share-o
 check "another run checks out the branch of this run before its git worktree add: exit 1, the branch and the worktree of the other run stay" \
   '[ $rc -ne 0 ] && [ ! -e "$repo/.worktrees/share-a" ] && git -C "$repo" show-ref --verify --quiet refs/heads/shared && [ "$(git -C "$repo/.worktrees/share-other" rev-parse HEAD 2>/dev/null)" = "$(git -C "$repo" rev-parse origin/main)" ] && [[ $out == *"WARN: the branch shared is not deleted"* ]] && [[ $out != *"deleted the branch shared"* ]]'
 
+# The same race with the same NAME, and BRANCH=NAME: the other run adds .worktrees/<NAME> on the
+# branch that this run made. git worktree add of this run fails, and $WT is the worktree of the
+# other run, so the undo keeps the branch.
+rm -f "$tmp/share-done"
+out=$(PATH="$tmp/sharebin:$PATH" RACE_BRANCH=samename RACE_PATH=.worktrees/samename mw NAME=samename 2>&1); rc=$?
+check "another run with the same NAME adds its worktree on the branch of this run: exit 1, the branch and the worktree of the other run stay" \
+  '[ $rc -ne 0 ] && git -C "$repo" show-ref --verify --quiet refs/heads/samename && [ "$(git -C "$repo/.worktrees/samename" symbolic-ref HEAD 2>/dev/null)" = refs/heads/samename ] && [[ $out == *"WARN: the branch samename is not deleted"* ]] && [[ $out != *"deleted the branch samename"* ]]'
+
+# A SIGTERM that stops git branch before it makes the branch: the undo deletes no branch and does
+# not say that it did. A git on PATH sends SIGTERM to the script at git branch --no-track, and
+# exits with 143 with no branch.
+mkdir -p "$tmp/nobrbin"
+cat >"$tmp/nobrbin/git" <<STUB
+#!/bin/bash
+if [ "\$1 \$2" = "branch --no-track" ]; then
+  kill -TERM \$PPID
+  exit 143
+fi
+exec "$real_git" "\$@"
+STUB
+chmod +x "$tmp/nobrbin/git"
+out=$(PATH="$tmp/nobrbin:$PATH" mw NAME=nobr 2>&1); rc=$?
+check "a SIGTERM that stops git branch before it makes the branch: exit not 0, no branch, no line that says that the branch is deleted" \
+  '[ $rc -ne 0 ] && ! git -C "$repo" show-ref --verify --quiet refs/heads/nobr && [[ $out != *"deleted the branch"* ]] && [[ $out != *"WARN: the branch nobr"* ]]'
+
+# A fetch moves origin/<branch> between the read of the start point and git branch --track. Then
+# git worktree add fails. The branch of this run is on the new tip of origin, and the undo deletes
+# it with no WARN. A git on PATH moves origin/<branch> to a new commit at git branch --track, and
+# fails at git worktree add.
+git -C "$repo" push -q origin origin/main:refs/heads/movedorigin 2>/dev/null
+git -C "$repo" fetch -q origin
+moved=$(git -C "$repo" commit-tree -p origin/main -m moved "$(git -C "$repo" rev-parse 'origin/main^{tree}')")
+mkdir -p "$tmp/movebin"
+cat >"$tmp/movebin/git" <<STUB
+#!/bin/bash
+if [ "\$1 \$2" = "branch --track" ]; then
+  "$real_git" update-ref refs/remotes/origin/movedorigin $moved
+fi
+if [ "\$1 \$2" = "worktree add" ]; then
+  exit 1
+fi
+exec "$real_git" "\$@"
+STUB
+chmod +x "$tmp/movebin/git"
+out=$(PATH="$tmp/movebin:$PATH" mw NAME=movedorigin 2>&1); rc=$?
+check "origin/<branch> moves before git branch --track, then git worktree add fails: exit 1, the branch of this run is deleted, no WARN" \
+  '[ $rc -ne 0 ] && ! git -C "$repo" show-ref --verify --quiet refs/heads/movedorigin && [[ $out != *"WARN: the branch movedorigin"* ]]'
+
 # A SIGTERM to the script only, while its git branch fails because another run made the branch
 # first: the branch is of the other run, and the undo keeps it. A git on PATH makes the branch with
 # the real git at the git branch --no-track of the script, runs the real command, sends SIGTERM to
