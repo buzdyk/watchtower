@@ -3,6 +3,8 @@
 # and that a name that is not a file of SPECS fails with the names. A stub quint and a stub node first on PATH write their
 # arguments, so no real quint and no process map export runs.
 set -euo pipefail
+# The test checks check.sh as a person runs it, also in a run of the runner.
+unset WATCHTOWER_RUN
 cd "$(dirname "$0")"
 
 stub=$(mktemp -d)
@@ -72,3 +74,24 @@ if ! ONLY=pr.qnt bash check-steps.test.sh >"$stub/out" 2>&1; then
   exit 1
 fi
 echo "ok: check.sh with ONLY checks the files that it names and the files that import them"
+
+# In a run of the runner: no ONLY checks no spec, and ONLY caps SAMPLES at 200.
+out=$(WATCHTOWER_RUN=1 PATH="$stub:$PATH" bash check.sh test)
+if grep -q '^quint ' <<<"$out"; then
+  echo "check.sh in a run with no ONLY ran quint: $out" >&2
+  exit 1
+fi
+# quint run writes to a file of check.sh, so a second stub logs the arguments of each quint run.
+log="$stub/runs"
+cat >"$stub/quint" <<STUB
+#!/usr/bin/env bash
+[[ \$1 == run ]] && echo "\$*" >>"$log"
+echo "[ok] stub"
+STUB
+WATCHTOWER_RUN=1 ONLY=pr.qnt SAMPLES=5000 PATH="$stub:$PATH" bash check.sh test >/dev/null
+samples=$(sed -nE 's/.*--max-samples ([0-9]+).*/\1/p' "$log" | sort -u | xargs)
+if [[ $samples != 200 ]]; then
+  echo "check.sh in a run gave quint run --max-samples $samples, not 200" >&2
+  exit 1
+fi
+echo "ok: check.sh in a run of the runner checks no spec with no ONLY, and at most 200 samples with ONLY"

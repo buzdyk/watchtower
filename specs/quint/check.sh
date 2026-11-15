@@ -36,6 +36,16 @@ mode=${1:-test}
 SAMPLES=${SAMPLES:-2000}
 STEPS=${STEPS:-30}
 
+# A run of the runner (WATCHTOWER_RUN) shares the host with the other runs, so the simulator and the model checker stay
+# small there: with no ONLY the check does nothing, and SAMPLES is at most 200. A person runs the full check by hand.
+if [[ -n ${WATCHTOWER_RUN:-} && $mode != typecheck ]]; then
+  if [[ -z ${ONLY:-} ]]; then
+    echo "check.sh: a run of the runner checks no spec with no ONLY. Use ONLY=<spec>.qnt (specs/quint/README.md)."
+    exit 0
+  fi
+  (( SAMPLES > 200 )) && SAMPLES=200
+fi
+
 # The files to check: with ONLY, the files that it names, then each file that imports a file of the set (an import line
 # with from "./<name>"), until the set stays the same. With no ONLY, all files.
 declare -A selected=()

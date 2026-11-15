@@ -2,6 +2,8 @@
 # Checks that check.sh verify gives each spec the depth STEPS, also a spec whose line in SPECS names its own length.
 # A stub quint first on PATH writes its arguments, so no model checker runs.
 set -euo pipefail
+# The test checks check.sh as a person runs it, also in a run of the runner.
+unset WATCHTOWER_RUN
 cd "$(dirname "$0")"
 # ONLY of the caller would select fewer specs than the test expects.
 unset ONLY
