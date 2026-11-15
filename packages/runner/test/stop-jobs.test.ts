@@ -44,7 +44,8 @@ const LOST = "lease: the runner with pid 202 took the runner lease. This runner 
 const never = () => new Promise<never>(() => {});
 
 // A runner whose sync hangs on the api: the read of the cursor never answers. serveUntilStop runs with real timers
-// until the sync is in flight. From the stop on, the timers are fake.
+// until the sync is in flight. After that, a new timer is fake, but a wait of serve that is already pending stays on
+// a real timer.
 async function hungSync(script?: Script) {
   const { fake, client, lease } = fakeClient();
   fake.issues.cursor.mockImplementation(never);
@@ -170,8 +171,7 @@ describe("the wait of stop() for the background jobs", () => {
     const s = await hungSync();
     s.lease.holder = { ...B, expiresAt: new Date(Date.now() + 60_000).toISOString() };
     // The next tick of serve sees the lost lease.
-    for (let i = 0; i < 100 && !s.logs.includes(LOST); i++) await vi.advanceTimersByTimeAsync(10);
-    expect(s.logs).toContain(LOST);
+    await vi.waitFor(() => expect(s.logs).toContain(LOST));
     await vi.advanceTimersByTimeAsync(STOP_JOBS_TIMEOUT_MS);
     await s.exit;
     expect(s.code()).toBe(1);
