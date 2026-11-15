@@ -196,8 +196,8 @@ export function createMergeCheck({
     }
   }
 
-  // The status of the reviewer run of the round, and whether it handed back the PR. null when the run is not a run of
-  // the watch: the rule holds. A failed read throws: the check keeps the stored verdict and logs one line.
+  // The status of the reviewer run of the round, and whether it handed back the PR, or otherWatch when the run is not a
+  // run of the watch: the rule holds. A failed read throws: the check keeps the stored verdict and logs one line.
   async function reviewerRun(watchId: string, runId: string): Promise<MergeInput["reviewer"]> {
     let run: Run;
     try {
@@ -205,7 +205,7 @@ export function createMergeCheck({
     } catch (err) {
       throw new Error(`the runner cannot read the reviewer run ${runId} of the round: ${err instanceof Error ? err.message : String(err)}`);
     }
-    if (run.watchId !== watchId) return null;
+    if (run.watchId !== watchId) return { otherWatch: true };
     return { status: run.status, handedBack: run.handedBack };
   }
 

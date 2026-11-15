@@ -145,7 +145,7 @@ describe("the merge check", () => {
     const { fake, github, runner } = setup([watchRow()]);
     fake.runs.get.mockResolvedValue(run({ id: "run2", watchId: "w2", kind: "handoff", status: "done" }));
     await runner.checkMergeVerdicts();
-    const reasons = ["the reviewer run of the round is not known"];
+    const reasons = ["the reviewer run of the round is a run of another watch"];
     expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "hold", reasons, headSha: HEAD_SHA });
     expect(github.mergePr).not.toHaveBeenCalled();
   });
