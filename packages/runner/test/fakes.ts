@@ -1062,7 +1062,7 @@ export function fakeClient() {
     },
     wakeups: {
       pending: vi.fn(async (_params?: { kind?: "ops"; team?: string }): Promise<Wakeup[]> => []),
-      ack: vi.fn(async (_id: string, _input?: { delivered?: boolean }) => ({ ...wakeup() })),
+      ack: vi.fn(async (_id: string, _input?: { delivered?: boolean; refused?: boolean }) => ({ ...wakeup() })),
     },
   };
   // A claim with forced=true goes to forcedClaim. The proxies read fake at each call, so a test can replace a mock.

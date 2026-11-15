@@ -327,6 +327,7 @@ export function createPoll({
           return "waiting";
         }
         // The run keeps its status and its error. The agent does not read the message, and the note tells the user.
+        // The ack is a refusal: the api decides where the message goes (WT-701).
         if (wakeup.reason === "chat-reply") {
           // A retry after a lost response: the change to running of the first try applied. The run gets its status
           // and its error back, as at a stop before the turn.
@@ -334,7 +335,7 @@ export function createPoll({
           // After the writes: when a write fails, the next poll still has the read of the first try.
           readBefore.delete(wakeups[0]!.id);
           for (const w of wakeups) blocked.delete(w.id);
-          await client.wakeups.ack(wakeup.id, { delivered: false });
+          await client.wakeups.ack(wakeup.id, { delivered: false, refused: true });
           await notes.postNote(r.id, `Your message did not reach the agent: ${refusal.note}`);
           return "failed";
         }

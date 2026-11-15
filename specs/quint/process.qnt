@@ -242,7 +242,7 @@ module process {
     setExt(x, e, y => { ...y, status: Unfiled, error: false, fileWakeup: true, fileThen: NoThen, decidedBy: by, decision: FileAction })
 
   // unfixMerged in markMerged: each fixing extraction of the watch is unfiled again, and a chat-reply wakeup of its
-  // Fix here message with no ack is withdrawn (withdrawFixMessage).
+  // Fix here message with no ack is withdrawn (withdrawMessage).
   pure def unfixAll(x: World, watch: int): World = EXTRACTIONS.fold(x, (acc, e) => {
     val z = acc.extractions.get(e)
     if (z.watch == watch and z.status == Fixing) {
@@ -359,11 +359,25 @@ module process {
   }
 
   // A resume reads the live issue of a scoping run on an issue and of a dev run (WT-674), and of a handoff, merge or
-  // answer run (WT-717): a closed issue starts no turn. A resume of a handoff, merge or answer run also reads the PR of
-  // the watch again (runPr in agent-turn.ts): a PR that is not open starts no turn (TurnError).
-  def resumeRefused(r: int): bool = or {
-    issueOf(r) != 0 and Set(Scoping, DevRun, Handoff, Merge, Answer).contains(at(r).kind) and isClosed(iss(issueOf(r)).linear),
-    Set(Handoff, Merge, Answer).contains(at(r).kind) and pr(runWatch.get(r)).status != PrOpen,
+  // answer run (WT-717), before the change to running and its 409: a closed issue starts no turn. A resume of a
+  // handoff, merge or answer run also reads the PR of the watch again after the change to running (runPr in
+  // agent-turn.ts): a PR that is not open starts no turn (TurnError).
+  def closedRefused(r: int): bool =
+    issueOf(r) != 0 and Set(Scoping, DevRun, Handoff, Merge, Answer).contains(at(r).kind) and isClosed(iss(issueOf(r)).linear)
+  def prRefused(r: int): bool = Set(Handoff, Merge, Answer).contains(at(r).kind) and pr(runWatch.get(r)).status != PrOpen
+  def resumeRefused(r: int): bool = closedRefused(r) or prRefused(r)
+
+  // The acks of a resume that a closed issue refuses, with no turn (WT-701). A message gets an ack with delivered false
+  // and refused true, and the api decides under its write lock (refuseChatIds in base.qnt): a later run of the watch
+  // that can still read the message gets it (giveBack), else the api withdraws it. No run starts on a closed issue, so
+  // a message that waits would block Mark done. An answer gets an ack that is delivered. Only messages keep the status
+  // of the run.
+  def refuseClosed(r: int, b: Set[Wakeup]): World = {
+    val chats = b.filter(k => k.reason == ChatReply).map(k => k.id)
+    val ids = b.map(k => k.id).exclude(chats)
+    val y = { ...ackIds(w, ids), refusedOnClosed: w.refusedOnClosed.union(ids) }
+    val g = refuseChatIds(y, r, chats)
+    if (b.forall(k => k.reason == ChatReply)) g else setRun(g, r, x => { ...x, status: Failed })
   }
 
   action resume(p: int, r: int, ackOk: bool): bool = {
@@ -373,21 +387,29 @@ module process {
     val cutOnly = b.forall(k => k.reason == RunnerRestarted or k.reason == UsageLimit)
     val chatOnly = b.forall(k => k.reason == ChatReply)
     all {
-      canResume(p, r),
+      works(p), mine(p, r), not(held(p)),
+      b.size() > 0,
+      Set(Waiting, Interrupted, Done, Failed).contains(x.status),
+      not(x.stopped),
       // A restart or usage-limit wakeup of a run that is not interrupted: the ack only.
-      if (cutOnly and x.status != Interrupted) w' = ackIds(w, ids).tick()
-      // A closed issue or a PR that is not open: the acks with no turn. Only messages keep the status of the run.
-      else if (resumeRefused(r)) {
-        val y = { ...ackIds(w, ids), refusedOnClosed: w.refusedOnClosed.union(ids) }
-        w' = (if (chatOnly) y else setRun(y, r, z => { ...z, status: Failed })).tick()
-      }
-      else w' = beginTurn(w, p, r, b, ackOk, z => {
-        ...z,
-        keepWaiting: x.status == Waiting and chatOnly,
-        chatBefore: if (Set(Done, Failed).contains(x.status) and b.exists(k => k.reason == ChatReply)) x.status else NoRun,
-        turnPr: NoCall,
-        turnHandedBack: false,
-      }).tick(),
+      if (cutOnly and x.status != Interrupted) all { canResume(p, r), w' = ackIds(w, ids).tick() }
+      // A closed issue: the acks with no turn, also when the watch is done or another run is active.
+      else if (closedRefused(r)) w' = refuseClosed(r, b).tick()
+      else all {
+        canResume(p, r),
+        // A PR that is not open: the acks with no turn. Only messages keep the status of the run.
+        if (prRefused(r)) {
+          val y = { ...ackIds(w, ids), refusedOnClosed: w.refusedOnClosed.union(ids) }
+          w' = (if (chatOnly) y else setRun(y, r, z => { ...z, status: Failed })).tick()
+        }
+        else w' = beginTurn(w, p, r, b, ackOk, z => {
+          ...z,
+          keepWaiting: x.status == Waiting and chatOnly,
+          chatBefore: if (Set(Done, Failed).contains(x.status) and b.exists(k => k.reason == ChatReply)) x.status else NoRun,
+          turnPr: NoCall,
+          turnHandedBack: false,
+        }).tick(),
+      },
     }
   }
 
@@ -1156,6 +1178,34 @@ module process {
       .then(claim(1, 2)).then(ask(2, 1, false)).then(endTurn(1, 2, Waiting, false))
       .then(closeIssue(1, IssueCanceled)).then(answer(ByUser, 1)).then(resume(1, 2, true))
       .expect(and { inv, at(2).status == Failed, noRunOnClosed, answerWakeups(1).forall(k => k.acked and k.given == 0) })
+
+  // A message to the done scoping run waits for its resume, and the dev run starts. The user then closes the issue.
+  // The resume reads the issue before the change to running and its 409, and refuses the message. The dev run is the
+  // latest run of the watch, and it can read the message: the dev run gets the message (giveBack, WT-701).
+  run closedChatLaterRunTest =
+    init
+      .then(createIssue(1, InScoping)).then(sync(1)).then(decideSighting(ByUser, 1, Scope, 2, 2))
+      .then(claim(1, 2)).then(saveSpec(2)).then(endTurn(1, 2, Waiting, false)).then(publish(1))
+      .then(sendMessage(2)).then(sync(1)).then(queueDev(1, 6)).then(claim(1, 6))
+      .then(closeIssue(1, IssueDone)).then(resume(1, 2, true))
+      .expect(and {
+        inv, at(2).status == Done, at(6).status == Running,
+        w.wakeups.exists(k => k.runId == 2 and k.acked and not(k.delivered)),
+        pending(w).exists(k => k.runId == 6 and k.reason == ChatReply), messageWaits(2),
+      })
+
+  // A message to the waiting scoping run, and the user closes the issue. The resume refuses the message. The run is the
+  // latest of its watch, so the api withdraws the message: it does not wait, and the run keeps its status (WT-701).
+  run closedChatWithdrawnTest =
+    init
+      .then(createIssue(1, InScoping)).then(sync(1)).then(decideSighting(ByUser, 1, Scope, 2, 2))
+      .then(claim(1, 2)).then(ask(2, 1, false)).then(endTurn(1, 2, Waiting, false)).then(answer(ByUser, 1))
+      .then(resume(1, 2, true)).then(endTurn(1, 2, Waiting, false))
+      .then(sendMessage(2)).then(closeIssue(1, IssueDone)).then(resume(1, 2, true))
+      .expect(and {
+        inv, at(2).status == Waiting, not(at(2).inTurn), not(messageWaits(2)),
+        w.wakeups.forall(k => k.reason == ChatReply implies (k.acked and not(k.delivered) and w.refusedOnClosed.contains(k.id))),
+      })
 
   // The user cancels the issue while its PR is open. The claim of the handoff run reads the issue, and the run fails
   // with no turn (WT-717).

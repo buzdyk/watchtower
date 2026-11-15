@@ -2302,13 +2302,16 @@ describe("a resume on a closed issue", () => {
       expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
     });
 
-    it.each(closed)("gives no turn to a chat-reply wakeup on a $status issue, keeps the run, acks with delivered false and notes", async (found) => {
+    // The ack has refused true: the api gives the message back when a later run of the watch can still read it, else
+    // it withdraws the message (WT-701). The runner reads no watch for it.
+    it.each(closed)("gives no turn to a chat-reply wakeup on a $status issue, keeps the run, acks it as refused and notes", async (found) => {
       const { fake, runner, calls } = resumeSetup(kind, "chat-reply", found);
       await runner.poll();
       await runner.idle();
       expect(calls).toHaveLength(0);
       expect(fake.runs.update).not.toHaveBeenCalled();
-      expect(fake.wakeups.ack.mock.calls).toEqual([["w1", { delivered: false }]]);
+      expect(fake.wakeups.ack.mock.calls).toEqual([["w1", { delivered: false, refused: true }]]);
+      expect(fake.watches.get).not.toHaveBeenCalled();
       expect(fake.runs.addMessage).toHaveBeenCalledWith(
         "run1",
         { text: `Your message did not reach the agent: WT-12 is ${found.status} in Linear.` },
@@ -2491,14 +2494,15 @@ describe("a resume on a closed issue", () => {
       expect(logs.filter((l) => l.includes(".,"))).toHaveLength(0);
     });
 
-    it("gives no turn to a chat-reply wakeup on an issue that the runner cannot read, keeps the run, acks with delivered false and notes", async () => {
+    // No run starts on an issue that the runner cannot read, so the ack is refused, as on a closed issue (WT-701).
+    it("gives no turn to a chat-reply wakeup on an issue that the runner cannot read, keeps the run, acks it as refused and notes", async () => {
       const { fake, runner, calls, linear } = resumeSetup(kind, "chat-reply", open);
       linear.getIssue.mockRejectedValue(new LinearLastingError(gone));
       await runner.poll();
       await runner.idle();
       expect(calls).toHaveLength(0);
       expect(fake.runs.update).not.toHaveBeenCalled();
-      expect(fake.wakeups.ack.mock.calls).toEqual([["w1", { delivered: false }]]);
+      expect(fake.wakeups.ack.mock.calls).toEqual([["w1", { delivered: false, refused: true }]]);
       expect(fake.runs.addMessage).toHaveBeenCalledWith(
         "run1",
         { text: `Your message did not reach the agent: ${gone}` },
@@ -2626,8 +2630,9 @@ describe("a resume on a closed issue", () => {
     },
   );
 
+  // The ack has refused true, and the api decides where the message goes (WT-701).
   it.each(prKinds.flatMap((k) => closed.map((found) => [k.kind, found.status, k, found] as const)))(
-    "gives no turn to a chat-reply wakeup on a waiting %s run on a %s issue, keeps the run, acks with delivered false and notes",
+    "gives no turn to a chat-reply wakeup on a waiting %s run on a %s issue, keeps the run, acks it as refused and notes",
     async (_kind, status, k, found) => {
       const { fake, runner, calls, linear } = setup(async function* () {
         yield init("sdk-1");
@@ -2641,7 +2646,7 @@ describe("a resume on a closed issue", () => {
       await runner.idle();
       expect(calls).toHaveLength(0);
       expect(fake.runs.update).not.toHaveBeenCalled();
-      expect(fake.wakeups.ack.mock.calls).toEqual([["w1", { delivered: false }]]);
+      expect(fake.wakeups.ack.mock.calls).toEqual([["w1", { delivered: false, refused: true }]]);
       expect(fake.runs.addMessage).toHaveBeenCalledWith(
         "run1",
         { text: `Your message did not reach the agent: WT-12 is ${status} in Linear.` },
@@ -4507,7 +4512,8 @@ describe("restarts", () => {
       await a.runner.idle();
       expect(a.calls).toHaveLength(0);
       expect(current()).toMatchObject({ status: "done", error: null });
-      expect(fake.wakeups.ack).toHaveBeenCalledWith("w1", { delivered: false });
+      // The api decides where the refused message goes (WT-701).
+      expect(fake.wakeups.ack.mock.calls).toEqual([["w1", { delivered: false, refused: true }]]);
       expect(pending).toEqual([]);
       expect(fake.runs.addMessage.mock.calls.filter(([, m]) => /did not reach the agent/.test(m.text))).toHaveLength(1);
     });
@@ -4532,7 +4538,8 @@ describe("restarts", () => {
       await a.runner.idle();
       expect(a.calls).toHaveLength(0);
       expect(current()).toMatchObject({ status: "done", error: null });
-      expect(fake.wakeups.ack).toHaveBeenCalledWith("w1", { delivered: false });
+      // The api decides where the refused message goes (WT-701).
+      expect(fake.wakeups.ack.mock.calls).toEqual([["w1", { delivered: false, refused: true }]]);
       expect(pending).toEqual([]);
       expect(fake.runs.addMessage.mock.calls.filter(([, m]) => /did not reach the agent: Linear could not get WT-12/.test(m.text))).toHaveLength(1);
     });

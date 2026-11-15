@@ -131,12 +131,29 @@ function unwokenMessages(store: Reader, owner: Owner) {
     .orderBy(asc(messages.createdAt), asc(messages.seq));
 }
 
+// True when the run is done or failed and has no Agent SDK session ID, or the user stopped it: no agent of it reads
+// a user message.
+const unreading = (run: { status: string; sdkSessionId: string | null; stoppedAt: string | null }) =>
+  run.stoppedAt !== null || ((run.status === "done" || run.status === "failed") && !run.sdkSessionId);
+
 // True when the latest run of the watch is done or failed and has no Agent SDK session ID, or the user stopped
 // it: no agent reads a user message now.
 export async function latestRunUnstarted(store: Reader, owner: Owner): Promise<boolean> {
   const latest = await latestRun(store, owner);
   if (!latest) return false;
-  return latest.stoppedAt !== null || ((latest.status === "done" || latest.status === "failed") && !latest.sdkSessionId);
+  return unreading(latest);
+}
+
+// True when the latest run of the owner of the message is a later run than the run of the wakeup, and an agent of it
+// can still read the message: the run has an Agent SDK session, or it is queued or active, and the user did not stop
+// it.
+export async function laterReader(store: Reader, wakeup: { runId: string }, messageId: string): Promise<boolean> {
+  const message = await first(
+    store.select({ watchId: messages.watchId, chatId: messages.chatId }).from(messages).where(eq(messages.id, messageId)).limit(1),
+  );
+  if (!message) return false;
+  const latest = await latestRun(store, ownerOf(message));
+  return latest !== undefined && latest.id !== wakeup.runId && !unreading(latest);
 }
 
 // True while a user message waits for the agent: a chat-reply wakeup has no ack, or a message has no
