@@ -2501,6 +2501,35 @@ html:has(.settings-save) {
   list-style: none;
 }
 
+.settings-models {
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.settings-models th {
+  text-align: left;
+  font-weight: normal;
+  color: var(--gray-11);
+  padding: var(--space-1) var(--space-2) var(--space-1) 0;
+}
+
+.settings-models td {
+  padding: var(--space-1) var(--space-2) var(--space-1) 0;
+}
+
+/* On a phone the model field is 9rem wide at least, so the table fits a 390px screen and the page does not scroll to
+   the side. A wider screen gives it 12rem. */
+.settings-models input {
+  width: 100%;
+  min-width: 9rem;
+}
+
+@media (min-width: 768px) {
+  .settings-models input {
+    min-width: 12rem;
+  }
+}
+
 .bundle-file-row,
 .bundle-team {
   display: flex;
@@ -3250,6 +3279,8 @@ html:has(.settings-save) {
 }
 
 .metrics-table {
+  /* The box clips the hidden text of a mark, which has position: absolute. Else the page scrolls to the side. */
+  position: relative;
   max-width: 100%;
   margin-bottom: var(--space-4);
   overflow-x: auto;
@@ -3281,7 +3312,8 @@ html:has(.settings-save) {
   font-weight: 600;
 }
 
-.metrics-estimate {
+.metrics-estimate,
+.metrics-partial {
   margin-right: 0.15em;
   color: var(--gray-11);
   cursor: help;

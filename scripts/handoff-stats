@@ -94,17 +94,22 @@
 //              a revert counts on the merged handoff only, not on another handoff on the same PR.
 //
 // The size bands: ≤skim, at most the skimMaxLines of the shape (only a shape with a size limit), ≤200, ≤500 and >500
-// changed lines, range: a run with a range, which reviewed only its commits, and unknown: the run is not on a merged PR
-// (a handoff of the watch on its last PR, before the merge), the PR is not of the repo of origin, or its merge commit
-// is not in git log origin/main. Each handoff on a merged PR gets its band, not only the merged handoff. The names of
-// the repo compare in lower case, as in GitHub. The script does no fetch: run git fetch origin main first. A note gives
-// the count of the runs on a merged PR with an unknown band, and the date of the last commit of origin/main. reverts
-// counts the merged handoff of such a PR as 0, but its revert is not known. The changed lines are the added and the
-// removed lines of git diff -z --numstat --no-renames <merge>^1 <merge>, in the checkout of the current directory, as
-// the size rule of the runner counts them: a rename is a delete and an add. A PR with a binary file is not in ≤skim, as
-// the size rule, and its text lines give its band. The merge commit is "Merge pull request #N from …", or else a squash
-// on the first-parent history of origin/main whose subject ends "(#N)". The script reads no GitHub api. A row with
-// fewer than 10 runs gets a * and a note: too few runs for a change of a threshold.
+// lines, range: a run with a range, which reviewed only its commits, and unknown: the run is not on a merged PR (a
+// handoff of the watch on its last PR, before the merge), the PR is not of the repo of origin, or its merge commit is
+// not in git log origin/main. Each handoff on a merged PR gets its band, not only the merged handoff. The names of the
+// repo compare in lower case, as in GitHub. The script does no fetch: run git fetch origin main first. A note gives the
+// count of the runs on a merged PR with an unknown band, and the date of the last commit of origin/main. reverts counts
+// the merged handoff of such a PR as 0, but its revert is not known. The lines of a run are the codeLines of its shape,
+// as the size rule of the runner counts them: a test file does not count. A shape has no codeLines when it is from
+// before WT-916 or has no Jev answer (no Jev token, the user override, a failed Jev call or a failed git read). Such a
+// run keeps the count of each file, test files too: the added and the removed lines of git diff -z --numstat
+// --no-renames <merge>^1 <merge>, in the checkout of the current directory, with a rename as a delete and an add. As
+// the size rule, a binary code file keeps a run out of ≤skim. The shape does not tell which binary file is a test file:
+// a shape of a size rule that failed with its codeLines in the limit had a binary code file. A shape that the size rule
+// gave skim had none. With any other shape, a binary file of the merge keeps the run out of ≤skim. The merge commit is
+// "Merge pull request #N from …", or else a squash on the first-parent history of origin/main whose subject ends
+// "(#N)". The script reads no GitHub api. A row with fewer than 10 runs gets a * and a note: too few runs for a change
+// of a threshold.
 //
 // Usage:
 //   scripts/handoff-stats [--since <date>] [--buckets] [--shapes]
@@ -532,10 +537,10 @@ if (shapes) {
     const m = prUrl?.match(/^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)$/);
     return m && m[1].toLowerCase() === originRepo ? Number(m[2]) : null;
   };
-  // The changed lines of a merged PR, from its merge commit, as the size rule of the runner counts them
-  // (packages/runner/src/handoff-shape.ts): the added and removed lines of each file, a rename as a delete and an add.
-  // binary: the PR changes a binary file, which has no line count. Null when the PR is not in the log of origin/main, or
-  // when a count is not a number: then the band is unknown, not >500. With --no-renames, git gives only numbers and -.
+  // The changed lines of a merged PR, from its merge commit: the added and removed lines of each file, code and test
+  // files, a rename as a delete and an add. binary: the PR changes a binary file, which has no line count. Null when the
+  // PR is not in the log of origin/main, or when a count is not a number: then the band is unknown, not >500. With
+  // --no-renames, git gives only numbers and -.
   const changedLines = (number) => {
     const sha = number === null ? undefined : mergeCommits.get(number);
     if (!sha) return null;
@@ -552,16 +557,25 @@ if (shapes) {
     }
     return { lines, binary };
   };
-  // The size band of a run: its merged PR, by its changed lines. Each handoff on the PR gets the band, not only the
-  // merged handoff. The skim band applies only to a shape with a size limit.
+  // The size band of a run on a merged PR. Each handoff on the PR gets a band, not only the merged handoff. The band
+  // counts the codeLines of the shape, as the size rule of the runner (packages/runner/src/handoff-shape.ts). A shape
+  // with no codeLines, from before WT-916 or with no Jev answer, keeps the changed lines of each file of the PR, test
+  // files too. The skim band applies only to a shape with a size limit.
   const bandOf = (run) => {
     if (ranged(run)) return "range";
     const changed = changedLines(prNumber(prOf.get(run.id)));
     if (changed === null) return "unknown";
-    const { lines, binary } = changed;
-    // As the size rule: a PR with a binary file is not small. Its other bands count only its text lines.
-    const skimMax = run.handoffShape?.skimMaxLines;
-    if (skimMax !== null && skimMax !== undefined && !binary && lines <= skimMax) return "≤skim";
+    const shape = run.handoffShape;
+    const codeLines = shape?.codeLines ?? null;
+    const lines = codeLines ?? changed.lines;
+    // As the size rule, a binary code file keeps a run out of ≤skim, but a binary test file does not. The size rule
+    // gave skim: no binary code file. The size rule applied (output proof, a reason of Jev) and did not give skim with
+    // the codeLines in the limit: a binary code file. Else a binary file of the PR keeps the run out of ≤skim.
+    const skimMax = shape?.skimMaxLines;
+    const sizeRuleFailed = shape?.proof === "output" && (shape.reviewReason === "jev" || shape.reviewReason === "jev-unsure");
+    const binaryCode =
+      codeLines === null || !(shape.reviewReason === "size" || sizeRuleFailed) ? changed.binary : sizeRuleFailed;
+    if (skimMax !== null && skimMax !== undefined && !binaryCode && lines <= skimMax) return "≤skim";
     if (lines <= 200) return "≤200";
     if (lines <= 500) return "≤500";
     return ">500";

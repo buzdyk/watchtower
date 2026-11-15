@@ -20,16 +20,18 @@ import { TURN_REASONS } from "./feed.ts";
 import { runUsageSums, toUsage } from "./usage.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+// The earliest default from. The store does not take a time before the year 1.
+const EARLIEST = Date.parse("0001-01-01T00:00:00.000Z");
 
 // The end of a run: its statusAt when it is done or failed.
 const endOf = (status: string, statusAt: string) => (status === "done" || status === "failed" ? statusAt : null);
 
 const gap = (from: string | null, to: string | null) => (from === null || to === null ? null : Date.parse(to) - Date.parse(from));
 
-// The range of a query: to defaults to now, from to to - METRICS_DEFAULT_DAYS days.
+// The range of a query: to defaults to now, from to to - METRICS_DEFAULT_DAYS days, not before EARLIEST.
 function rangeOf(query: { from?: string; to?: string }) {
   const to = query.to ?? new Date().toISOString();
-  const from = query.from ?? new Date(Date.parse(to) - METRICS_DEFAULT_DAYS * DAY_MS).toISOString();
+  const from = query.from ?? new Date(Math.max(EARLIEST, Date.parse(to) - METRICS_DEFAULT_DAYS * DAY_MS)).toISOString();
   return { from, to };
 }
 
@@ -76,8 +78,7 @@ function countBy<T extends { week: string }>(rows: T[]): (T & { count: number })
 export function metricsRoutes(db: Api) {
   return new Hono()
     // The watches of the team with a prMergedAt in the range, newest merge first, each with all its runs other than chat,
-    // oldest first. A new PR clears prMergedAt, so a watch whose PR is not merged is not in the list. One query gives the
-    // watches, and one query gives their runs with the bundle version and the usage sums of each.
+    // oldest first. A new PR clears prMergedAt, so a watch whose PR is not merged is not in the list.
     .get("/prs", async (c) => {
       const query = validate(MetricsQuery, c.req.query());
       const { from, to } = rangeOf(query);

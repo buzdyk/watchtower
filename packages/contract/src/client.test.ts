@@ -27,6 +27,8 @@ const run = {
   stoppedAt: null,
   bundleVersionId: null,
   bundleVersion: null,
+  settingsVersionId: null,
+  settingsVersion: null,
   handoffShape: null,
   handoffOutcome: null,
   handedBack: false,
