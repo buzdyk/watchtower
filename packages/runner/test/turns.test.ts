@@ -24,7 +24,7 @@ function turnsOf({
     turn: vi.fn(async () => ({ outcome: "done" as const, error: null })),
     dropDocuments: vi.fn(),
   };
-  const halt = vi.fn(async () => ({ killed: [1], left: [] }));
+  const halt = vi.fn(async () => ({ killed: [1], left: [], children: [] }));
   const lines: string[] = [];
   const turns = createTurns({
     client: client as unknown as Client,
@@ -100,7 +100,7 @@ describe("createTurns", () => {
       const processes = fakeProcesses();
       const t = turnsOf({ processes });
       const order: string[] = [];
-      processes.killRun.mockImplementation(async (runId) => (order.push(`killRun ${runId}`), { killed: [], left: [] }));
+      processes.killRun.mockImplementation(async (runId) => (order.push(`killRun ${runId}`), { killed: [], left: [], children: [] }));
       t.client.runs.update.mockImplementation(async () => void order.push("update"));
       t.client.runs.interrupt.mockImplementation(async () => (order.push("interrupt"), null));
       t.agentTurn.turn.mockImplementation(async () => end as never);
@@ -147,9 +147,39 @@ describe("createTurns", () => {
 
     it("logs one line with the killed pids when none are left", async () => {
       const { turns, processes, lines } = swept({ outcome: "done", error: null });
-      processes.killRun.mockResolvedValue({ killed: [11, 12], left: [] });
+      processes.killRun.mockResolvedValue({ killed: [11, 12], left: [], children: [] });
       await turns.run(working(), "go", "/repo");
       expect(lines).toEqual(["run run1: the end of the turn killed 2 leftover processes of the run: 11, 12."]);
+    });
+
+    // The Claude Code process of the turn can still be in its exit at the sweep. The sweep kills it, and it does not
+    // count in the line.
+    it("logs no line when the only killed process is the Claude Code process of the turn", async () => {
+      const { turns, processes, lines } = swept({ outcome: "done", error: null });
+      processes.killRun.mockResolvedValue({ killed: [10], left: [], children: [10] });
+      await turns.run(working(), "go", "/repo");
+      expect(processes.killRun).toHaveBeenCalledWith("run1");
+      expect(lines).toEqual([]);
+    });
+
+    it("logs only the other pids when the sweep kills the Claude Code process of the turn and other processes", async () => {
+      const { turns, processes, lines } = swept({ outcome: "done", error: null });
+      processes.killRun.mockResolvedValue({ killed: [10, 11, 12], left: [], children: [10] });
+      await turns.run(working(), "go", "/repo");
+      expect(lines).toEqual(["run run1: the end of the turn killed 2 leftover processes of the run: 11, 12."]);
+    });
+
+    it("does not count the Claude Code process of the turn in the pids that are left", async () => {
+      const { turns, processes, lines } = swept({ outcome: "done", error: null });
+      processes.killRun.mockResolvedValueOnce({ killed: [10, 11], left: [10], children: [10] });
+      await turns.run(working(), "go", "/repo");
+      expect(lines).toEqual(["run run1: the end of the turn killed 1 leftover processes of the run: 11."]);
+
+      processes.killRun.mockResolvedValueOnce({ killed: [10, 11], left: [10, 11], children: [10] });
+      await turns.run(working(), "go", "/repo");
+      expect(lines.at(-1)).toBe(
+        "run run1: processes of the run are left after the end of the turn: 11. The next end of a turn or a stop tries again.",
+      );
     });
 
     it("logs no line when the sweep finds no process", async () => {
@@ -161,7 +191,7 @@ describe("createTurns", () => {
 
     it("logs the left pids, and the run gets its status", async () => {
       const { turns, processes, client, lines } = swept({ outcome: "waiting", error: null });
-      processes.killRun.mockResolvedValue({ killed: [11, 12], left: [12] });
+      processes.killRun.mockResolvedValue({ killed: [11, 12], left: [12], children: [] });
       await expect(turns.run(working(), "go", "/repo")).resolves.toBe("waiting");
       expect(lines).toEqual([
         "run run1: processes of the run are left after the end of the turn: 12. The next end of a turn or a stop tries again.",

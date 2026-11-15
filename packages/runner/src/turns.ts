@@ -215,11 +215,15 @@ export function createTurns({
   }
 
   // Kills the processes of the run that the turn left, for example a dev server that the agent started with nohup or
-  // setsid. The Claude Code process of the turn can still be in its exit, and then counts in the line. A failed or
-  // partial sweep logs one line, and the run gets its status: the next end of a turn or a stop tries again.
+  // setsid. The Claude Code process of the turn can still be in its exit: the sweep kills it, and it does not count in
+  // the line, so that a line names only the leftovers of the agent. A failed or partial sweep logs one line, and the
+  // run gets its status: the next end of a turn or a stop tries again.
   async function sweep(runId: string): Promise<void> {
     try {
-      const { killed, left } = await processes.killRun(runId);
+      const result = await processes.killRun(runId);
+      const leftover = (pid: number) => !result.children.includes(pid);
+      const killed = result.killed.filter(leftover);
+      const left = result.left.filter(leftover);
       if (left.length > 0) {
         log(`run ${runId}: processes of the run are left after the end of the turn: ${left.join(", ")}. The next end of a turn or a stop tries again.`);
       } else if (killed.length > 0) {

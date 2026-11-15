@@ -746,7 +746,11 @@ export function createPoll({
       await Promise.allSettled(tasks);
       const second = await processes.killRun(runId);
       // A process that the first call killed can still be in its exit at the second call: it counts once.
-      return { killed: [...new Set([...first.killed, ...second.killed])], left: second.left };
+      return {
+        killed: [...new Set([...first.killed, ...second.killed])],
+        left: second.left,
+        children: [...new Set([...first.children, ...second.children])],
+      };
     })().finally(() => halting.delete(runId));
     halting.set(runId, stop);
     return stop;
