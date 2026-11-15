@@ -1346,7 +1346,7 @@ export const UpdateRun = z
     runner: z.uuid(),
     // Only with status failed. Each open question of the run gets this answer, from watchtower, with no wakeup, in the
     // write that fails the run: no run reads the answer, and the open question does not block Mark done (WT-704).
-    // The API trims the text and refuses a blank text, as for the text of an answer.
+    // The API trims the text and refuses a blank text.
     closeQuestions: z.string().trim().min(1),
   })
   .partial()
