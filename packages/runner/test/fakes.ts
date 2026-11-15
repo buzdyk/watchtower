@@ -181,6 +181,7 @@ export function review(): Review {
             pinningTest: "test/a.test.ts",
             linkedIssue: null,
             extractionId: null,
+            extractionStatus: null,
             authorRunId: "run1",
             createdAt: now,
           },
