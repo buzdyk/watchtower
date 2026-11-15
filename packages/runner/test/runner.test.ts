@@ -2302,52 +2302,22 @@ describe("a resume on a closed issue", () => {
       expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
     });
 
-    // A later run of the watch reads the message: the ack has delivered false, and the api gives the message back to
-    // that run (WT-701).
-    it.each(closed)("gives no turn to a chat-reply wakeup on a $status issue when a later run exists, keeps the run, acks with delivered false and notes", async (found) => {
+    // The ack has refused true: the api gives the message back when a later run of the watch can still read it, else
+    // it withdraws the message (WT-701). The runner reads no watch for it.
+    it.each(closed)("gives no turn to a chat-reply wakeup on a $status issue, keeps the run, acks it as refused and notes", async (found) => {
       const { fake, runner, calls } = resumeSetup(kind, "chat-reply", found);
-      fake.watches.get.mockResolvedValue(watchWithRuns({ runs: [stored({ id: "run1" }), stored({ id: "run2", status: "running" })] }));
       await runner.poll();
       await runner.idle();
       expect(calls).toHaveLength(0);
       expect(fake.runs.update).not.toHaveBeenCalled();
-      expect(fake.wakeups.ack.mock.calls).toEqual([["w1", { delivered: false }]]);
+      expect(fake.wakeups.ack.mock.calls).toEqual([["w1", { delivered: false, refused: true }]]);
+      expect(fake.watches.get).not.toHaveBeenCalled();
       expect(fake.runs.addMessage).toHaveBeenCalledWith(
         "run1",
         { text: `Your message did not reach the agent: WT-12 is ${found.status} in Linear.` },
         { timeoutMs: POST_TIMEOUT_MS },
       );
       expect(fake.drafts.complete).not.toHaveBeenCalled();
-    });
-
-    // No run starts on a closed issue, so a message that the api gives back waits for good and blocks Mark done. The
-    // ack of the latest run is delivered (WT-701).
-    it.each(closed)("gives no turn to a chat-reply wakeup on a $status issue when the run is the latest, keeps the run, acks as delivered and notes", async (found) => {
-      const { fake, runner, calls } = resumeSetup(kind, "chat-reply", found);
-      fake.watches.get.mockResolvedValue(watchWithRuns({ runs: [stored({ id: "run0" }), stored({ id: "run1" })] }));
-      await runner.poll();
-      await runner.idle();
-      expect(calls).toHaveLength(0);
-      expect(fake.runs.update).not.toHaveBeenCalled();
-      expect(fake.wakeups.ack.mock.calls).toEqual([["w1"]]);
-      expect(fake.runs.addMessage).toHaveBeenCalledWith(
-        "run1",
-        { text: `Your message did not reach the agent: WT-12 is ${found.status} in Linear.` },
-        { timeoutMs: POST_TIMEOUT_MS },
-      );
-      expect(fake.drafts.complete).not.toHaveBeenCalled();
-    });
-
-    // The read of the watch comes before each write, so a failed read writes nothing, and a later poll tries again.
-    it("writes nothing and acks nothing for a chat-reply wakeup on a closed issue when the read of the watch fails", async () => {
-      const { fake, runner, calls } = resumeSetup(kind, "chat-reply", closed[0]!);
-      fake.watches.get.mockRejectedValue(new TypeError("fetch failed"));
-      await runner.poll();
-      await runner.idle();
-      expect(calls).toHaveLength(0);
-      expect(fake.runs.update).not.toHaveBeenCalled();
-      expect(fake.wakeups.ack).not.toHaveBeenCalled();
-      expect(fake.runs.addMessage).not.toHaveBeenCalled();
     });
 
     it.each(answerReasons.flatMap((reason) => closed.map((found) => [reason, found.status, found] as const)))(
@@ -2502,15 +2472,15 @@ describe("a resume on a closed issue", () => {
       expect(logs.filter((l) => l.includes(".,"))).toHaveLength(0);
     });
 
-    // No run starts on an issue that the runner cannot read, so the ack of the latest run is delivered (WT-701).
-    it("gives no turn to a chat-reply wakeup on an issue that the runner cannot read, keeps the run, acks as delivered and notes", async () => {
+    // No run starts on an issue that the runner cannot read, so the ack is refused, as on a closed issue (WT-701).
+    it("gives no turn to a chat-reply wakeup on an issue that the runner cannot read, keeps the run, acks it as refused and notes", async () => {
       const { fake, runner, calls, linear } = resumeSetup(kind, "chat-reply", open);
       linear.getIssue.mockRejectedValue(new LinearLastingError(gone));
       await runner.poll();
       await runner.idle();
       expect(calls).toHaveLength(0);
       expect(fake.runs.update).not.toHaveBeenCalled();
-      expect(fake.wakeups.ack.mock.calls).toEqual([["w1"]]);
+      expect(fake.wakeups.ack.mock.calls).toEqual([["w1", { delivered: false, refused: true }]]);
       expect(fake.runs.addMessage).toHaveBeenCalledWith(
         "run1",
         { text: `Your message did not reach the agent: ${gone}` },
@@ -2624,26 +2594,23 @@ describe("a resume on a closed issue", () => {
     },
   );
 
-  // The ack of the latest run is delivered, and the message of a run with a later run goes back to it (WT-701).
-  it.each(
-    prKinds.flatMap((k) => closed.flatMap((found) => [false, true].map((later) => [k.kind, found.status, later, k, found] as const))),
-  )(
-    "gives no turn to a chat-reply wakeup on a waiting %s run on a %s issue (later run: %s), keeps the run, acks and notes",
-    async (_kind, status, later, k, found) => {
+  // The ack has refused true, and the api decides where the message goes (WT-701).
+  it.each(prKinds.flatMap((k) => closed.map((found) => [k.kind, found.status, k, found] as const)))(
+    "gives no turn to a chat-reply wakeup on a waiting %s run on a %s issue, keeps the run, acks it as refused and notes",
+    async (_kind, status, k, found) => {
       const { fake, runner, calls, linear } = setup(async function* () {
         yield init("sdk-1");
         yield result();
       });
       linear.getIssue.mockResolvedValue(issue(found));
       fake.runs.get.mockResolvedValue(stored({ kind: k.kind, status: "waiting", ...k.over }));
-      if (later) fake.watches.get.mockResolvedValue(watchWithRuns({ runs: [stored({ id: "run1" }), stored({ id: "run2", status: "running" })] }));
       fake.watches.messages.mockResolvedValue([message({ id: "m1" })]);
       fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
       await runner.poll();
       await runner.idle();
       expect(calls).toHaveLength(0);
       expect(fake.runs.update).not.toHaveBeenCalled();
-      expect(fake.wakeups.ack.mock.calls).toEqual([later ? ["w1", { delivered: false }] : ["w1"]]);
+      expect(fake.wakeups.ack.mock.calls).toEqual([["w1", { delivered: false, refused: true }]]);
       expect(fake.runs.addMessage).toHaveBeenCalledWith(
         "run1",
         { text: `Your message did not reach the agent: WT-12 is ${status} in Linear.` },
@@ -4469,8 +4436,8 @@ describe("restarts", () => {
       await a.runner.idle();
       expect(a.calls).toHaveLength(0);
       expect(current()).toMatchObject({ status: "done", error: null });
-      // The run is the latest of its watch, so the ack is delivered (WT-701).
-      expect(fake.wakeups.ack.mock.calls).toEqual([["w1"]]);
+      // The api decides where the refused message goes (WT-701).
+      expect(fake.wakeups.ack.mock.calls).toEqual([["w1", { delivered: false, refused: true }]]);
       expect(pending).toEqual([]);
       expect(fake.runs.addMessage.mock.calls.filter(([, m]) => /did not reach the agent/.test(m.text))).toHaveLength(1);
     });
@@ -4495,8 +4462,8 @@ describe("restarts", () => {
       await a.runner.idle();
       expect(a.calls).toHaveLength(0);
       expect(current()).toMatchObject({ status: "done", error: null });
-      // The run is the latest of its watch, so the ack is delivered (WT-701).
-      expect(fake.wakeups.ack.mock.calls).toEqual([["w1"]]);
+      // The api decides where the refused message goes (WT-701).
+      expect(fake.wakeups.ack.mock.calls).toEqual([["w1", { delivered: false, refused: true }]]);
       expect(pending).toEqual([]);
       expect(fake.runs.addMessage.mock.calls.filter(([, m]) => /did not reach the agent: Linear could not get WT-12/.test(m.text))).toHaveLength(1);
     });
