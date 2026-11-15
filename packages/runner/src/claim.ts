@@ -3,6 +3,7 @@ import {
   type Client,
   DEV_STATUSES,
   isClosed,
+  RELEASE_TEST_BRANCH,
   type Run,
   type RunnerDrain,
   RunKind,
@@ -185,9 +186,16 @@ export function createClaim({
   const skipUnreadable = unreadableSkipper(log, "runner");
   const failUnfailed = (stopped: () => boolean) => failUnreadable(client, unfailed, log, "runner", "claim", stopped);
 
-  // Moves the branch to origin/<branch>. A branch that is only ahead keeps its commits. A diverged branch is an error.
+  // Moves the branch to origin/<branch>. A branch that is only ahead keeps its commits. A diverged branch is an error,
+  // apart from the branch of the test PR (ADR 0027): the runner owns it and force-pushes a new commit to it for each
+  // new test PR, so the branch moves to origin/<branch> and its local commits go.
   async function fastForward(cwd: string, branch: string): Promise<void> {
     const { ahead, behind } = await github.fastForward({ cwd, branch });
+    if (ahead > 0 && behind > 0 && branch === RELEASE_TEST_BRANCH) {
+      await github.resetToOrigin({ cwd, branch });
+      log(`${branch}: the local branch in ${cwd} and origin diverged. The runner owns the branch, so it moved to origin/${branch}.`);
+      return;
+    }
     if (ahead > 0 && behind > 0) {
       throw new Error(
         `${branch} and origin/${branch} diverged: ${ahead} local commits are not on origin, and ` +

@@ -5826,6 +5826,31 @@ describe("answer runs", () => {
     ]);
   });
 
+  // WT-926: the runner force-pushes a new commit to the branch of the test PR for each new test PR, so the branch of
+  // the worktree can have the commit of the old test PR.
+  it("move the branch of the test PR to origin when it diverged, and start the agent; another branch still fails", async () => {
+    const testBranch = "watchtower/release-checks";
+    const log = vi.fn();
+    const { fake, runner, calls, github } = setup({ queue: [answerRun()], found: issue({ status: "In Review", branch: testBranch }), log });
+    withPr(fake);
+    github.fastForward.mockResolvedValueOnce({ ahead: 1, behind: 2 });
+    await runner.claim();
+    await runner.idle();
+    expect(github.resetToOrigin).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", branch: testBranch });
+    expect(github.resetToOrigin.mock.invocationCallOrder[0]).toBeGreaterThan(github.fastForward.mock.invocationCallOrder[0]!);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining(`so it moved to origin/${testBranch}`));
+    expect(calls[0]!.prompt).toBe("/wt:answer-pr 9");
+
+    const other = setup({ queue: [answerRun()], found: inReview });
+    withPr(other.fake);
+    other.github.fastForward.mockResolvedValueOnce({ ahead: 1, behind: 2 });
+    await other.runner.claim();
+    await other.runner.idle();
+    expect(other.github.resetToOrigin).not.toHaveBeenCalled();
+    expect(other.calls).toHaveLength(0);
+    expect(other.runUpdates()[0]![1]).toMatchObject({ status: "failed", error: expect.stringContaining("diverged") });
+  });
+
   it("give a watch with no PR the open PR of the branch, and work on it", async () => {
     const { fake, runner, calls } = setup({ queue: [answerRun()], found: inReview });
     await runner.claim();

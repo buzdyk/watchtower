@@ -166,6 +166,35 @@ describe("createGitHub", () => {
     }
   });
 
+  it("moves a diverged branch to origin/<branch> in a real repo: its local commits and the changes of the worktree go", async () => {
+    const repo = mkdtempSync(join(tmpdir(), "runner-reset-"));
+    const gitEnv = { ...process.env, GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.com", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.com" };
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, env: gitEnv, stdio: "pipe" }).toString().trim();
+    git("init", "--quiet", "--initial-branch=main");
+    writeFileSync(join(repo, "a.ts"), "a\n");
+    git("add", "a.ts");
+    git("commit", "--quiet", "-m", "first");
+    git("checkout", "--quiet", "-b", "watchtower/release-checks");
+    writeFileSync(join(repo, "marker.md"), "old\n");
+    git("add", "marker.md");
+    git("commit", "--quiet", "-m", "the old marker");
+    git("checkout", "--quiet", "main");
+    writeFileSync(join(repo, "marker.md"), "new\n");
+    git("add", "marker.md");
+    git("commit", "--quiet", "-m", "the new marker");
+    git("update-ref", "refs/remotes/origin/watchtower/release-checks", "main");
+    git("checkout", "--quiet", "watchtower/release-checks");
+    writeFileSync(join(repo, "a.ts"), "a changed\n");
+    const github = createGitHub({ env: gitEnv });
+    const input = { cwd: repo, branch: "watchtower/release-checks" };
+    expect(await github.fastForward(input)).toEqual({ ahead: 1, behind: 1 });
+    await github.resetToOrigin(input);
+    expect(git("rev-parse", "HEAD")).toBe(git("rev-parse", "origin/watchtower/release-checks"));
+    expect(git("rev-parse", "--abbrev-ref", "HEAD")).toBe("watchtower/release-checks");
+    expect(git("status", "--porcelain")).toBe("");
+    expect(await github.fastForward(input)).toEqual({ ahead: 0, behind: 0 });
+  });
+
   it("reads a merge of origin/<base> into origin/<branch> or a given head with git merge-tree: conflicts, none, or an error", async () => {
     const input = { cwd: "/repo", branch: "greg/wt-12", base: "main" };
     const { exec, github } = setup(new Error("none"));

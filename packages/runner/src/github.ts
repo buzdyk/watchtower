@@ -25,6 +25,10 @@ export type GitHubPort = {
   // of HEAD that origin/<branch> does not have. behind: the commits of origin/<branch> that HEAD does not have. When
   // both are more than 0, the two diverged, and git changes nothing.
   fastForward: (input: { cwd: string; branch: string }) => Promise<{ ahead: number; behind: number }>;
+  // Moves the branch of the worktree, checked out at HEAD, to origin/<branch> with git reset --hard. The commits of the
+  // branch that origin/<branch> does not have go, and so do the changes of the worktree. Use it only on a branch that
+  // the runner owns.
+  resetToOrigin: (input: { cwd: string; branch: string }) => Promise<void>;
   // The number of commits on origin/<base> that origin/<branch> does not have.
   behind: (input: { cwd: string; branch: string; base: string }) => Promise<number>;
   // True when a merge of origin/<base> into head has conflicts. Git makes no commit and changes no file. head is a sha
@@ -467,6 +471,10 @@ export function createGitHub({
       if (Number.isNaN(ahead) || Number.isNaN(behind)) throw new Error(`git rev-list gave ${JSON.stringify(out.trim())}`);
       if (behind > 0 && ahead === 0) await run("git", ["merge", "--ff-only", "--quiet", `origin/${branch}`], cwd);
       return { ahead, behind };
+    },
+
+    async resetToOrigin({ cwd, branch }) {
+      await run("git", ["reset", "--hard", "--quiet", `origin/${branch}`], cwd);
     },
 
     async behind({ cwd, branch, base }) {

@@ -368,6 +368,7 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
     head: vi.fn(async (_input: { cwd: string; ref: string }): Promise<string | null> => MAIN_SHA),
     // HEAD is at origin/<branch>.
     fastForward: vi.fn(async (_input: { cwd: string; branch: string }) => ({ ahead: 0, behind: 0 })),
+    resetToOrigin: vi.fn(async (_input: { cwd: string; branch: string }) => {}),
     behind: vi.fn(async (_input: { cwd: string; branch: string; base: string }) => 0),
     conflicts: vi.fn(async (_input: { cwd: string; branch: string; base: string; head?: string }) => false),
     // Each commit after the round is a fix: the head has changes of its own.
