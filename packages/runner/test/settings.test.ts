@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 // A run cannot write the settings of its team (ADR 0036): the runner client has only the reads, and no source file of
 // the runner refers to the settings writer. bundles.test.ts checks that no MCP tool of a run writes the settings.
 describe("the team settings in the runner", () => {
-  it("the runner client has only the reads of the team settings: each of them sends a GET", async () => {
+  it("the runner client has only reads under teams: each of them sends a GET", async () => {
     const fetch = vi.fn(async () => new Response(JSON.stringify({}), { status: 200, headers: { "content-type": "application/json" } }));
     const client = createClient({ baseUrl: "http://api.test", fetch: fetch as unknown as typeof globalThis.fetch });
     expect(Object.keys(client.teams).sort()).toEqual(["bundle", "health", "settings", "settingsVersion", "settingsVersions"]);
