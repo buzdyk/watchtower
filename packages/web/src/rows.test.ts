@@ -200,6 +200,16 @@ describe("the bundle pages", () => {
   it("the editor of a bundle has two columns on a wide screen and a sticky save bar", () => {
     expect(css).toMatch(/\.bundle-save-bar\s*\{[^}]*position:\s*sticky[^}]*bottom:\s*0/);
     expect(css).toMatch(/@media \(min-width: 900px\)\s*\{\s*\.bundle-editor\s*\{[^}]*grid-template-columns/);
+  });
+
+  it("the editor of a bundle has one column on a narrow screen", () => {
+    // The base rule starts at the start of a line: a rule in a media block has an indent.
+    const base = /^\.bundle-editor\s*\{([^}]*)\}/m.exec(css)?.[1];
+    expect(base).toBeDefined();
+    expect(base).not.toMatch(/grid-template-columns/);
+  });
+
+  it("a link that is the primary action has the look of a primary button", () => {
     expect(css).toMatch(/button\.primary,\s*a\.primary\s*\{/);
   });
 });
