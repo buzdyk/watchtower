@@ -238,6 +238,14 @@ describe("Metrics page", () => {
     expect(v.getByLabelText("to (UTC)")).toHaveValue("2026-11-15");
   });
 
+  it("starts the default range on 0001-01-01 at the earliest, as the api does", async () => {
+    const prs = vi.fn(() => Promise.resolve(METRICS_PRS));
+    const v = view(fakeClient({ metricsPrs: prs }), "/metrics?to=0001-01-05");
+    await within(page(v)).findByRole("region", { name: /^wt v1/ });
+    expect(prs).toHaveBeenCalledWith({ team: "WT", from: "0001-01-01T00:00:00.000Z", to: "0001-01-05T23:59:59.999Z" });
+    expect(v.getByLabelText("Merged from (UTC)")).toHaveValue("0001-01-01");
+  });
+
   it("loads the metrics of the picked team, and puts the team in the URL", async ({ signal }) => {
     const user = setupUser(signal);
     const prs = vi.fn(() => Promise.resolve(METRICS_PRS));

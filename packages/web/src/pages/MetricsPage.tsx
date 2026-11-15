@@ -26,11 +26,14 @@ const dayParam = (params: URLSearchParams, key: string): string | null => {
   return DAY.test(value) && Number.isFinite(ms) && dayOf(ms) === value ? value : null;
 };
 
+// The earliest default from, as in the api. The api refuses a day before the year 1.
+const EARLIEST = Date.parse("0001-01-01T00:00:00.000Z");
+
 // The range is in the URL (?from=2026-11-01&to=2026-11-15), as days in UTC, both included. With no from, the range
-// starts METRICS_DEFAULT_DAYS days before to. With no to, it ends today.
+// starts METRICS_DEFAULT_DAYS days before to, but not before EARLIEST. With no to, it ends today.
 function rangeOf(params: URLSearchParams, now = Date.now()) {
   const to = dayParam(params, "to") ?? dayOf(now);
-  const from = dayParam(params, "from") ?? dayOf(Date.parse(to) - METRICS_DEFAULT_DAYS * DAY_MS);
+  const from = dayParam(params, "from") ?? dayOf(Math.max(EARLIEST, Date.parse(to) - METRICS_DEFAULT_DAYS * DAY_MS));
   return { from, to };
 }
 
