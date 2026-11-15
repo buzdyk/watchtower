@@ -23,6 +23,9 @@ async function titledChat(client: Client, title = "Logs of the runner") {
   return started;
 }
 
+// No half of a surrogate pair stands alone: a lone half is a code point of the category Cs.
+const wellFormed = (text: string) => !/\p{Cs}/u.test(text);
+
 async function titleColumns(db: Awaited<ReturnType<typeof setup>>["db"], id: string) {
   const [row] = await db
     .select({
@@ -259,6 +262,24 @@ describe("GET /runner/chat-titles/pending", () => {
     await client.runs.addMessage(huge.run.id, { text: "Reply" });
     const [all] = await client.chats.pendingTitles({ team: "WT", limit: 1 });
     expect(all).toMatchObject({ prompt: "q".repeat(4000), replies: [] });
+  });
+
+  it("does not cut a surrogate pair in two, in the prompt or in a reply", async () => {
+    const { client } = await setup();
+    const prompt = await client.chats.start({ prompt: `${"a".repeat(3999)}😀 end` });
+    await client.runs.addMessage(prompt.run.id, { text: "Reply" });
+    const [inPrompt] = await client.chats.pendingTitles({ team: "WT", limit: 1 });
+    expect(inPrompt!.prompt).toHaveLength(3999);
+    expect(wellFormed(inPrompt!.prompt)).toBe(true);
+    // The dropped half leaves room for one character of the reply.
+    expect(inPrompt!.replies).toEqual(["R"]);
+
+    const reply = await client.chats.start({ prompt: "p".repeat(3000) });
+    await client.runs.addMessage(reply.run.id, { text: `${"r".repeat(999)}😀 end` });
+    await client.runs.addMessage(reply.run.id, { text: "Next" });
+    const [inReply] = await client.chats.pendingTitles({ team: "WT", limit: 1 });
+    expect(inReply!.replies).toEqual(["r".repeat(999), "N"]);
+    expect(wellFormed(inReply!.replies[0]!)).toBe(true);
   });
 
   it("drops a chat from the list once its title is stored", async () => {

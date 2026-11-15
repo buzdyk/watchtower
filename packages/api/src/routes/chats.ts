@@ -392,11 +392,13 @@ export async function pendingChatTitles(store: Reader, team: Team, limit: number
 }
 
 // The prompt and the replies, cut to MAX_PENDING_CHAT_TITLE_TEXT characters in all, in that order. A reply with no
-// room left is not in the list.
+// room left is not in the list. A cut does not split a surrogate pair: the high half goes, so the text stays well
+// formed.
 function titleText(prompt: string, replies: string[]): { prompt: string; replies: string[] } {
   let left = MAX_PENDING_CHAT_TITLE_TEXT;
   const take = (text: string) => {
-    const part = text.slice(0, left);
+    let part = text.slice(0, left);
+    if (part.length < text.length && /[\uD800-\uDBFF]$/.test(part)) part = part.slice(0, -1);
     left -= part.length;
     return part;
   };
