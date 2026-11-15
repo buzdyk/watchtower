@@ -136,6 +136,14 @@ describe("Metrics page", () => {
     expect(await within(page(failed)).findByRole("alert")).toHaveTextContent("Could not load the metrics: validation failed");
   });
 
+  it("shows that the from day is after the to day, and does not load the metrics", async () => {
+    const prs = vi.fn(() => Promise.resolve(METRICS_PRS));
+    const v = view(fakeClient({ metricsPrs: prs }), "/metrics?from=2025-03-05&to=2025-03-01");
+    expect(await within(page(v)).findByRole("alert")).toHaveTextContent("The from day is after the to day.");
+    await act(async () => {});
+    expect(prs).not.toHaveBeenCalled();
+  });
+
   it("shows a line when no PR merged in the range", async () => {
     const v = view(fakeClient({}), RANGE);
     expect(await within(page(v)).findByText("No PR merged in this range.")).toBeVisible();
