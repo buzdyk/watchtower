@@ -392,9 +392,9 @@ export function createClaim({
     try {
       r = await client.runs.claim(inForced ? { runner: runner, forced: true } : { runner: runner });
     } catch (err) {
-      // After the stop, an unreadable run does not go into unfailed, and this runner does not fail it. The heartbeat
-      // check skips a run that it cannot read, so the run stays running until a runner that reads it, or the user,
-      // ends it.
+      // After the stop or a lost lease, an unreadable run does not go into unfailed, and this runner does not fail
+      // it. The heartbeat check skips a run that it cannot read, so the run stays running until a runner that reads
+      // it, or the user, ends it.
       if (stopped()) return false;
       if (err instanceof UnreadableBodyError) {
         await stopClaim(`The claim response body cannot be read as JSON: ${message(err.cause)}`, stopped);
@@ -404,8 +404,9 @@ export function createClaim({
       await unreadable(err, stopped);
       return false;
     }
-    // A run that the claim gave after the stop gets no slot, no beats and no work. It has claimedAt and no
-    // heartbeat, so the heartbeat check of the next runner interrupts it.
+    // A run that the claim gave after the stop or a lost lease gets no slot, no beats and no work. It has claimedAt
+    // and no heartbeat, so the heartbeat check of the next runner, or of the runner that holds the lease, interrupts
+    // it.
     if (stopped()) return false;
     if (claimStop) {
       log("claim: the claim gave a readable run or no run. The runner claims runs again.");

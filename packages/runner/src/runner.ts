@@ -511,8 +511,8 @@ export function createRunner({
           if (!signal.aborted && !leasing.lost() && leasing.heldAge() < LEASE_CLAIM_AGE_MS) {
             // At the signal or a lost lease, serve stops waiting for the claim too, so a claim call that hangs does
             // not hold the stop. The claim ends in the background, makes no API call and claims no run. A run that a
-            // cut runs.claim set running has claimedAt and no heartbeat: the heartbeat check of the next runner
-            // interrupts it, and its poll resumes it.
+            // cut runs.claim set running has claimedAt and no heartbeat: the heartbeat check of the next runner, or
+            // of the runner that holds the lease, interrupts it, and its poll resumes it.
             const claimed = claim(pollSignal).catch((err) => log(`claim: ${err}`));
             await abortable(claimed, pollSignal).catch(() => {});
           }
