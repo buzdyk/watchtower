@@ -3,6 +3,8 @@ import type { TeamClient } from "../src/team.ts";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import type { ModelUsage, Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type {
+  PendingChatTitle,
+  SetChatTitle,
   Ask,
   BundleFile,
   BundleVersion,
@@ -828,6 +830,9 @@ export function fakeClient() {
     // The chats (ADR 0038).
     chats: {
       get: vi.fn(async (id: string): Promise<ChatWithRuns> => chatWithRuns({ id })),
+      // No chat waits for a summary title.
+      pendingTitles: vi.fn(async (_params?: { team?: string; limit?: number }): Promise<PendingChatTitle[]> => []),
+      setTitle: vi.fn(async (id: string, _input: SetChatTitle) => chatWithRuns({ id })),
       messages: vi.fn(async (_chatId: string): Promise<Message[]> => []),
       suggest: vi.fn(
         async (chatId: string, input: { runId: string; items: Suggestion["items"] }): Promise<Suggestion> => ({

@@ -3,7 +3,7 @@ import type { LinearPort } from "./linear.ts";
 import { periodic } from "./periodic.ts";
 import { createSync } from "./sync.ts";
 
-// The sync of the Linear issues with its resync, and the Jev hints, in the background.
+// The sync of the Linear issues with its resync, the Jev hints and the chat titles, in the background.
 export function createSyncJob({
   client,
   team,
@@ -11,6 +11,7 @@ export function createSyncJob({
   syncMs,
   hints,
   hintMs,
+  titles,
   log,
 }: {
   client: Client;
@@ -20,7 +21,10 @@ export function createSyncJob({
   syncMs: number;
   // Without it, sightings and extractions get no hint.
   hints: { hint(signal: AbortSignal): Promise<void> } | undefined;
+  // The least time between two rounds of hints, and between two rounds of titles.
   hintMs: number;
+  // Without it, the chats get no summary title.
+  titles?: { title(signal: AbortSignal): Promise<void> };
   log: (message: string) => void;
 }) {
   // True after stop(). A sync does not start then.
@@ -45,6 +49,8 @@ export function createSyncJob({
   let resync: Promise<boolean> | undefined;
   // Asks Jev about the open sightings and the unfiled extractions in the background, as the sync does.
   const hinting = hints && periodic({ name: "hints", every: hintMs, run: (signal) => hints.hint(signal), log });
+  // Asks Claude for the summary titles of the pending chats in the background, on the period of the hints.
+  const titling = titles && periodic({ name: "titles", every: hintMs, run: (signal) => titles.title(signal), log });
 
   // Starts a sync of the Linear issues in the background, so that a slow or failed Linear call does not stop the
   // wakeups and the runs. At most one sync at a time. force skips the wait of syncMs, for a change in Linear that the
@@ -68,10 +74,12 @@ export function createSyncJob({
     syncIssues,
     // Starts a round of hints when hintMs has passed since the last one.
     hint: () => hinting?.kick(),
-    // Aborts the sync and the hints, and waits for them.
+    // Starts a round of titles when hintMs has passed since the last one.
+    title: () => titling?.kick(),
+    // Aborts the sync, the hints and the titles, and waits for them.
     async stop(): Promise<void> {
       stopped = true;
-      await Promise.all([sync.stop(), hinting?.stop()]);
+      await Promise.all([sync.stop(), hinting?.stop(), titling?.stop()]);
     },
   };
 }
