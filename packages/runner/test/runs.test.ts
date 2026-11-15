@@ -9164,6 +9164,27 @@ describe("serve on the changes of the store", () => {
     }
   });
 
+  // The clock steps back between the end of the work and the wait. The wait then is 0, not LEASE_RENEW_MS.
+  it("does not wait for the next tick when the clock steps back right after the last work", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let clock = 10 * 60 * 60_000;
+      let claims = () => 0;
+      // After the first claim, each read of the clock is 1 ms before the last read. The end of the work is thus
+      // after each later read. After the second claim, the clock stops.
+      const now = () => (claims() === 1 ? --clock : clock);
+      const { fake, stream, end } = serving(60 * 60_000, undefined, now);
+      claims = () => fake.runs.claim.mock.calls.length;
+      await stream.open;
+      await vi.waitFor(() => expect(fake.runs.claim).toHaveBeenCalledTimes(1));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fake.runs.claim).toHaveBeenCalledTimes(2);
+      await end();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("polls after pollMs with no change", async () => {
     const { fake, stream, end } = serving(20);
     await stream.open;
