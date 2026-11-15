@@ -49,9 +49,10 @@ ONLY=pr.qnt SAMPLES=200 bash specs/quint/check.sh test
 `process.qnt` imports only `base.qnt`: it writes the actions of the segments again, and does not import them. When
 a change to a segment changes an action that `process.qnt` composes, add `process.qnt` to `ONLY`.
 
-The rule: the targeted check while the work goes on, and the full `pnpm --filter @watchtower/specs test` once,
-before the push. The full check takes about 10 minutes. Start it once and wait for its exit: do not poll its log in
-a loop.
+The rule: a run of the runner uses only the targeted check. It does not run the full
+`pnpm --filter @watchtower/specs test`, and it does not run `pnpm test` at the root, which includes the specs. CI
+runs the full check, and a person can run it by hand: it takes about 10 minutes. Start a check once and wait for its
+exit: do not poll its log in a loop.
 
 ## Specs
 
