@@ -131,6 +131,13 @@ describe("Metrics page", () => {
     expect(v.queryByLabelText("Decided from")).toBeNull();
   });
 
+  it("Jev: the note tells that the weeks start on Monday in UTC, and that the first and the last week are part weeks", async () => {
+    const v = view(fakeClient({ metricsJev: () => Promise.resolve(METRICS_JEV) }), `${RANGE}&tab=jev`);
+    expect(
+      await within(page(v)).findByText(/The weeks start on Monday, in UTC\. The first and the last week count only the days in the range\./),
+    ).toBeVisible();
+  });
+
   it("Jev: shows a line when Jev has no answer with a final decision in the range", async () => {
     const v = view(fakeClient({}), `${RANGE}&tab=jev`);
     expect(await within(page(v)).findByText("No Jev answer with a final decision in this range.")).toBeVisible();
