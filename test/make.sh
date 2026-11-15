@@ -1068,6 +1068,18 @@ check "the handover start waits for the pid file of a slow start, and prints the
 out=$(hand SUPERVISOR_START_TIMEOUT=1); handover_ended
 check "the handover start says that no pid file came after SUPERVISOR_START_TIMEOUT" \
   '[[ $out == *"supervisor: not in the loop: 203. The handover has no pid file after 1 s. Log in $tmp/supervisor.log"* ]] && grep -q "^supervisor handover [0-9]*: waits" "$tmp/supervisor.log"' 'echo "out: $out"'
+# A wait that fails at once, with no slow setsid: the handover can write and remove its pid file between two checks of
+# the start. The start sees the end of the handover, and does not wait for SUPERVISOR_START_TIMEOUT.
+: > "$tmp/supervisor.log"
+t0=$(date +%s%N)
+out=$(m PROC="$tmp/proc-sup" WAIT_OPS_IDLE=false SUPERVISOR_START_TIMEOUT=5 -f Makefile -f - hand \
+  <<<'hand: ; @$(handover_supervisor)')
+ms=$(( ($(date +%s%N) - t0) / 1000000 )); handover_ended
+h=$(grep -o "^supervisor handover [0-9]*: the wait failed" "$tmp/supervisor.log" | head -n 1 | cut -d" " -f3 | tr -d :)
+check "the handover start ends when the handover ended before the start read its pid file, and prints its pid" \
+  '[ -n "$h" ] && [ "$ms" -lt 2000 ] && [[ $out == *"supervisor: not in the loop: 203. The handover $h "* ]] &&
+   [[ $out != *"has no pid file"* ]]' \
+  'echo "handover: $h, ms: $ms, out: $out"'
 
 # The drain before the stop of the runner (WT-818). The stub drain records the team, whether the runner of the pid file
 # still runs, and the api.
