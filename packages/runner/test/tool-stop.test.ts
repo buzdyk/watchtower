@@ -317,3 +317,58 @@ describe("a stop of the turn during a tool call", () => {
     expect((await handoff.call("update_pr", { body: "New body", ready: true })).isError).toBeUndefined();
   });
 });
+
+describe("search_web after a stop of the turn", () => {
+  // A toolset of a scoping run or a chat with search_web, the signal of a turn and a search that the test controls.
+  function searchSetup(kind: "scoping" | "chat" = "scoping") {
+    const { client } = fakeClient();
+    const abort = new AbortController();
+    const search = vi.fn(async (_question: string, _signal?: AbortSignal) => "findings");
+    const toolset = createToolset({ client, runId: "run1", issue: "WT-12", kind, search, signal: abort.signal });
+    const call = (extra: object = {}) =>
+      toolset.tools.find((t) => t.name === "search_web")!.handler({ question: "What is the cap of the API?" }, extra);
+    const text = (res: Awaited<ReturnType<typeof call>>) => (res.content[0] as { text: string }).text;
+    const stop = () => abort.abort(STOPPED_BY_USER);
+    return { search, call, text, stop };
+  }
+
+  it("search_web: a stop before the call starts no search", async () => {
+    for (const kind of ["scoping", "chat"] as const) {
+      const { search, call, text, stop } = searchSetup(kind);
+      stop();
+      const res = await call();
+      expect(res.isError).toBe(true);
+      expect(text(res)).toBe(STOPPED_TEXT);
+      expect(search).not.toHaveBeenCalled();
+    }
+  });
+
+  it("search_web: a stop during the search aborts the signal of the search, and gives the stop as the tool error", async () => {
+    const { search, call, text, stop } = searchSetup();
+    const asked = pending();
+    search.mockImplementation(async (_question, signal) => {
+      asked.resolve();
+      await new Promise((r) => signal!.addEventListener("abort", r, { once: true }));
+      throw new Error("The search failed: The run stopped the search.");
+    });
+    const res = call();
+    await asked.promise;
+    const signal = search.mock.calls[0]![1]!;
+    expect(signal.aborted).toBe(false);
+    stop();
+    expect(signal.aborted).toBe(true);
+    const done = await res;
+    expect(done.isError).toBe(true);
+    expect(text(done)).toBe(STOPPED_TEXT);
+  });
+
+  it("search_web: the abort of the tool call also aborts the signal of the search", async () => {
+    const { search, call } = searchSetup();
+    const handler = new AbortController();
+    expect((await call({ signal: handler.signal })).isError).toBeUndefined();
+    const signal = search.mock.calls[0]![1]!;
+    expect(signal.aborted).toBe(false);
+    handler.abort();
+    expect(signal.aborted).toBe(true);
+  });
+});
