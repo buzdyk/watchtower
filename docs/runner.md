@@ -261,7 +261,7 @@ When a turn stops at a Claude usage limit, the run is interrupted with a usage-l
 
 Once each minute, the runner queues a merge run for each watch whose open PR has the base `main` and is behind `origin/main`. It queues a maximum of one run for each commit of `origin/main`, and a maximum of 2 at a time.
 
-When a dev run ends done with a PR, the runner queues a handoff run on the same watch. The handoff run works on that PR, in the worktree and on the branch of the issue. The runner queues one handoff run for each PR of the watch. When the queue fails, for example because a merge run was queued first, the next merge run that ends done queues the handoff run of a PR that has none, when its dev run ended done and the PR is open on GitHub. After a merge run, a failed handoff run of the PR also counts: the user or the overseer starts the handoff again.
+When a dev run ends done with a PR, the runner queues a handoff run on the same watch. The handoff run works on that PR, in the worktree and on the branch of the issue. The runner queues one handoff run for each PR of the watch, and one more after each merge run that ends done: the merge run pushes a head that no round covers. When the queue fails, for example because a merge run was queued first, the next merge run that ends done queues the handoff run, when the last dev run ended done with the PR and the PR is open on GitHub. After a merge run, only a handoff run of the PR that is still to come, or one that ended done after the last merge run that ended done, counts. A failed handoff run does not count.
 
 ## The merge check
 
