@@ -1,0 +1,67 @@
+import type { MetricsPr, MetricsRun } from "@watchtower/contract";
+import { usage } from "./fixtures.ts";
+
+const MIN = 60_000;
+const at = (iso: string, plusMs: number) => new Date(Date.parse(iso) + plusMs).toISOString();
+
+// A run created at createdAt, with a claim after waitMin and an end after spanMin more. waitMin null: no claim.
+export function metricsRun(
+  id: string,
+  createdAt: string,
+  waitMin: number | null,
+  spanMin: number,
+  over: Partial<MetricsRun> = {},
+): MetricsRun {
+  const claimedAt = waitMin === null ? null : at(createdAt, waitMin * MIN);
+  const endedAt = at(claimedAt ?? createdAt, spanMin * MIN);
+  return {
+    id,
+    kind: "dev",
+    status: "done",
+    error: null,
+    createdAt,
+    claimedAt,
+    endedAt,
+    slotWaitMs: waitMin === null ? null : waitMin * MIN,
+    spanMs: waitMin === null ? null : spanMin * MIN,
+    resumed: false,
+    bundleVersion: null,
+    usage: null,
+    ...over,
+  };
+}
+
+const v1 = { bundle: "wt", number: 1 };
+const v2 = { bundle: "wt", number: 2 };
+const cost = (costUsd: number) => usage({ inputTokens: 1000, outputTokens: 2000, cacheReadTokens: 0, cacheCreationTokens: 0, costUsd, queries: 1 });
+
+const pr = (n: number, createdAt: string, mergedAt: string, runs: MetricsRun[]): MetricsPr => ({
+  watchId: `w${n}`,
+  issue: `WT-${n}`,
+  prUrl: `https://github.com/buzdyk/watchtower/pull/${n}`,
+  createdAt,
+  prOpenedAt: null,
+  mergedAt,
+  runs,
+});
+
+// The PRs of the tests, newest merge first:
+// WT-4: all runs on wt v1, 3 h to merge, slot wait 1 min, runs 5 min.
+// WT-2: runs on wt v1 and wt v2, so mixed. Its review failed in the queue.
+// WT-1: all runs on wt v1, 2 h to merge, slot wait 6 min, runs 40 min with a resumed dev run.
+// WT-3: a run with no version, so none.
+export const METRICS_PRS: MetricsPr[] = [
+  pr(4, "2026-11-14T15:00:00.000Z", "2026-11-14T18:00:00.000Z", [
+    metricsRun("r41", "2026-11-14T15:00:00.000Z", 1, 5, { kind: "scoping", bundleVersion: v1, usage: cost(0.25) }),
+  ]),
+  pr(2, "2026-11-14T14:00:00.000Z", "2026-11-14T15:00:00.000Z", [
+    metricsRun("r21", "2026-11-14T14:00:00.000Z", 2, 8, { kind: "scoping", bundleVersion: v1, usage: cost(0.5) }),
+    metricsRun("r22", "2026-11-14T14:10:00.000Z", 3, 20, { bundleVersion: v2, usage: cost(2) }),
+    metricsRun("r23", "2026-11-14T14:40:00.000Z", null, 5, { kind: "review", status: "failed", error: "no slot", bundleVersion: null, usage: cost(0.1) }),
+  ]),
+  pr(1, "2026-11-14T10:00:00.000Z", "2026-11-14T12:00:00.000Z", [
+    metricsRun("r11", "2026-11-14T10:00:00.000Z", 5, 10, { kind: "scoping", bundleVersion: v1, usage: cost(0.5) }),
+    metricsRun("r12", "2026-11-14T10:15:00.000Z", 1, 30, { bundleVersion: v1, resumed: true, usage: cost(1.5) }),
+  ]),
+  pr(3, "2026-11-13T06:00:00.000Z", "2026-11-13T10:00:00.000Z", [metricsRun("r31", "2026-11-13T06:00:00.000Z", 10, 40)]),
+];

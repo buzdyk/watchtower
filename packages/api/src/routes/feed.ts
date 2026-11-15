@@ -48,7 +48,7 @@ const answer = (q: string) =>
   `NULLIF(concat_ws(': ', (SELECT o->>'label' FROM jsonb_array_elements(${q}.options) o WHERE o->>'key' = ${q}.answer_option_key LIMIT 1), NULLIF(${q}.answer_text, '')), '')`;
 
 // The wakeups that start a turn of their run.
-const TURN_REASONS = (
+export const TURN_REASONS = (
   ["question-answered", "review-answered", "review-disputed", "chat-reply", "runner-restarted", "usage-limit", "drained"] satisfies WakeupReason[]
 )
   .map((reason) => `'${reason}'`)
