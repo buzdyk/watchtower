@@ -1,3 +1,4 @@
+import type { MetricsTurn } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { byDay, groupsOf, percentile, prGroup, prStats, runTime, waitsByReason } from "./metrics.ts";
 import { METRICS_PRS, metricsRun, TURN_PRS } from "./test/metricsFixture.ts";
@@ -97,6 +98,28 @@ describe("runTime", () => {
     expect(waitsByReason(TURN_PRS[0]!.runs)).toEqual([
       { reason: "answer", waits: 1, spread: { p50: H, p90: H } },
       { reason: "usage limit", waits: 1, spread: { p50: H, p90: H } },
+    ]);
+  });
+});
+
+describe("waitsByReason", () => {
+  it("counts the waits of each reason, the reason with the most waits first, and a turn with no wakeup as no wakeup", () => {
+    const dev = TURN_PRS[0]!.runs[0]!;
+    const t = (n: number, queuedAt: string, startedAt: string, endedAt: string, wakeupReason: MetricsTurn["wakeupReason"]): MetricsTurn => ({
+      n,
+      queuedAt: `2026-11-12T${queuedAt}:00.000Z`,
+      startedAt: `2026-11-12T${startedAt}:00.000Z`,
+      endedAt: `2026-11-12T${endedAt}:00.000Z`,
+      endStatus: "done",
+      wakeupReason,
+    });
+    // A wait of 30 min for a usage limit, and a wait of 20 min with no wakeup.
+    const turns = [t(1, "09:00", "09:00", "09:10", null), t(2, "09:40", "09:41", "09:50", "usage-limit"), t(3, "10:10", "10:10", "10:20", null)];
+    const other = { ...dev, id: "r53", turns };
+    expect(waitsByReason([dev, other])).toEqual([
+      { reason: "usage limit", waits: 2, spread: { p50: 30 * MIN, p90: H } },
+      { reason: "answer", waits: 1, spread: { p50: H, p90: H } },
+      { reason: "no wakeup", waits: 1, spread: { p50: 20 * MIN, p90: 20 * MIN } },
     ]);
   });
 });
