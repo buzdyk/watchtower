@@ -173,6 +173,8 @@ export const UNTRACKED_READ = ["--literal-pathspecs", ...NO_QUOTES, "ls-files", 
 export const STATUS_READ = [...NO_QUOTES, "status", "--porcelain", "-z", "--untracked-files=no"];
 // The read of MERGE_HEAD: exit 0 when a merge is in progress, 1 when it is not.
 const MERGE_HEAD_READ = ["rev-parse", "-q", "--verify", "MERGE_HEAD"];
+// The read of the full sha of HEAD.
+const HEAD_READ = ["rev-parse", "HEAD"];
 // The steps that restart the runner. Their env has DRAIN=0: the supervisor drains in op_execute, so make does not drain
 // a second time, or after the answer go-on (WT-818). The drain hook of execute and executeProjectRunner runs just
 // before each of these steps.
@@ -391,13 +393,15 @@ export function createOps({
   // its follow-up, after the pull and make install.
   async function execute(action: OpsAction, prevSha: string | null = null, ahead = 0, beforeRestart?: (step: string) => Promise<void>): Promise<ExecuteResult> {
     const pulls = action === "pull" || action === "release";
-    const before = pulls ? await git("rev-parse", "HEAD") : null;
     let output = "";
     // A parsed git read that exits 0 with a warning on stderr: its command line and the warning go in the output.
     // line: the command line after "git".
     const warned = (line: string) => (read: ExecResult) => {
       if (read.exitCode === 0 && read.stderr) output += `$ git ${line}\n${read.stderr}${read.stderr.endsWith("\n") ? "" : "\n"}`;
     };
+    // The full sha of HEAD. A warning of git on stderr goes in the output.
+    const headSha = async () => (await gitOutput(HEAD_READ, false, warned(HEAD_READ.join(" ")))).trim();
+    const before = pulls ? await headSha() : null;
     // HEAD after the merge, whatever its exit code: a merge that timed out can have moved HEAD. Null when the merge
     // did not run, or when git cannot read HEAD after the merge.
     let after: string | null = null;
@@ -461,7 +465,7 @@ export function createOps({
             if (step === MERGE_STEP && !merged && mergeOfRun) stopped = await abortMerge();
             // An error of git does not hide the exit code of the merge, and does not stop the steps: it goes in the
             // output. Then the facts of the pull are not known (ADR 0017).
-            after = await git("rev-parse", "HEAD").catch((err: Error) => {
+            after = await headSha().catch((err: Error) => {
               output += `${err.message}\n`;
               headUnknown = true;
               return null;

@@ -93,6 +93,13 @@ describe("the parsed git reads of an action", () => {
     expect(res.json.outputTail).toContain(`$ ${DIFF} ${"a".repeat(40)} ${"b".repeat(40)}\n${WARNING}`);
   });
 
+  it("the HEAD reads of the pull with a warning: changedFiles and headMoved come from stdout, and the warning is in the output", async () => {
+    const { call } = await opsSetup("pull", { files: ["a.ts", "b.ts"], warnings: { "git rev-parse HEAD": WARNING } });
+    const res = await call(OP_EXECUTE);
+    expect(res.json).toMatchObject({ exitCode: 0, changedFiles: ["a.ts", "b.ts"], headMoved: true });
+    expect(res.json.outputTail).toContain(`$ git rev-parse HEAD\n${WARNING}`);
+  });
+
   it("a read that exits not 0: the command line and the whole output go in the output, as before", async () => {
     const failed = { exitCode: 128, output: `${WARNING}fatal: bad revision 'origin/main'\n`, stdout: "", stderr: `${WARNING}fatal: bad revision 'origin/main'\n` };
     const { call } = await failing({ fail: { [FF_MERGE_STEP]: UNLINK, [ADDED]: failed } });
