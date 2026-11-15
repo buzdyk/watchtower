@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { globRegex, type HandoffShape, REVIEW_PATHS_MAX, type ReviewRange, type TeamSettings } from "@watchtower/contract";
+import { globRegex, type HandoffShape, REVIEW_PATHS_MAX, REVIEW_RANGE_FILES_MAX, type ReviewRange, type TeamSettings } from "@watchtower/contract";
 import type { BranchFile, HandoffAnswer, JevPort } from "./jev.ts";
 import { message } from "./errors.ts";
 import type { ExecFn } from "./worktree.ts";
@@ -150,6 +150,9 @@ export function reviewPathMatches(paths: string[], globs: string[]): string[] {
   return [...new Set(paths)].filter((path) => regexes.some((glob) => glob.test(path))).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
+// The range before the pick: the pick adds the files that it reads.
+export type RangeInput = Omit<ReviewRange, "files">;
+
 export type HandoffShapeInput = {
   fullHandoff: boolean;
   // The worktree of the run, and the ref of the base of its PR, for example origin/main.
@@ -157,8 +160,9 @@ export type HandoffShapeInput = {
   base: string;
   title: string;
   description: string;
-  // The range of a handoff run after a merge run. With a range, the pick reads only the own changes of its commits.
-  range?: ReviewRange;
+  // The range of a handoff run after a merge run. With a range, the pick reads only the own changes of its commits, and
+  // the shape records the files that it read.
+  range?: RangeInput;
 };
 
 // The pick of the shape at the start of a handoff run (ADR 0031). jev: undefined when the runner has no
@@ -186,7 +190,7 @@ export function createHandoffShape({
     // The user override: no git read and no Jev call.
     if (fullHandoff) return pickShape({ fullHandoff, answer: null });
     // No token: the pick ends at rule 2, so the runner reads no branch files.
-    if (!jev) return pickShape({ fullHandoff, answer: null, range });
+    if (!jev) return pickShape({ fullHandoff, answer: null, range: range && { ...range, files: null } });
     let files: BranchFile[];
     let paths: string[];
     try {
@@ -194,20 +198,21 @@ export function createHandoffShape({
     } catch (err) {
       const what = range ? `the files of ${range.from.slice(0, 7)}..${range.to.slice(0, 7)}` : `the branch files against ${base}`;
       log(`run ${runId}: ${what}: ${message(err)}. The handoff gets the safe shape.`);
-      return pickShape({ fullHandoff, answer: null, range });
+      return pickShape({ fullHandoff, answer: null, range: range && { ...range, files: null } });
     }
+    const read = range && { ...range, files: files.map((f) => f.path).slice(0, REVIEW_RANGE_FILES_MAX) };
     let answer: HandoffAnswer;
     try {
-      answer = await jev.handoff({ title, description, files }, signal);
+      answer = await jev.handoff({ title, description, files, ...(range ? { afterMerge: true } : {}) }, signal);
     } catch (err) {
       if (signal?.aborted) throw err;
       log(`run ${runId}: jev handoff: ${message(err)}. The handoff gets the safe shape.`);
-      return pickShape({ fullHandoff, answer: null, range });
+      return pickShape({ fullHandoff, answer: null, range: read });
     }
     // Rule 4 reads each path of the branch, also the paths that do not go to Jev.
     const matched = reviewPathMatches([...files.map((f) => f.path), ...paths], reviewPaths());
     const at = thresholds();
-    return pickShape({ fullHandoff, answer, small: smallBranch(files, at.skimMaxLines), reviewPaths: matched, thresholds: at, range });
+    return pickShape({ fullHandoff, answer, small: smallBranch(files, at.skimMaxLines), reviewPaths: matched, thresholds: at, range: read });
   };
 }
 

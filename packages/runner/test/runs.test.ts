@@ -4996,7 +4996,7 @@ describe("handoff runs", () => {
     await runner.claim();
     await runner.idle();
     expect(github.ownCommits).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", from: covers, to: fix, base: "main" });
-    const range = { from: covers, to: fix, commits: [fix] };
+    const range = { from: covers, to: fix, commits: [fix], files: null };
     expect(runUpdates()[0]).toEqual(["run9", { handoffShape: expect.objectContaining({ proof: "shots", review: "full", range }), runner: RUNNER_ID }]);
     expect(calls[0]!.prompt).toBe(handoffPrompt(9, { proof: "shots", review: "full", range }));
     expect(calls[0]!.prompt).toContain(`The newest review round of the PR covers \`${covers}\`.`);

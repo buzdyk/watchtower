@@ -7,7 +7,7 @@ import { DEFAULT_TEAM_SETTINGS, HandoffShape } from "@watchtower/contract";
 import { createGitHub } from "../src/github.ts";
 import { branchLineCounts, createHandoffShape, pickShape, rangeLineCounts, type ShapeThresholds } from "../src/handoff-shape.ts";
 import { afterRound, reviewRange } from "../src/review-range.ts";
-import { type BranchFile, createJev, type HandoffAnswer, handoffFilesText, type JevPort } from "../src/jev.ts";
+import { AFTER_MERGE_STATE, type BranchFile, createJev, type HandoffAnswer, handoffFilesText, handoffState, type JevPort } from "../src/jev.ts";
 import handoff from "../src/jev-handoff.json" with { type: "json" };
 
 // The thresholds and the size limit of DEFAULT_TEAM_SETTINGS, as the runner reads them from the settings of the team.
@@ -730,9 +730,12 @@ describe("the range of a handoff run after a merge run", () => {
     const pick = createHandoffShape({ jev, reviewPaths: () => ["feat.ts", "other.ts"], thresholds: () => THRESHOLDS, log: () => {} });
     const shape = await pick("run1", { fullHandoff: false, worktree: dir, base: "origin/main", ...ISSUE, range });
     // The own changes of the merge against the merge that git makes again: the conflict and its fix in a.ts.
-    expect(jev.handoff).toHaveBeenCalledWith({ ...ISSUE, files: [{ path: "a.ts", added: 1, removed: 5 }] }, undefined);
+    expect(jev.handoff).toHaveBeenCalledWith({ ...ISSUE, files: [{ path: "a.ts", added: 1, removed: 5 }], afterMerge: true }, undefined);
+    // The state of Jev says that the run reviews again only the changes of the merge.
+    expect(handoffState({ ...ISSUE, files: [], afterMerge: true })).toContain(AFTER_MERGE_STATE);
+    expect(handoffState({ ...ISSUE, files: [] })).not.toContain(AFTER_MERGE_STATE);
     // feat.ts and other.ts are not in the range, so no full review path matches.
-    expect(shape).toMatchObject({ review: "skim", reviewReason: "size", reviewPaths: [], range });
+    expect(shape).toMatchObject({ review: "skim", reviewReason: "size", reviewPaths: [], range: { ...range, files: ["a.ts"] } });
     expect(HandoffShape.safeParse(shape).success).toBe(true);
   });
 
@@ -748,7 +751,7 @@ describe("the range of a handoff run after a merge run", () => {
   });
 
   it("the user override has no range", () => {
-    const range = { from: "a".repeat(40), to: "b".repeat(40), commits: ["b".repeat(40)] };
+    const range = { from: "a".repeat(40), to: "b".repeat(40), commits: ["b".repeat(40)], files: null };
     expect(pickShape({ fullHandoff: true, answer: null, range }).range).toBeUndefined();
     expect(HandoffShape.safeParse({ ...pickShape({ fullHandoff: true, answer: null }), range }).success).toBe(false);
   });
