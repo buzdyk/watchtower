@@ -63,4 +63,24 @@ check "SKILL.md has no write call without the shared header line (wt)" \
 check "SKILL.md has no curl command: each call goes through wt" '! grep -qE "curl +-" "$skill/SKILL.md"'
 check "board.sh has no curl without the header line of api.sh" '! grep "curl" "$skill/board.sh" | grep -vq "\"\${OVERSEER\[@\]}\""'
 
+# The cover of the head: the overseer reads the review rounds of the PR live, not the stored merge verdict. The
+# merge check skips a watch with an active run and runs once a minute, so the verdict lags a handoff that ends done.
+cover=$(grep -E "^The cover of the head" -A6 "$skill/SKILL.md")
+check "the cover rule reads the newest review round of the PR live" \
+  'echo "$cover" | grep -qF "wt GET '"'"'/reviews?repo=<owner/name>&pr=<n>'"'"'" && echo "$cover" | grep -qF "newest round"'
+check "the cover rule compares coversSha with the head of the PR (headRefOid)" \
+  'echo "$cover" | grep -qF "coversSha" && echo "$cover" | grep -qF "headRefOid"'
+check "the cover rule does not read the cover from mergeVerdict" \
+  '! echo "$cover" | grep -qE "mergeVerdict|verdict is null"'
+check "the api gives the review rounds newest first" \
+  'grep -qF ".orderBy(desc(reviews.createdAt), desc(reviews.seq))" packages/api/src/routes/reviews.ts'
+
+# Each reason text that SKILL.md quotes is in the source that writes it: the merge rule or the merge check.
+check "SKILL.md never merges the test PR of release_test_pr" \
+  'grep -qE "^Never merge the test PR of \`release_test_pr\`" "$skill/SKILL.md"'
+for reason in "pushed after review" "of release_test_pr" "is the test PR of release_test_pr: the runner does not merge it (ADR 0027)"; do
+  check "SKILL.md quotes the reason \"$reason\", and the source writes it" \
+    'tr "\n" " " <"$skill/SKILL.md" | grep -qF "\"$reason" && cat packages/contract/src/merge.ts packages/runner/src/merge-check.ts | grep -qF "$reason"'
+done
+
 [ "$fails" -eq 0 ] || { echo "$fails failed"; exit 1; }
