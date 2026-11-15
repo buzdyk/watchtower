@@ -10940,9 +10940,10 @@ describe("check runs", () => {
     });
 
     it("refuses a write to another PR than the open PR of the branch", async () => {
+      let refused: unknown;
       const script: Script = async function* ({ call }) {
         yield init("sdk-1");
-        await call("test_post", { pr: 9, body: "A comment." });
+        refused = await call("test_post", { pr: 9, body: "A comment." });
         yield result();
       };
       const { fake, runner, github } = setup({ queue: [checkRun()], env, script, repos, releaseCheckWrites: true });
@@ -10952,6 +10953,7 @@ describe("check runs", () => {
       await runner.claim();
       await runner.idle();
       expect(github.commentPr).not.toHaveBeenCalled();
+      expect(refused).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("PR #9 is not the test PR. The test tools write only to the test PR #123 and its watch.") }] });
     });
 
     it("masks a secret in the body of a test_post", async () => {

@@ -82,11 +82,15 @@ describe("watches", () => {
   // The watch of the test PR of the release checks (ADR 0027): the runner starts it with the branch of the test PR, and
   // its first run stops in the same write, so no claim takes it and the watch has no active run.
   it("starts a watch whose first run holds the branch and is stopped, so the watch has no active run and takes a new run", async () => {
-    const { call, client } = await setup();
+    const { call, client, db } = await setup();
     const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "handoff", branch: "watchtower/release-checks", stopFirstRun: true, startedBy: "watchtower" });
     expect(watch).toMatchObject({ issue: "WT-1", doneAt: null, startedBy: "watchtower" });
     expect(run).toMatchObject({ kind: "handoff", branch: "watchtower/release-checks", status: "failed", error: TEST_WATCH_FIRST_RUN });
     expect(run.stoppedAt).not.toBeNull();
+    // Watch Tower stopped the first run: the stopper and the actor of its feed event are watchtower, not the user.
+    expect(await db.select({ by: runs.stoppedBy, via: runs.stoppedVia }).from(runs).where(eq(runs.id, run.id))).toEqual([{ by: "watchtower", via: null }]);
+    const { events } = await client.feed({ limit: 100 });
+    expect(events.find((e) => e.id === `run:${run.id}-failed`)).toMatchObject({ actor: "watchtower", via: null, kind: "run-failed" });
     expect((await client.watches.get(watch.id)).runs.map((r) => r.branch)).toEqual(["watchtower/release-checks"]);
     const next = await client.runs.create({ watchId: watch.id, kind: "handoff" });
     expect(next).toMatchObject({ status: "queued", branch: null });
