@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { lstat, open, readdir, readFile, readlink, realpath, rm, rmdir, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { OpsAction, OpsFollowUp, ReleaseCommit, ReleasePr, RunStackService } from "@watchtower/contract";
 import { envValue } from "./dotenv.ts";
 import { MAKE_STATE } from "./run-env.ts";
@@ -190,14 +190,14 @@ const PUSH_ENV = { GIT_TERMINAL_PROMPT: "0" };
 export type GitFacts = { branch: string; changedFiles: string[]; ahead: number; behind: number; mergeInProgress: boolean };
 
 // The lock of the index of the checkout, .git/index.lock. A git that gets SIGKILL, as a step that times out does
-// (WT-580), leaves it, and the next merge then fails with exit 128. stale: no git process runs in the checkout. held:
-// these git processes run in the checkout, or have a cwd that cannot be read. unknown: the scan of /proc failed.
+// (WT-580), leaves it, and the next merge then fails with exit 128. stale: no git process of this container runs in the
+// checkout. The scan does not see a git on the host. held: these git processes run in the checkout, or have a cwd that
+// cannot be read. unknown: the scan of /proc failed.
 export type IndexLock = { state: "none" } | { state: "stale" } | { state: "held"; pids: number[] } | { state: "unknown"; error: string };
 
 // The facts of a pull and a release: runner and up do not read the lock.
 export type CheckoutFacts = GitFacts & { indexLock: IndexLock };
 
-// The path of the lock in the checkout.
 export const INDEX_LOCK = join(".git", "index.lock");
 
 export type ExecuteResult = {
@@ -381,9 +381,11 @@ export function createOps({
     }
   }
 
-  // The pids of the processes with comm git whose cwd is the checkout or a path in it, other than the supervisor. A
-  // git process whose cwd cannot be read counts too: it can run in the checkout. A process that ends during the scan
-  // has no comm, and the scan skips it. Throws when /proc cannot be read.
+  // The pids of the processes with comm git that run in the checkout, other than the supervisor. A process runs in the
+  // checkout when its cwd is the checkout or a path in it, and no directory between the cwd and the checkout has a .git
+  // entry: a path in a nested repo or worktree does not count. A zombie (state Z or X) does not count. A live git
+  // process whose cwd cannot be read counts: it can run in the checkout. A process that ends during the scan has no
+  // comm or no stat, and the scan skips it. Throws when /proc cannot be read.
   async function gitPids(): Promise<number[]> {
     const root = await realpath(cwd).catch(() => cwd);
     const pids = (await readdir(proc)).filter((name) => /^\d+$/.test(name)).map(Number).sort((a, b) => a - b);
@@ -392,10 +394,24 @@ export function createOps({
       if (pid === self) continue;
       const comm = await readFile(join(proc, String(pid), "comm"), "utf8").catch(() => null);
       if (comm?.trim() !== "git") continue;
+      const stat = await readFile(join(proc, String(pid), "stat"), "utf8").catch(() => null);
+      if (stat === null) continue;
+      // The state is the field after the ")" of comm. comm can have a ")", so the parse starts after the last one.
+      const state = stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3);
+      if (state === "Z" || state === "X") continue;
       const dir = await readlink(join(proc, String(pid), "cwd")).catch(() => null);
-      if (dir === null || dir === root || dir.startsWith(`${root}/`)) found.push(pid);
+      if (dir === null || (await inCheckout(root, dir))) found.push(pid);
     }
     return found;
+  }
+
+  // True when dir is root, or a path in root with no .git entry in dir or in a directory between dir and root.
+  async function inCheckout(root: string, dir: string): Promise<boolean> {
+    if (dir !== root && !dir.startsWith(`${root}/`)) return false;
+    for (let d = dir; d !== root; d = dirname(d)) {
+      if (await lstat(join(d, ".git")).then(() => true, () => false)) return false;
+    }
+    return true;
   }
 
   // True when MERGE_HEAD exists. git rev-parse -q --verify exits 1 when it does not exist. Throws on each other exit

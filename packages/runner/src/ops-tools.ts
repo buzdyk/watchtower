@@ -180,7 +180,7 @@ export function indexLockBlockers(lock: IndexLock): string[] {
       return [];
     case "stale":
       return [
-        "The checkout has a stale `.git/index.lock`, for example of a merge that was killed. Check that no git process runs (`pgrep -a git`), then remove it: `rm .git/index.lock`. Then run the pull again.",
+        "The checkout has a stale `.git/index.lock`, for example of a merge that was killed: no git process of this container runs in the checkout. Check that no git runs on the host too, for example in an IDE or a terminal, then remove it: `rm .git/index.lock`. Then run the pull again.",
       ];
     case "held":
       return [`The checkout has \`.git/index.lock\` of a git that runs (pids ${lock.pids.join(", ")}). Wait until it ends, then run the pull again. Do not remove the lock.`];

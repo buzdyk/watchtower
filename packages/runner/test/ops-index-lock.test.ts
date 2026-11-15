@@ -1,30 +1,37 @@
-import { existsSync } from "node:fs";
+import { existsSync, readlinkSync } from "node:fs";
 import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { indexLockBlockers, OP_CHECK, OP_EXECUTE, OP_FINISH } from "../src/ops-tools.ts";
 import { createOps, FETCH_STEP, type IndexLock } from "../src/ops.ts";
+import { releaseItem } from "./fakes.ts";
 import { fakeExec, isRead, opsSetup } from "./ops-fakes.ts";
 
 // A git that got SIGKILL leaves .git/index.lock, and the merge of the next pull fails on it with exit 128. A pull and a
 // release refuse on the lock, and the blocker line tells a stale lock from the lock of a git that runs.
 
 const STALE =
-  "The checkout has a stale `.git/index.lock`, for example of a merge that was killed. Check that no git process runs (`pgrep -a git`), then remove it: `rm .git/index.lock`. Then run the pull again.";
+  "The checkout has a stale `.git/index.lock`, for example of a merge that was killed: no git process of this container runs in the checkout. Check that no git runs on the host too, for example in an IDE or a terminal, then remove it: `rm .git/index.lock`. Then run the pull again.";
 const held = (pids: string) => `The checkout has \`.git/index.lock\` of a git that runs (pids ${pids}). Wait until it ends, then run the pull again. Do not remove the lock.`;
 const unknown = (error: string) =>
   `The checkout has \`.git/index.lock\`, and the supervisor cannot tell whether a git process runs: ${error}. Check with \`pgrep -a git\`. When none runs, remove it: \`rm .git/index.lock\`.`;
 
-// A fake /proc: each process with its comm and its cwd. A cwd of null: the process has no cwd link, as a process whose
-// cwd cannot be read.
-type FakeProcess = { pid: number; comm: string; cwd: string | null };
+// A fake /proc: each process with its comm, its state and its cwd. A cwd of null: the process has no cwd link, as a
+// process whose cwd cannot be read. state: S when none. dirs: the directories to make, each with a .git entry, as a
+// nested repo or worktree.
+type FakeProcess = { pid: number; comm: string; cwd: string | null; state?: string; dirs?: string[] };
 async function fakeProc(processes: FakeProcess[]): Promise<string> {
   const proc = await mkdtemp(join(tmpdir(), "proc-"));
   for (const p of processes) {
     const dir = join(proc, String(p.pid));
     await mkdir(dir);
     await writeFile(join(dir, "comm"), `${p.comm}\n`);
+    await writeFile(join(dir, "stat"), `${p.pid} (${p.comm}) ${p.state ?? "S"} 1 ${p.pid} ${p.pid} 0 -1\n`);
+    for (const d of p.dirs ?? []) {
+      await mkdir(d, { recursive: true });
+      await writeFile(join(d, ".git"), "gitdir: /elsewhere\n");
+    }
     if (p.cwd !== null) await symlink(p.cwd, join(dir, "cwd"));
   }
   return proc;
@@ -34,6 +41,9 @@ async function lock(cwd: string) {
   await mkdir(join(cwd, ".git"), { recursive: true });
   await writeFile(join(cwd, ".git", "index.lock"), "");
 }
+
+// The SHA of the previous release.
+const PREV = "c".repeat(40);
 
 // The pid of the supervisor, which the scan skips.
 const SELF = 10;
@@ -63,16 +73,31 @@ const ROWS: Row[] = [
     line: () => STALE,
   },
   {
+    name: "a lock and a git process in a nested repo of the checkout",
+    processes: (cwd) => [{ pid: 44, comm: "git", cwd: join(cwd, "repos", "x", "src"), dirs: [join(cwd, "repos", "x")] }],
+    lock: true,
+    indexLock: () => ({ state: "stale" }),
+    line: () => STALE,
+  },
+  {
+    name: "a lock and a zombie git process with no cwd",
+    processes: () => [{ pid: 45, comm: "git", cwd: null, state: "Z" }],
+    lock: true,
+    indexLock: () => ({ state: "stale" }),
+    line: () => STALE,
+  },
+  {
     name: "a lock and git processes in the checkout, in a path of it, and with a cwd that cannot be read",
     processes: (cwd) => [
       { pid: 51, comm: "git", cwd },
       { pid: 52, comm: "git", cwd: join(cwd, "packages", "api") },
       { pid: 53, comm: "git", cwd: null },
       { pid: 54, comm: "git", cwd: "/elsewhere" },
+      { pid: 55, comm: "git", cwd: join(cwd, "docs"), dirs: [join(cwd, "repos", "x")] },
     ],
     lock: true,
-    indexLock: () => ({ state: "held", pids: [51, 52, 53] }),
-    line: () => held("51, 52, 53"),
+    indexLock: () => ({ state: "held", pids: [51, 52, 53, 55] }),
+    line: () => held("51, 52, 53, 55"),
   },
   {
     name: "a lock and a /proc that cannot be read",
@@ -106,8 +131,8 @@ describe(".git/index.lock of a pull and a release", () => {
         const { call, exec, fake, tools, cwd, proc } = await setupRow(action, row);
         if (row.lock) await lock(cwd);
         if (!row.line) {
-          // A release needs its row for the steps; the pull is enough to show that the lock does not refuse.
-          if (action === "release") return;
+          // A release needs its row in the api for the steps.
+          if (action === "release") fake.releases.list.mockResolvedValue([releaseItem({ id: "rel0", runId: "old", status: "done", sha: PREV }), releaseItem({ prevSha: PREV })]);
           expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, failedStep: null });
           return;
         }
@@ -153,12 +178,23 @@ describe(".git/index.lock of a pull and a release", () => {
 });
 
 describe.runIf(process.platform === "linux")("the scan of the real /proc", () => {
-  // No git process runs in a new temp directory.
-  it("gives stale for a lock in a checkout where no git runs", async () => {
+  // No git process runs in a new temp directory. A git of the host whose cwd cannot be read gives held, so the test
+  // accepts held when no pid has its cwd in the temp directory.
+  it("gives no git process in a checkout where no git runs", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "ops-"));
     await lock(cwd);
     const ops = createOps({ exec: fakeExec().exec, cwd, env: {} });
-    expect((await ops.pullCheckout()).indexLock).toEqual({ state: "stale" });
+    const { indexLock } = await ops.pullCheckout();
+    expect(["stale", "held"]).toContain(indexLock.state);
+    const pids = indexLock.state === "held" ? indexLock.pids : [];
+    const inTemp = pids.filter((pid) => {
+      try {
+        return readlinkSync(`/proc/${pid}/cwd`).startsWith(cwd);
+      } catch {
+        return false;
+      }
+    });
+    expect(inTemp).toEqual([]);
   });
 
   it("gives none when .git is a file, as in a worktree", async () => {
