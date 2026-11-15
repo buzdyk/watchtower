@@ -73,10 +73,10 @@ function countBy<T extends { week: string }>(rows: T[]): (T & { count: number })
 }
 
 export function metricsRoutes(db: Api) {
-  // The watches of the team with a prMergedAt in the range, newest merge first, each with all its runs other than chat,
-  // oldest first. A new PR clears prMergedAt, so a watch whose PR is not merged is not in the list. One query gives the
-  // watches, and one query gives their runs with the bundle version and the usage sums of each.
   return new Hono()
+    // The watches of the team with a prMergedAt in the range, newest merge first, each with all its runs other than chat,
+    // oldest first. A new PR clears prMergedAt, so a watch whose PR is not merged is not in the list. One query gives the
+    // watches, and one query gives their runs with the bundle version and the usage sums of each.
     .get("/prs", async (c) => {
       const query = validate(MetricsQuery, c.req.query());
       const { from, to } = rangeOf(query);
