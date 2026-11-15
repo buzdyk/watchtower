@@ -5045,6 +5045,69 @@ describe("handoff runs", () => {
     expect(calls[0]!.prompt.indexOf("## The range of this review")).toBeLessThan(calls[0]!.prompt.indexOf("## 0. Merge the base"));
   });
 
+  it("tell the agent of a ranged run that a merge with conflicts of step 0 is in the range: the base can move after the pick, and a resume reuses the shape (WT-895)", async () => {
+    const covers = "c".repeat(40);
+    const fix = "d".repeat(40);
+    const { fake, runner, calls, github } = setup({ queue: [handoffRun({ id: "run9" })], found: inReview });
+    fake.watches.get.mockResolvedValue(
+      watchWithRuns({
+        prUrl,
+        runs: [run({ id: "run1", kind: "dev", status: "done" }), run({ id: "run3", kind: "merge", status: "done" }), handoffRun({ id: "run9", status: "running" })],
+      }),
+    );
+    fake.reviews.list.mockResolvedValue([{ ...review(), coversSha: covers }]);
+    github.head.mockResolvedValue(fix);
+    github.ownCommits.mockResolvedValue([fix]);
+    await runner.claim();
+    await runner.idle();
+    expect(calls[0]!.prompt).toContain("## The range of this review");
+    expect(calls[0]!.prompt).toContain("- When step 0 makes a merge with conflicts, its merge commit is also in the range.");
+  });
+
+  it("read the whole branch and log one line when the base conflicts with the branch, a commit of the range merges more than the base, or a check fails (WT-895)", async () => {
+    const covers = "c".repeat(40);
+    const fix = "d".repeat(40);
+    const read = "The handoff reads the branch against main.";
+    for (const [name, arrange, line] of [
+      ["a conflict with the base", (g: ReturnType<typeof fakeGitHub>) => g.conflicts.mockResolvedValue(true), `a merge of origin/main into greg/wt-12-store-the-runs at ddddddd has conflicts. ${read}`],
+      ["a failed conflict check", (g: ReturnType<typeof fakeGitHub>) => g.conflicts.mockRejectedValue(new Error("git merge-tree failed: bad ref")), `the conflict check of origin/main with greg/wt-12-store-the-runs at ddddddd failed: git merge-tree failed: bad ref. ${read}`],
+      ["a merge of more than the base", (g: ReturnType<typeof fakeGitHub>) => g.foreignMerges.mockResolvedValue([fix]), `ddddddd merges more than origin/main. ${read}`],
+      ["a failed read of the parents", (g: ReturnType<typeof fakeGitHub>) => g.foreignMerges.mockRejectedValue(new Error("git rev-list failed: bad object")), `the read of the merge parents failed: git rev-list failed: bad object. ${read}`],
+    ] as const) {
+      const lines: string[] = [];
+      const { fake, runner, calls, github, runUpdates } = setup({ queue: [handoffRun({ id: "run9" })], found: inReview, log: (line) => lines.push(line) });
+      fake.watches.get.mockResolvedValue(
+        watchWithRuns({ prUrl, runs: [run({ id: "run3", kind: "merge", status: "done" }), handoffRun({ id: "run9", status: "running" })] }),
+      );
+      fake.reviews.list.mockResolvedValue([{ ...review(), coversSha: covers }]);
+      github.head.mockResolvedValue(fix);
+      github.ownCommits.mockResolvedValue([fix]);
+      arrange(github);
+      await runner.claim();
+      await runner.idle();
+      const shape = (runUpdates()[0]![1] as { handoffShape: object }).handoffShape;
+      const logged = lines.filter((l) => l.startsWith("run run9: ") && l.endsWith(read));
+      expect([name, "range" in shape, calls[0]!.prompt.includes("## The range of this review"), logged]).toEqual([name, false, false, [`run run9: ${line}`]]);
+    }
+  });
+
+  it("check the range with the branch, the base and the commits of the range, and keep it when the checks pass (WT-895)", async () => {
+    const covers = "c".repeat(40);
+    const fix = "d".repeat(40);
+    const lines: string[] = [];
+    const { fake, runner, github, runUpdates } = setup({ queue: [handoffRun({ id: "run9" })], found: inReview, log: (line) => lines.push(line) });
+    fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl, runs: [run({ id: "run3", kind: "merge", status: "done" }), handoffRun({ id: "run9", status: "running" })] }));
+    fake.reviews.list.mockResolvedValue([{ ...review(), coversSha: covers }]);
+    github.head.mockResolvedValue(fix);
+    github.ownCommits.mockResolvedValue([fix]);
+    await runner.claim();
+    await runner.idle();
+    expect(github.conflicts).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs", base: "main", head: fix });
+    expect(github.foreignMerges).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", commits: [fix], base: "main" });
+    expect(runUpdates()[0]![1]).toEqual({ handoffShape: expect.objectContaining({ range: { from: covers, to: fix, commits: [fix], files: null } }), runner: RUNNER_ID });
+    expect(lines.filter((l) => l.includes("The handoff reads the branch against"))).toEqual([]);
+  });
+
   it("read the branch against its base when the run does not follow a merge run, or the merge was clean, or the watch asks for a full handoff (#510 B1)", async () => {
     const covers = "c".repeat(40);
     for (const [name, runs, own, fullHandoff] of [
@@ -5472,7 +5535,7 @@ describe("handoff runs", () => {
     await runner.idle();
     expect(calls).toHaveLength(0);
     expect(fake.wakeups.ack).toHaveBeenCalled();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "A handoff run has no branch.", runner: RUNNER_ID }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "A handoff run has no branch.", closeQuestions: "The run failed: A handoff run has no branch. No run reads this answer.", runner: RUNNER_ID }]);
   });
 
   it("record no stop activity when a stop comes during the ack of a resume that starts no agent", async () => {
@@ -5555,7 +5618,39 @@ describe("handoff runs", () => {
     await runner.idle();
     expect(github.findOpenPr).toHaveBeenCalledWith({ cwd: "/wt", branch: "greg/wt-12" });
     expect(calls).toHaveLength(0);
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "greg/wt-12 has no open PR.", runner: RUNNER_ID }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "greg/wt-12 has no open PR.", closeQuestions: `The run failed: ${prUrl} is no longer open. No run reads this answer.`, runner: RUNNER_ID }]);
+  });
+
+  it("send the error of the PR check as the answer to the open questions when the watch has no PR", async () => {
+    const { fake, runner, github, runUpdates } = resumeHandoff({});
+    fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl: null }));
+    github.findOpenPr.mockResolvedValueOnce(null);
+    await runner.poll();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual([
+      "run1",
+      { status: "failed", error: "greg/wt-12 has no open PR.", closeQuestions: "The run failed: greg/wt-12 has no open PR. No run reads this answer.", runner: RUNNER_ID },
+    ]);
+  });
+
+  // The read of the watch after the PR check fails: the answer has no PR of the run, so it is the error of the check.
+  it("send the error of the PR check as the answer to the open questions when the read of the watch fails", async () => {
+    const { fake, runner, github, runUpdates } = resumeHandoff({});
+    const watch = watchWithRuns({ prUrl });
+    let failed = false;
+    fake.watches.get.mockImplementation(async () => {
+      if (github.findOpenPr.mock.calls.length === 0 || failed) return watch;
+      failed = true;
+      throw new Error("GET /watches/w1 failed: 503");
+    });
+    github.findOpenPr.mockResolvedValueOnce(null);
+    await runner.poll();
+    await runner.idle();
+    expect(failed).toBe(true);
+    expect(runUpdates().at(-1)).toEqual([
+      "run1",
+      { status: "failed", error: "greg/wt-12 has no open PR.", closeQuestions: "The run failed: greg/wt-12 has no open PR. No run reads this answer.", runner: RUNNER_ID },
+    ]);
   });
 
   it("fail a resume of a handoff run whose branch has another open PR, and start no agent", async () => {
@@ -5566,7 +5661,7 @@ describe("handoff runs", () => {
     expect(calls).toHaveLength(0);
     expect(runUpdates().at(-1)).toEqual([
       "run1",
-      { status: "failed", error: expect.stringContaining(`changed from ${prUrl} to https://github.com/buzdyk/watchtower/pull/11`), runner: RUNNER_ID },
+      { status: "failed", error: expect.stringContaining(`changed from ${prUrl} to https://github.com/buzdyk/watchtower/pull/11`), closeQuestions: expect.stringMatching(/ to https:\/\/github\.com\/buzdyk\/watchtower\/pull\/11\. No run reads this answer\.$/), runner: RUNNER_ID },
     ]);
   });
 
@@ -5576,7 +5671,7 @@ describe("handoff runs", () => {
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "gh pr view failed: HTTP 401: Bad credentials", runner: RUNNER_ID }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "gh pr view failed: HTTP 401: Bad credentials", closeQuestions: "The run failed: gh pr view failed: HTTP 401: Bad credentials. No run reads this answer.", runner: RUNNER_ID }]);
   });
 
   it("leave a done handoff run done after a chat message when its PR merged, and tell the user in the messages", async () => {
@@ -5788,7 +5883,7 @@ describe("answer runs", () => {
     expect(s.calls).toHaveLength(0);
     expect(s.runUpdates().at(-1)).toEqual([
       "run1",
-      { status: "failed", error: expect.stringContaining(`changed from ${prUrl} to https://github.com/buzdyk/watchtower/pull/11`), runner: RUNNER_ID },
+      { status: "failed", error: expect.stringContaining(`changed from ${prUrl} to https://github.com/buzdyk/watchtower/pull/11`), closeQuestions: expect.stringMatching(/ to https:\/\/github\.com\/buzdyk\/watchtower\/pull\/11\. No run reads this answer\.$/), runner: RUNNER_ID },
     ]);
   });
 
@@ -6256,7 +6351,7 @@ describe("merge runs", () => {
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "greg/wt-12-store-the-runs has no open PR.", runner: RUNNER_ID }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "greg/wt-12-store-the-runs has no open PR.", closeQuestions: `The run failed: ${prUrl} is no longer open. No run reads this answer.`, runner: RUNNER_ID }]);
   });
 
   it("fail a resume of a merge run whose PR now has another base, and start no agent", async () => {
@@ -6270,7 +6365,7 @@ describe("merge runs", () => {
     expect(calls).toHaveLength(0);
     expect(runUpdates().at(-1)).toEqual([
       "run1",
-      { status: "failed", error: `The base of ${prUrl} is greg/wt-11, not main. A merge of main would add its commits to the diff.` , runner: RUNNER_ID },
+      { status: "failed", error: `The base of ${prUrl} is greg/wt-11, not main. A merge of main would add its commits to the diff.`, closeQuestions: `The run failed: The base of ${prUrl} is greg/wt-11, not main. A merge of main would add its commits to the diff. No run reads this answer.`, runner: RUNNER_ID },
     ]);
   });
 
@@ -6282,7 +6377,7 @@ describe("merge runs", () => {
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "A merge run has no branch.", runner: RUNNER_ID }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "A merge run has no branch.", closeQuestions: "The run failed: A merge run has no branch. No run reads this answer.", runner: RUNNER_ID }]);
   });
 
   // The agent has no GitHub token (ADR 0013), so the runner fetches origin before each resume of a merge run (WT-587).
@@ -8266,7 +8361,7 @@ describe("watches that the merge of their PR ends", () => {
         await runner.checkMergedPrs();
         expect(r.target()).toBe("vibegarage/watchtower");
         expect(fake.watches.dropChecks).not.toHaveBeenCalled();
-        expect(fake.watches.setPr).toHaveBeenCalledWith("w5", { prUrl: renamedUrl, openedAt: PR_OPENED_AT });
+        expect(fake.watches.setPr).toHaveBeenCalledWith("w5", { prUrl: renamedUrl, openedAt: PR_OPENED_AT, expectedPrUrl: prUrl });
       });
 
       it("read the target in a pass with a null target at the start, so that target() gives it to the runner report and the test tools", async () => {
