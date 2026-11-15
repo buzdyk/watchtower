@@ -332,7 +332,7 @@ function CostTables({ group }: { group: Group }) {
 }
 
 // The rework of the PRs of the group. The group shows the p50, the p90 and the total of each count, then the counts of
-// each PR. A group that has only the runs of mixed PRs has no PR: it shows a line in place of the tables.
+// each PR. A count that is not known shows "–", and the p50, the p90 and the total take only the PRs with a known count. A group that has only the runs of mixed PRs has no PR: it shows a line in place of the tables.
 function ReworkTables({ group }: { group: Group }) {
   if (group.prs.length === 0) return <p className="state">No PR has the totals in this group.</p>;
   return (
@@ -343,7 +343,7 @@ function ReworkTables({ group }: { group: Group }) {
             <td>{row.label}</td>
             <td>{row.p50 ?? "–"}</td>
             <td>{row.p90 ?? "–"}</td>
-            <td>{row.total}</td>
+            <td>{row.total ?? "–"}</td>
           </tr>
         ))}
       </Table>
@@ -356,6 +356,7 @@ function ReworkTables({ group }: { group: Group }) {
           "Re-grill",
           "Proof defects",
           "Handoff",
+          "Handoff runs with an outcome",
           "Hand-backs",
           "Answer",
           "Merge",
@@ -373,9 +374,10 @@ function ReworkTables({ group }: { group: Group }) {
               </td>
               <td>{r.rounds}</td>
               <td>{r.blockingFindings}</td>
-              <td>{r.regrillBlocking}</td>
-              <td>{r.proofDefects}</td>
+              <td>{r.regrillBlocking ?? "–"}</td>
+              <td>{r.proofDefects ?? "–"}</td>
               <td>{r.handoffRuns}</td>
+              <td>{r.outcomes}</td>
               <td>{r.handBacks}</td>
               <td>{r.answerRuns}</td>
               <td>{r.mergeRuns}</td>

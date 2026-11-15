@@ -2884,10 +2884,13 @@ const Count = z.number().int().min(0);
 export const MetricsRework = z.object({
   rounds: Count,
   blockingFindings: Count,
-  // The sums of handoffOutcome over the handoff runs.
-  regrillBlocking: Count,
-  proofDefects: Count,
+  // The sums of handoffOutcome over the handoff runs that have one. Null when no handoff run of the PR has a handoffOutcome:
+  // a hand-back, a failed run and a run from before handoffOutcome record none, so the counts are not known.
+  regrillBlocking: Count.nullable(),
+  proofDefects: Count.nullable(),
   handoffRuns: Count,
+  // The handoff runs with a handoffOutcome.
+  outcomes: Count,
   mergeRuns: Count,
   answerRuns: Count,
   // The handoff runs with handedBack.

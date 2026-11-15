@@ -39,9 +39,10 @@ const cost = (costUsd: number) => usage({ inputTokens: 1000, outputTokens: 2000,
 export const rework = (more: Partial<MetricsRework> = {}): MetricsRework => ({
   rounds: 0,
   blockingFindings: 0,
-  regrillBlocking: 0,
-  proofDefects: 0,
+  regrillBlocking: null,
+  proofDefects: null,
   handoffRuns: 0,
+  outcomes: 0,
   mergeRuns: 0,
   answerRuns: 0,
   handBacks: 0,
@@ -67,8 +68,9 @@ const pr = (n: number, createdAt: string, mergedAt: string, runs: MetricsRun[], 
 // WT-2: runs on wt v1 and wt v2, so mixed. Its review failed in the queue.
 // WT-1: all runs on wt v1, 2 h to merge, slot wait 6 min, runs 40 min with a resumed dev run.
 // WT-3: a run with no version, so none.
-// The rework: WT-4 had two rounds, a hand-back and a second handoff run. WT-1 had one round, one handoff run, one merge
-// run, one filed extraction and one question.
+// The rework: WT-4 had two rounds, a hand-back and a second handoff run, and one of its handoff runs has an outcome. WT-1
+// had one round, one handoff run with no outcome, one merge run, one filed extraction and one question. A PR with no
+// handoff outcome has no re-grill blockers and no proof defects (null).
 export const METRICS_PRS: MetricsPr[] = [
   pr(4, "2026-11-14T15:00:00.000Z", "2026-11-14T18:00:00.000Z", [
     metricsRun("r41", "2026-11-14T15:00:00.000Z", 1, 5, { kind: "scoping", bundleVersion: v1, usage: cost(0.25) }),
@@ -78,6 +80,7 @@ export const METRICS_PRS: MetricsPr[] = [
     regrillBlocking: 1,
     proofDefects: 2,
     handoffRuns: 2,
+    outcomes: 1,
     mergeRuns: 1,
     answerRuns: 1,
     handBacks: 1,

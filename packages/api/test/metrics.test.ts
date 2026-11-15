@@ -99,9 +99,10 @@ describe("GET /metrics/prs", () => {
         rework: {
           rounds: 0,
           blockingFindings: 0,
-          regrillBlocking: 0,
-          proofDefects: 0,
+          regrillBlocking: null,
+          proofDefects: null,
           handoffRuns: 0,
+          outcomes: 0,
           mergeRuns: 0,
           answerRuns: 0,
           handBacks: 0,
@@ -300,12 +301,21 @@ describe("GET /metrics/prs", () => {
       await merge(client, watchId, 1, new Date().toISOString());
       expect(await reworkOf(client)).toMatchObject({
         handoffRuns: 3,
+        outcomes: 2,
         mergeRuns: 1,
         answerRuns: 2,
         handBacks: 1,
         regrillBlocking: 3,
         proofDefects: 4,
       });
+    });
+
+    it("gives null sums of the handoff outcomes for a PR whose handoff runs have no outcome", async () => {
+      const { client, db } = await setup();
+      const { run } = await client.watches.create({ issue: "WT-1" });
+      await doneRun(db, run.watchId!, "handoff", { handedBack: true });
+      await merge(client, run.watchId!, 1, new Date().toISOString());
+      expect(await reworkOf(client)).toMatchObject({ handoffRuns: 1, outcomes: 0, regrillBlocking: null, proofDefects: null });
     });
 
     it("counts the extractions of the watch by status", async () => {

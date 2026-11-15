@@ -36,9 +36,10 @@ function prKey(prUrl: string): string | null {
 const noRework = (): MetricsRework => ({
   rounds: 0,
   blockingFindings: 0,
-  regrillBlocking: 0,
-  proofDefects: 0,
+  regrillBlocking: null,
+  proofDefects: null,
   handoffRuns: 0,
+  outcomes: 0,
   mergeRuns: 0,
   answerRuns: 0,
   handBacks: 0,
@@ -61,8 +62,11 @@ async function reworkOf(db: Reader, watchList: { watchId: string; prUrl: string 
     if (r.kind !== "handoff") continue;
     rework.handoffRuns++;
     if (r.handedBack) rework.handBacks++;
-    rework.regrillBlocking += r.handoffOutcome?.regrillBlocking ?? 0;
-    rework.proofDefects += r.handoffOutcome?.proofDefects ?? 0;
+    // A handoff run with no outcome adds no count: a 0 would show a PR with no known count as clean.
+    if (r.handoffOutcome === null) continue;
+    rework.outcomes++;
+    rework.regrillBlocking = (rework.regrillBlocking ?? 0) + r.handoffOutcome.regrillBlocking;
+    rework.proofDefects = (rework.proofDefects ?? 0) + r.handoffOutcome.proofDefects;
   }
 
   // The rounds match the repo and the number of the PR, with no regard to letter case in the repo, as in GET /reviews.

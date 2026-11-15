@@ -138,13 +138,14 @@ export function groupsOf(prs: MetricsPr[]): Group[] {
   });
 }
 
-// The rework counts of a PR, in the order of the Rework tab.
-export const REWORK_COUNTS: { label: string; of: (r: MetricsRework) => number }[] = [
+// The rework counts of a PR, in the order of the Rework tab. Null: the count of the PR is not known.
+export const REWORK_COUNTS: { label: string; of: (r: MetricsRework) => number | null }[] = [
   { label: "Review rounds", of: (r) => r.rounds },
   { label: "Blocking findings", of: (r) => r.blockingFindings },
   { label: "Re-grill blockers", of: (r) => r.regrillBlocking },
   { label: "Proof defects", of: (r) => r.proofDefects },
   { label: "Handoff runs", of: (r) => r.handoffRuns },
+  { label: "Handoff runs with an outcome", of: (r) => r.outcomes },
   { label: "Hand-backs", of: (r) => r.handBacks },
   { label: "Answer runs", of: (r) => r.answerRuns },
   { label: "Merge runs", of: (r) => r.mergeRuns },
@@ -157,11 +158,12 @@ export const REWORK_COUNTS: { label: string; of: (r: MetricsRework) => number }[
   { label: "Not taken by the overseer", of: (r) => r.notTaken.overseer },
 ];
 
-// The p50, the p90 and the total of each rework count over the PRs of a group.
-export type ReworkRow = Spread & { label: string; total: number };
+// The p50, the p90 and the total of each rework count over the PRs of a group with a known count. Null when no PR has a
+// known count.
+export type ReworkRow = Spread & { label: string; total: number | null };
 
 export const reworkTotals = (prs: PrStats[]): ReworkRow[] =>
   REWORK_COUNTS.map(({ label, of }) => {
-    const values = prs.map((p) => of(p.pr.rework));
-    return { label, ...spread(values), total: sum(values) };
+    const values = prs.map((p) => of(p.pr.rework)).filter((v) => v !== null);
+    return { label, ...spread(values), total: values.length === 0 ? null : sum(values) };
   });

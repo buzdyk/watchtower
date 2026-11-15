@@ -87,9 +87,10 @@ describe("Metrics page", () => {
     expect(rows(table(v1, "Rework of the PRs"))).toEqual([
       ["Review rounds", "1", "2", "3"],
       ["Blocking findings", "0", "3", "3"],
-      ["Re-grill blockers", "0", "1", "1"],
-      ["Proof defects", "0", "2", "2"],
+      ["Re-grill blockers", "1", "1", "1"],
+      ["Proof defects", "2", "2", "2"],
       ["Handoff runs", "1", "2", "3"],
+      ["Handoff runs with an outcome", "0", "1", "1"],
       ["Hand-backs", "0", "1", "1"],
       ["Answer runs", "0", "1", "1"],
       ["Merge runs", "1", "1", "2"],
@@ -102,13 +103,17 @@ describe("Metrics page", () => {
       ["Not taken by the overseer", "0", "1", "1"],
     ]);
     expect(rows(table(v1, "PRs"))).toEqual([
-      ["WT-4 #4", "2", "3", "1", "2", "2", "1", "1", "1", "4 (2 / 1 / 1)", "3", "1 / 1"],
-      ["WT-1 #1", "1", "0", "0", "0", "1", "0", "0", "1", "1 (1 / 0 / 0)", "1", "0 / 0"],
+      ["WT-4 #4", "2", "3", "1", "2", "2", "1", "1", "1", "1", "4 (2 / 1 / 1)", "3", "1 / 1"],
+      // A PR with no handoff outcome shows "–" for its re-grill blockers and proof defects.
+      ["WT-1 #1", "1", "0", "–", "–", "1", "0", "0", "0", "1", "1 (1 / 0 / 0)", "1", "0 / 0"],
     ]);
     // wt v2 has a run and no PR, so no rework.
     expect(within(group(v, /^wt v2/)).queryByRole("table")).not.toBeInTheDocument();
     expect(within(group(v, /^wt v2/)).getByText("No PR has the totals in this group.")).toBeVisible();
-    expect(rows(table(group(v, /^none/), "Rework of the PRs"))[0]).toEqual(["Review rounds", "0", "0", "0"]);
+    const none = rows(table(group(v, /^none/), "Rework of the PRs"));
+    expect(none[0]).toEqual(["Review rounds", "0", "0", "0"]);
+    expect(none[2]).toEqual(["Re-grill blockers", "–", "–", "–"]);
+    expect(none[3]).toEqual(["Proof defects", "–", "–", "–"]);
   });
 
   it("moves between the tabs with the arrow keys", async ({ signal }) => {
