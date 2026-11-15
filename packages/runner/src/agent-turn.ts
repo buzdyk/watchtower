@@ -345,6 +345,8 @@ export function createAgentTurn({
     const tools = toolset({
       client,
       runId: r.id,
+      // A tool makes no call after the abort of the turn: a stop by the user, a lapsed lease or a stop of the runner.
+      signal: abortController.signal,
       draining,
       chatId: r.chatId,
       issue: r.issue,

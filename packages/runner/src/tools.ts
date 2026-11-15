@@ -23,6 +23,7 @@ import {
   type RunKind,
 } from "@watchtower/contract";
 import { z } from "zod";
+import { guarded } from "./abort.ts";
 import { decisionComment } from "./activity.ts";
 import { createAnswerTools, type SavedReplies } from "./answer-tools.ts";
 import type { GitHubPort } from "./github.ts";
@@ -80,6 +81,9 @@ export type ToolContext = {
   // True while a drain record names the runner of the run. drain_stop refuses without it. Without the
   // function, no drain.
   draining?: () => boolean;
+  // The abortController.signal of the agent turn. After its abort, a tool makes no more calls to GitHub, Linear or the
+  // api, and gives a tool error (WT-711). A call that started before the abort runs to its end. Without it, no check.
+  signal?: AbortSignal;
 };
 
 export type Toolset = {
@@ -171,26 +175,38 @@ export function drainStopTool(draining: () => boolean, onStop: (note: string) =>
   );
 }
 
-export function createToolset({
-  client,
-  runId,
-  chatId = null,
-  issue,
-  readsLinear = false,
-  linear,
-  work,
-  handoff,
-  scoping,
-  mask,
-  kind = null,
-  checks = true,
-  teams,
-  test,
-  search,
-  secrets,
-  prCheck,
-  draining = () => false,
-}: ToolContext): Toolset {
+export function createToolset(context: ToolContext): Toolset {
+  const { signal } = context;
+  const guard = <T extends object>(port: T): T => guarded(port, signal);
+  // The abort of the turn does not stop a tool call in flight: the SDK aborts the signal of the handler only at the
+  // cleanup of the query, and a handler goes on. So each port of the tools checks the signal before each call.
+  const {
+    client,
+    runId,
+    chatId = null,
+    issue,
+    readsLinear = false,
+    linear,
+    work,
+    handoff,
+    scoping,
+    mask,
+    kind = null,
+    checks = true,
+    teams,
+    test,
+    search,
+    secrets,
+    prCheck,
+    draining = () => false,
+  } = {
+    ...context,
+    client: guard(context.client),
+    linear: context.linear && guard(context.linear),
+    work: context.work && { ...context.work, linear: guard(context.work.linear), github: guard(context.work.github) },
+    test: context.test && { ...context.test, github: guard(context.test.github) },
+    prCheck: context.prCheck && { ...context.prCheck, github: guard(context.prCheck.github) },
+  };
   let asked = false;
   let drained: string | null = null;
   // Each run of a watch or a chat stops for a drain. An ops run has no toolset.
