@@ -55,7 +55,7 @@ describe("process page", () => {
     const v = view(fakeClient(), "/process");
     const side = v.getByRole("navigation", { name: "Main" });
     const links = within(side).getAllByRole("link").map((l) => l.textContent);
-    expect(links.slice(links.indexOf("Ops"))).toEqual(["Ops", "Settings", "Done", "Events", "Process"]);
+    expect(links.slice(links.indexOf("Ops"))).toEqual(["Ops", "Metrics", "Settings", "Done", "Events", "Process"]);
     expect(within(side).getByRole("link", { name: "Process" })).toHaveAttribute("href", "/process");
   });
 
