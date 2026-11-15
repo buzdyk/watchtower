@@ -270,7 +270,7 @@ export function StopRun({
         </div>
       ) : inline ? (
         <button ref={stopButton} type="button" className="icon-button" aria-label="Stop" title="Stop the run" onClick={ask}>
-          {/* Filled with the color of the button, so it follows hover and disabled. The round stroke joins round its corners. */}
+          {/* Filled with the color of the button, so it follows hover and disabled. */}
           <Square className="icon" size={14} fill="currentColor" aria-hidden="true" focusable="false" />
         </button>
       ) : (
