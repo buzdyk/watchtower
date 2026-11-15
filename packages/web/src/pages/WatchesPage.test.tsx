@@ -320,18 +320,17 @@ describe("done list", () => {
     expect(within(withIssue).getAllByText("Store the runs")).toHaveLength(1);
   });
 
-  it("shows Closed on merge after the done time only when the merge set doneAt", async () => {
+  it("takes Closed on merge from doneHow, not from the merge times, after the done time", async () => {
     const at = "2026-10-20T12:00:00.000Z";
     const merged = "2026-10-20T11:00:00.000Z";
     const v = view(
       fakeClient({
         done: async () => [
           watchRow({ id: "w1", issue: "WT-1", doneAt: at, prMergedAt: at, mergeDoneAt: at, doneHow: "merge" }),
-          // The user reopened the watch after the merge closed it, and marked it done later.
-          watchRow({ id: "w2", issue: "WT-2", doneAt: at, prMergedAt: merged, mergeDoneAt: merged }),
-          // The user marked the watch done.
-          watchRow({ id: "w3", issue: "WT-3", doneAt: at, prMergedAt: merged }),
-          watchRow({ id: "w4", issue: "WT-4", doneAt: at }),
+          // Merge times that match doneAt do not make the badge: doneHow does.
+          watchRow({ id: "w2", issue: "WT-2", doneAt: at, prMergedAt: at, mergeDoneAt: at, doneHow: "user" }),
+          watchRow({ id: "w3", issue: "WT-3", doneAt: at, prMergedAt: merged, doneHow: "user" }),
+          watchRow({ id: "w4", issue: "WT-4", doneAt: at, doneHow: "user" }),
         ],
       }),
       "/watches/done",

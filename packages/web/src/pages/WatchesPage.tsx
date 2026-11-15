@@ -462,7 +462,6 @@ function InProgressCard({ watch }: { watch: InProgressWatch }) {
 
 const DONE_BADGES: Record<Exclude<WatchKind, "issue">, string> = { ops: "Ops", check: "Check" };
 
-// A done watch: an issue watch has a full row, an ops or a check watch has one line.
 // The badge of a done issue watch: how it became done. The words of the watch-done event of the feed, shortened.
 const DONE_HOW: Record<DoneHow, string> = {
   merge: "Closed on merge",
@@ -472,6 +471,7 @@ const DONE_HOW: Record<DoneHow, string> = {
   user: "Marked done",
 };
 
+// A done watch: an issue watch has a full row, an ops or a check watch has one line.
 function DoneWatchCard({ watch }: { watch: DoneWatch }) {
   const facts = doneFacts(watch);
   const kind = kindOf(facts);
