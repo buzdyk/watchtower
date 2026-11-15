@@ -42,8 +42,9 @@
 # An existing .worktrees/$NAME is not changed: the script exits 0, or 1 when the bin check fails.
 # When $BRANCH is checked out in a worktree under .worktrees/, the script uses that worktree and
 # does not change it: git allows one worktree for each branch. When $BRANCH is checked out in the
-# primary checkout or in a worktree outside .worktrees/, the script fails. A run that fails
-# removes the worktree that it added, and the branch that it made, so the next run starts again.
+# primary checkout or in a worktree outside .worktrees/, the script fails. A run that fails, or
+# that gets SIGTERM, SIGINT or SIGHUP, removes the worktree that it added, and the branch that it
+# made, so the next run starts again.
 #
 # The bin check: a PATH lookup skips an entry that is not an executable file, e.g. a directory.
 # npx (npm exec) and the lifecycle scripts put the node_modules/.bin of each ancestor directory
@@ -181,6 +182,11 @@ undo() {
   fi
 }
 trap undo EXIT
+# A stop of the run sends SIGTERM (docs/runner.md). Bash runs the EXIT trap on the signal, but
+# with $? 0, so the undo would see no failure. The exit status of the signal goes to the undo.
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 if [[ "${WORKTREE_SKIP_FETCH:-}" != 1 ]] && git remote get-url origin >/dev/null 2>&1; then
   # No password prompt, and a time limit: a fetch that waits must not stop the runner.

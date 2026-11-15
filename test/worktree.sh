@@ -878,6 +878,23 @@ check "install-deps, a process that pnpm leaves running: the next install does n
   '[ $rc -eq 0 ] && [[ $out != *waiting* ]]'
 [ -n "$stray" ] && kill "$stray" 2>/dev/null
 
+# A SIGTERM during the install, as the runner sends it at a stop of the run: to make and to each
+# of its child processes. The undo of scripts/worktree removes the worktree and the branch.
+rm -f "$tmp/install-gate"
+: >"$tmp/install-log"
+PATH="$tmp/pnpmbin:$PATH" WORKTREE_SKIP_INSTALL= setsid bash -c 'cd "$1" && exec make --no-print-directory worktree NAME=term' _ "$repo" \
+  >"$tmp/term.out" 2>&1 & pterm=$!
+wait_for "$tmp/install-log" "start term"
+started=$([ -d "$repo/.worktrees/term" ] && git -C "$repo" show-ref --verify --quiet refs/heads/term && echo yes)
+kill -TERM -- -"$pterm"
+wait "$pterm"; rc=$?
+check "a SIGTERM during the install: make exits, not 0" '[ "$started" = yes ] && [ $rc -ne 0 ]'
+check "a SIGTERM during the install: the undo removes the worktree and the branch" \
+  '[ ! -e "$repo/.worktrees/term" ] && ! git -C "$repo" show-ref --verify --quiet refs/heads/term && grep -qF "removing .worktrees/term" "$tmp/term.out"'
+check "a SIGTERM during the install: the worktree is not in git worktree list" \
+  '! git -C "$repo" worktree list | grep -qF "/.worktrees/term"'
+touch "$tmp/install-gate"
+
 # The bin check. A fake pnpm install writes a bin in node_modules/.bin at the root and in
 # packages/web, with the mode of PNPM_STUB_BIN_MODE (default 755).
 mkdir -p "$tmp/binbin"
