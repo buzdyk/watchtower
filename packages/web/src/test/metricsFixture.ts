@@ -75,7 +75,7 @@ export const METRICS_JEV: JevAgreement = {
   ],
   handoff: [
     { model: "jev-latest@1.14.0", week: "2026-11-09", review: "light", proof: "output", outcome: "clean", count: 4 },
-    { model: "jev-latest@1.14.0", week: "2026-11-09", review: "skim", proof: "output", outcome: "found", count: 1 },
+    { model: "jev-latest@1.14.0", week: "2026-11-09", review: "light", proof: "output", outcome: "found", count: 1 },
     { model: "jev-latest@1.13.0", week: "2026-11-02", review: "full", proof: "shots", outcome: "clean", count: 2 },
     { model: "jev-latest@1.13.0", week: "2026-11-02", review: "full", proof: "shots", outcome: "found", count: 1 },
   ],

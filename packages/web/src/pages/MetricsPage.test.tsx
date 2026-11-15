@@ -118,10 +118,15 @@ describe("Metrics page", () => {
     ]);
     expect(rows(table(page(v), "Handoff shape: 1 of 8 too light"))).toEqual([
       ["2026-11-09", "jev-latest@1.14.0", "light", "output", "clean", "match", "4"],
-      ["2026-11-09", "jev-latest@1.14.0", "skim", "output", "found", "miss: too light", "1"],
+      ["2026-11-09", "jev-latest@1.14.0", "light", "output", "found", "miss: too light", "1"],
       ["2026-11-02", "jev-latest@1.13.0", "full", "shots", "clean", "more care than needed", "2"],
       ["2026-11-02", "jev-latest@1.13.0", "full", "shots", "found", "match", "1"],
     ]);
+  });
+
+  it("Jev: the note tells that only the reviews that Jev picked count", async () => {
+    const v = view(fakeClient({ metricsJev: () => Promise.resolve(METRICS_JEV) }), `${RANGE}&tab=jev`);
+    expect(await within(page(v)).findByText(/Only the reviews that Jev picked count, not the reviews that a rule forced\./)).toBeVisible();
   });
 
   it("Jev: the date field reads From: the handoff table filters on the time of the run, not of a decision", async () => {
@@ -162,7 +167,7 @@ describe("Metrics page", () => {
 
   it("Jev: shows the line of the empty handoff table next to the extraction table", async () => {
     const v = view(fakeClient({ metricsJev: () => Promise.resolve({ extraction: METRICS_JEV.extraction, handoff: [] }) }), `${RANGE}&tab=jev`);
-    expect(await within(page(v)).findByText("No handoff run with a Jev answer and an outcome in this range.")).toBeVisible();
+    expect(await within(page(v)).findByText("No handoff run with a review that Jev picked and an outcome in this range.")).toBeVisible();
     expect(table(page(v), /^Extraction hint/)).toBeVisible();
     expect(within(page(v)).queryByRole("table", { name: /^Handoff shape/ })).toBeNull();
   });
