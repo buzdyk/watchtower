@@ -14,7 +14,7 @@ import {
   type ProcessData,
   type ProcessItem,
 } from "../processMap.ts";
-import { useRunnerStates } from "../runners.tsx";
+import { useOpenPrs } from "../runners.tsx";
 import { topicsOf } from "../topics.ts";
 import { LiveWork } from "./LiveWork.tsx";
 import { useLive } from "../useLive.ts";
@@ -92,10 +92,10 @@ export function ProcessPage() {
   );
 }
 
-// The open PRs of each team with a limit (max_open_prs, WT-924), from the last report of the runner of the team. At the
-// limit, the runner claims no dev run that is not forced. Nothing when no team has a limit.
+// The open PRs of each team with a limit (max_open_prs), from the report of the runner of the team while it holds the
+// lease. At the limit, the runner claims no dev run that is not forced. Nothing when no team has a limit.
 function OpenPrs() {
-  const teams = useRunnerStates().flatMap((r) => (r.report?.openPrs ? [{ team: r.team, open: r.report.openPrs }] : []));
+  const teams = useOpenPrs();
   if (teams.length === 0) return null;
   return (
     <ul className="process-open-prs" aria-label="Open PRs">

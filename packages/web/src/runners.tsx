@@ -1,7 +1,8 @@
 import { createContext, useContext, type ReactNode } from "react";
-import type { RunnerState } from "@watchtower/contract";
+import type { OpenPrs, RunnerState } from "@watchtower/contract";
 import { useClient } from "./client.tsx";
-import { useLive, type Live } from "./useLive.ts";
+import { leaseOver } from "./runnerWarnings.ts";
+import { useLive, useNow, type Live } from "./useLive.ts";
 import { topicsOf } from "./topics.ts";
 
 // The team of the watchtower devcontainer (ADR 0033). It has the api, the releases and the ops actions other than
@@ -35,14 +36,14 @@ export function useRunners(): Runners {
   return runners;
 }
 
-// The runners of the last load. Empty before the load, and outside a RunnersProvider.
-export function useRunnerStates(): RunnerState[] {
-  return useContext(RunnersContext)?.live.data ?? [];
-}
-
-// The runner of the team, or undefined before the load, outside a RunnersProvider, or for a team with no runner report.
-export function useRunnerOf(team: string): RunnerState | undefined {
-  return useRunnerStates().find((r) => r.team === team);
+// The open PRs and the limit of each team, from the report of its runner (max_open_prs). Only a runner that holds the
+// lease, from a load with no error: a released lease keeps the last report, and a failed load keeps an old list. Empty
+// before the load, and outside a RunnersProvider.
+export function useOpenPrs(): { team: string; open: OpenPrs }[] {
+  const live = useContext(RunnersContext)?.live;
+  const now = useNow();
+  if (!live?.data || live.error !== undefined) return [];
+  return live.data.flatMap((r) => (r.report?.openPrs && !leaseOver(r, now) ? [{ team: r.team, open: r.report.openPrs }] : []));
 }
 
 // The teams of the web app: the teams of GET /runners, in its order. WT is always one of them: first when the list

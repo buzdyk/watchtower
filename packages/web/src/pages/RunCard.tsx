@@ -14,7 +14,7 @@ import { formatDate, formatDuration, formatRelative } from "../time.ts";
 import { Time } from "../components/Time.tsx";
 import { useNow } from "../useLive.ts";
 import { healthy } from "../stuck.ts";
-import { teamOfIssue, useRunnerOf } from "../runners.tsx";
+import { teamOfIssue, useOpenPrs } from "../runners.tsx";
 
 // The runner reports the stack of a worktree each 30 s (WT-158). After three missed reports, the web app does not
 // trust the last one: the state of the stack is unknown.
@@ -420,11 +420,12 @@ export function HeldBy({ run }: { run: Run }) {
   );
 }
 
-// Why a queued dev run waits at the limit of the open PRs of its team (max_open_prs, WT-924), from the last report of
-// the runner of the team: "3 open PRs, the limit is 3". The runner claims it when a PR merges or closes, or its watch
+// Why a queued dev run waits at the limit of the open PRs of its team (max_open_prs), from the report of the
+// runner of the team while it holds the lease: "3 open PRs, the limit is 3". The runner claims it when a PR merges or closes, or its watch
 // ends. Null for a forced run, a held run, a run of another kind, and when the team is under its limit.
 export function WaitsForPrs({ run }: { run: Run }) {
-  const open = useRunnerOf(run.issue ? teamOfIssue(run.issue) : "")?.report?.openPrs;
+  const team = run.issue ? teamOfIssue(run.issue) : null;
+  const open = useOpenPrs().find((t) => t.team === team)?.open;
   if (run.status !== "queued" || run.kind !== "dev" || run.forcedAt || run.heldBy.length > 0 || !open || !atPrLimit(open)) return null;
   return <p className="run-held">Waiting for an open PR to merge: {prLimitReason(open)}.</p>;
 }

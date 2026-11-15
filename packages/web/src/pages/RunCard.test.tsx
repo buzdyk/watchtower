@@ -257,7 +257,10 @@ describe("run card", () => {
       claimStop: null, usageLimit: null, repo: null, contract: null, slots: null, host: null, code: null,
       openPrs: { count, limit }, reportedAt: minutesAgo(0),
     });
-    const atLimit = [runnerState("WT", { report: report(2, 2) })];
+    // A lease that a runner holds, and one that ended.
+    const held = { runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: new Date(Date.now() + 60_000).toISOString() };
+    const ended = { ...held, expiresAt: minutesAgo(1) };
+    const atLimit = [runnerState("WT", { report: report(2, 2), lease: held })];
 
     it("shows why a queued dev run waits at the limit", async () => {
       const queued = await cardWithRunners(run({ kind: "dev", issue: "WT-12" }), atLimit);
@@ -266,7 +269,7 @@ describe("run card", () => {
 
     it("shows nothing under the limit, for a forced or a held run, for another kind, or for another team", async () => {
       const cases: [Run, RunnerState[]][] = [
-        [run({ kind: "dev", issue: "WT-12" }), [runnerState("WT", { report: report(1, 2) })]],
+        [run({ kind: "dev", issue: "WT-12" }), [runnerState("WT", { report: report(1, 2), lease: held })]],
         [run({ kind: "dev", issue: "WT-12", forcedAt: minutesAgo(1) }), atLimit],
         [run({ kind: "dev", issue: "WT-12", heldBy: ["WT-7"] }), atLimit],
         [run({ kind: "handoff", issue: "WT-12" }), atLimit],
@@ -276,6 +279,15 @@ describe("run card", () => {
       for (const [r, runners] of cases) {
         const article = await cardWithRunners(r, runners);
         expect(article).not.toHaveTextContent("open PRs");
+        cleanup();
+      }
+    });
+
+    // A released lease keeps the last report: the count is current only while a runner holds the lease.
+    it("shows nothing at the limit when no runner holds the lease", async () => {
+      for (const lease of [null, ended]) {
+        const article = await cardWithRunners(run({ kind: "dev", issue: "WT-12" }), [runnerState("WT", { report: report(2, 2), lease })]);
+        expect(article).not.toHaveTextContent("Waiting for an open PR");
         cleanup();
       }
     });
