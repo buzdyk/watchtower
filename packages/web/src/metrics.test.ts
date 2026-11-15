@@ -79,7 +79,7 @@ describe("prStats", () => {
   });
 
   it("marks the other time as an estimate, and not as a plain 0, when the runs are longer than the time to merge", () => {
-    // WT-3 takes 4 h to merge. A run of 5 h after the merge, for example after a reopen, makes the runs longer.
+    // The PR takes 4 h to merge. A run of 5 h after the merge, for example after a reopen, makes the runs longer.
     const pr3 = METRICS_PRS[3]!;
     const late = metricsRun("r32", "2026-11-13T11:00:00.000Z", 1, 300);
     const stats = prStats({ ...pr3, runs: [...pr3.runs, late] });
