@@ -1671,6 +1671,48 @@ describe("claim", () => {
           "The runner gave up on this wakeup after 5 tries over 10 min: socket hang up. Your message waits, and goes to the agent with your next message.",
         ]);
       });
+
+      it("sends no interrupt and acks a chat-reply wakeup that gives up when its resume read the run as running before the change to running", async () => {
+        const s = chatRunningThrows();
+        s.api.status = "running";
+        await s.throws(5);
+        expect(s.fake.runs.update).toHaveBeenCalledWith("run1", expect.objectContaining({ status: "running", wakeupId: "w1" }));
+        await s.poll();
+        expect(s.fake.runs.interrupt).not.toHaveBeenCalled();
+        expect(s.waits()).toEqual([]);
+        expect(s.gaveUp()).toBe(true);
+      });
+
+      it("sends no interrupt and acks a chat-reply wakeup whose message is gone at the retry when its resume read the run as running before the change to running", async () => {
+        const s = chatRunningThrows();
+        s.api.status = "running";
+        await s.throwNext();
+        s.fake.watches.messages.mockResolvedValue([message({ id: "m2", text: "Go on." })]);
+        s.advance(1_000);
+        await s.poll();
+        await s.poll();
+        expect(s.fake.runs.interrupt).not.toHaveBeenCalled();
+        expect(s.fake.wakeups.ack).toHaveBeenCalledWith("w1", { delivered: false });
+        expect(s.notes()).toEqual(["Your message did not reach the agent: No message m1 in watch w1."]);
+      });
+
+      it("posts the note of a gone message, not of a message that waits, when the ack of an at-once give-up fails long enough", async () => {
+        const s = throwing(2.5 * MIN, { first: { reason: "chat-reply", refId: "m1" } });
+        s.state.error = null;
+        s.fake.wakeups.pending.mockResolvedValue([s.w1]);
+        let fails = 5;
+        const ack = s.fake.wakeups.ack.getMockImplementation()!;
+        s.fake.wakeups.ack.mockImplementation(async (id, input) => {
+          if (id === "w1" && fails-- > 0) throw new ApiRequestError(500, { error: "internal error" });
+          return ack(id, input);
+        });
+        await s.throws(5);
+        expect(s.notes()).toEqual([]);
+        await s.poll();
+        expect(s.gaveUp()).toBe(true);
+        expect(s.fake.wakeups.ack.mock.calls.filter(([id]) => id === "w1")).toHaveLength(6);
+        expect(s.notes()).toEqual(["Your message did not reach the agent: No message m1 in watch w1."]);
+      });
     });
 
     // The change to running of run1 gets a 409: another run of its watch is active. The stream sends a change of the
