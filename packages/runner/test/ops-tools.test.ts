@@ -2572,15 +2572,21 @@ describe("spawnExec", () => {
   it("with inSession, an abort sends SIGTERM to the command and its child processes, and the result settles after the command exits", async () => {
     const { dir, pids, save } = await scratch();
     const cleaned = join(dir, "cleaned");
-    // The command takes 300 ms to exit after its SIGTERM, as an undo does.
-    const command = `process.on("SIGTERM", () => setTimeout(() => { require("node:fs").writeFileSync(${JSON.stringify(cleaned)}, ""); process.exit(143); }, 300)); ${save} ${withChild(`${save} setInterval(() => {}, 1000)`)} setInterval(() => {}, 1000)`;
+    const childTermed = join(dir, "child-termed");
+    // The command takes 300 ms to exit after its SIGTERM, as an undo does. The child process writes a file on SIGTERM:
+    // a SIGKILL KILL_GRACE_MS later would not run that handler.
+    const child = `process.on("SIGTERM", () => { require("node:fs").writeFileSync(${JSON.stringify(childTermed)}, ""); process.exit(143); }); ${save} setInterval(() => {}, 1000)`;
+    const command = `process.on("SIGTERM", () => setTimeout(() => { require("node:fs").writeFileSync(${JSON.stringify(cleaned)}, ""); process.exit(143); }, 300)); ${save} ${withChild(child)} setInterval(() => {}, 1000)`;
     const stop = new AbortController();
     const res = spawnStreams(process.execPath, ["-e", command], { ...opts(), signal: stop.signal, inSession: true });
     await until(() => pids().length === 2);
+    const started = Date.now();
     stop.abort();
     expect(await isSettled(res)).toBe(false);
     const out = await res;
     expect(existsSync(cleaned)).toBe(true);
+    await until(() => existsSync(childTermed));
+    expect(Date.now() - started).toBeLessThan(KILL_GRACE_MS);
     expect(out.exitCode).toBe(127);
     expect(out.stderr).toMatch(/The operation was aborted\n$/);
     await until(() => pids().every((pid) => !alive(pid)));
