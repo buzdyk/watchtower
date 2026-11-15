@@ -22,8 +22,9 @@ When the Makefile does not read for a reason other than no file, for example a d
 make worktree   required. cwd: the main checkout. Env in: NAME, BRANCH, BASE, WORKTREE_SKIP_FETCH=1 (optional: do not fetch).
                 Makes .worktrees/$NAME, or uses an existing ready worktree of BRANCH in .worktrees/. Exit 0 on an existing ready worktree.
                 On a failure or a SIGTERM, it removes the worktree that it added and the branch that it made. A SIGKILL can cut that
-                undo. A worktree that a cut make left has a making marker (<git common dir>/watchtower-worktree-making/<path under
-                .worktrees/>). The next make worktree warns on one line, removes that worktree, keeps its branch and makes .worktrees/$NAME.
+                undo. A worktree that a cut make left has a making marker (<git common dir>/watchtower-worktree-making/<key>, where
+                <key> is the path under .worktrees/ with each '/' as ':', e.g. pre:x for .worktrees/pre/x). The next make worktree
+                warns on one line, removes that worktree, keeps its branch and makes .worktrees/$NAME.
                 stdout: the last WORKTREE=<absolute path> line names the worktree. With no such line, the runner uses .worktrees/$NAME.
                 stderr: WARN: lines are logged, and the run starts.
                 Non-zero exit: the run fails with stderr. A stack repo writes COMPOSE_PROJECT_NAME, one for each worktree, to the .env of the worktree.

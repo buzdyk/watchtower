@@ -49,7 +49,8 @@
 # run gave it: then it is of another run. When the undo cannot remove the worktree, the worktree,
 # its branch and the making marker stay, with a WARN.
 #
-# The making marker: <git common dir>/watchtower-worktree-making/<NAME>, an empty file. The script
+# The making marker: <git common dir>/watchtower-worktree-making/<key>, an empty file. The key is
+# the path under .worktrees/ with each '/' as ':', e.g. pre:x for NAME=pre/x. The script
 # writes it before the fetch and git worktree add, and removes it as its last step. A SIGKILL can
 # cut the run or its undo, e.g. make runner kills the runner session 10 s after its SIGTERM. Then
 # the worktree stays half-made, with the marker: maybe with no install, no .env or no ports. A
@@ -131,9 +132,12 @@ ROOT=$(dirname "$common")
 cd "$ROOT"
 WT=".worktrees/$NAME"
 
-# The making marker of a worktree: making_marker <path under .worktrees/>.
+# The making marker of a worktree: making_marker <path under .worktrees/>. The key of the path is
+# flat: each '/' becomes ':', which is not in the characters of NAME. Then a marker is never the
+# directory of another marker, e.g. of NAME=pre and NAME=pre/x.
 making_dir="$common/watchtower-worktree-making"
-making_marker() { echo "$making_dir/$1"; }
+making_key() { echo "${1//\//:}"; }
+making_marker() { echo "$making_dir/$(making_key "$1")"; }
 marker=$(making_marker "$NAME")
 
 # remove_half_made <worktree> <its marker>: remove a worktree that a cut run left, so that the
@@ -148,7 +152,7 @@ remove_half_made() {
   rm -f "$2"
 }
 
-if [[ -e "$WT" && -e "$marker" ]]; then
+if [[ -e "$WT" && -f "$marker" ]]; then
   remove_half_made "$WT" "$marker"
 fi
 if [[ -e "$WT" ]]; then
@@ -190,7 +194,7 @@ if [[ -n "$other" ]]; then
   [[ "$other_real/" == "$worktrees_real/"?* ]] ||
     fail "the branch $BRANCH is checked out in $other, which is not a worktree under .worktrees/. Check out another branch there, then run make worktree again."
   other_marker=$(making_marker "${other_real#"$worktrees_real"/}")
-  if [[ -e "$other_marker" ]]; then
+  if [[ -f "$other_marker" ]]; then
     remove_half_made "$other" "$other_marker"
     other=""
   fi
@@ -350,7 +354,7 @@ add_worktree() {
 }
 
 # The making marker, before the fetch and git worktree add. See the header.
-mkdir -p "$(dirname "$marker")"
+mkdir -p "$making_dir"
 : >"$marker"
 marked=1
 

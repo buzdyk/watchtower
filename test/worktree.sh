@@ -1216,8 +1216,9 @@ out=$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$tm
 check "WORKTREE_SKIP_INSTALL=1: no check on a new worktree" \
   '[ $rc -eq 0 ] && [ -f "$repo/.worktrees/bins-skip/node_modules/.bin/vitest" ] && [ ! -x "$repo/.worktrees/bins-skip/node_modules/.bin/vitest" ] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$repo/.worktrees/bins-skip" ]'
 
-# The making marker: <git common dir>/watchtower-worktree-making/<NAME>. A run writes it before
-# git worktree add and removes it as its last step. A worktree with the marker is half-made.
+# The making marker: <git common dir>/watchtower-worktree-making/<key>, where the key is NAME with
+# each '/' as ':'. A run writes it before git worktree add and removes it as its last step. A
+# worktree with the marker is half-made.
 making="$repo/.git/watchtower-worktree-making"
 # A new worktree: a post-checkout hook records the marker during git worktree add.
 mkdir -p "$tmp/markhooks"
@@ -1283,11 +1284,30 @@ out=$(mw NAME=fetchcut 2>&1); rc=$?
 check "a SIGKILL before git worktree add: the next make worktree makes it as new, with no WARN, and no marker stays" \
   '[ $rc -eq 0 ] && [[ $out == *"==> .worktrees/fetchcut on the new branch fetchcut"* ]] && [[ $out != *WARN* ]] && [ ! -e "$making/fetchcut" ] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$repo/.worktrees/fetchcut" ]'
 
-# A marker with no worktree, and a NAME with slashes: the run makes the worktree as new.
-mkdir -p "$making/ghost/deep" && : >"$making/ghost/deep/x"
+# A marker with no worktree, and a NAME with slashes: the run makes the worktree as new. The key
+# of the marker is flat: each '/' of NAME is ':'.
+: >"$making/ghost:deep:x"
 out=$(mw NAME=ghost/deep/x 2>&1); rc=$?
 check "a marker with no worktree: a new worktree, no WARN, the marker is gone" \
-  '[ $rc -eq 0 ] && [[ $out == *"on the new branch ghost/deep/x"* ]] && [[ $out != *WARN* ]] && [ ! -e "$making/ghost/deep/x" ] && [ -d "$repo/.worktrees/ghost/deep/x" ]'
+  '[ $rc -eq 0 ] && [[ $out == *"on the new branch ghost/deep/x"* ]] && [[ $out != *WARN* ]] && [ ! -e "$making/ghost:deep:x" ] && [ -d "$repo/.worktrees/ghost/deep/x" ]'
+
+# Nested NAMEs: the marker of one NAME is never the marker or the directory of another. git
+# refuses a branch q beside a branch q/x, so NAME=q gets another BRANCH.
+mw NAME=pre/x >/dev/null 2>&1
+echo work >"$repo/.worktrees/pre/x/work.txt"
+out=$(mw NAME=pre 2>&1); rc=$?
+check "nested NAMEs: NAME=pre after NAME=pre/x does not remove .worktrees/pre and the work in pre/x" \
+  '[ $rc -eq 0 ] && [[ $out != *WARN* ]] && [ "$(cat "$repo/.worktrees/pre/x/work.txt" 2>/dev/null)" = work ] && [ -d "$repo/.worktrees/pre/x/.git" -o -f "$repo/.worktrees/pre/x/.git" ]'
+mw NAME=q/x >/dev/null 2>&1
+git -C "$repo" worktree remove --force "$repo/.worktrees/q/x" && rmdir "$repo/.worktrees/q"
+out=$(mw NAME=q BRANCH=q-top 2>&1); rc=$?
+check "nested NAMEs: NAME=q after NAME=q/x was made and removed makes .worktrees/q" \
+  '[ $rc -eq 0 ] && [[ $out == *"on the new branch q-top from"* ]] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$repo/.worktrees/q" ] && [ ! -e "$making/q" ]'
+: >"$making/r"
+out=$(mw NAME=r/x 2>&1); rc=$?
+check "nested NAMEs: a stale marker of NAME=r does not stop NAME=r/x" \
+  '[ $rc -eq 0 ] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$repo/.worktrees/r/x" ] && [ ! -e "$making/r:x" ]'
+rm -f "$making/r"
 
 # A worktree made before the marker existed (no marker) is ready: no change.
 git -C "$repo" worktree add -q -b old-wt "$repo/.worktrees/old" main
