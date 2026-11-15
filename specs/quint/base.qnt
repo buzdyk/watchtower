@@ -28,7 +28,7 @@ module base {
   // --- Types ------------------------------------------------------------------------------
 
   type RunStatus = NoRun | Queued | Running | Waiting | Interrupted | Done | Failed
-  type RunKind = Scoping | Implementation | Review | Handoff | Merge | Answer | Ops | Check
+  type RunKind = Scoping | DevRun | Review | Handoff | Merge | Answer | Ops | Check
   type QuestionStatus = NoQuestion | Open | Answered
   type WakeupReason = QuestionAnswered | ChatReply | RunnerRestarted | UsageLimit
 
@@ -571,7 +571,7 @@ module base_machine {
 
   // A run of each kind.
   action createRun(r: int): bool = {
-    nondet kind = Set(Scoping, Implementation, Review, Handoff, Merge, Answer, Ops, Check).oneOf()
+    nondet kind = Set(Scoping, DevRun, Review, Handoff, Merge, Answer, Ops, Check).oneOf()
     createRunOf(r, kind)
   }
 
@@ -668,7 +668,7 @@ module base_machine {
   // resume and no new wakeup.
   run runStopTest =
     init
-      .then(createRunOf(1, Implementation)).then(claim(1)).then(wake(1, RunnerRestarted))
+      .then(createRunOf(1, DevRun)).then(claim(1)).then(wake(1, RunnerRestarted))
       .expect(canStop(w, 1))
       .then(stop(1))
       .expect(and {
@@ -686,8 +686,8 @@ module base_machine {
   // with a session: that run gets a chat-reply wakeup, and the message does not wait.
   run stopGivesMessageTest =
     init
-      .then(createRunOf(6, Implementation)).then(claim(6)).then(endTurn(6, Done))
-      .then(createRunOf(7, Implementation)).then(claim(7)).then(endTurn(7, Done))
+      .then(createRunOf(6, DevRun)).then(claim(6)).then(endTurn(6, Done))
+      .then(createRunOf(7, DevRun)).then(claim(7)).then(endTurn(7, Done))
       .then(resume(6)).then(wake(6, ChatReply))
       .then(stop(6))
       .expect(and {
@@ -701,10 +701,10 @@ module base_machine {
   // Witness: a message that waits after a stop wakes the next run of the watch at its claim.
   run claimWakesWaitingMessageTest =
     init
-      .then(createRunOf(6, Implementation)).then(claim(6)).then(wake(6, ChatReply))
+      .then(createRunOf(6, DevRun)).then(claim(6)).then(wake(6, ChatReply))
       .then(stop(6))
       .expect(w.msgWaits.get(2))
-      .then(createRunOf(7, Implementation)).then(claim(7))
+      .then(createRunOf(7, DevRun)).then(claim(7))
       .expect(and {
         w.wakeups.exists(k => k.runId == 7 and k.reason == ChatReply and not(k.acked)),
         not(w.msgWaits.get(2)),
