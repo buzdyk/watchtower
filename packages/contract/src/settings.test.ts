@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as index from "./index.ts";
-import { DEFAULT_TEAM_SETTINGS, SettingsVersion, StoredTeamSettings, TeamSettings, WriteSettingsVersion } from "./settings.ts";
+import { DEFAULT_TEAM_SETTINGS, missingHoldPaths, REQUIRED_HOLD_PATHS, SettingsVersion, StoredTeamSettings, TeamSettings, WriteSettingsVersion } from "./settings.ts";
 
 describe("settings.ts", () => {
   // ADR 0036 names this file as the source of DEFAULT_TEAM_SETTINGS.
@@ -80,5 +80,37 @@ describe("settings.ts", () => {
     for (const bad of [-1, 12.5, 2_147_483_648, "50", null]) {
       expect(write({ ...DEFAULT_TEAM_SETTINGS, skimMaxLines: bad }), String(bad)).toBe(false);
     }
+  });
+
+  it("REQUIRED_HOLD_PATHS is the default merge_hold_paths, and the index exports it", () => {
+    expect(REQUIRED_HOLD_PATHS).toEqual(DEFAULT_TEAM_SETTINGS.mergeHoldPaths);
+    expect(index.REQUIRED_HOLD_PATHS).toBe(REQUIRED_HOLD_PATHS);
+    expect(index.missingHoldPaths).toBe(missingHoldPaths);
+  });
+
+  it("missingHoldPaths keeps an entry for the same glob or a wider glob, and names a missing entry", () => {
+    // The same globs.
+    expect(missingHoldPaths(REQUIRED_HOLD_PATHS)).toEqual([]);
+    // A wider glob.
+    expect(missingHoldPaths(["**"])).toEqual([]);
+    expect(missingHoldPaths(["docs/**", ".github/**", ".devcontainer/**", "packages/**"])).toEqual([]);
+    const rest = REQUIRED_HOLD_PATHS.filter((p) => !p.startsWith("packages/runner/src/"));
+    expect(missingHoldPaths([...rest, "packages/runner/src/**"])).toEqual([]);
+    // A missing entry, in the order of REQUIRED_HOLD_PATHS.
+    const dropped = REQUIRED_HOLD_PATHS.filter((p) => p !== "packages/runner/src/gate.ts" && p !== "docs/adrs/**");
+    expect(missingHoldPaths(dropped)).toEqual(["docs/adrs/**", "packages/runner/src/gate.ts"]);
+    expect(missingHoldPaths([])).toEqual(REQUIRED_HOLD_PATHS);
+    // A narrower glob does not keep an entry: one * does not reach a path under a subdir of docs/adrs. A wider glob does.
+    const narrow = (glob: string) => missingHoldPaths([...REQUIRED_HOLD_PATHS.filter((p) => p !== "docs/adrs/**"), glob]);
+    expect(narrow("docs/adrs/*")).toEqual(["docs/adrs/**"]);
+    expect(narrow("docs/adrs/**/*.md")).toEqual(["docs/adrs/**"]);
+    expect(narrow("docs/adrs/x/**")).toEqual(["docs/adrs/**"]);
+    expect(narrow("docs/*/**")).toEqual([]);
+    // A glob that matches the entry and a path of 1-char segments, but not a path with a long name or a deep path.
+    expect(narrow("docs/adrs/?**/?")).toEqual(["docs/adrs/**"]);
+    const narrowGithub = (glob: string) => missingHoldPaths([...REQUIRED_HOLD_PATHS.filter((p) => p !== ".github/**"), glob]);
+    expect(narrowGithub(".github/?**/?")).toEqual([".github/**"]);
+    const dirs = REQUIRED_HOLD_PATHS.filter((p) => p.endsWith("/**"));
+    expect(missingHoldPaths([...REQUIRED_HOLD_PATHS.filter((p) => !p.endsWith("/**")), "**/?**/?"])).toEqual(dirs);
   });
 });

@@ -20,13 +20,15 @@ import {
   HandoffOutcome,
   HandoffShape,
   StoredHandoffShape,
-  MERGE_SCOPE_COMMITS_MAX,
+  REVIEW_RANGE_COMMITS_MAX,
+  REVIEW_RANGE_FILES_MAX,
   IssueKey,
   OpsState,
   PutPublish,
   PutRelease,
   RecordAsk,
   ReportRunner,
+  RunnerReport,
   RunnerState,
   RecordCheckResult,
   Release,
@@ -588,10 +590,12 @@ describe("the watch rows", () => {
   });
 
   it("give a done watch row the title facts, the kind of the first run, the op and the counts", () => {
-    const facts = { issueTitle: null, issueStatus: null, firstRunKind: "ops", runCount: 1 };
+    const facts = { issueTitle: null, issueStatus: null, firstRunKind: "ops", runCount: 1, doneHow: "run" };
     const row = { kind: "watch", watch: { ...watch, ...facts, ops: { action: "release", status: "done", tag: "release-12" } } };
     expect(DoneRow.parse(row)).toEqual(row);
     expect(DoneRow.safeParse({ kind: "watch", watch }).success).toBe(false);
+    // doneHow is one of the arms of the watch-done event of the feed.
+    expect(DoneRow.safeParse({ ...row, watch: { ...row.watch, doneHow: "reopen" } }).success).toBe(false);
     // The tag of a release has the form release-<number>.
     expect(DoneRow.safeParse({ kind: "watch", watch: { ...watch, ...facts, ops: { action: "release", status: "done", tag: "v1" } } }).success).toBe(false);
   });
@@ -836,7 +840,6 @@ describe("handoff shapes", () => {
     lightThreshold: 0.8,
     skimMaxLines: 50,
     reviewPaths: ["packages/runner/src/gate.ts"],
-    mergeScope: null,
   };
 
   const noJev = {
@@ -851,10 +854,9 @@ describe("handoff shapes", () => {
     lightThreshold: null,
     skimMaxLines: null,
     reviewPaths: null,
-    mergeScope: null,
   };
   // jev takes a threshold equal to its probability, jev-unsure a threshold above it.
-  const jev = { model: "jev-latest@1.14.0", pOutput: 0.5, pLight: 0.5, skimMaxLines: 50, mergeScope: null };
+  const jev = { model: "jev-latest@1.14.0", pOutput: 0.5, pLight: 0.5, skimMaxLines: 50 };
   const at = { output: { jev: 0.5, "jev-unsure": 0.6 }, light: { jev: 0.5, "jev-unsure": 0.6, "review-path": 0.1 } } as const;
   // The review paths that go with each review reason: only review-path has a match.
   const pathsOf = (reviewReason: string) => (reviewReason === "review-path" ? ["packages/runner/src/gate.ts"] : []);
@@ -1003,11 +1005,29 @@ describe("handoff shapes", () => {
   // the shape is then a shape that the pick can give, also with pLight below the light threshold.
   it("reads a stored skim shape with no threshold keys with 0.8 on each axis", () => {
     const skim = { proof: "output", proofReason: "jev", review: "skim", reviewReason: "size", model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.56 };
-    const read = { ...skim, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: null, mergeScope: null };
+    const read = { ...skim, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: null };
     expect(StoredHandoffShape.parse(skim)).toEqual(read);
     expect(Run.shape.handoffShape.parse(skim)).toEqual(read);
     expect(HandoffShape.safeParse({ ...read, reviewPaths: [] }).success).toBe(true);
     expect(HandoffShape.safeParse(skim).success).toBe(false);
+  });
+
+  // The range of a handoff run after a merge run (#510 B1).
+  it("takes a range with commits after from, at most REVIEW_RANGE_COMMITS_MAX, on a shape that is not the user override", () => {
+    const range = { from: "a".repeat(40), to: "b".repeat(40), commits: ["b".repeat(40)], files: ["a.ts"] };
+    expect(HandoffShape.parse({ ...shape, range })).toEqual({ ...shape, range });
+    expect(HandoffShape.parse({ ...noJev, range })).toEqual({ ...noJev, range });
+    expect(StoredHandoffShape.parse({ ...shape, range })).toEqual({ ...shape, range });
+    // No key: the review reads the branch against its base.
+    expect("range" in StoredHandoffShape.parse(shape)).toBe(false);
+    expect(HandoffShape.safeParse({ ...noJev, proofReason: "user", reviewReason: "user", range }).success).toBe(false);
+    expect(HandoffShape.safeParse({ ...shape, range: { ...range, to: range.from } }).success).toBe(false);
+    expect(HandoffShape.safeParse({ ...shape, range: { ...range, commits: [] } }).success).toBe(false);
+    expect(HandoffShape.safeParse({ ...shape, range: { ...range, commits: Array(REVIEW_RANGE_COMMITS_MAX + 1).fill(range.to) } }).success).toBe(false);
+    expect(HandoffShape.safeParse({ ...shape, range: { ...range, from: "abc1234" } }).success).toBe(false);
+    // files: null when the pick did not read them, and at most REVIEW_RANGE_FILES_MAX.
+    expect(HandoffShape.parse({ ...noJev, range: { ...range, files: null } })).toEqual({ ...noJev, range: { ...range, files: null } });
+    expect(HandoffShape.safeParse({ ...shape, range: { ...range, files: Array(REVIEW_RANGE_FILES_MAX + 1).fill("a.ts") } }).success).toBe(false);
   });
 
   // A stored limit stays as it is.
@@ -1043,66 +1063,6 @@ describe("handoff shapes", () => {
     // A write of a new shape with hold-path is a 400 of the api.
     expect(UpdateRun.safeParse({ handoffShape: read }).success).toBe(false);
     expect(UpdateRun.safeParse({ handoffShape: { ...read, reviewPaths: [] } }).success).toBe(false);
-  });
-
-  // The scope merge (WT-895): a handoff run after merge runs reviews only the delta since the last done handoff run.
-  describe("the merge scope", () => {
-    const since = "a".repeat(40);
-    const commits = ["b".repeat(40), "c".repeat(40)];
-    // An empty delta: output and skim with the reason merge, and no Jev answer.
-    const empty = { ...noJev, proof: "output", proofReason: "merge", review: "skim", reviewReason: "merge", mergeScope: { since, commits: [] } };
-
-    it("reads a stored shape with no mergeScope key with null", () => {
-      const { mergeScope: _m, ...old } = shape;
-      const { mergeScope: _n, ...oldNoJev } = noJev;
-      expect(StoredHandoffShape.parse(old)).toEqual(shape);
-      expect(StoredHandoffShape.parse(oldNoJev)).toEqual(noJev);
-      expect(Run.shape.handoffShape.parse(old)).toEqual(shape);
-      // A write needs the key.
-      expect(HandoffShape.safeParse(old).success).toBe(false);
-      expect(UpdateRun.safeParse({ handoffShape: old }).success).toBe(false);
-    });
-
-    it("takes a scope with commits on a shape of rules 2 to 4, and a scope with no commit with the reason merge", () => {
-      expect(HandoffShape.safeParse({ ...shape, mergeScope: { since, commits } }).success).toBe(true);
-      expect(HandoffShape.safeParse({ ...noJev, mergeScope: { since, commits } }).success).toBe(true);
-      expect(HandoffShape.safeParse(empty).success).toBe(true);
-      expect(StoredHandoffShape.parse(empty)).toEqual(empty);
-    });
-
-    it("accepts the reason merge only with an empty commits list", () => {
-      expect(HandoffShape.safeParse({ ...empty, mergeScope: { since, commits } }).success).toBe(false);
-      expect(StoredHandoffShape.safeParse({ ...empty, mergeScope: { since, commits } }).success).toBe(false);
-      expect(HandoffShape.safeParse({ ...empty, mergeScope: null }).success).toBe(false);
-      expect(StoredHandoffShape.safeParse({ ...empty, mergeScope: null }).success).toBe(false);
-    });
-
-    it("refuses a shape that the pick cannot give with a merge scope", () => {
-      for (const bad of [
-        // An empty delta gives the reason merge.
-        { ...shape, mergeScope: { since, commits: [] } },
-        { ...noJev, mergeScope: { since, commits: [] } },
-        // merge gives output and skim on both axes, with no Jev answer and no review paths.
-        { ...empty, proof: "shots" },
-        { ...empty, review: "full" },
-        { ...empty, review: "light" },
-        { ...empty, proofReason: "no-jev" },
-        { ...empty, reviewReason: "size" },
-        { ...empty, model: "jev-latest@1.14.0" },
-        { ...empty, skimMaxLines: 50 },
-        { ...empty, reviewPaths: [] },
-        // The user override has no scope.
-        { ...noJev, proofReason: "user", reviewReason: "user", mergeScope: { since, commits } },
-        // Full shas, at most MERGE_SCOPE_COMMITS_MAX, no repeats, and not since.
-        { ...shape, mergeScope: { since: "abc1234", commits } },
-        { ...shape, mergeScope: { since, commits: ["abc1234"] } },
-        { ...shape, mergeScope: { since, commits: [commits[0], commits[0]] } },
-        { ...shape, mergeScope: { since, commits: [since] } },
-        { ...shape, mergeScope: { since, commits: Array.from({ length: MERGE_SCOPE_COMMITS_MAX + 1 }, (_, i) => i.toString(16).padStart(40, "0")) } },
-      ]) {
-        expect(HandoffShape.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
-      }
-    });
   });
 
   it("UpdateRun takes a shape but not null, and Run takes null", () => {
@@ -1163,6 +1123,18 @@ describe("runner report", () => {
     ]) {
       expect(ReportRunner.safeParse({ ...base, ...over }).success, JSON.stringify(over)).toBe(false);
     }
+  });
+
+  it("gives runner null for a report with no runner, and rejects a runner that is not a UUID (WT-893)", () => {
+    expect(ReportRunner.parse(base).runner).toBeNull();
+    const runner = "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01";
+    expect(ReportRunner.parse({ ...base, runner }).runner).toBe(runner);
+    expect(ReportRunner.parse({ ...base, runner: null }).runner).toBeNull();
+    for (const bad of ["x", "", 1]) expect(ReportRunner.safeParse({ ...base, runner: bad }).success, String(bad)).toBe(false);
+  });
+
+  it("keeps no runner in the stored report (WT-893)", () => {
+    expect(RunnerReport.parse({ ...base, runner: "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01", reportedAt: "2026-10-26T09:00:00.000Z" })).not.toHaveProperty("runner");
   });
 
   it("reads a runner state with no heartbeatAt, from an older api, as heartbeatAt null, and takes null or a time", () => {

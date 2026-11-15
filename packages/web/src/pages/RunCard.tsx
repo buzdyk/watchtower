@@ -92,7 +92,6 @@ function RunIds({ run }: { run: Run }) {
 
 // Why an axis of the shape took its value (ADR 0031). size names the limit that the shape recorded, and review-path
 // the paths of the branch that matched the full review paths. hold-path is the rule 4 of a shape from before WT-845.
-// merge: only merge runs changed the branch since the last handoff, with no commit of their own.
 const SHAPE_REASONS: Record<ShapeReason, (shape: HandoffShape) => string> = {
   jev: () => "Jev was sure",
   "jev-unsure": () => "Jev was not sure",
@@ -101,7 +100,6 @@ const SHAPE_REASONS: Record<ShapeReason, (shape: HandoffShape) => string> = {
   "hold-path": () => "merge hold path",
   user: () => "Full handoff on the watch",
   size: (shape) => `small PR, at most ${shape.skimMaxLines} lines`,
-  merge: () => "only clean merges of the base since the last handoff",
 };
 
 // The shape of a handoff run (ADR 0031). Nothing for a run with no shape.
@@ -129,21 +127,7 @@ export function HandoffShapeLine({ run }: { run: Run }) {
         sureAt={shape.lightThreshold}
       />
       {shape.model && <span>Jev model {shape.model}</span>}
-      {shape.mergeScope && <MergeScopeLine scope={shape.mergeScope} />}
     </p>
-  );
-}
-
-// The scope merge of a handoff run: the review and the proof read only the commits after since. The button copies the
-// full since. The full SHAs of the commits are in the title, and in a visually hidden text for a screen reader.
-function MergeScopeLine({ scope }: { scope: NonNullable<HandoffShape["mergeScope"]> }) {
-  const count = scope.commits.length;
-  return (
-    <span title={scope.commits.join("\n") || undefined}>
-      Scope merge since <CopySha sha={scope.since} label="Copy the since SHA of the scope" size={14} />,{" "}
-      {count === 0 ? "no own commit" : `${count} own commit${count === 1 ? "" : "s"}`}
-      {count > 0 && <span className="visually-hidden">: {scope.commits.join(", ")}</span>}
-    </span>
   );
 }
 

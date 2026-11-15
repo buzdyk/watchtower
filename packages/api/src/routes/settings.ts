@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
 import { Hono } from "hono";
-import { INT4_MAX, NO_SETTINGS_VERSION_ERROR, type SettingsVersion, StoredTeamSettings, Team, type TeamSettings, WriteSettingsVersion } from "@watchtower/contract";
+import { INT4_MAX, missingHoldPaths, NO_SETTINGS_VERSION_ERROR, type SettingsVersion, StoredTeamSettings, Team, type TeamSettings, WriteSettingsVersion } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { teamSettingsVersions } from "../db/schema.ts";
 import { conflict, forbidden, HttpError, notFound, now, readBody, validate } from "../http.ts";
@@ -42,10 +42,23 @@ function sameSettings(a: TeamSettings, b: TeamSettings): boolean {
   return (Object.keys(a) as (keyof TeamSettings)[]).every((key) => JSON.stringify(a[key]) === JSON.stringify(b[key]));
 }
 
+// 400 for a WT save with autoMerge "rules" whose hold paths drop a default hold path: the runner would merge a change
+// to that file with no person. Other teams have other target repos, so the check does not apply to them.
+function checkHoldPaths(team: Team, settings: TeamSettings) {
+  if (team !== "WT" || settings.autoMerge !== "rules") return;
+  const missing = missingHoldPaths(settings.mergeHoldPaths);
+  if (missing.length === 0) return;
+  throw new HttpError(400, {
+    error: "validation failed",
+    issues: [{ path: "settings.mergeHoldPaths", message: `With auto merge rules, the list keeps the default hold paths of WT. Add: ${missing.join(", ")}.` }],
+  });
+}
+
 // A new version with the given settings. 409 when base is not the number of the current version, or the settings
 // are equal to the settings of the current version. The write lock (ADR 0014) runs two writes one after the other,
 // so the second gets 409 on its base. The unique index on team and number is a second protection.
 export async function writeSettingsVersion(tx: Store, team: Team, input: WriteSettingsVersion): Promise<SettingsVersion> {
+  checkHoldPaths(team, input.settings);
   const current = await currentVersion(tx, team);
   const base = input.base ?? null;
   if (base !== (current?.number ?? null)) {

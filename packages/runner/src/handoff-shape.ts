@@ -1,15 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import {
-  globRegex,
-  type HandoffShape,
-  MERGE_SCOPE_COMMITS_MAX,
-  type MergeScope,
-  REVIEW_PATHS_MAX,
-  type Review,
-  type Run,
-  type TeamSettings,
-} from "@watchtower/contract";
+import { globRegex, type HandoffShape, REVIEW_PATHS_MAX, REVIEW_RANGE_FILES_MAX, type ReviewRange, type TeamSettings } from "@watchtower/contract";
 import type { BranchFile, HandoffAnswer, JevPort } from "./jev.ts";
 import { message } from "./errors.ts";
 import type { ExecFn } from "./worktree.ts";
@@ -46,72 +37,23 @@ export async function branchLineCounts(worktree: string, at: string, exec: ExecF
   };
 }
 
-// The delta of a merge scope: the line counts of the commits, summed for each path, sorted by path. A merge commit
-// counts from the tree of the clean merge of its two parents, as `git show --remerge-diff` shows it: the conflict
-// markers of the automatic merge, then the resolution. Each other commit counts from its parent. A binary file has null
-// counts. base: the ref of the base of the PR, for example origin/main. A merge whose second parent is not on base
-// throws: its delta would not have the changes of the merged branch. A merge of more than two parents, or a failed git
-// read, also throws.
-export async function deltaLineCounts(worktree: string, commits: string[], base: string, exec: ExecFn = execFileAsync): Promise<BranchFile[]> {
+// The own changes of the commits of a range (ReviewRange), as the paths that they change, sorted. The changes of a
+// commit with one parent are its diff against the parent. The changes of a merge are its diff against the merge of
+// its parents that git makes again (--remerge-diff): the resolution of the conflicts and the edits of the merge. A
+// path in more than one commit adds its counts, and a binary change makes its counts null.
+export async function rangeLineCounts(worktree: string, commits: string[], exec: ExecFn = execFileAsync): Promise<BranchRead> {
   const git = async (args: string[]) => (await exec("git", args, { cwd: worktree, env: process.env, timeout: 10_000 })).stdout;
-  const sums = new Map<string, BranchFile>();
-  for (const sha of commits) {
-    const [, ...parents] = (await git(["rev-list", "--parents", "-n", "1", sha])).trim().split(/\s+/);
-    if (parents.length > 2) throw new Error(`${sha} is a merge of ${parents.length} parents`);
-    if (parents.length === 2 && !(await onBase(parents[1]!))) throw new Error(`${sha} merges ${parents[1]}, which is not on ${base}`);
-    const from = parents.length === 2 ? await cleanMerge(parents[0]!, parents[1]!) : (parents[0] ?? EMPTY_TREE);
-    for (const file of parseNumstat(await git(["diff", "-z", "--numstat", "--no-renames", from, sha]))) {
-      const sum = sums.get(file.path);
+  const byPath = new Map<string, BranchFile>();
+  for (const commit of commits) {
+    const out = await git(["show", "-z", "--numstat", "--no-renames", "--remerge-diff", "--format=", commit]);
+    for (const file of parseNumstat(out)) {
+      const seen = byPath.get(file.path);
       const add = (a: number | null, b: number | null) => (a === null || b === null ? null : a + b);
-      sums.set(file.path, sum ? { path: file.path, added: add(sum.added, file.added), removed: add(sum.removed, file.removed) } : file);
+      byPath.set(file.path, seen ? { path: file.path, added: add(seen.added, file.added), removed: add(seen.removed, file.removed) } : file);
     }
   }
-  return [...sums.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-
-  // True when the commit is an ancestor of base. Exit code 1 of git: no. Another failure throws.
-  async function onBase(commit: string): Promise<boolean> {
-    try {
-      await git(["merge-base", "--is-ancestor", commit, base]);
-      return true;
-    } catch (err) {
-      if ((err as { code?: unknown }).code === 1) return false;
-      throw err;
-    }
-  }
-
-  // The tree of the merge of the two parents, also with conflicts: the first line of the output. git exits with 1 on a
-  // conflict, and the tree then holds the conflict markers.
-  async function cleanMerge(first: string, second: string): Promise<string> {
-    let out: string;
-    try {
-      out = await git(["merge-tree", "--write-tree", first, second]);
-    } catch (err) {
-      const { code, stdout } = err as { code?: unknown; stdout?: string };
-      if (code !== 1 || !stdout) throw err;
-      out = stdout;
-    }
-    const tree = out.split("\n")[0]!.trim();
-    if (!/^[0-9a-f]{40,64}$/.test(tree)) throw new Error(`git merge-tree gave no tree for ${first} and ${second}`);
-    return tree;
-  }
-}
-
-// The tree of no file: the parent of a root commit.
-const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
-
-// The head that the closed round of the last done handoff run covers, when only merge runs ended done after that run
-// and at least one did. Else null: the run reviews the whole branch. runs: the runs of the watch in the order
-// of their creation. rounds: the review rounds of the PR, the newest first. prOpenedAt: the time that the watch got its
-// PR. A handoff run counts when its last update is not before it, as for the queue of a handoff run.
-export function mergeScopeSince(runs: Run[], rounds: Review[], prOpenedAt: string | null): string | null {
-  const opened = prOpenedAt === null ? -Infinity : Date.parse(prOpenedAt);
-  const last = runs.findLastIndex((r) => r.kind === "handoff" && r.status === "done" && Date.parse(r.updatedAt) >= opened);
-  if (last < 0) return null;
-  const covers = rounds.find((round) => round.reviewerRunId === runs[last]!.id)?.coversSha ?? null;
-  if (covers === null) return null;
-  const after = runs.slice(last + 1).filter((r) => r.status === "done");
-  if (after.length === 0 || after.some((r) => r.kind !== "merge")) return null;
-  return covers;
+  const files = [...byPath.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return { files, paths: files.map((f) => f.path) };
 }
 
 // With --no-renames, each record of `git diff -z --numstat` is "added\tremoved\tpath" and ends with a NUL.
@@ -141,7 +83,6 @@ const SAFE = {
   lightThreshold: null,
   skimMaxLines: null,
   reviewPaths: null,
-  mergeScope: null,
 } as const;
 
 // The size rule of ADR 0031: each file of the branch has line counts (no binary file), and the added and removed
@@ -159,29 +100,26 @@ export function smallBranch(files: BranchFile[], maxLines: number): boolean {
 // the call failed. small: the branch passes the size rule. reviewPaths: the paths of the branch that match a full
 // review path, sorted (reviewPathMatches). The size rule applies after rule 3, and only with output proof. Rule 4
 // applies last: with no answer, the pick ends at rule 2 and small and reviewPaths do not change the shape.
-// thresholds: only with an answer, and the shape records them, the limit and the review paths. mergeScope: the scope
-// merge, with the commits whose files went to the rules. A scope with no commit gives output and skim with
-// the reason merge, with no Jev answer. The user override has no scope.
+// thresholds: only with an answer, and the shape records them, the limit and the review paths. range: the range of a
+// handoff run after a merge run, and the shape records it. The user override has no range.
 export function pickShape({
   fullHandoff,
   answer,
   small = false,
   reviewPaths = [],
   thresholds,
-  mergeScope = null,
+  range,
 }: {
   fullHandoff: boolean;
   answer: HandoffAnswer | null;
   small?: boolean;
   reviewPaths?: string[];
   thresholds?: ShapeThresholds;
-  mergeScope?: MergeScope | null;
+  range?: ReviewRange;
 }): HandoffShape {
   if (fullHandoff) return { ...SAFE, proofReason: "user", reviewReason: "user" };
-  if (mergeScope?.commits.length === 0) {
-    return { ...SAFE, proof: "output", proofReason: "merge", review: "skim", reviewReason: "merge", mergeScope };
-  }
-  if (!answer || !thresholds) return { ...SAFE, proofReason: "no-jev", reviewReason: "no-jev", mergeScope };
+  const ranged = range ? { range } : {};
+  if (!answer || !thresholds) return { ...SAFE, proofReason: "no-jev", reviewReason: "no-jev", ...ranged };
   const { model, pOutput, pLight } = answer;
   const output = pOutput >= thresholds.output;
   const review =
@@ -202,7 +140,7 @@ export function pickShape({
     lightThreshold: thresholds.light,
     skimMaxLines: thresholds.skimMaxLines,
     reviewPaths: reviewPaths.slice(0, REVIEW_PATHS_MAX),
-    mergeScope,
+    ...ranged,
   };
 }
 
@@ -212,6 +150,9 @@ export function reviewPathMatches(paths: string[], globs: string[]): string[] {
   return [...new Set(paths)].filter((path) => regexes.some((glob) => glob.test(path))).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
+// The range before the pick: the pick adds the files that it reads.
+export type RangeInput = Omit<ReviewRange, "files">;
+
 export type HandoffShapeInput = {
   fullHandoff: boolean;
   // The worktree of the run, and the ref of the base of its PR, for example origin/main.
@@ -219,38 +160,21 @@ export type HandoffShapeInput = {
   base: string;
   title: string;
   description: string;
-  // The head that the closed round of the last done handoff run covers, when only merge runs ended done after it
-  // (mergeScopeSince). Null: the scope is the whole branch.
-  since: string | null;
-  // The base branch of the PR, for example main: the own commits read the merges of origin/<prBase>.
-  prBase: string;
+  // The range of a handoff run after a merge run. With a range, the pick reads only the own changes of its commits, and
+  // the shape records the files that it read.
+  range?: RangeInput;
 };
-
-// The own commits after from, up to HEAD of the worktree, the newest first (GitHubPort.ownCommits). base: the base
-// branch, for example main. null when git cannot read them.
-export type OwnCommits = (input: { worktree: string; from: string; base: string }) => Promise<string[] | null>;
-
-// True when a merge of origin/<base> into HEAD of the worktree has conflicts (GitHubPort.headConflicts). base: the base
-// branch, for example main.
-export type HeadConflicts = (input: { worktree: string; base: string }) => Promise<boolean>;
-
-// The ports of the scope merge. ownCommits needs headConflicts: a scope without the conflict check could hide the
-// resolution of a conflict of HEAD with origin/<base>. Without ownCommits, no run gets a scope. Without headConflicts
-// at run time, the pick fails closed: no scope.
-export type ScopePorts = { ownCommits: OwnCommits; headConflicts: HeadConflicts } | { ownCommits?: undefined; headConflicts?: HeadConflicts };
 
 // The pick of the shape at the start of a handoff run (ADR 0031). jev: undefined when the runner has no
 // JEV_API_TOKEN, and then the runner reads no branch files. A failed read of the branch files or a failed
 // Jev call logs one line, and the run gets the safe shape: the runner cannot ask Jev without the files,
-// and does not know the full review paths without them.
+// and does not know the full review paths without them. A shape with a range keeps the range, also the safe shape.
 export function createHandoffShape({
   jev,
   reviewPaths,
   thresholds,
   lineCounts = branchLineCounts,
-  ownCommits,
-  deltaCounts = deltaLineCounts,
-  headConflicts,
+  rangeCounts = rangeLineCounts,
   log,
 }: {
   jev: JevPort | undefined;
@@ -259,88 +183,36 @@ export function createHandoffShape({
   // outputProofThreshold, lightReviewThreshold and skimMaxLines of the settings of the team: each pick reads them.
   thresholds: () => ShapeThresholds;
   lineCounts?: (worktree: string, at: string) => Promise<BranchRead>;
-  deltaCounts?: (worktree: string, commits: string[], base: string) => Promise<BranchFile[]>;
+  rangeCounts?: (worktree: string, commits: string[]) => Promise<BranchRead>;
   log: (message: string) => void;
-} & ScopePorts) {
-  // The scope merge of the run, with the files of its delta, or null for the whole branch. A failed read of the
-  // own commits or of the delta, or more own commits than a scope records, logs one line and gives null. Each scope
-  // gets null and one log line when origin/<prBase> has a change that conflicts with HEAD, or when the check fails:
-  // step 0 of the run resolves that conflict, and the delta of the own commits does not show the resolution.
-  async function readScope(runId: string, { worktree, base, prBase, since }: HandoffShapeInput): Promise<{ scope: MergeScope; files: BranchFile[] } | null> {
-    if (since === null || !ownCommits || !headConflicts) return null;
-    const whole = "The handoff reviews the whole branch.";
-    let own: string[] | null;
-    try {
-      own = await ownCommits({ worktree, from: since, base: prBase });
-    } catch (err) {
-      log(`run ${runId}: the own commits since ${since}: ${message(err)}. ${whole}`);
-      return null;
-    }
-    if (own === null) {
-      log(`run ${runId}: ${since} is not on the first-parent chain of HEAD, or the worktree does not have it or origin/${prBase}. ${whole}`);
-      return null;
-    }
-    if (own.length > MERGE_SCOPE_COMMITS_MAX) {
-      log(`run ${runId}: ${own.length} own commits since ${since}, more than ${MERGE_SCOPE_COMMITS_MAX}. ${whole}`);
-      return null;
-    }
-    let conflicts: boolean;
-    try {
-      conflicts = await headConflicts({ worktree, base: prBase });
-    } catch (err) {
-      log(`run ${runId}: the conflict check of HEAD against origin/${prBase}: ${message(err)}. ${whole}`);
-      return null;
-    }
-    if (conflicts) {
-      const count = own.length === 0 ? "no own commit" : own.length === 1 ? "1 own commit" : `${own.length} own commits`;
-      log(`run ${runId}: ${count} since ${since}, but origin/${prBase} conflicts with HEAD. ${whole}`);
-      return null;
-    }
-    const commits = own.toReversed();
-    if (commits.length === 0) return { scope: { since, commits }, files: [] };
-    try {
-      return { scope: { since, commits }, files: await deltaCounts(worktree, commits, base) };
-    } catch (err) {
-      log(`run ${runId}: the delta since ${since}: ${message(err)}. ${whole}`);
-      return null;
-    }
-  }
-
-  return async (runId: string, input: HandoffShapeInput, signal?: AbortSignal): Promise<HandoffShape> => {
-    const { fullHandoff, worktree, base, title, description } = input;
+}) {
+  return async (runId: string, { fullHandoff, worktree, base, title, description, range }: HandoffShapeInput, signal?: AbortSignal): Promise<HandoffShape> => {
     // The user override: no git read and no Jev call.
     if (fullHandoff) return pickShape({ fullHandoff, answer: null });
-    // After rule 1, the scope comes before the other rules of ADR 0031. An empty delta with no conflict of HEAD against
-    // origin/<prBase> gets no Jev call.
-    const read = await readScope(runId, input);
-    const mergeScope = read?.scope ?? null;
-    if (mergeScope?.commits.length === 0) return pickShape({ fullHandoff, answer: null, mergeScope });
     // No token: the pick ends at rule 2, so the runner reads no branch files.
-    if (!jev) return pickShape({ fullHandoff, answer: null, mergeScope });
-    // With a scope, the rules read the files of the delta, and rule 4 their paths.
+    if (!jev) return pickShape({ fullHandoff, answer: null, range: range && { ...range, files: null } });
     let files: BranchFile[];
     let paths: string[];
-    if (read) ({ files, paths } = { files: read.files, paths: [] });
-    else {
-      try {
-        ({ files, paths } = await lineCounts(worktree, base));
-      } catch (err) {
-        log(`run ${runId}: the branch files against ${base}: ${message(err)}. The handoff gets the safe shape.`);
-        return pickShape({ fullHandoff, answer: null });
-      }
+    try {
+      ({ files, paths } = range ? await rangeCounts(worktree, range.commits) : await lineCounts(worktree, base));
+    } catch (err) {
+      const what = range ? `the files of ${range.from.slice(0, 7)}..${range.to.slice(0, 7)}` : `the branch files against ${base}`;
+      log(`run ${runId}: ${what}: ${message(err)}. The handoff gets the safe shape.`);
+      return pickShape({ fullHandoff, answer: null, range: range && { ...range, files: null } });
     }
+    const read = range && { ...range, files: files.map((f) => f.path).slice(0, REVIEW_RANGE_FILES_MAX) };
     let answer: HandoffAnswer;
     try {
-      answer = await jev.handoff({ title, description, files }, signal);
+      answer = await jev.handoff({ title, description, files, ...(range ? { afterMerge: true } : {}) }, signal);
     } catch (err) {
       if (signal?.aborted) throw err;
       log(`run ${runId}: jev handoff: ${message(err)}. The handoff gets the safe shape.`);
-      return pickShape({ fullHandoff, answer: null, mergeScope });
+      return pickShape({ fullHandoff, answer: null, range: read });
     }
     // Rule 4 reads each path of the branch, also the paths that do not go to Jev.
     const matched = reviewPathMatches([...files.map((f) => f.path), ...paths], reviewPaths());
     const at = thresholds();
-    return pickShape({ fullHandoff, answer, small: smallBranch(files, at.skimMaxLines), reviewPaths: matched, thresholds: at, mergeScope });
+    return pickShape({ fullHandoff, answer, small: smallBranch(files, at.skimMaxLines), reviewPaths: matched, thresholds: at, range: read });
   };
 }
 
@@ -350,16 +222,15 @@ export function teamHandoffShape({
   jev,
   settings,
   lineCounts,
-  deltaCounts,
+  rangeCounts,
   log,
-  ...scope
 }: {
   jev: JevPort | undefined;
   settings: () => TeamSettings;
   lineCounts?: (worktree: string, at: string) => Promise<BranchRead>;
-  deltaCounts?: (worktree: string, commits: string[], base: string) => Promise<BranchFile[]>;
+  rangeCounts?: (worktree: string, commits: string[]) => Promise<BranchRead>;
   log: (message: string) => void;
-} & ScopePorts) {
+}) {
   return createHandoffShape({
     jev,
     reviewPaths: () => settings().fullReviewPaths,
@@ -368,8 +239,7 @@ export function teamHandoffShape({
       return { output: outputProofThreshold, light: lightReviewThreshold, skimMaxLines };
     },
     lineCounts,
-    deltaCounts,
+    rangeCounts,
     log,
-    ...scope,
   });
 }

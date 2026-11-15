@@ -1,3 +1,4 @@
+import type { RunnerRepos, TargetPass, TargetRead } from "../src/repos.ts";
 import type { TeamClient } from "../src/team.ts";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import type { ModelUsage, Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
@@ -361,7 +362,6 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
     fastForward: vi.fn(async (_input: { cwd: string; branch: string }) => ({ ahead: 0, behind: 0 })),
     behind: vi.fn(async (_input: { cwd: string; branch: string; base: string }) => 0),
     conflicts: vi.fn(async (_input: { cwd: string; branch: string; base: string }) => false),
-    headConflicts: vi.fn(async (_input: { cwd: string; base: string }) => false),
     // Each commit after the round is a fix: the head has changes of its own.
     ownCommits: vi.fn(async (input: { cwd: string; from: string; to: string; base: string }): Promise<string[] | null> => [input.to]),
     openDraftPr: vi.fn(
@@ -870,13 +870,16 @@ export function fakeClient() {
       report: vi.fn(async (input: { pid: number }) => ({ ...input, reportedAt: now })),
     },
     runner: {
-      report: vi.fn(async (input: ReportRunner, options?: TeamOption) => ({
-        team: options?.team ?? "WT",
-        report: { ...input, reportedAt: now },
-        lease: lease.holder,
-        drain: drain.record,
-        heartbeatAt: null,
-      })),
+      // The rule of the API: a report that names its runner gets 409 with the holder while another runner holds a
+      // lease that did not expire. The stored report does not keep the runner (WT-893).
+      report: vi.fn(async (input: ReportRunner, options?: TeamOption) => {
+        const { runner, ...report } = input;
+        const { holder } = lease;
+        if (runner && holder && holder.runner !== runner && Date.parse(holder.expiresAt) > Date.now()) {
+          throw new ApiRequestError(409, null, holder);
+        }
+        return { team: options?.team ?? "WT", report: { ...report, reportedAt: now }, lease: lease.holder, drain: drain.record, heartbeatAt: null };
+      }),
       get: vi.fn(async (options?: TeamOption) => ({ team: options?.team ?? "WT", report: null as RunnerReport | null, lease: lease.holder, drain: drain.record, heartbeatAt: null as string | null })),
       // The teams with a runner report: record_extraction takes them.
       list: vi.fn(async () => [
@@ -1185,7 +1188,7 @@ export function fakeProcesses() {
 
 // The input of a runner report of the claim, as the runner of the tests sends it: no repo, and the contract version of
 // the runner (ADR 0033).
-export const claimReport = (report: Pick<ReportRunner, "claimStop" | "usageLimit">) => ({ ...report, repo: null, contract: CONTRACT_VERSION, host: null, code: null, slots: { maxRuns: expect.any(Number), active: expect.any(Number), forced: expect.any(Number) } });
+export const claimReport = (report: Pick<ReportRunner, "claimStop" | "usageLimit">) => ({ ...report, repo: null, contract: CONTRACT_VERSION, host: null, code: null, runner: expect.any(String), slots: { maxRuns: expect.any(Number), active: expect.any(Number), forced: expect.any(Number) } });
 
 // The team option of each call of the runner of WT to a route of one team (teamClient).
 export const WT = { team: "WT" } as const;
@@ -1257,4 +1260,37 @@ export async function storeSettings(first: Partial<TeamSettings> = {}) {
       error = err;
     },
   };
+}
+
+// A RunnerRepos with a target that the test sets. The read of a pass gives the next target of set, else the target,
+// with no read of git or gh. mode("failed") or mode("waited") makes each read of a pass fail or wait, with the last
+// target. read counts the reads: one at most for each pass.
+export function fixedRepos(target: string | null, why?: string) {
+  let current = target;
+  let next: string | null = null;
+  let outcome: TargetRead["read"] = "ok";
+  const read = vi.fn(async (): Promise<TargetRead> => {
+    if (outcome !== "ok") return { target: current, read: outcome };
+    if (next !== null) current = next;
+    next = null;
+    return { target: current, read: "ok" };
+  });
+  const repos = {
+    target: () => current,
+    ...(why && { why }),
+    pass: vi.fn((_name: string): TargetPass => {
+      let once: Promise<TargetRead> | undefined;
+      return { read: () => (once ??= read()) };
+    }),
+    read,
+    // The name that the next read reads, as after a rename of the repo on GitHub.
+    set: (name: string) => {
+      next = name;
+    },
+    // How each later read of a pass ends.
+    mode: (m: TargetRead["read"]) => {
+      outcome = m;
+    },
+  };
+  return repos satisfies RunnerRepos;
 }

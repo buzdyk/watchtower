@@ -4,14 +4,17 @@ import type { HandoffShape } from "@watchtower/contract";
 // The instruction blocks of a handoff run (ADR 0031). The first message of the run is the blocks of its shape, in
 // the order of the steps 0 to 6. The full review and the shots proof keep the steps of docs/skills/handoff-pr/SKILL.md,
 // with the runner tools. A change to the steps of /handoff-pr goes to these blocks too: test/handoff-blocks.test.ts
-// checks the step headings. {{pr}} in a block is the number of the PR. In a scope block, {{since}} is the head that the
-// round of the last handoff run covers, and {{commits}} the list of the commits of the scope.
+// checks the step headings. {{pr}} in a block is the number of the PR. The range block has no step heading: it comes
+// before step 0, and only a shape with a range gets it.
 
-export type Shape = Pick<HandoffShape, "proof" | "review"> & Partial<Pick<HandoffShape, "mergeScope">>;
+export type Shape = Pick<HandoffShape, "proof" | "review" | "range">;
 
 const read = (name: string) => readFileSync(new URL(`./${name}.md`, import.meta.url), "utf8").trim();
 
 export const BLOCKS = {
+  // The review and the proof read only the commits of the range (ADR 0031). {{from}} is the start of the range, and
+  // {{commits}} the list of its commits.
+  range: read("range"),
   mergeBase: read("merge-base"),
   fullReview: read("full-review"),
   lightReview: read("light-review"),
@@ -22,32 +25,22 @@ export const BLOCKS = {
   shotsProof: read("shots-proof"),
   outputProof: read("output-proof"),
   close: read("close"),
-  // The scope merge: before the review of each value, and before the proof of each value.
-  mergeScopeReview: read("merge-scope-review"),
-  mergeScopeReviewEmpty: read("merge-scope-review-empty"),
-  mergeScopeProof: read("merge-scope-proof"),
 };
 
 // The blocks of a shape, in order, with the PR number in place. Only a cheap value of an axis gets its cheap block.
-// Each other value gets the block of the safe value (ADR 0031). A shape with a merge scope gets a scope block before
-// the review and before the proof.
+// Each other value gets the block of the safe value (ADR 0031). A shape with a range starts with the range block.
 export function handoffBlocks(pr: number, shape: Shape): string[] {
-  const scope = shape.mergeScope ?? null;
-  const commits = scope?.commits.length ? scope.commits.map((sha) => `- ${sha}`).join("\n") : "- no commit";
+  const range = shape.range
+    ? [BLOCKS.range.replaceAll("{{from}}", `\`${shape.range.from}\``).replaceAll("{{commits}}", shape.range.commits.map((sha) => `- \`${sha}\``).join("\n"))]
+    : [];
   return [
+    ...range,
     BLOCKS.mergeBase,
-    ...(scope ? [scope.commits.length ? BLOCKS.mergeScopeReview : BLOCKS.mergeScopeReviewEmpty] : []),
     shape.review === "skim" ? BLOCKS.skimReview : shape.review === "light" ? BLOCKS.lightReview : BLOCKS.fullReview,
     BLOCKS.outstanding,
-    ...(scope ? [BLOCKS.mergeScopeProof] : []),
     shape.proof === "output" ? BLOCKS.outputProof : BLOCKS.shotsProof,
     BLOCKS.close,
-  ].map((block) =>
-    block
-      .replaceAll("{{pr}}", String(pr))
-      .replaceAll("{{since}}", scope?.since ?? "")
-      .replaceAll("{{commits}}", commits),
-  );
+  ].map((block) => block.replaceAll("{{pr}}", String(pr)));
 }
 
 // The skills that the blocks of a shape call. The instructions come from the first message, so the session does not

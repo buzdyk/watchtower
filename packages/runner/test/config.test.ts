@@ -110,7 +110,7 @@ describe("the settings of the team", () => {
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev@1", pOutput: 0.9, pLight: 0.9 })) };
     const lineCounts = async () => ({ files: [{ path: "src/a.ts", added: 60, removed: 0 }], paths: ["src/a.ts"] });
     const pick = teamHandoffShape({ jev, settings: settings.current, lineCounts, log: () => {} });
-    const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", prBase: "main", since: null, title: "t", description: "d" };
+    const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", title: "t", description: "d" };
     expect(await pick("run1", input)).toMatchObject({ review: "light", reviewReason: "jev", reviewPaths: [] });
     await settings.refresh();
     expect(lines).toEqual(["settings: full_review_paths: src/*.ts (store v2)"]);
@@ -121,7 +121,7 @@ describe("the settings of the team", () => {
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev@1", pOutput: 0.9, pLight: 0.9 })) };
     // Over the skimMaxLines of the settings, so the size rule does not apply.
     const lineCounts = async () => ({ files: [{ path: "docs/a.md", added: 60, removed: 0 }], paths: ["docs/a.md"] });
-    const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", prBase: "main", since: null, title: "t", description: "d" };
+    const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", title: "t", description: "d" };
     const hold = fixedSettings({ mergeHoldPaths: ["docs/**"], fullReviewPaths: [] });
     expect(await teamHandoffShape({ jev, settings: hold.current, lineCounts, log: () => {} })("run1", input)).toMatchObject({ review: "light", reviewReason: "jev", reviewPaths: [] });
     const review = fixedSettings({ mergeHoldPaths: [], fullReviewPaths: ["docs/**"] });
@@ -158,7 +158,7 @@ describe("the settings of the team", () => {
     // Over the skimMaxLines of the settings, so the size rule does not apply.
     const lineCounts = async () => ({ files: [{ path: "a.ts", added: 60, removed: 0 }], paths: ["a.ts"] });
     const pick = teamHandoffShape({ jev, settings: settings.current, lineCounts, log: () => {} });
-    const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", prBase: "main", since: null, title: "t", description: "d" };
+    const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", title: "t", description: "d" };
     expect(await pick("run1", input)).toMatchObject({ proof: "shots", review: "full", outputThreshold: 0.8, lightThreshold: 0.8 });
     await settings.refresh();
     expect(lines).toEqual(["settings: output_proof_threshold: 0.6 (store v2)", "settings: light_review_threshold: 0.65 (store v2)"]);
@@ -173,7 +173,7 @@ describe("the settings of the team", () => {
     // Over 50 and at most 80.
     const lineCounts = async () => ({ files: [{ path: "a.ts", added: 70, removed: 10 }], paths: ["a.ts"] });
     const pick = teamHandoffShape({ jev, settings: settings.current, lineCounts, log: () => {} });
-    const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", prBase: "main", since: null, title: "t", description: "d" };
+    const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", title: "t", description: "d" };
     expect(await pick("run1", input)).toMatchObject({ review: "full", reviewReason: "jev-unsure", skimMaxLines: 50, reviewPaths: [] });
     await settings.refresh();
     expect(lines).toEqual(["settings: skim_max_lines: 80 (store v2)"]);

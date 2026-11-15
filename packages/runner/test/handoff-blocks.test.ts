@@ -61,64 +61,6 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
     });
   }
 
-  // The scope merge: a scope block before the review and before the proof of each value.
-  describe("the merge scope", () => {
-    const since = "a".repeat(40);
-    const commits = ["b".repeat(40), "c".repeat(40)];
-    const fill = (block: string, list: string) => block.replaceAll("{{pr}}", "42").replaceAll("{{since}}", since).replaceAll("{{commits}}", list);
-    const SCOPE_BLOCKS = [BLOCKS.mergeScopeReview, BLOCKS.mergeScopeReviewEmpty, BLOCKS.mergeScopeProof];
-
-    for (const { shape, blocks } of SHAPES) {
-      it(`give the ${shape.proof} ${shape.review} shape with commits a scope block before its review and before its proof`, () => {
-        const list = commits.map((sha) => `- ${sha}`).join("\n");
-        const expected = [blocks[0]!, BLOCKS.mergeScopeReview, blocks[1]!, blocks[2]!, BLOCKS.mergeScopeProof, blocks[3]!, blocks[4]!].map((b) => fill(b, list));
-        const scoped = { ...shape, mergeScope: { since, commits } };
-        expect(handoffBlocks(42, scoped)).toEqual(expected);
-        const prompt = handoffPrompt(42, scoped);
-        expect(prompt).toContain(`review ${shape.review}, scope the merge since ${since}.`);
-        // The scope block names since and each commit, and the steps keep their headings.
-        const out = handoffBlocks(42, scoped);
-        for (const sha of [since, ...commits]) {
-          expect(out[1]).toContain(sha);
-          expect(out[4]).toContain(sha);
-        }
-        expect(steps(prompt).map((s) => s.slice(3, 5))).toEqual(["0.", "1.", "2.", "3.", "4.", "5.", "6."]);
-        expect(handoffSkills(scoped)).toEqual(handoffSkills(shape));
-      });
-    }
-
-    it("give a scope with no commit the empty review scope, which opens and closes the round with no finding", () => {
-      const shape: Shape = { proof: "output", review: "skim", mergeScope: { since, commits: [] } };
-      const blocks = handoffBlocks(42, shape);
-      expect(blocks[1]).toBe(fill(BLOCKS.mergeScopeReviewEmpty, "- no commit"));
-      expect(blocks[1]).toContain("`open_review` at the head");
-      expect(blocks[1]).toContain("post no finding");
-      expect(blocks[4]).toBe(fill(BLOCKS.mergeScopeProof, "- no commit"));
-      expect(blocks).not.toContain(fill(BLOCKS.mergeScopeReview, "- no commit"));
-      // The review and the proof name since.
-      expect(blocks[1]).toContain(since);
-      expect(blocks[4]).toContain(since);
-    });
-
-    it("tell the review to read the remerge diff of a merge commit, git show of another commit, and the commits of step 0", () => {
-      expect(BLOCKS.mergeScopeReview).toContain("`git show --remerge-diff <sha>`");
-      expect(BLOCKS.mergeScopeReview).toContain("`git show <sha>`");
-      expect(BLOCKS.mergeScopeReview).toContain("the commits that step 0 adds");
-      expect(BLOCKS.mergeScopeReviewEmpty).toContain("the commits that step 0 adds");
-      expect(BLOCKS.mergeScopeProof).toContain("the commits that step 0 adds");
-    });
-
-    for (const { shape, blocks } of SHAPES) {
-      it(`give the ${shape.proof} ${shape.review} shape with a null scope no scope block`, () => {
-        const unscoped = handoffBlocks(42, { ...shape, mergeScope: null });
-        expect(unscoped).toEqual(blocks.map((b) => b.replaceAll("{{pr}}", "42")));
-        for (const block of SCOPE_BLOCKS) expect(unscoped).not.toContain(fill(block, "- no commit"));
-        expect(handoffPrompt(42, { ...shape, mergeScope: null })).not.toContain("Scope of");
-        expect(handoffPrompt(42, { ...shape, mergeScope: null })).not.toContain("scope the merge");
-      });
-    }
-  });
-
   it("give each value but the cheap value of an axis the block of its safe value", () => {
     const unknown = { proof: "screenshots", review: "none" } as never;
     expect(handoffBlocks(42, unknown)).toEqual(handoffBlocks(42, { proof: "shots", review: "full" }));

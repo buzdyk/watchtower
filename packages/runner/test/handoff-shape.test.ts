@@ -5,8 +5,9 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_TEAM_SETTINGS, HandoffShape } from "@watchtower/contract";
 import { createGitHub } from "../src/github.ts";
-import { branchLineCounts, createHandoffShape, type ShapeThresholds } from "../src/handoff-shape.ts";
-import { type BranchFile, createJev, type HandoffAnswer, handoffFilesText, type JevPort } from "../src/jev.ts";
+import { branchLineCounts, createHandoffShape, pickShape, rangeLineCounts, type ShapeThresholds } from "../src/handoff-shape.ts";
+import { afterRound, reviewRange } from "../src/review-range.ts";
+import { AFTER_MERGE_STATE, type BranchFile, createJev, type HandoffAnswer, handoffFilesText, handoffState, type JevPort } from "../src/jev.ts";
 import handoff from "../src/jev-handoff.json" with { type: "json" };
 
 // The thresholds and the size limit of DEFAULT_TEAM_SETTINGS, as the runner reads them from the settings of the team.
@@ -22,7 +23,7 @@ const FILES: BranchFile[] = [
   { path: "packages/runner/test/claim.test.ts", added: 40, removed: 0 },
 ];
 const ISSUE = { title: "Runner: the shape", description: "Pick the shape." };
-const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", prBase: "main", since: null, ...ISSUE };
+const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", ...ISSUE };
 
 function setup({
   answer,
@@ -72,7 +73,6 @@ describe("the pick of the shape of a handoff run (the first Contract table of WT
       lightThreshold: null,
       skimMaxLines: null,
       reviewPaths: null,
-      mergeScope: null,
     });
     expect(port.handoff).not.toHaveBeenCalled();
     expect(lineCounts).not.toHaveBeenCalled();
@@ -92,7 +92,6 @@ describe("the pick of the shape of a handoff run (the first Contract table of WT
       lightThreshold: null,
       skimMaxLines: null,
       reviewPaths: null,
-      mergeScope: null,
     });
     expect(lines).toEqual([]);
     expect(lineCounts).not.toHaveBeenCalled();
@@ -168,7 +167,6 @@ describe("the pick of the shape of a handoff run (the first Contract table of WT
       lightThreshold: 0.8,
       skimMaxLines: 50,
       reviewPaths: ["docs/adrs/0031-the-shape.md"],
-      mergeScope: null,
     });
     expect(port.handoff).toHaveBeenCalledOnce();
   });
@@ -189,13 +187,11 @@ describe("the pick of the shape of a handoff run (the first Contract table of WT
       review: "light",
       reviewReason: "jev",
       reviewPaths: [],
-      mergeScope: null,
     });
     expect(await setup({ files, answer: jevAnswer(0.95, 0.5), reviewPaths }).pick("run1", input)).toMatchObject({
       review: "full",
       reviewReason: "jev-unsure",
       reviewPaths: [],
-      mergeScope: null,
     });
     const tools = [...files, { path: "packages/runner/src/tools.ts", added: 1, removed: 0 }];
     expect(await setup({ files: tools, answer: jevAnswer(0.95, 0.99), reviewPaths }).pick("run1", input)).toMatchObject({
@@ -211,7 +207,6 @@ describe("the pick of the shape of a handoff run (the first Contract table of WT
       review: "light",
       reviewReason: "jev",
       reviewPaths: [],
-      mergeScope: null,
     });
   });
 
@@ -261,7 +256,6 @@ describe("the pick of the shape of a handoff run (the first Contract table of WT
       lightThreshold: 0.85,
       skimMaxLines: 50,
       reviewPaths: [],
-      mergeScope: null,
     });
   });
 
@@ -321,7 +315,6 @@ describe("the size rule of the pick of the shape", () => {
         lightThreshold: 0.8,
         skimMaxLines: 50,
         reviewPaths: [],
-        mergeScope: null,
       });
     }
   });
@@ -376,7 +369,6 @@ describe("the size rule of the pick of the shape", () => {
       lightThreshold: 0.9,
       skimMaxLines: 50,
       reviewPaths: [],
-      mergeScope: null,
     });
     expect(await setup({ files: sized(10), answer: jevAnswer(0.59, 0.3), thresholds }).pick("run1", input)).toMatchObject({
       proof: "shots",
@@ -397,7 +389,6 @@ describe("the size rule of the pick of the shape", () => {
       reviewReason: "jev-unsure",
       skimMaxLines: 20,
       reviewPaths: [],
-      mergeScope: null,
     });
     expect(await setup({ files: sized(20), answer: jevAnswer(0.9, 0.5), thresholds }).pick("run1", input)).toEqual({
       ...skim,
@@ -408,7 +399,6 @@ describe("the size rule of the pick of the shape", () => {
       lightThreshold: 0.8,
       skimMaxLines: 20,
       reviewPaths: [],
-      mergeScope: null,
     });
     // 120 is over the default 50: with the default, the same branch gives no skim.
     const wide = () => ({ ...THRESHOLDS, skimMaxLines: 120 });
@@ -483,7 +473,7 @@ describe("the Jev handoff call", () => {
     const jev = createJev("t", { env: { GH_TOKEN: "runner-gh-value" }, log: (m) => logs.push(m), fetch });
     const pick = createHandoffShape({ jev, reviewPaths: () => REVIEW_PATHS, thresholds: () => THRESHOLDS, log: (m) => logs.push(m) });
 
-    const shape = await pick("run1", { fullHandoff: false, worktree: repo(), base: "main", prBase: "main", since: null, title: "Use runner-gh-value", description: "Spec." });
+    const shape = await pick("run1", { fullHandoff: false, worktree: repo(), base: "main", title: "Use runner-gh-value", description: "Spec." });
 
     const body = JSON.parse(String(fetch.mock.calls[0]![1]?.body));
     expect(body.questions).toEqual(handoff.questions);
@@ -538,7 +528,7 @@ describe("the Jev handoff call", () => {
     expect(await branchLineCounts(dir, "stack")).toEqual({ files: [{ path: "feat.ts", added: 1, removed: 0 }], paths: ["feat.ts"] });
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async (_call: { files: BranchFile[] }, _signal?: AbortSignal) => jevAnswer(0.9, 0.9)) } satisfies JevPort;
     const pick = createHandoffShape({ jev, reviewPaths: () => REVIEW_PATHS, thresholds: () => THRESHOLDS, log: () => {} });
-    expect(await pick("run1", { fullHandoff: false, worktree: dir, base: "stack", prBase: "main", since: null, ...ISSUE })).toMatchObject({ review: "skim", reviewReason: "size" });
+    expect(await pick("run1", { fullHandoff: false, worktree: dir, base: "stack", ...ISSUE })).toMatchObject({ review: "skim", reviewReason: "size" });
   });
 
   // With no reflog of stack, git finds no fork point, and the files start at the merge base, the commit of main.
@@ -561,7 +551,7 @@ describe("the Jev handoff call", () => {
     const dir = stackedRepo({ reset: true });
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async (_call: { files: BranchFile[] }, _signal?: AbortSignal) => jevAnswer(0.9, 0.9)) } satisfies JevPort;
     const pick = createHandoffShape({ jev, reviewPaths: () => REVIEW_PATHS, thresholds: () => THRESHOLDS, log: () => {} });
-    expect(await pick("run1", { fullHandoff: false, worktree: dir, base: "stack", prBase: "main", since: null, ...ISSUE })).toMatchObject({
+    expect(await pick("run1", { fullHandoff: false, worktree: dir, base: "stack", ...ISSUE })).toMatchObject({
       review: "full",
       reviewReason: "review-path",
       reviewPaths: ["packages/api/migrations/0001_x.sql"],
@@ -583,7 +573,7 @@ describe("the Jev handoff call", () => {
   it("a non-ASCII path under a full review path gives the full review with the reason review-path", async () => {
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async (_call: { files: BranchFile[] }, _signal?: AbortSignal) => jevAnswer(0.9, 0.9)) } satisfies JevPort;
     const pick = createHandoffShape({ jev, reviewPaths: () => REVIEW_PATHS, thresholds: () => THRESHOLDS, log: () => {} });
-    const shape = await pick("run1", { fullHandoff: false, worktree: repo(), base: "main", prBase: "main", since: null, ...ISSUE });
+    const shape = await pick("run1", { fullHandoff: false, worktree: repo(), base: "main", ...ISSUE });
     expect(shape).toMatchObject({ proof: "output", proofReason: "jev", review: "full", reviewReason: "review-path", reviewPaths: ["docs/adrs/0032-café.md"] });
     expect(jev.handoff.mock.calls[0]![0].files.map((f) => f.path)).toContain("docs/adrs/0032-café.md");
   });
@@ -658,7 +648,7 @@ describe("the branch before the pick (WT-833)", () => {
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => jevAnswer(0.9, 0.5)) } satisfies JevPort;
     return createHandoffShape({ jev, reviewPaths: () => [], thresholds: () => ({ output: 0.8, light: 0.8, skimMaxLines: 50 }), log: () => {} });
   };
-  const pickInput = (worktree: string) => ({ fullHandoff: false, worktree, base: "origin/main", prBase: "main", since: null, ...ISSUE });
+  const pickInput = (worktree: string) => ({ fullHandoff: false, worktree, base: "origin/main", ...ISSUE });
 
   it("before the fast-forward, the counts miss the 300 lines and the pick gives skim", async () => {
     const worktree = behindWorktree();
@@ -671,5 +661,98 @@ describe("the branch before the pick (WT-833)", () => {
     expect(await createGitHub({ env: gitEnv }).fastForward({ cwd: worktree, branch: "feature" })).toEqual({ ahead: 0, behind: 1 });
     expect(added(await branchLineCounts(worktree, "origin/main"))).toBe(303);
     expect(await pickOf()("run1", pickInput(worktree))).toMatchObject({ review: "full", reviewReason: "jev-unsure" });
+  });
+});
+
+// The handoff after a merge run (#510 B1) in real git: the round covers the head of the branch, and the merge run
+// merges main into it. A clean merge has no commit with changes of its own. A merge with a conflict fix has one, and
+// the pick reads only its own changes: not the 300 lines of the branch, and not the files that main brought.
+describe("the range of a handoff run after a merge run", () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  const gitEnv = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" };
+  const lines = (n: number) => Array.from({ length: n }, (_, i) => `export const l${i} = ${i};\n`).join("");
+  const github = createGitHub({ env: gitEnv });
+
+  // main and a branch with 300 lines in feat.ts and an edit of a.ts. The round covers the head of the branch. Then
+  // main adds other.ts, and with conflict also edits a.ts. The merge run merges origin/main into the branch, and
+  // resolves a conflict with a line of its own.
+  function mergedRepo({ conflict }: { conflict: boolean }): { dir: string; covers: string } {
+    const dir = mkdtempSync(join(tmpdir(), "handoff-range-"));
+    dirs.push(dir);
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, env: gitEnv, stdio: "pipe" }).toString().trim();
+    git("init", "-q", "-b", "main");
+    writeFileSync(join(dir, "a.ts"), "one\ntwo\nthree\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "base");
+    git("checkout", "-q", "-b", "feature");
+    writeFileSync(join(dir, "feat.ts"), lines(300));
+    writeFileSync(join(dir, "a.ts"), "one\nbranch\nthree\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "feature");
+    const covers = git("rev-parse", "HEAD");
+    git("checkout", "-q", "main");
+    writeFileSync(join(dir, "other.ts"), lines(20));
+    if (conflict) writeFileSync(join(dir, "a.ts"), "one\nmain\nthree\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "main moves");
+    git("update-ref", "refs/remotes/origin/main", "main");
+    git("checkout", "-q", "feature");
+    try {
+      git("merge", "-q", "--no-edit", "origin/main");
+    } catch {
+      writeFileSync(join(dir, "a.ts"), "one\nbranch and main\nthree\n");
+      git("add", "a.ts");
+      git("commit", "-q", "--no-edit");
+    }
+    return { dir, covers };
+  }
+
+  const after = (dir: string, covers: string) =>
+    afterRound({ rounds: async () => [{ coversSha: covers }], github, cwd: dir, prUrl: "https://github.com/o/r/pull/9", head: "HEAD", base: "main" });
+
+  it("a clean merge of main has no commit with changes of its own after the round", async () => {
+    const { dir, covers } = mergedRepo({ conflict: false });
+    const result = await after(dir, covers);
+    expect(result).toMatchObject({ kind: "commits", from: covers, commits: [] });
+    expect(reviewRange(result)).toBeUndefined();
+  });
+
+  it("a merge with a conflict fix is the range, and the pick reads only its own changes", async () => {
+    const { dir, covers } = mergedRepo({ conflict: true });
+    const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: dir }).toString().trim();
+    const range = reviewRange(await after(dir, covers));
+    expect(range).toEqual({ from: covers, to: head, commits: [head] });
+    const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => jevAnswer(0.9, 0.9)) } satisfies JevPort;
+    const pick = createHandoffShape({ jev, reviewPaths: () => ["feat.ts", "other.ts"], thresholds: () => THRESHOLDS, log: () => {} });
+    const shape = await pick("run1", { fullHandoff: false, worktree: dir, base: "origin/main", ...ISSUE, range });
+    // The own changes of the merge against the merge that git makes again: the conflict and its fix in a.ts.
+    expect(jev.handoff).toHaveBeenCalledWith({ ...ISSUE, files: [{ path: "a.ts", added: 1, removed: 5 }], afterMerge: true }, undefined);
+    // The state of Jev says that the run reviews again only the changes of the merge.
+    expect(handoffState({ ...ISSUE, files: [], afterMerge: true })).toContain(AFTER_MERGE_STATE);
+    expect(handoffState({ ...ISSUE, files: [] })).not.toContain(AFTER_MERGE_STATE);
+    // feat.ts and other.ts are not in the range, so no full review path matches.
+    expect(shape).toMatchObject({ review: "skim", reviewReason: "size", reviewPaths: [], range: { ...range, files: ["a.ts"] } });
+    expect(HandoffShape.safeParse(shape).success).toBe(true);
+  });
+
+  it("the own changes of a commit with one parent are its diff against the parent, and a path in two commits adds its counts", async () => {
+    const { dir } = mergedRepo({ conflict: false });
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, env: gitEnv, stdio: "pipe" }).toString().trim();
+    writeFileSync(join(dir, "a.ts"), "one\nfix\nthree\nfour\n");
+    git("commit", "-q", "-am", "fix");
+    const first = git("rev-parse", "HEAD");
+    writeFileSync(join(dir, "a.ts"), "one\nfix\nthree\nfour\nfive\n");
+    git("commit", "-q", "-am", "fix again");
+    expect(await rangeLineCounts(dir, [git("rev-parse", "HEAD"), first])).toEqual({ files: [{ path: "a.ts", added: 3, removed: 1 }], paths: ["a.ts"] });
+  });
+
+  it("the user override has no range", () => {
+    const range = { from: "a".repeat(40), to: "b".repeat(40), commits: ["b".repeat(40)], files: null };
+    expect(pickShape({ fullHandoff: true, answer: null, range }).range).toBeUndefined();
+    expect(HandoffShape.safeParse({ ...pickShape({ fullHandoff: true, answer: null }), range }).success).toBe(false);
   });
 });

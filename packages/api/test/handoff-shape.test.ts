@@ -36,7 +36,6 @@ const jevShape: HandoffShape = {
   lightThreshold: 0.85,
   skimMaxLines: 120,
   reviewPaths: [],
-  mergeScope: null,
 };
 
 const safeShape: HandoffShape = {
@@ -51,7 +50,6 @@ const safeShape: HandoffShape = {
   lightThreshold: null,
   skimMaxLines: null,
   reviewPaths: null,
-  mergeScope: null,
 };
 
 describe("Run.handoffShape", () => {
@@ -116,31 +114,6 @@ describe("Run.handoffShape", () => {
       await db.update(runs).set({ handoffShape: old as HandoffShape }).where(eq(runs.id, run.id));
       expect((await client.runs.get(run.id)).handoffShape).toEqual({ ...old, reviewPaths: null });
       expect((await call("GET", `/runs/${run.id}`)).body.handoffShape).toStrictEqual({ ...old, reviewPaths: null });
-    }
-  });
-
-  // A shape from before WT-895 has no mergeScope key: the read gives null, also in the raw JSON.
-  it("reads a stored shape with no mergeScope key with null", async () => {
-    const { mergeScope: _j, ...oldJev } = jevShape;
-    const { mergeScope: _s, ...oldSafe } = safeShape;
-    for (const old of [oldJev, oldSafe]) {
-      const { call, client, db } = await setup();
-      const run = await runningHandoff(client);
-      await db.update(runs).set({ handoffShape: old as HandoffShape }).where(eq(runs.id, run.id));
-      expect((await client.runs.get(run.id)).handoffShape).toEqual({ ...old, mergeScope: null });
-      expect((await call("GET", `/runs/${run.id}`)).body.handoffShape).toStrictEqual({ ...old, mergeScope: null });
-    }
-  });
-
-  it("a PATCH sets a shape with a merge scope, and a shape with the reason merge and no commit (WT-895)", async () => {
-    const since = "a".repeat(40);
-    const scoped: HandoffShape = { ...jevShape, mergeScope: { since, commits: ["b".repeat(40)] } };
-    const empty: HandoffShape = { ...safeShape, proof: "output", proofReason: "merge", review: "skim", reviewReason: "merge", mergeScope: { since, commits: [] } };
-    for (const shape of [scoped, empty]) {
-      const { client } = await setup();
-      const run = await runningHandoff(client);
-      expect((await client.runs.update(run.id, { handoffShape: shape })).handoffShape).toEqual(shape);
-      expect((await client.runs.get(run.id)).handoffShape).toEqual(shape);
     }
   });
 
@@ -273,10 +246,6 @@ describe("Run.handoffShape", () => {
       { ...jevShape, reviewPaths: null },
       { ...jevShape, reviewPaths: ["a.ts"] },
       { ...safeShape, reviewPaths: [] },
-      // The reason merge goes only with a merge scope with no commit, and a write needs the mergeScope key (WT-895).
-      { ...safeShape, proof: "output", proofReason: "merge", review: "skim", reviewReason: "merge", mergeScope: { since: "a".repeat(40), commits: ["b".repeat(40)] } },
-      { ...safeShape, proof: "output", proofReason: "merge", review: "skim", reviewReason: "merge" },
-      { ...jevShape, mergeScope: undefined },
       { ...jevShape, model: "" },
       // A Jev answer has the size limit, and no Jev answer has none.
       { ...jevShape, skimMaxLines: null },

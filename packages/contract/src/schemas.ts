@@ -800,22 +800,10 @@ export const HandoffProof = z.enum(["shots", "output"]);
 export const HandoffReview = z.enum(["skim", "light", "full"]);
 // Why an axis of the shape took its value: Jev was sure, Jev was not sure, no Jev answer, a full review path (rule 4,
 // only for the review), the fullHandoff flag of the watch, or a small branch (the size rule, only for the review).
-// hold-path: a merge hold path, the rule 4 of before WT-845. Only a stored shape has it. merge: only merge runs changed
-// the branch since the last done handoff run, and no commit after it has changes of its own.
-export const ShapeReason = z.enum(["jev", "jev-unsure", "no-jev", "review-path", "hold-path", "user", "size", "merge"]);
+// hold-path: a merge hold path, the rule 4 of before WT-845. Only a stored shape has it.
+export const ShapeReason = z.enum(["jev", "jev-unsure", "no-jev", "review-path", "hold-path", "user", "size"]);
 // The most paths that a shape records in reviewPaths.
 export const REVIEW_PATHS_MAX = 20;
-// The most commits that a merge scope records. A delta with more own commits gets no scope: the run reviews the whole
-// branch.
-export const MERGE_SCOPE_COMMITS_MAX = 50;
-// The scope merge of a handoff run (ADR 0031, WT-895): only merge runs changed the branch since the last done handoff
-// run, so the review and the proof read only the delta. since: the head that the closed round of that handoff run
-// covers. commits: the commits after since, up to the head at the pick, with changes of their own (ownCommits of ADR
-// 0021), the oldest first.
-export const MergeScope = z.object({
-  since: Sha,
-  commits: z.array(Sha).max(MERGE_SCOPE_COMMITS_MAX),
-});
 // The reasons that end the pick (ADR 0031, rules 1 and 2): both axes have the same one, and no Jev answer.
 const pickEnds: ReadonlySet<string> = new Set(["user", "no-jev"]);
 // The threshold that the read gives each axis of a stored shape with a Jev answer and no threshold keys: the fixed
@@ -824,6 +812,23 @@ const OLD_SHAPE_THRESHOLD = 0.8;
 // The limit of the size rule that the read gives a stored shape with a Jev answer and no skimMaxLines key: the fixed
 // limit of the pick before WT-834.
 const OLD_SHAPE_SKIM_MAX_LINES = 50;
+// The most commits and the most files that the range of a shape records.
+export const REVIEW_RANGE_COMMITS_MAX = 50;
+export const REVIEW_RANGE_FILES_MAX = 100;
+// The changes after the newest closed review round (ADR 0031). from: the coversSha of the round. to: the head at the
+// pick. commits: the commits from from to to with changes of their own (ownCommits of MergeInput), the newest first.
+// A clean merge of the base has no changes of its own, so it is not in commits. files: the paths that the own changes
+// of the commits change, sorted, at most REVIEW_RANGE_FILES_MAX. Null when the pick did not read them: no Jev token,
+// or a failed read.
+export const ReviewRange = z
+  .object({
+    from: Sha,
+    to: Sha,
+    commits: z.array(Sha).min(1).max(REVIEW_RANGE_COMMITS_MAX),
+    files: z.array(z.string().min(1)).max(REVIEW_RANGE_FILES_MAX).nullable(),
+  })
+  .refine((range) => range.from !== range.to, { message: "a range has commits after from", path: ["to"] });
+export type ReviewRange = z.infer<typeof ReviewRange>;
 // The shape of a handoff run (ADR 0031). The safe side is shots and full. The refine accepts only a shape that the
 // rules of the pick can give. It does not check the probabilities against the thresholds: HandoffShape does.
 const ShapeFields = z
@@ -847,9 +852,9 @@ const ShapeFields = z
     // The paths of the branch that matched the fullReviewPaths of the settings of the team at the pick (rule 4),
     // sorted, at most REVIEW_PATHS_MAX. [] when none matched. Null when no Jev answer.
     reviewPaths: z.array(z.string().min(1)).max(REVIEW_PATHS_MAX).nullable(),
-    // The scope merge: the review and the proof read only the delta since the last done handoff run. Null: the whole
-    // branch.
-    mergeScope: MergeScope.nullable(),
+    // The range of a handoff run after a merge run (ADR 0031): the review and the pick read only the commits of the
+    // range. No key: the review and the pick read the branch against its base.
+    range: ReviewRange.optional(),
   })
   .superRefine((shape, ctx) => {
     const fail = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
@@ -858,22 +863,6 @@ const ShapeFields = z
       { key: "review", value: shape.review, reason: shape.reviewReason, safe: "full", cheap: "light" },
     ] as const;
     const jevKeys = ["model", "pOutput", "pLight", "outputThreshold", "lightThreshold", "skimMaxLines"] as const;
-    // The user override comes before the scope: a shape with the reason user has no scope.
-    if (shape.mergeScope !== null && (shape.proofReason === "user" || shape.reviewReason === "user")) {
-      fail("mergeScope", "a shape with the reason user has no merge scope");
-    }
-    if (shape.proofReason === "merge" || shape.reviewReason === "merge") {
-      // An empty delta: output and skim, the same reason on both axes, and no Jev answer.
-      if (shape.proofReason !== shape.reviewReason) fail("reviewReason", "merge applies to both axes");
-      if (shape.proof !== "output") fail("proof", "merge gives the output proof");
-      if (shape.review !== "skim") fail("review", "merge gives the skim review");
-      for (const key of jevKeys) if (shape[key] !== null) fail(key, "a shape with the reason merge has no Jev answer");
-      if (shape.reviewPaths !== null) fail("reviewPaths", "a shape with the reason merge has no review paths");
-      if (shape.mergeScope === null || shape.mergeScope.commits.length > 0) {
-        fail("mergeScope", "merge needs a merge scope with no commit");
-      }
-      return;
-    }
     if (pickEnds.has(shape.proofReason) || pickEnds.has(shape.reviewReason)) {
       // Rules 1 and 2: the pick ends with the safe value of each axis, the same reason on both, and no Jev answer.
       if (shape.proofReason !== shape.reviewReason) fail("reviewReason", "user and no-jev apply to both axes");
@@ -882,6 +871,8 @@ const ShapeFields = z
         if (shape[key] !== null) fail(key, "a shape with no Jev answer has no Jev model, no probabilities, no thresholds and no size limit");
       }
       if (shape.reviewPaths !== null) fail("reviewPaths", "a shape with no Jev answer has no review paths");
+      // The fullHandoff flag of the watch reviews the whole branch.
+      if (shape.proofReason === "user" && shape.range !== undefined) fail("range", "the user override reviews the whole branch");
       return;
     }
     // Rules 3 and 4: Jev answered.
@@ -899,20 +890,14 @@ const ShapeFields = z
     // The size rule: only it gives skim, and only with output proof.
     if (shape.proofReason === "size") fail("proofReason", "size applies only to the review");
     if (shape.reviewReason === "size" && shape.review !== "skim") fail("review", "size gives the skim review");
-    if (shape.review === "skim" && shape.reviewReason !== "size") fail("reviewReason", "only size and merge give the skim review");
+    if (shape.review === "skim" && shape.reviewReason !== "size") fail("reviewReason", "only size gives the skim review");
     if (shape.review === "skim" && shape.proof !== "output") fail("proof", "the skim review has output proof");
   });
 // The shape that the runner writes. Rule 3 also: jev needs a probability at or above the threshold of its axis, and
 // jev-unsure a probability below it. Rule 4: with a Jev answer, reviewPaths is a sorted list with no repeats, and
-// review-path is the review reason exactly when the list is not empty. hold-path is only for a stored shape. A merge
-// scope with no commit gives the reason merge, and its commits have no repeats.
+// review-path is the review reason exactly when the list is not empty. hold-path is only for a stored shape.
 export const HandoffShape = ShapeFields.superRefine((shape, ctx) => {
   const fail = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
-  if (shape.mergeScope !== null) {
-    const { since, commits } = shape.mergeScope;
-    if (commits.length === 0 && shape.reviewReason !== "merge") fail("reviewReason", "a merge scope with no commit gives the reason merge");
-    if (new Set(commits).size !== commits.length || commits.includes(since)) fail("mergeScope", "the commits of a merge scope are after since, with no repeats");
-  }
   for (const key of ["proofReason", "reviewReason"] as const) {
     if (shape[key] === "hold-path") fail(key, "hold-path is only for a stored shape: rule 4 gives review-path");
   }
@@ -938,15 +923,14 @@ export const HandoffShape = ShapeFields.superRefine((shape, ctx) => {
 });
 // The shape of a stored run. A shape from before the thresholds or the size limit has no key for them: the read gives
 // OLD_SHAPE_THRESHOLD and OLD_SHAPE_SKIM_MAX_LINES with a Jev answer, and null with none. A shape from before WT-845
-// has no reviewPaths key: the read gives null. A shape from before WT-895 has no mergeScope key: the read gives null.
-// The read does not check rules 3 and 4, so that a stored shape does not make its run unreadable. A write uses
-// HandoffShape.
+// has no reviewPaths key: the read gives null. The read does not check rules 3 and 4, so that a stored shape does not
+// make its run unreadable. A write uses HandoffShape.
 export const StoredHandoffShape = z.preprocess((value) => {
   if (typeof value !== "object" || value === null) return value;
   const shape = value as Record<string, unknown>;
   const noJev = pickEnds.has(String(shape.proofReason)) || pickEnds.has(String(shape.reviewReason));
   const old = noJev ? null : OLD_SHAPE_THRESHOLD;
-  return { outputThreshold: old, lightThreshold: old, skimMaxLines: noJev ? null : OLD_SHAPE_SKIM_MAX_LINES, reviewPaths: null, mergeScope: null, ...shape };
+  return { outputThreshold: old, lightThreshold: old, skimMaxLines: noJev ? null : OLD_SHAPE_SKIM_MAX_LINES, reviewPaths: null, ...shape };
 }, ShapeFields);
 
 // What the review and the proof of a handoff run found (ADR 0031), for the calibration of the thresholds. The round of
@@ -1217,9 +1201,13 @@ export const SIGHTING_DEV_STATUSES: readonly string[] = ["Backlog", SCOPED_STATU
 // also by the current name of its repo on GitHub. Any other URL makes each handoff, merge and answer run fail.
 // The number <n> has no leading zero.
 // openedAt is the time that the PR opened on GitHub. With no openedAt, the API writes the time of the call.
+// expectedPrUrl is a precondition: the API writes only when the stored PR URL is exactly this URL, in the same
+// statement as the write. Else it writes nothing and gives the stored watch.
+export const GitHubPrUrl = z.string().regex(/^https:\/\/github\.com\/[^/\s?#]+\/[^/\s?#]+\/pull\/[1-9]\d*$/, "not a GitHub pull request URL");
 export const SetWatchPr = z.object({
-  prUrl: z.string().regex(/^https:\/\/github\.com\/[^/\s?#]+\/[^/\s?#]+\/pull\/[1-9]\d*$/, "not a GitHub pull request URL"),
+  prUrl: GitHubPrUrl,
   openedAt: Timestamp.optional(),
+  expectedPrUrl: GitHubPrUrl.optional(),
 });
 
 // The body of POST /watches/:id/full-handoff: sets or clears the fullHandoff flag of the watch.
@@ -1781,10 +1769,13 @@ export const ReportRunner = z.object({
   // The code that runs: the commit of the checkout of the runner code (WT, make runner), or the DIGEST of the runner
   // package (project devcontainer). One of them, or both null. Null from a runner that does not send it.
   code: RunnerCode.nullable().default(null),
+  // The ID of the runner process (TakeLease.runner). The API rejects the report with 409 while another runner holds
+  // a lease that did not expire. Null from a runner that does not send it: the API does not check the lease.
+  runner: z.uuid().nullable().default(null),
 });
 
-// The API sets reportedAt with its own clock.
-export const RunnerReport = ReportRunner.extend({ reportedAt: Timestamp });
+// The API sets reportedAt with its own clock. The stored report does not keep the runner.
+export const RunnerReport = ReportRunner.omit({ runner: true }).extend({ reportedAt: Timestamp });
 
 // The runner lease: one runner process works at a time. A runner works only while it holds the lease.
 // The holder renews it on each tick of its serve loop. A runner that a SIGKILL stopped holds it until
@@ -2121,6 +2112,10 @@ export const InProgressWatch = Watch.extend({
 // the fields that the list shows, not the description.
 export const DoneIssue = Issue.pick({ key: true, title: true, status: true, prs: true, closedAt: true, updatedAt: true });
 
+// How a watch became done: a merge, the end of its ops or check run, the end of an issue that left its team, a close
+// of Watch Tower with no work left, else Mark done. The same order as the watch-done event of the feed.
+export const DoneHow = z.enum(["merge", "run", "left-team", "no-work", "user"]);
+
 // A done watch, with the same title facts as InProgressWatch, and the facts that its row shows.
 export const DoneWatch = Watch.extend({
   issueTitle: z.string().nullable(),
@@ -2131,6 +2126,7 @@ export const DoneWatch = Watch.extend({
   // other than release, and for a release with no tag. Null for a watch that is not an ops watch.
   ops: z.object({ action: OpsAction, status: RunStatus, tag: ReleaseTag.nullable() }).nullable(),
   runCount: z.number().int().nonnegative(),
+  doneHow: DoneHow,
 });
 
 export const DoneRow = z.discriminatedUnion("kind", [
@@ -2855,6 +2851,7 @@ export type SetFullHandoff = z.input<typeof SetFullHandoff>;
 export type WatchWithRuns = z.infer<typeof WatchWithRuns>;
 export type InProgressWatch = z.infer<typeof InProgressWatch>;
 export type DoneWatch = z.infer<typeof DoneWatch>;
+export type DoneHow = z.infer<typeof DoneHow>;
 export type StartedWatch = z.infer<typeof StartedWatch>;
 export type Chat = z.infer<typeof Chat>;
 export type ChatListItem = z.infer<typeof ChatListItem>;
@@ -2879,7 +2876,6 @@ export type UsagePr = z.infer<typeof UsagePr>;
 export type HandoffProof = z.infer<typeof HandoffProof>;
 export type HandoffReview = z.infer<typeof HandoffReview>;
 export type ShapeReason = z.infer<typeof ShapeReason>;
-export type MergeScope = z.infer<typeof MergeScope>;
 export type HandoffShape = z.infer<typeof HandoffShape>;
 export type HandoffOutcome = z.infer<typeof HandoffOutcome>;
 export type RunStackService = z.infer<typeof RunStackService>;

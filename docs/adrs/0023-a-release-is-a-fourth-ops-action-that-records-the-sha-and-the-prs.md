@@ -95,9 +95,10 @@ second parent. The second parent of a PR merge does not count. Each PR has its n
 URL, and the issue of the watch that has its PR URL. The commits of the main line that no PR brought (a
 direct commit, a squash commit) are the commits of the release, each with its SHA, its subject and its
 URL. A merge commit that is not a PR merge is not in the commits. When the previous SHA is null, the
-release has no PRs and no commits. When the supervisor cannot read the release of the run or the PRs
-from git, the release has no PRs and no commits, and the report has the PR list error (`prsError`). A
-release with a report, a previous SHA, no PRs and no error has no merged PR.
+release has no PRs and no commits. When the supervisor cannot read the release of the run, the PRs
+from git, or the current name of the repo of origin on GitHub, the release has no PRs and no commits,
+and the report has the PR list error (`prsError`). A release with a report, a previous SHA, no PRs
+and no error has no merged PR.
 The supervisor reports the release to the api once, at `op_finish`, before it ends the run. A turn
 that ends without `op_finish` also reports the release once, as `failed`. When the report fails, the
 run does not end `done`. When the run of a release ends `failed` with no report, the api sets the

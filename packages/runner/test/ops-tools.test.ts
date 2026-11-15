@@ -9,6 +9,7 @@ import { ApiRequestError, DRAIN_MS, drainedError, OpsAction, RunnerDrain } from 
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { DRAIN, drainEndLine, executeNote, GO_ON, NOT_IN_LOOP, NOT_INSTALLED, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP, SUPERVISOR_RESTART } from "../src/ops-tools.ts";
 import { changesSupervisor, commandEnv, composeJson, createOps, type Exec, FETCH_TIMEOUT_MS, githubRepo, INSTALL_TIMEOUT_MS, EXEC_OUTPUT_MAX, KILL_GRACE_MS, MERGE_TIMEOUT_MS, OPS_COMMANDS, MAIN_LINE_FORMAT, OUTPUT_TAIL, parseComposePs, parseMainLine, parseStatus, pullFollowUp, spawnExec, spawnStreams, STEP_TIMEOUTS } from "../src/ops.ts";
+import { readOrigin } from "../src/repos.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
 import { drainRunner } from "../src/drain.ts";
 import { deferred, message, question, releaseItem, run, serveRuns, settled } from "./fakes.ts";
@@ -1630,7 +1631,7 @@ describe("a release", () => {
       await call(OP_EXECUTE);
       await call(OP_HEALTH);
       await call(OP_FINISH, { status: "done", summary: "Released." });
-      const error = `The release has no PR list: git cannot read the PRs since ${PREV.slice(0, 12)}: ${MERGE_BASE} exited with ${exitCode}: ${output || "no output"}.`;
+      const error = `The release has no PR list: the supervisor cannot read the PRs since ${PREV.slice(0, 12)}: ${MERGE_BASE} exited with ${exitCode}: ${output || "no output"}.`;
       expect(tools.finished()!.release).toMatchObject({ prs: [], commits: [], prsError: error });
       expect(tools.finished()!.summary).toContain(error);
       expect(exec.lines().some((l) => l.startsWith("git log --date-order "))).toBe(false);
@@ -1677,9 +1678,9 @@ describe("a release", () => {
     await call(OP_FINISH, { status: "done", summary: "Released." });
     expect(tools.finished()!.release!.prs).toEqual([]);
     expect(tools.finished()!.release!.commits).toEqual([]);
-    expect(tools.finished()!.summary).toContain("The release has no PR list: git cannot read the PRs since cccccccccccc");
+    expect(tools.finished()!.summary).toContain("The release has no PR list: the supervisor cannot read the PRs since cccccccccccc");
     const prsError = tools.finished()!.release!.prsError!;
-    expect(prsError).toMatch(/^The release has no PR list: git cannot read the PRs since cccccccccccc: .*fatal: bad revision\.$/);
+    expect(prsError).toMatch(/^The release has no PR list: the supervisor cannot read the PRs since cccccccccccc: .*fatal: bad revision\.$/);
     expect(tools.finished()!.summary.split("\n\n")).toContain(prsError);
   });
 
@@ -1875,8 +1876,9 @@ describe("a release", () => {
 
 // A git repo on main with origin on GitHub, and the ops of the supervisor in it. Each commit is one minute after the
 // one before, so that the order of git log --date-order is fixed. mergedPrs first sets origin/main to HEAD, as after
-// a push of main, so that the main line goes to HEAD.
-async function gitRepo() {
+// a push of main, so that the main line goes to HEAD. The origin is read with readOrigin: git runs, and a fake gh repo
+// view gives the name current, else the name of the origin.
+async function gitRepo(current?: string) {
   const cwd = await mkdtemp(join(tmpdir(), "main-line-"));
   onTestFinished(() => rm(cwd, { recursive: true, force: true }));
   let minute = 0;
@@ -1890,7 +1892,9 @@ async function gitRepo() {
   const commit = (subject: string) => (git("commit", "-q", "--allow-empty", "-m", subject), git("rev-parse", "HEAD"));
   // A merge of the branch into the branch of HEAD, with the subject and the body.
   const merge = (branch: string, subject: string, body = "") => (git("merge", "-q", "--no-ff", "-m", subject, ...(body ? ["-m", body] : []), branch), git("rev-parse", "HEAD"));
-  const base = createOps({ exec: spawnExec, cwd, env: process.env });
+  const ghExec = async (cmd: string, args: string[], options: { cwd: string }) =>
+    cmd === "gh" ? { stdout: `${current ?? args[2]}\n`, stderr: "" } : { stdout: execFileSync(cmd, args, { cwd: options.cwd, encoding: "utf8" }), stderr: "" };
+  const base = createOps({ exec: spawnExec, cwd, env: process.env, origin: (dir) => readOrigin(dir, ghExec) });
   const ops = { ...base, mergedPrs: (prevSha: string) => (git("update-ref", "refs/remotes/origin/main", "HEAD"), base.mergedPrs(prevSha)) };
   return { git, commit, merge, ops };
 }
@@ -1976,11 +1980,26 @@ describe("mergedPrs: the main line of a release in a git repo", () => {
     await expect(ops.mergedPrs("c".repeat(40))).rejects.toThrow(/^git log --date-order --reverse .* exited with 128: fatal: Invalid revision range/s);
   });
 
-  it("throws when origin is not a GitHub repo", async () => {
+  it("throws with the reason of readOrigin when origin is not a GitHub repo, with no origin URL in it", async () => {
     const { git, commit, ops } = await gitRepo();
     const prev = commit("base");
-    git("remote", "set-url", "origin", "https://gitlab.com/o/r.git");
-    await expect(ops.mergedPrs(prev)).rejects.toThrow("the origin of the checkout is not a GitHub repo");
+    git("remote", "set-url", "origin", "https://user:secret@gitlab.com/o/r.git");
+    const err = await ops.mergedPrs(prev).catch((e: Error) => e);
+    expect(err).toEqual(new Error("the supervisor cannot read the GitHub repo of the origin of the checkout: the origin is not a GitHub URL"));
+  });
+
+  it("gives the PR URLs with the current name of the repo when the origin has an old name (WT-900)", async () => {
+    const { git, commit, merge, ops } = await gitRepo("Acme/Renamed");
+    const prev = commit("base");
+    git("checkout", "-q", "-b", "feature");
+    commit("feature work");
+    git("checkout", "-q", "main");
+    merge("feature", "Merge pull request #7 from o/feature", "Feature title");
+    const direct = commit("direct");
+    expect(await ops.mergedPrs(prev)).toEqual({
+      prs: [{ number: 7, title: "Feature title", url: "https://github.com/Acme/Renamed/pull/7" }],
+      commits: [{ sha: direct, subject: "direct", url: `https://github.com/Acme/Renamed/commit/${direct}` }],
+    });
   });
 });
 
@@ -2493,7 +2512,7 @@ describe("spawnExec", () => {
     expect(await isSettled(res)).toBe(false);
     // The clock does not move past the timeout: the result comes from the exit on SIGTERM, not from a SIGKILL.
     vi.advanceTimersByTime(1);
-    expect((await res).exitCode).toBe(124);
+    expect(await res).toMatchObject({ exitCode: 124, killed: false });
     expect(existsSync(cleaned)).toBe(true);
   });
 
@@ -2511,7 +2530,8 @@ describe("spawnExec", () => {
     expect(await isSettled(res)).toBe(false);
     expect(alive(pids()[0]!)).toBe(true);
     vi.advanceTimersByTime(1);
-    expect((await res).exitCode).toBe(124);
+    // pid: the cleanup of the index lock tells the git of the merge step from another git by it.
+    expect(await res).toMatchObject({ exitCode: 124, killed: true, pid: pids()[0] });
     // The process is gone, not only the result: a git that ignores SIGTERM must not keep its lock files.
     await until(() => !alive(pids()[0]!));
   });
@@ -2540,7 +2560,8 @@ describe("spawnExec", () => {
     await until(() => pids().length === 2);
     const [command, grandchild] = pids() as [number, number];
     vi.advanceTimersByTime(1_000);
-    expect((await res).exitCode).toBe(124);
+    // The command exited on SIGTERM: a child process that gets SIGKILL later does not count.
+    expect(await res).toMatchObject({ exitCode: 124, killed: false });
     await until(() => existsSync(termed) && !alive(command));
     vi.advanceTimersByTime(KILL_GRACE_MS - 1);
     await settled();

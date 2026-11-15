@@ -178,7 +178,7 @@ describe("releases", () => {
 
   it("stores prsError, the reason why the supervisor could not read the PR list, and null when the body has null or no field", async () => {
     const { call, client } = await setup();
-    const error = "The release has no PR list: git cannot read the PRs since 111111111111: git log exited with 128.";
+    const error = "The release has no PR list: the supervisor cannot read the PRs since 111111111111: git log exited with 128.";
     const failed = await startRelease(client);
     const withError = await client.releases.finish(failed.run.id, { status: "failed", sha: SHA2, failedStep: "make up", prs: [], prsError: error });
     expect(withError).toMatchObject({ status: "failed", prs: [], prsError: error });

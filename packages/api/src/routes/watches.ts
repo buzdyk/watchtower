@@ -37,6 +37,7 @@ import {
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import {
+  type DoneReason,
   draftDocs,
   drafts,
   extractions,
@@ -226,10 +227,11 @@ function laterRound(store: Store) {
 // a finding with a disputed answer. An open finding of a review whose reviewer run is stopped does not block: no
 // verdict comes from that run. An open finding of a round with a later round on the same repo and PR does not block:
 // the later round replaces it, as in the merge check of the runner. A message that waits for the agent blocks, because
-// it resumes the run (messageWaits: after a merge, only a message with a wakeup that waits). An answer that waits for
-// its run blocks, because the resume of a done watch fails. An extraction that the runner files is still
-// unfiled. The unfiled check is last, and the merged-PR check of the runner matches its text with isUnfiledBlock: when
-// it is the block, the runner files the leftover extractions (ADR 0016).
+// it resumes the run (messageWaits: after a merge, or while the store has the issue closed, only a message with a
+// wakeup that waits). An answer that waits for its run blocks, because the resume of a done watch fails. An
+// extraction that the runner files is still unfiled. The unfiled check is last, and the merged-PR check of the
+// runner matches its text with isUnfiledBlock: when it is the block, the runner files the leftover extractions
+// (ADR 0016).
 // skip: a run that does not block.
 export async function doneBlocker(store: Store, watch: Watch, skip?: string): Promise<string | null> {
   const run = await first(
@@ -303,15 +305,16 @@ export type DoneBy = { actor: Actor; via: Via };
 // waits close (closeWaits), and a watch with no PR drops its waiting checks (dropChecks). A done watch keeps its
 // doneAt. A blocker keeps the watch open: a later event tries the close again. True when the watch closed.
 // The close is a close of Watch Tower (ADR 0040): doneBy is watchtower and doneVia is null. The act that comes
-// before it, for example the Drop of the user, keeps its own writer.
-export async function closeIfNoBlocker(tx: Store, watchId: string, at: string): Promise<boolean> {
+// before it, for example the Drop of the user, keeps its own writer. reason: the doneReason of the close, null by
+// default.
+export async function closeIfNoBlocker(tx: Store, watchId: string, at: string, reason: DoneReason | null = null): Promise<boolean> {
   const watch = await requireWatch(tx, watchId);
   if (watch.doneAt || (await doneBlocker(tx, watch))) return false;
   await closeWaits(tx, watch.id);
   await dropChecks(tx, watch);
   await tx
     .update(watches)
-    .set({ doneAt: at, doneBy: "watchtower", doneVia: null, doneReason: null })
+    .set({ doneAt: at, doneBy: "watchtower", doneVia: null, doneReason: reason })
     .where(eq(watches.id, watch.id));
   return true;
 }
@@ -507,20 +510,22 @@ async function startRun(store: Store, id: string, input: { kind: StartKind; prom
   return insertRun(store, watch, input.kind, input.prompt, { fromSighting: false });
 }
 
-// The PR of the watch. A new URL replaces the PR and its time. A new PR also clears prMergedAt, mergeDoneAt and mergeVerdict:
-// the merge of the new PR can end the watch. A new URL of the same PR (samePr), for example after a rename of
-// the repo, keeps them. The same URL again writes nothing. A done watch takes it too: the PR is a record of the
-// watch, and starts no run. The time is openedAt when the caller gives it, else the time of the call.
-async function setPr(store: Store, id: string, prUrl: string, openedAt?: string): Promise<Watch> {
+// The PR of the watch. A new PR clears prMergedAt, mergeDoneAt and mergeVerdict: its merge can end the watch.
+// A new URL of the same PR (samePr), for example after a rename of the repo, keeps them. The same URL writes nothing.
+// A done watch takes it too: it starts no run. The time is openedAt, else the time of the call.
+// With expectedPrUrl, it writes only while the stored URL is exactly expectedPrUrl, else it gives the stored watch:
+// a PR that another call set after the caller's read stays.
+async function setPr(store: Store, id: string, prUrl: string, openedAt?: string, expectedPrUrl?: string): Promise<Watch> {
   const watch = await requireWatch(store, id);
+  if (expectedPrUrl !== undefined && watch.prUrl !== expectedPrUrl) return watch;
   if (watch.prUrl === prUrl) return watch;
   const merge = watch.prUrl && samePr(watch.prUrl, prUrl) ? {} : { prMergedAt: null, mergeDoneAt: null, mergeVerdict: null };
   const [row] = await store
     .update(watches)
     .set({ prUrl, prOpenedAt: openedAt ?? now(), ...merge })
-    .where(eq(watches.id, watch.id))
+    .where(and(eq(watches.id, watch.id), expectedPrUrl !== undefined ? eq(watches.prUrl, expectedPrUrl) : undefined))
     .returning(watchFields);
-  return row!;
+  return row ?? requireWatch(store, id);
 }
 
 // Sets or clears the fullHandoff flag of the watch (ADR 0031). A done watch takes it too: the flag starts no run.
@@ -660,8 +665,8 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
       return c.json(watch satisfies Watch);
     })
     .post("/:id/pr", async (c) => {
-      const { prUrl, openedAt } = await readBody(c, SetWatchPr);
-      const watch = await db.write((tx) => setPr(tx, c.req.param("id"), prUrl, openedAt));
+      const { prUrl, openedAt, expectedPrUrl } = await readBody(c, SetWatchPr);
+      const watch = await db.write((tx) => setPr(tx, c.req.param("id"), prUrl, openedAt, expectedPrUrl));
       return c.json(watch satisfies Watch);
     })
     .post("/:id/full-handoff", async (c) => {
