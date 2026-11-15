@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { wakeups } from "../src/db/schema.ts";
-import { issueInput, setup, syncTodo, TOKEN } from "./helpers.ts";
+import { END_RUNNER, issueInput, setup, syncTodo, TOKEN } from "./helpers.ts";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 
@@ -28,7 +28,7 @@ async function watchWithRun(
   await start(client, run.id);
   // The run is running already: a second change to running is a 409.
   const { status, ...rest } = state;
-  return { watch, run: await client.runs.update(run.id, status === "running" ? rest : state) };
+  return { watch, run: await client.runs.update(run.id, status === "running" ? rest : { ...state, runner: END_RUNNER }) };
 }
 
 describe("watch messages", () => {
