@@ -102,11 +102,16 @@ or has commits that `origin/main` does not have.
 `op_check` and `op_execute` of `pull` and `release` also refuse a checkout with `.git/index.lock`:
 the merge fails on it with exit 128. Git removes the lock on SIGTERM, but not on SIGKILL, so a
 merge that timed out can leave it. The supervisor scans `/proc` for the processes with comm `git`
-whose cwd is the checkout or a path in it, other than the supervisor, after its own git reads. With
-none, the lock is stale, and the blocker tells a person to check with `pgrep -a git`, then
-`rm .git/index.lock`. With one, or with a `git` process whose cwd cannot be read, the lock is held,
-and the blocker names the pids and tells a person to wait and not to remove the lock. When `/proc`
-cannot be read, the blocker gives the error and the steps of a stale lock with the check first.
+whose cwd is the checkout or a path in it, other than the supervisor, after its own git reads. A
+path in a nested repo or worktree does not count: the nearest directory with a `.git` entry from
+the cwd up must be the checkout. A zombie process (state `Z` or `X` in `/proc/<pid>/stat`) does not
+count. With none, the lock is stale: no git process of this container runs in the checkout. The
+scan does not see a git on the host, for example `git commit` in an IDE, through the bind mount of
+the checkout. So the blocker tells a person to check git on the host too, an IDE or a terminal,
+then `rm .git/index.lock`. With one, or with a live `git` process whose cwd cannot be read, the
+lock is held, and the blocker names the pids and tells a person to wait and not to remove the
+lock. When `/proc` cannot be read, the blocker gives the error and the steps of a stale lock with
+the check first.
 The supervisor never removes the lock. `runner` and `up` do not read it. A lock age is no rule:
 `git commit` with an open editor holds the lock for as long as the editor is open.
 
