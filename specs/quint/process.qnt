@@ -471,13 +471,10 @@ module process {
     w' = setPr(w, runWatch.get(r), q => { ...q, pushedAt: w.clock }).tick(),
   }
 
-  // A turn of a run of each kind on the open PR of its watch. The api opens a round only for a handoff run
-  // (packages/api/src/routes/reviews.ts), and the runner gives open_review and close_review only to a handoff run
-  // (packages/runner/src/tools.ts).
-  def canOpenReview(r: int): bool = and {
-    at(r).inTurn, pr(runWatch.get(r)).status == PrOpen,
-    at(r).kind == Handoff,
-  }
+  // A turn of a handoff run on the open PR of its watch. The api holds the same rule: it opens a round only for a
+  // handoff run (packages/api/src/routes/reviews.ts). The runner tools hold it too: the runner gives open_review and
+  // close_review only to a handoff run (packages/runner/src/tools.ts).
+  def canOpenReview(r: int): bool = inHandoffTurn(r)
   // The api closes a round only for its reviewer run, and only for a handoff run.
   def canCloseReview(r: int): bool = canOpenReview(r) and pr(runWatch.get(r)).roundBy == r
 
