@@ -216,6 +216,12 @@ describe("the bundle pages", () => {
     }
   });
 
+  it("on a phone the open file of the editor stops below the sticky top bar after a scroll to it", () => {
+    // The top bar is sticky below 768px and is about 62px high: 4.5rem is 72px.
+    expect(css).toMatch(/\.topbar\s*\{[^}]*position:\s*sticky[^}]*top:\s*0/);
+    expect(css).toMatch(/@media \(max-width: 767px\)\s*\{\s*\.bundle-editor-main\s*\{[^}]*scroll-margin-top:\s*4\.5rem/);
+  });
+
   it("a link that is the primary action has the look of a primary button", () => {
     expect(css).toMatch(/button\.primary,\s*a\.primary\s*\{/);
   });

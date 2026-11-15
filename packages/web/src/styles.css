@@ -2445,6 +2445,14 @@ a.secondary {
   margin-top: 0;
 }
 
+/* On a phone a pick of a file scrolls the open file to the top of the screen. The sticky top bar is about 62 px
+   high there, so the margin keeps the Path field below the bar. */
+@media (max-width: 767px) {
+  .bundle-editor-main {
+    scroll-margin-top: 4.5rem;
+  }
+}
+
 /* The note and Save stay at the bottom of the screen while the content scrolls. They are on one line, under the
    messages of a save. */
 .bundle-save-bar {
