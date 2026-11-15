@@ -22,7 +22,7 @@ describe("the chat page", () => {
     const v = view(client, "/chats/c1");
     expect(await v.findByRole("heading", { level: 1, name: "Chat" })).toBeInTheDocument();
     expect(await v.findByText("The runner restarts after each crash.")).toBeInTheDocument();
-    expect(v.getByText("Look into the logs")).toBeInTheDocument();
+    expect(v.getAllByText("Look into the logs").length).toBeGreaterThan(0);
     // The suggestion card of the agent, in the messages.
     expect(await v.findByText("It unblocks the proofs in runs.")).toBeInTheDocument();
     expect(v.getByRole("form", { name: "Send a message" })).toBeInTheDocument();
@@ -171,7 +171,7 @@ describe("the chat page", () => {
     expect(v.getByRole("button", { name: "Opening…" })).toBeDisabled();
     // The key of ChatView gives the page of c2 a new ChatView, so the Open button of c1 is not on the page.
     await user.click(v.getAllByRole("link", { name: /^Chats\b/ })[0]!);
-    await user.click(await v.findByRole("link", { name: "Other chat" }));
+    await user.click(within(await v.findByRole("article", { name: "Other chat" })).getByRole("link", { name: "Other chat" }));
     expect(await v.findByRole("button", { name: "Close" })).toBeInTheDocument();
     (document.activeElement as HTMLElement | null)?.blur();
     expect(document.body).toHaveFocus();
@@ -470,13 +470,21 @@ describe("the watch page of a moved chat", () => {
 });
 
 describe("the Chats page", () => {
+  it("shows no extraction text on a card of a chat with no extractions", async () => {
+    const v = view(fakeClient({ chats: async () => [chatListItem({ extractions: { filed: 0, total: 0 } })] }), "/chats");
+    const row = await v.findByRole("article", { name: "Look into the logs" });
+    expect(within(row).queryByRole("img", { name: /extractions filed/ })).not.toBeInTheDocument();
+    expect(row.querySelector(".lucide-notebook-pen")).toBeNull();
+    expect(row).not.toHaveTextContent("0/0");
+  });
+
   it("lists the open chats of GET /chats, and the closed ones on Closed", async ({ signal }) => {
     const user = setupUser(signal);
     const client = fakeClient({
       chats: async (params) =>
         params?.closed
           ? [chatListItem({ id: "c2", title: "Old chat", closedAt: "2026-10-20T11:00:00.000Z", latestRun: { status: "done" } })]
-          : [chatListItem({ extractions: { filed: 0, total: 2 }, latestRun: { status: "waiting" } })],
+          : [chatListItem({ extractions: { filed: 1, total: 3 }, latestRun: { status: "waiting" } })],
     });
     const v = view(client, "/");
     // The count of Chats in the nav loads the open chats too. Clear its call, so the assertion below pins the call of the page.
@@ -485,7 +493,11 @@ describe("the Chats page", () => {
     await user.click(v.getAllByRole("link", { name: /^Chats\b/ })[0]!);
     const row = await v.findByRole("article", { name: "Look into the logs" });
     expect(within(row).getByRole("link", { name: "Look into the logs" })).toHaveAttribute("href", "/chats/c1");
-    expect(row).toHaveTextContent("2 unfiled");
+    // The extractions as filed/total, with the NotebookPen icon, in place of the unfiled badge.
+    const count = within(row).getByRole("img", { name: "1 of 3 extractions filed" });
+    expect(count).toHaveTextContent("1/3");
+    expect(count.querySelector("svg")).toHaveClass("lucide-notebook-pen");
+    expect(row).not.toHaveTextContent("unfiled");
     expect(row).toHaveTextContent("waiting");
     expect(client.chats.list).toHaveBeenCalledWith({ closed: false });
     await user.click(v.getByRole("button", { name: "Closed" }));
@@ -543,5 +555,67 @@ describe("links to a chat", () => {
     const event = feedEvent({ watchId: null, chatId: "c1", issue: null, watchTitle: "Look into the logs", text: "Chat run done." });
     const v = view(fakeClient({ feed: async () => ({ events: [event], next: null }) }), "/events");
     expect(await v.findByRole("link", { name: "Look into the logs" })).toHaveAttribute("href", "/chats/c1");
+  });
+});
+
+describe("the title of the chat", () => {
+  const titleLine = (v: View) => v.getByText("Logs of the runner crash", { selector: ".chat-title-text" });
+  const summary = (overrides: Parameters<typeof chatWithRuns>[0] = {}) =>
+    chatWithRuns({ title: "Logs of the runner crash", titleSource: "summary", ...overrides });
+
+  it("shows the heading Chat and the title on a line under it", async () => {
+    const v = view(fakeClient({ getChat: async () => summary() }), "/chats/c1");
+    const heading = await v.findByRole("heading", { level: 1, name: "Chat" });
+    const line = await v.findByText("Logs of the runner crash", { selector: ".chat-title-text" });
+    expect(heading.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(heading).not.toHaveTextContent("Logs of the runner crash");
+  });
+
+  it("has a Refresh button with the RefreshCw icon for a summary title", async () => {
+    const v = view(fakeClient({ getChat: async () => summary() }), "/chats/c1");
+    const button = await v.findByRole("button", { name: "Refresh the title" });
+    expect(button).toBeEnabled();
+    expect(button.querySelector("svg")).toHaveClass("lucide-refresh-cw");
+    expect(v.queryByText("A new title is on its way")).not.toBeInTheDocument();
+  });
+
+  it("disables the button while a new title is on its way", async () => {
+    const v = view(fakeClient({ getChat: async () => summary({ titleRefreshing: true }) }), "/chats/c1");
+    const button = await v.findByRole("button", { name: "Refresh the title" });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAccessibleDescription("A new title is on its way");
+    expect(v.getByText("A new title is on its way")).toBeVisible();
+  });
+
+  it("has no Refresh button for the title of the prompt", async () => {
+    const v = view(fakeClient({ getChat: async () => chatWithRuns({ titleSource: "prompt" }) }), "/chats/c1");
+    expect(await v.findByText("Look into the logs", { selector: ".chat-title-text" })).toBeInTheDocument();
+    expect(v.queryByRole("button", { name: "Refresh the title" })).not.toBeInTheDocument();
+  });
+
+  it("requests a new title with POST /chats/:id/title/refresh, and the button is then disabled", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = fakeClient({ getChat: async () => summary(), refreshChatTitle: async () => summary({ titleRefreshing: true }) });
+    const v = view(client, "/chats/c1");
+    await user.click(await v.findByRole("button", { name: "Refresh the title" }));
+    expect(client.chats.refreshTitle).toHaveBeenCalledWith("c1");
+    expect(await v.findByText("A new title is on its way")).toBeInTheDocument();
+    expect(v.getByRole("button", { name: "Refresh the title" })).toBeDisabled();
+    // The button is disabled, so the title line gets the focus.
+    expect(titleLine(v)).toHaveFocus();
+  });
+
+  it.for([
+    ["a 409", new ApiRequestError(409, { error: "the chat has no summary title" }), "the chat has no summary title"],
+    ["a failure", new Error("network down"), "network down"],
+  ] as const)("shows an alert after %s, and the button is enabled again", async ([, error, text], { signal }) => {
+    const user = setupUser(signal);
+    const client = fakeClient({ getChat: async () => summary(), refreshChatTitle: () => Promise.reject(error) });
+    const v = view(client, "/chats/c1");
+    const button = await v.findByRole("button", { name: "Refresh the title" });
+    await user.click(button);
+    expect(await v.findByRole("alert")).toHaveTextContent(`Could not refresh the title: ${text}`);
+    expect(button).toBeEnabled();
+    expect(button).toHaveFocus();
   });
 });

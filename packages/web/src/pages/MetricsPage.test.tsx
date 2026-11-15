@@ -1,9 +1,15 @@
-import { fireEvent, within } from "@testing-library/react";
+import { act, fireEvent, render, within } from "@testing-library/react";
+import { MemoryRouter, useLocation } from "react-router";
 import { ApiRequestError } from "@watchtower/contract";
-import { describe, expect, it, vi } from "vitest";
-import { fakeClient, setupUser, view, type View } from "../test/render.tsx";
-import { METRICS_PRS, TURN_PRS } from "../test/metricsFixture.ts";
-import { ESTIMATE_TITLE } from "./MetricsPage.tsx";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { runnerState } from "../test/fixtures.ts";
+import { App } from "../App.tsx";
+import { ChangesProvider } from "../changes.tsx";
+import { ClientProvider, type WebClient } from "../client.tsx";
+import { changes, fakeClient, setupUser, view, type View } from "../test/render.tsx";
+import { METRICS_PRS, metricsRun, TURN_PRS } from "../test/metricsFixture.ts";
+import { usage } from "../test/fixtures.ts";
+import { ESTIMATE_TITLE, PARTIAL_TITLE } from "./MetricsPage.tsx";
 
 const page = (v: View) => v.getByRole("region", { name: "Metrics" });
 const group = (v: View, name: RegExp) => within(page(v)).getByRole("region", { name });
@@ -15,6 +21,33 @@ const rows = (t: HTMLElement) =>
     .map((r) => within(r).getAllByRole("cell").map((c) => c.textContent));
 const RANGE = "/metrics?from=2026-11-01&to=2026-11-15";
 
+// The page at path, and the path and the search of the URL after each change.
+function viewAt(client: WebClient, path: string) {
+  const at = { current: "" };
+  const Probe = () => {
+    const location = useLocation();
+    at.current = location.pathname + location.search;
+    return null;
+  };
+  const v = within(
+    render(
+      <ClientProvider client={client}>
+        <ChangesProvider source={changes}>
+          <MemoryRouter initialEntries={[path]}>
+            <App />
+            <Probe />
+          </MemoryRouter>
+        </ChangesProvider>
+      </ClientProvider>,
+    ).container,
+  );
+  return { v, at };
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 describe("Metrics page", () => {
   it("loads the merged PRs of the team for the range of the URL, and links from the nav", async () => {
     const prs = vi.fn(() => Promise.resolve(METRICS_PRS));
@@ -22,13 +55,14 @@ describe("Metrics page", () => {
     await within(page(v)).findByRole("region", { name: /^wt v1/ });
     expect(prs).toHaveBeenCalledWith({ team: "WT", from: "2026-11-01T00:00:00.000Z", to: "2026-11-15T23:59:59.999Z" });
     expect(within(v.getByRole("navigation", { name: "Main" })).getByRole("link", { name: "Metrics" })).toHaveAttribute("href", "/metrics");
-    expect(v.getByLabelText("Merged from")).toHaveValue("2026-11-01");
-    expect(v.getByLabelText("to")).toHaveValue("2026-11-15");
+    expect(v.getByLabelText("Merged from (UTC)")).toHaveValue("2026-11-01");
+    expect(v.getByLabelText("to (UTC)")).toHaveValue("2026-11-15");
   });
 
   it("Time: shows the groups with their PR counts, the p50 and the p90 by day, and the estimate mark of a resumed run", async () => {
     const v = view(fakeClient({ metricsPrs: () => Promise.resolve(METRICS_PRS) }), RANGE);
     await within(page(v)).findByRole("region", { name: /^wt v1/ });
+    expect(table(group(v, /^wt v1/), /By day/)).toHaveAccessibleName("By day of the merge (UTC, p50 / p90)");
     expect(within(page(v)).getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
       "wt v2 · 0 PRs",
       "wt v1 · 2 PRs",
@@ -36,17 +70,21 @@ describe("Metrics page", () => {
       "none: no bundle version · 1 PR",
     ]);
     const v1 = group(v, /^wt v1/);
-    expect(rows(table(v1, /By day/))).toEqual([["2026-11-14", "2", "2h 0m / 3h 0m", "1m 0s / 6m 0s", "≈5m 0s / 40m 0s", "0ms / 0ms", "1h 14m / 2h 54m"]]);
+    expect(rows(table(v1, /By day/))).toEqual([["2026-11-14", "2", "2h 0m / 3h 0m", "1m 0s / 6m 0s", "≈estimate 5m 0s / 40m 0s", "0ms / 0ms", "1h 14m / 2h 54m"]]);
     expect(rows(table(v1, /Runs by kind/))).toEqual([
       ["scoping", "3", "2m 0s / 5m 0s", "8m 0s / 10m 0s"],
-      ["dev", "1", "1m 0s / 1m 0s", "≈30m 0s / 30m 0s"],
+      ["dev", "1", "1m 0s / 1m 0s", "≈estimate 30m 0s / 30m 0s"],
     ]);
     const prRows = rows(table(v1, "PRs"));
     expect(prRows).toEqual([
       ["WT-4 #4", "3h 0m", "1m 0s", "5m 0s", "0ms", "2h 54m", "scoping 5m 0s"],
-      ["WT-1 #1", "2h 0m", "6m 0s", "≈40m 0s", "0ms", "1h 14m", "scoping 10m 0s, dev ≈30m 0s"],
+      ["WT-1 #1", "2h 0m", "6m 0s", "≈estimate 40m 0s", "0ms", "1h 14m", "scoping 10m 0s, dev ≈estimate 30m 0s"],
     ]);
     expect(within(table(v1, "PRs")).getAllByTitle(ESTIMATE_TITLE)).toHaveLength(2);
+    const wt1 = within(table(v1, "PRs")).getByRole("row", { name: /^WT-1/ });
+    // The accessible name has the hidden text and not the glyph. The name of each part is trimmed.
+    expect(within(wt1).getByRole("cell", { name: /^estimate\s?40m 0s$/ })).toBeInTheDocument();
+    for (const mark of within(wt1).getAllByTitle(ESTIMATE_TITLE)) expect(mark).toHaveAttribute("aria-hidden", "true");
     // The mixed PR has no run in its group: its runs are in wt v1, wt v2 and none.
     const mixed = group(v, /^mixed/);
     expect(within(mixed).queryByRole("table", { name: /Runs by kind/ })).not.toBeInTheDocument();
@@ -61,17 +99,17 @@ describe("Metrics page", () => {
   it("Time: splits a run with turns into the slot waits, the work and the waits between turns by reason, and keeps the estimate of a run with no turns", async () => {
     const v = view(fakeClient({ metricsPrs: () => Promise.resolve(TURN_PRS) }), RANGE);
     const v3 = await within(page(v)).findByRole("region", { name: /^wt v3/ });
-    expect(rows(table(v3, /By day/))).toEqual([["2026-11-12", "1", "4h 0m / 4h 0m", "6m 0s / 6m 0s", "≈1h 10m / 1h 10m", "2h 0m / 2h 0m", "44m 0s / 44m 0s"]]);
+    expect(rows(table(v3, /By day/))).toEqual([["2026-11-12", "1", "4h 0m / 4h 0m", "6m 0s / 6m 0s", "≈estimate 1h 10m / 1h 10m", "2h 0m / 2h 0m", "44m 0s / 44m 0s"]]);
     // The dev run has turns: its slot wait and its work are exact, with no estimate mark. The review run has none.
     expect(rows(table(v3, /Runs by kind/))).toEqual([
       ["dev", "1", "5m 0s / 5m 0s", "50m 0s / 50m 0s"],
-      ["review", "1", "1m 0s / 1m 0s", "≈20m 0s / 20m 0s"],
+      ["review", "1", "1m 0s / 1m 0s", "≈estimate 20m 0s / 20m 0s"],
     ]);
     expect(rows(table(v3, /Waits between turns by reason/))).toEqual([
       ["answer", "1", "1h 0m / 1h 0m"],
       ["usage limit", "1", "1h 0m / 1h 0m"],
     ]);
-    expect(rows(table(v3, "PRs"))).toEqual([["WT-5 #5", "4h 0m", "6m 0s", "≈1h 10m", "2h 0m", "44m 0s", "dev 50m 0s, review ≈20m 0s"]]);
+    expect(rows(table(v3, "PRs"))).toEqual([["WT-5 #5", "4h 0m", "6m 0s", "≈estimate 1h 10m", "2h 0m", "44m 0s", "dev 50m 0s, review ≈estimate 20m 0s"]]);
     expect(within(table(v3, "PRs")).getAllByTitle(ESTIMATE_TITLE)).toHaveLength(2);
   });
 
@@ -105,13 +143,13 @@ describe("Metrics page", () => {
     const v = view(fakeClient({ metricsPrs: prs }), RANGE);
     await within(page(v)).findByRole("region", { name: /^wt v1/ });
     // A date input takes no typed keys in jsdom.
-    fireEvent.change(v.getByLabelText("Merged from"), { target: { value: "2026-11-10" } });
+    fireEvent.change(v.getByLabelText("Merged from (UTC)"), { target: { value: "2026-11-10" } });
     await vi.waitFor(() =>
       expect(prs).toHaveBeenLastCalledWith({ team: "WT", from: "2026-11-10T00:00:00.000Z", to: "2026-11-15T23:59:59.999Z" }),
     );
   });
 
-  it("shows the error of the api, and a line for no merged PR", async () => {
+  it("shows the error of the api", async () => {
     const failed = view(
       fakeClient({ metricsPrs: () => Promise.reject(new ApiRequestError(400, { error: "validation failed" })) }),
       RANGE,
@@ -122,5 +160,85 @@ describe("Metrics page", () => {
   it("shows a line when no PR merged in the range", async () => {
     const v = view(fakeClient({}), RANGE);
     expect(await within(page(v)).findByText("No PR merged in this range.")).toBeVisible();
+  });
+
+  it("shows no metrics when the URL has NS and the runners do not load, and does not load the metrics of WT", async () => {
+    const prs = vi.fn(() => Promise.resolve(METRICS_PRS));
+    const v = view(fakeClient({ metricsPrs: prs, runners: () => Promise.reject(new Error("down")) }), `${RANGE}&team=NS`);
+    expect(await within(page(v)).findByRole("alert")).toHaveTextContent("Could not load the teams. The metrics of NS do not show.");
+    await act(async () => {});
+    expect(prs).not.toHaveBeenCalled();
+  });
+
+  it("loads the metrics of NS only, when the URL has NS and the runners load with NS", async () => {
+    const prs = vi.fn(() => Promise.resolve(METRICS_PRS));
+    const v = view(fakeClient({ metricsPrs: prs, runners: async () => [runnerState("NS"), runnerState("WT")] }), `${RANGE}&team=NS`);
+    await within(page(v)).findByRole("region", { name: /^wt v1/ });
+    expect(prs).toHaveBeenCalledWith({ team: "NS", from: "2026-11-01T00:00:00.000Z", to: "2026-11-15T23:59:59.999Z" });
+    expect(prs).not.toHaveBeenCalledWith(expect.objectContaining({ team: "WT" }));
+  });
+
+  it("marks the time and the cost of a PR with a run that is not over as at least the value", async ({ signal }) => {
+    const user = setupUser(signal);
+    const pr = METRICS_PRS[3]!;
+    const running = metricsRun("r32", "2026-11-13T07:00:00.000Z", 2, 0, {
+      status: "running",
+      endedAt: null,
+      spanMs: null,
+      usage: usage({ inputTokens: 1000, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, costUsd: 0.3, queries: 1 }),
+    });
+    const v = view(fakeClient({ metricsPrs: () => Promise.resolve([{ ...pr, runs: [...pr.runs, running] }]) }), RANGE);
+    const none = await within(page(v)).findByRole("region", { name: /^none/ });
+    const timeRow = within(table(none, "PRs")).getAllByRole("row")[1]!;
+    const [, , , runs, , other] = within(timeRow).getAllByRole("cell");
+    expect(runs).toHaveTextContent("≥at least 40m 0s");
+    expect(within(runs!).getByTitle(PARTIAL_TITLE)).toHaveAttribute("aria-hidden", "true");
+    expect(other).toHaveTextContent(/^≈/);
+    await user.click(v.getByRole("tab", { name: "Cost" }));
+    const costRow = within(table(group(v, /^none/), "PRs")).getAllByRole("row")[1]!;
+    const cost = within(costRow).getAllByRole("cell")[4]!;
+    expect(cost).toHaveTextContent("≥at least $0.30");
+    expect(within(cost).getByTitle(PARTIAL_TITLE)).toBeInTheDocument();
+  });
+
+  it("uses the default range for a day in the URL that is not a day of the calendar", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-15T12:00:00.000Z"));
+    const prs = vi.fn(() => Promise.resolve(METRICS_PRS));
+    const v = view(fakeClient({ metricsPrs: prs }), "/metrics?to=2026-13-01");
+    await within(page(v)).findByRole("region", { name: /^wt v1/ });
+    expect(prs).toHaveBeenCalledWith({ team: "WT", from: "2026-10-16T00:00:00.000Z", to: "2026-11-15T23:59:59.999Z" });
+    expect(v.getByLabelText("to (UTC)")).toHaveValue("2026-11-15");
+  });
+
+  it("loads the metrics of the picked team, and puts the team in the URL", async ({ signal }) => {
+    const user = setupUser(signal);
+    const prs = vi.fn(() => Promise.resolve(METRICS_PRS));
+    const { v, at } = viewAt(fakeClient({ metricsPrs: prs, runners: async () => [runnerState("NS"), runnerState("WT")] }), RANGE);
+    const picker = await v.findByLabelText("Team");
+    expect(picker).toHaveValue("WT");
+    await user.selectOptions(picker, "NS");
+    await vi.waitFor(() => expect(prs).toHaveBeenLastCalledWith({ team: "NS", from: "2026-11-01T00:00:00.000Z", to: "2026-11-15T23:59:59.999Z" }));
+    expect(new URLSearchParams(at.current.split("?")[1]).get("team")).toBe("NS");
+  });
+
+  it("loads the last 30 days up to today with no range in the URL", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-15T12:00:00.000Z"));
+    const prs = vi.fn(() => Promise.resolve(METRICS_PRS));
+    const v = view(fakeClient({ metricsPrs: prs }), "/metrics");
+    await within(page(v)).findByRole("region", { name: /^wt v1/ });
+    expect(prs).toHaveBeenCalledWith({ team: "WT", from: "2026-10-16T00:00:00.000Z", to: "2026-11-15T23:59:59.999Z" });
+  });
+
+  it("selects the Cost tab with ArrowRight on the Time tab, and puts the tab in the URL", async ({ signal }) => {
+    const user = setupUser(signal);
+    const { v, at } = viewAt(fakeClient({ metricsPrs: () => Promise.resolve(METRICS_PRS) }), RANGE);
+    await within(page(v)).findByRole("region", { name: /^wt v1/ });
+    await user.click(v.getByRole("tab", { name: "Time" }));
+    await user.keyboard("{ArrowRight}");
+    expect(v.getByRole("tab", { name: "Cost" })).toHaveAttribute("aria-selected", "true");
+    expect(v.getByRole("tab", { name: "Cost" })).toHaveFocus();
+    expect(new URLSearchParams(at.current.split("?")[1]).get("tab")).toBe("cost");
   });
 });

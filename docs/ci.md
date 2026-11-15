@@ -10,6 +10,17 @@ The check runs on each PR and on each push to `main`. It runs `pnpm install --fr
 `pnpm test` runs 2 packages at a time, each with at most 2 vitest workers (`VITEST_MAX_WORKERS=2`).
 `make test` runs the same `pnpm test` in a checkout, without the state of make in its env.
 
+The `vitest.config.ts` of each package sets `maxWorkers` from `vitest.shared.ts`. For web, the
+config is `packages/web/vite.config.ts`. With `VITEST_MAX_WORKERS` unset or empty, the cap is 2. A
+positive integer sets the cap. Another value stops vitest with an error. Vitest looks for its
+config only in the directory where it starts, not in the parent directories. Thus the config
+applies only to a vitest that starts in the package directory, also a targeted
+`vitest run <file>`. A vitest that starts in a subdirectory of a package, or at the repo root, has
+no config. When `VITEST_MAX_WORKERS` is not set, that vitest uses the default of vitest: about one
+worker for each core. Vitest reads a non-empty `VITEST_MAX_WORKERS` itself, in each directory. The
+runner gives `VITEST_MAX_WORKERS=2` to the env of each run. `test/vitest-cap.sh` checks the cap of
+each package.
+
 The repo variable `CI_RUNNER` selects the runner. A change of the variable needs no commit.
 The case of the value does not matter.
 

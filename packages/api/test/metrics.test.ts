@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { type Client, type CreateUsage, drainedError, MetricsPr } from "@watchtower/contract";
-import { bundles, bundleVersions, runs, runTurns, watches } from "../src/db/schema.ts";
+import { bundles, bundleVersions, runs, runTurns, wakeups, watches } from "../src/db/schema.ts";
 import { agentRun, setup, syncTodo } from "./helpers.ts";
 
 const RUNNER = randomUUID();
@@ -133,8 +133,11 @@ describe("GET /metrics/prs", () => {
     const { client } = await setup();
     const recent = (await client.watches.create({ issue: "WT-1" })).run;
     const old = (await client.watches.create({ issue: "WT-2" })).run;
+    const future = (await client.watches.create({ issue: "WT-3" })).run;
     await merge(client, recent.watchId!, 1, new Date(Date.now() - 29 * 86_400_000).toISOString());
     await merge(client, old.watchId!, 2, new Date(Date.now() - 31 * 86_400_000).toISOString());
+    // A merge after now is out of the range.
+    await merge(client, future.watchId!, 3, new Date(Date.now() + 86_400_000).toISOString());
     expect((await client.metrics.prs({ team: "WT" })).map((p) => p.prUrl)).toEqual([PR(1)]);
   });
 
@@ -218,6 +221,29 @@ describe("GET /metrics/prs", () => {
     expect(runOf(PR(2))).toMatchObject({ id: old.id, turns: null });
   });
 
+  it("does not mark resumed a run whose turn wakeup came after its end, or was not acked or not delivered", async () => {
+    const { client, db } = await setup();
+    const cases = [
+      { issue: "WT-1", at: "2026-11-10T08:40:00.000Z", ackedAt: "2026-11-10T08:41:00.000Z", delivered: true, resumed: true },
+      { issue: "WT-2", at: "2026-11-10T09:00:00.000Z", ackedAt: "2026-11-10T09:01:00.000Z", delivered: true, resumed: false },
+      { issue: "WT-3", at: "2026-11-10T08:40:00.000Z", ackedAt: null, delivered: true, resumed: false },
+      { issue: "WT-4", at: "2026-11-10T08:40:00.000Z", ackedAt: "2026-11-10T08:41:00.000Z", delivered: false, resumed: false },
+      { issue: "WT-5", at: "2026-11-10T08:00:30.000Z", ackedAt: "2026-11-10T08:41:00.000Z", delivered: true, resumed: false },
+    ];
+    // Each run: claimed at 08:01, done at 08:50. Each has one drained wakeup at its time.
+    const ids: string[] = [];
+    for (const [i, c] of cases.entries()) {
+      const { run } = await client.watches.create({ issue: c.issue });
+      await times(db, run.id, { createdAt: "2026-11-10T08:00:00.000Z", claimedAt: "2026-11-10T08:01:00.000Z", statusAt: "2026-11-10T08:50:00.000Z" }, { status: "done" });
+      await db.insert(wakeups).values({ id: randomUUID(), runId: run.id, reason: "drained", refId: run.id, createdAt: c.at, ackedAt: c.ackedAt, delivered: c.delivered });
+      await merge(client, run.watchId!, i + 1, "2026-11-10T10:00:00.000Z");
+      ids.push(run.id);
+    }
+    const prs = await client.metrics.prs(range);
+    const resumedOf = (n: number) => prs.find((p) => p.prUrl === PR(n))!.runs[0]!;
+    expect(cases.map((c, i) => [c.issue, resumedOf(i + 1).id, resumedOf(i + 1).resumed])).toEqual(cases.map((c, i) => [c.issue, ids[i], c.resumed]));
+  });
+
   it("leaves out a run of kind chat", async () => {
     const { client, db } = await setup();
     await syncTodo(client);
@@ -228,6 +254,13 @@ describe("GET /metrics/prs", () => {
     await merge(client, run.watchId!, 1, new Date().toISOString());
     const [pr] = await client.metrics.prs({ team: "WT" });
     expect(pr!.runs.map((r) => r.id)).toEqual([run.id]);
+  });
+
+  it("gives 200 for an early to with no from: the default from is not before the year 1", async () => {
+    const { call } = await setup();
+    const early = await call("GET", "/metrics/prs?team=WT&to=0001-01-05T00:00:00.000Z");
+    expect(early.status).toBe(200);
+    expect(early.body).toEqual([]);
   });
 
   it("gives 400 for from after to, a date that is not valid, or no team", async () => {
