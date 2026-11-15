@@ -15,7 +15,7 @@ import { worktreeOf } from "./worktree.ts";
 // a worktree. A repo with no stack (docs/target-repo.md) gets the snapshot, and no report to a run.
 export type StackReportPort = {
   // One pass over the worktrees. An abort of the signal kills the docker command that runs, and sends no more PUT.
-  // While leaseGone gives true (a lapse of the lease), the pass sends no PUT: another runner can hold the lease.
+  // While leaseGone gives true (no held renew of the lease), the pass sends no PUT: another runner can hold the lease.
   report: (signal: AbortSignal, leaseGone?: () => boolean) => Promise<void>;
 };
 

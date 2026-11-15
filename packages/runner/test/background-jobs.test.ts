@@ -219,7 +219,7 @@ describe("createDiskJob", () => {
     const port = { minFree: 10, check: vi.fn(() => check.promise) };
     const report = vi.fn(async () => {});
     const client = { disk: { report } } as unknown as TeamClient;
-    // Only the report reads leaseGone. A report while gone is true counts.
+    // Counts each report that the job sends while gone is true.
     let reportsInLapse = 0;
     const leaseGone = vi.fn(() => gone);
     report.mockImplementation(async () => {
