@@ -80,8 +80,8 @@ export function runTime(run: MetricsRun): RunTime {
 // The time and the cost of a set of runs. timed: the runs with a span. logged: the runs with a turn log (turns not
 // null). betweenMs: the waits between the turns of the logged runs; with no logged run, the waits are not known.
 // estimate: a resumed run from before the turn log (turns null) with a span counts in spanMs, so spanMs includes the
-// waits between its turns. betweenEstimate: a claimed run from before the turn log (turns null) is in the set with a
-// logged run, so betweenMs does not include the waits between the turns of that run. open: the runs that are not over
+// waits between its turns. betweenEstimate: a run from before the turn log (turns null) that resumed or is open is in
+// the set with a logged run, so betweenMs does not include the waits between the turns of that run. open: the runs that are not over
 // (no endedAt). Such a run can get more time and usage, so spanMs, betweenMs, tokens and costUsd are at least the
 // values. queued: the open runs with no claim. Such a run has no slot wait, so slotWaitMs is at least the value.
 export type RunTotals = {
@@ -114,7 +114,7 @@ export function runTotals(runs: MetricsRun[]): RunTotals {
     spanMs: sum(times.map((t) => t.spanMs ?? 0)),
     betweenMs: sum(times.flatMap((t) => t.waits.map((w) => w.ms))),
     estimate: times.some((t) => t.estimate),
-    betweenEstimate: runs.some((r) => r.turns !== null) && runs.some((r) => r.turns === null),
+    betweenEstimate: runs.some((r) => r.turns !== null) && runs.some((r) => r.turns === null && (r.resumed || r.endedAt === null)),
     tokens: sum(runs.map(tokensOf)),
     costUsd: sum(runs.map(costOf)),
   };

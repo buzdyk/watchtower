@@ -297,11 +297,12 @@ describe("Metrics page", () => {
     const [, , , runs, between, other] = within(timeRow).getAllByRole("cell");
     expect(runs).toHaveTextContent("≥at least 43m 0s");
     expect(within(runs!).getByTitle(PARTIAL_TITLE)).toHaveAttribute("aria-hidden", "true");
-    // The PR also has a run from before the turn log, so its waits between turns are an estimate.
-    expect(between).toHaveTextContent("≥at least ≈estimate 10m 0s");
+    // The PR also has a run from before the turn log. That run did not resume and is over, so it has no wait between
+    // turns, and the waits between turns are not an estimate.
+    expect(between).toHaveTextContent(/^≥at least 10m 0s$/);
     expect(within(between!).getByTitle(PARTIAL_TITLE)).toBeInTheDocument();
     const dayBetween = within(within(table(none, /By day/)).getAllByRole("row")[1]!).getAllByRole("cell")[5]!;
-    expect(dayBetween).toHaveTextContent("≥at least ≈estimate 10m 0s / 10m 0s");
+    expect(dayBetween).toHaveTextContent(/^≥at least 10m 0s \/ 10m 0s$/);
     expect(other).toHaveTextContent(/^≈/);
     await user.click(v.getByRole("tab", { name: "Cost" }));
     const costRow = within(table(group(v, /^none/), "PRs")).getAllByRole("row")[1]!;

@@ -1,6 +1,6 @@
 import type { MetricsTurn } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
-import { byDay, groupsOf, percentile, prGroup, prStats, reworkTotals, runTime, waitsByReason } from "./metrics.ts";
+import { byDay, groupsOf, percentile, prGroup, prStats, reworkTotals, runTime, runTotals, waitsByReason } from "./metrics.ts";
 import { METRICS_PRS, metricsRun, TURN_PRS } from "./test/metricsFixture.ts";
 
 const MIN = 60_000;
@@ -113,6 +113,14 @@ describe("runTime", () => {
     const pr = { ...TURN_PRS[0]!, createdAt: iso("10:00"), mergedAt: iso("12:00"), runs: [review, answer] };
     expect(prStats(pr)).toMatchObject({ otherMs: 80 * MIN, otherClamped: false, totals: { slotWaitMs: 3 * MIN, spanMs: 37 * MIN, betweenMs: 0 } });
     expect(waitsByReason(pr.runs)).toEqual([]);
+  });
+
+  it("makes the waits between turns an estimate only with a run from before the turn log that resumed or is not over", () => {
+    const [dev, review] = TURN_PRS[0]!.runs;
+    const ended = { ...review!, resumed: false };
+    expect(runTotals([dev!, ended]).betweenEstimate).toBe(false);
+    expect(runTotals([dev!, { ...ended, resumed: true }]).betweenEstimate).toBe(true);
+    expect(runTotals([dev!, { ...ended, status: "running", endedAt: null }]).betweenEstimate).toBe(true);
   });
 
   it("counts the waits between turns out of the other time of the PR", () => {
