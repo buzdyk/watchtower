@@ -3228,12 +3228,13 @@ html:has(.settings-save) {
   text-align: left;
   vertical-align: top;
   border-bottom: 1px solid var(--gray-6);
+  /* A time such as 1h 41m / 7h 11m stays on one line: the table scrolls to the side. */
+  white-space: nowrap;
 }
 
 .metrics-table th {
   color: var(--gray-11);
   font-weight: 600;
-  white-space: nowrap;
 }
 
 .metrics-estimate {
