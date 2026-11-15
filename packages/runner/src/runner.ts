@@ -31,6 +31,7 @@ import { branchFilesOf, createOrder } from "./order.ts";
 import type { RunnerIdentity } from "./identity.ts";
 import type { RunnerRepos } from "./repos.ts";
 import { createRunWorktree } from "./run-worktree.ts";
+import { createSamePrOfRepo } from "./same-pr.ts";
 import { createSyncJob } from "./sync-job.ts";
 import { createWebSearch, type WebSearch } from "./search.ts";
 import { createToolset } from "./tools.ts";
@@ -273,6 +274,9 @@ export function createRunner({
   const diskJob = disk && createDiskJob({ client, port: disk, diskReportMs, now, log });
   // The sweep and the report of the stacks.
   const stacksJob = createStacksJob({ stacks, stackSweepMs, stacksReport, stackReportMs, now, log });
+  // The match of the open PR of a branch to the PR of the watch, with one cache of the repo names for the merge check
+  // and the turns (same-pr.ts).
+  const samePrOfRepo = createSamePrOfRepo({ github, cwd: worktrees.root });
   // The PR flow (pr-flow.ts).
   const prFlow = createPrFlow({
     client,
@@ -283,6 +287,7 @@ export function createRunner({
     queue: fetchQueue,
     prBase,
     repos,
+    samePrOfRepo,
     mergeMs,
     maxMergeRuns,
     settings: settings.current,
@@ -310,6 +315,7 @@ export function createRunner({
     linear,
     github,
     queuedGithub,
+    samePrOfRepo,
     root: worktrees.root,
     prBase,
     env,
