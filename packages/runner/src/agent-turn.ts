@@ -449,6 +449,8 @@ export function createAgentTurn({
             settingSources: CHAT_SETTINGS,
             ...plugin,
             mcpServers: { [SERVER]: runServer(tools.tools) },
+            // No strictMcpConfig: a chat also loads the MCP servers of the settings, of plugins and of the claude.ai
+            // connectors, because a person leads it (ADR 0019).
             tools: CHAT_TOOLS,
             disallowedTools: CHAT_DISALLOWED,
             allowedTools: runToolNames(tools.tools),

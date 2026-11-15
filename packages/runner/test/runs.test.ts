@@ -8353,7 +8353,6 @@ describe("chats", () => {
     await runner.idle();
     const options = calls[0]!.options;
     expect(options.settingSources).toEqual(["user", "project", "local"]);
-    expect(options.strictMcpConfig).toBeUndefined();
     // The linear server of .mcp.json applies as it is.
     expect(Object.keys(options.mcpServers!)).toEqual(["watchtower"]);
     expect(options.tools).toEqual(["Read", "Glob", "Grep"]);
@@ -8365,6 +8364,14 @@ describe("chats", () => {
     expect(append(options)).toContain("The chat is read-only");
     expect(append(options)).not.toMatch(/Commit on main|push main/);
     expect(append(options)).not.toContain("Linear is read-only for you.");
+  });
+
+  // ADR 0019: a person leads a chat and uses the MCP servers of their own settings. A watch keeps strictMcpConfig.
+  it("loads the MCP servers of the settings, of plugins and of the claude.ai connectors, with no strictMcpConfig", async () => {
+    const { runner, calls } = setup({ queue: [chat()], env, script: chatDone });
+    await runner.claim();
+    await runner.idle();
+    expect(calls[0]!.options.strictMcpConfig).toBeUndefined();
   });
 
   it.each(["failed", "needs-auth"])("tells in the Linear note for %s to set LINEAR_TOKEN and rebuild the container", (status) => {
