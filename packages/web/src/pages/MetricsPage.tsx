@@ -40,7 +40,8 @@ function rangeOf(params: URLSearchParams, now = Date.now()) {
 }
 
 export const ESTIMATE_TITLE = "An estimate: the span of a resumed run from before the turn log includes the waits between its turns";
-export const BETWEEN_ESTIMATE_TITLE = "An estimate: this value does not include the waits between the turns of a run from before the turn log";
+const BETWEEN_ESTIMATE = "this value does not include the waits between the turns of a run from before the turn log";
+export const BETWEEN_ESTIMATE_TITLE = `An estimate: ${BETWEEN_ESTIMATE}`;
 export const OTHER_ESTIMATE_TITLE = "An estimate: a run is not over, so this time includes a part of the time of that run";
 export const OTHER_CLAMPED_TITLE = "An estimate: the slot waits, the runs and the waits between turns of a PR are longer than its time to merge, so its other time is 0";
 export const PARTIAL_TITLE = "A run is not over: the value is at least this";
@@ -216,6 +217,7 @@ function Groups({ prs, tab }: { prs: MetricsPr[]; tab: Tab }) {
   const groups = groupsOf(prs);
   const open = prs.some((pr) => pr.runs.some((r) => r.endedAt === null));
   const otherEstimate = groups.some((g) => g.prs.some((p) => p.otherEstimate));
+  const betweenEstimate = groups.some((g) => g.prs.some((p) => p.totals.betweenEstimate));
   return (
     <>
       <p className="metrics-note">
@@ -227,6 +229,7 @@ function Groups({ prs, tab }: { prs: MetricsPr[]; tab: Tab }) {
             longer than its time to merge.{" "}
           </>
         )}
+        {tab === "time" && betweenEstimate && <>≈ on Between turns: {BETWEEN_ESTIMATE}. </>}
         {tab !== "rework" && open && <>≥: {PARTIAL_TITLE.toLowerCase()}.</>}
       </p>
       {groups.map((g) => (

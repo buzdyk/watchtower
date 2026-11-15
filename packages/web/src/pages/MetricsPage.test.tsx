@@ -385,6 +385,16 @@ describe("Metrics page", () => {
     expect(page(v).querySelector(".metrics-note")).toHaveTextContent(OTHER_NOTE);
   });
 
+  it("explains the estimate mark of the waits between turns in the note when a PR shows it", async () => {
+    const BETWEEN_NOTE = `≈ on Between turns: ${BETWEEN_ESTIMATE_TITLE.replace(/^An estimate: /, "")}.`;
+    const plain = view(fakeClient({ metricsPrs: () => Promise.resolve(METRICS_PRS) }), RANGE);
+    await within(page(plain)).findByRole("region", { name: /^wt v1/ });
+    expect(page(plain).querySelector(".metrics-note")).not.toHaveTextContent(BETWEEN_NOTE);
+    const v = view(fakeClient({ metricsPrs: () => Promise.resolve(TURN_PRS) }), RANGE);
+    await within(page(v)).findByRole("region", { name: /^wt v3/ });
+    expect(page(v).querySelector(".metrics-note")).toHaveTextContent(BETWEEN_NOTE);
+  });
+
   it("uses the default range for a day in the URL that is not a day of the calendar", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-11-15T12:00:00.000Z"));
