@@ -36,6 +36,7 @@ function rangeOf(params: URLSearchParams, now = Date.now()) {
 
 export const ESTIMATE_TITLE = "An estimate: the span of a resumed run includes the waits between its turns";
 export const OTHER_ESTIMATE_TITLE = "An estimate: a run is not over, so this time includes a part of the time of that run";
+export const OTHER_CLAMPED_TITLE = "An estimate: the slot waits and the runs of a PR are longer than its time to merge, so its other time is 0";
 export const PARTIAL_TITLE = "A run is not over: the value is at least this";
 
 // The mark of a time that is an estimate, by default because it includes the span of a resumed run. The glyph shows
@@ -69,6 +70,10 @@ function Partial({ on, children }: { on: boolean; children: ReactNode }) {
     <>{children}</>
   );
 }
+
+// The title of the estimate mark of an other time: the reason or the reasons for the mark.
+const otherTitle = (open: boolean, clamped: boolean) =>
+  [open && OTHER_ESTIMATE_TITLE, clamped && OTHER_CLAMPED_TITLE].filter(Boolean).join(". ");
 
 const ms = (value: number | null) => (value === null ? "–" : formatMs(value));
 const spreadText = (s: Spread) => `${ms(s.p50)} / ${ms(s.p90)}`;
@@ -275,7 +280,7 @@ function TimeTables({ group }: { group: Group }) {
                 </Partial>
               </td>
               <td>
-                <Estimate on={d.open} title={OTHER_ESTIMATE_TITLE}>
+                <Estimate on={d.otherEstimate} title={otherTitle(d.open, d.otherClamped)}>
                   {spreadText(d.other)}
                 </Estimate>
               </td>
@@ -314,7 +319,7 @@ function TimeTables({ group }: { group: Group }) {
                 </Partial>
               </td>
               <td>
-                <Estimate on={p.otherEstimate} title={OTHER_ESTIMATE_TITLE}>
+                <Estimate on={p.otherEstimate} title={otherTitle(p.totals.open > 0, p.otherClamped)}>
                   {formatMs(p.otherMs)}
                 </Estimate>
               </td>

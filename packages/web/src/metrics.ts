@@ -74,13 +74,15 @@ export function byKind<T>(runs: MetricsRun[], of: (runs: MetricsRun[]) => T): { 
 }
 
 // A merged PR with its totals. otherMs: the time to merge that is not a slot wait and not a run span, for example the
-// waits for a person and for the merge. It is 0 when the spans of resumed runs make the sum larger. otherEstimate: a run
-// is not over, so otherMs includes a part of its time.
+// waits for a person and for the merge. otherClamped: the slot waits and the spans are longer than the time to merge,
+// for example with the waits of a resumed run or with a run after the merge, so otherMs is 0. otherEstimate: a run is
+// not over, so otherMs includes a part of its time, or otherClamped.
 export type PrStats = {
   pr: MetricsPr;
   group: string;
   timeToMergeMs: number;
   otherMs: number;
+  otherClamped: boolean;
   otherEstimate: boolean;
   totals: RunTotals;
 };
@@ -88,19 +90,21 @@ export type PrStats = {
 export function prStats(pr: MetricsPr): PrStats {
   const totals = runTotals(pr.runs);
   const timeToMergeMs = Date.parse(pr.mergedAt) - Date.parse(pr.createdAt);
+  const otherMs = timeToMergeMs - totals.slotWaitMs - totals.spanMs;
   return {
     pr,
     group: prGroup(pr),
     timeToMergeMs,
-    otherMs: Math.max(0, timeToMergeMs - totals.slotWaitMs - totals.spanMs),
-    otherEstimate: totals.open > 0,
+    otherMs: Math.max(0, otherMs),
+    otherClamped: otherMs < 0,
+    otherEstimate: totals.open > 0 || otherMs < 0,
     totals,
   };
 }
 
 // The p50 and the p90 of the PRs that merged on one day (UTC). open: a PR of the day has a run that is not over, so the
-// span is at least the value and the other time is an estimate. queued: a PR of the day has a run with no claim that
-// is not over, so the slot wait is at least the value.
+// span is at least the value. queued: a PR of the day has a run with no claim that is not over, so the slot wait is at
+// least the value. otherEstimate and otherClamped: a PR of the day has that flag, so the other time is an estimate.
 export type DayRow = {
   day: string;
   prs: number;
@@ -111,6 +115,8 @@ export type DayRow = {
   estimate: boolean;
   open: boolean;
   queued: boolean;
+  otherEstimate: boolean;
+  otherClamped: boolean;
 };
 
 export function byDay(prs: PrStats[]): DayRow[] {
@@ -131,6 +137,8 @@ export function byDay(prs: PrStats[]): DayRow[] {
       estimate: list.some((p) => p.totals.estimate),
       open: list.some((p) => p.totals.open > 0),
       queued: list.some((p) => p.totals.queued > 0),
+      otherEstimate: list.some((p) => p.otherEstimate),
+      otherClamped: list.some((p) => p.otherClamped),
     }));
 }
 

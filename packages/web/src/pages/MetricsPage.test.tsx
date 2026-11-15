@@ -9,7 +9,7 @@ import { ClientProvider, type WebClient } from "../client.tsx";
 import { changes, fakeClient, setupUser, view, type View } from "../test/render.tsx";
 import { METRICS_PRS, metricsRun } from "../test/metricsFixture.ts";
 import { usage } from "../test/fixtures.ts";
-import { ESTIMATE_TITLE, PARTIAL_TITLE } from "./MetricsPage.tsx";
+import { ESTIMATE_TITLE, OTHER_CLAMPED_TITLE, PARTIAL_TITLE } from "./MetricsPage.tsx";
 
 const page = (v: View) => v.getByRole("region", { name: "Metrics" });
 const group = (v: View, name: RegExp) => within(page(v)).getByRole("region", { name });
@@ -176,6 +176,19 @@ describe("Metrics page", () => {
     const cost = within(costRow).getAllByRole("cell")[4]!;
     expect(cost).toHaveTextContent("≥at least $0.30");
     expect(within(cost).getByTitle(PARTIAL_TITLE)).toBeInTheDocument();
+  });
+
+  it("marks the other time as an estimate when the runs are longer than the time to merge", async () => {
+    const pr = METRICS_PRS[3]!;
+    const late = metricsRun("r32", "2026-11-13T11:00:00.000Z", 1, 300);
+    const v = view(fakeClient({ metricsPrs: () => Promise.resolve([{ ...pr, runs: [...pr.runs, late] }]) }), RANGE);
+    const none = await within(page(v)).findByRole("region", { name: /^none/ });
+    const prOther = within(within(table(none, "PRs")).getAllByRole("row")[1]!).getAllByRole("cell")[4]!;
+    expect(prOther).toHaveTextContent("≈estimate 0ms");
+    expect(within(prOther).getByTitle(OTHER_CLAMPED_TITLE)).toHaveAttribute("aria-hidden", "true");
+    const dayOther = within(within(table(none, /By day/)).getAllByRole("row")[1]!).getAllByRole("cell")[5]!;
+    expect(dayOther).toHaveTextContent("≈estimate 0ms / 0ms");
+    expect(within(dayOther).getByTitle(OTHER_CLAMPED_TITLE)).toBeInTheDocument();
   });
 
   it("uses the default range for a day in the URL that is not a day of the calendar", async () => {
