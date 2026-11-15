@@ -61,6 +61,8 @@ module base {
     dueByMerge: bool,
     // The handoff runs of this PR that the runner queued.
     autoHandoffs: int,
+    // The ends of the merge runs of this PR that ended done: each pushes a new head that no round covers.
+    mergePushes: int,
     // --- The composition (process.qnt) ---
     // The clock of the last push to the head of the PR: open_pr of a dev run, push_branch of a handoff run, the end
     // of a merge run that ends done, and the send of the replies of an answer run. The clock is the head.
@@ -297,7 +299,7 @@ module base {
   pure val noPr: Pr = {
     status: NoPr, id: 0, behind: false, conflicts: false, mergedBy: Nobody, mergedAfterHandoff: false,
     mergedSeen: false, mergeDone: false, mergeEnds: 0, handoffDue: false, dueByMerge: false,
-    autoHandoffs: 0, pushedAt: 0, roundBy: 0, roundClosed: false, coversAt: 0, reviewedAt: 0, mergedAtRound: false,
+    autoHandoffs: 0, mergePushes: 0, pushedAt: 0, roundBy: 0, roundClosed: false, coversAt: 0, reviewedAt: 0, mergedAtRound: false,
     replies: 0, repliesAt: 0, sentInRound: false,
   }
 
