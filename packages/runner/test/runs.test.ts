@@ -1045,6 +1045,20 @@ describe("claim", () => {
       expect(fake.runs.get).toHaveBeenCalledTimes(2);
     });
 
+    it("skips a wakeup whose resume started no turn in each poll when the clock does not move", async () => {
+      const { fake, runner, pending } = interrupted(1, [], undefined, { pollMs: 1_000, now: () => 100_000 });
+      fake.runs.get.mockImplementation(async () => {
+        const raw = { ...run({ id: "run1" }), kind: "deploy" };
+        throw new UnreadableRunError("run1", raw, Run.safeParse(raw).error!);
+      });
+      fake.wakeups.pending.mockResolvedValue(pending.slice(0, 1));
+      for (let i = 0; i < 3; i++) {
+        await runner.poll();
+        await runner.idle();
+      }
+      expect(fake.runs.get).toHaveBeenCalledTimes(1);
+    });
+
     it("tries a wakeup whose resume started no turn again after the clock steps back past the end", async () => {
       let clock = 100_000;
       const { fake, runner, pending } = interrupted(1, [], undefined, { pollMs: 1_000, now: () => clock });
