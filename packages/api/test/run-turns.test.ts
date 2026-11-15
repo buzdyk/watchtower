@@ -251,6 +251,45 @@ describe("the turn log", () => {
     expect(await turnsOf(db, run.id)).toEqual([expect.objectContaining({ n: 1, queuedAt: run.createdAt, startedAt: again.claimedAt })]);
   });
 
+  it("the claim of a run sent back to the queue after a usage-limit cut starts turn 2 with reason usage-limit, waiting from the dueAt", async () => {
+    const { client, db } = await setup();
+    const run = await claimed(client);
+    const resumeAt = new Date(Date.now() + 150).toISOString();
+    const interrupted = await client.runs.interrupt(run.id, "Usage limit.", { resumeAt, runner: RUNNER });
+    const wakeup = await wakeupOf(db, run.id);
+    await sleep(Date.parse(resumeAt) - Date.now() + 5);
+    // The cut came before the agent started: the runner sends the run back to the queue, and a claim starts its turn.
+    await client.runs.update(run.id, { status: "queued", error: null });
+    await client.wakeups.ack(wakeup.id);
+    const again = (await client.runs.claim({ runner: RUNNER, team: "WT" }))!;
+    const due = Date.parse(resumeAt) > Date.parse(interrupted.statusAt) ? resumeAt : interrupted.statusAt;
+    expect(await turnsOf(db, run.id)).toEqual([
+      { n: 1, queuedAt: run.createdAt, startedAt: run.claimedAt, endedAt: interrupted.statusAt, endStatus: "interrupted", wakeupReason: null },
+      { n: 2, queuedAt: due, startedAt: again.claimedAt, endedAt: null, endStatus: null, wakeupReason: "usage-limit" },
+    ]);
+  });
+
+  it("the claim of a run sent back to the queue after a drained cut starts turn 2 with reason drained, and with no cut a later turn waits from the time the run went back to the queue", async () => {
+    const { client, db } = await setup();
+    const run = await claimed(client);
+    const interrupted = await client.runs.interrupt(run.id, "Drained.", { drained: true, runner: RUNNER });
+    const wakeup = await wakeupOf(db, run.id);
+    await client.runs.update(run.id, { status: "queued", error: null });
+    await client.wakeups.ack(wakeup.id);
+    const second = (await client.runs.claim({ runner: RUNNER, team: "WT" }))!;
+    const waiting = await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
+    await sleep(5);
+    const queued = await client.runs.update(run.id, { status: "queued" });
+    const third = (await client.runs.claim({ runner: RUNNER, team: "WT" }))!;
+    expect(Date.parse(queued.statusAt)).toBeGreaterThan(Date.parse(waiting.statusAt));
+    expect(await turnsOf(db, run.id)).toEqual([
+      { n: 1, queuedAt: run.createdAt, startedAt: run.claimedAt, endedAt: interrupted.statusAt, endStatus: "interrupted", wakeupReason: null },
+      // The drained wakeup comes before the end of turn 1: turn 2 waits from that end.
+      { n: 2, queuedAt: interrupted.statusAt, startedAt: second.claimedAt, endedAt: waiting.statusAt, endStatus: "waiting", wakeupReason: "drained" },
+      { n: 3, queuedAt: queued.statusAt, startedAt: third.claimedAt, endedAt: null, endStatus: null, wakeupReason: null },
+    ]);
+  });
+
   it("a claimed run from before the log gets no turn on a change to running", async () => {
     const { client, db } = await setup();
     const run = await agentRun(client, "WT-1");

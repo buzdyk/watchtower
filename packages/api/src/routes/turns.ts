@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, lte } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lte } from "drizzle-orm";
 import type { MetricsTurn, RunStatus, TurnEndStatus, WakeupReason } from "@watchtower/contract";
 import { first, type Reader, type Store } from "../db/index.ts";
 import { questions, runs, runTurns, wakeups } from "../db/schema.ts";
@@ -39,11 +39,27 @@ type Last = Awaited<ReturnType<typeof lastTurn>>;
 // A turn waits at the earliest from the end of the turn before it: a wakeup can come while that turn runs.
 const notBefore = (at: string, last: Last) => later(at, last?.endedAt ?? null);
 
-// The claim of the queued run starts a turn. The first turn waits from the createdAt of the run. A run that the
-// runner sent back to the queue after a turn waits from the time of that change (its statusAt).
+// The claim of the queued run starts a turn. The first turn waits from the createdAt of the run. A run that the runner
+// sent back to the queue after a turn (poll.ts) has a later turn. When a cut wakeup came in or after that turn, the
+// runner sent the run back for it: the turn gets its reason, and waits from its createdAt, or from its dueAt when later.
+// Else the turn waits from the time that the run went back to the queue (its statusAt).
 export async function startClaimTurn(tx: Store, run: RunTimes, at: string) {
-  const n = ((await lastTurn(tx, run.id))?.n ?? 0) + 1;
-  await tx.insert(runTurns).values({ runId: run.id, n, queuedAt: n === 1 ? run.createdAt : run.statusAt, startedAt: at, wakeupReason: null });
+  const last = await lastTurn(tx, run.id);
+  if (!last) {
+    await tx.insert(runTurns).values({ runId: run.id, n: 1, queuedAt: run.createdAt, startedAt: at, wakeupReason: null });
+    return;
+  }
+  // The interrupt writes the wakeup before the end of the turn, so the wakeup can be older than endedAt.
+  const cut = await first(
+    tx
+      .select(wakeupFields)
+      .from(wakeups)
+      .where(and(eq(wakeups.runId, run.id), inArray(wakeups.reason, CUTS), gte(wakeups.createdAt, last.startedAt)))
+      .orderBy(desc(wakeups.createdAt), desc(wakeups.seq))
+      .limit(1),
+  );
+  const queuedAt = notBefore(cut ? dueOf(cut) : run.statusAt, last);
+  await tx.insert(runTurns).values({ runId: run.id, n: last.n + 1, queuedAt, startedAt: at, wakeupReason: cut?.reason ?? null });
 }
 
 // A change to running with a wakeup starts a turn by the reason of the wakeup. A chat-reply wakeup starts a chat turn,
