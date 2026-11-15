@@ -113,12 +113,14 @@ async function reworkOf(db: Reader, watchList: { watchId: string; prUrl: string 
     .from(questions)
     .innerJoin(runs, eq(runs.id, questions.runId))
     .where(and(inArray(runs.watchId, ids), sql`${questions.answeredBy} is distinct from 'agent'`));
+  // An answer from watchtower closes the question of a failed run or of a closed chat: no person answered it, so it is a
+  // question and it is not in notTaken.
   for (const q of questionRows) {
     const rework = at(q.watchId!);
     rework.questions++;
     if (q.status !== "answered" || q.answerOptionKey === q.recommendation) continue;
     if (q.answeredBy === "overseer") rework.notTaken.overseer++;
-    else rework.notTaken.user++;
+    else if (q.answeredBy === "user") rework.notTaken.user++;
   }
   return byWatch;
 }

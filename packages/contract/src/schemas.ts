@@ -2879,7 +2879,8 @@ const Count = z.number().int().min(0);
 // The rework of a merged PR (WT-956). rounds and blockingFindings: the reviews of the repo and the number of the PR, also
 // a review from before the current PR URL of the watch. The run counts are of the runs of the watch. questions: the
 // questions of the runs, not the rows of record_decision. notTaken: the answers whose option key is not the
-// recommendation, a free-text answer too. An answer of the overseer on behalf of the user counts in user (ADR 0040).
+// recommendation, a free-text answer too, from the user or the overseer. An answer of the overseer on behalf of the user
+// counts in user (ADR 0040). An answer from watchtower, which closes the question of a failed run, is not in notTaken.
 export const MetricsRework = z.object({
   rounds: Count,
   blockingFindings: Count,

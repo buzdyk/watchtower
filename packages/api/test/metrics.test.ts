@@ -338,5 +338,15 @@ describe("GET /metrics/prs", () => {
       await merge(client, run.watchId!, 1, new Date().toISOString());
       expect(await reworkOf(client)).toMatchObject({ questions: 6, notTaken: { user: 3, overseer: 1 } });
     });
+
+    it("a question that a failed run closes counts in questions and not in notTaken", async () => {
+      const { client } = await setup();
+      const run = await agentRun(client, "WT-1");
+      await client.questions.create(questionInput(run.id));
+      // The run fails: watchtower answers the open question with no option key.
+      await client.runs.update(run.id, { status: "failed", error: "The run crashed.", closeQuestions: "The run failed." });
+      await merge(client, run.watchId!, 1, new Date().toISOString());
+      expect(await reworkOf(client)).toMatchObject({ questions: 1, notTaken: { user: 0, overseer: 0 } });
+    });
   });
 });
