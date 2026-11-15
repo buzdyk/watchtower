@@ -399,8 +399,8 @@ describe("the merge check", () => {
     const moved = "d".repeat(40);
     github.prMergeInput.mockResolvedValue({ ...(await github.prMergeInput({ cwd: "/repo", url: prUrl })), headSha: moved });
     await runner.checkMergeVerdicts();
-    // The name differs also after one refresh of the target (WT-900).
-    expect(repos.refresh).toHaveBeenCalledTimes(1);
+    // The name differs also after the read of the target in the pass (WT-900).
+    expect(repos.read).toHaveBeenCalledTimes(1);
     expect(github.ownCommits).not.toHaveBeenCalled();
     expect(github.fetch).not.toHaveBeenCalled();
     const reason = `pushed after review: ${HEAD_SHA} → ${moved}, and the runner cannot read the commits between`;
@@ -409,7 +409,7 @@ describe("the merge check", () => {
   });
 
   // WT-900: the target moved from acme/old to the name of the PR URL while the runner runs.
-  it("refreshes the target before it takes a PR as another repo: after a rename, it reads the commits after the round", async () => {
+  it("reads the target in the pass before it takes a PR as another repo: after a rename, it reads the commits after the round", async () => {
     const repos = fixedRepos("acme/old");
     repos.set("buzdyk/watchtower");
     const { fake, github, runner } = setup([watchRow()], { repos });
@@ -418,12 +418,12 @@ describe("the merge check", () => {
     github.prMergeInput.mockResolvedValue({ ...(await github.prMergeInput({ cwd: "/repo", url: prUrl })), headSha: moved });
     github.ownCommits.mockResolvedValue([]);
     await runner.checkMergeVerdicts();
-    expect(repos.refresh).toHaveBeenCalledTimes(1);
+    expect(repos.read).toHaveBeenCalledTimes(1);
     expect(github.ownCommits).toHaveBeenCalledWith({ cwd: "/repo", from: HEAD_SHA, to: moved, base: "main" });
     expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "merge", reasons: [], headSha: moved });
   });
 
-  it("holds the test PR after a rename of the target: the gate reads the target after the refresh", async () => {
+  it("holds the test PR after a rename of the target: the gate reads the target after the read of the pass", async () => {
     const repos = fixedRepos("acme/old");
     repos.set("buzdyk/watchtower");
     const { fake, github, runner } = setup([watchRow()], { releaseTestPr: 9, repos });
@@ -433,6 +433,22 @@ describe("the merge check", () => {
     expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "hold", reasons: [reason], headSha: HEAD_SHA });
     expect(github.mergePr).not.toHaveBeenCalled();
   });
+
+  it.each(["failed", "waited"] as const)(
+    "holds the test PR with the new name, with the reason, when the read of the target in the pass %s",
+    async (outcome) => {
+      const repos = fixedRepos("acme/old");
+      repos.set("buzdyk/watchtower");
+      repos.mode(outcome);
+      const { fake, github, runner } = setup([watchRow()], { releaseTestPr: 9, repos });
+      github.repoInfo.mockResolvedValue({ fullName: "buzdyk/watchtower", gitHubName: "buzdyk/watchtower", defaultBranch: "main" });
+      await runner.checkMergeVerdicts();
+      const why = outcome === "failed" ? "failed" : "waits for the end of its minute";
+      const reason = `the read of the GitHub repo of the origin of WATCHTOWER_REPO in this pass ${why}, so the runner cannot tell if ${prUrl} is in the target repo`;
+      expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "hold", reasons: [reason], headSha: HEAD_SHA });
+      expect(github.mergePr).not.toHaveBeenCalled();
+    },
+  );
 
   it("reads the commits after the round of a PR whose URL has an old name of root", async () => {
     const repos = fixedRepos("acme/product");

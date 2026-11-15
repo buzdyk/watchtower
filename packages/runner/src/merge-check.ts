@@ -13,7 +13,7 @@ import {
 import { type GitHubPort, HeadMovedError, type PrMergeInput } from "./github.ts";
 import { ACTIVE } from "./order.ts";
 import { isTestPrUrl } from "./pr-url.ts";
-import { type CurrentPrRepo, type RunnerRepos, targetPrRepo, withPrRepo } from "./repos.ts";
+import { type CurrentPrRepo, type RunnerRepos, staleReason, type TargetPass, targetPrRepo, withPrRepo } from "./repos.ts";
 
 // The merge check (ADR 0021): for each open watch with a PR that is not merged and no active run, the runner gathers
 // the input of the merge rule, stores the verdict on the watch and merges on merge. A closed PR gets a hold. Agents
@@ -45,8 +45,8 @@ export function createMergeCheck({
   // check holds it: a check run starts handoff runs on it, and a merge changes the base.
   testPr?: () => { pr: number; repo: string | null } | null;
   // The repo of root: target() is its owner/repo in lower case, or null when the runner cannot read it. git reads the
-  // commits after the round in root, so the check reads them only for a PR of this repo. A PR with another name first
-  // gets a refresh of the target (targetPrRepo). Without it, or with a null target, each PR is of root, as in baseOf of
+  // commits after the round in root, so the check reads them only for a PR of this repo. Each pass reads the target
+  // once, after its list (targetPrRepo). Without it, or with a null target, each PR is of root, as in baseOf of
   // pr-flow.ts.
   repos?: RunnerRepos | undefined;
   // Fetches origin in root, in the queue of the fetches. The check fetches when git does not find the commits after
@@ -68,6 +68,7 @@ export function createMergeCheck({
 
   // One pass over the open watches of the team. A failure for one watch logs, and the next pass tries again.
   async function check(): Promise<void> {
+    const pass = repos?.pass("merge verdict");
     const watches = (await client.inProgress.list()).filter((w) => w.team === team);
     const ids = new Set(watches.map((w) => w.id));
     for (const map of [lines, failedMerges, fetchedHeads]) for (const id of map.keys()) if (!ids.has(id)) map.delete(id);
@@ -78,7 +79,7 @@ export function createMergeCheck({
       const name = w.issue ?? `watch ${w.id}`;
       let line: string | null;
       try {
-        line = await checkWatch(w, w.prUrl, name);
+        line = await checkWatch(w, w.prUrl, name, pass);
       } catch (err) {
         line = `merge verdict ${name}: ${err}`;
       }
@@ -89,7 +90,7 @@ export function createMergeCheck({
   }
 
   // The line to log when the check of the watch failed, else null. A failed read keeps the stored verdict.
-  async function checkWatch(w: InProgressWatch, prUrl: string, name: string): Promise<string | null> {
+  async function checkWatch(w: InProgressWatch, prUrl: string, name: string, pass: TargetPass | undefined): Promise<string | null> {
     const pr = await github.prMergeInput({ cwd: root, url: prUrl });
     // The check covers a PR that is not merged. A merged PR, by this check or by a person: the merged-PR check ends
     // the watch. The rule holds a closed PR, so its verdict is the hold one time, and then the same verdict.
@@ -98,21 +99,21 @@ export function createMergeCheck({
     if (pr.state !== "OPEN" || failedMerges.get(w.id)?.headSha !== pr.headSha) failedMerges.delete(w.id);
     const failed = failedMerges.get(w.id);
     // The repo of the PR by its current name (WT-691), read once for the gate of the test PR and for the commits after
-    // the round. A URL with an old name of the target is of the target, and a name that is not the target gets a
-    // refresh of the target first. A failed read logs, and the PR holds.
+    // the round, and compared with the read of the target in the pass. A URL with an old name of the target is of the
+    // target. A failed read logs, and the PR holds. A stale PR holds: it can be the test PR after a rename (WT-900).
     let repoNow: RepoNow;
     let nameError: string | null = null;
     try {
-      repoNow = await targetPrRepo(prUrl, repos, (repo) => github.repoInfo({ cwd: root, repo }));
+      repoNow = await targetPrRepo(prUrl, pass, (repo) => github.repoInfo({ cwd: root, repo }));
     } catch (err) {
-      repoNow = { current: null, target: repos?.target() ?? null };
+      repoNow = { current: null, target: repos?.target() ?? null, stale: null };
       nameError = `the runner cannot read the current name of the repo of ${prUrl}: ${err instanceof Error ? err.message : String(err)}`;
       log(`merge verdict ${name}: ${nameError}`);
     }
     // The test PR of release_test_pr gets a hold, also when the rule gives merge (ADR 0027). The gate compares the
     // current name, so a URL with an old name of the target is the test PR. Without the target repo, the PR can be of
-    // another repo: the reason does not say that it is the test PR. The test PR is read after the refresh, so that it
-    // has the new target.
+    // another repo: the reason does not say that it is the test PR. The test PR is read after the read of the target in
+    // the pass, so that it has the new target.
     const test = testPr();
     const gateUrl = repoNow.current?.repo ? withPrRepo(prUrl, repoNow.current.repo) : prUrl;
     const rule = async (): Promise<MergeVerdict> => {
@@ -122,6 +123,8 @@ export function createMergeCheck({
     const verdict =
       test && isTestPrUrl(gateUrl, test.pr, test.repo)
         ? { decision: "hold" as const, reasons: [testHold(test)] }
+      : repoNow.stale
+        ? { decision: "hold" as const, reasons: [staleReason(prUrl, repoNow.stale)] }
       : failed
         ? { decision: "hold" as const, reasons: [failed.reason] }
         : await rule();
@@ -223,7 +226,7 @@ export function createMergeCheck({
   return { check };
 }
 
-type RepoNow = { current: CurrentPrRepo; target: string | null };
+type RepoNow = { current: CurrentPrRepo; target: string | null; stale: "failed" | "waited" | null };
 
 function sameVerdict(stored: InProgressWatch["mergeVerdict"], verdict: MergeVerdict, headSha: string): boolean {
   return (

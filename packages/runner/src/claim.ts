@@ -115,7 +115,7 @@ export function createClaim({
   runner: string;
   // The team of the runner (ADR 0033). It selects the reason of the contract stop.
   team?: Team;
-  // The GitHub repo of WATCHTOWER_REPO for the runner report, read at each report: a refresh can give a new name.
+  // The GitHub repo of WATCHTOWER_REPO for the runner report, read at each report: a pass can read a new name.
   // Null when the runner cannot read it.
   repo?: () => string | null;
   // The host and the code version of the runner for the runner report. Without it, the report has neither.

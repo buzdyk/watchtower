@@ -8162,7 +8162,7 @@ describe("watches that the merge of their PR ends", () => {
         // A PR that merged into prBase: baseOf with the default branch trunk of the "other" repo would follow a chain.
         github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "main" });
         await runner.checkMergedPrs();
-        expect(r.refresh).toHaveBeenCalledTimes(1);
+        expect(r.read).toHaveBeenCalledTimes(1);
         expect(r.target()).toBe("vibegarage/watchtower");
         expect(fake.watches.dropChecks).not.toHaveBeenCalled();
         expect(fake.watches.setPr).not.toHaveBeenCalled();
@@ -8182,24 +8182,86 @@ describe("watches that the merge of their PR ends", () => {
         expect(fake.watches.merged).toHaveBeenCalledWith("w5", { prUrl: renamedUrl, mergedAt: landedAt });
       });
 
-      it("refresh nothing for a URL with the name of the target", async () => {
+      it("read the target once in the pass, and read no repo for a URL with the name of the target", async () => {
         const r = fixedRepos("buzdyk/watchtower");
         const { fake, runner, github } = poll([waiting()], r);
         github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "main" });
         await runner.checkMergedPrs();
-        expect(r.refresh).not.toHaveBeenCalled();
+        expect(r.read).toHaveBeenCalledTimes(1);
         expect(github.repoInfo).not.toHaveBeenCalled();
         expect(fake.watches.merged).toHaveBeenCalledWith("w5", { prUrl, mergedAt });
       });
 
-      it("drop the checks of another repo only after one refresh, and compare with the last target when the refresh gives no new name", async () => {
+      it("drop the checks of another repo only after a read of the target in the pass that gives no new name", async () => {
         const other = "https://github.com/buzdyk/hapsland/pull/3";
         const r = fixedRepos("buzdyk/watchtower");
         const { fake, runner, github } = poll([waiting({ prUrl: other })], r);
         github.repoInfo.mockResolvedValue({ fullName: "buzdyk/hapsland", gitHubName: "buzdyk/hapsland", defaultBranch: "main" });
         await runner.checkMergedPrs();
-        expect(r.refresh).toHaveBeenCalledTimes(1);
+        expect(r.read).toHaveBeenCalledTimes(1);
         expect(fake.watches.dropChecks).toHaveBeenCalledWith("w5", { prUrl: other, reason: "other-repo" });
+      });
+
+      it.each(["failed", "waited"] as const)(
+        "drop nothing and retarget nothing in a pass whose read %s, and keep the checks of the new name in a later pass whose read works",
+        async (outcome) => {
+          const r = fixedRepos("buzdyk/watchtower");
+          const ctx = open([watchRow({ id: "w1", prUrl: renamedUrl })], r);
+          const { fake, runner, github, lines, later } = ctx;
+          fake.checks.waiting.mockResolvedValue([waiting({ prUrl: renamedUrl })]);
+          github.repoInfo.mockResolvedValue({ fullName: "vibegarage/watchtower", gitHubName: "VibeGarage/WatchTower", defaultBranch: "trunk" });
+          // An open PR on prBase whose base PR landed in the default branch of the "other" repo: a retarget if stale.
+          github.prState.mockResolvedValue({ state: "OPEN", mergedAt: null, base: "main" });
+          github.branchPrs.mockResolvedValue([{ url: "https://github.com/vibegarage/watchtower/pull/2", state: "MERGED", mergedAt, base: "trunk" }]);
+          r.set("vibegarage/watchtower");
+          r.mode(outcome);
+          await runner.checkMergedPrs();
+          expect(fake.watches.dropChecks).not.toHaveBeenCalled();
+          expect(github.retargetPr).not.toHaveBeenCalled();
+          expect(r.target()).toBe("buzdyk/watchtower");
+          const why = outcome === "failed" ? "failed" : "waits for the end of its minute";
+          const stale = `the read of the GitHub repo of the origin of WATCHTOWER_REPO in this pass ${why}, so the runner cannot tell if ${renamedUrl} is in the target repo`;
+          expect(lines).toEqual([`merged check WT-12: Error: ${stale}`, `merged check watch w5: ${stale}, so its checks wait for the next check`]);
+          r.mode("ok");
+          later();
+          await runner.checkMergedPrs();
+          expect(r.target()).toBe("vibegarage/watchtower");
+          expect(fake.watches.dropChecks).not.toHaveBeenCalled();
+          expect(github.retargetPr).not.toHaveBeenCalled();
+        },
+      );
+
+      it("drop the checks of each watch of another repo in one pass, with one read of the target", async () => {
+        const r = fixedRepos("buzdyk/watchtower");
+        const items = ["w5", "w6", "w7"].map((id, i) => waiting({ watchId: id, prUrl: `https://github.com/acme/repo${i}/pull/3` }));
+        const { fake, runner, github } = poll(items, r);
+        github.repoInfo.mockImplementation(async ({ repo }) => ({ fullName: repo, gitHubName: repo, defaultBranch: "main" }));
+        await runner.checkMergedPrs();
+        expect(r.read).toHaveBeenCalledTimes(1);
+        expect(fake.watches.dropChecks.mock.calls.map(([id]) => id)).toEqual(["w5", "w6", "w7"]);
+      });
+
+      // N1 of the review: each watch URL still has the old name, so no PR is a mismatch, and only the read of the pass
+      // gives the new target.
+      it("set the URL with the new name on a done watch with the old name after a read of the pass, with no mismatch first", async () => {
+        const r = fixedRepos("buzdyk/watchtower");
+        const { fake, runner, github } = poll([waiting({ prMergedAt: mergedAt })], r);
+        github.repoInfo.mockResolvedValue({ fullName: "vibegarage/watchtower", gitHubName: "VibeGarage/WatchTower", defaultBranch: "main" });
+        fake.watches.get.mockImplementation(async (id) => watchWithRuns({ id, prUrl, prOpenedAt: PR_OPENED_AT }));
+        r.set("vibegarage/watchtower");
+        await runner.checkMergedPrs();
+        expect(r.target()).toBe("vibegarage/watchtower");
+        expect(fake.watches.dropChecks).not.toHaveBeenCalled();
+        expect(fake.watches.setPr).toHaveBeenCalledWith("w5", { prUrl: renamedUrl, openedAt: PR_OPENED_AT });
+      });
+
+      it("read the target in a pass with a null target at the start, so that target() gives it to the runner report and the test tools", async () => {
+        const r = fixedRepos(null);
+        const { runner } = poll([waiting()], r);
+        r.set("buzdyk/watchtower");
+        await runner.checkMergedPrs();
+        expect(r.read).toHaveBeenCalledTimes(1);
+        expect(r.target()).toBe("buzdyk/watchtower");
       });
     });
 
@@ -10487,7 +10549,7 @@ describe("check runs", () => {
       await runner.idle();
       expect(calls[0]!.options.allowedTools).toEqual(["Read", "Glob", "Grep", ...mcp([...BASE, "drain_stop"])]);
       expect(lines.filter((l) => l.startsWith("release_test_pr"))).toEqual([
-        "release_test_pr: the runner cannot read the GitHub repo of the origin of WATCHTOWER_REPO, so no check run gets the test tools of PR #123",
+        "release_test_pr: the runner cannot read the GitHub repo of the origin of WATCHTOWER_REPO, so no check run gets the test tools of PR #123 until a later read works",
       ]);
     });
 
@@ -10499,7 +10561,7 @@ describe("check runs", () => {
       expect(lines.filter((l) => l.startsWith("release_test_pr"))).toEqual([]);
       await store.write({ releaseTestPr: 123 });
       expect(lines.filter((l) => l.startsWith("release_test_pr"))).toEqual([
-        "release_test_pr: the runner cannot read the GitHub repo of the origin of WATCHTOWER_REPO, so no check run gets the test tools of PR #123",
+        "release_test_pr: the runner cannot read the GitHub repo of the origin of WATCHTOWER_REPO, so no check run gets the test tools of PR #123 until a later read works",
       ]);
     });
 
@@ -10514,7 +10576,7 @@ describe("check runs", () => {
       withChecks(fake);
       fake.watches.list.mockResolvedValue([watchWithRuns({ id: "wt", prUrl: TEST_URL })]);
       renamed.set("buzdyk/watchtower");
-      await renamed.refresh();
+      await renamed.pass("test").read();
       await runner.claim();
       await runner.idle();
       expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "wt", kind: "handoff" });
@@ -10593,7 +10655,7 @@ describe("check runs", () => {
       }
       expect(fake.runner.report.mock.calls.length).toBe(stable);
       r.set("vibegarage/watchtower");
-      await r.refresh();
+      await r.pass("test").read();
       await runner.claim();
       await runner.idle();
       const reports = fake.runner.report.mock.calls.slice(stable).map(([report]) => report);
@@ -10655,7 +10717,7 @@ describe("check runs", () => {
       expect(calls[0]!.options.allowedTools).toContain(CHECK);
       expect(lines.filter((l) => l.startsWith("repo:"))).toEqual([
         "repo: the runner cannot read the GitHub repo of the origin of WATCHTOWER_REPO (the origin is not a GitHub URL), " +
-          "so the runner report has no repo, and the poll drops no check of another repo",
+          "so until a later read works the runner report has no repo, and the poll drops no check of another repo",
       ]);
     });
 
@@ -10663,7 +10725,7 @@ describe("check runs", () => {
       const lines: string[] = [];
       setup({ env, team: "NS", repos: fixedRepos(null), log: (l) => lines.push(l) });
       expect(lines.filter((l) => l.startsWith("repo:"))).toEqual([
-        "repo: the runner cannot read the GitHub repo of the origin of WATCHTOWER_REPO, so the runner report has no repo",
+        "repo: the runner cannot read the GitHub repo of the origin of WATCHTOWER_REPO, so until a later read works the runner report has no repo",
       ]);
     });
 
