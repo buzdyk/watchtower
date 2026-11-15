@@ -212,6 +212,100 @@ describe("a poll call that hangs at the stop", () => {
   });
 });
 
+// A renew during the poll gives lost while a poll call hangs (WT-694).
+describe("a poll call that hangs at a lost lease", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // The calls that the work of a wakeup starts with.
+  const started = (fake: ReturnType<typeof fakeClient>["fake"], a: ReturnType<typeof runnerOn>) =>
+    a.calls.length +
+    fake.runs.get.mock.calls.length +
+    fake.drafts.get.mock.calls.length +
+    fake.extractions.get.mock.calls.length +
+    fake.wakeups.ack.mock.calls.length;
+
+  // A on fake timers. The poll of the first tick hangs on the call of hangOn until gate resolves.
+  async function hangingPoll(hangOn: (fake: ReturnType<typeof fakeClient>["fake"], hang: Promise<unknown>) => unknown) {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+    const { fake, client, lease } = fakeClient();
+    const a = runnerOn(client, A, done, { pollMs: 30_000 });
+    const gate = deferred();
+    hangOn(fake, gate.promise);
+    const stop = new AbortController();
+    let code: number | undefined;
+    const exit = serveUntilStop(a.runner, stop.signal).then((c) => (code = c));
+    await vi.advanceTimersByTimeAsync(0);
+    return { fake, lease, a, gate, stop, exit, code: () => code };
+  }
+
+  it.each([
+    ["wakeups.pending", (fake: ReturnType<typeof fakeClient>["fake"], hang: Promise<unknown>) =>
+      fake.wakeups.pending.mockImplementationOnce(() => hang.then(() => [...workWakeups]))],
+    ["runs.listReadable", (fake: ReturnType<typeof fakeClient>["fake"], hang: Promise<unknown>) => {
+      fake.wakeups.pending.mockResolvedValue([...workWakeups]);
+      return fake.runs.listReadable.mockImplementationOnce(() => hang.then(() => ({ runs: [], unreadable: [] })));
+    }],
+  ])("returns lost and exits 1 when %s hangs and a renew gives lost, and the poll starts no work when the call ends later", async (call, hangOn) => {
+    const s = await hangingPoll(hangOn);
+    const hung = call === "wakeups.pending" ? s.fake.wakeups.pending : s.fake.runs.listReadable;
+    expect(hung).toHaveBeenCalledOnce();
+
+    // B takes the lease, and the renew of the poll at 10 s gives lost.
+    s.lease.holder = { ...B, expiresAt: new Date(Date.now() + 60_000).toISOString() };
+    await vi.advanceTimersByTimeAsync(LEASE_RENEW_MS);
+    expect(s.a.logs).toContain("lease: the runner with pid 202 took the runner lease. This runner stops.");
+    // serve returned lost before the call answered.
+    expect(s.code()).toBe(1);
+    expect(s.fake.runs.claim).not.toHaveBeenCalled();
+    expect(s.fake.runner.release).not.toHaveBeenCalled();
+
+    // The call answers after the lost. The poll starts no turn, publish, send of replies, filing or ack.
+    s.gate.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(started(s.fake, s.a)).toBe(0);
+    expect(s.a.linear.createIssue).not.toHaveBeenCalled();
+    expect(s.fake.runs.claim).not.toHaveBeenCalled();
+  });
+
+  it("interrupts no stale run when runs.listReadable answers after the lost", async () => {
+    const stale = run({ id: "run-stale", status: "running", lastHeartbeatAt: new Date(Date.now() - 3_600_000).toISOString() });
+    const s = await hangingPoll((fake, hang) =>
+      fake.runs.listReadable.mockImplementationOnce(() => hang.then(() => ({ runs: [stale], unreadable: [] }))),
+    );
+    s.lease.holder = { ...B, expiresAt: new Date(Date.now() + 60_000).toISOString() };
+    await vi.advanceTimersByTimeAsync(LEASE_RENEW_MS);
+    expect(s.code()).toBe(1);
+
+    s.gate.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(s.fake.runs.interrupt).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["held", () => {}],
+    ["failed", (fake: ReturnType<typeof fakeClient>["fake"]) => fake.runner.lease.mockRejectedValueOnce(new ApiTimeoutError(10_000))],
+  ])("waits for the poll when a renew gives %s", async (_take, renew) => {
+    const s = await hangingPoll((fake, hang) => fake.wakeups.pending.mockImplementationOnce(() => hang.then(() => [])));
+    const takes = s.fake.runner.lease.mock.calls.length;
+    renew(s.fake);
+    await vi.advanceTimersByTimeAsync(LEASE_RENEW_MS);
+    expect(s.fake.runner.lease.mock.calls.length).toBe(takes + 1);
+    expect(s.code()).toBeUndefined();
+    expect(s.fake.runs.claim).not.toHaveBeenCalled();
+
+    // The poll ends, and the claim runs.
+    s.gate.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(s.fake.runs.claim).toHaveBeenCalledOnce();
+    s.stop.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    await s.exit;
+    expect(s.code()).toBe(0);
+  });
+});
+
 describe("the runner lease", () => {
   afterEach(() => {
     vi.useRealTimers();

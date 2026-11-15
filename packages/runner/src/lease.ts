@@ -35,6 +35,8 @@ export function createLease({
   let leaseLapsed = false;
   // True after a take gave lost: another runner took the lease from this runner.
   let leaseLost = false;
+  // Aborts when a take gives lost, so that the work that waits on it stops at once.
+  const lostController = new AbortController();
   // True after the first take of the lease. A 409 after it means that another runner took the lease.
   let leaseHeld = false;
   // The ID of the holder of the last wait that the runner logged, and the last error of a take. Each logs once.
@@ -96,6 +98,7 @@ export function createLease({
     if (leaseHeld) {
       log(`lease: the runner with pid ${holder.pid} took the runner lease. This runner stops.`);
       leaseLost = true;
+      lostController.abort();
       return "lost";
     }
     if (holder.runner !== leaseWaitLog) {
@@ -136,6 +139,8 @@ export function createLease({
     renewDuring,
     lapsed: () => leaseLapsed,
     lost: () => leaseLost,
+    // Aborts when takeLease() gives lost.
+    lostSignal: lostController.signal,
     held: () => leaseHeld,
     // The time since the request of the last held take, on the monotonic clock. Infinity before the first.
     heldAge: () => monotonic() - leaseHeldAt,
