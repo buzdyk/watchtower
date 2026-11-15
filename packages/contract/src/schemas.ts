@@ -1361,8 +1361,8 @@ export const MAX_PENDING_CHAT_TITLE_TEXT = 4000;
 
 // A chat that waits for a summary title (GET /runner/chat-titles/pending). runId: the latest run of the chat, for the
 // usage of the title query. requestedAt: the refresh request of the user, null for the first title. prompt: the prompt of
-// the first run. replies: the first 3 messages of the main agent, oldest first. The prompt and the replies have at most
-// MAX_PENDING_CHAT_TITLE_TEXT characters in all.
+// the first run. replies: at most the first 3 messages of the main agent, oldest first. The prompt and the replies have at
+// most MAX_PENDING_CHAT_TITLE_TEXT characters in all: a reply with no room left is not in the list.
 export const PendingChatTitle = z.object({
   chatId: Id,
   runId: Id,
