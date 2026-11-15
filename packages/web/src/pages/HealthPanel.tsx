@@ -49,7 +49,7 @@ function Slots({ slots }: { slots: Health["slots"] }) {
       <h3 id={`${id}-title`}>Slots</h3>
       <p>
         {slots.maxRuns === null
-          ? "No runner report: the max runs is unknown."
+          ? "The max runs is unknown: no runner report with slots."
           : `${sum(slots.active)} of ${slots.maxRuns} slots active, ${slots.forced ?? 0} forced. ${sum(slots.queued)} queued.`}
       </p>
       {kinds.length === 0 ? (
@@ -104,8 +104,8 @@ function Failures({ groups }: { groups: Health["failedLastHour"] }) {
                 {group.error ? <code>{group.error}</code> : "no error text"}
               </p>
               <p className="card-meta">
-                {group.runIds.map((runId, i) => (
-                  <Link key={runId} to={`/runs/${encodeURIComponent(runId)}`} aria-label={`Run ${i + 1} of the group`}>
+                {group.runIds.map((runId) => (
+                  <Link key={runId} to={`/runs/${encodeURIComponent(runId)}`}>
                     {runId.slice(0, 8)}
                   </Link>
                 ))}

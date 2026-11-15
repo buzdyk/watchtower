@@ -1552,15 +1552,21 @@ describe("ops page", () => {
       expect(within(panel(v)).getByText("4 of 5 slots active, 1 forced. 3 queued.")).toBeInTheDocument();
       expect(within(panel(v)).getByText(/The oldest queued run waits for 5m 30s/)).toBeInTheDocument();
       const failures = within(within(panel(v)).getByRole("list", { name: "Failures by error" })).getAllByRole("listitem");
-      expect(failures.map((f) => f.querySelector("p")!.textContent)).toEqual(["2 runs: git fetch failed: exit <n>", "1 run: no error text"]);
-      expect(within(failures[0]!).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/runs/run-b2", "/runs/run-b1"]);
+      expect(failures[0]).toHaveTextContent(/^2 runs: git fetch failed: exit <n>/);
+      expect(failures[1]).toHaveTextContent(/^1 run: no error text/);
+      // The name of each run link starts with its visible text: the prefix of the run ID.
+      const link = (i: number, name: RegExp) => within(failures[i]!).getByRole("link", { name });
+      expect(link(0, /^run-b2/)).toHaveAttribute("href", "/runs/run-b2");
+      expect(link(0, /^run-b1/)).toHaveAttribute("href", "/runs/run-b1");
+      expect(within(failures[0]!).getAllByRole("link")).toHaveLength(2);
+      expect(link(1, /^run-c1/)).toHaveAttribute("href", "/runs/run-c1");
       const restarts = within(within(panel(v)).getByRole("list", { name: "Restarts" })).getAllByRole("listitem");
       expect(restarts.map((r) => r.textContent)).toEqual([`${formatRelative(ago(2 * 60 * 60_000), Date.now())} runner 0a1b2c3d, pid 4242`]);
       const gaps = within(within(panel(v)).getByRole("list", { name: "Heartbeat gaps" })).getAllByRole("listitem");
       expect(gaps[0]!.textContent).toMatch(/^1m 30s with no heartbeat, until /);
     });
 
-    it("says when the team has no runner report and nothing to show", async () => {
+    it("says when the max runs is unknown and the team has nothing to show", async () => {
       const empty = health({
         slots: { maxRuns: null, forced: null, active: zero, queued: zero, oldestQueuedAt: null },
         failedLastHour: [],
@@ -1568,7 +1574,7 @@ describe("ops page", () => {
         heartbeatGaps: [],
       });
       const v = view(fakeClient({ ops: async () => ops(), teamHealth: async () => empty }), HEALTH);
-      expect(await within(page(v)).findByText("No runner report: the max runs is unknown.")).toBeInTheDocument();
+      expect(await within(page(v)).findByText("The max runs is unknown: no runner report with slots.")).toBeInTheDocument();
       for (const text of [
         "No run is active or queued.",
         "No queued run waits for a slot.",
@@ -1594,6 +1600,16 @@ describe("ops page", () => {
       expect(await within(page(v)).findByText("0 of 1 slots active, 0 forced. 0 queued.")).toBeInTheDocument();
       expect(within(panel(v)).queryByText(/1 of 1 slots active/)).toBeNull();
       expect(within(within(panel(v)).getByRole("table", { name: "Runs by kind" })).getByRole("rowheader", { name: "ops" })).toBeInTheDocument();
+    });
+
+    it("keeps the last data with a note when a refresh fails after a load", async () => {
+      let load = () => Promise.resolve(health());
+      const v = view(fakeClient({ ops: async () => ops(), teamHealth: () => load() }), HEALTH);
+      await within(page(v)).findByRole("table", { name: "Runs by kind" });
+      load = () => Promise.reject(new Error("HTTP 500"));
+      await act(async () => changes.change("runs"));
+      expect(await within(panel(v)).findByRole("alert")).toHaveTextContent("Could not refresh the health. Showing the last data.");
+      expect(within(panel(v)).getByRole("table", { name: "Runs by kind" })).toBeInTheDocument();
     });
 
     it("shows the error of a failed load", async () => {
