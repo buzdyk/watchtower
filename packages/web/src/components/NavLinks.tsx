@@ -20,6 +20,7 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
   const asks = useOpenAsks();
   const watches = useOpenWatches();
   const chats = useOpenChats();
+  const waiting = questions.data?.length ?? 0;
   const stageCount = (stage: Stage) => watches.data?.filter((w) => stageOf(w) === stage).length ?? 0;
   // Routing shows only when it needs the user: open sightings or a failed load. On its page it stays, also at 0.
   const onRouting = useMatch("/inbox/routing") !== null;
@@ -73,7 +74,8 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
           <li>
             <NavLink ref={questionsLink} to="/inbox/questions" onClick={onNavigate}>
               Questions
-              <Count value={questions.data?.length ?? 0} variant="plain" />
+              {/* The count holds only the questions that wait, as on the Watches page. */}
+              <Count value={waiting} variant="plain" word={waiting === 1 ? "that waits" : "that wait"} />
               {questions.error && <FailedMark />}
             </NavLink>
           </li>

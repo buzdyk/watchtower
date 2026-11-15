@@ -4,7 +4,7 @@ import { ISSUE_LEFT_TEAM, PUBLISH_ISSUE_LEFT_TEAM, RUN_IS_STOPPED, type PublishF
 import { and, eq } from "drizzle-orm";
 import { draftDocs, wakeups } from "../src/db/schema.ts";
 import { addWakeup } from "../src/routes/wakeups.ts";
-import { agentRun, issueInput, questionInput, setup, syncTodo } from "./helpers.ts";
+import { END_RUNNER, agentRun, issueInput, questionInput, setup, syncTodo } from "./helpers.ts";
 
 const spec = "## What\nStore runs.\n\n## Scope\nThe API.\n\n## Done when\nTests pass.\n\n## Open\nNone.";
 const members = [
@@ -423,7 +423,7 @@ describe("draft publish", () => {
     await client.runs.update(run.id, { status: "done" });
     await syncTodo(client);
     const dev = await client.runs.create({ watchId: run.watchId!, kind: "dev" });
-    await client.runs.update(dev.id, { status: "done" });
+    await client.runs.update(dev.id, { status: "done", runner: END_RUNNER });
     const next = await later();
     await client.drafts.open("WT-1", { runId: next.id, members });
     expect((await client.drafts.get("WT-1")).outdated).toBeNull();

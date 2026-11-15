@@ -58,6 +58,55 @@ describe("createFetchQueue", () => {
     expect(order).toEqual(["a", "fetch /repo"]);
   });
 
+  // WT-709: the stop of a run during its fetch of origin.
+  it("a stop while the fetch waits in the queue: git does not start, the call rejects at once, and the next work starts", async () => {
+    const order: string[] = [];
+    const first = deferred();
+    const github = { fetch: vi.fn(async ({ cwd }: { cwd: string }) => void order.push(`fetch ${cwd}`)) } as unknown as GitHubPort;
+    const queue = createFetchQueue(github);
+    const a = queue.inFetchQueue(() => first.promise);
+    const stop = new AbortController();
+    const onStep = vi.fn();
+    const stopped = queue.fetchOrigin("/repo", stop.signal, onStep);
+    const next = queue.fetchOrigin("/repo/.worktrees/wt-13");
+    stop.abort("stopped by the user");
+    await expect(stopped).rejects.toBe("stopped by the user");
+    first.resolve();
+    await a;
+    await next;
+    expect(order).toEqual(["fetch /repo/.worktrees/wt-13"]);
+    // The fetch that waits is not the git fetch step of the log line of a runner stop.
+    expect(onStep).not.toHaveBeenCalled();
+  });
+
+  it("a stop while git fetch runs: the fetch gets the signal, and the call settles with the fetch", async () => {
+    const exited = deferred();
+    let signal: AbortSignal | undefined;
+    const github = {
+      fetch: vi.fn(async (input: { cwd: string; signal?: AbortSignal }) => {
+        signal = input.signal;
+        await exited.promise;
+        throw input.signal!.reason;
+      }),
+    } as unknown as GitHubPort;
+    const queue = createFetchQueue(github);
+    const stop = new AbortController();
+    let settled = false;
+    const onStep = vi.fn();
+    const call = queue.fetchOrigin("/repo", stop.signal, onStep).catch((err: unknown) => {
+      settled = true;
+      return err;
+    });
+    await vi.waitFor(() => expect(signal).toBe(stop.signal));
+    // The step of the log line of a runner stop: git fetch runs, and the abort sends it SIGTERM.
+    expect(onStep).toHaveBeenCalledExactlyOnceWith({ name: "git fetch", signal: "SIGTERM" });
+    stop.abort("stopped by the user");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(settled).toBe(false);
+    exited.resolve();
+    expect(await call).toBe("stopped by the user");
+  });
+
   it("puts the pushes of the queued github in the queue", async () => {
     const order: string[] = [];
     const held = deferred();

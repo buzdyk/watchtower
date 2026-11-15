@@ -3,6 +3,7 @@ import { promisify } from "node:util";
 import type { CheckConclusion, MergeInput } from "@watchtower/contract";
 import { githubRepo } from "./ops.ts";
 import type { ExecFn } from "./worktree.ts";
+import { waited } from "./waited.ts";
 
 export type GitHubPort = {
   // The lines of `git status --porcelain`. Empty when the worktree is clean.
@@ -10,8 +11,9 @@ export type GitHubPort = {
   // The number of commits on HEAD that origin/<base> does not have.
   ahead: (input: { cwd: string; base: string }) => Promise<number>;
   push: (input: { cwd: string; branch: string }) => Promise<void>;
-  // Fetches origin, so that origin/<base> is current. A merge run merges it.
-  fetch: (input: { cwd: string }) => Promise<void>;
+  // Fetches origin, so that origin/<base> is current. A merge run merges it. An abort of the signal sends SIGTERM to
+  // git, and the call rejects with the reason of the signal after git exits.
+  fetch: (input: { cwd: string; signal?: AbortSignal }) => Promise<void>;
   // The branches that origin has now, from git ls-remote, not from the fetched refs.
   remoteBranches: (input: { cwd: string }) => Promise<string[]>;
   // The commit of the ref, for example origin/main. Null when the ref does not exist.
@@ -234,7 +236,22 @@ function commentUrl(out: string, cmd: string): string {
   return url;
 }
 
-const execFileAsync: ExecFn = promisify(execFile);
+const execFile_ = promisify(execFile);
+// execFile, which settles after the command exits also on an abort of the signal: execFile itself rejects at the
+// abort, before the command exits.
+const execFileAsync: ExecFn = (file, args, options) => {
+  const call = execFile_(file, args, options);
+  if (!options.signal) return call;
+  const { child } = call;
+  const exited = new Promise<void>((resolve) => {
+    if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) resolve();
+    else child.once("exit", () => resolve());
+  });
+  return call.catch(async (err: unknown) => {
+    await exited;
+    throw err;
+  });
+};
 // A fetch stops after this time.
 const FETCH_TIMEOUT_MS = 60_000;
 // A push stops after this time. A push waits in the queue of the fetches of the runner, so a push that hangs must
@@ -273,7 +290,7 @@ export function createGitHub({
   async function repoInfo(repo: string, cwd: string, fresh = false): Promise<RepoInfo | null> {
     const key = repo.toLowerCase();
     const cached = repoInfos.get(key);
-    if (!fresh && cached && now() - cached.at < REPO_INFO_TTL_MS) return cached.info;
+    if (!fresh && cached && !waited(now(), cached.at, REPO_INFO_TTL_MS)) return cached.info;
     const out = await apiOrNull(`repos/${repo}`, "[.full_name, .default_branch]", cwd);
     if (out === null) {
       repoInfos.delete(key);
@@ -304,11 +321,13 @@ export function createGitHub({
     file: string,
     args: string[],
     cwd: string,
-    options: { env?: NodeJS.ProcessEnv; timeout?: number } = {},
+    options: { env?: NodeJS.ProcessEnv; timeout?: number; signal?: AbortSignal } = {},
   ): Promise<string> {
     try {
       return (await exec(file, args, { cwd, env, ...options })).stdout;
     } catch (err) {
+      // A stop of the run: the reason of the signal, not an error of git.
+      if (options.signal?.aborted) throw options.signal.reason;
       const { stderr, killed, signal } = err as { stderr?: string; killed?: boolean; signal?: string | null };
       // A command that hits its timeout gets SIGTERM and often prints nothing.
       if (options.timeout && (killed || signal === "SIGTERM")) {
@@ -381,11 +400,12 @@ export function createGitHub({
       });
     },
 
-    async fetch({ cwd }) {
+    async fetch({ cwd, signal }) {
       // No password prompt: git fails at once, and does not wait.
       await run("git", ["fetch", "--quiet", "origin"], cwd, {
         env: { ...env, GIT_TERMINAL_PROMPT: "0" },
         timeout: FETCH_TIMEOUT_MS,
+        ...(signal ? { signal } : {}),
       });
     },
 

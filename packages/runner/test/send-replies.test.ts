@@ -16,6 +16,7 @@ import {
   TEST_LEASE,
   wakeup,
   memoryBundleFs,
+  fakeProcesses,
 } from "./fakes.ts";
 
 const WORKTREE = "/repo/.worktrees/wt-12";
@@ -43,6 +44,7 @@ function setup(
   const logs: string[] = [];
   const worktrees = fakeWorktrees(WORKTREE);
   const runner = createRunner({
+    processes: fakeProcesses(),
     team: "WT",
     bundleFs: memoryBundleFs(),
     lease: TEST_LEASE,
@@ -346,7 +348,10 @@ describe("send-replies", () => {
     worktrees.ensureWorktree.mockResolvedValue(made);
     await poll();
     expect(worktrees.present).toHaveBeenCalledWith(WORKTREE);
+    // A send of replies gives make worktree and the fetch no signal (WT-709).
     expect(worktrees.ensureWorktree).toHaveBeenCalledExactlyOnceWith({ key: "WT-12", branch: BRANCH, fetched: true });
+    expect(github.fetch.mock.calls.map(([input]) => input)).toContainEqual({ cwd: "/repo" });
+    expect(github.fetch.mock.calls.every(([input]) => !("signal" in input))).toBe(true);
     expect(worktrees.ensureWorktree.mock.invocationCallOrder[0]).toBeLessThan(github.prHead.mock.invocationCallOrder[0]!);
     expect(fake.runs.update).toHaveBeenCalledWith("run1", { worktree: made });
     expect(github.prHead).toHaveBeenCalledWith({ cwd: made, url: PR_URL });
