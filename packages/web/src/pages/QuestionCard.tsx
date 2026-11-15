@@ -134,9 +134,7 @@ function Card({
         </Heading>
         {question.context && <p className="context">{question.context}</p>}
         {noWait !== undefined ? (
-          <p className="state" role="status">
-            {noWait}
-          </p>
+          <p className="state">{noWait}</p>
         ) : (
           <form ref={formRef} onSubmit={submit}>
             <fieldset className="options" disabled={sending}>

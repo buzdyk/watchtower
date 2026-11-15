@@ -3568,7 +3568,8 @@ describe("mark a watch done", () => {
   });
 
   // A load swaps the answer form for the text: a screen reader reads the text, and the focus does not drop to the body.
-  it("reads the text when a load swaps the answer form of the run that stops, and keeps the focus in the row", async ({ signal }) => {
+  // The text mounts with the row, so the live region of the page that is there before the load reads it.
+  it("reads the text in the live region of the page when a load swaps the answer form of the run that stops, and keeps the focus in the row", async ({ signal }) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = setupUser(signal);
     let stopped = false;
@@ -3582,10 +3583,17 @@ describe("mark a watch done", () => {
     const row = await inbox(v).findByRole("article", { name: "Which store holds agent messages?" });
     await user.click(within(row).getByRole("radio", { name: "Linear agent sessions" }));
     expect(within(row).getByRole("radio", { name: "Linear agent sessions" })).toHaveFocus();
+    const news = v.getByRole("status", { name: "New messages" });
+    expect(news).toBeEmptyDOMElement();
 
     stopped = true;
     await reload();
-    await waitFor(() => expect(within(row).getByRole("status")).toHaveTextContent("The run stopped: no answer is needed."));
+    await waitFor(() =>
+      expect(news).toHaveTextContent("The run stopped: no answer is needed. Question: Which store holds agent messages?"),
+    );
+    expect(within(row).getByText("The run stopped: no answer is needed.")).toBeInTheDocument();
+    // The live region reads the text once: the row has no status of its own.
+    expect(within(row).queryByRole("status")).not.toBeInTheDocument();
     expect(within(row).queryByRole("radio")).not.toBeInTheDocument();
     await waitFor(() => expect(row).toHaveFocus());
   });
