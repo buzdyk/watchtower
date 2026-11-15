@@ -6,7 +6,8 @@ import { BEFORE_RUN, draft, extraction, fakeClient, fakeGitHub, fakeLinear, line
 
 function setup() {
   const { fake, client } = fakeClient();
-  const toolset = createToolset({ client, runId: "run1", issue: "WT-12" });
+  // A handoff run: only it has the reviewer tools.
+  const toolset = createToolset({ client, runId: "run1", issue: "WT-12", kind: "handoff" });
   const call = (name: string, args: Record<string, unknown>) =>
     toolset.tools.find((t) => t.name === name)!.handler(args, {});
   return { fake, toolset, call };
@@ -818,7 +819,7 @@ describe("scoping tools", () => {
       scoping: { turn: "t1" },
     });
     const names = toolset.tools.map((t) => t.name);
-    expect(names).toEqual(["ask_question", "record_decision", "record_extraction", "record_ask", "record_check", "fix_extraction", "link_adr", "open_review", "post_finding", "get_review", "answer_finding", "resolve_finding", "close_review", "drain_stop"]);
+    expect(names).toEqual(["ask_question", "record_decision", "record_extraction", "record_ask", "record_check", "fix_extraction", "link_adr", "get_review", "answer_finding", "drain_stop"]);
   });
 
   it("give the draft tools and record_extraction only to a scoping toolset, and no write_spec", () => {
@@ -920,6 +921,8 @@ describe("secret masking", () => {
       linear,
       work: { run, linear, github, base: async () => "main" },
       scoping: { turn: "t1" },
+      // A handoff kind for the reviewer tools.
+      kind: "handoff",
       mask: (t) => t.replaceAll(SECRET, "[redacted]"),
     });
     const call = (name: string, args: Record<string, unknown>) =>
