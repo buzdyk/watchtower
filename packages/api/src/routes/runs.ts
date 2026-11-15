@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { and, asc, desc, eq, exists, inArray, isNotNull, isNull, ne, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, exists, inArray, isNotNull, isNull, ne, notExists, notInArray, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { Hono } from "hono";
 import {
   ActivityListQuery,
@@ -50,6 +51,7 @@ import {
   chats,
   checks,
   fields,
+  questions,
   releases,
   type Row,
   runnerReport,
@@ -252,8 +254,35 @@ export async function toRuns(store: Reader, rows: RunRead[]): Promise<Run[]> {
   return rows.map((r) => toRun(r, wait));
 }
 
-// The runs, each with its last stack report, the bundle and number of its bundle version and the sums of its usage
-// rows in the same row. One join for each, so the count of runs has no limit.
+// The runner sends the stack report of a worktree to the newest run of the worktree, over all watches and chats
+// (ADR 0010). An older run of the worktree keeps a stale report, so a run gives its report only while it is the newest
+// run of its worktree (Run.stack). The newest run: the highest createdAt, then seq, as in the order of GET /runs.
+const newer = alias(runs, "newer_runs");
+
+// True when the run of the row has a worktree, and no run of the worktree is newer. The check is on each row, so the
+// index runs_worktree_newest_idx finds the newer runs, and a read does not scan and sort all the runs.
+const isNewestOfWorktree = (store: Reader) =>
+  and(
+    isNotNull(runs.worktree),
+    notExists(
+      store
+        .select({ one: sql`1` })
+        .from(newer)
+        .where(and(eq(newer.worktree, runs.worktree), sql`(${newer.createdAt}, ${newer.seq}) > (${runs.createdAt}, ${runs.seq})`)),
+    ),
+  );
+
+// True when the run is the newest run of its worktree.
+async function isNewestRun(store: Reader, row: RunRow): Promise<boolean> {
+  if (row.worktree === null) return false;
+  const newest = await first(
+    store.select({ id: runs.id }).from(runs).where(and(eq(runs.id, row.id), isNewestOfWorktree(store))).limit(1),
+  );
+  return newest !== undefined;
+}
+
+// The runs, each with its last stack report when it is the newest run of its worktree, the bundle and number of its
+// bundle version and the sums of its usage rows in the same row. One join for each, so the count of runs has no limit.
 export const selectRuns = (store: Reader) => {
   const usage = runUsageSums(store);
   return store
@@ -271,7 +300,7 @@ export const selectRuns = (store: Reader) => {
       },
     })
     .from(runs)
-    .leftJoin(runStacks, eq(runStacks.runId, runs.id))
+    .leftJoin(runStacks, and(eq(runStacks.runId, runs.id), isNewestOfWorktree(store)))
     .leftJoin(bundleVersions, eq(bundleVersions.id, runs.bundleVersionId))
     .leftJoinLateral(usage, sql`true`);
 };
@@ -280,7 +309,9 @@ export const withStack = async (store: Reader, row: RunRow): Promise<Run> =>
   toRun(
     {
       run: row,
-      stack: (await first(store.select().from(runStacks).where(eq(runStacks.runId, row.id)).limit(1))) ?? null,
+      stack: (await isNewestRun(store, row))
+        ? ((await first(store.select().from(runStacks).where(eq(runStacks.runId, row.id)).limit(1))) ?? null)
+        : null,
       version: await versionRef(store, row.bundleVersionId),
       usage: await runUsageTotals(store, row.id),
     },
@@ -399,12 +430,12 @@ export async function insertRun(
 // chat-reply message goes to a later run of the watch, but a Fix here message that waits is withdrawn
 // (withdrawWaitingFixes). The wakeup of a turn that the agent started has an ack from the runner already, so the stop
 // does not change it. The runner gets a run-stopped wakeup.
-// by: who stopped it with POST /runs/:id/stop. Null for a stop of the api.
-export async function stopRun(tx: Store, run: RunRow, error: string, by: { actor: Actor; via: Via } | null = null): Promise<RunRow> {
+// by: who stopped it: the user or the overseer (POST /runs/:id/stop), or watchtower (endWatchesOf). Each stop has one.
+export async function stopRun(tx: Store, run: RunRow, error: string, by: { actor: Actor; via: Via }): Promise<RunRow> {
   const at = now();
   const [row] = await tx
     .update(runs)
-    .set({ status: "failed", error, stoppedAt: at, stoppedBy: by?.actor ?? null, stoppedVia: by?.via ?? null, turnWakeupId: null, forcedAt: null, updatedAt: at, statusAt: at })
+    .set({ status: "failed", error, stoppedAt: at, stoppedBy: by.actor, stoppedVia: by.via, turnWakeupId: null, forcedAt: null, updatedAt: at, statusAt: at })
     .where(eq(runs.id, run.id))
     .returning(fields(runs));
   const acked = await tx
@@ -609,7 +640,16 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         // sets bundleVersionId, null when the input has none.
         // Only an ops run has a summary and a follow-up. The API drops them on the other kinds, as it drops each key
         // that it does not know.
-        const { chatBefore = null, bundleVersionId, summary, opsFollowUp, wakeupId: _wakeup, runner: _runner, ...other } = input;
+        const {
+          chatBefore = null,
+          bundleVersionId,
+          summary,
+          opsFollowUp,
+          wakeupId: _wakeup,
+          runner: _runner,
+          closeQuestions,
+          ...other
+        } = input;
         const set = run.kind === "ops" ? { ...other, summary, opsFollowUp } : other;
         const at = now();
         // A chat turn that ends in the status of chatBefore does not change the status for the user: the end of the
@@ -664,6 +704,14 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         // size, so the read checks above stop a second change to running and a change to waiting of a run that
         // is not running. The WHERE is a second protection.
         if (!row) throw conflict(input.status === "waiting" ? RUN_IS_NOT_RUNNING : RUN_IS_RUNNING);
+        // The failed run reads no answer, so its open questions get one from watchtower with no wakeup, as at Close of a
+        // chat. Else they stay open and block Mark done (WT-704).
+        if (closeQuestions !== undefined) {
+          await tx
+            .update(questions)
+            .set({ status: "answered", answerText: closeQuestions, answeredBy: "watchtower", answeredAt: at })
+            .where(and(eq(questions.runId, run.id), eq(questions.status, "open")));
+        }
         // The agent of the run has its first Agent SDK session: it can resume. Each user message of the
         // watch that waits then gets a chat-reply wakeup for the run. The wakeups come before the end of an
         // ops watch, so that its checks of Mark done see them and the watch stays open.

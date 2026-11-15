@@ -1,8 +1,19 @@
-import { type AutoMerge, type Client, type InProgressWatch, mergeVerdict, type MergeVerdict, type Review, samePr, type Team } from "@watchtower/contract";
+import {
+  type AutoMerge,
+  type Client,
+  type InProgressWatch,
+  type MergeInput,
+  mergeVerdict,
+  type MergeVerdict,
+  type Review,
+  type Run,
+  samePr,
+  type Team,
+} from "@watchtower/contract";
 import { type GitHubPort, HeadMovedError, type PrMergeInput } from "./github.ts";
 import { ACTIVE } from "./order.ts";
 import { isTestPrUrl } from "./pr-url.ts";
-import { prRepo } from "./repos.ts";
+import { currentPrRepo, withPrRepo } from "./repos.ts";
 
 // The merge check (ADR 0021): for each open watch with a PR that is not merged and no active run, the runner gathers
 // the input of the merge rule, stores the verdict on the watch and merges on merge. A closed PR gets a hold. Agents
@@ -86,14 +97,31 @@ export function createMergeCheck({
     if (pr.state !== "OPEN" || failedMerges.get(w.id)?.headSha !== pr.headSha) failedMerges.delete(w.id);
     const failed = failedMerges.get(w.id);
     const test = testPr();
-    // The test PR of release_test_pr gets a hold, also when the rule gives merge (ADR 0027). Without the target repo,
-    // the PR can be of another repo: the reason does not say that it is the test PR.
+    // The repo of the PR by its current name (WT-691), read once for the gate of the test PR and for the commits after
+    // the round. A URL with an old name of the target is of the target. A failed read logs, and the PR holds.
+    let repoNow: CurrentRepo;
+    let nameError: string | null = null;
+    try {
+      repoNow = await currentPrRepo(prUrl, targetRepo, (repo) => github.repoInfo({ cwd: root, repo }));
+    } catch (err) {
+      repoNow = null;
+      nameError = `the runner cannot read the current name of the repo of ${prUrl}: ${err instanceof Error ? err.message : String(err)}`;
+      log(`merge verdict ${name}: ${nameError}`);
+    }
+    // The test PR of release_test_pr gets a hold, also when the rule gives merge (ADR 0027). The gate compares the
+    // current name, so a URL with an old name of the target is the test PR. Without the target repo, the PR can be of
+    // another repo: the reason does not say that it is the test PR.
+    const gateUrl = repoNow?.repo ? withPrRepo(prUrl, repoNow.repo) : prUrl;
+    const rule = async (): Promise<MergeVerdict> => {
+      const v = await ruleVerdict(w, prUrl, name, pr, nameError === null ? repoNow : undefined);
+      return nameError !== null && v.decision === "merge" ? { decision: "hold", reasons: [nameError] } : v;
+    };
     const verdict =
-      test && isTestPrUrl(prUrl, test.pr, test.repo)
+      test && isTestPrUrl(gateUrl, test.pr, test.repo)
         ? { decision: "hold" as const, reasons: [testHold(test)] }
       : failed
         ? { decision: "hold" as const, reasons: [failed.reason] }
-        : await ruleVerdict(w, prUrl, name, pr);
+        : await rule();
     // The verdict is stored before the merge: a merge always has its verdict on the watch.
     if (!sameVerdict(w.mergeVerdict, verdict, pr.headSha)) {
       const stored = await client.watches.mergeVerdict(w.id, { prUrl, ...verdict, headSha: pr.headSha });
@@ -125,24 +153,25 @@ export function createMergeCheck({
     return null;
   }
 
-  // The verdict of the merge rule on the PR.
-  async function ruleVerdict(w: InProgressWatch, prUrl: string, name: string, pr: PrMergeInput): Promise<MergeVerdict> {
+  // The verdict of the merge rule on the PR. current is the repo of the PR by its current name (currentPrRepo), or
+  // undefined when the runner cannot read it.
+  async function ruleVerdict(w: InProgressWatch, prUrl: string, name: string, pr: PrMergeInput, current: CurrentRepo | undefined): Promise<MergeVerdict> {
     const round = await newestRound(prUrl);
     const { checks, files, ...facts } = pr;
     const covers = round?.coversSha ?? null;
-    const ownCommits = covers === null || covers === pr.headSha ? [] : await commitsAfter(w.id, name, prUrl, covers, pr);
-    return mergeVerdict({ pr: facts, checks, round, ownCommits, files, openQuestions: w.openQuestions, config: { autoMerge: autoMerge(), holdPaths: holdPaths() } });
+    const ownCommits = covers === null || covers === pr.headSha ? [] : await commitsAfter(w.id, name, current, covers, pr);
+    const reviewer = round === null ? null : await reviewerRun(w.id, round.reviewerRunId);
+    return mergeVerdict({ pr: facts, checks, round, reviewer, ownCommits, files, openQuestions: w.openQuestions, config: { autoMerge: autoMerge(), holdPaths: holdPaths() } });
   }
 
-  // The commits after the round with changes of their own: a merge run merges the base after the review. root can
-  // miss the PR head, or have an old origin/<base> that makes a clean merge of the base look like a change of its own.
-  // So a result that is not empty gets one fetch and a second read, one time for each pair of heads. A PR of another
-  // repo than root is not known with no read of git: root does not have its commits, and the rule holds it. A failed
-  // read of git or a failed fetch logs, and the rule holds on the result that the check has: a moved head always
-  // gets a verdict. A failed fetch is not counted, so the next check fetches again.
-  async function commitsAfter(watchId: string, name: string, prUrl: string, from: string, pr: PrMergeInput): Promise<string[] | null> {
-    const repo = prRepo(prUrl);
-    if (targetRepo !== null && repo !== null && repo !== targetRepo) return null;
+  // The commits after the round with changes of their own. root can miss the PR head or have an old origin/<base>, so
+  // a result that is not empty gets one fetch and a second read, one time for each pair of heads. A PR of another repo
+  // than root, by the current name of its repo, or of a repo that gives 404, holds: root does not have its commits. A
+  // failed read of the name (current undefined) or of git, or a failed fetch, holds. A failed fetch is not counted, so
+  // the next check fetches again.
+  async function commitsAfter(watchId: string, name: string, current: CurrentRepo | undefined, from: string, pr: PrMergeInput): Promise<string[] | null> {
+    if (current === undefined) return null;
+    if (current && current.repo !== targetRepo) return null;
     const input = { cwd: root, from, to: pr.headSha, base: pr.base };
     const own = await readOwnCommits(name, input);
     const key = `${from} ${pr.headSha}`;
@@ -167,6 +196,19 @@ export function createMergeCheck({
     }
   }
 
+  // The status of the reviewer run of the round, and whether it handed back the PR, or otherWatch when the run is not a
+  // run of the watch: the rule holds. A failed read throws: the check keeps the stored verdict and logs one line.
+  async function reviewerRun(watchId: string, runId: string): Promise<MergeInput["reviewer"]> {
+    let run: Run;
+    try {
+      run = await client.runs.get(runId);
+    } catch (err) {
+      throw new Error(`the runner cannot read the reviewer run ${runId} of the round: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    if (run.watchId !== watchId) return { otherWatch: true };
+    return { status: run.status, handedBack: run.handedBack };
+  }
+
   // The newest review round of the PR. The rounds name the repo as owner/name and the PR by its number.
   async function newestRound(prUrl: string): Promise<Review | null> {
     const match = /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)$/.exec(prUrl);
@@ -177,6 +219,8 @@ export function createMergeCheck({
 
   return { check };
 }
+
+type CurrentRepo = Awaited<ReturnType<typeof currentPrRepo>>;
 
 function sameVerdict(stored: InProgressWatch["mergeVerdict"], verdict: MergeVerdict, headSha: string): boolean {
   return (

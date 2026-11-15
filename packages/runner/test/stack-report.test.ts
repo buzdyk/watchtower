@@ -92,7 +92,7 @@ function reportWith(
   const { client, puts, snapshots } = fakeReportClient(runs);
   const log = vi.fn<(m: string) => void>();
   const port = createStackReport({ repo, keep, client, exec, env: { PATH: "/bin", ...env }, log, ...(checkout && { checkout }) });
-  const pass = (signal = new AbortController().signal) => port.report(signal);
+  const pass = (signal = new AbortController().signal, leaseGone?: () => boolean) => port.report(signal, leaseGone);
   return { port, pass, puts, snapshots, client, log };
 }
 
@@ -694,6 +694,27 @@ describe("the snapshot of the worktree stacks", () => {
     await pass(control.signal);
     expect(psLines(exec)).toEqual([psLine("wt-a")]);
     expect(client.stacks.put).not.toHaveBeenCalled();
+  });
+
+  it("sends no PUT of a pass that settles in a lapse of the lease, and reports in the next pass after it", async () => {
+    const repo = await repoWith(["a"]);
+    let gone = false;
+    const ps = { exitCode: 0, output: '[{"Service":"web","State":"running","Health":""}]' };
+    const exec = vi.fn<Exec>(async (_file, args) => {
+      if (args[1] === "ls") return { exitCode: 0, output: lsOutput({ "wt-a": wt(repo, "a") }) };
+      // The lease lapses during the read of docker compose ps.
+      gone = true;
+      return ps;
+    });
+    const { pass, client, puts, snapshots } = reportWith(repo, [run({ id: "r1", worktree: wt(repo, "a") })], exec);
+    await pass(undefined, () => gone);
+    expect(client.runs.putStack).not.toHaveBeenCalled();
+    expect(client.stacks.put).not.toHaveBeenCalled();
+    exec.mockImplementation(async (_file, args) => (args[1] === "ls" ? { exitCode: 0, output: lsOutput({ "wt-a": wt(repo, "a") }) } : ps));
+    gone = false;
+    await pass(undefined, () => gone);
+    expect(puts.map((p) => p.runId)).toEqual(["r1"]);
+    expect(snapshots).toHaveLength(1);
   });
 });
 
