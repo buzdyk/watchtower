@@ -143,8 +143,10 @@ export const STEP_TIMEOUTS: Readonly<Record<string, number>> = {
 // The reads of the file lists of git. With -z, git gives each path as it is, with no quotes, also a path with a
 // character that is not ASCII, and ends each path with NUL. core.quotePath=false also stops these quotes.
 const NO_QUOTES = ["-c", "core.quotePath=false"];
-// The read of the files that changed between two revisions: git diff --name-only -z <from> <to>.
-export const FILES_READ = [...NO_QUOTES, "diff", "--name-only", "-z"];
+// The read of the files that changed between two revisions: git diff --name-only -z --no-renames <from> <to>. With
+// --no-renames, git gives a renamed file as the delete of the old path and the add of the new path, so the list has
+// both paths.
+export const FILES_READ = [...NO_QUOTES, "diff", "--name-only", "-z", "--no-renames"];
 // The read of the newest commit that both HEAD and origin/main have: the end of the range of the main line of a
 // release.
 export const MERGE_BASE_READ = ["merge-base", "HEAD", "origin/main"];
@@ -152,10 +154,10 @@ export const MERGE_BASE_READ = ["merge-base", "HEAD", "origin/main"];
 export const CONFLICTS_READ = [...FILES_READ, "--diff-filter=U"];
 // The read of the paths that origin/main adds to HEAD, before the merge step: a failed merge can write them as
 // untracked files. With --no-renames, the new path of a renamed file is an added path too.
-export const ADDED_READ = [...FILES_READ, "--no-renames", "--diff-filter=A", "HEAD", "origin/main"];
+export const ADDED_READ = [...FILES_READ, "--diff-filter=A", "HEAD", "origin/main"];
 // The read of each path that the merge changes, before the merge step: the tracked files that a failed merge can leave
 // changed.
-export const CHANGED_READ = [...FILES_READ, "--no-renames", "HEAD", "origin/main"];
+export const CHANGED_READ = [...FILES_READ, "HEAD", "origin/main"];
 // The restore of the paths that follow it to HEAD, in the index and in the work tree. A path that is in the index and
 // not in HEAD goes from both.
 // The paths are literal, not patterns: a path "a[b].ts" does not also match "ab.ts".
