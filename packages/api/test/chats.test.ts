@@ -355,7 +355,7 @@ describe("a chat starts watches", () => {
   });
 
   it("Fix here is not available on a chat extraction: 409", async () => {
-    const { call, client, db } = await setup();
+    const { call, client } = await setup();
     const { run } = await chatWithAgent(client);
     const recorded = await client.extractions.record({ runId: run.id, ...extraction });
     expect(await call("POST", `/extractions/${recorded.id}/fix-here`)).toEqual({
