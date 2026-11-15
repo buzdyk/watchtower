@@ -120,8 +120,8 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
       // The fixes of step 2 and their re-grill in step 3 are round 1 (WT-921 B1).
       expect(three).toContain("The fixes of step 2 and their re-grill in step 3 are round 1.");
       // At the cap: no more fixes, and each open blocker is a question with the three options.
+      expect(three).toContain("When the run has done 2 rounds, fix no more.");
       const atCap = three.slice(three.indexOf("When the run has done 2 rounds, fix no more."));
-      expect(atCap.length).toBeGreaterThan(0);
       expect(atCap).toContain("Each blocking finding that is still open goes to step 4 as its own question with `ask_question`, also when it has a recommendation.");
       expect(atCap).toContain("The options are: fix it in this PR (one more round), file it, or accept it.");
       expect(atCap).toContain("The context gives the mechanism of the finding and what each round before did about it.");
