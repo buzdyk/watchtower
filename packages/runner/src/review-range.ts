@@ -49,10 +49,10 @@ export function reviewRange(after: AfterRound): RangeInput | undefined {
 }
 
 // The range of a handoff run after the checks of the pick (ADR 0031). The range hides code from the review in two cases,
-// so the run reads the whole branch: a merge of origin/<base> into the branch has conflicts, so that step 0 makes a
-// resolution that the range does not show, or a commit of the range merges more than the base, so that its remerge diff
-// shows only the resolution. A failed check also drops the range. dropped: why the run reads the whole branch, for the
-// log line.
+// so the run reads the whole branch: a merge of origin/<base> into the end of the range has conflicts, so that step 0
+// makes a resolution that the range does not show, or a commit of the range merges more than the base, so that its
+// remerge diff shows only the resolution. A failed check also drops the range. dropped: why the run reads the whole
+// branch, for the log line.
 export async function checkRange({
   range,
   github,
@@ -66,13 +66,16 @@ export async function checkRange({
   branch: string;
   base: string;
 }): Promise<{ range: RangeInput; dropped?: undefined } | { range?: undefined; dropped: string }> {
+  // The range ends at the local HEAD, and step 0 merges into it: a local commit that is not on origin/<branch> can
+  // conflict with the base.
+  const head = `${branch} at ${range.to.slice(0, 7)}`;
   let conflicts: boolean;
   try {
-    conflicts = await github.conflicts({ cwd, branch, base });
+    conflicts = await github.conflicts({ cwd, branch, base, head: range.to });
   } catch (err) {
-    return { dropped: `the conflict check of origin/${base} with origin/${branch} failed: ${err instanceof Error ? err.message : String(err)}` };
+    return { dropped: `the conflict check of origin/${base} with ${head} failed: ${err instanceof Error ? err.message : String(err)}` };
   }
-  if (conflicts) return { dropped: `a merge of origin/${base} into origin/${branch} has conflicts` };
+  if (conflicts) return { dropped: `a merge of origin/${base} into ${head} has conflicts` };
   let foreign: string[];
   try {
     foreign = await github.foreignMerges({ cwd, commits: range.commits, base });

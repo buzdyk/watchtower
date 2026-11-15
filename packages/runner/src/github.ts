@@ -24,8 +24,9 @@ export type GitHubPort = {
   fastForward: (input: { cwd: string; branch: string }) => Promise<{ ahead: number; behind: number }>;
   // The number of commits on origin/<base> that origin/<branch> does not have.
   behind: (input: { cwd: string; branch: string; base: string }) => Promise<number>;
-  // True when a merge of origin/<base> into origin/<branch> has conflicts. Git makes no commit and changes no file.
-  conflicts: (input: { cwd: string; branch: string; base: string }) => Promise<boolean>;
+  // True when a merge of origin/<base> into head has conflicts. Git makes no commit and changes no file. head is a sha
+  // or a ref, origin/<branch> when not given.
+  conflicts: (input: { cwd: string; branch: string; base: string; head?: string }) => Promise<boolean>;
   // The commits after from, up to to, with changes of their own (ownCommits of MergeInput), the newest first. git walks
   // the first parents from to back to from. A merge passes when its second parent is on origin/<base> and its tree is
   // the tree of a clean merge of its two parents. Each other commit has changes of its own. null when cwd does not
@@ -462,9 +463,9 @@ export function createGitHub({
       return Number(out.trim());
     },
 
-    async conflicts({ cwd, branch, base }) {
+    async conflicts({ cwd, branch, base, head = `origin/${branch}` }) {
       try {
-        await exec("git", ["merge-tree", "--write-tree", "--quiet", `origin/${base}`, `origin/${branch}`], { cwd, env });
+        await exec("git", ["merge-tree", "--write-tree", "--quiet", `origin/${base}`, head], { cwd, env });
         return false;
       } catch (err) {
         // --quiet: exit code 1 and no output on a conflict. A bad ref also gives exit code 1, with stderr.

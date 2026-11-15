@@ -5050,8 +5050,8 @@ describe("handoff runs", () => {
     const fix = "d".repeat(40);
     const read = "The handoff reads the branch against main.";
     for (const [name, arrange, line] of [
-      ["a conflict with the base", (g: ReturnType<typeof fakeGitHub>) => g.conflicts.mockResolvedValue(true), `a merge of origin/main into origin/greg/wt-12-store-the-runs has conflicts. ${read}`],
-      ["a failed conflict check", (g: ReturnType<typeof fakeGitHub>) => g.conflicts.mockRejectedValue(new Error("git merge-tree failed: bad ref")), `the conflict check of origin/main with origin/greg/wt-12-store-the-runs failed: git merge-tree failed: bad ref. ${read}`],
+      ["a conflict with the base", (g: ReturnType<typeof fakeGitHub>) => g.conflicts.mockResolvedValue(true), `a merge of origin/main into greg/wt-12-store-the-runs at ddddddd has conflicts. ${read}`],
+      ["a failed conflict check", (g: ReturnType<typeof fakeGitHub>) => g.conflicts.mockRejectedValue(new Error("git merge-tree failed: bad ref")), `the conflict check of origin/main with greg/wt-12-store-the-runs at ddddddd failed: git merge-tree failed: bad ref. ${read}`],
       ["a merge of more than the base", (g: ReturnType<typeof fakeGitHub>) => g.foreignMerges.mockResolvedValue([fix]), `ddddddd merges more than origin/main. ${read}`],
       ["a failed read of the parents", (g: ReturnType<typeof fakeGitHub>) => g.foreignMerges.mockRejectedValue(new Error("git rev-list failed: bad object")), `the read of the merge parents failed: git rev-list failed: bad object. ${read}`],
     ] as const) {
@@ -5083,7 +5083,7 @@ describe("handoff runs", () => {
     github.ownCommits.mockResolvedValue([fix]);
     await runner.claim();
     await runner.idle();
-    expect(github.conflicts).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs", base: "main" });
+    expect(github.conflicts).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs", base: "main", head: fix });
     expect(github.foreignMerges).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", commits: [fix], base: "main" });
     expect(runUpdates()[0]![1]).toEqual({ handoffShape: expect.objectContaining({ range: { from: covers, to: fix, commits: [fix], files: null } }), runner: RUNNER_ID });
     expect(lines.filter((l) => l.includes("The handoff reads the branch against"))).toEqual([]);
