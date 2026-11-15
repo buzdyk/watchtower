@@ -3250,6 +3250,8 @@ html:has(.settings-save) {
 }
 
 .metrics-table {
+  /* The box clips the hidden text of a mark, which has position: absolute. Else the page scrolls to the side. */
+  position: relative;
   max-width: 100%;
   margin-bottom: var(--space-4);
   overflow-x: auto;

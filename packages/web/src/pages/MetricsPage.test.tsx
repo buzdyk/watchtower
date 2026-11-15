@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, fireEvent, render, within } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router";
 import { ApiRequestError } from "@watchtower/contract";
@@ -264,6 +266,15 @@ describe("Metrics page", () => {
     const v = view(fakeClient({ metricsPrs: prs }), "/metrics");
     await within(page(v)).findByRole("region", { name: /^wt v1/ });
     expect(prs).toHaveBeenCalledWith({ team: "WT", from: "2026-10-16T00:00:00.000Z", to: "2026-11-15T23:59:59.999Z" });
+  });
+
+  it("clips the hidden text of the marks in the scroll box of a table, so that the page does not scroll to the side", () => {
+    // The hidden text of a mark has position: absolute. A scroll box with no position does not clip it, and the page
+    // gets wider than a phone. Vitest gives an empty string for a CSS import, so the test reads the file.
+    const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const rule = /(^|\})\s*\.metrics-table\s*\{([^}]*)\}/m.exec(css)?.[2];
+    expect(rule).toMatch(/overflow-x:\s*auto/);
+    expect(rule).toMatch(/(^|[^-])position:\s*relative/);
   });
 
   it("selects the Cost tab with ArrowRight on the Time tab, and puts the tab in the URL", async ({ signal }) => {
