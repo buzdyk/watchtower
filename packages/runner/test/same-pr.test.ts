@@ -26,6 +26,14 @@ describe("samePrOfRepo", () => {
     expect(repoName).toHaveBeenCalledTimes(2);
   });
 
+  it("shares one more read among checks at the same time when the cached name does not match", async () => {
+    const { repoName, same } = setup(["new/x", "newer/x"]);
+    expect(await same("https://github.com/new/x/pull/9", "https://github.com/old/x/pull/9")).toBe(true);
+    const checks = [1, 2, 3].map(() => same("https://github.com/newer/x/pull/9", "https://github.com/old/x/pull/9"));
+    expect(await Promise.all(checks)).toEqual([true, true, true]);
+    expect(repoName).toHaveBeenCalledTimes(2);
+  });
+
   it("does not match when GitHub gives 404 for the repo of the watch", async () => {
     const { repoName, same } = setup([null, null]);
     expect(await same("https://github.com/new/x/pull/9", "https://github.com/old/x/pull/9")).toBe(false);
