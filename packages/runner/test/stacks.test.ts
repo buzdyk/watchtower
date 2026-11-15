@@ -12,6 +12,7 @@ import {
   createStackSweep,
   DOWN_TIMEOUT_MS,
   parseComposeLs,
+  STACK_CLEANUP_ENV,
   stackCleanupOn,
   stackSweepFromEnv,
   isWorktreeCheckout,
@@ -105,7 +106,10 @@ function sweepWith(
   { env = {}, serial = (fn) => fn() }: { env?: NodeJS.ProcessEnv; serial?: Serial } = {},
 ) {
   const client = {
-    runs: { listReadable: vi.fn<StackClient["runs"]["listReadable"]>(async () => ({ runs, unreadable: [] })) },
+    runs: {
+      listReadable: vi.fn<StackClient["runs"]["listReadable"]>(async () => ({ runs, unreadable: [] })),
+      update: vi.fn<StackClient["runs"]["update"]>(async (id) => run({ id, cwd: null })),
+    },
     watches: { list: vi.fn(async () => watches) },
   };
   const log = vi.fn<(m: string) => void>();
@@ -225,8 +229,8 @@ describe("createStackSweep", () => {
     });
     const { sweep, client } = sweepWith(repo, runs, [...watches, watch("w2", null)], exec);
     await sweep.sweep();
-    // The first read, the read before make down, and the read before the removal.
-    expect(client.runs.listReadable).toHaveBeenCalledTimes(3);
+    // The first read, the read before make down, the read before the removal, and the read of the clear of cwd.
+    expect(client.runs.listReadable).toHaveBeenCalledTimes(4);
     expect(lines().filter((l) => l.startsWith("make down"))).toHaveLength(1);
     expect(lines().filter((l) => l.startsWith("git") || l.startsWith("rm"))).toEqual([]);
     expect(existsSync(dir)).toBe(true);
@@ -303,7 +307,8 @@ describe("createStackSweep", () => {
     expect(insideAt).toMatchObject({ "make down": true, [TOP]: true, [STATUS]: true, [UNPUSHED]: true });
     expect(existsSync(dir)).toBe(false);
     // The first read, the read before make down, and the read after make down, just before the checks of the removal.
-    expect(reads).toEqual(["out after 1 commands", "slot after 1 commands", "slot after 2 commands"]);
+    // Then the read of the clear of cwd, after the removal and the prune: no run has a cwd, so it takes no slot.
+    expect(reads).toEqual(["out after 1 commands", "slot after 1 commands", "slot after 2 commands", "out after 7 commands"]);
   });
 
   it("does nothing for a directory that no run has as its worktree", async () => {
@@ -798,7 +803,8 @@ describe("createStackSweep", () => {
       .mockResolvedValueOnce({ runs, unreadable: [] })
       .mockResolvedValueOnce({ runs: [run({ id: "r2", watchId: "w2", status: "running", worktree: dir }), ...runs], unreadable: [] });
     await sweep.sweep();
-    expect(client.runs.listReadable).toHaveBeenCalledTimes(2);
+    // The first read, the read before make down, and the read of the clear of cwd.
+    expect(client.runs.listReadable).toHaveBeenCalledTimes(3);
     expect(downs()).toEqual([]);
   });
 
@@ -828,7 +834,8 @@ describe("createStackSweep", () => {
     release();
     await making;
     await sweeping;
-    expect(reads).toEqual([1, 2]);
+    // The first read, the read in the slot, and the read of the clear of cwd.
+    expect(reads).toEqual([1, 2, 2]);
     expect(downs()).toEqual([]);
   });
 
@@ -1154,6 +1161,156 @@ describe("createStackSweep", () => {
 
 // WATCHTOWER_REPO is a symlink: git and docker compose give the real path of a worktree, the sweep reads .worktrees/
 // through the link (WT-657).
+// The clear of the cwd of the ended runs whose worktree is gone (WT-700): the run card then shows no command whose cd
+// fails.
+describe("the clear of cwd in the sweep", () => {
+  // A run of an issue with no worktree: the sweep has no worktree to remove, and only the clear of cwd applies.
+  const ofCwd = (id: string, cwd: string | null, status: Run["status"] = "done") => run({ id, watchId: "w1", issue: null, status, worktree: null, cwd });
+  const cleared = (client: { runs: { update: { mock: { calls: unknown[][] } } } }) => client.runs.update.mock.calls;
+
+  it.each(["done", "failed"] as const)("sets cwd null on a %s run whose worktree in .worktrees/ is gone", async (status) => {
+    const repo = await repoWith([]);
+    const { exec } = fakeExec();
+    const { sweep, client, log } = sweepWith(repo, [ofCwd("r1", join(repo, ".worktrees", "wt-1"), status)], [watch("w1", DONE)], exec);
+    await sweep.sweep();
+    expect(cleared(client)).toEqual([["r1", { cwd: null }]]);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it("keeps the cwd of an ended run whose worktree is there", async () => {
+    const repo = await repoWith(["wt-1"]);
+    const { exec } = fakeExec();
+    // The watch is open: the sweep keeps the worktree.
+    const { sweep, client } = sweepWith(repo, [ofCwd("r1", join(repo, ".worktrees", "wt-1"))], [watch("w1", null)], exec);
+    await sweep.sweep();
+    expect(cleared(client)).toEqual([]);
+  });
+
+  it.each(["queued", "running", "waiting", "interrupted"] as const)("keeps the cwd of a %s run whose worktree is gone: the run can resume", async (status) => {
+    const repo = await repoWith([]);
+    const { exec } = fakeExec();
+    const { sweep, client } = sweepWith(repo, [ofCwd("r1", join(repo, ".worktrees", "wt-1"), status)], [watch("w1", DONE)], exec);
+    await sweep.sweep();
+    expect(cleared(client)).toEqual([]);
+  });
+
+  it("keeps a cwd outside .worktrees/ of the repo: the main checkout, a worktree of another repo, the trash", async () => {
+    const repo = await repoWith([]);
+    const other = await temp();
+    const cwds = [repo, join(repo, "gone"), join(other, ".worktrees", "wt-1"), join(repo, ".worktrees", ".trash")];
+    const { exec } = fakeExec();
+    const { sweep, client } = sweepWith(repo, cwds.map((cwd, i) => ofCwd(`r${i}`, cwd)), [watch("w1", DONE)], exec);
+    await sweep.sweep();
+    expect(cleared(client)).toEqual([]);
+  });
+
+  it("writes nothing for a run whose cwd is null, and takes no slot of the queue", async () => {
+    const repo = await repoWith([]);
+    const { exec } = fakeExec();
+    let slots = 0;
+    const serial: Serial = (fn) => {
+      slots += 1;
+      return fn();
+    };
+    const { sweep, client } = sweepWith(repo, [ofCwd("r1", null)], [watch("w1", DONE)], exec, [repo], { serial });
+    await sweep.sweep();
+    expect(cleared(client)).toEqual([]);
+    expect(slots).toBe(0);
+  });
+
+  it("clears the cwd of the runs of a worktree that the sweep removes in the same pass, in a slot of the queue, after the prune", async () => {
+    const repo = await repoWith(["wt-1"]);
+    const dir = join(repo, ".worktrees", "wt-1");
+    let inside = false;
+    const serial: Serial = async (fn) => {
+      inside = true;
+      try {
+        return await fn();
+      } finally {
+        inside = false;
+      }
+    };
+    const { exec, calls } = fakeExec({}, lsOf(repo, ["wt-1"]));
+    const runs = [run({ id: "r1", watchId: "w1", issue: "WT-1", status: "done", worktree: dir, cwd: dir })];
+    const { sweep, client } = sweepWith(repo, runs, [watch("w1", DONE)], exec, [repo], { serial });
+    const at: { inside: boolean; commands: string[] }[] = [];
+    client.runs.update.mockImplementation(async (id) => {
+      at.push({ inside, commands: calls.map((c) => c.line) });
+      return run({ id, cwd: null });
+    });
+    await sweep.sweep();
+    expect(existsSync(dir)).toBe(false);
+    expect(cleared(client)).toEqual([["r1", { cwd: null }]]);
+    expect(at[0]!.inside).toBe(true);
+    expect(at[0]!.commands).toContain("git worktree prune");
+  });
+
+  it("reads the runs again in the slot, and clears no run that resumed after the first read", async () => {
+    const repo = await repoWith([]);
+    const cwd = join(repo, ".worktrees", "wt-1");
+    const { exec } = fakeExec();
+    const { sweep, client } = sweepWith(repo, [], [watch("w1", DONE)], exec);
+    client.runs.listReadable
+      .mockResolvedValueOnce({ runs: [ofCwd("r1", cwd)], unreadable: [] })
+      .mockResolvedValueOnce({ runs: [ofCwd("r1", cwd, "running")], unreadable: [] });
+    await sweep.sweep();
+    expect(client.runs.listReadable).toHaveBeenCalledTimes(2);
+    expect(cleared(client)).toEqual([]);
+  });
+
+  it("clears the ended runs that parse when a run does not parse", async () => {
+    const repo = await repoWith([]);
+    const { exec } = fakeExec();
+    const { sweep, client } = sweepWith(repo, [], [watch("w1", DONE)], exec);
+    client.runs.listReadable.mockResolvedValue({ runs: [ofCwd("r1", join(repo, ".worktrees", "wt-1"))], unreadable: [{ runId: "r9" }] });
+    await sweep.sweep();
+    expect(cleared(client)).toEqual([["r1", { cwd: null }]]);
+  });
+
+  it("logs a failed write once by its key, goes on with the sweep, and tries again on the next sweep", async () => {
+    const repo = await repoWith([]);
+    const gone = join(repo, ".worktrees", "wt-1");
+    // An orphan stack: the sweep stops it after the clear of cwd.
+    const ls = [{ Name: "orphan", Status: "exited(1)", ConfigFiles: join(repo, ".worktrees", "wt-9", "compose.yaml") }];
+    const { exec, calls } = fakeExec({}, ls);
+    const { sweep, client, log } = sweepWith(repo, [ofCwd("r1", gone), ofCwd("r2", gone)], [watch("w1", DONE)], exec);
+    client.runs.update.mockImplementation(async (id) => {
+      if (id === "r1") throw new Error("HTTP 503");
+      return run({ id, cwd: null });
+    });
+    await sweep.sweep();
+    await sweep.sweep();
+    expect(cleared(client)).toEqual([
+      ["r1", { cwd: null }],
+      ["r2", { cwd: null }],
+      ["r1", { cwd: null }],
+      ["r2", { cwd: null }],
+    ]);
+    expect(calls.filter((c) => c.line === "docker compose -p orphan down -v")).toHaveLength(2);
+    expect(log.mock.calls.filter(([m]) => m.includes("clear of the cwd"))).toEqual([[`stacks: the clear of the cwd ${gone} of the run r1 failed: HTTP 503`]]);
+  });
+
+  it("logs a failed read of the runs once, and writes nothing", async () => {
+    const repo = await repoWith([]);
+    const { exec } = fakeExec();
+    const { sweep, client, log } = sweepWith(repo, [], [watch("w1", DONE)], exec);
+    client.runs.listReadable.mockRejectedValue(new Error("HTTP 503"));
+    await sweep.sweep();
+    await sweep.sweep();
+    expect(cleared(client)).toEqual([]);
+    expect(log.mock.calls).toEqual([["stacks: the read of the runs for the clear of cwd failed: HTTP 503"]]);
+  });
+
+  it("clears no cwd when WATCHTOWER_STACK_CLEANUP is 0: the runner does not sweep", async () => {
+    const repo = await repoWith([]);
+    const update = vi.fn(async () => run());
+    const client = { runs: { listReadable: async () => ({ runs: [ofCwd("r1", join(repo, ".worktrees", "wt-1"))], unreadable: [] }), update }, watches: { list: async () => [] } };
+    const sweep = stackSweepFromEnv({ repo, checkout: await temp(), client, serial: (fn) => fn(), env: { [STACK_CLEANUP_ENV]: "0" }, log: () => {} });
+    expect(sweep).toBeUndefined();
+    expect(update).not.toHaveBeenCalled();
+  });
+});
+
 describe("createStackSweep with the repo through a symlink", () => {
   async function linked(names: string[]) {
     const real = await repoWith(names);
@@ -1179,6 +1336,20 @@ describe("createStackSweep with the repo through a symlink", () => {
     const { sweep } = sweepWith(link, [doneRun(join(link, ".worktrees", "wt-5"))], [watch("w1", DONE)], exec);
     await sweep.sweep();
     expect(downs()).toEqual([join(link, ".worktrees", "wt-5")]);
+  });
+
+  it("clears the cwd of an ended run whose gone worktree has the real path or the path under the link", async () => {
+    const { real, link } = await linked([]);
+    const runs = [join(real, ".worktrees", "wt-5"), join(link, ".worktrees", "wt-6")].map((cwd, i) =>
+      run({ id: `r${i}`, watchId: "w1", issue: null, status: "done", worktree: null, cwd }),
+    );
+    const { exec } = fakeExec();
+    const { sweep, client } = sweepWith(link, runs, [watch("w1", DONE)], exec);
+    await sweep.sweep();
+    expect(client.runs.update.mock.calls).toEqual([
+      ["r0", { cwd: null }],
+      ["r1", { cwd: null }],
+    ]);
   });
 
   it("does not count a run whose worktree is outside .worktrees/ or has another name", async () => {
@@ -1276,7 +1447,7 @@ describe("createStackSweep with the repo through a symlink", () => {
 });
 
 describe("stackSweepFromEnv", () => {
-  const client = { runs: { listReadable: async () => ({ runs: [], unreadable: [] }) }, watches: { list: async () => [] } };
+  const client = { runs: { listReadable: async () => ({ runs: [], unreadable: [] }), update: async () => run() }, watches: { list: async () => [] } };
   const serial: Serial = (fn) => fn();
 
   it("gives no sweep for WATCHTOWER_STACK_CLEANUP=0, and no sweep for a cli that runs from a worktree", async () => {
@@ -1335,7 +1506,7 @@ describe("stackSweepFromEnv", () => {
     const dir = join(repo, ".worktrees", "wt-1");
     const { exec, downs } = fakeExec({}, lsOf(repo, ["wt-1"]));
     const runs = [run({ id: "r1", watchId: "w1", status: "done", worktree: dir })];
-    const own = { runs: { listReadable: async () => ({ runs, unreadable: [] }) }, watches: { list: async () => [watch("w1", DONE)] } };
+    const own = { runs: { listReadable: async () => ({ runs, unreadable: [] }), update: async () => run() }, watches: { list: async () => [watch("w1", DONE)] } };
     const log = vi.fn<(m: string) => void>();
     await stackSweepFromEnv({ repo, checkout, client: own, serial, env: {}, exec, log })!.sweep();
     expect(downs()).toEqual([]);
@@ -1441,7 +1612,7 @@ describe("the sweep in the runner", () => {
     git(primary, "worktree", "add", "-q", checkout);
     const { exec } = fakeExec({}, lsOf(repo, ["wt-1"]));
     const runs = [run({ id: "r1", watchId: "w1", issue: "WT-1", status: "done", worktree: dir })];
-    const client = { runs: { listReadable: async () => ({ runs, unreadable: [] }) }, watches: { list: async () => [watch("w1", DONE)] } };
+    const client = { runs: { listReadable: async () => ({ runs, unreadable: [] }), update: async () => run() }, watches: { list: async () => [watch("w1", DONE)] } };
     const serial: Serial = (fn) => fn();
     const fromEnv = (from: string) => stackSweepFromEnv({ repo, checkout: from, client, serial, env: {}, exec, log: () => {} });
     const serve = async (stacks: StackSweepPort | undefined) => {

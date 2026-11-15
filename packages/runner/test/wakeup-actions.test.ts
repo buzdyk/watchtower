@@ -24,7 +24,7 @@ function actionsOf(linear = fakeLinear()) {
     env: {},
     fileGiveUpMs: 60_000,
     devAfterScoping: () => "manual",
-    liveWorktree: async (_r, worktree) => worktree,
+    liveWorktree: async (_r, worktree) => ({ path: worktree, made: false }),
     syncIssues: async () => true,
     stopped: () => false,
     now: () => at,

@@ -26,16 +26,16 @@ export function createRunWorktree({
   // and the user can reopen the watch after that. Then make worktree makes it again from the branch, and the run gets
   // the new path, which is the same path when make worktree finds no other worktree of the branch. The check waits for
   // the slot of the sweep that runs and for a make worktree of that worktree, not for a make worktree of other
-  // worktrees.
+  // worktrees. made: true when make worktree made the worktree again, so the turn writes its cwd again (WT-700).
   // make worktree makes a worktree only in .worktrees/ of the repo of the runner. A gone worktree in another directory
   // is of another repo, for example before a change of WATCHTOWER_REPO: the call fails, and makes no worktree.
-  async function liveWorktree(r: Run, worktree: string): Promise<string> {
+  async function liveWorktree(r: Run, worktree: string): Promise<{ path: string; made: boolean }> {
     // A slot of the sweep that starts later reads the run as running, or its watch as open, and runs no make down and
     // no removal in the worktree. A slot that runs now can have read the runs before that change: the call waits for
     // the end of that slot only, not for a make worktree of another worktree in the queue.
     const slot = stacks?.slot();
     if (slot) await slot;
-    if (!r.issue || !r.branch || (await worktrees.present(worktree))) return worktree;
+    if (!r.issue || !r.branch || (await worktrees.present(worktree))) return { path: worktree, made: false };
     // The same rule as the key of present: a make worktree of a path in .worktrees/ makes the worktree of its name.
     const dir = join(worktrees.root, ".worktrees");
     if (!inWorktrees(worktrees.root, worktree)) {
@@ -44,7 +44,7 @@ export function createRunWorktree({
     const made = await ensureWorktree({ key: r.issue, branch: r.branch, ...(r.base ? { base: `origin/${r.base}` } : {}) });
     if (made !== worktree) await client.runs.update(r.id, { worktree: made });
     log(`run ${r.id}: ${worktree} was gone, make worktree made ${made}`);
-    return made;
+    return { path: made, made: true };
   }
 
   // make worktree fetches origin outside the queue of the fetches, so the runner fetches in the root through the

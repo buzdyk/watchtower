@@ -83,7 +83,7 @@ describe("removeWorktree in a real repo", () => {
     const { repo, path, name } = setup();
     const runs = [run({ id: "r1", watchId: "w1", issue: name.toUpperCase(), status: "done", worktree: path })];
     const watches = [{ ...watchWithRuns({ id: "w1", doneAt: "2026-11-01T00:00:00.000Z" }) }];
-    const client = { runs: { listReadable: async () => ({ runs, unreadable: [] }) }, watches: { list: async () => watches } };
+    const client = { runs: { listReadable: async () => ({ runs, unreadable: [] }), update: async () => run() }, watches: { list: async () => watches } };
     // A docker that is not there fails only the step of the orphans.
     const sweep = createStackSweep({ repo, keep: [repo], client, serial: (fn) => fn(), env, log: () => {} });
     await sweep.sweep();
@@ -100,7 +100,7 @@ describe("removeWorktree in a real repo", () => {
       const { repo, path, name } = setup("wt-1", other);
       const runs = [run({ id: "r1", watchId: "w1", issue: name.toUpperCase(), status: "done", worktree: path })];
       const watches = [{ ...watchWithRuns({ id: "w1", doneAt: "2026-11-01T00:00:00.000Z" }) }];
-      const client = { runs: { listReadable: async () => ({ runs, unreadable: [] }) }, watches: { list: async () => watches } };
+      const client = { runs: { listReadable: async () => ({ runs, unreadable: [] }), update: async () => run() }, watches: { list: async () => watches } };
       const lines: string[] = [];
       const sweep = createStackSweep({ repo, keep: [repo], client, serial: (fn) => fn(), env, log: (m) => lines.push(m) });
       await sweep.sweep();
