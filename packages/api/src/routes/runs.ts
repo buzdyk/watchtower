@@ -776,8 +776,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         // size, so the read checks above stop a second change to running and a change to waiting of a run that
         // is not running. The WHERE is a second protection.
         if (!row) throw conflict(input.status === "waiting" ? RUN_IS_NOT_RUNNING : RUN_IS_RUNNING);
-        // The turn log: a change to running can start a turn (startTurn), and another change of status ends the open
-        // turn. The retry of a change to running returned above, so it starts no second turn.
+        // The retry of a change to running returned above, so it starts no second turn.
         if (input.status === "running") await startTurn(tx, run, at, wakeupId, chatBefore !== null);
         else if (input.status) await endTurn(tx, run.id, input.status, at);
         if (closeQuestions !== undefined) await closeRunQuestions(tx, run.id, closeQuestions, at);

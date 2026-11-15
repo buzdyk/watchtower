@@ -62,10 +62,8 @@ export async function startClaimTurn(tx: Store, run: RunTimes, at: string) {
   await tx.insert(runTurns).values({ runId: run.id, n: last.n + 1, queuedAt, startedAt: at, wakeupReason: cut?.reason ?? null });
 }
 
-// A change to running with a wakeup starts a turn by the reason of the wakeup. A chat-reply wakeup starts a chat turn,
-// which is not a turn. A cut wakeup starts a turn only when the cut turn is in the log: the last turn ended interrupted
-// at the statusAt of the run. Another wakeup starts a turn. A change with no wakeup starts a turn when it is not a
-// chat turn (chat: the change has chatBefore).
+// A cut wakeup continues the turn that it cut: it starts a turn only when that turn is in the log (the last turn
+// ended interrupted at the statusAt of the run). A chat turn is not a turn.
 function startsTurn(wakeup: Wakeup | undefined, chat: boolean, run: RunTimes, last: Last) {
   if (!wakeup) return !chat;
   if (wakeup.reason === "chat-reply") return false;
