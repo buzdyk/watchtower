@@ -4,7 +4,7 @@ import { type Client, DONE_WAITS, INTERRUPT_LIMIT, type OpsState, Run, RUN_IS_NO
 import type { Store } from "../src/db/index.ts";
 import { runs, watches } from "../src/db/schema.ts";
 import { addUserMessage } from "../src/routes/messages.ts";
-import { issueInput, setup, TOKEN } from "./helpers.ts";
+import { issueInput, questionInput, setup, TOKEN } from "./helpers.ts";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -240,6 +240,24 @@ describe("the watch of an ops run", () => {
     expect((await client.watches.get(run.watchId!)).doneAt).toEqual(failed.updatedAt);
     expect(await inProgress(client)).toEqual([]);
     expect(await done(client)).toEqual([run.watchId]);
+  });
+
+  // The fail answers the open question before the check of the watch, so the question does not keep it open (WT-897).
+  it("is done when the interrupt limit fails the ops run that asked a question", async () => {
+    const { client } = await setup();
+    const { run } = await client.ops.start({ action: "up", team: "WT" });
+    await client.runs.claim({ kind: "ops", team: "WT" });
+    const question = await client.questions.create(questionInput(run.id));
+    for (let i = 0; i < INTERRUPT_LIMIT; i++) {
+      expect(await client.runs.interrupt(run.id, "The supervisor restarted.")).toMatchObject({ status: "interrupted" });
+      for (const w of await client.wakeups.pending({ kind: "ops", team: "WT" })) await client.wakeups.ack(w.id);
+      await client.runs.update(run.id, { status: "running", error: null });
+    }
+    const failed = await client.runs.interrupt(run.id, "The supervisor restarted.");
+    expect(failed).toMatchObject({ status: "failed" });
+    expect(await client.questions.get(question.id)).toMatchObject({ status: "answered", answer: { answeredBy: "watchtower" } });
+    expect((await client.watches.get(run.watchId!)).doneAt).toEqual(failed.updatedAt);
+    expect(await inProgress(client)).toEqual([]);
   });
 
   // The supervisor resumes the run with the chat-reply wakeups and gives the messages to the agent: it acks the
