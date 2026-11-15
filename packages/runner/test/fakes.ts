@@ -870,13 +870,16 @@ export function fakeClient() {
       report: vi.fn(async (input: { pid: number }) => ({ ...input, reportedAt: now })),
     },
     runner: {
-      report: vi.fn(async (input: ReportRunner, options?: TeamOption) => ({
-        team: options?.team ?? "WT",
-        report: { ...input, reportedAt: now },
-        lease: lease.holder,
-        drain: drain.record,
-        heartbeatAt: null,
-      })),
+      // The rule of the API: a report that names its runner gets 409 with the holder while another runner holds a
+      // lease that did not expire. The stored report does not keep the runner (WT-893).
+      report: vi.fn(async (input: ReportRunner, options?: TeamOption) => {
+        const { runner, ...report } = input;
+        const { holder } = lease;
+        if (runner && holder && holder.runner !== runner && Date.parse(holder.expiresAt) > Date.now()) {
+          throw new ApiRequestError(409, null, holder);
+        }
+        return { team: options?.team ?? "WT", report: { ...report, reportedAt: now }, lease: lease.holder, drain: drain.record, heartbeatAt: null };
+      }),
       get: vi.fn(async (options?: TeamOption) => ({ team: options?.team ?? "WT", report: null as RunnerReport | null, lease: lease.holder, drain: drain.record, heartbeatAt: null as string | null })),
       // The teams with a runner report: record_extraction takes them.
       list: vi.fn(async () => [
@@ -1185,7 +1188,7 @@ export function fakeProcesses() {
 
 // The input of a runner report of the claim, as the runner of the tests sends it: no repo, and the contract version of
 // the runner (ADR 0033).
-export const claimReport = (report: Pick<ReportRunner, "claimStop" | "usageLimit">) => ({ ...report, repo: null, contract: CONTRACT_VERSION, host: null, code: null, slots: { maxRuns: expect.any(Number), active: expect.any(Number), forced: expect.any(Number) } });
+export const claimReport = (report: Pick<ReportRunner, "claimStop" | "usageLimit">) => ({ ...report, repo: null, contract: CONTRACT_VERSION, host: null, code: null, runner: expect.any(String), slots: { maxRuns: expect.any(Number), active: expect.any(Number), forced: expect.any(Number) } });
 
 // The team option of each call of the runner of WT to a route of one team (teamClient).
 export const WT = { team: "WT" } as const;

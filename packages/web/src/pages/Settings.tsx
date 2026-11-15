@@ -188,6 +188,9 @@ const HINTS: Record<SettingKey, string> = {
     "A whole number of 0 or more. A handoff run with output proof gets skim review when the added and removed lines of its branch are at most this number, and the PR touches no full review path.",
 };
 
+const MAIN_HOLD_HINT = `${HINTS.mergeHoldPaths} With auto merge rules, the list keeps each default hold path of ${MAIN_TEAM}: a save that drops one gets an error.`;
+const hintOf = (team: string, key: SettingKey) => (key === "mergeHoldPaths" && team === MAIN_TEAM ? MAIN_HOLD_HINT : HINTS[key]);
+
 const CHOICES = {
   mergeMain: MergeMain.options,
   handoffAfterDev: HandoffAfterDev.options,
@@ -251,7 +254,9 @@ function SettingsForm({
 
   const edit = <K extends keyof Fields>(key: K, value: Fields[K]) => {
     setFields((f) => ({ ...f, [key]: value }));
-    setApiErrors(({ [key]: _, ...rest }) => rest);
+    // The hold-paths error of the api applies only with auto merge rules, so a change of Auto merge clears it too.
+    const cleared: string[] = key === "autoMerge" ? [key, "mergeHoldPaths"] : [key];
+    setApiErrors((errs) => Object.fromEntries(Object.entries(errs).filter(([k]) => !cleared.includes(k))));
     setSaved(null);
   };
 
@@ -374,7 +379,7 @@ function SettingsForm({
           </Field>
         ))}
         {GLOB_LISTS.map((key) => (
-          <Field key={key} id={`${id}-${key}`} label={SETTING_LABELS[key]} hint={HINTS[key]} error={shown[key]}>
+          <Field key={key} id={`${id}-${key}`} label={SETTING_LABELS[key]} hint={hintOf(team, key)} error={shown[key]}>
             <textarea
               {...control(key)}
               className="mono"

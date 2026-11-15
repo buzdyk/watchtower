@@ -8072,7 +8072,7 @@ describe("watches that the merge of their PR ends", () => {
         await runner.checkMergedPrs();
         expect(github.repoInfo).toHaveBeenCalledWith({ cwd: "/repo", repo: "buzdyk/oldname" });
         expect(fake.watches.dropChecks).not.toHaveBeenCalled();
-        expect(fake.watches.setPr).toHaveBeenCalledWith("w5", { prUrl, openedAt: PR_OPENED_AT });
+        expect(fake.watches.setPr).toHaveBeenCalledWith("w5", { prUrl, openedAt: PR_OPENED_AT, expectedPrUrl: old });
         expect(github.prState).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl });
         expect(fake.watches.merged).toHaveBeenCalledWith("w5", { prUrl, mergedAt });
         expect(lines[0]).toBe(`merged check watch w5: the repo of ${old} is now buzdyk/watchtower, so the watch gets the PR URL ${prUrl}`);
@@ -8091,7 +8091,7 @@ describe("watches that the merge of their PR ends", () => {
       it("set the URL with the current name of a done watch whose merge is known, and ask GitHub nothing more", async () => {
         const { fake, runner, github } = renamed([waiting({ prUrl: old, prMergedAt: mergedAt })]);
         await runner.checkMergedPrs();
-        expect(fake.watches.setPr).toHaveBeenCalledWith("w5", { prUrl, openedAt: PR_OPENED_AT });
+        expect(fake.watches.setPr).toHaveBeenCalledWith("w5", { prUrl, openedAt: PR_OPENED_AT, expectedPrUrl: old });
         expect(github.prState).not.toHaveBeenCalled();
       });
 
@@ -8104,12 +8104,26 @@ describe("watches that the merge of their PR ends", () => {
         expect(fake.watches.merged).not.toHaveBeenCalled();
       });
 
+      // A turn sets PR 10 after the read of the rename: the API writes nothing and gives the watch with PR 10 (WT-901).
+      it("give no URL, log no rename and read no PR state when the setPr gives another PR", async () => {
+        const { fake, runner, github, lines } = renamed([waiting({ prUrl: old })]);
+        const other = "https://github.com/buzdyk/watchtower/pull/10";
+        fake.watches.setPr.mockImplementationOnce(async (id, input) => ({ ...(await fake.watches.setPr.getMockImplementation()!(id, input)), prUrl: other }));
+        github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "main" });
+        await runner.checkMergedPrs();
+        expect(fake.watches.setPr).toHaveBeenCalledWith("w5", { prUrl, openedAt: PR_OPENED_AT, expectedPrUrl: old });
+        expect(github.prState).not.toHaveBeenCalled();
+        expect(fake.watches.merged).not.toHaveBeenCalled();
+        expect(fake.watches.dropChecks).not.toHaveBeenCalled();
+        expect(lines).toEqual([]);
+      });
+
       // GitHub ignores the case of owner/repo, and the URL keeps the case that GitHub gives.
       it("set the URL with the current name as GitHub gives it, in its case", async () => {
         const { fake, runner, github } = renamed([waiting({ prUrl: old, prMergedAt: mergedAt })]);
         github.repoInfo.mockResolvedValue({ fullName: "buzdyk/watchtower", gitHubName: "Buzdyk/WatchTower", defaultBranch: "main" });
         await runner.checkMergedPrs();
-        expect(fake.watches.setPr).toHaveBeenCalledWith("w5", { prUrl: "https://github.com/Buzdyk/WatchTower/pull/9", openedAt: PR_OPENED_AT });
+        expect(fake.watches.setPr).toHaveBeenCalledWith("w5", { prUrl: "https://github.com/Buzdyk/WatchTower/pull/9", openedAt: PR_OPENED_AT, expectedPrUrl: old });
         expect(fake.watches.dropChecks).not.toHaveBeenCalled();
       });
 
@@ -10636,7 +10650,7 @@ describe("check runs", () => {
       expect(fake.runs.claim).toHaveBeenCalledWith(expect.objectContaining({ team: "NS" }));
       expect(fake.wakeups.pending).toHaveBeenCalledWith({ team: "NS" });
       expect(fake.runner.report).toHaveBeenCalledWith(
-        { claimStop: null, usageLimit: null, repo: "buzdyk/hapsland", contract: CONTRACT_VERSION, slots: { maxRuns: 5, active: 0, forced: 0 }, ...identity },
+        { claimStop: null, usageLimit: null, repo: "buzdyk/hapsland", contract: CONTRACT_VERSION, slots: { maxRuns: 5, active: 0, forced: 0 }, ...identity, runner: TEST_LEASE.runner },
         { team: "NS" },
       );
       expect(fake.runner.release).toHaveBeenCalledWith({ runner: TEST_LEASE.runner }, expect.objectContaining({ team: "NS" }));

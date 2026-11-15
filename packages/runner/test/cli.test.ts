@@ -1,4 +1,5 @@
 import { execFile, spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { readFileSync, readlinkSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -363,10 +364,40 @@ const killGroup = (pid: number) => {
 afterEach(() => groups.forEach(killGroup));
 process.on("exit", () => groups.forEach(killGroup));
 
+// The cwd of a process, or undefined when the process has exited: /proc/<pid> is then gone.
+function procCwd(pid: number): string | undefined {
+  try {
+    return readlinkSync(`/proc/${pid}/cwd`);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw err;
+  }
+}
+
+// The stderr data handler of supervise. It adds each chunk to the stderr. At the first chunk after which the stderr has
+// the start line, it reads the cwd of the process once and calls start. A later chunk only adds to the stderr: a second
+// read of the cwd can find no /proc/<pid>, and a second kill or resolve does nothing useful.
+function watchStartLine(
+  out: EventEmitter,
+  pid: number,
+  readCwd: (pid: number) => string | undefined,
+  start: (stderr: string, cwd: string | undefined) => void,
+): () => string {
+  let stderr = "";
+  let started = false;
+  out.on("data", (chunk) => {
+    stderr += chunk;
+    if (started || !stderr.includes("supervisor: team ")) return;
+    started = true;
+    start(stderr, readCwd(pid));
+  });
+  return () => stderr;
+}
+
 // Runs cli supervise with the env against a closed port, until it exits or writes its start line, and
-// returns its exit code (null when it started), its stderr and its cwd. A started supervisor is killed with its
-// process group, so that no supervisor stays up. The cwd is outside the checkout: the Makefile counts a
-// "cli.ts supervise" process with the cwd RUNNER_CWD as the supervisor of the checkout.
+// returns its exit code (null when it started), its stderr and its cwd (undefined when it exited before the read). A
+// started supervisor is killed with its process group, so that no supervisor stays up. The cwd is outside the
+// checkout: the Makefile counts a "cli.ts supervise" process with the cwd RUNNER_CWD as the supervisor of the checkout.
 // The team is WT unless the env of the test sets WATCHTOWER_TEAM. An undefined value removes the name from the env.
 function supervise(env: Record<string, string | undefined>): Promise<{ code: number | null; stderr: string; cwd?: string }> {
   const child = spawn(
@@ -381,24 +412,20 @@ function supervise(env: Record<string, string | undefined>): Promise<{ code: num
   );
   const pid = child.pid!;
   groups.add(pid);
-  let stderr = "";
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       killGroup(pid);
-      reject(new Error(`cli supervise neither exited nor started in ${childMs / 1000} s: ${stderr}`));
+      reject(new Error(`cli supervise neither exited nor started in ${childMs / 1000} s: ${stderr()}`));
     }, childMs);
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk;
-      if (!stderr.includes("supervisor: team ")) return;
+    const stderr = watchStartLine(child.stderr, pid, procCwd, (text, cwd) => {
       clearTimeout(timer);
-      const cwd = readlinkSync(`/proc/${pid}/cwd`);
       killGroup(pid);
-      resolve({ code: null, stderr, cwd });
+      resolve({ code: null, stderr: text, cwd });
     });
     child.on("close", (code) => {
       clearTimeout(timer);
       killGroup(pid);
-      resolve({ code, stderr });
+      resolve({ code, stderr: stderr() });
     });
   });
 }
@@ -414,6 +441,34 @@ describe("cliCheckout", () => {
     expect(cliCheckout({ WATCHTOWER_WORKSPACE: "/workspace" })).toBe("/workspace");
     expect(cliCheckout({ WATCHTOWER_WORKSPACE: "/workspace/" })).toBe("/workspace");
     expect(cliCheckout({ WATCHTOWER_WORKSPACE: "" })).toBe(cliCheckout({}));
+  });
+});
+
+describe("procCwd", () => {
+  it("is the cwd of a process, and undefined after the process exits", async () => {
+    const child = spawn("sleep", ["30"], { cwd: tmpdir(), stdio: "ignore" });
+    const pid = child.pid!;
+    expect(procCwd(pid)).toBe(tmpdir());
+    const closed = new Promise((resolve) => child.on("close", resolve));
+    child.kill();
+    await closed;
+    expect(procCwd(pid)).toBeUndefined();
+  });
+});
+
+describe("watchStartLine", () => {
+  it("watchStartLine reads the cwd once when the start line comes in two chunks", () => {
+    const out = new EventEmitter();
+    const readCwd = vi.fn((_pid: number) => "/tmp");
+    const start = vi.fn();
+    const stderr = watchStartLine(out, 42, readCwd, start);
+    out.emit("data", "supervisor: team WT\n");
+    out.emit("data", "supervisor: team WT again\n");
+    expect(readCwd).toHaveBeenCalledTimes(1);
+    expect(readCwd).toHaveBeenCalledWith(42);
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(start).toHaveBeenCalledWith("supervisor: team WT\n", "/tmp");
+    expect(stderr()).toBe("supervisor: team WT\nsupervisor: team WT again\n");
   });
 });
 

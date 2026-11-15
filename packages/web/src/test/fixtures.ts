@@ -364,6 +364,7 @@ export function doneWatch(overrides: Partial<DoneWatch> = {}): DoneWatch {
     firstRunKind: ops ? "ops" : "scoping",
     ops: ops && (overrides.firstRunKind ?? "ops") === "ops" ? { action: "runner", status: "done", tag: null } : null,
     runCount: ops ? 1 : 3,
+    doneHow: "user",
     ...overrides,
   });
 }

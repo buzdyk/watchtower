@@ -1,10 +1,12 @@
 import {
+  ApiRequestError,
   type Client,
   DEV_STATUSES,
   isClosed,
   type Run,
   type RunnerDrain,
   RunKind,
+  RunnerLease,
   SCOPED_STATUS,
   SIGHTING_DEV_STATUSES,
   type Team,
@@ -600,8 +602,8 @@ export function createClaim({
   // Tells the API the state of the claim, the pause at a usage limit and the turns of the slots, with the repo, the
   // contract version, the host and the code version of the runner, when the API does not have it yet. Each claim
   // sends the turns at its start and at its end, when they or the repo changed.
-  // A failed report logs, and the next claim tries again. A runner that lost the lease sends no report: the api does
-  // not check the lease, and the report of the holder stays. The state of the claim still changes.
+  // A failed report logs, and the next claim tries again. A 409 log gives the pid of the holder and the end of its
+  // lease. A runner that lost the lease sends no report. The state of the claim still changes.
   async function reportClaim(stopped: () => boolean): Promise<void> {
     if (leaseGone() || stopped()) return;
     const claimStopReport = claimStop && {
@@ -628,9 +630,17 @@ export function createClaim({
         slots: turns,
         host: identity?.host ?? null,
         code: identity?.code ?? null,
+        runner,
       });
       reportedClaim = json;
     } catch (err) {
+      const holder = err instanceof ApiRequestError && err.status === 409 ? RunnerLease.safeParse(err.raw) : undefined;
+      if (holder?.success) {
+        log(
+          `claim: the runner cannot report the state of its claim. The runner with pid ${holder.data.pid} holds the lease until ${holder.data.expiresAt}, and the api did not store the report. The next claim tries again.`,
+        );
+        return;
+      }
       log(`claim: the runner cannot report the state of its claim. The next claim tries again: ${err}`);
     }
   }

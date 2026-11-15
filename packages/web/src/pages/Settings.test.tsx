@@ -316,6 +316,49 @@ describe("settings page", () => {
     await waitFor(() => expect(f.getByRole("textbox", { name: "Max runs" })).toHaveFocus());
   });
 
+  it("a 400 for a dropped default hold path shows its message under the hold paths; the hint of WT tells the check", async ({ signal }) => {
+    const user = setupUser(signal);
+    const message = "With auto merge rules, the list keeps the default hold paths of WT. Add: docs/adrs/**.";
+    const writeSettings = vi.fn(async (): Promise<SettingsVersion> => {
+      throw new ApiRequestError(400, { error: "validation failed", issues: [{ path: "settings.mergeHoldPaths", message }] });
+    });
+    const v = view(wt({ writeSettings }), "/settings/WT");
+    const f = within(await form(v));
+    const globs = f.getByRole("textbox", { name: "Merge hold paths" });
+    expect(globs).toHaveAccessibleDescription(expect.stringContaining("With auto merge rules, the list keeps each default hold path of WT"));
+    await user.clear(globs);
+    await user.type(globs, ".github/**");
+    await user.click(save(v));
+    await waitFor(() => expect(globs).toHaveAttribute("aria-invalid", "true"));
+    expect(globs).toHaveAccessibleDescription(expect.stringContaining(message));
+    await waitFor(() => expect(globs).toHaveFocus());
+    expect(main(v).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("the hold-paths error of a 400 clears when Auto merge changes", async ({ signal }) => {
+    const user = setupUser(signal);
+    const message = "With auto merge rules, the list keeps the default hold paths of WT. Add: docs/adrs/**.";
+    const writeSettings = vi.fn(async (): Promise<SettingsVersion> => {
+      throw new ApiRequestError(400, { error: "validation failed", issues: [{ path: "settings.mergeHoldPaths", message }] });
+    });
+    const v = view(wt({ writeSettings }), "/settings/WT");
+    const f = within(await form(v));
+    const globs = f.getByRole("textbox", { name: "Merge hold paths" });
+    await user.clear(globs);
+    await user.type(globs, ".github/**");
+    await user.click(save(v));
+    await waitFor(() => expect(globs).toHaveAttribute("aria-invalid", "true"));
+    await user.selectOptions(f.getByRole("combobox", { name: "Auto merge" }), "never");
+    expect(globs).not.toHaveAttribute("aria-invalid");
+    expect(globs).not.toHaveAccessibleDescription(expect.stringContaining(message));
+  });
+
+  it("the hint of the merge hold paths of another team does not tell the check of WT", async () => {
+    const v = view(wt({ settings: async () => ({ ...v2, team: "NS" }), settingsVersions: async () => [] }), "/settings/NS");
+    const globs = within(await form(v, "NS")).getByRole("textbox", { name: "Merge hold paths" });
+    expect(globs).not.toHaveAccessibleDescription(expect.stringContaining("default hold path"));
+  });
+
   it("a hold glob that is not valid is marked, and Save is disabled", async ({ signal }) => {
     const user = setupUser(signal);
     const v = view(wt(), "/settings/WT");

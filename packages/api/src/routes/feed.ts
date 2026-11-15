@@ -13,6 +13,7 @@ import {
   type WakeupReason,
 } from "@watchtower/contract";
 import type { Api, Reader } from "../db/index.ts";
+import { doneHowSql } from "../done-how.ts";
 import { issues, runs, watches } from "../db/schema.ts";
 import { HttpError, validate } from "../http.ts";
 import { waitsRule } from "./question-waits.ts";
@@ -92,20 +93,13 @@ UNION ALL
 SELECT 'chat:' || c.id || '-closed', 1, c.closed_at, coalesce(c.closed_by, 'user'), c.closed_via, 'chat-closed', NULL, c.id, NULL, NULL, NULL, NULL
 FROM chats c WHERE c.closed_at IS NOT NULL
 UNION ALL
--- How a watch became done, in the order of the arms: a merge, the end of its ops or check run (done_reason run-end:
--- a later write to the run does not change it), the end of an issue that left its team, a close of Watch Tower with no
--- work left (done_by watchtower), else Mark done of done_by. The first four have the actor watchtower. A null done_by
--- has the actor user.
+-- How a watch became done: see doneHowSql. A merge, the end of a run, an issue that left its team and a close with no
+-- work left have the actor watchtower. A null done_by has the actor user.
 SELECT 'watch:' || d.id || '-done', 1, d.done_at, CASE WHEN d.how = 'user' THEN coalesce(d.done_by, 'user') ELSE 'watchtower' END,
   CASE WHEN d.how = 'user' THEN d.done_via END, 'watch-done', d.id, NULL, NULL,
   NULL, d.how, CASE WHEN d.how = 'merge' THEN d.pr_url END
 FROM (
-  SELECT w.id, w.done_at, w.pr_url, w.done_by, w.done_via, CASE
-    WHEN w.merge_done_at = w.done_at THEN 'merge'
-    WHEN w.done_reason = 'run-end' THEN 'run'
-    WHEN w.done_reason = 'left-team' THEN 'left-team'
-    WHEN w.done_by = 'watchtower' THEN 'no-work'
-    ELSE 'user' END AS how
+  SELECT w.id, w.done_at, w.pr_url, w.done_by, w.done_via, ${doneHowSql("w")} AS how
   FROM watches w WHERE w.done_at IS NOT NULL
 ) d
 UNION ALL

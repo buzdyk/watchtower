@@ -60,6 +60,7 @@ import {
   runs,
   wakeups,
   watches,
+  worktreeName,
 } from "../db/schema.ts";
 import { conflict, HttpError, issueHasActiveRun, notFound, now, readBody, validate, watchHasActiveRun } from "../http.ts";
 import { writerOf } from "../writer.ts";
@@ -261,10 +262,11 @@ export async function toRuns(store: Reader, rows: RunRead[]): Promise<Run[]> {
 // The runner sends the stack report of a worktree to the newest run of the worktree, over all watches and chats
 // (ADR 0010). An older run of the worktree keeps a stale report, so a run gives its report only while it is the newest
 // run of its worktree (Run.stack). The newest run: the highest createdAt, then seq, as in the order of GET /runs.
+// The check compares the worktree names (worktreeName), not the strings (WT-899).
 const newer = alias(runs, "newer_runs");
 
-// True when the run of the row has a worktree, and no run of the worktree is newer. The check is on each row, so the
-// index runs_worktree_newest_idx finds the newer runs, and a read does not scan and sort all the runs.
+// True when the run of the row has a worktree, and no run with the same worktree name is newer. The check is on each
+// row, so the index runs_worktree_name_newest_idx finds the newer runs, and a read does not scan and sort all the runs.
 const isNewestOfWorktree = (store: Reader) =>
   and(
     isNotNull(runs.worktree),
@@ -272,7 +274,7 @@ const isNewestOfWorktree = (store: Reader) =>
       store
         .select({ one: sql`1` })
         .from(newer)
-        .where(and(eq(newer.worktree, runs.worktree), sql`(${newer.createdAt}, ${newer.seq}) > (${runs.createdAt}, ${runs.seq})`)),
+        .where(and(eq(worktreeName(newer.worktree), worktreeName(runs.worktree)), sql`(${newer.createdAt}, ${newer.seq}) > (${runs.createdAt}, ${runs.seq})`)),
     ),
   );
 

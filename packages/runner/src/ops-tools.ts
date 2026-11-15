@@ -15,6 +15,7 @@ import {
   type CheckoutFacts,
   type GitFacts,
   type IndexLock,
+  type LockCleanup,
   type ExecuteResult,
   type MainLine,
   type OpsPort,
@@ -174,7 +175,9 @@ const fetchReason = (error: string) => sentence(`git cannot fetch origin main: $
 const checkoutReason = (error: string) => sentence(`git cannot read the checkout: ${error}`);
 
 // The blocker line of the lock of the index. The line names the lock by the command that gives its path, as the path
-// is not .git/index.lock in a worktree. A merge fails on the lock with exit 128. The supervisor never removes the lock.
+// is not .git/index.lock in a worktree. A merge fails on the lock with exit 128. The supervisor removes only the lock
+// that its own merge step left when it timed out and got SIGKILL (lockCleanupLine). Each other lock is a blocker that
+// a person removes.
 const LOCK = "index lock of the checkout (`git rev-parse --git-path index.lock`)";
 const RM_LOCK = '`rm "$(git rev-parse --git-path index.lock)"` in the checkout';
 export function indexLockBlockers(lock: IndexLock): string[] {
@@ -192,6 +195,14 @@ export function indexLockBlockers(lock: IndexLock): string[] {
         `The supervisor cannot tell whether the ${LOCK} is stale: ${lock.error}. Check with \`pgrep -a git\`. Check that no git runs on the host too, for example in an IDE or a terminal. When none runs and the lock exists, remove it: ${RM_LOCK}.`,
       ];
   }
+}
+
+// The line of the removal of the index lock after a merge step that timed out. A lock that stays gets the blocker line
+// of its state, as op_check gives it. A stale lock that the supervisor cannot remove gets the stale line and the error.
+export function lockCleanupLine(cleanup: LockCleanup, step: string | null): string {
+  if (cleanup.removed) return `\`${step}\` timed out and left the ${LOCK}, and the supervisor removed it.`;
+  if (cleanup.reason === "rm-failed") return `${indexLockBlockers({ state: "stale" }).join(" ")} The supervisor cannot remove it: ${sentence(cleanup.error ?? "no error")}`;
+  return indexLockBlockers(cleanup.lock).join(" ");
 }
 
 // How a drain of op_execute ended. failed: the drain threw, and the restart ran at once.
@@ -802,6 +813,8 @@ export function createOpsTools({
     if (executed.exitCode !== 0) {
       // A merge step that failed before the merge ran: the read of MERGE_HEAD failed, so no command of the step exited.
       if (!executed.mergeNotRun) out.push(`\`${executed.failedStep}\` exited with ${executed.exitCode}.`);
+      // The removal of the lock runs first in the cleanup after the merge step, so its line comes first too.
+      if (pulls && executed.lockCleanup) out.push(lockCleanupLine(executed.lockCleanup, executed.failedStep));
       const local = !!executed.localCommits;
       const mergeStep = local ? MERGE_STEP : FF_MERGE_STEP;
       // The merge, as the summary names it.

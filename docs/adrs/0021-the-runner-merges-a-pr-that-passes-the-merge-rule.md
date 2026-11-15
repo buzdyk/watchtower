@@ -94,7 +94,9 @@ test must cover each row.
 - A PR that changes a ground rule, the CI, the devcontainer, the settings load of the runner
   (`packages/runner/src/config.ts`), a migration, the merge rule, the merge check or the push
   gate still goes to a person while the `merge_hold_paths` of the team has a glob that matches
-  the path. A save of the settings does not check this.
+  the path. A save of the `WT` settings with `auto_merge: rules` that drops a default hold path
+  gets 400 ([ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md), Hold paths). The
+  api does not check the list of another team.
 - The default hold paths are paths of the watchtower repo. A team with another target repo
   sets `merge_hold_paths` in its settings: the list of the team replaces the default list.
 - With the default `auto_merge: never`, a person merges each PR, as before this ADR.

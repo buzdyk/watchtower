@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { globRegex } from "./merge.ts";
 import { Id, INT4_MAX, Team, Timestamp } from "./schemas.ts";
 
 // The runner settings of each team (ADR 0036). Each write makes a new version, and a version does not change.
@@ -106,6 +107,28 @@ export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
   lightReviewThreshold: 0.8,
   skimMaxLines: 50,
 };
+
+// The hold paths that a WT save with autoMerge "rules" must keep: the default merge_hold_paths (ADR 0036).
+export const REQUIRED_HOLD_PATHS: readonly string[] = Object.freeze([...DEFAULT_TEAM_SETTINGS.mergeHoldPaths]);
+
+// Sample paths under a required glob. A glob keeps the entry only when it matches each of them.
+const LONG_NAME = "sample-0001.md";
+const samplePaths = (glob: string): string[] =>
+  [
+    ["x/x", "x"],
+    [LONG_NAME, LONG_NAME],
+    [`a/b/${LONG_NAME}`, LONG_NAME],
+  ].map(([any, one]) => glob.replace(/\*\*|\*|\?/g, (m) => (m === "**" ? any! : m === "*" ? one! : "x")));
+
+// The required hold paths that no glob of the list matches, in the order of REQUIRED_HOLD_PATHS. A glob keeps an entry
+// when it matches the entry as a path, and each sample path under it: so the same glob or a wider glob keeps it, and
+// "docs/adrs/*" or "docs/adrs/?**/?" does not keep "docs/adrs/**".
+export function missingHoldPaths(globs: readonly string[]): string[] {
+  const regexes = globs.map(globRegex);
+  return REQUIRED_HOLD_PATHS.filter(
+    (entry) => !regexes.some((re) => re.test(entry) && samplePaths(entry).every((path) => re.test(path))),
+  );
+}
 
 // The error of the 404 of GET /teams/:team/settings for a team with no settings version. It tells this 404 from another
 // 404.

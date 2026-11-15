@@ -301,6 +301,29 @@ describe("createClaim", () => {
     });
   });
 
+  // The api rejects the report of a runner that does not hold the lease (WT-893).
+  describe("the runner of the lease in the report (WT-893)", () => {
+    it("sends the runner of its lease in each report", async () => {
+      const { claim, client } = claimOf();
+      await claim.claim();
+      expect(client.runner.report).toHaveBeenCalledWith(expect.objectContaining({ runner: RUNNER }));
+      expect((client.runner.report.mock.calls as unknown[][]).every(([input]) => (input as { runner?: string }).runner === RUNNER)).toBe(true);
+    });
+
+    it("logs one line on a 409 of the report, does not throw, and claims on", async () => {
+      const { claim, client, lines } = claimOf();
+      const holder = { runner: OTHER_RUNNER, pid: 7, expiresAt: iso(T0 + 60_000) };
+      client.runner.report.mockRejectedValueOnce(new ApiRequestError(409, null, holder));
+      await expect(claim.claim()).resolves.toBeUndefined();
+      const failed = lines.filter((l) => l.startsWith("claim: the runner cannot report the state of its claim."));
+      expect(failed).toHaveLength(1);
+      expect(failed[0]).toContain(
+        `The runner with pid ${holder.pid} holds the lease until ${holder.expiresAt}, and the api did not store the report. The next claim tries again.`,
+      );
+      expect(client.runs.claim).toHaveBeenCalled();
+    });
+  });
+
   // Each site that reports the claim sends no report after the loss of the lease. The state of the claim still changes.
   describe("no report after the loss of the lease (WT-837)", () => {
     const stopOf = (reason: string) => expect.objectContaining({ claimStop: expect.objectContaining({ reason }) });

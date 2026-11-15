@@ -436,6 +436,12 @@ const oneOwner = (name: string, t: { watchId: AnyPgColumn; chatId: AnyPgColumn }
 // unique indexes of runs back the checks: one for the issue, one for the watch and one for the chat.
 export const activeRunStatuses: RunStatus[] = ["queued", "running", "waiting", "interrupted"];
 
+// The name of the worktree of a run: the last segment of runs.worktree. Two strings can name one directory, for example
+// through a symlink, so runs match by the name (ADR 0010). Unlike the runner, the api does not check that the path is
+// in .worktrees/: it cannot read the paths of the host. The index and the query must use this same expression, else
+// Postgres does not use the index.
+export const worktreeName = (worktree: AnyPgColumn) => sql`regexp_replace(${worktree}, '^.*/', '')`;
+
 // The predicate of the indexes. The hand-written migrations give it as SQL with the statuses as literals, and the drift
 // test compares them with this predicate.
 const isActive = (status: AnyPgColumn) => sql`${status} in (${sql.raw(activeRunStatuses.map((s) => `'${s}'`).join(", "))})`;
@@ -518,8 +524,10 @@ export const runs = pgTable(
     index("runs_status_idx").on(t.status),
     index("runs_watch_idx").on(t.watchId),
     index("runs_chat_idx").on(t.chatId),
-    // The newest run of a worktree (Run.stack): the highest createdAt, then seq.
-    index("runs_worktree_newest_idx").on(t.worktree, t.createdAt, t.seq),
+    // The newest run of a worktree name (Run.stack): the highest createdAt, then seq. created_at and seq are sql
+    // too: drizzle-kit reads each column of an index with an expression as an expression, so plain columns fail the
+    // drift test.
+    index("runs_worktree_name_newest_idx").on(worktreeName(t.worktree), sql`${t.createdAt}`, sql`${t.seq}`),
     oneOwner("runs_one_owner", t),
     // At most one queued, running, waiting or interrupted run for an issue.
     uniqueIndex("runs_active_issue_unique").on(t.issue).where(isActive(t.status)),

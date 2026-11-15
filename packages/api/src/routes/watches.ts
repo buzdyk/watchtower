@@ -510,20 +510,22 @@ async function startRun(store: Store, id: string, input: { kind: StartKind; prom
   return insertRun(store, watch, input.kind, input.prompt, { fromSighting: false });
 }
 
-// The PR of the watch. A new URL replaces the PR and its time. A new PR also clears prMergedAt, mergeDoneAt and mergeVerdict:
-// the merge of the new PR can end the watch. A new URL of the same PR (samePr), for example after a rename of
-// the repo, keeps them. The same URL again writes nothing. A done watch takes it too: the PR is a record of the
-// watch, and starts no run. The time is openedAt when the caller gives it, else the time of the call.
-async function setPr(store: Store, id: string, prUrl: string, openedAt?: string): Promise<Watch> {
+// The PR of the watch. A new PR clears prMergedAt, mergeDoneAt and mergeVerdict: its merge can end the watch.
+// A new URL of the same PR (samePr), for example after a rename of the repo, keeps them. The same URL writes nothing.
+// A done watch takes it too: it starts no run. The time is openedAt, else the time of the call.
+// With expectedPrUrl, it writes only while the stored URL is exactly expectedPrUrl, else it gives the stored watch:
+// a PR that another call set after the caller's read stays.
+async function setPr(store: Store, id: string, prUrl: string, openedAt?: string, expectedPrUrl?: string): Promise<Watch> {
   const watch = await requireWatch(store, id);
+  if (expectedPrUrl !== undefined && watch.prUrl !== expectedPrUrl) return watch;
   if (watch.prUrl === prUrl) return watch;
   const merge = watch.prUrl && samePr(watch.prUrl, prUrl) ? {} : { prMergedAt: null, mergeDoneAt: null, mergeVerdict: null };
   const [row] = await store
     .update(watches)
     .set({ prUrl, prOpenedAt: openedAt ?? now(), ...merge })
-    .where(eq(watches.id, watch.id))
+    .where(and(eq(watches.id, watch.id), expectedPrUrl !== undefined ? eq(watches.prUrl, expectedPrUrl) : undefined))
     .returning(watchFields);
-  return row!;
+  return row ?? requireWatch(store, id);
 }
 
 // Sets or clears the fullHandoff flag of the watch (ADR 0031). A done watch takes it too: the flag starts no run.
@@ -663,8 +665,8 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
       return c.json(watch satisfies Watch);
     })
     .post("/:id/pr", async (c) => {
-      const { prUrl, openedAt } = await readBody(c, SetWatchPr);
-      const watch = await db.write((tx) => setPr(tx, c.req.param("id"), prUrl, openedAt));
+      const { prUrl, openedAt, expectedPrUrl } = await readBody(c, SetWatchPr);
+      const watch = await db.write((tx) => setPr(tx, c.req.param("id"), prUrl, openedAt, expectedPrUrl));
       return c.json(watch satisfies Watch);
     })
     .post("/:id/full-handoff", async (c) => {
