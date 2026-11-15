@@ -1,6 +1,6 @@
 import { Hono } from "hono";
-import { and, desc, eq, gte, inArray, isNotNull } from "drizzle-orm";
-import { type Health, HealthQuery, RunKind, Team } from "@watchtower/contract";
+import { and, desc, eq, gte, inArray } from "drizzle-orm";
+import { HEARTBEAT_GAP_MS, type Health, HealthQuery, RunKind, Team } from "@watchtower/contract";
 import { type Api, first } from "../db/index.ts";
 import { runnerLeaseLog, runnerReport, runs } from "../db/schema.ts";
 import { validate } from "../http.ts";
@@ -21,24 +21,30 @@ export const errorGroup = (error: string) =>
     .replace(/\b(?=[0-9a-f]*\d)[0-9a-f]{7,64}\b/gi, "<sha>")
     .replace(/\d+(\.\d+)?/g, "<n>");
 
-// GET /teams/:team/health: the live state of the runner of the team (WT-957). See Health.
+// GET /teams/:team/health: the live state of the runner of the team. See Health.
 export function healthRoutes(db: Api) {
   return new Hono().get("/:team/health", async (c) => {
     const team = validate(Team, c.req.param("team"));
     const at = Date.now();
     const since = validate(HealthQuery, c.req.query()).since ?? new Date(at - DEFAULT_WINDOW_MS).toISOString();
 
-    // A row that only the lease or a drain made is not a report, as in GET /runner.
-    const report = await first(
+    const row = await first(
       db
-        .select({ maxRuns: runnerReport.slotsMaxRuns, forced: runnerReport.slotsForced })
+        .select({
+          reportedAt: runnerReport.reportedAt,
+          maxRuns: runnerReport.slotsMaxRuns,
+          forced: runnerReport.slotsForced,
+          heartbeatAt: runnerReport.heartbeatAt,
+        })
         .from(runnerReport)
-        .where(and(eq(runnerReport.team, team), isNotNull(runnerReport.reportedAt)))
+        .where(eq(runnerReport.team, team))
         .limit(1),
     );
+    // A row that only the lease or a drain made is not a report, as in GET /runner.
+    const report = row?.reportedAt ? row : undefined;
 
     const open = await db
-      .select({ kind: runs.kind, status: runs.status, createdAt: runs.createdAt, heldBy: runs.heldBy })
+      .select({ kind: runs.kind, status: runs.status, statusAt: runs.statusAt, heldBy: runs.heldBy })
       .from(runs)
       .where(and(inArray(runs.status, ["running", "queued"]), ofTeam(team)));
     const active = noRuns();
@@ -46,11 +52,13 @@ export function healthRoutes(db: Api) {
     for (const run of open) if (run.kind) (run.status === "running" ? active : queued)[run.kind]++;
     // A queued check run waits for the active check run (Run.waitsForCheck), so it is not free while one is active.
     const checkWaits = open.some((r) => r.kind === "check" && r.status === "queued") && (await activeCheckRun(db)) !== null;
+    // The supervisor claims the ops runs (ofClaimer), so an ops run does not wait for a slot of the runner. A run
+    // can go back to queued, so its wait starts at its statusAt.
     const free = open.filter(
-      (r) => r.status === "queued" && r.heldBy.length === 0 && !(checkWaits && r.kind === "check"),
+      (r) => r.status === "queued" && r.kind !== "ops" && r.heldBy.length === 0 && !(checkWaits && r.kind === "check"),
     );
     const oldestQueuedAt = free.reduce<string | null>(
-      (oldest, r) => (oldest === null || Date.parse(r.createdAt) < Date.parse(oldest) ? r.createdAt : oldest),
+      (oldest, r) => (oldest === null || Date.parse(r.statusAt) < Date.parse(oldest) ? r.statusAt : oldest),
       null,
     );
 
@@ -75,11 +83,15 @@ export function healthRoutes(db: Api) {
       .where(and(eq(runnerLeaseLog.team, team), gte(runnerLeaseLog.at, since)))
       .orderBy(desc(runnerLeaseLog.at), desc(runnerLeaseLog.seq));
 
+    // A runner that took the lease and stopped writes no gap row until the next take: its gap is open.
+    const heartbeatAt = row?.heartbeatAt ?? null;
+    const openGap = heartbeatAt !== null && at - Date.parse(heartbeatAt) > HEARTBEAT_GAP_MS ? [{ from: heartbeatAt, to: null }] : [];
+
     return c.json({
       slots: { maxRuns: report?.maxRuns ?? null, forced: report?.forced ?? null, active, queued, oldestQueuedAt },
       failedLastHour: [...groups.values()],
       restarts: log.filter((r) => r.restart).map(({ at, runner, pid }) => ({ at, runner, pid })),
-      heartbeatGaps: log.flatMap((r) => (r.gapFrom === null ? [] : [{ from: r.gapFrom, to: r.at }])),
+      heartbeatGaps: [...openGap, ...log.flatMap((r) => (r.gapFrom === null ? [] : [{ from: r.gapFrom, to: r.at }]))],
     } satisfies Health);
   });
 }

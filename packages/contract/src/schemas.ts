@@ -1899,16 +1899,11 @@ export const RunnerState = z.object({
 // api gives now - 24 h when the query has none.
 export const HealthQuery = z.object({ since: Timestamp.optional() });
 
-// The live state of the runner of a team (WT-957).
-// slots: maxRuns and forced from the last runner report, null when the team has no report or the report has no
-// slots. active: the running runs of the team by kind. queued: the queued runs of the team by kind. oldestQueuedAt:
-// the createdAt of the oldest queued run that no blocker holds (heldBy) and that waits for no check run
-// (waitsForCheck). Null when no queued run is free.
-// failedLastHour: the runs of the team that failed in the last hour, one group for each error text. The api replaces
-// the IDs, the SHAs and the numbers of an error with a placeholder, so errors that differ only in them are one group.
-// The group with the newest failure first, and in a group the newest run first.
-// restarts: each take of the lease by a new runner or a new pid since the start of the window, newest first.
-// heartbeatGaps: each time between two lease writes of more than HEARTBEAT_GAP_MS since the start, newest first.
+// The live state of the runner of a team (WT-957). slots: maxRuns and forced of the last runner report, else null, the
+// running and the queued runs by kind, and oldestQueuedAt: the oldest statusAt of a queued run that is not ops, that no
+// blocker holds and that waits for no check run, else null. failedLastHour: one group for each error, IDs, SHAs and
+// numbers as a placeholder, newest first. restarts and heartbeatGaps: since the start, newest first. A gap with to
+// null is open: the last heartbeat is more than HEARTBEAT_GAP_MS ago. It comes first.
 export const Health = z.object({
   slots: z.object({
     maxRuns: z.number().int().nonnegative().nullable(),
@@ -1919,7 +1914,7 @@ export const Health = z.object({
   }),
   failedLastHour: z.array(z.object({ error: z.string(), count: z.number().int().positive(), runIds: z.array(Id) })),
   restarts: z.array(z.object({ at: Timestamp, runner: z.string(), pid: z.number().int().nullable() })),
-  heartbeatGaps: z.array(z.object({ from: Timestamp, to: Timestamp })),
+  heartbeatGaps: z.array(z.object({ from: Timestamp, to: Timestamp.nullable() })),
 });
 
 // The contract version of GET /health: 64 hex characters.

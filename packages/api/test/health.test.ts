@@ -70,11 +70,11 @@ describe("GET /teams/:team/health", () => {
 
   it("counts a queued run that a blocker holds or that waits for a check in queued, but not in oldestQueuedAt", async () => {
     const { client, db } = await setup();
-    await runWith(client, db, "WT-1", { kind: "dev", status: "queued", createdAt: iso(T0), heldBy: ["WT-9"] });
-    await runWith(client, db, "WT-2", { kind: "check", status: "running", createdAt: iso(T0 + 1_000) });
-    await runWith(client, db, "WT-3", { kind: "check", status: "queued", createdAt: iso(T0 + 2_000) });
-    await runWith(client, db, "WT-4", { kind: "review", status: "queued", createdAt: iso(T0 + 3_000) });
-    await runWith(client, db, "WT-5", { kind: "dev", status: "queued", createdAt: iso(T0 + 4_000) });
+    await runWith(client, db, "WT-1", { kind: "dev", status: "queued", statusAt: iso(T0), heldBy: ["WT-9"] });
+    await runWith(client, db, "WT-2", { kind: "check", status: "running", statusAt: iso(T0 + 1_000) });
+    await runWith(client, db, "WT-3", { kind: "check", status: "queued", statusAt: iso(T0 + 2_000) });
+    await runWith(client, db, "WT-4", { kind: "review", status: "queued", statusAt: iso(T0 + 3_000) });
+    await runWith(client, db, "WT-5", { kind: "dev", status: "queued", statusAt: iso(T0 + 4_000) });
     const { slots } = await client.teams.health("WT");
     expect(slots.queued).toEqual({ ...zero, dev: 2, check: 1, review: 1 });
     expect(slots.oldestQueuedAt).toBe(iso(T0 + 3_000));
@@ -82,8 +82,8 @@ describe("GET /teams/:team/health", () => {
 
   it("gives a queued check run as the oldest when no check run is active", async () => {
     const { client, db } = await setup();
-    await runWith(client, db, "WT-1", { kind: "check", status: "queued", createdAt: iso(T0) });
-    await runWith(client, db, "WT-2", { kind: "dev", status: "queued", createdAt: iso(T0 + 1_000) });
+    await runWith(client, db, "WT-1", { kind: "check", status: "queued", statusAt: iso(T0) });
+    await runWith(client, db, "WT-2", { kind: "dev", status: "queued", statusAt: iso(T0 + 1_000) });
     expect((await client.teams.health("WT")).slots.oldestQueuedAt).toBe(iso(T0));
   });
 
@@ -92,6 +92,22 @@ describe("GET /teams/:team/health", () => {
     await runWith(client, db, "WT-1", { kind: "dev", status: "queued", heldBy: ["WT-9"] });
     const { slots } = await client.teams.health("WT");
     expect(slots.queued.dev).toBe(1);
+    expect(slots.oldestQueuedAt).toBeNull();
+  });
+
+  it("gives the statusAt of a run that went back to queued as its oldestQueuedAt, not its createdAt", async () => {
+    const { client, db } = await setup();
+    await runWith(client, db, "WT-1", { kind: "dev", status: "queued", createdAt: iso(T0), statusAt: iso(T0 + 20 * 60_000) });
+    expect((await client.teams.health("WT")).slots.oldestQueuedAt).toBe(iso(T0 + 20 * 60_000));
+  });
+
+  it("counts the ops runs by kind but not in oldestQueuedAt: the supervisor claims them, not the runner", async () => {
+    const { client, db } = await setup();
+    await runWith(client, db, "WT-1", { kind: "ops", status: "running", statusAt: iso(T0) });
+    await runWith(client, db, "WT-2", { kind: "ops", status: "queued", statusAt: iso(T0 + 1_000) });
+    const { slots } = await client.teams.health("WT");
+    expect(slots.active).toEqual({ ...zero, ops: 1 });
+    expect(slots.queued).toEqual({ ...zero, ops: 1 });
     expect(slots.oldestQueuedAt).toBeNull();
   });
 
@@ -189,6 +205,24 @@ describe("the runner lease log", () => {
     const health = await client.teams.health("WT");
     expect(health.restarts).toEqual([{ at: iso(T0 + 5 * 60_000), ...B }, { at: iso(T0), ...A }]);
     expect(health.heartbeatGaps).toEqual([{ from: iso(T0), to: iso(T0 + 5 * 60_000) }]);
+  });
+
+  it("gives an open gap first when a runner took the lease and its heartbeat stopped", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { client } = await setup();
+    at(T0);
+    await client.runner.lease(A, { team: "WT" });
+    at(T0 + 5 * 60_000);
+    expect((await client.teams.health("WT")).heartbeatGaps[0]).toEqual({ from: iso(T0), to: null });
+  });
+
+  it("gives no open gap while the heartbeat of the runner is fresh", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { client } = await setup();
+    at(T0);
+    await client.runner.lease(A, { team: "WT" });
+    at(T0 + HEARTBEAT_GAP_MS);
+    expect((await client.teams.health("WT")).heartbeatGaps).toEqual([]);
   });
 
   it("gives the rows since the query, and since now - 24 h by default", async () => {

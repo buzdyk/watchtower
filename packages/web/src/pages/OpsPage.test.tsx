@@ -1580,6 +1580,22 @@ describe("ops page", () => {
       }
     });
 
+    it("shows an open gap of the heartbeat as no heartbeat since its start", async () => {
+      const heartbeatGaps = [{ from: ago(5 * 60_000), to: null }, ...health().heartbeatGaps];
+      const v = view(fakeClient({ ops: async () => ops(), teamHealth: async () => health({ heartbeatGaps }) }), HEALTH);
+      const gaps = within(await within(page(v)).findByRole("list", { name: "Heartbeat gaps" })).getAllByRole("listitem");
+      expect(gaps[0]!.textContent).toBe(`No heartbeat for 5m 0s, since ${formatRelative(ago(5 * 60_000), Date.now())}`);
+      expect(gaps[1]!.textContent).toMatch(/^1m 30s with no heartbeat, until /);
+    });
+
+    it("counts no ops run in the active slots: the supervisor runs it", async () => {
+      const slots = { maxRuns: 1, forced: 0, active: { ...zero, ops: 1 }, queued: zero, oldestQueuedAt: null };
+      const v = view(fakeClient({ ops: async () => ops(), teamHealth: async () => health({ slots }) }), HEALTH);
+      expect(await within(page(v)).findByText("0 of 1 slots active, 0 forced. 0 queued.")).toBeInTheDocument();
+      expect(within(panel(v)).queryByText(/1 of 1 slots active/)).toBeNull();
+      expect(within(within(panel(v)).getByRole("table", { name: "Runs by kind" })).getByRole("rowheader", { name: "ops" })).toBeInTheDocument();
+    });
+
     it("shows the error of a failed load", async () => {
       const v = view(fakeClient({ ops: async () => ops(), teamHealth: async () => Promise.reject(new Error("boom")) }), HEALTH);
       expect(await within(page(v)).findByRole("alert")).toHaveTextContent("Could not load the health: boom");

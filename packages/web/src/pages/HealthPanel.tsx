@@ -41,7 +41,9 @@ function Slots({ slots }: { slots: Health["slots"] }) {
   const id = useId();
   const now = useNow();
   const kinds = RunKind.options.filter((kind) => slots.active[kind] > 0 || slots.queued[kind] > 0);
-  const sum = (counts: Record<RunKind, number>) => Object.values(counts).reduce((a, b) => a + b, 0);
+  // The supervisor runs the ops runs, so they take no slot of the runner. The table still shows them.
+  const sum = (counts: Record<RunKind, number>) =>
+    RunKind.options.filter((kind) => kind !== "ops").reduce((total, kind) => total + counts[kind], 0);
   return (
     <section aria-labelledby={`${id}-title`}>
       <h3 id={`${id}-title`}>Slots</h3>
@@ -139,6 +141,7 @@ function Restarts({ restarts }: { restarts: Health["restarts"] }) {
 
 function Gaps({ gaps }: { gaps: Health["heartbeatGaps"] }) {
   const id = useId();
+  const now = useNow();
   return (
     <section aria-labelledby={`${id}-title`}>
       <h3 id={`${id}-title`}>Heartbeat gaps in the last 24 h</h3>
@@ -147,8 +150,16 @@ function Gaps({ gaps }: { gaps: Health["heartbeatGaps"] }) {
       ) : (
         <ul className="health-list" aria-label="Heartbeat gaps">
           {gaps.map((gap) => (
-            <li key={gap.to}>
-              {formatDuration(gap.from, gap.to)} with no heartbeat, until <Time at={gap.to} />
+            <li key={gap.to ?? "open"}>
+              {gap.to === null ? (
+                <>
+                  No heartbeat for {formatDuration(gap.from, now)}, since <Time at={gap.from} />
+                </>
+              ) : (
+                <>
+                  {formatDuration(gap.from, gap.to)} with no heartbeat, until <Time at={gap.to} />
+                </>
+              )}
             </li>
           ))}
         </ul>
