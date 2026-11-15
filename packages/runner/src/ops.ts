@@ -545,7 +545,8 @@ export function createOps({
     let unpausedEarly = false;
     // Whether the index lock existed just before the merge step, or the error when the supervisor cannot read it.
     let lockBefore: { exists: boolean } | { error: string } = { error: "the merge step did not run" };
-    // The removal of the index lock after a merge step that timed out. None when it did not time out, or no lock exists.
+    // The removal of the index lock after a merge step that timed out. None when it did not time out, or no lock exists:
+    // also a lock that goes before its removal.
     let lockCleanup: LockCleanup | undefined;
     const steps = async (list: readonly Step[]): Promise<ExecResult & { step: string | null }> => {
       for (const [file, ...args] of list) {
@@ -637,7 +638,8 @@ export function createOps({
     // when the lock did not exist before the merge step, the git of the merge step got the SIGKILL of the timeout
     // (killed), and the scan of /proc finds no git process in the checkout. A git that exits on SIGTERM removes its
     // own lock, so a lock after it is of another git, for example a git on the host. Each other lock stays, and the
-    // output says why. None when no lock exists. pid: the pid of the git of the merge step.
+    // output says why. None when no lock exists, also when the lock goes before its removal. pid: the pid of the git of
+    // the merge step.
     async function cleanLock(killed: boolean, pid: number | undefined): Promise<LockCleanup | undefined> {
       const keep = (reason: Exclude<LockCleanup, { removed: true }>["reason"], lock: IndexLock, why: string): LockCleanup => {
         output += `The supervisor did not remove the index lock: ${why}.\n`;
@@ -662,11 +664,17 @@ export function createOps({
       }
       if (lock.state === "held") return keep("held", lock, `git processes run in the checkout: pids ${lock.pids.join(", ")}`);
       if (lock.state === "unknown") return keep("unknown", lock, lock.error);
+      // No force: a lock that another process removed during the scans is no removal of the supervisor. Then no lock
+      // exists after the merge step, as when the merge step left none.
       try {
-        await rm(path, { force: true });
+        await rm(path);
         output += `removed ${path}: the index lock that the merge step left when it timed out.\n`;
         return { removed: true };
       } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+          output += `${path} went before its removal: another process removed it.\n`;
+          return undefined;
+        }
         const error = (err as Error).message;
         output += `cannot remove ${path}: ${error}\n`;
         return { removed: false, reason: "rm-failed", lock, error };

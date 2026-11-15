@@ -2511,7 +2511,8 @@ describe("spawnExec", () => {
     expect(await isSettled(res)).toBe(false);
     expect(alive(pids()[0]!)).toBe(true);
     vi.advanceTimersByTime(1);
-    expect(await res).toMatchObject({ exitCode: 124, killed: true });
+    // pid: the cleanup of the index lock tells the git of the merge step from another git by it.
+    expect(await res).toMatchObject({ exitCode: 124, killed: true, pid: pids()[0] });
     // The process is gone, not only the result: a git that ignores SIGTERM must not keep its lock files.
     await until(() => !alive(pids()[0]!));
   });

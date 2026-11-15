@@ -351,6 +351,8 @@ type CleanupRow = {
   after?: "path-fails" | "lstat-fails" | "dir" | "appears";
   exitCode?: number;
   exits?: number;
+  // The lock goes with the git of the merge step, after the wait of exits: another process removed it.
+  lockGoes?: boolean;
   sleeps?: number;
   cleanup: ((proc: string) => LockCleanup) | null;
   line: ((step: string, proc: string, cleanup: LockCleanup | undefined) => string) | null;
@@ -410,6 +412,16 @@ const CLEANUP_ROWS: CleanupRow[] = [
     sleeps: 1,
     cleanup: () => ({ removed: true }),
     line: (step) => REMOVED(step),
+  },
+  {
+    name: "a timeout, a lock, and the git of the merge step that ends and takes the lock with it after the first scan",
+    leavesLock: true,
+    processes: (cwd) => [{ pid: MERGE_PID, comm: "git", cwd, state: "D" }],
+    exits: 1,
+    lockGoes: true,
+    sleeps: 1,
+    cleanup: null,
+    line: null,
   },
   {
     name: "a timeout, a lock, and the git of the merge step that does not end",
@@ -473,6 +485,7 @@ async function setupCleanup(action: "pull" | "release", row: CleanupRow, local: 
   const sleep = async (ms: number) => {
     sleeps.push(ms);
     if (processes && sleeps.length === row.exits) await rm(join(proc, String(MERGE_PID)), { recursive: true, force: true });
+    if (row.lockGoes && sleeps.length === row.exits) await rm(LOCK_FILE(cwd));
   };
   const s = await opsSetup(action, { fail: { [step]: failure }, failLock: row.leavesLock, ...(local ? { ahead: 1 } : {}), ...over }, {}, 0, { proc, self: SELF, cwd, sleep });
   const fake = s.exec.exec.getMockImplementation()!;
@@ -516,8 +529,9 @@ describe("the removal of the index lock after a merge step that timed out", () =
           else expect(json).not.toHaveProperty("lockCleanup");
           const removed = row.cleanup?.(proc).removed === true;
           // The lock goes only on removed: true. A lock that the merge step left, or of another git, stays.
-          expect(existsSync(LOCK_FILE(cwd))).toBe(!removed && (row.leavesLock || row.after === "dir" || row.after === "appears"));
+          expect(existsSync(LOCK_FILE(cwd))).toBe(!removed && !row.lockGoes && (row.leavesLock || row.after === "dir" || row.after === "appears"));
           expect(json.outputTail.includes(`removed ${LOCK_FILE(cwd)}`)).toBe(removed);
+          expect(json.outputTail.includes(`${LOCK_FILE(cwd)} went before its removal`)).toBe(row.lockGoes === true);
           expect(sleeps).toEqual(Array(row.sleeps ?? 0).fill(LOCK_SCAN_MS));
           await finishFailed(call, action);
           const summary = tools.finished()!.summary;
