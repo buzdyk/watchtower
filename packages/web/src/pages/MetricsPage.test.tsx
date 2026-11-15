@@ -2,16 +2,16 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, fireEvent, render, within } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router";
-import { ApiRequestError } from "@watchtower/contract";
+import { ApiRequestError, type MetricsPr } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runnerState } from "../test/fixtures.ts";
 import { App } from "../App.tsx";
 import { ChangesProvider } from "../changes.tsx";
 import { ClientProvider, type WebClient } from "../client.tsx";
 import { changes, fakeClient, setupUser, view, type View } from "../test/render.tsx";
-import { METRICS_JEV, METRICS_PRS, metricsRun, TURN_PRS } from "../test/metricsFixture.ts";
+import { METRICS_JEV, METRICS_PRS, MODEL_PRS, metricsRun, TURN_PRS } from "../test/metricsFixture.ts";
 import { usage } from "../test/fixtures.ts";
-import { BETWEEN_ESTIMATE_TITLE, ESTIMATE_TITLE, OTHER_CLAMPED_TITLE, PARTIAL_TITLE } from "./MetricsPage.tsx";
+import { BETWEEN_ESTIMATE_TITLE, ESTIMATE_TITLE, OTHER_CLAMPED_TITLE, OTHER_MODEL_TITLE, PARTIAL_TITLE } from "./MetricsPage.tsx";
 
 const page = (v: View) => v.getByRole("region", { name: "Metrics" });
 const group = (v: View, name: RegExp) => within(page(v)).getByRole("region", { name });
@@ -69,7 +69,7 @@ describe("Metrics page", () => {
       "wt v2 · 0 PRs",
       "wt v1 · 2 PRs",
       "mixed: runs of two or more versions · 1 PR",
-      "none: no bundle version · 1 PR",
+      "none: no bundle version, or no run that reads the run models · 1 PR",
     ]);
     const v1 = group(v, /^wt v1/);
     expect(rows(table(v1, /By day/))).toEqual([["2026-11-14", "2", "2h 0m / 3h 0m", "1m 0s / 6m 0s", "≈estimate 5m 0s / 40m 0s", "–", "1h 14m / 2h 54m"]]);
@@ -289,6 +289,18 @@ describe("Metrics page", () => {
     await within(page(v)).findByRole("table", { name: /^Extraction hint/ });
     expect(v.getByLabelText("From (UTC)")).toHaveValue("2026-11-01");
     expect(v.queryByLabelText("Decided from")).toBeNull();
+  });
+
+  it("Jev: has no Group by field, and Time shows it again", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(
+      fakeClient({ metricsJev: () => Promise.resolve(METRICS_JEV), metricsPrs: () => Promise.resolve(METRICS_PRS) }),
+      `${RANGE}&tab=jev&group=model`,
+    );
+    await within(page(v)).findByRole("table", { name: /^Extraction hint/ });
+    expect(v.queryByLabelText("Group by")).toBeNull();
+    await user.click(v.getByRole("tab", { name: "Time" }));
+    expect(v.getByLabelText("Group by")).toHaveValue("model");
   });
 
   it("Jev: the note tells that the weeks start on Monday in UTC, and that the first and the last week are part weeks", async () => {
@@ -532,5 +544,129 @@ describe("Metrics page", () => {
     expect(v.getByRole("tab", { name: "Cost" })).toHaveAttribute("aria-selected", "true");
     expect(v.getByRole("tab", { name: "Cost" })).toHaveFocus();
     expect(new URLSearchParams(at.current.split("?")[1]).get("tab")).toBe("cost");
+  });
+});
+
+describe("Metrics page: group by", () => {
+  const OPUS = /^wt v1 · settings v2 · scoping default default, dev claude-opus-5-5 high/;
+  const heads = (t: HTMLElement) => within(t).getAllByRole("columnheader").map((h) => h.textContent);
+
+  it("groups by bundle by default, as with no group selector", async () => {
+    const { v, at } = viewAt(fakeClient({ metricsPrs: () => Promise.resolve(MODEL_PRS) }), RANGE);
+    await within(page(v)).findByRole("region", { name: /^wt v1/ });
+    expect(v.getByLabelText("Group by")).toHaveValue("bundle");
+    expect(at.current).not.toMatch(/group=/);
+    expect(within(page(v)).getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["wt v1 · 5 PRs"]);
+    const v1 = group(v, /^wt v1/);
+    expect(heads(table(v1, /Runs by kind/))).toEqual(["Kind", "Runs", "Slot wait", "Span"]);
+    expect(heads(table(v1, "PRs"))).toEqual(["PR", "Time to merge", "Slot wait", "Runs", "Between turns", "Other", "By kind"]);
+    expect(within(page(v)).queryByTitle(new RegExp(OTHER_MODEL_TITLE))).toBeNull();
+  });
+
+  it("Time with bundle + model: a group for each bundle version and settings version, mixed for a PR with two, and the key columns", async ({ signal }) => {
+    const user = setupUser(signal);
+    const { v, at } = viewAt(fakeClient({ metricsPrs: () => Promise.resolve(MODEL_PRS) }), RANGE);
+    await within(page(v)).findByRole("region", { name: /^wt v1/ });
+    await user.selectOptions(v.getByLabelText("Group by"), "model");
+    expect(new URLSearchParams(at.current.split("?")[1]).get("group")).toBe("model");
+    expect(within(page(v)).getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
+      "wt v1 · settings v4 · dev claude-sonnet-5-5 default · 1 PR",
+      "wt v1 · settings v2 · scoping default default, dev claude-opus-5-5 high · 2 PRs",
+      "wt v1 · no settings version · scoping default default · 1 PR",
+      "mixed: runs of two or more bundle versions or settings versions · 1 PR",
+    ]);
+    const opus = group(v, OPUS);
+    const kinds = table(opus, /Runs by key/);
+    expect(heads(kinds)).toEqual(["Bundle", "Settings", "Kind", "Model", "Effort", "Runs", "Slot wait", "Span"]);
+    // Settings version 2 has no entry for scoping: default model and effort.
+    expect(rows(kinds)).toEqual([
+      ["wt v1", "settings v2", "scoping", "default", "default", "2", "1m 0s / 2m 0s", "5m 0s / 10m 0s"],
+      ["wt v1", "settings v2", "dev", "claude-opus-5-5 + also used claude-haiku-5-5", "high", "3", "1m 0s / 2m 0s", "20m 0s / 30m 0s"],
+    ]);
+    expect(rows(table(opus, "PRs"))).toEqual([
+      ["WT-7 #7", "scoping default default, dev claude-opus-5-5 high + also used claude-haiku-5-5", "2h 0m", "3m 0s", "50m 0s", "–", "1h 7m", "scoping 10m 0s, dev ×2 40m 0s"],
+      ["WT-5 #5", "scoping default default, dev claude-opus-5-5 high", "1h 0m", "4m 0s", "35m 0s", "–", "21m 0s", "scoping 5m 0s, dev 30m 0s"],
+    ]);
+    // The runs of a mixed PR are in mixed, with each key.
+    const mixed = group(v, /^mixed/);
+    expect(rows(table(mixed, /Runs by key/)).map((r) => r.slice(0, 6))).toEqual([
+      ["wt v1", "settings v2", "dev", "claude-opus-5-5", "high", "1"],
+      ["wt v1", "settings v3", "dev", "claude-opus-5-5", "low", "1"],
+    ]);
+    expect(rows(table(mixed, "PRs"))[0]![1]).toBe("wt v1 · settings v2 · dev claude-opus-5-5 high, wt v1 · settings v3 · dev claude-opus-5-5 low");
+  });
+
+  it("shows the settings version of each key of a PR that is mixed on two settings versions with the same setting", async () => {
+    const at = "2026-11-14T09:00:00.000Z";
+    const dev = (id: string, number: number) =>
+      metricsRun(id, at, 1, 10, {
+        bundleVersion: { bundle: "wt", number: 1 },
+        settingsVersion: { team: "WT", number },
+        modelSetting: { model: "claude-opus-5-5", effort: "high" },
+      });
+    const prs: MetricsPr[] = [{ ...MODEL_PRS[1]!, runs: [dev("a", 2), dev("b", 5)] }];
+    const v = view(fakeClient({ metricsPrs: () => Promise.resolve(prs) }), `${RANGE}&group=model`);
+    const mixed = await within(page(v)).findByRole("region", { name: /^mixed/ });
+    expect(rows(table(mixed, /Runs by key/)).map((r) => r.slice(0, 6))).toEqual([
+      ["wt v1", "settings v2", "dev", "claude-opus-5-5", "high", "1"],
+      ["wt v1", "settings v5", "dev", "claude-opus-5-5", "high", "1"],
+    ]);
+    expect(rows(table(mixed, "PRs"))[0]![1]).toBe("wt v1 · settings v2 · dev claude-opus-5-5 high, wt v1 · settings v5 · dev claude-opus-5-5 high");
+  });
+
+  it("marks a key whose runs used a model that is not the model of the setting, and explains the mark", async () => {
+    const v = view(fakeClient({ metricsPrs: () => Promise.resolve(MODEL_PRS) }), `${RANGE}&group=model`);
+    const opus = await within(page(v)).findByRole("region", { name: OPUS });
+    const marks = within(opus).getAllByTitle(`${OTHER_MODEL_TITLE}: claude-haiku-5-5`);
+    // The Runs by key table and the PR WT-7.
+    expect(marks).toHaveLength(2);
+    for (const mark of marks) expect(mark).toHaveAttribute("aria-hidden", "true");
+    // The names show as text after the mark, not only in a title or in the hidden text.
+    const kinds = table(opus, /Runs by key/);
+    const names = within(kinds).getByText("claude-haiku-5-5");
+    expect(names.closest(".visually-hidden, [aria-hidden='true'], [title]")).toBeNull();
+    expect(names.closest("td")).toHaveTextContent("claude-opus-5-5 + also used claude-haiku-5-5");
+    expect(OTHER_MODEL_TITLE).toBe("A run also used another model, in a subagent or in an internal call of the SDK");
+    expect(within(page(v)).getByText(/\+: a run also used another model, in a subagent or in an internal call of the SDK\./)).toBeInTheDocument();
+    // The sonnet run used only its model.
+    expect(within(group(v, /claude-sonnet-5-5/)).queryByTitle(new RegExp(OTHER_MODEL_TITLE))).toBeNull();
+  });
+
+  it("Rework with bundle + model: no note of the other models, and no mark", async () => {
+    const v = view(fakeClient({ metricsPrs: () => Promise.resolve(MODEL_PRS) }), `${RANGE}&group=model&tab=rework`);
+    const opus = await within(page(v)).findByRole("region", { name: OPUS });
+    expect(table(opus, "Rework of the PRs")).toBeVisible();
+    expect(within(page(v)).queryByText(/\+: a run also used another model/)).toBeNull();
+    expect(within(page(v)).queryByTitle(new RegExp(OTHER_MODEL_TITLE))).toBeNull();
+  });
+
+  it("Cost with bundle + model: the tokens and the dollars by key and by PR", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(fakeClient({ metricsPrs: () => Promise.resolve(MODEL_PRS) }), `${RANGE}&group=model`);
+    await within(page(v)).findByRole("region", { name: OPUS });
+    await user.click(v.getByRole("tab", { name: "Cost" }));
+    const opus = group(v, OPUS);
+    expect(table(opus, /Runs by key/)).toHaveAccessibleName("Runs by key: $6.75 in total");
+    expect(rows(table(opus, /Runs by key/))).toEqual([
+      ["wt v1", "settings v2", "scoping", "default", "default", "2", "0", "6K", "$0.75"],
+      ["wt v1", "settings v2", "dev", "claude-opus-5-5 + also used claude-haiku-5-5", "high", "3", "0", "9K", "$6.00"],
+    ]);
+    expect(heads(table(opus, "PRs"))).toEqual(["PR", "Models", "Runs", "Failed", "Tokens", "Cost", "By kind"]);
+    expect(rows(table(group(v, /claude-sonnet-5-5/), "PRs"))).toEqual([["WT-8 #8", "dev claude-sonnet-5-5 default", "1", "0", "3K", "$0.75", "dev $0.75"]]);
+  });
+
+  it("shows — for the model and the effort of a kind that is not a model kind, and leaves it out of the models of the PR", async () => {
+    // The supervisor runs an ops run: it has no bundle version, no settings version and no setting.
+    const ops = metricsRun("r82", "2026-11-12T10:30:00.000Z", 1, 5, { kind: "ops", usedModels: ["claude-opus-5-5"] });
+    const prs: MetricsPr[] = [{ ...MODEL_PRS[3]!, runs: [...MODEL_PRS[3]!.runs, ops] }];
+    const v = view(fakeClient({ metricsPrs: () => Promise.resolve(prs) }), `${RANGE}&group=model`);
+    const kinds = await within(page(v)).findByRole("table", { name: /Runs by key/ });
+    expect(rows(kinds).map((r) => r.slice(0, 5))).toEqual([
+      ["wt v1", "settings v4", "dev", "claude-sonnet-5-5", "default"],
+      ["none", "—", "ops", "—", "—"],
+    ]);
+    const models = rows(within(page(v)).getByRole("table", { name: "PRs" }))[0]![1]!;
+    expect(models).toMatch(/dev claude-sonnet-5-5 default$/);
+    expect(models).not.toMatch(/ops/);
   });
 });

@@ -14,10 +14,24 @@ import {
   type MetricsPr,
   type MetricsRework,
   type MetricsRun,
+  ModelKind,
   type RunKind,
+  StoredTeamSettings,
 } from "@watchtower/contract";
 import type { Api, Reader } from "../db/index.ts";
-import { bundleVersions, extractionHints, extractions, findings, questions, reviews, runs, wakeups, watches } from "../db/schema.ts";
+import {
+  bundleVersions,
+  extractionHints,
+  extractions,
+  findings,
+  questions,
+  reviews,
+  runs,
+  runUsage,
+  teamSettingsVersions,
+  wakeups,
+  watches,
+} from "../db/schema.ts";
 import { validate } from "../http.ts";
 import { TURN_REASONS } from "./feed.ts";
 import { turnsOf } from "./turns.ts";
@@ -29,6 +43,9 @@ const EARLIEST = Date.parse("0001-01-01T00:00:00.000Z");
 
 // The end of a run: its statusAt when it is done or failed.
 const endOf = (status: string, statusAt: string) => (status === "done" || status === "failed" ? statusAt : null);
+
+// The runModels of a stored settings version, read as GET /teams/:team/settings reads them (ADR 0036, Read).
+const runModelsOf = (settings: unknown) => StoredTeamSettings.shape.runModels.parse((settings as { runModels?: unknown } | null)?.runModels);
 
 const gap = (from: string | null, to: string | null) => (from === null || to === null ? null : Date.parse(to) - Date.parse(from));
 
@@ -229,6 +246,11 @@ export function metricsRoutes(db: Api) {
           and (${runs.status} not in ('done', 'failed') or k.created_at <= ${runs.statusAt})
       ))`.mapWith(Boolean);
       const usage = runUsageSums(db);
+      // The distinct models of the usage rows of the run, in code point order. The select reads them with the sums, in
+      // one snapshot.
+      const usedModels = sql<string[]>`array(
+        select distinct ${runUsage.model} collate "C" from ${runUsage} where ${runUsage.runId} = ${runs.id} order by 1
+      )`;
       const rows = await db
         .select({
           id: runs.id,
@@ -244,6 +266,10 @@ export function metricsRoutes(db: Api) {
           handedBack: runs.handedBack,
           bundle: bundleVersions.bundle,
           number: bundleVersions.number,
+          settingsTeam: teamSettingsVersions.team,
+          settingsNumber: teamSettingsVersions.number,
+          settings: teamSettingsVersions.settings,
+          usedModels,
           usage: {
             inputTokens: usage.inputTokens,
             outputTokens: usage.outputTokens,
@@ -255,6 +281,7 @@ export function metricsRoutes(db: Api) {
         })
         .from(runs)
         .leftJoin(bundleVersions, eq(bundleVersions.id, runs.bundleVersionId))
+        .leftJoin(teamSettingsVersions, eq(teamSettingsVersions.id, runs.settingsVersionId))
         .leftJoinLateral(usage, sql`true`)
         .where(
           and(
@@ -277,6 +304,10 @@ export function metricsRoutes(db: Api) {
       );
       const byWatch = new Map<string, MetricsRun[]>();
       for (const r of rows) {
+        const settingsVersion = r.settingsTeam !== null && r.settingsNumber !== null ? { team: r.settingsTeam, number: r.settingsNumber } : null;
+        // A kind that is not a model kind (ops, review) does not read run_models, so it has no setting.
+        const kind = ModelKind.safeParse(r.kind);
+        const entry = settingsVersion && kind.success ? runModelsOf(r.settings)[kind.data] : undefined;
         const endedAt = endOf(r.status, r.statusAt);
         const run: MetricsRun = {
           id: r.id,
@@ -290,6 +321,9 @@ export function metricsRoutes(db: Api) {
           spanMs: gap(r.claimedAt, endedAt),
           resumed: r.resumed,
           bundleVersion: r.bundle !== null && r.number !== null ? { bundle: r.bundle, number: r.number } : null,
+          settingsVersion,
+          modelSetting: settingsVersion && kind.success ? { model: entry?.model ?? null, effort: entry?.effort ?? null } : null,
+          usedModels: r.usedModels,
           usage: toUsage(r.usage),
           turns: turns.get(r.id) ?? (r.claimedAt === null ? [] : null),
         };
