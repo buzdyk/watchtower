@@ -187,6 +187,29 @@ describe("runs.get", () => {
   });
 });
 
+describe("runs.update and runs.interrupt", () => {
+  it("return the run", async () => {
+    expect(await client(200, run).api.runs.update("run1", { status: "done" })).toEqual(run);
+    expect(await client(200, run).api.runs.interrupt("run1", "stopped")).toEqual(run);
+  });
+
+  it("throw UnreadableRunError with the run ID for a 2xx run of an unknown kind (WT-840)", async () => {
+    const body = { ...run, kind: "deploy", status: "done" };
+    for (const call of [(api: Client) => api.runs.update("run1", { status: "done" }), (api: Client) => api.runs.interrupt("run1", "stopped")]) {
+      const err = await call(client(200, body).api).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(UnreadableRunError);
+      expect((err as UnreadableRunError).runId).toBe("run1");
+      expect((err as UnreadableRunError).raw).toMatchObject({ kind: "deploy" });
+    }
+  });
+
+  it("throw ApiRequestError for a 409", async () => {
+    const err = await client(409, { error: "the run is stopped" }).api.runs.update("run1", { status: "done" }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiRequestError);
+    expect((err as ApiRequestError).status).toBe(409);
+  });
+});
+
 describe("runs.failUnreadable", () => {
   it("fails the run and does not parse the response", async () => {
     const { fetch, api } = client(200, { ...run, kind: "deploy", status: "failed" });
@@ -519,6 +542,26 @@ describe("watches.list", () => {
     const c = client(200, []);
     expect(await c.api.watches.list({ issues: [] })).toEqual([]);
     expect(url(c)).toBe("http://api/watches");
+  });
+});
+
+describe("watches.getReadable", () => {
+  const watch = { id: "w1", issue: "WT-12", team: "WT", createdAt: run.createdAt, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, startedVia: null, fullHandoff: false, suggestions: [], messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, searches: [], usage: null };
+
+  it("gives a run of an unknown kind in unreadable, and the other runs in watch.runs in their order (WT-840)", async () => {
+    const runs = [run, { ...run, id: "run2", kind: "deploy" }, { ...run, id: "run3" }];
+    const c = client(200, { ...watch, runs });
+    const { watch: read, unreadable } = await c.api.watches.getReadable("w1");
+    expect(c.fetch.mock.calls[0]![0]).toBe("http://api/watches/w1");
+    expect(read).toEqual({ ...watch, runs: [run, { ...run, id: "run3" }] });
+    expect(unreadable).toHaveLength(1);
+    expect(unreadable[0]).toBeInstanceOf(UnreadableRunError);
+    expect(unreadable[0]!.runId).toBe("run2");
+    await expect(client(200, { ...watch, runs }).api.watches.get("w1")).rejects.toThrow();
+  });
+
+  it("throws for a field of the watch that does not parse", async () => {
+    await expect(client(200, { ...watch, prUrl: 7, runs: [run] }).api.watches.getReadable("w1")).rejects.toThrow();
   });
 });
 
