@@ -209,6 +209,13 @@ describe("the bundle pages", () => {
     expect(base).not.toMatch(/grid-template-columns/);
   });
 
+  it("the title Settings of a page of one bundle has the margin, the size and the weight of the h1 of the list", () => {
+    for (const property of ["margin", "font-size", "font-weight"]) {
+      expect(valueOf(".page .settings-title", property), property).toBeDefined();
+      expect(valueOf(".page .settings-title", property), property).toBe(valueOf(".page h1", property));
+    }
+  });
+
   it("a link that is the primary action has the look of a primary button", () => {
     expect(css).toMatch(/button\.primary,\s*a\.primary\s*\{/);
   });

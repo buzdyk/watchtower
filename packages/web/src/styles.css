@@ -593,7 +593,9 @@ a {
   white-space: nowrap;
 }
 
-.page h1 {
+/* .settings-title: the title Settings above the tabs on a page of one bundle, with the look of the h1 of the list. */
+.page h1,
+.page .settings-title {
   margin: 0 0 var(--space-5);
   font-size: var(--text-xl);
   font-weight: 650;

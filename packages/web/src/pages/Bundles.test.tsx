@@ -281,6 +281,16 @@ describe("bundles page", () => {
   });
 });
 
+// The title Settings is above the tabs, as on the list, so that the tabs do not move between the list and a page of one
+// bundle. The h1 of the page is the name of the bundle, so the title is not a heading.
+function expectSettingsTitle(v: View) {
+  const tabs = main(v).getByRole("navigation", { name: "Settings" });
+  const title = main(v).getByText("Settings", { selector: "p" });
+  expect(title).toHaveClass("settings-title");
+  expect(title.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(main(v).getAllByRole("heading", { level: 1 })).toHaveLength(1);
+}
+
 describe("a bundle", () => {
   it("/settings/bundles/:name goes to the current version", async () => {
     const v = view(wt(), "/settings/bundles/wt");
@@ -292,17 +302,19 @@ describe("a bundle", () => {
     ["/settings/bundles/wt/diff?from=1&to=2", "Diff of wt v1 and v2"],
     ["/settings/bundles/wt/diff", "Diff of wt"],
     ["/settings/bundles/wt/edit", "Edit wt"],
-  ])("%s has the settings tabs with Bundles current, and a link back to the list", async (path, title) => {
+  ])("%s has the title Settings above the settings tabs with Bundles current, and a link back to the list", async (path, title) => {
     const v = view(wt(), path);
     await main(v).findByRole("heading", { level: 1, name: title });
+    expectSettingsTitle(v);
     const tabs = within(main(v).getByRole("navigation", { name: "Settings" }));
     expect(tabs.getByRole("link", { name: "Bundles" })).toHaveAttribute("aria-current", "page");
     expect(main(v).getByRole("link", { name: "All bundles" })).toHaveAttribute("href", "/settings/bundles");
   });
 
-  it("the page of a bundle with no version has the settings tabs and a link back to the list", async () => {
+  it("the page of a bundle with no version has the title Settings above the settings tabs, and a link back to the list", async () => {
     const v = view(wt({ bundleVersions: async () => [] }), "/settings/bundles/wt");
     await main(v).findByText("No version yet.");
+    expectSettingsTitle(v);
     expect(within(main(v).getByRole("navigation", { name: "Settings" })).getByRole("link", { name: "Bundles" })).toHaveAttribute("aria-current", "page");
     expect(main(v).getByRole("link", { name: "All bundles" })).toHaveAttribute("href", "/settings/bundles");
   });
