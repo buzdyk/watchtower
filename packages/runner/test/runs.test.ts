@@ -3822,16 +3822,17 @@ describe("handoff runs that the runner queues", () => {
 
   it("queue a handoff run when the done of the merge run throws UnreadableRunError and a done handoff run comes after a done merge run in the list: the place of the merge run is not known (WT-840)", async () => {
     const { fake, runner, runUpdates, github } = setup({ queue: [mergeRun()], found: issue({ status: "In Review" }) });
-    // The merge run is in unreadable. The done handoff run has a later createdAt, but it ended before the merge run.
-    // run3 is an older done merge run before the handoff run: when the runner takes it as the last done merge run, the
-    // handoff run counts, and no handoff run is queued.
+    // The merge run run2 is in unreadable. The done handoff run run4 has a later createdAt than run2, but it ended before
+    // run2 and after run3. run3 is an older done merge run, created before run2: when the runner takes it as the last
+    // done merge run, the handoff run counts, and no handoff run is queued.
     const unreadable = () => unreadableRun(unparsable({ id: "run2", kind: "merge", prUrl: null, createdAt: later, updatedAt: later }));
+    const before = new Date(Date.parse(later) - 30_000).toISOString();
     const lastly = new Date(Date.parse(later) + 60_000).toISOString();
     readWith(
       fake,
       [
         run({ kind: "dev", status: "done", prUrl }),
-        mergeEnded({ id: "run3" }),
+        mergeEnded({ id: "run3", createdAt: before, updatedAt: before }),
         run({ id: "run4", kind: "handoff", status: "done", createdAt: lastly, updatedAt: lastly }),
       ],
       [unreadable()],
