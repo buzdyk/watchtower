@@ -1491,6 +1491,15 @@ out=$(PATH="$tmp/noflock" mw NAME=nofl-t BRANCH=nofl-b 2>&1); rc=$?
 check "no flock, the branch in a worktree with a marker: exit 1, a message with the path, that worktree stays" \
   '[ $rc -ne 0 ] && [[ $out == *"scripts/worktree: $repo/.worktrees/nofl-h has a making marker ($making/nofl-h), and flock is missing"* ]] && [[ $out != *WARN* ]] && [ -d "$repo/.worktrees/nofl-h" ] && [ -f "$making/nofl-h" ] && [ ! -e "$repo/.worktrees/nofl-t" ]'
 rm -f "$making/nofl" "$making/nofl-h"
+# No flock, a stale marker of a NAME whose dir is only the parent of a worktree: the marker can be
+# of a make that runs, so it stays, and the dir does not change.
+mw NAME=nofp/x >/dev/null 2>&1
+echo work >"$repo/.worktrees/nofp/x/work.txt"
+: >"$making/nofp"
+out=$(PATH="$tmp/noflock" mw NAME=nofp BRANCH=nofp-top 2>&1); rc=$?
+check "no flock, a stale marker of a NAME whose dir is only the parent of a worktree: exit 0, no change, the work and the marker stay" \
+  '[ $rc -eq 0 ] && [[ $out != *WARN* ]] && [[ $out == *".worktrees/nofp exists: no change."* ]] && [ "$(cat "$repo/.worktrees/nofp/x/work.txt" 2>/dev/null)" = work ] && [ -f "$making/nofp" ]'
+rm -f "$making/nofp"
 
 # Errors.
 out=$(mw 2>&1); rc=$?
