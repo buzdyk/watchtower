@@ -34,11 +34,12 @@ export async function loadFindings(store: Reader, reviewIds: string[]): Promise<
   );
 }
 
-// An answer that filed the finding as an extraction gets the Linear issue of the extraction once the user files it.
+// An answer that filed the finding as an extraction gets the Linear issue of the extraction once the user files it,
+// and the status of the extraction.
 async function loadAnswers(store: Reader, findingIds: string[]): Promise<FindingAnswer[]> {
   if (findingIds.length === 0) return [];
   const rows = await store
-    .select({ ...fields(findingAnswers), extractionIssue: extractions.issue })
+    .select({ ...fields(findingAnswers), extractionIssue: extractions.issue, extractionStatus: extractions.status })
     .from(findingAnswers)
     .leftJoin(extractions, eq(extractions.id, findingAnswers.extractionId))
     .where(inArray(findingAnswers.findingId, findingIds))

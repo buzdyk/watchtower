@@ -38,7 +38,7 @@ import { byOwner, ofWatch, type Owner, ownerOf } from "./owner.ts";
 import { active, requireRun } from "./runs.ts";
 import { requireRunnerTeam } from "./runner.ts";
 import { addWakeup } from "./wakeups.ts";
-import { closeAfterExtraction, closedInStore, type DoneBy, requireNotDone, requireWatch, startWatch } from "./watches.ts";
+import { closeAfterExtraction, closedInStore, requireNotDone, requireWatch, startWatch } from "./watches.ts";
 
 type ExtractionRow = Row<typeof extractions>;
 
@@ -223,13 +223,13 @@ async function fileExtraction(
   await addWakeup(tx, { reason: "file-extraction", runId: extraction.runId, refId: extraction.id, then: then ?? null });
 }
 
-// by: who closes the watch when the drop ends its last blocker (closeAfterExtraction, closeIfNoBlocker).
-async function dropExtraction(tx: Store, extraction: Extraction, decidedBy: ExtractionDecider, decidedVia: Via = null, by?: DoneBy) {
+// The drop of the last blocker can close the watch (closeAfterExtraction): a close of Watch Tower (ADR 0040).
+async function dropExtraction(tx: Store, extraction: Extraction, decidedBy: ExtractionDecider, decidedVia: Via = null) {
   await tx
     .update(extractions)
     .set({ status: "dropped", error: null, decidedBy, decidedVia, decidedAt: now() })
     .where(eq(extractions.id, extraction.id));
-  await closeAfterExtraction(tx, extraction.watchId, by);
+  await closeAfterExtraction(tx, extraction.watchId);
 }
 
 // Why Fix here is not available on the extraction, or null. A done watch has no unfiled extraction. After the
@@ -637,7 +637,7 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
       const row = await db.write(async (tx) => {
         const extraction = await requireExtraction(tx, c.req.param("id"));
         requireUnfiled(extraction);
-        await dropExtraction(tx, extraction, writer.actor, writer.via, { actor: writer.actor, via: writer.via });
+        await dropExtraction(tx, extraction, writer.actor, writer.via);
         return requireExtraction(tx, extraction.id);
       });
       return c.json(row satisfies Extraction);
@@ -729,11 +729,9 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
           .set({ status: "filed", issue, error: null, startedWatchId: started?.watch.id ?? null, decidedAt: now() })
           .where(eq(extractions.id, extraction.id))
           .returning(fields(extractions));
-        // The writer of File also closes the watch when the link ends its last blocker. Only a File of the user or
-        // the overseer has a writer for doneBy and doneVia: after a File of Jev, or with no decider, they stay null.
-        const decider = extraction.decidedBy;
-        const by = decider === "user" || decider === "overseer" ? { actor: starter.startedBy, via: starter.startedVia } : undefined;
-        await closeAfterExtraction(tx, extraction.watchId, by);
+        // The link can close the watch when it ends its last blocker: a close of Watch Tower (ADR 0040). File keeps
+        // its writer on the extraction.
+        await closeAfterExtraction(tx, extraction.watchId);
         return toExtraction(tx, row!);
       });
       return c.json(row satisfies Extraction);

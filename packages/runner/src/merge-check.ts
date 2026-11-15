@@ -1,4 +1,15 @@
-import { type AutoMerge, type Client, type InProgressWatch, mergeVerdict, type MergeVerdict, type Review, samePr, type Team } from "@watchtower/contract";
+import {
+  type AutoMerge,
+  type Client,
+  type InProgressWatch,
+  type MergeInput,
+  mergeVerdict,
+  type MergeVerdict,
+  type Review,
+  type Run,
+  samePr,
+  type Team,
+} from "@watchtower/contract";
 import { type GitHubPort, HeadMovedError, type PrMergeInput } from "./github.ts";
 import { ACTIVE } from "./order.ts";
 import { isTestPrUrl } from "./pr-url.ts";
@@ -149,7 +160,8 @@ export function createMergeCheck({
     const { checks, files, ...facts } = pr;
     const covers = round?.coversSha ?? null;
     const ownCommits = covers === null || covers === pr.headSha ? [] : await commitsAfter(w.id, name, current, covers, pr);
-    return mergeVerdict({ pr: facts, checks, round, ownCommits, files, openQuestions: w.openQuestions, config: { autoMerge: autoMerge(), holdPaths: holdPaths() } });
+    const reviewer = round === null ? null : await reviewerRun(w.id, round.reviewerRunId);
+    return mergeVerdict({ pr: facts, checks, round, reviewer, ownCommits, files, openQuestions: w.openQuestions, config: { autoMerge: autoMerge(), holdPaths: holdPaths() } });
   }
 
   // The commits after the round with changes of their own. root can miss the PR head or have an old origin/<base>, so
@@ -182,6 +194,19 @@ export function createMergeCheck({
       log(`merge verdict ${name}: git cannot read the commits after the round: ${err instanceof Error ? err.message : String(err)}`);
       return null;
     }
+  }
+
+  // The status of the reviewer run of the round, and whether it handed back the PR, or otherWatch when the run is not a
+  // run of the watch: the rule holds. A failed read throws: the check keeps the stored verdict and logs one line.
+  async function reviewerRun(watchId: string, runId: string): Promise<MergeInput["reviewer"]> {
+    let run: Run;
+    try {
+      run = await client.runs.get(runId);
+    } catch (err) {
+      throw new Error(`the runner cannot read the reviewer run ${runId} of the round: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    if (run.watchId !== watchId) return { otherWatch: true };
+    return { status: run.status, handedBack: run.handedBack };
   }
 
   // The newest review round of the PR. The rounds name the repo as owner/name and the PR by its number.
