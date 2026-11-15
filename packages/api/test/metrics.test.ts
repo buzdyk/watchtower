@@ -264,7 +264,8 @@ const outcomes = {
   clean: { sliceBlocking: null, sliceNonBlocking: null, regrillBlocking: 0, proofDefects: 0, shotOnlyDefects: null },
   regrill: { sliceBlocking: null, sliceNonBlocking: null, regrillBlocking: 1, proofDefects: 0, shotOnlyDefects: null },
   defect: { sliceBlocking: null, sliceNonBlocking: null, regrillBlocking: 0, proofDefects: 2, shotOnlyDefects: null },
-  fullClean: { sliceBlocking: 3, sliceNonBlocking: 1, regrillBlocking: 0, proofDefects: 0, shotOnlyDefects: 0 },
+  fullClean: { sliceBlocking: 0, sliceNonBlocking: 1, regrillBlocking: 0, proofDefects: 0, shotOnlyDefects: 0 },
+  sliceBlocker: { sliceBlocking: 3, sliceNonBlocking: 1, regrillBlocking: 0, proofDefects: 0, shotOnlyDefects: 0 },
 } satisfies Record<string, HandoffOutcome>;
 
 // A handoff run on a new watch of the issue, created at createdAt, with the shape and the outcome.
@@ -368,6 +369,12 @@ describe("GET /metrics/jev", () => {
       { model: JEV, week: WEEK_2, review: "skim", proof: "output", outcome: "found", count: 1 },
       { model: JEV, week: WEEK_1, review: "full", proof: "shots", outcome: "clean", count: 1 },
     ]);
+  });
+
+  it("a full run with a slice-grill blocker and no re-grill blocker or defect is found (ADR 0031)", async () => {
+    const { client, db } = await setup();
+    await handoff(client, db, "WT-1", "2026-11-10T09:00:00.000Z", shapes.shotsFull, outcomes.sliceBlocker);
+    expect((await client.metrics.jev(range)).handoff).toEqual([{ model: JEV, week: WEEK_2, review: "full", proof: "shots", outcome: "found", count: 1 }]);
   });
 
   it("leaves out a handoff run with no Jev answer, with no outcome, out of the range or of another team", async () => {

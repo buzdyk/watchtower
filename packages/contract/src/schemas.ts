@@ -2899,7 +2899,9 @@ export const JevExtractionRow = z.object({
   final: ExtractionAction,
   count: z.number().int().min(1),
 });
-// The outcome of a handoff run: found when the re-grills found a blocker or the proof showed a defect, else clean.
+// The outcome of a handoff run: found when the slice grill of a full review found a blocker, the re-grills found a
+// blocker, or the proof showed a defect, else clean. ADR 0031: a full run with a slice-grill blocker is the proxy for a
+// blocker that a light review misses.
 export const JevOutcome = z.enum(["clean", "found"]);
 // handoff: the handoff runs of the watches of the team created in the range, by the week of createdAt, with the Jev
 // model of the shape and an outcome. A run with no Jev answer (model null) or no outcome is not in it.

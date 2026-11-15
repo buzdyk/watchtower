@@ -336,7 +336,8 @@ function CostTables({ group }: { group: Group }) {
 }
 
 // The result of a handoff shape against what the handoff run found (ADR 0031): a skim or a light review that found a
-// blocker or a defect was too light, and a full review that found none took more care than needed.
+// blocker or a defect was too light, and a full review that found none took more care than needed. A full review that
+// found a blocker in the slice grill counts as found: ADR 0031 makes it the proxy for a blocker that a light review misses.
 export function handoffResult(row: Pick<JevHandoffRow, "review" | "outcome">) {
   if (row.review !== "full" && row.outcome === "found") return "miss: too light";
   if (row.review === "full" && row.outcome === "clean") return "more care than needed";

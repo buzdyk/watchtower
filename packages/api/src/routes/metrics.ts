@@ -51,8 +51,10 @@ export const topAction = (probabilities: Partial<Record<ExtractionAction, number
 const finalOf = (status: string, then: string | null): ExtractionAction =>
   status === "dropped" ? "drop" : status === "fixed" ? "fix" : then === "scope" || then === "dev" ? then : "file";
 
-// Found: the re-grills found a blocker or the proof showed a defect.
-const outcomeOf = (o: HandoffOutcome) => (o.regrillBlocking > 0 || o.proofDefects > 0 ? "found" : "clean");
+// Found: the slice grill of a full review found a blocker, the re-grills found a blocker, or the proof showed a defect.
+// ADR 0031: a full run with a slice-grill blocker is the proxy for a blocker that a light review misses.
+const outcomeOf = (o: HandoffOutcome) =>
+  (o.sliceBlocking ?? 0) > 0 || o.regrillBlocking > 0 || o.proofDefects > 0 ? "found" : "clean";
 
 // Counts the equal rows. The newest week first, then the other keys in the order of the row.
 function countBy<T extends { week: string }>(rows: T[]): (T & { count: number })[] {
