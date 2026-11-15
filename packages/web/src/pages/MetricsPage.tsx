@@ -26,17 +26,22 @@ const dayParam = (params: URLSearchParams, key: string): string | null => {
   return DAY.test(value) && Number.isFinite(ms) && dayOf(ms) === value ? value : null;
 };
 
+// The earliest default from, as in the api. The api refuses a day before the year 1.
+const EARLIEST = Date.parse("0001-01-01T00:00:00.000Z");
+
 // The range is in the URL (?from=2026-11-01&to=2026-11-15), as days in UTC, both included. With no from, the range
-// starts METRICS_DEFAULT_DAYS days before to. With no to, it ends today.
+// starts METRICS_DEFAULT_DAYS days before to, but not before EARLIEST. With no to, it ends today.
+// The days have the form YYYY-MM-DD, so a comparison of the strings compares the days.
 function rangeOf(params: URLSearchParams, now = Date.now()) {
   const to = dayParam(params, "to") ?? dayOf(now);
-  const from = dayParam(params, "from") ?? dayOf(Date.parse(to) - METRICS_DEFAULT_DAYS * DAY_MS);
+  const from = dayParam(params, "from") ?? dayOf(Math.max(EARLIEST, Date.parse(to) - METRICS_DEFAULT_DAYS * DAY_MS));
   return { from, to };
 }
 
 export const ESTIMATE_TITLE = "An estimate: the span of a resumed run from before the turn log includes the waits between its turns";
 export const BETWEEN_ESTIMATE_TITLE = "An estimate: this value does not include the waits between the turns of a run from before the turn log";
 export const OTHER_ESTIMATE_TITLE = "An estimate: a run is not over, so this time includes a part of the time of that run";
+export const OTHER_CLAMPED_TITLE = "An estimate: the slot waits, the runs and the waits between turns of a PR are longer than its time to merge, so its other time is 0";
 export const PARTIAL_TITLE = "A run is not over: the value is at least this";
 
 // The mark of a time that is an estimate, by default because it includes the span of a resumed run. The glyph shows
@@ -71,7 +76,14 @@ function Partial({ on, children }: { on: boolean; children: ReactNode }) {
   );
 }
 
-const ms = (value: number | null) => (value === null ? "–" : formatMs(value));
+// The title of the estimate mark of an other time: the reason or the reasons for the mark.
+const otherTitle = (open: boolean, clamped: boolean) =>
+  [open && OTHER_ESTIMATE_TITLE, clamped && OTHER_CLAMPED_TITLE].filter(Boolean).join(". ");
+
+// A time of the page. A zero time shows as "0s" and not as "0ms", as the other times of the page are in seconds,
+// minutes and hours.
+const duration = (value: number) => (value === 0 ? "0s" : formatMs(value));
+const ms = (value: number | null) => (value === null ? "–" : duration(value));
 const spreadText = (s: Spread) => `${ms(s.p50)} / ${ms(s.p90)}`;
 const usd = (value: number) => `$${value.toFixed(2)}`;
 const plural = (n: number, one: string, more: string) => `${n} ${n === 1 ? one : more}`;
@@ -165,6 +177,11 @@ export function MetricsPage() {
           <p className="state" role="status">
             Loading…
           </p>
+        ) : from > to ? (
+          // The api refuses this range. The page tells the reason and does not ask the api.
+          <p className="state state-error" role="alert">
+            The from day is after the to day.
+          </p>
         ) : (
           // A new body for each team and range, so that each load is of that team and range.
           <MetricsBody key={`${team}|${from}|${to}`} team={team} from={from} to={to} tab={tab} />
@@ -196,11 +213,18 @@ function Groups({ prs, tab }: { prs: MetricsPr[]; tab: Tab }) {
   if (prs.length === 0) return <p className="state">No PR merged in this range.</p>;
   const groups = groupsOf(prs);
   const open = prs.some((pr) => pr.runs.some((r) => r.endedAt === null));
+  const otherEstimate = groups.some((g) => g.prs.some((p) => p.otherEstimate));
   return (
     <>
       <p className="metrics-note">
         {plural(prs.length, "merged PR", "merged PRs")}. Each run counts in the group of its bundle version. The totals of a PR count in
         the group of the version of all its runs, or in mixed. {tab === "time" && <>≈: {ESTIMATE_TITLE.toLowerCase()}.</>}{" "}
+        {tab === "time" && otherEstimate && (
+          <>
+            ≈ on Other: an estimate when a run is not over, or when the slot waits, the runs and the waits between turns of a PR are
+            longer than its time to merge.{" "}
+          </>
+        )}
         {open && <>≥: {PARTIAL_TITLE.toLowerCase()}.</>}
       </p>
       {groups.map((g) => (
@@ -296,7 +320,7 @@ function TimeTables({ group }: { group: Group }) {
                 )}
               </td>
               <td>
-                <Estimate on={d.open} title={OTHER_ESTIMATE_TITLE}>
+                <Estimate on={d.otherEstimate} title={otherTitle(d.open, d.otherClamped)}>
                   {spreadText(d.other)}
                 </Estimate>
               </td>
@@ -340,13 +364,13 @@ function TimeTables({ group }: { group: Group }) {
               <td>
                 <PrCell pr={p.pr} />
               </td>
-              <td>{formatMs(p.timeToMergeMs)}</td>
+              <td>{duration(p.timeToMergeMs)}</td>
               <td>
-                <Partial on={p.totals.queued > 0}>{formatMs(p.totals.slotWaitMs)}</Partial>
+                <Partial on={p.totals.queued > 0}>{duration(p.totals.slotWaitMs)}</Partial>
               </td>
               <td>
                 <Partial on={p.totals.open > 0}>
-                  <Estimate on={p.totals.estimate}>{formatMs(p.totals.spanMs)}</Estimate>
+                  <Estimate on={p.totals.estimate}>{duration(p.totals.spanMs)}</Estimate>
                 </Partial>
               </td>
               <td>
@@ -355,14 +379,14 @@ function TimeTables({ group }: { group: Group }) {
                 ) : (
                   <Partial on={p.totals.open > 0}>
                     <Estimate on={p.totals.betweenEstimate} title={BETWEEN_ESTIMATE_TITLE}>
-                      {formatMs(p.totals.betweenMs)}
+                      {duration(p.totals.betweenMs)}
                     </Estimate>
                   </Partial>
                 )}
               </td>
               <td>
-                <Estimate on={p.otherEstimate} title={OTHER_ESTIMATE_TITLE}>
-                  {formatMs(p.otherMs)}
+                <Estimate on={p.otherEstimate} title={otherTitle(p.totals.open > 0, p.otherClamped)}>
+                  {duration(p.otherMs)}
                 </Estimate>
               </td>
               <td>
@@ -373,7 +397,7 @@ function TimeTables({ group }: { group: Group }) {
                       "–"
                     ) : (
                       <Partial on={t.open > 0}>
-                        <Estimate on={t.estimate}>{formatMs(t.spanMs)}</Estimate>
+                        <Estimate on={t.estimate}>{duration(t.spanMs)}</Estimate>
                       </Partial>
                     )
                   }

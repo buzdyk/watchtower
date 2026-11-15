@@ -340,6 +340,7 @@ export function createRunner({
     toolset,
     checks,
     testPr,
+    settings,
     search,
     bundles,
     runner: lease.runner,

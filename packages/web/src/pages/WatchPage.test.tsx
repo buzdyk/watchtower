@@ -4519,6 +4519,8 @@ describe("handoff shape", () => {
       lightThreshold: null,
       skimMaxLines: null,
       reviewPaths: null,
+      codeLines: null,
+      testLines: null,
     };
     const v = view(fakeClient({ getWatch: async () => withRuns(run({ kind: "handoff", status: "done", handoffShape })) }), "/watches/w1");
     await openRuns(user, v);
@@ -4541,12 +4543,14 @@ describe("handoff shape", () => {
       lightThreshold: 0.8,
       skimMaxLines: 50,
       reviewPaths: [],
+      codeLines: 40,
+      testLines: 120,
     };
     const v = view(fakeClient({ getWatch: async () => withRuns(run({ kind: "handoff", status: "done", handoffShape })) }), "/watches/w1");
     await openRuns(user, v);
     const row = await v.findByRole("article", { name: "WT-12 handoff" });
     expect(row).toHaveTextContent("Proof output, Jev was sure, 90% that output proof is enough");
-    expect(row).toHaveTextContent("Review skim, small PR, at most 50 lines, 56% that light review is enough");
+    expect(row).toHaveTextContent("Review skim, small PR, 40 code lines (120 test lines), at most 50, 56% that light review is enough");
   });
 
   it("links the range of a handoff run to the compare view of the PR of the watch (WT-895)", async ({ signal }) => {
@@ -4565,6 +4569,8 @@ describe("handoff shape", () => {
       lightThreshold: null,
       skimMaxLines: null,
       reviewPaths: null,
+      codeLines: null,
+      testLines: null,
       range: { from, to, commits: [to], files: ["a.ts"] },
     };
     // A handoff run opens no PR: its prUrl is null, and only the watch has the PR.

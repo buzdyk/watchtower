@@ -5,10 +5,13 @@ picks the proof (`shots` or `output`) and the review (`light` or `full`) of a ha
 
 ## The cases
 
-`cases.jsonl` holds 20 merged PRs of the watchtower repo, one line for each PR. A line has the state that
+`cases.jsonl` is not in the repo: the cases come with WT-846, and until then `run` has no case file. The
+file holds merged PRs of the watchtower repo, one line for each PR. A line has the state that
 the runner sends to Jev: the title and the description of the issue, and the files of the merge with their
 added and removed line counts (`git diff --numstat --no-renames <merge>^1 <merge>`). It has no diff and no
-file content. `label` is the shape that the PR needed, labeled by hand, and `why` gives the reason.
+file content. `label` is the shape that the PR needed, labeled by hand, and `why` gives the reason. The run
+marks the test files with the `testPaths` of the default settings, as a run marks them with the settings of
+its team.
 
 The labels follow these rules:
 
@@ -25,6 +28,9 @@ the runner, so its label is `full` too.
 pnpm --filter @watchtower/runner eval:handoff run      # asks Jev about cases.jsonl, writes out/results.jsonl
 pnpm --filter @watchtower/runner eval:handoff report   # prints the report of out/results.jsonl again
 ```
+
+`cases.jsonl` is not in the repo: the cases come with WT-846. Until then, `run` stops with
+"No case file: the cases come with WT-846."
 
 `run` reads `JEV_API_TOKEN`. It sends each case to Jev with the request of a run: the title, the
 description and the files go through `JevPort.handoff` and the filter of ADR 0015. A failed call

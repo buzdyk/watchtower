@@ -137,13 +137,15 @@ export function byKind<T>(runs: MetricsRun[], of: (runs: MetricsRun[]) => T): { 
 }
 
 // A merged PR with its totals. otherMs: the time to merge that is not a slot wait, a run span or a wait between turns,
-// for example the waits between the runs and for the merge. It is 0 when the spans of resumed runs make the sum larger.
-// otherEstimate: a run is not over, so otherMs includes a part of its time.
+// for example the waits between the runs and for the merge. otherClamped: the slot waits, the spans and the waits
+// between turns are longer than the time to merge, for example with the waits of a resumed run or with a run after the
+// merge, so otherMs is 0. otherEstimate: a run is not over, so otherMs includes a part of its time, or otherClamped.
 export type PrStats = {
   pr: MetricsPr;
   group: string;
   timeToMergeMs: number;
   otherMs: number;
+  otherClamped: boolean;
   otherEstimate: boolean;
   totals: RunTotals;
 };
@@ -151,20 +153,23 @@ export type PrStats = {
 export function prStats(pr: MetricsPr): PrStats {
   const totals = runTotals(pr.runs);
   const timeToMergeMs = Date.parse(pr.mergedAt) - Date.parse(pr.createdAt);
+  const otherMs = timeToMergeMs - totals.slotWaitMs - totals.spanMs - totals.betweenMs;
   return {
     pr,
     group: prGroup(pr),
     timeToMergeMs,
-    otherMs: Math.max(0, timeToMergeMs - totals.slotWaitMs - totals.spanMs - totals.betweenMs),
-    otherEstimate: totals.open > 0,
+    otherMs: Math.max(0, otherMs),
+    otherClamped: otherMs < 0,
+    otherEstimate: totals.open > 0 || otherMs < 0,
     totals,
   };
 }
 
 // The p50 and the p90 of the PRs that merged on one day (UTC). open: a PR of the day has a run that is not over, so the
-// span and the waits between turns are at least the values, and the other time is an estimate. queued: a PR of the day has a run with no claim that
-// is not over, so the slot wait is at least the value. between: only the PRs with a logged run, null with none.
-// betweenEstimate: a PR of the day has a betweenEstimate, so the waits between turns are an estimate.
+// span and the waits between turns are at least the values. queued: a PR of the day has a run with no claim that is
+// not over, so the slot wait is at least the value. between: only the PRs with a logged run, null with none.
+// betweenEstimate: a PR of the day has a betweenEstimate, so the waits between turns are an estimate. otherEstimate and
+// otherClamped: a PR of the day has that flag, so the other time is an estimate.
 export type DayRow = {
   day: string;
   prs: number;
@@ -177,6 +182,8 @@ export type DayRow = {
   betweenEstimate: boolean;
   open: boolean;
   queued: boolean;
+  otherEstimate: boolean;
+  otherClamped: boolean;
 };
 
 export function byDay(prs: PrStats[]): DayRow[] {
@@ -199,6 +206,8 @@ export function byDay(prs: PrStats[]): DayRow[] {
       betweenEstimate: list.some((p) => p.totals.betweenEstimate),
       open: list.some((p) => p.totals.open > 0),
       queued: list.some((p) => p.totals.queued > 0),
+      otherEstimate: list.some((p) => p.otherEstimate),
+      otherClamped: list.some((p) => p.otherClamped),
     }));
 }
 

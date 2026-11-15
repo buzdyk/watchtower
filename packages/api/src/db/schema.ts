@@ -517,6 +517,9 @@ export const runs = pgTable(
     // The bundle version that the turn loaded (ADR 0034). The claim sets it null. The change to running of a
     // turn sets it, or a write of the runner of the turn on the running run after a claim.
     bundleVersionId: text("bundle_version_id").references((): AnyPgColumn => bundleVersions.id),
+    // The settings version that the turn loaded (ADR 0036), with the same writes as bundleVersionId. Null: the turn
+    // used DEFAULT_TEAM_SETTINGS, or the run is from before the column.
+    settingsVersionId: text("settings_version_id").references((): AnyPgColumn => teamSettingsVersions.id),
     // The shape of a handoff run (Run.handoffShape). The runner sets it once. Null for the other kinds, and for a
     // run from before the column.
     handoffShape: jsonb("handoff_shape").$type<HandoffShape>(),
