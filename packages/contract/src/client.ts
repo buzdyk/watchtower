@@ -713,6 +713,9 @@ export function createClient(options: ClientOptions) {
       // The watches of the team with a merged PR in the range, newest merge first, each with all its runs other than
       // chat. from defaults to to - 30 days, to to now. 400 when from is after to.
       prs: (params: s.MetricsQuery) => call("GET", `/metrics/prs${query(params)}`, z.array(s.MetricsPr)),
+      // The hints and the handoff shapes of Jev of the team in the range against the final decision, by Jev model and
+      // week. The same range and the same 400 as prs.
+      jev: (params: s.MetricsQuery) => call("GET", `/metrics/jev${query(params)}`, s.JevAgreement),
     },
     inProgress: {
       // The watches that are not done, newest first, with the facts that the list shows.

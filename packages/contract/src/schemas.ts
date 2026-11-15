@@ -2885,6 +2885,33 @@ export const MetricsPr = z.object({
   runs: z.array(MetricsRun),
 });
 
+// The agreement of Jev with the final decision (GET /metrics/jev). week: the Monday of the UTC week, as YYYY-MM-DD.
+// extraction: the hints of the extractions of the team that were filed, dropped or fixed in the range, by the week of
+// decidedAt. hint: the action with the highest probability of the hint, not its answer. final: drop for dropped, fix
+// for fixed, and for filed the start after the filing (scope or dev), else file. An unfiled or a fixing extraction, or
+// one with no hint, is not in it.
+export const JevExtractionRow = z.object({
+  model: z.string(),
+  week: z.string(),
+  hint: ExtractionAction,
+  final: ExtractionAction,
+  count: z.number().int().min(1),
+});
+// The outcome of a handoff run: found when the re-grills found a blocker or the proof showed a defect, else clean.
+export const JevOutcome = z.enum(["clean", "found"]);
+// handoff: the handoff runs of the watches of the team created in the range, by the week of createdAt, with the Jev
+// model of the shape and an outcome. A run with no Jev answer (model null) or no outcome is not in it.
+export const JevHandoffRow = z.object({
+  model: z.string(),
+  week: z.string(),
+  review: HandoffReview,
+  proof: HandoffProof,
+  outcome: JevOutcome,
+  count: z.number().int().min(1),
+});
+// The rows of each table: the newest week first, then by the other keys in their order.
+export const JevAgreement = z.object({ extraction: z.array(JevExtractionRow), handoff: z.array(JevHandoffRow) });
+
 // --- Errors ------------------------------------------------------------------
 
 export const ApiError = z.object({
@@ -2944,6 +2971,10 @@ export type FeedPage = z.infer<typeof FeedPage>;
 export type MetricsQuery = z.input<typeof MetricsQuery>;
 export type MetricsRun = z.infer<typeof MetricsRun>;
 export type MetricsPr = z.infer<typeof MetricsPr>;
+export type JevExtractionRow = z.infer<typeof JevExtractionRow>;
+export type JevOutcome = z.infer<typeof JevOutcome>;
+export type JevHandoffRow = z.infer<typeof JevHandoffRow>;
+export type JevAgreement = z.infer<typeof JevAgreement>;
 export type CreateWatch = z.input<typeof CreateWatch>;
 export type SetWatchPr = z.input<typeof SetWatchPr>;
 export type SetFullHandoff = z.input<typeof SetFullHandoff>;
