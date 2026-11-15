@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { RELEASE_TEST_BRANCH } from "@watchtower/contract";
 import { issueInput, questionInput, setup, syncTodo } from "./helpers.ts";
 
 const extraction = { title: "Retry the Linear sync", body: "It stops after one error.", team: "WT" } as const;
@@ -46,6 +47,27 @@ describe("in progress", () => {
       prUrl: "https://github.com/buzdyk/watchtower/pull/1",
       latestRun: { id: dev.id, status: "running", lastHeartbeatAt: beat.lastHeartbeatAt },
     });
+  });
+
+  // A run gets its branch at the start of its turn: a new run of the test watch has no branch while it is queued. The
+  // runner reads the branch of the watch to leave the test PR out of max_open_prs (ADR 0027).
+  it("gives the branch of the newest run that has a branch as the branch of the watch", async () => {
+    const { client } = await setup();
+    await syncTodo(client);
+    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "handoff", branch: RELEASE_TEST_BRANCH, stopFirstRun: true });
+    expect(run.branch).toBe(RELEASE_TEST_BRANCH);
+    const next = await client.runs.create({ watchId: watch.id, kind: "handoff" });
+    expect(next.branch).toBeNull();
+
+    const [row] = await client.inProgress.list();
+    expect(row).toMatchObject({ runCount: 2, branch: RELEASE_TEST_BRANCH, latestRun: { id: next.id, status: "queued", branch: null } });
+  });
+
+  it("gives a watch whose runs have no branch no branch", async () => {
+    const { client } = await setup();
+    await client.watches.create({ issue: "WT-1" });
+    const [row] = await client.inProgress.list();
+    expect(row).toMatchObject({ branch: null, latestRun: { branch: null } });
   });
 
   it("gives a run that did not start no heartbeat", async () => {

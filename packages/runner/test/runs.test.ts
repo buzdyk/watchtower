@@ -175,7 +175,7 @@ describe("claim", () => {
   // The limit of the open PRs of the team (max_open_prs).
   describe("the limit of the open PRs", () => {
     const openPr = (n: number) =>
-      ({ id: `w${n}`, issue: `WT-${n}`, team: "WT", doneAt: null, prUrl: `https://github.com/buzdyk/watchtower/pull/${n}`, prMergedAt: null }) as InProgressWatch;
+      ({ id: `w${n}`, issue: `WT-${n}`, team: "WT", doneAt: null, prUrl: `https://github.com/buzdyk/watchtower/pull/${n}`, prMergedAt: null, latestRun: null, branch: null }) as InProgressWatch;
 
     // The api of the claim: one queued dev run, that skipDev skips.
     function devQueue(fake: ReturnType<typeof setup>["fake"]) {
@@ -248,14 +248,14 @@ describe("claim", () => {
       expect(fake.runner.report).toHaveBeenLastCalledWith(expect.objectContaining({ openPrs: { count: 2, limit: 3 } }), WT);
     });
 
-    // The watch of the test PR of the release checks has an issue, and its runs have the branch of the test PR: it does
-    // not count. A PR of another watch counts, also with the number of the test PR: it can be a PR of another repo.
+    // The watch of the test PR of the release checks does not count: its branch is the branch of the test PR. A PR of
+    // another watch counts. The newest run of the test watch is queued and has no branch yet.
     it("does not count the watch of the test PR of the release checks", async () => {
-      const store = await storeSettings({ maxOpenPrs: 2, releaseCheckWrites: true });
+      const store = await storeSettings({ maxOpenPrs: 2 });
       const { fake, runner } = setup({ queue: [], settings: store.settings });
-      const otherRepo = { ...openPr(1), id: "w7", issue: "WT-7", prUrl: "https://github.com/buzdyk/hapsland/pull/7" } as InProgressWatch;
-      const testPr = { ...openPr(7), id: "w-test", issue: "WT-99", latestRun: run({ kind: "handoff", status: "failed", branch: RELEASE_TEST_BRANCH }) } as InProgressWatch;
-      fake.inProgress.list.mockResolvedValue([otherRepo, testPr]);
+      const other = { ...openPr(1), id: "w7", issue: "WT-7", branch: "greg/wt-7-x" } as InProgressWatch;
+      const testPr = { ...openPr(7), id: "w-test", issue: "WT-99", branch: RELEASE_TEST_BRANCH, latestRun: run({ kind: "handoff", status: "queued", branch: null }) } as InProgressWatch;
+      fake.inProgress.list.mockResolvedValue([other, testPr]);
       await runner.claim();
       expect(fake.runner.report).toHaveBeenCalledWith(expect.objectContaining({ openPrs: { count: 1, limit: 2 } }), WT);
     });
@@ -6650,6 +6650,7 @@ describe("merge runs that the runner queues", () => {
     runCount: 1,
     doneRuns: 0,
     latestRun: run({ kind: "dev", status: "done", branch }),
+    branch,
     prUrl,
     openQuestions: 0,
     unfiledExtractions: 0,
@@ -7404,6 +7405,7 @@ describe("watches that the merge of their PR ends", () => {
     runCount: 1,
     doneRuns: 1,
     latestRun: run({ kind: "handoff", status: "done" }),
+    branch: null,
     openQuestions: 0,
     unfiledExtractions: 0,
     messageWaits: false,

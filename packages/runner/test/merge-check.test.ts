@@ -28,6 +28,7 @@ const watchRow = (over: Partial<InProgressWatch> = {}): InProgressWatch => ({
   runCount: 1,
   doneRuns: 1,
   latestRun: run({ kind: "handoff", status: "done" }),
+  branch: null,
   openQuestions: 0,
   unfiledExtractions: 0,
   messageWaits: false,

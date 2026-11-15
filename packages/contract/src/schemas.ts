@@ -2307,6 +2307,9 @@ export const InProgressWatch = Watch.extend({
   doneRuns: z.number().int().nonnegative(),
   // The newest run. Null for a watch with no run.
   latestRun: Run.nullable(),
+  // The branch of the newest run of the watch that has a branch. Null when no run has a branch. A queued run gets its
+  // branch only at the start of its turn, so latestRun.branch can be null on a watch with a branch.
+  branch: z.string().nullable(),
   // The questions of the runs of the watch that wait (Question.waits).
   openQuestions: z.number().int().nonnegative(),
   unfiledExtractions: z.number().int().nonnegative(),

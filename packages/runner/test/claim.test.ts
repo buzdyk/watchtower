@@ -136,7 +136,7 @@ describe("createClaim", () => {
   describe("the limit of the open PRs", () => {
     // An open watch of the team with an open PR.
     const openPr = (n: number) =>
-      ({ id: `w${n}`, issue: `WT-${n}`, team: "WT", doneAt: null, prUrl: `https://github.com/buzdyk/watchtower/pull/${n}`, prMergedAt: null, latestRun: null }) as unknown as InProgressWatch;
+      ({ id: `w${n}`, issue: `WT-${n}`, team: "WT", doneAt: null, prUrl: `https://github.com/buzdyk/watchtower/pull/${n}`, prMergedAt: null, latestRun: null, branch: null }) as unknown as InProgressWatch;
     const opens = (n: number) => Array.from({ length: n }, (_, i) => openPr(i + 1));
 
     it("claims with skipDev at the limit, logs why, and reports the count and the limit", async () => {

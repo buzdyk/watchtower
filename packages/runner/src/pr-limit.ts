@@ -11,15 +11,16 @@ const RUNS = new Set(["running", "waiting", "interrupted"]);
 // The IDs of the watches of the team that count as open PRs: each watch of the team that is not done and has an issue,
 // with a PR that did not merge and did not close (closed: the merged check saw it closed), or with a dev run that runs
 // or is interrupted as its newest run. A PR that a merge hold path holds for a person counts. The test PR of the release
-// checks does not count: it never merges. Its watch has an issue, and its runs have the branch RELEASE_TEST_BRANCH
-// (ADR 0027). watches: the open watches (GET /in-progress).
+// checks does not count: it never merges (ADR 0027). Its watch has an issue, and the branch of the watch is
+// RELEASE_TEST_BRANCH. The check reads the branch of the watch, not the branch of its newest run: a queued run, or a run
+// that failed before its turn, has no branch. watches: the open watches (GET /in-progress).
 export function openPrWatches(
   watches: readonly InProgressWatch[],
   { team, closed }: { team: Team; closed: (watchId: string, prUrl: string) => boolean },
 ): Set<string> {
   const openPr = (w: InProgressWatch, prUrl: string) =>
     w.prMergedAt === null && !closed(w.id, prUrl);
-  const testPr = (w: InProgressWatch) => w.latestRun?.branch === RELEASE_TEST_BRANCH;
+  const testPr = (w: InProgressWatch) => w.branch === RELEASE_TEST_BRANCH;
   const devRuns = (w: InProgressWatch) => w.latestRun?.kind === "dev" && RUNS.has(w.latestRun.status);
   return new Set(
     watches
