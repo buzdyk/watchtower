@@ -47,7 +47,7 @@ describe("createRunWorktree with the signal of the stop of the run", () => {
     worktrees.present.mockResolvedValue(false);
     const stop = new AbortController();
     const r = run({ issue: "WT-12", branch: "b", worktree: "/repo/.worktrees/wt-12" });
-    expect(await liveWorktree(r, "/repo/.worktrees/wt-12", stop.signal)).toBe("/repo/.worktrees/wt-12");
+    expect(await liveWorktree(r, "/repo/.worktrees/wt-12", stop.signal)).toEqual({ path: "/repo/.worktrees/wt-12", made: true });
     expect(worktrees.ensureWorktree.mock.calls[0]![0].signal).toBe(stop.signal);
   });
 

@@ -31,6 +31,7 @@ import { branchFilesOf, createOrder } from "./order.ts";
 import type { RunnerIdentity } from "./identity.ts";
 import type { RunnerRepos } from "./repos.ts";
 import { createRunWorktree } from "./run-worktree.ts";
+import { createSamePrOfRepo } from "./same-pr.ts";
 import { createSyncJob } from "./sync-job.ts";
 import { createWebSearch, type WebSearch } from "./search.ts";
 import { createToolset } from "./tools.ts";
@@ -268,11 +269,22 @@ export function createRunner({
   const fetchQueue = createFetchQueue(github);
   const { inFetchQueue, fetchOrigin, queuedGithub } = fetchQueue;
   // The update of the primary checkout, its skip, its check during a turn there and its report.
-  const checkoutJob = createCheckoutJob({ client, port: checkout, root: worktrees.root, checkoutMs, queue: fetchQueue, env, now, log });
+  const checkoutJob = createCheckoutJob({ client, port: checkout, root: worktrees.root, checkoutMs, queue: fetchQueue, env, leaseGone: () => leasing.lapsed() || leasing.lost(), now, log });
   // The check of the disks, its report, the hold of the runs and the prune.
-  const diskJob = disk && createDiskJob({ client, port: disk, diskReportMs, now, log });
+  const diskJob = disk && createDiskJob({ client, port: disk, diskReportMs, leaseGone: () => leasing.lapsed() || leasing.lost(), now, log });
   // The sweep and the report of the stacks.
-  const stacksJob = createStacksJob({ stacks, stackSweepMs, stacksReport, stackReportMs, now, log });
+  const stacksJob = createStacksJob({
+    stacks,
+    stackSweepMs,
+    stacksReport,
+    stackReportMs,
+    leaseGone: () => leasing.lapsed() || leasing.lost(),
+    now,
+    log,
+  });
+  // The match of the open PR of a branch to the PR of the watch, with one cache of the repo names for the merge check
+  // and the turns (same-pr.ts).
+  const samePrOfRepo = createSamePrOfRepo({ github, cwd: worktrees.root });
   // The PR flow (pr-flow.ts).
   const prFlow = createPrFlow({
     client,
@@ -283,6 +295,7 @@ export function createRunner({
     queue: fetchQueue,
     prBase,
     repos,
+    samePrOfRepo,
     mergeMs,
     maxMergeRuns,
     settings: settings.current,
@@ -310,6 +323,7 @@ export function createRunner({
     linear,
     github,
     queuedGithub,
+    samePrOfRepo,
     root: worktrees.root,
     prBase,
     env,
@@ -363,6 +377,7 @@ export function createRunner({
     identity,
     claimRetryMs,
     leaseGone: () => leasing.lapsed() || leasing.lost(),
+    runnerStopped: () => runnerStopped,
     diskHeld,
     updateCheckout,
     fetchOrigin,
@@ -502,7 +517,12 @@ export function createRunner({
           // The renews of the poll can fail, and then another runner can hold the lease: this runner does not
           // claim. The next tick renews the lease or stops this runner.
           if (!signal.aborted && !leasing.lost() && leasing.heldAge() < LEASE_CLAIM_AGE_MS) {
-            await claim().catch((err) => log(`claim: ${err}`));
+            // At the signal or a lost lease, serve stops waiting for the claim too, so a claim call that hangs does
+            // not hold the stop. The claim ends in the background, makes no API call and claims no run. A run that a
+            // cut runs.claim set running has claimedAt and no heartbeat: the heartbeat check of the next runner, or
+            // of the runner that holds the lease, interrupts it, and its poll resumes it.
+            const claimed = claim(pollSignal).catch((err) => log(`claim: ${err}`));
+            await abortable(claimed, pollSignal).catch(() => {});
           }
         }, signal);
         workedAt = now();
@@ -562,9 +582,9 @@ export async function serveUntilStop(
   return 0;
 }
 
-// Exits the process with the code of serveUntilStop, also when the code is 0. A poll call can still be in
-// flight after the stop, and its fetch holds the event loop until the timeout of the client. That poll starts
-// no work, so the exit does not wait for it.
+// Exits the process with the code of serveUntilStop, also when the code is 0. A poll or a claim call can still
+// be in flight after the stop, and its fetch holds the event loop until the timeout of the client. That poll or
+// claim starts no work, so the exit does not wait for it.
 export async function serveThenExit(
   runner: Pick<ReturnType<typeof createRunner>, "serve" | "stop" | "release">,
   signal: AbortSignal,
