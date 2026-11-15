@@ -22,10 +22,15 @@ const endOf = (status: string, statusAt: string) => (status === "done" || status
 
 const gap = (from: string | null, to: string | null) => (from === null || to === null ? null : Date.parse(to) - Date.parse(from));
 
-// The repo (owner/name, in lower case) and the number of a GitHub PR URL. Null for another URL.
+// The largest value of a Postgres integer, the type of reviews.pr.
+const MAX_PR = 2147483647;
+
+// The repo (owner/name, in lower case) and the number of a GitHub PR URL. Null for another URL, and for a number above
+// MAX_PR: no review has that number, and Postgres does not accept it as an integer.
 function prKey(prUrl: string): string | null {
   const match = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)$/.exec(prUrl);
-  return match ? `${match[1]!.toLowerCase()}#${Number(match[2])}` : null;
+  if (!match || Number(match[2]) > MAX_PR) return null;
+  return `${match[1]!.toLowerCase()}#${Number(match[2])}`;
 }
 
 const noRework = (): MetricsRework => ({

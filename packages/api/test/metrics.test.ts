@@ -259,6 +259,17 @@ describe("GET /metrics/prs", () => {
       expect(await reworkOf(client)).toMatchObject({ rounds: 2, blockingFindings: 3 });
     });
 
+    it("gives no rounds for a PR number above the range of a Postgres integer", async () => {
+      const { call, client } = await setup();
+      const { run } = await client.watches.create({ issue: "WT-1" });
+      const prUrl = "https://github.com/buzdyk/watchtower/pull/3000000000";
+      await client.watches.setPr(run.watchId!, { prUrl });
+      await client.watches.merged(run.watchId!, { prUrl, mergedAt: new Date().toISOString() });
+      const { status, body } = await call("GET", "/metrics/prs?team=WT");
+      expect(status).toBe(200);
+      expect(body[0].rework.rounds).toBe(0);
+    });
+
     it("counts a round of the PR from a run of another watch", async () => {
       const { client, db } = await setup();
       const { run } = await client.watches.create({ issue: "WT-1" });
