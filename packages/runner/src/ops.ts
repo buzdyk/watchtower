@@ -843,8 +843,7 @@ export function createOps({
 
   // The full sha of the newest commit that both HEAD and origin/main have. Throws on each exit code of git other
   // than 0, for example 1 when the two have no common commit, or 128 for a checkout with no origin/main. The sha comes
-  // from stdout: a warning of git on stderr with exit 0 is not in the sha. mergedPrs has no output, so the warning
-  // goes nowhere, as for the other reads of git().
+  // from stdout: a warning of git on stderr with exit 0 is not in the sha.
   async function rangeEnd(): Promise<string> {
     const read = await exec("git", MERGE_BASE_READ, options);
     const sha = stdoutOf(read).trim();
