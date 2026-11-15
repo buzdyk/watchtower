@@ -54,6 +54,7 @@ import {
   memoryBundleFs,
   modelUsage,
   fakeProcesses,
+  fixedRepos,
 } from "./fakes.ts";
 
 // The first message of a handoff run that starts with no Jev: the blocks of the safe shape (ADR 0031).
@@ -7670,7 +7671,7 @@ describe("watches that the merge of their PR ends", () => {
   // A runner that targets a product repo whose base is develop. The PR of Watch Tower merges into main, the default
   // branch of its repo, and its chain is in its repo (WT-662, ADR 0024).
   describe("of a PR in another repo than the target repo", () => {
-    const product = { target: "buzdyk/hapsland" };
+    const product = fixedRepos("buzdyk/hapsland");
     const landedAt = "2026-10-28T10:00:00.000Z";
     const baseUrl = (n: number) => `https://github.com/buzdyk/watchtower/pull/${n}`;
     // The PR of greg/wt-11 in the repo of Watch Tower. The product repo has a branch with the same name, whose PR
@@ -7789,7 +7790,7 @@ describe("watches that the merge of their PR ends", () => {
 
     it("use prBase when the runner cannot read the target repo, or the URL is not a GitHub PR", async () => {
       const url = "https://gitlab.com/buzdyk/watchtower/-/merge_requests/9";
-      const unread = open([watchRow()], { target: null }, "develop");
+      const unread = open([watchRow()], fixedRepos(null), "develop");
       unread.github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "develop" });
       await unread.runner.checkMergedPrs();
       expect(unread.github.repoInfo).not.toHaveBeenCalled();
@@ -7885,7 +7886,7 @@ describe("watches that the merge of their PR ends", () => {
 
   // ADR 0024: the poll also covers each watch with waiting checks (WT-656).
   describe("with waiting checks", () => {
-    const repos = { target: "buzdyk/watchtower" };
+    const repos = fixedRepos("buzdyk/watchtower");
     const doneAt = "2026-10-28T08:00:00.000Z";
     const waiting = (over: Partial<WaitingChecks> = {}): WaitingChecks => ({ watchId: "w5", prUrl, doneAt, prMergedAt: null, ...over });
     const dropped = (reason: string) => [checkOf({ watchId: "w5", status: "dropped", resultBody: reason })];
@@ -7898,9 +7899,7 @@ describe("watches that the merge of their PR ends", () => {
 
     it("drop the checks of a PR in another repo than the target repo of the WT runner, open or done, with a read of the repo name and no read of the PR", async () => {
       const other = "https://github.com/Buzdyk/Hapsland/pull/3";
-      const { fake, runner, github, lines } = poll([waiting({ prUrl: other }), waiting({ watchId: "w6", prUrl: other, doneAt: null })], {
-        target: "buzdyk/watchtower",
-      });
+      const { fake, runner, github, lines } = poll([waiting({ prUrl: other }), waiting({ watchId: "w6", prUrl: other, doneAt: null })], fixedRepos("buzdyk/watchtower"));
       fake.watches.dropChecks.mockResolvedValueOnce(dropped("other"));
       await runner.checkMergedPrs();
       expect(github.repoInfo).toHaveBeenCalledWith({ cwd: "/repo", repo: "buzdyk/hapsland" });
@@ -8015,9 +8014,66 @@ describe("watches that the merge of their PR ends", () => {
       expect(ctx.github.prState).not.toHaveBeenCalled();
     });
 
+    // WT-900: the target is read again on a mismatch, not only at startup.
+    describe("after a rename of the target while the runner runs", () => {
+      const renamedUrl = "https://github.com/VibeGarage/WatchTower/pull/9";
+      function moved(items: WaitingChecks[]) {
+        const r = fixedRepos("buzdyk/watchtower");
+        const ctx = poll(items, r);
+        ctx.github.repoInfo.mockResolvedValue({ fullName: "vibegarage/watchtower", gitHubName: "VibeGarage/WatchTower", defaultBranch: "trunk" });
+        r.set("vibegarage/watchtower");
+        return { ...ctx, repos: r };
+      }
+
+      it("keep the waiting checks of a done watch with the new name, and baseOf gives prBase for it", async () => {
+        const { fake, runner, github, repos: r } = moved([waiting({ prUrl: renamedUrl })]);
+        // A PR that merged into prBase: baseOf with the default branch trunk of the "other" repo would follow a chain.
+        github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "main" });
+        await runner.checkMergedPrs();
+        expect(r.refresh).toHaveBeenCalledTimes(1);
+        expect(r.target()).toBe("vibegarage/watchtower");
+        expect(fake.watches.dropChecks).not.toHaveBeenCalled();
+        expect(fake.watches.setPr).not.toHaveBeenCalled();
+        expect(github.branchPrs).not.toHaveBeenCalled();
+        expect(fake.watches.merged).toHaveBeenCalledWith("w5", { prUrl: renamedUrl, mergedAt });
+      });
+
+      it("land a stacked PR with the new name through its chain into prBase, not into the default branch of another repo", async () => {
+        const landedAt = "2026-10-28T10:00:00.000Z";
+        const { fake, runner, github } = moved([waiting({ prUrl: renamedUrl })]);
+        github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "greg/wt-11" });
+        github.branchPrs.mockImplementation(async ({ branch }) =>
+          branch === "greg/wt-11" ? [{ url: "https://github.com/vibegarage/watchtower/pull/8", state: "MERGED", mergedAt: landedAt, base: "main" }] : [],
+        );
+        await runner.checkMergedPrs();
+        expect(github.branchPrs).toHaveBeenCalledWith({ cwd: "/repo", branch: "greg/wt-11" });
+        expect(fake.watches.merged).toHaveBeenCalledWith("w5", { prUrl: renamedUrl, mergedAt: landedAt });
+      });
+
+      it("refresh nothing for a URL with the name of the target", async () => {
+        const r = fixedRepos("buzdyk/watchtower");
+        const { fake, runner, github } = poll([waiting()], r);
+        github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "main" });
+        await runner.checkMergedPrs();
+        expect(r.refresh).not.toHaveBeenCalled();
+        expect(github.repoInfo).not.toHaveBeenCalled();
+        expect(fake.watches.merged).toHaveBeenCalledWith("w5", { prUrl, mergedAt });
+      });
+
+      it("drop the checks of another repo only after one refresh, and compare with the last target when the refresh gives no new name", async () => {
+        const other = "https://github.com/buzdyk/hapsland/pull/3";
+        const r = fixedRepos("buzdyk/watchtower");
+        const { fake, runner, github } = poll([waiting({ prUrl: other })], r);
+        github.repoInfo.mockResolvedValue({ fullName: "buzdyk/hapsland", gitHubName: "buzdyk/hapsland", defaultBranch: "main" });
+        await runner.checkMergedPrs();
+        expect(r.refresh).toHaveBeenCalledTimes(1);
+        expect(fake.watches.dropChecks).toHaveBeenCalledWith("w5", { prUrl: other, reason: "other-repo" });
+      });
+    });
+
     it("drop nothing for another repo when the runner cannot read its repo", async () => {
       const other = "https://github.com/buzdyk/hapsland/pull/3";
-      const { fake, runner } = poll([waiting({ prUrl: other, doneAt: null })], { target: null });
+      const { fake, runner } = poll([waiting({ prUrl: other, doneAt: null })], fixedRepos(null));
       await runner.checkMergedPrs();
       expect(fake.watches.dropChecks).not.toHaveBeenCalled();
     });
@@ -8068,7 +8124,7 @@ describe("watches that the merge of their PR ends", () => {
     });
 
     it("compare with prBase when the runner cannot read the target repo", async () => {
-      const ctx = setup({ queue: [], mergeMain: "never", repos: { target: null }, prBase: "develop" });
+      const ctx = setup({ queue: [], mergeMain: "never", repos: fixedRepos(null), prBase: "develop" });
       ctx.fake.inProgress.list.mockResolvedValue([]);
       ctx.fake.checks.waiting.mockResolvedValue([waiting()]);
       ctx.github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "develop" });
@@ -10211,7 +10267,7 @@ describe("check runs", () => {
 
   // ADR 0027: with release_test_pr, a check run also writes to the test PR and its watch, through the runner.
   describe("with release_test_pr", () => {
-    const repos = { target: "buzdyk/watchtower" };
+    const repos = fixedRepos("buzdyk/watchtower");
     const TEST_URL = "https://github.com/buzdyk/watchtower/pull/123";
     const TEST_TOOL_NAMES = ["test_start_run", "test_post", "test_send_replies", "test_wait"];
     const BASE = ["ask_question", "record_extraction", "record_ask", "record_check_result", "live_get"];
@@ -10290,7 +10346,7 @@ describe("check runs", () => {
         queue: [checkRun()],
         env,
         script: passAll,
-        repos: { target: null },
+        repos: fixedRepos(null),
         releaseTestPr: 123,
         log: (l) => lines.push(l),
       });
@@ -10307,7 +10363,7 @@ describe("check runs", () => {
     it("logs the line of the test tools when release_test_pr of the store changes and the runner cannot read the target repo", async () => {
       const lines: string[] = [];
       const store = await storeSettings({ releaseTestPr: null });
-      setup({ env, repos: { target: null }, settings: store.settings, log: (l) => lines.push(l) });
+      setup({ env, repos: fixedRepos(null), settings: store.settings, log: (l) => lines.push(l) });
       expect(lines.filter((l) => l.startsWith("release_test_pr"))).toEqual([]);
       await store.write({ releaseTestPr: 123 });
       expect(lines.filter((l) => l.startsWith("release_test_pr"))).toEqual([
@@ -10357,7 +10413,7 @@ describe("check runs", () => {
 
     it("sends the team on the lease, the claim and the runner report, with the repo, the contract version, the host and the code", async () => {
       const identity = { host: "ns-devbox", code: { commit: null, digest: "d".repeat(64) } };
-      const { fake, runner } = setup({ env, team: "NS", repos: { target: "buzdyk/hapsland" }, identity });
+      const { fake, runner } = setup({ env, team: "NS", repos: fixedRepos("buzdyk/hapsland"), identity });
       const stop = new AbortController();
       const serving = runner.serve(stop.signal);
       await vi.waitFor(() => expect(fake.runs.claim).toHaveBeenCalled());
@@ -10373,6 +10429,20 @@ describe("check runs", () => {
         { team: "NS" },
       );
       expect(fake.runner.release).toHaveBeenCalledWith({ runner: TEST_LEASE.runner }, expect.objectContaining({ team: "NS" }));
+    });
+
+    it("sends the new name of the repo in the runner report after a refresh gave it (WT-900)", async () => {
+      const r = fixedRepos("buzdyk/watchtower");
+      const { fake, runner } = setup({ env, repos: r });
+      await runner.claim();
+      await runner.idle();
+      r.set("vibegarage/watchtower");
+      await r.refresh();
+      await runner.claim();
+      await runner.idle();
+      const repos = fake.runner.report.mock.calls.map(([report]) => report.repo);
+      expect(repos[0]).toBe("buzdyk/watchtower");
+      expect(repos.at(-1)).toBe("vibegarage/watchtower");
     });
 
     it("gives record_extraction the teams of GET /runners and its own team, and only its own team when the list fails", async () => {
@@ -10401,7 +10471,7 @@ describe("check runs", () => {
 
     it("gives record_check and its line in the runner of WT", async () => {
       const lines: string[] = [];
-      const { runner, calls } = setup({ env, repos: { target: "buzdyk/watchtower" }, log: (l) => lines.push(l) });
+      const { runner, calls } = setup({ env, repos: fixedRepos("buzdyk/watchtower"), log: (l) => lines.push(l) });
       await runner.claim();
       await runner.idle();
       expect(calls[0]!.options.allowedTools).toContain(CHECK);
@@ -10411,7 +10481,7 @@ describe("check runs", () => {
     });
 
     it("gives no record_check, and the line of record_ask, in the runner of another team, also in the Watch Tower repo", async () => {
-      const { runner, calls } = setup({ env, team: "NS", repos: { target: "buzdyk/watchtower" } });
+      const { runner, calls } = setup({ env, team: "NS", repos: fixedRepos("buzdyk/watchtower") });
       await runner.claim();
       await runner.idle();
       expect(calls[0]!.options.allowedTools).not.toContain(CHECK);
@@ -10422,7 +10492,7 @@ describe("check runs", () => {
 
     it("gives record_check in the runner of WT also when it cannot read its repo, with one line and the reason", async () => {
       const lines: string[] = [];
-      const repos = { target: null, why: "the origin is not a GitHub URL" };
+      const repos = fixedRepos(null, "the origin is not a GitHub URL");
       const { runner, calls } = setup({ env, repos, log: (l) => lines.push(l) });
       await runner.claim();
       await runner.idle();
@@ -10435,14 +10505,14 @@ describe("check runs", () => {
 
     it("says only the report in the line of a runner of another team, which polls no check", () => {
       const lines: string[] = [];
-      setup({ env, team: "NS", repos: { target: null }, log: (l) => lines.push(l) });
+      setup({ env, team: "NS", repos: fixedRepos(null), log: (l) => lines.push(l) });
       expect(lines.filter((l) => l.startsWith("repo:"))).toEqual([
         "repo: the runner cannot read the GitHub repo of the origin of WATCHTOWER_REPO, so the runner report has no repo",
       ]);
     });
 
     it("gives a check run no test tools in the runner of another team", async () => {
-      const { fake, runner, calls } = setup({ queue: [checkRun()], env, team: "NS", repos: { target: "buzdyk/watchtower" }, releaseTestPr: 123 });
+      const { fake, runner, calls } = setup({ queue: [checkRun()], env, team: "NS", repos: fixedRepos("buzdyk/watchtower"), releaseTestPr: 123 });
       withChecks(fake);
       await runner.claim();
       await runner.idle();

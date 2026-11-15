@@ -6,7 +6,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { executeNote, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, SUPERVISOR_RESTART } from "../src/ops-tools.ts";
 import { actionSteps, commandsText, commandText, createOps, pullFollowUp, type Exec, FETCH_STEP, FF_MERGE_STEP, MERGE_STEP, MERGE_TIMEOUT_MS, PUSH_STEP, PUSH_TIMEOUT_MS, spawnExec, STEP_TIMEOUTS } from "../src/ops.ts";
 import { message, releaseItem } from "./fakes.ts";
-import { callTool, CONFLICTS, type ExecState, fakeExec, isRead, opsSetup, RESTORE, stubDocker } from "./ops-fakes.ts";
+import { callTool, CONFLICTS, type ExecState, fakeExec, fakeOrigin, isRead, opsSetup, RESTORE, stubDocker } from "./ops-fakes.ts";
 
 // A pull and a release on main with commits that origin/main does not have (ADR 0035): the merge of origin/main into
 // these commits, then the push of main. Each row of the contract, for pull and for release.
@@ -495,7 +495,7 @@ async function gitOrigin() {
   };
   // docker goes to the stub: the stack of the host never pauses.
   const { exec, docker } = stubDocker();
-  const ops = createOps({ exec, cwd: checkout, env });
+  const ops = createOps({ exec, cwd: checkout, env, origin: fakeOrigin(exec) });
   return { git, commit, ops, checkout, other, origin, env, docker };
 }
 
@@ -639,7 +639,7 @@ describe("the record of a failed release with local commits in a git repo", () =
       if (line === PUSH_STEP && push === "fails") return Promise.resolve({ exitCode: 1, output: " ! [rejected]        main -> main (fetch first)\n" });
       return spawnExec(file, args, options);
     });
-    const ops = createOps({ exec, cwd: o.checkout, env: o.env });
+    const ops = createOps({ exec, cwd: o.checkout, env: o.env, origin: fakeOrigin(exec) });
     const s = await opsSetup("release", {}, { ops });
     s.fake.releases.list.mockResolvedValue([releaseItem({ id: "rel0", runId: "old", status: "done", sha: prev }), releaseItem({ prevSha: prev })]);
     const res = await s.call(first);

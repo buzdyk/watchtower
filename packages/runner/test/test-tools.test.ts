@@ -132,6 +132,46 @@ describe("the test tools of a check run", () => {
       expect(writes()).toEqual([]);
     });
 
+    // WT-900: an open watch keeps the URL with the name of its repo at the open (ADR 0024).
+    it("takes an open watch whose URL has an old name of the target as the test watch, with one read of the current name", async () => {
+      const old = `https://github.com/Buzdyk/OldName/pull/${TEST_PR}`;
+      const { fake, github, call, json } = setup({ watches: [watchWithRuns({ id: "wo", prUrl: old })] });
+      github.repoInfo.mockResolvedValue({ fullName: "buzdyk/watchtower", gitHubName: "buzdyk/watchtower", defaultBranch: "main" });
+      fake.runs.create.mockResolvedValue(run({ id: "r9", watchId: "wo" }));
+      expect(json(await call("test_start_run", { pr: TEST_PR, kind: "handoff" }))).toEqual({ runId: "r9" });
+      expect(github.repoInfo).toHaveBeenCalledWith({ cwd: "/repo", repo: "Buzdyk/OldName" });
+      expect(github.prHead).toHaveBeenCalledWith({ cwd: "/repo", url: old });
+      expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "wo", kind: "handoff" });
+    });
+
+    it("reads no current name for a URL with the name of the target, nor for a URL with another PR number", async () => {
+      const { fake, github, call } = setup({
+        watches: [watchWithRuns({ id: "w7", prUrl: "https://github.com/acme/product/pull/7" }), watchWithRuns({ id: "wt", prUrl: TEST_URL })],
+      });
+      fake.runs.create.mockResolvedValue(run({ id: "r9", watchId: "wt" }));
+      await call("test_start_run", { pr: TEST_PR, kind: "handoff" });
+      expect(github.repoInfo).not.toHaveBeenCalled();
+      expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "wt", kind: "handoff" });
+    });
+
+    it("skips a watch with the test PR number in another repo by its current name, and takes the next one of the target", async () => {
+      const other = `https://github.com/acme/product/pull/${TEST_PR}`;
+      const { fake, github, call } = setup({ watches: [watchWithRuns({ id: "wx", prUrl: other }), watchWithRuns({ id: "wt", prUrl: TEST_URL })] });
+      fake.runs.create.mockResolvedValue(run({ id: "r9", watchId: "wt" }));
+      await call("test_start_run", { pr: TEST_PR, kind: "handoff" });
+      expect(github.repoInfo).toHaveBeenCalledWith({ cwd: "/repo", repo: "acme/product" });
+      expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "wt", kind: "handoff" });
+    });
+
+    it("refuses each tool that writes when the only watch of the test PR number is in a repo that gives 404", async () => {
+      const { github, call, text, writes } = setup({ watches: [watchWithRuns({ id: "wg", prUrl: `https://github.com/buzdyk/gone/pull/${TEST_PR}` })] });
+      github.repoInfo.mockResolvedValue(null);
+      const res = await call("test_start_run", { pr: TEST_PR, kind: "handoff" });
+      expect(res.isError).toBe(true);
+      expect(text(res)).toContain(`No open watch with an issue has the test PR #${TEST_PR}.`);
+      expect(writes()).toEqual([]);
+    });
+
     it.each(["CLOSED", "MERGED"] as const)("refuses each tool that writes when the test PR is %s, with that reason", async (state) => {
       const { fake, github, call, text, writes } = setup();
       github.prHead.mockResolvedValue({ head: HEAD_SHA, state });

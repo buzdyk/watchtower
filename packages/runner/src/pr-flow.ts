@@ -16,7 +16,7 @@ import { createMergeCheck } from "./merge-check.ts";
 import { ACTIVE } from "./order.ts";
 import { periodic } from "./periodic.ts";
 import { createPublishCheck } from "./publish-check.ts";
-import { currentPrRepo, prRepo, type RunnerRepos, withPrRepo } from "./repos.ts";
+import { prRepo, type RunnerRepos, targetPrRepo, withPrRepo } from "./repos.ts";
 import type { SamePrOfRepo } from "./same-pr.ts";
 import { isChecksTeam } from "./team.ts";
 
@@ -137,9 +137,9 @@ export function createPrFlow({
     // Without the target repo, the check holds each PR with the number of the test PR: a hold is the safe side.
     testPr: () => {
       const pr = settings().releaseTestPr;
-      return pr === null ? null : { pr, repo: repos?.target ?? null };
+      return pr === null ? null : { pr, repo: repos?.target() ?? null };
     },
-    targetRepo: repos?.target ?? null,
+    repos,
     fetchOrigin: queue.fetchOrigin,
     stopped,
     log,
@@ -349,7 +349,8 @@ export function createPrFlow({
   }
 
   // The line to log for a watch with waiting checks, else null. Only a release of Watch Tower runs a check, so a PR of
-  // another repo by its current name, or of a repo that gives 404, drops its checks. A done watch with an old name of
+  // another repo by its current name, or of a repo that gives 404, drops its checks. A name that is not the target
+  // first gets a refresh of the target (targetPrRepo): after a rename while the runner runs, the PR is of the target. A done watch with an old name of
   // the target gets the URL with the current name, as GitHub gives it, so that a release lists it. The comparison
   // ignores case: a URL with the current name in another case keeps its URL. An open watch keeps its URL: its review
   // rounds have that name. For a done watch with no known merge, a closed PR drops its checks, and a merge into the
@@ -357,8 +358,8 @@ export function createPrFlow({
   async function pollWaiting({ watchId, prUrl, doneAt, prMergedAt }: WaitingChecks): Promise<string | null> {
     if (!prUrl) return null;
     const name = `watch ${watchId}`;
-    const current = await currentPrRepo(prUrl, repos?.target, (repo) => github.repoInfo({ cwd: root, repo }));
-    if (current && current.repo !== repos?.target) return drop(watchId, prUrl, "other-repo", name);
+    const { current, target } = await targetPrRepo(prUrl, repos, (repo) => github.repoInfo({ cwd: root, repo }));
+    if (current && current.repo !== target) return drop(watchId, prUrl, "other-repo", name);
     if (doneAt && current?.repo && prRepo(prUrl) !== current.repo) {
       const renamed = await rename(watchId, prUrl, current.gitHubName ?? current.repo, name);
       if (!renamed) return null;
@@ -401,11 +402,11 @@ export function createPrFlow({
   }
 
   // The base that a PR merges into, and the repo of its chain of base PRs (ADR 0024). A PR of the target repo, by its
-  // current name, gets prBase and its chain is read in root. A PR of another repo gets the default branch of its repo
+  // current name and after a refresh of the target on a mismatch (targetPrRepo), gets prBase and its chain is read in root. A PR of another repo gets the default branch of its repo
   // and its chain is read there. No target or a URL that is not a GitHub PR: prBase. A 404 of the repo throws.
   async function baseOf(prUrl: string): Promise<{ base: string; repo?: string }> {
-    const current = await currentPrRepo(prUrl, repos?.target, (repo) => github.repoInfo({ cwd: root, repo }));
-    if (!current || current.repo === repos?.target) return { base: prBase };
+    const { current, target } = await targetPrRepo(prUrl, repos, (repo) => github.repoInfo({ cwd: root, repo }));
+    if (!current || current.repo === target) return { base: prBase };
     if (current.repo === null) throw new Error(`gh api gave HTTP 404 for the repo of ${prUrl}`);
     return { base: current.defaultBranch!, repo: current.repo };
   }

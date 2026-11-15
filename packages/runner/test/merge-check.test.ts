@@ -3,7 +3,7 @@ import { fixedSettings } from "../src/config.ts";
 import { describe, expect, it } from "vitest";
 import { HeadMovedError } from "../src/github.ts";
 import { createRunner, type RunnerDeps } from "../src/runner.ts";
-import { fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, HEAD_SHA, review, run, type Script, storeSettings, watchWithRuns, memoryBundleFs, fakeProcesses } from "./fakes.ts";
+import { fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, fixedRepos, HEAD_SHA, review, run, type Script, storeSettings, watchWithRuns, memoryBundleFs, fakeProcesses } from "./fakes.ts";
 
 const idle: Script = async function* () {};
 const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
@@ -166,7 +166,7 @@ describe("the merge check", () => {
   });
 
   it("holds the test PR of release_test_pr, also when the rule gives merge, and names it (ADR 0027)", async () => {
-    const repos = { target: "buzdyk/watchtower" };
+    const repos = fixedRepos("buzdyk/watchtower");
     const { fake, github, runner, lines } = setup([watchRow()], { releaseTestPr: 9, repos });
     await runner.checkMergeVerdicts();
     expect(github.mergePr).not.toHaveBeenCalled();
@@ -176,7 +176,7 @@ describe("the merge check", () => {
   });
 
   it("holds each PR with the number of the test PR when the runner cannot read the target repo", async () => {
-    const { fake, github, runner } = setup([watchRow()], { releaseTestPr: 9, repos: { target: null } });
+    const { fake, github, runner } = setup([watchRow()], { releaseTestPr: 9, repos: fixedRepos(null) });
     await runner.checkMergeVerdicts();
     expect(github.mergePr).not.toHaveBeenCalled();
     // The PR can be of another repo: the reason does not say that it is the test PR.
@@ -185,14 +185,14 @@ describe("the merge check", () => {
   });
 
   it("merges a PR with the number of the test PR in another repo", async () => {
-    const repos = { target: "buzdyk/hapsland" };
+    const repos = fixedRepos("buzdyk/hapsland");
     const { github, runner } = setup([watchRow()], { releaseTestPr: 9, repos });
     await runner.checkMergeVerdicts();
     expect(github.mergePr).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl, headSha: HEAD_SHA });
   });
 
   it("holds the test PR whose URL has an old name of the target repo", async () => {
-    const repos = { target: "acme/product" };
+    const repos = fixedRepos("acme/product");
     const { fake, github, runner } = setup([watchRow()], { releaseTestPr: 9, repos });
     github.repoInfo.mockResolvedValue({ fullName: "acme/product", gitHubName: "acme/product", defaultBranch: "main" });
     const moved = "d".repeat(40);
@@ -206,7 +206,7 @@ describe("the merge check", () => {
   });
 
   it("holds a PR at the head of its round when the runner cannot read the current name of its repo", async () => {
-    const repos = { target: "acme/product" };
+    const repos = fixedRepos("acme/product");
     const { fake, github, runner } = setup([watchRow()], { releaseTestPr: 9, repos });
     github.repoInfo.mockRejectedValue(new Error("gh api failed: HTTP 502"));
     await runner.checkMergeVerdicts();
@@ -394,11 +394,13 @@ describe("the merge check", () => {
   });
 
   it("holds a PR of another repo than root after a push after the review, with no read of git and no fetch", async () => {
-    const repos = { target: "acme/product" };
+    const repos = fixedRepos("acme/product");
     const { fake, github, runner } = setup([watchRow()], { repos });
     const moved = "d".repeat(40);
     github.prMergeInput.mockResolvedValue({ ...(await github.prMergeInput({ cwd: "/repo", url: prUrl })), headSha: moved });
     await runner.checkMergeVerdicts();
+    // The name differs also after one refresh of the target (WT-900).
+    expect(repos.refresh).toHaveBeenCalledTimes(1);
     expect(github.ownCommits).not.toHaveBeenCalled();
     expect(github.fetch).not.toHaveBeenCalled();
     const reason = `pushed after review: ${HEAD_SHA} → ${moved}, and the runner cannot read the commits between`;
@@ -406,8 +408,34 @@ describe("the merge check", () => {
     expect(github.mergePr).not.toHaveBeenCalled();
   });
 
+  // WT-900: the target moved from acme/old to the name of the PR URL while the runner runs.
+  it("refreshes the target before it takes a PR as another repo: after a rename, it reads the commits after the round", async () => {
+    const repos = fixedRepos("acme/old");
+    repos.set("buzdyk/watchtower");
+    const { fake, github, runner } = setup([watchRow()], { repos });
+    github.repoInfo.mockResolvedValue({ fullName: "buzdyk/watchtower", gitHubName: "buzdyk/watchtower", defaultBranch: "main" });
+    const moved = "d".repeat(40);
+    github.prMergeInput.mockResolvedValue({ ...(await github.prMergeInput({ cwd: "/repo", url: prUrl })), headSha: moved });
+    github.ownCommits.mockResolvedValue([]);
+    await runner.checkMergeVerdicts();
+    expect(repos.refresh).toHaveBeenCalledTimes(1);
+    expect(github.ownCommits).toHaveBeenCalledWith({ cwd: "/repo", from: HEAD_SHA, to: moved, base: "main" });
+    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "merge", reasons: [], headSha: moved });
+  });
+
+  it("holds the test PR after a rename of the target: the gate reads the target after the refresh", async () => {
+    const repos = fixedRepos("acme/old");
+    repos.set("buzdyk/watchtower");
+    const { fake, github, runner } = setup([watchRow()], { releaseTestPr: 9, repos });
+    github.repoInfo.mockResolvedValue({ fullName: "buzdyk/watchtower", gitHubName: "buzdyk/watchtower", defaultBranch: "main" });
+    await runner.checkMergeVerdicts();
+    const reason = "PR #9 is the test PR of release_test_pr: the runner does not merge it (ADR 0027)";
+    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "hold", reasons: [reason], headSha: HEAD_SHA });
+    expect(github.mergePr).not.toHaveBeenCalled();
+  });
+
   it("reads the commits after the round of a PR whose URL has an old name of root", async () => {
-    const repos = { target: "acme/product" };
+    const repos = fixedRepos("acme/product");
     const { fake, github, runner } = setup([watchRow()], { repos });
     github.repoInfo.mockResolvedValue({ fullName: "acme/product", gitHubName: "acme/product", defaultBranch: "main" });
     const moved = "d".repeat(40);
@@ -420,7 +448,7 @@ describe("the merge check", () => {
   });
 
   it("holds a push after the review, with no read of git, when GitHub gives 404 for the repo of the PR", async () => {
-    const repos = { target: "acme/product" };
+    const repos = fixedRepos("acme/product");
     const { fake, github, runner, lines } = setup([watchRow()], { repos });
     github.repoInfo.mockResolvedValue(null);
     const moved = "d".repeat(40);
@@ -435,7 +463,7 @@ describe("the merge check", () => {
   });
 
   it("holds a push after the review, with no read of git, when the runner cannot read the current name of the repo", async () => {
-    const repos = { target: "acme/product" };
+    const repos = fixedRepos("acme/product");
     const { fake, github, runner, lines } = setup([watchRow()], { repos });
     github.repoInfo.mockRejectedValue(new Error("gh api failed: HTTP 502"));
     const moved = "d".repeat(40);
@@ -644,7 +672,7 @@ describe("the merge check", () => {
 
   it("holds the test PR of a new release_test_pr at the next check", async () => {
     const store = await storeSettings({ mergeMain: "never", autoMerge: "rules" });
-    const { fake, github, runner, later } = setup([watchRow()], { settings: store.settings, repos: { target: "buzdyk/watchtower" } });
+    const { fake, github, runner, later } = setup([watchRow()], { settings: store.settings, repos: fixedRepos("buzdyk/watchtower") });
     await store.write({ releaseTestPr: 9 });
     await runner.checkMergeVerdicts();
     expect(github.mergePr).not.toHaveBeenCalled();

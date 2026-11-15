@@ -13,7 +13,7 @@ import {
 import { type GitHubPort, HeadMovedError, type PrMergeInput } from "./github.ts";
 import { ACTIVE } from "./order.ts";
 import { isTestPrUrl } from "./pr-url.ts";
-import { currentPrRepo, withPrRepo } from "./repos.ts";
+import { type CurrentPrRepo, type RunnerRepos, targetPrRepo, withPrRepo } from "./repos.ts";
 
 // The merge check (ADR 0021): for each open watch with a PR that is not merged and no active run, the runner gathers
 // the input of the merge rule, stores the verdict on the watch and merges on merge. A closed PR gets a hold. Agents
@@ -27,7 +27,7 @@ export function createMergeCheck({
   autoMerge,
   holdPaths,
   testPr = () => null,
-  targetRepo = null,
+  repos,
   fetchOrigin,
   stopped,
   log,
@@ -44,10 +44,11 @@ export function createMergeCheck({
   // The test PR of release_test_pr (ADR 0027), with its owner/repo in lower case, or null for the number only. The
   // check holds it: a check run starts handoff runs on it, and a merge changes the base.
   testPr?: () => { pr: number; repo: string | null } | null;
-  // The owner/repo of root (repos.target), in lower case, or null when the runner cannot read it. git reads the commits
-  // after the round in root, so the check reads them only for a PR of this repo. With null, each PR is of root, as in
-  // baseOf of pr-flow.ts.
-  targetRepo?: string | null;
+  // The repo of root: target() is its owner/repo in lower case, or null when the runner cannot read it. git reads the
+  // commits after the round in root, so the check reads them only for a PR of this repo. A PR with another name first
+  // gets a refresh of the target (targetPrRepo). Without it, or with a null target, each PR is of root, as in baseOf of
+  // pr-flow.ts.
+  repos?: RunnerRepos | undefined;
   // Fetches origin in root, in the queue of the fetches. The check fetches when git does not find the commits after
   // the round, or finds commits with changes of their own: root can have an old PR head or an old origin/<base>.
   fetchOrigin: (cwd: string) => Promise<void>;
@@ -96,22 +97,24 @@ export function createMergeCheck({
     // The hold of a failed merge is for an open PR. A closed PR gets the hold of the rule, also at the same head.
     if (pr.state !== "OPEN" || failedMerges.get(w.id)?.headSha !== pr.headSha) failedMerges.delete(w.id);
     const failed = failedMerges.get(w.id);
-    const test = testPr();
     // The repo of the PR by its current name (WT-691), read once for the gate of the test PR and for the commits after
-    // the round. A URL with an old name of the target is of the target. A failed read logs, and the PR holds.
-    let repoNow: CurrentRepo;
+    // the round. A URL with an old name of the target is of the target, and a name that is not the target gets a
+    // refresh of the target first (WT-900). A failed read logs, and the PR holds.
+    let repoNow: RepoNow;
     let nameError: string | null = null;
     try {
-      repoNow = await currentPrRepo(prUrl, targetRepo, (repo) => github.repoInfo({ cwd: root, repo }));
+      repoNow = await targetPrRepo(prUrl, repos, (repo) => github.repoInfo({ cwd: root, repo }));
     } catch (err) {
-      repoNow = null;
+      repoNow = { current: null, target: repos?.target() ?? null };
       nameError = `the runner cannot read the current name of the repo of ${prUrl}: ${err instanceof Error ? err.message : String(err)}`;
       log(`merge verdict ${name}: ${nameError}`);
     }
     // The test PR of release_test_pr gets a hold, also when the rule gives merge (ADR 0027). The gate compares the
     // current name, so a URL with an old name of the target is the test PR. Without the target repo, the PR can be of
-    // another repo: the reason does not say that it is the test PR.
-    const gateUrl = repoNow?.repo ? withPrRepo(prUrl, repoNow.repo) : prUrl;
+    // another repo: the reason does not say that it is the test PR. The test PR is read after the refresh, so that it
+    // has the new target.
+    const test = testPr();
+    const gateUrl = repoNow.current?.repo ? withPrRepo(prUrl, repoNow.current.repo) : prUrl;
     const rule = async (): Promise<MergeVerdict> => {
       const v = await ruleVerdict(w, prUrl, name, pr, nameError === null ? repoNow : undefined);
       return nameError !== null && v.decision === "merge" ? { decision: "hold", reasons: [nameError] } : v;
@@ -153,9 +156,9 @@ export function createMergeCheck({
     return null;
   }
 
-  // The verdict of the merge rule on the PR. current is the repo of the PR by its current name (currentPrRepo), or
-  // undefined when the runner cannot read it.
-  async function ruleVerdict(w: InProgressWatch, prUrl: string, name: string, pr: PrMergeInput, current: CurrentRepo | undefined): Promise<MergeVerdict> {
+  // The verdict of the merge rule on the PR. current is the repo of the PR by its current name and the target that it
+  // was compared with (targetPrRepo), or undefined when the runner cannot read it.
+  async function ruleVerdict(w: InProgressWatch, prUrl: string, name: string, pr: PrMergeInput, current: RepoNow | undefined): Promise<MergeVerdict> {
     const round = await newestRound(prUrl);
     const { checks, files, ...facts } = pr;
     const covers = round?.coversSha ?? null;
@@ -169,9 +172,9 @@ export function createMergeCheck({
   // than root, by the current name of its repo, or of a repo that gives 404, holds: root does not have its commits. A
   // failed read of the name (current undefined) or of git, or a failed fetch, holds. A failed fetch is not counted, so
   // the next check fetches again.
-  async function commitsAfter(watchId: string, name: string, current: CurrentRepo | undefined, from: string, pr: PrMergeInput): Promise<string[] | null> {
-    if (current === undefined) return null;
-    if (current && current.repo !== targetRepo) return null;
+  async function commitsAfter(watchId: string, name: string, repoNow: RepoNow | undefined, from: string, pr: PrMergeInput): Promise<string[] | null> {
+    if (repoNow === undefined) return null;
+    if (repoNow.current && repoNow.current.repo !== repoNow.target) return null;
     const input = { cwd: root, from, to: pr.headSha, base: pr.base };
     const own = await readOwnCommits(name, input);
     const key = `${from} ${pr.headSha}`;
@@ -220,7 +223,7 @@ export function createMergeCheck({
   return { check };
 }
 
-type CurrentRepo = Awaited<ReturnType<typeof currentPrRepo>>;
+type RepoNow = { current: CurrentPrRepo; target: string | null };
 
 function sameVerdict(stored: InProgressWatch["mergeVerdict"], verdict: MergeVerdict, headSha: string): boolean {
   return (

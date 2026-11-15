@@ -1,3 +1,4 @@
+import type { RunnerRepos } from "../src/repos.ts";
 import type { TeamClient } from "../src/team.ts";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import type { ModelUsage, Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
@@ -1254,4 +1255,24 @@ export async function storeSettings(first: Partial<TeamSettings> = {}) {
       error = err;
     },
   };
+}
+
+// A RunnerRepos with a target that the test sets. refresh gives the next target of set, else the target, with no read.
+export function fixedRepos(target: string | null, why?: string) {
+  let current = target;
+  let next: string | null = null;
+  const repos = {
+    target: () => current,
+    ...(why && { why }),
+    refresh: vi.fn(async () => {
+      if (next !== null) current = next;
+      next = null;
+      return current;
+    }),
+    // The name that the next refresh reads, as after a rename of the repo on GitHub.
+    set: (name: string) => {
+      next = name;
+    },
+  };
+  return repos satisfies RunnerRepos;
 }

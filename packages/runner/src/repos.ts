@@ -3,15 +3,25 @@ import { promisify } from "node:util";
 import { githubRepo } from "./ops.ts";
 import type { ExecFn } from "./worktree.ts";
 
-const execFileAsync: ExecFn = promisify(execFile);
+// The promisify runs at the first call, not at the import: ops.ts imports this file, and a test can mock
+// node:child_process without execFile.
+const execFileAsync: ExecFn = (file, args, options) => promisify(execFile)(file, args, options);
 
 // The time limit of the read of a repo on GitHub, so that a slow network does not hold the start of the runner.
 const GH_TIMEOUT_MS = 30_000;
+// The least time between two reads of the origin of WATCHTOWER_REPO (refresh of RunnerRepos).
+export const TARGET_REFRESH_MS = 60_000;
 
-// The GitHub repo of the runner, owner/repo in lower case: the origin of WATCHTOWER_REPO, where the runs work. The
-// runner report sends it (ADR 0033). Null when the runner cannot read the origin. why: the reason of the null, for the
-// startup line.
-export type RunnerRepos = { target: string | null; why?: string };
+// The GitHub repo of the runner: the origin of WATCHTOWER_REPO, where the runs work. The runner report sends it (ADR
+// 0033). target(): the last name read, owner/repo in lower case, or null when the runner cannot read the origin. why:
+// the reason of a null at startup, for the startup line. refresh(): reads the origin again (readOrigin, not the cache
+// of repoInfo), after a rename of the target while the runner runs (WT-900), and gives the new target. At most one
+// read each TARGET_REFRESH_MS. A failed read keeps the last target.
+export type RunnerRepos = {
+  target(): string | null;
+  why?: string;
+  refresh(): Promise<string | null>;
+};
 
 // The repo of the origin of a checkout, or the reason why the runner cannot read it.
 export type OriginRead = { repo: string; why?: never } | { repo: null; why: string };
@@ -50,10 +60,43 @@ export async function originRepo(cwd: string, exec: ExecFn = execFileAsync): Pro
   return (await readOrigin(cwd, exec)).repo;
 }
 
-// The repo of the runner: the origin of WATCHTOWER_REPO is target.
-export async function runnerRepos({ repo }: { repo: string }, exec: ExecFn = execFileAsync): Promise<RunnerRepos> {
-  const target = await readOrigin(repo, exec);
-  return { target: target.repo, ...(target.why && { why: target.why }) };
+// The repo of the runner: the origin of WATCHTOWER_REPO is target. A refresh with a new name logs one line with the
+// old and the new name. A failed refresh logs its reason once, until a read works or the reason changes.
+export async function runnerRepos(
+  { repo, now = Date.now, log = console.error }: { repo: string; now?: () => number; log?: (line: string) => void },
+  exec: ExecFn = execFileAsync,
+): Promise<RunnerRepos> {
+  const first = await readOrigin(repo, exec);
+  let target = first.repo;
+  let readAt = now();
+  let failed: string | null = null;
+  // The refresh in progress: two callers at the same time share one read.
+  let reading: Promise<string | null> | null = null;
+
+  async function read(): Promise<string | null> {
+    const next = await readOrigin(repo, exec);
+    if (next.repo === null) {
+      if (failed !== next.why) log(`repo: the runner cannot read the GitHub repo of the origin of WATCHTOWER_REPO again (${next.why}), so it keeps ${target ?? "no repo"}`);
+      failed = next.why;
+      return target;
+    }
+    failed = null;
+    if (next.repo !== target) log(`repo: the GitHub repo of the origin of WATCHTOWER_REPO is now ${next.repo}, not ${target ?? "unknown"}`);
+    target = next.repo;
+    return target;
+  }
+
+  return {
+    target: () => target,
+    ...(first.why && { why: first.why }),
+    refresh() {
+      if (reading) return reading;
+      if (now() - readAt < TARGET_REFRESH_MS) return Promise.resolve(target);
+      readAt = now();
+      reading = read().finally(() => (reading = null));
+      return reading;
+    },
+  };
 }
 
 // The first line of the stderr of a failed command, else the message of the error. A timeout has no stderr.
@@ -87,6 +130,25 @@ export async function currentPrRepo(
   if (!info) return { repo: null };
   return { repo: info.fullName, defaultBranch: info.defaultBranch, gitHubName: info.gitHubName };
 }
+
+// The repo of a PR by its current name (currentPrRepo), and the target that it was compared with. A current name that
+// is not the target gets one refresh of the target, and a second compare with a new target: after a rename of the
+// target while the runner runs, a PR of the target is not another repo. A refresh that fails or waits keeps the last
+// target. Without repos, no target.
+export async function targetPrRepo(
+  url: string,
+  repos: RunnerRepos | undefined,
+  repoInfo: (repo: string) => Promise<{ fullName: string; gitHubName: string; defaultBranch: string } | null>,
+): Promise<{ current: CurrentPrRepo; target: string | null }> {
+  const target = repos?.target() ?? null;
+  const current = await currentPrRepo(url, target, repoInfo);
+  if (!repos || !current || current.repo === target) return { current, target };
+  const next = await repos.refresh();
+  if (next === target) return { current, target };
+  return { current: await currentPrRepo(url, next, repoInfo), target: next };
+}
+
+export type CurrentPrRepo = Awaited<ReturnType<typeof currentPrRepo>>;
 
 // The PR URL with the repo name in its place. The number names the PR in the repo.
 export function withPrRepo(url: string, repo: string): string {
