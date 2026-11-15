@@ -9,7 +9,6 @@ afterEach(() => {
 });
 
 // The author opened the PR in its run and ended. The reviewer is a run of kind handoff in the same watch.
-// No route starts a handoff run with an agent in a test, so the test writes it to the store.
 async function withReview() {
   const ctx = await setup();
   const author = await ctx.client.runs.update((await agentRun(ctx.client)).id, { status: "done" });

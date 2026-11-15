@@ -148,8 +148,8 @@ export const decisionInput = (runId: string) => ({
   reason: "The store is small.",
 });
 
-// Makes the run a handoff run: only a handoff run opens and closes a review round. No route starts a handoff run
-// with an agent in a test, so the test writes the kind to the store.
+// Makes the run a handoff run: only a handoff run opens and closes a review round. Writes the kind of the run to the
+// store.
 export async function asHandoff<T extends { id: string }>(db: Store, run: T): Promise<T> {
   await db.update(runs).set({ kind: "handoff" }).where(eq(runs.id, run.id));
   return run;
