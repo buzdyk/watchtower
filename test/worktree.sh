@@ -1360,6 +1360,19 @@ out=$(mw NAME=t-taker BRANCH=t-top 2>&1); rc=$?
 check "the branch in a half-made worktree with another worktree in it: exit not 0, a message that names it, both worktrees and the marker stay" \
   '[ $rc -ne 0 ] && [[ $out == *"has other worktrees in it: $repo/.worktrees/t/x."* ]] && [[ $out != *WARN* ]] && [ "$(cat "$repo/.worktrees/t/x/work.txt" 2>/dev/null)" = work ] && [ "$(git -C "$repo/.worktrees/t" branch --show-current 2>/dev/null)" = t-top ] && [ ! -e "$repo/.worktrees/t-taker" ] && [ -f "$making/t" ]'
 rm -f "$making/t"
+# .worktrees/p has a marker and is not a worktree: a cut undo removed its .git, and a prune
+# removed its entry. NAME=p fails, and does not remove it.
+mw NAME=p >/dev/null 2>&1
+: >"$making/p"
+echo work >"$repo/.worktrees/p/work.txt"
+rm "$repo/.worktrees/p/.git" && git -C "$repo" worktree prune
+out=$(mw NAME=p 2>&1); rc=$?
+check "a marker on a dir that is not a worktree and has no worktree in it: exit not 0, a message with the path, the dir and the marker stay" \
+  '[ $rc -ne 0 ] && [[ $out == *"scripts/worktree: .worktrees/p has a making marker ($making/p), and it is not a worktree"* ]] && [[ $out != *WARN* ]] && [[ $out != *WORKTREE=* ]] && [ "$(cat "$repo/.worktrees/p/work.txt" 2>/dev/null)" = work ] && [ -f "$making/p" ]'
+rm -rf "$repo/.worktrees/p"
+out=$(mw NAME=p 2>&1); rc=$?
+check "the dir that is not a worktree is removed by hand: the next run makes it, and no marker stays" \
+  '[ $rc -eq 0 ] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$repo/.worktrees/p" ] && [ ! -e "$making/p" ]'
 # A NAME that echo reads as an option: the key of the marker is the NAME.
 out=$(mw NAME=-e BRANCH=dash-e 2>&1); rc=$?
 check "NAME=-e: exit 0, and no marker stays" \

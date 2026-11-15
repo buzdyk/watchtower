@@ -61,8 +61,9 @@
 # the branch. When the removal fails, or another worktree is in that worktree, the run fails and
 # the marker stays. A marker with no
 # worktree, e.g. after a SIGKILL before git worktree add, changes nothing: the run makes the
-# worktree as new. When .worktrees/$NAME is not a worktree, e.g. it is only the parent of
-# .worktrees/$NAME/x, the run removes the marker and does not change .worktrees/$NAME.
+# worktree as new. When .worktrees/$NAME is only the parent of worktrees, e.g. of
+# .worktrees/$NAME/x, the run removes the marker and does not change .worktrees/$NAME. When it is
+# not a worktree and has no worktree in it, the run fails with the path and the marker stays.
 #
 # The lock: each run holds a flock on <git common dir>/watchtower-worktree-making/<key>@lock from
 # before its checks to its exit. A second run with the same NAME fails, and does not change the
@@ -205,12 +206,18 @@ registered() {
   git worktree list --porcelain | awk -v w="worktree $real" '$0 == w { found = 1 } END { exit !found }'
 }
 # This run holds the lock of $NAME: no other make makes $WT now, so a marker is of a cut make.
-# The removal is only for a worktree: a marker of a $WT that is not a worktree is stale, and goes.
-if [[ -e "$WT" && -f "$marker" ]] && ! registered "$WT"; then
-  [[ -z "$locking" ]] || rm -f "$marker"
-elif [[ -e "$WT" && -f "$marker" ]]; then
-  [[ -n "$locking" ]] || no_flock "$WT" "$marker"
-  remove_half_made "$WT" "$marker"
+# The removal is only for a worktree. On a $WT that is only the parent of worktrees, the marker is
+# stale, and goes. Any other $WT can hold files that git does not know, e.g. a cut undo removed
+# its .git: the run fails, and the marker stays.
+if [[ -e "$WT" && -f "$marker" ]]; then
+  if registered "$WT"; then
+    [[ -n "$locking" ]] || no_flock "$WT" "$marker"
+    remove_half_made "$WT" "$marker"
+  elif [[ -n "$(worktrees_under "$WT")" ]]; then
+    [[ -z "$locking" ]] || rm -f "$marker"
+  else
+    fail "$WT has a making marker ($marker), and it is not a worktree: git commands in it use the main checkout. Remove $WT by hand, then run make worktree again."
+  fi
 fi
 if [[ -e "$WT" ]]; then
   check_bins "$ROOT/$WT" "$(reinstall_fix "$ROOT/$WT")"
