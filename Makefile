@@ -13,8 +13,11 @@ ENV_FILE ?= .env
 # = or : with spaces around it is between the key and the value, and spaces and a CR at the end are
 # not part of the value. A quoted value ends at its closing quote: the rest of the line is not part of
 # it, and a # in the quotes stays. In a value without quotes, a comment starts at a space and #.
-# Escapes and ${OTHER} are not parsed.
-env_of = $(shell sed -n -E 's/^[[:space:]]*(export[[:space:]]+)?$(2)[[:space:]]*[=:][[:space:]]*//p' '$(1)' 2>/dev/null | tail -n 1 | \
+# Escapes and ${OTHER} are not parsed. The echo gives the input of sed a final newline: without it,
+# an empty last KEY= with no final newline gives no line, and tail -n 1 takes the line before it.
+# scripts/worktree (env_of) and packages/runner/src/dotenv.ts (envValue) are copies: keep the three
+# the same. test/make.sh and packages/runner/test/dotenv.test.ts have the cases.
+env_of = $(shell { cat '$(1)'; echo; } 2>/dev/null | sed -n -E 's/^[[:space:]]*(export[[:space:]]+)?$(2)[[:space:]]*[=:][[:space:]]*//p' | tail -n 1 | \
 	sed -E "s/[[:space:]]+$$//; /^[\"']/!s/ \#.*//; s/[[:space:]]+$$//; s/^\"([^\"]*)\".*|^'([^']*)'.*/\1\2/")
 env = $(call env_of,$(ENV_FILE),$(1))
 # make host-check reads the host service URLs from this file when the shell has none.
@@ -163,7 +166,7 @@ WATCHTOWER_UID := $(shell id -u)
 WATCHTOWER_GID := $(shell id -g)
 export WATCHTOWER_UID WATCHTOWER_GID
 
-.PHONY: up down runner supervisor logs status worktree install runner-package prune host-check skills bundle-export rebuild shell
+.PHONY: up down runner supervisor logs status worktree install runner-package prune host-check skills bundle-export rebuild shell test
 
 ## Start or restart the stack: stop the runner, prune the watchtower-* networks, make .data/pg,
 ## compose up (db, api, web, browser), seed the WT bundle when the store has none, then start the runner,
@@ -268,6 +271,12 @@ worktree:
 install:
 	scripts/install-deps
 	@$(RUNNER_PACKAGE) || echo "runner-package: warning, the pack failed: a project devcontainer cannot install the package of this contract."
+
+## Run the tests of the checkout: pnpm test, with the state of make removed from the env.
+## pnpm test runs test/make.sh, which calls make again: without UNSET_ENV, the inner calls get the MAKEFLAGS,
+## WORKTREE and command-line variables of this make. The WATCHTOWER_ names stay.
+test:
+	env $(UNSET_ENV) pnpm test
 
 ## Pack the runner package of the contract of this checkout into .data/runner-package/<contract>.<digest>.tgz (ADR
 ## 0033, Runner package). GET /runner-package of the api serves it to watchtower install of a project devcontainer.

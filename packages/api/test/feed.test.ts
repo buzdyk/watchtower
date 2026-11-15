@@ -134,7 +134,7 @@ describe("GET /feed", () => {
     await client.runs.update(run.id, { status: "done" });
     await db
       .update(runs)
-      .set({ summary: "All good.", claimedAt: "2026-11-01T10:00:00.000Z", updatedAt: "2026-11-01T10:03:00.000Z" })
+      .set({ summary: "All good.", claimedAt: "2026-11-01T10:00:00.000Z", updatedAt: "2026-11-01T10:03:00.000Z", statusAt: "2026-11-01T10:03:00.000Z" })
       .where(eq(runs.id, run.id));
     const events = (await all(client)).filter((e) => e.id.startsWith(`run:${run.id}`));
     expect(events).toEqual([
@@ -161,7 +161,7 @@ describe("GET /feed", () => {
     const run = await agentRun(client, "WT-1");
     await db
       .update(runs)
-      .set({ status: "failed", error: "The agent crashed.", claimedAt: "2026-11-01T10:00:00.000Z", updatedAt: "2026-11-01T10:00:20.000Z" })
+      .set({ status: "failed", error: "The agent crashed.", claimedAt: "2026-11-01T10:00:00.000Z", updatedAt: "2026-11-01T10:00:20.000Z", statusAt: "2026-11-01T10:00:20.000Z" })
       .where(eq(runs.id, run.id));
     const events = (await all(client)).filter((e) => e.id.startsWith(`run:${run.id}`));
     expect(events).toEqual([
@@ -169,13 +169,13 @@ describe("GET /feed", () => {
     ]);
   });
 
-  it("run done after a resume (a chat reply): no duration, as claimedAt is the time of the first turn. A run with no resume keeps it", async () => {
+  it("run done after a resume with no chatBefore: no duration, as claimedAt is the time of the first turn. A run with no resume keeps it", async () => {
     const { client, db } = await setup();
     const { chat } = await client.chats.start({ prompt: "Look into the logs" });
     const run = (await client.runs.claim({ runner: RUNNER, team: "WT" }))!;
     await client.runs.update(run.id, { status: "done", sdkSessionId: "sdk-1", runner: RUNNER });
-    // The user writes in the chat, and the runner resumes the run as poll does: the change to running with the
-    // wakeup, the ack, then the end of the turn.
+    // The user writes in the chat, and the run resumes with no chatBefore: the change to running with the wakeup, the
+    // ack, then the end of the turn.
     await client.chats.send(chat.id, { text: "One more thing." });
     const [wakeup] = await client.wakeups.pending({ team: "WT" });
     expect(wakeup).toMatchObject({ reason: "chat-reply", runId: run.id });
@@ -199,9 +199,39 @@ describe("GET /feed", () => {
     await client.runs.update(other.id, { status: "done" });
     await db
       .update(runs)
-      .set({ claimedAt: "2026-11-01T10:00:00.000Z", updatedAt: "2026-11-01T10:03:00.000Z" })
+      .set({ claimedAt: "2026-11-01T10:00:00.000Z", updatedAt: "2026-11-01T10:03:00.000Z", statusAt: "2026-11-01T10:03:00.000Z" })
       .where(eq(runs.id, other.id));
     expect(byId(await all(client), `run:${other.id}-done`)).toMatchObject({ text: "Scoping run done in 3 min." });
+  });
+
+  it("a chat turn on a done run that ends done again: the event stays at the first end, with the duration of the first turn", async () => {
+    const { client, db } = await setup();
+    const { chat } = await client.chats.start({ prompt: "Look into the logs" });
+    const run = (await client.runs.claim({ runner: RUNNER, team: "WT" }))!;
+    await client.runs.update(run.id, { status: "done", sdkSessionId: "sdk-1", runner: RUNNER });
+    // The first turn: claimed at 10:00, done at 10:03.
+    await db
+      .update(runs)
+      .set({ claimedAt: "2026-11-01T10:00:00.000Z", statusAt: "2026-11-01T10:03:00.000Z", updatedAt: "2026-11-01T10:03:00.000Z" })
+      .where(eq(runs.id, run.id));
+    // The user writes in the chat, and the runner starts the chat turn as poll does: the change to running with the
+    // wakeup and chatBefore, the ack, then the end of the turn in the status of chatBefore.
+    await client.chats.send(chat.id, { text: "One more thing." });
+    const [wakeup] = await client.wakeups.pending({ team: "WT" });
+    expect(wakeup).toMatchObject({ reason: "chat-reply", runId: run.id });
+    await client.runs.update(run.id, { status: "running", error: null, wakeupId: wakeup!.id, runner: RUNNER, chatBefore: { status: "done", error: null } });
+    await client.wakeups.ack(wakeup!.id);
+    await client.runs.update(run.id, { status: "done", runner: RUNNER });
+    // The end of the chat turn sets statusAt back to the first end. updatedAt is the time of the end of the chat turn.
+    const ended = await client.runs.get(run.id);
+    expect(ended).toMatchObject({ status: "done", statusAt: "2026-11-01T10:03:00.000Z" });
+    expect(ended.updatedAt > "2026-11-01T10:03:00.000Z").toBe(true);
+    expect(byId(await all(client), `run:${run.id}-done`)).toMatchObject({
+      kind: "run-done",
+      at: "2026-11-01T10:03:00.000Z",
+      text: "Chat run done in 3 min.",
+      chatId: chat.id,
+    });
   });
 
   it("run done after a drained resume: no duration, as claimedAt is the time of the first turn", async () => {
@@ -216,6 +246,22 @@ describe("GET /feed", () => {
     await client.runs.update(run.id, { status: "done", runner: RUNNER });
     await db.update(runs).set({ claimedAt: "2026-11-01T10:00:00.000Z" }).where(eq(runs.id, run.id));
     expect(byId(await all(client), `run:${run.id}-done`)).toMatchObject({ kind: "run-done", text: "Scoping run done." });
+  });
+
+  it("a write of the cwd to a done run moves neither the run-done event nor its duration", async () => {
+    const { client, db } = await setup();
+    const run = await agentRun(client, "WT-1");
+    await client.runs.update(run.id, { status: "done" });
+    // The run ended at 10:03. A later write that keeps the status moved updatedAt to 10:30.
+    await db
+      .update(runs)
+      .set({ claimedAt: "2026-11-01T10:00:00.000Z", statusAt: "2026-11-01T10:03:00.000Z", updatedAt: "2026-11-01T10:30:00.000Z" })
+      .where(eq(runs.id, run.id));
+    const before = byId(await all(client), `run:${run.id}-done`);
+    expect(before).toMatchObject({ at: "2026-11-01T10:03:00.000Z", text: "Scoping run done in 3 min." });
+    // The stack sweep clears the cwd of an old ended run.
+    await client.runs.update(run.id, { cwd: null });
+    expect(byId(await all(client), `run:${run.id}-done`)).toMatchObject({ at: before!.at, text: before!.text });
   });
 
   it("run stopped by the user: actor user, so the user filter gives it and the agent filter does not", async () => {
