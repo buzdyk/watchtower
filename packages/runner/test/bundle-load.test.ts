@@ -133,7 +133,7 @@ describe("the bundle of each turn", () => {
       expect(options.skills).toEqual(kind.skills);
       expect((options.skills as string[]).every((s) => s.startsWith("wt:"))).toBe(true);
       // The version of the turn is on the run before the query starts, from the turn of this runner.
-      expect(fake.runs.setBundle.mock.calls).toEqual([["run1", { bundleVersionId: "bv1", runner: RUNNER_ID }, expect.anything()]]);
+      expect(fake.runs.setBundle.mock.calls).toEqual([["run1", { bundleVersionId: "bv1", settingsVersionId: null, runner: RUNNER_ID }, expect.anything()]]);
       expect(seen[0]!.setBundleCalls).toBe(1);
       // Each file of the version, at its path, and the manifest of the runner.
       const files = seen[0]!.files;
@@ -459,7 +459,7 @@ describe("a turn with no bundle", () => {
     expect(calls).toHaveLength(0);
     expect(statusWrites().at(-1)).toEqual([
       "run1",
-      { status: "failed", error: "The runner could not record the bundle version of the turn: the turn of the run is of another runner", runner: RUNNER_ID },
+      { status: "failed", error: "The runner could not record the bundle version and the settings version of the turn: the turn of the run is of another runner", runner: RUNNER_ID },
     ]);
     expect(fs.dirs(ROOT)).toEqual([]);
   });

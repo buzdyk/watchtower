@@ -27,7 +27,7 @@ function holder(api: ReturnType<typeof fakeApi>, maxRuns?: number) {
 
 describe("the settings of the team", () => {
   it("at the start, uses the version of the team and gives each setting with store vN as its source", async () => {
-    const { settings } = holder(fakeApi(version(3, { mergeMain: "always", autoMerge: "rules", mergeHoldPaths: ["docs/**", "Makefile"], fullReviewPaths: ["src/gate.ts"], outputProofThreshold: 0.7, skimMaxLines: 120, releaseTestPr: 123, maxRuns: 3 })));
+    const { settings } = holder(fakeApi(version(3, { mergeMain: "always", autoMerge: "rules", mergeHoldPaths: ["docs/**", "Makefile"], fullReviewPaths: ["src/gate.ts"], outputProofThreshold: 0.7, skimMaxLines: 120, releaseTestPr: 123, maxRuns: 3, runModels: { dev: { model: "claude-opus-5-5", effort: "high" }, chat: { model: null, effort: "low" } } })));
     expect(await settings.start()).toEqual([
       "merge_main: always (store v3)",
       "handoff_after_dev: auto (store v3)",
@@ -38,6 +38,7 @@ describe("the settings of the team", () => {
       "output_proof_threshold: 0.7 (store v3)",
       "light_review_threshold: 0.8 (store v3)",
       "skim_max_lines: 120 (store v3)",
+      "run_models: dev claude-opus-5-5/high, chat default/low (store v3)",
       "release_test_pr: #123 (store v3)",
       "max_runs: 3 (store v3)",
     ]);
@@ -56,6 +57,7 @@ describe("the settings of the team", () => {
       "output_proof_threshold: 0.8 (default: no settings version)",
       "light_review_threshold: 0.8 (default: no settings version)",
       "skim_max_lines: 50 (default: no settings version)",
+      "run_models: none (default: no settings version)",
       "release_test_pr: none (default: no settings version)",
       "max_runs: 5 (default: no settings version)",
     ]);
@@ -71,6 +73,20 @@ describe("the settings of the team", () => {
   it("at the start, throws on a 404 that is not the 404 of no settings version, for example of an api with no settings route", async () => {
     const err = new ApiRequestError(404, { error: "not found" });
     await expect(holder(fakeApi(err)).settings.start()).rejects.toBe(err);
+  });
+
+  it("versionId gives the id of the version that the values come from: null for the defaults, the new id after a read, and the last id after a failed read", async () => {
+    const { settings } = holder(fakeApi(notFound(), version(1), version(2, { runModels: { dev: { model: null, effort: "max" } } }), new Error("down")));
+    await settings.start();
+    expect(settings.versionId()).toBeNull();
+    await settings.refresh();
+    expect(settings.versionId()).toBe(version(1).id);
+    await settings.refresh();
+    expect(settings.versionId()).toBe(version(2).id);
+    expect(settings.current().runModels).toEqual({ dev: { model: null, effort: "max" } });
+    await settings.refresh();
+    expect(settings.versionId()).toBe(version(2).id);
+    expect(fixedSettings().versionId()).toBeNull();
   });
 
   it("on a read again, keeps the values of the version and logs a failed read for the 404 of no settings version", async () => {
