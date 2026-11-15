@@ -908,6 +908,31 @@ check "a SIGHUP during the install: the undo removes the worktree and the branch
   '[ "$started" = yes ] && [ $rc -ne 0 ] && [ ! -e "$repo/.worktrees/hup" ] && ! git -C "$repo" show-ref --verify --quiet refs/heads/hup'
 touch "$tmp/install-gate"
 
+# A SIGTERM while git worktree add -b runs: git made the branch, and the worktree can be there.
+# A git on PATH runs the real git worktree add, then waits for a gate file.
+real_git=$(command -v git)
+mkdir -p "$tmp/gitbin"
+cat >"$tmp/gitbin/git" <<STUB
+#!/bin/bash
+"$real_git" "\$@"; rc=\$?
+if [ "\$1 \$2" = "worktree add" ] && [[ " \$* " == *" -b "* ]]; then
+  echo added >>"$tmp/git-log"
+  i=0; while [ ! -e "$tmp/git-gate" ] && [ \$i -lt 100 ]; do sleep 0.1; i=\$((i + 1)); done
+fi
+exit \$rc
+STUB
+chmod +x "$tmp/gitbin/git"
+rm -f "$tmp/git-gate" "$tmp/git-log"
+PATH="$tmp/gitbin:$PATH" setsid bash -c 'cd "$1" && exec make --no-print-directory worktree NAME=termadd' _ "$repo" \
+  >"$tmp/termadd.out" 2>&1 & padd=$!
+wait_for "$tmp/git-log" added
+started=$(git -C "$repo" show-ref --verify --quiet refs/heads/termadd && echo yes)
+kill -TERM -- -"$padd"
+wait "$padd"; rc=$?
+check "a SIGTERM during git worktree add -b: the undo removes the worktree and the branch" \
+  '[ "$started" = yes ] && [ $rc -ne 0 ] && [ ! -e "$repo/.worktrees/termadd" ] && ! git -C "$repo" show-ref --verify --quiet refs/heads/termadd'
+touch "$tmp/git-gate"
+
 # The bin check. A fake pnpm install writes a bin in node_modules/.bin at the root and in
 # packages/web, with the mode of PNPM_STUB_BIN_MODE (default 755).
 mkdir -p "$tmp/binbin"

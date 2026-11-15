@@ -162,13 +162,16 @@ fi
 
 # Remove a worktree that this run added, and a branch that it made, when the run fails.
 # Else the next run finds the worktree, changes nothing, and the worktree has no own .env
-# or no dependencies.
+# or no dependencies. adding and made_branch are set before git worktree add: a signal can
+# stop git after it made the worktree or the branch. $WT did not exist before, so the undo
+# can remove it, and the -b forms run only when the branch does not exist.
 added=""
+adding=""
 made_branch=""
 # Each step of the undo continues when a step before it fails.
 undo() {
   local rc=$?
-  [[ $rc -ne 0 && -n "$added" ]] || return 0
+  [[ $rc -ne 0 && -n "$added$adding$made_branch" ]] || return 0
   set +e
   trap - ERR
   echo "scripts/worktree: removing $WT after the failure." >&2
@@ -225,6 +228,7 @@ if git show-ref --verify --quiet "refs/heads/$BRANCH"; then
   # git worktree add first: it refuses a branch that another worktree uses, also in a rebase,
   # where git worktree list shows that worktree as detached. Then no other worktree has the
   # branch that the fast-forward moves.
+  adding=1
   git worktree add "$WT" "$BRANCH"
   added=1
   # After a prune, the local branch can be behind origin. A session on old commits makes a
@@ -295,15 +299,17 @@ if git show-ref --verify --quiet "refs/heads/$BRANCH"; then
   fi
 elif git show-ref --verify --quiet "refs/remotes/origin/$BRANCH"; then
   echo "==> $WT on the branch $BRANCH from origin/$BRANCH"
-  git worktree add --track -b "$BRANCH" "$WT" "origin/$BRANCH"
+  adding=1
   made_branch=1
+  git worktree add --track -b "$BRANCH" "$WT" "origin/$BRANCH"
 else
   git rev-parse --verify --quiet "$BASE^{commit}" >/dev/null || fail "BASE '$BASE' is not a commit."
   echo "==> $WT on the new branch $BRANCH from $BASE"
   # --no-track: the new branch does not track BASE (origin/main), so a plain `git push` or
   # `git pull` does not go to main.
-  git worktree add --no-track -b "$BRANCH" "$WT" "$BASE"
+  adding=1
   made_branch=1
+  git worktree add --no-track -b "$BRANCH" "$WT" "$BASE"
 fi
 added=1
 
