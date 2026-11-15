@@ -933,6 +933,29 @@ check "a SIGTERM during git worktree add -b: the undo removes the worktree and t
   '[ "$started" = yes ] && [ $rc -ne 0 ] && [ ! -e "$repo/.worktrees/termadd" ] && ! git -C "$repo" show-ref --verify --quiet refs/heads/termadd'
 touch "$tmp/git-gate"
 
+# Two runs with the same NAME or BRANCH: the other run adds its worktree between the checks of
+# this run and its git worktree add. git worktree add fails, and the undo removes nothing of the
+# other run. A git on PATH makes the other worktree with the real git, then runs the real add.
+mkdir -p "$tmp/racebin"
+cat >"$tmp/racebin/git" <<STUB
+#!/bin/bash
+if [ "\$1 \$2" = "worktree add" ] && [ ! -e "$tmp/race-done" ]; then
+  : >"$tmp/race-done"
+  "$real_git" worktree add --quiet -b "\$RACE_BRANCH" "\$RACE_PATH" >/dev/null 2>&1
+  echo other >"\$RACE_PATH/other.txt"
+fi
+exec "$real_git" "\$@"
+STUB
+chmod +x "$tmp/racebin/git"
+rm -f "$tmp/race-done"
+out=$(PATH="$tmp/racebin:$PATH" RACE_BRANCH=race-other RACE_PATH=.worktrees/race-a mw NAME=race-a 2>&1); rc=$?
+check "another run adds the same path first: exit 1, its worktree, its file and its branch stay" \
+  '[ $rc -ne 0 ] && [ "$(cat "$repo/.worktrees/race-a/other.txt" 2>/dev/null)" = other ] && [ "$(git -C "$repo/.worktrees/race-a" branch --show-current 2>/dev/null)" = race-other ] && git -C "$repo" show-ref --verify --quiet refs/heads/race-other'
+rm -f "$tmp/race-done"
+out=$(PATH="$tmp/racebin:$PATH" RACE_BRANCH=race-b RACE_PATH=.worktrees/race-b-other mw NAME=race-b 2>&1); rc=$?
+check "another run checks out the same BRANCH first: exit 1, its worktree, its file and the branch stay" \
+  '[ $rc -ne 0 ] && [ ! -e "$repo/.worktrees/race-b" ] && [ "$(cat "$repo/.worktrees/race-b-other/other.txt" 2>/dev/null)" = other ] && [ "$(git -C "$repo/.worktrees/race-b-other" branch --show-current 2>/dev/null)" = race-b ] && git -C "$repo" show-ref --verify --quiet refs/heads/race-b'
+
 # A second SIGTERM during the undo, as GNU make sends it to its child after the SIGTERM of the
 # runner: the undo continues to the end. A git on PATH logs the pid of the script at git
 # worktree remove, then waits for a gate file, then runs the real git.
