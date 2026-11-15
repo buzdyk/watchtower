@@ -10,6 +10,7 @@ import {
   ACTIVITY_SUMMARY_MAX,
   AnswerQuestion,
   ClaimQuery,
+  RunnerSlots,
   CreateActivity,
   CreateExtractionHint,
   CreateFindingAnswer,
@@ -129,6 +130,17 @@ describe("the team of a watch, a claim and a list", () => {
     expect(ClaimQuery.parse({ team: "WT", forced: true }).forced).toBe(true);
     expect(ClaimQuery.parse({ team: "WT" }).forced).toBeUndefined();
     expect(ClaimQuery.safeParse({ team: "WT", forced: "false" }).success).toBe(false);
+  });
+
+  it("reads chat in a claim from the query string, and takes no other value (WT-929)", () => {
+    expect(ClaimQuery.parse({ team: "WT", chat: "true" }).chat).toBe(true);
+    expect(ClaimQuery.parse({ team: "WT", chat: true }).chat).toBe(true);
+    expect(ClaimQuery.parse({ team: "WT" }).chat).toBeUndefined();
+    expect(ClaimQuery.safeParse({ team: "WT", chat: "false" }).success).toBe(false);
+  });
+
+  it("reads 0 chats in a runner report without chats (WT-929)", () => {
+    expect(RunnerSlots.parse({ maxRuns: 5, active: 4, forced: 1 }).chats).toBe(0);
   });
 });
 
