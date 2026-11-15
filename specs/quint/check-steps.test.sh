@@ -3,6 +3,8 @@
 # A stub quint first on PATH writes its arguments, so no model checker runs.
 set -euo pipefail
 cd "$(dirname "$0")"
+# ONLY of the caller would select fewer specs than the test expects.
+unset ONLY
 
 stub=$(mktemp -d)
 trap 'rm -rf "$stub"' EXIT
