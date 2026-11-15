@@ -399,12 +399,12 @@ export async function insertRun(
 // chat-reply message goes to a later run of the watch, but a Fix here message that waits is withdrawn
 // (withdrawWaitingFixes). The wakeup of a turn that the agent started has an ack from the runner already, so the stop
 // does not change it. The runner gets a run-stopped wakeup.
-// by: who stopped it: the user or the overseer (POST /runs/:id/stop), or watchtower (endWatchesOf).
-export async function stopRun(tx: Store, run: RunRow, error: string, by: { actor: Actor; via: Via } | null = null): Promise<RunRow> {
+// by: who stopped it: the user or the overseer (POST /runs/:id/stop), or watchtower (endWatchesOf). Each stop has one.
+export async function stopRun(tx: Store, run: RunRow, error: string, by: { actor: Actor; via: Via }): Promise<RunRow> {
   const at = now();
   const [row] = await tx
     .update(runs)
-    .set({ status: "failed", error, stoppedAt: at, stoppedBy: by?.actor ?? null, stoppedVia: by?.via ?? null, turnWakeupId: null, forcedAt: null, updatedAt: at, statusAt: at })
+    .set({ status: "failed", error, stoppedAt: at, stoppedBy: by.actor, stoppedVia: by.via, turnWakeupId: null, forcedAt: null, updatedAt: at, statusAt: at })
     .where(eq(runs.id, run.id))
     .returning(fields(runs));
   const acked = await tx
