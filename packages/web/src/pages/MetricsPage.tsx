@@ -4,7 +4,7 @@ import { type MetricsPr, METRICS_DEFAULT_DAYS } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { PrLink } from "../components/PrLink.tsx";
 import { byDay, byKind, type Group, groupsOf, MIXED, NONE, type PrStats, reworkTotals, runTotals, spread, type Spread } from "../metrics.ts";
-import { MAIN_TEAM, pickerTeams, useTeams } from "../runners.tsx";
+import { MAIN_TEAM, pickerTeams, useRunners, useTeams } from "../runners.tsx";
 import { formatMs } from "../time.ts";
 import { shortTokens } from "../usage.ts";
 import { useLive } from "../useLive.ts";
@@ -20,23 +20,39 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
+// The day of the URL when it is a day of the calendar, for example not 2026-13-01. Else null.
+const dayParam = (params: URLSearchParams, key: string): string | null => {
+  const value = params.get(key) ?? "";
+  const ms = Date.parse(value);
+  return DAY.test(value) && Number.isFinite(ms) && dayOf(ms) === value ? value : null;
+};
+
+// The earliest default from, as in the api. The api refuses a day before the year 1.
+const EARLIEST = Date.parse("0001-01-01T00:00:00.000Z");
+
 // The range is in the URL (?from=2026-11-01&to=2026-11-15), as days in UTC, both included. With no from, the range
-// starts METRICS_DEFAULT_DAYS days before to. With no to, it ends today.
+// starts METRICS_DEFAULT_DAYS days before to, but not before EARLIEST. With no to, it ends today.
+// The days have the form YYYY-MM-DD, so a comparison of the strings compares the days.
 function rangeOf(params: URLSearchParams, now = Date.now()) {
-  const to = DAY.test(params.get("to") ?? "") ? params.get("to")! : dayOf(now);
-  const from = DAY.test(params.get("from") ?? "") ? params.get("from")! : dayOf(Date.parse(to) - METRICS_DEFAULT_DAYS * DAY_MS);
+  const to = dayParam(params, "to") ?? dayOf(now);
+  const from = dayParam(params, "from") ?? dayOf(Math.max(EARLIEST, Date.parse(to) - METRICS_DEFAULT_DAYS * DAY_MS));
   return { from, to };
 }
 
 export const ESTIMATE_TITLE = "An estimate: the span of a resumed run includes the waits between its turns";
+export const OTHER_ESTIMATE_TITLE = "An estimate: a run is not over, so this time includes a part of the time of that run";
+export const OTHER_CLAMPED_TITLE = "An estimate: the slot waits and the runs of a PR are longer than its time to merge, so its other time is 0";
+export const PARTIAL_TITLE = "A run is not over: the value is at least this";
 
-// The mark of a time that includes the span of a resumed run.
-function Estimate({ on, children }: { on: boolean; children: ReactNode }) {
+// The mark of a time that is an estimate, by default because it includes the span of a resumed run. The glyph shows
+// the mark. A screen reader reads the hidden text.
+function Estimate({ on, title = ESTIMATE_TITLE, children }: { on: boolean; title?: string; children: ReactNode }) {
   return on ? (
     <>
-      <span className="metrics-estimate" title={ESTIMATE_TITLE} aria-label="estimate">
+      <span className="metrics-estimate" title={title} aria-hidden="true">
         ≈
       </span>
+      <span className="visually-hidden">estimate </span>
       {children}
     </>
   ) : (
@@ -44,7 +60,30 @@ function Estimate({ on, children }: { on: boolean; children: ReactNode }) {
   );
 }
 
-const ms = (value: number | null) => (value === null ? "–" : formatMs(value));
+// The mark of a value that does not include all of a run that is not over. The glyph shows the mark. A screen reader
+// reads the hidden text.
+function Partial({ on, children }: { on: boolean; children: ReactNode }) {
+  return on ? (
+    <>
+      <span className="metrics-partial" title={PARTIAL_TITLE} aria-hidden="true">
+        ≥
+      </span>
+      <span className="visually-hidden">at least </span>
+      {children}
+    </>
+  ) : (
+    <>{children}</>
+  );
+}
+
+// The title of the estimate mark of an other time: the reason or the reasons for the mark.
+const otherTitle = (open: boolean, clamped: boolean) =>
+  [open && OTHER_ESTIMATE_TITLE, clamped && OTHER_CLAMPED_TITLE].filter(Boolean).join(". ");
+
+// A time of the page. A zero time shows as "0s" and not as "0ms", as the other times of the page are in seconds,
+// minutes and hours.
+const duration = (value: number) => (value === 0 ? "0s" : formatMs(value));
+const ms = (value: number | null) => (value === null ? "–" : duration(value));
 const spreadText = (s: Spread) => `${ms(s.p50)} / ${ms(s.p90)}`;
 const usd = (value: number) => `$${value.toFixed(2)}`;
 const plural = (n: number, one: string, more: string) => `${n} ${n === 1 ? one : more}`;
@@ -52,14 +91,19 @@ const plural = (n: number, one: string, more: string) => `${n} ${n === 1 ? one :
 const groupTitle = (key: string) =>
   key === MIXED ? "mixed: runs of two or more versions" : key === NONE ? "none: no bundle version" : key;
 
-// The time to merge, the cost and the rework of the merged PRs, grouped by bundle version (WT-931). The api gives the PRs and their
+// The time to merge, the cost and the rework of the merged PRs, grouped by bundle version. The api gives the PRs and their
 // runs. The page makes the groups, the days and the p50 and the p90.
 export function MetricsPage() {
   const id = useId();
   const [params, setParams] = useSearchParams();
+  const { live } = useRunners();
   const teams = useTeams();
-  const named = params.get("team");
-  const team = named && teams.includes(named) ? named : MAIN_TEAM;
+  // A team in the URL can be in the list that is not loaded yet. The page waits for the list, so that it does not
+  // load the metrics of WT first. After a failed first load, the page does not know the team, so it shows no
+  // metrics. Only a list that loaded and does not have the team opens WT.
+  const named = params.get("team") || MAIN_TEAM;
+  const team = teams.includes(named) ? named : MAIN_TEAM;
+  const unknown = named !== MAIN_TEAM && !live.data;
   const { from, to } = rangeOf(params);
   const tab: Tab = TABS.find((t) => t.key === params.get("tab"))?.key ?? "time";
   const set = (key: string, value: string | null) =>
@@ -100,11 +144,11 @@ export function MetricsPage() {
           </div>
         )}
         <div className="field">
-          <label htmlFor={`${id}-from`}>Merged from</label>
+          <label htmlFor={`${id}-from`}>Merged from (UTC)</label>
           <input id={`${id}-from`} type="date" value={from} max={to} onChange={(e) => e.target.value && set("from", e.target.value)} />
         </div>
         <div className="field">
-          <label htmlFor={`${id}-to`}>to</label>
+          <label htmlFor={`${id}-to`}>to (UTC)</label>
           <input id={`${id}-to`} type="date" value={to} min={from} onChange={(e) => e.target.value && set("to", e.target.value)} />
         </div>
       </div>
@@ -126,8 +170,23 @@ export function MetricsPage() {
         ))}
       </div>
       <div id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-${tab}-tab`}>
-        {/* A new body for each range, so that each load is of that range. */}
-        <MetricsBody key={`${team}|${from}|${to}`} team={team} from={from} to={to} tab={tab} />
+        {unknown && live.error ? (
+          <p className="state state-error" role="alert">
+            Could not load the teams. The metrics of {named} do not show.
+          </p>
+        ) : unknown ? (
+          <p className="state" role="status">
+            Loading…
+          </p>
+        ) : from > to ? (
+          // The api refuses this range. The page tells the reason and does not ask the api.
+          <p className="state state-error" role="alert">
+            The from day is after the to day.
+          </p>
+        ) : (
+          // A new body for each team and range, so that each load is of that team and range.
+          <MetricsBody key={`${team}|${from}|${to}`} team={team} from={from} to={to} tab={tab} />
+        )}
       </div>
     </section>
   );
@@ -154,11 +213,20 @@ function MetricsBody({ team, from, to, tab }: { team: string; from: string; to: 
 function Groups({ prs, tab }: { prs: MetricsPr[]; tab: Tab }) {
   if (prs.length === 0) return <p className="state">No PR merged in this range.</p>;
   const groups = groupsOf(prs);
+  const open = prs.some((pr) => pr.runs.some((r) => r.endedAt === null));
+  const otherEstimate = groups.some((g) => g.prs.some((p) => p.otherEstimate));
   return (
     <>
       <p className="metrics-note">
         {plural(prs.length, "merged PR", "merged PRs")}. Each run counts in the group of its bundle version. The totals of a PR count in
-        the group of the version of all its runs, or in mixed. {tab === "time" && <>≈: {ESTIMATE_TITLE.toLowerCase()}.</>}
+        the group of the version of all its runs, or in mixed. {tab === "time" && <>≈: {ESTIMATE_TITLE.toLowerCase()}.</>}{" "}
+        {tab === "time" && otherEstimate && (
+          <>
+            ≈ on Other: an estimate when a run is not over, or when the slot waits and the runs of a PR are longer than its time to
+            merge.{" "}
+          </>
+        )}
+        {open && <>≥: {PARTIAL_TITLE.toLowerCase()}.</>}
       </p>
       {groups.map((g) => (
         <GroupSection key={g.key} group={g} tab={tab} />
@@ -179,7 +247,6 @@ function GroupSection({ group, tab }: { group: Group; tab: Tab }) {
   );
 }
 
-// The issue of the PR, with a link to its watch, and the PR.
 function PrCell({ pr }: { pr: MetricsPr }) {
   return (
     <>
@@ -219,17 +286,25 @@ function TimeTables({ group }: { group: Group }) {
   return (
     <>
       {days.length > 0 && (
-        <Table caption="By day of the merge (p50 / p90)" head={["Day", "PRs", "Time to merge", "Slot wait", "Runs", "Other"]}>
+        <Table caption="By day of the merge (UTC, p50 / p90)" head={["Day", "PRs", "Time to merge", "Slot wait", "Runs", "Other"]}>
           {days.map((d) => (
             <tr key={d.day}>
               <td>{d.day}</td>
               <td>{d.prs}</td>
               <td>{spreadText(d.timeToMerge)}</td>
-              <td>{spreadText(d.slotWait)}</td>
               <td>
-                <Estimate on={d.estimate}>{spreadText(d.span)}</Estimate>
+                <Partial on={d.queued}>{spreadText(d.slotWait)}</Partial>
               </td>
-              <td>{spreadText(d.other)}</td>
+              <td>
+                <Partial on={d.open}>
+                  <Estimate on={d.estimate}>{spreadText(d.span)}</Estimate>
+                </Partial>
+              </td>
+              <td>
+                <Estimate on={d.otherEstimate} title={otherTitle(d.open, d.otherClamped)}>
+                  {spreadText(d.other)}
+                </Estimate>
+              </td>
             </tr>
           ))}
         </Table>
@@ -255,14 +330,33 @@ function TimeTables({ group }: { group: Group }) {
               <td>
                 <PrCell pr={p.pr} />
               </td>
-              <td>{formatMs(p.timeToMergeMs)}</td>
-              <td>{formatMs(p.totals.slotWaitMs)}</td>
+              <td>{duration(p.timeToMergeMs)}</td>
               <td>
-                <Estimate on={p.totals.estimate}>{formatMs(p.totals.spanMs)}</Estimate>
+                <Partial on={p.totals.queued > 0}>{duration(p.totals.slotWaitMs)}</Partial>
               </td>
-              <td>{formatMs(p.otherMs)}</td>
               <td>
-                <KindList prs={p} cell={(t) => (t.timed === 0 ? "–" : <Estimate on={t.estimate}>{formatMs(t.spanMs)}</Estimate>)} />
+                <Partial on={p.totals.open > 0}>
+                  <Estimate on={p.totals.estimate}>{duration(p.totals.spanMs)}</Estimate>
+                </Partial>
+              </td>
+              <td>
+                <Estimate on={p.otherEstimate} title={otherTitle(p.totals.open > 0, p.otherClamped)}>
+                  {duration(p.otherMs)}
+                </Estimate>
+              </td>
+              <td>
+                <KindList
+                  prs={p}
+                  cell={(t) =>
+                    t.timed === 0 && t.open === 0 ? (
+                      "–"
+                    ) : (
+                      <Partial on={t.open > 0}>
+                        <Estimate on={t.estimate}>{duration(t.spanMs)}</Estimate>
+                      </Partial>
+                    )
+                  }
+                />
               </td>
             </tr>
           ))}
@@ -272,7 +366,8 @@ function TimeTables({ group }: { group: Group }) {
   );
 }
 
-// The p50 and the p90 of the values that are known.
+// The p50 and the p90 of the values that are known. A run that is not over has no span, or no slot wait while it is in
+// the queue, so it is not in these values.
 const spreadOf = (values: (number | null)[]) => spread(values.filter((v): v is number => v !== null));
 
 // The totals of each kind of the runs of the PR, for example "dev 30m 0s, review 5m 0s".
@@ -297,14 +392,18 @@ function CostTables({ group }: { group: Group }) {
   return (
     <>
       {kinds.length > 0 && (
-        <Table caption={`Runs by kind: ${usd(all.costUsd)} in total`} head={["Kind", "Runs", "Failed", "Tokens", "Cost"]}>
+        <Table caption={`Runs by kind: ${all.open > 0 ? "at least " : ""}${usd(all.costUsd)} in total`} head={["Kind", "Runs", "Failed", "Tokens", "Cost"]}>
           {kinds.map(({ kind, value }) => (
             <tr key={kind}>
               <td>{kind}</td>
               <td>{value.runs}</td>
               <td>{value.failed}</td>
-              <td>{shortTokens(value.tokens)}</td>
-              <td>{usd(value.costUsd)}</td>
+              <td>
+                <Partial on={value.open > 0}>{shortTokens(value.tokens)}</Partial>
+              </td>
+              <td>
+                <Partial on={value.open > 0}>{usd(value.costUsd)}</Partial>
+              </td>
             </tr>
           ))}
         </Table>
@@ -318,10 +417,14 @@ function CostTables({ group }: { group: Group }) {
               </td>
               <td>{p.totals.runs}</td>
               <td>{p.totals.failed}</td>
-              <td>{shortTokens(p.totals.tokens)}</td>
-              <td>{usd(p.totals.costUsd)}</td>
               <td>
-                <KindList prs={p} cell={(t) => usd(t.costUsd)} />
+                <Partial on={p.totals.open > 0}>{shortTokens(p.totals.tokens)}</Partial>
+              </td>
+              <td>
+                <Partial on={p.totals.open > 0}>{usd(p.totals.costUsd)}</Partial>
+              </td>
+              <td>
+                <KindList prs={p} cell={(t) => <Partial on={t.open > 0}>{usd(t.costUsd)}</Partial>} />
               </td>
             </tr>
           ))}

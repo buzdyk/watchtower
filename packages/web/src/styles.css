@@ -377,6 +377,8 @@ a {
 
 .nav-links {
   display: grid;
+  /* One column, as wide as the nav: a long chat title cannot make it wider. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
   padding: 0;
   margin: 0;
@@ -396,6 +398,19 @@ a {
 .nav-links > li > a:hover {
   color: var(--gray-12);
   background: var(--gray-4);
+}
+
+/* The open chats under Chats: one line each, indented, and a long title ends in an ellipsis. */
+.nav-chats > li > a {
+  padding-left: var(--space-5);
+  font-size: var(--text-sm);
+}
+
+.nav-chat-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .nav-title {
@@ -578,7 +593,9 @@ a {
   white-space: nowrap;
 }
 
-.page h1 {
+/* .settings-title: the title Settings above the tabs on a page of one bundle, with the look of the h1 of the list. */
+.page h1,
+.page .settings-title {
   margin: 0 0 var(--space-5);
   font-size: var(--text-xl);
   font-weight: 650;
@@ -1330,7 +1347,38 @@ button.icon-button:disabled {
   align-items: flex-start;
 }
 
-button.primary {
+/* The title of a chat under its heading, with the Refresh button and its note on the same line. */
+.chat-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.chat-title-text {
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+  color: var(--gray-12);
+}
+
+.chat-title .card-meta {
+  margin: 0;
+}
+
+/* The filed and total extractions of a chat card, after the icon. */
+.extraction-count {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A link that leads to the main action of a page, for example Edit, has the look of a button. */
+button.primary,
+a.primary {
   padding: var(--space-2) var(--space-4);
   font: inherit;
   font-weight: 600;
@@ -2232,7 +2280,8 @@ button.badge-blocked:hover {
   margin-top: 0;
 }
 
-button.secondary {
+button.secondary,
+a.secondary {
   padding: var(--space-2) var(--space-4);
   font: inherit;
   color: var(--gray-12);
@@ -2320,6 +2369,120 @@ button.link-button.mono {
   margin-top: var(--space-5);
 }
 
+a.primary,
+a.secondary {
+  display: inline-block;
+  text-decoration: none;
+}
+
+.back-link {
+  margin: var(--space-3) 0;
+  font-size: var(--text-sm);
+}
+
+/* The bundles: one card for each, side by side on a wide screen. */
+.bundle-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr));
+  gap: var(--space-3);
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.bundle-card {
+  height: 100%;
+  box-sizing: border-box;
+}
+
+.bundle-card .actions {
+  flex-wrap: wrap;
+  margin-top: var(--space-3);
+}
+
+.bundle-skills,
+.bundle-note {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.bundle-skill {
+  white-space: nowrap;
+}
+
+.bundle-teams {
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.bundle-teams :is(th, td) {
+  padding: var(--space-1) var(--space-3);
+  text-align: left;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--gray-6);
+}
+
+.bundle-teams thead th {
+  color: var(--gray-11);
+  font-weight: 600;
+}
+
+.bundle-teams tbody th {
+  font-weight: 400;
+}
+
+/* The editor: the files at the left and the open file at the right on a wide screen, one column on a narrow one. */
+.bundle-editor {
+  display: grid;
+  gap: var(--space-5);
+  margin-top: var(--space-5);
+}
+
+@media (min-width: 900px) {
+  .bundle-editor {
+    grid-template-columns: minmax(18rem, 1fr) minmax(0, 3fr);
+    align-items: start;
+  }
+}
+
+.bundle-editor-main .bundle-file-fields {
+  margin-top: 0;
+}
+
+/* On a phone a pick of a file scrolls the open file to the top of the screen. The sticky top bar is about 62 px
+   high there, so the margin keeps the Path field below the bar. */
+@media (max-width: 767px) {
+  .bundle-editor-main {
+    scroll-margin-top: 4.5rem;
+  }
+}
+
+/* The note and Save stay at the bottom of the screen while the content scrolls. They are on one line, under the
+   messages of a save. */
+.bundle-save-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  margin-top: var(--space-5);
+  padding: var(--space-3) 0;
+  background: var(--gray-1);
+  border-top: 1px solid var(--gray-6);
+}
+
+.bundle-save-bar > :not(.field, .actions) {
+  grid-column: 1 / -1;
+}
+
+.bundle-save-bar .actions {
+  margin-top: 0;
+}
+
+.bundle-editor-side button.link-button {
+  text-align: left;
+}
+
 /* Settings: the team picker, and the values of a version. */
 .settings-team {
   margin-bottom: var(--space-3);
@@ -2396,8 +2559,9 @@ button.link-button.mono {
 }
 
 /* The note, Save and the changed keys stay at the bottom of the screen. A field that gets the focus scrolls above the
-   save bar, so the bar does not hide it. */
-html:has(.settings-save) {
+   save bar, so the bar does not hide it. The save bar of a bundle also stays at the bottom of the screen. */
+html:has(.settings-save),
+html:has(.bundle-save-bar) {
   scroll-padding-bottom: 10rem;
 }
 
@@ -2455,6 +2619,35 @@ html:has(.settings-save) {
   padding: 0;
   margin: 0;
   list-style: none;
+}
+
+.settings-models {
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.settings-models th {
+  text-align: left;
+  font-weight: normal;
+  color: var(--gray-11);
+  padding: var(--space-1) var(--space-2) var(--space-1) 0;
+}
+
+.settings-models td {
+  padding: var(--space-1) var(--space-2) var(--space-1) 0;
+}
+
+/* On a phone the model field is 9rem wide at least, so the table fits a 390px screen and the page does not scroll to
+   the side. A wider screen gives it 12rem. */
+.settings-models input {
+  width: 100%;
+  min-width: 9rem;
+}
+
+@media (min-width: 768px) {
+  .settings-models input {
+    min-width: 12rem;
+  }
 }
 
 .bundle-file-row,
@@ -3206,6 +3399,8 @@ html:has(.settings-save) {
 }
 
 .metrics-table {
+  /* The box clips the hidden text of a mark, which has position: absolute. Else the page scrolls to the side. */
+  position: relative;
   max-width: 100%;
   margin-bottom: var(--space-4);
   overflow-x: auto;
@@ -3237,7 +3432,8 @@ html:has(.settings-save) {
   font-weight: 600;
 }
 
-.metrics-estimate {
+.metrics-estimate,
+.metrics-partial {
   margin-right: 0.15em;
   color: var(--gray-11);
   cursor: help;

@@ -111,7 +111,7 @@ const withChecks = (fake: ReturnType<typeof setup>["fake"]) => {
 const KINDS: { name: string; run: () => Run; found?: ReturnType<typeof issue>; skills: string[]; prepare?: (fake: ReturnType<typeof setup>["fake"]) => void }[] = [
   { name: "scoping", run: () => run({ kind: "scoping" }), skills: WT_SKILLS },
   { name: "dev", run: () => run({ kind: "dev" }), skills: WT_SKILLS },
-  { name: "handoff", run: () => run({ kind: "handoff" }), found: inReview, skills: ["wt:grill-pr", "wt:grill-pr-review", "wt:proof-pr"] },
+  { name: "handoff", run: () => run({ kind: "handoff" }), found: inReview, skills: ["wt:grill-pr", "wt:proof-pr"] },
   { name: "merge", run: () => run({ kind: "merge" }), found: inReview, skills: WT_SKILLS },
   { name: "answer", run: () => run({ kind: "answer" }), found: inReview, skills: ["wt:answer-pr", "wt:grill-pr"] },
   { name: "chat", run: () => run({ issue: null, kind: "chat", prompt: "What changed?" }), skills: WT_SKILLS },
@@ -133,7 +133,7 @@ describe("the bundle of each turn", () => {
       expect(options.skills).toEqual(kind.skills);
       expect((options.skills as string[]).every((s) => s.startsWith("wt:"))).toBe(true);
       // The version of the turn is on the run before the query starts, from the turn of this runner.
-      expect(fake.runs.setBundle.mock.calls).toEqual([["run1", { bundleVersionId: "bv1", runner: RUNNER_ID }, expect.anything()]]);
+      expect(fake.runs.setBundle.mock.calls).toEqual([["run1", { bundleVersionId: "bv1", settingsVersionId: null, runner: RUNNER_ID }, expect.anything()]]);
       expect(seen[0]!.setBundleCalls).toBe(1);
       // Each file of the version, at its path, and the manifest of the runner.
       const files = seen[0]!.files;
@@ -214,7 +214,7 @@ describe("the chat reply prompt", () => {
     fake.runs.get.mockResolvedValue(
       kind === "chat"
         ? run({ issue: null, kind: "chat", ...waiting })
-        : run({ kind: "handoff", ...waiting, branch: "greg/wt-12", worktree: "/wt", handoffShape: { proof: "output", proofReason: "jev", review: "full", reviewReason: "jev", model: null, pOutput: null, pLight: null, outputThreshold: null, lightThreshold: null, skimMaxLines: null, reviewPaths: null } }),
+        : run({ kind: "handoff", ...waiting, branch: "greg/wt-12", worktree: "/wt", handoffShape: { proof: "output", proofReason: "jev", review: "full", reviewReason: "jev", model: null, pOutput: null, pLight: null, outputThreshold: null, lightThreshold: null, skimMaxLines: null, reviewPaths: null, codeLines: null, testLines: null } }),
     );
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text })]);
     fake.chats.messages.mockResolvedValue([message({ id: "m1", text })]);
@@ -459,7 +459,7 @@ describe("a turn with no bundle", () => {
     expect(calls).toHaveLength(0);
     expect(statusWrites().at(-1)).toEqual([
       "run1",
-      { status: "failed", error: "The runner could not record the bundle version of the turn: the turn of the run is of another runner", runner: RUNNER_ID },
+      { status: "failed", error: "The runner could not record the bundle version and the settings version of the turn: the turn of the run is of another runner", runner: RUNNER_ID },
     ]);
     expect(fs.dirs(ROOT)).toEqual([]);
   });

@@ -171,7 +171,7 @@ const states: Record<State, Overrides> = {
           stackRow({ project: "wt-d", worktree: "/repo/.worktrees/wt-d", services: null, error: "docker: permission denied" }),
         ],
       }),
-    bundles: async () => [bundle(), bundle({ name: "light", current: null, teams: [] })],
+    bundles: async () => [bundle(), bundle({ name: "light", current: null, files: 0, skills: [], teams: [] })],
     bundleVersions: async () => [bundleSummary(), bundleSummary({ id: "bv1", number: 1, note: "Seed" })],
     // Version 1 has another skill text, the script not executable, and a file that version 2 removed.
     bundleVersion: async (_name, number) =>

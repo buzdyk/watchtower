@@ -37,9 +37,17 @@ async function currentVersion(store: Reader, team: Team): Promise<SettingsVersio
   return row && readVersion(row);
 }
 
-// True when the two settings have the same value for each key. The order of the hold paths counts.
+// The value as JSON with the keys of each object in sorted order: jsonb does not keep the order of the keys of
+// runModels. The order of the items of a list stays.
+const sortedJson = (value: unknown): string =>
+  JSON.stringify(value, (_key, v: unknown) =>
+    v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : v,
+  );
+
+// True when the two settings have the same value for each key. The order of the hold paths counts, and the order of
+// the kinds of runModels does not.
 function sameSettings(a: TeamSettings, b: TeamSettings): boolean {
-  return (Object.keys(a) as (keyof TeamSettings)[]).every((key) => JSON.stringify(a[key]) === JSON.stringify(b[key]));
+  return (Object.keys(a) as (keyof TeamSettings)[]).every((key) => sortedJson(a[key]) === sortedJson(b[key]));
 }
 
 // 400 for a WT save with autoMerge "rules" whose hold paths drop a default hold path: the runner would merge a change

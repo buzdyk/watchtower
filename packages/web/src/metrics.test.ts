@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { byDay, groupsOf, percentile, prGroup, reworkTotals } from "./metrics.ts";
-import { METRICS_PRS } from "./test/metricsFixture.ts";
+import { byDay, groupsOf, percentile, prGroup, prStats, reworkTotals } from "./metrics.ts";
+import { METRICS_PRS, metricsRun } from "./test/metricsFixture.ts";
 
 const MIN = 60_000;
 const H = 60 * MIN;
@@ -52,6 +52,10 @@ describe("byDay", () => {
         span: { p50: 5 * MIN, p90: 40 * MIN },
         other: { p50: 74 * MIN, p90: 174 * MIN },
         estimate: true,
+        open: false,
+        queued: false,
+        otherEstimate: false,
+        otherClamped: false,
       },
     ]);
     expect(byDay(groupsOf(METRICS_PRS).flatMap((g) => g.prs)).map((d) => [d.day, d.prs])).toEqual([
@@ -85,5 +89,29 @@ describe("reworkTotals", () => {
     const noneRows = Object.fromEntries(reworkTotals(none.prs).map(({ label, ...row }) => [label, row]));
     expect(noneRows["Re-grill blockers"]).toEqual({ p50: null, p90: null, total: null });
     expect(noneRows["Proof defects"]).toEqual({ p50: null, p90: null, total: null });
+  });
+});
+
+describe("prStats", () => {
+  it("counts a run that is not over as open, and marks the other time as an estimate", () => {
+    const running = metricsRun("r13", "2026-11-14T11:00:00.000Z", 2, 0, { status: "running", endedAt: null, spanMs: null });
+    const queued = metricsRun("r14", "2026-11-14T11:30:00.000Z", null, 0, { status: "queued", endedAt: null });
+    const pr1 = METRICS_PRS[2]!;
+    const stats = prStats({ ...pr1, runs: [...pr1.runs, running] });
+    expect(stats.totals).toMatchObject({ runs: 3, timed: 2, open: 1, queued: 0, spanMs: 40 * MIN });
+    expect(stats.otherEstimate).toBe(true);
+    expect(prStats(pr1)).toMatchObject({ otherEstimate: false, totals: { open: 0, queued: 0 } });
+    const day = byDay([prStats({ ...pr1, runs: [...pr1.runs, running, queued] })])[0]!;
+    expect(day).toMatchObject({ open: true, queued: true });
+  });
+
+  it("marks the other time as an estimate, and not as a plain 0, when the runs are longer than the time to merge", () => {
+    // The PR takes 4 h to merge. A run of 5 h after the merge, for example after a reopen, makes the runs longer.
+    const pr3 = METRICS_PRS[3]!;
+    const late = metricsRun("r32", "2026-11-13T11:00:00.000Z", 1, 300);
+    const stats = prStats({ ...pr3, runs: [...pr3.runs, late] });
+    expect(stats).toMatchObject({ otherMs: 0, otherClamped: true, otherEstimate: true, totals: { open: 0 } });
+    expect(prStats(pr3)).toMatchObject({ otherClamped: false, otherEstimate: false });
+    expect(byDay([stats])[0]).toMatchObject({ open: false, otherEstimate: true, otherClamped: true });
   });
 });

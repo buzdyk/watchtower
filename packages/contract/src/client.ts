@@ -494,10 +494,15 @@ export function createClient(options: ClientOptions) {
       // UnreadableRunError when the run of a 2xx does not parse: the api did the write.
       update: async (runId: string, input: s.UpdateRun): Promise<s.Run> =>
         readRunOrThrow(await request("PATCH", `/runs/${id(runId)}`, input)),
-      // The bundle version that the running turn of the runner loaded (ADR 0034), before its query starts. 409
-      // RUN_IS_NOT_RUNNING when the run is not running, and RUN_TURN_OF_OTHER_RUNNER when its turn is of another
-      // runner. 400 for a version that does not exist.
-      setBundle: (runId: string, input: { bundleVersionId: string; runner: string }, options?: RequestOptions) =>
+      // The bundle version (ADR 0034) and the settings version (ADR 0036) that the running turn of the runner loaded,
+      // before its query starts. settingsVersionId null: the turn used the defaults. 409 RUN_IS_NOT_RUNNING when the
+      // run is not running, and RUN_TURN_OF_OTHER_RUNNER when its turn is of another runner. 400 for a version that
+      // does not exist.
+      setBundle: (
+        runId: string,
+        input: { bundleVersionId: string; settingsVersionId?: string | null; runner: string },
+        options?: RequestOptions,
+      ) =>
         call("PATCH", `/runs/${id(runId)}`, s.Run, input satisfies s.UpdateRun, options),
       // The runner stopped before the turn of the running run ended. The run is interrupted and gets a
       // runner-restarted wakeup, or is failed after INTERRUPT_LIMIT of them in a row. The fail answers each open
