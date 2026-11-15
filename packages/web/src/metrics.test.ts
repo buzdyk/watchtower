@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { byDay, groupsOf, percentile, prGroup } from "./metrics.ts";
+import { byDay, groupsOf, percentile, prGroup, reworkTotals } from "./metrics.ts";
 import { METRICS_PRS } from "./test/metricsFixture.ts";
 
 const MIN = 60_000;
@@ -58,5 +58,18 @@ describe("byDay", () => {
       ["2026-11-14", 3],
       ["2026-11-13", 1],
     ]);
+  });
+});
+
+describe("reworkTotals", () => {
+  it("gives the p50, the p90 and the total of each count over the PRs of the group", () => {
+    const v1 = groupsOf(METRICS_PRS).find((g) => g.key === "wt v1")!;
+    const rows = Object.fromEntries(reworkTotals(v1.prs).map(({ label, ...row }) => [label, row]));
+    expect(rows["Review rounds"]).toEqual({ p50: 1, p90: 2, total: 3 });
+    expect(rows["Handoff runs"]).toEqual({ p50: 1, p90: 2, total: 3 });
+    expect(rows["Hand-backs"]).toEqual({ p50: 0, p90: 1, total: 1 });
+    expect(rows["Extractions filed"]).toEqual({ p50: 1, p90: 2, total: 3 });
+    expect(rows["Not taken by the overseer"]).toEqual({ p50: 0, p90: 1, total: 1 });
+    expect(reworkTotals([])[0]).toEqual({ label: "Review rounds", p50: null, p90: null, total: 0 });
   });
 });

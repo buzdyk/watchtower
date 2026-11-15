@@ -310,6 +310,7 @@ const pages: Record<string, Shows> = {
   "/settings/bundles/wt/diff?from=1&to=2": { empty: alert, data: () => within(main()).findByRole("list", { name: "Changed files" }), error: alert },
   "/metrics": { empty: text("No PR merged in this range."), data: () => within(main()).findAllByRole("table"), error: alert },
   "/metrics?tab=cost": { empty: text("No PR merged in this range."), data: () => within(main()).findAllByRole("table"), error: alert },
+  "/metrics?tab=rework": { empty: text("No PR merged in this range."), data: () => within(main()).findAllByRole("table"), error: alert },
   "/settings/WT": { empty: text("No version yet."), data: () => within(main()).findByRole("list", { name: "Versions" }), error: alert },
   "/settings/NS": { empty: text("No version yet."), data: () => within(main()).findByRole("list", { name: "Versions" }), error: alert },
   "/settings/WT/versions/2": { empty: alert, data: () => within(main()).findByRole("list", { name: "Changed keys" }), error: alert },

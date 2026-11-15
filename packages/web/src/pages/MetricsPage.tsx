@@ -3,7 +3,7 @@ import { Link, useSearchParams } from "react-router";
 import { type MetricsPr, METRICS_DEFAULT_DAYS } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { PrLink } from "../components/PrLink.tsx";
-import { byDay, byKind, type Group, groupsOf, MIXED, NONE, type PrStats, runTotals, spread, type Spread } from "../metrics.ts";
+import { byDay, byKind, type Group, groupsOf, MIXED, NONE, type PrStats, reworkTotals, runTotals, spread, type Spread } from "../metrics.ts";
 import { MAIN_TEAM, pickerTeams, useTeams } from "../runners.tsx";
 import { formatMs } from "../time.ts";
 import { shortTokens } from "../usage.ts";
@@ -12,6 +12,7 @@ import { useLive } from "../useLive.ts";
 const TABS = [
   { key: "time", label: "Time" },
   { key: "cost", label: "Cost" },
+  { key: "rework", label: "Rework" },
 ] as const;
 type Tab = (typeof TABS)[number]["key"];
 
@@ -51,7 +52,7 @@ const plural = (n: number, one: string, more: string) => `${n} ${n === 1 ? one :
 const groupTitle = (key: string) =>
   key === MIXED ? "mixed: runs of two or more versions" : key === NONE ? "none: no bundle version" : key;
 
-// The time to merge and the cost of the merged PRs, grouped by bundle version (WT-931). The api gives the PRs and their
+// The time to merge, the cost and the rework of the merged PRs, grouped by bundle version (WT-931). The api gives the PRs and their
 // runs. The page makes the groups, the days and the p50 and the p90.
 export function MetricsPage() {
   const id = useId();
@@ -77,7 +78,8 @@ export function MetricsPage() {
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-    selectTab(tab === "time" ? "cost" : "time");
+    const at = TABS.findIndex((t) => t.key === tab) + (event.key === "ArrowRight" ? 1 : -1);
+    selectTab(TABS[(at + TABS.length) % TABS.length]!.key);
   };
   return (
     <section className="page" aria-labelledby="page-title">
@@ -172,7 +174,7 @@ function GroupSection({ group, tab }: { group: Group; tab: Tab }) {
       <h2 id={`${id}-title`}>
         {groupTitle(group.key)} <span className="metrics-count">· {plural(group.prs.length, "PR", "PRs")}</span>
       </h2>
-      {tab === "time" ? <TimeTables group={group} /> : <CostTables group={group} />}
+      {tab === "time" ? <TimeTables group={group} /> : tab === "cost" ? <CostTables group={group} /> : <ReworkTables group={group} />}
     </section>
   );
 }
@@ -325,6 +327,69 @@ function CostTables({ group }: { group: Group }) {
           ))}
         </Table>
       )}
+    </>
+  );
+}
+
+// The rework of the PRs of the group: the p50, the p90 and the total of each count, then the counts of each PR. A run
+// with no PR in its group gives no rework.
+function ReworkTables({ group }: { group: Group }) {
+  if (group.prs.length === 0) return <p className="state">No PR has the totals in this group.</p>;
+  return (
+    <>
+      <Table caption="Rework of the PRs" head={["Count", "p50", "p90", "Total"]}>
+        {reworkTotals(group.prs).map((row) => (
+          <tr key={row.label}>
+            <td>{row.label}</td>
+            <td>{row.p50 ?? "–"}</td>
+            <td>{row.p90 ?? "–"}</td>
+            <td>{row.total}</td>
+          </tr>
+        ))}
+      </Table>
+      <Table
+        caption="PRs"
+        head={[
+          "PR",
+          "Rounds",
+          "Blocking",
+          "Re-grill",
+          "Proof defects",
+          "Handoff",
+          "Hand-backs",
+          "Answer",
+          "Merge",
+          "Extractions (filed / dropped / fixed)",
+          "Questions",
+          "Not taken (user / overseer)",
+        ]}
+      >
+        {group.prs.map(({ pr }) => {
+          const r = pr.rework;
+          return (
+            <tr key={pr.watchId}>
+              <td>
+                <PrCell pr={pr} />
+              </td>
+              <td>{r.rounds}</td>
+              <td>{r.blockingFindings}</td>
+              <td>{r.regrillBlocking}</td>
+              <td>{r.proofDefects}</td>
+              <td>{r.handoffRuns}</td>
+              <td>{r.handBacks}</td>
+              <td>{r.answerRuns}</td>
+              <td>{r.mergeRuns}</td>
+              <td>
+                {r.extractions.recorded} ({r.extractions.filed} / {r.extractions.dropped} / {r.extractions.fixed})
+              </td>
+              <td>{r.questions}</td>
+              <td>
+                {r.notTaken.user} / {r.notTaken.overseer}
+              </td>
+            </tr>
+          );
+        })}
+      </Table>
     </>
   );
 }

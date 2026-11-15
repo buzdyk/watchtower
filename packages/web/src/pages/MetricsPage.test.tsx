@@ -77,6 +77,54 @@ describe("Metrics page", () => {
     ]);
   });
 
+  it("Rework: shows the p50, the p90 and the total of each count of the group, and the counts of each PR", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(fakeClient({ metricsPrs: () => Promise.resolve(METRICS_PRS) }), RANGE);
+    await within(page(v)).findByRole("region", { name: /^wt v1/ });
+    await user.click(v.getByRole("tab", { name: "Rework" }));
+    expect(v.getByRole("tab", { name: "Rework" })).toHaveAttribute("aria-selected", "true");
+    const v1 = group(v, /^wt v1/);
+    expect(rows(table(v1, "Rework of the PRs"))).toEqual([
+      ["Review rounds", "1", "2", "3"],
+      ["Blocking findings", "0", "3", "3"],
+      ["Re-grill blockers", "0", "1", "1"],
+      ["Proof defects", "0", "2", "2"],
+      ["Handoff runs", "1", "2", "3"],
+      ["Hand-backs", "0", "1", "1"],
+      ["Answer runs", "0", "1", "1"],
+      ["Merge runs", "1", "1", "2"],
+      ["Extractions", "1", "4", "5"],
+      ["Extractions filed", "1", "2", "3"],
+      ["Extractions dropped", "0", "1", "1"],
+      ["Extractions fixed", "0", "1", "1"],
+      ["Questions", "1", "3", "4"],
+      ["Not taken by the user", "0", "1", "1"],
+      ["Not taken by the overseer", "0", "1", "1"],
+    ]);
+    expect(rows(table(v1, "PRs"))).toEqual([
+      ["WT-4 #4", "2", "3", "1", "2", "2", "1", "1", "1", "4 (2 / 1 / 1)", "3", "1 / 1"],
+      ["WT-1 #1", "1", "0", "0", "0", "1", "0", "0", "1", "1 (1 / 0 / 0)", "1", "0 / 0"],
+    ]);
+    // wt v2 has a run and no PR, so no rework.
+    expect(within(group(v, /^wt v2/)).queryByRole("table")).not.toBeInTheDocument();
+    expect(within(group(v, /^wt v2/)).getByText("No PR has the totals in this group.")).toBeVisible();
+    expect(rows(table(group(v, /^none/), "Rework of the PRs"))[0]).toEqual(["Review rounds", "0", "0", "0"]);
+  });
+
+  it("moves between the tabs with the arrow keys", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(fakeClient({ metricsPrs: () => Promise.resolve(METRICS_PRS) }), RANGE);
+    await within(page(v)).findByRole("region", { name: /^wt v1/ });
+    await user.click(v.getByRole("tab", { name: "Cost" }));
+    await user.keyboard("{ArrowRight}");
+    expect(v.getByRole("tab", { name: "Rework" })).toHaveAttribute("aria-selected", "true");
+    expect(v.getByRole("tab", { name: "Rework" })).toHaveFocus();
+    await user.keyboard("{ArrowRight}");
+    expect(v.getByRole("tab", { name: "Time" })).toHaveAttribute("aria-selected", "true");
+    await user.keyboard("{ArrowLeft}");
+    expect(v.getByRole("tab", { name: "Rework" })).toHaveAttribute("aria-selected", "true");
+  });
+
   it("loads again for a new range", async () => {
     const prs = vi.fn(() => Promise.resolve(METRICS_PRS));
     const v = view(fakeClient({ metricsPrs: prs }), RANGE);
