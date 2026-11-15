@@ -101,7 +101,7 @@ describe("the merge check", () => {
     expect(lines).toEqual([`merge verdict WT-12: merge at ccccccc`, `merge verdict WT-12: merged ${prUrl} at ccccccc`]);
   });
 
-  // The Quint gap witness runnerHoldsAfterFailedHandoffTest: a handoff run that closes its round at the head and then
+  // The Quint witness runnerHoldsAfterFailedHandoffTest: a handoff run that closes its round at the head and then
   // fails, as after a crash.
   it("holds a PR whose reviewer run of the round failed after it closed the round, and merges after a resume ends it done", async () => {
     const { fake, github, runner, later } = setup([watchRow({ latestRun: run({ id: "run2", kind: "handoff", status: "failed" }) })]);
