@@ -49,6 +49,7 @@ export function fakeClient(overrides: {
   getRun?: WebClient["runs"]["get"];
   createRun?: WebClient["runs"]["create"];
   stopRun?: WebClient["runs"]["stop"];
+  cancelRun?: WebClient["runs"]["cancel"];
   startNow?: WebClient["runs"]["startNow"];
   watches?: WebClient["watches"]["list"];
   getWatch?: WebClient["watches"]["get"];
@@ -196,6 +197,7 @@ export function fakeClient(overrides: {
         overrides.createRun ?? (() => Promise.reject(new Error("not stubbed"))),
       ),
       stop: vi.fn<WebClient["runs"]["stop"]>(overrides.stopRun ?? (() => Promise.reject(new Error("not stubbed")))),
+      cancel: vi.fn<WebClient["runs"]["cancel"]>(overrides.cancelRun ?? (() => Promise.reject(new Error("not stubbed")))),
       startNow: vi.fn<WebClient["runs"]["startNow"]>(overrides.startNow ?? (() => Promise.reject(new Error("not stubbed")))),
     },
     chats: {

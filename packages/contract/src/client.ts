@@ -521,6 +521,10 @@ export function createClient(options: ClientOptions) {
       // pending wakeups end, and the runner gets a run-stopped wakeup.
       // 409 for another status, an ops run, or while a publish of the draft of the run waits for the runner.
       stop: (runId: string) => call("POST", `/runs/${id(runId)}/stop`, s.Run),
+      // The user cancels a queued run that is not an ops run. The run fails with CANCELED_BY_USER, or
+      // CANCELED_BY_OVERSEER for a cancel of the overseer (ADR 0040), and gets stoppedAt: no claim takes it. Its pending
+      // wakeups end. 409 for another status, for example when a claim came first, and for an ops run.
+      cancel: (runId: string) => call("POST", `/runs/${id(runId)}/cancel`, s.Run),
       // The user starts a queued run now, past max_runs: the run gets forcedAt, and the runner gives it a free slot or
       // its one forced slot. A forced run stays forced: a second call gives the run as it is. 409 for a run that is not
       // queued, and for an ops run.
@@ -723,7 +727,7 @@ export function createClient(options: ClientOptions) {
     },
     metrics: {
       // The watches of the team with a merged PR in the range, newest merge first, each with all its runs other than
-      // chat. from defaults to to - 30 days, to to now. 400 when from is after to.
+      // chat and other than a canceled run. from defaults to to - 30 days, to to now. 400 when from is after to.
       prs: (params: s.MetricsQuery) => call("GET", `/metrics/prs${query(params)}`, z.array(s.MetricsPr)),
       // The hints and the handoff shapes of Jev of the team in the range against the final decision, by Jev model and
       // week. The same range and the same 400 as prs.

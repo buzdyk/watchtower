@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import {
+  CANCELED_BY_OVERSEER,
+  CANCELED_BY_USER,
   type Client,
   type CreateUsage,
   drainedError,
@@ -254,6 +256,25 @@ describe("GET /metrics/prs", () => {
     await merge(client, run.watchId!, 1, new Date().toISOString());
     const [pr] = await client.metrics.prs({ team: "WT" });
     expect(pr!.runs.map((r) => r.id)).toEqual([run.id]);
+  });
+
+  it("leaves out a canceled run, and keeps a failed run with the cancel error and no stop and a stopped run with no error", async () => {
+    const { client, db } = await setup();
+    await syncTodo(client);
+    const run = await agentRun(client, "WT-1");
+    await client.runs.update(run.id, { status: "done" });
+    const watchId = run.watchId!;
+    const canceled = await client.watches.startRun(watchId, { kind: "handoff" });
+    expect(await client.runs.cancel(canceled.id)).toMatchObject({ status: "failed", error: CANCELED_BY_USER, stoppedAt: expect.any(String) });
+    const at = new Date().toISOString();
+    const row = (more: { status: "failed"; error: string | null; stoppedAt: string | null }) => ({ id: randomUUID(), watchId, issue: "WT-1", kind: "dev" as const, prompt: "", createdAt: at, updatedAt: at, statusAt: at, ...more });
+    const overseer = row({ status: "failed", error: CANCELED_BY_OVERSEER, stoppedAt: at });
+    const noStop = row({ status: "failed", error: CANCELED_BY_USER, stoppedAt: null });
+    const noError = row({ status: "failed", error: null, stoppedAt: at });
+    await db.insert(runs).values([overseer, noStop, noError]);
+    await merge(client, watchId, 1, new Date().toISOString());
+    const [pr] = await client.metrics.prs({ team: "WT" });
+    expect(new Set(pr!.runs.map((r) => r.id))).toEqual(new Set([run.id, noStop.id, noError.id]));
   });
 
   it("gives 200 for an early to with no from: the default from is not before the year 1", async () => {

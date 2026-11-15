@@ -1142,8 +1142,9 @@ export const Run = z.object({
   // True only for the dev run that Dev on a sighting starts (POST /sightings/:id/decision, action dev).
   // The runner then accepts the live status in SIGHTING_DEV_STATUSES also. False for each other run.
   fromSighting: z.boolean(),
-  // When the user or the overseer stopped the run (POST /runs/:id/stop), or the api stopped it (the issue left its
-  // team). A stopped run is failed, and no later write makes it active again. Null: no one stopped the run.
+  // When the user or the overseer stopped the run (POST /runs/:id/stop) or canceled it (POST /runs/:id/cancel), or the
+  // api stopped it (the issue left its team). A stopped run is failed, and no later write makes it active again. Null:
+  // no one stopped the run. A canceled run has the error CANCELED_BY_USER or CANCELED_BY_OVERSEER (isCanceled).
   stoppedAt: Timestamp.nullable(),
   // The bundle version that the turn of the run loaded (ADR 0034). The claim sets it null. The runner sets it
   // with the change to running of a turn, or alone on the running run of its turn after a claim. Null: the turn
@@ -1320,10 +1321,11 @@ const ChatTitleFacts = {
   extractions: z.object({ filed: z.number().int().min(0), total: z.number().int().min(0) }),
 };
 
-// One item of GET /chats: the title facts, and latestRun: the status of the newest run, null with no run.
+// One item of GET /chats: the title facts, and latestRun: the status, the stop and the error of the newest run, null
+// with no run. isCanceled takes latestRun.
 export const ChatListItem = Chat.extend({
   ...ChatTitleFacts,
-  latestRun: z.object({ status: RunStatus }).nullable(),
+  latestRun: z.object({ status: RunStatus, stoppedAt: Timestamp.nullable(), error: z.string().nullable() }).nullable(),
 });
 
 // The query of GET /chats: the closed chats, or the open ones. Without it: the open ones.
@@ -1566,6 +1568,15 @@ export const HANDOFF_SHAPE_NOT_SET = "the run has no handoff shape";
 export const STOPPED_BY_USER = "Stopped by the user.";
 // The error of a run that the overseer stopped for itself (ADR 0040).
 export const STOPPED_BY_OVERSEER = "Stopped by the overseer.";
+// The error of a queued run that the user canceled (POST /runs/:id/cancel), also through the overseer on behalf of the
+// user (ADR 0040). A canceled run is a stopped run that never had a turn.
+export const CANCELED_BY_USER = "Canceled by the user.";
+// The error of a queued run that the overseer canceled for itself (ADR 0040).
+export const CANCELED_BY_OVERSEER = "Canceled by the overseer.";
+// True for a run that the user or the overseer canceled while it was queued: it is failed, stopped, and has a cancel
+// error.
+export const isCanceled = (run: { stoppedAt: string | null; error: string | null }) =>
+  run.stoppedAt !== null && (run.error === CANCELED_BY_USER || run.error === CANCELED_BY_OVERSEER);
 // The error of the active run of a watch whose issue left its team (ADR 0033): the issue moved to another team, or
 // Linear deleted it. The run stops as in a stop of the user, and the watch ends.
 export const ISSUE_LEFT_TEAM = "The issue left the team of the watch.";
@@ -2996,7 +3007,8 @@ export const MetricsRework = z.object({
   notTaken: z.object({ user: Count, overseer: Count }),
 });
 
-// A watch with a merged PR, and all its runs other than chat, oldest first. createdAt: the time of the watch.
+// A watch with a merged PR, and all its runs other than chat and other than a canceled run (isCanceled), oldest first.
+// createdAt: the time of the watch.
 export const MetricsPr = z.object({
   watchId: Id,
   issue: IssueKey.nullable(),

@@ -1,4 +1,4 @@
-import { CLOSED_STATUSES, RunKind, RunStatus, SightingStatus, WAITING_STATUSES } from "@watchtower/contract";
+import { CANCELED_BY_USER, CLOSED_STATUSES, RunKind, RunStatus, SightingStatus, WAITING_STATUSES } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { inProgressWatch, issue, run, sighting } from "./test/fixtures.ts";
 import {
@@ -221,6 +221,17 @@ describe("the live items", () => {
       ["WT-13", "merge done", "merged", "PrMerged", "/watches/w2"],
       ["WT-15", "no run", "open", "PrOpen", "/watches/w4"],
     ]);
+  });
+
+  it("says canceled in the detail of the PR for a canceled newest run, and keeps the run in the spec state Failed", () => {
+    const canceled = run({ id: "r1", kind: "handoff", status: "failed", error: CANCELED_BY_USER, stoppedAt: "2026-10-21T00:00:00.000Z" });
+    const items = liveItems(MACHINES, {
+      watches: [inProgressWatch({ id: "w1", issue: "WT-12", prUrl: "https://github.com/buzdyk/watchtower/pull/1", latestRun: canceled })],
+      issues: [],
+      sightings: [],
+    });
+    expect(items.pr.map((i) => i.detail)).toEqual(["handoff canceled"]);
+    expect(items.run.map((i) => [i.apiState, i.state])).toEqual([["failed", "Failed"]]);
   });
 
   it("takes the open issues, and the closed issues of an open watch or an open sighting", () => {

@@ -563,7 +563,7 @@ export function chatListItem(overrides: Partial<ChatListItem> = {}): ChatListIte
     titleSource: "prompt",
     titleRefreshing: false,
     extractions: { filed: 0, total: 0 },
-    latestRun: { status: "done" },
+    latestRun: { status: "done", stoppedAt: null, error: null },
     ...overrides,
   });
 }

@@ -1,4 +1,4 @@
-import type { InProgressWatch } from "@watchtower/contract";
+import { isCanceled, type InProgressWatch } from "@watchtower/contract";
 import { latestKindOf } from "./stages.ts";
 import { MACHINES, prState, specState, type Machine, type MachineId } from "./processMap.ts";
 
@@ -19,15 +19,16 @@ export type Mark = { kind: MarkKind; text: string };
 export const healthy = (at: string, now: number): boolean => now - new Date(at).getTime() <= HEARTBEAT_LIMIT_MS;
 
 // The marks of a watch that is not done: what is stuck in its newest run, its PR or its states. Empty: nothing is
-// stuck. A PR that is open while the newest run is a done dev run got no handoff (WT-590, WT-596). now is null when
-// the data is old, for example after a failed load: the data does not tell if a run got a heartbeat or a new status
-// since then, so the marks of time (stale heartbeat, waits long) do not show.
+// stuck. A canceled run gets no Failed mark: the user or the overseer ended it. A PR that is open while the newest run
+// is a done dev run got no handoff (WT-590, WT-596). now is null when the data is old, for example after a failed load:
+// the data does not tell if a run got a heartbeat or a new status since then, so the marks of time (stale heartbeat,
+// waits long) do not show.
 export function marksOf(watch: InProgressWatch, now: number | null, machines: Machine[] = MACHINES): Mark[] {
   const marks: Mark[] = [];
   const run = watch.latestRun;
   if (run) {
     if (run.status === "interrupted") marks.push({ kind: "interrupted", text: "Interrupted" });
-    if (run.status === "failed") marks.push({ kind: "failed", text: "Failed" });
+    if (run.status === "failed" && !isCanceled(run)) marks.push({ kind: "failed", text: "Failed" });
   }
   if (run && now !== null) {
     const since = (at: string) => now - new Date(at).getTime();
