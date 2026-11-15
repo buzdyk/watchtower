@@ -28,8 +28,18 @@ The writes that the feed gives the actor `user` record the actor and the via of 
 question, File, Drop and Fix here of an extraction (the Fix here message has the actor of its extraction), a
 message to a watch or a chat, the start of a watch or a chat, Mark done, the close of a watch after the Drop or
 the File of its last unfiled extraction (`doneBy` and `doneVia`), the stop of a run, and the close of a chat. The
-feed takes the actor and the via from these columns, and `FeedEvent.via` gives the via. A row from
-before the columns has a null via and keeps its actor.
+feed takes the actor and the via from these columns, and `FeedEvent.via` gives the via.
+
+The end of a watch whose issue left its team (`endWatchesOf`,
+[ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md)) has the writer Watch Tower: `doneBy`
+and the `stoppedBy` of each run that it stops get the actor `watchtower` and a null via, and the watch gets the
+`doneReason` `left-team`. The feed does not give this end to the user.
+
+A row from before the columns has a null via and keeps its actor. Exception: migration
+`20261115023315_watch_done_reason` writes the actor `watchtower` into each past end of an issue that left its team
+that it can find. A run that failed with "The issue left the team of the watch." gets `stoppedBy` `watchtower`. A watch
+whose `doneAt` is at most a minute after the stop of such a run gets `doneBy` `watchtower` and the `doneReason`
+`left-team`. A past end that stopped no run keeps the actor `user`.
 
 A run that the overseer stops fails with the error "Stopped by the overseer." (`STOPPED_BY_OVERSEER`). A stop of
 the user, and a stop on behalf of the user, keep the error "Stopped by the user." (`STOPPED_BY_USER`).
