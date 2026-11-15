@@ -489,8 +489,9 @@ export function createClaim({
   }
 
   // Claims one run, and starts its work in a slot. place: maxRuns, a run that is not a chat run, in a slot of maxRuns;
-  // forced, only a forced run, in the forced slot; chat, only a chat run, in no slot. False when the claim gave no run
-  // or stopped: the runner claims no more runs of the place in this tick.
+  // forced, only a forced run, in the forced slot; chat, only a chat run, in no slot. False when the claim gave no run,
+  // stopped, or the chat claim gave a run that is not a chat run: the runner claims no more runs of the place in this
+  // tick.
   async function claimOne(place: Place, stopped: () => boolean): Promise<boolean> {
     const inForced = place === "forced";
     let r: Run | null;
@@ -522,6 +523,12 @@ export function createClaim({
       if (stopped()) return false;
     }
     if (!r) return false;
+    // An api from before the chat claim (WT-929) does not read the chat key, and gives any queued run. The claim set
+    // the run running, so it must run: it takes a slot of maxRuns, also when no slot is free. The chat claims of this
+    // tick stop, so that the other queued runs do not go past maxRuns.
+    const notChat = place === "chat" && r.kind !== "chat";
+    if (notChat) log(`run ${r.id}: the chat claim gave a run of kind ${r.kind ?? "none"}. The run takes a slot of max_runs.`);
+    const at: Place = notChat ? "maxRuns" : place;
     const key = r.issue ?? r.watchId ?? r.chatId!;
     if (slots.working(key)) {
       // 409 RUN_IS_STOPPED: the user stopped the run after the claim, and the api failed it.
@@ -530,7 +537,7 @@ export function createClaim({
         .catch((err) => {
           if (!isStopped(err)) throw err;
         });
-      return true;
+      return !notChat;
     }
     if (inForced) log(`run ${r.id}: the run is forced, and takes the forced slot: max_runs is ${slots.maxRuns()}.`);
     // The claim set the run running. The beats start now, not at the turn: the Linear read can last up to its
@@ -538,8 +545,8 @@ export function createClaim({
     // must not find the run stale. The turn of startRun takes these beats and stops them at its end, before the flush.
     const stopBeats = beat(r.id);
     const claimed = r;
-    slots.claim(key, r.id, (signal) => work(claimed, stopBeats, signal).catch((err) => log(`run ${claimed.id}: ${err}`)), stopBeats, place);
-    return true;
+    slots.claim(key, r.id, (signal) => work(claimed, stopBeats, signal).catch((err) => log(`run ${claimed.id}: ${err}`)), stopBeats, at);
+    return !notChat;
   }
 
   // Holds each queued dev run with an open blocker that has an active dev run and no branch on origin, or with two

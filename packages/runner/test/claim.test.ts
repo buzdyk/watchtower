@@ -355,6 +355,21 @@ describe("createClaim", () => {
       await settled();
     });
 
+    // An api from before the chat claim does not read the chat key, and gives any queued run.
+    it("puts a run that is not a chat run from the chat claim in a slot of maxRuns, and claims no more chat runs in the tick", async () => {
+      const first = run({ id: "scoping-1", kind: "scoping", issue: "WT-301" });
+      const second = run({ id: "scoping-2", kind: "scoping", issue: "WT-302" });
+      const { claim, client, slots, startRun, lines } = claimOf({ chatClaims: [first, second], maxRuns: 1 });
+      startRun.mockImplementation(() => new Promise(() => {}));
+      await claim.claim();
+      const chatClaims = client.runs.claim.mock.calls.filter(([query]) => (query as { chat?: true } | undefined)?.chat);
+      expect(chatClaims).toHaveLength(1);
+      expect(slots.claimed(first.id)).toBe(true);
+      expect(slots.claimed(second.id)).toBe(false);
+      expect(slots.counts()).toEqual({ maxRuns: 1, active: 1, forced: 0, chats: 0 });
+      expect(lines).toContain("run scoping-1: the chat claim gave a run of kind scoping. The run takes a slot of max_runs.");
+    });
+
     it("claims no chat run during a usage-limit pause, a drain or a disk hold", async () => {
       const chatRun = () => run({ kind: "chat" });
       const drained = claimOf({ chatClaims: [chatRun()], drain: drainOf() });
