@@ -70,10 +70,11 @@ export function prRepo(url: string): string | null {
 }
 
 // The repo of a PR by its current name (WT-691): owner/repo in lower case, and the default branch and the name as
-// GitHub gives it (gitHubName) when the runner read them. A URL with the name of the target gets the target with no read of GitHub. Another name gets one read
-// (repoInfo), because the URL can have the name of the target before a move or a rename. A 404 of that read gives repo
-// null: a repo that the runner cannot read is not the target. Null with no target, or for a URL that is not a GitHub
-// PR: the runner takes the PR as a PR of the target. Another failed read throws.
+// GitHub gives it (gitHubName) when the runner read them. A URL with the name of the target gets the target with no
+// read of GitHub. Another name gets one read (repoInfo), because the URL can have the name of the target before a move
+// or a rename. A 404 of that read gives repo null: a repo that the runner cannot read is not the target. Null with no
+// target, or for a URL that is not a GitHub PR: the runner takes the PR as a PR of the target. Another failed read
+// throws.
 export async function currentPrRepo(
   url: string,
   target: string | null | undefined,
