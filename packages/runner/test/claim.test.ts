@@ -656,7 +656,7 @@ describe("createClaim", () => {
         { path: "packages/runner/test/claim.test.ts", added: 110, removed: 10 },
       ];
       const lineCounts = async () => ({ files, paths: files.map((f) => f.path) });
-      const pick = createHandoffShape({ jev, testPaths: () => DEFAULT_TEAM_SETTINGS.testPaths, reviewPaths: () => [], thresholds: () => ({ output: 0.8, light: 0.8, skimMaxLines: 50 }), lineCounts, log: () => {} });
+      const pick = createHandoffShape({ jev, maxRounds: () => 2, testPaths: () => DEFAULT_TEAM_SETTINGS.testPaths, reviewPaths: () => [], thresholds: () => ({ output: 0.8, light: 0.8, skimMaxLines: 50 }), lineCounts, log: () => {} });
       const out = claimOf({ claims: [run({ kind: "handoff", handoffShape: null })], pick });
       await out.claim.claim();
       await Promise.all(out.slots.claimTasks());

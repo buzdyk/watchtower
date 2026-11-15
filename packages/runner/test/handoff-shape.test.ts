@@ -298,8 +298,9 @@ describe("the pick of the shape of a handoff run (the first Contract table of WT
     expect(await pick("run1", input)).toMatchObject({ proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", outputThreshold: 0.6, lightThreshold: 0.65 });
   });
 
-  // WT-921 N1: a settings version that comes during the Jev call gives the shape its cap and its thresholds both.
-  it("a settings version that comes during the Jev call gives the shape the cap and the skimMaxLines of that version", async () => {
+  // WT-921 N1: the cap and the thresholds of a shape come from one version of the settings. The pick reads the settings
+  // before the first await (WT-916), so a version that comes during the Jev call changes neither.
+  it("a settings version that comes during the Jev call changes neither the cap nor the skimMaxLines of the shape", async () => {
     let settings = { ...DEFAULT_TEAM_SETTINGS, maxHandoffRounds: 2, skimMaxLines: 50 };
     const jev = {
       routing: vi.fn(),
@@ -312,7 +313,7 @@ describe("the pick of the shape of a handoff run (the first Contract table of WT
     } satisfies JevPort;
     const lineCounts = async () => ({ files: FILES, paths: FILES.map((f) => f.path) });
     const pick = teamHandoffShape({ jev, settings: () => settings, lineCounts, log: () => {} });
-    expect(await pick("run1", input)).toMatchObject({ maxRounds: 4, skimMaxLines: 80 });
+    expect(await pick("run1", input)).toMatchObject({ maxRounds: 2, skimMaxLines: 50 });
   });
 
   it("a full review path with a Jev answer records the light threshold, and full with the reason review-path", async () => {
@@ -723,6 +724,7 @@ describe("the test files of the pick of the shape", () => {
       reviewPaths: [],
       codeLines: 40,
       testLines: 120,
+      maxRounds: 2,
     });
     expect(HandoffShape.safeParse(shape).success).toBe(true);
     // With no test globs, the same branch is 160 code lines.
@@ -737,7 +739,7 @@ describe("the test files of the pick of the shape", () => {
   it("pickShape gives skim to a branch that the size rule passes, and records the lines that it gets", () => {
     const files = markTests(FIX, TESTS);
     expect(
-      pickShape({ fullHandoff: false, answer: jevAnswer(0.9, 0.5), small: smallBranch(files, 50), thresholds: THRESHOLDS, lines: branchLines(files) }),
+      pickShape({ fullHandoff: false, answer: jevAnswer(0.9, 0.5), small: smallBranch(files, 50), thresholds: THRESHOLDS, lines: branchLines(files), maxRounds: 2 }),
     ).toMatchObject({ review: "skim", reviewReason: "size", codeLines: 40, testLines: 120 });
   });
 
