@@ -105,7 +105,7 @@ describe("watch messages", () => {
         }),
     });
     const nav = v.getByRole("navigation", { name: "Main" });
-    expect(await within(nav).findByRole("link", { name: /^Questions\s*1\s*open$/ })).toBeInTheDocument();
+    expect(await within(nav).findByRole("link", { name: /^Questions\s*1\s*that waits$/ })).toBeInTheDocument();
     await openInbox(v);
     await user.click(v.getByRole("radio", { name: /SQLite file/ }));
     await user.click(v.getByRole("button", { name: "Confirm answer" }));
@@ -169,7 +169,7 @@ describe("watch messages", () => {
         }),
     });
     const nav = v.getByRole("navigation", { name: "Main" });
-    expect(await within(nav).findByRole("link", { name: /^Questions\s*1\s*open$/ })).toBeInTheDocument();
+    expect(await within(nav).findByRole("link", { name: /^Questions\s*1\s*that waits$/ })).toBeInTheDocument();
     await openInbox(v);
     await user.click(v.getByRole("radio", { name: /SQLite file/ }));
     await user.click(v.getByRole("button", { name: "Confirm answer" }));

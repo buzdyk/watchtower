@@ -62,8 +62,8 @@ describe("events", () => {
     ];
     const v = view(fakeClient({ open: async () => [question({ id: "q1" })], feed: async () => ({ events, next: null }) }), "/events");
     const card = await v.findByRole("article", { name: "Store the runs: Asked: Which store?" });
-    // The nav shows the open question, so the page had the open questions.
-    expect((await v.findAllByRole("link", { name: /^Questions\s*1\s*open$/ })).length).toBeGreaterThan(0);
+    // The nav shows the question that waits, so the page had the questions that wait.
+    expect((await v.findAllByRole("link", { name: /^Questions\s*1\s*that waits$/ })).length).toBeGreaterThan(0);
     expect(within(card).queryByText("needs answer")).not.toBeInTheDocument();
     expect(within(card).queryByRole("link", { name: "Answer in the watch" })).not.toBeInTheDocument();
   });
@@ -392,7 +392,7 @@ describe("questions", () => {
     await user.click(within(open).getByRole("radio", { name: "SQLite file Recommended" }));
     await user.click(within(open).getByRole("button", { name: "Confirm answer" }));
     expect(client.questions.answer).toHaveBeenCalledWith("q1", { optionKey: "sqlite", text: null });
-    expect(await v.findByText("No open questions.")).toBeInTheDocument();
+    expect(await v.findByText("No questions that wait.")).toBeInTheDocument();
   });
 
   it("answers with text, and the card leaves the page", async ({ signal }) => {
@@ -408,7 +408,7 @@ describe("questions", () => {
     await user.type(within(open).getByRole("textbox", { name: "Free-text answer" }), "  Postgres ");
     await user.click(within(open).getByRole("button", { name: "Confirm answer" }));
     expect(client.questions.answer).toHaveBeenCalledWith("q1", { optionKey: null, text: "Postgres" });
-    expect(await v.findByText("No open questions.")).toBeInTheDocument();
+    expect(await v.findByText("No questions that wait.")).toBeInTheDocument();
   });
 
   it("takes out the card on a 409 from the answer", async ({ signal }) => {
@@ -422,7 +422,7 @@ describe("questions", () => {
     const open = await card(v);
     await user.click(within(open).getByRole("radio", { name: "Linear agent sessions" }));
     await user.click(within(open).getByRole("button", { name: "Confirm answer" }));
-    expect(await v.findByText("No open questions.")).toBeInTheDocument();
+    expect(await v.findByText("No questions that wait.")).toBeInTheDocument();
     expect(v.queryByRole("alert")).not.toBeInTheDocument();
   });
 
@@ -451,11 +451,11 @@ describe("questions", () => {
     const v = view(fakeClient({ runs: async () => runs, open: async () => [question()], answer: reply }), "/inbox/questions");
     const side = v.getByRole("navigation", { name: "Main" });
     const count = within(side).getByRole("link", { name: /^Questions/ });
-    await waitFor(() => expect(count).toHaveTextContent("1 open"));
+    await waitFor(() => expect(count).toHaveTextContent("1 that waits"));
     const open = await card(v);
     await user.click(within(open).getByRole("radio", { name: "Linear agent sessions" }));
     await user.click(within(open).getByRole("button", { name: "Confirm answer" }));
-    await waitFor(() => expect(count).not.toHaveTextContent("open"));
+    await waitFor(() => expect(count).not.toHaveTextContent("wait"));
   });
 
   it.for(answers)("moves the focus to the next question after %s, and to the page title after the last", async ([_, reply], { signal }) => {
@@ -484,12 +484,12 @@ describe("questions", () => {
     expect(await card(v)).toBeInTheDocument();
     open = [];
     await reload();
-    expect(await v.findByText("No open questions.")).toBeInTheDocument();
+    expect(await v.findByText("No questions that wait.")).toBeInTheDocument();
   });
 
   it("shows the empty state when no question is open", async () => {
     const v = view(fakeClient({ answered: async () => [question({ status: "answered", answer: answer("user") })] }), "/inbox/questions");
-    expect(await v.findByText("No open questions.")).toBeInTheDocument();
+    expect(await v.findByText("No questions that wait.")).toBeInTheDocument();
   });
 });
 
@@ -1471,7 +1471,7 @@ describe("the disk hold on the questions page", () => {
     await act(async () => {});
     open = [];
     await act(async () => changes.change("questions"));
-    expect(await v.findByText("No open questions.")).toBeInTheDocument();
+    expect(await v.findByText("No questions that wait.")).toBeInTheDocument();
     // The next load of the watches waits, and the new ops question is on a watch of NS that the old list does not have.
     gate = new Promise((r) => (release = r));
     list = [...list, watch({ id: "w3", issue: null, team: "NS" })];
@@ -1523,7 +1523,7 @@ describe("the disk hold on the questions page", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const disk = vi.fn(async () => held());
     const v = view(fakeClient({ runs: async () => [run()], open: async () => [], disk }), "/inbox/questions");
-    expect(await v.findByText("No open questions.")).toBeInTheDocument();
+    expect(await v.findByText("No questions that wait.")).toBeInTheDocument();
     await reload();
     expect(disk).not.toHaveBeenCalled();
     expect(hold(v)).toBeNull();
@@ -1550,7 +1550,7 @@ describe("the disk hold on the questions page", () => {
     expect(await v.findByText(/^Disk space of/)).toBeInTheDocument();
     open = [];
     await reload();
-    expect(await v.findByText("No open questions.")).toBeInTheDocument();
+    expect(await v.findByText("No questions that wait.")).toBeInTheDocument();
     expect(hold(v)).toBeNull();
     const calls = disk.mock.calls.length;
     await reload(2 * CLOCK_MS);
@@ -1662,7 +1662,7 @@ describe("the new count on the inbox pages", () => {
 
     open = [question(), question({ id: "q2", question: "Which port?", createdAt: "2026-10-20T10:30:00.000Z" })];
     await reload();
-    await waitFor(() => expect(status).toHaveTextContent("2 open questions, 1 new."));
+    await waitFor(() => expect(status).toHaveTextContent("2 questions that wait, 1 new."));
 
     const changed = watchChanges(status);
     const loads = client.questions.list.mock.calls.length;
@@ -1681,14 +1681,14 @@ describe("the new count on the inbox pages", () => {
 
     open = [question(), question({ id: "q2", question: "Which port?" })];
     await reload();
-    await waitFor(() => expect(status).toHaveTextContent("2 open questions, 1 new."));
+    await waitFor(() => expect(status).toHaveTextContent("2 questions that wait, 1 new."));
     const before = status.firstElementChild;
 
     // q2 goes and q3 comes: the text is the same, but the node is new, so a screen reader reads it.
     open = [question(), question({ id: "q3", question: "Which shell?" })];
     await reload();
     await v.findByRole("article", { name: "Which shell?" });
-    expect(status).toHaveTextContent("2 open questions, 1 new.");
+    expect(status).toHaveTextContent("2 questions that wait, 1 new.");
     expect(status.firstElementChild).not.toBe(before);
   });
 });
