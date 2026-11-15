@@ -8,11 +8,15 @@ job, so the job uses no GitHub-hosted minutes.
 The check runs on each PR and on each push to `main`. It runs `pnpm install --frozen-lockfile`,
 `pnpm -r typecheck` and `pnpm test`, with Node 22 and pnpm 12. A failed test makes the check red.
 `pnpm test` runs 2 packages at a time, each with at most 2 vitest workers (`VITEST_MAX_WORKERS=2`).
-The cap applies to each vitest, not only to `pnpm test`: the `vitest.config.ts` of each package
-(`packages/web/vite.config.ts` for web) sets `maxWorkers` from `vitest.shared.ts`, which reads
-`VITEST_MAX_WORKERS` and is 2 when it is not set. A targeted `vitest run <file>` gets the cap too.
-The runner gives `VITEST_MAX_WORKERS=2` to the env of each run.
 `make test` runs the same `pnpm test` in a checkout, without the state of make in its env.
+
+The cap applies to each vitest that starts in a package directory, also a targeted
+`vitest run <file>`. The `vitest.config.ts` of each package sets `maxWorkers` from
+`vitest.shared.ts`. For web, the config is `packages/web/vite.config.ts`. With `VITEST_MAX_WORKERS`
+unset or empty, the cap is 2. A positive integer sets the cap. Another value stops vitest with an
+error. The repo root has no vitest config: a vitest that starts there uses the default of vitest,
+about one worker for each core, when `VITEST_MAX_WORKERS` is not set. The runner gives
+`VITEST_MAX_WORKERS=2` to the env of each run. `test/vitest-cap.sh` checks the cap of each package.
 
 The repo variable `CI_RUNNER` selects the runner. A change of the variable needs no commit.
 The case of the value does not matter.
