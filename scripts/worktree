@@ -62,6 +62,14 @@
 # worktree, e.g. after a SIGKILL before git worktree add, changes nothing: the run makes the
 # worktree as new.
 #
+# The lock: each run holds a flock on <git common dir>/watchtower-worktree-making/<key>@lock from
+# before its checks to its exit. A second run with the same NAME fails, and does not change the
+# worktree. A run that finds $BRANCH in a worktree with a marker takes the lock of that worktree
+# first. When another run holds it, that worktree is being made: the run fails and does not
+# remove it. A SIGKILL frees the lock, so a marker with a free lock is of a cut make. With no
+# flock on the host, the script takes no lock, and a worktree with a marker makes the run fail
+# with the path: remove it by hand, or install flock.
+#
 # The bin check: a PATH lookup skips an entry that is not an executable file, e.g. a directory.
 # npx (npm exec) and the lifecycle scripts put the node_modules/.bin of each ancestor directory
 # on PATH, and a worktree is under repos/watchtower and /workspace. So a bin of the worktree that
@@ -139,6 +147,28 @@ making_dir="$common/watchtower-worktree-making"
 making_key() { echo "${1//\//:}"; }
 making_marker() { echo "$making_dir/$(making_key "$1")"; }
 marker=$(making_marker "$NAME")
+# making_lock <path under .worktrees/>: the lock file of the make of that worktree. '@' is not in a
+# key, so a lock file is never a marker.
+making_lock() { echo "$making_dir/$(making_key "$1")@lock"; }
+
+# The lock of this make: a flock on the lock file of $NAME, from before the checks of $WT to the
+# exit. fd 9 holds it, fd 8 holds the lock of the worktree of $BRANCH (see below). A SIGKILL frees
+# the lock: a marker with a free lock is of a cut make, a marker with a held lock is of a make that
+# runs. The commands that can stay after the script, e.g. a hook of git or a process of pnpm, get
+# no fd 8 and 9 (8>&- 9>&-): they must not keep the lock after a SIGKILL of the script. With no
+# flock on the host, the script does not lock, and does not remove a worktree that has a marker.
+mkdir -p "$making_dir"
+locking=""
+if command -v flock >/dev/null 2>&1; then
+  locking=1
+  exec 9>"$(making_lock "$NAME")" || fail "cannot write the lock file $(making_lock "$NAME")."
+  flock -n 9 ||
+    fail "another make worktree of NAME=$NAME runs: it makes $WT. Wait for its end, then run make worktree again."
+fi
+# no_flock <worktree> <its marker>: fail, because with no flock a marker can be of a make that runs.
+no_flock() {
+  fail "$1 has a making marker ($2), and flock is missing: the script cannot tell a cut make from a make that runs, so it does not remove $1. When no make worktree runs for it, remove it by hand (git worktree remove -f -f $1, then rm -f $2), or install flock. Then run make worktree again."
+}
 
 # remove_half_made <worktree> <its marker>: remove a worktree that a cut run left, so that the
 # script makes .worktrees/$NAME again. The branch stays.
@@ -152,7 +182,9 @@ remove_half_made() {
   rm -f "$2"
 }
 
+# This run holds the lock of $NAME: no other make makes $WT now, so a marker is of a cut make.
 if [[ -e "$WT" && -f "$marker" ]]; then
+  [[ -n "$locking" ]] || no_flock "$WT" "$marker"
   remove_half_made "$WT" "$marker"
 fi
 if [[ -e "$WT" ]]; then
@@ -193,10 +225,19 @@ if [[ -n "$other" ]]; then
   fi
   [[ "$other_real/" == "$worktrees_real/"?* ]] ||
     fail "the branch $BRANCH is checked out in $other, which is not a worktree under .worktrees/. Check out another branch there, then run make worktree again."
-  other_marker=$(making_marker "${other_real#"$worktrees_real"/}")
+  other_rel="${other_real#"$worktrees_real"/}"
+  other_marker=$(making_marker "$other_rel")
   if [[ -f "$other_marker" ]]; then
-    remove_half_made "$other" "$other_marker"
-    other=""
+    [[ -n "$locking" ]] || no_flock "$other" "$other_marker"
+    # A marker with a held lock: another make makes that worktree now.
+    exec 8>"$(making_lock "$other_rel")" || fail "cannot write the lock file $(making_lock "$other_rel")."
+    flock -n 8 ||
+      fail "the branch $BRANCH is checked out in $other, and another make worktree makes that worktree now. Wait for its end, then run make worktree again."
+    # That make can end between the read of the marker and the flock: read the marker again.
+    if [[ -f "$other_marker" ]]; then
+      remove_half_made "$other" "$other_marker"
+      other=""
+    fi
   fi
 fi
 if [[ -n "$other" ]]; then
@@ -345,7 +386,7 @@ add_worktree() {
   add_rc=""
   adding=1
   # One list, as in make_branch.
-  git worktree add "$@" && add_rc=0 || add_rc=$?
+  git worktree add "$@" 8>&- 9>&- && add_rc=0 || add_rc=$?
   rc=$add_rc
   [[ $rc -ne 0 ]] || return 0
   signal_stop "$rc"
@@ -354,7 +395,6 @@ add_worktree() {
 }
 
 # The making marker, before the fetch and git worktree add. See the header.
-mkdir -p "$making_dir"
 : >"$marker"
 marked=1
 
@@ -367,12 +407,12 @@ if [[ "${WORKTREE_SKIP_FETCH:-}" != 1 ]] && git remote get-url origin >/dev/null
   fetch_rc=0
   fetch_out=
   if fetch_log=$(mktemp 2>/dev/null); then
-    GIT_TERMINAL_PROMPT=0 timeout "${WORKTREE_FETCH_TIMEOUT:-60}" git fetch --quiet origin >"$fetch_log" 2>&1 ||
+    GIT_TERMINAL_PROMPT=0 timeout "${WORKTREE_FETCH_TIMEOUT:-60}" git fetch --quiet origin >"$fetch_log" 2>&1 8>&- 9>&- ||
       fetch_rc=$?
     fetch_out=$(<"$fetch_log")
     rm -f "$fetch_log"
   else
-    GIT_TERMINAL_PROMPT=0 timeout "${WORKTREE_FETCH_TIMEOUT:-60}" git fetch --quiet origin >&2 ||
+    GIT_TERMINAL_PROMPT=0 timeout "${WORKTREE_FETCH_TIMEOUT:-60}" git fetch --quiet origin >&2 8>&- 9>&- ||
       fetch_rc=$?
   fi
   if [[ $fetch_rc -eq 0 ]]; then
@@ -432,7 +472,7 @@ if git show-ref --verify --quiet "refs/heads/$BRANCH"; then
           parent_dir "$REPLY"
         done
       done
-      if ff_out=$(git -C "$WT" merge --ff-only --quiet "refs/remotes/origin/$BRANCH" 2>&1); then
+      if ff_out=$(git -C "$WT" merge --ff-only --quiet "refs/remotes/origin/$BRANCH" 2>&1 8>&- 9>&-); then
         [[ -z "$ff_out" ]] || printf '%s\n' "$ff_out" >&2
         echo "    fast-forwarded $BRANCH to origin/$BRANCH"
       else
@@ -546,7 +586,7 @@ echo "    compose project $PROJECT, api on port $api_port, web on port $web_port
 
 if [[ "${WORKTREE_SKIP_INSTALL:-}" != 1 ]]; then
   # install-deps logs its own failure. The undo removes the worktree and the branch.
-  INSTALL_DEPS_NAME=scripts/worktree "$here/install-deps" "$WT" || exit 1
+  INSTALL_DEPS_NAME=scripts/worktree "$here/install-deps" "$WT" 8>&- 9>&- || exit 1
   check_bins "$ROOT/$WT" "The script removes $WT. Run make worktree again: it runs pnpm install --frozen-lockfile again."
 fi
 
@@ -570,7 +610,7 @@ else
   bundle_out=$(cd "$ROOT/$WT" && WATCHTOWER_API_URL="$primary_url" \
     WATCHTOWER_TOKEN="${WATCHTOWER_TOKEN:-$(env_of "$ROOT/.env" WATCHTOWER_TOKEN)}" \
     BUNDLE_ROOT="$ROOT/$WT" BUNDLE_SEED_FILE="$ROOT/$WT/.bundles/wt.json" \
-    timeout -k 5 "${WORKTREE_BUNDLE_TIMEOUT:-30}" "$bundle_tsx" "$bundle_cmd" export 2>&1) || bundle_rc=$?
+    timeout -k 5 "${WORKTREE_BUNDLE_TIMEOUT:-30}" "$bundle_tsx" "$bundle_cmd" export 2>&1 8>&- 9>&-) || bundle_rc=$?
   if [[ $bundle_rc -eq 0 ]]; then
     echo "    $bundle_out from the primary api at $primary_url"
   else

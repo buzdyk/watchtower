@@ -797,6 +797,8 @@ out=$(PATH="$tmp/straybin:$PATH" WORKTREE_SKIP_INSTALL= mw NAME=lock-stray 2>&1)
 stray=$(cat "$tmp/stray.pid" 2>/dev/null)
 check "a process that pnpm leaves running: exit 0, the process does not have the lock fd" \
   '[ $rc -eq 0 ] && grep -q -- " -> " "$tmp/stray.fds" && ! grep -q worktree-install.lock "$tmp/stray.fds"'
+check "a process that pnpm leaves running: the process does not have the lock fd of make worktree" \
+  '[ $rc -eq 0 ] && grep -q -- " -> " "$tmp/stray.fds" && ! grep -q watchtower-worktree-making "$tmp/stray.fds"'
 out=$(pm NAME=lock-after-stray 2>&1); rc=$?
 check "a process that pnpm leaves running: the next install does not wait" \
   '[ $rc -eq 0 ] && [[ $out != *"waiting for another pnpm install"* ]]'
@@ -1337,6 +1339,32 @@ check "the removal of a half-made worktree fails: exit 1, a message with the pat
 out=$(mw NAME=stuck 2>&1); rc=$?
 check "the removal of a half-made worktree fails: the next run removes it and makes it again" \
   '[ $rc -eq 0 ] && [[ $out == *"WARN: worktree: .worktrees/stuck is half-made (a make was cut); removing it and making it again."* ]] && [[ $out != *"no change"* ]] && [ ! -e "$making/stuck" ]'
+
+# The lock: a make worktree that runs holds a flock for its NAME. A second make of the same NAME
+# fails and does not change the worktree. After a SIGKILL of the first make, the lock is free and
+# the next make removes the half-made worktree and makes it again.
+live_wt="$repo/.worktrees/live"
+: >"$tmp/cut-log"
+cut_start "$tmp/live.out" CUT_HANG=1 NAME=live
+wait_for "$tmp/cut-log" "install $live_wt"
+out=$(mw NAME=live 2>&1); rc=$?
+check "a make of the same NAME while a make runs: exit 1, a message that names the worktree, the worktree of the first make stays" \
+  '[ $rc -ne 0 ] && [[ $out == *"scripts/worktree: another make worktree of NAME=live runs: it makes .worktrees/live."* ]] && [[ $out != *WARN* ]] && [ -d "$live_wt" ] && [ -f "$making/live" ] && [ -f "$live_wt/.env" ] && git -C "$repo" show-ref --verify --quiet refs/heads/live'
+kill -KILL -- -"$cut_pid"; wait "$cut_pid" 2>/dev/null
+out=$(mw NAME=live 2>&1); rc=$?
+check "a make of the same NAME after a SIGKILL of the first make: the half-made worktree goes and is made again" \
+  '[ $rc -eq 0 ] && [[ $out == *"WARN: worktree: .worktrees/live is half-made (a make was cut); removing it and making it again."* ]] && [[ $out == *"==> .worktrees/live on the local branch live"* ]] && [ ! -e "$making/live" ] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$live_wt" ]'
+# The same BRANCH under another NAME: the worktree of the branch is being made, and stays.
+live_ha="$repo/.worktrees/live-ha"
+cut_start "$tmp/live-ha.out" CUT_HANG=1 NAME=live-ha BRANCH=live-sb
+wait_for "$tmp/cut-log" "install $live_ha"
+out=$(mw NAME=live-hb BRANCH=live-sb 2>&1); rc=$?
+check "a make of the same BRANCH under another NAME while a make runs: exit 1, a message that names that worktree, it stays" \
+  '[ $rc -ne 0 ] && [[ $out == *"scripts/worktree: the branch live-sb is checked out in $live_ha, and another make worktree makes that worktree now."* ]] && [[ $out != *WARN* ]] && [ -d "$live_ha" ] && [ -f "$making/live-ha" ] && [ ! -e "$repo/.worktrees/live-hb" ] && [ "$(git -C "$live_ha" branch --show-current)" = live-sb ]'
+kill -KILL -- -"$cut_pid"; wait "$cut_pid" 2>/dev/null
+out=$(mw NAME=live-hb BRANCH=live-sb 2>&1); rc=$?
+check "a make of the same BRANCH under another NAME after a SIGKILL of the first make: that worktree goes, .worktrees/<name> on the branch" \
+  '[ $rc -eq 0 ] && [[ $out == *"WARN: worktree: $live_ha is half-made (a make was cut); removing it and making it again."* ]] && [ ! -e "$live_ha" ] && [ ! -e "$making/live-ha" ] && [ "$(git -C "$repo/.worktrees/live-hb" branch --show-current)" = live-sb ] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$repo/.worktrees/live-hb" ]'
 
 # Errors.
 out=$(mw 2>&1); rc=$?
