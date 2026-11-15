@@ -1451,8 +1451,8 @@ describe("migrations", { timeout: 60_000 }, () => {
     expect(pending.map((p: { chatId: string }) => p.chatId).sort()).toEqual(["closed", "open"]);
   });
   // An older version keeps its value: a version does not change (ADR 0036). The open watch of the old test PR of the
-  // team becomes done.
-  it("give each team whose current settings version has a releaseTestPr a new version with releaseCheckWrites on, and log it", async () => {
+  // team becomes done, and its active run stops.
+  it("give each team whose current settings version has a releaseTestPr a new version with releaseCheckWrites on, end the watch of the old test PR, stop its active run, and log it", async () => {
     const db = emptyDb();
     await migrate(db, migrationsUpTo("20261115142026_chat_summary_title"), silent);
     await db.execute(sql`DELETE FROM team_settings_versions`);
@@ -1481,6 +1481,20 @@ describe("migrations", { timeout: 60_000 }, () => {
     for (const [id, issue, team, prUrl, doneAt] of watchRows) {
       await db.execute(sql`INSERT INTO watches (id, issue, team, created_at, pr_url, done_at) VALUES (${id}, ${issue}, ${team}, ${at}, ${prUrl}, ${doneAt})`);
     }
+    // The waiting run of wtest stops as stopRun stops it, and its Fix here message is withdrawn. The waiting run of
+    // wother does not change.
+    for (const [id, watchId, issue] of [["rtest", "wtest", "WT-1"], ["rother", "wother", "WT-2"]]) {
+      await db.execute(
+        sql`INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at, status_at, turn_wakeup_id, forced_at) VALUES (${id}, ${watchId}, ${issue}, 'handoff', '', 'waiting', ${at}, ${at}, ${at}, 'turn', ${at})`,
+      );
+      await db.execute(sql`INSERT INTO messages (id, watch_id, author, text, created_at) VALUES (${`m-${id}`}, ${watchId}, 'user', 'Fix here', ${at})`);
+      await db.execute(
+        sql`INSERT INTO extractions (id, watch_id, run_id, title, body, team, status, created_at, fix_message_id) VALUES (${`x-${id}`}, ${watchId}, ${id}, 't', 'b', 'WT', 'fixing', ${at}, ${`m-${id}`})`,
+      );
+      await db.execute(
+        sql`INSERT INTO wakeups (id, run_id, reason, ref_id, created_at) VALUES (${`q-${id}`}, ${id}, 'question-answered', 'q', ${at}), (${`c-${id}`}, ${id}, 'chat-reply', ${`m-${id}`}, ${at}), (${`s-${id}`}, ${id}, 'send-replies', 'r', ${at})`,
+      );
+    }
     const logged: string[] = [];
     await migrate(db, migrationsFolder, (line) => logged.push(line));
     const after = await rows(db, sql`SELECT team, number, note, settings FROM team_settings_versions ORDER BY team, number`);
@@ -1496,13 +1510,51 @@ describe("migrations", { timeout: 60_000 }, () => {
     expect(logged).toContain(
       `migration: watch wtest of WT-1 on the old test PR ${pr(123)} is done: the runner does not merge the PR, but the merge check no longer holds it from a merge. Close the PR by hand.`,
     );
-    expect(logged.filter((line) => line.includes("watch "))).toHaveLength(1);
+    expect(logged.filter((line) => line.startsWith("migration: watch "))).toHaveLength(1);
     const watched = await rows(db, sql`SELECT id, done_at IS NOT NULL AS done, done_by, done_via, done_reason FROM watches ORDER BY id`);
     expect(watched).toEqual([
       { id: "nother", done: false, done_by: null, done_via: null, done_reason: null },
       { id: "wdone", done: true, done_by: null, done_via: null, done_reason: null },
       { id: "wother", done: false, done_by: null, done_via: null, done_reason: null },
       { id: "wtest", done: true, done_by: "watchtower", done_via: null, done_reason: null },
+    ]);
+    expect(logged).toContain("migration: run rtest of WT-1 on the watch wtest of the old test PR is stopped: the watch becomes done.");
+    expect(logged.filter((line) => line.startsWith("migration: run "))).toHaveLength(1);
+    const stopped = await rows(
+      db,
+      sql`SELECT id, status, error, stopped_at IS NOT NULL AS stopped, stopped_by, stopped_via, turn_wakeup_id, forced_at IS NULL AS unforced FROM runs ORDER BY id`,
+    );
+    expect(stopped).toEqual([
+      { id: "rother", status: "waiting", error: null, stopped: false, stopped_by: null, stopped_via: null, turn_wakeup_id: "turn", unforced: false },
+      {
+        id: "rtest",
+        status: "failed",
+        error: "WT-926: the watch of the old test PR ended.",
+        stopped: true,
+        stopped_by: "watchtower",
+        stopped_via: null,
+        turn_wakeup_id: null,
+        unforced: true,
+      },
+    ]);
+    // The wakeups that start a turn get an ack with delivered false; send-replies stays, as in stopRun.
+    const woken = await rows(db, sql`SELECT run_id, reason, ref_id, acked_at IS NOT NULL AS acked, delivered FROM wakeups ORDER BY run_id, reason`);
+    expect(woken).toEqual([
+      { run_id: "rother", reason: "chat-reply", ref_id: "m-rother", acked: false, delivered: true },
+      { run_id: "rother", reason: "question-answered", ref_id: "q", acked: false, delivered: true },
+      { run_id: "rother", reason: "send-replies", ref_id: "r", acked: false, delivered: true },
+      { run_id: "rtest", reason: "chat-reply", ref_id: "m-rtest", acked: true, delivered: false },
+      { run_id: "rtest", reason: "question-answered", ref_id: "q", acked: true, delivered: false },
+      { run_id: "rtest", reason: "run-stopped", ref_id: "rtest", acked: false, delivered: true },
+      { run_id: "rtest", reason: "send-replies", ref_id: "r", acked: false, delivered: true },
+    ]);
+    const fixes = await rows(
+      db,
+      sql`SELECT x.id, x.status, m.withdrawn_at IS NOT NULL AS withdrawn FROM extractions x JOIN messages m ON m.id = x.fix_message_id ORDER BY x.id`,
+    );
+    expect(fixes).toEqual([
+      { id: "x-rother", status: "fixing", withdrawn: false },
+      { id: "x-rtest", status: "unfiled", withdrawn: true },
     ]);
   });
 });
