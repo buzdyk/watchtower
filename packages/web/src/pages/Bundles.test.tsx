@@ -407,7 +407,7 @@ describe("the editor", () => {
     });
   });
 
-  it("shows the fields of the open file beside the list, and asks for a pick while no file is open", async ({ signal }) => {
+  it("asks for a pick while no file is open, puts the file list and the open file in the two children of the editor, and the note and Save in the save form", async ({ signal }) => {
     const user = setupUser(signal);
     const v = view(wt(), "/settings/bundles/wt/edit");
     const files = await editor(v);

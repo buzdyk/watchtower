@@ -195,3 +195,11 @@ describe("sticky save bars", () => {
     for (const bar of bars) expect(valueOf(`html:has(${bar})`, "scroll-padding-bottom"), bar).toBeDefined();
   });
 });
+
+describe("the bundle pages", () => {
+  it("the editor of a bundle has two columns on a wide screen and a sticky save bar", () => {
+    expect(css).toMatch(/\.bundle-save-bar\s*\{[^}]*position:\s*sticky[^}]*bottom:\s*0/);
+    expect(css).toMatch(/@media \(min-width: 900px\)\s*\{\s*\.bundle-editor\s*\{[^}]*grid-template-columns/);
+    expect(css).toMatch(/button\.primary,\s*a\.primary\s*\{/);
+  });
+});

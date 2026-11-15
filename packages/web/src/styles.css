@@ -2442,21 +2442,18 @@ a.secondary {
   margin-top: 0;
 }
 
-/* The note and Save stay at the bottom of the screen while the content scrolls. */
+/* The note and Save stay at the bottom of the screen while the content scrolls. They are on one line, under the
+   messages of a save. */
 .bundle-save-bar {
   position: sticky;
   bottom: 0;
   z-index: 5;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
   margin-top: var(--space-5);
   padding: var(--space-3) 0;
   background: var(--gray-1);
   border-top: 1px solid var(--gray-6);
-}
-
-/* The note and Save on one line, under the messages of a save. */
-.bundle-save-bar {
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: end;
 }
 
 .bundle-save-bar > :not(.field, .actions) {
