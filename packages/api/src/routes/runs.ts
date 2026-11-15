@@ -259,9 +259,7 @@ export async function toRuns(store: Reader, rows: RunRead[]): Promise<Run[]> {
 // The runner sends the stack report of a worktree to the newest run of the worktree, over all watches and chats
 // (ADR 0010). An older run of the worktree keeps a stale report, so a run gives its report only while it is the newest
 // run of its worktree (Run.stack). The newest run: the highest createdAt, then seq, as in the order of GET /runs.
-// The runner finds a worktree by its name, and two strings can name one directory, so the check compares the names
-// (worktreeName), not the strings (WT-899). The runner also uses the name only when the path is in .worktrees/ of its
-// repo. The api does not do this check: it cannot read the paths of the host.
+// The check compares the worktree names (worktreeName), not the strings (WT-899).
 const newer = alias(runs, "newer_runs");
 
 // True when the run of the row has a worktree, and no run with the same worktree name is newer. The check is on each
