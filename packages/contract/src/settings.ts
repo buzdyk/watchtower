@@ -74,7 +74,8 @@ export const TeamSettings = z.strictObject({
   // the handoff call gives the lines of the test files apart. A path that no glob matches counts as code. Each pick
   // reads them.
   testPaths: z.array(HoldGlob),
-  // The most agent turns of the runner at a time. The --max-runs flag of serve goes over it.
+  // The most agent turns of the runner at a time, besides the forced slot and the chat turns. The --max-runs flag of
+  // serve goes over it.
   maxRuns: z.number().int().min(1).max(INT4_MAX),
   // True: a check run gets the test tools, which write only to the test PR of the release checks, the open PR of
   // RELEASE_TEST_BRANCH, and its watch (ADR 0027). False: a check run only reads.

@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
-import { ApiRequestError, ApiTimeoutError, BUNDLE_LOADED_DIRS, type BundleVersion, type Client, createClient } from "@watchtower/contract";
+import { ApiRequestError, ApiTimeoutError, BUNDLE_LOADED_DIRS, type BundleVersion, bundleSkills, type Client, createClient } from "@watchtower/contract";
 import { checkoutTop, SEED_TEAM, seedFilePath } from "./bundle-seed.ts";
 
 // The bundle:export command (ADR 0034, Git): make skills writes the current version of the bundle of WT into the
@@ -112,10 +112,6 @@ const removeEmptyDirs = (root: string, path: string) => {
 
 const inLoadedDirs = (path: string) => BUNDLE_LOADED_DIRS.some((dir) => path.startsWith(dir));
 
-// The name of each skill of the version: a directory of docs/skills/ with a SKILL.md.
-const skillNames = (paths: string[]) =>
-  paths.filter((p) => p.startsWith(SKILLS_DIR) && p.slice(SKILLS_DIR.length).split("/").length === 2 && p.endsWith("/SKILL.md")).map((p) => p.split("/")[2]!);
-
 // True when each entry under the directory, at any depth, is a directory or one of the paths. rel is from the root.
 const holdsOnly = (root: string, rel: string, paths: Set<string>): boolean =>
   readdirSync(join(root, rel), { withFileTypes: true }).every((entry) => {
@@ -135,7 +131,7 @@ export function writeSkills(root: string, version: BundleVersion): SkillsResult 
   const files = version.files
     .filter((f) => inLoadedDirs(f.path) || !outside.push(f.path))
     .filter((f) => !(tracked.has(f.path) && skipped.push(f.path)));
-  const links = skillNames(files.map((f) => f.path))
+  const links = bundleSkills(files.map((f) => f.path))
     .map((name) => `${LINKS_DIR}${name}`)
     .filter((link) => !(tracked.has(link) && skipped.push(link)));
   const { manifest: old, warning } = readManifest(root);
