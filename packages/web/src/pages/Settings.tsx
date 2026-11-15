@@ -23,6 +23,7 @@ import {
   changedKeys,
   EFFORT_LABELS,
   MODEL_KINDS,
+  runModelEntries,
   runModelText,
   holdGlobErrors,
   SETTING_GROUPS,
@@ -746,14 +747,14 @@ function Changes({ before, after, number }: { before: TeamSettings | null; after
 // The value of a key. A list shows each item on its own line, and run models each kind on its own line.
 function Value({ value }: { value: TeamSettings[SettingKey] }) {
   if (value !== null && typeof value === "object" && !Array.isArray(value)) {
-    const entries = Object.entries(value);
+    const entries = runModelEntries(value);
     if (entries.length === 0) return <code>none</code>;
     return (
       <ul className="settings-list">
         {entries.map(([kind, entry]) => (
           <li key={kind}>
             <code>
-              {kind}: {runModelText(entry!)}
+              {kind}: {runModelText(entry)}
             </code>
           </li>
         ))}
