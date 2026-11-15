@@ -92,9 +92,12 @@ Two files are hold paths of ADR 0021, in the default list and in `merge_hold_pat
 - `packages/runner/src/pr-url.ts`: the PR number and the repo of a URL, and the test PR match. The
   gate of the test tools and the hold of the merge check use them.
 
-The files that wire the gate into the runner, `packages/runner/src/runner.ts` and
-`packages/runner/src/repos.ts`, are not hold paths, as with the publish check of
+Four files wire the gate into the runner: `packages/runner/src/runner.ts`,
+`packages/runner/src/repos.ts`, `packages/runner/src/agent-turn.ts` and
+`packages/runner/src/tools.ts`. The first three are not hold paths, as with the publish check of
 [ADR 0026](0026-the-runner-process-publishes-each-done-release-to-github-and-linear.md).
+`tools.ts` holds the tool lists of the runs, so it is a default hold path of
+[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md).
 
 A write that the test tools do not cover is still `needs-user`. The prompt of the check run says
 this. A run that a test tool starts goes on after the check run ends. The check result stays as the
