@@ -568,7 +568,7 @@ export function createClaim({
       const holder = err instanceof ApiRequestError && err.status === 409 ? RunnerLease.safeParse(err.raw) : undefined;
       if (holder?.success) {
         log(
-          `claim: the runner cannot report the state of its claim. The runner with pid ${holder.data.pid} holds the lease until ${holder.data.expiresAt}, and the report did not go to the api. The next claim tries again.`,
+          `claim: the runner cannot report the state of its claim. The runner with pid ${holder.data.pid} holds the lease until ${holder.data.expiresAt}, and the api did not store the report. The next claim tries again.`,
         );
         return;
       }

@@ -317,7 +317,9 @@ describe("createClaim", () => {
       await expect(claim.claim()).resolves.toBeUndefined();
       const failed = lines.filter((l) => l.startsWith("claim: the runner cannot report the state of its claim."));
       expect(failed).toHaveLength(1);
-      expect(failed[0]).toContain(`The runner with pid ${holder.pid} holds the lease until ${holder.expiresAt}`);
+      expect(failed[0]).toContain(
+        `The runner with pid ${holder.pid} holds the lease until ${holder.expiresAt}, and the api did not store the report. The next claim tries again.`,
+      );
       expect(client.runs.claim).toHaveBeenCalled();
     });
   });
