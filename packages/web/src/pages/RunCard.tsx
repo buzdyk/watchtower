@@ -452,7 +452,7 @@ function usePrLimitWait(run: Run | undefined): OpenPrs | null {
 }
 
 const prLimitText = (open: OpenPrs) =>
-  `Waiting for an open PR to merge or close: ${prLimitReason(open)}. A dev run that runs and has no PR yet counts as an open PR.`;
+  `Waiting for an open PR to merge or close: ${prLimitReason(open)}. A dev run that runs or is interrupted and has no PR yet counts as an open PR.`;
 
 // The command that resumes the Agent SDK session of the run in a terminal of the devcontainer. The SDK stores the
 // session under ~/.claude/projects/ in a folder for the directory of the run, so the command starts in cwd. The API

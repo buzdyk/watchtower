@@ -214,6 +214,16 @@ describe("createClaim", () => {
       ]);
     });
 
+    // The poll resumes an interrupted dev run. It counts while it is interrupted, so that a later resume does not go
+    // past the limit.
+    it("claims with skipDev at the limit when a watch with no PR has an interrupted dev run", async () => {
+      const interrupted = { ...openPr(5), prUrl: null, latestRun: run({ kind: "dev", status: "interrupted" }) } as InProgressWatch;
+      const { claim, client } = claimOf({ maxOpenPrs: () => 1, inProgress: async () => [interrupted] });
+      await claim.claim();
+      expect(slotClaims(client)[0]).toEqual([{ runner: RUNNER, skipDev: true }]);
+      expect(client.runner.report).toHaveBeenCalledWith(expect.objectContaining({ openPrs: { count: 1, limit: 1 } }));
+    });
+
     // The limit comes from the settings of the runner. With no count, the claim fails closed.
     it("claims with skipDev when the first read fails, reports no count, and logs it once", async () => {
       const { claim, client, lines, clock } = claimOf({

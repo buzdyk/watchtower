@@ -40,6 +40,11 @@ describe("openPrWatches", () => {
     expect(count([watch("7"), watch("8", { issue: null })])).toBe(1);
   });
 
+  // The poll resumes an interrupted dev run. A failed resume ends the count of the runner, so the read must count it.
+  it("counts a watch with no PR whose newest run is an interrupted dev run", () => {
+    expect(count([watch("1", { prUrl: null, latestRun: run({ kind: "dev", status: "interrupted" }) })])).toBe(1);
+  });
+
   // A dev run that runs opens a PR at its end: it counts as an open PR before its PR exists.
   it("counts a watch with a dev run that runs and no PR, once with a PR, and not with a dev run that ended", () => {
     expect(count([watch("1", { prUrl: null, latestRun: run({ kind: "dev", status: "running" }) })])).toBe(1);

@@ -1829,7 +1829,7 @@ export const RunnerCode = z.object({
 });
 
 // The open PRs of the team, and the limit of max_open_prs. An open PR is a PR that is not merged and not closed, or
-// a dev run that runs and has no PR yet. At count >= limit, the runner claims no dev run that is not forced.
+// a dev run that runs or is interrupted and has no PR yet. At count >= limit, the runner claims no dev run that is not forced.
 export const OpenPrs = z.object({
   count: z.number().int().min(0).max(INT4_MAX),
   limit: z.number().int().min(1).max(INT4_MAX),
