@@ -5041,7 +5041,7 @@ describe("handoff runs", () => {
     // With no Jev, the run gets the safe shape before its turn (ADR 0031).
     expect(runUpdates()[0]).toEqual([
       "run1",
-      { handoffShape: { proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev", model: null, pOutput: null, pLight: null, outputThreshold: null, lightThreshold: null, skimMaxLines: null, reviewPaths: null }, runner: RUNNER_ID },
+      { handoffShape: { proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev", model: null, pOutput: null, pLight: null, outputThreshold: null, lightThreshold: null, skimMaxLines: null, reviewPaths: null, codeLines: null, testLines: null }, runner: RUNNER_ID },
     ]);
     expect(runUpdates()[1]).toEqual(["run1", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs", cwd: "/repo/.worktrees/wt-12" }]);
     // The agent ends: the run is done, and the issue stays In Review.
@@ -5328,7 +5328,7 @@ describe("handoff runs", () => {
   });
 
   it("run the steps and get the skills and the lines of the stored shape (ADR 0031)", async () => {
-    const shape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev@1", pOutput: 0.9, pLight: 0.9, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] as string[] } as const;
+    const shape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev@1", pOutput: 0.9, pLight: 0.9, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] as string[], codeLines: 40, testLines: 0 } as const;
     const { fake, runner, calls } = setup({ queue: [handoffRun({ handoffShape: shape })], found: inReview });
     withPr(fake);
     await runner.claim();
@@ -5342,7 +5342,7 @@ describe("handoff runs", () => {
   });
 
   it("run the steps of a skim shape with only proof-pr, and tell the main agent that it holds the two seats (WT-825)", async () => {
-    const shape = { proof: "output", proofReason: "jev", review: "skim", reviewReason: "size", model: "jev@1", pOutput: 0.9, pLight: 0.5, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] as string[] } as const;
+    const shape = { proof: "output", proofReason: "jev", review: "skim", reviewReason: "size", model: "jev@1", pOutput: 0.9, pLight: 0.5, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] as string[], codeLines: 40, testLines: 0 } as const;
     const { fake, runner, calls } = setup({ queue: [handoffRun({ handoffShape: shape })], found: inReview });
     withPr(fake);
     await runner.claim();
@@ -5604,7 +5604,7 @@ describe("handoff runs", () => {
   });
 
   it("keep the skills and the lines of the stored shape on a resume (ADR 0031)", async () => {
-    const shape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev@1", pOutput: 0.9, pLight: 0.9, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] as string[] } as const;
+    const shape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev@1", pOutput: 0.9, pLight: 0.9, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] as string[], codeLines: 40, testLines: 0 } as const;
     const { runner, calls } = resumeHandoff({ handoffShape: shape });
     await runner.poll();
     await runner.idle();
@@ -5616,7 +5616,7 @@ describe("handoff runs", () => {
 
   it("resume a handoff run with the shape that it stored, and ask Jev no second time (ADR 0031)", async () => {
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn() };
-    const handoffShape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.9, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] as string[] } as const;
+    const handoffShape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.9, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] as string[], codeLines: 40, testLines: 0 } as const;
     const { runner, calls, runUpdates } = resumeHandoff({ handoffShape }, "question-answered", jev);
     await runner.poll();
     await runner.idle();

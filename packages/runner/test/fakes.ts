@@ -232,6 +232,8 @@ export function run(over: Partial<Run> = {}): Run {
     stoppedAt: null,
     bundleVersionId: null,
     bundleVersion: null,
+    settingsVersionId: null,
+    settingsVersion: null,
     handoffShape: null,
     handoffOutcome: null,
     handedBack: false,
@@ -686,8 +688,8 @@ export function fakeClient() {
         run({ id: "run9", watchId: input.watchId, kind: "merge", status: "queued", baseSha: input.baseSha ?? null }),
       ),
       update: vi.fn(async (id: string, _input: unknown) => run({ id })),
-      setBundle: vi.fn(async (id: string, input: { bundleVersionId: string; runner: string }) =>
-        run({ id, bundleVersionId: input.bundleVersionId }),
+      setBundle: vi.fn(async (id: string, input: { bundleVersionId: string; settingsVersionId?: string | null; runner: string }) =>
+        run({ id, bundleVersionId: input.bundleVersionId, settingsVersionId: input.settingsVersionId ?? null }),
       ),
       failUnreadable: vi.fn(async (_id: string, _error: string): Promise<void> => {}),
       heartbeat: vi.fn(async (id: string) => run({ id, lastHeartbeatAt: now })),

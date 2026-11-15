@@ -1,7 +1,7 @@
 import type { TeamClient } from "../src/team.ts";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { ApiRequestError, type Client, DRAIN_MS, type RunnerDrain, type HandoffShape, RUN_IS_STOPPED, RUN_TURN_OF_OTHER_RUNNER, type Run, UnreadableBodyError, UnreadableRunError, type WatchWithRuns } from "@watchtower/contract";
+import { ApiRequestError, type Client, DEFAULT_TEAM_SETTINGS, DRAIN_MS, type RunnerDrain, type HandoffShape, RUN_IS_STOPPED, RUN_TURN_OF_OTHER_RUNNER, type Run, UnreadableBodyError, UnreadableRunError, type WatchWithRuns } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { CONTRACT_STOP, createClaim } from "../src/claim.ts";
 import type { RunnerIdentity } from "../src/identity.ts";
@@ -22,9 +22,9 @@ function unreadableRun(runId: string | null): UnreadableRunError {
   return new UnreadableRunError(runId, { id: runId, kind: "scoping" }, parsed.error!);
 }
 
-const SHAPE: HandoffShape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.85, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] };
+const SHAPE: HandoffShape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.85, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [], codeLines: 40, testLines: 0 };
 // The shape of a watch with fullHandoff (ADR 0031 rule 1).
-const USER_SHAPE: HandoffShape = { proof: "shots", proofReason: "user", review: "full", reviewReason: "user", model: null, pOutput: null, pLight: null, outputThreshold: null, lightThreshold: null, skimMaxLines: null, reviewPaths: null };
+const USER_SHAPE: HandoffShape = { proof: "shots", proofReason: "user", review: "full", reviewReason: "user", model: null, pOutput: null, pLight: null, outputThreshold: null, lightThreshold: null, skimMaxLines: null, reviewPaths: null, codeLines: null, testLines: null };
 
 type PickShape = ReturnType<typeof createHandoffShape>;
 
@@ -708,7 +708,7 @@ describe("createClaim", () => {
     it("starts a run of a watch with fullHandoff with the shape shots and full of the user, and calls no Jev", async () => {
       const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev-latest@1.14.0", pOutput: 0.95, pLight: 0.95 })) } satisfies JevPort;
       const lineCounts = async () => ({ files: [{ path: "packages/web/src/App.tsx", added: 3, removed: 1 }], paths: ["packages/web/src/App.tsx"] });
-      const pick = createHandoffShape({ jev, reviewPaths: () => [], thresholds: () => ({ output: 0.8, light: 0.8, skimMaxLines: 50 }), lineCounts, log: () => {} });
+      const pick = createHandoffShape({ jev, testPaths: () => DEFAULT_TEAM_SETTINGS.testPaths, reviewPaths: () => [], thresholds: () => ({ output: 0.8, light: 0.8, skimMaxLines: 50 }), lineCounts, log: () => {} });
       const claimed = run({ kind: "handoff", handoffShape: null });
       const out = await claimRun(claimed, watchWithRuns({ fullHandoff: true }), pick);
       const stored = out.client.runs.update.mock.calls.find(([, patch]) => "handoffShape" in patch)![1].handoffShape as HandoffShape;
@@ -726,7 +726,7 @@ describe("createClaim", () => {
       const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.9 })) } satisfies JevPort;
       // Over a skimMaxLines of 50, so the size rule does not apply.
       const lineCounts = async () => ({ files: [{ path: "packages/runner/src/claim.ts", added: 60, removed: 1 }], paths: ["packages/runner/src/claim.ts"] });
-      const pick = createHandoffShape({ jev, reviewPaths: () => ["docs/adrs/**"], thresholds: () => ({ output: 0.8, light: 0.8, skimMaxLines: 50 }), lineCounts, log: () => {} });
+      const pick = createHandoffShape({ jev, testPaths: () => DEFAULT_TEAM_SETTINGS.testPaths, reviewPaths: () => ["docs/adrs/**"], thresholds: () => ({ output: 0.8, light: 0.8, skimMaxLines: 50 }), lineCounts, log: () => {} });
       const claimed = run({ kind: "handoff", handoffShape: null });
       const out = claimOf({ claims: [claimed], pick });
       await out.claim.claim();
@@ -744,10 +744,26 @@ describe("createClaim", () => {
       expect(input.prompt).not.toContain(BLOCKS.shotsProof.replaceAll("{{pr}}", "9"));
     });
 
+    it("stores the code lines and the test lines of the pick in the handoff_shape of the run", async () => {
+      const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.5 })) } satisfies JevPort;
+      const files = [
+        { path: "packages/runner/src/claim.ts", added: 30, removed: 10 },
+        { path: "packages/runner/test/claim.test.ts", added: 110, removed: 10 },
+      ];
+      const lineCounts = async () => ({ files, paths: files.map((f) => f.path) });
+      const pick = createHandoffShape({ jev, testPaths: () => DEFAULT_TEAM_SETTINGS.testPaths, reviewPaths: () => [], thresholds: () => ({ output: 0.8, light: 0.8, skimMaxLines: 50 }), lineCounts, log: () => {} });
+      const out = claimOf({ claims: [run({ kind: "handoff", handoffShape: null })], pick });
+      await out.claim.claim();
+      await Promise.all(out.slots.claimTasks());
+      await settled();
+      const stored = out.client.runs.update.mock.calls.find(([, patch]) => "handoffShape" in patch)![1].handoffShape as HandoffShape;
+      expect(stored).toMatchObject({ review: "skim", reviewReason: "size", codeLines: 40, testLines: 120 });
+    });
+
     it("starts a first start of a small branch with the skim block and only proof-pr, the shape that it stores (WT-825)", async () => {
       const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.5 })) } satisfies JevPort;
       const lineCounts = async () => ({ files: [{ path: "packages/runner/src/claim.ts", added: 3, removed: 1 }], paths: ["packages/runner/src/claim.ts"] });
-      const pick = createHandoffShape({ jev, reviewPaths: () => ["docs/adrs/**"], thresholds: () => ({ output: 0.8, light: 0.8, skimMaxLines: 50 }), lineCounts, log: () => {} });
+      const pick = createHandoffShape({ jev, testPaths: () => DEFAULT_TEAM_SETTINGS.testPaths, reviewPaths: () => ["docs/adrs/**"], thresholds: () => ({ output: 0.8, light: 0.8, skimMaxLines: 50 }), lineCounts, log: () => {} });
       const claimed = run({ kind: "handoff", handoffShape: null });
       const out = claimOf({ claims: [claimed], pick });
       await out.claim.claim();

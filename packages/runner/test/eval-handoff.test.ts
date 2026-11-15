@@ -1,41 +1,54 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { DEFAULT_TEAM_SETTINGS, globRegex, HandoffProof } from "@watchtower/contract";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { HandoffProof } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
-import { heldCase, LabelReview, parseResults, readCases, report, reportTable, type Result, THRESHOLDS } from "../eval/handoff/cases.ts";
-import { askCases } from "../eval/handoff/run.ts";
+import { type Case, heldCase, LabelReview, parseResults, readCases, report, reportTable, type Result, THRESHOLDS } from "../eval/handoff/cases.ts";
+import { askCases, main } from "../eval/handoff/run.ts";
 import handoff from "../src/jev-handoff.json" with { type: "json" };
 
-const cases = readCases(join(import.meta.dirname, "..", handoff.cases));
+// Two cases in the form of the case file. The case file of WT-916 and later comes with WT-846.
+const cases: Case[] = [
+  {
+    id: "wt-1-a-fix",
+    pr: 1,
+    merge: "a".repeat(40),
+    issue: "WT-1",
+    label: { proof: "output", review: "light" },
+    why: "A small fix of the runner, with its tests.",
+    title: "A fix",
+    description: "Fix the runner.",
+    files: [
+      { path: "packages/runner/src/a.ts", added: 40, removed: 0 },
+      { path: "packages/runner/test/a.test.ts", added: 120, removed: 0 },
+    ],
+  },
+  {
+    id: "wt-2-a-page",
+    pr: 2,
+    merge: "b".repeat(40),
+    issue: "WT-2",
+    label: { proof: "shots", review: "full" },
+    why: "A new page of the web app.",
+    title: "A page",
+    description: "Add a page.",
+    files: [{ path: "packages/web/src/pages/A.tsx", added: 300, removed: 10 }],
+  },
+];
 
 describe("the cases of the handoff question", () => {
-  it("has about 20 merged PRs, each once, with each value of each axis", () => {
-    expect(cases.length).toBeGreaterThanOrEqual(20);
-    expect(new Set(cases.map((c) => c.pr)).size).toBe(cases.length);
-    for (const proof of HandoffProof.options) expect(cases.filter((c) => c.label.proof === proof).length, proof).toBeGreaterThan(0);
-    for (const review of LabelReview.options) expect(cases.filter((c) => c.label.review === review).length, review).toBeGreaterThan(0);
-  });
-
-  it("labels full review on each PR that touches a full review path, as the runner picks", () => {
-    const globs = DEFAULT_TEAM_SETTINGS.fullReviewPaths.map(globRegex);
-    const held = cases.filter((c) => c.files.some((f) => globs.some((g) => g.test(f.path))));
-    expect(held.length).toBeGreaterThan(0);
-    for (const c of held) expect(c.label.review, c.id).toBe("full");
-  });
-
-  it("gives a full review label that rule 4 does not force a reason with no hold path and no ADR", () => {
-    const own = cases.filter((c) => c.label.review === "full" && !heldCase(c));
-    expect(own.length).toBeGreaterThan(0);
-    for (const c of own) expect(c.why, c.id).not.toMatch(/hold path|docs\/adrs|\bADRs?\b/i);
-    for (const c of cases) expect(c.why, c.id).not.toMatch(/merge hold path/i);
-  });
-
   it("asks two choice questions, and gives shots and full as the safe answers", () => {
     expect(Object.keys(handoff.questions)).toEqual(["proof", "review"]);
     expect(Object.keys(handoff.questions.proof.criteria)).toEqual(HandoffProof.options);
     expect(Object.keys(handoff.questions.review.criteria)).toEqual(LabelReview.options);
     expect(handoff.safe).toEqual(["shots", "full"]);
+  });
+
+  it("names no case file that is not in the repo, and run stops with a clear message when it has no case file", async () => {
+    const named = (handoff as { cases?: string }).cases;
+    if (named !== undefined) expect(existsSync(join(dirname(fileURLToPath(import.meta.url)), "..", named))).toBe(true);
+    await expect(main("run", join(tmpdir(), "no-such-dir", "cases.jsonl"))).rejects.toThrow("No case file: the cases come with WT-846.");
   });
 
   const result = (id: string, proof: HandoffProof, review: LabelReview, pOutput: number | null, pLight: number | null, held = false): Result => ({
@@ -156,7 +169,18 @@ describe("the cases of the handoff question", () => {
     const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     try {
       const results = await askCases(jev, two);
-      expect(jev.handoff.mock.calls.map(([input]) => input)).toEqual(two.map((c) => ({ title: c.title, description: c.description, files: c.files })));
+      // The test globs of the default settings mark the test files, as a run does.
+      expect(jev.handoff.mock.calls.map(([input]) => input)).toEqual([
+        {
+          title: "A fix",
+          description: "Fix the runner.",
+          files: [
+            { path: "packages/runner/src/a.ts", added: 40, removed: 0, test: false },
+            { path: "packages/runner/test/a.test.ts", added: 120, removed: 0, test: true },
+          ],
+        },
+        { title: "A page", description: "Add a page.", files: [{ path: "packages/web/src/pages/A.tsx", added: 300, removed: 10, test: false }] },
+      ]);
       expect(results).toEqual([
         { id: two[0]!.id, label: two[0]!.label, held: heldCase(two[0]!), model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.2 },
         { id: two[1]!.id, label: two[1]!.label, held: heldCase(two[1]!), model: null, pOutput: null, pLight: null },
