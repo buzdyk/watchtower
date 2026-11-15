@@ -36,8 +36,11 @@ resume an agent run.
 - A chat message from the user resumes the latest run of the watch through the same resume
   signal. A done or failed run that has an Agent SDK session ID runs again: the same run, not a new
   one. A run that waits for an answer keeps its open question and waits again after the reply.
-- The run that opens a review round is its reviewer. The runner does not start a run of kind
-  `review` yet.
+- Only a handoff run opens and closes a review round. The run that opens a round is its reviewer.
+  The api refuses the open of a round from a chat run with 400 (ADR 0038), and from a watch run of
+  another kind with 403. It refuses the close with 403 from a run that is not the reviewer run of
+  the round, and when that reviewer run is not a handoff run. The runner does not start a run of
+  kind `review` yet.
 - Linear agent sessions are not used. They do not hold review findings, and the web app is the
   decision surface.
 

@@ -1177,6 +1177,45 @@ describe("wakeups", () => {
     expect(calls[0]!.options.resume).toBe("sdk-1");
   });
 
+  // The sweep clears the cwd of an ended run whose worktree is gone (WT-700). A resume makes the worktree again and
+  // writes the cwd again: the run card shows the command again. The read of the run can come before the clear, so the
+  // run can have the stale cwd: the write comes also then.
+  it.each([
+    ["the sweep cleared the cwd", null],
+    ["the read of the run came before the clear of the cwd", "/repo/.worktrees/wt-12"],
+  ])("writes cwd when a resume makes the worktree again, when %s", async (_case, cwd) => {
+    const { fake, runner, calls, worktrees } = setup(async function* () {
+      yield result();
+    });
+    const branch = "greg/wt-12-store-the-runs";
+    fake.runs.get.mockResolvedValue(stored({ kind: "dev", status: "done", branch, worktree: "/repo/.worktrees/wt-12", cwd }));
+    worktrees.present.mockResolvedValue(false);
+    worktrees.ensureWorktree.mockResolvedValue("/repo/.worktrees/wt-12");
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "One more change." })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(worktrees.ensureWorktree).toHaveBeenCalledOnce();
+    expect(fake.runs.update).toHaveBeenCalledWith("run1", { cwd: "/repo/.worktrees/wt-12" });
+    expect(calls[0]!.options.cwd).toBe("/repo/.worktrees/wt-12");
+  });
+
+  it("writes no cwd when the worktree of the resume is there and the run has its path", async () => {
+    const { fake, runner, calls, worktrees } = setup(async function* () {
+      yield result();
+    });
+    const worktree = "/repo/.worktrees/wt-12";
+    fake.runs.get.mockResolvedValue(stored({ kind: "dev", status: "done", branch: "greg/wt-12", worktree, cwd: worktree }));
+    worktrees.present.mockResolvedValue(true);
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "One more change." })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
+    expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ cwd: expect.anything() }));
+    expect(calls[0]!.options.cwd).toBe(worktree);
+  });
+
   it("makes the worktree again with make worktree before the turn of a chat reply when the sweep removed it", async () => {
     const { fake, runner, calls, worktrees, github, logs } = setup(async function* () {
       yield result();

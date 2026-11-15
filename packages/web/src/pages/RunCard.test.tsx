@@ -293,6 +293,7 @@ describe("run card", () => {
         kind: null,
         status: "done",
         claimedAt: "2026-10-20T10:00:00.000Z",
+        statusAt: "2026-10-20T10:42:00.000Z",
         updatedAt: "2026-10-20T10:42:00.000Z",
         prUrl: "https://github.com/buzdyk/watchtower/pull/9",
       }),
@@ -308,6 +309,7 @@ describe("run card", () => {
         status: "failed",
         error: "worktree already exists",
         claimedAt: "2026-10-19T09:00:00.000Z",
+        statusAt: "2026-10-19T09:00:30.000Z",
         updatedAt: "2026-10-19T09:00:30.000Z",
       }),
     );
@@ -328,6 +330,34 @@ describe("run card", () => {
       }),
     );
     expect(within(stopped).getByText("Failed after 5m 0s")).toBeInTheDocument();
+  });
+
+  // The stack sweep clears the cwd of an ended run days later, and each write moves updatedAt. The end of the run is
+  // its last change of status (WT-700).
+  it("ends a done run and a failed run at the last change of status, not at a later write", () => {
+    const done = card(
+      run({
+        id: "d",
+        status: "done",
+        claimedAt: "2026-10-20T10:00:00.000Z",
+        statusAt: "2026-10-20T10:20:00.000Z",
+        updatedAt: "2026-11-03T10:20:00.000Z",
+      }),
+    );
+    expect(within(done).getByText("Ran for 20m 0s")).toBeInTheDocument();
+    cleanup();
+
+    const failed = card(
+      run({
+        id: "f",
+        status: "failed",
+        error: "worktree already exists",
+        claimedAt: "2026-10-20T10:00:00.000Z",
+        statusAt: "2026-10-20T10:20:00.000Z",
+        updatedAt: "2026-11-03T10:20:00.000Z",
+      }),
+    );
+    expect(within(failed).getByText("Failed after 20m 0s")).toBeInTheDocument();
   });
 
   it("shows an interrupted run with an interrupted badge, its reason and no heartbeat icon", () => {
@@ -686,7 +716,9 @@ describe("agent status card", () => {
 
   it("shows the session, the status and the heartbeat age of a running run", () => {
     render(<AgentWorking run={run({ status: "running", lastHeartbeatAt: minutesAgo(1), sdkSessionId: "1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d" })} />);
-    expect(card()).toHaveTextContent(/^Agent 1a2b3c4drunning.*1 minute agoThe agent is at work\.$/);
+    // The heartbeat icon gives the state, so the row has no status text.
+    expect(card()).toHaveTextContent(/^Agent 1a2b3c4drunning.*1 minute ago$/);
+    expect(card()).not.toHaveTextContent(/at work/);
     expect(screen.getByRole("img", { name: /^Healthy, last heartbeat/ })).toBeInTheDocument();
     expect(screen.getByText("1a2b3c4d").parentElement).toHaveAttribute("title", "1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d");
   });
@@ -736,6 +768,24 @@ describe("agent status card", () => {
       expect(screen.queryByRole("complementary", { name: /at work/i })).toBeNull();
       unmount();
     }
+  });
+
+  it("shows a waiting run with its Heart icon when the page asks for it", () => {
+    render(<AgentWorking run={run({ status: "waiting", lastHeartbeatAt: minutesAgo(3), sdkSessionId: null })} withWaiting />);
+    expect(card()).toHaveTextContent(/^Agentwaiting.*3 minutes ago$/);
+    expect(screen.getByRole("img", { name: /^Waiting for an answer, last heartbeat/ })).toBeInTheDocument();
+  });
+
+  // Stop stays mounted when its run stops, so it can move the focus after the stop.
+  it("keeps its controls in a hidden row for a run that it does not show", () => {
+    const { container } = render(
+      <AgentWorking run={run({ status: "done" })}>
+        <span>control</span>
+      </AgentWorking>,
+    );
+    expect(screen.queryByRole("complementary", { name: "Agent status" })).not.toBeInTheDocument();
+    expect(container.querySelector("aside")).toHaveAttribute("hidden");
+    expect(container.querySelector("aside")).toHaveTextContent(/^control$/);
   });
 
   it("shows nothing for a watch with no run", () => {
