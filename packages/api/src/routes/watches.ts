@@ -229,8 +229,8 @@ function laterRound(store: Store) {
 // it resumes the run (messageWaits: after a merge, or while the store has the issue closed, only a message with a
 // wakeup that waits). An answer that waits for its run blocks, because the resume of a done watch fails. An
 // extraction that the runner files is still unfiled. The unfiled check is last, and the merged-PR check of the
-// runner matches its text with isUnfiledBlock: when it is the block, the runner files the leftover extractions (ADR
-// 0016).
+// runner matches its text with isUnfiledBlock: when it is the block, the runner files the leftover extractions
+// (ADR 0016).
 // skip: a run that does not block.
 export async function doneBlocker(store: Store, watch: Watch, skip?: string): Promise<string | null> {
   const run = await first(

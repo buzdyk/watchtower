@@ -158,8 +158,9 @@ export async function laterReader(store: Reader, wakeup: { runId: string }, mess
 
 // True while a user message waits for the agent: a chat-reply wakeup has no ack, or a message has no wakeup that
 // waits or that the agent read. Only a chat-reply wakeup with no ack counts in an ops watch (ADR 0017), after the
-// merge of the PR, or while the store has the issue closed (closedInStore, WT-898): no run reads the other messages
-// then. They stay, and count again after Resume or when a sync writes the issue open.
+// merge of the PR, or while the store has the issue closed (closedInStore, WT-674, WT-717, WT-898): no run reads the
+// other messages then, so they must not keep the watch from Mark done. They stay, and count again after Resume or
+// when a sync writes the issue open.
 export async function messageWaits(store: Reader, owner: Owner): Promise<boolean> {
   const pendingOnly = owner.watchId !== null && ((await isOps(store, owner.watchId)) || (await settled(store, owner.watchId)));
   if (!pendingOnly && (await first(unwokenMessages(store, owner).limit(1)))) return true;

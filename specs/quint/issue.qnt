@@ -991,8 +991,9 @@ module issue {
       .then(markDone(2))
       .expect(and { inv, w.watchDone.get(2) })
 
-  // WT-898 path 1: the refused message goes back to the queued dev run, whose claim then fails with no session.
-  // Mark done waits for the sync of the closed issue, and the message stays.
+  // WT-898 path 1: the user closes the issue, the resume of the scoping run refuses the message, and the message goes
+  // back to the queued dev run, whose claim then fails with no session. Mark done stays blocked until the sync of the
+  // closed issue, and the message stays.
   run givenBackFailedClaimTest =
     devPublished
       .then(sendMessage(2)).then(sync(1)).then(queueDev(1, 6, true))
