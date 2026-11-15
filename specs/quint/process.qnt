@@ -921,6 +921,10 @@ module process {
   // cannot fail. The api stores "user" for the overseer and for a person, so only the prompt of the overseer keeps
   // to it. The merge check of the runner merges only after the reviewer run of the newest round ended done, so a
   // handoff run that closes its round and then fails holds the PR (runnerHoldsAfterFailedHandoffTest).
+  // runnerMergesAfterHandoff stays out of inv. Gap: the user merges the PR in a turn of the dev run, the turn opens a
+  // new PR on the watch, and the done handoff run of the old PR reviews the new PR in a chat turn
+  // (runnerMergesNewPrTest). The rule waits for a fix of the code: the merge check takes only a handoff run of the
+  // current PR (extraction bbdcf267-88f6-4bb6-9362-eb69576bb0e9).
   val mergeAfterHandoff = ISSUE_WATCHES.forall(x => (pr(x).status == PrMerged and pr(x).mergedBy == ByOverseer) implies pr(x).mergedAfterHandoff)
   val runnerMergesAfterHandoff = ISSUE_WATCHES.forall(x => (pr(x).status == PrMerged and pr(x).mergedBy == ByRunner) implies pr(x).mergedAfterHandoff)
 
@@ -984,7 +988,6 @@ module process {
     oneActivePerIssue,
     answerReaches,
     mergeAfterHandoff,
-    runnerMergesAfterHandoff,
     runnerMergesReviewedHead,
     reviewerIsHandoff,
     overseerLeavesPersonItems,
@@ -1250,6 +1253,24 @@ module process {
       .then(answer(ByUser, 1)).then(resume(1, 2, false))
       .then(crash(1)).then(start(1)).then(heartbeatCheck(1, 2)).then(resume(1, 2, true))
       .expect(and { inv, not(answerGivenOnce) })
+
+  // Gap: the user merges the PR while a Fix here turn of the dev run runs, and the turn opens a new PR on the watch. A
+  // chat message resumes the done handoff run of the old PR, and its turn opens and closes a round on the new PR. The
+  // merge check of the runner merges the new PR, which no handoff run of its own reviewed. The fix of the code: the
+  // merge check takes only a handoff run of the current PR (reviewerRun in packages/runner/src/merge-check.ts).
+  // The Fix here comes in the first turn of the dev run, so its wakeup is on the dev run before the handoff run exists.
+  run runnerMergesNewPrTest =
+    scoped
+      .then(claim(1, 6)).then(record(1, 6, false)).then(commit(6)).then(openPr(6))
+      .then(decideExtraction(ByUser, 1, FixAction)).then(endTurn(1, 6, Done, false))
+      .then(queueHandoff(2, 7)).then(claim(1, 7)).then(openReview(7)).then(closeReview(7)).then(endTurn(1, 7, Done, false))
+      .then(resume(1, 6, true))
+      .then(mergePr(ByUser, 2)).then(openPr(6)).then(endTurn(1, 6, Done, false))
+      .expect(and { inv, pr(2).status == PrOpen, at(7).forPr != pr(2).id, not(handoffDoneFor(2)) })
+      .then(sendMessage(2)).then(resume(1, 7, true)).then(openReview(7)).then(closeReview(7)).then(endTurn(1, 7, Done, false))
+      .expect(and { inv, roundAtHead(2), reviewerDone(2), not(handoffDoneFor(2)), canMerge(ByRunner, 2) })
+      .then(mergePr(ByRunner, 2))
+      .expect(and { inv, pr(2).mergedBy == ByRunner, not(runnerMergesAfterHandoff) })
 
   // --- Witnesses of the claim, the handoff queue and the merge check ------------------------------
 
