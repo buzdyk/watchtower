@@ -13,8 +13,6 @@ file content. `label` is the shape that the PR needed, labeled by hand, and `why
 marks the test files with the `testPaths` of the default settings, as a run marks them with the settings of
 its team.
 
-The cases of the old state gave Jev no test files, so they are not in the repo.
-
 The labels follow these rules:
 
 - `shots` when a person must see the web app to tell that the change works. Else `output`.
