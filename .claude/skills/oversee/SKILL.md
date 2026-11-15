@@ -37,15 +37,23 @@ Work from the root of the checkout, on `main`. Do not edit code here. Code chang
 | The user names an issue to start | `ONBEHALF=1 wt POST /watches '{"issue":"WT-N","kind":"scoping"}'`. |
 | A scoping run publishes a spec (issue in Todo) | Read the spec. The runner queues the dev run. Settle small Open items in a message to the watch. |
 | A scoping run splits the issue | The children get their own watches. Close the parent watch (`wt POST /watches/:id/done`) when nothing runs on it. |
-| A dev run ends done with a PR | The runner queues the handoff. Start one only when the watch has none (`wt POST /watches/:id/runs '{"kind":"handoff"}'`). |
-| A handoff run ends done | Check the PR: not a draft, mergeable, base `main`. Merge it: `gh pr merge N --merge`. |
-| The PR conflicts with `main` | `wt POST /watches/:id/runs '{"kind":"merge"}'`. Merge the PR when the merge run ends done. |
-| A push came after the review (verdict at an older head) | Start a handoff first, so that a review round covers the head. |
+| A dev run ends done with a PR | The runner queues the handoff. Start one (`wt POST /watches/:id/runs '{"kind":"handoff"}'`) only when no closed round covers the head (see below), and the watch has no active run and no queued handoff. |
+| A handoff run ends done | Read the cover of the head (see below). A closed round covers the head: check the PR (not a draft, mergeable, base `main`), and merge it: `gh pr merge N --merge`. No closed round covers the head: do not merge. Start a handoff when the watch has no active run and no queued handoff. |
+| The PR conflicts with `main` | `wt POST /watches/:id/runs '{"kind":"merge"}'`. Do not merge when the merge run ends done: it pushed a head that no round covers. The runner queues a handoff after it. Merge only after that handoff ends done, by the row above. When the watch has no active run and no queued handoff, start the handoff. |
+| A push came after the review (verdict at an older head) | Do not merge. Start a handoff, so that a review round covers the head. |
 | A PR is stacked on another PR | Wait for the base PR. Then `gh pr edit N --base main` and start a merge run or a handoff. |
 | A watch has no PR and no more work | `wt POST /watches/:id/done`. |
 
-Merge as soon as a handoff ends done. Do not wait for remote CI: the handoff runs the tests. GitHub
-gives `mergeable` UNKNOWN for some seconds after a merge: wait and read it again.
+Merge only a head that a closed round covers, and only after a handoff run of the PR ended done. Never merge
+right after a merge run: its head has changes of its own (ADR 0021).
+
+The cover of the head: read the stored merge verdict, `mergeVerdict` of `wt GET /watches/:id`. No closed round
+covers the head when the verdict is null, when its `headSha` is not the head of the PR
+(`gh pr view N --json headRefOid`), or when one of its `reasons` starts with "pushed after review", "the PR has no
+review round" or "the review round is not closed". Else a closed round covers the head.
+
+Merge as soon as a handoff ends done and a closed round covers the head. Do not wait for remote CI: the handoff
+runs the tests. GitHub gives `mergeable` UNKNOWN for some seconds after a merge: wait and read it again.
 
 ## 3. Questions
 
