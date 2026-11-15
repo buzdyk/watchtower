@@ -188,9 +188,13 @@ describe("mergeVerdict", () => {
     }
   });
 
+  it("holds a round whose reviewer run is a run of another watch", () => {
+    expect(mergeVerdict(input({ reviewer: { otherWatch: true } }))).toEqual({ decision: "hold", reasons: ["the reviewer run of the round is a run of another watch"] });
+  });
+
   it("holds a round whose reviewer run is not known", () => {
     const cast = <T>(value: unknown) => value as T;
-    for (const reviewer of [null, undefined, { status: "lost", handedBack: false }, { status: "done" }, { status: "done", handedBack: "no" }]) {
+    for (const reviewer of [null, undefined, { status: "lost", handedBack: false }, { status: "done" }, { status: "done", handedBack: "no" }, { otherWatch: false }, { otherWatch: "yes" }]) {
       expect(mergeVerdict(input({ reviewer: cast(reviewer) }))).toEqual({ decision: "hold", reasons: ["the reviewer run of the round is not known"] });
     }
   });

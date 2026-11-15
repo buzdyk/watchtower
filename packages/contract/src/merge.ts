@@ -24,9 +24,10 @@ export type MergeInput = {
   checks: Array<{ name: string; conclusion: CheckConclusion }>;
   // The newest round of the PR.
   round: Review | null;
-  // The reviewer run of round (reviewerRunId): the merge needs it done, with no hand back. A failed run (also a run
-  // that the user stopped) can have closed the round before it failed. null: the gatherer cannot read the run.
-  reviewer: { status: RunStatus; handedBack: boolean } | null;
+  // The reviewer run of the round (reviewerRunId): the merge needs it done, with no hand back. A failed run (also a
+  // run that the user stopped) can have closed the round before it failed. otherWatch: the run is a run of another
+  // watch. null: not known.
+  reviewer: { status: RunStatus; handedBack: boolean } | { otherWatch: true } | null;
   // The commits after the head that the round covers, up to the PR head, with changes of their own: a commit that is
   // not a merge of the base, or a merge whose tree is not the tree of a clean merge of its two parents. A clean merge
   // of the base adds only code that is on the base. Empty when the round covers the PR head. null: not known, for
@@ -114,7 +115,8 @@ export function mergeVerdict({ pr, checks, round, reviewer, ownCommits, files, o
     const nonBlocking = round.findings.filter((f) => f.severity === "non-blocking" && f.status === "open");
     if (nonBlocking.length > 0) holds.push(`non-blocking findings open: ${nonBlocking.map((f) => f.label).join(", ")}`);
     // The round records the work of its reviewer run: the merge follows the end of that run.
-    if (reviewer === null || typeof reviewer !== "object" || typeof reviewer.handedBack !== "boolean") holds.push("the reviewer run of the round is not known");
+    if (reviewer !== null && typeof reviewer === "object" && "otherWatch" in reviewer && reviewer.otherWatch === true) holds.push("the reviewer run of the round is a run of another watch");
+    else if (reviewer === null || typeof reviewer !== "object" || !("handedBack" in reviewer) || typeof reviewer.handedBack !== "boolean") holds.push("the reviewer run of the round is not known");
     else if (reviewer.handedBack) holds.push("the reviewer run of the round handed back the PR");
     else if (reviewer.status === "failed") holds.push("the reviewer run of the round failed");
     else if (ACTIVE_RUN.includes(reviewer.status)) waits.push(`the reviewer run of the round is ${reviewer.status}`);
