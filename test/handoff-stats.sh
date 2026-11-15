@@ -37,7 +37,7 @@ const skim = { proof: "output", proofReason: "jev", review: "skim", reviewReason
 // Rule 4 gives full with the reason review-path and the paths that matched, whatever pLight is (WT-845).
 const reviewPath = (reviewPaths) => ({
   proof: "output", proofReason: "jev", review: "full", reviewReason: "review-path", ...jev(0.3, 0.3),
-  outputThreshold: 0.3, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths,
+  outputThreshold: 0.3, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths, codeLines: 20, testLines: 10,
 });
 // The outcome of a run (ADR 0031): the slice counts only in a full review, a shot-only count only in a shots proof.
 const outcome = (sliceBlocking, sliceNonBlocking, regrillBlocking, proofDefects, shotOnlyDefects) =>
@@ -87,7 +87,7 @@ const baseRuns = [
     run("h15", "w10", "handoff", at(5, 10), {
       handoffShape: {
         proof: "shots", proofReason: "jev-unsure", review: "full", reviewReason: "jev-unsure", ...jev(0.85, 0.6),
-        outputThreshold: 0.9, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [],
+        outputThreshold: 0.9, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [], codeLines: 80, testLines: 40,
       },
       handoffOutcome: outcome(0, 3, 2, 0, 0),
     }),
@@ -163,11 +163,13 @@ const shapeRuns = [
 // With the second argument range (WT-895), only these runs: a run with a range on the merged PR #10, a run with a range
 // of another shape, and a run of the first shape with no range.
 const range = { from: "a".repeat(40), to: "b".repeat(40), commits: ["b".repeat(40)], files: ["a.ts"] };
+// The code lines of jevLight are over the limit of 50, so the size rule gives no skim: 100, as the PR #18 of g4.
+// jevSkim has 30, as the PR #10 of g1.
 const jevLight = {
   proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", ...jev(0.9, 0.9),
-  outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [],
+  outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [], codeLines: 100, testLines: 0,
 };
-const jevSkim = { ...jevLight, review: "skim", reviewReason: "size", pLight: 0.5 };
+const jevSkim = { ...jevLight, review: "skim", reviewReason: "size", pLight: 0.5, codeLines: 30 };
 const rangeRuns = [
   run("g1", "w40", "handoff", at(5, 10), { handoffShape: { ...jevSkim, range }, usage: usage(1), handoffOutcome: outcome(null, null, 0, 0, null) }),
   run("g2", "w41", "handoff", at(5, 10), { handoffShape: { ...jevLight, range }, usage: usage(2), handoffOutcome: outcome(null, null, 0, 0, null) }),
