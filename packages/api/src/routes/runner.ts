@@ -60,12 +60,9 @@ function stateOf(team: Team, row: typeof runnerReport.$inferSelect | undefined):
   return { team, report, lease, drain, heartbeatAt };
 }
 
-// The row of the lease log of the team for a take of the lease at at, when it is a restart or comes after a gap
-// (WT-957), else null. It runs in the write of the take, before the upsert, so it reads the heartbeat before the take.
-// A restart: the runner or the pid differs from the last row of the log. A team with no row of the log compares with
-// the lease of runner_report, so the first take after the deploy of the log is not a restart when the same runner
-// holds the lease. A gap: more than HEARTBEAT_GAP_MS since the last heartbeat. The release keeps the heartbeat, so a
-// take after a release and a long stop also has a gap.
+// The lease log row for a take at at: a restart (the runner or pid differs from the last log row by seq, or from the
+// lease of runner_report when the team has no log row), or a take more than HEARTBEAT_GAP_MS after the last heartbeat.
+// Else null. It runs before the upsert, so it reads the heartbeat from before the take.
 async function leaseLogRow(tx: Store, team: Team, { runner, pid }: TakeLease, at: Date) {
   const last = await first(
     tx

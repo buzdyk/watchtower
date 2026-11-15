@@ -5,7 +5,7 @@ import { Time } from "../components/Time.tsx";
 import { formatDuration } from "../time.ts";
 import { useNow } from "../useLive.ts";
 
-// The live state of the runner of the team (WT-957): the slots, the failures of the last hour, the restarts and the
+// The live state of the runner of the team: the slots, the failures of the last hour, the restarts and the
 // heartbeat gaps of the last 24 h. The tab only reads. It is not a live region: a screen reader does not announce a
 // change that the user did not cause.
 export function HealthPanel({ health, loading, error }: { health?: Health; loading: boolean; error?: Error }) {

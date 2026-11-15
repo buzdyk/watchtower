@@ -960,11 +960,8 @@ export const runnerReport = pgTable("runner_report", {
   drainUntil: timestamptz("drain_until"),
 });
 
-// The log of the runner lease of each team (WT-957): runner_report keeps only the last lease and heartbeat. A take of
-// the lease that holds writes a row when it is a restart (a runner or a pid that differs from the last row of the
-// team, or the first take of the team), or when it comes more than HEARTBEAT_GAP_MS after the last heartbeat
-// (gapFrom). A renew of the same runner and pid on time writes no row. at is the time of the take by the clock of the
-// API.
+// The log of the runner lease of each team: runner_report keeps only the last lease and heartbeat. The take of the
+// lease writes a row for a restart or after a heartbeat gap (see leaseLogRow). at is by the clock of the API.
 export const runnerLeaseLog = pgTable(
   "runner_lease_log",
   {
