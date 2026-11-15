@@ -250,6 +250,42 @@ describe("the turn log", () => {
     expect((await turnsOf(db, run.id))[1]).toMatchObject({ n: 2, queuedAt: due, wakeupReason: "drained" });
   });
 
+  it("a cut turn with an open question does not wait from a pending answer", async () => {
+    const { client, db } = await setup();
+    const run = await claimed(client);
+    const first = await client.questions.create(questionInput(run.id));
+    await client.questions.create(questionInput(run.id));
+    const interrupted = await client.runs.interrupt(run.id, "Drained.", { drained: true, runner: RUNNER });
+    const drained = await wakeupOf(db, run.id);
+    await sleep(5);
+    await client.questions.answer(first.id, { optionKey: "a" });
+    const answer = (await pendingOf(db, run.id)).find((w) => w.reason === "question-answered")!;
+    expect(Date.parse(answer.createdAt)).toBeGreaterThan(Date.parse(interrupted.statusAt));
+    // The second question is open, so the turn leaves the run waiting: the runner does not give it the answer.
+    await client.runs.update(run.id, { status: "running", error: null, wakeupId: drained.id, runner: RUNNER });
+    expect((await turnsOf(db, run.id))[1]).toMatchObject({ n: 2, queuedAt: interrupted.statusAt, wakeupReason: "drained" });
+  });
+
+  it("the restart of a chat turn does not wait from a pending answer", async () => {
+    const { client, db } = await setup();
+    const run = await claimed(client);
+    const question = await client.questions.create(questionInput(run.id));
+    await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
+    const chatBefore = { status: "waiting", error: null } as const;
+    const review = await addWakeup(db, run.id, "review-answered");
+    await client.runs.update(run.id, { status: "running", error: null, wakeupId: review.id, chatBefore, runner: RUNNER });
+    await client.wakeups.ack(review.id);
+    const interrupted = await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER });
+    const restart = await wakeupOf(db, run.id);
+    await sleep(5);
+    await client.questions.answer(question.id, { optionKey: "a" });
+    const answer = (await pendingOf(db, run.id)).find((w) => w.reason === "question-answered")!;
+    expect(Date.parse(answer.createdAt)).toBeGreaterThan(Date.parse(interrupted.statusAt));
+    // The restart carries chatBefore: the turn goes back to waiting, so the runner does not give it the answer.
+    await client.runs.update(run.id, { status: "running", error: null, wakeupId: restart.id, chatBefore, runner: RUNNER });
+    expect((await turnsOf(db, run.id))[2]).toMatchObject({ n: 3, queuedAt: interrupted.statusAt, wakeupReason: "runner-restarted" });
+  });
+
   it("a retry of the same change to running starts no second turn", async () => {
     const { client, db } = await setup();
     const run = await claimed(client);
