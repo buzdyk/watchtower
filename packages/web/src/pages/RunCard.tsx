@@ -137,7 +137,8 @@ export function HandoffShapeLine({ run, prUrl }: { run: Run; prUrl: string | nul
 }
 
 // The range of a handoff run after a merge run (ADR 0031): the review and the proof read only its commits. The short
-// SHAs link to the compare view with two dots, the change from the first SHA to the second.
+// SHAs link to the compare view with two dots, the change from the first SHA to the second. The compare view also
+// shows the commits of the base that a merge brings, so the count says "own commits": only the commits of the range.
 function ShapeRange({ range, prUrl }: { range: NonNullable<HandoffShape["range"]>; prUrl: string | null }) {
   const repo = prUrl ? githubRepoUrl(prUrl) : null;
   const text = `${range.from.slice(0, 7)}..${range.to.slice(0, 7)}`;
@@ -145,7 +146,7 @@ function ShapeRange({ range, prUrl }: { range: NonNullable<HandoffShape["range"]
   return (
     <span>
       Range {repo ? <a href={`${repo}/compare/${range.from}..${range.to}`} target="_blank" rel="noreferrer">{text}</a> : text}, {count}{" "}
-      {count === 1 ? "commit" : "commits"}
+      {count === 1 ? "own commit" : "own commits"}
     </span>
   );
 }

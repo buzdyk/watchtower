@@ -189,20 +189,20 @@ describe("handoff shape", () => {
     expect(row).toHaveTextContent("Proof shots, Jev was not sure, 0% that output proof is enough");
   });
 
-  it("shows the range of a shape as short SHAs with a link to the compare view of the PR of the watch, and the count of commits (WT-895)", () => {
+  it("shows the range of a shape as short SHAs with a link to the compare view of the PR of the watch, and the count of its own commits, not the base commits that the compare view also shows (WT-895)", () => {
     const from = "a".repeat(40);
     const to = "b".repeat(40);
     const range = { from, to, commits: [to, "c".repeat(40)], files: ["a.ts"] };
     // A handoff run opens no PR: its own prUrl is null, and the link comes from the PR of the watch.
     const row = card(run({ kind: "handoff", issue: "WT-1", prUrl: null, handoffShape: shape({ range }) }), "https://github.com/o/r/pull/9");
-    expect(row).toHaveTextContent("Range aaaaaaa..bbbbbbb, 2 commits");
+    expect(row).toHaveTextContent("Range aaaaaaa..bbbbbbb, 2 own commits");
     expect(within(row).getByRole("link", { name: "aaaaaaa..bbbbbbb" })).toHaveAttribute("href", `https://github.com/o/r/compare/${from}..${to}`);
   });
 
-  it("shows the range with no link for a watch with no PR, and one commit in the singular (WT-895)", () => {
+  it("shows the range with no link for a watch with no PR, and one own commit in the singular (WT-895)", () => {
     const range = { from: "a".repeat(40), to: "b".repeat(40), commits: ["b".repeat(40)], files: null };
     const row = handoff(shape({ range }));
-    expect(row).toHaveTextContent("Range aaaaaaa..bbbbbbb, 1 commit");
+    expect(row).toHaveTextContent("Range aaaaaaa..bbbbbbb, 1 own commit");
     expect(within(row).queryByRole("link", { name: "aaaaaaa..bbbbbbb" })).toBeNull();
   });
 

@@ -148,7 +148,8 @@ merge of the base has no changes of its own.
 - With a range, the first message starts with a range block. The review and the proof read
   only the changes of the commits of the range, and post no finding on other code.
 - The watch page shows the range on the shape line of the run: `from..to` as short SHAs with a
-  link to the compare view, and the count of commits.
+  link to the compare view, and the count of the commits of the range (`own commits`). The
+  compare view also shows the commits of the base that a merge brings.
 - `scripts/handoff-stats` gives a run with a range rows of its own, with `+range` in the key:
   in the main table and the shapes table the shape (`output/light+range`), in the pLight and
   the pOutput tables the bucket (`0.90-0.95+range`), and in the review reasons table the reason
