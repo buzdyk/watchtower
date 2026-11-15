@@ -111,15 +111,24 @@ export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
 // The hold paths that a WT save with autoMerge "rules" must keep: the default merge_hold_paths (ADR 0036).
 export const REQUIRED_HOLD_PATHS: readonly string[] = Object.freeze([...DEFAULT_TEAM_SETTINGS.mergeHoldPaths]);
 
-// A path under a required glob: each ** gives two segments, each * and ? one character.
-const samplePath = (glob: string) => glob.replace(/\*\*/g, "x/x").replace(/[*?]/g, "x");
+// The paths under a required glob that a glob must match to keep it. Each ** gives two short segments, a long name
+// and a deep path. Each * gives a short name and a long name. Each ? gives one character.
+const LONG_NAME = "sample-0001.md";
+const samplePaths = (glob: string): string[] =>
+  [
+    ["x/x", "x"],
+    [LONG_NAME, LONG_NAME],
+    [`a/b/${LONG_NAME}`, LONG_NAME],
+  ].map(([any, one]) => glob.replace(/\*\*|\*|\?/g, (m) => (m === "**" ? any! : m === "*" ? one! : "x")));
 
 // The required hold paths that no glob of the list matches, in the order of REQUIRED_HOLD_PATHS. A glob keeps an entry
-// when it matches the entry as a path, and a path under it: so the same glob or a wider glob keeps it, and
-// "docs/adrs/*" does not keep "docs/adrs/**".
+// when it matches the entry as a path, and each sample path under it: so the same glob or a wider glob keeps it, and
+// "docs/adrs/*" or "docs/adrs/?**/?" does not keep "docs/adrs/**".
 export function missingHoldPaths(globs: readonly string[]): string[] {
   const regexes = globs.map(globRegex);
-  return REQUIRED_HOLD_PATHS.filter((entry) => !regexes.some((re) => re.test(entry) && re.test(samplePath(entry))));
+  return REQUIRED_HOLD_PATHS.filter(
+    (entry) => !regexes.some((re) => re.test(entry) && samplePaths(entry).every((path) => re.test(path))),
+  );
 }
 
 // The error of the 404 of GET /teams/:team/settings for a team with no settings version. It tells this 404 from another

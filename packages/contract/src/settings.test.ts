@@ -106,5 +106,11 @@ describe("settings.ts", () => {
     expect(narrow("docs/adrs/**/*.md")).toEqual(["docs/adrs/**"]);
     expect(narrow("docs/adrs/x/**")).toEqual(["docs/adrs/**"]);
     expect(narrow("docs/*/**")).toEqual([]);
+    // A glob that matches the entry and a path of 1-char segments, but not a path with a long name or a deep path.
+    expect(narrow("docs/adrs/?**/?")).toEqual(["docs/adrs/**"]);
+    const narrowGithub = (glob: string) => missingHoldPaths([...REQUIRED_HOLD_PATHS.filter((p) => p !== ".github/**"), glob]);
+    expect(narrowGithub(".github/?**/?")).toEqual([".github/**"]);
+    const dirs = REQUIRED_HOLD_PATHS.filter((p) => p.endsWith("/**"));
+    expect(missingHoldPaths([...REQUIRED_HOLD_PATHS.filter((p) => !p.endsWith("/**")), "**/?**/?"])).toEqual(dirs);
   });
 });
