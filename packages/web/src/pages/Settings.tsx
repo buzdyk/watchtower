@@ -211,7 +211,7 @@ const HINTS: Record<SettingKey, string> = {
   skimMaxLines:
     "A whole number of 0 or more. A handoff run with output proof gets skim review when the added and removed lines of its branch are at most this number, and the PR touches no full review path.",
   maxHandoffRounds:
-    "A whole number of 0 or more. The most review rounds of a handoff run after its first review: each round fixes the open blockers and reviews the fixes again, and the fixes of the first review are round 1. After the last round, each open blocker goes to you as a question. With 0, the run fixes no blocker: each blocker of the first review goes to you as a question.",
+    "A whole number of 0 or more. The most review rounds of a handoff run after its first review: each round fixes the open blockers and reviews the fixes again, and when the run fixes a blocker of the first review, those fixes are round 1. A fix of non-blocking findings alone is no round. After the last round, each open blocker goes to you as a question. With 0, the run fixes no blocker: each blocker of the first review goes to you as a question.",
 };
 
 const MAIN_HOLD_HINT = `${HINTS.mergeHoldPaths} With auto merge rules, the list keeps each default hold path of ${MAIN_TEAM}: a save that drops one gets an error.`;

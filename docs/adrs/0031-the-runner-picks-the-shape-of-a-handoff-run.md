@@ -204,17 +204,17 @@ Rejected:
 ### The round cap
 
 Code with a race can give a new blocker after each fix, so a review that re-grills until it finds
-no blocker can go on with no end. The `maxRounds` of the shape caps the review rounds of a
-handoff run after its first review. A round fixes the open blocking findings, then re-grills the
-fixes and gives the verdicts. The fixes of step 2 and their re-grill in step 3 are round 1. The
-first message of the run gives the cap: the runner writes it into step 3 of each review block and
-into step 6, and step 2 and step 4 apply the cap of step 3. After the last round, the run fixes
-no more. With a cap of 0, the run fixes no blocking finding in step 2. Each blocking finding
-that is still open goes to the user with `ask_question`, with the options to fix it in this PR
-(one more round), to file it or to accept it. The context of the question gives the mechanism of
-the finding and the rounds before it. The run fixes it
-again only when the user picks fix. The cap applies to the rounds of one run, not to the handoff
-runs of one PR.
+no blocker can go on with no end. The `maxRounds` of the shape caps the review rounds of a handoff
+run after its first review. A round fixes the open blocking findings, then re-grills the fixes and
+gives the verdicts. When step 2 fixes a blocking finding, its fixes and their re-grill in step 3
+are round 1. A fix of non-blocking findings alone is no round. The first message of the run gives
+the cap: the runner writes it into step 3 of each review block and into step 6, and step 2 and
+step 4 apply the cap of step 3. After the last round, the run fixes no more. With a cap of 0, the
+run fixes no blocking finding in step 2. Each blocking finding that is still open goes to the user
+with `ask_question`, with the options to fix it in this PR (one more round), to file it or to
+accept it. The context of the question gives the mechanism of the finding and the rounds before
+it. The run fixes it again only when the user picks fix. The cap applies to the rounds of one run,
+not to the handoff runs of one PR.
 
 ### The outcome record
 
