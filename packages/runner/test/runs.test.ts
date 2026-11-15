@@ -7134,7 +7134,7 @@ describe("watches that the merge of their PR ends", () => {
       return ctx;
     }
 
-    it("drop the checks of a PR in another repo than the target repo of the WT runner, open or done, with one read of the repo name and no read of the PR", async () => {
+    it("drop the checks of a PR in another repo than the target repo of the WT runner, open or done, with a read of the repo name and no read of the PR", async () => {
       const other = "https://github.com/Buzdyk/Hapsland/pull/3";
       const { fake, runner, github, lines } = poll([waiting({ prUrl: other }), waiting({ watchId: "w6", prUrl: other, doneAt: null })], {
         target: "buzdyk/watchtower",
