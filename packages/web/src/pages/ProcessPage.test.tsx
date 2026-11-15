@@ -84,6 +84,28 @@ describe("process page", () => {
     }
   });
 
+  // A failed refresh keeps the last list: the count is current only after a load that worked.
+  it("shows no open PRs after a failed refresh of the runners", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const lease = { ...held, expiresAt: new Date(Date.now() + 10 * FALLBACK_LOAD_MS).toISOString() };
+      let fail = false;
+      const runners = vi.fn(async () => {
+        if (fail) throw new Error("down");
+        return [runnerState("WT", { report: openPrsReport(2, 2), lease })];
+      });
+      const v = view(fakeClient({ runners }), "/process");
+      await within(page(v)).findByRole("list", { name: "Open PRs" });
+      fail = true;
+      const calls = runners.mock.calls.length;
+      await act(() => vi.advanceTimersByTimeAsync(FALLBACK_LOAD_MS + CLOCK_MS));
+      expect(runners.mock.calls.length).toBeGreaterThan(calls);
+      expect(within(page(v)).queryByRole("list", { name: "Open PRs" })).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("shows no open PRs when no team has a limit", async () => {
     const runners = vi.fn(async () => [runnerState("WT", { report: { ...openPrsReport(0, 1), openPrs: null }, lease: held })]);
     const v = view(fakeClient({ runners }), "/process");
