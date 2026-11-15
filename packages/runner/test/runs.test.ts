@@ -3582,8 +3582,8 @@ describe("handoff runs that the runner queues", () => {
     expect(queued(fake)).toEqual([[{ watchId: "w1", kind: "handoff" }]]);
   });
 
-  // The queue table of WT-715: a handoff run of the PR in each state, after a dev run and after a merge run. The
-  // handoff run ended before the merge run, so a done handoff run reviewed an older head.
+  // The queue table of WT-715: a handoff run of the PR in each state, after a dev run and after a merge run. Each row
+  // lists the handoff run before the merge run, so a done one reviewed an older head.
   it.each([
     ["no handoff run", null, true, true],
     ["a queued handoff run", { status: "queued" }, false, false],
@@ -3617,6 +3617,22 @@ describe("handoff runs that the runner queues", () => {
     await runner.idle();
     expect(runUpdates().at(-1)).toEqual(["run3", { status: "done", runner: RUNNER_ID }]);
     expect(queued(fake)).toEqual([]);
+  });
+
+  it("queue a handoff run when a turn ends done on a merge run after a later merge run ended done: a done handoff run before the later merge run does not count", async () => {
+    // Merge run run3 ended done, then handoff run run4, then merge run run5. The queue after run5 failed. A chat turn
+    // then ends done on run3: run4 reviewed a head before run5, so no round covers the head.
+    const { fake, runner, runUpdates } = setup({ queue: [mergeRun({ id: "run3" })], found: issue({ status: "In Review" }) });
+    afterDev(fake, [
+      mergeEnded({ id: "run3" }),
+      run({ id: "run4", kind: "handoff", status: "done", createdAt: later, updatedAt: later }),
+      mergeEnded({ id: "run5" }),
+    ]);
+    fake.runs.create.mockResolvedValueOnce(run({ id: "run9", kind: "handoff", status: "queued" }));
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run3", { status: "done", runner: RUNNER_ID }]);
+    expect(queued(fake)).toEqual([[{ watchId: "w1", kind: "handoff" }]]);
   });
 
   it("queue no handoff run after a merge run that ends done when the dev run of the PR failed", async () => {
@@ -3802,6 +3818,28 @@ describe("handoff runs that the runner queues", () => {
     const ends = lines.filter((l) => l.startsWith("end run run2"));
     expect(ends).toHaveLength(1);
     expect(ends[0]).toContain("the api stored the end, and the reply is not readable");
+  });
+
+  it("queue a handoff run when the done of the merge run throws UnreadableRunError and a done handoff run comes later in the list: the place of the merge run is not known (WT-840)", async () => {
+    const { fake, runner, runUpdates, github } = setup({ queue: [mergeRun()], found: issue({ status: "In Review" }) });
+    // The merge run is in unreadable. The done handoff run has a later createdAt, but it ended before the merge run.
+    const unreadable = () => unreadableRun(unparsable({ id: "run2", kind: "merge", prUrl: null, createdAt: later, updatedAt: later }));
+    const lastly = new Date(Date.parse(later) + 60_000).toISOString();
+    readWith(
+      fake,
+      [run({ kind: "dev", status: "done", prUrl }), run({ id: "run4", kind: "handoff", status: "done", createdAt: lastly, updatedAt: lastly })],
+      [unreadable()],
+    );
+    github.prState.mockResolvedValue({ state: "OPEN", mergedAt: null, base: "main" });
+    fake.runs.update.mockImplementation(async (id: string, input: unknown) => {
+      if ((input as { status?: string }).status === "done") throw unreadable();
+      return run({ id });
+    });
+    fake.runs.create.mockResolvedValueOnce(run({ id: "run9", kind: "handoff", status: "queued" }));
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run2", { status: "done", runner: RUNNER_ID }]);
+    expect(queued(fake)).toEqual([[{ watchId: "w1", kind: "handoff" }]]);
   });
 
   it.each([
