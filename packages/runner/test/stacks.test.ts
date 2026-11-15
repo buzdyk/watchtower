@@ -1159,8 +1159,6 @@ describe("createStackSweep", () => {
   });
 });
 
-// WATCHTOWER_REPO is a symlink: git and docker compose give the real path of a worktree, the sweep reads .worktrees/
-// through the link (WT-657).
 // The clear of the cwd of the ended runs whose worktree is gone (WT-700): the run card then shows no command whose cd
 // fails.
 describe("the clear of cwd in the sweep", () => {
@@ -1318,6 +1316,8 @@ describe("the clear of cwd in the sweep", () => {
   });
 });
 
+// WATCHTOWER_REPO is a symlink: git and docker compose give the real path of a worktree, the sweep reads .worktrees/
+// through the link (WT-657).
 describe("createStackSweep with the repo through a symlink", () => {
   async function linked(names: string[]) {
     const real = await repoWith(names);
