@@ -203,6 +203,13 @@ describe("ops", () => {
 describe("the watch of an ops run", () => {
   const inProgress = async (client: Client) => (await client.inProgress.list()).map((w) => w.id);
   const done = async (client: Client) => (await client.done.list()).flatMap((r) => (r.kind === "watch" ? [r.watch.id] : []));
+  // The doneAt and the doneReason of the watch in the store, and the how of its watch-done in the feed (WT-896).
+  const closeOf = async (client: Client, db: Store, watchId: string) => {
+    const [row] = await db.select({ doneAt: watches.doneAt, doneReason: watches.doneReason }).from(watches).where(eq(watches.id, watchId));
+    const event = (await client.feed({ limit: 100 })).events.find((e) => e.id === `watch:${watchId}-done`);
+    return { ...row, text: event?.text };
+  };
+  const RUN_END = "Closed at the end of the run.";
 
   for (const status of ["done", "failed"] as const) {
     it(`is done in the write that sets the ops run ${status}`, async () => {
@@ -261,6 +268,25 @@ describe("the watch of an ops run", () => {
     expect(await done(client)).toEqual([run.watchId]);
   });
 
+  // The close by the PATCH that ends the run: doneAt is the time of that write, and the doneReason is run-end. A later
+  // PATCH to the ended run moves its updatedAt, and the feed keeps the text of the end of the run (WT-896).
+  it("the PATCH that ends the ops run closes the watch at its time with the doneReason run-end, and a later PATCH keeps the text", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-28T09:00:00.000Z"));
+    const { client, db } = await setup();
+    const { run } = await client.ops.start({ action: "pull", team: "WT" });
+    await client.runs.claim({ kind: "ops", team: "WT" });
+    await client.runs.update(run.id, { cwd: "/r/.worktrees/x" });
+    vi.setSystemTime(new Date("2026-10-28T09:01:00.000Z"));
+    const ended = await client.runs.update(run.id, { status: "done" });
+    expect(ended.updatedAt).toBe("2026-10-28T09:01:00.000Z");
+    expect(await closeOf(client, db, run.watchId!)).toEqual({ doneAt: ended.updatedAt, doneReason: "run-end", text: RUN_END });
+    vi.setSystemTime(new Date("2026-10-28T09:05:00.000Z"));
+    const moved = await client.runs.update(run.id, { cwd: null });
+    expect(moved.updatedAt).toBe("2026-10-28T09:05:00.000Z");
+    expect(await closeOf(client, db, run.watchId!)).toEqual({ doneAt: ended.updatedAt, doneReason: "run-end", text: RUN_END });
+  });
+
   // The runner pattern: a failed ack is sent again on a later poll, also after the end of the turn.
   it("is done when the ack of the chat-reply wakeup comes after the end of the ops run", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -281,7 +307,9 @@ describe("the watch of an ops run", () => {
 
     vi.setSystemTime(new Date("2026-10-28T09:04:00.000Z"));
     await client.wakeups.ack(reply!.id);
-    expect((await client.watches.get(run.watchId!)).doneAt).toEqual(ended.updatedAt);
+    // The close is at the time of the ack, with the doneReason run-end (WT-896).
+    expect(ended.updatedAt).toBe("2026-10-28T09:03:00.000Z");
+    expect(await closeOf(client, db, run.watchId!)).toEqual({ doneAt: "2026-10-28T09:04:00.000Z", doneReason: "run-end", text: RUN_END });
     expect(await inProgress(client)).toEqual([]);
     expect(await done(client)).toEqual([run.watchId]);
   });
