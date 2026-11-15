@@ -102,6 +102,22 @@ describe("Metrics page", () => {
       ["Not taken by the user", "0", "1", "1"],
       ["Not taken by the overseer", "0", "1", "1"],
     ]);
+    // The PRs table has short headers. The labels of the totals table give the order of the breakdowns.
+    expect(within(table(v1, "PRs")).getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
+      "PR",
+      "Rounds",
+      "Blocking",
+      "Re-grill",
+      "Proof",
+      "Handoff",
+      "Outcomes",
+      "Hand-backs",
+      "Answer",
+      "Merge",
+      "Extractions",
+      "Questions",
+      "Not taken",
+    ]);
     expect(rows(table(v1, "PRs"))).toEqual([
       ["WT-4 #4", "2", "3", "1", "2", "2", "1", "1", "1", "1", "4 (2 / 1 / 1)", "3", "1 / 1"],
       // A PR with no handoff outcome shows "–" for its re-grill blockers and proof defects.

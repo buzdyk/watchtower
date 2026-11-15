@@ -332,7 +332,8 @@ function CostTables({ group }: { group: Group }) {
 }
 
 // The rework of the PRs of the group. The group shows the p50, the p90 and the total of each count, then the counts of
-// each PR. A count that is not known shows "–", and the p50, the p90 and the total take only the PRs with a known count. A group that has only the runs of mixed PRs has no PR: it shows a line in place of the tables.
+// each PR. A count that is not known shows "–", and the p50, the p90 and the total take only the PRs with a known
+// count. A group that has only the runs of mixed PRs has no PR: it shows a line in place of the tables.
 function ReworkTables({ group }: { group: Group }) {
   if (group.prs.length === 0) return <p className="state">No PR has the totals in this group.</p>;
   return (
@@ -354,15 +355,15 @@ function ReworkTables({ group }: { group: Group }) {
           "Rounds",
           "Blocking",
           "Re-grill",
-          "Proof defects",
+          "Proof",
           "Handoff",
-          "Handoff runs with an outcome",
+          "Outcomes",
           "Hand-backs",
           "Answer",
           "Merge",
-          "Extractions (filed / dropped / fixed)",
+          "Extractions",
           "Questions",
-          "Not taken (user / overseer)",
+          "Not taken",
         ]}
       >
         {group.prs.map(({ pr }) => {
