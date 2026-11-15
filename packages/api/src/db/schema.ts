@@ -939,6 +939,10 @@ export const runnerReport = pgTable("runner_report", {
   host: text("host"),
   codeCommit: text("code_commit"),
   codeDigest: text("code_digest"),
+  // The open PRs of the team and the limit of max_open_prs (ReportRunner.openPrs). Null when the team has no limit, or
+  // when the runner did not send them.
+  openPrsCount: integer("open_prs_count"),
+  openPrsLimit: integer("open_prs_limit"),
   reportedAt: timestamptz("reported_at"),
   leaseRunner: text("lease_runner"),
   leasePid: integer("lease_pid"),

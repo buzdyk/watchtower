@@ -39,6 +39,7 @@ describe("the settings of the team", () => {
       "light_review_threshold: 0.8 (store v3)",
       "skim_max_lines: 120 (store v3)",
       "release_test_pr: #123 (store v3)",
+      "max_open_prs: 4 (store v3)",
       "max_runs: 3 (store v3)",
     ]);
     expect(settings.current()).toMatchObject({ mergeMain: "always", autoMerge: "rules", releaseTestPr: 123, maxRuns: 3 });
@@ -57,6 +58,7 @@ describe("the settings of the team", () => {
       "light_review_threshold: 0.8 (default: no settings version)",
       "skim_max_lines: 50 (default: no settings version)",
       "release_test_pr: none (default: no settings version)",
+      "max_open_prs: 4 (default: no settings version)",
       "max_runs: 5 (default: no settings version)",
     ]);
     expect(settings.current()).toEqual(DEFAULT_TEAM_SETTINGS);

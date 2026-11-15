@@ -12,12 +12,14 @@ import {
   ShapeReason as ShapeReasonSchema,
   type HandoffShape,
   type Run,
+  type RunnerState,
   type ShapeReason,
 } from "@watchtower/contract";
 import { ClientProvider } from "../client.tsx";
 import { Time } from "../components/Time.tsx";
 import { IssueTitlesProvider } from "../issueTitles.tsx";
-import { run, usage } from "../test/fixtures.ts";
+import { run, runnerState, usage } from "../test/fixtures.ts";
+import { RunnersProvider } from "../runners.tsx";
 import { fakeClient, setupUser } from "../test/render.tsx";
 import { mockClipboard } from "../test/clipboard.ts";
 import { formatRelative } from "../time.ts";
@@ -37,6 +39,26 @@ function card(r: Run, prUrl: string | null = null) {
       </IssueTitlesProvider>
     </ClientProvider>,
   );
+  return screen.getByRole("article");
+}
+
+// The card in a RunnersProvider: the runner of each team of runners, from GET /runners.
+async function cardWithRunners(r: Run, runners: RunnerState[]) {
+  const client = fakeClient({ runners: async () => runners });
+  render(
+    <ClientProvider client={client}>
+      <RunnersProvider>
+        <IssueTitlesProvider>
+          <MemoryRouter>
+            <RunCard run={r} prUrl={null} />
+          </MemoryRouter>
+        </IssueTitlesProvider>
+      </RunnersProvider>
+    </ClientProvider>,
+  );
+  // The runners load after the first render.
+  await waitFor(() => expect(client.runners.list).toHaveBeenCalled());
+  await act(async () => {});
   return screen.getByRole("article");
 }
 
@@ -227,6 +249,36 @@ describe("run card", () => {
     expect(within(queued).getByText(/^Queued for 2m/)).toBeInTheDocument();
     expect(within(queued).getByRole("link", { name: "WT-1" })).toHaveAttribute("href", "/issues/WT-1");
     expect(within(queued).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/issues/WT-1"]);
+  });
+
+  // max_open_prs (WT-924): the report of the runner of the team gives the open PRs and the limit.
+  describe("the limit of the open PRs", () => {
+    const report = (count: number, limit: number) => ({
+      claimStop: null, usageLimit: null, repo: null, contract: null, slots: null, host: null, code: null,
+      openPrs: { count, limit }, reportedAt: minutesAgo(0),
+    });
+    const atLimit = [runnerState("WT", { report: report(2, 2) })];
+
+    it("shows why a queued dev run waits at the limit", async () => {
+      const queued = await cardWithRunners(run({ kind: "dev", issue: "WT-12" }), atLimit);
+      expect(queued).toHaveTextContent("Waiting for an open PR to merge: 2 open PRs, the limit is 2.");
+    });
+
+    it("shows nothing under the limit, for a forced or a held run, for another kind, or for another team", async () => {
+      const cases: [Run, RunnerState[]][] = [
+        [run({ kind: "dev", issue: "WT-12" }), [runnerState("WT", { report: report(1, 2) })]],
+        [run({ kind: "dev", issue: "WT-12", forcedAt: minutesAgo(1) }), atLimit],
+        [run({ kind: "dev", issue: "WT-12", heldBy: ["WT-7"] }), atLimit],
+        [run({ kind: "handoff", issue: "WT-12" }), atLimit],
+        [run({ kind: "dev", issue: "NS-12" }), atLimit],
+        [run({ kind: "dev", issue: "WT-12", status: "running" }), atLimit],
+      ];
+      for (const [r, runners] of cases) {
+        const article = await cardWithRunners(r, runners);
+        expect(article).not.toHaveTextContent("open PRs");
+        cleanup();
+      }
+    });
   });
 
   it("shows the blockers that hold a queued dev run, each with its link", () => {

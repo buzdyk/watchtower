@@ -1,7 +1,7 @@
 import type { TeamClient } from "../src/team.ts";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { ApiRequestError, type Client, DRAIN_MS, type RunnerDrain, type HandoffShape, RUN_IS_STOPPED, RUN_TURN_OF_OTHER_RUNNER, type Run, UnreadableBodyError, UnreadableRunError, type WatchWithRuns } from "@watchtower/contract";
+import { ApiRequestError, type Client, DRAIN_MS, type OpenPrs, type RunnerDrain, type HandoffShape, RUN_IS_STOPPED, RUN_TURN_OF_OTHER_RUNNER, type Run, UnreadableBodyError, UnreadableRunError, type WatchWithRuns } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { CONTRACT_STOP, createClaim } from "../src/claim.ts";
 import type { RunnerIdentity } from "../src/identity.ts";
@@ -51,6 +51,7 @@ function claimOf({
   lease = { gone: false },
   identity = undefined as RunnerIdentity | undefined,
   github = fakeGitHub(),
+  openPrs = undefined as (() => Promise<OpenPrs | null>) | undefined,
 } = {}) {
   const client = {
     watches: { get: vi.fn(async () => watch) },
@@ -62,7 +63,7 @@ function claimOf({
     wakeups: { pending: vi.fn(async () => []) },
     runs: {
       listReadable: vi.fn(async () => ({ runs: [], unreadable: [] })),
-      claim: vi.fn(async () => {
+      claim: vi.fn(async (_query?: { runner?: string; forced?: true; skipDev?: true }) => {
         const next = claims.shift() ?? null;
         if (next instanceof Error) throw next;
         return next;
@@ -107,6 +108,7 @@ function claimOf({
     handoffShape,
     beat: () => () => {},
     startRun,
+    ...(openPrs && { openPrs }),
     now: () => clock.now,
     log: (line) => lines.push(line),
   });
@@ -114,6 +116,82 @@ function claimOf({
 }
 
 describe("createClaim", () => {
+  // The limit of the open PRs of the team (max_open_prs, WT-924).
+  describe("the limit of the open PRs", () => {
+    it("claims with skipDev at the limit, logs why, and reports the count and the limit", async () => {
+      const { claim, client, lines } = claimOf({ openPrs: async () => ({ count: 2, limit: 2 }) });
+      await claim.claim();
+      expect(client.runs.claim.mock.calls[0]).toEqual([{ runner: RUNNER, skipDev: true }]);
+      expect(lines).toContain("claim: 2 open PRs, the limit is 2, so the runner claims no dev run that is not forced.");
+      expect(client.runner.report).toHaveBeenCalledWith(expect.objectContaining({ openPrs: { count: 2, limit: 2 } }));
+    });
+
+    it("claims with no skipDev under the limit, and with no limit", async () => {
+      for (const open of [{ count: 1, limit: 2 }, null]) {
+        const { claim, client } = claimOf({ openPrs: async () => open });
+        await claim.claim();
+        expect(client.runs.claim.mock.calls[0]).toEqual([{ runner: RUNNER }]);
+        expect(client.runner.report).toHaveBeenCalledWith(expect.objectContaining({ openPrs: open }));
+      }
+    });
+
+    // A forced run does not wait for the limit: the claim of the forced slot has no skipDev.
+    it("claims a forced run in the forced slot with no skipDev at the limit", async () => {
+      const forced = run({ kind: "dev", forcedAt: iso(T0) });
+      const { claim, client, slots } = claimOf({ claims: [forced], maxRuns: 1, openPrs: async () => ({ count: 3, limit: 2 }) });
+      let end = () => {};
+      slots.claim("WT-100", "busy", () => new Promise<void>((resolve) => (end = resolve)), () => {});
+      await claim.claim();
+      expect(client.runs.claim.mock.calls).toEqual([[{ runner: RUNNER, forced: true }]]);
+      expect(slots.claimed(forced.id)).toBe(true);
+      end();
+    });
+
+    // A merge or a close frees the slot at the next claim: a change of the count or of the setting applies at once.
+    it("claims dev runs again at the next claim under the limit, and logs it once", async () => {
+      let open: OpenPrs | null = { count: 2, limit: 2 };
+      const { claim, client, lines } = claimOf({ openPrs: async () => open });
+      await claim.claim();
+      await claim.claim();
+      open = { count: 1, limit: 2 };
+      await claim.claim();
+      await claim.claim();
+      const calls = client.runs.claim.mock.calls.map(([q]) => q);
+      expect(calls).toEqual([
+        { runner: RUNNER, skipDev: true },
+        { runner: RUNNER, skipDev: true },
+        { runner: RUNNER },
+        { runner: RUNNER },
+      ]);
+      expect(lines.filter((l) => l.includes("open PRs"))).toEqual([
+        "claim: 2 open PRs, the limit is 2, so the runner claims no dev run that is not forced.",
+        "claim: the open PRs are under the limit, so the runner claims dev runs again.",
+      ]);
+    });
+
+    it("keeps the last count when the read fails, and logs the failure once", async () => {
+      let fail = false;
+      const { claim, client, lines } = claimOf({
+        openPrs: async () => {
+          if (fail) throw new Error("api down");
+          return { count: 4, limit: 4 };
+        },
+      });
+      await claim.claim();
+      fail = true;
+      await claim.claim();
+      await claim.claim();
+      expect(client.runs.claim.mock.calls.map(([q]) => q)).toEqual([
+        { runner: RUNNER, skipDev: true },
+        { runner: RUNNER, skipDev: true },
+        { runner: RUNNER, skipDev: true },
+      ]);
+      expect(lines.filter((l) => l.includes("cannot read the open PRs"))).toEqual([
+        "claim: the runner cannot read the open PRs, so it keeps the last count: Error: api down",
+      ]);
+    });
+  });
+
   it("claims a run and starts its turn through startRun", async () => {
     const claimed = run({ kind: "chat", issue: null });
     const { claim, claimedIds, client, slots, startRun } = claimOf({ claims: [claimed] });

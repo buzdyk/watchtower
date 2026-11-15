@@ -503,9 +503,10 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
     // gives the turn to the runner of the query. Only a run of a watch of the team of the query (ADR 0033). The claim
     // clears the bundle version of an earlier turn: the runner of the turn sets the version that it loads with a write
     // of bundleVersionId alone (ADR 0034). The forced runs go first, the oldest force first, then the other runs, the
-    // oldest first. forced: only a forced run, for the forced slot of the runner.
+    // oldest first. forced: only a forced run, for the forced slot of the runner. skipDev: no dev run that is not
+    // forced, while the team is at its limit of open PRs (WT-924).
     .post("/claim", async (c) => {
-      const { kind, runner = null, team, forced } = validate(ClaimQuery, c.req.query());
+      const { kind, runner = null, team, forced, skipDev } = validate(ClaimQuery, c.req.query());
       const run = await db.write(async (tx) => {
         const at = now();
         const checkBusy = await activeCheckRun(tx);
@@ -520,6 +521,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
               ofTeam(team),
               checkBusy ? sql`${runs.kind} is distinct from 'check'` : undefined,
               forced ? isNotNull(runs.forcedAt) : undefined,
+              skipDev ? sql`(${runs.kind} is distinct from 'dev' or ${runs.forcedAt} is not null)` : undefined,
             ),
           )
           .orderBy(sql`${runs.forcedAt} asc nulls last`, asc(runs.createdAt), asc(runs.seq))

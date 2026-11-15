@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { atPrLimit, prLimitReason } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { ItemChip, ProcessDiagram, type Selection } from "../components/ProcessDiagram.tsx";
 import {
@@ -13,6 +14,7 @@ import {
   type ProcessData,
   type ProcessItem,
 } from "../processMap.ts";
+import { useRunnerStates } from "../runners.tsx";
 import { topicsOf } from "../topics.ts";
 import { LiveWork } from "./LiveWork.tsx";
 import { useLive } from "../useLive.ts";
@@ -51,6 +53,7 @@ export function ProcessPage() {
           {state.data ? "Could not refresh. Showing the last data." : `Could not load: ${state.error.message}`}
         </p>
       )}
+      <OpenPrs />
       {state.data && <LiveWork watches={state.data.watches} sightings={state.data.sightings} stale={state.error !== undefined} />}
       {items && (
         <section className="process-model" aria-labelledby="process-model">
@@ -86,6 +89,22 @@ export function ProcessPage() {
         </section>
       )}
     </section>
+  );
+}
+
+// The open PRs of each team with a limit (max_open_prs, WT-924), from the last report of the runner of the team. At the
+// limit, the runner claims no dev run that is not forced. Nothing when no team has a limit.
+function OpenPrs() {
+  const teams = useRunnerStates().flatMap((r) => (r.report?.openPrs ? [{ team: r.team, open: r.report.openPrs }] : []));
+  if (teams.length === 0) return null;
+  return (
+    <ul className="process-open-prs" aria-label="Open PRs">
+      {teams.map(({ team, open }) => (
+        <li key={team}>
+          {team}: {prLimitReason(open)}.{atPrLimit(open) && " The runner starts no new dev run until a PR merges or closes."}
+        </li>
+      ))}
+    </ul>
   );
 }
 

@@ -35,6 +35,16 @@ export function useRunners(): Runners {
   return runners;
 }
 
+// The runners of the last load. Empty before the load, and outside a RunnersProvider.
+export function useRunnerStates(): RunnerState[] {
+  return useContext(RunnersContext)?.live.data ?? [];
+}
+
+// The runner of the team, or undefined before the load, outside a RunnersProvider, or for a team with no runner report.
+export function useRunnerOf(team: string): RunnerState | undefined {
+  return useRunnerStates().find((r) => r.team === team);
+}
+
 // The teams of the web app: the teams of GET /runners, in its order. WT is always one of them: first when the list
 // does not have it.
 export const teamsOf = (list: RunnerState[] | undefined): string[] => {

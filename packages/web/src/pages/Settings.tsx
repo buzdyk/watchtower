@@ -115,6 +115,7 @@ type Fields = {
   mergeHoldPaths: string;
   fullReviewPaths: string;
   maxRuns: string;
+  maxOpenPrs: string;
   releaseTestPr: string;
   outputProofThreshold: string;
   lightReviewThreshold: string;
@@ -129,6 +130,7 @@ const fieldsOf = (s: TeamSettings): Fields => ({
   mergeHoldPaths: s.mergeHoldPaths.join("\n"),
   fullReviewPaths: s.fullReviewPaths.join("\n"),
   maxRuns: String(s.maxRuns),
+  maxOpenPrs: s.maxOpenPrs === null ? "" : String(s.maxOpenPrs),
   releaseTestPr: s.releaseTestPr === null ? "" : String(s.releaseTestPr),
   outputProofThreshold: String(s.outputProofThreshold),
   lightReviewThreshold: String(s.lightReviewThreshold),
@@ -144,6 +146,7 @@ function fieldErrors(fields: Fields): Partial<Record<SettingKey, string>> {
   }
   const maxRuns = wholeNumber(fields.maxRuns, 1);
   if (maxRuns === null || Number.isNaN(maxRuns)) errors.maxRuns = "Give a whole number of 1 or more.";
+  if (Number.isNaN(wholeNumber(fields.maxOpenPrs, 1))) errors.maxOpenPrs = "Give a whole number of 1 or more, or leave it empty.";
   if (Number.isNaN(wholeNumber(fields.releaseTestPr, 1))) errors.releaseTestPr = "Give the number of a PR, or leave it empty.";
   const skimMaxLines = wholeNumber(fields.skimMaxLines, 0);
   if (skimMaxLines === null || Number.isNaN(skimMaxLines)) errors.skimMaxLines = "Give a whole number of 0 or more.";
@@ -160,6 +163,7 @@ const settingsOf = (fields: Fields): TeamSettings => ({
   mergeHoldPaths: holdGlobs(fields.mergeHoldPaths),
   fullReviewPaths: holdGlobs(fields.fullReviewPaths),
   maxRuns: wholeNumber(fields.maxRuns, 1)!,
+  maxOpenPrs: wholeNumber(fields.maxOpenPrs, 1),
   releaseTestPr: wholeNumber(fields.releaseTestPr, 1),
   outputProofThreshold: threshold(fields.outputProofThreshold),
   lightReviewThreshold: threshold(fields.lightReviewThreshold),
@@ -179,6 +183,8 @@ const HINTS: Record<SettingKey, string> = {
   fullReviewPaths:
     "One glob on each line, from the repo root. A handoff run gets full review when its branch changes a path of a glob, whatever Jev answers. Empty: no path gives full review.",
   maxRuns: "The most agent turns of the runner at a time, besides the forced slot. The --max-runs flag of serve goes over it.",
+  maxOpenPrs:
+    "The most open PRs of the team that are not merged yet. At the limit, the runner starts no new dev run: the open PRs get the runs for their handoffs and merges. A dev run that a person forces does not wait. Empty: no limit.",
   releaseTestPr: "The number of the test PR of the release checks. Empty: a check run has no test tools.",
   outputProofThreshold:
     "From 0 to 1. A handoff run gets output proof, with no screenshots, when Jev gives output proof a probability at or above it. With output proof, the size rule gives skim review to a branch with no more changed lines than the skim size limit, when the PR touches no full review path.",
@@ -204,7 +210,7 @@ const issueKey = (path: string): SettingKey | null => {
   return root === "settings" && key && key in SETTING_LABELS ? (key as SettingKey) : null;
 };
 
-// One Save sends the note and all eleven keys as one new version, with base the number of the current version. newest
+// One Save sends the note and all twelve keys as one new version, with base the number of the current version. newest
 // is the number of the newest version of the list, which loads again on a new version.
 function SettingsForm({
   team,
@@ -392,6 +398,15 @@ function SettingsForm({
         ))}
         <Field id={`${id}-maxRuns`} label={SETTING_LABELS.maxRuns} hint={HINTS.maxRuns} error={shown.maxRuns}>
           <input {...control("maxRuns")} inputMode="numeric" value={fields.maxRuns} onChange={(e) => edit("maxRuns", e.target.value)} autoComplete="off" />
+        </Field>
+        <Field id={`${id}-maxOpenPrs`} label={SETTING_LABELS.maxOpenPrs} hint={HINTS.maxOpenPrs} error={shown.maxOpenPrs}>
+          <input
+            {...control("maxOpenPrs")}
+            inputMode="numeric"
+            value={fields.maxOpenPrs}
+            onChange={(e) => edit("maxOpenPrs", e.target.value)}
+            autoComplete="off"
+          />
         </Field>
         <Field
           id={`${id}-releaseTestPr`}

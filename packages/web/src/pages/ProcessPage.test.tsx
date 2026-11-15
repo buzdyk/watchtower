@@ -4,7 +4,7 @@ import { act, cleanup, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CLOCK_MS, FALLBACK_LOAD_MS } from "../useLive.ts";
 import { HEARTBEAT_LIMIT_MS } from "../stuck.ts";
-import { inProgressWatch, issue, run, sighting } from "../test/fixtures.ts";
+import { inProgressWatch, issue, run, runnerState, sighting } from "../test/fixtures.ts";
 import { fakeClient, setupUser, view, type View } from "../test/render.tsx";
 
 const page = (v: View) => v.getByRole("region", { name: "Process" });
@@ -51,6 +51,28 @@ const client = () =>
   });
 
 describe("process page", () => {
+  // max_open_prs (WT-924): the count and the limit of each team, from the report of its runner.
+  it("shows the open PRs and the limit of each team with a limit", async () => {
+    const report = (count: number, limit: number) => ({
+      claimStop: null, usageLimit: null, repo: null, contract: null, slots: null, host: null, code: null,
+      openPrs: { count, limit }, reportedAt: new Date().toISOString(),
+    });
+    const runners = async () => [runnerState("NS", { report: report(1, 4) }), runnerState("WT", { report: report(2, 2) }), runnerState("XY")];
+    const v = view(fakeClient({ runners }), "/process");
+    const list = await within(page(v)).findByRole("list", { name: "Open PRs" });
+    expect(within(list).getAllByRole("listitem").map((l) => l.textContent)).toEqual([
+      "NS: 1 open PR, the limit is 4.",
+      "WT: 2 open PRs, the limit is 2. The runner starts no new dev run until a PR merges or closes.",
+    ]);
+  });
+
+  it("shows no open PRs when no team has a limit", async () => {
+    const v = view(fakeClient({ runners: async () => [runnerState("WT")] }), "/process");
+    await within(page(v)).findByRole("heading", { name: "Process" });
+    await act(async () => {});
+    expect(within(page(v)).queryByRole("list", { name: "Open PRs" })).not.toBeInTheDocument();
+  });
+
   it("has a nav link Process after Events, last under More", () => {
     const v = view(fakeClient(), "/process");
     const side = v.getByRole("navigation", { name: "Main" });

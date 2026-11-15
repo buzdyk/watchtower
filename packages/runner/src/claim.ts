@@ -1,8 +1,11 @@
 import {
   ApiRequestError,
+  atPrLimit,
   type Client,
   DEV_STATUSES,
   isClosed,
+  type OpenPrs,
+  prLimitReason,
   type Run,
   type RunnerDrain,
   RunKind,
@@ -101,6 +104,7 @@ export function createClaim({
   handoffShape,
   beat,
   startRun,
+  openPrs = async () => null,
   now,
   log,
 }: {
@@ -149,6 +153,9 @@ export function createClaim({
   beat: (runId: string) => () => void;
   // Starts the agent of a claimed run.
   startRun: (claimed: Run, input: StartInput, stopBeats?: () => void) => Promise<Outcome>;
+  // The open PRs of the team and the limit of max_open_prs (WT-924), read before each claim. Null: no limit. Throws
+  // when the read fails. Without it, the team has no limit.
+  openPrs?: () => Promise<OpenPrs | null>;
   now: () => number;
   log: (message: string) => void;
 }) {
@@ -178,6 +185,13 @@ export function createClaim({
   let loggedDrain: string | null = null;
   // True after a read of the drain record that failed. The runner logs the failure once, until a read succeeds.
   let drainUnread = false;
+  // The open PRs of the team from the last read that succeeded, or null when the team has no limit. A read that fails
+  // keeps the last value.
+  let prs: OpenPrs | null = null;
+  // The last line of the hold of the dev runs at the limit of the open PRs, or null when the runner does not hold them.
+  let prLine: string | null = null;
+  // The last error of the read of the open PRs, or null after a read that succeeded.
+  let prReadError: string | null = null;
   // Run ID to the error of each claimed run that this runner cannot read and did not fail yet: the PATCH
   // failed. Nothing else ends such a run. The API does not claim a running run again. interruptStale skips an
   // unreadable run, so the run stays running until failUnfailed fails it. Each claim tries the PATCH again.
@@ -433,6 +447,8 @@ export function createClaim({
     }
     if (drain === undefined) await readDrain();
     if (stopped()) return;
+    await readOpenPrs();
+    if (stopped()) return;
     const paused = usagePaused();
     const draining = drained();
     await reportClaim(stopped);
@@ -482,7 +498,9 @@ export function createClaim({
   async function claimOne(inForced: boolean, stopped: () => boolean): Promise<boolean> {
     let r: Run | null;
     try {
-      r = await client.runs.claim(inForced ? { runner: runner, forced: true } : { runner: runner });
+      // At the limit of the open PRs, the claim skips each dev run that is not forced. A forced run, in either slot,
+      // does not wait for the limit.
+      r = await client.runs.claim(inForced ? { runner: runner, forced: true } : { runner: runner, ...(atPrLimit(prs) && { skipDev: true }) });
     } catch (err) {
       // After the stop or a lost lease, an unreadable run does not go into unfailed, and this runner does not fail
       // it. The heartbeat check skips a run that it cannot read, so the run stays running until a runner that reads
@@ -525,6 +543,25 @@ export function createClaim({
     const claimed = r;
     slots.claim(key, r.id, (signal) => work(claimed, stopBeats, signal).catch((err) => log(`run ${claimed.id}: ${err}`)), stopBeats, inForced);
     return true;
+  }
+
+  // Reads the open PRs of the team and the limit (WT-924). A failed read keeps the last value, and logs once until a
+  // read succeeds. The runner logs the start and the end of the hold of the dev runs, and each change of the count
+  // during the hold.
+  async function readOpenPrs(): Promise<void> {
+    try {
+      prs = await openPrs();
+    } catch (err) {
+      const line = `claim: the runner cannot read the open PRs, so it keeps the last count: ${err}`;
+      if (line !== prReadError) log(line);
+      prReadError = line;
+      return;
+    }
+    prReadError = null;
+    const line = atPrLimit(prs) ? `claim: ${prLimitReason(prs!)}, so the runner claims no dev run that is not forced.` : null;
+    if (line !== null && line !== prLine) log(line);
+    if (line === null && prLine !== null) log("claim: the open PRs are under the limit, so the runner claims dev runs again.");
+    prLine = line;
   }
 
   // Holds each queued dev run with an open blocker that has an active dev run and no branch on origin, or with two
@@ -625,7 +662,7 @@ export function createClaim({
     };
     const turns = slots.counts();
     const target = repo();
-    const json = JSON.stringify([claimStopReport, usageLimit, turns, target]);
+    const json = JSON.stringify([claimStopReport, usageLimit, turns, target, prs]);
     if (json === reportedClaim) return;
     try {
       await client.runner.report({
@@ -637,6 +674,7 @@ export function createClaim({
         host: identity?.host ?? null,
         code: identity?.code ?? null,
         runner,
+        openPrs: prs,
       });
       reportedClaim = json;
     } catch (err) {

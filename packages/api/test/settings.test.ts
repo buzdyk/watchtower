@@ -81,6 +81,8 @@ const SEED: TeamSettings = {
     "packages/runner/src/pr-url.ts",
   ],
   maxRuns: 5,
+  // The seed has no maxOpenPrs: the read gives the default.
+  maxOpenPrs: 4,
   releaseTestPr: null,
   outputProofThreshold: 0.8,
   lightReviewThreshold: 0.8,

@@ -451,8 +451,11 @@ export function createClient(options: ClientOptions) {
       // kind ops: only an ops run (the supervisor). runner: the turn of the claimed run is of this process. team:
       // only a run of a watch of the team. forced: only a forced run, for the forced slot of the runner. Without it,
       // the forced runs come first.
-      claim: async ({ forced, ...params }: s.ClaimQuery): Promise<s.Run | null> => {
-        const json = await request("POST", `/runs/claim${query({ ...params, forced: forced ? "true" : undefined })}`);
+      claim: async ({ forced, skipDev, ...params }: s.ClaimQuery): Promise<s.Run | null> => {
+        const json = await request(
+          "POST",
+          `/runs/claim${query({ ...params, forced: forced ? "true" : undefined, skipDev: skipDev ? "true" : undefined })}`,
+        );
         if (json === undefined) return null;
         return readRunOrThrow(json);
       },
@@ -748,7 +751,7 @@ export function createClient(options: ClientOptions) {
       // Also the wakeups that are not due yet, each with its dueAt. Without kind: no wakeup of an ops run (the
       // runner). kind ops: only the wakeups of ops runs (the supervisor). Read one wakeup at a time: a wakeup that
       // does not parse, such as a reason of a newer api, is not in the list, and the other wakeups are.
-      pending: async (params: Omit<s.ClaimQuery, "forced">): Promise<s.Wakeup[]> => {
+      pending: async (params: Omit<s.ClaimQuery, "forced" | "skipDev">): Promise<s.Wakeup[]> => {
         const rows = z.array(z.unknown()).parse(await request("GET", `/wakeups${query(params)}`));
         return rows.flatMap((row) => {
           const w = s.Wakeup.safeParse(row);

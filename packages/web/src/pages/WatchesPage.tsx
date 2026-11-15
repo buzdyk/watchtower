@@ -27,7 +27,7 @@ import { type Live, useLive, useNow } from "../useLive.ts";
 import { useOpenWatches } from "../openWatches.tsx";
 import { topicsOf } from "../topics.ts";
 import { doneStillUp, OPS_ACTIONS, stacksAreOld } from "./OpsPage.tsx";
-import { HeldBy, RunHeartbeat, WaitsForCheck } from "./RunCard.tsx";
+import { HeldBy, RunHeartbeat, WaitsForCheck, WaitsForPrs } from "./RunCard.tsx";
 import { STAGES, type Stage, stageOf } from "../stages.ts";
 
 // The watches of one section that are not done, newest first. The API picks the rows and their order.
@@ -455,6 +455,7 @@ function InProgressCard({ watch }: { watch: InProgressWatch }) {
       </div>
       {run?.status === "failed" && run.error && <p className="run-error">{run.error}</p>}
       {run && <HeldBy run={run} />}
+      {run && <WaitsForPrs run={run} />}
       {run && <WaitsForCheck run={run} />}
     </article>
   );

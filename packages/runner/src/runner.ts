@@ -26,6 +26,7 @@ import { createLinearMcp } from "./linear-mcp.ts";
 import { createNotes } from "./notes.ts";
 import { createPoll } from "./poll.ts";
 import { createPrFlow } from "./pr-flow.ts";
+import { countOpenPrs } from "./pr-limit.ts";
 import { createProcessPort, type ProcessPort } from "./processes.ts";
 import { branchFilesOf, createOrder } from "./order.ts";
 import type { RunnerIdentity } from "./identity.ts";
@@ -394,6 +395,12 @@ export function createRunner({
     handoffShape: teamHandoffShape({ jev, settings: settings.current, log }),
     beat: turns.beat,
     startRun: turns.startRun,
+    openPrs: async () => {
+      const { maxOpenPrs: limit, releaseTestPr } = settings.current();
+      if (limit === null) return null;
+      const count = countOpenPrs(await client.inProgress.list(), { team, releaseTestPr, closed: prFlow.closedPr });
+      return { count, limit };
+    },
     now,
     log,
   });

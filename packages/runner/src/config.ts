@@ -27,6 +27,7 @@ const NAMES: Record<keyof TeamSettings, string> = {
   lightReviewThreshold: "light_review_threshold",
   skimMaxLines: "skim_max_lines",
   releaseTestPr: "release_test_pr",
+  maxOpenPrs: "max_open_prs",
   maxRuns: "max_runs",
 };
 const KEYS = Object.keys(NAMES) as (keyof TeamSettings)[];
@@ -158,5 +159,6 @@ function show(key: keyof TeamSettings, settings: TeamSettings): string {
   const value = settings[key];
   if (key === "mergeHoldPaths" || key === "fullReviewPaths") return (value as string[]).length > 0 ? (value as string[]).join(", ") : "none";
   if (key === "releaseTestPr") return value === null ? "none" : `#${value}`;
+  if (key === "maxOpenPrs") return value === null ? "no limit" : String(value);
   return String(value);
 }

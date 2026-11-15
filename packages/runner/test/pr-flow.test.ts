@@ -114,4 +114,15 @@ describe("createPrFlow", () => {
     expect(client.checks.waiting).not.toHaveBeenCalled();
     expect(client.releases.unpublished).not.toHaveBeenCalled();
   });
+
+  // The count of the open PRs does not count a PR that closed with no merge (WT-924).
+  it("keeps the PR that the merged check saw closed", async () => {
+    const { flow, client, github } = prFlowOf();
+    const url = "https://github.com/buzdyk/watchtower/pull/9";
+    client.inProgress.list.mockImplementation(async () => [{ id: "w1", issue: "WT-12", team: "WT", prUrl: url, prMergedAt: null, mergeDoneAt: null }] as never);
+    github.prState.mockResolvedValueOnce({ state: "CLOSED", mergedAt: null, base: "main" });
+    await flow.checkMergedPrs();
+    expect(flow.closedPr("w1", url)).toBe(true);
+    expect(flow.closedPr("w1", "https://github.com/buzdyk/watchtower/pull/10")).toBe(false);
+  });
 });
