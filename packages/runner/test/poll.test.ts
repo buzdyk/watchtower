@@ -11,8 +11,11 @@ import type { Turns } from "../src/turns.ts";
 import { deferred, fakeGitHub, fakeLinear, fakeProcesses, message, run, settled, wakeup } from "./fakes.ts";
 
 // lease.gone: the runner has no held renew of the lease (a lapse). slotWake: the wake of the slots, when a turn frees a
-// slot while a wakeup waits for one.
-function pollOf(pending: Wakeup[], { drained = false, usage = false, maxRuns = 2, runs = [] as Run[], slotWake = () => {} } = {}) {
+// slot while a wakeup waits for one. disk: a full disk holds the agent turns.
+function pollOf(
+  pending: Wakeup[],
+  { drained = false, usage = false, disk = false, maxRuns = 2, runs = [] as Run[], slotWake = () => {} } = {},
+) {
   const lease = { gone: false };
   const client = {
     runs: {
@@ -56,7 +59,7 @@ function pollOf(pending: Wakeup[], { drained = false, usage = false, maxRuns = 2
     claiming: { readPause: () => {}, usagePaused: () => usage, readDrain: async () => { drain.read = drain.record; }, drained: () => drain.read, skipUnreadable: () => {}, unfailed: () => false },
     liveWorktree: async (_r, worktree) => ({ path: worktree, made: false }),
     inFetchQueue: (task) => task(),
-    diskHeld: async () => false,
+    diskHeld: async () => disk,
     leaseGone: () => lease.gone,
     runnerStopped: () => false,
     runsSeen: () => null,
@@ -374,9 +377,9 @@ describe("createPoll", () => {
       expect(slots.free()).toBe(false);
     });
 
-    it("resumes no chat run during a usage-limit pause or a drain", async () => {
+    it("resumes no chat run during a usage-limit pause, a drain or a disk hold", async () => {
       const w = wakeup({ id: "w1", reason: "chat-reply", runId: "chat-run", runKind: "chat" });
-      for (const options of [{ usage: true }, { drained: true }]) {
+      for (const options of [{ usage: true }, { drained: true }, { disk: true }]) {
         const { polling, turns } = pollOf([w], { ...options, runs: [chatRun()] });
         await polling.poll();
         expect(turns.exclusive).not.toHaveBeenCalled();
