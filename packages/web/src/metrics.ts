@@ -9,10 +9,48 @@ export const NONE = "none";
 export const versionKey = (run: MetricsRun): string =>
   run.bundleVersion ? `${run.bundleVersion.bundle} v${run.bundleVersion.number}` : NONE;
 
-export function prGroup(pr: MetricsPr): string {
-  const keys = new Set(pr.runs.map(versionKey));
-  if (keys.size > 1) return MIXED;
-  return [...keys][0] ?? NONE;
+// What the page groups by (WT-955). bundle: the bundle version, as above. model: the experiment key, the bundle version
+// and the model and the effort of each run kind.
+export type GroupBy = "bundle" | "model";
+export const DEFAULT = "default";
+
+// The model and the effort of the setting of the run: the runModels entry of its kind in its settings version. A null
+// field, and a run with no settings version (from before it), give "default".
+export const modelSettingOf = (run: MetricsRun) => ({
+  model: run.modelSetting?.model ?? DEFAULT,
+  effort: run.modelSetting?.effort ?? DEFAULT,
+});
+
+// The kind, the model and the effort of the run, for example "dev claude-opus-5-5 high".
+export const kindModelKey = (run: MetricsRun) => {
+  const { model, effort } = modelSettingOf(run);
+  return `${run.kind} ${model} ${effort}`;
+};
+
+// The key of a run: its bundle version, then with model its kind, model and effort.
+export const runKey = (run: MetricsRun, by: GroupBy = "bundle"): string =>
+  by === "bundle" ? versionKey(run) : `${versionKey(run)} · ${kindModelKey(run)}`;
+
+// The models of the usage of the run that are not the model of its setting, for example the model of a subagent. A
+// setting with the default model does not name a model, so it gives none.
+export const otherModels = (run: MetricsRun): string[] =>
+  run.modelSetting?.model ? run.usedModels.filter((m) => m !== run.modelSetting!.model) : [];
+
+// The group of the totals of a PR. With bundle: the version of all its runs, else mixed. With model: also each kind of
+// its runs has one model and one effort. The key is then the version and the key of each kind in the order of the work,
+// for example "wt v3 · scoping default default, dev claude-opus-5-5 high". Else mixed. A PR with no run is in none.
+export function prGroup(pr: MetricsPr, by: GroupBy = "bundle"): string {
+  const versions = new Set(pr.runs.map(versionKey));
+  if (versions.size > 1) return MIXED;
+  const version = [...versions][0];
+  if (version === undefined) return NONE;
+  if (by === "bundle") return version;
+  const kinds = KIND_ORDER.flatMap((kind) => {
+    const keys = new Set(pr.runs.filter((r) => r.kind === kind).map(kindModelKey));
+    return keys.size === 0 ? [] : [keys];
+  });
+  if (kinds.some((keys) => keys.size > 1)) return MIXED;
+  return `${version} · ${kinds.map((keys) => [...keys][0]!).join(", ")}`;
 }
 
 // The value at the rank ceil(p * n) of the values in order (the nearest rank). Null with no value.
@@ -87,13 +125,13 @@ export type PrStats = {
   totals: RunTotals;
 };
 
-export function prStats(pr: MetricsPr): PrStats {
+export function prStats(pr: MetricsPr, by: GroupBy = "bundle"): PrStats {
   const totals = runTotals(pr.runs);
   const timeToMergeMs = Date.parse(pr.mergedAt) - Date.parse(pr.createdAt);
   const otherMs = timeToMergeMs - totals.slotWaitMs - totals.spanMs;
   return {
     pr,
-    group: prGroup(pr),
+    group: prGroup(pr, by),
     timeToMergeMs,
     otherMs: Math.max(0, otherMs),
     otherClamped: otherMs < 0,
@@ -142,30 +180,56 @@ export function byDay(prs: PrStats[]): DayRow[] {
     }));
 }
 
-// A group: the PRs whose totals go in it, and the runs of its version (none: the runs with no version, mixed: no run).
-export type Group = { key: string; prs: PrStats[]; runs: MetricsRun[] };
+// A group: the PRs whose totals go in it, and its runs. With bundle: the runs of its version (none: the runs with no
+// version, mixed: no run). With model: the runs of its PRs, also for mixed. version: the bundle version of the group,
+// null for mixed and none.
+export type Group = { key: string; version: { bundle: string; number: number } | null; prs: PrStats[]; runs: MetricsRun[] };
 
-// The version groups by bundle, the newest number first, then mixed, then none. A group shows when it has a PR or a run.
-export function groupsOf(prs: MetricsPr[]): Group[] {
+// The groups by bundle, the newest number first, then by key, then mixed, then none. With model, a group of runs
+// with no version is after mixed. A group shows when it has a PR or a run.
+export function groupsOf(prs: MetricsPr[], by: GroupBy = "bundle"): Group[] {
   const groups = new Map<string, Group>();
-  const at = (key: string) => {
+  const at = (key: string, version: Group["version"]) => {
     let g = groups.get(key);
-    if (!g) groups.set(key, (g = { key, prs: [], runs: [] }));
+    if (!g) groups.set(key, (g = { key, version, prs: [], runs: [] }));
     return g;
   };
   for (const pr of prs) {
-    const stats = prStats(pr);
-    at(stats.group).prs.push(stats);
-    for (const run of pr.runs) at(versionKey(run)).runs.push(run);
+    const stats = prStats(pr, by);
+    const version = stats.group === MIXED ? null : (pr.runs[0]?.bundleVersion ?? null);
+    const group = at(stats.group, version);
+    group.prs.push(stats);
+    for (const run of pr.runs) {
+      if (by === "model") group.runs.push(run);
+      else at(versionKey(run), run.bundleVersion).runs.push(run);
+    }
   }
-  const rank = (g: Group) => {
-    if (g.key === MIXED) return { bundle: "￿", number: 1 };
-    if (g.key === NONE) return { bundle: "￿", number: 0 };
-    const run = g.runs[0]!;
-    return run.bundleVersion!;
-  };
+  // Mixed before the groups with no version.
+  const rank = (g: Group) => g.version ?? { bundle: "\uffff", number: g.key === MIXED ? 1 : 0 };
   return [...groups.values()].sort((a, b) => {
     const [ra, rb] = [rank(a), rank(b)];
-    return ra.bundle === rb.bundle ? rb.number - ra.number : ra.bundle < rb.bundle ? -1 : 1;
+    if (ra.bundle !== rb.bundle) return ra.bundle < rb.bundle ? -1 : 1;
+    if (ra.number !== rb.number) return rb.number - ra.number;
+    return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
+  });
+}
+
+// The runs by key in the order of the work: by kind, then by bundle version, model and effort. bundle: the version
+// key of the runs. otherModels: the models of their usage that are not the model of the setting.
+export type KeyRow<T> = { kind: RunKind; bundle: string; model: string; effort: string; otherModels: string[]; value: T };
+
+export function byRunKey<T>(runs: MetricsRun[], of: (runs: MetricsRun[]) => T): KeyRow<T>[] {
+  return byKind(runs, (list) => list).flatMap(({ kind, value: list }) => {
+    const keys = new Map<string, MetricsRun[]>();
+    for (const run of list) keys.set(runKey(run, "model"), [...(keys.get(runKey(run, "model")) ?? []), run]);
+    return [...keys.entries()]
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([, group]) => ({
+        kind,
+        bundle: versionKey(group[0]!),
+        ...modelSettingOf(group[0]!),
+        otherModels: [...new Set(group.flatMap(otherModels))].sort(),
+        value: of(group),
+      }));
   });
 }

@@ -9,9 +9,9 @@ import { App } from "../App.tsx";
 import { ChangesProvider } from "../changes.tsx";
 import { ClientProvider, type WebClient } from "../client.tsx";
 import { changes, fakeClient, setupUser, view, type View } from "../test/render.tsx";
-import { METRICS_PRS, metricsRun } from "../test/metricsFixture.ts";
+import { METRICS_PRS, MODEL_PRS, metricsRun } from "../test/metricsFixture.ts";
 import { usage } from "../test/fixtures.ts";
-import { ESTIMATE_TITLE, OTHER_CLAMPED_TITLE, PARTIAL_TITLE } from "./MetricsPage.tsx";
+import { ESTIMATE_TITLE, OTHER_CLAMPED_TITLE, OTHER_MODEL_TITLE, PARTIAL_TITLE } from "./MetricsPage.tsx";
 
 const page = (v: View) => v.getByRole("region", { name: "Metrics" });
 const group = (v: View, name: RegExp) => within(page(v)).getByRole("region", { name });
@@ -294,5 +294,81 @@ describe("Metrics page", () => {
     expect(v.getByRole("tab", { name: "Cost" })).toHaveAttribute("aria-selected", "true");
     expect(v.getByRole("tab", { name: "Cost" })).toHaveFocus();
     expect(new URLSearchParams(at.current.split("?")[1]).get("tab")).toBe("cost");
+  });
+});
+
+describe("Metrics page: group by", () => {
+  const OPUS = /^wt v1 · scoping default default, dev claude-opus-5-5 high/;
+  const heads = (t: HTMLElement) => within(t).getAllByRole("columnheader").map((h) => h.textContent);
+
+  it("groups by bundle by default, as with no group selector", async () => {
+    const { v, at } = viewAt(fakeClient({ metricsPrs: () => Promise.resolve(MODEL_PRS) }), RANGE);
+    await within(page(v)).findByRole("region", { name: /^wt v1/ });
+    expect(v.getByLabelText("Group by")).toHaveValue("bundle");
+    expect(at.current).not.toMatch(/group=/);
+    expect(within(page(v)).getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["wt v1 · 4 PRs"]);
+    const v1 = group(v, /^wt v1/);
+    expect(heads(table(v1, /Runs by kind/))).toEqual(["Kind", "Runs", "Slot wait", "Span"]);
+    expect(heads(table(v1, "PRs"))).toEqual(["PR", "Time to merge", "Slot wait", "Runs", "Other", "By kind"]);
+    expect(within(page(v)).queryByTitle(new RegExp(OTHER_MODEL_TITLE))).toBeNull();
+  });
+
+  it("Time with bundle + model: a group for each version and key of each kind, mixed for a PR with two keys of a kind, and the key columns", async ({ signal }) => {
+    const user = setupUser(signal);
+    const { v, at } = viewAt(fakeClient({ metricsPrs: () => Promise.resolve(MODEL_PRS) }), RANGE);
+    await within(page(v)).findByRole("region", { name: /^wt v1/ });
+    await user.selectOptions(v.getByLabelText("Group by"), "model");
+    expect(new URLSearchParams(at.current.split("?")[1]).get("group")).toBe("model");
+    expect(within(page(v)).getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
+      "wt v1 · dev claude-sonnet-5-5 default · 1 PR",
+      "wt v1 · scoping default default, dev claude-opus-5-5 high · 2 PRs",
+      "mixed: runs of two or more versions, or a kind with two or more models or efforts · 1 PR",
+    ]);
+    const opus = group(v, OPUS);
+    const kinds = table(opus, /Runs by key/);
+    expect(heads(kinds)).toEqual(["Bundle", "Kind", "Model", "Effort", "Runs", "Slot wait", "Span"]);
+    // The scoping runs have no settings version: default model and effort.
+    expect(rows(kinds)).toEqual([
+      ["wt v1", "scoping", "default", "default", "2", "1m 0s / 2m 0s", "5m 0s / 10m 0s"],
+      ["wt v1", "dev", "claude-opus-5-5 + also used claude-haiku-5-5", "high", "3", "1m 0s / 2m 0s", "20m 0s / 30m 0s"],
+    ]);
+    expect(rows(table(opus, "PRs"))).toEqual([
+      ["WT-7 #7", "scoping default default, dev claude-opus-5-5 high + also used claude-haiku-5-5", "2h 0m", "3m 0s", "50m 0s", "1h 7m", "scoping 10m 0s, dev ×2 40m 0s"],
+      ["WT-5 #5", "scoping default default, dev claude-opus-5-5 high", "1h 0m", "4m 0s", "35m 0s", "21m 0s", "scoping 5m 0s, dev 30m 0s"],
+    ]);
+    // The runs of a mixed PR are in mixed, with each key.
+    const mixed = group(v, /^mixed/);
+    expect(rows(table(mixed, /Runs by key/)).map((r) => r.slice(0, 5))).toEqual([
+      ["wt v1", "dev", "claude-opus-5-5", "high", "1"],
+      ["wt v1", "dev", "claude-opus-5-5", "low", "1"],
+    ]);
+    expect(rows(table(mixed, "PRs"))[0]![1]).toBe("wt v1 · dev claude-opus-5-5 high, wt v1 · dev claude-opus-5-5 low");
+  });
+
+  it("marks a key whose runs used a model that is not the model of the setting, and explains the mark", async () => {
+    const v = view(fakeClient({ metricsPrs: () => Promise.resolve(MODEL_PRS) }), `${RANGE}&group=model`);
+    const opus = await within(page(v)).findByRole("region", { name: OPUS });
+    const marks = within(opus).getAllByTitle(`${OTHER_MODEL_TITLE}: claude-haiku-5-5`);
+    // The Runs by key table and the PR WT-7.
+    expect(marks).toHaveLength(2);
+    for (const mark of marks) expect(mark).toHaveAttribute("aria-hidden", "true");
+    expect(within(page(v)).getByText(new RegExp(`\\+: ${OTHER_MODEL_TITLE.toLowerCase()}`))).toBeInTheDocument();
+    // The sonnet run used only its model.
+    expect(within(group(v, /claude-sonnet-5-5/)).queryByTitle(new RegExp(OTHER_MODEL_TITLE))).toBeNull();
+  });
+
+  it("Cost with bundle + model: the tokens and the dollars by key and by PR", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(fakeClient({ metricsPrs: () => Promise.resolve(MODEL_PRS) }), `${RANGE}&group=model`);
+    await within(page(v)).findByRole("region", { name: OPUS });
+    await user.click(v.getByRole("tab", { name: "Cost" }));
+    const opus = group(v, OPUS);
+    expect(table(opus, /Runs by key/)).toHaveAccessibleName("Runs by key: $6.75 in total");
+    expect(rows(table(opus, /Runs by key/))).toEqual([
+      ["wt v1", "scoping", "default", "default", "2", "0", "6K", "$0.75"],
+      ["wt v1", "dev", "claude-opus-5-5 + also used claude-haiku-5-5", "high", "3", "0", "9K", "$6.00"],
+    ]);
+    expect(heads(table(opus, "PRs"))).toEqual(["PR", "Models", "Runs", "Failed", "Tokens", "Cost", "By kind"]);
+    expect(rows(table(group(v, /claude-sonnet-5-5/), "PRs"))).toEqual([["WT-8 #8", "dev claude-sonnet-5-5 default", "1", "0", "3K", "$0.75", "dev $0.75"]]);
   });
 });

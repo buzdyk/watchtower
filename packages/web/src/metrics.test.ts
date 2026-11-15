@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { byDay, groupsOf, percentile, prGroup, prStats } from "./metrics.ts";
-import { METRICS_PRS, metricsRun } from "./test/metricsFixture.ts";
+import { byDay, byRunKey, groupsOf, otherModels, percentile, prGroup, prStats, runKey } from "./metrics.ts";
+import { METRICS_PRS, MODEL_PRS, metricsRun } from "./test/metricsFixture.ts";
 
 const MIN = 60_000;
 const H = 60 * MIN;
@@ -37,6 +37,54 @@ describe("groupsOf", () => {
     const mixed = groupsOf(METRICS_PRS).find((g) => g.key === "mixed")!.prs[0]!;
     expect(mixed.totals).toMatchObject({ runs: 3, failed: 1, slotWaitMs: 5 * MIN, spanMs: 28 * MIN, estimate: false });
     expect(mixed.totals.costUsd).toBeCloseTo(2.6);
+  });
+});
+
+describe("group by model", () => {
+  const [pr7, pr6, pr5, pr8] = MODEL_PRS;
+  const OPUS = "wt v1 · scoping default default, dev claude-opus-5-5 high";
+
+  it("with bundle, groups as by the bundle version alone", () => {
+    expect(MODEL_PRS.map((p) => prGroup(p))).toEqual(["wt v1", "wt v1", "wt v1", "wt v1"]);
+    expect(groupsOf(MODEL_PRS, "bundle").map((g) => [g.key, g.prs.length])).toEqual([["wt v1", 4]]);
+  });
+
+  it("keys a run on its bundle version, its kind, and the model and the effort of its setting", () => {
+    expect(runKey(pr7!.runs[1]!, "model")).toBe("wt v1 · dev claude-opus-5-5 high");
+    expect(runKey(pr8!.runs[0]!, "model")).toBe("wt v1 · dev claude-sonnet-5-5 default");
+    expect(runKey(pr7!.runs[1]!)).toBe("wt v1");
+  });
+
+  it("gives default for the model and the effort of a run with no settings version", () => {
+    expect(pr7!.runs[0]!.settingsVersion).toBeNull();
+    expect(runKey(pr7!.runs[0]!, "model")).toBe("wt v1 · scoping default default");
+  });
+
+  it("puts a PR whose runs have one key for each kind in the key of its version and kinds, else in mixed", () => {
+    expect([pr7, pr6, pr5, pr8].map((p) => prGroup(p!, "model"))).toEqual([OPUS, "mixed", OPUS, "wt v1 · dev claude-sonnet-5-5 default"]);
+    // Two bundle versions are mixed also with model.
+    expect(prGroup(METRICS_PRS[1]!, "model")).toBe("mixed");
+    expect(prGroup({ ...pr7!, runs: [] }, "model")).toBe("none");
+    // The runs go in the group of their PR, also in mixed. The groups of one version are in the order of their keys.
+    expect(groupsOf(MODEL_PRS, "model").map((g) => [g.key, g.prs.map((p) => p.pr.issue), g.runs.map((r) => r.id)])).toEqual([
+      ["wt v1 · dev claude-sonnet-5-5 default", ["WT-8"], ["r81"]],
+      [OPUS, ["WT-7", "WT-5"], ["r71", "r72", "r73", "r51", "r52"]],
+      ["mixed", ["WT-6"], ["r61", "r62"]],
+    ]);
+  });
+
+  it("gives the models of the usage that are not the model of the setting, and none for a default model", () => {
+    expect(otherModels(pr7!.runs[1]!)).toEqual(["claude-haiku-5-5"]);
+    expect(otherModels(pr7!.runs[2]!)).toEqual([]);
+    expect(otherModels(metricsRun("x", "2026-11-14T10:00:00.000Z", 1, 1, { usedModels: ["claude-opus-5-5"] }))).toEqual([]);
+  });
+
+  it("splits the runs by key in the order of the work, with the other models of each key", () => {
+    expect(byRunKey(pr6!.runs.concat(pr7!.runs), (runs) => runs.map((r) => r.id))).toEqual([
+      { kind: "scoping", bundle: "wt v1", model: "default", effort: "default", otherModels: [], value: ["r71"] },
+      { kind: "dev", bundle: "wt v1", model: "claude-opus-5-5", effort: "high", otherModels: ["claude-haiku-5-5"], value: ["r61", "r72", "r73"] },
+      { kind: "dev", bundle: "wt v1", model: "claude-opus-5-5", effort: "low", otherModels: [], value: ["r62"] },
+    ]);
   });
 });
 

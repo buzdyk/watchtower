@@ -3310,3 +3310,9 @@ html:has(.settings-save) {
   color: var(--gray-11);
   cursor: help;
 }
+
+.metrics-other-model {
+  color: var(--attention-fg);
+  font-weight: 600;
+  cursor: help;
+}

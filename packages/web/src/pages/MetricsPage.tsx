@@ -1,9 +1,24 @@
 import { useId, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
-import { type MetricsPr, METRICS_DEFAULT_DAYS } from "@watchtower/contract";
+import { type MetricsPr, type MetricsRun, METRICS_DEFAULT_DAYS } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { PrLink } from "../components/PrLink.tsx";
-import { byDay, byKind, type Group, groupsOf, MIXED, NONE, type PrStats, runTotals, spread, type Spread } from "../metrics.ts";
+import {
+  byDay,
+  byKind,
+  byRunKey,
+  type Group,
+  type GroupBy,
+  groupsOf,
+  type KeyRow,
+  MIXED,
+  NONE,
+  otherModels,
+  type PrStats,
+  runTotals,
+  spread,
+  type Spread,
+} from "../metrics.ts";
 import { MAIN_TEAM, pickerTeams, useRunners, useTeams } from "../runners.tsx";
 import { formatMs } from "../time.ts";
 import { shortTokens } from "../usage.ts";
@@ -14,6 +29,12 @@ const TABS = [
   { key: "cost", label: "Cost" },
 ] as const;
 type Tab = (typeof TABS)[number]["key"];
+
+// The values of the group selector. The URL has ?group=model for model, and no group for bundle.
+const GROUP_BY: { key: GroupBy; label: string }[] = [
+  { key: "bundle", label: "Bundle" },
+  { key: "model", label: "Bundle + model" },
+];
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
@@ -42,6 +63,7 @@ export const ESTIMATE_TITLE = "An estimate: the span of a resumed run includes t
 export const OTHER_ESTIMATE_TITLE = "An estimate: a run is not over, so this time includes a part of the time of that run";
 export const OTHER_CLAMPED_TITLE = "An estimate: the slot waits and the runs of a PR are longer than its time to merge, so its other time is 0";
 export const PARTIAL_TITLE = "A run is not over: the value is at least this";
+export const OTHER_MODEL_TITLE = "A run used a model that is not the model of its setting, for example in a subagent";
 
 // The mark of a time that is an estimate, by default because it includes the span of a resumed run. The glyph shows
 // the mark. A screen reader reads the hidden text.
@@ -75,6 +97,22 @@ function Partial({ on, children }: { on: boolean; children: ReactNode }) {
   );
 }
 
+// The mark of a key whose runs used other models than the model of the setting. The glyph shows the mark, and its
+// title names the models. A screen reader reads the hidden text.
+function OtherModels({ models, children }: { models: string[]; children: ReactNode }) {
+  return models.length > 0 ? (
+    <>
+      {children}{" "}
+      <span className="metrics-other-model" title={`${OTHER_MODEL_TITLE}: ${models.join(", ")}`} aria-hidden="true">
+        +
+      </span>
+      <span className="visually-hidden"> also used {models.join(", ")}</span>
+    </>
+  ) : (
+    <>{children}</>
+  );
+}
+
 // The title of the estimate mark of an other time: the reason or the reasons for the mark.
 const otherTitle = (open: boolean, clamped: boolean) =>
   [open && OTHER_ESTIMATE_TITLE, clamped && OTHER_CLAMPED_TITLE].filter(Boolean).join(". ");
@@ -87,10 +125,17 @@ const spreadText = (s: Spread) => `${ms(s.p50)} / ${ms(s.p90)}`;
 const usd = (value: number) => `$${value.toFixed(2)}`;
 const plural = (n: number, one: string, more: string) => `${n} ${n === 1 ? one : more}`;
 
-const groupTitle = (key: string) =>
-  key === MIXED ? "mixed: runs of two or more versions" : key === NONE ? "none: no bundle version" : key;
+const groupTitle = (key: string, by: GroupBy) =>
+  key === MIXED
+    ? by === "bundle"
+      ? "mixed: runs of two or more versions"
+      : "mixed: runs of two or more versions, or a kind with two or more models or efforts"
+    : key === NONE
+      ? "none: no bundle version"
+      : key;
 
-// The time to merge and the cost of the merged PRs, grouped by bundle version. The api gives the PRs and their
+// The time to merge and the cost of the merged PRs, grouped by bundle version, or by bundle version and the model and
+// the effort of each run kind. The api gives the PRs and their
 // runs. The page makes the groups, the days and the p50 and the p90.
 export function MetricsPage() {
   const id = useId();
@@ -105,6 +150,7 @@ export function MetricsPage() {
   const unknown = named !== MAIN_TEAM && !live.data;
   const { from, to } = rangeOf(params);
   const tab: Tab = TABS.find((t) => t.key === params.get("tab"))?.key ?? "time";
+  const by: GroupBy = params.get("group") === "model" ? "model" : "bundle";
   const set = (key: string, value: string | null) =>
     setParams(
       (was) => {
@@ -149,6 +195,16 @@ export function MetricsPage() {
           <label htmlFor={`${id}-to`}>to (UTC)</label>
           <input id={`${id}-to`} type="date" value={to} min={from} onChange={(e) => e.target.value && set("to", e.target.value)} />
         </div>
+        <div className="field">
+          <label htmlFor={`${id}-group`}>Group by</label>
+          <select id={`${id}-group`} value={by} onChange={(e) => set("group", e.target.value === "model" ? "model" : null)}>
+            {GROUP_BY.map((g) => (
+              <option key={g.key} value={g.key}>
+                {g.label}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
       <div className="tabs" role="tablist" aria-label="Metrics" onKeyDown={onKeyDown}>
         {TABS.map((t) => (
@@ -183,14 +239,14 @@ export function MetricsPage() {
           </p>
         ) : (
           // A new body for each team and range, so that each load is of that team and range.
-          <MetricsBody key={`${team}|${from}|${to}`} team={team} from={from} to={to} tab={tab} />
+          <MetricsBody key={`${team}|${from}|${to}`} team={team} from={from} to={to} tab={tab} by={by} />
         )}
       </div>
     </section>
   );
 }
 
-function MetricsBody({ team, from, to, tab }: { team: string; from: string; to: string; tab: Tab }) {
+function MetricsBody({ team, from, to, tab, by }: { team: string; from: string; to: string; tab: Tab; by: GroupBy }) {
   const client = useClient();
   const live = useLive(() => client.metrics.prs({ team, from: `${from}T00:00:00.000Z`, to: `${to}T23:59:59.999Z` }));
   if (live.error && !live.data)
@@ -205,42 +261,55 @@ function MetricsBody({ team, from, to, tab }: { team: string; from: string; to: 
         Loading…
       </p>
     );
-  return <Groups prs={live.data} tab={tab} />;
+  return <Groups prs={live.data} tab={tab} by={by} />;
 }
 
-function Groups({ prs, tab }: { prs: MetricsPr[]; tab: Tab }) {
+function Groups({ prs, tab, by }: { prs: MetricsPr[]; tab: Tab; by: GroupBy }) {
   if (prs.length === 0) return <p className="state">No PR merged in this range.</p>;
-  const groups = groupsOf(prs);
+  const groups = groupsOf(prs, by);
+  const other = prs.some((pr) => pr.runs.some((r) => otherModels(r).length > 0));
   const open = prs.some((pr) => pr.runs.some((r) => r.endedAt === null));
   const otherEstimate = groups.some((g) => g.prs.some((p) => p.otherEstimate));
   return (
     <>
       <p className="metrics-note">
-        {plural(prs.length, "merged PR", "merged PRs")}. Each run counts in the group of its bundle version. The totals of a PR count in
-        the group of the version of all its runs, or in mixed. {tab === "time" && <>≈: {ESTIMATE_TITLE.toLowerCase()}.</>}{" "}
+        {plural(prs.length, "merged PR", "merged PRs")}.{" "}
+        {by === "bundle" ? (
+          <>
+            Each run counts in the group of its bundle version. The totals of a PR count in the group of the version of all its runs, or in
+            mixed.{" "}
+          </>
+        ) : (
+          <>
+            The key of a run is its bundle version, its kind, and the model and the effort of its kind in its settings version (default for a
+            run from before the settings version). A PR and its runs count in the group of its version and the key of each kind, or in mixed
+            when its runs have two versions or a kind has two keys.{" "}
+          </>
+        )}
+        {tab === "time" && <>≈: {ESTIMATE_TITLE.toLowerCase()}.</>}{" "}
         {tab === "time" && otherEstimate && (
           <>
             ≈ on Other: an estimate when a run is not over, or when the slot waits and the runs of a PR are longer than its time to
             merge.{" "}
           </>
         )}
-        {open && <>≥: {PARTIAL_TITLE.toLowerCase()}.</>}
+        {open && <>≥: {PARTIAL_TITLE.toLowerCase()}.</>} {by === "model" && other && <>+: {OTHER_MODEL_TITLE.toLowerCase()}.</>}
       </p>
       {groups.map((g) => (
-        <GroupSection key={g.key} group={g} tab={tab} />
+        <GroupSection key={g.key} group={g} tab={tab} by={by} />
       ))}
     </>
   );
 }
 
-function GroupSection({ group, tab }: { group: Group; tab: Tab }) {
+function GroupSection({ group, tab, by }: { group: Group; tab: Tab; by: GroupBy }) {
   const id = useId();
   return (
     <section className="metrics-group" aria-labelledby={`${id}-title`}>
       <h2 id={`${id}-title`}>
-        {groupTitle(group.key)} <span className="metrics-count">· {plural(group.prs.length, "PR", "PRs")}</span>
+        {groupTitle(group.key, by)} <span className="metrics-count">· {plural(group.prs.length, "PR", "PRs")}</span>
       </h2>
-      {tab === "time" ? <TimeTables group={group} /> : <CostTables group={group} />}
+      {tab === "time" ? <TimeTables group={group} by={by} /> : <CostTables group={group} by={by} />}
     </section>
   );
 }
@@ -273,9 +342,53 @@ function Table({ caption, head, children }: { caption: string; head: string[]; c
   );
 }
 
-function TimeTables({ group }: { group: Group }) {
+// The key columns of a table of runs: the kind, and with model also the bundle version, the model and the effort.
+const keyHead = (by: GroupBy) => (by === "model" ? ["Bundle", "Kind", "Model", "Effort"] : ["Kind"]);
+
+function KeyCells({ row, by }: { row: Omit<KeyRow<unknown>, "value">; by: GroupBy }) {
+  return by === "model" ? (
+    <>
+      <td>{row.bundle}</td>
+      <td>{row.kind}</td>
+      <td>
+        <OtherModels models={row.otherModels}>{row.model}</OtherModels>
+      </td>
+      <td>{row.effort}</td>
+    </>
+  ) : (
+    <td>{row.kind}</td>
+  );
+}
+
+// The rows of a table of runs: one for each kind, or with model one for each key.
+function keyRows<T>(runs: MetricsRun[], by: GroupBy, of: (runs: MetricsRun[]) => T): KeyRow<T>[] {
+  return by === "model"
+    ? byRunKey(runs, of)
+    : byKind(runs, of).map(({ kind, value }) => ({ kind, bundle: "", model: "", effort: "", otherModels: [], value }));
+}
+const rowKey = (row: Omit<KeyRow<unknown>, "value">) => `${row.kind}|${row.bundle}|${row.model}|${row.effort}`;
+
+// The key of each kind of the runs of the PR, for example "scoping default default, dev claude-opus-5-5 high", with
+// the mark of the other models of the runs of that key. In mixed, each key also has its bundle version.
+function ModelList({ prs }: { prs: PrStats }) {
+  return (
+    <>
+      {byRunKey(prs.pr.runs, () => null).map((row, i) => (
+        <span key={rowKey(row)}>
+          {i > 0 && ", "}
+          <OtherModels models={row.otherModels}>
+            {prs.group === MIXED && `${row.bundle} · `}
+            {row.kind} {row.model} {row.effort}
+          </OtherModels>
+        </span>
+      ))}
+    </>
+  );
+}
+
+function TimeTables({ group, by }: { group: Group; by: GroupBy }) {
   const days = byDay(group.prs);
-  const kinds = byKind(group.runs, (runs) => ({
+  const kinds = keyRows(group.runs, by, (runs) => ({
     runs: runs.length,
     slotWait: spreadOf(runs.map((r) => r.slotWaitMs)),
     span: spreadOf(runs.map((r) => r.spanMs)),
@@ -308,10 +421,10 @@ function TimeTables({ group }: { group: Group }) {
         </Table>
       )}
       {kinds.length > 0 && (
-        <Table caption="Runs by kind (p50 / p90)" head={["Kind", "Runs", "Slot wait", "Span"]}>
-          {kinds.map(({ kind, value }) => (
-            <tr key={kind}>
-              <td>{kind}</td>
+        <Table caption={`Runs by ${by === "model" ? "key" : "kind"} (p50 / p90)`} head={[...keyHead(by), "Runs", "Slot wait", "Span"]}>
+          {kinds.map(({ value, ...row }) => (
+            <tr key={rowKey(row)}>
+              <KeyCells row={row} by={by} />
               <td>{value.runs}</td>
               <td>{spreadText(value.slotWait)}</td>
               <td>
@@ -322,12 +435,17 @@ function TimeTables({ group }: { group: Group }) {
         </Table>
       )}
       {group.prs.length > 0 && (
-        <Table caption="PRs" head={["PR", "Time to merge", "Slot wait", "Runs", "Other", "By kind"]}>
+        <Table caption="PRs" head={["PR", ...(by === "model" ? ["Models"] : []), "Time to merge", "Slot wait", "Runs", "Other", "By kind"]}>
           {group.prs.map((p) => (
             <tr key={p.pr.watchId}>
               <td>
                 <PrCell pr={p.pr} />
               </td>
+              {by === "model" && (
+                <td>
+                  <ModelList prs={p} />
+                </td>
+              )}
               <td>{duration(p.timeToMergeMs)}</td>
               <td>
                 <Partial on={p.totals.queued > 0}>{duration(p.totals.slotWaitMs)}</Partial>
@@ -384,16 +502,19 @@ function KindList({ prs, cell }: { prs: PrStats; cell: (totals: ReturnType<typeo
   );
 }
 
-function CostTables({ group }: { group: Group }) {
-  const kinds = byKind(group.runs, runTotals);
+function CostTables({ group, by }: { group: Group; by: GroupBy }) {
+  const kinds = keyRows(group.runs, by, runTotals);
   const all = runTotals(group.runs);
   return (
     <>
       {kinds.length > 0 && (
-        <Table caption={`Runs by kind: ${all.open > 0 ? "at least " : ""}${usd(all.costUsd)} in total`} head={["Kind", "Runs", "Failed", "Tokens", "Cost"]}>
-          {kinds.map(({ kind, value }) => (
-            <tr key={kind}>
-              <td>{kind}</td>
+        <Table
+          caption={`Runs by ${by === "model" ? "key" : "kind"}: ${all.open > 0 ? "at least " : ""}${usd(all.costUsd)} in total`}
+          head={[...keyHead(by), "Runs", "Failed", "Tokens", "Cost"]}
+        >
+          {kinds.map(({ value, ...row }) => (
+            <tr key={rowKey(row)}>
+              <KeyCells row={row} by={by} />
               <td>{value.runs}</td>
               <td>{value.failed}</td>
               <td>
@@ -407,12 +528,17 @@ function CostTables({ group }: { group: Group }) {
         </Table>
       )}
       {group.prs.length > 0 && (
-        <Table caption="PRs" head={["PR", "Runs", "Failed", "Tokens", "Cost", "By kind"]}>
+        <Table caption="PRs" head={["PR", ...(by === "model" ? ["Models"] : []), "Runs", "Failed", "Tokens", "Cost", "By kind"]}>
           {group.prs.map((p) => (
             <tr key={p.pr.watchId}>
               <td>
                 <PrCell pr={p.pr} />
               </td>
+              {by === "model" && (
+                <td>
+                  <ModelList prs={p} />
+                </td>
+              )}
               <td>{p.totals.runs}</td>
               <td>{p.totals.failed}</td>
               <td>
