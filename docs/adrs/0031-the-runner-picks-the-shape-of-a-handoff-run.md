@@ -66,7 +66,8 @@ The runner picks the shape at the start of a handoff run, and sets `handoffShape
 each claim of a handoff run, also when the run has a stored shape, the runner first
 fast-forwards the branch to `origin/<branch>`, as for an answer run
 ([ADR 0025](0025-answer-runs-draft-the-replies-of-a-review-round.md)). When the two diverged,
-the run fails, and the runner picks no shape. The scope of the run applies first (see The scope merge). Then these rules apply in this order:
+the run fails, and the runner picks no shape. These rules apply in this order. The scope of the run
+(see The scope merge) applies after rule 1 and before rule 2:
 
 1. User override: when `Watch.fullHandoff` is true, the shape is `shots` and `full`, each with
    the reason `user`. The runner does not call Jev. `POST /watches/:id/full-handoff` sets the
@@ -86,7 +87,7 @@ the run fails, and the runner picks no shape. The scope of the run applies first
    pick, also when the size rule does not give `skim`. The size rule reads the line counts that
    go to Jev. It does not read `pLight`: on 2026-11-14 the
    first 10 shaped runs had `pLight` at most 0.56, so a second `pLight` threshold does not apply.
-   Only the size rule gives `skim`.
+   Only the size rule and the scope merge give `skim`.
 4. Full review paths: this rule applies only after rule 3 and the size rule. When a path of a
    file that the branch changes matches a glob of `fullReviewPaths`, a setting of the team, the
    review is `full` with the reason `review-path`, and `reviewPaths` lists the paths that
@@ -116,15 +117,16 @@ to the head at the pick, with changes of their own, the oldest first. These are 
 of the merge rule of [ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md). A
 clean merge of the base has no changes of its own. Null: the scope is the whole branch.
 
-The runner finds the scope at the pick, before the rules above:
+The runner finds the scope at the pick, after rule 1 and before rule 2:
 
 | Case | `mergeScope` | Shape |
 | -- | -- | -- |
 | `Watch.fullHandoff` is true | null | rule 1 |
 | No done handoff run of the PR with a closed round, or a run of a kind other than merge ended done after it, or no merge run ended done after it | null | rules 2 to 4 on the whole branch |
 | Only merge runs ended done after the last done handoff run, and the own commits are not empty | `{ since, commits }` | rules 2 to 4 on the delta |
-| The same, and the own commits are empty | `{ since, commits: [] }` | `output` and `skim`, each with the reason `merge`. No Jev call |
-| The same, and git cannot read the own commits or the delta, or there are more than 50 own commits | null | rules 2 to 4 on the whole branch. The runner logs one line |
+| The same, and the own commits are empty, also when `since` is the head | `{ since, commits: [] }` | `output` and `skim`, each with the reason `merge`. No Jev call |
+| The same, and `since` is not on the first-parent chain of the head (for example after a force push), git cannot read the own commits or the delta, or there are more than 50 own commits | null | rules 2 to 4 on the whole branch. The runner logs one line |
+| The same, and an own commit is a merge whose second parent is not on `origin/<base>`, or a merge of more than two parents | null | rules 2 to 4 on the whole branch. The runner logs one line |
 
 The runs of the watch come in the order of their creation, and a handoff run is of the PR when its
 last update is not before the time that the watch got the PR. A failed read of the review rounds
@@ -136,7 +138,9 @@ it: the conflict markers of the automatic merge, then the resolution. For each o
 diff against its parent. The runner sums the line counts of each path over the commits. On the
 delta, Jev gets the files of the delta, the size rule counts their lines, and rule 4 reads their
 paths. The reason `merge` goes only with a scope that has no commit, and such a scope always has
-the reason `merge`.
+the reason `merge`. An own merge of another branch, for example `git merge --no-ff` of a side
+branch or the merge of a `git pull`, gives no scope: its delta has only the resolution, not the
+changes of the merged branch, so the run reviews the whole branch.
 
 The first message of a run with a scope has one more block before the review of each value: it
 names `since` and each commit. The review reads `git show --remerge-diff <sha>` for a merge commit
