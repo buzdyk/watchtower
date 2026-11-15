@@ -285,9 +285,10 @@ async function fixHere(tx: Store, extraction: Extraction, decidedBy: ExtractionD
 // chat-reply wakeup with no ack whose turn has the lock (a running run with that turnWakeupId) also counts as
 // delivered: the runner acks it later in the turn, and the agent gets the message. The global write lock
 // (ADR 0014) makes the check exact. An interrupted run keeps its turnWakeupId, so the check also needs the
-// status running. A null messageId (a Fix here from before fixMessageId) changes no message.
+// status running. A null messageId (a Fix here from before fixMessageId) changes no message. The Fix here paths
+// and the refusal of a chat-reply (refuseMessage) call it.
 // True when the message is withdrawn after the call, false when an agent has it or a turn of it has the lock.
-async function withdrawFixMessage(tx: Store, messageId: string | null): Promise<boolean> {
+async function withdrawMessage(tx: Store, messageId: string | null): Promise<boolean> {
   if (!messageId) return false;
   const ofMessage = and(eq(wakeups.reason, "chat-reply"), eq(wakeups.refId, messageId));
   const delivered = await first(
@@ -321,7 +322,7 @@ export async function refuseMessage(tx: Store, wakeup: { runId: string }, messag
     await giveBackMessage(tx, wakeup, messageId);
     return;
   }
-  if (!(await withdrawFixMessage(tx, messageId))) return;
+  if (!(await withdrawMessage(tx, messageId))) return;
   await tx
     .update(extractions)
     .set({ status: "unfiled", error: null, decidedBy: null, decidedVia: null })
@@ -360,7 +361,7 @@ export async function withdrawWaitingFixes(tx: Store, run: { id: string; watchId
       ),
     );
   for (const { id, messageId } of waiting) {
-    await withdrawFixMessage(tx, messageId);
+    await withdrawMessage(tx, messageId);
     await tx.update(extractions).set({ status: "unfiled", error: null, decidedBy: null, decidedVia: null }).where(eq(extractions.id, id));
   }
 }
@@ -373,7 +374,7 @@ export async function unfixMerged(tx: Store, watchId: string) {
     .from(extractions)
     .where(and(eq(extractions.watchId, watchId), eq(extractions.status, "fixing")));
   for (const { id, messageId } of fixing) {
-    await withdrawFixMessage(tx, messageId);
+    await withdrawMessage(tx, messageId);
     await tx.update(extractions).set({ status: "unfiled", error: null, decidedBy: null, decidedVia: null }).where(eq(extractions.id, id));
   }
 }
@@ -675,7 +676,7 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
     })
     // Back to unfiled: the fix did not come, so the fixing extraction is unfiled again. File, Drop and Fix
     // here then work again, and a late fix_extraction gets 409. The Fix here message is withdrawn while no
-    // agent has it and no turn of it has the lock (withdrawFixMessage). 409 for each status other than
+    // agent has it and no turn of it has the lock (withdrawMessage). 409 for each status other than
     // fixing, also for a repeat call. 409 on a done watch: a done watch has no unfiled extraction. The user
     // reopens it first.
     .post("/:id/unfix", async (c) => {
@@ -684,7 +685,7 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
         if (extraction.status !== "fixing") throw conflict(`extraction is ${extraction.status}, not fixing`);
         await requireOwnerOpen(tx, extraction);
         const [fix] = await tx.select({ messageId: extractions.fixMessageId }).from(extractions).where(eq(extractions.id, extraction.id));
-        await withdrawFixMessage(tx, fix!.messageId);
+        await withdrawMessage(tx, fix!.messageId);
         const [row] = await tx
           .update(extractions)
           .set({ status: "unfiled", error: null, decidedBy: null, decidedVia: null })

@@ -242,7 +242,7 @@ module process {
     setExt(x, e, y => { ...y, status: Unfiled, error: false, fileWakeup: true, fileThen: NoThen, decidedBy: by, decision: FileAction })
 
   // unfixMerged in markMerged: each fixing extraction of the watch is unfiled again, and a chat-reply wakeup of its
-  // Fix here message with no ack is withdrawn (withdrawFixMessage).
+  // Fix here message with no ack is withdrawn (withdrawMessage).
   pure def unfixAll(x: World, watch: int): World = EXTRACTIONS.fold(x, (acc, e) => {
     val z = acc.extractions.get(e)
     if (z.watch == watch and z.status == Fixing) {
