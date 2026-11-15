@@ -8,12 +8,11 @@ import { type InProgressWatch, RELEASE_TEST_BRANCH, type Team } from "@watchtowe
 // resumes an interrupted run, so it counts until it ends: a resume ends it, INTERRUPT_LIMIT fails it, or its watch ends.
 const RUNS = new Set(["running", "waiting", "interrupted"]);
 
-// The IDs of the watches of the team that count as open PRs: each watch of the team that is not done and has an issue,
-// with a PR that did not merge and did not close (closed: the merged check saw it closed), or with a dev run that runs
-// or is interrupted as its newest run. A PR that a merge hold path holds for a person counts. The test PR of the release
-// checks does not count: it never merges (ADR 0027). Its watch has an issue, and the branch of the watch is
-// RELEASE_TEST_BRANCH. The check reads the branch of the watch, not the branch of its newest run: a queued run, or a run
-// that failed before its turn, has no branch. watches: the open watches (GET /in-progress).
+// The IDs of the open watches (GET /in-progress) of the team that count as open PRs: not done, with an issue, and with
+// a PR that is not merged and not closed (the merged check saw it closed), or with a dev run that runs or is interrupted
+// as the newest run. A PR that a merge hold path holds for a person counts. The test PR of the release checks never
+// merges and does not count (ADR 0027): the branch of its watch is RELEASE_TEST_BRANCH. The check reads the branch of
+// the watch, because a queued run, or a run that failed before its turn, has no branch.
 export function openPrWatches(
   watches: readonly InProgressWatch[],
   { team, closed }: { team: Team; closed: (watchId: string, prUrl: string) => boolean },

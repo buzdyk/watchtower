@@ -56,11 +56,13 @@ describe("in progress", () => {
     await syncTodo(client);
     const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "handoff", branch: RELEASE_TEST_BRANCH, stopFirstRun: true });
     expect(run.branch).toBe(RELEASE_TEST_BRANCH);
-    const next = await client.runs.create({ watchId: watch.id, kind: "handoff" });
-    expect(next.branch).toBeNull();
+    const newer = await client.runs.create({ watchId: watch.id, kind: "handoff" });
+    await client.runs.update(newer.id, { status: "done", branch: "wt-1-newer" });
+    const newest = await client.runs.create({ watchId: watch.id, kind: "handoff" });
+    expect(newest.branch).toBeNull();
 
     const [row] = await client.inProgress.list();
-    expect(row).toMatchObject({ runCount: 2, branch: RELEASE_TEST_BRANCH, latestRun: { id: next.id, status: "queued", branch: null } });
+    expect(row).toMatchObject({ runCount: 3, branch: "wt-1-newer", latestRun: { id: newest.id, status: "queued", branch: null } });
   });
 
   it("gives a watch whose runs have no branch no branch", async () => {
