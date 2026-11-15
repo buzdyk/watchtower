@@ -203,8 +203,8 @@ export async function answerWaits(store: Reader, watchId: string): Promise<boole
   return answer !== undefined;
 }
 
-// A later round on the repo and the PR of the round of reviews: the order of GET /reviews (createdAt, then seq). The
-// repo matches with no regard to letter case, as GET /reviews.
+// A later round on the same repo and PR as the outer reviews row, in the order of GET /reviews (createdAt, then seq).
+// The repo matches with no regard to letter case, as in GET /reviews.
 function laterRound(store: Store) {
   const later = alias(reviews, "later_reviews");
   return store
