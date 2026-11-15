@@ -139,7 +139,7 @@ The session has no built-in tools and no settings, and a hook denies each other 
   | `none` | No `.git/index.lock` | none |
   | `stale` | No git process of this container runs in the checkout, for example after a merge that got SIGKILL | Check that no git runs on the host too (an IDE or a terminal), then `rm .git/index.lock`, then run the pull again. |
   | `held` | A git process runs in the checkout, or a live `git` process has a cwd that cannot be read | The pids. Wait until it ends, then run the pull again. Do not remove the lock. |
-  | `unknown` | `/proc` cannot be read | The error. Check with `pgrep -a git`, and when none runs, `rm .git/index.lock`. |
+  | `unknown` | `/proc` cannot be read | The error. Check with `pgrep -a git`, and check that no git runs on the host too (an IDE or a terminal). When none runs, `rm .git/index.lock`. |
 - `release` when the api has no release of the run, or when the supervisor cannot read it.
 - a second call in a run, and a call after the start of `op_finish`, also while `op_finish` of a release reads the end of the release.
 

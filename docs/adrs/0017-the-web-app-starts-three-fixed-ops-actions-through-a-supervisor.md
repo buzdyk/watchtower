@@ -110,8 +110,8 @@ scan does not see a git on the host, for example `git commit` in an IDE, through
 the checkout. So the blocker tells a person to check git on the host too, an IDE or a terminal,
 then `rm .git/index.lock`. With one, or with a live `git` process whose cwd cannot be read, the
 lock is held, and the blocker names the pids and tells a person to wait and not to remove the
-lock. When `/proc` cannot be read, the blocker gives the error and the steps of a stale lock with
-the check first.
+lock. When `/proc` cannot be read, the blocker gives the error, a check with `pgrep -a git` and a
+check of git on the host, then `rm .git/index.lock`.
 The supervisor never removes the lock. `runner` and `up` do not read it. A lock age is no rule:
 `git commit` with an open editor holds the lock for as long as the editor is open.
 
