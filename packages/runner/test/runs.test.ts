@@ -210,6 +210,30 @@ describe("claim", () => {
       expect(calls[0]!.prompt).toContain("WT-12");
     });
 
+    // GitHub closed the PR of WT-2 with no merge: its watch stays open, and the merged check frees its place.
+    it("does not count a PR that the merged check saw closed", async () => {
+      const store = await storeSettings({ maxOpenPrs: 2 });
+      const clock = { now: Date.now() };
+      const { fake, runner, calls, github } = setup({ queue: [], settings: store.settings, now: () => clock.now, mergeMain: "never" });
+      devQueue(fake);
+      fake.inProgress.list.mockResolvedValue([openPr(1), openPr(2)]);
+      await runner.claim();
+      expect(fake.runs.claim).toHaveBeenCalledWith(expect.objectContaining({ skipDev: true }));
+      expect(calls).toHaveLength(0);
+      github.prState.mockImplementation(async ({ url }: { url: string }) =>
+        url === openPr(2).prUrl ? { state: "CLOSED", mergedAt: null, base: "main" } : { state: "OPEN", mergedAt: null, base: "main" },
+      );
+      await runner.checkMergedPrs();
+      clock.now += 60_000;
+      fake.runs.claim.mockClear();
+      await runner.claim();
+      await runner.idle();
+      expect(fake.runs.claim.mock.calls.some(([q]) => (q as { skipDev?: true } | undefined)?.skipDev)).toBe(false);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.prompt).toContain("WT-12");
+      expect(fake.runner.report).toHaveBeenLastCalledWith(expect.objectContaining({ openPrs: { count: 1, limit: 2 } }), WT);
+    });
+
     it("follows a change of the setting at the next claim, with no restart", async () => {
       const store = await storeSettings({ maxOpenPrs: 2 });
       const { fake, runner, calls } = setup({ queue: [], settings: store.settings });
