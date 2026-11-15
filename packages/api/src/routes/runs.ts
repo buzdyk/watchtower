@@ -854,12 +854,8 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
       });
       return c.json(row satisfies Run);
     })
-    // The user or the overseer (writerOf) cancels a queued run: a stop before the claim (stopRun), with the error
-    // CANCELED_BY_OVERSEER for a cancel of the overseer, else CANCELED_BY_USER. The run fails in one write with
-    // stoppedAt, so the claim, which takes only a queued run, does not take it, and Mark done of the watch and Close of
-    // the chat do not count it as active. The global write lock (ADR 0014) puts the cancel and a claim one after the
-    // other: when the claim came first, the run is running and the cancel gets 409. An ops run is the supervisor's: no
-    // cancel, as no stop.
+    // A cancel is a stop before the claim (stopRun). The global write lock (ADR 0014) orders it after a claim that came
+    // first: the run is then running, and the cancel gets 409. An ops run is the supervisor's: no cancel, as no stop.
     .post("/:id/cancel", async (c) => {
       const row = await db.write(async (tx) => {
         const run = await requireRun(tx, c.req.param("id"));

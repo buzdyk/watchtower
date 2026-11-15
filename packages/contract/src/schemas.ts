@@ -1561,7 +1561,7 @@ export const CANCELED_BY_USER = "Canceled by the user.";
 // The error of a queued run that the overseer canceled for itself (ADR 0040).
 export const CANCELED_BY_OVERSEER = "Canceled by the overseer.";
 // True for a run that the user or the overseer canceled while it was queued: it is failed, stopped, and has a cancel
-// error. The pages show it as canceled.
+// error.
 export const isCanceled = (run: { stoppedAt: string | null; error: string | null }) =>
   run.stoppedAt !== null && (run.error === CANCELED_BY_USER || run.error === CANCELED_BY_OVERSEER);
 // The error of the active run of a watch whose issue left its team (ADR 0033): the issue moved to another team, or

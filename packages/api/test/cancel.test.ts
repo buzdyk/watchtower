@@ -17,7 +17,6 @@ async function expect409(promise: Promise<unknown>, message: string | RegExp) {
   expect(err).toMatchObject({ status: 409, message });
 }
 
-// The pending wakeups of the run.
 const pendingOf = async (client: Client, runId: string) => (await client.wakeups.pending({ team: "WT" })).filter((w) => w.runId === runId);
 
 // A queued ops run in a watch without an issue, written to the store.
