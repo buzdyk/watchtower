@@ -723,7 +723,7 @@ export function createClient(options: ClientOptions) {
     },
     metrics: {
       // The watches of the team with a merged PR in the range, newest merge first, each with all its runs other than
-      // chat. from defaults to to - 30 days, to to now. 400 when from is after to.
+      // chat and other than a canceled run. from defaults to to - 30 days, to to now. 400 when from is after to.
       prs: (params: s.MetricsQuery) => call("GET", `/metrics/prs${query(params)}`, z.array(s.MetricsPr)),
     },
     inProgress: {

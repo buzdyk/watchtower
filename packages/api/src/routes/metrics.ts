@@ -1,6 +1,6 @@
-import { and, asc, desc, eq, gte, inArray, isNotNull, lte, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, ne, notInArray, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
-import { METRICS_DEFAULT_DAYS, MetricsQuery, type MetricsPr, type MetricsRun, type RunKind } from "@watchtower/contract";
+import { CANCELED_BY_OVERSEER, CANCELED_BY_USER, METRICS_DEFAULT_DAYS, MetricsQuery, type MetricsPr, type MetricsRun, type RunKind } from "@watchtower/contract";
 import type { Api } from "../db/index.ts";
 import { bundleVersions, runs, watches } from "../db/schema.ts";
 import { validate } from "../http.ts";
@@ -17,8 +17,9 @@ const endOf = (status: string, statusAt: string) => (status === "done" || status
 const gap = (from: string | null, to: string | null) => (from === null || to === null ? null : Date.parse(to) - Date.parse(from));
 
 export function metricsRoutes(db: Api) {
-  // The watches of the team with a prMergedAt in the range, newest merge first, each with all its runs other than chat,
-  // oldest first. A new PR clears prMergedAt, so a watch whose PR is not merged is not in the list.
+  // The watches of the team with a prMergedAt in the range, newest merge first, each with all its runs other than chat
+  // and other than a canceled run (isCanceled), oldest first. A new PR clears prMergedAt, so a watch whose PR is not
+  // merged is not in the list.
   return new Hono().get("/prs", async (c) => {
     const query = validate(MetricsQuery, c.req.query());
     const to = query.to ?? new Date().toISOString();
@@ -86,6 +87,8 @@ export function metricsRoutes(db: Api) {
           ),
           isNotNull(runs.kind),
           ne(runs.kind, "chat"),
+          // A canceled run did no work: it is not a run of the metrics and not a failed run (WT-925).
+          or(isNull(runs.stoppedAt), isNull(runs.error), notInArray(runs.error, [CANCELED_BY_USER, CANCELED_BY_OVERSEER])),
         ),
       )
       .orderBy(asc(runs.createdAt), asc(runs.seq));

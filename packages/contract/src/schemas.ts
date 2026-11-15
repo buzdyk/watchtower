@@ -2938,7 +2938,7 @@ export const MetricsRun = z.object({
   usage: UsageTotals.nullable(),
 });
 
-// A watch with a merged PR, and all its runs other than chat, oldest first. createdAt: the time of the watch.
+// A watch with a merged PR, and all its runs other than chat and other than a canceled run (isCanceled), oldest first. createdAt: the time of the watch.
 export const MetricsPr = z.object({
   watchId: Id,
   issue: IssueKey.nullable(),
