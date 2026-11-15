@@ -17,8 +17,7 @@ export class LinearLastingError extends Error {}
 export class LinearDeletedIdError extends LinearLastingError {}
 
 // A lasting error of the whole workspace, not of one issue: Linear does not know the token, or the workspace
-// is over a limit of its plan. A new token or a new plan ends it, so a resume waits for it and does not fail
-// the run (WT-702).
+// is over a limit of its plan. A new token or a new plan ends it.
 export class LinearWorkspaceError extends LinearLastingError {}
 
 // The SDK gives AuthenticationLinearError to each 4xx without a GraphQL error, other than 403 and 429.
