@@ -163,8 +163,8 @@ describe("GET /feed", () => {
     const { chat } = await client.chats.start({ prompt: "Look into the logs" });
     const run = (await client.runs.claim({ runner: RUNNER, team: "WT" }))!;
     await client.runs.update(run.id, { status: "done", sdkSessionId: "sdk-1", runner: RUNNER });
-    // The user writes in the chat, and the runner resumes the run as poll does: the change to running with the
-    // wakeup, the ack, then the end of the turn.
+    // The user writes in the chat, and the run resumes with no chatBefore: the change to running with the wakeup, the
+    // ack, then the end of the turn.
     await client.chats.send(chat.id, { text: "One more thing." });
     const [wakeup] = await client.wakeups.pending({ team: "WT" });
     expect(wakeup).toMatchObject({ reason: "chat-reply", runId: run.id });
