@@ -138,7 +138,7 @@ describe("the search session", () => {
     expect(options.strictMcpConfig).toBe(true);
     expect(options.persistSession).toBe(false);
     expect(Object.keys(options.mcpServers!)).toEqual(["search"]);
-    expect(options.env).toEqual({ PATH: "/bin", HOME: "/home/greg", WATCHTOWER_RUN: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" });
+    expect(options.env).toEqual({ PATH: "/bin", HOME: "/home/greg", WATCHTOWER_RUN: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1", VITEST_MAX_WORKERS: "2" });
     expect(options.systemPrompt).toEqual(expect.any(String));
     // A new dir under the temp root, not in the repo, removed at the end.
     expect(relative(tempRoot, options.cwd!)).toMatch(/^watchtower-search-/);
