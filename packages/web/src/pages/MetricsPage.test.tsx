@@ -559,7 +559,7 @@ describe("Metrics page: group by", () => {
     expect(within(page(v)).getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["wt v1 · 5 PRs"]);
     const v1 = group(v, /^wt v1/);
     expect(heads(table(v1, /Runs by kind/))).toEqual(["Kind", "Runs", "Slot wait", "Span"]);
-    expect(heads(table(v1, "PRs"))).toEqual(["PR", "Time to merge", "Slot wait", "Runs", "Other", "By kind"]);
+    expect(heads(table(v1, "PRs"))).toEqual(["PR", "Time to merge", "Slot wait", "Runs", "Between turns", "Other", "By kind"]);
     expect(within(page(v)).queryByTitle(new RegExp(OTHER_MODEL_TITLE))).toBeNull();
   });
 
@@ -584,8 +584,8 @@ describe("Metrics page: group by", () => {
       ["wt v1", "settings v2", "dev", "claude-opus-5-5 + also used claude-haiku-5-5", "high", "3", "1m 0s / 2m 0s", "20m 0s / 30m 0s"],
     ]);
     expect(rows(table(opus, "PRs"))).toEqual([
-      ["WT-7 #7", "scoping default default, dev claude-opus-5-5 high + also used claude-haiku-5-5", "2h 0m", "3m 0s", "50m 0s", "1h 7m", "scoping 10m 0s, dev ×2 40m 0s"],
-      ["WT-5 #5", "scoping default default, dev claude-opus-5-5 high", "1h 0m", "4m 0s", "35m 0s", "21m 0s", "scoping 5m 0s, dev 30m 0s"],
+      ["WT-7 #7", "scoping default default, dev claude-opus-5-5 high + also used claude-haiku-5-5", "2h 0m", "3m 0s", "50m 0s", "–", "1h 7m", "scoping 10m 0s, dev ×2 40m 0s"],
+      ["WT-5 #5", "scoping default default, dev claude-opus-5-5 high", "1h 0m", "4m 0s", "35m 0s", "–", "21m 0s", "scoping 5m 0s, dev 30m 0s"],
     ]);
     // The runs of a mixed PR are in mixed, with each key.
     const mixed = group(v, /^mixed/);
