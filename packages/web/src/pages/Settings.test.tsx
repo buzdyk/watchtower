@@ -89,8 +89,8 @@ describe("settings page", () => {
     expect(within(table).getByRole("combobox", { name: "Effort of dev runs" })).toHaveValue("");
   });
 
-  // At 12rem the model field made the table 411px wide, so a 390px screen scrolled to the side. A phone gives it 9rem.
-  it("the Run models table fits a phone: the model field is 9rem wide at least, and 12rem only from 768px", () => {
+  // A phone gives the model field 9rem, so the table fits a 390px screen.
+  it("the model field is 9rem wide at least, and 12rem only from 768px", () => {
     const outside = css.replace(/@media[^{]*\{(?:[^{}]*\{[^}]*\})*\s*\}/g, "");
     expect(/\.settings-models input\s*\{([^}]*)\}/.exec(outside)?.[1]).toMatch(/min-width:\s*9rem;/);
     expect(css).toMatch(/@media \(min-width: 768px\)\s*\{\s*\.settings-models input\s*\{\s*min-width:\s*12rem;\s*\}\s*\}/);
