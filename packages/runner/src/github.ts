@@ -531,7 +531,8 @@ export function createGitHub({
     defaultBranch: ({ cwd, repo }) => defaultBranch(repo, cwd),
 
     async repoName({ cwd, repo }) {
-      const name = (await run("gh", ["api", `repos/${repo}`, "--jq", ".full_name"], cwd)).trim();
+      // A time limit, as in a fetch: a merge check and the start of a run wait for gh.
+      const name = (await run("gh", ["api", `repos/${repo}`, "--jq", ".full_name"], cwd, { timeout: FETCH_TIMEOUT_MS })).trim();
       if (!name) throw new Error(`gh api gave no name for ${repo}`);
       return name.toLowerCase();
     },

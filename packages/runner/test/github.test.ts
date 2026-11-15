@@ -721,7 +721,8 @@ describe("repoName", () => {
   it("gives the current owner/repo in lower case, and throws when gh cannot read the repo", async () => {
     const exec = vi.fn<ExecFn>(async () => ({ stdout: "Buzdyk/Hapsland\n", stderr: "" }));
     expect(await createGitHub({ env, exec }).repoName({ cwd: "/repo", repo: "old/hapsland" })).toBe("buzdyk/hapsland");
-    expect(exec).toHaveBeenCalledWith("gh", ["api", "repos/old/hapsland", "--jq", ".full_name"], { cwd: "/repo", env });
+    // A time limit, as in a fetch: a hung gh holds the merge check and the start of a run.
+    expect(exec).toHaveBeenCalledWith("gh", ["api", "repos/old/hapsland", "--jq", ".full_name"], { cwd: "/repo", env, timeout: 60_000 });
     const fails = vi.fn<ExecFn>(async () => {
       throw Object.assign(new Error("exit 1"), { stderr: "gh: Not Found (HTTP 404)" });
     });
