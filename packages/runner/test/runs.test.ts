@@ -230,7 +230,7 @@ describe("claim", () => {
       const store = await storeSettings({ maxOpenPrs: 2, releaseTestPr: 7 });
       const { fake, runner } = setup({ queue: [], settings: store.settings });
       const otherRepo = { ...openPr(1), id: "w7", issue: "WT-7", prUrl: "https://github.com/buzdyk/hapsland/pull/7" } as InProgressWatch;
-      const testPr = { ...openPr(7), issue: null } as InProgressWatch;
+      const testPr = { ...openPr(7), id: "w-test", issue: null } as InProgressWatch;
       fake.inProgress.list.mockResolvedValue([otherRepo, testPr]);
       await runner.claim();
       expect(fake.runner.report).toHaveBeenCalledWith(expect.objectContaining({ openPrs: { count: 1, limit: 2 } }), WT);
