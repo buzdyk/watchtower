@@ -159,12 +159,15 @@ async function endOpsWatch(tx: Store, before: RunRow, row: RunRow) {
   // An ops run and a check run are runs of a watch.
   if (row.kind === "check") await endChecks(tx, { ...row, watchId: row.watchId! });
   if (row.opsAction === "release") await failRunningRelease(tx, row.id, row.updatedAt);
-  await closeOpsWatch(tx, row);
+  await closeOpsWatch(tx, row, row.updatedAt);
 }
 
-async function closeOpsWatch(tx: Store, row: RunRow) {
+// The close of the watch by its ops run or check run: doneAt is at, the time of the write that closes the watch, and
+// the doneReason is run-end. The feed reads the reason, not a time of the run: a later write to the run moves its
+// updatedAt, and the end of a chat turn in its chatBefore status sets its statusAt back (WT-896).
+async function closeOpsWatch(tx: Store, row: RunRow, at: string) {
   if (row.watchId === null) return;
-  await closeIfNoBlocker(tx, row.watchId, row.updatedAt);
+  await closeIfNoBlocker(tx, row.watchId, at, "run-end");
 }
 
 // A scoping run that ends done closes its watch when its draft is published with a child (closePublishedParent).
@@ -184,7 +187,7 @@ export async function closeWatchAfterAck(tx: Store, wakeup: { runId: string; cre
   const row = await first(tx.select(fields(runs)).from(runs).where(eq(runs.id, wakeup.runId)).limit(1));
   if (!row || !isEnded(row.status) || !row.lastHeartbeatAt) return;
   if (Date.parse(row.lastHeartbeatAt) < Date.parse(wakeup.createdAt)) return;
-  if (row.kind === "ops" || row.kind === "check") await closeOpsWatch(tx, row);
+  if (row.kind === "ops" || row.kind === "check") await closeOpsWatch(tx, row, now());
   else if (row.kind === "scoping" && row.status === "done" && row.watchId !== null) await closePublishedParent(tx, row.watchId, now());
 }
 

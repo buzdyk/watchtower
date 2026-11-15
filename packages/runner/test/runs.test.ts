@@ -4854,10 +4854,51 @@ describe("handoff runs that the runner queues", () => {
 
   it("queue a handoff run when the only handoff run of the watch ended before its PR", async () => {
     const { fake, runner } = setup({ queue: [run({ kind: "dev" })] });
-    afterDev(fake, [run({ id: "run0", kind: "handoff", status: "done", createdAt: earlier, updatedAt: earlier })]);
+    afterDev(fake, [run({ id: "run0", kind: "handoff", status: "done", createdAt: earlier, updatedAt: earlier, statusAt: earlier })]);
     await runner.claim();
     await runner.idle();
     expect(queued(fake)).toEqual([[{ watchId: "w1", kind: "handoff" }]]);
+  });
+
+  // A handoff run of an old PR that ended before the open of the new PR, then a later write to it, for example the
+  // stack sweep or a clear of the cwd: its updatedAt is after the open, its statusAt is not (WT-896).
+  it("queue a handoff run when the handoff run of an old PR ended done before the new PR and a later write moved its updatedAt", async () => {
+    const { fake, runner } = setup({ queue: [run({ kind: "dev" })] });
+    afterDev(fake, [run({ id: "run0", kind: "handoff", status: "done", createdAt: earlier, statusAt: earlier, updatedAt: later })]);
+    await runner.claim();
+    await runner.idle();
+    expect(queued(fake)).toEqual([[{ watchId: "w1", kind: "handoff" }]]);
+  });
+
+  it("queue no handoff run when a handoff run of the PR ended done at or after its open", async () => {
+    const { fake, runner } = setup({ queue: [run({ kind: "dev" })] });
+    afterDev(fake, [run({ id: "run0", kind: "handoff", status: "done", createdAt: earlier, statusAt: at, updatedAt: at })]);
+    await runner.claim();
+    await runner.idle();
+    expect(queued(fake)).toEqual([]);
+  });
+
+  it.each([
+    ["at or after its open", "queue no handoff run", false],
+    ["before its open, and a later write moved its updatedAt", "queue a handoff run", true],
+  ] as const)("after a merge run, a handoff run of the PR that handed back and ended %s: %s", async (_, __, queues) => {
+    const { fake, runner } = setup({ queue: [mergeRun({ id: "run3" })], found: issue({ status: "In Review" }) });
+    const statusAt = queues ? earlier : at;
+    afterDev(fake, [
+      run({ id: "run2", kind: "handoff", status: "done", handedBack: true, createdAt: earlier, statusAt, updatedAt: later }),
+      mergeEnded({ id: "run3" }),
+    ]);
+    await runner.claim();
+    await runner.idle();
+    expect(queued(fake)).toEqual(queues ? [[{ watchId: "w1", kind: "handoff" }]] : []);
+  });
+
+  it.each(["queued", "running", "waiting", "interrupted"] as const)("queue no handoff run when a handoff run is %s, also from before the open of the PR", async (status) => {
+    const { fake, runner } = setup({ queue: [run({ kind: "dev" })] });
+    afterDev(fake, [run({ id: "run0", kind: "handoff", status, createdAt: earlier, statusAt: earlier, updatedAt: earlier })]);
+    await runner.claim();
+    await runner.idle();
+    expect(queued(fake)).toEqual([]);
   });
 
   it("queue no second handoff run when a handoff run that started before prOpenedAt was active after it", async () => {
@@ -4872,7 +4913,7 @@ describe("handoff runs that the runner queues", () => {
         prOpenedAt: iso(-59_000),
         runs: [
           run({ kind: "dev", status: "done", prUrl }),
-          run({ id: "run0", kind: "handoff", status: "done", createdAt: iso(-60_000), updatedAt: iso(-30_000) }),
+          run({ id: "run0", kind: "handoff", status: "done", createdAt: iso(-60_000), updatedAt: iso(-30_000), statusAt: iso(-30_000) }),
         ],
       }),
     );
@@ -4893,7 +4934,7 @@ describe("handoff runs that the runner queues", () => {
         prOpenedAt: iso(-3_600_000),
         runs: [
           run({ kind: "dev", status: "done", prUrl }),
-          run({ id: "run0", kind: "handoff", status: "done", createdAt: iso(-60_000), updatedAt: iso(-30_000) }),
+          run({ id: "run0", kind: "handoff", status: "done", createdAt: iso(-60_000), updatedAt: iso(-30_000), statusAt: iso(-30_000) }),
         ],
       }),
     );
@@ -4914,7 +4955,7 @@ describe("handoff runs that the runner queues", () => {
         prOpenedAt: iso(-3_600_000),
         runs: [
           run({ kind: "dev", status: "done", prUrl }),
-          run({ id: "run0", kind: "handoff", status: "failed", createdAt: iso(-1_900_000), updatedAt: iso(-1_800_000) }),
+          run({ id: "run0", kind: "handoff", status: "failed", createdAt: iso(-1_900_000), updatedAt: iso(-1_800_000), statusAt: iso(-1_800_000) }),
         ],
       }),
     );
