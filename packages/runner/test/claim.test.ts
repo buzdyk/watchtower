@@ -704,12 +704,12 @@ describe("createClaim", () => {
     describe("the branch before the pick (WT-833)", () => {
       const WORKTREE = "/repo/.worktrees/wt-12";
       const BRANCH = "greg/wt-12-store-the-runs";
-      type Moved = { ahead: number; behind: number };
-      const claimMoved = async (claimed: Run, moved: Moved | (() => Promise<Moved>), pick?: PickShape) => {
+      // The 300-line case of the issue is pinned with real git in handoff-shape.test.ts. These fakes pin the order and the
+      // diverged row.
+      const claimMoved = async (claimed: Run, moved: { ahead: number; behind: number }) => {
         const github = fakeGitHub();
-        if (typeof moved === "function") github.fastForward.mockImplementationOnce(moved);
-        else github.fastForward.mockResolvedValueOnce(moved);
-        const out = claimOf({ claims: [claimed], github, ...(pick ? { pick } : {}) });
+        github.fastForward.mockResolvedValueOnce(moved);
+        const out = claimOf({ claims: [claimed], github });
         await out.claim.claim();
         await Promise.all(out.slots.claimTasks());
         await settled();
@@ -751,29 +751,6 @@ describe("createClaim", () => {
           });
         });
       }
-
-      // The pick reads the line counts of HEAD. A pick before the fast-forward reads a HEAD 300 added lines short, and
-      // gives skim.
-      it("gives no skim review to a branch that is behind origin by 300 added lines", async () => {
-        const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.5 })) } satisfies JevPort;
-        const head = { added: 3 };
-        const lineCounts = async () => ({ files: [{ path: "packages/runner/src/claim.ts", added: head.added, removed: 1 }], paths: ["packages/runner/src/claim.ts"] });
-        const pick = createHandoffShape({ jev, reviewPaths: () => [], thresholds: () => ({ output: 0.8, light: 0.8, skimMaxLines: 50 }), lineCounts, log: () => {} });
-        const claimed = run({ kind: "handoff", handoffShape: null });
-        const out = await claimMoved(
-          claimed,
-          async () => {
-            head.added += 300;
-            return { ahead: 0, behind: 1 };
-          },
-          pick,
-        );
-        const stored = out.client.runs.update.mock.calls.find(([, patch]) => "handoffShape" in patch)![1].handoffShape as HandoffShape;
-        expect(stored).toMatchObject({ review: "full", reviewReason: "jev-unsure" });
-        expect(stored.review).not.toBe("skim");
-        const [, input] = out.startRun.mock.calls[0]! as unknown as [Run, { prompt: string }];
-        expect(input.prompt).not.toContain(BLOCKS.skimReview.replaceAll("{{pr}}", "9"));
-      });
     });
 
     it("picks no shape for an answer or a merge run", async () => {
