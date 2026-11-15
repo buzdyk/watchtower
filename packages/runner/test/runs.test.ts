@@ -10566,15 +10566,22 @@ describe("check runs", () => {
     it("sends the new name of the repo in the runner report after a refresh gave it (WT-900)", async () => {
       const r = fixedRepos("buzdyk/watchtower");
       const { fake, runner } = setup({ env, repos: r });
-      await runner.claim();
-      await runner.idle();
+      // Claims until a claim sends no report: the slots and the state of the claim do not change after that, so only
+      // the new name can make the next report.
+      let stable = -1;
+      for (let i = 0; i < 5 && fake.runner.report.mock.calls.length !== stable; i++) {
+        stable = fake.runner.report.mock.calls.length;
+        await runner.claim();
+        await runner.idle();
+      }
+      expect(fake.runner.report.mock.calls.length).toBe(stable);
       r.set("vibegarage/watchtower");
       await r.refresh();
       await runner.claim();
       await runner.idle();
-      const repos = fake.runner.report.mock.calls.map(([report]) => report.repo);
-      expect(repos[0]).toBe("buzdyk/watchtower");
-      expect(repos.at(-1)).toBe("vibegarage/watchtower");
+      const reports = fake.runner.report.mock.calls.slice(stable).map(([report]) => report);
+      expect(reports).toEqual([expect.objectContaining({ repo: "vibegarage/watchtower" })]);
+      expect(fake.runner.report.mock.calls[0]![0].repo).toBe("buzdyk/watchtower");
     });
 
     it("gives record_extraction the teams of GET /runners and its own team, and only its own team when the list fails", async () => {
