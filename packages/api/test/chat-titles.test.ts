@@ -144,6 +144,8 @@ describe("POST /chats/:id/title", () => {
   it("stores the title and clears the request when requestedAt equals titleRequestedAt", async () => {
     const { client, db } = await setup();
     const { chat } = await titledChat(client, "Old title");
+    // The wait puts the request after the first title, so the time of the new title is later than the time of the old.
+    await new Promise((r) => setTimeout(r, 5));
     await client.chats.refreshTitle(chat.id);
     const [pending] = await client.chats.pendingTitles({ team: "WT" });
     expect(pending!.requestedAt).not.toBeNull();
