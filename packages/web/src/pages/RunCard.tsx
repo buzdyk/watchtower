@@ -25,13 +25,10 @@ type RunCardProps = {
   run: Run;
   // Gets the failed run after a stop, and the forced run after Start now, so the page shows it before the next load.
   onStopped?: (run: Run) => void;
-  // False on an older run of a worktree: the runner reports the stack only to the newest run of the worktree
-  // (ADR 0010), so the last report of an older run gets old and does not change.
-  showStack?: boolean;
 };
 
 // The error of an interrupted run is a reason, not a failure: the runner resumes the run. It shows muted.
-export function RunCard({ run, onStopped, showStack = true }: RunCardProps) {
+export function RunCard({ run, onStopped }: RunCardProps) {
   const kind = run.kind ?? "from status";
   const lineId = useId();
   const errorLine = `${lineId}-error`;
@@ -50,7 +47,7 @@ export function RunCard({ run, onStopped, showStack = true }: RunCardProps) {
       <HandoffShapeLine run={run} />
       <HeldBy run={run} />
       <WaitsForCheck run={run} />
-      {showStack && <RunStackLine run={run} />}
+      <RunStackLine run={run} />
       {run.error && (
         <p id={errorLine} className={run.status === "interrupted" ? "run-reason" : "run-error"} tabIndex={-1}>
           {run.error}
@@ -626,7 +623,7 @@ function RunTime({ run, id }: { run: Run; id: string }) {
 }
 
 // Runs from the claim (or the creation while queued) to now, or to the end once finished: the stop of a stopped run,
-// else the last update.
+// else the last change of status. A later write to the run does not move the end.
 // A waiting run shows no time: no field of the run tells when it started to wait.
 function elapsed(run: Run, now: number): string {
   const from = run.claimedAt ?? run.createdAt;
@@ -640,8 +637,8 @@ function elapsed(run: Run, now: number): string {
     case "interrupted":
       return "Interrupted. The runner resumes it.";
     case "done":
-      return `Ran for ${formatDuration(from, run.updatedAt)}`;
+      return `Ran for ${formatDuration(from, run.statusAt)}`;
     case "failed":
-      return `Failed after ${formatDuration(from, run.stoppedAt ?? run.updatedAt)}`;
+      return `Failed after ${formatDuration(from, run.stoppedAt ?? run.statusAt)}`;
   }
 }

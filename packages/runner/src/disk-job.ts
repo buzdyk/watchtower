@@ -13,12 +13,15 @@ export function createDiskJob({
   client,
   port,
   diskReportMs,
+  leaseGone,
   now,
   log,
 }: {
   client: TeamClient;
   port: DiskPort;
   diskReportMs: number;
+  // True when the runner has no held renew of the lease: then the job sends no report.
+  leaseGone: () => boolean;
   now: () => number;
   log: (message: string) => void;
 }) {
@@ -118,20 +121,27 @@ export function createDiskJob({
   // The web app shows the last report. The reports go one after the other, so the API keeps the newest.
   // When a report fails and no later check changed the state, the next check reports again, so that the
   // web app does not show an old hold for diskReportMs. The state stays, so the next check logs nothing again.
+  // In a lapse of the lease, the job sends no report: another runner can hold the lease. The next check then
+  // reports again, as after a failed report.
   function reportDisk(report: ReportDisk, state: string): void {
+    const unsent = () => {
+      if (lastDiskState === state) lastDiskReportAt = -Infinity;
+    };
     const next: Promise<void> = (diskReporting ?? Promise.resolve())
-      .then(() => client.disk.report(report))
-      .then(
-        () => {
-          lastDiskReportError = "";
-        },
-        (err) => {
-          const error = String(err);
-          if (error !== lastDiskReportError) log(`disk: report failed: ${error}`);
-          lastDiskReportError = error;
-          if (lastDiskState === state) lastDiskReportAt = -Infinity;
-        },
-      )
+      .then(() => {
+        if (leaseGone()) return unsent();
+        return client.disk.report(report).then(
+          () => {
+            lastDiskReportError = "";
+          },
+          (err) => {
+            const error = String(err);
+            if (error !== lastDiskReportError) log(`disk: report failed: ${error}`);
+            lastDiskReportError = error;
+            unsent();
+          },
+        );
+      })
       .finally(() => {
         if (diskReporting === next) diskReporting = undefined;
       });
