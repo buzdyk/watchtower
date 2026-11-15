@@ -1088,7 +1088,7 @@ describe("handoff shapes", () => {
     expect(UpdateRun.safeParse({ handoffShape: { ...read, reviewPaths: [] } }).success).toBe(false);
   });
 
-  // A shape from before WT-921 has no round cap: the read gives null, and the blocks of the run give the default cap.
+  // A shape from before WT-921 has no round cap: the read gives null, and the claim gives the run the cap of the settings.
   it("reads a stored shape with no maxRounds key with null, and a write needs it", () => {
     const { maxRounds: _r, ...old } = shape;
     const { maxRounds: _sr, ...oldNoJev } = noJev;
