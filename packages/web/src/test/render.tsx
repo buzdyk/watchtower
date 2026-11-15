@@ -143,6 +143,8 @@ export function fakeClient(overrides: {
   teamHealth?: WebClient["teamHealth"];
   // The pages of GET /feed. Defaults to an empty feed.
   feed?: WebClient["feed"];
+  // The merged PRs of GET /metrics/prs. Defaults to none.
+  metricsPrs?: WebClient["metrics"]["prs"];
   // The bundles, in name order. Defaults to none.
   bundles?: WebClient["bundles"]["list"];
   // The versions of a bundle, newest first. Defaults to none.
@@ -357,6 +359,7 @@ export function fakeClient(overrides: {
     },
     teamHealth: vi.fn<WebClient["teamHealth"]>(overrides.teamHealth ?? (() => new Promise(() => {}))),
     feed: vi.fn<WebClient["feed"]>(overrides.feed ?? (() => Promise.resolve({ events: [], next: null }))),
+    metrics: { prs: vi.fn<WebClient["metrics"]["prs"]>(overrides.metricsPrs ?? (() => Promise.resolve([]))) },
     bundles: {
       list: vi.fn<WebClient["bundles"]["list"]>(overrides.bundles ?? (() => Promise.resolve([]))),
       versions: vi.fn<WebClient["bundles"]["versions"]>(overrides.bundleVersions ?? (() => Promise.resolve([]))),

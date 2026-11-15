@@ -18,6 +18,7 @@ import { EventsPage, QuestionsPage, RoutingPage } from "./pages/InboxPage.tsx";
 import { ChatPage } from "./pages/ChatPage.tsx";
 import { ChatsPage } from "./pages/ChatsPage.tsx";
 import { IssueRoute } from "./pages/IssuePage.tsx";
+import { MetricsPage } from "./pages/MetricsPage.tsx";
 import { NotFoundPage } from "./pages/NotFoundPage.tsx";
 import { OpsPage } from "./pages/OpsPage.tsx";
 import { ProcessPage } from "./pages/ProcessPage.tsx";
@@ -47,6 +48,7 @@ export function App() {
                         <Route path="inbox/events" element={<Navigate to="/events" replace />} />
                         <Route path="process" element={<ProcessPage />} />
                         <Route path="ops" element={<OpsPage />} />
+                        <Route path="metrics" element={<MetricsPage />} />
                         <Route path="settings" element={<Navigate to="/settings/WT" replace />} />
                         {/* The bundles are a tab of the settings. A static segment wins over :team. */}
                         <Route path="settings/bundles" element={<BundlesPage />} />

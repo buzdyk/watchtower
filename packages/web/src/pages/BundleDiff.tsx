@@ -3,6 +3,7 @@ import { Link, useParams, useSearchParams } from "react-router";
 import { diffFiles, type FileChange, versionPath } from "../bundles.ts";
 import { useClient } from "../client.tsx";
 import { PageState } from "../components/PageBody.tsx";
+import { BundlesBack } from "../components/SettingsTabs.tsx";
 import { useScrollBox } from "../components/scrollBox.ts";
 import { useLive } from "../useLive.ts";
 
@@ -16,6 +17,7 @@ export function BundleDiffRoute() {
   if (from === null || to === null) {
     return (
       <section className="page" aria-labelledby="page-title">
+        <BundlesBack />
         <h1 id="page-title" tabIndex={-1}>
           Diff of {name}
         </h1>
@@ -39,6 +41,7 @@ function BundleDiffPage({ name, from, to }: { name: string; from: number; to: nu
   });
   return (
     <section className="page" aria-labelledby="page-title">
+      <BundlesBack />
       <h1 id="page-title" tabIndex={-1}>
         Diff of {name} v{from} and v{to}
       </h1>

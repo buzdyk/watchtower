@@ -113,8 +113,9 @@ export type WebSearchDeps = {
   tempRoot?: string;
 };
 
-// The run that calls search_web, and its watch or its chat.
-export type SearchRun = { id: string; watchId: string | null; chatId: string | null };
+// The run that calls search_web, and its watch or its chat. model and effort: the options of query() for the kind of
+// the run (run_models, ADR 0036). Without them, the session gets the SDK default.
+export type SearchRun = { id: string; watchId: string | null; chatId: string | null; model?: string; effort?: Options["effort"] };
 
 export type WebSearch = {
   // The fence with the findings. It throws when the run has no search left, or when the search failed.
@@ -212,6 +213,8 @@ export function createWebSearch({
         abortController: abort,
         server: mcpServer({ name: SEARCH_SERVER, tools }),
         hooks: searchHooks(state),
+        ...(run.model ? { model: run.model } : {}),
+        ...(run.effort ? { effort: run.effort } : {}),
       });
       for await (const message of query({ prompt: searchPrompt(asked), options })) {
         if (message.type === "result") {
@@ -288,14 +291,20 @@ export function searchOptions({
   abortController,
   server,
   hooks,
+  model,
+  effort,
 }: {
   cwd: string;
   env: NodeJS.ProcessEnv;
   abortController: AbortController;
   server: ReturnType<typeof createSdkMcpServer>;
   hooks: Options["hooks"];
+  model?: string;
+  effort?: Options["effort"];
 }): Options {
   return {
+    ...(model ? { model } : {}),
+    ...(effort ? { effort } : {}),
     cwd,
     abortController,
     // sessionEnv with no kind gives no secret, and drops WATCHTOWER_API_URL.

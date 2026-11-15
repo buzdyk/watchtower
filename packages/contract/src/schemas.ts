@@ -1139,6 +1139,12 @@ export const Run = z.object({
   bundleVersionId: Id.nullable(),
   // The bundle and the number of bundleVersionId, for the watch page. Null when bundleVersionId is null.
   bundleVersion: z.object({ bundle: BundleName, number: z.number().int().min(1) }).nullable(),
+  // The version of the runner settings of the team that the turn of the run loaded (ADR 0036): it gives the model and
+  // the effort of the turn. The claim sets it null. The runner sets it as it sets bundleVersionId. Null: the turn
+  // loaded no settings version, so it used DEFAULT_TEAM_SETTINGS, or no turn recorded one.
+  settingsVersionId: Id.nullable(),
+  // The team and the number of settingsVersionId, for the run card. Null when settingsVersionId is null.
+  settingsVersion: z.object({ team: Team, number: z.number().int().min(1) }).nullable(),
   // The shape of a handoff run (ADR 0031). Null for a run that is not a handoff run, and null until the runner
   // picks the shape.
   handoffShape: StoredHandoffShape.nullable(),
@@ -1447,6 +1453,9 @@ export const UpdateRun = z
     // without it sets it null. Without a status, with runner: only on a running run, from the runner of its
     // turn, for the turn that a claim started. The API refuses a version that does not exist.
     bundleVersionId: Id.nullable(),
+    // The settings version that the turn loaded (ADR 0036), with the same rules as bundleVersionId: a change to running
+    // without it sets it null. The API refuses a version that does not exist.
+    settingsVersionId: Id.nullable(),
     // The process that sends the change: the runner of its lease, or the ID of the supervisor. A change to
     // running with it makes the turn of the run the turn of this process. A second runner that read the same
     // wakeup is not a retry: it gets 409 RUN_IS_RUNNING. A change to waiting, done or failed with it gets 409
@@ -1472,6 +1481,11 @@ export const UpdateRun = z
     (input) =>
       input.bundleVersionId === undefined || input.status === "running" || (input.status === undefined && input.runner !== undefined),
     { message: "bundleVersionId needs status running, or no status and a runner", path: ["bundleVersionId"] },
+  )
+  .refine(
+    (input) =>
+      input.settingsVersionId === undefined || input.status === "running" || (input.status === undefined && input.runner !== undefined),
+    { message: "settingsVersionId needs status running, or no status and a runner", path: ["settingsVersionId"] },
   );
 
 // The runner stopped before the turn of a running run ended. reason: why, for the error of the run.
@@ -1994,6 +2008,17 @@ export const BundlePath = BundleText.min(1)
 // stays in the store: the runner and make skills skip it.
 export const BUNDLE_LOADED_DIRS = ["docs/skills/", "docs/agents/", "scripts/"] as const;
 
+// The name of each skill of the paths of a version: a directory of docs/skills/ with a SKILL.md
+// (docs/skills/<name>/SKILL.md), in the order of the names. The order of the paths puts grill-pr-review before
+// grill-pr, because "-" comes before "/".
+export const bundleSkills = (paths: string[]): string[] =>
+  paths
+    .flatMap((path) => {
+      const parts = path.split("/");
+      return parts.length === 4 && parts[0] === "docs" && parts[1] === "skills" && parts[3] === "SKILL.md" ? [parts[2]!] : [];
+    })
+    .toSorted();
+
 // executable: the file has the mode 755 when a run loads it, for example a script.
 export const BundleFile = z.object({ path: BundlePath, content: BundleText, executable: z.boolean() });
 
@@ -2016,8 +2041,16 @@ export const BundleVersion = z.object({
 
 export const BundleVersionSummary = BundleVersion.omit({ files: true });
 
-// current: the newest version, null for a bundle with no version. teams: the teams whose bundle it is.
-export const Bundle = z.object({ name: BundleName, current: BundleVersionSummary.nullable(), teams: z.array(Team) });
+// current: the newest version, null for a bundle with no version. files: the count of the files of current, 0 for a
+// bundle with no version. skills: the names of the skills of current (bundleSkills), in name order, none for a bundle
+// with no version. teams: the teams whose bundle it is.
+export const Bundle = z.object({
+  name: BundleName,
+  current: BundleVersionSummary.nullable(),
+  files: z.number().int().min(0),
+  skills: z.array(z.string()),
+  teams: z.array(Team),
+});
 
 export const CreateBundle = z.object({ name: BundleName });
 
@@ -2882,6 +2915,51 @@ export const FeedQuery = z.object({
 // the client reads the first page again.
 export const FeedPage = z.object({ events: z.array(FeedEvent), next: z.string().nullable() });
 
+// --- Metrics -----------------------------------------------------------------
+
+// The days of GET /metrics/prs with no from.
+export const METRICS_DEFAULT_DAYS = 30;
+
+// The query of GET /metrics/prs: the watches of the team with a prMergedAt from from to to, both included. from
+// defaults to to - METRICS_DEFAULT_DAYS days, to defaults to now.
+export const MetricsQuery = z
+  .object({ team: Team, from: Timestamp.optional(), to: Timestamp.optional() })
+  .refine((q) => q.from === undefined || q.to === undefined || Date.parse(q.from) <= Date.parse(q.to), {
+    message: "from is after to",
+    path: ["from"],
+  });
+
+// A run of a merged PR. The times come from the columns of the run: claimedAt is the time of the first turn, and
+// endedAt is the statusAt of a done or failed run. resumed: the runner gave a turn wakeup to the agent after the claim
+// and before the end (the rule of the feed), so spanMs includes the waits between the turns and is an estimate.
+export const MetricsRun = z.object({
+  id: Id,
+  kind: RunKind,
+  status: RunStatus,
+  error: z.string().nullable(),
+  createdAt: Timestamp,
+  claimedAt: Timestamp.nullable(),
+  endedAt: Timestamp.nullable(),
+  // claimedAt - createdAt. Null with no claim.
+  slotWaitMs: z.number().int().nullable(),
+  // endedAt - claimedAt. Null with no claim or no end.
+  spanMs: z.number().int().nullable(),
+  resumed: z.boolean(),
+  bundleVersion: z.object({ bundle: BundleName, number: z.number().int().min(1) }).nullable(),
+  usage: UsageTotals.nullable(),
+});
+
+// A watch with a merged PR, and all its runs other than chat, oldest first. createdAt: the time of the watch.
+export const MetricsPr = z.object({
+  watchId: Id,
+  issue: IssueKey.nullable(),
+  prUrl: z.string(),
+  createdAt: Timestamp,
+  prOpenedAt: Timestamp.nullable(),
+  mergedAt: Timestamp,
+  runs: z.array(MetricsRun),
+});
+
 // --- Errors ------------------------------------------------------------------
 
 export const ApiError = z.object({
@@ -2938,6 +3016,9 @@ export type FeedEventKind = z.infer<typeof FeedEventKind>;
 export type FeedEvent = z.infer<typeof FeedEvent>;
 export type FeedQuery = z.input<typeof FeedQuery>;
 export type FeedPage = z.infer<typeof FeedPage>;
+export type MetricsQuery = z.input<typeof MetricsQuery>;
+export type MetricsRun = z.infer<typeof MetricsRun>;
+export type MetricsPr = z.infer<typeof MetricsPr>;
 export type CreateWatch = z.input<typeof CreateWatch>;
 export type SetWatchPr = z.input<typeof SetWatchPr>;
 export type SetFullHandoff = z.input<typeof SetFullHandoff>;
