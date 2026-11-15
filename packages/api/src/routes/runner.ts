@@ -104,10 +104,8 @@ export function runnerRoutes(db: Api) {
   return (
     new Hono()
       // The API stamps the time with its own clock, as it does for the report of the checkout.
-      // A report that names its runner is one conditional upsert, with the condition of the take of the lease: the
-      // report replaces the last one when no runner holds the lease, when it expired or has no expiry, or when the
-      // runner of the report holds it. Else the update changes no row, and the API answers 409 with the holder. The
-      // upsert and the read of the holder run in one write (ADR 0014). A report with no runner (an older runner)
+      // A report that names its runner is one conditional upsert with the condition of the take of the lease. When it
+      // changes no row, the API answers 409 with the holder (ADR 0014). A report with no runner, from an older runner,
       // has no check.
       .put("/", async (c) => {
         const team = teamOf(c);
