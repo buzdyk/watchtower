@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { and, asc, desc, eq, exists, inArray, isNotNull, isNull, ne, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, exists, inArray, isNotNull, isNull, ne, notExists, notInArray, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { Hono } from "hono";
 import {
@@ -258,26 +258,26 @@ export async function toRuns(store: Reader, rows: RunRead[]): Promise<Run[]> {
 // run of its worktree (Run.stack). The newest run: the highest createdAt, then seq, as in the order of GET /runs.
 const newer = alias(runs, "newer_runs");
 
-// The id of the newest run of each worktree. One read for all the runs of a list.
-const newestOfWorktrees = (store: Reader) =>
-  store
-    .selectDistinctOn([newer.worktree], { id: newer.id })
-    .from(newer)
-    .where(isNotNull(newer.worktree))
-    .orderBy(newer.worktree, desc(newer.createdAt), desc(newer.seq));
+// True when the run of the row has a worktree, and no run of the worktree is newer. The check is on each row, so the
+// index runs_worktree_newest_idx finds the newer runs, and a read does not scan and sort all the runs.
+const isNewestOfWorktree = (store: Reader) =>
+  and(
+    isNotNull(runs.worktree),
+    notExists(
+      store
+        .select({ one: sql`1` })
+        .from(newer)
+        .where(and(eq(newer.worktree, runs.worktree), sql`(${newer.createdAt}, ${newer.seq}) > (${runs.createdAt}, ${runs.seq})`)),
+    ),
+  );
 
-// True when the run has a worktree, and no run of the worktree is newer.
-async function isNewestOfWorktree(store: Reader, row: RunRow): Promise<boolean> {
+// True when the run is the newest run of its worktree.
+async function isNewestRun(store: Reader, row: RunRow): Promise<boolean> {
   if (row.worktree === null) return false;
   const newest = await first(
-    store
-      .select({ id: runs.id })
-      .from(runs)
-      .where(eq(runs.worktree, row.worktree))
-      .orderBy(desc(runs.createdAt), desc(runs.seq))
-      .limit(1),
+    store.select({ id: runs.id }).from(runs).where(and(eq(runs.id, row.id), isNewestOfWorktree(store))).limit(1),
   );
-  return newest?.id === row.id;
+  return newest !== undefined;
 }
 
 // The runs, each with its last stack report when it is the newest run of its worktree, the bundle and number of its
@@ -299,7 +299,7 @@ export const selectRuns = (store: Reader) => {
       },
     })
     .from(runs)
-    .leftJoin(runStacks, and(eq(runStacks.runId, runs.id), inArray(runs.id, newestOfWorktrees(store))))
+    .leftJoin(runStacks, and(eq(runStacks.runId, runs.id), isNewestOfWorktree(store)))
     .leftJoin(bundleVersions, eq(bundleVersions.id, runs.bundleVersionId))
     .leftJoinLateral(usage, sql`true`);
 };
@@ -308,7 +308,7 @@ export const withStack = async (store: Reader, row: RunRow): Promise<Run> =>
   toRun(
     {
       run: row,
-      stack: (await isNewestOfWorktree(store, row))
+      stack: (await isNewestRun(store, row))
         ? ((await first(store.select().from(runStacks).where(eq(runStacks.runId, row.id)).limit(1))) ?? null)
         : null,
       version: await versionRef(store, row.bundleVersionId),

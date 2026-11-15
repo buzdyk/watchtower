@@ -247,6 +247,53 @@ describe("run stacks", () => {
     });
   });
 
+  // The check of the newest run of a worktree uses the index runs_worktree_newest_idx (WT-722). It does not scan and
+  // sort all the runs on each read of a run or a watch. The store has 4000 runs over 1000 worktrees, each with a
+  // report, and ANALYZE gives the planner their statistics. Thus the plan is the plan of a store that has many runs.
+  // The test explains the queries that the routes send, not a copy of them.
+  it("finds the newest run of a worktree through the index, with no scan and sort of all the runs", async () => {
+    const sent: { query: string; params: unknown[] }[] = [];
+    const { client, db } = await setup({ logger: { logQuery: (query, params) => sent.push({ query, params }) } });
+    const { rows: indexes } = await db.$client.query<{ indexdef: string }>(
+      `select indexdef from pg_indexes where tablename = 'runs' and indexname = 'runs_worktree_newest_idx'`,
+    );
+    expect(indexes.map((i) => i.indexdef)).toEqual([
+      "CREATE INDEX runs_worktree_newest_idx ON public.runs USING btree (worktree, created_at, seq)",
+    ]);
+
+    const run = await worktreeRun(client);
+    const stack = (await client.runs.putStack(run.id, report())).stack;
+    const other = await startRun(client, "WT-2");
+    await client.runs.update(other.id, { status: "done" });
+    await db.$client.query(
+      `insert into runs (id, watch_id, issue, prompt, status, worktree, created_at, updated_at, status_at)
+       select gen_random_uuid()::text, $1, 'WT-2', '', 'done', '/repo/.worktrees/w' || (i % 1000),
+              t, t, t
+       from generate_series(1, 4000) i, lateral (select '2026-10-01T00:00:00Z'::timestamptz + i * interval '1 second' t) c`,
+      [other.watchId],
+    );
+    await db.$client.query(
+      `insert into run_stacks (run_id, project, services, reported_at)
+       select id, 'p', '[]'::jsonb, created_at from runs where watch_id = $1 and worktree is not null`,
+      [other.watchId],
+    );
+    await db.$client.query(`analyze`);
+
+    // The read of a run (withStack) and the read of a watch (selectRuns), with the newest-run check of each.
+    sent.length = 0;
+    expect((await client.runs.get(run.id)).stack).toEqual(stack);
+    expect((await client.watches.get(run.watchId!)).runs.map((r) => r.stack)).toEqual([stack]);
+    const checks = sent.filter(({ query }) => query.includes(`"newer_runs"`) || /"runs"\."worktree" = \$\d/.test(query));
+    expect(checks).toHaveLength(2);
+    for (const { query, params } of checks) {
+      const { rows } = await db.$client.query<{ "QUERY PLAN": string }>(`explain ${query}`, params);
+      const plan = rows.map((r) => r["QUERY PLAN"]).join("\n");
+      expect(plan).toContain("runs_worktree_newest_idx");
+      expect(plan).not.toMatch(/Seq Scan on runs\b/);
+      expect(plan).not.toMatch(/Sort Key: [^\n]*worktree/);
+    }
+  });
+
   // Postgres takes at most 65535 parameters in one statement.
   // The test inserts 65535 runs, and two routes each send a body of 65536 runs. In a full run on a
   // loaded host, this can take more than 60 s.
